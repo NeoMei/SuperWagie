@@ -46,6 +46,7 @@ describe('built-in workbench language updates', () => {
     const messages: GuestMessage[] = [];
     let directory: string | null = null;
     let projects: GuestProject[] = [];
+    let worktreesByProject = new Map<string, Array<{ directory: string; name: string; branch: string; status: 'ready' }>>();
     let projectContent = '';
     let holdNextProjectRead = false;
     let delayedProjectRead: GuestMessage | null = null;
@@ -61,6 +62,12 @@ describe('built-in workbench language updates', () => {
       messages.push(message);
       queueMicrotask(() => {
         if (message.type === 'workspace-read' && message.payload.kind === 'projects') reply(message, { kind: 'projects', state: 'ready', projects });
+        if (message.type === 'workspace-read' && message.payload.kind === 'worktrees') {
+          reply(message, { kind: 'worktrees', projectId: message.payload.projectId, state: 'ready', worktrees: worktreesByProject.get(message.payload.projectId) ?? [] });
+        }
+        if (message.type === 'workspace-read' && message.payload.kind === 'sessions') {
+          reply(message, { kind: 'sessions', projectId: message.payload.projectId, state: 'ready', coverage: [], sessions: [] });
+        }
         if (message.type === 'workspace-subscribe') reply(message);
         if (message.type === 'file-stat') reply(message, { kind: message.payload.path.includes('tasks.md') || projectContent ? 'file' : 'missing', size: taskFile.length, mtime: 1 });
         if (message.type === 'file-read') {
@@ -176,12 +183,24 @@ describe('built-in workbench language updates', () => {
     for (let index = 0; index < 5; index++) await tick();
     expect(messages.filter((message) => message.type === 'workspace-read' && message.payload.kind === 'projects')).toHaveLength(catalogReads + 1);
     expect(messages.find((message) => message.type === 'workspace-subscribe')).toMatchObject({ payload: { query: { kind: 'sessions', projectId: 'new-project' } } });
+    expect(messages.filter((message) => message.type === 'workspace-read' && message.payload.kind === 'worktrees')).toHaveLength(0);
     const nextComposer = document.querySelector<HTMLInputElement>('#wb-composer');
     if (!nextComposer) throw new Error('Missing composer after directory change');
     nextComposer.value = 'Work in the new project';
     [...document.querySelectorAll('button')].find((button) => button.textContent === 'Start')?.click();
     await tick();
     expect(messages.filter((message) => message.type === 'start-session').at(-1)).toMatchObject({ payload: { id: 'Task', projectId: 'new-project', title: 'Work in the new project' } });
+    // A worktree directory is not the project root. The workbench must still
+    // subscribe to that project's sessions instead of the first project.
+    worktreesByProject = new Map([['new-project', [{ directory: '/worktrees/new-project/feature', name: 'feature', branch: 'feature', status: 'ready' }]]]);
+    projects = [
+      { id: 'other-project', name: 'Other', directory: '/other-project' },
+      { id: 'new-project', name: 'New customer', directory: '/new-customer-project' },
+    ];
+    directory = '/worktrees/new-project/feature';
+    ready('en');
+    for (let index = 0; index < 5; index++) await tick();
+    expect(messages.filter((message) => message.type === 'workspace-subscribe').at(-1)).toMatchObject({ payload: { query: { kind: 'sessions', projectId: 'new-project' } } });
     projectContent = '- [ ] Previous project task <!-- sw {"id":"previous_task"} -->\n';
     holdNextProjectRead = true;
     send({ channel: 'openchamber.sdk', v: 1, type: 'session', payload: { session: { id: 'old-session', title: 'Previous project', busy: true } } });

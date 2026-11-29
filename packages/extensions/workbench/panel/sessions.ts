@@ -1,4 +1,4 @@
-import type { GuestProject, GuestSessionRecord } from '@openchamber/sdk';
+import type { GuestProject, GuestSessionRecord, GuestWorktree } from '@openchamber/sdk';
 
 /** The fixed root every creation work lives under; a work is its own project. */
 const CREATION_ROOT = '/Documents/SuperWagie/';
@@ -8,6 +8,29 @@ export const isCreationProject = (project: GuestProject): boolean =>
 
 export const creationProjectIds = (projects: readonly GuestProject[]): string[] =>
   projects.filter(isCreationProject).map((project) => project.id);
+
+/** Ready context supplies the physical directory, including a worktree. */
+export const contextProjectId = (
+  directory: string | null,
+  projects: readonly GuestProject[],
+  worktrees: ReadonlyMap<string, readonly GuestWorktree[]>,
+): string => {
+  const normalized = directory?.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normalized) return '';
+  let owner = '';
+  let matchedLength = -1;
+  for (const project of projects) {
+    const projectDirectory = project.directory.replace(/\\/g, '/').replace(/\/+$/, '');
+    const directories = [projectDirectory, ...(worktrees.get(project.id) ?? []).map((worktree) => worktree.directory.replace(/\\/g, '/').replace(/\/+$/, ''))];
+    for (const candidate of directories) {
+      if ((normalized === candidate || normalized.startsWith(candidate + '/')) && candidate.length > matchedLength) {
+        owner = project.id;
+        matchedLength = candidate.length;
+      }
+    }
+  }
+  return owner;
+};
 
 /** Live sessions of the open project plus the creation works' sessions, newest
  *  first and deduplicated by id. */

@@ -15,6 +15,9 @@ locales to the page, rail and background action.
 - Ready and directory events share one directory transition. A real directory
   change reloads the project catalogue before selecting its project ID. A newer
   transition supersedes pending catalogue and file results from the older one.
+  Worktree directories resolve through the registered projects' host worktree
+  lists before the session subscription; an unresolved directory keeps the
+  existing first-project fallback.
 - A language redraw retains composer text, sticky-note drafts, unsaved task
   fields, segmented choices, selection, focus and scroll position. It does not
   write tasks, notes, schedules or sessions.

@@ -3,6 +3,7 @@ import {
   connectHost,
   type GuestProject,
   type GuestSessionRecord,
+  type GuestWorktree,
   type HostReadyContext,
 } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
@@ -14,7 +15,7 @@ import { el, formatDate, installStyles, notice, relativeDay } from './shared.ts'
 import { soupAuthor, soupFor } from './soup.ts';
 import { preserveFormState } from './locale-render.ts';
 import { collectDeliverables, type Deliverable } from './deliverables.ts';
-import { creationProjectIds, sessionStatusKey, mergeSessions } from './sessions.ts';
+import { contextProjectId, creationProjectIds, sessionStatusKey, mergeSessions } from './sessions.ts';
 import { installNoteReorder } from './note-reorder.ts';
 
 const host = connectHost();
@@ -1588,9 +1589,18 @@ const changeDirectory = async (directory: string | null): Promise<void> => {
   const projects = await host.listProjects().catch(() => null);
   if (revision !== directoryRevision) return;
   const nextProjects = projects?.projects ?? [];
-  const active = directory ? nextProjects.find((project) => project.directory === directory) : null;
+  let active = directory ? contextProjectId(directory, nextProjects, new Map()) : '';
+  if (directory && !active) {
+    const worktrees = new Map<string, GuestWorktree[]>(nextProjects.map((project) => [project.id, []]));
+    await Promise.all(nextProjects.map(async (project) => {
+      const snapshot = await host.listWorktrees(project.id).catch(() => null);
+      if (snapshot?.kind === 'worktrees') worktrees.set(project.id, snapshot.worktrees);
+    }));
+    if (revision !== directoryRevision) return;
+    active = contextProjectId(directory, nextProjects, worktrees);
+  }
   state.projects = nextProjects;
-  state.projectId = active?.id ?? nextProjects[0]?.id ?? '';
+  state.projectId = active || nextProjects[0]?.id || '';
   const ids = creationProjectIds(nextProjects);
   const [globalTasks, projectTasks, snapshots, deliverables] = await Promise.all([
     loadTasks(host, 'global').catch(() => null),
