@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import type { GuestWorkspaceSnapshot } from '@openchamber/sdk';
 import type { Session } from '@/lib/opencode/model';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -43,6 +44,27 @@ describe('extension workspace projection', () => {
       capabilities: { requested: ['sessions'], granted: ['sessions'] } }, 'sessions')).toBe(false);
     expect(guestMay({ id: 'board', name: 'Board', icon: 'window',
       capabilities: { requested: ['sessions', 'prompt'], granted: ['sessions'] } }, 'sessions')).toBe(false);
+  });
+  test('observes directory ownership across cold discovery and overlapping project paths', async () => {
+    const directory = '/a/worktrees/feature';
+    useSessionUIStore.setState({ availableWorktreesByProject: new Map(), worktreeDiscoveryByProject: new Map([['/a', 'ready']]) });
+    const snapshots: GuestWorkspaceSnapshot[] = [];
+    const stop = observeGuestWorkspace({ kind: 'projects', directory }, 'board', (snapshot) => snapshots.push(snapshot));
+    expect(snapshots.at(-1)).toMatchObject({ state: 'loading', projectId: null });
+    expect(readGuestWorkspace({ kind: 'projects', directory: '/a' }, 'board')).toMatchObject({ state: 'ready', projectId: 'a' });
+    useSessionUIStore.setState({ worktreeDiscoveryByProject: new Map([['/a', 'ready'], ['/b', 'error']]) });
+    await Promise.resolve();
+    expect(snapshots.at(-1)).toMatchObject({ state: 'error', projectId: null });
+    useSessionUIStore.setState({
+      availableWorktreesByProject: new Map([['/b', [{ path: directory, projectDirectory: '/b', branch: 'feature', label: 'Feature' }]]]),
+      worktreeDiscoveryByProject: new Map([['/a', 'ready'], ['/b', 'ready']]),
+    });
+    await Promise.resolve();
+    expect(snapshots.at(-1)).toMatchObject({ state: 'ready', projectId: 'b' });
+    expect(readGuestWorkspace({ kind: 'projects', directory: directory + '/src' }, 'board')).toMatchObject({ state: 'ready', projectId: 'b' });
+    expect(readGuestWorkspace({ kind: 'projects', directory: '/elsewhere' }, 'board')).toMatchObject({ state: 'ready', projectId: null });
+    expect(readGuestWorkspace({ kind: 'projects' }, 'board')).not.toHaveProperty('projectId');
+    stop();
   });
   test('uses shared topology and never starts a network read', () => {
     const fetch = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected network request'));

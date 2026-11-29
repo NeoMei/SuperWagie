@@ -39,7 +39,7 @@ export type GuestSessionRecord = {
   tool?: { name: string; target: null } | null;
 };
 export type GuestDirectoryCoverage = { directory: string; state: GuestLoadState };
-export type GuestProjectsSnapshot = { kind: 'projects'; state: GuestLoadState; projects: GuestProject[] };
+export type GuestProjectsSnapshot = { kind: 'projects'; state: GuestLoadState; projects: GuestProject[]; projectId?: string | null };
 export type GuestWorktreesSnapshot = { kind: 'worktrees'; projectId: string; state: GuestLoadState; worktrees: GuestWorktree[] };
 export type GuestSessionsSnapshot = {
   kind: 'sessions'; projectId: string; state: GuestLoadState;
@@ -47,7 +47,7 @@ export type GuestSessionsSnapshot = {
   sessions: GuestSessionRecord[];
 };
 export type GuestWorkspaceSnapshot = GuestProjectsSnapshot | GuestWorktreesSnapshot | GuestSessionsSnapshot;
-export type GuestWorkspaceQuery = { kind: 'projects' } | { kind: 'worktrees'; projectId: string } | { kind: 'sessions'; projectId: string };
+export type GuestWorkspaceQuery = { kind: 'projects'; directory?: string } | { kind: 'worktrees'; projectId: string } | { kind: 'sessions'; projectId: string };
 export type GuestWorkspaceSubscription = { subscriptionId: string; query: GuestWorkspaceQuery };
 export type GuestWorkspaceUpdate = { subscriptionId: string; snapshot: GuestWorkspaceSnapshot };
 

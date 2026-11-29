@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
-import type { GuestMessage, GuestProject, HostMessage, HostReadyContext, HostResultPayload } from '../../../sdk/src/index.ts';
+import type { GuestLoadState, GuestMessage, GuestProject, HostMessage, HostReadyContext, HostResultPayload } from '../../../sdk/src/index.ts';
 
 const windows: Window[] = [];
 const context: HostReadyContext = {
@@ -46,7 +46,13 @@ describe('built-in workbench language updates', () => {
     const messages: GuestMessage[] = [];
     let directory: string | null = null;
     let projects: GuestProject[] = [];
-    let worktreesByProject = new Map<string, Array<{ directory: string; name: string; branch: string; status: 'ready' }>>();
+    let ownerState: GuestLoadState = 'ready';
+    let ownerId: string | null = null;
+    let projectSubscription = '';
+    const publishProjects = (subscriptionId = projectSubscription) => send({
+      channel: 'openchamber.sdk', v: 1, type: 'workspace',
+      payload: { subscriptionId, snapshot: { kind: 'projects', state: ownerState, projects, projectId: ownerId } },
+    });
     let projectContent = '';
     let holdNextProjectRead = false;
     let delayedProjectRead: GuestMessage | null = null;
@@ -61,14 +67,23 @@ describe('built-in workbench language updates', () => {
       const message = guestMessageSchema.parse(data);
       messages.push(message);
       queueMicrotask(() => {
-        if (message.type === 'workspace-read' && message.payload.kind === 'projects') reply(message, { kind: 'projects', state: 'ready', projects });
-        if (message.type === 'workspace-read' && message.payload.kind === 'worktrees') {
-          reply(message, { kind: 'worktrees', projectId: message.payload.projectId, state: 'ready', worktrees: worktreesByProject.get(message.payload.projectId) ?? [] });
+        if (message.type === 'workspace-subscribe') {
+          const { query, subscriptionId } = message.payload;
+          reply(message);
+          if (query.kind === 'projects') {
+            projectSubscription = subscriptionId;
+            publishProjects();
+          }
+          if (query.kind === 'sessions') {
+            const { projectId } = query;
+            send({ channel: 'openchamber.sdk', v: 1, type: 'workspace', payload: { subscriptionId, snapshot: {
+              kind: 'sessions', projectId, state: 'ready', coverage: [], sessions: [{
+                id: projectId, title: 'Recent in ' + projectId, projectId, directory: directory ?? '/',
+                parentId: null, archivedAt: null, createdAt: 1, updatedAt: 2, worktree: null, activity: 'idle', outcome: null, items: [],
+              }],
+            } } });
+          }
         }
-        if (message.type === 'workspace-read' && message.payload.kind === 'sessions') {
-          reply(message, { kind: 'sessions', projectId: message.payload.projectId, state: 'ready', coverage: [], sessions: [] });
-        }
-        if (message.type === 'workspace-subscribe') reply(message);
         if (message.type === 'file-stat') reply(message, { kind: message.payload.path.includes('tasks.md') || projectContent ? 'file' : 'missing', size: taskFile.length, mtime: 1 });
         if (message.type === 'file-read') {
           if (message.payload.path.includes('tasks.md')) reply(message, { content: taskFile });
@@ -176,13 +191,14 @@ describe('built-in workbench language updates', () => {
     expect(document.body.textContent).toContain('任务详情');
     expect(document.querySelector('.soup-quote')?.textContent).toBe(quote);
     expect(document.querySelector<HTMLInputElement>('.editor input')?.value).toBe('Unsaved task title');
-    const catalogReads = messages.filter((message) => message.type === 'workspace-read' && message.payload.kind === 'projects').length;
+    const catalogReads = messages.filter((message) => message.type === 'workspace-subscribe' && message.payload.query.kind === 'projects').length;
+    ownerId = 'new-project';
     directory = '/new-customer-project';
     projects = [{ id: 'new-project', name: 'New customer', directory }];
     ready('en');
     for (let index = 0; index < 5; index++) await tick();
-    expect(messages.filter((message) => message.type === 'workspace-read' && message.payload.kind === 'projects')).toHaveLength(catalogReads + 1);
-    expect(messages.find((message) => message.type === 'workspace-subscribe')).toMatchObject({ payload: { query: { kind: 'sessions', projectId: 'new-project' } } });
+    expect(messages.filter((message) => message.type === 'workspace-subscribe' && message.payload.query.kind === 'projects')).toHaveLength(catalogReads + 1);
+    expect(messages.find((message) => message.type === 'workspace-subscribe' && message.payload.query.kind === 'sessions')).toMatchObject({ payload: { query: { kind: 'sessions', projectId: 'new-project' } } });
     expect(messages.filter((message) => message.type === 'workspace-read' && message.payload.kind === 'worktrees')).toHaveLength(0);
     const nextComposer = document.querySelector<HTMLInputElement>('#wb-composer');
     if (!nextComposer) throw new Error('Missing composer after directory change');
@@ -190,28 +206,55 @@ describe('built-in workbench language updates', () => {
     [...document.querySelectorAll('button')].find((button) => button.textContent === 'Start')?.click();
     await tick();
     expect(messages.filter((message) => message.type === 'start-session').at(-1)).toMatchObject({ payload: { id: 'Task', projectId: 'new-project', title: 'Work in the new project' } });
-    // A worktree directory is not the project root. The workbench must still
-    // subscribe to that project's sessions instead of the first project.
-    worktreesByProject = new Map([['new-project', [{ directory: '/worktrees/new-project/feature', name: 'feature', branch: 'feature', status: 'ready' }]]]);
     projects = [
-      { id: 'other-project', name: 'Other', directory: '/other-project' },
+      { id: 'other-project', name: 'Other', directory: '/sandboxes' },
       { id: 'new-project', name: 'New customer', directory: '/new-customer-project' },
     ];
-    directory = '/worktrees/new-project/feature';
+    directory = '/sandboxes/new-feature';
+    ownerState = 'loading';
+    ownerId = null;
     ready('en');
     for (let index = 0; index < 5; index++) await tick();
-    expect(messages.filter((message) => message.type === 'workspace-subscribe').at(-1)).toMatchObject({ payload: { query: { kind: 'sessions', projectId: 'new-project' } } });
+    const worktreeSubscription = projectSubscription;
+    expect(messages.filter((message) => message.type === 'workspace-subscribe').at(-1)).toMatchObject({
+      payload: { query: { kind: 'projects', directory } },
+    });
+    expect(document.querySelector('.sessions')?.textContent).not.toContain('Recent in');
+    const input = document.querySelector<HTMLInputElement>('#wb-composer');
+    if (!input) throw new Error('Missing composer during discovery');
+    input.value = 'Start in the worktree';
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const starts = messages.filter((message) => message.type === 'start-session').length;
+    input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(messages.filter((message) => message.type === 'start-session')).toHaveLength(starts);
+    ownerState = 'error';
+    publishProjects();
+    expect(document.querySelector('.sessions')?.textContent).toContain('unavailable');
+    ownerState = 'ready';
+    ownerId = 'new-project';
+    publishProjects();
+    await tick();
+    expect(document.querySelector('.sessions .title')?.textContent).toBe('Recent in new-project');
+    [...document.querySelectorAll('button')].find((button) => button.textContent === 'Start')?.click();
+    await tick();
+    expect(messages.filter((message) => message.type === 'start-session').at(-1)).toMatchObject({ payload: { projectId: 'new-project', title: 'Start in the worktree' } });
     projectContent = '- [ ] Previous project task <!-- sw {"id":"previous_task"} -->\n';
     holdNextProjectRead = true;
     send({ channel: 'openchamber.sdk', v: 1, type: 'session', payload: { session: { id: 'old-session', title: 'Previous project', busy: true } } });
     for (let index = 0; index < 3; index++) await tick();
     if (!delayedProjectRead) throw new Error('Missing delayed project refresh');
+    ownerId = 'second-project';
     directory = '/second-customer-project';
     projects = [{ id: 'second-project', name: 'Second customer', directory }];
     projectContent = '- [ ] Current project task <!-- sw {"id":"current_task"} -->\n';
     ready('en');
     for (let index = 0; index < 5; index++) await tick();
     expect(document.body.textContent).toContain('Current project task');
+    expect(messages.some((message) => message.type === 'workspace-unsubscribe' && message.payload.subscriptionId === worktreeSubscription)).toBe(true);
+    ownerId = 'new-project';
+    publishProjects(worktreeSubscription);
+    await tick();
+    expect(document.querySelector('.sessions .title')?.textContent).toBe('Recent in second-project');
     reply(delayedProjectRead, { content: '- [ ] Previous project task <!-- sw {"id":"previous_task"} -->\n' });
     for (let index = 0; index < 3; index++) await tick();
     expect(document.body.textContent).toContain('Current project task');

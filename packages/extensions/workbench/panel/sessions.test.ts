@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { GuestProject, GuestSessionRecord } from '@openchamber/sdk';
 
-import { contextProjectId, creationProjectIds, isCreationProject, mergeSessions } from './sessions.ts';
+import { creationProjectIds, isCreationProject, mergeSessions } from './sessions.ts';
 
 const project = (id: string, directory: string): GuestProject => ({ id, name: id, directory });
 
@@ -19,24 +19,6 @@ const session = (id: string, updatedAt: number): GuestSessionRecord => ({
   activity: 'idle',
   outcome: null,
   items: [],
-});
-
-describe('contextProjectId', () => {
-  test('resolves an unregistered worktree through its registered project', () => {
-    const noSleep = project('nosleep', '/Users/me/Projects/NoSleepIsland');
-    const worktrees = new Map([
-      ['nosleep', [{ directory: '/Users/me/.local/share/opencode/worktree/2c683/account-balances', name: 'account-balances', branch: 'feature/account-balances', status: 'ready' as const }]],
-      ['other', []],
-    ]);
-    expect(contextProjectId('/Users/me/.local/share/opencode/worktree/2c683/account-balances', [noSleep, project('other', '/Users/me/Projects/Other')], worktrees)).toBe('nosleep');
-  });
-
-  test('keeps root project and unknown directory fallback', () => {
-    const root = project('root', '/Users/me/Projects/Root');
-    expect(contextProjectId('/Users/me/Projects/Root', [root], new Map())).toBe('root');
-    expect(contextProjectId('/Users/me/Projects/Unknown', [root], new Map())).toBe('');
-    expect(contextProjectId(null, [root], new Map())).toBe('');
-  });
 });
 
 describe('creation projects', () => {
