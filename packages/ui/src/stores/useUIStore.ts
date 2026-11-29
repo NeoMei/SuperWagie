@@ -1642,7 +1642,7 @@ export const useUIStore = create<UIStore>()(
         sessionGoalDefaultBudgetEnabled: false,
         sessionGoalDefaultBudget: 200_000,
         collapsibleThinkingBlocks: true,
-        expandReasoningWhileStreaming: true,
+        expandReasoningWhileStreaming: false,
         activityRenderMode: 'summary',
         showDeletionDialog: true,
         autoDeleteEnabled: false,

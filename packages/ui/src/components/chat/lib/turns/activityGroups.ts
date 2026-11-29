@@ -1,4 +1,4 @@
-import type { Part, ReasoningPart, ToolPart } from '@/lib/opencode/model';
+import type { Part, ToolPart } from '@/lib/opencode/model';
 import { readBackgroundShellID } from '@/lib/opencode/background-shell';
 import { isSessionNoticePart } from '@/lib/opencode/session-notices';
 import { isInvisibleText } from '@/lib/invisibleText';
@@ -7,9 +7,8 @@ import type { ChatMessageEntry } from './types';
 import { isToolRowShown } from './toolRowVisibility';
 
 type ActivityPhase = 'explore' | 'edit' | 'run' | 'other';
-export type ReasoningMode = 'group' | 'plain' | 'hidden';
-type Member = { message: ChatMessageEntry; part: ToolPart | ReasoningPart };
-type Run = { phase: ActivityPhase; members: Member[]; calls: number };
+type Member = { message: ChatMessageEntry; part: ToolPart };
+type Run = { phase: ActivityPhase; members: Member[] };
 type ActivityGroup = { kind: 'command'; phase?: ActivityPhase; id: string; members: readonly Member[] };
 export type ActivityGroups = ReadonlyMap<string, ActivityGroup>;
 
@@ -42,7 +41,7 @@ const absorbLookups = (runs: Run[], live: boolean): Run[] => {
     for (const [index, run] of runs.entries()) {
         const previous = merged.at(-1);
         const next = runs[index + 1];
-        if (run.phase === 'explore' && run.calls <= MAX_ABSORBED_LOOKUPS) {
+        if (run.phase === 'explore' && run.members.length <= MAX_ABSORBED_LOOKUPS) {
             if (next?.phase === 'edit') {
                 next.members = run.members.concat(next.members);
                 continue;
@@ -61,14 +60,13 @@ const absorbLookups = (runs: Run[], live: boolean): Run[] => {
     return merged;
 };
 
-export const getActivityGroups = (messages: readonly ChatMessageEntry[], reasoning: ReasoningMode = 'group', live = false): ActivityGroups => {
-    const key = reasoning + (live ? '-live' : '');
+export const getActivityGroups = (messages: readonly ChatMessageEntry[], showReasoningTraces = true, live = false): ActivityGroups => {
+    const key = (showReasoningTraces ? 'visible' : 'hidden') + (live ? '-live' : '');
     const variants = plans.get(messages) ?? new Map<string, ActivityGroups>();
     const cached = variants.get(key);
     if (cached) return cached;
     const groups = new Map<string, ActivityGroup>();
     let runs: Run[] = [];
-    let thoughts: Member[] = [];
     const flush = (liveTail = false) => {
         const phases = absorbLookups(runs, liveTail);
         for (const run of phases) {
@@ -79,7 +77,6 @@ export const getActivityGroups = (messages: readonly ChatMessageEntry[], reasoni
             for (const member of run.members) groups.set(member.part.id, group);
         }
         runs = [];
-        thoughts = [];
     };
     for (const message of messages) {
         const messageDone = message.info.role === 'assistant' && message.info.time.completed !== undefined;
@@ -88,9 +85,8 @@ export const getActivityGroups = (messages: readonly ChatMessageEntry[], reasoni
             const previous = runs.at(-1);
             if (part.type === 'reasoning') {
                 const ended = !live || messageDone || part.time?.end !== undefined;
-                if (reasoning === 'hidden' || (ended && isInvisibleText(part.text))) continue;
-                if (reasoning === 'plain') flush();
-                else (previous?.members ?? thoughts).push({ message, part });
+                if (!showReasoningTraces || (ended && isInvisibleText(part.text))) continue;
+                flush();
                 continue;
             }
             const phase = part.type === 'tool' ? phaseOf(part) : null;
@@ -101,11 +97,8 @@ export const getActivityGroups = (messages: readonly ChatMessageEntry[], reasoni
             if (previous && (previous.phase === phase || phase === 'other' || previous.phase === 'other')) {
                 if (previous.phase === 'other') previous.phase = phase;
                 previous.members.push({ message, part });
-                previous.calls++;
             } else {
-                thoughts.push({ message, part });
-                runs.push({ phase, members: thoughts, calls: 1 });
-                thoughts = [];
+                runs.push({ phase, members: [{ message, part }] });
             }
         }
         if (message.info.role === 'assistant' && message.info.error) flush();

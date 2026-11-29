@@ -1,15 +1,15 @@
 import React from 'react';
 import { useI18n } from '@/lib/i18n';
 import { appToolDisplayName } from '@/lib/toolHelpers';
-import type { ReasoningPart as ReasoningPartData, ToolPart as ToolPartData } from '@/lib/opencode/model';
+import type { ToolPart as ToolPartData } from '@/lib/opencode/model';
 import {
     executeNamespace, isExecuteTool, isExplorationTool, isFileChangeTool, isNavigationTool,
     isShellTool, isSkillTool, isWebTool, normalizeToolName, shellCommandSummary,
 } from '@/lib/opencode/tools';
+import { useUIStore } from '@/stores/useUIStore';
 import type { ToolPopupContent } from '../types';
-import { ShownPartStreamPhaseContext } from '../../components/liveActivityContext';
-import { useReasoningReveal } from '../../search/reasoningReveal';
-import ReasoningPart, { ReasoningTimelineBlock } from './ReasoningPart';
+import { ReasoningTimelineBlock } from './ReasoningPart';
+import { CommandExecutionTitle } from './CommandExecution';
 import { CommandGroupContext, type CommandMemberState } from './commandGroupContext';
 import ToolPart from './ToolPart';
 import { StaticToolRow } from './ProgressiveGroup';
@@ -67,7 +67,7 @@ const describeActivity = (tools: readonly ToolPartData[], t: ReturnType<typeof u
 
 type CommandActivityGroupProps = {
     id: string;
-    parts: readonly (ToolPartData | ReasoningPartData)[];
+    parts: readonly ToolPartData[];
     isExpanded: boolean;
     onToggle: (id: string) => void;
     isMobile: boolean;
@@ -93,9 +93,10 @@ const ToolActivity = ({ part, isMobile, alwaysShowActions, onShowPopup }: {
 
 /** Commands borrow the upstream thinking disclosure; their native state stays with each call. */
 export const CommandActivityGroup: React.FC<CommandActivityGroupProps> = ({
-    id, parts, isExpanded, onToggle, isMobile, alwaysShowActions, onShowPopup, animateTailText,
+    id, parts: tools, isExpanded, onToggle, isMobile, alwaysShowActions, onShowPopup, animateTailText,
 }) => {
     const { t } = useI18n();
+    const expandWhileStreaming = useUIStore((state) => state.expandReasoningWhileStreaming);
     const [reported, setReported] = React.useState<ReadonlyMap<string, CommandMemberState>>(() => new Map());
     const report = React.useCallback((partId: string, state: CommandMemberState) => {
         setReported((previous) => {
@@ -105,17 +106,8 @@ export const CommandActivityGroup: React.FC<CommandActivityGroupProps> = ({
             return next;
         });
     }, []);
-    const tools = parts.filter((part) => part.type === 'tool');
-    const thoughts = parts.filter((part) => part.type === 'reasoning');
-    const sources = new Set(thoughts.map((part) => part.messageID));
-    const searchRequest = useReasoningReveal((messageId) => sources.has(messageId));
-    const streamPhaseOf = React.useContext(ShownPartStreamPhaseContext);
     const mixed = tools.some((part) => !isShellTool(part.tool));
-    const activeThought = thoughts.some((part) => {
-        const stream = streamPhaseOf(part.messageID);
-        return part.time?.end === undefined && (stream === 'streaming' || stream === 'cooldown');
-    });
-    const active = activeThought || tools.some((part) => {
+    const active = tools.some((part) => {
         const status = reported.get(part.id)?.status ?? part.state.status;
         return status === 'pending' || status === 'running';
     });
@@ -136,20 +128,20 @@ export const CommandActivityGroup: React.FC<CommandActivityGroupProps> = ({
         return status ? status === 'failed' : part.state.status === 'error';
     });
     const activityLabel = mixed ? describeActivity(tools, t) : undefined;
-    const title = activityLabel ?? t('chat.commandTrace.title');
+    const title = activityLabel ?? <CommandExecutionTitle running={active} />;
     // The existing row-expansion set can request an open after a reader folded
     // the block. Only its rising edge creates a new reveal request.
-    const [reveal, setReveal] = React.useState({ id, expanded: isExpanded, searchRequest, request: Number(searchRequest !== 0) });
+    const [reveal, setReveal] = React.useState({ id, expanded: isExpanded, request: 0 });
     let current = reveal;
-    if (reveal.id !== id || reveal.expanded !== isExpanded || reveal.searchRequest !== searchRequest) {
-        const open = (isExpanded && !reveal.expanded) || (searchRequest !== 0 && searchRequest !== reveal.searchRequest);
-        current = { id, expanded: isExpanded, searchRequest, request: reveal.request + Number(open) };
+    if (reveal.id !== id || reveal.expanded !== isExpanded) {
+        current = { id, expanded: isExpanded, request: reveal.id === id ? reveal.request + Number(isExpanded) : 0 };
         setReveal(current);
     }
     return <ReasoningTimelineBlock
         text=""
         blockId={id}
         isStreaming={active}
+        expandWhileStreaming={!mixed || expandWhileStreaming}
         defaultExpanded={isExpanded ? true : undefined}
         revealRequest={current.request}
         keepContentMounted
@@ -163,19 +155,14 @@ export const CommandActivityGroup: React.FC<CommandActivityGroupProps> = ({
             markdownVariant: 'tool', maxHeightClassName: 'max-h-80',
         }}
         renderContent={(expanded, renderOutput) => <div className="space-y-3">
-            {parts.map((part) => {
-                if (part.type === 'tool' && isShellTool(part.tool)) {
+            {tools.map((part) => {
+                if (isShellTool(part.tool)) {
                     return <CommandGroupContext.Provider key={part.id} value={{ expanded, renderOutput: expanded && renderOutput, report }}>
                         <ToolPart part={part} isExpanded={expanded} onToggle={onToggle} isMobile={isMobile}
                             alwaysShowActions={alwaysShowActions} onShowPopup={onShowPopup} animateTailText={animateTailText} />
                     </CommandGroupContext.Provider>;
                 }
                 if (!expanded || !renderOutput) return null;
-                if (part.type === 'reasoning') {
-                    return <div key={part.id} data-chat-source-message-id={part.messageID} data-chat-quote-root="true">
-                        <ReasoningPart part={part} messageId={part.messageID} streamPhase={streamPhaseOf(part.messageID)} />
-                    </div>;
-                }
                 return <ToolActivity key={part.id} part={part} isMobile={isMobile}
                     alwaysShowActions={alwaysShowActions} onShowPopup={onShowPopup} />;
             })}

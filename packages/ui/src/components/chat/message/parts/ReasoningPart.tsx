@@ -17,7 +17,6 @@ import { commitStreamedText } from '../../lib/streamTextCommit';
 import type { StreamPhase } from '../types';
 import { useReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
-import { LiveRowShimmer } from '../../components/LiveRowShimmer';
 
 const TOOL_ROW_TEXT_CLASS = '!text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
 // A row's name is its label: muted, regular weight, icon included. Thinking
@@ -27,14 +26,16 @@ const TOOL_ROW_TEXT_CLASS = '!text-[length:var(--text-meta)] !leading-5 sm:!lead
 const TOOL_ROW_TITLE_CLASS = cn('typography-meta font-normal', TOOL_ROW_TEXT_CLASS);
 const TOOL_ROW_DESCRIPTION_CLASS = cn('typography-meta', TOOL_ROW_TEXT_CLASS);
 
-const cleanReasoningText = (text: string): string => {
+const cleanReasoningText = (text: string, isStreaming: boolean): string => {
     if (isInvisibleText(text)) {
         return '';
     }
 
-    return text
-        .split('\n')
-        .map((line: string) => line.replace(/^>\s?/, '').trimEnd())
+    // Blank lines mark finished paragraphs while a thought is arriving.
+    const unquoted = text.replace(/^>[^\S\r\n]?/gm, '');
+    const visible = isStreaming ? commitStreamedText(unquoted) : unquoted;
+    return visible.split('\n')
+        .map((line) => line.trimEnd())
         .filter((line: string) => !isInvisibleText(line))
         .join('\n')
         .trim();
@@ -155,7 +156,7 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
     reasoningMessageId,
     presentation,
 }) => {
-    const { t, locale } = useI18n();
+    const { t } = useI18n();
     const hasEnded = time?.end !== undefined;
     const canAutoExpand = expandWhileStreaming && isStreaming && !hasEnded;
     const [expansion, setExpansion] = React.useState<ExpansionState>(() => {
@@ -441,11 +442,12 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
                 aria-controls={contentId}
                 aria-label={presentation?.fullTitle ? toggleAriaLabel + ' · ' + presentation.fullTitle : toggleAriaLabel}
                 title={presentation?.fullTitle}
-                className="group/tool relative isolate flex gap-1.5 pe-2 ps-px py-1.5 rounded-xl cursor-pointer items-center"
+                className={cn(
+                    'group/tool flex gap-1.5 pe-2 ps-px py-1.5 rounded-xl cursor-pointer items-center',
+                )}
                 onClick={handleToggle}
                 onKeyDown={handleKeyDown}
             >
-                {isStreaming ? <LiveRowShimmer identity={`${locale}:${blockId}:${presentation?.fullTitle ?? ''}`} /> : null}
                 <div className={cn('flex items-center gap-1.5', presentation ? 'min-w-0 max-w-full' : 'flex-shrink-0')}>
                     <div className="relative h-3.5 w-3.5 flex-shrink-0 cursor-pointer">
                         <div
@@ -559,7 +561,6 @@ const ReasoningPart = React.memo(({
     const expandWhileStreaming = useUIStore((state) => state.expandReasoningWhileStreaming);
     const revealRequest = useReasoningReveal((sourceId) => sourceId === messageId);
     const rawText = part.text || '';
-    const textContent = React.useMemo(() => cleanReasoningText(rawText), [rawText]);
     const time = part.time;
     // Live activity derives from the live stream phase, never from the absence
     // of persisted timing data: cached parts may lack `time.end` even though
@@ -568,13 +569,13 @@ const ReasoningPart = React.memo(({
     const isLiveStreamPhase = streamPhase === 'streaming' || streamPhase === 'cooldown';
     const isStreaming = isLiveStreamPhase && time?.end === undefined;
     const throttledTextRaw = useStreamingTextThrottle({
-        text: textContent,
+        text: rawText,
         isStreaming,
         identityKey: `${messageId}:${part.id ?? 'reasoning'}`,
     });
     // Same block-level reveal as assistant text: a shown reasoning paragraph
     // never mutates in place.
-    const throttledText = isStreaming ? commitStreamedText(throttledTextRaw) : throttledTextRaw;
+    const throttledText = React.useMemo(() => cleanReasoningText(throttledTextRaw, isStreaming), [throttledTextRaw, isStreaming]);
 
     // Show reasoning even if time.end isn't set yet (during streaming).
     // While genuinely streaming, keep the block mounted even before the
