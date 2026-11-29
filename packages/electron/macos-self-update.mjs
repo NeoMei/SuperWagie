@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fsp from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
@@ -13,6 +14,26 @@ import { z } from 'zod';
  * then swap the bundle after the app exits. Everything here is plain file work
  * plus one detached shell script; the caller owns IPC, progress and quitting.
  */
+
+// Electron mounts app.asar as a directory. Cleanup needs the physical file.
+export const removeMacUpdateStaging = (dir) => {
+  const disk = process.getBuiltinModule('original-fs')?.promises ?? fsp;
+  return disk.rm(dir, { recursive: true, force: true });
+};
+
+export const withMacUpdateStaging = async (tempDir, stage) => {
+  const dir = await fsp.mkdtemp(path.join(tempDir, 'superwagie-update-'));
+  try {
+    return { macStagedApp: await stage(dir), macStagingDir: dir };
+  } catch (error) {
+    try {
+      await removeMacUpdateStaging(dir);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], error.message, { cause: error });
+    }
+    throw error;
+  }
+};
 
 export const hashFile = async (file) => {
   const sha256 = crypto.createHash('sha256');
@@ -135,14 +156,20 @@ pid=${Number(pid)}
 {
   echo "[$(date)] waiting for pid $pid"
   while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+  if [ ! -d "$app" ]; then
+    echo "missing bundle before replacement"
+    exit 1
+  fi
   rm -rf "$backup"
-  if [ -e "$app" ] && ! mv "$app" "$backup"; then
+  if ! mv "$app" "$backup"; then
     echo "could not move the current app aside"
     exit 1
   fi
   if "$copy" "$staged" "$app"; then
     /usr/bin/xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
-    rm -rf "$backup"
+    rm -rf "$backup" "$staged"
+    rm -f "$0"
+    rmdir "$(dirname "$staged")" "$(dirname "$0")" 2>/dev/null || true
     echo "installed"
     "$open" "$app"
   else
@@ -158,6 +185,7 @@ pid=${Number(pid)}
 export const launchSwap = async ({ scriptPath, shebang = '/bin/sh' }) => {
   await fsp.chmod(scriptPath, 0o755);
   const child = spawn(shebang, [scriptPath], { detached: true, stdio: 'ignore' });
+  await once(child, 'spawn');
   child.unref();
   return child.pid;
 };

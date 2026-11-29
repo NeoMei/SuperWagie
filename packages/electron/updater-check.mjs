@@ -59,7 +59,7 @@ export const markDesktopUpdateDownloaded = (pendingUpdate, info) => {
 
 // Both installers share this lock. A check may change the offer while a
 // download runs, but only its captured version can become ready.
-export const runDesktopUpdateDownload = async ({ state, download }) => {
+export const runDesktopUpdateDownload = async ({ state, download, discard }) => {
   const pending = state.pendingUpdate;
   if (!pending) throw new Error('No pending update');
   if (state.updateDownloadPromise) {
@@ -74,6 +74,8 @@ export const runDesktopUpdateDownload = async ({ state, download }) => {
     const payload = await download(pending);
     if (state.pendingUpdate?.version === pending.version) {
       Object.assign(state.pendingUpdate, payload, { downloaded: true });
+    } else if (discard) {
+      await discard(payload);
     }
   })();
   try {
@@ -94,7 +96,7 @@ export const downloadPendingDesktopUpdate = ({ autoUpdater, state }) => runDeskt
 });
 
 export const pendingMacDesktopUpdate = (pending, result) => {
-  if (!result.available) return null;
+  if (!result.available || result.installBlocked === 'manual-install') return null;
   const offer = {
     version: result.version,
     zipUrl: result.zipUrl,
@@ -182,6 +184,7 @@ export const fetchDesktopUpdateNotes = async ({ version, fetchImpl = fetch }) =>
  */
 export const checkForMacUpdate = async ({
   architecture = process.arch,
+  installedBundlePresent = true,
   currentVersion,
   pendingUpdate = null,
   compareVersions,
@@ -236,6 +239,7 @@ export const checkForMacUpdate = async ({
   if (!SEMVER_RE.test(version)) throw new Error('E_UPDATE:feedInvalid:');
 
   const available = compareVersions(version, currentVersion) > 0;
+  const zip = available && installedBundlePresent ? parsed.data.mac.zip : null;
   return {
     available,
     upToDate: !available,
@@ -245,11 +249,9 @@ export const checkForMacUpdate = async ({
     date: parsed.data.publishedAt ?? null,
     releaseUrl: `${releaseBaseUrl}${version}`,
     downloadUrl: available ? downloadUrl : null,
-    zipUrl: available ? parsed.data.mac.zip?.url ?? null : null,
-    zipSha256: available ? parsed.data.mac.zip?.sha256 ?? null : null,
-    zipSize: available ? parsed.data.mac.zip?.size ?? null : null,
-    // A release without a ZIP can only be installed by hand, the way it was
-    // downloaded: the DMG stays the action then.
-    installBlocked: available && !parsed.data.mac.zip ? 'manual-install' : undefined,
+    zipUrl: zip?.url ?? null,
+    zipSha256: zip?.sha256 ?? null,
+    zipSize: zip?.size ?? null,
+    installBlocked: available && !zip ? 'manual-install' : undefined,
   };
 };
