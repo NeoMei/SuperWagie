@@ -77,7 +77,7 @@ describe('buildTimelineRows', () => {
         expect(rows[1]?.kind === 'turn-message' && rows[1].messageAliases).toEqual(['continuation']);
     });
 
-    test('locates a grouped thought at its actual row while retaining its source answer row', () => {
+    test('keeps a thought on its source answer row after a lookup', () => {
         const thought: Part = { type: 'reasoning', id: 'thought', messageID: 'answer', sessionID: 'session', text: 'Checked it', time: { start: 1, end: 2 } };
         const entry = turnEntry([
             assistant('work', [readPart], 'tool-calls'),
@@ -85,9 +85,8 @@ describe('buildTimelineRows', () => {
         ]);
         const rows = buildTimelineRows([entry], summary, []);
         expect(rows.map((row) => row.key)).toEqual(['turn:user', 'step:work', 'step:answer']);
-        expect(rows[1]?.kind === 'turn-message' && rows[1].reasoningSources).toEqual(['answer']);
-        const plain = buildTimelineRows([entry], { ...summary, collapsibleThinkingBlocks: false }, rows);
-        expect(plain[1]?.kind === 'turn-message' && plain[1].reasoningSources).toBeUndefined();
+        expect(rows[1]?.kind === 'turn-message' && rows[1].messageAliases).toBeUndefined();
+        expect(rows[2]?.kind === 'turn-message' && rows[2].messageId).toBe('answer');
     });
 
     test('keeps a continuation message that also owns an error or the final footer', () => {

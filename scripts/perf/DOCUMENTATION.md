@@ -453,18 +453,17 @@ layouts, 2.68% main-thread busy and 11.88% total Chrome CPU. It has played
 this masked effect in a headed app fixture; a fresh headed header capture was
 not taken for the fixed-period mask.
 
-`activity-header-static` and `activity-header-shimmer` reproduce the live
-disclosure header and its full-width highlight. The highlight translates a
-gradient beneath the row content. One headless run with eight rows drew
-60 frames/sec with 0.5 style recalculations/sec and zero layouts. The static
-run drew zero frames. The stop coin variant measures one composited rim
-rotation over a still base. The isolated `background-position` and
-`mask-position` variants remain available for property comparisons.
-
-The app starts the shimmer after the visible label holds for a second. It
-stops on a label change, settled status, hidden page, minimized or tray-hidden
-native window, offscreen row, paused clock, inert subtree or reduced-motion
-preference. The floating status chip also stops for permission waits and retries.
+`activity-header-static` and `activity-header-shimmer` reproduce the folded
+Activity header's font sizes, semantic colors, truncated command and masked
+white text layer with the fixed period and graded peak. The stop coin variant
+measures one composited rim rotation over a still base. The isolated
+`background-position` and `mask-position` property fixtures sweep left to right;
+the latter animates the same property the header masks.
+`lib/infiniteAnimations.test.ts` checks that the fixture keeps the app's
+gradient stops. The app mounts the shimmer only after the whole
+header has held still for one second and removes it on a text change, settled
+turn, permission wait, hidden page, minimized or tray-hidden native window,
+offscreen header, paused clock, inert subtree or reduced-motion preference.
 
 The working row's provider mark is the same kind of bounded exception: it
 breathes one composited `opacity` transition only while the current turn works

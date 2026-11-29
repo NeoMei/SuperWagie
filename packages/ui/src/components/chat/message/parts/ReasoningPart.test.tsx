@@ -315,7 +315,8 @@ describe('ReasoningPart streaming gating (issue #2020)', () => {
     expect(markup).toContain(SHORT_REASONING);
   });
 
-  // The setting reaches the disclosure as `expandWhileStreaming`.
+  // The setting reaches the block as `expandWhileStreaming`; server rendering
+  // reads the store's initial state, so the opted-in path renders the block.
   const renderExpandingWhileStreaming = (): string => renderToStaticMarkup(
     <TestProviders>
       <ReasoningTimelineBlock
@@ -328,11 +329,14 @@ describe('ReasoningPart streaming gating (issue #2020)', () => {
     </TestProviders>,
   );
 
-  test('live in-progress reasoning opens by default', () => {
+  test('live in-progress reasoning renders as streaming, folded to its header by default', () => {
+    // Genuinely live: the message-level stream phase reports streaming and the
+    // part has not ended. The header shows the busy indicator; the body stays
+    // folded so its closing at the end does not move the chat.
     const markup = renderPart(makeReasoningPart({ start: 1_000 }), 'streaming');
 
     expect(markup).toContain(BUSY_INDICATOR);
-    expect(markup).toContain('aria-expanded="true"');
+    expect(markup).toContain('aria-expanded="false"');
   });
 
   test('live in-progress reasoning opens while it streams when the setting asks for it', () => {
@@ -569,7 +573,7 @@ describe('upstream reasoning boundaries', () => {
     const dom = installDomStub();
     const root = createRoot(dom.container);
     const first = reasoningSource('settled-source', 'Completed thought');
-    const second = reasoningSource('live-source', 'Current thought', false);
+    const second = reasoningSource('live-source', '> First paragraph.\n>\n> Current thought', false);
     const previousExpansion = useUIStore.getState().expandReasoningWhileStreaming;
     useUIStore.setState({ expandReasoningWhileStreaming: true });
     try {
@@ -580,6 +584,8 @@ describe('upstream reasoning boundaries', () => {
       const blocks = dom.container.querySelectorAll('[data-reasoning-block-id]');
       expect(blocks[0].querySelector('[role="button"]')?.getAttribute('aria-expanded')).toBe('false');
       expect(blocks[1].querySelector('[role="button"]')?.getAttribute('aria-expanded')).toBe('true');
+      expect(blocks[1].textContent).toContain('First paragraph.');
+      expect(blocks[1].textContent).not.toContain('Current thought');
       const completed = reasoningSource('live-source', 'Current thought completed');
       await act(async () => root.render(<TestProviders>
         <ReasoningPart part={first.part} messageId={first.message.info.id} streamPhase="completed" />
