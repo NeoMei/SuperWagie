@@ -15,7 +15,7 @@ for (const [name, value] of Object.entries({ window: browser, document: browser.
 const signedIn = {
   status: 'signed-in', user: { id: 'actor-a', name: 'Alice', email: 'alice@example.test' },
   accounts: [{ id: 'team-a', kind: 'team', name: 'Team A', role: 'member' }], accountId: 'team-a', expiresAt: '2026-10-24T15:00:00Z',
-  membership: [{ id: 'sub-a', product_id: 'superwagie', status: 'active', paid_through: '2026-11-24T00:00:00Z', offer: { name: 'Fixture plan' } }],
+  membership: [{ id: 'sub-a', product_id: 'superwagie', status: 'active', paid_through: new Date(Date.now() + 30 * 86_400_000).toISOString(), offer: { name: 'Fixture plan' } }],
   credits: { available: '9007199254740993', reserved: '7' }, consoleUrl: 'http://localhost:8088/?account=team-a', modelService: 'unavailable',
 };
 const profile = { id: 'actor-a', username: 'alice', displayName: 'Alice', email: 'alice@example.test', avatarAvailable: false, version: '1' };
@@ -147,7 +147,7 @@ const fetchFixture = spyOn(globalThis, 'fetch').mockImplementation(async (input,
     const [product, ...others] = productWallet.products;
     return Response.json({ ...productWallet, products: [{ ...product, subscription_renewal: { ...product.subscription_renewal, enabled: true, version: 7 } }, ...others] });
   }
-  if (path.endsWith('/api/platform-account/commerce?summary=1') && useProductWallet) return Response.json({ ...commerce, productCreditWallet: true, productWallet, wallets: [{ productId: '', asset: 'CNY/6', amount: '13200000' }] });
+  if (path.endsWith('/api/platform-account/commerce?summary=1') && useProductWallet) return Response.json({ ...commerce, productCreditWallet: true, productWallet, wallets: [{ productId: '', asset: 'CNY/6', amount: productWallet.cash.available }] });
   if (path.endsWith('/api/platform-account/commerce?summary=1')) { if (failCommerceAfterPurchase && purchaseRequests) return Response.json({ error: 'service_unavailable' }, { status: 503 }); return Response.json(financialAccess ? commerce : { ...commerce, financialAccess: false, role: 'member', wallets: null, orders: null, intents: [], payments: { mode: 'unconfigured', canPurchase: false } }); }
   if (path.endsWith('/api/platform-account/usage/team-a/summary')) return usageStatus === 200
     ? Response.json(nativeOverride ?? (nativeScenario ? { ...nativeRequestSummary, visibility: 'account' } : { ...usageSummary, usage_coverage: legacyCoverageUnknown ? undefined : usageSummary.usage_coverage })) : Response.json({ error: 'forbidden' }, { status: usageStatus });
@@ -156,9 +156,7 @@ const fetchFixture = spyOn(globalThis, 'fetch').mockImplementation(async (input,
     days: Array.from({ length: 365 }, (_, index) => ({ date: new Date(Date.parse('2025-11-09T00:00:00Z') + index * 86_400_000).toISOString().slice(0, 10), calls: index === 364 ? '3' : '0' })),
     total: '3', complete: true, unknownTime: '0',
   }) : Response.json({ error: 'forbidden' }, { status: usageStatus });
-  if (path.endsWith('/api/platform-account/usage/team-a/calls')) return Response.json({
-    has_more: false, items: [{ call_id: 'call-a', model: 'Central model', status: 'SETTLED', created_at: null, asset: 'CREDIT/6' }],
-  });
+  if (path.endsWith('/api/platform-account/usage/team-a/calls')) return Response.json({ error: 'service_unavailable' }, { status: 503 });
   if (path.includes('/api/platform-account/usage/team-a/llmrouter/')) {
     nativeReportRequests++;
     return Response.json({ error: 'unexpected_native_report' }, { status: 403 });
@@ -206,11 +204,11 @@ const render = async (vscode = false, initialTab: 'billing' | 'profile' | 'usage
   await act(async () => root.render(<RuntimeAPIContext.Provider value={{ ...apis, runtime: { ...apis.runtime, isVSCode: vscode } }}><I18nProvider>{showFundingNotice ? <ManagedModelFundingNotice /> : <PlatformAccountPage />}</I18nProvider></RuntimeAPIContext.Provider>));
   if (!vscode && host.querySelector('[data-platform-account-tab]')) await tab(initialTab === 'usage' ? 'Consumption records' : initialTab === 'profile' ? 'Personal details' : 'Membership and usage');
 };
-afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); profileFail = false; profile.displayName = 'Alice'; profile.avatarAvailable = false; profileWrites.length = 0; passwordWrites.length = 0; avatarWrites = 0; identityUser = null; failed = false; readCount = 0; logoutCount = 0; reconcileCount = 0; modelEnabled = false; modelRecoveryAvailable = false; mediaHistory = false; mediaHistoryRequests = 0; unboundTask = false; scopeRestart = false; taskState.calls[0].status = 'UNKNOWN'; signedIn.credits.available = '9007199254740993'; authSignedOut = false; registrationUnknown = true; registrationPasswordRequired = false; lostRegistrationResponse = false; registrationLimited = false; expiredAccount = false; lostLogoutResponse = false; financialAccess = false; useProductWallet = false; renewalWrites.length = 0; lostRechargeResponse = false; passwordRequests = 0; passwordLoginFailed = false; rechargeRequests = 0; settlementRequests = 0; purchaseRequests = 0; registrationBodies.length = 0; rechargeKeys.length = 0; rechargeProducts.length = 0; nextAccountResponse = null; nextPasswordResponse = null; rechargeResponseGate = null; usageStatus = 200; nativeReportRequests = 0; nativeScenario = false; legacyCoverageUnknown = false; nativeOverride = null; purchaseFailure = null; failCommerceAfterPurchase = false; if (commerce.offers?.[0]) delete commerce.offers[0].salesReadiness; commerce.intents = []; commerce.orders = []; if (commerce.offers) commerce.offers = commerce.offers.filter((offer) => offer.id === 'addon-a'); if (commerce.wallets) commerce.wallets = commerce.wallets.filter((wallet) => wallet.productId); if (commerce.wallets?.[1]) commerce.wallets[1].amount = '0'; localStorage.clear(); useSessionUIStore.setState({ currentSessionId: null }); });
+afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); profileFail = false; profile.displayName = 'Alice'; profile.avatarAvailable = false; profileWrites.length = 0; passwordWrites.length = 0; avatarWrites = 0; identityUser = null; failed = false; readCount = 0; logoutCount = 0; reconcileCount = 0; modelEnabled = false; modelRecoveryAvailable = false; mediaHistory = false; mediaHistoryRequests = 0; unboundTask = false; scopeRestart = false; taskState.calls[0].status = 'UNKNOWN'; signedIn.credits.available = '9007199254740993'; authSignedOut = false; registrationUnknown = true; registrationPasswordRequired = false; lostRegistrationResponse = false; registrationLimited = false; expiredAccount = false; lostLogoutResponse = false; financialAccess = false; commerce.payments.mode = 'external'; useProductWallet = false; renewalWrites.length = 0; lostRechargeResponse = false; passwordRequests = 0; passwordLoginFailed = false; rechargeRequests = 0; settlementRequests = 0; purchaseRequests = 0; registrationBodies.length = 0; rechargeKeys.length = 0; rechargeProducts.length = 0; nextAccountResponse = null; nextPasswordResponse = null; rechargeResponseGate = null; usageStatus = 200; nativeReportRequests = 0; nativeScenario = false; legacyCoverageUnknown = false; nativeOverride = null; purchaseFailure = null; failCommerceAfterPurchase = false; if (commerce.offers?.[0]) delete commerce.offers[0].salesReadiness; commerce.intents = []; commerce.orders = []; if (commerce.offers) commerce.offers = commerce.offers.filter((offer) => offer.id === 'addon-a'); if (commerce.wallets) commerce.wallets = commerce.wallets.filter((wallet) => wallet.productId); if (commerce.wallets?.[1]) commerce.wallets[1].amount = '0'; localStorage.clear(); useSessionUIStore.setState({ currentSessionId: null }); });
 afterAll(async () => { fetchFixture.mockRestore(); await browser.happyDOM.close(); for (const [name, descriptor] of savedGlobals) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name); } });
 
 const button = (text: string) => {
-  const found = [...host.querySelectorAll('button')].find((item) => item.textContent === text);
+  const found = [...host.querySelectorAll('button')].find((item) => item.textContent === text || item.getAttribute('aria-label') === text);
   if (!found) throw new Error(`Missing button ${text}`);
   return found;
 };
@@ -218,6 +216,17 @@ const tab = async (text: string) => {
   const found = [...host.querySelectorAll<HTMLButtonElement>('[data-platform-account-tab]')].find((item) => item.textContent?.includes(text));
   if (!found) throw new Error(`Missing tab ${text}`);
   await act(async () => found.click());
+};
+const tabContent = () => {
+  const id = host.querySelector('[data-platform-account-tab][aria-current="page"]')?.getAttribute('aria-controls');
+  if (!id) throw new Error('Missing active account tab');
+  const content = document.getElementById(id);
+  if (!content) throw new Error('Missing account tab content');
+  return content;
+};
+const signOut = async () => {
+  await tab('Personal details');
+  await act(async () => button('Sign out').click());
 };
 const fill = async (id: string, value: string, scope: ParentNode = host) => {
   if (id === 'unihub-recharge-amount' && !scope.querySelector('#unihub-recharge-amount')) await act(async () => preparePlatformAccountTarget('platform-account.recharge'));
@@ -232,7 +241,7 @@ const submit = async (scope: ParentNode = host) => {
 };
 const chooseOffer = async (name = 'Buy extra credits') => {
   if (name === 'Buy extra credits') await act(async () => button('Buy extra credits').click());
-  const option = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((item) => item.getAttribute('aria-label') === name);
+  const option = [...host.querySelectorAll<HTMLButtonElement>('[data-platform-offer]')].find((item) => item.getAttribute('aria-label') === name);
   if (!option) throw new Error(`Missing offer option ${name}`);
   await act(async () => option.click());
 };
@@ -246,7 +255,7 @@ describe('PlatformAccountPage', () => {
     }));
     commerce.offers?.push({ id: 'new-monthly-plan', productId: 'superwagie', name: 'Standard', accountKind: 'both', kind: 'membership', period: 'month', price: '99000000', monthlyCredit: '4000000000', validityMonths: 1, rank: 1, sandbox: false });
     await render();
-    const offer = () => host.querySelector('[role="radio"][aria-label="Standard"]');
+    const offer = () => host.querySelector('[data-platform-offer][aria-label="Standard"]');
     expect(offer()).not.toBeNull();
     await act(async () => button('Close').click());
     expect(offer()).toBeNull();
@@ -323,7 +332,7 @@ describe('PlatformAccountPage', () => {
     expect(/UniHub|LLMRouter/i.test(host.textContent ?? '')).toBe(false);
     await tab('Orders');
     expect(host.textContent).toContain('Requests and purchase orders');
-    expect(host.textContent).not.toContain('Fixture plan');
+    expect(tabContent().textContent).not.toContain('Fixture plan');
     await tab('Membership and usage');
     expect(host.textContent).toContain('Fixture plan');
     expect(rechargeRequests).toBe(0);
@@ -332,8 +341,8 @@ describe('PlatformAccountPage', () => {
   test('renders native request billing without fabricating recorded token zero', async () => {
     useI18nStore.getState().setLocale('en'); nativeScenario = true;
     await render(false, 'usage');
-    expect([...host.querySelectorAll('dl dt')].map((item) => item.textContent)).toEqual(['Credits used', 'Calls', 'Settled calls']);
-    expect([...host.querySelectorAll('dl dd')].map((item) => item.textContent)).toEqual(['0 credits', '1', '1']);
+    expect([...tabContent().querySelectorAll('dl dt')].map((item) => item.textContent)).toEqual(['Credits used', 'Calls', 'Settled calls']);
+    expect([...tabContent().querySelectorAll('dl dd')].map((item) => item.textContent)).toEqual(['0 credits', '1', '1']);
     expect(host.textContent).not.toContain('CNY 0.000073');
     expect(host.textContent).not.toContain('Confirmed refund');
     expect(button('Billing details').getAttribute('aria-expanded')).toBe('false');
@@ -470,16 +479,15 @@ describe('PlatformAccountPage', () => {
     await render(false, 'usage');
     expect(host.textContent).toContain('Could not read this consumption report');
     expect(host.textContent).not.toContain('01 requests');
-    expect(host.textContent).toContain('Central model');
   });
   test('disables only unavailable offers while retaining balances and recovery history', async () => {
     useI18nStore.getState().setLocale('en'); financialAccess = true;
     const offer = commerce.offers?.[0]; if (!offer) throw new Error('Missing fixture offer');
     offer.salesReadiness = { ready: false, reason: 'credit_rates_unavailable' };
     await render(); await act(async () => button('Buy extra credits').click());
-    const option = host.querySelector<HTMLButtonElement>('[role="radio"][aria-label="Buy extra credits"]');
+    const option = host.querySelector<HTMLButtonElement>('[data-platform-offer][aria-label="Buy extra credits"]');
     expect(option?.disabled).toBe(true); expect(host.textContent).toContain('complete its model credit rates');
-    expect(host.textContent).toContain('9007199254.740993');
+    expect(host.textContent).toContain('9007199254');
     expect(purchaseRequests).toBe(0);
   });
   for (const failure of ['intent', 'http', 'uncertain'] as const) test(`handles stale-catalog purchase ${failure} without treating every 409 as definitive`, async () => {
@@ -496,17 +504,18 @@ describe('PlatformAccountPage', () => {
     } else {
       expect(host.textContent).toContain('complete its model credit rates');
       expect(host.textContent).not.toContain('Submit this payment again');
-      expect(host.textContent).toContain('9007199254.740993');
+      expect(host.textContent).toContain('9007199254');
       await tab('Orders');
       expect(host.textContent).toContain('Buy extra credits');
       expect(host.textContent).toContain('CNY 1.00');
       expect(host.textContent).toContain('Payment: Paid · Fulfillment: Fulfilled');
     }
   });
-  test('keeps account call history visible when its summary fails and omits other product reports', async () => {
+  test('loads and refreshes the SuperWagie summary without requesting recent calls', async () => {
     useI18nStore.getState().setLocale('en'); usageStatus = 403;
+    const firstRead = fetchFixture.mock.calls.length;
     await render(false, 'usage');
-    expect(host.textContent).toContain('Central model');
+    expect(host.textContent).not.toContain('Recent SuperWagie calls');
     expect(host.textContent).toContain('do not have permission');
     expect(host.textContent).not.toContain('9007199254740993');
     expect(host.textContent).not.toContain('Native Router model');
@@ -518,12 +527,17 @@ describe('PlatformAccountPage', () => {
     expect(button('Measurement details').getAttribute('aria-expanded')).toBe('false');
     await act(async () => button('Measurement details').click());
     expect(host.textContent).toContain('9007199254740993');
-    expect([...host.querySelectorAll('dl dt')].map((item) => item.textContent)).toEqual(['Credits used', 'Calls', 'Settled calls']);
-    expect([...host.querySelectorAll('dl dd')].map((item) => item.textContent)).toEqual(['Unavailable', '3', '2']);
+    expect([...tabContent().querySelectorAll('dl dt')].map((item) => item.textContent)).toEqual(['Credits used', 'Calls', 'Settled calls']);
+    expect([...tabContent().querySelectorAll('dl dd')].map((item) => item.textContent)).toEqual(['Unavailable', '3', '2']);
     expect(host.textContent).not.toContain('CNY 0.000081');
     expect(host.textContent).not.toContain('0.000017 credits');
     expect([...host.querySelectorAll('button')].some((item) => item.textContent === 'Billing details')).toBe(false);
     expect(host.textContent).toContain('still incomplete');
+    expect(host.textContent).not.toContain('Recent SuperWagie calls');
+    expect(host.textContent).not.toContain('Could not read this consumption report');
+    const usageReads = fetchFixture.mock.calls.slice(firstRead).map(([path]) => String(path));
+    expect(usageReads.some((path) => path.endsWith('/usage/team-a/activity'))).toBe(true);
+    expect(usageReads.some((path) => path.endsWith('/usage/team-a/calls'))).toBe(false);
     expect(nativeReportRequests).toBe(0);
     expect(/UniHub|LLMRouter/i.test(host.textContent ?? '')).toBe(false);
   });
@@ -659,7 +673,7 @@ describe('PlatformAccountPage', () => {
     switchRuntimeEndpoint({ apiBaseUrl: 'http://remembered-runtime.test', runtimeKey: 'test-remembered-runtime' });
     await render();
     await fill('unihub-username', ' alice@example.test '); await fill('unihub-password', 'SyntheticPassword9!'); await submit();
-    await act(async () => button('Sign out').click());
+    await signOut();
     expect(host.querySelector<HTMLInputElement>('#unihub-username')?.value).toBe('alice@example.test');
     expect(host.querySelector<HTMLInputElement>('#unihub-password')?.value).toBe('');
     await act(async () => root.unmount()); host.remove(); await render();
@@ -674,7 +688,7 @@ describe('PlatformAccountPage', () => {
     switchRuntimeEndpoint({ apiBaseUrl: 'http://failed-login-runtime.test', runtimeKey: 'test-failed-login-runtime' });
     await render();
     await fill('unihub-username', 'alice'); await fill('unihub-password', 'SyntheticPassword9!'); await submit();
-    await act(async () => button('Sign out').click());
+    await signOut();
     passwordLoginFailed = true;
     await fill('unihub-username', 'mistyped-account'); await fill('unihub-password', 'WrongSyntheticPassword9!'); await submit();
     expect(host.querySelector<HTMLInputElement>('#unihub-password')?.value).toBe('');
@@ -687,13 +701,13 @@ describe('PlatformAccountPage', () => {
     switchRuntimeEndpoint({ apiBaseUrl: 'http://username-a.test', runtimeKey: 'test-username-a' });
     await render();
     await fill('unihub-username', 'alice'); await fill('unihub-password', 'SyntheticPassword9!'); await submit();
-    await act(async () => button('Sign out').click());
+    await signOut();
     await fill('unihub-password', 'UnsubmittedPassword9!');
     await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'http://username-b.test', runtimeKey: 'test-username-b' }));
     expect(host.querySelector<HTMLInputElement>('#unihub-username')?.value).toBe('');
     expect(host.querySelector<HTMLInputElement>('#unihub-password')?.value).toBe('');
     await fill('unihub-username', 'bob'); await fill('unihub-password', 'SyntheticPassword9!'); await submit();
-    await act(async () => button('Sign out').click());
+    await signOut();
     await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'http://username-a.test', runtimeKey: 'test-username-a' }));
     expect(host.querySelector<HTMLInputElement>('#unihub-username')?.value).toBe('alice');
     expect(host.querySelector<HTMLInputElement>('#unihub-password')?.value).toBe('');
@@ -720,7 +734,7 @@ describe('PlatformAccountPage', () => {
     await render();
     expect(host.querySelector<HTMLInputElement>('#unihub-username')?.value).toBe('');
     await fill('unihub-username', 'alice'); await fill('unihub-password', 'SyntheticPassword9!'); await submit();
-    await act(async () => button('Sign out').click());
+    await signOut();
     expect(host.querySelector<HTMLInputElement>('#unihub-username')?.value).toBe('alice');
   });
   test('discards a successful login response from a previous runtime', async () => {
@@ -737,12 +751,23 @@ describe('PlatformAccountPage', () => {
     await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'http://late-login-a.test', runtimeKey: 'test-late-login-a' }));
     expect(host.querySelector<HTMLInputElement>('#unihub-username')?.value).toBe('');
   });
+  test('does not use a previous identity’s payer or membership', async () => {
+    useI18nStore.getState().setLocale('en');
+    identityUser = { id: 'actor-b', name: 'Bob', email: 'bob@example.test' };
+    await render();
+    expect(host.querySelector('[data-platform-account-name]')?.textContent).toBe('Bob');
+    expect(host.querySelector('[aria-label="Billing account"]')).toBeNull();
+    expect(host.textContent).not.toContain('Fixture plan');
+    await tab('Personal details');
+    expect(host.querySelector('#unihub-profile-username')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not read');
+  });
   test('shows personal details while a financial account read fails', async () => {
     useI18nStore.getState().setLocale('en'); failed = true; await render(false, 'profile');
     expect(host.querySelector('#unihub-profile-username')?.textContent).toBe('alice');
     expect(host.querySelector('input#unihub-profile-username')).toBeNull();
     expect(host.querySelector('#unihub-new-password')).not.toBeNull();
-    expect(host.textContent).not.toContain('9007199254.740993');
+    expect(host.textContent).not.toContain('9007199254');
   });
   test('updates only the display name while the login username stays fixed', async () => {
     useI18nStore.getState().setLocale('en'); await render(false, 'profile');
@@ -773,7 +798,7 @@ describe('PlatformAccountPage', () => {
     expect(host.textContent).toContain('new passwords do not match');
     for (const id of ['unihub-current-password', 'unihub-new-password', 'unihub-confirm-password']) expect(host.querySelector<HTMLInputElement>(`#${id}`)?.value).toBe('');
   });
-  test('sends the current and new password once and clears credential inputs', async () => {
+  test('sends the current and new password once and returns to sign-in', async () => {
     useI18nStore.getState().setLocale('en'); await render(false, 'profile');
     await fill('unihub-current-password', 'OriginalPassword123');
     await fill('unihub-new-password', 'DifferentPassword123');
@@ -781,7 +806,9 @@ describe('PlatformAccountPage', () => {
     const form = host.querySelector('#unihub-new-password')?.closest('form');
     await act(async () => form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(passwordWrites).toEqual([{ currentPassword: 'OriginalPassword123', newPassword: 'DifferentPassword123' }]);
-    for (const id of ['unihub-current-password', 'unihub-new-password', 'unihub-confirm-password']) expect(host.querySelector<HTMLInputElement>(`#${id}`)?.value).toBe('');
+    expect(host.querySelector('#unihub-new-password')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('#unihub-password')?.value).toBe('');
+    expect(host.textContent).toContain('Sign in');
   });
   test('rejects oversized or non-image avatars before an upload request', async () => {
     useI18nStore.getState().setLocale('en'); await render(false, 'profile');
@@ -809,11 +836,11 @@ describe('PlatformAccountPage', () => {
       const objectURL = image?.src;
       await tab('Membership and usage');
       expect(revoke.mock.calls.some(([value]) => value === objectURL)).toBe(true);
-      const portrait = host.querySelector<HTMLImageElement>('aside img[alt="Avatar"]');
+      const portrait = host.querySelector<HTMLImageElement>('[data-platform-account-identity] img[alt="Avatar"]');
       expect(portrait?.src.startsWith('blob:')).toBe(true);
       const portraitURL = portrait?.src;
       expect(revoke.mock.calls.some(([value]) => value === portraitURL)).toBe(false);
-      await act(async () => button('Sign out').click());
+      await signOut();
       expect(revoke.mock.calls.some(([value]) => value === portraitURL)).toBe(true);
     } finally { revoke.mockRestore(); }
   });
@@ -843,11 +870,10 @@ describe('PlatformAccountPage', () => {
 
   test('renders membership and integer credit units and signs out independently', async () => {
     useI18nStore.getState().setLocale('en'); await render();
-    expect(host.textContent).toContain('Alice'); expect(host.textContent).toContain('Fixture plan'); expect(host.textContent).toContain('9007199254.740993');
+    expect(host.textContent).toContain('Alice'); expect(host.textContent).toContain('Fixture plan'); expect(host.textContent).toContain('9007199254');
     expect(host.querySelector('[data-settings-item="platform-account.account"]')).not.toBeNull();
-    const logout = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Sign out');
-    expect(logout).toBeDefined(); await act(async () => logout?.click());
-    expect(logoutCount).toBe(1); expect(host.textContent).not.toContain('9007199254.740993'); expect(host.textContent).toContain('Sign in');
+    await signOut();
+    expect(logoutCount).toBe(1); expect(host.textContent).not.toContain('9007199254'); expect(host.textContent).toContain('Sign in');
   });
   test('shows a signed-in identity label when session details are empty and the profile is unavailable', async () => {
     useI18nStore.getState().setLocale('en');
@@ -856,27 +882,44 @@ describe('PlatformAccountPage', () => {
     nextAccountResponse = Promise.resolve(Response.json({ ...signedIn, user: identityUser }));
     await render();
     expect(host.querySelector('[data-settings-item="platform-account.login"]')?.textContent).toContain('Signed in');
+    await tab('Personal details');
     expect(button('Sign out')).toBeDefined();
   });
   test('clears prior account data after a failed refresh', async () => {
     useI18nStore.getState().setLocale('en'); await render(); failed = true;
-    const refresh = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Refresh');
-    await act(async () => refresh?.click());
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not read'); expect(host.textContent).not.toContain('9007199254.740993');
+    await act(async () => button('Refresh account').click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not read'); expect(host.textContent).not.toContain('9007199254');
   });
   test('recovers from a lost logout request without reporting that the account is signed out', async () => {
     useI18nStore.getState().setLocale('en'); await render(); lostLogoutResponse = true;
-    await act(async () => button('Sign out').click());
+    await signOut();
     expect(host.textContent).not.toContain('Alice'); expect(host.querySelector('[data-settings-item="platform-account.login"]')?.textContent).toContain('Could not read');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not read');
     await act(async () => button('Refresh').click()); expect(host.textContent).toContain('Alice');
-    await act(async () => button('Sign out').click()); expect(host.textContent).toContain('Sign in'); expect(logoutCount).toBe(1);
+    await signOut(); expect(host.textContent).toContain('Sign in'); expect(logoutCount).toBe(1);
   });
   test('formats CREDIT/6 exactly and renders the selected account name and kind', async () => {
     useI18nStore.getState().setLocale('en'); signedIn.credits.available = '2999920'; await render();
-    expect(host.textContent).toContain('2.99992'); expect(host.textContent).not.toContain('0.000007');
+    expect(tabContent().querySelector('dl dd')?.textContent).toBe('2');
+    expect(host.querySelector('[data-platform-account-summary] dd')?.textContent).toBe('2');
+    expect(host.textContent).not.toContain('0.000007');
     const picker = host.querySelector('[aria-label="Billing account"]');
     expect(picker?.textContent).toContain('Team A'); expect(picker?.textContent).toContain('Team'); expect(picker?.textContent).not.toContain('team-a');
+  });
+  test('keeps the confirmed expiry and zero spendable credits in the sidebar for an expired membership', async () => {
+    useI18nStore.getState().setLocale('en');
+    const paidThrough = '2025-01-01T16:30:00Z';
+    nextAccountResponse = Promise.resolve(Response.json({
+      ...signedIn,
+      productCreditWallet: true,
+      credits: { ...signedIn.credits, available: '0', activeMembership: false, membershipPaidThrough: paidThrough },
+    }));
+    await render(false, 'profile');
+    const summary = host.querySelector('[data-platform-account-summary]');
+    expect(summary?.querySelector('dd')?.textContent).toBe('0');
+    expect(summary?.textContent).toContain('Expired');
+    expect(summary?.querySelector('time')?.dateTime).toBe(paidThrough);
+    expect(summary?.querySelector('time')?.textContent).toBe('Paid through 1/2/2025');
   });
   test('shows enabled model status and reconciles an unknown call without model generation', async () => {
     useI18nStore.getState().setLocale('en'); modelEnabled = true; useSessionUIStore.setState({ currentSessionId: 'ses-platform' }); await render(false, 'usage');
@@ -885,10 +928,10 @@ describe('PlatformAccountPage', () => {
     const reconcile = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Check settlement status');
     expect(reconcile).toBeDefined(); await act(async () => reconcile?.click());
     expect(reconcileCount).toBe(1); expect(host.textContent).toContain('Settled'); expect(host.textContent).not.toContain('Outcome unknown');
-    expect(host.textContent).toContain('0.08 credits');
+    expect(host.textContent).toContain('0 credits');
     expect(host.textContent).toContain('CNY 1.25');
     expect(host.textContent).toContain('33 quota units');
-    expect(host.textContent).toContain('See consumption records for the billing amount.');
+    expect(host.textContent).toContain('The original billing unit is unavailable.');
     expect(host.textContent).not.toContain('{points}');
   });
   test('keeps an existing task visible and reconcilable while new model calls are unavailable', async () => {
@@ -1038,7 +1081,7 @@ describe('PlatformAccountPage', () => {
   });
   test('keeps financial controls restricted while members can read credits', async () => {
     useI18nStore.getState().setLocale('en'); await render();
-    expect(host.textContent).toContain('billing administrator'); expect(host.textContent).toContain('9007199254.740993');
+    expect(host.textContent).toContain('billing administrator'); expect(host.textContent).toContain('9007199254');
     expect(host.querySelector('#unihub-recharge-amount')).toBeNull(); expect(rechargeRequests).toBe(0); expect(settlementRequests).toBe(0);
   });
   test('shows authoritative refunded and unknown membership states even with a future paid-through date', async () => {
@@ -1054,36 +1097,84 @@ describe('PlatformAccountPage', () => {
       await act(async () => { useI18nStore.getState().setLocale('zh-CN'); await import('@/lib/i18n/messages/zh-CN'); });
       expect(host.textContent).toContain('已退款');
       membership.status = 'future_membership_state';
-      await act(async () => button('刷新').click());
+      await act(async () => button('刷新账户').click());
       expect(host.textContent).toContain('状态：future_membership_state');
       expect(host.textContent).not.toContain(' · 生效中');
       expect(rechargeRequests).toBe(0); expect(purchaseRequests).toBe(0);
     } finally { Object.assign(membership, original); }
   });
 
-  test('browses one buying task at a time with a named payer and no financial command', async () => {
-    useI18nStore.getState().setLocale('en'); financialAccess = true; await render();
+  test('shows the payer on the balance payment screen and waits for an explicit debit', async () => {
+    useI18nStore.getState().setLocale('en'); financialAccess = true; commerce.payments.mode = 'unconfigured';
+    if (commerce.wallets?.[1]) commerce.wallets[1].amount = '10000000';
+    await render();
     expect(host.querySelector('#unihub-recharge-amount')).toBeNull();
     expect(host.textContent).not.toContain('Confirm purchase');
     expect(host.textContent).not.toContain('Session expires');
     await chooseOffer();
-    expect(host.textContent).toContain('Team A');
-    expect(host.textContent).not.toContain('Confirm purchase');
+    const checkout = host.querySelector('[data-purchase-checkout]');
+    expect(checkout?.textContent).toContain('Team A');
+    expect(host.querySelector('[data-platform-offer][aria-current="true"]')).not.toBeNull();
+    expect(button('Buy Buy extra credits for CNY 10.00').disabled).toBe(false);
     expect(rechargeRequests).toBe(0); expect(purchaseRequests).toBe(0);
   });
 
+  test('insufficient shared cash opens recharge and preserves the original selection', async () => {
+    useI18nStore.getState().setLocale('en');
+    useProductWallet = true;
+    commerce.payments.canTopUp = true;
+    commerce.offers?.push({
+      id: 'membership-a', productId: 'superwagie', name: 'Fixture membership', accountKind: 'both',
+      kind: 'membership', period: 'month', price: '20000000', monthlyCredit: '100000000', validityMonths: 1, rank: 1, sandbox: false,
+    });
+    const cashBefore = productWallet.cash.available;
+    const topUp: NonNullable<PlatformCommerceState['checkouts']>[number] = {
+      id: 'top-up', account_id: 'team-a', product_id: 'superwagie', provider: 'wechat', walletTopUp: true, offer_name: '',
+      amount: '10000000', currency: 'CNY', payment_status: 'PENDING', fulfillment_status: 'NOT_STARTED', refund_status: '',
+      expires_at: new Date(Date.now() + 600_000).toISOString(), created_at: new Date().toISOString(),
+    };
+    try {
+      await render();
+      await chooseOffer('Fixture membership');
+      expect(host.querySelector('[data-purchase-checkout] [aria-pressed=true]')?.textContent).toBe('Shared cash balance');
+      expect(host.querySelector('[data-purchase-checkout]')?.textContent).not.toContain('Buy Fixture membership for CNY 20.00');
+      await act(async () => button('Top up shared cash').click());
+      expect(host.querySelector('[data-platform-account-tab="wallet"]')?.getAttribute('aria-current')).toBe('page');
+      const amount = host.querySelector('[data-wallet-recharge] input');
+      expect(Boolean(amount)).toBe(true);
+      expect(document.activeElement === amount).toBe(true);
+      commerce.checkouts = [topUp];
+      await act(async () => button('Refresh wallets and orders').click());
+      expect(host.querySelector('[data-wallet-recharge] [data-payment-checkout]')?.getAttribute('data-payment-checkout')).toBe(topUp.id);
+      productWallet.cash.available = '23200000';
+      commerce.checkouts = [{ ...topUp, payment_status: 'PAID', fulfillment_status: 'FULFILLED' }];
+      await act(async () => button('Refresh wallets and orders').click());
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-platform-account-tab="billing"]')?.click());
+      expect(host.querySelector('[data-purchase-checkout] h3')?.textContent).toBe('Fixture membership');
+      expect(button('Buy Fixture membership for CNY 20.00').disabled).toBe(false);
+      expect(rechargeRequests).toBe(0);
+      expect(purchaseRequests).toBe(0);
+    } finally {
+      delete commerce.payments.canTopUp;
+      delete commerce.checkouts;
+      productWallet.cash.available = cashBefore;
+    }
+  });
+
   test('clears a selected offer when the authoritative payer changes', async () => {
-    useI18nStore.getState().setLocale('en'); financialAccess = true; await render();
+    useI18nStore.getState().setLocale('en'); financialAccess = true; commerce.payments.mode = 'unconfigured';
+    await render();
     await chooseOffer();
     expect(button('Buy Buy extra credits for CNY 10.00')).toBeDefined();
     try {
       signedIn.accountId = 'team-b'; commerce.accountId = 'team-b';
       signedIn.accounts.push({ id: 'team-b', kind: 'team', name: 'Team B', role: 'member' });
-      await act(async () => button('Refresh').click());
+      await act(async () => button('Refresh account').click());
       expect(host.textContent).not.toContain('Buy Buy extra credits for CNY 10.00');
       expect(host.querySelector('[aria-label="Billing account"]')?.textContent).toContain('Team B');
       await act(async () => button('Buy extra credits').click());
-      expect(host.querySelector('[role="radio"][aria-label="Buy extra credits"]')?.getAttribute('aria-checked')).toBe('false');
+      expect(host.querySelector('[data-platform-offer][aria-label="Buy extra credits"]')).not.toBeNull();
+      expect(host.querySelector('[data-purchase-checkout]')).toBeNull();
       expect(rechargeRequests).toBe(0); expect(purchaseRequests).toBe(0);
     } finally {
       signedIn.accountId = 'team-a'; commerce.accountId = 'team-a'; signedIn.accounts.pop();
@@ -1099,9 +1190,9 @@ describe('PlatformAccountPage', () => {
     await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'http://other-runtime.test', runtimeKey: 'test-other-runtime' }));
     expect(host.textContent).toContain('Sign in');
     await act(async () => resolveOld(Response.json(signedIn)));
-    expect(host.textContent).not.toContain('Alice'); expect(host.textContent).not.toContain('9007199254.740993');
+    expect(host.textContent).not.toContain('Alice'); expect(host.textContent).not.toContain('9007199254');
   });
-  test('separates monthly and annual memberships from addons and clears hidden purchase selections', async () => {
+  test('compares monthly, annual and add-on products without starting a purchase', async () => {
     useI18nStore.getState().setLocale('en'); financialAccess = true;
     commerce.offers?.push(
       { id: 'monthly-plan', productId: 'superwagie', name: 'Monthly plan', accountKind: 'both', kind: 'membership', period: 'month', price: '19000000', monthlyCredit: '7000000', validityMonths: 0, rank: 1, sandbox: false },
@@ -1109,30 +1200,27 @@ describe('PlatformAccountPage', () => {
     );
     await render();
     await act(async () => button('Manage membership').click());
-    const membershipGroup = host.querySelector('[role="radiogroup"][aria-label="Subscribe"]');
-    expect(membershipGroup?.textContent).toContain('CNY 19.00 / month');
+    const membershipGroup = host.querySelector('[role="group"][aria-label="Subscribe"]');
+    expect(membershipGroup?.textContent).toContain('¥19.00per month');
     expect(membershipGroup?.textContent).toContain('7 credits each month');
     expect(membershipGroup?.textContent).not.toContain('Buy extra credits');
-    expect(host.querySelector('[role="radiogroup"][aria-label="Buy extra credits"]')).toBeNull();
+    expect(host.querySelector('[role="group"][aria-label="Buy extra credits"]')).toBeNull();
     expect(host.textContent).toContain('issue credits monthly');
-    await chooseOffer('Monthly plan');
     await act(async () => button('Annual').click());
-    expect(host.querySelector('[role="radiogroup"][aria-label="Subscribe"]')?.textContent).toContain('CNY 190.00 / year, paid in full');
-    expect(host.querySelector('[role="radio"][aria-label="Monthly plan"]')).toBeNull();
+    expect(host.querySelector('[role="group"][aria-label="Subscribe"]')?.textContent).toContain('¥190.00per year, paid in full');
+    expect(host.querySelector('[data-platform-offer][aria-label="Monthly plan"]')).toBeNull();
     expect([...host.querySelectorAll('button')].some((item) => item.textContent === 'Buy Monthly plan for CNY 19.00')).toBe(false);
-    await chooseOffer('Annual plan');
-    expect(button('Check upgrade price').disabled).toBe(false);
-    await chooseOffer();
-    expect(host.querySelector('[role="radio"][aria-label="Annual plan"]')).toBeNull();
-    expect(host.querySelector('[role="radio"][aria-label="Buy extra credits"]')?.getAttribute('aria-checked')).toBe('true');
-    expect(host.textContent).not.toContain('Buy Annual plan');
-    expect(button('Buy Buy extra credits for CNY 10.00')).toBeDefined();
+    await act(async () => button('Buy extra credits').click());
+    expect(host.querySelector('[data-platform-offer][aria-label="Annual plan"]')).toBeNull();
+    expect(host.querySelector('[data-platform-offer][aria-label="Buy extra credits"]')).not.toBeNull();
+    expect(host.querySelector('[data-purchase-checkout]')).toBeNull();
+    expect(Boolean(host.querySelector('[aria-label="Payment method"]'))).toBe(false);
     expect(purchaseRequests).toBe(0); expect(rechargeRequests).toBe(0);
     await act(async () => { useI18nStore.getState().setLocale('zh-CN'); await import('@/lib/i18n/messages/zh-CN'); });
     expect(host.textContent).toContain('订阅会员'); expect(host.textContent).toContain('加量包');
     expect(host.textContent).not.toContain('人民币 19.00 元 / 月');
     expect(host.textContent).toContain('有效期 12 个月');
-    expect(host.querySelector('[role="radio"][aria-label="购买加量包"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(host.querySelector('[data-platform-offer][aria-label="购买加量包"]')).not.toBeNull();
   });
 
   test('omits an unavailable annual period while keeping addons available', async () => {
@@ -1141,7 +1229,7 @@ describe('PlatformAccountPage', () => {
     expect([...host.querySelectorAll('button')].some((item) => item.textContent === 'Annual')).toBe(false);
     expect(host.textContent).toContain('No membership offers are published for this billing period.');
     await act(async () => button('Buy extra credits').click());
-    expect(host.querySelector('[role="radiogroup"][aria-label="Buy extra credits"]')?.textContent).toContain('Buy extra credits');
+    expect(host.querySelector('[role="group"][aria-label="Buy extra credits"]')?.textContent).toContain('Buy extra credits');
     expect(purchaseRequests).toBe(0);
   });
 
@@ -1152,11 +1240,10 @@ describe('PlatformAccountPage', () => {
     commerce.orders?.push({ id: 'order-a', productId: 'superwagie', offerName: 'Annual membership', amount: '100000000', paymentStatus: 'PAID', fulfillmentStatus: 'FULFILLED', refundStatus: '' });
     await render();
     await act(async () => button('Manage membership').click());
-    expect(host.querySelector('[role="radiogroup"][aria-label="Subscribe"]')?.textContent).toContain('CNY 100.00 / year, paid in full');
-    await chooseOffer('Annual membership');
-    expect(host.textContent).toContain('Billing period'); expect(host.textContent).toContain('Monthly credits');
+    expect(host.querySelector('[role="group"][aria-label="Subscribe"]')?.textContent).toContain('¥100.00per year, paid in full');
+    expect(host.querySelector('[data-platform-offer][aria-label="Annual membership"]')?.textContent).toContain('20 credits each month');
     expect(host.textContent).not.toContain('0 months'); expect(host.textContent).not.toContain('Account balance');
-    expect(button('Check upgrade price').disabled).toBe(false);
+    expect(purchaseRequests).toBe(0);
     await tab('Orders');
     expect(host.textContent).toContain('Payment: Paid · Fulfillment: Fulfilled · Refund: None');
   });

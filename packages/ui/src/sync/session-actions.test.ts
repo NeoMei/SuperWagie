@@ -192,6 +192,7 @@ mock.module("@/lib/opencode/client", () => ({
 }))
 
 let idCounter = 0
+let activeFormSessionId: string | null = null
 
 // Mock useConfigStore
 mock.module("@/stores/useConfigStore", () => ({
@@ -199,6 +200,10 @@ mock.module("@/stores/useConfigStore", () => ({
     getState: () => ({
       isConnected: true,
       hasEverConnected: true,
+      currentProviderId: "old-provider",
+      currentModelId: "old-model",
+      currentAgentName: "old-agent",
+      currentVariantSelection: { override: undefined },
     }),
   },
 }))
@@ -224,7 +229,7 @@ mock.module("./session-ui-store", () => ({
         if (sessionId === "session-b") return "/other/project"
         return null
       },
-      currentSessionId: null,
+      currentSessionId: activeFormSessionId,
       setCurrentSession: (sessionId: string | null, directoryHint?: string | null) => {
         selectedSessions.push({ sessionId, directoryHint })
       },
@@ -262,6 +267,7 @@ mock.module("./selection-store", () => ({
         const pick = pendingModelPicks.get(sessionId)
         return () => { if (pendingModelPicks.get(sessionId) === pick) pendingModelPicks.delete(sessionId) }
       },
+      getSessionAgentPick: () => undefined,
       getSessionAgentSelection: () => null,
     }),
   },
@@ -466,7 +472,7 @@ import { INITIAL_STATE } from "./types"
 import type { DirectoryStore } from "./child-store"
 import type { Message, ModelSelection, Part, Session, SessionStatus } from "@/lib/opencode/model"
 import type { LinkedIssue } from "@/lib/linkedIssues"
-import { applyRecoverableQuestionEvents, noteQuestionFormSnapshot, resetRecoverableQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
+import { applyRecoverableQuestionEvents, noteQuestionFormSnapshot, recoverableQuestionKey, resetRecoverableQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
 import { buildFormAnswer, type FormValues } from "../components/chat/formCardState"
 import { serializeFormAnswerAsMarkdown } from "../components/chat/formSerializers"
 
@@ -3818,7 +3824,7 @@ describe("sendRecoveredFormAnswer", () => {
       target: { runtimeKey: "default-runtime", sessionId: "session-a", directory: "/test/project" },
     }])
     // The card is done only after the send was accepted.
-    expect(useRecoverableQuestionsStore.getState().outcomes.get("frm_recovered")).toBe("answered")
+    expect(useRecoverableQuestionsStore.getState().outcomes.get(recoverableQuestionKey("session-a", "frm_recovered"))).toBe("answered")
   })
 
   test("the new turn carries the serialized answer payload", async () => {
@@ -3856,7 +3862,7 @@ describe("sendRecoveredFormAnswer", () => {
     await expect(sendRecoveredFormAnswer(question, "the answer")).rejects.toThrow("send failed")
 
     // No tombstone: the card and the draft the surface keeps stay for a retry.
-    expect(useRecoverableQuestionsStore.getState().outcomes.has("frm_recovered")).toBe(false)
+    expect(useRecoverableQuestionsStore.getState().outcomes.has(recoverableQuestionKey("session-a", "frm_recovered"))).toBe(false)
   })
 
   test("a duplicate submission reuses the first send", async () => {
@@ -3889,7 +3895,7 @@ describe("sendRecoveredFormAnswer", () => {
     await sendRecoveredFormAnswer(question, "the answer")
 
     expect(sendMessageCalls).toHaveLength(1)
-    expect(useRecoverableQuestionsStore.getState().outcomes.has("frm_recovered")).toBe(false)
+    expect(useRecoverableQuestionsStore.getState().outcomes.has(recoverableQuestionKey("session-a", "frm_recovered"))).toBe(false)
   })
 })
 
@@ -3970,6 +3976,17 @@ describe("SW-OC271 pending form reply and retry", () => {
     actions.setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project");
     return { ...actions, store, form };
   };
+
+  test("answering the open form cannot restore the tab's old model or agent", async () => {
+    const { replyToForm, form } = await setup("stale-composer-form");
+    activeFormSessionId = form.sessionID;
+    try {
+      await replyToForm(form.sessionID, form.id, { choice: true });
+      expect(replyCalls.map((call) => call.method)).toEqual(["form.reply"]);
+    } finally {
+      activeFormSessionId = null;
+    }
+  });
 
   test("a lost form reply is read back before any retry and a settled form never starts another turn", async () => {
     const { replyToForm, form, store } = await setup("uncertain-reply");

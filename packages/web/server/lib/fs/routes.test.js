@@ -531,6 +531,54 @@ describe('fs clone', () => {
 });
 
 describe('fs write', () => {
+  it('saves the same path in arrival order while other paths can proceed', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'openchamber-save-order-'));
+    const file = path.join(repo, 'notes.md');
+    const otherFile = path.join(repo, 'other.md');
+    const firstStarted = Promise.withResolvers();
+    const resumeFirst = Promise.withResolvers();
+    const checks = [];
+    const { app, getRoute } = createRouteRegistry();
+    registerFsRoutes(app, {
+      os: { homedir: () => repo },
+      path,
+      fsPromises: nativeFs,
+      spawn: vi.fn(),
+      crypto: { randomUUID: () => 'job-0' },
+      normalizeDirectoryPath: (targetPath) => targetPath,
+      resolveProjectDirectory: async (req) => {
+        checks.push(req.body.content);
+        if (req.body.content === 'first') {
+          firstStarted.resolve();
+          await resumeFirst.promise;
+        }
+        return { directory: repo };
+      },
+      buildAugmentedPath: () => '/usr/bin',
+      resolveGitBinaryForSpawn: () => 'git',
+      openchamberUserConfigRoot: path.join(repo, '.config'),
+    });
+
+    try {
+      await nativeFs.writeFile(file, 'original');
+      const save = getRoute('POST', '/api/fs/write');
+      const first = callWrite(save, { path: file, content: 'first' });
+      await firstStarted.promise;
+      const second = callWrite(save, { path: file, content: 'second' });
+      const other = await callWrite(save, { path: otherFile, content: 'other' });
+      resumeFirst.resolve();
+      const [firstResponse, secondResponse] = await Promise.all([first, second]);
+
+      expect([firstResponse.statusCode, secondResponse.statusCode, other.statusCode]).toEqual([200, 200, 200]);
+      expect(checks).toEqual(['first', 'other', 'second']);
+      expect(await nativeFs.readFile(file, 'utf8')).toBe('second');
+      expect(await nativeFs.readFile(otherFile, 'utf8')).toBe('other');
+    } finally {
+      resumeFirst.resolve();
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
   it('does not rewrite a file when content is unchanged', async () => {
     const fsPromises = {
       readFile: vi.fn(async () => 'same'),
@@ -2094,6 +2142,10 @@ describe('fs stat directory error handling', () => {
       await mkdir(path.join(directory, 'fs'));
       await mkdir(path.join(directory, 'git'));
       await mkdir(path.join(directory, 'shared'));
+      await mkdir(path.join(directory, 'directory-reachability'));
+      for (const name of ['index.js', 'probe-process.js']) {
+        await copyFile(new URL('../directory-reachability/' + name, import.meta.url), path.join(directory, 'directory-reachability', name));
+      }
       await copyFile(new URL('./routes.js', import.meta.url), path.join(directory, 'fs/routes.mjs'));
       await copyFile(new URL('./byte-range.js', import.meta.url), path.join(directory, 'fs/byte-range.js'));
       await copyFile(new URL('./xlsx-copy.js', import.meta.url), path.join(directory, 'fs/xlsx-copy.js'));
@@ -2208,6 +2260,7 @@ describe('fs stat directory error handling', () => {
       os: { homedir: () => '/home/user' },
       path: path.posix,
       fsPromises: { realpath: async (targetPath) => targetPath, stat, readdir: vi.fn(async () => []) },
+      isDirectoryOffline: async (directory) => directory === '/offline',
       spawn: vi.fn(),
       crypto: { randomUUID: () => 'job-0' },
       normalizeDirectoryPath: (p) => p,
@@ -2219,13 +2272,15 @@ describe('fs stat directory error handling', () => {
     const handler = getRoute('POST', '/api/fs/directory-stats');
 
     const response = createMockResponse();
-    await handler({ body: { paths: ['/repo', '/gone', '/file'] } }, response);
+    await handler({ body: { paths: ['/repo', '/offline', '/gone', '/file'] } }, response);
     expect(response.statusCode).toBe(200);
     expect(response.body).toEqual({ results: [
       { path: '/repo', isDirectory: true },
+      { path: '/offline', isDirectory: false, reason: 'unknown' },
       { path: '/gone', isDirectory: false, reason: 'not-found' },
       { path: '/file', isDirectory: false, reason: 'not-directory' },
     ] });
+    expect(stat).not.toHaveBeenCalledWith('/offline');
 
     const invalid = createMockResponse();
     await handler({ body: { paths: [] } }, invalid);

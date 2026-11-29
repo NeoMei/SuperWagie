@@ -6,7 +6,7 @@ This folder is the OpenCode the desktop app ships: `opencode serve` assembled fr
 
 The web server owns starting and stopping it. `lib/opencode/env-runtime.js` resolves `resources/opencode-server/serve.mjs` (or `OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR`) as the `bundled` OpenCode and runs it through `resolveManagedOpenCodeLaunchSpec` on the host's own Node: Electron's executable with `ELECTRON_RUN_AS_NODE=1` in the app, the dev machine's Node under HMR. From there `lib/opencode/lifecycle.js` treats it like any OpenCode binary.
 
-- `serve.mjs`: the entry. Answers `--version` without loading OpenCode, refuses every command but `serve`, sets the native paths, then loads the server. It runs as a bundle; the bundler defines `__OPENCODE_SERVER_VERSION__` from the pinned `@opencode/server` version.
+- `serve.mjs`: the entry. Answers `--version` without loading OpenCode, refuses every command but `serve`, adds the operating system trust store using the same certificate policy as the web server, sets the native paths, then loads the server. It runs as a bundle; the bundler defines `__OPENCODE_SERVER_VERSION__` from the pinned `@opencode/server` version.
 - `args.mjs`: the command line, `serve [--stdio] [--hostname] [--port] [--cors]...` and `--version`.
 - `assets.mjs`: points OpenCode at the staged natives (`OPENCODE_NODE_PTY_PATH`, `OPENCODE_PARCEL_WATCHER_PATH`, `OPENCODE_PHOTON_WASM_PATH`, `FFF_BINARY_PATH`, `OPENCODE_FFF_FFI_PATH`, `OPENCODE_PTY_BIN`) from `assets/manifest.json`.
 - `plugin-runtime.mjs`: publishes OpenCode's plugin SDK so plugins that import `@opencode/plugin` get the host's copy.
@@ -16,11 +16,14 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 
 - It behaves as `opencode serve` does for the managed lifecycle: `--version` prints the bare version, `serve` prints `server listening on <url>` (`{"url":"<url>"}` with `--stdio`) on stdout, takes its password from `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD`, and with `--stdio` exits when stdin closes, which is how Windows stops it.
 - `server.mjs` maps the environment to server options exactly as OpenCode's `packages/cli/src/server-process.ts` does for those two modes, and runs on the `latest` channel: the same `opencode.db`, `opencode.log` and data folders as the user's own release CLI. A bump of OpenCode diffs that file between the old and new tag (the `opencode-v2` skill, *Bumping the pinned OpenCode*).
+- The embedded server offers the OpenCode CLI's Bun-compatible TLS ciphers for `opencode.ai` and its subdomains. Explicit TLS settings and all other endpoints retain their existing ciphers.
 - It removes `ELECTRON_RUN_AS_NODE` from its environment before anything starts: tools, MCP servers and shells inherit it, and an Electron app they launch would otherwise start as plain Node.
 - In stdio mode the server removes both password environment variables after reading them so tools cannot inherit the lease credential.
 - It is a server script, never a command. The web server never puts its folder on `PATH` or its path in `OPENCODE_BINARY`, so a terminal or an agent's shell runs the user's own `opencode` or none.
 - The staged natives match the target platform and architecture, not the build host's: Windows arm64 builds on x64 and macOS x64 on arm64. `verify-opencode-server.mjs` reads every native file's header to prove it.
 - The bundle carries the JavaScript of the Claude Agent SDK, at the version `@opencode/core` names as its optional peer, so OpenCode's Claude Agent provider works. The SDK's platform package (a Claude Code binary) stays out: the provider runs the user's `claude`.
+
+On Windows, deleting a watched project can make Node send its absolute folder name in a continuous stream of change events. Before OpenCode loads, the bundled server wraps `fs.watch` to close that handle on its first absolute-name event. Relative names still reach the listener, and watches using other encodings retain their original behavior. This wrapper runs only in the bundled Node server.
 
 ## Decisions
 
@@ -55,3 +58,5 @@ User-installed plugins can import `@opencode/plugin` without a copy installed be
 ### Why both Claude Code flags gate the same roots
 
 The server reads `.claude` directories only for skills, so either `OPENCODE_DISABLE_CLAUDE_CODE` or `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS` disables those roots.
+
+TypeScript plugin entries can import sibling files and directory indexes using Bun's resolution order. The bundled loader and the folder trust assessment share the ordered file candidates. The fallback applies to unresolved relative ESM imports from installed TypeScript or an OpenCode-marked local plugin. Node keeps its normal behavior for CommonJS and other modules.

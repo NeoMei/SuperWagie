@@ -22,7 +22,7 @@ This module provides OpenCode server integration utilities for the web server ru
 ## Standard engine API contract
 
 The standard runtime pins the official client, schema and packaged CLI to
-2.3.2. External and standalone engines must be 2.2.4 or newer within 2.x;
+2.4.2. External and standalone engines must be 2.2.4 or newer within 2.x;
 `compatibility.js` owns this minimum and the VS Code CLI preflight uses the
 same predicate. The frozen Intel local source retains its separate 2.1.4
 engine and compatibility guard until it is ported independently.
@@ -75,7 +75,7 @@ If a package was staged without the server, the bundled CLI remains a bounded
 compatibility fallback. A missing server and CLI fails managed startup with
 `OPENCODE_BINARY_MISSING`; it never falls through to a system installation.
 
-The bundled server is staged from the pinned `@opencode/server@2.3.2` package
+The bundled server is staged from the pinned `@opencode/server@2.4.2` package
 and its platform-native assets. Its launch entry owns the server-only contract,
 so the desktop package does not need a CLI command path for ordinary operation.
 The existing CLI staging remains available for explicit development and recovery
@@ -410,7 +410,7 @@ Provider model discovery also reads `max_input_tokens`, `input_modalities` and `
   - `GET /api/opencode/runtime-update` (returns only the managed-runtime updater state; it never contacts npm or OpenCode, so Settings can poll a download or idle-gated activation)
   - `GET /api/provider/:providerId/source`
   - `PUT /api/provider` (create/update custom OpenAI-compatible provider config in OpenCode user/project/custom layers via `scope`; secrets stay in auth via the OpenCode auth API)
-  - `POST /api/provider/discover-models` (user-initiated custom-provider model discovery; fetches the configured `/models` path server-side and optionally enriches exact model matches from the shared models.dev cache)
+  - `POST /api/provider/discover-models` (custom-provider catalog discovery; reads the configured `/models` path on demand, resolves stored credentials for the requested settings directory and endpoint, and optionally enriches exact model matches from the shared models.dev cache)
   - `DELETE /api/provider/:providerId/auth`
   - Enterprise mode (`../enterprise-mode.js`): `PUT /api/provider` and the OpenCode writes that would otherwise pass the generic proxy — every `POST` under `/api/integration/:id/connect` (key, OAuth start and complete, command), `POST /api/credential` (stores a key, OpenCode 2.0.20) and `POST /api/experimental/integration/wellknown`, matched by `isProviderConnectRequest` — answer 403 `enterprise_mode`. The matcher mirrors how OpenCode 2.0.18 to 2.0.20 route a path (any letter case, doubled slashes, `\` for `/`, percent escapes, anything after `;`), refuses a dot segment or a bad escape, and needs rechecking when OpenCode changes its router. Signing in to a remote MCP server (`POST /api/integration/mcp_<16 hex>/connect/oauth` and its `/:attempt/complete`) passes: it reaches a tool server from the OpenCode config, not a model provider. The VS Code extension host refuses the same requests with the same matcher. Removing, activating or renaming an existing credential still reaches OpenCode. This closes the way in through the app; OpenCode's `provider.use` policy is the real lock.
 - Owns lazy auth library loading for provider auth checks/removal.
@@ -420,7 +420,7 @@ Provider model discovery also reads `max_input_tokens`, `input_modalities` and `
 
 Version and upgrade-status reads of `/api/info` use the health probe's 3-second
 timeout. An aborted read returns the route's existing error response. These
-routes register before the generic proxy and need their own deadline.
+routes register before the generic proxy and need their own deadline. The upgrade-status route still returns the running version and managed update state when the registry read fails. Update availability is then unknown.
 
 ## CLI upgrades
 
@@ -625,6 +625,12 @@ because the server closed its own pipes. The
 check PID exit plus registry cleanup. macOS results do not validate Windows
 ConPTY or Console Window Host behavior.
 
+Default directory selection rechecks read and execute access asynchronously. An unavailable Windows drive is skipped during startup warmup and on later default-directory reads. Project validation retains its saved entry. A confirmed missing folder on a reachable drive can still be removed.
+
+Recovery of legacy project files needs all registered projects online to identify a unique owner. While a project is offline, settings reads leave those files in place. A later settings read retries the scan after the projects reconnect. Concurrent reads share the one recovery attempt.
+
+On Windows the desktop shares its asynchronous registry PATH lookup with the embedded server. Standalone startup queries the same registry keys. Windows opens mapped drives when PowerShell starts, so these queries run System32's `reg.exe` directly. Port cleanup runs System32's `netstat.exe` and `taskkill.exe` with hidden windows. An IPv4 or IPv6 TCP row with remote port zero identifies a listener regardless of the localized state name.
+
 ## Public exports (env-runtime.js)
 
 ### Desktop private storage
@@ -663,7 +669,7 @@ root. Standalone web and VS Code keep their existing storage contracts.
 - `createOpenCodeEnvRuntime(dependencies)`: creates runtime that owns OpenCode bundled-server/CLI environment and binary discovery state.
 - Web/VS Code OpenCode CLI resolution order is persisted settings, environment overrides, bundled CLI when available, PATH, known install locations, then platform shell discovery. Desktop resolves an administrator pin, an explicit Settings binding, then the bundled server entry, with the bundled CLI as a compatibility fallback; shell-level bindings and system installs are ignored. A path pinned by the administrator (`opencodeBinary` in the machine policy file, `../enterprise-mode.js`) comes before all of them and has no fallback: `applyOpencodeBinaryFromSettings()` and `ensureOpencodeCliEnv()` resolve only that path (source `policy`), an unusable pin fails strict start with `OPENCODE_BINARY_INVALID`, and a removed pin hands resolution back to the order above. While pinned, the install-v2 and upgrade capabilities report unsupported (`reason: 'policy'`) and upgrade status never announces a newer version.
 - Automatic bundled resolution under `OPENCHAMBER_RUNTIME=desktop` stays in runtime state and is returned to the managed launch function, including on OpenCode restart. It does not populate `process.env.OPENCODE_BINARY`: AppImage updater relaunch inherits that environment and would mistake the previous bundle path for an explicit override. Explicit settings/env selections and non-desktop or non-bundled resolution retain their existing environment behavior. This prevents future inheritance; it does not reinterpret overrides already inherited from older releases.
-- The login-shell snapshot (`$SHELL -lic 'echo __OPENCHAMBER_ENV__; env -0'`, parsed from after the last marker line so text an rc file prints to stdout never fuses with the first variable) is taken synchronously at import time, so it blocks whatever process embeds the server for as long as the user's shell startup files take. An embedding host that already probed the shell hands its result over before importing the server through `login-shell-env.js` (`provideLoginShellEnvSnapshot(snapshot | null)`); the runtime then uses that and never probes, `null` included. Desktop does this on macOS and Linux; on Windows the server keeps its own registry-based snapshot. The handoff is a module slot, never an environment variable: the snapshot is the user's whole shell environment and `process.env` reaches every child.
+- The login-shell snapshot (`$SHELL -lic 'echo __OPENCHAMBER_ENV__; env -0'`, parsed from after the last marker line so text an rc file prints to stdout never fuses with the first variable) is taken synchronously at import time, so it blocks whatever process embeds the server for as long as the user's shell startup files take. An embedding host that already probed the shell hands its result over before importing the server through `login-shell-env.js` (`provideLoginShellEnvSnapshot(snapshot | null)`); the runtime then uses that and never probes, `null` included. Desktop supplies this snapshot on every platform. On Windows it contains PATH from the registry and desktop tool locations. The handoff is a module slot, never an environment variable: the snapshot is the user's whole shell environment and `process.env` reaches every child.
 - Returned API:
   - `applyLoginShellEnvSnapshot()`
   - `getLoginShellEnvSnapshot()`
@@ -720,6 +726,7 @@ root. Standalone web and VS Code keep their existing storage contracts.
 - Persistent per-session permission modes are stored under `permissionAutoAccept`, and the mode for new sessions under `permissionDefaultMode`; execution ownership lives in `lib/permission-auto-accept/`.
 - Queued follow-up messages live in `<data-dir>/message-queue.json`, not in settings; execution ownership lives in `lib/message-queue/`.
 - Shared sidebar preferences are stored as validated top-level fields: `sidebarProjectDisplayMode`, `sidebarSessionGroupingMode`, `sidebarListSessionGrouping`, `sidebarProjectSortOrder`, `sidebarShowChatsSection`, `sidebarShowWorkSection`, `sidebarShowPinnedSection`, and `sidebarDetailedZoneRows`. Device-local picker selection and sticky-header state do not enter either settings file.
+- A settings read that fails before the runtime has seen a valid instance document reports an error. After a successful read or commit, a temporary lock, malformed document, or missing file leaves the last valid instance settings available to readers, including projects and the active project. The fallback skips preference seeding and disk migrations. A save requires a readable instance file, or a missing file that it can initialize or restore. The writer checks the instance contents again before replacing it. Strict identity reads propagate failures and require the file to return if it was previously present.
 - Two files (`settings-files.js`): `settings.json` holds instance facts and any legacy or unknown keys; `preferences.json` beside it holds every key the generated registry snapshot (`settings-registry.json`) marks `profile`, as `{ version: 1, fields: { key: { value, updatedAt, surfaces? } } }`. Keys the snapshot marks `perSurface` are stored per surface kind: `GET`/`PUT /api/config/settings` read the client's kind from the `surface` query parameter (`settingsSurfaceOf`; the legacy `x-openchamber-surface` header is still honoured, but a header forces a CORS preflight that cross-origin shells and older instances refuse, so clients must not send one) (`web`, `desktop`, `vscode`, `mobile`; anything else means base), `persistSettings(changes, { surface })` writes a changed per-surface key under `surfaces[surface]` and never touches its base, and `readSettingsFromDisk({ surface })` resolves that kind's value first, the base otherwise. Callers without a surface (migrations, the seed, server-side feature writers) read and write the base. `readSettingsFromDisk()` returns the merged document and seeds `preferences.json` once from an existing `settings.json` (which it leaves intact). An existing `preferences.json` that fails to parse is a failure, not an empty profile: it is never seeded or overwritten, the merged read serves the instance part, and `persistSettings` drops profile keys with a warning until the file is fixed or removed. `writeSettingsToDisk(document)` splits by scope and writes `settings.json` as the instance part plus a copy of the profile's base values (`legacySettingsDocumentOf`): a build from before the split reads only that file, so a rollback keeps the user's preferences, while current builds ignore the copy because `preferences.json` wins in the merge; device keys are dropped from writes. Modules that read one profile key off the disk on a hot path use `readMergedSettingsSync`.
 
 ## Public exports (settings-files.js)
@@ -784,15 +791,9 @@ boolean takes precedence, so a user's opt-out remains effective.
   - `sanitizeSkillCatalogs(input)`
   - `sanitizeProjects(input)`
 
-Persistence path normalization (`normalizePathForPersistence` / `normalizeSettingsPaths` / `sanitizeProjects`, reached via the `readSettingsFromDiskMigrated` migration and `persistSettings`) resolves symlinks with `realpathSync` and, on case-insensitive filesystems (`win32`, `darwin`), also recovers the on-disk casing of each path component via `readdirSync` (exact-name match preferred so case-sensitive volumes are never rewritten). `realpathSync` alone does not report on-disk casing on these volumes, so without the readdir step a project stored with the wrong case would never match the real-case `directory` opencode reports for its sessions (issue #1913). A corrected path is flagged `changed` and written back to `settings.json`. A path `realpathSync` cannot resolve (missing, no permission) is kept exactly as stored, so case recovery can never swap in a different existing sibling. On macOS only `/` separates components; a backslash is a legal name character.
+Saved project paths resolve symlinks and retain their on-disk casing so they match the directory OpenCode reports for a session. On Windows, settings refresh the canonical paths asynchronously before normalization. Refresh waits up to 500 ms. An offline share keeps its last known canonical path, or its stored path on the first read. The next refresh picks up a remounted share. The JavaScript implementation of `fs.realpath` preserves mapped drive letters.
 
-### Why project parent listings live for one normalization pass
-
-`sanitizeProjects` shares each parent directory listing, including unreadable
-results, across its synchronous pass. The next call reads every parent again
-so renamed folders, new projects and recovered permissions appear without a
-watcher or long-lived invalidation state. Symlink resolution and exact-name
-case preference keep their existing behavior.
+Windows and macOS recover case by listing each shared parent once per pass. An exact name wins on case-sensitive volumes. A failed realpath keeps the input path so case correction cannot substitute a different sibling. On macOS a backslash is part of the filename.
 
 ## Public exports (theme-runtime.js)
 - `createThemeRuntime(dependencies)`: creates custom theme runtime for on-disk theme discovery and JSON normalization/validation.
@@ -1357,6 +1358,29 @@ file lock per read, which must not sit on every proxied request.
 This server gate covers web, Electron, hosted mobile, and Capacitor connections.
 The VS Code extension owns its separate Git and proxy implementation.
 
+### Client and engine headers
+
+The main proxy strips the OpenChamber client's cookie, authorization, proxy
+authorization and Cloudflare Access headers on both forwarding paths. It removes
+OpenChamber URL credentials from upstream query strings, including browser SSE
+connections authenticated by a URL token. It applies the configured OpenCode
+credential for the current upstream, when present. The host handles `100 Continue`
+and strips `Expect` before forwarding so `http-proxy` can replay parsed bodies.
+On the response path, `Set-Cookie`, `Clear-Site-Data`, and `x-openchamber-error`
+from OpenCode stay upstream. The catch-all keeps `Content-Encoding` for streamed
+bytes, and the fetch-based paths drop it after fetch decodes the body.
+
+### Prompt delivery proof
+
+A `503` with `x-openchamber-error: opencode-unreachable` on
+`POST /api/session/:sessionID/prompt` certifies that the host did not deliver the
+prompt to OpenCode. The readiness hold can issue it before UniHub admission or
+generic forwarding. The proxy can also issue it for a refused connection or a
+failed DNS lookup before connecting. Timeouts, resets and upstream responses
+carry no proof. The main server exposes the header to trusted packaged desktop
+and mobile origins. The space dispatcher continues to allowlist response headers
+from its separate server and does not relay proof issued inside a space.
+
 ## Public exports (watcher.js)
 - `createOpenCodeWatcherRuntime(dependencies)`: creates global event watcher runtime backed by the shared upstream SSE reader.
 - Returned API:
@@ -1381,6 +1405,7 @@ The VS Code extension owns its separate Git and proxy implementation.
 - Project config: `<workingDirectory>/.opencode/opencode.json(c)` first, else `<workingDirectory>/opencode.json(c)`.
 - Custom config: `OPENCODE_CONFIG` env var path.
 - Origins (`../security/request-security.js`): CORS with credentials and socket upgrades trust the request's own host, `publicOrigin`, and the packaged clients (`openchamber-ui://app`, `capacitor://localhost`, `https://localhost`). Any other loopback port is trusted only on a development server (`OPENCHAMBER_ELECTRON_DEV=1` or `OPENCHAMBER_ALLOW_DEV_ORIGINS=1`, which the dev scripts set). Without a UI password a socket that names an `Origin` must still come from one of these (`isPasswordlessSocketOriginAllowed`): nothing else would stop a website open in the user's browser from reaching the terminal on the loopback port. Clients that send no `Origin` are not pages and pass.
+- Standalone hosts verify the HTTP authority before bootstrap and socket authorization. They accept loopback names, the receiving interface, the configured bind and LAN names, the active tunnel hostname, and the configured `publicOrigin`. A reverse proxy that preserves an external hostname uses that configured public origin.
 - Rate limit config: `OPENCHAMBER_RATE_LIMIT_MAX_ATTEMPTS`, `OPENCHAMBER_RATE_LIMIT_NO_IP_MAX_ATTEMPTS` env vars. Login and tunnel-connect limits key on `req.ip`. `server/index.js` sets `trust proxy` to loopback and private ranges, so `X-Forwarded-For` counts only when a proxy on this machine or a private network sent it; from anyone else it is ignored and cannot open a fresh bucket per attempt.
 
 ## Notes for contributors
@@ -1432,6 +1457,10 @@ under a running child.
   global `opencode.json` and below their project config.
 - `OPENCODE_CONFIG_CONTENT` is passed through untouched, so whatever the user
   put there still applies.
+- Standalone SuperWagie adds provider-use deny rules for the retired UniHub and
+  LLMRouter provider IDs and the generated account-key provider prefix in its
+  managed OpenCode child. The managed layer applies these rules without
+  modifying user provider files, credentials or session history.
 - `OPENCHAMBER_AGENT_TOOL_URL` and a fresh `OPENCHAMBER_AGENT_TOOL_TOKEN` are
   always in the child environment, including while every managed tool is off —
   a tool switched on later then reaches a process that can already call back.

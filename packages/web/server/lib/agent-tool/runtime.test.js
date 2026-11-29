@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import express from 'express';
+import compression from 'compression';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -105,6 +106,63 @@ describe('agent tool action allowlist', () => {
 });
 
 describe('managed agent tool runtime', () => {
+  it('answers a waiting call before the answer and reports a lost connection', async () => {
+    const service = createOpenChamberControlService({ sessionService: { resolveDirectory: async () => '/repo' } });
+    const { runtime, dataDir } = await createRuntime({
+      keepAliveMs: 100,
+      resolveSessionDirectory: async () => '/repo',
+      executeAction: (...args) => service.execute(...args),
+    });
+    const prepared = await prepareManagedEnv(runtime, { includeControl: false, includeWeb: false, includeMemory: false, includeRender: true });
+    const tools = await loadTools(dataDir, 'render-keep-alive');
+    const app = express();
+    app.use(compression({ threshold: 1024 }));
+    runtime.registerRoutes(app, express);
+    const server = await new Promise((resolve) => {
+      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_URL', `http://127.0.0.1:${server.address().port}/api/openchamber/agent-tool`);
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_TOKEN', prepared.OPENCHAMBER_AGENT_TOOL_TOKEN);
+    const ask = (id) => tools.openchamber_render.execute(
+      { action: 'render.page', parameters: { html: '<p>Pick</p>', title: 'Pick a layout', awaitAnswer: true } },
+      { sessionID: 'ses_caller', id, signal: new AbortController().signal, progress: async () => {} },
+    );
+    // The plugin reads the body itself, so a copy of each response shows what reached it while it waits.
+    const realFetch = globalThis.fetch;
+    const bodies = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
+      const response = await realFetch(...args);
+      const body = { encoding: response.headers.get('content-encoding'), text: '' };
+      bodies.push(body);
+      void (async () => {
+        const decoder = new TextDecoder();
+        for await (const chunk of response.clone().body) body.text += decoder.decode(chunk);
+      })().catch(() => {});
+      return response;
+    });
+    try {
+      const answered = ask('call_1');
+      // Node's fetch ends a request after five minutes without headers, or without a body chunk after them.
+      await vi.waitFor(() => expect(bodies[0]?.text.length).toBeGreaterThan(1), { timeout: 4000 });
+      expect(bodies[0]).toMatchObject({ encoding: null, text: expect.stringMatching(/^ +$/) });
+      service.answerPage({ sessionId: 'ses_caller', callId: 'call_1', summary: 'Layout B' });
+      const result = await answered;
+      expect(result.content.startsWith('{')).toBe(true);
+      expect(JSON.parse(result.content)).toMatchObject({ ok: true, data: { answer: { answered: true, summary: 'Layout B' } } });
+
+      const lost = ask('call_2');
+      await vi.waitFor(() => expect(bodies[1]?.text).toMatch(/^ +$/), { timeout: 4000 });
+      server.closeAllConnections();
+      const lostResult = JSON.parse((await lost).content);
+      expect(lostResult).toMatchObject({ ok: false, error: { kind: 'runtime' } });
+    } finally {
+      fetchSpy.mockRestore();
+      vi.unstubAllEnvs();
+      server.closeAllConnections();
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
   it('rejects a stale note replacement from a second session without a write or event', async () => {
     const owner = createProjectIdFromPath('/repo');
     const onChanged = vi.fn();
@@ -344,6 +402,15 @@ describe('managed agent tool runtime', () => {
     expect(executeAction.mock.calls[0][2]).toBe('/project-a');
     await runtime.execute({ tool: 'openchamber_library', sessionID: 'missing', contextDirectory: '/project-b', input: { action: 'inspect' } });
     expect(executeAction.mock.calls[1][2]).toBeUndefined();
+  });
+
+  it('scopes a secret run to the reported calling session and its server-resolved directory', async () => {
+    const { runtime, executeAction } = await createRuntime({ resolveSessionDirectory: async (id) => id === 'ses_real' ? '/real' : null });
+    const input = { action: 'secret.run', program: 'fixture' };
+    await runtime.execute({ tool: 'openchamber_secret', input, sessionID: 'ses_real', callID: 'call', contextDirectory: '/other', contextSessionId: 'other' });
+    expect(executeAction).toHaveBeenCalledWith('secret.run', input, '/real', { contextSessionId: 'ses_real', contextCallId: 'call', authorized: true });
+    await runtime.execute({ tool: 'openchamber_secret', input, sessionID: 'missing', callID: 'call', contextDirectory: '/other', contextSessionId: 'other' });
+    expect(executeAction).toHaveBeenLastCalledWith('secret.run', input, undefined, { contextSessionId: 'missing', contextCallId: 'call', authorized: true });
   });
 
   it('tells an agent how to recover from a knowledge save conflict', async () => {
@@ -1003,7 +1070,7 @@ describe('managed agent tool runtime', () => {
   it('forwards cancellation to the shared control service', async () => {
     const executeAction = vi.fn(async (_action, _input, _directory, options) => {
       await new Promise((resolve, reject) => {
-        options.signal.addEventListener('abort', () => reject(Object.assign(new Error('OpenChamber action was cancelled'), { statusCode: 499 })), { once: true });
+        options.signal.addEventListener('abort', () => reject(Object.assign(new Error('SuperWagie action was cancelled'), { statusCode: 499 })), { once: true });
       });
     });
     const { runtime } = await createRuntime({ executeAction });
@@ -1015,7 +1082,7 @@ describe('managed agent tool runtime', () => {
     await expect(pending).resolves.toEqual(expect.objectContaining({
       ok: false,
       action: 'projects.list',
-      error: { message: 'OpenChamber action was cancelled', kind: 'runtime' },
+      error: { message: 'SuperWagie action was cancelled', kind: 'runtime' },
     }));
     expect(executeAction).toHaveBeenCalledWith('projects.list', { action: 'projects.list' }, undefined, { signal: controller.signal });
   });
@@ -1025,7 +1092,7 @@ describe('managed agent tool runtime', () => {
     // ends the action itself when the event stream reports the cancel.
     const executeAction = vi.fn(async (_action, _input, _directory, options) => {
       await new Promise((resolve, reject) => {
-        options.signal.addEventListener('abort', () => reject(Object.assign(new Error('OpenChamber action was cancelled'), { statusCode: 499 })), { once: true });
+        options.signal.addEventListener('abort', () => reject(Object.assign(new Error('SuperWagie action was cancelled'), { statusCode: 499 })), { once: true });
       });
     });
     const { runtime } = await createRuntime({ executeAction });
@@ -1049,11 +1116,39 @@ describe('managed agent tool runtime', () => {
 
     expect(runtime.abortSession('ses_cancel')).toBe(1);
     const response = await pending;
-    expect(response.body).toEqual(expect.objectContaining({ ok: false, error: expect.objectContaining({ message: 'OpenChamber action was cancelled' }) }));
+    expect(response.body).toEqual(expect.objectContaining({ ok: false, error: expect.objectContaining({ message: 'SuperWagie action was cancelled' }) }));
 
     // The other session's action is untouched until it is told otherwise.
     expect(runtime.abortSession('ses_other')).toBe(1);
     await other;
+  });
+
+  it('exposes Lead fields and only dispatches through authenticated caller context', async () => {
+    const executeTool = vi.fn(async () => ({ saved: true }));
+    const service = createOpenChamberControlService({ sessionService: { lead: { executeTool } } });
+    const { runtime, dataDir } = await createRuntime({
+      executeAction: service.execute,
+      resolveSessionDirectory: async (id) => id === 'ses_lead' ? '/work/current' : null,
+    });
+    const env = await prepareManagedEnv(runtime);
+    const { openchamber } = await loadTools(dataDir, 'lead');
+    expect(openchamber.input.properties.action.enum).toContain('lead.brief');
+    expect(Object.keys(openchamber.input.properties.parameters.properties)).toEqual(expect.arrayContaining([
+      'brief', 'edits', 'needsYou', 'now', 'news', 'suggestions',
+    ]));
+    const input = { action: 'lead.brief', brief: 'Plan', sessionId: 'ses_other' };
+    const payload = { tool: 'openchamber', input, sessionID: 'ses_lead', contextSessionId: 'ses_other', contextDirectory: '/other' };
+    await expect(service.execute('lead.brief', input, '/work/current', { contextSessionId: 'ses_lead' })).rejects.toMatchObject({ statusCode: 403 });
+    expect((await runtime.execute(payload)).ok).toBe(false);
+    expect(executeTool).not.toHaveBeenCalled();
+
+    const app = express();
+    runtime.registerRoutes(app, express);
+    const response = await request(app).post('/api/openchamber/agent-tool')
+      .set('authorization', `Bearer ${env.OPENCHAMBER_AGENT_TOOL_TOKEN}`)
+      .send(payload).expect(200);
+    expect(response.body).toMatchObject({ ok: true, data: { saved: true } });
+    expect(executeTool).toHaveBeenCalledWith('lead.brief', input, '/work/current', { contextSessionId: 'ses_lead' });
   });
 
   it('requires the per-child token on the loopback route', async () => {

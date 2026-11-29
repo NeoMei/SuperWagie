@@ -12,13 +12,13 @@
  * SDK-calling actions that need domain data read it from sync-refs.
  */
 
-import { needsImagePathFallback, prepareTextModelImagePaths } from "@/components/chat/composer/attachments/attachmentSubmission"
-import { normalizeDroppedPath } from "@/components/chat/composer/attachments/filePaths"
+import { prepareAttachmentDelivery } from "@/components/chat/composer/attachments/attachmentSubmission"
+import { isAutoModel } from "@/lib/routing/autoModel"
 import { attachmentBasename, attachmentWireName } from "@/lib/attachmentIdentity"
 import type { ComposerSendProgress } from "@/lib/unconfirmedSends"
 import type { ContextPartMetadata } from "@/lib/messages/contextParts"
 import { create } from "zustand"
-import { isSameModelRef, toModelRef, type Metadata, type ModelRef, type Part, type Session, type TextPart } from "@/lib/opencode/model"
+import { type Metadata, type Part, type Session, type TextPart } from "@/lib/opencode/model"
 import type { AttachedFile, SessionWorktreeAttachment } from "@/stores/types/sessionTypes"
 import { permissionModeForNewSession, type PermissionMode } from "@/stores/utils/permissionAutoAccept"
 import type { WorktreeMetadata } from "@/types/worktree"
@@ -101,6 +101,8 @@ import { setSessionGoal } from "@/lib/sessionGoalActions"
 import { wrapSystemReminder } from "@/lib/systemReminder"
 import { useUIStore } from "@/stores/useUIStore"
 import { useSelectionStore } from "./selection-store"
+import { resolveSessionDelivery, resolveSendSelection, type SessionSelectionPolicy } from "./session-selection"
+export { resolveSendSelection } from "./session-selection"
 import { getViewportSessionMemory, useViewportStore, viewportSessionKey } from "./viewport-store"
 import { useSessionWorktreeStore } from "./session-worktree-store"
 import { getAttachedSessionDirectory } from "./session-worktree-contract"
@@ -150,42 +152,45 @@ export function expandSlashCommandGoalObjective(content: string, commands: GoalC
 // Send routing — shell mode, slash commands, or normal prompt
 // ---------------------------------------------------------------------------
 
-/** A fresh record prevents a stale synced match from suppressing a user switch. */
-export async function resolveSendSelection(
-  sessionId: string,
-  directory: string | undefined,
-  desired: { providerID: string; modelID: string; variant?: string | null; agent?: string },
-): Promise<{ model?: ModelRef; agent?: string }> {
-  const model = toModelRef({ providerID: desired.providerID, id: desired.modelID, variant: desired.variant })
-  const isCurrentRuntime = captureRuntimeInstance()
-  let serverSession: Session
-  try {
-    serverSession = await opencodeClient.getSession(sessionId, directory)
-  } catch (error) {
-    if (desired.agent) {
-      if (error instanceof Error) markDefiniteTransportFailure(error)
-      throw error
-    }
-    if (!isCurrentRuntime()) throw new Error("Message was not sent because the runtime changed.")
-    return { model }
-  }
-  if (!isCurrentRuntime()) throw new Error("Message was not sent because the runtime changed.")
-  const session = getDirectoryState(directory)?.session.find((candidate) => candidate.id === sessionId)
-    ?? getAllSyncSessions().find((candidate) => candidate.id === sessionId)
-  const runsOn = (record: Session | undefined) => Boolean(record?.model && isSameModelRef(record.model, model))
-  return {
-    model: !runsOn(serverSession) || !runsOn(session) ? model : undefined,
-    agent: desired.agent && serverSession.agent !== desired.agent ? desired.agent : undefined,
-  }
-}
-
-export class ImagePathPreparationError extends Error {
+export class AttachmentPathPreparationError extends Error {
   constructor(public readonly filenames: readonly string[]) {
-    super("Could not prepare image attachment paths")
+    super("Could not prepare attachment paths.")
   }
 }
 
-export async function routeMessage(params: {
+type OutgoingFile = {
+  type: "file"
+  mime: string
+  url: string
+  filename: string
+  composerAnchor?: string
+  saveCopy?: boolean
+  deliverAsPath?: boolean
+}
+
+const toOutgoingFile = (file: AttachedFile): OutgoingFile => ({
+  type: "file",
+  mime: file.mimeType,
+  url: file.dataUrl,
+  filename: attachmentWireName(file),
+  composerAnchor: file.composerAnchor,
+  saveCopy: file.saveCopy,
+  deliverAsPath: file.deliverAsPath,
+})
+
+const fileUriPath = (uri: string): string | undefined => {
+  if (!uri.startsWith("file:")) return
+  try {
+    const url = new URL(uri)
+    const path = decodeURIComponent(url.pathname)
+    if (url.hostname && url.hostname !== "localhost") return `//${url.hostname}${path}`
+    return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path
+  } catch {
+    return undefined
+  }
+}
+
+export async function routeMessage(params: SessionSelectionPolicy & {
   runtimeKey?: string
   sessionId: string
   directory?: string | null
@@ -197,8 +202,8 @@ export async function routeMessage(params: {
   /** `null` is an explicit `Default` thinking level. */
   variant?: string | null
   inputMode?: "normal" | "shell"
-  files?: Array<{ type: "file"; mime: string; url: string; filename: string }>
-  additionalParts?: Array<{ text: string; synthetic?: boolean; metadata?: ContextPartMetadata; files?: Array<{ type: "file"; mime: string; url: string; filename: string }> }>
+  files?: OutgoingFile[]
+  additionalParts?: Array<{ text: string; synthetic?: boolean; metadata?: ContextPartMetadata; files?: OutgoingFile[] }>
   appendSubmissions?: () => void
   delivery?: 'steer'
   skills?: SkillMentions
@@ -243,12 +248,15 @@ export async function routeMessage(params: {
   // show, so only a genuine change travels with the prompt. Resolved when the
   // request is about to leave: a session created from a draft has its record,
   // with the model it was created on, only once `ready` settles.
-  const sendSelection = () => resolveSendSelection(params.sessionId, sendDirectory(), {
+  const desired = {
     providerID: params.providerID,
     modelID: params.modelID,
     variant: params.variant,
     agent: params.agent,
-  })
+    keepSessionModel: params.keepSessionModel,
+    keepSessionAgent: params.keepSessionAgent,
+  }
+  const sendSelection = () => resolveSendSelection(params.sessionId, sendDirectory(), desired)
   // A context item becomes a synthetic message, which carries text only. Any
   // file it brought rides with the send so the attachment still arrives.
   const contextItems = (params.additionalParts ?? [])
@@ -262,33 +270,63 @@ export async function routeMessage(params: {
   }
   const contextFiles = (params.additionalParts ?? []).flatMap((part) => part.files ?? [])
   const sendFiles = [...(params.files ?? []), ...contextFiles]
-  const prepareImagePaths = async (text: string, directory: string | undefined) => {
-    // Use the profile chosen for this send, including queue and side-chat
-    // sends, and write on the runtime which owns the admitted session.
-    const inputModalities = useConfigStore.getState().getModelMetadata(params.providerID, params.modelID)?.modalities?.input
-    if (!needsImagePathFallback(inputModalities) || !sendFiles.some((file) => file.mime.toLowerCase().startsWith("image/"))) {
-      return { text, files: sendFiles }
+  const prepareDelivery = async (text: string, directory: string | undefined) => {
+    const retired = () => markDefiniteTransportFailure(new Error("Message was not sent because the runtime changed."))
+    if (!isCurrent()) throw retired()
+    // Attachments and the provider circuit breaker need the model that will run
+    // the prompt. A stale tab may display a provider with different input types.
+    const inherited = params.keepSessionModel
+      ? await resolveSessionDelivery(params.sessionId, directory, desired) : undefined
+    if (!isCurrent()) throw retired()
+    const providerID = inherited?.effectiveModel.providerID ?? params.providerID
+    const modelID = inherited?.effectiveModel.id ?? params.modelID
+    // An inherited selection with no writes remains valid if another send
+    // switches the session. Any requested write is checked in SDK send order.
+    const resolveSelection = inherited && !inherited.switches.model && !inherited.switches.agent && params.keepSessionAgent
+      ? async () => inherited.switches : sendSelection
+    const selection = { providerID, resolveSelection }
+    if (sendFiles.length === 0) return { text, files: sendFiles, ...selection }
+    const auto = isAutoModel(providerID, modelID) && !isVSCodeRuntime()
+    if (auto) {
+      // The server sees Auto's actual model only after selecting it. The
+      // parameter carries copy intent through the SDK's file URI field.
+      const files = sendFiles.map((file) => ({
+        ...file,
+        preserveMime: true,
+        url: file.saveCopy ? file.url.replace(/^(data:image\/[^;,]+)(;base64,)/i, "$1;x-openchamber-save-copy=1$2") : file.url,
+      }))
+      return { text, files, ...selection }
     }
-    const preparation = await prepareTextModelImagePaths({
+    const metadata = useConfigStore.getState().getModelMetadata(providerID, modelID)?.modalities?.input
+    const media = sendFiles.some((file) => /^(image\/|application\/pdf)/i.test(file.mime)
+      || (file.url.startsWith("file:") && /\.(pdf|png|jpe?g|gif|webp)$/i.test(file.filename)))
+    const live = media
+      ? await opencodeClient.getModelInputModalities(providerID, modelID, directory).catch(() => undefined)
+      : undefined
+    if (!isCurrent()) throw retired()
+    const preparation = await prepareAttachmentDelivery({
       text,
       attachments: sendFiles.map((file) => {
-        const attachment = {
+        const path = fileUriPath(file.url)
+        return {
           filePart: file,
           filename: attachmentBasename(file.filename),
           dataUrl: file.url,
           mimeType: file.mime,
+          composerAnchor: file.composerAnchor,
+          saveCopy: file.saveCopy,
+          deliverAsPath: file.deliverAsPath,
+          source: path ? "server" as const : undefined,
+          serverPath: path,
         }
-        return file.url.startsWith("file://")
-          ? { ...attachment, source: "server" as const, serverPath: normalizeDroppedPath(file.url) }
-          : attachment
       }),
-      inputModalities,
+      inputModalities: live ?? (isSpaceDirectory(directory) ? undefined : metadata),
       isCurrent,
       write: (files) => opencodeClient.writeOpenCodeTempFiles(directory, files),
     })
-    if (preparation.status === "retired") throw new Error("Message was not sent because the runtime changed.")
-    if (preparation.status === "failed") throw new ImagePathPreparationError(preparation.imageNames)
-    return { text: preparation.text, files: preparation.attachments.map(({ filePart }) => filePart) }
+    if (preparation.status === "retired") throw retired()
+    if (preparation.status === "failed") throw markDefiniteTransportFailure(new AttachmentPathPreparationError(preparation.filenames))
+    return { text: preparation.text, files: preparation.attachments.map(({ filePart }) => filePart), ...selection }
   }
 
   if (params.inputMode === "shell") {
@@ -366,14 +404,12 @@ export async function routeMessage(params: {
         ...((await lateContext) ?? []),
         ...skillInstructionContext(),
       ]
-      const selection = await sendSelection()
       const directory = sendDirectory()
-      const delivery = await prepareImagePaths(tail.join(" "), directory)
+      const delivery = await prepareDelivery(tail.join(" "), directory)
       await opencodeClient.sendCommand({
         runtimeKey: params.runtimeKey,
         id: params.sessionId,
-        model: selection.model,
-        agent: selection.agent,
+        resolveSelection: delivery.resolveSelection,
         command: cmdName,
         arguments: delivery.text,
         files: delivery.files,
@@ -410,16 +446,14 @@ export async function routeMessage(params: {
     markBusy: params.markBusy,
     appendSubmissions: params.appendSubmissions,
     send: async (messageID, context) => {
-      const selection = await sendSelection()
       const lateContext = (await lateContextRead) ?? []
       const directory = sendDirectory()
-      const delivery = await prepareImagePaths(params.content, directory)
+      const delivery = await prepareDelivery(params.content, directory)
       return opencodeClient.sendMessage({
         runtimeKey: params.runtimeKey,
         id: params.sessionId,
-        providerID: params.providerID,
-        model: selection.model,
-        agent: selection.agent,
+        providerID: delivery.providerID,
+        resolveSelection: delivery.resolveSelection,
         text: delivery.text,
         agentMentions: params.agentMentionName ? [{ name: params.agentMentionName }] : undefined,
         files: delivery.files,
@@ -442,7 +476,9 @@ type CapturedSendTarget = {
   directory: string
 }
 
-export type SendMessageOptions = {
+export type SendMessageOptions = SessionSelectionPolicy & {
+  /** Settles the picks captured by the composer before preparing attachments. */
+  settleSelection?: () => void
   /** Explicit composer intent; automated continuations must not restore archives. */
   userInitiated?: boolean
   /** Revalidates captured request authority immediately before dispatch. */
@@ -2313,12 +2349,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
 
         markPendingUserSendAnimation(sessionId)
 
-        const files = attachments?.map((a) => ({
-          type: "file" as const,
-          mime: a.mimeType,
-          url: a.dataUrl,
-          filename: attachmentWireName(a),
-        }))
+        const files = attachments?.map(toOutgoingFile)
 
         try {
           await routeMessage({
@@ -2345,12 +2376,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
               text: p.text,
               synthetic: p.synthetic,
               metadata: p.metadata,
-              files: p.attachments?.map((a: AttachedFile) => ({
-                type: "file" as const,
-                mime: a.mimeType,
-                url: a.dataUrl,
-                filename: attachmentWireName(a),
-              })),
+              files: p.attachments?.map(toOutgoingFile),
             })),
           })
         } catch (error) {
@@ -2383,16 +2409,18 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         ? useSelectionStore.getState().getSessionAgentSelection(targetSessionId)
         : null
       const configAgentName = useConfigStore.getState().currentAgentName
-      const effectiveAgent = trimmedAgent || sessionAgentSelection || configAgentName || undefined
+      const effectiveAgent = options?.keepSessionAgent === undefined
+        ? trimmedAgent || sessionAgentSelection || configAgentName || undefined
+        : trimmedAgent
 
-      const settleModelPick = targetSessionId
+      const settleSelection = options?.settleSelection ?? (targetSessionId && options?.keepSessionModel === undefined
         ? useSelectionStore.getState().captureSessionModelPickSettlement(targetSessionId, providerID, modelID, capturedRuntimeKey)
-        : undefined
-      if (targetSessionId) {
+        : undefined)
+      if (targetSessionId && !options?.keepSessionModel) {
         useSelectionStore.getState().saveSessionModelSelection(targetSessionId, providerID, modelID)
       }
 
-      if (targetSessionId && effectiveAgent) {
+      if (targetSessionId && effectiveAgent && !options?.keepSessionAgent) {
         useSelectionStore.getState().saveSessionAgentSelection(targetSessionId, effectiveAgent)
         useSelectionStore.getState().saveAgentModelVariantForSession(
           targetSessionId,
@@ -2432,12 +2460,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         markPendingUserSendAnimation(targetSessionId)
       }
 
-      const files = attachments?.map((a) => ({
-        type: "file" as const,
-        mime: a.mimeType,
-        url: a.dataUrl,
-        filename: attachmentWireName(a),
-      }))
+      const files = attachments?.map(toOutgoingFile)
 
       // Standing project context (pinned notes and plans, the memory index),
       // written into the session alongside the goal write and while the
@@ -2471,6 +2494,8 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         providerID,
         modelID,
         agent: effectiveAgent,
+        keepSessionModel: options?.keepSessionModel,
+        keepSessionAgent: options?.keepSessionAgent,
         agentMentionName,
         variant,
         inputMode,
@@ -2484,16 +2509,11 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
           text: p.text,
           synthetic: p.synthetic,
           metadata: p.metadata,
-          files: p.attachments?.map((a) => ({
-            type: "file" as const,
-            mime: a.mimeType,
-            url: a.dataUrl,
-            filename: attachmentWireName(a),
-          })),
+          files: p.attachments?.map(toOutgoingFile),
         })),
       })
       if (isCurrentOwner() && route === "prompt") options?.onPromptAdmitted?.()
-      if (isCurrentRuntime()) settleModelPick?.()
+      if (isCurrentRuntime() && route !== "shell") settleSelection?.()
       // Keep restore failures outside the send promise and its retry path.
       void resumeAfterSend?.().catch(console.warn)
     })

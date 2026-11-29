@@ -3,13 +3,12 @@ import { SettingsFieldRow, SettingsSection, SETTINGS_HELPER_CLASS } from '@/comp
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useI18n } from '@/lib/i18n';
-import { formatPlatformQuantity, PlatformAccountError, readPlatformUsageCalls, readPlatformUsageSummary } from '@/lib/platformAccount';
+import { formatPlatformQuantity, PlatformAccountError, readPlatformUsageSummary } from '@/lib/platformAccount';
 import { formatPlatformMoney, formatPlatformPoints } from '@/lib/platformCommerce';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 
 type Report<T> = { status: 'loading' | 'denied' | 'failed' } | { status: 'ready'; data: T };
 type Summary = Awaited<ReturnType<typeof readPlatformUsageSummary>>;
-type Calls = Awaited<ReturnType<typeof readPlatformUsageCalls>>;
 
 const tokenRows = [
   ['input', 'platformAccount.usageInput'], ['output', 'platformAccount.usageOutput'],
@@ -38,25 +37,26 @@ const assets = ['CREDIT/6', 'CNY/6', 'LR_QUOTA/0'] as const;
 
 const UsageReport = ({ accountId, details }: { accountId: string; details: boolean }) => {
   const { t } = useI18n();
+  const metricClass = "oc-tile min-w-0 space-y-1 rounded-lg px-4 py-3";
+  const metricValueClass = "break-words text-xl font-semibold tabular-nums";
   const [revision, setRevision] = React.useState(0);
   const [summary, setSummary] = React.useState<Report<Summary>>({ status: 'loading' });
-  const [calls, setCalls] = React.useState<Report<Calls>>({ status: 'loading' });
   React.useEffect(() => {
     const runtimeKey = getRuntimeKey();
     let active = true;
-    setSummary({ status: 'loading' }); setCalls({ status: 'loading' });
-    const load = async <T,>(read: () => Promise<T>, publish: (report: Report<T>) => void) => {
-      try {
-        const data = await read();
-        if (active && runtimeKey === getRuntimeKey()) publish({ status: 'ready', data });
-      } catch (error) {
-        if (active && runtimeKey === getRuntimeKey()) publish({ status: error instanceof PlatformAccountError && error.status === 403 ? 'denied' : 'failed' });
-      }
-    };
-    void load(() => readPlatformUsageSummary(accountId, 'superwagie'), setSummary);
-    if (details) void load(() => readPlatformUsageCalls(accountId, 'superwagie'), setCalls);
+    setSummary({ status: 'loading' });
+    void readPlatformUsageSummary(accountId, 'superwagie').then(
+      (data) => {
+        if (active && runtimeKey === getRuntimeKey()) setSummary({ status: 'ready', data });
+      },
+      (error) => {
+        if (active && runtimeKey === getRuntimeKey()) {
+          setSummary({ status: error instanceof PlatformAccountError && error.status === 403 ? 'denied' : 'failed' });
+        }
+      },
+    );
     return () => { active = false; };
-  }, [accountId, details, revision]);
+  }, [accountId, revision]);
 
   const dimensionLabel = (key: string, unit: string) => {
     if (unit === 'image') return key;
@@ -88,27 +88,27 @@ const UsageReport = ({ accountId, details }: { accountId: string; details: boole
   const message = (status: 'loading' | 'denied' | 'failed') => <p className={SETTINGS_HELPER_CLASS} role="status">{t(status === 'loading'
     ? 'platformAccount.loading' : status === 'denied' ? 'platformAccount.usageDenied' : 'platformAccount.usageFailed')}</p>;
 
-  return <>
+  return (
     <SettingsSection title={t('platformAccount.usageSuperWagie')} divider={false} className="pb-5" contentClassName="space-y-3" headerAction={
-      <Button size="sm" variant="ghost" disabled={summary.status === 'loading' || (details && calls.status === 'loading')} onClick={() => {
-        setSummary({ status: 'loading' }); setCalls({ status: 'loading' }); setRevision((value) => value + 1);
+      <Button size="sm" variant="ghost" disabled={summary.status === 'loading'} onClick={() => {
+        setSummary({ status: 'loading' }); setRevision((value) => value + 1);
       }}>{t('platformAccount.usageRefresh')}</Button>
     }>
       <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageScope')}</p>
       {summary.status !== 'ready' ? message(summary.status) : <>
         {summary.data.visibility === 'actor' && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageActorScope')}</p>}
         {summary.data.calls_total === '0' ? <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageEmpty')}</p> : <>
-          <dl className="grid min-w-0 grid-cols-2 gap-x-5 gap-y-4 @xl:grid-cols-3">
-            <div className="min-w-0 space-y-1"><dt className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageCreditsUsed')}</dt><dd dir="auto" className="break-all text-lg font-medium tabular-nums">{creditsUsed === undefined ? t('platformAccount.usageAmountUnavailable') : charge('CREDIT/6', creditsUsed)}</dd></div>
-            <div className="min-w-0 space-y-1"><dt className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageCalls')}</dt><dd dir="auto" className="break-all text-lg font-medium tabular-nums">{summary.data.calls_total}</dd></div>
-            <div className="min-w-0 space-y-1"><dt className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageSettledCalls')}</dt><dd dir="auto" className="break-all text-lg font-medium tabular-nums">{summary.data.settled_calls}</dd></div>
+          <dl className="grid min-w-0 grid-cols-2 gap-2.5 @xl:grid-cols-3">
+            <div className={`${metricClass} col-span-2 @xl:col-span-1`}><dt className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageCreditsUsed')}</dt><dd dir="auto" className={metricValueClass}>{creditsUsed === undefined ? t('platformAccount.usageAmountUnavailable') : charge('CREDIT/6', creditsUsed)}</dd></div>
+            <div className={metricClass}><dt className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageCalls')}</dt><dd dir="auto" className={metricValueClass}>{summary.data.calls_total}</dd></div>
+            <div className={metricClass}><dt className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageSettledCalls')}</dt><dd dir="auto" className={metricValueClass}>{summary.data.settled_calls}</dd></div>
           </dl>
           {(!summary.data.usage_complete || summary.data.pending_calls !== '0' || summary.data.missing_usage_calls !== '0' || summary.data.unknown_calls !== '0') && <>
             <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageIncomplete')}</p>
             <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageUnconfirmedCalls', { pending: summary.data.pending_calls, missing: summary.data.missing_usage_calls, unknown: summary.data.unknown_calls })}</p>
           </>}
           {details && billingAssets.length > 0 && <Collapsible>
-            <CollapsibleTrigger className="w-auto typography-meta">{t('platformAccount.usageBillingDetails')}</CollapsibleTrigger>
+            <CollapsibleTrigger className="rounded-md border border-border/60 px-3 py-2 typography-ui-label">{t('platformAccount.usageBillingDetails')}</CollapsibleTrigger>
             <CollapsibleContent className="pt-3">
               {billingAssets.map((asset) => {
                 const amount = summary.data.charges_by_asset?.[asset];
@@ -121,7 +121,7 @@ const UsageReport = ({ accountId, details }: { accountId: string; details: boole
             </CollapsibleContent>
           </Collapsible>}
           {details && <Collapsible>
-            <CollapsibleTrigger className="w-auto typography-meta">{t('platformAccount.usageMeasurements')}</CollapsibleTrigger>
+            <CollapsibleTrigger className="rounded-md border border-border/60 px-3 py-2 typography-ui-label">{t('platformAccount.usageMeasurements')}</CollapsibleTrigger>
             <CollapsibleContent className="space-y-3 pt-3">
               <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageRecordingHint')}</p>
               {summary.data.usage_coverage ? <>
@@ -143,29 +143,7 @@ const UsageReport = ({ accountId, details }: { accountId: string; details: boole
         {summary.data.unknown_time !== '0' && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageUnknownTime', { count: summary.data.unknown_time })}</p>}
       </>}
     </SettingsSection>
-    {details && <SettingsSection title={t('platformAccount.usageRecentCalls')}>
-      {calls.status !== 'ready' ? message(calls.status) : <>
-        {calls.data.items.length === 0 && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageEmpty')}</p>}
-        {calls.data.items.length > 0 && <table className="w-full table-fixed text-start typography-meta">
-          <thead><tr className="border-b border-border/60 text-muted-foreground">
-            <th scope="col" className="w-2/5 py-3 pe-3 text-start font-normal">{t('platformAccount.usageModelTime')}</th>
-            <th scope="col" className="w-1/4 py-3 pe-3 text-start font-normal">{t('platformAccount.usageState')}</th>
-            <th scope="col" className="py-3 text-end font-normal">{t('platformAccount.usageAmount')}</th>
-          </tr></thead>
-          <tbody>{calls.data.items.map((call) => <tr key={call.call_id} className="border-b border-border/60 align-top">
-            <td className="break-words py-3 pe-3"><p dir="auto" className="font-medium">{call.model}</p><p className={SETTINGS_HELPER_CLASS}>{call.created_at ? new Date(call.created_at).toLocaleString() : t('platformAccount.usageNoTime')}</p></td>
-            <td className="break-words py-3 pe-3">{t('platformAccount.usageStatus', { status: call.status })}{call.usage_status === 'unavailable' && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageCallUnmeasured')}</p>}</td>
-            <td className="space-y-2 break-all py-3 text-end tabular-nums">
-              {call.charged !== undefined && <p><span className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageCharge')}</span><br /><span dir="auto">{charge(call.asset, call.charged)}</span></p>}
-              {call.held !== undefined && !['SETTLED', 'RELEASED', 'REJECTED', 'CANCELED'].includes(call.status) && <p><span className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageHeld')}</span><br /><span dir="auto">{charge(call.asset, call.held)}</span></p>}
-              {call.refunded !== undefined && call.refunded !== '0' && <p><span className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageRefund')}</span><br /><span dir="auto">{charge(call.asset, call.refunded)}</span></p>}
-            </td>
-          </tr>)}</tbody>
-        </table>}
-        {calls.data.has_more && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usageRecentLimit')}</p>}
-      </>}
-    </SettingsSection>}
-  </>;
+  );
 };
 
 export const PlatformAccountUsageSummary = ({ accountId }: { accountId: string }) => <UsageReport

@@ -22,28 +22,29 @@ The SuperWagie account page owns in-app registration and login, the user center 
 - Model availability and historical recovery availability are separate runtime checks. When dispatch is suspended but the journal can be read, the current session's authenticated task status still shows its fixed payer and model, pending and unknown calls, and terminal receipts. Reconciliation only queries receipts; it cannot submit another model request. An unbound current session shows no task section. Other failures remain visible.
 - Membership and add-on credits are separate from CNY model cash. One credit is one CREDIT (1,000,000 CREDIT/6 micro units). The overview omits reserved-point rows, batch-expiry disclosures and legacy CNY balance panels. The underlying holds and cash wallets remain separate accounting data for purchase eligibility. Original uncertain operations remain recoverable; hiding these panels never migrates or discards funds. Subscription purchases may use an existing authorized funding source server-side.
 - Membership balances and offer grants use credits with exact integer arithmetic and insignificant trailing zeros removed. The detailed usage ledger retains its original unit. The renderer never converts ledger quantities to JavaScript Number. Source cards distinguish explicitly attributed SuperWagie subscription/add-on points from other shared points, show their earliest positive-balance expiry, and exclude frozen, future and expired availability. An older server without batches retains the authoritative total with unavailable source detail. Reserved points remain separate in the contract. The expiry-first rule does not promise a new grant after an expired membership; remaining points retain their original expiry and require renewal for SuperWagie use.
-- Membership choices are grouped by monthly or annual billing, with an independently priced credit-addon list. Every option prominently shows its published price and credit amount before selection; annual pricing is the whole-year charge and still grants credits monthly. Addons show their own validity and never extend membership. Changing the membership period clears a hidden membership selection; it preserves a selected addon. No selector sends a financial request.
+- Membership choices are grouped by monthly or annual billing, with an independently priced credit-addon list. Every option prominently shows its published price and credit amount before selection; annual pricing is the whole-year charge and still grants credits monthly. Addons show their own validity and never extend membership. Changing the membership period clears an unsubmitted membership selection and its quote when the offer leaves the catalog. Billing period and category changes preserve submitted payments without sending a financial request.
 - Cash balances and offer prices preserve CNY/6 precision. Recharge accepts positive whole cents. The chosen offer shows its exact price, product wallet and credit grant before purchase.
 - Wallet, catalog and order `null` values mean unavailable permission. They never render as zero balances or empty history. Ordinary members retain access to membership and credits while financial controls remain restricted.
-- Consumption records load only the SuperWagie 30-day summary and latest 20 calls. The overview also reads the separate 365-day local daily-activity snapshot. There is no source selector or request to native LLMRouter reports. Summary, call-list and activity reads remain independent. Activity refresh preserves the same authorized owner's previous snapshot on transient failure, while permission, session and account invalidation clear its visible data. Runtime, actor and account remount keys reject stale responses.
+- Consumption records show the SuperWagie 30-day summary and the 365-day local daily-activity snapshot. The summary and activity reads are independent. The page sends no recent-call list or native LLMRouter request. Activity refresh preserves the same authorized owner's previous snapshot on transient failure, while permission, session and account invalidation clear its visible data. Runtime, actor and account remount keys reject stale responses.
 - Before any successful purchase-summary read, the two purchase entries are disabled; an explicit failure message and refresh action remain available. Every failed purchase-summary read closes the buying task and disables both entries until an authoritative read succeeds, including a failed follow-up read after a purchase, payment-status, close, channel-switch or refund action. The failure and refresh action stay visible, and a successful read clears the failure and re-enables the entries without opening a task. A navigation target received while that read has failed is consumed without opening a task; the later successful read only restores the purchase entries. The selected offer remains available when the customer reopens a task. A rejected financial command keeps its own confirmed outcome and retains the last authoritative state. Refreshing issues no financial command. Order history loads independently on Orders, so a slow or unavailable history read cannot disable purchases.
 - A saved intent's error code describes that payment attempt. Orders show an unknown code as an unconfirmed payment and invite an explicit check again; they never label it as a failed wallets-and-orders read. Known error codes keep their precise explanations.
 - A fully refunded checkout is settled, so it never holds the buying task open or greys out offer selection. Refund success clears the hold even when the checkout still reports PAID with fulfillment NOT_STARTED, matching the server commercialClear() that excludes refund_status = SUCCEEDED.
-- The usage summary leads with settled CREDIT consumption, total calls and settled calls. Credits use exact micro-unit arithmetic with insignificant trailing zeros removed. A present authorized charge map without CREDIT means zero credit consumption; a missing financial map or actor-only report remains unavailable. CNY and quota amounts are never converted to credits. Consumption records keep nonzero cash/quota totals and refunds in collapsed Billing details, and zero refunds are omitted from call rows. Pending and unknown calls stay visible. The detailed ledger and task receipts retain the original charge asset and integer precision. Legacy task receipts with no asset direct the user to Consumption records. The report does not infer usage from BYOK providers or from local task receipts.
+- The usage summary leads with settled CREDIT consumption, total calls and settled calls. Displayed points use whole units, calculated with exact micro-unit arithmetic. A present authorized charge map without CREDIT means zero credit consumption; a missing financial map or actor-only report remains unavailable. CNY and quota amounts are never converted to credits. Consumption records keep nonzero cash/quota totals and refunds in collapsed Billing details. Pending and unknown calls stay visible. The detailed ledger and task receipts retain the original charge asset and integer precision. Legacy task receipts with no asset report that the original billing unit is unavailable. The report does not infer usage from BYOK providers or from local task receipts.
 - The default user-center tab is Membership and usage. Profile and security remain reachable through Personal details, including login-session expiry. A managed model funding refusal opens the existing billing tab at the add-on plans through the transient `platform-account.model-recharge` target. The target is consumed once, including when commerce is already mounted, and preserves any selected offer. Navigation never selects an offer, starts payment, transfers balances or changes a pending command's original product. Funding and refresh do not replay the failed chat.
 - External checkout and purchase are separate explicit actions. An active member sees their current plan and term end before selecting a higher tier in the same billing period. The current plan becomes purchasable again after expiry. Selecting an eligible upgrade allows the member to request an authoritative quote and separately confirm its exact payment and additional points. Expired quotes can be refreshed. A conclusively rejected `quote_invalidated` upgrade clears the stale quote and permits a new quote; a generic conflict or unknown outcome retains same-key recovery. Quote reads do not change the subscription. Accepting an upgrade uses its durable original idempotency key, including after a lost response. New SuperWagie add-ons require membership; historical shared add-ons retain their original rules.
 - Switching a waiting checkout requires the original checkout to return CLOSED before a replacement is created. A waiting response retains the original channel and any valid code returned with that checkout, and explains how to retry the switch. An expired artifact is insufficient evidence. A paid response refreshes benefits without a replacement. The offer or quote comes from the intent bound to the original checkout; a missing match surfaces an error.
 - When UniHub reports `close_pending` for an Alipay QR checkout, the card shows that closure is awaiting confirmation and hides the QR and renewal action. Reopening the account reads the same pending close from UniHub. New payments remain blocked until the original checkout reaches a terminal state.
 - The formal credit program is available only when the server explicitly reports native CREDIT readiness. Missing readiness keeps it unavailable. Server-provided purchase readiness disables these offers with a clear explanation; prices are never hardcoded candidate products. An unconfigured external payment gateway does not prevent eligible existing offers from using sufficient authorized balance, but it never creates a QR code or a pretend checkout. No funding action automatically retries a task.
 - The backend journals financial commands before contacting UniHub. A lost response exposes same-key recovery, and overview reloads the durable intents after remount. Unknown or prepared intents block new commands. Refresh only reads state; it never settles, purchases or retries a financial command.
-- Recharges shown in history are scoped to this instance. Purchase orders come from the server. Payment, fulfillment and refund statuses remain separate.
+- Recharges shown in history are scoped to this instance. Purchase orders come from the server and show the order date when supplied. Pending actions and refunds stay available above archived attempts. A terminal request that already has a matching order or checkout is omitted from the archive. Payment, fulfillment and refund statuses remain separate.
 - The account picker resolves IDs to account names with explicit personal/team labels.
 - The desktop and web sidebar avatar opens this page in an independent dialog. Settings navigation, search and the command palette have no account entry. Old Settings account paths resolve through the normal unknown-page fallback. Account sign-out stays inside the user center, and the footer keeps its other actions as separate icons. An unavailable identity read renders a neutral avatar.
 - `PlatformAccountDialog` owns the shared dialog chrome, on-demand page loading and shortcut suspension. The avatar and a model funding notice use this same dialog without changing Settings selection. Each trigger owns its open state and retains normal focus restoration. The funding trigger still prepares its one-time wallet target without starting a financial command or replaying chat. This also works without a mounted sidebar, including Mini Chat. VS Code, hosted mobile and Capacitor retain the page's explicit unsupported state; no new account capability or avatar entry is added there. External OpenCode remains refused by the backend.
-- The signed-in account page has navigation for Membership and usage, API Key, Consumption records, Orders and Personal details. Accounts with the product wallet capability also have a Wallet tab alongside API Key. The top navigation stays in one horizontally scrollable row. Identity, the authenticated portrait, profile editing, payer selection and sign-out occupy a separate column beside the content in wide panes and above it in narrow panes. The identity column scrolls in short windows. Saving a display name or avatar refreshes the identity column; its object URL remains valid across tabs and is revoked on replacement or unmount. Navigation uses ordinary keyboard-focusable buttons with an `aria-current` page marker. It does not issue financial commands.
+- The signed-in dialog shows six destinations when the selected account supports the product wallet. The full-height sidebar sits beside navigation and content. In narrow windows, account details and benefits share a compact strip above navigation. The summary uses the confirmed payer's spendable credits and membership, including its expiry when available. Switching payers clears the previous summary until the server confirms the selection. Personal details holds profile and sign-out. Saving a display name or avatar updates the identity panel. Avatar object URLs remain valid across tabs and are revoked on replacement or unmount. Navigation uses focusable buttons with an `aria-current` page marker and does not issue financial commands.
 - Membership and usage starts with published plans for an unsubscribed account. With no membership, available points or reserved points, an empty balance overview is omitted so the plans remain first. A subscribed account starts with membership status and exact credits, with explicit management and add-on actions. Expired memberships with remaining points retain the balance and renewal notice. The two main purchase choices are subscriptions and add-ons; legacy CNY balance purchases remain reachable through existing authorized offers and original-operation recovery. The same commerce component stays mounted when switching between overview and orders, preserving its selected offer and original pending command. Orders contains supported subscription and addon history; unresolved intent recovery remains reachable in both views. The same composition is used in Web and Electron. VS Code, hosted mobile and Capacitor mobile keep the explicit unsupported state.
 - Infrastructure console links, provider setup links, service names and raw permission scopes are not shown in the user center. The account page presents SuperWagie subscriptions, its addon benefits, purpose-labeled wallet balances and records. Other products' wallets, catalogs and completed history are omitted, but uncertain original operations retain recovery controls and their original server bindings.
-- API Key reads the durable activation receipt owned by the current actor, account and service on this runtime. Opening, refreshing and polling only read state. An explicit Activate and configure action issues one account-scoped SuperWagie key, adds a SuperWagie model connection and native provider, and tests the server-selected models using that key. The server owns eligibility, model selection, the maximum of three concurrent probes and serial application of verified feature bindings. An explicit test-and-apply action uses this key for supported default features. Failed applications preserve the corresponding existing configuration. Project and session overrides remain unchanged. This action does not purchase a subscription.
+- The managed API Key panel lists each configured model and its tested purpose. Test all models sends sample requests through the product model proxy using the selected payer. These requests may consume credits. Opening, refreshing and polling only read the latest actor- and payer-scoped batch. Each row shows its own outcome, including untested, in progress, passed, failed and unconfirmed. This action does not issue a local API key or apply feature settings.
+- Local API Key setup reads the durable activation receipt owned by the current actor, account and service on this runtime. Opening, refreshing and polling only read state. The unavailable message requires an explicit readiness refusal. An explicit Activate and configure action issues one account-scoped SuperWagie key, adds a SuperWagie model connection and native provider, and tests the server-selected models using that key. The server owns eligibility, model selection, the maximum of three concurrent probes and serial application of verified feature bindings. An explicit test-and-apply action uses this key for supported default features. Failed applications preserve the corresponding existing configuration. Project and session overrides remain unchanged. This action does not purchase a subscription.
 - Before activation, a fresh installation uses the built-in OpenCode free models. Activation and explicit retesting select suitable models from the key's authoritative available catalog for supported purposes. A compatible existing choice is retained; an unavailable or incompatible choice is replaced by a suitable catalog candidate. The panel shows the actual selected model and reports connection only after its probe and application succeed. Unavailable purposes and protected existing knowledge indexes remain explicit partial results. This account setup is supported on Web and Electron; VS Code, hosted mobile and Capacitor mobile retain the explicit unsupported account state.
 - Runtime identity refusals explain whether to use the built-in OpenCode or wait for it to start, then refresh before continuing. HTTP failures, durable receipts and per-purpose results use the same guidance and preserve the existing key; none automatically retries issuance or a model call.
 - The renderer receives the real key's last four characters, configuration progress and per-model public test receipts, never the token. Each test names its actual purpose and model; a verified probe displays Passed, and only a verified receipt with `applied: true` displays Passed and connected. A verified probe with `applicationError` displays Passed, connection incomplete in warning color with the application-specific reason. It remains counted as a passed test while the feature stays incomplete. A terminal generic `account_key_test_failed` receipt with every probe verified and an explicit application error reports that model calls passed and feature settings need attention; its last step is partially complete. Global failures, unknown outcomes and active work retain their own guidance and progress. Older receipts retain their recorded outcomes. Real tests may consume balance or credits, and another batch requires an explicit action. Application-error guidance asks users to review feature settings or refresh status without recommending another paid probe. Each terminal batch refreshes the provider catalog and an already-mounted model settings page once, including a partially applied batch. Active testing does not trigger this completion refresh. Dirty purpose drafts and session selections remain intact.
@@ -74,7 +75,7 @@ External checkout uses its own provider receipt and fulfillment state. A purchas
 
 ### Why identity and navigation have separate places
 
-The user center is opened as a focused dialog. A top tab row leaves the identity column for the portrait and account controls, while the content keeps the existing membership, points, checkout and order flows. A separate Orders view keeps historical requests out of the overview without hiding unresolved financial outcomes. Subscribers open buying controls explicitly; new users see the published plans first. Selectable offers show their published price, credits and period before confirmation.
+The user center is opened as a focused dialog. Identity and payer selection stay together outside the tab content. A compact shared row and wrapping navigation keep every destination reachable on narrow windows. Profile holds identity editing and sign-out. Orders shows pending actions and authoritative purchases first, with older payment attempts in a disclosure. Subscribers open buying controls explicitly; new users see the published plans first. Selectable offers show their published price, credits and period before confirmation.
 
 
 ### Why membership and addons have separate choices
@@ -93,11 +94,11 @@ An unread wallets-and-orders state keeps the membership summary but disables bot
 
 ### Why remaining points use numeric cards
 
-The remaining total comes from the authoritative account projection. Source cards sum only eligible batches and show the earliest expiry among their positive balances. Missing source data retains the total with an unavailable-details notice; explicit empty categories show zero. The response has no original granted-total denominator, so the overview presents exact balances without a percentage. Pending holds, individual batch details and cash balance panels stay outside this overview.
+The remaining total comes from the authoritative account projection. Source cards sum only eligible batches and show the earliest expiry among their positive balances. Missing source data retains the total with an unavailable-details notice; explicit empty categories show zero. The response has no original granted-total denominator, so the overview presents exact balances without a percentage. A disclosure groups individual batch expiry dates under the totals. Cash balances and renewal controls belong in Wallet.
 
 ### Why consumption leads with credits
 
-The main usage metrics describe credit consumption and call activity. Rare refunds and historical cash/quota totals stay in a collapsed billing disclosure on Consumption records, preserving their true units without occupying the primary metrics. A cash-only history can have zero credit consumption; it does not establish a credit conversion. The compact call table retains each call's financial asset. Native measurements and legacy Token counters share a separate expandable detail area while retaining their coverage and units. Folding either disclosure does not change financial totals or imply that unresolved calls are settled.
+The main usage metrics describe credit consumption and call activity. Rare refunds and historical cash/quota totals stay in a collapsed billing disclosure on Consumption records, preserving their true units without occupying the primary metrics. A cash-only history can have zero credit consumption; it does not establish a credit conversion. Native measurements and legacy Token counters share a separate expandable detail area while retaining their coverage and units. Folding either disclosure does not change financial totals or imply that unresolved calls are settled.
 
 ### Why the username is read-only
 
@@ -134,32 +135,51 @@ row remains useful when another model fails or the next poll is interrupted.
 
 ## Direct checkout controls
 
-The membership/add-on confirmation includes an explicit payment method when
-merchant checkout is configured. Choosing a method before submitting a payment,
-changing tabs and opening the account page are read-only. The legacy cash option
-remains separate.
-Upgrade quotes bind their selected payment source and show the server's exact
-cent-rounded external charge before confirmation.
-Negotiated legacy upgrade quotes and their payment panels show the plan price,
-applied old-plan credit, and amount due. Payment starts the new term. The
-estimated-refund explanation belongs to the full-price upgrade flow.
+Membership and add-on cards show the price, grant, and billing period or pack
+validity. Add-ons are ordered by credit amount. Shared purchase terms appear
+once below the cards. Selecting an offer opens its checkout panel alongside the
+catalog. Card positions animate between layouts and the purchase panel fades
+in. Reduced motion skips the transition.
 
-The checkout panel recovers server records after reopening. Waiting, unknown,
-paid-but-activating, completed and original-channel refund states stay distinct.
-The purchase confirmation stays in place when it changes to payment. It
-shows the offer, amount, method, QR and payment status together. Both providers
-supply merchant QR payloads, encoded locally by the panel. Expired codes and
-earlier redirect-only checkouts can be replaced after confirmed closure if the
+The browser remembers the last chosen purchase method for each signed-in user
+and runtime. A first purchase or an unavailable saved channel defaults to cash
+balance. Selecting a regular offer with a remembered WeChat Pay or Alipay
+method creates one checkout on that channel and displays its QR code. Cash
+purchases require explicit debit confirmation. When the shared cash balance
+is insufficient and recharge is available, the checkout links to the wallet
+recharge form. Returning to membership restores the selected offer. An upgrade
+quote uses the selected payment source. Users see the exact charge and old-plan
+credit or estimated refund before accepting the quote.
+
+The checkout panel shows the offer, payer, amount, method, QR and payment
+status together. It restores unresolved checkout records after reopening.
+Waiting, unknown, paid-but-activating, completed and original-channel refund
+states stay distinct. Changing categories or billing periods keeps a submitted
+checkout open and preserves its original offer. Selecting a different eligible
+offer requests closure of the unpaid checkout and hides its QR. While closure
+is pending, customers can change or cancel the queued selection. The payment
+panel shows the original order deadline and can retry closure on the same
+order. Polling continues for the active closing order after its deadline.
+Reopening restores the original order and leaves a new purchase to the next
+explicit selection. A queued offer uses the original checkout's channel after
+confirmed closure if that channel is still available. If payment has already
+arrived, the original result stays visible. Switching an unpaid QR checkout
+to balance uses the same close confirmation and then opens the balance
+confirmation for that offer.
+Both providers supply merchant QR payloads, encoded locally by the panel.
+Expired codes and earlier redirect-only checkouts can be replaced after confirmed closure if the
 original purchase intent can be recovered. Switching methods follows the same
 rule, and a completed original payment is shown in place. The panel keeps
 polling while fulfillment is pending, hides the code after payment and retains
-the final result until the user returns to purchase. Verified fulfillment
-refreshes membership and credits.
+the final result until the user selects another offer. That selection opens a
+fresh payment panel. Verified fulfillment refreshes membership and credits.
 An unconfirmed submission with no known checkout is retried
 only by explicit action with its original key. Closed attempts are in history.
 A pending or reviewed refund blocks new purchases and hides refund submission;
 users can check a pending refund on the same checkout. Read failure preserves
-the last checkout state and surfaces a recovery action.
+the last checkout state and surfaces a recovery action. If the read after a
+confirmed offer closure fails, refreshing keeps the original checkout receipt
+even if the summary omits it. The replacement still requires a usable catalog.
 Verified fulfillment refreshes account benefits and never replays a model task.
 A `REJECTED` manual refund preserves the confirmed purchase status and shows
 that the request was declined without a refund. A paid, fulfilled purchase
@@ -183,7 +203,16 @@ destination never starts a payment or replays the model request.
 
 When the verified account reports product-credit billing, the Wallet tab
 shows shared cash, top-ups, product orders and versioned renewal settings.
+The Wallet tab places the cash balance and recharge first. The shared identity
+panel shows the payer. The checkout replaces the recharge form in place.
+The payment actions scroll into view when the QR image loads.
+Its QR, amount, method and cancellation controls stay together on wide and
+narrow screens. Renewals are available in a disclosure, and transaction
+history follows the payment controls.
 Changing a selection has no financial effect until the user confirms it.
+Background status checks do not disable cancellation. A confirmed
+closure request hides the QR and waits for authoritative closure before
+allowing another payment.
 Enabling subscription renewal requires the product's current subscription
 offer and price. A reported enabled renewal can always be turned off by a
 user with billing access.

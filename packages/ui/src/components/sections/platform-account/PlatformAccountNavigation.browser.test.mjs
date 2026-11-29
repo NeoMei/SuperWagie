@@ -1,24 +1,45 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { CdpClient, createPageTarget, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from '../../../../../../scripts/perf/cdp.mjs';
+import { createBrowserFixture } from '../../../../../../scripts/perf/browser-test-fixture.mjs';
+import { wait } from '../../../../../../scripts/perf/cdp.mjs';
 
-const repo = path.resolve(import.meta.dirname, '../../../../../..');
+const sectionContent = `document.getElementById(document.querySelector('[data-platform-account-tab][aria-current="page"]').getAttribute('aria-controls'))`;
 
-test('user center opens outside Settings, navigation stays read-only and explicit key activation refreshes model settings', { timeout: 120_000 }, async () => {
-  const { createServer } = await import('vite');
-  mkdirSync(path.join(repo, 'tmp'), { recursive: true });
-  const fixture = mkdtempSync(path.join(repo, 'tmp/platform-account-navigation-'));
+test('user center opens outside Settings, navigation stays read-only and explicit key activation refreshes model settings', { timeout: 120_000 }, async (t) => {
+  const { directory: fixture, run } = createBrowserFixture(t, 'account-navigation');
   writeFileSync(path.join(fixture, 'index.html'), '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>');
   writeFileSync(path.join(fixture, 'fixture.tsx'), `
     import React from 'react';
     import { createRoot } from 'react-dom/client';
     import '@/index.css';
+    // The desktop host fixes its surface before it renders, including in a narrow window.
+    window.__OPENCHAMBER_SURFACE__ = 'desktop';
     const user = { id: 'fixture-user', name: 'Fixture reviewer', email: 'reviewer@example.test' };
     const scenario = new URLSearchParams(location.search).get('scenario');
     const walletScenario = scenario === 'wallet';
-    const productWallet = { version: 'product_v1', account_id: 'fixture-team', cash: { asset: 'CNY/6', available: '13200000' }, can_manage: true, products: [] };
+    const managedScenario = scenario === 'managed';
+    const walletOrder = { id: 'past-purchase', offer_name: 'Existing purchase', payment_status: 'PAID', fulfillment_status: 'FULFILLED', refund_status: '', amount: '9800000', created_at: '2026-11-14T10:00:00Z' };
+    const productWallet = { version: 'product_v1', account_id: 'fixture-team', cash: { asset: 'CNY/6', available: '13200000' }, can_manage: true,
+      products: [{ product_id: 'superwagie', name: 'SuperWagie', subscription_renewal: { enabled: false, version: 1 },
+        addon_renewal: { enabled: false, version: 1 }, addon_offers: [], orders: [walletOrder] }] };
+    const recordedOrder = { id: walletOrder.id, productId: 'superwagie', offerName: walletOrder.offer_name, amount: walletOrder.amount,
+      paymentStatus: walletOrder.payment_status, fulfillmentStatus: walletOrder.fulfillment_status, refundStatus: walletOrder.refund_status, createdAt: walletOrder.created_at };
+    const creditBatches = [['subscription', '180000000', '2027-01-01T00:00:00Z'], ['addon', '60000000', '2027-11-01T00:00:00Z']]
+      .map(([kind, available, expiresAt]) => ({ id: kind, kind, productId: 'superwagie', sourceScope: 'product', available, expiresAt, reserved: '0', startsAt: '2026-11-01T00:00:00Z', frozen: false }));
+    const activityStart = '2025-11-25T00:00:00Z';
+    const activityAsOf = '2026-11-24T12:00:00Z';
+    const activity = { visibility: 'account', from: activityStart, to: activityAsOf, asOf: activityAsOf, savedAt: activityAsOf,
+      sync: { status: 'synced', lastSuccessAt: activityAsOf }, total: '47', complete: true, unknownTime: '0',
+      days: Array.from({ length: 365 }, (_, day) => ({
+        date: new Date(Date.parse(activityStart) + day * 86400000).toISOString().slice(0, 10),
+        calls: day === 364 ? '20' : day === 361 ? '16' : day === 350 ? '11' : '0', coverage: 'complete',
+      })),
+    };
+    let walletCheckout;
+    let walletSequence = 0;
+    window.confirmWalletClosure = () => { walletCheckout = { ...walletCheckout, close_pending: undefined, payment_status: 'CLOSED' }; };
     let keyState = { accountId: 'fixture-team', enterpriseMode: false, fundingMode: 'credits', nativeCredits: { ready: true }, activation: null };
     let runNumber = 0;
     const modelRows = [
@@ -40,6 +61,20 @@ test('user center opens outside Settings, navigation stays read-only and explici
       errorCode: verified ? null : 'model_configuration_provider_unreachable', actions: ['retest'],
       testRunId: 'fixture-test-run-' + runNumber, tests: testRows(verified),
     } });
+    const managedKeyState = (started) => {
+      const result = keyResult(false);
+      const tests = testRows(false).map((row) => ({
+        ...row, applied: false, status: started ? row.status : 'queued',
+        testedAt: started ? row.testedAt : null, errorCode: started ? row.errorCode : null,
+      }));
+      return { ...result, mode: 'managed', activation: { ...result.activation, tests,
+        operationId: started ? 'managed-test-run' : 'managed-initial',
+        status: started ? 'failed' : 'unknown', key: null, connectionId: null, providerId: null,
+        test: started ? result.activation.test : null, errorCode: started ? result.activation.errorCode : null,
+        testRunId: started ? 'managed-test-run' : null,
+      } };
+    };
+    if (managedScenario) keyState = managedKeyState(false);
     let finishKeyMutation;
     window.setKeyProgress = (stage) => {
       if (stage === 'test') runNumber += 1;
@@ -62,6 +97,16 @@ test('user center opens outside Settings, navigation stays read-only and explici
       const finish = finishKeyMutation; finishKeyMutation = null;
       finish(Response.json(keyState));
     };
+    const team = { id: 'fixture-team', name: 'Fixture team', kind: 'team', role: 'owner' };
+    const personal = { id: 'fixture-personal', name: 'My account', kind: 'personal', role: 'owner' };
+    let payer = team;
+    const accountState = () => ({
+      status: 'signed-in', user, accounts: walletScenario ? [team, personal] : [team], accountId: payer.id, expiresAt: '2027-01-01T12:00:00Z',
+      membership: [{ id: 'fixture-membership', product_id: 'superwagie', status: 'active', paid_through: payer === team ? '2027-01-01T00:00:00Z' : '2027-02-01T00:00:00Z',
+        offer: { name: payer === team ? 'Fixture membership' : 'Personal membership' } }],
+      credits: { available: payer === team ? '240000000' : '80000000', reserved: '8000000', ...(walletScenario && { batches: creditBatches }) },
+      consoleUrl: walletScenario ? null : 'https://unihub.example.test/console', modelService: 'available', ...(walletScenario && { productCreditWallet: true }),
+    });
     window.mutations = []; window.reads = [];
     window.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input), location.href);
@@ -69,6 +114,32 @@ test('user center opens outside Settings, navigation stays read-only and explici
       if (method !== 'GET') {
         const body = init?.body ? JSON.parse(String(init.body)) : null;
         window.mutations.push({ path: url.pathname, method, body });
+        if (walletScenario && url.pathname === '/api/platform-account/account' && method === 'PUT') {
+          const nextPayer = [team, personal].find(account => account.id === body.accountId);
+          if (!nextPayer) throw new Error('Unknown payer fixture');
+          return new Promise((resolve) => {
+            window.confirmPayerChange = () => { payer = nextPayer; resolve(Response.json(accountState())); };
+          });
+        }
+        if (walletScenario && url.pathname === '/api/platform-account/commerce/checkouts') {
+          const expires = new Date(Date.now() + 900000).toISOString();
+          walletCheckout = { id: 'ct_wallet' + (++walletSequence), account_id: 'fixture-team', product_id: 'superwagie',
+            provider: body.provider, offer_name: '', walletTopUp: true, amount: body.amount, currency: 'CNY', payment_status: 'CREATED',
+            fulfillment_status: 'NOT_STARTED', refund_status: '', created_at: new Date().toISOString(), expires_at: expires,
+            session: { kind: 'qr', url: 'https://qr.alipay.com/wallet-fixture', expires_at: expires } };
+          return Response.json({ status: 'PENDING', kind: 'checkout', walletTopUp: true, provider: body.provider, accountId: 'fixture-team',
+            productId: 'superwagie', amount: body.amount, idempotencyKey: body.idempotencyKey, resourceId: walletCheckout.id, checkout: walletCheckout,
+            createdAt: walletCheckout.created_at });
+        }
+        if (walletScenario && url.pathname.endsWith('/close')) {
+          walletCheckout = { ...walletCheckout, close_pending: true, session: undefined };
+          return Response.json(walletCheckout);
+        }
+        if (walletScenario && url.pathname.endsWith('/reconcile')) return Response.json(walletCheckout);
+        if (url.pathname === '/api/model-configuration/bootstrap/account-key' && method === 'POST' && managedScenario && body?.accountId === 'fixture-team' && body.action === 'retest') {
+          keyState = managedKeyState(true);
+          return Response.json(keyState);
+        }
         if (url.pathname === '/api/model-configuration/bootstrap/account-key' && method === 'POST' && scenario === 'progress' && body?.accountId === 'fixture-team' && ['activate', 'retest'].includes(body.action)) {
           if (finishKeyMutation) throw new Error('Overlapping fixture key requests');
           // A retest can still read the previous receipt while the server
@@ -83,11 +154,25 @@ test('user center opens outside Settings, navigation stays read-only and explici
         return Response.json({ error: 'fixture_mutation_disabled' }, { status: 409 });
       }
       window.reads.push(url.pathname);
-      if (url.pathname === '/api/model-configuration/bootstrap/account-key') return Response.json(keyState);
+      if (url.pathname === '/api/model-configuration/bootstrap/account-key') {
+        const accountId = url.searchParams.get('accountId');
+        if (accountId !== payer.id) return Response.json({ error: 'platform_account_changed' }, { status: 409 });
+        return Response.json({ ...keyState, accountId });
+      }
       if (url.pathname.endsWith('/api/platform-account/session')) return Response.json({ status: 'signed-in', user, expiresAt: '2027-01-01T12:00:00Z' });
       if (url.pathname.endsWith('/api/platform-account/profile')) return Response.json({ id: user.id, username: 'fixture-reviewer', displayName: user.name, email: user.email, avatarAvailable: false, version: '1' });
-      if (url.pathname.endsWith('/api/platform-account')) return Response.json({ status: 'signed-in', user, accounts: [{ id: 'fixture-team', name: 'Fixture team', kind: 'team', role: 'owner' }], accountId: 'fixture-team', expiresAt: '2027-01-01T12:00:00Z', membership: [{ id: 'fixture-membership', product_id: 'superwagie', status: 'active', paid_through: '2027-01-01T00:00:00Z', offer: { name: 'Fixture membership' } }], credits: { available: '240000000', reserved: '8000000' }, consoleUrl: walletScenario ? null : 'https://unihub.example.test/console', modelService: 'available', ...(walletScenario && { productCreditWallet: true }) });
-      if (url.pathname.endsWith('/api/platform-account/commerce')) return Response.json({ accountId: 'fixture-team', role: 'owner', financialAccess: true, missingScopes: [], payments: { mode: 'external', canPurchase: true, providers: ['wechat', 'alipay'] }, wallets: [{ productId: '', asset: 'CNY/6', amount: '120000000' }, { productId: 'superwagie', asset: 'CNY/6', amount: '30000000' }, { productId: 'llmrouter', asset: 'CNY/6', amount: '86400000' }], offers: [{ id: 'fixture-addon', productId: 'superwagie', kind: 'addon', name: 'Fixture credit pack', accountKind: 'both', period: 'once', price: '9800000', monthlyCredit: '200000000', validityMonths: 12, rank: 1, sandbox: false }], orders: [], intents: [], ...(walletScenario && { productCreditWallet: true, productWallet }) });
+      if (url.pathname.endsWith('/api/platform-account')) return Response.json(accountState());
+      if (url.pathname.endsWith('/api/platform-account/commerce')) return Response.json({
+        accountId: payer.id, role: 'owner', financialAccess: true, missingScopes: [],
+        payments: { mode: 'external', canPurchase: true, canTopUp: walletScenario, providers: ['wechat', 'alipay'] },
+        wallets: [{ productId: '', asset: 'CNY/6', amount: '120000000' }, { productId: 'superwagie', asset: 'CNY/6', amount: '30000000' }, { productId: 'llmrouter', asset: 'CNY/6', amount: '86400000' }],
+        offers: [{ id: 'fixture-addon', productId: 'superwagie', kind: 'addon', name: 'Fixture credit pack', accountKind: 'both', period: 'once', price: '9800000', monthlyCredit: '200000000', validityMonths: 12, rank: 1, sandbox: false }],
+        orders: [], intents: [], ...(walletScenario && { productCreditWallet: true,
+          productWallet: payer === team ? productWallet : { ...productWallet, account_id: payer.id, cash: { ...productWallet.cash, available: '23700000' }, products: [] },
+          checkouts: payer === team && walletCheckout ? [walletCheckout] : [] }),
+      });
+      if (url.pathname.endsWith('/api/platform-account/commerce/orders')) return Response.json(walletScenario && payer === team ? [recordedOrder] : []);
+      if (url.pathname.endsWith('/activity')) return Response.json(activity);
       if (url.pathname.endsWith('/summary')) return Response.json({ visibility: 'account', calls_total: '47', settled_calls: '46', pending_calls: '1', unknown_calls: '0', missing_usage_calls: '0', unknown_time: '0', usage: {}, usage_complete: false, usage_coverage: { legacy_token_calls: '0', native_metered_calls: '0' }, charges_by_asset: { 'CREDIT/6': '32400000' }, refunds_by_asset: {} });
       if (url.pathname.endsWith('/calls')) return Response.json({ items: [], has_more: false });
       if (url.pathname.endsWith('/api/model-configuration')) return Response.json({ version: 1, revision: 1, enterpriseMode: false, credentialSources: { status: 'available', sources: [] }, purposes: [], presets: [], connections: [], bindings: [] });
@@ -118,50 +203,49 @@ test('user center opens outside Settings, navigation stays read-only and explici
       return <><SidebarFooter onOpenSettings={() => useUIStore.getState().setSettingsDialogOpen(true)} onOpenShortcuts={() => {}} onOpenAbout={() => {}} onOpenUpdate={() => {}} showUpdateButton={false} />
         {entry === 'funding' ? <div data-fixture-funding-notice><ManagedModelFundingNotice /></div> : null}
         {settingsOpen ? <div data-fixture-settings-window style={{ height: '90vh' }}><SettingsView isWindowed forceMobile={false} /></div> : null}
-        {scenario && !walletScenario ? <div hidden data-fixture-mounted-model-settings><ModelConfigurationPage /></div> : null}</>;
+        {scenario && !walletScenario && !managedScenario ? <div hidden data-fixture-mounted-model-settings><ModelConfigurationPage /></div> : null}</>;
     }
-    createRoot(document.getElementById('root')).render(<RuntimeAPIContext.Provider value={createWebAPIs()}><I18nProvider><EntryPoints /></I18nProvider></RuntimeAPIContext.Provider>);
+    const { PlatformServicesContext } = await import('@/components/auth/platformServicesContext');
+    createRoot(document.getElementById('root')).render(<RuntimeAPIContext.Provider value={createWebAPIs()}><I18nProvider><PlatformServicesContext.Provider value={true}><EntryPoints /></PlatformServicesContext.Provider></I18nProvider></RuntimeAPIContext.Provider>);
   `);
-  const server = await createServer({
-    configFile: false, root: fixture, cacheDir: path.join(fixture, '.vite'), logLevel: 'error',
-    css: { postcss: repo },
-    define: { 'process.env': {}, global: 'globalThis', __APP_VERSION__: '"fixture"' },
-    resolve: { alias: { '@': path.join(repo, 'packages/ui/src'), '@web': path.join(repo, 'packages/web/src'), '@openchamber/ui': path.join(repo, 'packages/ui/src'), '@openchamber/sdk/schemas': path.join(repo, 'packages/sdk/src/schemas.ts'), '@openchamber/sdk': path.join(repo, 'packages/sdk/src/index.ts') } },
-    server: { host: '127.0.0.1', port: 0, fs: { allow: [repo, fixture] } },
-  });
-  const profile = resolveProfileDir(undefined, 'account-navigation');
-  let chrome;
-  let cdp;
-  try {
-    await server.listen();
-    const port = await reservePort();
-    chrome = launchChrome({ chrome: resolveChrome(), profileDir: profile.dir, port, headless: true });
-    const target = await createPageTarget(port);
-    cdp = new CdpClient(target.webSocketDebuggerUrl); await cdp.connect();
-    await cdp.send('Page.enable'); await cdp.send('Runtime.enable');
-    const browserErrors = [];
-    cdp.on('Runtime.exceptionThrown', (event) => browserErrors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text));
+  await run(async ({ cdp, errors: browserErrors, evaluate, navigate }) => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-    const evaluate = async (expression) => {
-      const result = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-      assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
-      return result.result.value;
-    };
-    const until = async (expression, description) => {
-      const deadline = Date.now() + 30_000;
+    const until = async (expression, description, timeout = 30_000) => {
+      const deadline = Date.now() + timeout;
       while (Date.now() < deadline) {
         if (await evaluate(expression)) return;
         await wait(50);
       }
-      assert.fail(description + ': ' + (await evaluate('document.body.innerText')).slice(0, 2000));
+      const context = await evaluate(`({
+        text: document.body.innerText.slice(0, 2000),
+        tab: document.querySelector('[data-platform-account-tab][aria-current="page"]')?.dataset.platformAccountTab,
+        reads: window.reads?.slice(-12),
+      })`);
+      assert.fail(description + ': ' + JSON.stringify(context) + '\n' + browserErrors.join('\n'));
     };
-    const click = async (selector) => {
-      const point = await evaluate(`(() => { const element = document.querySelector(${JSON.stringify(selector)}); element.scrollIntoView({ block: 'center' }); const rect = element.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; })()`);
+    const click = async (selector, scroll = true) => {
+      const position = `(() => {
+        const element = document.querySelector(${JSON.stringify(selector)});
+        if (!element || element.disabled) return null;
+        if (${scroll}) element.scrollIntoView({ block: 'center' });
+        const rect = element.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        return element.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+      })()`;
+      let point;
+      const deadline = Date.now() + 5_000;
+      do {
+        point = await evaluate(position);
+        if (point) break;
+        await wait(50);
+      } while (Date.now() < deadline);
+      assert.ok(point, `Control could not be clicked: ${selector}`);
       await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
     };
-    await cdp.send('Page.navigate', { url: server.resolvedUrls.local[0] + '?entry=settings' });
-    await until(`!!document.querySelector('[data-settings-search]') && window.settingsNavigationState().settingsPage === 'general'`, 'The retired account Settings page did not fall back to General');
+    await navigate('?entry=settings');
+    await until(`!!document.querySelector('[data-settings-search]') && window.settingsNavigationState().settingsPage === 'general'`, 'The retired account Settings page did not fall back to General', 60_000);
     for (const appearance of [{ dark: false, locale: 'en', query: 'user center' }, { dark: true, locale: 'zh-CN', query: '用户中心' }]) {
       await evaluate(`window.setAppearance(${appearance.dark}, ${JSON.stringify(appearance.locale)})`);
       await wait(150);
@@ -181,7 +265,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
     assert.deepEqual(await evaluate('window.mutations'), [], 'Opening Settings and searching must remain read-only');
 
     for (const entry of ['sidebar', 'funding']) {
-      await cdp.send('Page.navigate', { url: server.resolvedUrls.local[0] + '?entry=' + entry });
+      await navigate('?entry=' + entry);
       if (entry === 'sidebar') {
         await until(`!!document.querySelector('button[aria-label="User center"]')`, 'Sidebar account entry did not render');
         await click('button[aria-label="User center"]');
@@ -190,13 +274,13 @@ test('user center opens outside Settings, navigation stays read-only and explici
         await click('[data-fixture-funding-notice] button');
       }
       await until(`!!document.querySelector('[data-platform-account-tab="keys"]')`, 'API Key navigation did not render');
-      await until(`document.body.innerText.includes('Fixture membership')`, 'Account overview did not show authoritative membership');
+      await until(`${sectionContent}.innerText.includes('Fixture membership')`, 'Account overview did not show authoritative membership');
       assert.deepEqual(await evaluate('window.settingsNavigationState()'), { isSettingsDialogOpen: false, settingsPage: 'appearance', settingsJumpRequest: null }, 'Account entry must not change Settings navigation');
       assert.equal(await evaluate(`document.querySelectorAll('[role="dialog"]').length`), 1, 'Each entry must open one independent account dialog');
       assert.equal(await evaluate(`document.querySelector('[data-platform-account-tab="billing"]').getAttribute('aria-current')`), 'page');
       if (entry === 'funding') {
-        await until(`!!document.querySelector('[role="radio"][aria-label="Fixture credit pack"]')`, 'Funding must open the credit add-on plans');
-        assert.equal(await evaluate(`document.querySelector('[role="radio"][aria-label="Fixture credit pack"]').getAttribute('aria-checked')`), 'false', 'Funding must not select a plan');
+        await until(`!!document.querySelector('[data-platform-offer][aria-label="Fixture credit pack"]')`, 'Funding must open the credit add-on plans');
+        assert.equal(await evaluate('Boolean(document.querySelector("[data-purchase-checkout]"))'), false, 'Funding must not open checkout');
         assert.deepEqual(await evaluate('window.mutations'), [], 'Opening the credit purchase plans must remain read-only');
         if (process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR) {
           await wait(250);
@@ -208,7 +292,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
       }
       await click('[data-platform-account-tab="orders"]');
       await until(`document.querySelector('[data-platform-account-tab="orders"]').getAttribute('aria-current') === 'page'`, 'Orders navigation failed');
-      assert.equal(await evaluate(`document.body.innerText.includes('Fixture membership')`), false, 'Orders should have their own content');
+      assert.equal(await evaluate(`${sectionContent}.innerText.includes('Fixture membership')`), false, 'Orders should have their own content');
       await click('[data-platform-account-tab="billing"]');
       if (entry === 'sidebar') {
         for (const appearance of [{ width: 1280, dark: false, locale: 'zh-CN' }, { width: 1280, dark: true, locale: 'en' }, { width: 390, dark: false, locale: 'zh-CN' }]) {
@@ -253,16 +337,16 @@ test('user center opens outside Settings, navigation stays read-only and explici
         assert.deepEqual(await evaluate('window.settingsNavigationState()'), { isSettingsDialogOpen: false, settingsPage: 'appearance', settingsJumpRequest: null }, 'Closing account funding must preserve Settings navigation');
       }
     }
-    await cdp.send('Page.navigate', { url: server.resolvedUrls.local[0] + '?entry=sidebar&scenario=wallet' });
+    await navigate('?entry=sidebar&scenario=wallet');
     await until(`!!document.querySelector('button[aria-label="User center"]')`, 'Wallet scenario entry did not render');
     await click('button[aria-label="User center"]');
-    await until(`!!document.querySelector('[data-platform-account-tab="wallet"]')`, 'Wallet navigation did not render');
+    await until(`!!document.querySelector('[data-platform-account-tab="wallet"]') && document.body.innerText.includes('Fixture membership')`, 'The wallet scenario did not load its account overview');
     assert.equal(await evaluate(`!!document.querySelector('[data-platform-account-tab="keys"]')`), true, 'Wallet capability must preserve the API Key navigation');
     for (const width of [1280, 390]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
       assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, 'Account layout overflows the viewport');
       await click('[data-platform-account-tab="wallet"]');
-      await until(`document.querySelector('[data-platform-account-tab="wallet"]').getAttribute('aria-current') === 'page' && document.body.innerText.includes('13.20')`, 'Wallet tab did not display the wallet balance');
+      await until(`document.querySelector('[data-platform-account-tab="wallet"]').getAttribute('aria-current') === 'page' && document.querySelector('[data-wallet-page] bdi')?.innerText === '¥13.20' && document.body.innerText.includes('13.20')`, `Wallet tab did not display the team balance at ${width}px`);
       await click('[data-platform-account-tab="keys"]');
       await until(`document.querySelector('[data-platform-account-tab="keys"]').getAttribute('aria-current') === 'page' && document.body.innerText.includes('Activate and configure')`, 'API Key tab did not display its own content');
       assert.equal(await evaluate(`document.body.innerText.includes('13.20')`), false, 'Wallet content persisted after navigating to API Key');
@@ -271,10 +355,190 @@ test('user center opens outside Settings, navigation stays read-only and explici
         writeFileSync(path.join(process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR, `account-wallet-and-key-${width}.png`), Buffer.from(screenshot.data, 'base64'));
       }
     }
+    const payerPicker = '[data-platform-account-sidebar] [role="combobox"]';
+    await evaluate(`void (window.fixturePayerPicker = document.querySelector('${payerPicker}'))`);
+    const clickPayerOption = async (name) => {
+      const position = `(() => {
+        for (const option of document.querySelectorAll('[role="option"]')) {
+          if (!option.textContent.includes(${JSON.stringify(name)})) continue;
+          const rect = option.getBoundingClientRect();
+          const x = rect.left + rect.width / 2;
+          const y = rect.top + rect.height / 2;
+          if (rect.width > 0 && rect.height > 0 && option.contains(document.elementFromPoint(x, y))) return { x, y };
+        }
+        return null;
+      })()`;
+      await until(`Boolean(${position})`, `Payer option could not be clicked: ${name}`, 5_000);
+      const point = await evaluate(position);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+    };
+    const sixPages = [
+      ['billing', `${sectionContent}.innerText.includes("Fixture membership")`],
+      ['wallet', '!!document.querySelector("[data-wallet-recharge] form")'],
+      ['keys', 'document.body.innerText.includes("开通并配置")'],
+      ['usage', `${sectionContent}.querySelectorAll("[role=group] button[tabindex]").length >= 365 && ${sectionContent}.querySelector("dl dd")?.textContent.includes("32")`],
+      ['orders', `${sectionContent}.querySelector("time")?.dateTime === "2026-11-14T10:00:00Z"`],
+      ['profile', 'document.querySelector("#unihub-profile-username")?.textContent === "fixture-reviewer"'],
+    ];
+    for (const width of [1280, 640, 390]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 780, deviceScaleFactor: 1, mobile: false });
+      await evaluate('window.setAppearance(false, "zh-CN")');
+      await until(`document.querySelector('[data-platform-account-tab="wallet"]')?.textContent.trim() === '钱包'`, 'Panel locale did not load');
+      assert.equal(await evaluate(`(() => {
+        const tabs = [...document.querySelectorAll('[data-platform-account-tab]')];
+        const nav = tabs[0].closest('nav');
+        const bounds = nav.getBoundingClientRect();
+        return tabs.length === 6 && nav.scrollWidth <= nav.clientWidth && tabs.every(tab => {
+          const rect = tab.getBoundingClientRect();
+          return rect.width >= 44 && rect.height >= 36 && rect.left >= bounds.left && rect.right <= bounds.right;
+        });
+      })()`), true, 'All six destinations must be reachable without horizontal scrolling');
+      assert.equal(await evaluate(`(() => {
+        const panel = document.querySelector('[data-platform-account-sidebar]');
+        const identity = panel.getBoundingClientRect();
+        const tabs = document.querySelector('[data-platform-account-tab]').closest('nav').getBoundingClientRect();
+        const dialog = panel.closest('[role="dialog"]').getBoundingClientRect();
+        return panel.innerText.includes('reviewer@example.test') && (innerWidth >= 640
+          ? identity.right <= tabs.left && tabs.top - identity.top <= 16 && dialog.bottom - identity.bottom <= 2
+          : identity.bottom <= tabs.top);
+      })()`), true, 'The sidebar must span the dialog height beside the tabs, or sit above the tabs in a compact window');
+      for (const [tab, content] of sixPages) {
+        await click('[data-platform-account-tab="' + tab + '"]');
+        await until(`document.querySelector('[data-platform-account-tab="${tab}"]')?.getAttribute('aria-current') === 'page' && (${content})`, 'Expected content did not appear for ' + tab);
+        assert.equal(await evaluate(`(() => {
+          const pickers = document.querySelectorAll('[aria-label="付费账户"]');
+          return pickers.length === 1 && pickers[0] === window.fixturePayerPicker;
+        })()`), true, 'All six tabs must share the same payer selector');
+        assert.equal(await evaluate(`(() => {
+          const summary = document.querySelector('[data-platform-account-summary]');
+          return summary?.innerText.includes('240') && summary.innerText.includes('Fixture membership')
+            && summary.querySelector('time')?.dateTime === '2027-01-01T00:00:00Z';
+        })()`), true, 'The confirmed payer credits, membership and expiry must remain visible across tabs');
+        assert.equal(await evaluate(`document.querySelector('[role="dialog"] .overlay-scrollbar-container').scrollTop`), 0, 'Switching destinations should start at the top');
+        if (process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR) {
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+          const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+          writeFileSync(path.join(process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR, `${tab}-${width}.png`), Buffer.from(shot.data, 'base64'));
+        }
+      }
+    }
     assert.deepEqual(await evaluate('window.mutations'), [], 'Wallet and key navigation must remain read-only');
+    await click('[data-platform-account-tab="wallet"]');
+    await until(`document.body.innerText.includes('13.20')`, 'Team wallet did not load');
+    await click(payerPicker, false);
+    await clickPayerOption('My account');
+    await until(`typeof window.confirmPayerChange === 'function' && window.fixturePayerPicker.disabled`, 'Payer switch did not enter a pending state');
+    assert.equal(await evaluate(`document.body.innerText.includes('13.20')`), false, 'Old wallet balance must disappear while the new payer is being confirmed');
+    assert.equal(await evaluate(`(() => {
+      const summary = document.querySelector('[data-platform-account-summary]');
+      return summary?.getAttribute('aria-busy') === 'true' && !/240|Fixture membership/.test(summary.innerText) && !summary.querySelector('time');
+    })()`), true, 'The previous payer summary must disappear while selection is pending');
+    assert.equal(await evaluate(`document.querySelector('[data-platform-account-tab="wallet"]').getAttribute('aria-current')`), 'page');
+    await evaluate('window.confirmPayerChange()');
+    await until(`window.fixturePayerPicker.textContent.includes('My account') && document.body.innerText.includes('23.70')`, 'Personal wallet did not load');
+    assert.equal(await evaluate(`(() => {
+      const summary = document.querySelector('[data-platform-account-summary]');
+      return summary?.innerText.includes('80') && summary.innerText.includes('Personal membership')
+        && summary.querySelector('time')?.dateTime === '2027-02-01T00:00:00Z';
+    })()`), true, 'The sidebar must show the confirmed personal credits, plan and expiry');
+    await click('[data-platform-account-tab="billing"]');
+    await until(`${sectionContent}.innerText.includes('Personal membership')`, 'Membership did not use the personal payer');
+    await click('[data-platform-account-tab="keys"]');
+    await until(`document.body.innerText.includes('开通并配置')`, 'API Key did not use the personal payer');
+    assert.equal(await evaluate(`window.fixturePayerPicker.textContent.includes('My account')`), true);
+    await click(payerPicker, false);
+    await until(`document.querySelector(${JSON.stringify(payerPicker)})?.getAttribute('aria-expanded') === 'true'`, 'Team payer list did not open');
+    if (process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR) {
+      const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(path.join(process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR, 'payer-options-390.png'), Buffer.from(shot.data, 'base64'));
+    }
+    await clickPayerOption('Fixture team');
+    await until(`window.fixturePayerPicker.disabled`, 'Team payer switch did not start');
+    await evaluate('window.confirmPayerChange()');
+    await until(`window.fixturePayerPicker.textContent.includes('Fixture team') && document.body.innerText.includes('开通并配置')`, 'API Key did not return to the team payer');
+    assert.deepEqual(await evaluate('window.mutations.map(({method, body}) => [method, body.accountId])'), [['PUT', 'fixture-personal'], ['PUT', 'fixture-team']]);
+
+    for (const width of [1280, 390]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: width === 390 ? 680 : 740, deviceScaleFactor: 1, mobile: false });
+      await evaluate('window.setAppearance(false, "zh-CN")');
+      await until(`innerWidth === ${width} && document.querySelector('[data-platform-account-tab="wallet"]')?.textContent.trim() === '钱包'`, 'Wallet tab did not finish resizing and localizing');
+      await click('[data-platform-account-tab="wallet"]');
+      await until(`!!document.querySelector('[data-wallet-recharge] form')`, 'Wallet recharge did not render');
+      assert.equal(await evaluate(`document.querySelector('[data-wallet-recharge]').compareDocumentPosition(document.querySelector('details')) & Node.DOCUMENT_POSITION_FOLLOWING`), 4);
+      await evaluate(`(() => {
+        const field = document.querySelector('[data-wallet-recharge] input');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '1.00');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        [...document.querySelectorAll('[data-wallet-recharge] button')].find(button => button.textContent === '支付宝').click();
+      })()`);
+      await until(`document.querySelector('[data-wallet-recharge] button[type="submit"]')?.disabled === false`, 'Recharge amount was not accepted');
+      if (process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR) {
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(path.join(process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR, `wallet-layout-${width}.png`), Buffer.from(shot.data, 'base64'));
+      }
+      await click('[data-wallet-recharge] button[type="submit"]');
+      await until(`document.querySelector('[data-wallet-recharge] img')?.naturalWidth > 0`, 'QR did not render inside recharge');
+      assert.equal(await evaluate(`document.querySelectorAll('[role="dialog"]').length`), 1, 'QR opened a second dialog');
+      if (process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR) {
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(path.join(process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR, `wallet-qr-${width}.png`), Buffer.from(shot.data, 'base64'));
+      }
+      await until(`[...document.querySelectorAll('[data-payment-checkout] button')].some(node => node.textContent === '取消支付' && !node.disabled)`, 'Cancel was disabled');
+      const paymentBounds = await evaluate(`(() => {
+        const card = document.querySelector('[data-payment-checkout]');
+        const amount = [...card.querySelectorAll('span')].find(item => item.textContent === '¥1.00').getBoundingClientRect();
+        const qr = card.querySelector('img').getBoundingClientRect();
+        const cancel = [...card.querySelectorAll('button')].find(button => button.textContent === '取消支付').getBoundingClientRect();
+        const pane = card.closest('.overlay-scrollbar-container').getBoundingClientRect();
+        return { amount: amount.toJSON(), qr: qr.toJSON(), cancel: cancel.toJSON(), pane: pane.toJSON() };
+      })()`);
+      const { amount, qr, cancel, pane } = paymentBounds;
+      assert.ok(qr.width >= 180 && qr.left >= pane.left && qr.right <= pane.right
+        && amount.top >= pane.top && qr.top >= pane.top && cancel.bottom <= pane.bottom,
+      `Amount, QR and cancel must fit the scroll pane at ${width}px: ${JSON.stringify(paymentBounds)}`);
+      await evaluate(`[...document.querySelectorAll('[data-payment-checkout] button')].find(button => button.textContent === '取消支付').click()`);
+      await until(`document.querySelector('[data-payment-checkout]')?.textContent.includes('等待支付宝确认关闭')`, 'Pending confirmation did not render');
+      assert.equal(await evaluate(`document.querySelector('[data-wallet-recharge] img')`), null);
+      assert.equal(await evaluate(`document.querySelector('[data-payment-checkout]').textContent.includes('取消支付')`), false);
+      await evaluate('window.confirmWalletClosure()');
+      await evaluate(`[...document.querySelectorAll('[data-payment-checkout] button')].find(button => button.textContent === '刷新状态').click()`);
+      await until(`document.querySelector('[data-payment-checkout]')?.textContent.includes('本次支付已关闭')`, 'Closure was not confirmed');
+      await evaluate(`[...document.querySelectorAll('[data-payment-checkout] button')].find(button => button.textContent === '返回充值').click()`);
+      await until(`!!document.querySelector('[data-wallet-recharge] form')`, 'Wallet did not return to recharge');
+      await click('[data-platform-account-tab="keys"]');
+    }
+    assert.equal(await evaluate(`window.mutations.filter(({path})=>path.endsWith('/close')).length`), 2);
+
+    await navigate('?entry=sidebar&scenario=managed');
+    await until(`!!document.querySelector('button[aria-label="User center"]')`, 'Managed account entry did not render');
+    await click('button[aria-label="User center"]');
+    await until(`!!document.querySelector('[data-platform-account-tab="keys"]')`, 'Managed API Key navigation did not render');
+    await click('[data-platform-account-tab="keys"]');
+    for (const { width, dark, locale, label } of [
+      { width: 1280, dark: false, locale: 'zh-CN', label: '测试全部模型' },
+      { width: 390, dark: true, locale: 'en', label: 'Test all models' },
+    ]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+      await evaluate(`window.setAppearance(${dark}, ${JSON.stringify(locale)})`);
+      await until(`document.body.innerText.includes(${JSON.stringify(label)})`, 'Managed model test entry did not render');
+      assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+      assert.equal(await evaluate(`/Activate and configure|Connection test passed|开通并配置|暂未开通/.test(document.body.innerText)`), false);
+      if (process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR) {
+        await wait(150);
+        const screenshot = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+        writeFileSync(path.join(process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR, `account-key-managed-${width}-${locale}.png`), Buffer.from(screenshot.data, 'base64'));
+      }
+    }
+    assert.equal(await evaluate(`window.reads.includes('/api/model-configuration/bootstrap/account-key')`), true);
+    assert.equal(await evaluate(`document.querySelectorAll('[data-test-status="queued"]').length`), 7);
+    assert.deepEqual(await evaluate('window.mutations'), []);
+    await evaluate(`[...document.querySelectorAll('button')].find((button) => button.textContent === 'Test all models').click()`);
+    await until(`document.querySelectorAll('[data-test-status="verified"]').length === 6 && !!document.querySelector('[data-test-status="failed"]')`, 'The managed model results did not render individually');
+    assert.deepEqual(await evaluate('window.mutations'), [{ path: '/api/model-configuration/bootstrap/account-key', method: 'POST', body: { accountId: 'fixture-team', action: 'retest', fundingMode: 'credits' } }]);
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     for (const scenario of ['activation', 'retry']) {
-      await cdp.send('Page.navigate', { url: server.resolvedUrls.local[0] + '?entry=sidebar&scenario=' + scenario });
+      await navigate('?entry=sidebar&scenario=' + scenario);
       await until(`!!document.querySelector('button[aria-label="User center"]')`, 'Sidebar account entry did not render');
       await click('button[aria-label="User center"]');
       await until(`!!document.querySelector('[data-platform-account-tab="keys"]')`, 'Key navigation did not render');
@@ -336,7 +600,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
       }
     }
-    await cdp.send('Page.navigate', { url: server.resolvedUrls.local[0] + '?entry=sidebar&scenario=progress' });
+    await navigate('?entry=sidebar&scenario=progress');
     await until(`!!document.querySelector('button[aria-label="User center"]')`, 'Progress scenario entry did not render');
     await click('button[aria-label="User center"]');
     await until(`!!document.querySelector('[data-platform-account-tab="keys"]')`, 'Progress scenario navigation did not render');
@@ -450,10 +714,5 @@ test('user center opens outside Settings, navigation stays read-only and explici
       { path: '/api/model-configuration/bootstrap/account-key', method: 'POST', body: { accountId: 'fixture-team', fundingMode: 'credits', action: 'retest' } },
     ], 'Polling and process transitions must not issue another key or automatically retry a test');
     assert.deepEqual(browserErrors, [], 'Account navigation and key activation must not throw browser exceptions');
-  } finally {
-    if (cdp) { try { await cdp.send('Browser.close', {}, { timeoutMs: 2000 }); } catch {} cdp.close(); }
-    profile.removeAfter(chrome);
-    await server.close();
-    rmSync(fixture, { recursive: true, force: true });
-  }
+  });
 });

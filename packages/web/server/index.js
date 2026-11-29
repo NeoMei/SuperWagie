@@ -49,6 +49,7 @@ import { registerTtsRoutes } from './lib/tts/routes.js';
 import { createPlatformAccountRuntime } from './lib/platform-account/runtime.js';
 import { createProductModelProxyClient } from './lib/platform-account/product-model-proxy.js';
 import { createPlatformAccessGate } from './lib/platform-account/access-gate.js';
+import { hasPlatformOwnerPolicy, isPlatformServiceEnabled } from './lib/platform-account/service-mode.js';
 import { registerPlatformAccountRoutes } from './lib/platform-account/routes.js';
 import { createPlatformCommerceRuntime } from './lib/platform-account/commerce.js';
 import { registerPlatformCommerceRoutes } from './lib/platform-account/commerce-routes.js';
@@ -63,6 +64,7 @@ import { createModelBootstrapRuntime } from './lib/model-configuration/bootstrap
 import { createAccountKeyProvider } from './lib/model-configuration/account-key-provider.js';
 import { readAccountKeyLegacyModels } from './lib/model-configuration/account-key-legacy-models.js';
 import { createUniHubBootstrapClient } from './lib/model-configuration/bootstrap-client.js';
+import { createManagedModelChecks } from './lib/platform-model/model-checks.js';
 import { createModelBootstrapStore } from './lib/model-configuration/bootstrap-store.js';
 import { excalidrawChildEnvironment } from './lib/builtin-skills/excalidraw-runtime.js';
 import { modelConfigurationChildEnvironment } from './lib/opencode/model-configuration-env.js';
@@ -88,6 +90,8 @@ import { createHmrStateRuntime } from './lib/opencode/hmr-state-runtime.js';
 import { createOpenCodeNetworkRuntime } from './lib/opencode/network-runtime.js';
 import { createOpenCodeAuthStateRuntime } from './lib/opencode/auth-state-runtime.js';
 import { createProjectDirectoryRuntime } from './lib/opencode/project-directory-runtime.js';
+import { isUsableDirectory } from './lib/opencode/default-directory.js';
+import { createServerCanonicalPaths } from './lib/opencode/canonical-paths.js';
 import { createSettingsNormalizationRuntime } from './lib/opencode/settings-normalization-runtime.js';
 import { createSettingsHelpers } from './lib/opencode/settings-helpers.js';
 import { createThemeRuntime } from './lib/opencode/theme-runtime.js';
@@ -125,7 +129,8 @@ import { createSessionAssistRuntime } from './lib/session-assist/runtime.js';
 import { createSessionGoalRuntime } from './lib/session-goal/runtime.js';
 import { createContextObligatoryRuntime } from './lib/context-obligatory/runtime.js';
 import { createSessionTodosRuntime } from './lib/session-todos/runtime.js';
-import { isSpaceDirectory } from './lib/spaces/dispatcher.js';
+import { isSpaceDirectory, validateDirectoryHeaders } from './lib/spaces/dispatcher.js';
+import { OPENCODE_PROXY_ERROR_HEADER } from './proxy-headers.js';
 import { createSessionWarmingRuntime } from './lib/session-warming/runtime.js';
 import { createTrackerRegistry } from './lib/trackers/registry.js';
 import { createTrackerSessionStatus } from './lib/trackers/session-status.js';
@@ -227,6 +232,7 @@ import { OpenChamberControlError } from './lib/openchamber-control/error.js';
 import { createSessionLinker } from './lib/openchamber-sessions/session-link.js';
 import { createFileOpenRequester } from './lib/openchamber-control/file-open.js';
 import { createSecretFiles } from './lib/openchamber-control/secret-request.js';
+import { createSavedSecretStore } from './lib/openchamber-control/secret-store.js';
 import { applyConnectAttemptTimeout } from './lib/network-defaults.js';
 import { applyOutboundProxyFromEnv } from './lib/outbound-proxy.js';
 import { applySystemCertificates } from './lib/system-ca.js';
@@ -355,6 +361,7 @@ const settingsNormalizationRuntime = createSettingsNormalizationRuntime({
   os,
   path,
   processLike: process,
+  canonicalPaths: process.platform === 'win32' ? createServerCanonicalPaths() : null,
   realpathSync: fs.realpathSync,
   readdirSync: fs.readdirSync,
   tunnelBootstrapTtlDefaultMs: TUNNEL_BOOTSTRAP_TTL_DEFAULT_MS,
@@ -515,7 +522,6 @@ const validateDirectoryPath = (...args) => projectDirectoryRuntime.validateDirec
 const resolveProjectDirectory = (...args) => projectDirectoryRuntime.resolveProjectDirectory(...args);
 const resolveOptionalProjectDirectory = (...args) => projectDirectoryRuntime.resolveOptionalProjectDirectory(...args);
 
-let lastDirectoryTrustCheck = 0;
 const settingsRuntime = createSettingsRuntime({
   fsPromises,
   path,
@@ -525,6 +531,7 @@ const settingsRuntime = createSettingsRuntime({
   sanitizeSettingsUpdate,
   mergePersistedSettings,
   normalizeSettingsPaths,
+  refreshCanonicalPaths: settingsNormalizationRuntime.refreshCanonicalPaths,
   normalizeStringArray,
   formatSettingsResponse,
   resolveDirectoryCandidate,
@@ -551,11 +558,10 @@ const settingsRuntime = createSettingsRuntime({
   },
   // Declared further down; settings are only saved once the server serves requests.
   onLastDirectoryChanged: (directory) => {
-    const check = ++lastDirectoryTrustCheck;
-    if (!directory || isSpaceDirectory(directory)) return;
-    void openCodeTrust.isTrusted(directory).then((trusted) => {
-      if (trusted && check === lastDirectoryTrustCheck) openCodeLifecycleRuntime.noteCurrentDirectory(directory);
-    }).catch(() => {});
+    void openCodeLifecycleRuntime.noteCurrentDirectory(
+      directory && !isSpaceDirectory(directory) ? directory : null,
+      openCodeTrust.isTrusted,
+    ).catch(() => {});
   },
 });
 
@@ -1256,6 +1262,12 @@ const openCodeSessionClient = (directory) => createOpenCodeClient({
  * asks it — the UI over HTTP, scheduled tasks and agent-dispatched sessions in
  * process — so the answer cannot differ between them.
  */
+const isManagedControlToolEnabled = async () => {
+  if (isExternalOpenCode || ENV_SKIP_OPENCODE_START) return false;
+  const settings = await readSettingsFromDiskMigrated().catch(() => null);
+  return settings?.agentControlToolEnabled !== false;
+};
+
 const sessionKnowledgeRuntime = createSessionKnowledgeRuntime({
   projectContextRuntime,
   agentMemoryRuntime,
@@ -1271,11 +1283,7 @@ const sessionKnowledgeRuntime = createSessionKnowledgeRuntime({
   },
   isAgentMemoryEnabled,
   // The plugin carrying the tool exists only in an OpenCode we launched.
-  isSessionLinkingAvailable: async () => {
-    if (isExternalOpenCode || ENV_SKIP_OPENCODE_START) return false;
-    const settings = await readSettingsFromDiskMigrated().catch(() => null);
-    return settings?.agentControlToolEnabled !== false;
-  },
+  isSessionLinkingAvailable: isManagedControlToolEnabled,
   readCheckoutBranch: getCheckedOutBranch,
   readPlaceholderBranch: readRenameableGeneratedBranch,
   isPageRenderingAvailable: async () => {
@@ -1492,6 +1500,7 @@ const messageSearchRuntime = createMessageSearchRuntime({
 const modelBootstrapStore = createModelBootstrapStore({ dataDir: OPENCHAMBER_DATA_DIR });
 let modelBootstrapRuntime = null;
 const modelConfigurationRuntime = createModelConfigurationRuntime({
+  platformServicesEnabled: isPlatformServiceEnabled,
   dataDir: OPENCHAMBER_DATA_DIR,
   readOpenCodeCredentials,
   useProductManagedMedia: () => Boolean(productModelProxy),
@@ -1615,6 +1624,11 @@ globalMessageStreamHub.subscribeEvent((event) => {
     if (payload.type === 'session.idle' && payload.properties?.aborted === true) {
       agentToolRuntime?.abortSession?.(payload.properties.sessionID);
     }
+    if (payload.type === 'session.deleted') {
+      void openChamberSessionService.lead.removeBrief(payload.properties?.sessionID).catch((error) => {
+        console.warn('[session-lead] brief cleanup failed:', error?.code ?? 'unknown error');
+      });
+    }
     sessionLineage.observe(payload);
     turnDurationRecorder.processPayload(payload, directory || payload.properties?.directory || '');
     sessionAssistRuntime.processPayload(payload, directory || payload.properties?.directory || '');
@@ -1713,6 +1727,7 @@ const serverUtilsRuntime = createServerUtilsRuntime({
   longRequestTimeoutMs: LONG_REQUEST_TIMEOUT_MS,
   getRuntime: () => ({
     openCodePort,
+    isExternalOpenCode,
     openCodeBaseUrl,
     openCodeWorkingDirectory,
     openCodeNotReadySince,
@@ -1943,7 +1958,7 @@ const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
     // A deleted project would fail every read scoped to it, and the first entry
     // also scopes server-side reads that have no directory of their own.
     const existing = await Promise.all([...new Set(directories)].map(async (directory) => {
-      if (isSpaceDirectory(directory) || !(await fsPromises.stat(directory).catch(() => null))?.isDirectory()) return null;
+      if (isSpaceDirectory(directory) || !await isUsableDirectory(directory)) return null;
       return (await openCodeTrust.isTrusted(directory).catch(() => false)) ? directory : null;
     }));
     return existing.filter(Boolean);
@@ -1985,6 +2000,7 @@ const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
   onManagedOpenCodeMessage: (message, child) => platformModelRuntime?.handleManagedOpenCodeMessage?.(message, child),
   getManagedOpenCodeEnv: async ({ port, hostname }) => ({
     ...(managedConfigRuntime ? await managedConfigRuntime.buildManagedChildEnv() : {}),
+    OPENCHAMBER_UNIHUB_MODE: isPlatformServiceEnabled() ? 'on' : 'off',
     ...modelConfigurationChildEnvironment({ serverDirectory: __dirname, dataDir: OPENCHAMBER_DATA_DIR, openCodePort: port, openCodeHostname: hostname }),
     ...await excalidrawChildEnvironment({ serverDirectory: __dirname, resourcesPath: process.resourcesPath }),
   }),
@@ -2177,6 +2193,8 @@ const openChamberSessionService = createOpenChamberSessionService({
   broadcastGlobalUiEvent: broadcastOpenChamberUiEvent,
   resolveAutoSelection: (input) => routingRuntime.resolveAutoSelection(input),
   isAutoReady: async () => (await routingRuntime.describe()).autoReady,
+  dispatchResults: dispatchResultsRuntime,
+  isLeadEnabled: isManagedControlToolEnabled,
 });
 // Browser actions are published to whichever OpenChamber clients are connected;
 // the one owning the browser panel answers. `emitRequest` returns the number of
@@ -2318,6 +2336,10 @@ const openChamberControlService = createOpenChamberControlService({
     return settings?.agentRenderToolEnabled !== false;
   },
   secretFiles,
+  savedSecretStore: process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE
+    ? null
+    : createSavedSecretStore({ filePath: path.join(OPENCHAMBER_DATA_DIR, 'saved-secrets', 'credentials.json') }),
+  projectForSecretDirectory: environmentRuntime.projectForDirectory,
   isSecretToolEnabled: async () => {
       const settings = await readSettingsFromDiskMigrated().catch(() => null);
       return settings?.agentSecretToolEnabled !== false;
@@ -2331,7 +2353,7 @@ const openChamberControlService = createOpenChamberControlService({
   notifyUser: async (input) => {
     const settings = await readSettingsFromDiskMigrated().catch(() => null);
     if (settings?.agentNotifyToolEnabled !== true) {
-      return { status: 403, body: { error: 'The notify tool is turned off in OpenChamber settings' } };
+      return { status: 403, body: { error: 'The notify tool is turned off in SuperWagie settings' } };
     }
     return pluginNotificationEmitter.emit(input);
   },
@@ -2524,42 +2546,51 @@ async function main(options = {}) {
     authorizeRequest: (req) => agentToolRuntime.authorizeRequest(req),
     broadcastUiEvent: (event) => broadcastOpenChamberUiEvent(event),
   });
+  const platformServicesEnabled = isPlatformServiceEnabled();
   const productModelOrigin = options.productModelProxyOrigin ?? process.env.OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL;
-  productModelProxy = productModelOrigin && !isExternalOpenCode && !ENV_SKIP_OPENCODE_START
+  productModelProxy = platformServicesEnabled && productModelOrigin && !isExternalOpenCode && !ENV_SKIP_OPENCODE_START
     ? createProductModelProxyClient(productModelOrigin)
     : undefined;
-  platformAccountRuntime = createPlatformAccountRuntime({
+  platformAccountRuntime = platformServicesEnabled ? createPlatformAccountRuntime({
     dataDir: OPENCHAMBER_DATA_DIR,
     isManaged: () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START,
     isModelAvailable: () => platformModelRuntime?.enabled() === true,
     isModelHistoryAvailable: () => platformModelRuntime?.historyAvailable?.() === true,
     productModelProxy, productWalletReady: () => Boolean(productModelProxy) && platformModelRuntime?.enabled() === true,
-  });
-  const mobileOfficialAccess = createMobileOfficialAccess({
+  }) : null;
+  const mobileOfficialAccess = platformServicesEnabled ? createMobileOfficialAccess({
     getAccountRuntime: () => platformAccountRuntime,
     resolveFullIdentity: (req, res, options) => uiAuthController?.resolvePlatformAccessContext?.(req, res, options) ?? null,
     captureTransport: (req) => captureMobileOfficialTransport(req, { tunnelAuthController, getUiAuthController: () => uiAuthController }),
     isRequestOriginAllowed,
-  });
+  }) : null;
   const platformAccessGate = createPlatformAccessGate({
+    runtimeOnly: !platformServicesEnabled,
+    isRequestOriginAllowed,
+    isStandaloneRequestHostAllowed: (req) => requestSecurityRuntime.isStandaloneRequestHostAllowed(req, {
+      bindHost: effectiveBindHost,
+      lanUrl: advertisedLanUrl,
+      tunnelHost: tunnelAuthController.getActiveTunnelHost(),
+    }),
     getAccountRuntime: () => platformAccountRuntime,
-    resolveIdentity: mobileOfficialAccess.resolveIdentity,
+    resolveIdentity: mobileOfficialAccess?.resolveIdentity ?? ((req, res, options) => uiAuthController.resolvePlatformAccessContext(req, res, options)),
     authorizeServiceRequest: (req) => req.path === '/api/git/repository-credential'
       ? featureRoutesRuntime.authorizeRepositoryCredentialRequest(req)
       : agentToolRuntime.authorizeRequest(req),
   });
-  platformCommerceRuntime = createPlatformCommerceRuntime({ accountRuntime: platformAccountRuntime, dataDir: OPENCHAMBER_DATA_DIR });
-  platformProfileRuntime = createPlatformProfileRuntime(platformAccountRuntime);
-  platformModelRuntime = await createProductPlatformModelRuntime({
+  platformCommerceRuntime = platformServicesEnabled ? createPlatformCommerceRuntime({ accountRuntime: platformAccountRuntime, dataDir: OPENCHAMBER_DATA_DIR }) : null;
+  platformProfileRuntime = platformServicesEnabled ? createPlatformProfileRuntime(platformAccountRuntime) : null;
+  platformModelRuntime = platformServicesEnabled ? await createProductPlatformModelRuntime({
     dataDir: OPENCHAMBER_DATA_DIR,
     instanceDir,
     getAccountRuntime: () => platformAccountRuntime,
     isProductModelConfigured: () => Boolean(productModelProxy),
+    readManagedModels: productModelProxy ? () => platformAccountRuntime.managedModelPolicy() : undefined,
     readExecution: (sessionID) => readPlatformExecution(openCodeSessionClient(), sessionID),
     isManaged: () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START,
     trustedBoundary: true,
-  });
-  modelBootstrapRuntime = createModelBootstrapRuntime({
+  }) : null;
+  modelBootstrapRuntime = platformServicesEnabled ? createModelBootstrapRuntime({
     dataDir: OPENCHAMBER_DATA_DIR,
     store: modelBootstrapStore,
     modelRuntime: modelConfigurationRuntime,
@@ -2585,8 +2616,9 @@ async function main(options = {}) {
         writeSettings: (changes, beforeWrite) => persistSettings(changes, { beforeWrite }),
       })
       : undefined,
-  });
+  }) : null;
   managedConfigRuntime = createManagedConfigRuntime({
+    disablePlatformProviders: !platformServicesEnabled,
     fsPromises,
     path,
     instanceDir,
@@ -2858,7 +2890,7 @@ async function main(options = {}) {
       // different origin, so every custom request header must be listed here or
       // the browser refuses the request at preflight, before it reaches a route.
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept,Idempotency-Key,X-Requested-With,Cache-Control,X-OpenCode-Directory,X-OpenCode-Directory-Encoding,Ngrok-Skip-Browser-Warning,X-OpenChamber-Surface,X-OpenChamber-Provider,X-OpenChamber-Model,X-OpenChamber-Part-Shells');
-      res.setHeader('Access-Control-Expose-Headers', 'x-next-cursor');
+      res.setHeader('Access-Control-Expose-Headers', `x-next-cursor, ${OPENCODE_PROXY_ERROR_HEADER}`);
       res.setHeader('Access-Control-Max-Age', '7200');
       res.setHeader('Vary', 'Origin');
       if (req.method === 'OPTIONS') {
@@ -2866,7 +2898,7 @@ async function main(options = {}) {
         return;
       }
     }
-    next();
+    return spacesHost ? validateDirectoryHeaders(req, res, next) : next();
   });
   // After CORS, before bootstrap installs any business route. This also makes
   // login refusals readable by packaged desktop and mobile clients.
@@ -3010,43 +3042,56 @@ async function main(options = {}) {
   });
   uiAuthController = bootstrapResult.uiAuthController;
 
-  registerPlatformAccountRoutes(app, {
-    runtime: platformAccountRuntime,
-    onSessionRead: async (identity) => {
-      if (!productModelProxy) await modelBootstrapRuntime.accountKey.read({ identity, owner: identity, accountId: platformAccountRuntime.actor(identity).billingAccountId });
-      const state = knowledgeLibraryRuntime.status();
-      if (state.backend.state === 'running' && [state.error, state.backend.error].includes('account_key_consumer_owner_unavailable')) await knowledgeLibraryRuntime.start();
-      await conversationMemoryRuntime.start().catch(() => {
-        console.warn('[ConversationMemory] Runtime state is unavailable');
-      });
-    },
-    isRequestOriginAllowed,
-    resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
-  });
-  registerPlatformProfileRoutes(app, {
-    runtime: platformProfileRuntime,
-    isRequestOriginAllowed,
-    resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
-  });
-  registerPlatformCommerceRoutes(app, {
-    runtime: platformCommerceRuntime,
-    isRequestOriginAllowed,
-    resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
-  });
-  registerPlatformModelRoutes(app, {
-    runtime: platformModelRuntime,
-    productCreditsEnabled: (identity) => platformAccountRuntime.usesProductCreditWallet(identity),
-    isRequestOriginAllowed,
-    resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
-    waitForOpenCodeRequest: createOpenCodeRequestReadiness({
-      readyGraceMs: OPEN_CODE_READY_GRACE_MS,
-      getRuntime: () => ({ openCodePort, openCodeNotReadySince, isOpenCodeReady, isRestartingOpenCode }),
-    }),
-    readSession: (sessionID) => openCodeSessionClient().session.get({ sessionID }),
-  });
+  if (platformServicesEnabled) {
+    registerPlatformAccountRoutes(app, {
+      runtime: platformAccountRuntime,
+      onSessionRead: async (identity) => {
+        if (!productModelProxy) await modelBootstrapRuntime.accountKey.read({ identity, owner: identity, accountId: platformAccountRuntime.actor(identity).billingAccountId });
+        const state = knowledgeLibraryRuntime.status();
+        if (state.backend.state === 'running' && [state.error, state.backend.error].includes('account_key_consumer_owner_unavailable')) await knowledgeLibraryRuntime.start();
+        await conversationMemoryRuntime.start().catch(() => {
+          console.warn('[ConversationMemory] Runtime state is unavailable');
+        });
+      },
+      isRequestOriginAllowed,
+      resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
+    });
+    registerPlatformProfileRoutes(app, {
+      runtime: platformProfileRuntime,
+      isRequestOriginAllowed,
+      resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
+    });
+    registerPlatformCommerceRoutes(app, {
+      runtime: platformCommerceRuntime,
+      isRequestOriginAllowed,
+      resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
+    });
+    registerPlatformModelRoutes(app, {
+      runtime: platformModelRuntime,
+      productCreditsEnabled: (identity) => platformAccountRuntime.usesProductCreditWallet(identity),
+      isRequestOriginAllowed,
+      resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
+      waitForOpenCodeRequest: createOpenCodeRequestReadiness({
+        readyGraceMs: OPEN_CODE_READY_GRACE_MS,
+        getRuntime: () => ({ openCodePort, openCodeNotReadySince, isOpenCodeReady, isRestartingOpenCode }),
+      }),
+      readSession: (sessionID) => openCodeSessionClient().session.get({ sessionID }),
+    });
+  } else {
+    app.get('/api/platform-account/session', async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!await uiAuthController.resolvePlatformAuthContext(req, res)) {
+        return res.status(401).json({ error: 'platform_runtime_auth_required' });
+      }
+      return res.json({ status: hasPlatformOwnerPolicy() ? 'unconfigured' : 'disabled' });
+    });
+    app.use(['/api/platform-account', '/api/platform-model', '/api/mobile-official'], (_req, res) => {
+      res.status(410).json({ error: 'platform_service_disabled' });
+    });
+  }
   const knowledgeWork = createManagedWorkAdmission({
     dataDir: OPENCHAMBER_DATA_DIR,
-    enabled: () => process.env.OPENCHAMBER_KNOWLEDGE_WORK_PREPARE === 'true',
+    enabled: () => platformServicesEnabled && process.env.OPENCHAMBER_KNOWLEDGE_WORK_PREPARE === 'true',
     authorizeOwner: (principal) => Boolean(process.env.OPENCHAMBER_UNIHUB_INSTANCE_OWNER_ISSUER && process.env.OPENCHAMBER_UNIHUB_INSTANCE_OWNER_USER_ID
       && principal.issuer === process.env.OPENCHAMBER_UNIHUB_INSTANCE_OWNER_ISSUER
       && principal.userId === process.env.OPENCHAMBER_UNIHUB_INSTANCE_OWNER_USER_ID),
@@ -3073,7 +3118,7 @@ async function main(options = {}) {
   knowledgeLibraryRuntime.configureManaged(knowledgeWork, knowledgeContext);
   app.use(createManagedKnowledgeMiddleware({
     productOcrEnabled,
-    enabled: () => process.env.OPENCHAMBER_KNOWLEDGE_WORK_PREPARE === 'true',
+    enabled: () => platformServicesEnabled && process.env.OPENCHAMBER_KNOWLEDGE_WORK_PREPARE === 'true',
     resolveModelBinding: (purpose) => modelConfigurationRuntime.resolveBinding(purpose),
     resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
     isRequestOriginAllowed,
@@ -3087,14 +3132,14 @@ async function main(options = {}) {
   // An archived chat of a deleted space is read and deleted, never run or changed.
   app.use(spaceArchive.guard);
   app.use((req, res, next) => (spacesHost ? spacesHost.middleware(req, res, next) : next()));
-  mobileOfficialAccess.register(app);
-  const nativeOfficialSelections = registerMobileOfficialRoutes(app, {
+  mobileOfficialAccess?.register(app);
+  const nativeOfficialSelections = mobileOfficialAccess ? registerMobileOfficialRoutes(app, {
     dataDir: OPENCHAMBER_DATA_DIR,
     getAccountRuntime: () => platformAccountRuntime,
     resolveIdentity: (req, res) => req.method ? mobileOfficialAccess.resolveIdentity(req, res, { allowUrlToken: false }) : uiAuthController.resolvePlatformAuthContext(req, res),
     readSettings: readSettingsFromDiskMigrated,
     readSession: (sessionID, directory) => openCodeSessionClient(directory).session.get({ sessionID }),
-  });
+  }) : null;
   // First of all upgrade handlers: a socket addressed to a space by its directory carries a path
   // a host handler would take too, and the space's handler marks it as the space's before they run.
   server.prependListener('upgrade', (...args) => { spacesHost?.upgradeHandler(...args); });
@@ -3213,6 +3258,13 @@ async function main(options = {}) {
     knowledgeLibraryRuntime,
     modelConfigurationRuntime,
     modelBootstrapRuntime: productModelProxy ? null : modelBootstrapRuntime,
+    managedAccountKey: productModelProxy ? createManagedModelChecks({
+      platformAccount: platformAccountRuntime,
+      store: modelBootstrapStore,
+      models: () => platformModelRuntime.modelCheckConfig(),
+      isAvailable: () => platformModelRuntime.enabled(),
+    }) : undefined,
+    isRequestOriginAllowed,
     resolvePlatformIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
     resolveAuthContext: (req, res, options) => uiAuthController.resolveAuthContext(req, res, options),
     sessionWarmingRuntime,

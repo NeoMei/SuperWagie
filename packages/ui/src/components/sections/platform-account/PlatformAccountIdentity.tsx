@@ -40,16 +40,20 @@ export const PlatformAccountIdentity: React.FC<{
   const name = profile
     ? profile.displayName || profile.username || profile.email || t('platformAccount.signedIn')
     : user.name || user.email || t('platformAccount.signedIn');
-  return <div className="flex min-w-0 items-center gap-4 @3xl/account:flex-col @3xl/account:items-start @3xl/account:gap-5" data-settings-item="platform-account.login">
-    {avatarURL
-      ? <img src={avatarURL} alt={t('platformAccount.avatar')} className="size-20 shrink-0 rounded-full object-cover @3xl/account:aspect-square @3xl/account:size-auto @3xl/account:w-full" />
-      : <div className="oc-tile-inset flex size-20 shrink-0 items-center justify-center rounded-full @3xl/account:aspect-square @3xl/account:size-auto @3xl/account:w-full" aria-label={t('platformAccount.avatar')}>
-        <Icon name="user" className="size-9 text-muted-foreground @3xl/account:size-20" />
-      </div>}
-    <div className="min-w-0 w-full space-y-1">
-      <p dir="auto" title={name} className="break-words text-xl font-semibold tracking-tight @3xl/account:text-2xl" data-platform-account-name>{name}</p>
-      {profile?.username && <p dir="auto" title={profile.username} className="truncate text-base text-muted-foreground">{profile.username}</p>}
-      {(profile?.email || user.email) && <p dir="auto" title={profile?.email || user.email} className="flex min-w-0 items-center gap-2 pt-2 typography-meta text-muted-foreground"><Icon name="mail" className="size-4 shrink-0" /><span className="truncate">{profile?.email || user.email}</span></p>}
+  const email = profile?.email || user.email;
+  const username = profile?.username;
+  return <div className="min-w-0 space-y-1 @xl/account:space-y-1.5" data-platform-account-identity data-settings-item="platform-account.login">
+    <div className="flex min-w-0 items-center gap-2.5">
+      {avatarURL
+        ? <img src={avatarURL} alt={t('platformAccount.avatar')} className="size-8 shrink-0 rounded-full object-cover @xl/account:size-11" />
+        : <div className="oc-tile-inset flex size-8 shrink-0 items-center justify-center rounded-full @xl/account:size-11" aria-label={t('platformAccount.avatar')}>
+          <Icon name="user" className="size-4 text-muted-foreground @xl/account:size-5" />
+        </div>}
+      <div className="min-w-0">
+        <p dir="auto" title={name} className="truncate typography-ui-label font-semibold" data-platform-account-name>{name}</p>
+        {username && username !== name && <p dir="auto" title={username} className="truncate typography-meta text-muted-foreground">{username}</p>}
+      </div>
     </div>
+    {email && email !== name && <p dir="auto" title={email} className="truncate typography-meta text-muted-foreground @xl/account:whitespace-normal @xl/account:wrap-anywhere">{email}</p>}
   </div>;
 };

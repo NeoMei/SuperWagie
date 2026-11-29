@@ -570,7 +570,7 @@ Session defaults belong to the active runtime. Switching instances clears the in
 
 Persisted config (`config-store`) holds selections only. The provider and agent catalogs and their `*Loaded` flags stay in memory, both top level and per directory. VS Code gives every OpenChamber webview one origin, so each localStorage write reaches every webview in every window as a `StorageEvent` carrying the old and the new value. With the catalogs included, one write was tens of megabytes, and the shared webview renderer ran out of memory. A cold start therefore paints the pickers once `initializeApp` / `activateDirectory` load the catalogs; an empty hydrated snapshot reports not-loaded, never an authoritative empty list. The last live catalogs are kept instead in IndexedDB (`configCatalogCache.ts`, which fires no `StorageEvent`), keyed by runtime and config directory, bounded to 24 directories, with a schema version; a record that fails its shape check or names another schema is deleted on read. Records hold only what the pickers and composer show, built field by field from an allowlist and read through strict schemas: provider, model and variant `settings`/`headers`/`body`, an agent's request (apart from its numeric `temperature`/`topP`) and its system prompt are never written, because they carry API keys and authorization headers. At startup and on a directory switch the cached catalog fills a directory whose live catalog has not loaded, without setting `*Loaded`: the composer pickers render from it, Settings pickers and recovery loops keep waiting for a live load. Only live loads write the cache, 3 s after they apply and only when no catalog event for that directory arrived since the load began (the re-read the event triggers writes instead), so a starting location's partial first answer is never stored; an empty answer is written only by a re-read. A location OpenCode is still starting answers empty, then partial, so the first live answer for a directory shown from the cache is held back when it lists fewer models or agents than the cache, and re-read once after 2.5 s; that re-read replaces the cache whatever it holds. Older blobs that still carry catalogs hydrate as before. The slim format is persist version 1: a build without it has no `migrate` for version 1 and skips the blob, so it gets a cold start instead of reading `snapshot.agents` on a snapshot that has none. The persist middleware writes after every `set()`, including one whose updater returns the same state, so selection setters (`setProvider`, `setModel`, `setAgent` and the model it resolves) check for an unchanged selection before calling `set()`.
 
-Configured project and global model identifiers remain selected through provider discovery gaps, except for an Auto selection the server has confirmed it cannot honour. A draft can display its configured identifier before model metadata arrives. Catalog absence never selects a free model in its place. An unknown settings document defers fallback selection. Before the automatic fallback comes the model last picked in a chat composer (`lastSelectedModel`, a synced profile setting written only by the composer's model picker and the favorite-model shortcuts, never by other model pickers or session restores). Like a configured identifier, that choice survives catalog gaps; a model hidden since is skipped, and so is an Auto pick the server cannot honour.
+Configured project and global model identifiers remain selected through provider discovery gaps, except for an Auto selection the server cannot honour and retired platform models when the authenticated runtime reports standalone mode. A draft can display its configured identifier before model metadata arrives. Catalog absence never selects a free model in its place. An unknown settings document defers fallback selection. Before the automatic fallback comes the model last picked in a chat composer (`lastSelectedModel`, a synced profile setting written only by the composer's model picker and the favorite-model shortcuts, never by other model pickers or session restores). Like a configured identifier, that choice survives catalog gaps; a model hidden since is skipped, and so is an Auto pick the server cannot honour.
 
 When settings confirm that no model is configured or remembered, the automatic fallback uses only enabled models from the active runtime's `opencode` provider whose known price tiers are all zero, including cache prices. A model name, an upstream `model.default` recommendation, or zero prices from another provider cannot establish an OpenCode free model. Big Pickle remains preferred when it meets those conditions; otherwise the first visible free model is selected. If every free model is hidden, a hidden free model can still be used. With no eligible free model, the automatic selection is empty rather than falling through to a paid provider. Catalog/default refreshes replace legacy automatic paid picks with this fallback, while manual picks and configured project, settings, agent, or OpenCode defaults remain authoritative, including when hidden. A completed empty fallback clears an old automatic pick. During hydration, every directory and the top-level state withhold automatic model identifiers not backed by explicit settings, project or OpenCode defaults, or a remembered manual choice. Loading and failure flags stay unknown; this does not claim an empty configuration. A late successful configuration reconstructs its configured model. Provider refreshes also withhold an unconfirmed automatic paid model while settings are unresolved, and never choose a new fallback until settings load successfully. Saved thinking preferences stay in settings; an OpenCode config `model` carries its effort as a `#variant` suffix, and a discovered model's supported variants determine the effective thinking level.
 
@@ -624,8 +624,8 @@ record through `session.agent.selected`, and `ModelControls` follows the
 record through `useSelectionStore.followSessionAgent`. That store remembers,
 per session and persisted, the record agent the composer last followed: a
 record agent it has not followed yet is a newer switch and replaces the pick,
-an unchanged record leaves a pick made after it in place across session
-switches and reloads. Following moves the agent only (`setAgent(name, {
+an unchanged record leaves a live pick in place across session switches. A
+reload restores the saved name for display until the record arrives. Following moves the agent only (`setAgent(name, {
 keepModel: true })`): the session keeps running on its own model, so neither
 the agent's pinned nor its remembered model is applied, and Auto stays.
 
@@ -642,7 +642,8 @@ The model follows the same rule through `isSessionModelSwitched` /
 `markSessionModelFollowed`, keyed `provider/model#variant`. A record model the
 composer has not reconciled with yet outranks a manual model and its effort
 (an effort only when the record carries one); with nothing reconciled yet,
-a manual model that disagrees with the record keeps winning, as before. A
+an unsent model pick still wins. A restored model without a live pick yields
+to the session record. A
 saved Auto is never replaced: the router itself switches the session's model
 every turn, so those switches are only recorded as reconciled.
 
@@ -692,6 +693,12 @@ Chat composer drafts, confirmed mentions, inline-comment drafts, and pinned sess
 Input history keeps both runtime-wide and runtime/directory/session buckets in one bounded browser-storage envelope. The per-bucket cap is configurable from 1 through 100 and defaults to 40. Recall defaults to the current session's bucket merged with the visible transcript's user prompts; the runtime-wide bucket is opt-in through the Chat setting. Lowering the limit trims older entries from every bucket at once and cannot restore what it discards. Every scope change, limit change, append, and session cleanup rereads the latest durable envelope before applying its mutation, so a stale tab preserves history written by another tab. A failed write retains bounded before/after snapshots. The next mutation applies that local delta to the latest durable data, preserving pending appends and session deletions together with unrelated changes from other tabs. A successful durable write clears the pending delta.
 
 Server-owned queue acceptance records the original prompt and restorable attachments against its captured runtime/directory/session identity. Rejection records nothing. Automatic delivery and manual take do not record the accepted item again. VS Code retains recording at dispatch, using the full messages actually taken for sending.
+
+The queue carries explicit skill names through enqueue, projection, local
+persistence, and take. Old synthetic skill instructions still deliver as
+captured. An item with unconfirmed delivery remains visible and is excluded
+from sending and take. The server reconciles its own items. In VS Code, the
+foreground receipt check runs before the local queue marks an item unconfirmed.
 
 Composer draft edits remain immediate in memory and use a trailing durable-write debounce. Pending text and confirmed mentions flush synchronously when the document becomes hidden, freezes, receives `pagehide`, switches identity, or unmounts; authoritative deletion cancels pending work before any lifecycle flush can run. The shared chat-draft envelope reuses its parsed snapshot until the storage value changes. Inline-comment draft byte accounting indexes serialized buckets and recalculates only the changed session bucket during normal edits; deferred storage still performs the final full-envelope serialization and lifecycle flush.
 
@@ -1004,6 +1011,14 @@ A skill's id is its folder, so a rename changes it: `renameSkill` carries a
 switched-off skill's rule to the new id, and deleting every copy of a skill
 removes its rule. Otherwise the renamed skill would come back on, and the
 old rule would keep a row (`keepSwitchedOffSkills`) for a skill that is gone.
+
+## Review source navigation
+
+`useUIStore.reviewDiffRequest` holds the latest active review source in
+memory. It separates the panel directory from the source directory and checks
+the runtime instance. Opening another diff or explicitly closing its tab
+retires the request. The comparison view owns pending row jumps and their
+snapshot lifetime.
 
 ## Selector Rules
 

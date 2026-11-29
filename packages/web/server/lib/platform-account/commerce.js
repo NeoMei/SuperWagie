@@ -40,6 +40,7 @@ const upgradeSourceSchema = z.object({
 const orderSchema = z.object({
   id, account_id: id, actor_id: id, product_id: z.string(), offer: offerSchema, amount: units,
   payment_status: z.string(), fulfillment_status: z.string(), refund_status: z.string().optional(),
+  created_at: z.string().datetime({ offset: true }).optional().catch(undefined),
   kind: z.string().optional(), subscription_id: id.optional(), product_credit_upgrade: upgradeSourceSchema.optional(),
 });
 const quoteSchema = z.object({
@@ -74,7 +75,7 @@ const cashCheckoutSchema = z.object({
   id: z.string().regex(/^ct_[A-Za-z0-9]{1,32}$/), account_id: id, product_id: z.literal('superwagie'), wallet_target: z.string().optional(),
   provider: z.enum(['wechat', 'alipay']), amount: units, currency: z.literal('CNY'), payment_status: z.string(),
   expires_at: z.string().datetime(), created_at: z.string().datetime(), session: checkoutSession.optional(),
-  credit_status: z.string().optional(), error_code: z.string().optional(),
+  credit_status: z.string().optional(), error_code: z.string().optional(), close_pending: z.boolean().optional(),
 });
 const checkoutListSchema = z.array(z.object({ account_id: id, product_id: walletProductId }).passthrough());
 const cashToCheckout = (record) => ({
@@ -109,7 +110,7 @@ const supportedOffer = (offer, useProductWallet) => useProductWallet
   : offer.credit_scope !== PRODUCT_WALLET_VERSION && (offer.product_id === 'superwagie' || (offer.product_id === 'llmrouter' && offer.kind === 'addon'));
 const pointsRuntimeUnavailable = (pricingProgram, capabilities) => pricingProgram === 'superwagie-ai-points-v1' && capabilities?.native_credits?.ready !== true;
 const publicOffer = (offer, capabilities) => ({ id: offer.id, productId: offer.product_id, name: offer.name, accountKind: offer.account_kind, kind: offer.kind, period: offer.period, price: offer.price, monthlyCredit: offer.monthly_credit, validityMonths: offer.validity_months, rank: offer.rank, sandbox: offer.sandbox, salesReadiness: offer.sales_readiness, pricingProgram: offer.entitlements?.pricing_program, purchaseReadiness: pointsRuntimeUnavailable(offer.entitlements?.pricing_program, capabilities) ? { ready: false, reason: 'points_runtime_unavailable' } : { ready: true } });
-const publicOrder = (order) => ({ id: order.id, productId: order.product_id, offerName: order.offer.name, amount: order.amount, paymentStatus: order.payment_status, fulfillmentStatus: order.fulfillment_status, refundStatus: order.refund_status ?? '' });
+const publicOrder = (order) => ({ id: order.id, productId: order.product_id, offerName: order.offer.name, amount: order.amount, paymentStatus: order.payment_status, fulfillmentStatus: order.fulfillment_status, refundStatus: order.refund_status ?? '', ...(order.created_at && { createdAt: order.created_at }) });
 const publicIntent = (intent) => ({ idempotencyKey: intent.idempotencyKey, kind: intent.kind, accountId: intent.accountId, productId: intent.productId, amount: intent.amount, offerId: intent.offerId, resourceId: intent.resourceId, quoteId: intent.quoteId, provider: intent.provider, walletTopUp: intent.walletTopUp, subscriptionId: intent.subscriptionId, status: intent.status, errorCode: intent.errorCode, createdAt: intent.createdAt, checkout: intent.checkout });
 const intentId = (session, accountId, idempotencyKey) => crypto.createHash('sha256').update(JSON.stringify([session.serviceId, session.actingUserId, accountId, idempotencyKey])).digest('hex');
 const safeError = (error) => error instanceof PlatformAccountError && /^[a-z][a-z0-9_]{0,100}$/.test(error.code) ? error.code : 'platform_commerce_unavailable';
@@ -450,7 +451,15 @@ export const createPlatformCommerceRuntime = ({ accountRuntime, dataDir, now = D
         if (intent) await mutateIntent(journal, storageId, checkoutValues(intent, checkout));
         return checkout;
       };
-      return exclusive(storageId ?? `checkout:${ctx.session.serviceId}:${ctx.account.id}:${checkoutId}`, run);
+      const key = storageId ?? `checkout:${ctx.session.serviceId}:${ctx.account.id}:${checkoutId}`;
+      const signature = `checkout:${action}`;
+      // Reconciliation and cancellation have distinct effects. A background
+      // status request must not absorb a close command for the same order.
+      for (;;) {
+        const existing = active.get(key);
+        if (!existing || existing.signature === signature) return exclusive(key, run, signature);
+        await existing.promise.catch(() => {});
+      }
     },
     purchase: async (identity, rawBody) => {
       const body = parse(purchaseInput, rawBody, 'platform_request_invalid');

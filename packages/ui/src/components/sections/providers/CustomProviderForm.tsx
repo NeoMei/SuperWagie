@@ -16,7 +16,6 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 import { CUSTOM_PROVIDER_ICONS } from '@/lib/customProviderIcons';
 import { cn } from '@/lib/utils';
 import {
@@ -24,8 +23,7 @@ import {
   createEmptyCustomProviderForm,
   createHeaderRow,
   createModelRow,
-  modelDiscoveryErrorSchema,
-  modelDiscoveryResponseSchema,
+  queryProviderModels,
   modelRowFromDiscovery,
   validateCustomProvider,
   type DiscoveredModel,
@@ -37,12 +35,14 @@ import {
   type ModelFieldErrors,
 } from './custom-provider-form';
 import { CustomProviderModelDiscovery } from './CustomProviderModelDiscovery';
+import { LocalProviderImport } from './LocalProviderImport';
 import { CustomProviderModelRow, type ModelCapabilityList, type ModelTextField } from './CustomProviderModelRow';
 
 type CustomProviderFormProps = {
   existingProviderIDs: ReadonlySet<string>;
   disabledProviders?: readonly string[];
   busy?: boolean;
+  directory?: string | null;
   mode?: 'create' | 'edit';
   initialValues?: CustomProviderFormState;
   allowExistingAuth?: boolean;
@@ -56,6 +56,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   existingProviderIDs,
   disabledProviders = [],
   busy = false,
+  directory,
   mode = 'create',
   initialValues,
   allowExistingAuth = false,
@@ -140,27 +141,17 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       const headers = Object.fromEntries(form.headers
         .map((header) => [header.key.trim(), header.value.trim()] as const)
         .filter(([key, value]) => key && value));
-      const response = await runtimeFetch('/api/provider/discover-models', {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          providerID: isEdit ? form.providerID : undefined,
-          baseURL: form.baseURL,
-          apiKey: form.apiKey,
-          headers,
-          enrich: true,
-          metadataProviderID: form.providerID,
-        }),
-      });
-      const payload: unknown = await response.json().catch(() => null);
-      const parsed = modelDiscoveryResponseSchema.safeParse(payload);
-      if (!response.ok || !parsed.success) {
-        throw new Error(modelDiscoveryErrorSchema.safeParse(payload).data?.error
-          || t('settings.providers.page.custom.discovery.failed'));
-      }
-      setDiscoveredModels(parsed.data.models);
+      setDiscoveredModels(await queryProviderModels({
+        providerID: isEdit ? form.providerID : undefined,
+        baseURL: form.baseURL,
+        apiKey: form.apiKey,
+        headers,
+        metadataProviderID: form.providerID,
+      }, directory));
     } catch (error) {
-      setDiscoveryError(error instanceof Error ? error.message : t('settings.providers.page.custom.discovery.failed'));
+      setDiscoveryError(error instanceof Error && error.message
+        ? error.message
+        : t('settings.providers.page.custom.discovery.failed'));
     } finally {
       setDiscovering(false);
     }
@@ -404,6 +395,12 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             </Button>
             <SettingsInfoHint>{t('settings.providers.page.custom.discovery.info')}</SettingsInfoHint>
           </div>
+          <LocalProviderImport form={form} busy={busy} onApply={(next) => {
+            setForm(next);
+            setErr({});
+            setModelErrors([]);
+            setDiscoveredModels(null);
+          }} />
           {discoveryError ? <p className="typography-meta text-[var(--status-error)]" role="alert">{discoveryError}</p> : null}
           {discoveredModels ? (
             <CustomProviderModelDiscovery
