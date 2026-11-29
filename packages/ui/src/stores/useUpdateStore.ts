@@ -300,14 +300,15 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
             previousVersion !== null &&
             offeredVersion !== null &&
             previousVersion !== offeredVersion;
+          const keepDownload = desktopInfo.available && !versionChanged && !desktopInfo.installBlocked;
           set({
             checking: false,
             available: desktopInfo.available,
             info: desktopInfo,
             lastChecked: Date.now(),
             nextCheckInSec: suggestedSec,
-            downloaded: desktopInfo.available && !versionChanged && get().downloaded,
-            progress: desktopInfo.available && !versionChanged ? get().progress : null,
+            downloaded: keepDownload && get().downloaded,
+            progress: keepDownload ? get().progress : null,
           });
 
           return suggestedSec;
@@ -378,13 +379,18 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
           : desktopInfo,
       }));
 
+      if (desktopInfo.installBlocked === 'manual-install') {
+        set({ downloading: false, downloaded: false });
+        return;
+      }
       const ok = await downloadDesktopUpdate((progress) => {
         if (get().info?.version === desktopInfo.version && get().available) set({ progress });
       });
       if (!ok) {
         throw new Error('Desktop update only works on Local instance');
       }
-      const stillOffered = get().available && get().info?.version === desktopInfo.version;
+      const current = get();
+      const stillOffered = current.available && !current.info?.installBlocked && current.info?.version === desktopInfo.version;
       set({ downloading: false, downloaded: stillOffered, progress: stillOffered ? get().progress : null });
     } catch (error) {
       set({

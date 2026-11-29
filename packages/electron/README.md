@@ -45,6 +45,12 @@ surfacing an error. macOS feed and release-note fetches allow 30 seconds per
 request. A failed recheck never discards an already offered or downloaded
 update.
 
+Each macOS download uses a private temporary directory. An interrupted unpack
+can contain an `app.asar` file that Electron presents as a virtual directory.
+Failure cleanup uses the physical filesystem, and a retry creates a fresh
+directory. If the running bundle has been moved or removed, the update dialog
+offers the release DMG.
+
 Run `bun run test:customizations` from the root before packaging. The macOS and
 Windows build workflows run it before their builds. The release process and
 required bilingual notes format are in
