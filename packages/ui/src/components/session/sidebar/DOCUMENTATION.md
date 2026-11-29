@@ -266,6 +266,16 @@ same index, moves members to the project root bucket and renders one
 membership semantics (`sameMultiRunIdentity`, including the run title) so
 metadata-only changes update rows. See `lib/multirun/DOCUMENTATION.md`.
 
+The full web and desktop sidebar can switch from the project tree to unread
+sessions using the bell next to Search. The list and its count use the Dock's
+global unread-root rule, including sessions outside registered project rows.
+Opening the list leaves read marks alone. Opening a row takes its directory
+from the session and records the view through ordinary chat navigation.
+Failed turns and sessions with a pending request lead the list. Other rows
+group by local update date. Only existing current recaps appear, with the
+same preference and running-turn exclusions as the tree. VS Code uses its
+compact workspace header; hosted and native mobile use their session sheet.
+
 ## In work
 
 Selection mode offers Mark done when selected sessions include work items.
