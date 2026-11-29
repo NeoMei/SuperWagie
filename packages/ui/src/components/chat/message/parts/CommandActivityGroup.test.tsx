@@ -5,8 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
-import { requestReasoningReveal } from '../../search/reasoningReveal';
-import type { ReasoningPart, ToolPart as ToolPartData } from '@/lib/opencode/model';
+import type { ToolPart as ToolPartData } from '@/lib/opencode/model';
 import { SyncProvider } from '@/sync/sync-context';
 import { I18nProvider, useI18nStore } from '@/lib/i18n';
 import { getChatQuoteSourceMessageId } from '@/lib/chatQuoteAnchor';
@@ -48,7 +47,7 @@ const command = (id: string, status: 'running' | 'completed' | 'error', output =
 
 const withCommands = async (run: (harness: {
     container: HTMLElement;
-    render: (parts: (ToolPartData | ReasoningPart)[], externalExpanded?: boolean) => Promise<void>;
+    render: (parts: ToolPartData[], externalExpanded?: boolean) => Promise<void>;
     click: (id: string) => Promise<void>;
     header: (id: string) => HTMLElement;
 }) => Promise<void>, autoExpand = true) => {
@@ -91,7 +90,7 @@ const withCommands = async (run: (harness: {
     useUIStore.setState({ expandReasoningWhileStreaming: autoExpand });
     useDirectoryStore.setState({ currentDirectory: '/synthetic/command-group' });
     useGuestsStore.setState({ status: 'ready', guests: [], runtimeKey: 'test' });
-    const Rows = ({ parts, externalExpanded }: { parts: (ToolPartData | ReasoningPart)[]; externalExpanded: boolean }) => {
+    const Rows = ({ parts, externalExpanded }: { parts: ToolPartData[]; externalExpanded: boolean }) => {
         const [expanded, setExpanded] = React.useState(externalExpanded);
         const [handledExternal, setHandledExternal] = React.useState(externalExpanded);
         if (externalExpanded !== handledExternal) {
@@ -267,21 +266,29 @@ test('completed groups can be externally expanded for search and retain same-id 
 });
 
 
-test('commands respect the same default collapsed-stream preference as thinking', async () => {
+test('commands open while they run even when live reasoning is folded in settings', async () => {
     await withCommands(async ({ container, render, click, header }) => {
-        await render([command('default-closed', 'running', 'working')]);
-        expect(header('default-closed').getAttribute('aria-expanded')).toBe('false');
-        expect(container.querySelector('[data-command-scroll]')?.closest('[aria-hidden]')?.getAttribute('aria-hidden')).toBe('true');
-        expect(container.querySelector('[data-command-output]')).toBeNull();
-        await click('default-closed');
-        expect(header('default-closed').getAttribute('aria-expanded')).toBe('true');
+        await render([command('shell', 'running', 'working')]);
+        expect(header('shell').getAttribute('aria-expanded')).toBe('true');
         expect(container.querySelector('[data-command-output]')?.textContent).toContain('working');
-        await render([command('default-closed', 'completed', 'done')]);
-        expect(header('default-closed').getAttribute('aria-expanded')).toBe('true');
+        await render([command('shell', 'completed', 'done')]);
+        expect(header('shell').getAttribute('aria-expanded')).toBe('false');
+        expect(container.querySelector('[data-command-output]')).toBeNull();
+        await click('shell');
         expect(container.querySelector('[data-command-output]')?.textContent).toContain('done');
     }, false);
 });
 
+test('mixed tool activity still follows the streaming expansion preference', async () => {
+    await withCommands(async ({ render, header }) => {
+        const read: ToolPartData = {
+            ...command('lookup', 'completed'), tool: 'read',
+            state: { status: 'completed', input: { filePath: '/synthetic/command-group/example.ts' }, output: 'input', time: { start: 1, end: 2 } },
+        };
+        await render([read, command('other', 'running')]);
+        expect(header('lookup').getAttribute('aria-expanded')).toBe('false');
+    }, false);
+});
 
 test('failed singleton output stays behind the fold and external reopen can be repeated', async () => {
     await withCommands(async ({ container, render, click, header }) => {
@@ -300,27 +307,4 @@ test('failed singleton output stays behind the fold and external reopen can be r
         await render([command('failure', 'error', 'partial stdout')], true);
         expect(header('failure').getAttribute('aria-expanded')).toBe('true');
     });
-});
-
-test('a search for a continuation thought opens its group and source block on each visit', async () => {
-    const thought: ReasoningPart = {
-        type: 'reasoning', id: 'thought', messageID: 'later', sessionID: 'ses_command',
-        time: { start: 1, end: 2 }, text: 'Checked the references.',
-    };
-    try {
-        await withCommands(async ({ render, container, click, header }) => {
-            await render([command('first', 'completed'), thought]);
-            for (let visit = 0; visit < 2; visit++) {
-                expect(header('first').getAttribute('aria-expanded')).toBe('false');
-                await act(async () => requestReasoningReveal('later'));
-                expect(header('first').getAttribute('aria-expanded')).toBe('true');
-                const source = container.querySelector<HTMLElement>('[data-reasoning-message-id="later"]');
-                expect(source?.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('true');
-                expect(source && getChatQuoteSourceMessageId(source)).toBe('later');
-                await click('first');
-            }
-        });
-    } finally {
-        requestReasoningReveal(null);
-    }
 });

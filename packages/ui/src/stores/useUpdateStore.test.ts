@@ -153,6 +153,21 @@ describe('useUpdateStore checkForUpdates', () => {
     expect(useUpdateStore.getState().progress).toBeNull()
   })
 
+  test('a manual-install recheck clears an earlier download and leaves the DMG action ready', async () => {
+    desktopCheckResult = { ...downloadedState.info, installBlocked: 'manual-install', downloadUrl: 'https://example.com/app.dmg' }
+    await useUpdateStore.getState().checkForUpdates()
+    expect(useUpdateStore.getState().downloaded).toBe(false)
+    expect(useUpdateStore.getState().progress).toBeNull()
+
+    let downloads = 0
+    downloadHandler = async () => { downloads += 1; return true }
+    await useUpdateStore.getState().downloadUpdate()
+    expect(downloads).toBe(0)
+    expect(useUpdateStore.getState().downloading).toBe(false)
+    expect(useUpdateStore.getState().info?.downloadUrl).toBe('https://example.com/app.dmg')
+    expect(useUpdateStore.getState().error).toBeNull()
+  })
+
   test('the same offered version keeps the downloaded payload', async () => {
     await useUpdateStore.getState().checkForUpdates()
 

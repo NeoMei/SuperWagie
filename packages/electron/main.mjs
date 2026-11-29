@@ -84,7 +84,7 @@ import { assertUpdaterCapability, readLinuxPackageType } from './updater-capabil
 import { relaunchAfterExit } from './linux-relaunch.mjs';
 import { installLinuxPackage } from './linux-package-install.mjs';
 import { checkForDesktopUpdate, checkForMacUpdate, fetchDesktopUpdateNotes, downloadPendingDesktopUpdate, markDesktopUpdateDownloaded, runDesktopUpdateDownload, pendingMacDesktopUpdate } from './updater-check.mjs';
-import { buildSwapScript, findAppBundle, launchSwap, readBundleInfo, unpackZip, validateStagedApp, verifyDownload } from './macos-self-update.mjs';
+import { buildSwapScript, findAppBundle, launchSwap, readBundleInfo, removeMacUpdateStaging, unpackZip, withMacUpdateStaging, validateStagedApp, verifyDownload } from './macos-self-update.mjs';
 import { convertShortcutComboToAccelerator, MINI_CHAT_GLOBAL_SHORTCUT_SETTING_KEY, normalizeStoredShortcutCombo, selectMiniChatGlobalShortcutAction } from './mini-chat-global-shortcut.mjs';
 import {
   computeQuakeBounds,
@@ -3581,8 +3581,6 @@ const compareSemver = (left, right) => {
 
 const macAppBundlePath = () => path.resolve(process.execPath, '..', '..', '..');
 
-const macUpdateStagingDir = (version) => path.join(app.getPath('temp'), `superwagie-update-${version}`);
-
 const emitUpdateProgress = (event, data) => {
   emitToAllWindows('openchamber:update-progress', mapUpdaterProgressEvent({ event, data }));
 };
@@ -3592,16 +3590,23 @@ const emitUpdateProgress = (event, data) => {
  * signed bundle, so the ZIP is downloaded here, verified against the feed,
  * unpacked and checked, and only swapped in once the app has exited.
  */
-const downloadMacUpdatePackage = () => runDesktopUpdateDownload({ state, download: stageMacUpdatePackage });
+const downloadMacUpdatePackage = () => runDesktopUpdateDownload({
+  state,
+  download: stageMacUpdatePackage,
+  discard: ({ macStagingDir }) => removeMacUpdateStaging(macStagingDir),
+});
 
 const stageMacUpdatePackage = async (pending) => {
   if (!pending?.zipUrl) {
     throw new Error('E_UPDATE:noPackage:');
   }
+  const currentBundle = await readBundleInfo({ appPath: macAppBundlePath() });
+  if (!currentBundle.bundleId) throw new Error('E_UPDATE:bundle:id');
+  return withMacUpdateStaging(app.getPath('temp'), (dir) => downloadMacBundle(pending, dir, currentBundle.bundleId));
+};
+
+const downloadMacBundle = async (pending, dir, expectedBundleId) => {
   const version = pending.version;
-  const dir = macUpdateStagingDir(version);
-  await fsp.rm(dir, { recursive: true, force: true });
-  await fsp.mkdir(dir, { recursive: true });
   const zipPath = path.join(dir, 'update.zip');
 
   emitUpdateProgress('Started', { contentLength: pending.zipSize ?? null });
@@ -3633,19 +3638,20 @@ const stageMacUpdatePackage = async (pending) => {
   await fsp.mkdir(unpackDir, { recursive: true });
   await unpackZip({ zipPath, destDir: unpackDir });
   const stagedApp = await findAppBundle(unpackDir);
-  const currentBundle = await readBundleInfo({ appPath: macAppBundlePath() });
+  await fsp.unlink(zipPath);
   await validateStagedApp({
     stagedAppPath: stagedApp,
     expectedVersion: version,
-    expectedBundleId: currentBundle.bundleId,
+    expectedBundleId,
   });
 
   emitUpdateProgress('Finished', { downloaded: received, total });
   log.info('[electron] macOS update staged', { version, stagedApp, bytes: received });
-  return { macStagedApp: stagedApp, macStagingDir: dir };
+  return stagedApp;
 };
 
 const installStagedMacUpdate = async () => {
+  if (state.updateInstallPending || state.quitInProgress) return null;
   const pending = state.pendingUpdate;
   if (!pending?.macStagedApp) {
     throw new Error('E_UPDATE:noPackage:');
@@ -3653,16 +3659,23 @@ const installStagedMacUpdate = async () => {
   const appPath = macAppBundlePath();
   const scriptPath = path.join(pending.macStagingDir, 'install.sh');
   const logPath = path.join(app.getPath('logs'), 'mac-update-install.log');
-  await fsp.writeFile(scriptPath, buildSwapScript({
-    appPath,
-    stagedAppPath: pending.macStagedApp,
-    backupPath: `${appPath}.previous`,
-    pid: process.pid,
-    logPath,
-  }));
-  await launchSwap({ scriptPath });
+  state.updateInstallPending = true;
+  try {
+    await fsp.writeFile(scriptPath, buildSwapScript({
+      appPath,
+      stagedAppPath: pending.macStagedApp,
+      backupPath: `${appPath}.previous`,
+      pid: process.pid,
+      logPath,
+    }));
+    await launchSwap({ scriptPath });
+  } catch (error) {
+    state.updateInstallPending = false;
+    throw error;
+  }
   log.info('[electron] macOS update swap started', { appPath, stagedApp: pending.macStagedApp, logPath });
   setImmediate(() => {
+    state.updateInstallPending = false;
     void performConfirmedQuit({ relaunch: false });
   });
   return null;
@@ -5108,6 +5121,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
         const macResult = await checkForMacUpdate({
           currentVersion: APP_VERSION,
           pendingUpdate: state.pendingUpdate,
+          installedBundlePresent: fs.existsSync(path.join(macAppBundlePath(), 'Contents', 'Info.plist')),
           compareVersions: compareSemver,
           ...(e2eFeedUrl ? { feedUrl: e2eFeedUrl } : {}),
         });
@@ -5118,10 +5132,14 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
           feed: e2eFeedUrl ? 'loopback' : 'github',
           package: macResult.zipUrl ? 'zip' : 'dmg-only',
         });
+        const previousDir = state.pendingUpdate?.macStagingDir;
         state.pendingUpdate = pendingMacDesktopUpdate(state.pendingUpdate, macResult);
+        if (previousDir && previousDir !== state.pendingUpdate?.macStagingDir && !state.updateInstallPending && !state.quitInProgress) {
+          void removeMacUpdateStaging(previousDir).catch((error) => log.warn('[electron] macOS update cleanup failed', error));
+        }
         // A packaged self-install test cannot click the dialog. With the E2E
         // gate the whole path runs on its own: download, verify, swap, relaunch.
-        if (process.env.OPENCHAMBER_E2E_AUTO_INSTALL === '1' && macResult.available) {
+        if (process.env.OPENCHAMBER_E2E_AUTO_INSTALL === '1' && macResult.zipUrl) {
           setImmediate(() => {
             void downloadMacUpdatePackage()
               .then(() => installStagedMacUpdate())

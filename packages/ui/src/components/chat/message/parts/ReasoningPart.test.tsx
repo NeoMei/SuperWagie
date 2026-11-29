@@ -573,7 +573,7 @@ describe('upstream reasoning boundaries', () => {
     const dom = installDomStub();
     const root = createRoot(dom.container);
     const first = reasoningSource('settled-source', 'Completed thought');
-    const second = reasoningSource('live-source', 'Current thought', false);
+    const second = reasoningSource('live-source', '> First paragraph.\n>\n> Current thought', false);
     const previousExpansion = useUIStore.getState().expandReasoningWhileStreaming;
     useUIStore.setState({ expandReasoningWhileStreaming: true });
     try {
@@ -584,6 +584,8 @@ describe('upstream reasoning boundaries', () => {
       const blocks = dom.container.querySelectorAll('[data-reasoning-block-id]');
       expect(blocks[0].querySelector('[role="button"]')?.getAttribute('aria-expanded')).toBe('false');
       expect(blocks[1].querySelector('[role="button"]')?.getAttribute('aria-expanded')).toBe('true');
+      expect(blocks[1].textContent).toContain('First paragraph.');
+      expect(blocks[1].textContent).not.toContain('Current thought');
       const completed = reasoningSource('live-source', 'Current thought completed');
       await act(async () => root.render(<TestProviders>
         <ReasoningPart part={first.part} messageId={first.message.info.id} streamPhase="completed" />

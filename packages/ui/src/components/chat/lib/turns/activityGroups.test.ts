@@ -15,22 +15,22 @@ const message = (id: string, parts: Part[]): ChatMessageEntry => ({
 });
 
 describe('getActivityGroups', () => {
-    test('attaches leading thoughts to the next phase and subsequent thoughts to the open phase, across source messages', () => {
-        const first = message('first', [reasoning('r1'), tool('read', 'read')]);
-        const next = message('next', [reasoning('r2'), tool('s1'), reasoning('r3'), tool('s2')]);
-        const groups = getActivityGroups([first, next]);
-        const exploration = groups.get('r1');
-        expect(exploration?.members.map(({ part }) => part.id)).toEqual(['r1', 'read', 'r2']);
-        expect(exploration?.members[0]?.message).toBe(first);
-        expect(exploration?.members[2]?.message).toBe(next);
-        expect(groups.get('s1')?.members.map(({ part }) => part.id)).toEqual(['s1', 'r3', 's2']);
+    test('visible thoughts split tool phases before, between and after commands across messages', () => {
+        const first = message('first', [reasoning('before'), tool('s1'), tool('s2')]);
+        const next = message('next', [reasoning('between'), tool('s3'), tool('s4'), reasoning('after')]);
+        for (const live of [true, false]) {
+            const groups = getActivityGroups([first, next], true, live);
+            expect([...groups.keys()]).toEqual(['s1', 's2', 's3', 's4']);
+            expect(groups.get('s1')?.members.map(({ part }) => part.id)).toEqual(['s1', 's2']);
+            expect(groups.get('s3')?.members.map(({ part }) => part.id)).toEqual(['s3', 's4']);
+        }
     });
 
     test('absorbs five lookups before an edit, keeps six independent, and waits for a live trailing run to settle', () => {
         const lookups = Array.from({ length: 6 }, (_, i) => tool('read' + i, 'read'));
         const first = tool('first', 'edit');
         const last = tool('last', 'edit');
-        const plan = (parts: Part[], live = false) => getActivityGroups([message('m', parts)], 'group', live);
+        const plan = (parts: Part[], live = false) => getActivityGroups([message('m', parts)], true, live);
         expect(plan([first, ...lookups.slice(0, 5), last]).get('first')?.members).toHaveLength(7);
         expect(plan([first, ...lookups, last]).get('read0')?.members).toHaveLength(6);
         expect(plan([first], true).get('first')?.phase).toBe('edit');
@@ -49,13 +49,12 @@ describe('getActivityGroups', () => {
         }
     });
 
-    test('keeps plain reasoning in place and removes hidden reasoning before choosing an anchor', () => {
+    test('keeps visible reasoning in place and removes hidden reasoning before choosing an anchor', () => {
         const messages = [message('m', [tool('s1'), reasoning('r1'), reasoning('r2'), tool('s2'), tool('s3')])];
-        const plain = getActivityGroups(messages, 'plain');
+        const plain = getActivityGroups(messages, true);
         expect([...plain.keys()]).toEqual(['s2', 's3']);
-        expect(getActivityGroups(messages, 'plain')).toBe(plain);
-        expect([...getActivityGroups(messages, 'hidden').keys()]).toEqual(['s1', 's2', 's3']);
-        expect([...getActivityGroups(messages).keys()]).toEqual(['s1', 'r1', 'r2', 's2', 's3']);
+        expect(getActivityGroups(messages, true)).toBe(plain);
+        expect([...getActivityGroups(messages, false).keys()]).toEqual(['s1', 's2', 's3']);
     });
 
     test('adjacent reasoning keeps upstream part and message boundaries', () => {

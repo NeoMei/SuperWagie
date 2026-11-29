@@ -34,7 +34,7 @@ export const toggleExpandedParentKey = (
 const t = (key: Parameters<typeof formatMessage>[1], params?: Parameters<typeof formatMessage>[2]) =>
   formatMessage(useI18nStore.getState().dictionary, key, params);
 
-const formatDateLabel = (value: string | number) => {
+export const formatDateLabel = (value: string | number) => {
   const targetDate = new Date(value);
   const today = new Date();
   const isSameDay = (a: Date, b: Date) =>
