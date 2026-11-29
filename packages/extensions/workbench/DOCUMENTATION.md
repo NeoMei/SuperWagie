@@ -12,9 +12,10 @@ locales to the page, rail and background action.
 - Repeated ready events update language and theme without bootstrapping again
   or reading task files. Session and directory changes retain their existing
   refresh paths; a repeated unchanged session event does not trigger a read.
-- Ready and directory events share one directory transition. A real directory
-  change reloads the project catalogue before selecting its project ID. A newer
-  transition supersedes pending catalogue and file results from the older one.
+- Ready and directory events share one subscription to the host project catalogue
+  scoped to the current directory. Session starts wait for confirmed ownership.
+  A ready directory with no owner uses the first registered project. Switching
+  directories drops the old session list and retires pending subscriptions and reads.
 - A language redraw retains composer text, sticky-note drafts, unsaved task
   fields, segmented choices, selection, focus and scroll position. It does not
   write tasks, notes, schedules or sessions.

@@ -88,6 +88,8 @@ const messages = {
   "projectDialogFailed": { "zh-CN": "无法打开项目窗口，请从左侧项目栏重试。", en: "Could not open the project dialog. Try the Projects section in the sidebar." },
   "createTask": { "zh-CN": "创建任务", en: "Create task" },
   "taskInputRequired": { "zh-CN": "先在输入框写下要做的事，再点创建任务。", en: "Describe your task first, then choose Create task." },
+  "sessionProjectLoading": { "zh-CN": "正在确认会话所属项目…", en: "Finding the project for this directory…" },
+  "sessionProjectUnavailable": { "zh-CN": "暂时无法确认会话所属项目。", en: "The project for this directory is unavailable." },
   "sessionNeedsProject": { "zh-CN": "会话没有建起来，先确认有可用的项目。", en: "Could not create a session. Check that a project is available." },
   "sessionFailed": { "zh-CN": "开会话失败，先确认有可用的项目再试。", en: "Could not start a session. Check that a project is available and try again." },
   "workInputRequired": { "zh-CN": "先写一句要做什么。", en: "Describe what you want to do first." },

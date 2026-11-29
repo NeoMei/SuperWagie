@@ -62,7 +62,12 @@ const mount = async (device?: Device, sent: StartSessionSent = 'sent') => {
     messages.push(message);
     queueMicrotask(() => {
       if (message.type === 'workspace-read' && message.payload.kind === 'projects') reply(message, { kind: 'projects', state: 'ready', projects });
-      if (message.type === 'workspace-subscribe') reply(message);
+      if (message.type === 'workspace-subscribe') {
+        reply(message);
+        if (message.payload.query.kind === 'projects') send({ channel: 'openchamber.sdk', v: 1, type: 'workspace', payload: {
+          subscriptionId: message.payload.subscriptionId, snapshot: { kind: 'projects', state: 'ready', projects, projectId: 'p1' },
+        } });
+      }
       if (message.type === 'file-stat') reply(message, { kind: 'missing', size: 0, mtime: 0 });
       if (message.type === 'file-read') reply(message, { content: '' });
       if (message.type === 'request') reply(message, { status: 503, body: '{}' });

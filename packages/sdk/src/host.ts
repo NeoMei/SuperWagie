@@ -101,10 +101,10 @@ export type HostClientOptions = {
 
 export type HostClient = {
   setResultCards: (request: GuestResultCardsRequest) => Promise<void>;
-  listProjects: () => Promise<GuestProjectsSnapshot>;
+  listProjects: (directory?: string) => Promise<GuestProjectsSnapshot>;
   listWorktrees: (projectId: string) => Promise<GuestWorktreesSnapshot>;
   listSessions: (projectId: string) => Promise<GuestSessionsSnapshot>;
-  onProjects: (listener: (snapshot: GuestProjectsSnapshot) => void) => Promise<() => void>;
+  onProjects: (listener: (snapshot: GuestProjectsSnapshot) => void, directory?: string) => Promise<() => void>;
   onWorktrees: (projectId: string, listener: (snapshot: GuestWorktreesSnapshot) => void) => Promise<() => void>;
   onSessions: (projectId: string, listener: (snapshot: GuestSessionsSnapshot) => void) => Promise<() => void>;
   onRunningShells: (scope: GuestShellsScope, listener: (snapshot: GuestRunningShellsSnapshot) => void) => Promise<() => void>;
@@ -755,8 +755,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       actionHandler = handler;
       return () => { if (actionHandler === handler) actionHandler = null; };
     },
-    listProjects: async () => {
-      const result = await readWorkspace({ kind: 'projects' });
+    listProjects: async (directory) => {
+      const result = await readWorkspace({ kind: 'projects', directory });
       if (result.kind !== 'projects') throw new HostRequestError('HOST_REJECTED', 'Expected projects.');
       return result;
     },
@@ -770,7 +770,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       if (result.kind !== 'sessions') throw new HostRequestError('HOST_REJECTED', 'Expected sessions.');
       return result;
     },
-    onProjects: (listener) => subscribeWorkspace({ kind: 'projects' }, (snapshot) => { if (snapshot.kind === 'projects') listener(snapshot); }),
+    onProjects: (listener, directory) => subscribeWorkspace({ kind: 'projects', directory }, (snapshot) => { if (snapshot.kind === 'projects') listener(snapshot); }),
     onWorktrees: (projectId, listener) => subscribeWorkspace({ kind: 'worktrees', projectId }, (snapshot) => { if (snapshot.kind === 'worktrees') listener(snapshot); }),
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
     onRunningShells: (scope, listener) => subscribeShells(scope, listener),

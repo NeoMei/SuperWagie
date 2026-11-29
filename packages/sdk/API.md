@@ -218,13 +218,18 @@ These methods extend the existing `sessions` capability. They expose registered 
 
 | Method | Result |
 | --- | --- |
-| `listProjects()` | `Promise<GuestProjectsSnapshot>` |
+| `listProjects(directory?)` | `Promise<GuestProjectsSnapshot>` |
 | `listWorktrees(projectId)` | `Promise<GuestWorktreesSnapshot>` |
 | `listSessions(projectId)` | `Promise<GuestSessionsSnapshot>` including known archived sessions |
-| `onProjects(listener)` | `Promise<() => void>` |
+| `onProjects(listener, directory?)` | `Promise<() => void>` |
 | `onWorktrees(projectId, listener)` | `Promise<() => void>` |
 | `onSessions(projectId, listener)` | `Promise<() => void>` |
 | `openSession(sessionId)` | `Promise<void>`, explicitly opens the chat and closes the page |
+
+Pass a directory to include its owning `projectId` in the projects snapshot.
+For that query, `state` covers both the project registry and worktree discovery.
+A ready snapshot with `projectId: null` means no registered project owns the
+directory. A subscription follows discovery and registry updates using one slot.
 
 Await subscription registration to handle refusal, then retain its returned unsubscribe function. Each subscription sends an initial snapshot, then changes. At most 32 subscriptions per iframe. `dispose()` releases them all. Unmount, disable, uninstall and runtime switch also release host subscriptions.
 

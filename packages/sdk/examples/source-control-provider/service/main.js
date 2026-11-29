@@ -6195,12 +6195,12 @@ var worktree = object({
   status: _enum(["ready", "pending", "invalid", "missing"])
 });
 var guestWorkspaceQuerySchema = discriminatedUnion("kind", [
-  object({ kind: literal("projects") }).strict(),
+  object({ kind: literal("projects"), directory: string2().min(1).max(32768).optional() }).strict(),
   object({ kind: literal("worktrees"), projectId: identity }).strict(),
   object({ kind: literal("sessions"), projectId: identity }).strict()
 ]);
 var guestWorkspaceSnapshotSchema = discriminatedUnion("kind", [
-  object({ kind: literal("projects"), state, projects: array(object({ id: identity, name: string2(), directory: identity })) }),
+  object({ kind: literal("projects"), state, projectId: identity.nullable().optional(), projects: array(object({ id: identity, name: string2(), directory: identity })) }),
   object({ kind: literal("worktrees"), projectId: identity, state, worktrees: array(worktree) }),
   object({
     kind: literal("sessions"),
