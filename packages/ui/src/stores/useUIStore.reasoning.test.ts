@@ -26,8 +26,8 @@ describe('reasoning streaming default', () => {
     await hydrateFrom(27, { expandReasoningWhileStreaming: true });
     expect(useUIStore.getState().expandReasoningWhileStreaming).toBe(true);
   });
-  test('uses the upstream folded reasoning default', () => {
-    expect(useUIStore.getInitialState().expandReasoningWhileStreaming).toBe(false);
+  test('opens live reasoning by default', () => {
+    expect(useUIStore.getInitialState().expandReasoningWhileStreaming).toBe(true);
   });
 
   test('preserves a saved folded preference during legacy hydration', async () => {

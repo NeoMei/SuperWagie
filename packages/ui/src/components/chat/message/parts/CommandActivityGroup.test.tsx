@@ -165,8 +165,13 @@ test('mixed activity uses one header and reveals file links and lookup rows in t
             ...command(id, 'completed'), messageID: 'source-' + id, tool,
             state: { status: 'completed', input, output: 'lookup result', metadata: {}, time: { start: 1, end: 2 } },
         });
-        await render([lookup('a', 'read', { filePath: '/synthetic/command-group/example.ts' }),
-            lookup('b', 'websearch', { query: 'documentation' }), command('c', 'completed')]);
+        const lookups = [lookup('a', 'read', { filePath: '/synthetic/command-group/example.ts' }),
+            lookup('b', 'websearch', { query: 'documentation' })];
+        await render([...lookups, command('c', 'running')]);
+        expect(header('a').getAttribute('aria-expanded')).toBe('true');
+        expect(container.querySelector('[data-command-scroll]')?.textContent).toContain('example.ts');
+
+        await render([...lookups, command('c', 'completed')]);
         expect(header('a').textContent).toBe('Ran 1 command · 1 read · 1 web lookup');
         expect(header('a').title).toBe(header('a').textContent ?? '');
         expect(header('a').getAttribute('aria-expanded')).toBe('false');
@@ -176,7 +181,7 @@ test('mixed activity uses one header and reveals file links and lookup rows in t
         expect(details?.textContent).toContain('echo c');
         expect(Array.from(details?.querySelectorAll('[data-chat-source-message-id]') ?? [],
             (row) => row.getAttribute('data-chat-source-message-id'))).toEqual(['source-a', 'source-b', 'msg_command']);
-    });
+    }, false);
 });
 
 const commandWithInput = (id: string, status: 'running' | 'completed' | 'error', input: ToolPartData['state']['input']): ToolPartData => {
@@ -267,17 +272,15 @@ test('completed groups can be externally expanded for search and retain same-id 
 });
 
 
-test('commands respect the same default collapsed-stream preference as thinking', async () => {
+test('commands open while they run even when live reasoning is folded in settings', async () => {
     await withCommands(async ({ container, render, click, header }) => {
-        await render([command('default-closed', 'running', 'working')]);
-        expect(header('default-closed').getAttribute('aria-expanded')).toBe('false');
-        expect(container.querySelector('[data-command-scroll]')?.closest('[aria-hidden]')?.getAttribute('aria-hidden')).toBe('true');
-        expect(container.querySelector('[data-command-output]')).toBeNull();
-        await click('default-closed');
-        expect(header('default-closed').getAttribute('aria-expanded')).toBe('true');
+        await render([command('shell', 'running', 'working')]);
+        expect(header('shell').getAttribute('aria-expanded')).toBe('true');
         expect(container.querySelector('[data-command-output]')?.textContent).toContain('working');
-        await render([command('default-closed', 'completed', 'done')]);
-        expect(header('default-closed').getAttribute('aria-expanded')).toBe('true');
+        await render([command('shell', 'completed', 'done')]);
+        expect(header('shell').getAttribute('aria-expanded')).toBe('false');
+        expect(container.querySelector('[data-command-output]')).toBeNull();
+        await click('shell');
         expect(container.querySelector('[data-command-output]')?.textContent).toContain('done');
     }, false);
 });

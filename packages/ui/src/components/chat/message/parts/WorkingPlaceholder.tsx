@@ -3,6 +3,7 @@ import { useI18n, type Locale } from '@/lib/i18n';
 import { agentStatusSignature, type AgentStatus } from '@/lib/agentStatus';
 import { useAgentStatusLabel } from '@/hooks/useAgentStatusLabel';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { LiveRowShimmer } from '../../components/LiveRowShimmer';
 
 interface WorkingPlaceholderProps {
   isWorking: boolean;
@@ -250,6 +251,7 @@ export function WorkingPlaceholder({
       aria-label={label}
       data-waiting={displayedPermission ? 'true' : undefined}
     >
+      {!isWaitingForPermission && !displayedPermission ? <LiveRowShimmer identity={label} /> : null}
       {providerLogo}
       <span className="text-[0.8125rem] leading-4">{label}</span>
     </div>

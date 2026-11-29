@@ -1218,7 +1218,7 @@ describe('updateDesktopSettings', () => {
   });
 
   for (const savedExpansion of [undefined, false, true]) {
-    test(`applies ${savedExpansion === undefined ? 'the upstream reasoning default' : `a saved ${savedExpansion ? 'expanded' : 'folded'} choice`} after legacy hydration without writing it back`, async () => {
+    test(`applies ${savedExpansion === undefined ? 'the local folded preference' : `a saved ${savedExpansion ? 'expanded' : 'folded'} choice`} after legacy hydration without writing it back`, async () => {
       const options = useUIStore.persist.getOptions();
       const original = useUIStore.getState();
       const hydration = deferred<{ version: number; state: ReturnType<typeof useUIStore.getInitialState> }>();

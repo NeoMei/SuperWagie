@@ -6,12 +6,10 @@ import {
     executeNamespace, isExecuteTool, isExplorationTool, isFileChangeTool, isNavigationTool,
     isShellTool, isSkillTool, isWebTool, normalizeToolName, shellCommandSummary,
 } from '@/lib/opencode/tools';
-import { useUIStore } from '@/stores/useUIStore';
 import type { ToolPopupContent } from '../types';
 import { ShownPartStreamPhaseContext } from '../../components/liveActivityContext';
 import { useReasoningReveal } from '../../search/reasoningReveal';
 import ReasoningPart, { ReasoningTimelineBlock } from './ReasoningPart';
-import { CommandExecutionTitle } from './CommandExecution';
 import { CommandGroupContext, type CommandMemberState } from './commandGroupContext';
 import ToolPart from './ToolPart';
 import { StaticToolRow } from './ProgressiveGroup';
@@ -98,7 +96,6 @@ export const CommandActivityGroup: React.FC<CommandActivityGroupProps> = ({
     id, parts, isExpanded, onToggle, isMobile, alwaysShowActions, onShowPopup, animateTailText,
 }) => {
     const { t } = useI18n();
-    const expandWhileStreaming = useUIStore((state) => state.expandReasoningWhileStreaming);
     const [reported, setReported] = React.useState<ReadonlyMap<string, CommandMemberState>>(() => new Map());
     const report = React.useCallback((partId: string, state: CommandMemberState) => {
         setReported((previous) => {
@@ -139,7 +136,7 @@ export const CommandActivityGroup: React.FC<CommandActivityGroupProps> = ({
         return status ? status === 'failed' : part.state.status === 'error';
     });
     const activityLabel = mixed ? describeActivity(tools, t) : undefined;
-    const title = activityLabel ?? <CommandExecutionTitle running={active} />;
+    const title = activityLabel ?? t('chat.commandTrace.title');
     // The existing row-expansion set can request an open after a reader folded
     // the block. Only its rising edge creates a new reveal request.
     const [reveal, setReveal] = React.useState({ id, expanded: isExpanded, searchRequest, request: Number(searchRequest !== 0) });
@@ -153,7 +150,6 @@ export const CommandActivityGroup: React.FC<CommandActivityGroupProps> = ({
         text=""
         blockId={id}
         isStreaming={active}
-        expandWhileStreaming={expandWhileStreaming}
         defaultExpanded={isExpanded ? true : undefined}
         revealRequest={current.request}
         keepContentMounted
