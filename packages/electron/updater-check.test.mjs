@@ -173,6 +173,17 @@ test('macOS check returns a manual install for a newer version', async () => {
   assert.equal(result.releaseUrl.endsWith('/tag/v2.8.0'), true);
 });
 
+test('a missing installed bundle offers the DMG and retires a staged ZIP of the same version', async () => {
+  const result = await checkForMacUpdate({
+    architecture: 'arm64', installedBundlePresent: false, currentVersion: '2.7.2',
+    compareVersions, fetchImpl: async () => macFeed(),
+  });
+  assert.equal(result.installBlocked, 'manual-install');
+  assert.equal(result.downloadUrl, 'https://example.com/SuperWagie-2.8.0.dmg');
+  assert.equal(result.zipUrl, null);
+  assert.equal(pendingMacDesktopUpdate({ version: result.version, downloaded: true }, result), null);
+});
+
 test('macOS check retries a transient feed timeout before succeeding', async () => {
   let attempts = 0;
   const result = await checkForMacUpdate({
@@ -335,11 +346,13 @@ test('macOS staging shares its download and cannot replace a newer offer', async
   let calls = 0;
   const state = { pendingUpdate: { version: '2.0.0', zipUrl: '/zip' } };
   const download = () => { calls += 1; return finished.promise; };
-  const first = runDesktopUpdateDownload({ state, download });
+  const discarded = [];
+  const first = runDesktopUpdateDownload({ state, download, discard: (payload) => discarded.push(payload.macStagingDir) });
   const duplicate = runDesktopUpdateDownload({ state, download });
   state.pendingUpdate = { version: '3.0.0', zipUrl: '/new.zip' };
   finished.resolve({ macStagedApp: '/cache/A.app', macStagingDir: '/cache/A' });
   await Promise.all([first, duplicate]);
   assert.equal(calls, 1);
+  assert.deepEqual(discarded, ['/cache/A']);
   assert.deepEqual(state.pendingUpdate, { version: '3.0.0', zipUrl: '/new.zip' });
 });

@@ -134,7 +134,7 @@ const messageRowHeight = (row: TurnRowOf<'turn-message'>, metrics: RowSizeMetric
     const message = row.entry.turn.assistantMessages.find((candidate) => candidate.info.id === row.messageId);
     if (!message) return undefined;
     const hoisted = hoistedPages(row);
-    const groups = getActivityGroups(row.entry.turn.assistantMessages, row.reasoningMode, row.liveActivity);
+    const groups = getActivityGroups(row.entry.turn.assistantMessages, row.showReasoningTraces, row.liveActivity);
     const parts = rowParts(message, row, metrics, groups);
     // The final answer draws the hoisted pages right above its first text,
     // in the row where that text starts.
