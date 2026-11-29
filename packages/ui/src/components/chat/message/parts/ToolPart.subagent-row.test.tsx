@@ -498,9 +498,12 @@ for (const state of ['pending', 'running', 'completed', 'error'] as const) {
     await withHarness(part, false, async (_store, container) => {
       expect(container.querySelector('[data-command-header]') !== null).toBe(true);
       expect(container.querySelector('[data-command-header]')?.textContent).not.toContain('node --version');
-      expect(container.querySelector('[role="button"]')?.getAttribute('aria-expanded')).toBe('false');
-      expect(container.querySelector('[data-command-output]')?.closest('[aria-hidden]')?.getAttribute('aria-hidden') ?? 'true').toBe('true');
-      await expand(container);
+      const live = state === 'pending' || state === 'running';
+      expect(container.querySelector('[data-command-header]')?.getAttribute('aria-expanded')).toBe(String(live));
+      if (!live) {
+        expect(container.querySelector('[data-command-output]')).toBeNull();
+        await expand(container);
+      }
       expect(container.querySelector('[data-command-output]')?.textContent).toContain('node --version');
       if (state === 'completed') expect(container.querySelector('[data-command-output]')?.textContent).toContain('v24.18.0');
       if (state === 'error') expect(container.querySelector('[data-command-output]')?.textContent).toContain('Runtime unavailable');
@@ -527,7 +530,6 @@ test('a live foreground shell offers an explicit single-command stop with its si
       await act(async () => applyBackgroundShellEvents('/workspace', [{ type: 'shell.started', properties: { shell: {
         id: 'sh_selected', sessionID: 'parent', command: 'sleep 300', file: '/tmp/selected', startedAt: 100,
       } } }]));
-      await expand(container);
       const button = container.querySelector<HTMLButtonElement>('button[aria-label="Stop command"]');
       expect(button !== null).toBe(true);
       await act(async () => { button?.click(); button?.click(); });

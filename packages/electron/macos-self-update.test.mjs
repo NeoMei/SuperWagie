@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -11,6 +11,7 @@ import {
   hashFile,
   validateStagedApp,
   verifyDownload,
+  withMacUpdateStaging,
 } from './macos-self-update.mjs';
 
 const withTemp = async (fn) => {
@@ -21,6 +22,40 @@ const withTemp = async (fn) => {
     await rm(dir, { recursive: true, force: true });
   }
 };
+
+test('parallel macOS retries leave the other attempt and legacy Resources intact', async () => {
+  await withTemp(async (root) => {
+    const legacy = path.join(root, 'superwagie-update-2.7.142', 'unpacked', 'Old.app', 'Contents', 'Resources');
+    await mkdir(legacy, { recursive: true });
+    await writeFile(path.join(legacy, 'marker'), 'legacy');
+
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const first = withMacUpdateStaging(root, async (dir) => {
+      const app = path.join(dir, 'Ready.app');
+      await mkdir(app);
+      started.resolve();
+      await finish.promise;
+      return app;
+    });
+    await started.promise;
+    try {
+      await assert.rejects(withMacUpdateStaging(root, async (dir) => {
+        const resources = path.join(dir, 'Partial.app', 'Contents', 'Resources');
+        await mkdir(resources, { recursive: true });
+        // A valid empty ASAR archive, so Electron mounts it during this test.
+        await writeFile(path.join(resources, 'app.asar'), Buffer.from('0400000014000000100000000c0000007b2266696c6573223a7b7d7d', 'hex'));
+        throw new Error('unpack failed');
+      }), /unpack failed/);
+    } finally {
+      finish.resolve();
+    }
+    const ready = await first;
+    assert.deepEqual(await readdir(ready.macStagedApp), []);
+    assert.equal(await readFile(path.join(legacy, 'marker'), 'utf8'), 'legacy');
+    assert.deepEqual((await readdir(root)).sort(), [path.basename(ready.macStagingDir), 'superwagie-update-2.7.142'].sort());
+  });
+});
 
 // Linux exercises the same swap and rollback script with a directory copy.
 const copyCommandForTest = async (dir) => {
