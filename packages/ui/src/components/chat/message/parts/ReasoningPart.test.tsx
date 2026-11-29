@@ -315,8 +315,7 @@ describe('ReasoningPart streaming gating (issue #2020)', () => {
     expect(markup).toContain(SHORT_REASONING);
   });
 
-  // The setting reaches the block as `expandWhileStreaming`; server rendering
-  // reads the store's initial state, so the opted-in path renders the block.
+  // The setting reaches the disclosure as `expandWhileStreaming`.
   const renderExpandingWhileStreaming = (): string => renderToStaticMarkup(
     <TestProviders>
       <ReasoningTimelineBlock
@@ -329,14 +328,11 @@ describe('ReasoningPart streaming gating (issue #2020)', () => {
     </TestProviders>,
   );
 
-  test('live in-progress reasoning renders as streaming, folded to its header by default', () => {
-    // Genuinely live: the message-level stream phase reports streaming and the
-    // part has not ended. The header shows the busy indicator; the body stays
-    // folded so its closing at the end does not move the chat.
+  test('live in-progress reasoning opens by default', () => {
     const markup = renderPart(makeReasoningPart({ start: 1_000 }), 'streaming');
 
     expect(markup).toContain(BUSY_INDICATOR);
-    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).toContain('aria-expanded="true"');
   });
 
   test('live in-progress reasoning opens while it streams when the setting asks for it', () => {

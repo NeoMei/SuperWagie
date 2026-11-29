@@ -133,7 +133,7 @@ describe('WorkingPlaceholder', () => {
     });
   });
 
-  test('holds a status phrase for 1200 ms and keeps the gray row still', async () => {
+  test('holds a status phrase for 1200 ms and sweeps the row while the phrase is stable', async () => {
     jest.useFakeTimers();
     try {
       await withPlaceholder(async (render, container) => {
@@ -146,16 +146,21 @@ describe('WorkingPlaceholder', () => {
         expect(container.textContent).toBe(firstLabel);
         const row = container.querySelector('[role="status"]');
         expect(row?.className).toContain('text-muted-foreground');
-        expect(/oc-breath|fx-shimmer|animate-|data-breath|data-shimmer/.test(container.innerHTML)).toBe(false);
+        expect(row?.querySelector('[data-shimmer]')).toBeNull();
         expect(row?.getAttribute('aria-label')).toBe(firstLabel);
 
         await render({ status: reading });
         expect(container.textContent).toBe(firstLabel);
-        await act(async () => { jest.advanceTimersByTime(1199); });
+        await act(async () => { jest.advanceTimersByTime(1000); });
+        expect(row?.querySelector('.oc-live-row-shimmer[data-shimmer="true"][aria-hidden="true"]')).not.toBeNull();
+        await act(async () => { jest.advanceTimersByTime(199); });
         expect(container.textContent).toBe(firstLabel);
         await act(async () => { jest.advanceTimersByTime(1); });
         expect(container.textContent).toBe(secondLabel);
-        expect(/oc-breath|fx-shimmer|animate-|data-breath|data-shimmer/.test(container.innerHTML)).toBe(false);
+        expect(row?.querySelector('[data-shimmer]')).toBeNull();
+
+        await render({ status: reading, permission: true });
+        expect(row?.querySelector('.oc-live-row-shimmer')).toBeNull();
       });
     } finally {
       jest.useRealTimers();

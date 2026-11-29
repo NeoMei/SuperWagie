@@ -77,9 +77,9 @@ First-party tool names are localized at render time for row titles, phase summar
   - Accepted rendered pages, proposed workflows and intermediate assistant text with UI blocks remain accessible through the upstream shown-interaction path. Ordinary questions keep the upstream tool-row presentation. `LiveTurnHoistedPagesContext` prevents duplicate call cards.
   - `lib/turns/liveActivity.ts` owns final-answer boundaries; `timelineRows.ts` owns stable list-row projection.
 
-- `CommandActivityGroup.tsx` and `CommandExecution.tsx`
+- `CommandActivityGroup.tsx`
   - A phase shares one header and one bounded scrolling body. A mixed header counts tool calls by action, excluding reasoning. Edits count operations even when several touch the same file. The accessible label and tooltip keep the full summary on narrow screens. Reads keep their file links, edits and other tools use their existing detail rows, and each shell retains its input, output, attachments, copy and stop controls. Failed calls draw separately with a visible failure status.
-  - The streaming expansion preference controls whether an active group opens. Auto-open groups close when all members settle. A manual choice persists as calls append. Its folded header retains the completed-call count and latest completed action, including while another member runs. Arguments and output stay in the body; the existing shimmer belongs to the active title.
+  - A live group opens automatically and folds when all members settle. A manual choice persists as calls append. The reasoning expansion preference applies to individual reasoning disclosures and compaction summaries. A folded command header retains the completed-call count and latest completed action while another member runs. Arguments and output stay in the body.
   - `ToolPart` retains authoritative foreground/background lifecycle, cancellation, and content completion. Member controllers remain mounted while folded; output polling and content mounting stop with group expansion.
 
 - `ShownToolCard.tsx`
@@ -598,7 +598,7 @@ the same owner.
 - The result of a session the agent dispatched with `returnResult` arrives as a `synthetic` message with `source: "openchamber-session"` (`@/lib/opencode/dispatched-session`, delivered by the server's `lib/dispatch-results`). It is a background report like a subagent run (`isBackgroundReportEntry`): it opens a turn, so the woken agent's reply renders below it, and a fork after an answer cuts before it. `TimelineNotice` renders it as one collapsed row, `Session finished: <title>` (failed / stopped variants carry the status icon), that opens to the answer as Markdown with an `Open session` action going through `openSessionLink`.
 - A session notice is a labelled message OpenCode, a plugin or OpenChamber puts into a session: a `synthetic` message with a `description`, or the `system` message OpenCode writes when the session's instructions change. `@/lib/opencode/session-notices` decides which ones the timeline shows (plugin notices, a restart, a `!command` that could not start, a move to another folder), and its header lists every kind, shown and hidden, with the reason; change that list there when a kind turns out to be noise. The rest about the session's instructions (skills, MCP servers, instruction files, "Loaded AGENTS.md") stays hidden as noise. The live `session.instructions.updated` event gets the `instructionSources` metadata OpenCode stores, so a live move reads like one loaded from history. A shown notice draws through `SessionNoticeBlock` as one folded row with an info icon (a `!command` that could not start takes the error icon) that opens to the text the model received. `attachSyntheticContext` places it: a notice that lands while a step runs becomes a row of that step, the final step included after it answers (the notice came before the step's `time.completed`) and also when a prompt was queued behind the running step; one that lands before the run's first step joins that step, and until the step exists turn projection keeps it in the prompt's turn (`TurnRecord.waitingNotices`, drawn by `TurnItem`), so it shows even when the run fails or is stopped before its first token and the turn stays the live tail. The row is a tool part only OpenChamber makes (`SESSION_NOTICE_TOOL`) that records whether it sits before or after the step's own parts, so Activity counts and trims it with the step's other rows and `MessageBody` draws it as a notice; `streamingTailEntry` puts these rows back before or after the step's live parts, and a turn whose only row is a notice gets no Activity fold (`hasLiveActivity`). A notice after an answer stays its own entry between turns; when a step follows, the last such notice opens that step's turn, as a hidden one did before, and a notice the answer took moves out of it to open that turn.
 - Reasoning streaming presentation derives from the live stream phase (`streaming`/`cooldown`), never from missing persisted timing: a cached part without `time.end` is not live, and a part whose `time.end` is set never streams (issue #2020).
-- Visible reasoning uses its source Markdown disclosure, inside its activity phase when grouped. Standalone thoughts retain their original rows. The plain-text preference keeps thoughts inline. The existing streaming-expansion preference controls whether it opens while thinking; completion folds it without deleting the part. Its header does not mirror live reasoning or shell output. Actual text increments use the existing throttle; an empty settled part takes no space. Search can open a reasoning block.
+- Visible reasoning uses its source Markdown disclosure, inside its activity phase when grouped. Standalone thoughts retain their original rows. The plain-text preference keeps thoughts inline. Live reasoning opens by default and honors a saved folded preference. Completion folds automatically opened reasoning and leaves the part available for search or manual opening. Actual text increments use the existing throttle. An empty settled part takes no space.
 - Text that draws nothing takes no space (#5215). `lib/invisibleText.ts` supplies the shared test for whitespace and Unicode default-ignorable characters. Part renderers and turn projection use it for whole parts. `MarkdownArrivalBlock` omits an invisible-only streaming block before creating its wrapper; `remarkVisibleBlocks` in `streamdownPlugins.ts` filters top-level source ranges after disclosure reconstruction, including static rendering which bypasses that wrapper. Its source view omits the leading BOM as the parser does, so node offsets still identify the intended text. Both checks use the complete source block, so code fences and joiners inside visible text remain intact. The shared predicate avoids divergent definitions of empty text; CSS `:empty` cannot detect zero-width characters.
 - Assistant text parts carry the same part-finalization gate (`assistantTextVisibility.ts`): the block-level reveal (`lib/streamTextCommit.ts`) holds a still-growing part's unfinished block, and the reply takes new text at most every 400 ms, while a part sealed with `time.end` renders in full immediately — including while the turn stays blocked on a pending question or permission ask (#3277).
 ### Shared runtime behavior
@@ -700,46 +700,20 @@ semantic activity copy. They add no separate execution-tone, completion or
 error-color marker. Runtime activity comes from authoritative session status
 and turn-holding forms; reopened incomplete history cannot establish live work.
 
-### Why only the folded header shimmers
+### Live status row highlight
 
-The command disclosure header sweeps 2.8 s luminance bands from left to right
-through a masked copy of its own text. Each band repeats every 240 px, so a
-short header shows one highlight and a long header shows several moving
-highlights instead of one slow wash across the full width. Each band fades in
-and out through the same luminance without a hard edge; its bright span is 48
-px, wide enough for three Chinese characters at the largest supported header
-font size. The copy keeps the original sizes and weights, and its white text is
-masked so only glyphs light up while the unchanged base label keeps its title
-and description colors at either side. The
-shimmer starts only after the visible header identity has held still for one
-second, and resets when its running state or language changes. The gray
-status row and scroll pill stay still so their concrete work text reads
-cleanly. Pending commands, settled calls, hidden or offscreen headers,
-minimized or tray-hidden native windows, paused clocks, inert subtrees and
-reduced-motion preferences stand still. The infinite CSS animation is listed in
-`lib/infiniteAnimations.test.ts`; its measured cost is recorded in
-`scripts/perf/DOCUMENTATION.md`.
+`LiveRowShimmer` sweeps a soft highlight across the full live disclosure
+header and the floating working status chip. The decoration sits under the
+text and controls and starts after the row's label has held for one second.
+The status chip uses the displayed label after its existing display hold.
+The band moves left to right over 2.8 s using a transform, without repainting
+a copy of the row's glyphs.
 
-### Why the shimmer uses a fixed period
-
-A `200%` mask grows with the header and stretches one highlight across long
-text. A fixed 240 px tile keeps each band the same width and speed on short and
-long headers. Shifting the repeating mask by exactly one tile during 2.8 s
-keeps the loop seamless while the highlights travel left to right.
-
-### Why each band has a broad, graded peak
-
-A narrow peak left only 19.2 px above the resting luminance, below the 42 px of
-three Chinese glyphs at the largest 14 px header size. A flat plateau reached
-that width, but its equal-brightness middle and sudden steps read as a moving
-rectangle. The band stays above the resting luminance from 26% through 74% of
-each 240 px tile, while its brightness rises and falls across that span through
-five steps. The centre is pure white and the adjacent stops fade through 82%,
-55%, 25%, 10% and 3% alpha to zero at both ends. The white duplicate is masked
-as a whole, so the light touches glyph pixels only and fades back to the
-untouched base label at either side. The edges reach transparent at 0% and
-100%, so adjacent tiles join without a seam.
-
+Settled disclosures and the permission and retry variants of the floating
+status chip stay still. The
+viewport observer and desktop visibility lifecycle stop the highlight when
+the row leaves view or the window is hidden. Paused clocks, inert panels,
+reduced motion and forced colors also stop the animation.
 
 ## Single foreground command stop
 

@@ -17,6 +17,7 @@ import { commitStreamedText } from '../../lib/streamTextCommit';
 import type { StreamPhase } from '../types';
 import { useReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
+import { LiveRowShimmer } from '../../components/LiveRowShimmer';
 
 const TOOL_ROW_TEXT_CLASS = '!text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
 // A row's name is its label: muted, regular weight, icon included. Thinking
@@ -154,7 +155,7 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
     reasoningMessageId,
     presentation,
 }) => {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const hasEnded = time?.end !== undefined;
     const canAutoExpand = expandWhileStreaming && isStreaming && !hasEnded;
     const [expansion, setExpansion] = React.useState<ExpansionState>(() => {
@@ -440,12 +441,11 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
                 aria-controls={contentId}
                 aria-label={presentation?.fullTitle ? toggleAriaLabel + ' · ' + presentation.fullTitle : toggleAriaLabel}
                 title={presentation?.fullTitle}
-                className={cn(
-                    'group/tool flex gap-1.5 pe-2 ps-px py-1.5 rounded-xl cursor-pointer items-center',
-                )}
+                className="group/tool relative isolate flex gap-1.5 pe-2 ps-px py-1.5 rounded-xl cursor-pointer items-center"
                 onClick={handleToggle}
                 onKeyDown={handleKeyDown}
             >
+                {isStreaming ? <LiveRowShimmer identity={`${locale}:${blockId}:${presentation?.fullTitle ?? ''}`} /> : null}
                 <div className={cn('flex items-center gap-1.5', presentation ? 'min-w-0 max-w-full' : 'flex-shrink-0')}>
                     <div className="relative h-3.5 w-3.5 flex-shrink-0 cursor-pointer">
                         <div
