@@ -1,4 +1,5 @@
 import { SidebarTerminalActivity } from './SidebarTerminalActivity';
+import { UnreadSessionList } from './UnreadSessionList';
 import React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -112,6 +113,7 @@ type SessionProjectCollectionProps = {
     lastRepoStatus: boolean;
   };
   view: {
+    unreadOpen: boolean;
     isVisible: boolean;
     hasSessionSearchQuery: boolean;
     normalizedSessionSearchQuery: string;
@@ -1029,7 +1031,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     expandCategory,
   ]);
   return <>
-    <SidebarTerminalActivity />
+    {!view.unreadOpen && <SidebarTerminalActivity />}
     <ProjectSessionSelectionEffect
       projectSections={projectSections}
       activeProjectId={view.activeProjectId}
@@ -1041,7 +1043,11 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       sessionOwnerBySessionId={ownership.bySessionId}
       handleSessionSelect={selectSessionForProject}
     />
-    <SessionPrefetchProvider
+    {view.unreadOpen ? <UnreadSessionList
+      projects={topology.projects}
+      owners={ownership.bySessionId}
+      onSessionSelected={rowActions.onSessionSelected}
+    /> : <SessionPrefetchProvider
       sortedSessions={collection.orderedSessions}
       workSessions={workSessions}
       prefetchSession={prefetchSession}
@@ -1066,7 +1072,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
         <SessionProjectScroller model={scrollerModel} view={scrollerView} actions={scrollerActionSet} />
       </div>
     </SessionRowOrderProvider>
-    </SessionPrefetchProvider>
+    </SessionPrefetchProvider>}
   </>;
 };
 

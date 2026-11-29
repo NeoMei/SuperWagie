@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { UnreadSessionBell } from '../list/UnreadSessionList';
 import { Icon } from "@/components/icon/Icon";
 import { resolveSidebarGrouping, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
@@ -36,6 +37,7 @@ type Props = {
   showSourceBoard: boolean;
   headerActionIconClass: string;
   headerActionButtonClass: string;
+  unreadView?: { open: boolean; toggle: () => void };
   isSessionSearchOpen: boolean;
   openSessionSearch: () => void;
   /** Hides the field and drops its query. */
@@ -444,6 +446,11 @@ export function SidebarHeader(props: Props): React.ReactNode {
           </div>
 
           <div ref={listControlsRef} className="flex min-w-0 items-center gap-1.5">
+            {props.unreadView && <UnreadSessionBell
+              open={props.unreadView.open}
+              onToggle={props.unreadView.toggle}
+              className={cn(headerActionButtonClass, props.unreadView.open ? PRESSED_PAGE_BUTTON_CLASS : IDLE_PAGE_BUTTON_CLASS)}
+            />}
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
