@@ -447,6 +447,12 @@ credentials. Requests from multiple clients share the in-flight operation. The
 executor supplies EOF and bounds captured output; installation has no fixed time
 limit, and the VS Code bridge does not apply its usual 30-second request timeout.
 
+Bundled desktop updates download the official npm archive in 4 MiB ranges.
+Each request has its own deadline. A transient transfer failure retries the
+current range, and the complete local file must match the registry's SHA-512
+integrity before extraction. Servers returning a full response replace the
+staged file from byte zero.
+
 ### Why Windows stops the server for an upgrade and not lets OpenCode handle it
 
 Windows refuses to delete the last link of a running executable. OpenCode guards
