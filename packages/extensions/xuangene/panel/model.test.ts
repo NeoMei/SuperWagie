@@ -115,4 +115,15 @@ describe('normalizeJob', () => {
   test('缺键宽容', () => {
     expect(normalizeJob(null)).toEqual({ state: 'unknown', phase: 'download', bytes: 0, total: null, errorCode: null, errorMessage: null });
   });
+
+  test('job 404：顶层 code 必须读出来，否则面板只剩「状态未知」', () => {
+    const job = normalizeJob({ ok: false, code: 'job-interrupted' });
+    expect(job.state).toBe('unknown');
+    expect(job.errorCode).toBe('job-interrupted');
+    expect(job.errorMessage).toBe(null);
+  });
+
+  test('已知状态不读顶层 code（那是响应错误，不是 job 错误）', () => {
+    expect(normalizeJob({ state: 'running', code: 'unauthorized' }).errorCode).toBe(null);
+  });
 });

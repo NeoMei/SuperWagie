@@ -2,6 +2,7 @@ import { connectHost, type HostReadyContext } from '@openchamber/sdk';
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
 import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
+import { setPanelLocale, t, type MessageKey } from './i18n.ts';
 import {
   archMismatch, kindOf, normalizeCheck, normalizeJob, normalizeStatus, versionMismatch,
   type JobView, type PanelKind, type StatusView, type UpdateView,
@@ -9,7 +10,7 @@ import {
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
-if (!root) throw new Error('缺少根节点');
+if (!root) throw new Error('missing root element');
 
 const POLL_MS = 30_000;
 const FAST_MS = 2_000;
@@ -124,49 +125,59 @@ const button = (label: string, className: string, onClick: () => void): HTMLButt
   return node;
 };
 
-type KindMeta = { label: string; tone: string };
+type KindMeta = { key: MessageKey; tone: string };
 
 const KINDS = {
-  running: { label: '运行中', tone: 'ok' },
-  stopped: { label: '已停止', tone: 'off' },
-  'not-installed': { label: '未安装', tone: 'off' },
-  unresponsive: { label: '无响应', tone: 'err' },
-  error: { label: '出错', tone: 'err' },
+  running: { key: 'kind.running', tone: 'ok' },
+  stopped: { key: 'kind.stopped', tone: 'off' },
+  'not-installed': { key: 'kind.notInstalled', tone: 'off' },
+  unresponsive: { key: 'kind.unresponsive', tone: 'err' },
+  error: { key: 'kind.error', tone: 'err' },
 } satisfies Record<PanelKind, KindMeta>;
 
-const PHASES = new Map<string, string>([
-  ['download', '正在下载'],
-  ['verify', '正在校验'],
-  ['extract', '正在解压'],
-  ['place', '正在替换'],
-  ['start', '正在启动'],
+const PHASES = new Map<string, MessageKey>([
+  ['download', 'phase.download'],
+  ['verify', 'phase.verify'],
+  ['extract', 'phase.extract'],
+  ['place', 'phase.place'],
+  ['start', 'phase.start'],
 ]);
 
-const errorCopy = (code: string | null, phase: 'install' | 'update' = 'update'): string => {
-  if (code === 'cli-not-installed') return '未检测到璇玑 CLI。';
-  if (code === 'release-unavailable') return '发布渠道尚未配置，无法自动升级，请手动安装。';
-  if (code === 'binary-not-runnable') return '检测到璇玑 CLI，但它无法运行（可能被系统策略拦截）。';
-  if (code === 'daemon-timeout') return '璇玑 daemon 无响应：3 秒内没有返回状态。';
-  if (code === 'daemon-error') return '璇玑 daemon 命令执行失败。';
-  if (code === 'daemon-probe-failed') return '璇玑 daemon 状态探测失败：CLI 能运行，但读不到 daemon 状态。';
-  if (code === 'log-unavailable') return '没有找到 daemon 日志。';
-  if (code === 'package-managed') return '这个 xuangene 由系统包管理器维护，扩展不能覆盖它。';
-  if (code === 'checksums-incomplete') return '发布元数据缺少校验和，扩展拒绝安装。';
-  if (code === 'checksum-mismatch') return '下载内容与校验和不一致，已放弃，原版本未改动。';
-  if (code === 'binary-locked') return '文件被占用，替换失败。请先停止 daemon。';
-  if (code === 'unsupported-platform') return '发布渠道里没有本平台的产物。';
-  if (code === 'download-failed') return '下载失败：网络或代理不可用。';
-  if (code === 'insecure-source') return '发布源不是 https（回环地址除外），扩展拒绝下载。';
-  if (code === 'unknown-source') return '检测到 xuangene，但无法判断安装来源，扩展不会覆盖它。';
+/** Copy for the codes we explain; null means "the service message is all we have". */
+const knownCopy = (code: string | null, phase: 'install' | 'update' = 'update'): MessageKey | null => {
   if (code === 'release-check-failed') {
-    return phase === 'install'
-      ? '发布渠道暂不可用，请稍后重试或手动安装。'
-      : '检查更新失败：发布渠道不可达，或 CLI 不支持该命令。';
+    return phase === 'install' ? 'err.release-check-failed.install' : 'err.release-check-failed.update';
   }
-  if (code === 'cli-too-old') return '当前 CLI 版本过旧，请手动升级。';
-  if (code === 'non-release-build') return '当前 CLI 是非发布构建（dev），扩展不会自动覆盖，请手动安装发布版。';
-  if (code === 'job-interrupted') return '安装被中断，请重试。';
-  return code ? `璇玑返回错误：${code}` : '璇玑状态未知。';
+  switch (code) {
+    case 'cli-not-installed': return 'err.cli-not-installed';
+    case 'release-unavailable': return 'err.release-unavailable';
+    case 'binary-not-runnable': return 'err.binary-not-runnable';
+    case 'daemon-timeout': return 'err.daemon-timeout';
+    case 'daemon-error': return 'err.daemon-error';
+    case 'daemon-probe-failed': return 'err.daemon-probe-failed';
+    case 'daemon-restart-failed': return 'err.daemon-restart-failed';
+    case 'version-mismatch': return 'err.version-mismatch';
+    case 'log-unavailable': return 'err.log-unavailable';
+    case 'package-managed': return 'err.package-managed';
+    case 'checksums-incomplete': return 'err.checksums-incomplete';
+    case 'checksum-mismatch': return 'err.checksum-mismatch';
+    case 'binary-locked': return 'err.binary-locked';
+    case 'busy': return 'err.busy';
+    case 'unsupported-platform': return 'err.unsupported-platform';
+    case 'download-failed': return 'err.download-failed';
+    case 'insecure-source': return 'err.insecure-source';
+    case 'unknown-source': return 'err.unknown-source';
+    case 'cli-too-old': return 'err.cli-too-old';
+    case 'non-release-build': return 'err.non-release-build';
+    case 'job-interrupted': return 'err.job-interrupted';
+    default: return null;
+  }
+};
+
+const errorCopy = (code: string | null, phase: 'install' | 'update' = 'update'): string => {
+  const key = knownCopy(code, phase);
+  if (key) return t(key);
+  return code ? t('err.code', { code }) : t('err.unknown');
 };
 
 const formatBytes = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -267,14 +278,22 @@ const checkUpdate = async (): Promise<void> => {
 const loadLogs = async (show: boolean): Promise<void> => {
   try {
     const result = await host.serviceRequest({ method: 'GET', path: '/logs' });
-    logsText = result.body ?? '';
     logsChecked = true;
-    showLogs = show;
+    // A 404 carries `{"ok":false,"code":"log-unavailable"}` and a body is still
+    // present: showing it as the log printed JSON to the user.
+    if (result.status >= 400) {
+      logsText = null;
+      showLogs = false;
+      if (show) toast(t('toast.noLog'), 'error');
+    } else {
+      logsText = result.body ?? '';
+      showLogs = show;
+    }
   } catch {
     logsChecked = true;
     logsText = null;
     showLogs = false;
-    if (show) toast('没有找到 daemon 日志', 'error');
+    if (show) toast(t('toast.noLog'), 'error');
   }
   render();
 };
@@ -286,7 +305,7 @@ const startJobPolling = (jobId: string): void => {
     try {
       job = normalizeJob(await requestJson('GET', `/job/${jobId}`));
     } catch {
-      job = { state: 'failed', phase: 'download', bytes: 0, total: null, errorCode: 'job-interrupted', errorMessage: '安装被中断，请重试' };
+      job = { state: 'failed', phase: 'download', bytes: 0, total: null, errorCode: 'job-interrupted', errorMessage: null };
     }
     render();
     if (job.state === 'running') {
@@ -295,10 +314,11 @@ const startJobPolling = (jobId: string): void => {
     }
     const done = job.state === 'done';
     const phase: 'install' | 'update' = status?.binary ? 'update' : 'install';
-    const reason = job.errorCode === 'release-check-failed'
-      ? errorCopy(job.errorCode, phase)
-      : (job.errorMessage ?? errorCopy(job.errorCode, phase));
-    toast(done ? '安装完成' : `安装失败：${reason}`, done ? 'success' : 'error');
+    // Known codes get our copy; anything else falls back to the service's own
+    // message, which is more useful than a bare code.
+    const known = knownCopy(job.errorCode, phase);
+    const reason = known ? t(known) : (job.errorMessage ?? errorCopy(job.errorCode, phase));
+    toast(done ? t('job.done') : t('job.failed', { reason }), done ? 'success' : 'error');
     if (done) void checkUpdate();
     await refresh();
   };
@@ -316,12 +336,12 @@ const runAction = async (path: string, okText: string, failText: string): Promis
       const code = jsonText(payload.code);
       const detail = jsonText(payload.detail);
       if (code === 'daemon-timeout') toast(errorCopy('daemon-timeout'), 'error');
-      else if (detail) toast(`${failText}：${detail}`, 'error');
-      else if (code) toast(`${failText}，请查看 xuangene 日志`, 'error');
+      else if (detail) toast(t('toast.withDetail', { message: failText, detail }), 'error');
+      else if (code) toast(t('toast.checkLog', { message: failText }), 'error');
       else toast(failText, 'error');
     }
   } catch {
-    toast('本地服务不可用，请稍后重试', 'error');
+    toast(t('toast.serviceDown'), 'error');
   } finally {
     acting = false;
     await refresh();
@@ -341,7 +361,7 @@ const startInstall = async (): Promise<void> => {
       toast(errorCopy(jsonText(payload.code)), 'error');
     }
   } catch {
-    toast('本地服务不可用，请稍后重试', 'error');
+    toast(t('toast.serviceDown'), 'error');
   } finally {
     acting = false;
     render();
@@ -354,7 +374,7 @@ const toggleLogs = (): void => {
 };
 
 const stopButton = (busy: boolean): HTMLButtonElement => {
-  const stop = button(confirmingStop ? '确认停止？' : '停止', confirmingStop ? 'confirm' : 'danger', () => {
+  const stop = button(confirmingStop ? t('action.stopConfirm') : t('action.stop'), confirmingStop ? 'confirm' : 'danger', () => {
     if (!confirmingStop) {
       confirmingStop = true;
       clearTimeout(confirmTimer);
@@ -363,7 +383,7 @@ const stopButton = (busy: boolean): HTMLButtonElement => {
       return;
     }
     confirmingStop = false;
-    void runAction('/daemon/stop', '已停止', '停止失败');
+    void runAction('/daemon/stop', t('toast.stopped'), t('toast.stopFailed'));
   });
   stop.dataset.role = 'stop';
   stop.disabled = busy;
@@ -374,13 +394,13 @@ const statusCard = (view: StatusView): HTMLElement => {
   const kind = kindOf(view);
   const card = el('div', 'card');
   const row = el('div', 'row');
-  row.append(el('span', `dot ${KINDS[kind].tone}`), el('strong', 'st', KINDS[kind].label));
+  row.append(el('span', `dot ${KINDS[kind].tone}`), el('strong', 'st', t(KINDS[kind].key)));
 
   if (kind === 'running') {
     const started = clockText(view.running.startedAt);
     if (started) {
       const aside = el('span', 'aside', started);
-      aside.append(el('span', 'extra', ' 启动 · 已连接'));
+      aside.append(el('span', 'extra', ` ${t('card.connected')}`));
       row.append(aside);
     }
   } else if (view.binary?.installedVersion) {
@@ -389,13 +409,13 @@ const statusCard = (view: StatusView): HTMLElement => {
   card.append(row);
 
   if (kind === 'not-installed') {
-    card.append(el('div', 'meta', '这台电脑上没有璇玑 CLI'));
+    card.append(el('div', 'meta', t('card.noCli')));
     if (!view.installAvailable) {
-      card.append(el('div', 'hint', '自动安装暂不可用，请按璇玑官方文档手动安装 CLI，装好后回到本面板。'));
+      card.append(el('div', 'hint', view.probing ? t('card.probing') : t('card.installUnavailable')));
     }
     if (view.lastError) card.append(el('div', 'error', errorCopy(view.lastError.code, 'install')));
     const acts = el('div', 'acts');
-    const install = button('一键安装', 'pri', () => { void startInstall(); });
+    const install = button(t('action.install'), 'pri', () => { void startInstall(); });
     install.disabled = !view.installAvailable || acting || Boolean(job);
     acts.append(install);
     card.append(acts);
@@ -403,36 +423,42 @@ const statusCard = (view: StatusView): HTMLElement => {
   }
 
   const parts: string[] = [];
-  if (view.binary?.installedVersion) parts.push(`已安装 ${versionLabel(view.binary.installedVersion)}`);
-  if (view.running.version) parts.push(`运行 ${versionLabel(view.running.version)}`);
+  if (view.binary?.installedVersion) parts.push(t('card.installed', { version: versionLabel(view.binary.installedVersion) }));
+  if (view.running.version) parts.push(t('card.runningVersion', { version: versionLabel(view.running.version) }));
   if (parts.length) card.append(el('div', 'meta', parts.join(' · ')));
-  if (view.binary) card.append(el('div', 'path', `当前使用：${view.binary.path}（${view.binary.managedBy ?? 'unknown'}）`));
+  if (view.binary) {
+    card.append(el('div', 'path', t('card.using', { path: view.binary.path, managedBy: view.binary.managedBy ?? 'unknown' })));
+  }
 
   const versions = versionMismatch(view);
-  if (versions) card.append(el('div', 'warn', `运行的 ${versionLabel(versions.running)}，磁盘上是 ${versionLabel(versions.disk)}，重启后生效`));
+  if (versions) {
+    card.append(el('div', 'warn', t('card.versionDrift', {
+      running: versionLabel(versions.running), disk: versionLabel(versions.disk),
+    })));
+  }
 
   const arch = archMismatch(view);
-  if (arch) card.append(el('div', 'warn', `当前 CLI 是 ${arch.binary}，犇马运行在 ${arch.host} 下`));
+  if (arch) card.append(el('div', 'warn', t('card.archDrift', { binary: arch.binary, host: arch.host })));
 
-  if (kind === 'stopped') card.append(el('div', 'meta', '任务不会被接收，工作流会卡在这一步'));
+  if (kind === 'stopped') card.append(el('div', 'meta', t('card.stoppedHint')));
   if (!view.ok) card.append(el('div', 'error', view.detail ? `${errorCopy(view.code)} ${view.detail}` : errorCopy(view.code)));
 
   const busy = acting || job?.state === 'running';
   const acts = el('div', 'acts');
   if (kind === 'running') {
-    const restart = button('重启', '', () => { void runAction('/daemon/restart', '已重启', '重启失败'); });
+    const restart = button(t('action.restart'), '', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
     restart.disabled = busy;
     acts.append(restart, stopButton(busy));
   } else if (kind === 'stopped') {
-    const start = button('启动', 'pri', () => { void runAction('/daemon/start', '已发起启动', '启动失败'); });
+    const start = button(t('action.start'), 'pri', () => { void runAction('/daemon/start', t('toast.startRequested'), t('toast.startFailed')); });
     start.disabled = busy;
     acts.append(start);
   } else {
-    const restart = button('重启', 'pri', () => { void runAction('/daemon/restart', '已重启', '重启失败'); });
+    const restart = button(t('action.restart'), 'pri', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
     restart.disabled = busy;
     acts.append(restart);
   }
-  const logs = button(showLogs ? '收起日志' : '日志', '', toggleLogs);
+  const logs = button(showLogs ? t('action.logsHide') : t('action.logs'), '', toggleLogs);
   logs.disabled = !logsChecked || logsText === null;
   acts.append(logs);
   card.append(acts);
@@ -442,20 +468,20 @@ const statusCard = (view: StatusView): HTMLElement => {
 const updateCard = (view: StatusView): HTMLElement => {
   const card = el('div', 'upd');
   const latest = versionLabel(update?.latest ?? '');
-  card.append(el('div', 't', `可更新到 ${latest}`));
+  card.append(el('div', 't', t('upd.available', { version: latest })));
   const current = view.binary?.installedVersion;
-  card.append(el('div', 'd', current ? `当前 ${versionLabel(current)}` : '当前版本未知'));
+  card.append(el('div', 'd', current ? t('upd.current', { version: versionLabel(current) }) : t('upd.currentUnknown')));
   const managed = view.binary?.managedBy ?? 'unknown';
   const canWrite = managed === 'download';
   const row = el('div', 'r');
-  const upgrade = button(`更新到 ${latest}`, 'pri', () => { void startInstall(); });
+  const upgrade = button(t('action.update', { version: latest }), 'pri', () => { void startInstall(); });
   upgrade.disabled = !canWrite || acting || job?.state === 'running';
   row.append(upgrade);
   card.append(row);
   if (managed === 'package') {
-    card.append(el('div', 'hint', '由系统包管理器维护，请执行 sudo apt install --only-upgrade xuangene（RPM 系：sudo dnf upgrade xuangene）。'));
+    card.append(el('div', 'hint', t('upd.packageHint')));
   } else if (managed === 'unknown') {
-    card.append(el('div', 'hint', '无法判断安装来源，扩展不会覆盖它。'));
+    card.append(el('div', 'hint', t('upd.unknownHint')));
   }
   return card;
 };
@@ -464,17 +490,17 @@ const versionCard = (view: StatusView): HTMLElement => {
   if (update?.available && update.latest) return updateCard(view);
   const line = el('div', 'line');
   const left = el('div', 'l');
-  left.append(el('div', 't', '版本更新'));
+  left.append(el('div', 't', t('upd.rowTitle')));
   const current = view.binary?.installedVersion;
-  let desc = '检查是否有新版本';
-  if (checking) desc = '正在检查…';
-  else if (update?.errorCode) desc = '上次检查没有通过';
-  else if (current) desc = `已是最新 ${versionLabel(current)}`;
+  let desc = t('upd.rowIdle');
+  if (checking) desc = t('upd.rowChecking');
+  else if (update?.errorCode) desc = t('upd.rowFailed');
+  else if (current) desc = t('upd.rowLatest', { version: versionLabel(current) });
   left.append(el('div', 'd', desc));
   if (update?.errorCode) left.append(el('div', 'error', errorCopy(update.errorCode)));
   line.append(left);
   const right = el('div', 'r');
-  const check = button(checking ? '检查中' : '检查', '', () => { void checkUpdate(); });
+  const check = button(checking ? t('action.checking') : t('action.check'), '', () => { void checkUpdate(); });
   check.disabled = acting || checking || job?.state === 'running';
   right.append(check);
   line.append(right);
@@ -485,13 +511,14 @@ const progressCard = (): HTMLElement => {
   const card = el('div', 'upd');
   const row = el('div', 'row');
   row.append(el('span', 'dot warn'));
-  const verb = PHASES.get(job?.phase ?? 'download') ?? '正在处理';
+  const phaseKey = PHASES.get(job?.phase ?? 'download') ?? 'phase.working';
+  const verb = t(phaseKey);
   const latest = update?.latest ? ` ${versionLabel(update.latest)}` : '';
   row.append(el('strong', 'st', `${verb}${latest}`));
   card.append(row);
   const progress = el('div', 'progress');
   if (job?.total && job.bytes > 0) {
-    progress.append(el('div', '', `已下载 ${formatBytes(job.bytes)} / ${formatBytes(job.total)}`));
+    progress.append(el('div', '', t('job.downloaded', { done: formatBytes(job.bytes), total: formatBytes(job.total) })));
     const bar = el('div', 'bar');
     const fill = el('span');
     fill.style.width = `${Math.min(100, Math.round((job.bytes / job.total) * 100))}%`;
@@ -499,7 +526,7 @@ const progressCard = (): HTMLElement => {
     progress.append(bar);
   } else {
     mountSpinner(progress, { size: 'sm', label: verb });
-    if (job?.bytes) progress.append(el('div', '', `已下载 ${formatBytes(job.bytes)}`));
+    if (job?.bytes) progress.append(el('div', '', t('job.downloadedPartial', { done: formatBytes(job.bytes) })));
   }
   card.append(progress);
   return card;
@@ -508,18 +535,18 @@ const progressCard = (): HTMLElement => {
 const autostartRow = (view: StatusView): HTMLElement => {
   const line = el('div', 'line');
   const left = el('div', 'l');
-  left.append(el('div', 't', '开机自启'));
+  left.append(el('div', 't', t('cfg.title')));
   const state = view.autostart.state;
   const cliOld = state === 'unsupported' && view.autostart.detail === 'cli-too-old';
   const desc = cliOld
-    ? '当前 CLI 不支持开机自启'
+    ? t('cfg.cliUnsupported')
     : state === 'enabled'
-      ? '登录系统后自动启动璇玑 daemon'
+      ? t('cfg.enabled')
       : state === 'disabled'
-        ? '登录系统后不会自动启动'
+        ? t('cfg.disabled')
         : state === 'unsupported'
-          ? '本机没有可用的开机自启机制'
-          : '无法读取当前设置';
+          ? t('cfg.unsupported')
+          : t('cfg.unknown');
   left.append(el('div', 'd', desc));
   line.append(left);
 
@@ -530,14 +557,14 @@ const autostartRow = (view: StatusView): HTMLElement => {
     box.className = 'sw';
     box.checked = state === 'enabled';
     box.disabled = acting || job?.state === 'running' || !view.binary;
-    box.setAttribute('aria-label', '开机自启');
+    box.setAttribute('aria-label', t('action.autostart'));
     box.addEventListener('change', () => {
       const path = box.checked ? '/autostart/enable' : '/autostart/disable';
-      void runAction(path, box.checked ? '已开启开机自启' : '已关闭开机自启', '设置开机自启失败');
+      void runAction(path, box.checked ? t('cfg.toastOn') : t('cfg.toastOff'), t('cfg.toastFailed'));
     });
     right.append(box);
   } else {
-    right.append(el('span', '', cliOld ? '当前 CLI 不支持' : state === 'unsupported' ? '本机不支持' : '无法读取'));
+    right.append(el('span', '', cliOld ? t('cfg.cliUnsupportedShort') : state === 'unsupported' ? t('cfg.unsupportedShort') : t('cfg.unknownShort')));
   }
   line.append(right);
   return line;
@@ -546,12 +573,12 @@ const autostartRow = (view: StatusView): HTMLElement => {
 const coldStartCard = (): HTMLElement => {
   const card = el('div', 'card');
   const row = el('div', 'row');
-  row.append(el('span', 'dot off'), el('strong', 'st', '正在启动本地服务…'));
+  row.append(el('span', 'dot off'), el('strong', 'st', t('cold.title')));
   card.append(row);
-  card.append(el('div', 'meta', '首次打开面板要拉起一个本地进程，通常几秒内完成。'));
+  card.append(el('div', 'meta', t('cold.body')));
   if (starting) {
     const acts = el('div', 'acts');
-    const retry = button('重试', '', () => { void refresh(); });
+    const retry = button(t('action.retry'), '', () => { void refresh(); });
     acts.append(retry);
     card.append(acts);
   }
@@ -564,7 +591,7 @@ const render = (): void => {
   const panel = el('div', 'panel');
 
   const head = el('div', 'head');
-  head.append(icon(), el('h2', '', '璇玑工作台'));
+  head.append(icon(), el('h2', '', t('title')));
   const version = status?.binary?.installedVersion;
   if (version) head.append(el('span', 'ver', versionLabel(version)));
   panel.append(head);
@@ -577,7 +604,7 @@ const render = (): void => {
       panel.append(job?.state === 'running' ? progressCard() : versionCard(status));
       panel.append(autostartRow(status));
     }
-    if (confirmingStop) panel.append(el('div', 'hint', '停止会中断这台机器上正在运行的任务。'));
+    if (confirmingStop) panel.append(el('div', 'hint', t('card.stopWarning')));
     if (showLogs && logsText !== null) {
       const pre = el('pre', 'pre');
       pre.textContent = logsText;
@@ -585,15 +612,21 @@ const render = (): void => {
     }
   }
 
-  panel.append(el('p', 'foot', '本扩展会在本机执行 xuangene 命令。'));
+  panel.append(el('p', 'foot', t('footer')));
   root.append(panel);
 };
 
 let readySeen = false;
 host.onReady((context: HostReadyContext) => {
   applyHostReady(context, document.documentElement);
-  document.title = '璇玑工作台';
-  if (readySeen) return;
+  const languageChanged = setPanelLocale(context.locale);
+  document.title = t('title');
+  if (readySeen) {
+    // A repeated ready with the same language must not rebuild the DOM; the
+    // panel polls by itself and a rebuild would only flicker.
+    if (languageChanged) render();
+    return;
+  }
   readySeen = true;
   void refresh();
 });

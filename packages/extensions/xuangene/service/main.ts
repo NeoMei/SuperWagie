@@ -6,13 +6,20 @@ import path from 'node:path';
 
 import { jsonRow, jsonText, parseJson, type JsonValue } from '../shared/json.ts';
 import { extractRootEntry } from './archive.ts';
+import { createChannelProbe } from './channel.ts';
 import {
   binaryFileName, detectManagedBy, hostPlatform, installRecordPath, installTargetPath,
   parseCliVersion, resolveBinary, runCli, type ManagedBy,
 } from './cli.ts';
-import { InstallError, assertSourceUrl, downloadToFile, hasExecuteBit, replaceBinary, writeInstallRecord } from './install.ts';
+import {
+  InstallError, acquireInstallLock, assertSourceUrl, downloadToFile, fetchSafe, hasExecuteBit,
+  replaceBinary, swapInstalledBinary, writeInstallRecord, type DaemonControl,
+} from './install.ts';
 import { releaseBase, selectArtifact, selectStaticArtifact, type ArtifactResult } from './release.ts';
-import { composeStatus, isCapabilityMissing, normalizeAutostart, stderrTail, upgradeGate, type JobPhaseView, type StatusView } from './status.ts';
+import {
+  composeStatus, isCapabilityMissing, normalizeAutostart, probeVersion, stderrTail, upgradeGate,
+  type JobPhaseView, type StatusView,
+} from './status.ts';
 
 // Windows refuses to rename a directory that some process uses as its cwd, and
 // the host spawns services with cwd = package directory. Leaving it keeps the
@@ -26,7 +33,9 @@ if (!port || !token) {
   process.exit(1);
 }
 
-const workDir = path.join(os.tmpdir(), 'openchamber-xuangene');
+// Per-process: a second backend under the same OS user must not delete the
+// files the first one is still downloading.
+const workDir = path.join(os.tmpdir(), `openchamber-xuangene-${process.pid}`);
 const logFile = path.join(os.homedir(), '.xuangene', 'daemon.log');
 const LOG_TAIL_BYTES = 64 * 1024;
 const DAEMON_TIMEOUT_MS = 15_000;
@@ -95,33 +104,55 @@ const startJob = (kind: Job['kind'], task: (job: Job) => Promise<void>): string 
 
 const managedByOf = async (binary: string): Promise<ManagedBy> => detectManagedBy(binary);
 
-// Probed once per binary: old CLIs have no `daemon autostart`, and polling it
-// every 30s would spawn a process that always fails.
-const autostartCapable = new Map<string, boolean>();
+// Probed once per binary *and observed version*: old CLIs have no
+// `daemon autostart`, and polling it every 30s would spawn a process that always
+// fails. Keying on the path alone kept saying "unsupported" after the user
+// replaced the file in place with a newer CLI.
+const autostartCapable = new Map<string, { version: string | null; capable: boolean }>();
 
-const supportsAutostart = async (binary: string, managedBy: ManagedBy): Promise<boolean> => {
+const supportsAutostart = async (binary: string, managedBy: ManagedBy, version: string | null): Promise<boolean> => {
   const cached = autostartCapable.get(binary);
-  if (cached !== undefined) return cached;
+  if (cached && cached.version === version) return cached.capable;
   const run = await runCli(binary, ['daemon', 'autostart', '--help'], VERSION_TIMEOUT_MS, managedBy);
   const text = `${run.stdout}\n${run.stderr}`;
   const capable = run.code === 0 && !/unknown command/i.test(text) && /autostart/i.test(text);
-  autostartCapable.set(binary, capable);
+  autostartCapable.set(binary, { version, capable });
   return capable;
 };
 
+// The install button used to be enabled whenever a release base was compiled in,
+// which says nothing about whether the channel answers. The probe is cached and
+// never blocks /status (see channel.ts).
+// The install button used to be enabled whenever a release base was compiled in,
+// which says nothing about whether the channel can actually install. Probing
+// `/latest` alone is not enough: today's channel answers it and still 404s on
+// manifest.json, so the button would be enabled and the job would fail. The
+// probe walks the same two reads the install would.
+const installChannel = createChannelProbe(async () => (await staticManifest()).ok);
+
 const status = async (): Promise<StatusView> => {
   const view = await composeStatus({ busy });
-  const autostart = view.binary && !await supportsAutostart(view.binary.path, view.binary.managedBy)
+  const autostart = view.binary && !await supportsAutostart(view.binary.path, view.binary.managedBy, view.binary.installedVersion)
     ? { state: 'unsupported' as const, detail: 'cli-too-old' }
     : view.autostart;
-  return { ...view, autostart, installAvailable: releaseBase() !== null, lastError: lastFailure };
+  // Only the first-install path needs a reachable channel; asking on every poll
+  // of an installed machine would be a request nobody reads.
+  const channel = view.binary ? { ok: true, probing: false } : installChannel();
+  return { ...view, autostart, installAvailable: channel.ok, probing: channel.probing, lastError: lastFailure };
 };
 
 // ---- daemon and autostart
 
-const daemonAction = async (args: string[]): Promise<{ ok: boolean; exitCode: number; code?: string; detail?: string; status: StatusView }> => {
+/**
+ * `status` is only attached on success. Re-probing after a failure made the
+ * worst case 15s (command) + 9s (probe) and the SDK gives up at 20s, so the
+ * panel reported "service unavailable" while the command had actually worked.
+ * A timeout is already the answer "it did not respond"; the panel re-reads
+ * /status right after anyway.
+ */
+const daemonAction = async (args: string[]): Promise<{ ok: boolean; exitCode: number; code?: string; detail?: string; status?: StatusView }> => {
   const binary = resolveBinary();
-  if (!binary) return { ok: false, exitCode: -1, code: 'cli-not-installed', status: await status() };
+  if (!binary) return { ok: false, exitCode: -1, code: 'cli-not-installed' };
   const run = await runCli(binary, args, DAEMON_TIMEOUT_MS, await managedByOf(binary));
   // daemon start/stop/restart take no --output flag; their failure is the exit
   // code plus stderr. There is no JSON code to pass through.
@@ -129,12 +160,10 @@ const daemonAction = async (args: string[]): Promise<{ ok: boolean; exitCode: nu
     const failure: Failure = run.timedOut
       ? { code: 'daemon-timeout', message: 'daemon 3 秒内没有返回' }
       : { code: 'daemon-error', message: 'daemon 命令失败' };
-    if (!failure.detail) {
-      const detail = stderrTail(run.stderr);
-      if (detail) failure.detail = detail;
-    }
+    const detail = stderrTail(run.stderr);
+    if (detail) failure.detail = detail;
     lastFailure = failure;
-    return { ok: false, exitCode: run.code, code: failure.code, detail: failure.detail, status: await status() };
+    return { ok: false, exitCode: run.code, code: failure.code, detail: failure.detail };
   }
   return { ok: true, exitCode: 0, status: await status() };
 };
@@ -143,7 +172,10 @@ const autostartAction = async (enabled: boolean): Promise<{ ok: boolean; exitCod
   const binary = resolveBinary();
   if (!binary) return { ok: false, exitCode: -1, autostart: { state: 'unknown' } };
   const managedBy = await managedByOf(binary);
-  if (!await supportsAutostart(binary, managedBy)) {
+  // The capability cache is version-keyed; one probe earns it.
+  const probed = await probeVersion(runCli, binary);
+  const version = probed.kind === 'installed' ? probed.version : null;
+  if (!await supportsAutostart(binary, managedBy, version)) {
     return { ok: false, exitCode: -1, autostart: { state: 'unsupported', detail: 'cli-too-old' } };
   }
   const run = await runCli(binary, ['daemon', 'autostart', enabled ? 'enable' : 'disable'], AUTOSTART_TIMEOUT_MS, managedBy);
@@ -172,19 +204,13 @@ const releaseCall = async (flag: '--check' | '--manifest'): Promise<JsonValue> =
 
 // Static channel: two GETs, no CLI. Used only when this machine has no binary.
 const fetchJson = async (url: string): Promise<JsonValue> => {
-  let target: URL;
-  try {
-    target = assertSourceUrl(url);
-  } catch (error) {
-    return { ok: false, code: 'insecure-source', message: error instanceof Error ? error.message : 'insecure source' };
-  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), RELEASE_TIMEOUT_MS);
   try {
-    const response = await fetch(target, { signal: controller.signal, redirect: 'follow' });
+    // Every hop is checked inside fetchSafe; a redirect cannot smuggle a plain
+    // http hop past a first check that only looks at the final URL.
+    const response = await fetchSafe(url, { signal: controller.signal });
     if (!response.ok) return { ok: false, code: 'release-check-failed', message: `HTTP ${response.status}` };
-    // A redirect must not smuggle an insecure hop past the first check.
-    assertSourceUrl(response.url || url);
     const payload = parseJson(await response.text());
     if (payload === null) return { ok: false, code: 'release-check-failed', message: 'response is not JSON' };
     return payload;
@@ -263,7 +289,7 @@ const releaseCheck = async (): Promise<JsonValue> => {
 
 // ---- install / update job
 
-const installTask = async (job: Job): Promise<void> => {
+const installTask = async (job: Job, releaseLock: () => Promise<void>): Promise<void> => {
   const binary = resolveBinary();
   const platform = hostPlatform();
   let managedBy: ManagedBy = 'download';
@@ -326,32 +352,37 @@ const installTask = async (job: Job): Promise<void> => {
     }
 
     const wasRunning = (await status()).running?.running ?? false;
-    if (wasRunning && binary) {
-      const stop = await runCli(binary, ['daemon', 'stop'], DAEMON_TIMEOUT_MS, managedBy);
-      if (stop.code !== 0) throw new InstallError('binary-locked', 'daemon 没能停下来，替换会被占用');
-    }
+    // Only a running daemon needs the stop/start dance; a fresh install has none.
+    const daemon: DaemonControl | null = binary && wasRunning
+      ? {
+        stop: () => runCli(binary, ['daemon', 'stop'], DAEMON_TIMEOUT_MS, managedBy),
+        restart: () => runCli(binary, ['daemon', 'start'], DAEMON_TIMEOUT_MS, managedBy),
+        start: () => runCli(target, ['daemon', 'start'], DAEMON_TIMEOUT_MS, 'download'),
+      }
+      : null;
 
-    await replaceBinary({
-      staged: stagedPath,
-      target,
-      runVersion: async (file) => {
-        const run = await runCli(file, ['version', '--output', 'json'], VERSION_TIMEOUT_MS, 'download');
-        if (run.code !== 0) return null;
-        return parseCliVersion(run.stdout);
-      },
-      progress: (phase) => { job.phase = phase; job.bytes = 0; job.total = null; },
+    await swapInstalledBinary({
+      daemon,
+      replace: () => replaceBinary({
+        staged: stagedPath,
+        target,
+        expectVersion: selection.version ?? undefined,
+        runVersion: async (file) => {
+          const run = await runCli(file, ['version', '--output', 'json'], VERSION_TIMEOUT_MS, 'download');
+          if (run.code !== 0) return null;
+          return parseCliVersion(run.stdout);
+        },
+        progress: (phase) => { job.phase = phase; job.bytes = 0; job.total = null; },
+      }),
+      record: () => writeInstallRecord(installRecordPath(), target),
+      onStart: () => { job.phase = 'start'; job.bytes = 0; job.total = null; },
     });
     // The binary at this path changed under us; the capability probe is stale.
     autostartCapable.delete(target);
-
-    if (wasRunning) {
-      job.phase = 'start';
-      await runCli(target, ['daemon', 'start'], DAEMON_TIMEOUT_MS, 'download');
-    }
-    await writeInstallRecord(installRecordPath(), target);
   } finally {
     await fs.rm(archivePath, { force: true }).catch(() => {});
     if (staged) await fs.rm(staged, { force: true }).catch(() => {});
+    await releaseLock();
   }
 };
 
@@ -365,8 +396,19 @@ const startInstall = async (kind: Job['kind']): Promise<{ ok: true; jobId: strin
   } else if (!releaseBase()) {
     return { ok: false, code: 'release-unavailable', message: '静态发布渠道未配置，无法全新安装' };
   }
-  const jobId = startJob(kind, installTask);
-  if (!jobId) return { ok: false, code: 'busy', message: '另一个安装作业还在运行' };
+  // The in-memory `busy` check cannot see another backend process; the lock can.
+  let releaseLock: () => Promise<void>;
+  try {
+    releaseLock = await acquireInstallLock(installTargetPath());
+  } catch (error) {
+    if (error instanceof InstallError) return { ok: false, code: error.code, message: error.message };
+    throw error;
+  }
+  const jobId = startJob(kind, (job) => installTask(job, releaseLock));
+  if (!jobId) {
+    await releaseLock();
+    return { ok: false, code: 'busy', message: '另一个安装作业还在运行' };
+  }
   return { ok: true, jobId };
 };
 

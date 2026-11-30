@@ -44,6 +44,8 @@ export type StatusView = {
   busy: JsonValue | null;
   /** True when a release source is available for a first install. */
   installAvailable?: boolean;
+  /** True while the channel probe that decides `installAvailable` is in flight. */
+  probing?: boolean;
   /** Last terminal failure; cleared when a new job starts. */
   lastError?: { code: string; message: string; detail?: string } | null;
   /** Detail for a non-ok top-level status (daemon probe failure). */

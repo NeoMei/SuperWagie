@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-import { assertSourceUrl, downloadToFile, hasExecuteBit, replaceBinary, writeInstallRecord, InstallError } from './install.ts';
+import { assertSourceUrl, downloadToFile, fetchSafe, hasExecuteBit, replaceBinary, writeInstallRecord, InstallError } from './install.ts';
 import { selectArtifact } from './release.ts';
 
 const tempDir = async (): Promise<string> => fs.mkdtemp(path.join(os.tmpdir(), 'xg-test-'));
@@ -141,6 +141,34 @@ describe('replaceBinary', () => {
     expect(await fs.readFile(target, 'utf8')).toBe('old');
   });
 
+  test('装出来的版本与清单不一致 → version-mismatch 并回滚', async () => {
+    const dir = await tempDir();
+    const target = path.join(dir, 'xuangene.exe');
+    const staged = path.join(dir, 'staged.exe');
+    await fs.writeFile(target, 'old');
+    await fs.writeFile(staged, 'new');
+    let code = '';
+    try {
+      await replaceBinary({ staged, target, expectVersion: '1.1.7', runVersion: async () => 'v1.1.5' });
+    } catch (error) {
+      // SAFETY: replaceBinary only throws InstallError.
+      code = (error as InstallError).code;
+    }
+    expect(code).toBe('version-mismatch');
+    expect(await fs.readFile(target, 'utf8')).toBe('old');
+    expect(await fs.access(`${target}.previous`).then(() => true, () => false)).toBe(false);
+  });
+
+  test('版本一致（v 前缀与大小写忽略）→ 正常替换', async () => {
+    const dir = await tempDir();
+    const target = path.join(dir, 'xuangene.exe');
+    const staged = path.join(dir, 'staged.exe');
+    await fs.writeFile(target, 'old');
+    await fs.writeFile(staged, 'new');
+    await replaceBinary({ staged, target, expectVersion: '1.1.7', runVersion: async () => 'V1.1.7' });
+    expect(await fs.readFile(target, 'utf8')).toBe('new');
+  });
+
   test('验得过 → 替换并清掉备份', async () => {
     const dir = await tempDir();
     const target = path.join(dir, 'xuangene.exe');
@@ -150,6 +178,84 @@ describe('replaceBinary', () => {
     await replaceBinary({ staged, target, runVersion: async () => '0.4.37.1' });
     expect(await fs.readFile(target, 'utf8')).toBe('new');
     expect(await fs.access(`${target}.previous`).then(() => true, () => false)).toBe(false);
+  });
+});
+
+describe('fetchSafe（逐跳检查）', () => {
+  const serve = async (handler: http.RequestListener): Promise<{ origin: string; close: () => Promise<void> }> => {
+    const server = http.createServer(handler);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    const port = isAddressInfo(address) ? address.port : 0;
+    return {
+      origin: `http://127.0.0.1:${port}`,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    };
+  };
+
+  test('回环内跳转照常跟随', async () => {
+    const server = await serve((req, res) => {
+      if (req.url === '/a') { res.writeHead(302, { Location: '/b' }); res.end(); return; }
+      res.writeHead(200);
+      res.end('ok');
+    });
+    const response = await fetchSafe(`${server.origin}/a`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('ok');
+    await server.close();
+  });
+
+  test('第二跳是公网 http → 在跳之前就被拒（insecure-source）', async () => {
+    const server = await serve((_req, res) => {
+      // TEST-NET-1: unroutable. If the gate let this hop through we would get a
+      // network error instead, so the code proves the hop was refused.
+      res.writeHead(302, { Location: 'http://192.0.2.1/x.zip' });
+      res.end();
+    });
+    let code = '';
+    try {
+      await fetchSafe(`${server.origin}/a`);
+    } catch (error) {
+      // SAFETY: fetchSafe only throws InstallError.
+      code = (error as InstallError).code;
+    }
+    await server.close();
+    expect(code).toBe('insecure-source');
+  });
+
+  test('跳转超过 5 跳 → download-failed', async () => {
+    const server = await serve((_req, res) => {
+      res.writeHead(302, { Location: '/loop' });
+      res.end();
+    });
+    let code = '';
+    try {
+      await fetchSafe(`${server.origin}/loop`);
+    } catch (error) {
+      // SAFETY: fetchSafe only throws InstallError.
+      code = (error as InstallError).code;
+    }
+    await server.close();
+    expect(code).toBe('download-failed');
+  });
+
+  test('产物下载同样在第二跳被拒，且不留下文件', async () => {
+    const server = await serve((_req, res) => {
+      res.writeHead(302, { Location: 'http://192.0.2.1/x.zip' });
+      res.end();
+    });
+    const dir = await tempDir();
+    const destination = path.join(dir, 'artifact.zip');
+    let code = '';
+    try {
+      await downloadToFile(`${server.origin}/artifact.zip`, destination);
+    } catch (error) {
+      // SAFETY: downloadToFile only throws InstallError.
+      code = (error as InstallError).code;
+    }
+    await server.close();
+    expect(code).toBe('insecure-source');
+    expect(await fs.access(destination).then(() => true, () => false)).toBe(false);
   });
 });
 
