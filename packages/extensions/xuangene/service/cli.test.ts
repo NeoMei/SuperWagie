@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { buildCliEnv, isCleanReleaseVersion, parseCliVersion, runProcess } from './cli.ts';
+import { RELEASE_BASE } from './release.ts';
 
 describe('parseCliVersion', () => {
   test('JSON 输出取 version 字段', () => {
@@ -50,8 +51,13 @@ describe('buildCliEnv 信任边界', () => {
     expect(run.stdout).toContain('XUANGENE_KF_RELEASE_API_BASE');
   });
 
-  test('没有 base 时不写入该键，生产用编译期常量', () => {
+  test('未设 env 时默认传 RELEASE_BASE，渠道由我们的常量决定', () => {
     const env = buildCliEnv({ PATH: 'C:\\bin' }, '/x/xuangene', 'unknown');
-    expect('XUANGENE_KF_RELEASE_API_BASE' in env).toBe(false);
+    expect(env.XUANGENE_KF_RELEASE_API_BASE).toBe(RELEASE_BASE);
+  });
+
+  test('设了 env 时用户值优先（联调覆盖）', () => {
+    const env = buildCliEnv({ XUANGENE_KF_RELEASE_API_BASE: 'http://127.0.0.1:8080/x' }, '/x/xuangene', 'unknown');
+    expect(env.XUANGENE_KF_RELEASE_API_BASE).toBe('http://127.0.0.1:8080/x');
   });
 });

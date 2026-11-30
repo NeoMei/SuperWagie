@@ -278,7 +278,51 @@
 - 结果：临时服务收到 **0 个请求**；CLI 两次都返回真实运行中 daemon 的状态（pid 18504 / 127.0.0.1:19514）。
 - 结论：该 build 的 `daemon status` **不使用 `XUANGENE_DAEMON_PORT`** 选目标，且发现 daemon 的路径不受 HOME 影响（疑似固定命名管道/端口）。要拿到 `daemon-probe-failed` 必须停掉或替换真实 daemon，违反纪律，没有做。
 
-**因此**：`probeDetail` 的测试夹具用的是**璇玑确认的失败 JSON 形状**（`{ok:false, status, code, message, binary, autostart}`，顶层无 `detail`），不是真机抓包。夹具出处记在这里：**schema 由璇玑在 2026-11-30 确认，非本机捕获**。若将来能真机抓到，应替换并更新本段。
+**夹具出处（写到「谁证明、用什么证明」）**：`probeDetail` 的测试夹具用的是 `daemon status` 的失败形状（`{ok:false, status, code, message, binary, autostart}`，顶层无 `detail`）。它的可信度由三条支撑：
+
+1. **形状本身**：璇玑 2026-11-30 在代码与 spec 中确认（`kfDaemonStatusDoc` 的失败分支）。
+2. **`message` 字段存在性，两路独立证据**：
+   - **真二进制输出**（2026-11-30，本机 v1.1.6）：`XUANGENE_KF_RELEASE_API_BASE=http://127.0.0.1:1/api/kf/cli/releases` + `xuangene.exe update --check --output json` → exit 1，stdout 原文：
+     ```
+     {"code":"release-check-failed","message":"Get \"http://127.0.0.1:1/...\": dial tcp 127.0.0.1:1: connectex: ... refused it.","ok":false,"reason":"check-failed"}
+     ```
+     （stderr 另有一行 `Could not check for updates: ...`）
+   - **Go 源码 tag**：`server/cmd/xuangene/kf_update_check.go:50-55` 失败分支是 map 字面量 `"message": err.Error()`；`kf_workbench_status.go:305-315` 的 daemon status 失败也是 `"message": err.Error()`；`server/internal/cli/kf_release_manifest.go:33-34` 的 struct tag 是 `json:"code,omitempty"` / `json:"message,omitempty"`。三处都用 `message`。
+3. **`daemon status` 失败分支的真样本仍未取得**。原因：该 build 的 `daemon status` 不认 `XUANGENE_DAEMON_PORT`（只在 daemon task identity context 生效），发现 daemon 走 `healthPortForProfile`，与 HOME 无关；要取失败样本必须停用户 daemon，按纪律拒绝。
+
+所以：**形状可信、`message` 有真机与源码双重证据，但这不是 `daemon status` 的真机抓包**。将来若取得，应替换夹具并更新本段。
+
+### 9.13 三条边界补充
+
+**1. spawn 白名单堵的是「继承」，不是「读取」——两条路径要分开写：**
+
+- **继承**：service → CLI 子进程的 env 现在是显式白名单（`buildCliEnv`），用户环境里的其它 `XUANGENE_*` 不再进入子进程。已用真 spawn 读子进程 env 断言。
+- **读取**：`service/release.ts:11` 仍是 `process.env.XUANGENE_KF_RELEASE_API_BASE || RELEASE_BASE`，即 **service 自己会读用户设的渠道**，然后显式传给 CLI。这条**没有**被白名单堵住，两条路径独立。
+- 后果与取舍：能设本机环境变量的人已经能在本机执行代码，不构成提权；不为此加「生产禁用」（那会毁掉「在要发布的二进制上验渠道」这唯一手段）。对外靠 `channel` 字段可视化（等 CLI 发版），不靠禁用。
+
+**2. 子进程的 base 默认 = `RELEASE_BASE`（行为变化，属可信计算基）：**
+
+之前 `buildCliEnv` 只在用户设了 `XUANGENE_KF_RELEASE_API_BASE` 时才传给 CLI；默认不传时，CLI 用它**编译期烘进去的 base**，于是升级目标由 CLI 的构建决定。现在改为 `用户 env || RELEASE_BASE`，**默认也传**：渠道由我们的常量决定，单一信任根。
+
+**影响面**：生产环境下，升级请求的目标从「CLI 编译期 base」变为 `packages/extensions/xuangene/service/release.ts` 的 `RELEASE_BASE`。这条要单独告诉发布同学。
+
+**3. 升级可用的完整依赖链（四步缺一不可，第 1 步不在我们手上）：**
+
+```
+上传 v1.1.5/manifest.json → 静态分支生效 → 用 base 重拼 url → https url → 我方 scheme 闸放行
+```
+
+补充实测（2026-11-30，真 v1.1.6）：
+- **不设 env** 时，`update --manifest` 返回 `channel: http://192.168.3.14:8080/...`（该 build 烘进的 base，本机实测；不是规格里说的 113.249），6 条 url 也是 192。
+- **设 env=`https://xuangene.quukk.com/api/kf/cli/releases`** 时，`channel` 变成该 https 值，但拉到的是 **v1.1.5**，6 条 url 是 `http://113.249.120.24:8981/...`（文件里的**绝对地址**），**没有被 base 重写**。
+- 结论：`manifest.json` 仍 404 时走 assets 回落，url 与 base 传什么无关；因此「默认传 `RELEASE_BASE`」这条补丁**要等 manifest 上传后才会体现为 https url**；现在断言 https 会红，红的原因是回落/资产绝对地址路径，不是补丁没生效。对应待启用测试在 `service/release.test.ts` 末尾（`test.skip`，注释写明启用条件）。
+- 另：真实 v1.1.6 的 `update --manifest` 输出**已经带 `channel` 字段**（本次实测），与「C2 才有」的说法不符；按诊断字段处理，缺失才不显示。
+
+
+**2. daemon 发现路径不读 HOME（实测事实）：**
+
+沙箱 HOME（无 `daemon.pid`）下，真 v1.1.6 `daemon status --output json` 仍返回真实运行中的 daemon（pid 18504 / 127.0.0.1:19514）；`XUANGENE_DAEMON_PORT=28111` 指向的临时 HTTP 服务收到 **0 个请求**。结论：该 build 的 daemon 发现与 HOME、`XUANGENE_DAEMON_PORT` 均无关（疑似固定命名管道/端口）。这也是 §9.12 真输入配方失败的直接原因。
+
 
 
 

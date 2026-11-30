@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { jsonRow, jsonText, parseJson } from '../shared/json.ts';
+import { RELEASE_BASE } from './release.ts';
 
 export type HostOS = 'windows' | 'macos' | 'linux';
 export type Arch = 'amd64' | 'arm64';
@@ -171,8 +172,11 @@ export const buildCliEnv = (source: NodeJS.ProcessEnv, binary: string, managedBy
     const value = readEnv(source, key);
     if (value !== undefined) env[key] = value;
   }
-  const base = readEnv(source, 'XUANGENE_KF_RELEASE_API_BASE');
-  if (base) env.XUANGENE_KF_RELEASE_API_BASE = base;
+  // One trust root: the CLI gets our effective base. Without this it falls back
+  // to the base baked into its build, so the upgrade target would be decided by
+  // whatever the CLI was compiled with. A user-set env still wins for fixtures.
+  const base = readEnv(source, 'XUANGENE_KF_RELEASE_API_BASE') || RELEASE_BASE;
+  env.XUANGENE_KF_RELEASE_API_BASE = base;
   if (managedBy === 'download') {
     const dir = path.dirname(binary);
     env.PATH = env.PATH ? `${dir}${path.delimiter}${env.PATH}` : dir;

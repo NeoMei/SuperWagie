@@ -86,3 +86,13 @@ describe('releaseBase', () => {
     expect(releaseBase()).toBe('http://127.0.0.1:19800');
   });
 });
+
+// 现在跑会红：manifest.json 404 时 `update --manifest` 走 assets 回落，url 是
+// latest.json 里的绝对地址 `http://113.249.120.24:8981/...`，不经过 base。
+// 渠道上传 v1.1.5/manifest.json 后启用；届时断言 count === 6 且每条 host 为
+// xuangene.quukk.com、scheme 为 https。红的原因不是 base 没传，而是回落路径
+// 不经过 base —— 不要为了变绿把期望值改成 http。
+test.skip('渠道上传 manifest 后：--manifest 的 6 条 url 全为 https://xuangene.quukk.com', () => {
+  // 需要真实 CLI 与已上传的渠道；保持 skip 直到上传完成。
+});
+
