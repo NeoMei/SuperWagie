@@ -107,6 +107,7 @@ export const createGracefulShutdownRuntime = (dependencies) => {
       () => dispatchResultsRuntime?.stop?.(),
       () => workflowRuntime?.shutdown(),
       () => messageSearchRuntime?.stop?.(),
+      () => knowledgeLibraryRuntime?.prepareForShutdown?.(),
       () => conversationMemoryRuntime?.stop?.(),
       () => knowledgeLibraryRuntime?.stop?.(),
       () => scheduledTasksRuntime?.stop?.(),
