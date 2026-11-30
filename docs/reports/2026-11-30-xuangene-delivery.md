@@ -67,6 +67,14 @@
 | 上传 `manifest.json` 之后的 https url | 上传尚未执行；已写成 skip 测试，注释注明「红的原因是回落路径用资产绝对地址，不是补丁没生效；不要为变绿改期望值」 |
 | `channel` 在 v1.1.5 是否存在 | 实测 **v1.1.6 有**；v1.1.5 未测。所以判据统一用 `artifacts[].url` 的 scheme（全版本都有），不用 `channel` |
 
+### 4.1 验证过程对用户环境的已知影响
+
+**停过一次本机 daemon**：验证 `/daemon/stop` 时调用过一次，停掉了用户正在跑的璇玑 daemon（pid 27536，已运行 4h32m，**当时 `active_task_count: 0`**）。这个字段是**界定范围**，不是免责：它把「停了 daemon」和「打断了正在跑的任务」分开——前者发生了，后者没有。另外调用过两次 `/daemon/start`。
+
+**之后没有再发生，且证据可检验**：当前 daemon pid 18504，`started_at 2026-11-30T07:22:22Z`，`08:48Z` 查时 `uptime 1h25m37s`；`08:35Z` 那次 8080 端到端（全新安装 + 升级）**没有**重启它。判据是 `pid` / `started_at` 这两个「只要发生过就会变」的量，不是「我记得没停」。
+
+**为什么沙箱没挡住**：真 `daemon status` 的发现路径不读 `HOME`、也不认 `XUANGENE_DAEMON_PORT`（只在 task identity context 里生效），它按 profile 名哈希出端口——所以沙箱 `HOME` 里 spawn 的 `daemon stop` 连的就是用户那个 daemon。往后跑任何有状态验证，前后各记一次 `xuangene.exe daemon status --output json`，比 `pid` 与 `started_at`：变了就是误伤，没变就是没碰。
+
 ---
 
 ## 5. 当前阻塞（都不需要新版本，可在数天内解除）
