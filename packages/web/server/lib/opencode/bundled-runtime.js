@@ -1,10 +1,10 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { z } from 'zod';
 
+import { downloadRuntimeArchive } from './download-runtime-archive.js';
 import { isSupportedOpenCodeVersion, readOpenCodeCliVersion } from './compatibility.js';
 
 const OPENCODE_NPM_REGISTRY = 'https://registry.npmjs.org';
@@ -207,17 +207,10 @@ export const installManagedOpenCodeRuntime = async ({
     if (new URL(dist.tarball).origin !== OPENCODE_NPM_REGISTRY) {
       throw new Error('The OpenCode runtime is not served by the official npm registry.');
     }
-    const archiveResponse = await fetchImpl(dist.tarball, { signal: AbortSignal.timeout(INSTALL_TIMEOUT_MS) });
-    if (!archiveResponse.ok) throw new Error('Could not download the official OpenCode runtime.');
-    const archive = Buffer.from(await archiveResponse.arrayBuffer());
-    if (`sha512-${crypto.createHash('sha512').update(archive).digest('base64')}` !== dist.integrity) {
-      throw new Error('The OpenCode runtime failed its npm integrity check.');
-    }
-
     temporary = await fsPromises.mkdtemp(path.join(root, '.install-'));
     const archivePath = path.join(temporary, 'runtime.tgz');
     const extractDirectory = path.join(temporary, 'extract');
-    await fsPromises.writeFile(archivePath, archive);
+    await downloadRuntimeArchive({ url: dist.tarball, integrity: dist.integrity, file: archivePath, fetchImpl });
     await fsPromises.mkdir(extractDirectory);
     await extractArchive(tarCommand, archivePath, extractDirectory);
     const extracted = findBinary(extractDirectory, artifact.binary);
