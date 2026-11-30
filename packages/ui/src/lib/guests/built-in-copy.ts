@@ -16,6 +16,13 @@ export const localizeBuiltInGuest = (
       pageTitle: t('builtins.workbench.page'),
     };
   }
+  if (guest.id === 'openchamber-builtin-xuangene') {
+    return {
+      ...guest,
+      name: t('builtins.xuangene.name'),
+      pageTitle: t('builtins.xuangene.page'),
+    };
+  }
   if (guest.id === CREATION_GUEST_ID) {
     return { ...guest, name: t('builtins.creation.name'), pageTitle: t('builtins.creation.name') };
   }
