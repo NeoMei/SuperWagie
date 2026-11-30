@@ -3458,19 +3458,23 @@ async function main(options = {}) {
     console.warn('[ScheduledTasks] Failed to start runtime:', error?.message || error);
   }
 
-  // Best effort: a knowledge backend that cannot start degrades the feature and
-  // never delays the app.
-  try {
-    await knowledgeLibraryRuntime.start();
-  } catch (error) {
-    console.warn('[KnowledgeLibrary] Failed to start runtime:', error?.message || error);
-  }
-
-  try {
-    await conversationMemoryRuntime.start();
-  } catch {
-    console.warn('[ConversationMemory] Runtime state is unavailable');
-  }
+  // The desktop renderer can use the listening server while the knowledge
+  // worker initializes its database and extensions. Memory follows the library.
+  const startKnowledgeAndMemory = async () => {
+    try {
+      await knowledgeLibraryRuntime.start();
+    } catch (error) {
+      console.warn('[KnowledgeLibrary] Failed to start runtime:', error?.message || error);
+    }
+    if (isShuttingDown) return;
+    try {
+      await conversationMemoryRuntime.start();
+    } catch {
+      console.warn('[ConversationMemory] Runtime state is unavailable');
+    }
+  };
+  const knowledgeStartup = startKnowledgeAndMemory();
+  if (!isDesktopRuntime()) await knowledgeStartup;
 
   // Only opens a relay control socket when the user opted in (config enabled).
   // Reconcile the relay lifecycle from demand on startup: run it if any relay
