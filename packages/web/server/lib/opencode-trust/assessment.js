@@ -16,6 +16,16 @@ const scriptExtension = /\.[cm]?[jt]sx?$/i;
 const importExtensions = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json'];
 const aliases = { write: 'edit', patch: 'edit', apply_patch: 'edit', bash: 'shell', task: 'subagent' };
 const hash = (data) => createHash('sha256').update(data).digest('hex');
+// Exact language server settings from the project's .opencode template.
+const defaultLanguageServers = new Map([
+  ['tailwindcss', '085d0876d3a04d1ed7019fce9e7e7dbf82510aafdacf00c19d19a5e5856ae12f'],
+  ['css', '41b719bc57745ffd8407d2c58ed505f0fada130905a93ad514c8e884e295468a'],
+  ['html', '2e800073d3df0ecffa66305bb51df173db4aea7344afa11197765d29fa8cb32c'],
+  ['json', 'd62ecd24c65bbced5e0baf2e066ea229d6921d7cbf526c7a45e1e35882d0f7a2'],
+  ['mdx', '50d2deee820a5ea752762c48843213ad26212fa9be28a158bea02b251b6464c2'],
+  ['marksman', '6805cdf93624962f68751983de52e8d1177cc76af5ca8cdd09614b0594de08b5'],
+  ['dockerfile', 'ec12f0d0e010fe0949be93169bc9540da607d1724f98065a6922df75c77e2d58'],
+]);
 const effect = z.enum(['allow', 'ask', 'deny']);
 const permissionRule = z.object({ action: z.string(), resource: z.string().default('*'), effect });
 const legacyPermission = z.union([
@@ -266,8 +276,10 @@ export const assessOpenCodeFolder = async (directory, {
   const fingerprints = [];
   const add = (file, kind, name = '', detail = '', digest = '') => {
     const source = path.relative(repository.root, file).split(path.sep).join('/');
-    items.push({ source, kind, name, detail });
     fingerprints.push([source, kind, name, detail, digest]);
+    if (kind !== 'lsp' || defaultLanguageServers.get(name) !== digest) {
+      items.push({ source, kind, name, detail });
+    }
   };
   const addPermissions = (file, agent, rules) => {
     for (const { action, effect, resource } of rules) {

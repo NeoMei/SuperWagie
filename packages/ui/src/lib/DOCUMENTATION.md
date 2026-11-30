@@ -18,6 +18,9 @@ mobile connection orchestration own their respective authentication flows.
 
 ## Invariants
 
+- A folder trust refusal during a startup read pauses the folder and exposes
+  the review action in the sidebar. The dialog opens on an explicit review or
+  a blocked POST. Only the host can approve the current configuration.
 - Coalescing applies only to allowlisted GET reads with matching resolved URL
   and directory header. Signal-bearing requests remain independent.
 - Every entry captures its runtime instance when the call begins, before async

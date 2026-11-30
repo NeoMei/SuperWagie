@@ -82,7 +82,7 @@ export const createOpenCodeTrust = ({ storePath, io = fs, homeDirectory = os.hom
   const evaluate = async (directory) => {
     if (!allowDirectory(directory)) throw new Error('This OpenCode folder belongs to another runtime');
     const assessment = await assessOpenCodeFolder(directory, { io, homeDirectory, globalConfigDirectories, environment: getEnvironment() });
-    const trusted = assessment.fingerprint === null
+    const trusted = assessment.items.length === 0
       || ((await readStore()).repositories[assessment.repository] || []).includes(assessment.fingerprint);
     return { assessment, trusted };
   };
