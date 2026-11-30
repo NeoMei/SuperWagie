@@ -2,7 +2,10 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { once } from 'node:events';
 import fsp from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { z } from 'zod';
 
@@ -54,6 +57,72 @@ export const verifyDownload = async ({ file, sha256, size }) => {
     throw new Error('E_UPDATE:checksum:');
   }
   return actual;
+};
+
+// A release ZIP can be several hundred MiB. Each completed range remains in the
+// private staging file, including bytes flushed before a connection closes.
+const RANGE_SIZE = 16 * 1024 * 1024;
+const RETRY_DELAYS = [250, 1000, 2500];
+
+const downloadRange = async ({ file, url, size, offset, fetchImpl, onProgress }) => {
+  const end = Math.min(offset + RANGE_SIZE, size) - 1;
+  const headers = { 'Accept-Encoding': 'identity' };
+  if (size > 0) headers.Range = `bytes=${offset}-${end}`;
+  const response = await fetchImpl(url, { headers, redirect: 'follow' });
+  const partial = response.status === 206;
+  const expectedRange = `bytes ${offset}-${end}/${size}`;
+  if ((!partial && response.status !== 200) || !response.body
+    || (partial && (!size || response.headers.get('content-range') !== expectedRange))) {
+    await response.body?.cancel();
+    const error = new Error(`E_UPDATE:downloadFailed:HTTP ${response.status}`);
+    if ([408, 429, 500, 502, 503, 504].includes(response.status)) error.retryable = true;
+    throw error;
+  }
+
+  // A 200 serves the whole asset, even when we asked for a later range.
+  let received = partial ? offset : 0;
+  const limit = partial ? end + 1 : size;
+  const total = size || Number(response.headers.get('content-length')) || 0;
+  const meter = new Transform({
+    transform(chunk, _encoding, callback) {
+      received += chunk.length;
+      if (limit > 0 && received > limit) {
+        callback(new Error(`E_UPDATE:size:${received}/${limit}`));
+        return;
+      }
+      onProgress(received, total);
+      callback(null, chunk);
+    },
+  });
+  await pipeline(Readable.fromWeb(response.body), meter, createWriteStream(file, { flags: partial && offset ? 'a' : 'w' }));
+  if (limit > 0 && received < limit) throw new TypeError('terminated');
+  return received;
+};
+
+export const downloadMacUpdateZip = async ({ file, url, size, sha256, fetchImpl = fetch, onProgress = () => {} }) => {
+  let offset = 0;
+  let failures = 0;
+  while (!size || offset < size) {
+    try {
+      offset = await downloadRange({ file, url, size, offset, fetchImpl, onProgress });
+      if (!size) break;
+      failures = 0;
+    } catch (error) {
+      const interrupted = error instanceof TypeError || error.code === 'ECONNRESET' || error.code === 'UND_ERR_SOCKET';
+      if (!interrupted && !error.retryable) throw error;
+      if (failures >= RETRY_DELAYS.length) {
+        if (!interrupted) throw error;
+        throw new Error('E_UPDATE:downloadInterrupted:', { cause: error });
+      }
+      await delay(RETRY_DELAYS[failures++]);
+      offset = await fsp.stat(file).then((stat) => stat.size).catch((statError) => {
+        if (statError.code === 'ENOENT') return 0;
+        throw statError;
+      });
+      if (!size) offset = 0;
+    }
+  }
+  return verifyDownload({ file, sha256, size });
 };
 
 /** ditto keeps the bundle's resource forks and permissions intact. */
