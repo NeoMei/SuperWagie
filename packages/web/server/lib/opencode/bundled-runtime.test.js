@@ -198,6 +198,26 @@ describe('managed OpenCode runtime', () => {
     })).toEqual([]);
   });
 
+  itPosix('retries an installed release skipped by the old desktop launcher only once', async () => {
+    const options = {
+      root: managedOpenCodeRuntimeRoot(await makeDirectory()), version: '2.2.5',
+      platform: 'darwin', arch: 'arm64', tarCommand: 'tar',
+      fetchImpl: packageFetch(await makePackage('2.2.5')),
+    };
+    const installed = await installManagedOpenCodeRuntime(options);
+    await fs.writeFile(path.join(installed.directory, 'failed.json'), JSON.stringify({
+      error: 'opencode_runtime_activation_mismatch', failedAt: new Date().toISOString(),
+    }));
+    expect(listManagedOpenCodeRuntimes(options)).toEqual([]);
+    const fetchImpl = vi.fn();
+    await expect(installManagedOpenCodeRuntime({ ...options, fetchImpl })).resolves.toEqual(installed);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await markManagedOpenCodeRuntimeFailed(installed, Object.assign(new Error(), {
+      code: 'opencode_runtime_launch_mismatch',
+    }));
+    await expect(installManagedOpenCodeRuntime(options)).rejects.toMatchObject({ code: 'opencode_runtime_quarantined' });
+  });
+
   itPosix('quarantines a runtime that fails activation', async () => {
     const dataDir = await makeDirectory();
     const packageFixture = await makePackage('2.2.5');
