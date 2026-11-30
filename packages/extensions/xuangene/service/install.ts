@@ -1,5 +1,5 @@
 // Download and replace primitives for install/update jobs.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -9,9 +9,12 @@ export type ProgressFn = (phase: JobPhase, bytes: number, total: number | null) 
 
 export class InstallError extends Error {
   code: string;
-  constructor(code: string, message: string) {
+  /** A second fact the code cannot carry; the panel translates it. */
+  note?: string;
+  constructor(code: string, message: string, note?: string) {
     super(message);
     this.code = code;
+    this.note = note;
   }
 }
 
@@ -133,6 +136,8 @@ export type ReplaceOptions = {
   /** Version the release metadata promised; a mismatch is the channel's bug, not the machine's. */
   expectVersion?: string;
   progress?: ProgressFn;
+  /** Test seam: only used to make the rollback itself fail. */
+  renameImpl?: typeof fsp.rename;
 };
 
 /** Official tar.gz headers ship mode 000666; chmod fixes it, but a silent failure must not reach the user. */
@@ -149,13 +154,14 @@ const sameVersion = (a: string, b: string): boolean => (
  */
 export const replaceBinary = async (options: ReplaceOptions): Promise<void> => {
   const { staged, target, runVersion } = options;
+  const rename = options.renameImpl ?? fsp.rename;
   await fsp.mkdir(path.dirname(target), { recursive: true });
   const backup = `${target}.previous`;
   await fsp.rm(backup, { force: true });
   const hadTarget = await fsp.access(target).then(() => true, () => false);
   if (hadTarget) {
     try {
-      await fsp.rename(target, backup);
+      await rename(target, backup);
     } catch (error) {
       // SAFETY: fs rename failures carry an errno code; only `code` is read.
       const code = (error as NodeJS.ErrnoException).code;
@@ -168,7 +174,7 @@ export const replaceBinary = async (options: ReplaceOptions): Promise<void> => {
   try {
     options.progress?.('place', 0, null);
     try {
-      await fsp.rename(staged, target);
+      await rename(staged, target);
     } catch (error) {
       // SAFETY: fs rename failures carry an errno code; only `code` is read.
       const code = (error as NodeJS.ErrnoException).code;
@@ -186,8 +192,15 @@ export const replaceBinary = async (options: ReplaceOptions): Promise<void> => {
       throw new InstallError('version-mismatch', `release metadata says ${options.expectVersion}, the artifact reports ${observed}`);
     }
   } catch (error) {
-    await fsp.rm(target, { force: true }).catch(() => {});
-    if (hadTarget) await fsp.rename(backup, target).catch(() => {});
+    const dropped = await fsp.rm(target, { force: true }).then(() => true, () => false);
+    const restored = !hadTarget || await rename(backup, target).then(() => true, () => false);
+    if (!dropped || !restored) {
+      // The target may be gone or still the rejected file. Saying "rolled back"
+      // here would be a claim about the disk that is not true.
+      const code = error instanceof InstallError ? error.code : 'install-failed';
+      const message = error instanceof Error ? error.message : String(error);
+      throw new InstallError(code, message, 'rollback-failed');
+    }
     throw error;
   }
   await fsp.rm(backup, { force: true }).catch(() => {});
@@ -227,6 +240,21 @@ export type SwapDeps = {
 const failed = (run: DaemonRun): boolean => run.timedOut || run.code !== 0;
 
 /**
+ * Any untrusted status stops a replacement: the code may be absent, too old, or
+ * the daemon may be unreachable. All three make swapping the binary unsafe.
+ * A failed daemon probe reports `running: false`, exactly like a stopped daemon,
+ * so the caller must distinguish "asked and was told stopped" from "could not ask".
+ * Returns the error code to abort with, or null when the status is trustworthy.
+ */
+export const untrustedStatus = (view: { ok: boolean; code?: string; running?: { state: string } }): string | null => {
+  if (!view.ok) return view.code ?? 'daemon-probe-failed';
+  // ok:true with no running block is a payload the CLI did not fill in, not a
+  // stopped daemon: `state` stays 'unknown' exactly when nothing was reported.
+  if (!view.running) return 'daemon-probe-failed';
+  return view.running.state === 'unknown' ? 'daemon-probe-failed' : null;
+};
+
+/**
  * The side-effect chain of an upgrade: stop -> replace -> start -> record.
  * Each step can fail after the previous one succeeded, and the world must not
  * stay half-changed. The two failure branches are deliberately different:
@@ -238,14 +266,32 @@ const failed = (run: DaemonRun): boolean => run.timedOut || run.code !== 0;
 export const swapInstalledBinary = async (deps: SwapDeps): Promise<void> => {
   if (deps.daemon) {
     const stop = await deps.daemon.stop();
-    if (failed(stop)) throw new InstallError('binary-locked', 'the daemon did not stop; the binary is still in use');
+    // Two levels only: runCli fails through spawn errors, signals and our own
+    // timeout, and only the timeout is distinguishable.
+    if (failed(stop)) {
+      throw new InstallError(
+        stop.timedOut ? 'daemon-timeout' : 'daemon-error',
+        'the daemon did not stop; the binary is still in use',
+      );
+    }
   }
   try {
     await deps.replace();
   } catch (error) {
     if (deps.daemon) {
-      // A failed recovery must not replace the reason the upgrade failed.
-      try { await deps.daemon.restart(); } catch { /* the original error wins */ }
+      // A failed recovery must be visible, but it must not replace the code the
+      // user needs: they have to know both why the upgrade failed and that the
+      // daemon is still down.
+      let recovery: DaemonRun | null = null;
+      try { recovery = await deps.daemon.restart(); } catch { recovery = null; }
+      if (recovery === null || failed(recovery)) {
+        // Two facts can be true at once: the rollback may have failed as well.
+        // Keep the first instead of overwriting it with the second.
+        const rollbackFailed = error instanceof InstallError && error.note === 'rollback-failed';
+        const note = rollbackFailed ? 'rollback-and-recovery-failed' : 'daemon-recovery-failed';
+        if (error instanceof InstallError) throw new InstallError(error.code, error.message, note);
+        throw new InstallError('install-failed', error instanceof Error ? error.message : String(error), note);
+      }
     }
     throw error;
   }
@@ -254,15 +300,43 @@ export const swapInstalledBinary = async (deps: SwapDeps): Promise<void> => {
     const start = await deps.daemon.start();
     if (failed(start)) throw new InstallError('daemon-restart-failed', 'the new binary is installed, but the daemon did not start');
   }
-  await deps.record();
+  try {
+    await deps.record();
+  } catch (error) {
+    // The binary is installed and possibly running: rolling back here would be
+    // worse than a missing record, so report what is missing instead.
+    throw new InstallError('install-failed', error instanceof Error ? error.message : String(error), 'record-not-written');
+  }
 };
 
 const LOCK_STALE_MS = 10 * 60_000;
 
+/** Signal 0 asks "does this pid exist"; EPERM means it exists but is not ours. */
+const ownerAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // SAFETY: NodeJS errno errors carry `code`.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+const lockHolder = async (lock: string): Promise<number | null> => {
+  const text = await fsp.readFile(lock, 'utf8').catch(() => null);
+  const pid = Number((text ?? '').split(':')[0]);
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+};
+
 /**
  * A machine-level lock: two backends under one OS user can both decide to
- * upgrade the same binary. `wx` is the atomic claim; a lock older than ten
- * minutes is a crash, not a running job.
+ * upgrade the same binary. `wx` is the atomic claim.
+ *
+ * An old mtime alone does not prove the holder is gone: a slow download can
+ * outlive the window. So takeover also asks whether the recorded pid still
+ * exists, and only a lock whose owner is missing (or unreadable, from an older
+ * format) is reclaimed. The owner token is what makes release safe: the process
+ * that lost the lock must not delete the one that took over.
  */
 export const acquireInstallLock = async (
   target: string,
@@ -271,18 +345,32 @@ export const acquireInstallLock = async (
   const lock = `${target}.lock`;
   const now = options.now ?? Date.now;
   const staleMs = options.staleMs ?? LOCK_STALE_MS;
+  const owner = `${process.pid}:${randomUUID()}`;
   await fsp.mkdir(path.dirname(lock), { recursive: true });
-  const take = () => fsp.open(lock, 'wx');
-  const claim = await take().catch(() => null);
-  if (claim) {
-    await claim.close();
-  } else {
+  const take = async (): Promise<boolean> => {
+    const handle = await fsp.open(lock, 'wx').catch(() => null);
+    if (!handle) return false;
+    try {
+      await handle.writeFile(owner);
+    } finally {
+      await handle.close();
+    }
+    return true;
+  };
+  if (!await take()) {
     const held = await fsp.stat(lock).catch(() => null);
     if (!held || now() - held.mtimeMs < staleMs) throw new InstallError('busy', 'another install is already running on this machine');
+    const holder = await lockHolder(lock);
+    if (holder !== null && ownerAlive(holder)) throw new InstallError('busy', 'another install is already running on this machine');
+    // Takeover itself is an unconditional rm + re-take: two processes that both
+    // judge the same lock dead can both claim it. The owner token protects the
+    // release side only, not this window.
     await fsp.rm(lock, { force: true });
-    const retaken = await take().catch(() => null);
-    if (!retaken) throw new InstallError('busy', 'another install is already running on this machine');
-    await retaken.close();
+    if (!await take()) throw new InstallError('busy', 'another install is already running on this machine');
   }
-  return async () => { await fsp.rm(lock, { force: true }).catch(() => {}); };
+  return async () => {
+    const current = await fsp.readFile(lock, 'utf8').catch(() => null);
+    if (current !== owner) return;
+    await fsp.rm(lock, { force: true }).catch(() => {});
+  };
 };

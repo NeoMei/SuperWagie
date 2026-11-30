@@ -142,6 +142,8 @@ latest.json → tag_name = v1.1.5
 
 已修：默认传 `RELEASE_BASE`（用户 env 优先）。这是**行为变化**——升级的目标渠道由「CLI 编译期」变为「我方常量」，属于可信计算基变更。
 
+> **2026-11-30 更正（PR #88）**：「用户 env 优先」这半句在真实宿主里不成立——宿主 spawn 服务进程只透传固定白名单，`XUANGENE_KF_RELEASE_API_BASE` 不在名单里。已删掉读取，只有 `RELEASE_BASE` 一个来源，没有「优先」可言。
+
 **但这条补丁在上传 `manifest.json` 之前不可观测**：`manifest.json` 404 时 CLI 走回落路径，回落用的是 `latest.json` 里烘死的绝对 URL（`http://113.249.120.24:8981`），**不经过 base 拼**。所以补丁作用的那条分支还没被走到。
 
 **验证顺序被强制成：**

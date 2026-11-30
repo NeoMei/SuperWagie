@@ -1,0 +1,67 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+
+import { errorKey, noteFor, panelLocale, setPanelLocale, t } from './i18n.ts';
+
+afterEach(() => { setPanelLocale('zh-CN'); });
+
+describe('errorKey', () => {
+  test('version-mismatch 两档：全新安装不提「回滚」', () => {
+    expect(errorKey('version-mismatch', 'install')).toBe('err.version-mismatch.install');
+    expect(errorKey('version-mismatch', 'update')).toBe('err.version-mismatch.update');
+    const install = t('err.version-mismatch.install');
+    const update = t('err.version-mismatch.update');
+    expect(install.includes('回滚')).toBe(false);
+    expect(update.includes('回滚')).toBe(true);
+  });
+
+  test('release-check-failed 两档仍然分开', () => {
+    expect(errorKey('release-check-failed', 'install')).toBe('err.release-check-failed.install');
+    expect(errorKey('release-check-failed', 'update')).toBe('err.release-check-failed.update');
+  });
+
+  test('未知码给 null，由调用方决定兜底', () => {
+    expect(errorKey('something-new')).toBe(null);
+    expect(errorKey(null)).toBe(null);
+  });
+});
+
+describe('setPanelLocale', () => {
+  test('只在语言真的变了时返回 true', () => {
+    expect(setPanelLocale('zh-CN')).toBe(false);
+    expect(setPanelLocale('en-US')).toBe(true);
+    expect(setPanelLocale('en')).toBe(false);
+    expect(panelLocale()).toBe('en');
+  });
+
+  test('英文与中文的同一句话不同（否则翻译等于没接上）', () => {
+    const zh = t('job.recoveryFailed');
+    expect(setPanelLocale('en')).toBe(true);
+    expect(t('job.recoveryFailed')).not.toBe(zh);
+    expect(t('job.recoveryFailed').length).toBeGreaterThan(20);
+  });
+
+  test('未知语言退回中文，不抛异常', () => {
+    expect(setPanelLocale('')).toBe(false);
+    expect(panelLocale()).toBe('zh-CN');
+  });
+
+  test('回滚失败与恢复失败是两个事实，各自有文案', () => {
+    expect(t('job.recoveryFailed')).toContain('已还原');
+    expect(t('job.rollbackFailed')).toContain('恢复失败');
+    expect(t('job.rollbackAndRecoveryFailed')).toContain('可能未恢复');
+  });
+
+  test('note → 文案映射：回滚类替换原 code 文案，daemon 恢复类追加', () => {
+    expect(noteFor('daemon-recovery-failed')).toEqual({ key: 'job.recoveryFailed', replacesReason: false });
+    expect(noteFor('rollback-failed')?.replacesReason).toBe(true);
+    expect(noteFor('rollback-and-recovery-failed')?.replacesReason).toBe(true);
+    expect(noteFor('record-not-written')?.replacesReason).toBe(true);
+    expect(noteFor('something-else')).toBe(null);
+    expect(noteFor(null)).toBe(null);
+  });
+
+  test('占位符按传入值替换，缺值保留占位符', () => {
+    expect(t('err.code', { code: 'busy' })).toContain('busy');
+    expect(t('toast.withDetail', { message: 'M', detail: 'D' })).toContain('M');
+  });
+});

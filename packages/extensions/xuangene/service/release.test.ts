@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 
-import { RELEASE_BASE, releaseBase, selectStaticArtifact } from './release.ts';
+import { RELEASE_BASE, selectStaticArtifact } from './release.ts';
 
 const SHA = 'a'.repeat(64);
 const manifest = {
@@ -37,14 +37,33 @@ describe('selectStaticArtifact', () => {
   });
 
   test('本平台没有产物是 unsupported-platform，不是错误', () => {
-    const result = selectStaticArtifact(manifest, 'https://example.test', 'v1', 'linux', 'arm64');
+    const result = selectStaticArtifact(manifest, 'https://example.test', 'v0.4.37.1', 'linux', 'arm64');
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.code).toBe('unsupported-platform');
   });
 
+  test('清单缺 version 就拒装（否则装完的版本核对整条失效）', () => {
+    const result = selectStaticArtifact({ artifacts: manifest.artifacts }, 'https://example.test', 'v0.4.37.1', 'windows', 'amd64');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe('release-inconsistent');
+  });
+
+  test('清单 version 与 tag 不一致就拒装', () => {
+    for (const version of ['1.0.1', 'v2.0.0', '']) {
+      const result = selectStaticArtifact({ ...manifest, version }, 'https://example.test', 'v0.4.37.1', 'windows', 'amd64');
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.code).toBe('release-inconsistent');
+    }
+  });
+
+  test('version 与 tag 只差前导 v 与大小写时仍接受', () => {
+    const result = selectStaticArtifact({ ...manifest, version: 'V0.4.37.1' }, 'https://example.test', 'v0.4.37.1', 'windows', 'amd64');
+    expect(result.ok).toBe(true);
+  });
+
   test('file 含路径分隔符或 .. 一律拒装', () => {
     for (const file of ['../x.exe', 'dir/x.exe', 'dir\\x.exe', '..']) {
-      const result = selectStaticArtifact(artifactWith({ file }), 'https://example.test', 'v1', 'windows', 'amd64');
+      const result = selectStaticArtifact(artifactWith({ file }), 'https://example.test', 'v1.0.0', 'windows', 'amd64');
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.code).toBe('checksums-incomplete');
     }
@@ -52,7 +71,7 @@ describe('selectStaticArtifact', () => {
 
   test('sha256 必须是小写 64 位 hex', () => {
     for (const sha256 of ['A'.repeat(64), 'a'.repeat(63), `${'a'.repeat(63)}g`, '']) {
-      const result = selectStaticArtifact(artifactWith({ sha256 }), 'https://example.test', 'v1', 'windows', 'amd64');
+      const result = selectStaticArtifact(artifactWith({ sha256 }), 'https://example.test', 'v1.0.0', 'windows', 'amd64');
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.code).toBe('checksums-incomplete');
     }
@@ -67,24 +86,8 @@ describe('selectStaticArtifact', () => {
   });
 });
 
-describe('releaseBase', () => {
-  const previous = process.env.XUANGENE_KF_RELEASE_API_BASE;
-
-  afterEach(() => {
-    if (previous === undefined) delete process.env.XUANGENE_KF_RELEASE_API_BASE;
-    else process.env.XUANGENE_KF_RELEASE_API_BASE = previous;
-  });
-
-  test('没有环境变量时用编进包的常量', () => {
-    delete process.env.XUANGENE_KF_RELEASE_API_BASE;
-    expect(releaseBase()).toBe(RELEASE_BASE);
-    expect(releaseBase()).not.toBe(null);
-  });
-
-  test('环境变量覆盖并去掉尾部斜杠', () => {
-    process.env.XUANGENE_KF_RELEASE_API_BASE = 'http://127.0.0.1:19800/';
-    expect(releaseBase()).toBe('http://127.0.0.1:19800');
-  });
+test('渠道只有一个常量，且是 https', () => {
+  expect(RELEASE_BASE).toBe('https://xuangene.quukk.com/api/kf/cli/releases');
 });
 
 // 现在跑会红：manifest.json 404 时 `update --manifest` 走 assets 回落，url 是

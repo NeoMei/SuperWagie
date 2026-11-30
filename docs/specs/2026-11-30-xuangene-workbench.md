@@ -248,6 +248,8 @@ packages/extensions/registry.json   加一条登记（见 §3）
 - 宿主平台不在列表里 = 「本平台暂不提供安装」，不是错误
 - **manifest 与 `checksums.txt` 不一致时以 manifest 为准，不做交叉校验**（璇玑侧的取舍：真错了，下载时的 sha256 校验就是答案，不为「打包脚本写错」写防御代码）
 - **`base` 常量取 `https://xuangene.quukk.com/api/kf/cli/releases`**（璇玑正式渠道，我方已实测：`/latest` 200、`/{tag}` 200、`/{tag}/checksums.txt` 200）。`XUANGENE_KF_RELEASE_API_BASE` 只作 fixture 覆盖。**不许编造**：他们仓库里的 `OfficialReleaseAPIBase`（GitHub API 形状）和各处 `.local` 主机都是占位/上游默认值
+
+  > **2026-11-30 变更（PR #88）**：这句的「fixture 覆盖」从未在真实宿主生效——宿主 spawn 服务进程只透传固定白名单（`packages/web/server/lib/guests/service.js` 的 `INHERITED_SERVICE_ENV_NAMES`），这个变量不在名单里。已删除 `process.env` 读取，`RELEASE_BASE` 是唯一渠道；fixture 只能通过参数注入（`buildCliEnv(..., base)` / `selectStaticArtifact(...)`），服务进程无法被指向本地渠道。
 - **URL 里的 tag 保留 `v`**（`{base}/v1.1.5/...`）；只有做版本比较时才去掉 `v`。这两件事不要混
 - **不要用 `/latest` 里的 `assets[].browser_download_url`**：它现在被烘成 `http://113.249.120.24:8981/...`（明文 + 裸 IP）。静态清单路径用 `file` 自拼，天然绕开它
 - **两根发布门槛，都在璇玑那边，且必须先于我们发版**：
@@ -259,6 +261,8 @@ packages/extensions/registry.json   加一条登记（见 §3）
 - 「渠道搬家只做 302」的前提是**旧 base 继续应答**（哪怕只做跳转），不能直接停——这是常量能长期有效的唯一保证，已写进璇玑的契约
 - 未拿到值之前：常量留空 → 未安装态按钮禁用。**这不影响升级链路**
 - `XUANGENE_KF_RELEASE_API_BASE` 只作联调覆盖（fixture 用 `http://127.0.0.1:19800`），不作为正式机制
+
+  > **2026-11-30 变更（PR #88）**：这条已废除。真实宿主里服务进程读不到这个变量，所以它不是「不作为正式机制」，而是「在任何机制里都不生效」。现在没有联调用的环境变量，也没有测试专用入口；联调只能临时改 `RELEASE_BASE` 常量，跑完改回，不提交。
 - CLI 已安装时优先 `update --manifest`（它会自己优先读 `manifest.json`）；静态路径只服务「没有 CLI」这一种情况
 
 **不要自己去读渠道的 `latest.json` 里 assets 然后按文件名猜平台**——那才是脆弱的复刻。静态 `manifest.json` 已经把 `os`/`arch` 归一化好了，直接用。
@@ -359,6 +363,8 @@ packages/extensions/registry.json   加一条登记（见 §3）
 **`channel` 的定义是三选一里的第三种**：不是「用户设进去的原文」（那是意图，会骗你「我设的就是它」），不是「规范化后的 origin」（那是等价类，会骗你「它们相等」），而是**实际参与拼接的那个值**——只做「裁掉不参与行为的字符」（尾部 `/`），不做「把不同的东西变相等」（不转小写、不去端口、不去 scheme、不补默认路径）。
 
 **威胁模型（渠道）**：渠道可被本机环境 `XUANGENE_KF_RELEASE_API_BASE` 覆盖。能设它的人已经能在本机执行任意代码，**故不构成提权**；面板 spawn 用白名单 env，暴露面只剩用户自己的终端。**处理方式是可见性（靠 `channel` 字段），不是禁止**——加「生产环境禁用」的开关会同时毁掉「在要发布的那个二进制上验渠道」这唯一手段（v1.1.6 的联调正是这么跑的）。
+
+> **2026-11-30 变更（PR #88）**：这条的**前提写错了**。宿主 spawn 服务进程只透传固定白名单，变量不在名单里——面板里的服务进程**本来就**读不到用户的 env，「面板 spawn 用白名单」挡的是这一层，不是只挡子进程。所以真实暴露面一直是「用户自己终端里直接跑 CLI」，比这里描述的更小。PR #88 删除读取后，这条威胁**不再存在**：服务侧的渠道只有编译期常量一个来源；剩余可覆盖点只有 CLI 自身读 env（用户直接跑它时）。
 
 **读字段一律用正向判据（「有 X 就用 X」），不用负向判据（「没有 Y 才用 Z」）**：`daemon status` 成功分支**原样透传 daemon `/health` 的 JSON**，键集由 daemon 决定、不可预先枚举；失败分支的键是 `ok / status / code / message / binary / autostart`（**顶层没有 `detail`，`detail` 只在 `autostart` 内层**）。所以读「CLI 给的失败原因」写 `jsonText(probed?.message) ?? jsonText(probed?.detail)`，不写「没有 detail 就…」——后者只覆盖我们见过的那种形状，**分母是路径不是全部路径**。
 

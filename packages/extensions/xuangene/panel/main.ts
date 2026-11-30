@@ -2,9 +2,9 @@ import { connectHost, type HostReadyContext } from '@openchamber/sdk';
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
 import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
-import { setPanelLocale, t, type MessageKey } from './i18n.ts';
+import { errorKey, noteFor, panelLocale, setPanelLocale, t, type MessageKey, type PanelPhase } from './i18n.ts';
 import {
-  archMismatch, kindOf, normalizeCheck, normalizeJob, normalizeStatus, versionMismatch,
+  archMismatch, jobOutcome, kindOf, normalizeCheck, normalizeJob, normalizeStatus, versionMismatch,
   type JobView, type PanelKind, type StatusView, type UpdateView,
 } from './model.ts';
 
@@ -143,39 +143,8 @@ const PHASES = new Map<string, MessageKey>([
   ['start', 'phase.start'],
 ]);
 
-/** Copy for the codes we explain; null means "the service message is all we have". */
-const knownCopy = (code: string | null, phase: 'install' | 'update' = 'update'): MessageKey | null => {
-  if (code === 'release-check-failed') {
-    return phase === 'install' ? 'err.release-check-failed.install' : 'err.release-check-failed.update';
-  }
-  switch (code) {
-    case 'cli-not-installed': return 'err.cli-not-installed';
-    case 'release-unavailable': return 'err.release-unavailable';
-    case 'binary-not-runnable': return 'err.binary-not-runnable';
-    case 'daemon-timeout': return 'err.daemon-timeout';
-    case 'daemon-error': return 'err.daemon-error';
-    case 'daemon-probe-failed': return 'err.daemon-probe-failed';
-    case 'daemon-restart-failed': return 'err.daemon-restart-failed';
-    case 'version-mismatch': return 'err.version-mismatch';
-    case 'log-unavailable': return 'err.log-unavailable';
-    case 'package-managed': return 'err.package-managed';
-    case 'checksums-incomplete': return 'err.checksums-incomplete';
-    case 'checksum-mismatch': return 'err.checksum-mismatch';
-    case 'binary-locked': return 'err.binary-locked';
-    case 'busy': return 'err.busy';
-    case 'unsupported-platform': return 'err.unsupported-platform';
-    case 'download-failed': return 'err.download-failed';
-    case 'insecure-source': return 'err.insecure-source';
-    case 'unknown-source': return 'err.unknown-source';
-    case 'cli-too-old': return 'err.cli-too-old';
-    case 'non-release-build': return 'err.non-release-build';
-    case 'job-interrupted': return 'err.job-interrupted';
-    default: return null;
-  }
-};
-
-const errorCopy = (code: string | null, phase: 'install' | 'update' = 'update'): string => {
-  const key = knownCopy(code, phase);
+const errorCopy = (code: string | null, phase: PanelPhase = 'update'): string => {
+  const key = errorKey(code, phase);
   if (key) return t(key);
   return code ? t('err.code', { code }) : t('err.unknown');
 };
@@ -209,6 +178,8 @@ let confirmingStop = false;
 let confirmTimer = 0;
 let pollTimer = 0;
 let inflight = false;
+let firstConnected = false;
+let pollingJobId: string | null = null;
 let logsText: string | null = null;
 let logsChecked = false;
 let showLogs = false;
@@ -238,10 +209,18 @@ const refresh = async (): Promise<void> => {
     try {
       // Layer 1: transport. The service is spawned on demand and may not be up yet.
       result = await host.serviceRequest({ method: 'GET', path: '/status' });
+      firstConnected = true;
     } catch {
-      // One retry only, and only for the cold start window.
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      result = await host.serviceRequest({ method: 'GET', path: '/status' });
+      // One retry, always. The host restarts a dead runtime on the next request,
+      // so a failure after the first connection recovers without waiting; during
+      // cold start the runtime needs the extra moment.
+      if (firstConnected) {
+        result = await host.serviceRequest({ method: 'GET', path: '/status' });
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        result = await host.serviceRequest({ method: 'GET', path: '/status' });
+      }
+      firstConnected = true;
     }
     starting = false;
     status = normalizeStatus(result.body ? parseJson(result.body) : null);
@@ -301,26 +280,43 @@ const loadLogs = async (show: boolean): Promise<void> => {
 const startJobPolling = (jobId: string): void => {
   if (job && job.state === 'running' && jobTimer) return;
   clearTimeout(jobTimer);
+  pollingJobId = jobId;
   const poll = async (): Promise<void> => {
+    jobTimer = 0;
     try {
       job = normalizeJob(await requestJson('GET', `/job/${jobId}`));
     } catch {
-      job = { state: 'failed', phase: 'download', bytes: 0, total: null, errorCode: 'job-interrupted', errorMessage: null };
+      job = { state: 'failed', phase: 'download', bytes: 0, total: null, errorCode: 'job-interrupted', errorMessage: null, errorNote: null };
     }
     render();
     if (job.state === 'running') {
-      jobTimer = window.setTimeout(() => { void poll(); }, JOB_POLL_MS);
+      // Visibility can flip while the request above is in flight: clearing the
+      // timer on hide is not enough, the reschedule has to check too.
+      if (document.visibilityState !== 'hidden') {
+        jobTimer = window.setTimeout(() => { void poll(); }, JOB_POLL_MS);
+      }
       return;
     }
     const done = job.state === 'done';
-    const phase: 'install' | 'update' = status?.binary ? 'update' : 'install';
-    // Known codes get our copy; anything else falls back to the service's own
-    // message, which is more useful than a bare code.
-    const known = knownCopy(job.errorCode, phase);
-    const reason = known ? t(known) : (job.errorMessage ?? errorCopy(job.errorCode, phase));
-    toast(done ? t('job.done') : t('job.failed', { reason }), done ? 'success' : 'error');
-    if (done) void checkUpdate();
+    const phase: PanelPhase = status?.binary ? 'update' : 'install';
+    const key = errorKey(job.errorCode, phase);
+    const base = key ? t(key) : (job.errorMessage ?? errorCopy(job.errorCode, phase));
+    // A note either replaces a code that carries no meaning, or adds a second
+    // fact to one that does. Either way it must not disappear.
+    const note = noteFor(job.errorNote);
+    const reason = note ? (note.replacesReason ? t(note.key) : `${base} ${t(note.key)}`) : base;
+
+    // The refreshed status decides the wording below, so refresh first.
     await refresh();
+    if (done) {
+      // Whether we stopped the daemon or the user did cannot be recovered after
+      // a restart: that fact died with the previous process. So this only says
+      // the daemon is down; it never starts one on the user's behalf.
+      toast(jobOutcome(status) === 'done-stopped' ? t('job.doneNotRunning') : t('job.done'), 'success');
+      void checkUpdate();
+    } else {
+      toast(t('job.failed', { reason }), 'error');
+    }
   };
   void poll();
 };
@@ -332,6 +328,8 @@ const runAction = async (path: string, okText: string, failText: string): Promis
     const payload = await requestJson('POST', path);
     if (payload.ok === true) {
       toast(okText, 'success');
+      // A daemon that just started writes a new log file: let the button find it.
+      if (path.startsWith('/daemon/')) logsChecked = false;
     } else {
       const code = jsonText(payload.code);
       const detail = jsonText(payload.detail);
@@ -355,7 +353,7 @@ const startInstall = async (): Promise<void> => {
     const payload = await requestJson('POST', status?.binary ? '/update' : '/install');
     const jobId = jsonText(payload.jobId);
     if (payload.ok === true && jobId) {
-      job = { state: 'running', phase: 'download', bytes: 0, total: null, errorCode: null, errorMessage: null };
+      job = { state: 'running', phase: 'download', bytes: 0, total: null, errorCode: null, errorMessage: null, errorNote: null };
       startJobPolling(jobId);
     } else {
       toast(errorCopy(jsonText(payload.code)), 'error');
@@ -620,6 +618,7 @@ let readySeen = false;
 host.onReady((context: HostReadyContext) => {
   applyHostReady(context, document.documentElement);
   const languageChanged = setPanelLocale(context.locale);
+  document.documentElement.lang = panelLocale();
   document.title = t('title');
   if (readySeen) {
     // A repeated ready with the same language must not rebuild the DOM; the
@@ -634,9 +633,15 @@ host.onReady((context: HostReadyContext) => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     clearTimeout(pollTimer);
+    // A hidden panel must not keep polling the job either.
+    clearTimeout(jobTimer);
+    jobTimer = 0;
     return;
   }
   void refresh();
+  // The job may have finished while hidden, and refresh alone would leave a
+  // stale "running" job card; one poll settles it.
+  if (job?.state === 'running' && pollingJobId) startJobPolling(pollingJobId);
 });
 
 document.addEventListener('click', (event) => {

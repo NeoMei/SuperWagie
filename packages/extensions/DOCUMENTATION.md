@@ -59,7 +59,12 @@ upgrade the CLI. It is a single rail panel with no page and no filesystem grant:
 everything it reads is the CLI's own JSON output (`daemon status --output json`,
 `update --check --output json`, `update --manifest --output json`,
 `version --output json`), and the only file it writes is
-`~/.xuangene/install.json` plus the CLI binary it installs. The daemon probe
+`~/.xuangene/install.json` plus the CLI binary it installs. Before the first release, end-to-end runs were done by temporarily pointing
+`RELEASE_BASE` at a local fixture and reverting afterwards, without committing
+it. There is no environment variable and no test-only entry point: the channel
+has exactly one source.
+
+The daemon probe
 does not read `HOME` and ignores `XUANGENE_DAEMON_PORT` outside a task-identity
 context, so a stop it issues really reaches the daemon the user is running:
 daemon actions are user-initiated only, and every install/upgrade spawns the CLI
@@ -68,11 +73,13 @@ to isolate that connection.
 
 The release source is a single trust root: `RELEASE_BASE` in
 `service/release.ts` is compiled into the signed build and handed to the CLI on
-every spawn, with `XUANGENE_KF_RELEASE_API_BASE` an explicit local override for
-fixtures. Only `https` and loopback `http` are accepted, checked on every
-redirect hop (five at most) rather than on the final URL, and the channel is
-probed before the install button is enabled, so a 404 channel shows manual
-install instructions instead of a button that cannot work.
+every spawn. There is no environment override — the host spawns services with a
+fixed env allowlist, so a variable read here would be dead in the real host
+while looking alive in tests. Only `https` and loopback `http` are accepted,
+checked on every redirect hop (five at most) rather than on the final URL, and
+the channel is probed (latest + manifest + an artifact for this platform) before
+the install button is enabled, so a channel that cannot serve this build shows
+manual install instructions instead of a button that cannot work.
 
 Installs are staged: the archive is downloaded to a per-process temp directory,
 hashed against the manifest, extracted to a sibling temp file, then swapped in

@@ -13,9 +13,9 @@ import {
 } from './cli.ts';
 import {
   InstallError, acquireInstallLock, assertSourceUrl, downloadToFile, fetchSafe, hasExecuteBit,
-  replaceBinary, swapInstalledBinary, writeInstallRecord, type DaemonControl,
+  replaceBinary, swapInstalledBinary, untrustedStatus, writeInstallRecord, type DaemonControl,
 } from './install.ts';
-import { releaseBase, selectArtifact, selectStaticArtifact, type ArtifactResult } from './release.ts';
+import { RELEASE_BASE, selectArtifact, selectStaticArtifact, type ArtifactResult } from './release.ts';
 import {
   composeStatus, isCapabilityMissing, normalizeAutostart, probeVersion, stderrTail, upgradeGate,
   type JobPhaseView, type StatusView,
@@ -55,7 +55,7 @@ const text = (res: http.ServerResponse, status: number, body: string): void => {
 
 // ---- jobs: memory only; a service restart drops them and the panel says so.
 
-type Failure = { code: string; message: string; detail?: string };
+type Failure = { code: string; message: string; detail?: string; note?: string };
 
 type Job = {
   id: string;
@@ -93,7 +93,7 @@ const startJob = (kind: Job['kind'], task: (job: Job) => Promise<void>): string 
     .catch((error) => {
       job.state = 'failed';
       job.error = error instanceof InstallError
-        ? { code: error.code, message: error.message }
+        ? { code: error.code, message: error.message, note: error.note }
         : { code: 'install-failed', message: error instanceof Error ? error.message : String(error) };
       lastFailure = job.error;
       if (job.error.code === 'install-failed') console.error('xuangene install failed:', job.error.message);
@@ -115,20 +115,25 @@ const supportsAutostart = async (binary: string, managedBy: ManagedBy, version: 
   if (cached && cached.version === version) return cached.capable;
   const run = await runCli(binary, ['daemon', 'autostart', '--help'], VERSION_TIMEOUT_MS, managedBy);
   const text = `${run.stdout}\n${run.stderr}`;
-  const capable = run.code === 0 && !/unknown command/i.test(text) && /autostart/i.test(text);
-  autostartCapable.set(binary, { version, capable });
+  const unknownCommand = /unknown command/i.test(text);
+  const capable = run.code === 0 && !unknownCommand && /autostart/i.test(text);
+  // Only a definite answer is worth remembering. A timeout or a transient exit
+  // would otherwise pin "unsupported" to this version forever.
+  if (run.code === 0 || unknownCommand) autostartCapable.set(binary, { version, capable });
   return capable;
 };
 
 // The install button used to be enabled whenever a release base was compiled in,
-// which says nothing about whether the channel answers. The probe is cached and
-// never blocks /status (see channel.ts).
-// The install button used to be enabled whenever a release base was compiled in,
-// which says nothing about whether the channel can actually install. Probing
-// `/latest` alone is not enough: today's channel answers it and still 404s on
-// manifest.json, so the button would be enabled and the job would fail. The
-// probe walks the same two reads the install would.
-const installChannel = createChannelProbe(async () => (await staticManifest()).ok);
+// which says nothing about whether the channel can install. Probing `/latest`
+// alone is not enough: today's channel answers it and still 404s on
+// manifest.json. So the probe walks the same two reads the install would, and
+// checks that this platform has an artifact at the end.
+const installChannel = createChannelProbe(async () => {
+  const source = await staticManifest();
+  if (!source.ok) return false;
+  const platform = hostPlatform();
+  return selectStaticArtifact(source.manifest, source.base, source.tag, platform.os, platform.arch).ok;
+});
 
 const status = async (): Promise<StatusView> => {
   const view = await composeStatus({ busy });
@@ -181,8 +186,11 @@ const autostartAction = async (enabled: boolean): Promise<{ ok: boolean; exitCod
   const run = await runCli(binary, ['daemon', 'autostart', enabled ? 'enable' : 'disable'], AUTOSTART_TIMEOUT_MS, managedBy);
   // Exit code says whether the attempt worked; the state block says what the
   // machine ended up with. `unsupported` is an answer, not a failure.
+  // A failure does not re-probe: 15s + 9s would exceed the SDK's 20s budget, and
+  // the panel re-reads /status immediately anyway.
+  if (run.timedOut || run.code !== 0) return { ok: false, exitCode: run.code, autostart: { state: 'unknown' } };
   const next = await status();
-  return { ok: run.code === 0, exitCode: run.code, autostart: normalizeAutostart(next.autostart) };
+  return { ok: true, exitCode: 0, autostart: normalizeAutostart(next.autostart) };
 };
 
 // ---- release metadata (read-only, never in /status)
@@ -227,8 +235,7 @@ type StaticSource =
   | { ok: false; code: string; message: string };
 
 const staticManifest = async (): Promise<StaticSource> => {
-  const base = releaseBase();
-  if (!base) return { ok: false, code: 'release-unavailable', message: '静态发布渠道未配置，无法全新安装' };
+  const base = RELEASE_BASE;
   const latest = await fetchJson(`${base}/latest`);
   const payload = jsonRow(latest) ?? {};
   if (payload.ok === false) {
@@ -351,7 +358,12 @@ const installTask = async (job: Job, releaseLock: () => Promise<void>): Promise<
       if (!hasExecuteBit(mode)) throw new InstallError('binary-not-runnable', 'the extracted binary has no execute bit after chmod');
     }
 
-    const wasRunning = (await status()).running?.running ?? false;
+    const view = await status();
+    const untrustedCode = binary ? untrustedStatus(view) : null;
+    if (untrustedCode) {
+      throw new InstallError(untrustedCode, 'status untrusted; refusing to replace an installed binary');
+    }
+    const wasRunning = view.running?.running ?? false;
     // Only a running daemon needs the stop/start dance; a fresh install has none.
     const daemon: DaemonControl | null = binary && wasRunning
       ? {
@@ -393,8 +405,6 @@ const startInstall = async (kind: Job['kind']): Promise<{ ok: true; jobId: strin
     const managedBy = await managedByOf(binary);
     if (managedBy === 'package') return { ok: false, code: 'package-managed', message: '这个 xuangene 由系统包管理器维护' };
     if (managedBy === 'unknown') return { ok: false, code: 'unknown-source', message: '无法判断这个 xuangene 的来源' };
-  } else if (!releaseBase()) {
-    return { ok: false, code: 'release-unavailable', message: '静态发布渠道未配置，无法全新安装' };
   }
   // The in-memory `busy` check cannot see another backend process; the lock can.
   let releaseLock: () => Promise<void>;

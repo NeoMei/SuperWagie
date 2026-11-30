@@ -5,12 +5,11 @@ import type { Arch, HostOS } from './cli.ts';
 
 // Compiled into the signed build: changing it means shipping a new release.
 // The tag in `{base}/{tag}/{file}` keeps its leading `v`; only version compares strip it.
+//
+// This constant is the only channel. It is not read from the environment: the
+// host spawns services with a fixed env allowlist, so an env read here would be
+// dead in the real host while looking alive in tests and local scripts.
 export const RELEASE_BASE = 'https://xuangene.quukk.com/api/kf/cli/releases';
-
-export const releaseBase = (): string | null => {
-  const value = (process.env.XUANGENE_KF_RELEASE_API_BASE || RELEASE_BASE).trim();
-  return value ? value.replace(/\/+$/, '') : null;
-};
 
 export type Artifact = { os: HostOS; arch: Arch; format: string; url: string; sha256: string };
 
@@ -21,6 +20,8 @@ export type ArtifactResult =
 const SHA256 = /^[a-f0-9]{64}$/;
 const SAFE_FILE = /^[^/\\]+$/;
 const SAFE_TAG = /^[A-Za-z0-9._-]+$/;
+
+const versionOf = (value: string): string => value.trim().replace(/^v/i, '').toLowerCase();
 
 export const selectArtifact = (manifest: JsonValue | undefined, os: HostOS, arch: Arch): ArtifactResult => {
   const value = jsonRow(manifest);
@@ -33,6 +34,9 @@ export const selectArtifact = (manifest: JsonValue | undefined, os: HostOS, arch
     };
   }
   const version = jsonText(value.version);
+  // Without it the post-install comparison silently disappears (expectVersion
+  // would be undefined), so a version-less manifest is refused here too.
+  if (!version) return { ok: false, code: 'release-inconsistent', message: 'update --manifest has no version' };
   const artifacts = jsonArray(value.artifacts) ?? [];
   const match = artifacts.map(jsonRow).find((item) => item?.os === os && item.arch === arch);
   if (!match) return { ok: false, code: 'unsupported-platform', message: `no ${os}/${arch} artifact in this release` };
@@ -60,6 +64,12 @@ export const selectStaticArtifact = (
   const value = jsonRow(manifest);
   if (!value) return { ok: false, code: 'release-check-failed', message: 'manifest.json returned no JSON' };
   const version = jsonText(value.version);
+  // A missing or mismatched version disables the post-install comparison, so the
+  // check has to happen here, before anything is downloaded.
+  if (!version) return { ok: false, code: 'release-inconsistent', message: 'manifest.json has no version' };
+  if (versionOf(version) !== versionOf(tag)) {
+    return { ok: false, code: 'release-inconsistent', message: `manifest version ${version} does not match release tag ${tag}` };
+  }
   const artifacts = jsonArray(value.artifacts) ?? [];
   const match = artifacts.map(jsonRow).find((item) => item?.os === os && item.arch === arch);
   if (!match) return { ok: false, code: 'unsupported-platform', message: `no ${os}/${arch} artifact in this release` };
