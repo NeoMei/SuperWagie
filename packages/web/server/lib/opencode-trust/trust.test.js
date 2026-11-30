@@ -40,10 +40,6 @@ describe('OpenCode folder admission', () => {
     }
     const languageServers = await trust.inspect(repo);
     expect(languageServers).toMatchObject({ trusted: true, items: [] });
-    await writeFile(path.join(globalDirectory, 'opencode.json'), JSON.stringify({ permission: { shell: 'ask' } }));
-    const assessment = await trust.inspect(repo);
-    expect(assessment).toMatchObject({ trusted: true, items: [] });
-    expect(assessment.fingerprint).not.toBe(languageServers.fingerprint);
     expect(await trust.refusalFor({ path: '/api/agent', headers: { 'x-opencode-directory': repo } })).toBeNull();
     expect(await trust.refusalFor({
       method: 'POST', path: '/api/session', readBody: async () => JSON.stringify({ location: { directory: repo } }),
@@ -55,6 +51,14 @@ describe('OpenCode folder admission', () => {
 
     await writeFile(path.join(config, 'opencode.json'), JSON.stringify({ lsp: { css: settings.lsp.css } }));
     expect(await trust.isTrusted(repo)).toBe(true);
+    const request = { method: 'POST', path: '/api/session/fixture/prompt', resolveSessionDirectory: async () => repo };
+    await writeFile(path.join(globalDirectory, 'opencode.json'), JSON.stringify({ permission: { shell: 'ask' } }));
+    const assessment = await trust.inspect(repo);
+    expect(assessment).toMatchObject({ trusted: false, items: [{ name: 'simplify' }, { name: 'write' }] });
+    expect(await trust.refusalFor(request)).toMatchObject({ status: 403 });
+    expect((await trust.answer(repo, assessment.fingerprint)).ok).toBe(true);
+    expect(await trust.refusalFor(request)).toBeNull();
+    await rm(path.join(globalDirectory, 'opencode.json'));
     settings.lsp.css.command.push('--different-options');
     await writeFile(path.join(config, 'opencode.json'), JSON.stringify(settings));
     expect(await trust.inspect(repo)).toMatchObject({ trusted: false, items: [{ kind: 'lsp', name: 'css' }] });

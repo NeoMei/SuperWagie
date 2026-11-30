@@ -10,6 +10,6 @@ The proxy and app-owned OpenCode transport check the directory from the route, h
 
 The UI displays built-in configuration directory and file names as localized source labels. The assessment and its fingerprint use the original paths.
 
-The standard language servers and the `simplify` and `write` agent files from the project's `.opencode` template are trusted by default, including when a project uses a subset. The host matches each setting's kind, name and content digest. Each matched entry still contributes to the repository fingerprint so existing approvals for mixed configurations continue to work. The template regression covers the checked-in files.
+The seven language server settings in the project's template are trusted by default. The host matches each server's name and setting digest. The settings still contribute to the repository fingerprint so existing approvals for mixed configurations continue to work. Project agent permissions remain in the review whenever they can relax host rules. An agent can invoke scripts supplied by the repository even if its own definition matches the template.
 
 Assessment uses the filesystem visible to the app-owned runtime. Standalone OpenCode processes, engine requests outside the proxy or bridge, and external engine filesystems are outside this gate.
