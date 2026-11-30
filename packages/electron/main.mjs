@@ -9,8 +9,6 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import updaterPkg from 'electron-updater';
@@ -84,7 +82,7 @@ import { assertUpdaterCapability, readLinuxPackageType } from './updater-capabil
 import { relaunchAfterExit } from './linux-relaunch.mjs';
 import { installLinuxPackage } from './linux-package-install.mjs';
 import { checkForDesktopUpdate, checkForMacUpdate, fetchDesktopUpdateNotes, downloadPendingDesktopUpdate, markDesktopUpdateDownloaded, runDesktopUpdateDownload, pendingMacDesktopUpdate } from './updater-check.mjs';
-import { buildSwapScript, findAppBundle, launchSwap, readBundleInfo, removeMacUpdateStaging, unpackZip, withMacUpdateStaging, validateStagedApp, verifyDownload } from './macos-self-update.mjs';
+import { buildSwapScript, downloadMacUpdateZip, findAppBundle, launchSwap, readBundleInfo, removeMacUpdateStaging, unpackZip, withMacUpdateStaging, validateStagedApp } from './macos-self-update.mjs';
 import { convertShortcutComboToAccelerator, MINI_CHAT_GLOBAL_SHORTCUT_SETTING_KEY, normalizeStoredShortcutCombo, selectMiniChatGlobalShortcutAction } from './mini-chat-global-shortcut.mjs';
 import {
   computeQuakeBounds,
@@ -3611,28 +3609,17 @@ const downloadMacBundle = async (pending, dir, expectedBundleId) => {
 
   emitUpdateProgress('Started', { contentLength: pending.zipSize ?? null });
 
-  const response = await fetch(pending.zipUrl, { redirect: 'follow' });
-  if (!response.ok || !response.body) {
-    throw new Error(`E_UPDATE:downloadFailed:HTTP ${response.status}`);
-  }
-  const total = Number(response.headers.get('content-length')) || pending.zipSize || 0;
-
-  let received = 0;
   let lastEmit = 0;
-  const counter = new Transform({
-    transform(chunk, _encoding, callback) {
-      received += chunk.length;
+  const { size: received } = await downloadMacUpdateZip({
+    file: zipPath, url: pending.zipUrl, size: pending.zipSize, sha256: pending.zipSha256,
+    onProgress: (downloaded, total) => {
       const now = Date.now();
       if (now - lastEmit > 200) {
         lastEmit = now;
-        emitUpdateProgress('Progress', { chunkLength: 0, downloaded: received, total });
+        emitUpdateProgress('Progress', { chunkLength: 0, downloaded, total });
       }
-      callback(null, chunk);
     },
   });
-  await pipeline(Readable.fromWeb(response.body), counter, fs.createWriteStream(zipPath));
-
-  await verifyDownload({ file: zipPath, sha256: pending.zipSha256, size: pending.zipSize });
 
   const unpackDir = path.join(dir, 'unpacked');
   await fsp.mkdir(unpackDir, { recursive: true });
@@ -3645,7 +3632,7 @@ const downloadMacBundle = async (pending, dir, expectedBundleId) => {
     expectedBundleId,
   });
 
-  emitUpdateProgress('Finished', { downloaded: received, total });
+  emitUpdateProgress('Finished', { downloaded: received, total: received });
   log.info('[electron] macOS update staged', { version, stagedApp, bytes: received });
   return stagedApp;
 };

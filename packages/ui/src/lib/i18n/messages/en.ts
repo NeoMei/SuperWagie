@@ -3629,6 +3629,7 @@ const baseDict = {
   'update.toast.checkFailed': 'Failed to check for updates',
   'update.error.checkFailed': 'Could not check for updates ({detail}). Check your network connection and try again.',
   'update.error.feedInvalid': 'The update feed on GitHub is not in the expected format.',
+  'update.error.downloadInterrupted': 'The update download was interrupted. Check your connection and try again.',
   'update.error.downloadFailed': 'The update download failed ({detail}).',
   'update.error.checksum': 'The downloaded update failed its checksum, so nothing was installed.',
   'update.error.size': 'The downloaded update does not match the release size ({detail}), so nothing was installed.',

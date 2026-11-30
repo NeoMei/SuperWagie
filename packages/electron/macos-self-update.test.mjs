@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import {
   buildSwapScript,
+  downloadMacUpdateZip,
   findAppBundle,
   hashFile,
   validateStagedApp,
@@ -64,6 +66,89 @@ const copyCommandForTest = async (dir) => {
   await writeFile(command, '#!/bin/sh\nexec /bin/cp -R "$@"\n', { mode: 0o700 });
   return command;
 };
+
+test('resumes an interrupted ZIP from the bytes on disk, or restarts if the server ignores Range', async () => {
+  const payload = Buffer.from('verified update bytes');
+  for (const honorsRange of [true, false]) {
+    await withTemp(async (dir) => {
+      const file = path.join(dir, 'update.zip');
+      const ranges = [];
+      const result = await downloadMacUpdateZip({
+        file, url: 'https://example.test/update.zip', size: payload.length,
+        sha256: createHash('sha256').update(payload).digest('hex'),
+        fetchImpl: async (_url, { headers }) => {
+          ranges.push(headers.Range);
+          if (ranges.length === 1) return new Response(payload.subarray(0, 5));
+          if (!honorsRange) return new Response(payload);
+          return new Response(payload.subarray(5), { status: 206, headers: {
+            'Content-Range': `bytes 5-${payload.length - 1}/${payload.length}`,
+          } });
+        },
+      });
+      assert.deepEqual(ranges, [`bytes=0-${payload.length - 1}`, `bytes=5-${payload.length - 1}`]);
+      assert.deepEqual(await readFile(file), payload);
+      assert.equal(result.size, payload.length);
+    });
+  }
+});
+
+test('downloads a large ZIP in adjacent ranges and reports progress against the entire ZIP', async () => {
+  await withTemp(async (dir) => {
+    const rangeSize = 16 * 1024 * 1024;
+    const payload = Buffer.alloc(rangeSize + 1, 7);
+    const ranges = [];
+    const progress = [];
+    await downloadMacUpdateZip({
+      file: path.join(dir, 'update.zip'), url: 'https://example.test/update.zip', size: payload.length,
+      sha256: createHash('sha256').update(payload).digest('hex'),
+      onProgress: (received, total) => progress.push([received, total]),
+      fetchImpl: async (_url, { headers }) => {
+        const start = ranges.length === 0 ? 0 : rangeSize;
+        const end = start === 0 ? rangeSize - 1 : rangeSize;
+        ranges.push(headers.Range);
+        return new Response(payload.subarray(start, end + 1), { status: 206, headers: {
+          'Content-Range': `bytes ${start}-${end}/${payload.length}`,
+        } });
+      },
+    });
+    assert.deepEqual(ranges, [`bytes=0-${rangeSize - 1}`, `bytes=${rangeSize}-${rangeSize}`]);
+    assert.deepEqual(progress.at(-1), [payload.length, payload.length]);
+    assert.ok(progress.every(([, total]) => total === payload.length));
+  });
+});
+
+test('reports a persistent connection failure after three retries and cleans its staging directory', async () => {
+  await withTemp(async (root) => {
+    let calls = 0;
+    await assert.rejects(withMacUpdateStaging(root, (dir) => downloadMacUpdateZip({
+      file: path.join(dir, 'update.zip'), url: 'https://example.test/update.zip', size: 10,
+      fetchImpl: async () => {
+        calls++;
+        if (calls === 1) return new Response('first');
+        throw new TypeError('fetch failed');
+      },
+    })), /E_UPDATE:downloadInterrupted:/);
+    assert.equal(calls, 4);
+    assert.deepEqual(await readdir(root), []);
+  });
+});
+
+test('rejects a wrong range, permanent HTTP failure, or corrupted ZIP before unpacking', async () => {
+  for (const [response, message] of [
+    [new Response('wrong', { status: 206, headers: { 'Content-Range': 'bytes 1-3/4' } }), /E_UPDATE:downloadFailed/],
+    [new Response(null, { status: 404 }), /E_UPDATE:downloadFailed:HTTP 404/],
+    [new Response('abcd'), /E_UPDATE:checksum/],
+  ]) {
+    await withTemp(async (dir) => {
+      let calls = 0;
+      await assert.rejects(downloadMacUpdateZip({
+        file: path.join(dir, 'payload'), url: 'https://example.test/update.zip',
+        size: 4, sha256: '0'.repeat(64), fetchImpl: async () => { calls++; return response; },
+      }), message);
+      assert.equal(calls, 1);
+    });
+  }
+});
 
 test('accepts a download that matches the feed and rejects tampering', async () => {
   await withTemp(async (dir) => {

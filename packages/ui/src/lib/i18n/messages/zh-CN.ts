@@ -3586,6 +3586,7 @@ const baseDict = {
   'update.toast.checkFailed': '检查更新失败',
   'update.error.checkFailed': '检查更新失败（{detail}），请检查网络连接后重试。',
   'update.error.feedInvalid': 'GitHub 上的更新清单格式不正确。',
+  'update.error.downloadInterrupted': '更新包下载中断。请检查网络连接后重试。',
   'update.error.downloadFailed': '更新下载失败（{detail}）。',
   'update.error.checksum': '下载的更新包校验不通过，未安装任何内容。',
   'update.error.size': '下载的更新包大小不对（{detail}），未安装任何内容。',
