@@ -9,6 +9,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { getAllSyncSessionMap, getDirectoryState, getSyncChildStores } from '@/sync/sync-refs';
 import { getLinkedIssues, isLinkedChange } from '@/lib/linkedIssues';
+import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { normalizePath } from '@/lib/pathNormalization';
 import { checkoutHoldsDirectory, checkoutHoldsSubfolder } from '@/lib/worktrees/worktreePaths';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
@@ -84,10 +85,27 @@ const projectSession = (session: Session, projectId: string, guestId: string, wo
 /** Store projection only. Layout-owned sync and topology discovery supply hydration. */
 export const readGuestWorkspace = (query: GuestWorkspaceQuery, guestId: string): GuestWorkspaceSnapshot => {
   const projects = useProjectsStore.getState();
-  if (query.kind === 'projects') return {
-    kind: 'projects', state: projects.serverSnapshotFailed ? 'error' : projects.hasServerSnapshot ? 'ready' : 'loading',
-    projects: projects.hasServerSnapshot ? projects.projects.map((project) => ({ id: project.id, name: project.label || project.path.split('/').pop() || project.path, directory: project.path })) : [],
-  };
+  if (query.kind === 'projects') {
+    const state = projects.serverSnapshotFailed ? 'error' : projects.hasServerSnapshot ? 'ready' : 'loading';
+    const catalogue = projects.hasServerSnapshot ? projects.projects.map((project) => ({
+      id: project.id, name: project.label || project.path.split('/').pop() || project.path, directory: project.path,
+    })) : [];
+    if (query.directory === undefined) return { kind: 'projects', state, projects: catalogue };
+    const result = { kind: 'projects' as const, projects: catalogue };
+    if (state !== 'ready') return { ...result, state, projectId: null };
+    const directory = normalizePath(query.directory);
+    const exact = catalogue.find((project) => normalizePath(project.directory) === directory);
+    if (exact) return { ...result, state, projectId: exact.id };
+    const topology = useSessionUIStore.getState();
+    const owner = resolveProjectForSessionDirectory(projects.projects, topology.availableWorktreesByProject, directory);
+    const discovery = (path: string) => topology.worktreeDiscoveryByProject.get(normalizePath(path) ?? path) ?? 'loading';
+    // An exact checkout cannot be superseded by a more specific checkout.
+    if (owner && discovery(owner.path) === 'ready' && guestProjectWorktrees(owner.path).some((tree) => normalizePath(tree.path) === directory)) {
+      return { ...result, state, projectId: owner.id };
+    }
+    const coverage = combinedState(projects.projects.map((project) => discovery(project.path)));
+    return { ...result, state: coverage, projectId: coverage === 'ready' ? owner?.id ?? null : null };
+  }
   const project = projects.projects.find((entry) => entry.id === query.projectId);
   const topology = useSessionUIStore.getState();
   const path = project ? normalizePath(project.path) ?? project.path : '';
@@ -163,7 +181,7 @@ export const observeGuestWorkspace = (query: GuestWorkspaceQuery, guestId: strin
     const unsubs = [useProjectsStore.subscribe((state, previous) => {
       if (state.projects !== previous.projects || state.hasServerSnapshot !== previous.hasServerSnapshot || state.serverSnapshotFailed !== previous.serverSnapshotFailed) update();
     })];
-    if (query.kind !== 'projects') unsubs.push(useSessionUIStore.subscribe((state, previous) => {
+    if (query.kind !== 'projects' || query.directory !== undefined) unsubs.push(useSessionUIStore.subscribe((state, previous) => {
       if (state.availableWorktreesByProject !== previous.availableWorktreesByProject || state.worktreeDiscoveryByProject !== previous.worktreeDiscoveryByProject || state.worktreeMetadata !== previous.worktreeMetadata) update();
     }));
     if (query.kind === 'sessions') {

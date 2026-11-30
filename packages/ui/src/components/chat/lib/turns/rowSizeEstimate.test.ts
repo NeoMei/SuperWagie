@@ -24,13 +24,13 @@ const assistant = (id: string, parts: Part[]): ChatMessageEntry => {
     return { info, parts };
 };
 
-const rowsOf = (messages: ChatMessageEntry[], prompt = 'Explain', collapsibleThinkingBlocks = true): TimelineRow[] => {
+const rowsOf = (messages: ChatMessageEntry[], prompt = 'Explain'): TimelineRow[] => {
     const turn = projectTurnRecords([
         { info: { id: 'user', sessionID: 'session', role: 'user', time: { created: 1 } }, parts: prompt ? [text('prompt', prompt)] : [] },
         ...messages,
     ]).turns[0]!;
     const entry: TimelineEntry = { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: true };
-    return buildTimelineRows([entry], { collapsedActivity: false, collapsibleThinkingBlocks, expandedTurns: new Map(), showReasoningTraces: true }, []);
+    return buildTimelineRows([entry], { collapsedActivity: false, expandedTurns: new Map(), showReasoningTraces: true }, []);
 };
 
 const messageRow = (rows: TimelineRow[], messageId: string) => rows.find((row) => row.kind === 'turn-message' && row.messageId === messageId)!;
@@ -43,21 +43,21 @@ test('a tool step is one line, and reasoning the model kept to itself adds nothi
     expect(estimateTimelineRowSize(messageRow(rows, 'step'), metrics)).toBe(36);
 });
 
-test('a folded exploration phase estimates one header', () => {
+test('a thought and a folded exploration phase each estimate one header', () => {
     const rows = rowsOf([
         assistant('step', [reasoning('thought', 'Looking at the file first.'), tool('read', 'read'), tool('grep', 'grep')]),
         assistant('answer', [text('done', 'Done.')]),
     ]);
-    expect(estimateTimelineRowSize(messageRow(rows, 'step'), metrics)).toBe(36);
+    expect(estimateTimelineRowSize(messageRow(rows, 'step'), metrics)).toBe(2 * metrics.lineHeight);
 });
 
-test('grouped reasoning estimates one header and plain reasoning retains its paragraphs', () => {
+test('each thought has its own height before the command header', () => {
     const messages = [
         assistant('step', [reasoning('r1', 'First thought'), reasoning('r2', 'Second thought'), tool('s1', 'shell'), tool('s2', 'shell')]),
         assistant('answer', [text('done', 'Done.')]),
     ];
-    expect(estimateTimelineRowSize(messageRow(rowsOf(messages), 'step'), metrics)).toBe(36);
-    const plain = estimateTimelineRowSize(messageRow(rowsOf(messages, 'Explain', false), 'step'), { ...metrics, collapsibleThinkingBlocks: false });
+    expect(estimateTimelineRowSize(messageRow(rowsOf(messages), 'step'), metrics)).toBe(3 * metrics.lineHeight);
+    const plain = estimateTimelineRowSize(messageRow(rowsOf(messages), 'step'), { ...metrics, collapsibleThinkingBlocks: false });
     expect(plain).toBe(112);
 });
 
@@ -99,7 +99,7 @@ test('reasoning drawn as text when thinking blocks do not fold', () => {
         assistant('answer', [text('done', 'Done.')]),
     ];
     const folded = estimateTimelineRowSize(messageRow(rowsOf(messages), 'step'), metrics)!;
-    const open = estimateTimelineRowSize(messageRow(rowsOf(messages, 'Explain', false), 'step'), { ...metrics, collapsibleThinkingBlocks: false })!;
-    expect(folded).toBe(36);
+    const open = estimateTimelineRowSize(messageRow(rowsOf(messages), 'step'), { ...metrics, collapsibleThinkingBlocks: false })!;
+    expect(folded).toBe(2 * metrics.lineHeight);
     expect(open).toBeGreaterThan(400);
 });

@@ -84,7 +84,11 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const { t } = useI18n();
   const [isSessionSearchOpen, setIsSessionSearchOpen] = React.useState(false);
   const [sessionSearchQuery, setSessionSearchQuery] = React.useState('');
-  const openSessionSearch = React.useCallback(() => setIsSessionSearchOpen(true), []);
+  const [unreadOpen, setUnreadOpen] = React.useState(false);
+  const openSessionSearch = React.useCallback(() => {
+    setUnreadOpen(false);
+    setIsSessionSearchOpen(true);
+  }, []);
   // The field and its query go together: once the field is hidden, a query
   // still filtering the list would have no place to be cleared from.
   const resetSessionSearch = React.useCallback(() => {
@@ -663,6 +667,13 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         headerActionIconClass={headerActionIconClass}
         headerActionButtonClass={headerActionButtonClass}
         isSessionSearchOpen={isSessionSearchOpen}
+        unreadView={!mobileVariant && !isVSCode && !hideDirectoryControls ? {
+          open: unreadOpen,
+          toggle: () => {
+            resetSessionSearch();
+            setUnreadOpen((open) => !open);
+          },
+        } : undefined}
         openSessionSearch={openSessionSearch}
         closeSessionSearch={resetSessionSearch}
         sessionSearchInputRef={sessionSearchInputRef}
@@ -688,6 +699,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
           lastRepoStatus: lastRepoStatusRef.current,
         }}
         view={{
+          unreadOpen: unreadOpen && !mobileVariant && !isVSCode && !hideDirectoryControls,
           isVisible,
           hasSessionSearchQuery,
           normalizedSessionSearchQuery,

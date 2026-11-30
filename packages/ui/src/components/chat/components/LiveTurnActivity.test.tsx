@@ -29,6 +29,7 @@ import { getSyncChildStores } from '@/sync/sync-refs';
 import { ChatColumnSessionContext } from '../chatColumnSession';
 import { ActivityGroupsContext } from './activityGroupsContext';
 import { getActivityGroups } from '../lib/turns/activityGroups';
+import { requestReasoningReveal } from '../search/reasoningReveal';
 
 plugin({
     name: 'live-activity-provider-logos',
@@ -518,6 +519,36 @@ describe('live Activity with the real message body', () => {
         await act(async () => container.querySelector<HTMLButtonElement>('button[aria-controls]')?.click());
         expect(container.textContent).toContain('Private reasoning content');
         expect(container.textContent).toContain('Public answer');
+    });
+
+    test('thoughts on either side of a folded command can be read from their source messages', async () => {
+        useUIStore.setState({ collapsibleThinkingBlocks: true });
+        const thought = (id: string, messageID: string, content: string): Part => ({
+            id, messageID, sessionID: 'session', type: 'reasoning', text: content, time: { start: 1, end: 2 },
+        });
+        const shell: Part = {
+            type: 'tool', id: 'shell', tool: 'shell', callID: 'shell', sessionID: 'session', messageID: 'first',
+            state: { status: 'completed', input: { command: 'echo hello' }, output: 'hello', time: { start: 1, end: 2 } },
+        };
+        const record = turn([
+            assistant('first', [thought('before', 'first', 'Check the input'), shell], 'tool-calls'),
+            assistant('next', [thought('after', 'next', 'Check the result')]),
+        ]);
+        await act(async () => root.render(<Harness record={record} />));
+        const header = container.querySelector('[data-command-header]');
+        expect(header?.getAttribute('aria-expanded')).toBe('false');
+        const before = container.querySelector('[data-fixture-message="first"] [data-reasoning-block-id="before"]');
+        const after = container.querySelector('[data-fixture-message="next"] [data-reasoning-block-id="after"]');
+        expect(container.querySelector('[data-command-fold] [data-reasoning-block-id]')).toBeNull();
+        await act(async () => before?.querySelector<HTMLElement>('[aria-expanded]')?.click());
+        expect(before?.textContent).toContain('Check the input');
+        try {
+            await act(async () => requestReasoningReveal('next'));
+            expect(after?.textContent).toContain('Check the result');
+            expect(header?.getAttribute('aria-expanded')).toBe('false');
+        } finally {
+            await act(async () => requestReasoningReveal(null));
+        }
     });
 
     test('an interrupted turn folds all prose without fabricating a final answer', async () => {

@@ -3,6 +3,7 @@ import {
   connectHost,
   type GuestProject,
   type GuestSessionRecord,
+  type GuestLoadState,
   type HostReadyContext,
 } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
@@ -127,6 +128,7 @@ interface State {
   deliverables: Deliverable[];
   deliverablesError: string;
   projectId: string;
+  projectState: GuestLoadState;
   global: LoadedTasks | null;
   project: LoadedTasks | null;
   selection: Selection | null;
@@ -148,6 +150,7 @@ const state: State = {
   deliverables: [],
   deliverablesError: '',
   projectId: '',
+  projectState: 'loading',
   global: null,
   project: null,
   selection: null,
@@ -340,7 +343,9 @@ const toggleTask = (entry: { task: Task; scope: TaskScope }): void => {
 
 const startSessionFor = (entry: { task: Task; scope: TaskScope }): void => {
   const loaded = loadedFor(entry.scope);
-  if (!loaded) return;
+  if (!loaded || state.projectState !== 'ready') return;
+  const revision = directoryRevision;
+  const projectId = entry.scope === 'project' ? state.projectId : state.projectId || undefined;
   void withWrite(async () => {
     let task = entry.task;
     if (!task.id) {
@@ -350,7 +355,7 @@ const startSessionFor = (entry: { task: Task; scope: TaskScope }): void => {
       if (!created?.id) return { ok: false, reason: 'failed' };
       task = created;
     }
-    const projectId = entry.scope === 'project' ? state.projectId : state.projectId || undefined;
+    if (revision !== directoryRevision || state.projectState !== 'ready' || (projectId || '') !== state.projectId) return { ok: false, reason: 'conflict' };
     const result = await host.startSession({
       providerId: 'workbench',
       id: t('taskLabel'),
@@ -365,7 +370,7 @@ const startSessionFor = (entry: { task: Task; scope: TaskScope }): void => {
       return { ok: false, reason: 'failed' };
     }
     const latest = loadedFor(entry.scope);
-    if (!latest) return { ok: false, reason: 'failed' };
+    if (!latest || revision !== directoryRevision) return { ok: false, reason: 'conflict' };
     return updateTask(host, latest, task, { session: result.sessionId, state: 'in_progress' });
   });
   void refresh();
@@ -643,21 +648,19 @@ const revealDeliverable = async (item: Deliverable): Promise<void> => {
   }
 };
 
-const loadDeliverables = async (): Promise<void> => {
-  try {
-    state.deliverables = await collectDeliverables(host, state.projects);
-    state.deliverablesError = '';
-  } catch (error) {
-    state.deliverables = [];
-    state.deliverablesError = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-  }
-};
-
 const refreshDeliverables = async (): Promise<void> => {
-  // A new work is a new project; reload the list so refresh can find it.
-  const projects = await host.listProjects().catch(() => null);
-  if (projects) state.projects = projects.projects;
-  await Promise.all([loadCreationSessions(), loadDeliverables()]);
+  const projects = state.projects;
+  const [snapshots, deliverables] = await Promise.all([
+    Promise.all(creationProjectIds(projects).map((id) => host.listSessions(id).catch(() => null))),
+    collectDeliverables(host, projects).then(
+      (items) => ({ items, error: '' }),
+      (error) => ({ items: [], error: error instanceof Error ? error.message : String(error) }),
+    ),
+  ]);
+  if (state.projects !== projects) return;
+  state.creationSessions = snapshots.flatMap((snapshot) => snapshot?.sessions ?? []);
+  state.deliverables = deliverables.items;
+  state.deliverablesError = deliverables.error;
 };
 
 const renderDeliverables = (): HTMLElement => {
@@ -970,7 +973,7 @@ const renderNotes = (): HTMLElement => {
 };
 
 const submitComposer = async (text: string, action: 'task' | 'start'): Promise<void> => {
-  if (composerSubmitting) return;
+  if (composerSubmitting || state.projectState !== 'ready') return;
   composerSubmitting = true;
   const revision = composerDraftRevision;
   try {
@@ -1041,6 +1044,7 @@ const renderHome = (): HTMLElement => {
 
   const row = el('div', 'composer-row');
   const startButton = el('button', 'primary', t('start'));
+  startButton.disabled = state.projectState !== 'ready';
   const chips = el('div', 'toolbar');
   // One chip per kind: the workbench says what can be made, not just that a
   // creation page exists.
@@ -1071,6 +1075,7 @@ const renderHome = (): HTMLElement => {
     chips.append(projectChip);
   }
   const taskChip = el('button', 'chip', t('createTask'));
+  taskChip.disabled = state.projectState !== 'ready';
   taskChip.type = 'button';
   taskChip.addEventListener('click', () => {
     const text = input.value.trim();
@@ -1137,7 +1142,8 @@ const renderHome = (): HTMLElement => {
     item.addEventListener('click', () => void host.openSession(session.id));
     sessionPanel.append(item);
   }
-  if (running.length === 0 && recent.length === 0) sessionPanel.append(el('div', 'empty', t('noSessions')));
+  if (state.projectState !== 'ready') sessionPanel.append(el('div', 'empty', t(state.projectState === 'loading' ? 'sessionProjectLoading' : 'sessionProjectUnavailable')));
+  else if (running.length === 0 && recent.length === 0) sessionPanel.append(el('div', 'empty', t('noSessions')));
   side.append(sessionPanel);
   // Tasks are the workbench's todo list; notes sit beside them. There is no
   // second todo module here: the right panel is the project's knowledge view.
@@ -1259,6 +1265,7 @@ const renderTaskEditor = (entry: { task: Task; scope: TaskScope }): HTMLElement 
 
   const actions = el('div', 'actions');
   const startBtn = el('button', 'btn primary', task.session ? t('anotherSession') : t('startSession'));
+  startBtn.disabled = state.projectState !== 'ready';
   startBtn.addEventListener('click', () => startSessionFor(entry));
   actions.append(startBtn);
   if (task.session) {
@@ -1517,20 +1524,21 @@ const render = (preserve = false): void => {
 
 let stopSessions: (() => void) | null = null;
 
-const connectSessions = async (): Promise<void> => {
+let sessionRevision = 0;
+
+const connectSessions = async (project: string): Promise<void> => {
+  const revision = ++sessionRevision;
   stopSessions?.();
   stopSessions = null;
-  if (!state.projectId) {
-    state.sessions = [];
-    return;
-  }
-  const project = state.projectId;
-  const release = await host.onSessions(state.projectId, (snapshot) => {
-    if (state.projectId !== project || snapshot.state !== 'ready') return;
+  state.projectId = project;
+  state.sessions = [];
+  if (!project) return;
+  const release = await host.onSessions(project, (snapshot) => {
+    if (revision !== sessionRevision || snapshot.state !== 'ready') return;
     state.sessions = snapshot.sessions;
     render();
   });
-  if (state.projectId === project) stopSessions = release;
+  if (revision === sessionRevision) stopSessions = release;
   else release();
 };
 
@@ -1560,56 +1568,55 @@ const loadWeather = async (): Promise<void> => {
   }
 };
 
-// Creation works are separate projects under the fixed root, so the active
-// project's live list alone never contains them. Read each work's sessions
-// once; the active work (if it is one) is already in `state.sessions`.
-const loadCreationSessions = async (): Promise<void> => {
-  const ids = creationProjectIds(state.projects);
-  if (ids.length === 0) {
-    state.creationSessions = [];
-    return;
-  }
-  // A creation work's directory is not the one being watched, so its coverage
-  // often stays "loading"; its sessions are still in the global projection and
-  // must not be dropped. The live subscription, when ready, wins the merge.
-  const snapshots = await Promise.all(ids.map((id) => host.listSessions(id).catch(() => null)));
-  state.creationSessions = snapshots.flatMap((snapshot) => (snapshot ? snapshot.sessions : []));
-};
-
 let contextDirectory: string | null | undefined;
 let directoryRevision = 0;
 let lastSession: HostReadyContext['session'] = null;
+let stopProjects: (() => void) | null = null;
 
-/** Ready and directory events share one transition; locale-only ready is a no-op here. */
 const changeDirectory = async (directory: string | null): Promise<void> => {
   if (directory === contextDirectory) return;
   contextDirectory = directory;
   const revision = ++directoryRevision;
-  const projects = await host.listProjects().catch(() => null);
-  if (revision !== directoryRevision) return;
-  const nextProjects = projects?.projects ?? [];
-  const active = directory ? nextProjects.find((project) => project.directory === directory) : null;
-  state.projects = nextProjects;
-  state.projectId = active?.id ?? nextProjects[0]?.id ?? '';
-  const ids = creationProjectIds(nextProjects);
-  const [globalTasks, projectTasks, snapshots, deliverables] = await Promise.all([
-    loadTasks(host, 'global').catch(() => null),
-    loadTasks(host, 'project').catch(() => null),
-    Promise.all(ids.map((id) => host.listSessions(id).catch(() => null))),
-    collectDeliverables(host, nextProjects).then(
-      (items) => ({ items, error: '' }),
-      (error) => ({ items: [], error: error instanceof Error ? error.message : String(error) }),
-    ),
-    connectSessions(),
-  ]);
-  if (revision !== directoryRevision) return;
-  state.global = globalTasks;
-  state.project = projectTasks;
-  state.creationSessions = snapshots.flatMap((snapshot) => snapshot ? snapshot.sessions : []);
-  state.deliverables = deliverables.items;
-  state.deliverablesError = deliverables.error;
+  stopProjects?.();
+  stopProjects = null;
+  state.projectState = 'loading';
+  void connectSessions('');
+  state.project = null;
+  state.projects = [];
+  state.creationSessions = [];
+  state.deliverables = [];
+  state.deliverablesError = '';
   render();
+  void refresh();
   void loadWeather();
+  let catalogueKey: string | undefined;
+  const failed = (error: Error) => {
+    if (revision !== directoryRevision) return;
+    showNotice(() => t('loadFailed', { error: error.message }), 'error');
+    render();
+  };
+  const release = await host.onProjects((snapshot) => {
+    if (revision !== directoryRevision) return;
+    state.projectState = snapshot.state;
+    if (snapshot.state === 'ready') {
+      const project = snapshot.projectId ?? snapshot.projects[0]?.id ?? '';
+      if (project !== state.projectId) void connectSessions(project).catch(failed);
+    }
+    const key = JSON.stringify(snapshot.projects);
+    if (catalogueKey !== key && (snapshot.projects.length > 0 || snapshot.state === 'ready')) {
+      catalogueKey = key;
+      state.projects = snapshot.projects;
+      void refreshDeliverables().then(() => { if (revision === directoryRevision) render(); }).catch(failed);
+    }
+    render();
+  }, directory ?? undefined).catch((error: Error) => {
+    if (revision === directoryRevision) state.projectState = 'error';
+    failed(error);
+    return null;
+  });
+  if (!release) return;
+  if (revision === directoryRevision) stopProjects = release;
+  else release();
 };
 
 host.onSession((session) => {
@@ -1661,6 +1668,10 @@ setInterval(() => {
 
 window.addEventListener('blur', flushNoteEdits);
 window.addEventListener('pagehide', () => {
+  ++directoryRevision;
+  ++sessionRevision;
+  stopProjects?.();
+  stopSessions?.();
   flushNoteEdits();
   stopNoteReorder?.();
   host.dispose();

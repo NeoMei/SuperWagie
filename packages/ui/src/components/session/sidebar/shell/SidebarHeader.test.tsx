@@ -5,6 +5,10 @@ import { Window } from 'happy-dom';
 import { I18nProvider } from '@/lib/i18n';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useUIStore } from '@/stores/useUIStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import type { Session } from '@/lib/opencode/model';
+import { UnreadSessionList } from '../list/UnreadSessionList';
 import { SidebarHeader } from './SidebarHeader';
 
 const baseProps = {
@@ -180,6 +184,61 @@ describe('SidebarHeader', () => {
       }
     } finally {
       useUIStore.setState(initial);
+    }
+  });
+
+  test('the bell lists every unread root and opens the chosen worktree session', async () => {
+    const global = useGlobalSessionsStore.getState();
+    const ui = useSessionUIStore.getState();
+    const restored = useUIStore.getState();
+    const selected: Array<[string | null, string | null | undefined]> = [];
+    const now = Date.now();
+    const session = (id: string, extra: Partial<Session> = {}): Session => ({
+      id, projectID: 'project', directory: '/worktrees/feature', title: id, cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: now, updated: now, idle: now }, ...extra,
+    });
+    const failed = session('Needs attention', { outcome: 'failed' });
+    const recent = session('Worktree update', { metadata: { openchamber: { assist: {
+      forMessageID: 'msg1', recap: 'Reviewed the layout', generatedAt: now,
+    } } } });
+    const projects = [{ id: 'p', path: '/project', label: 'My Project' }];
+    const owners = new Map([[recent.id, { projectId: 'p', projectRoot: '/project', kind: 'worktree' as const, scopeDirectory: recent.directory }]]);
+    const Page = () => {
+      const [open, setOpen] = React.useState(false);
+      return <I18nProvider><TooltipProvider>
+        <SidebarHeader {...baseProps} unreadView={{ open, toggle: () => setOpen(!open) }} />
+        {open && <UnreadSessionList projects={projects} owners={owners} />}
+      </TooltipProvider></I18nProvider>;
+    };
+    try {
+      global.applySnapshot([recent, failed, session('Child', { parentID: recent.id }), session('Seen', { time: { created: now, updated: now, idle: now, viewed: now } })], [], 'ready');
+      useSessionUIStore.setState({ setCurrentSession: (id, directory) => selected.push([id, directory]) });
+      useUIStore.setState({ sessionRecapEnabled: true });
+      await act(async () => root.render(<Page />));
+      const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Unread sessions (2)"]')!;
+      expect(bell.nextElementSibling?.getAttribute('aria-label')).toBe('Search sessions');
+      await act(async () => bell.click());
+      const list = document.querySelector<HTMLElement>('section[aria-label="Unread sessions"]')!;
+      expect(bell.getAttribute('aria-pressed')).toBe('true');
+      expect(selected).toEqual([]);
+      expect([...list.querySelectorAll('h3')].map((el) => el.textContent)).toEqual(['Priority', 'Today']);
+      expect(list.querySelectorAll('button')).toHaveLength(2);
+      expect(list.textContent).toContain('My Project');
+      expect(list.textContent).toContain('Reviewed the layout');
+      await act(async () => list.querySelectorAll('button')[1].click());
+      expect(selected).toEqual([[recent.id, recent.directory]]);
+      await act(async () => global.applySnapshot([], [], 'ready'));
+      expect(list.textContent).toContain('No unread sessions');
+      await act(async () => bell.click());
+      expect(document.querySelector('section[aria-label="Unread sessions"]')).toBeNull();
+      expect(document.querySelector('button[aria-label="Unread sessions (0)"]')).toBeNull();
+    } finally {
+      await act(async () => {
+        useGlobalSessionsStore.setState(global);
+        useSessionUIStore.setState(ui);
+        useUIStore.setState(restored);
+      });
     }
   });
 
