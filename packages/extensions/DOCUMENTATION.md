@@ -51,6 +51,40 @@ controls. Locale changes preserve the user's form values and current step.
 Skill state file names, stage identifiers and existing work-folder paths remain
 stable; user content is never translated by the interface.
 
+`xuangene` (`openchamber-builtin-xuangene`) is the panel for the Xuangene CLI
+that runs local agent tasks: it shows whether the binary is installed, which
+version and build it is, whether the daemon answers, and the autostart setting,
+and it can start, stop or restart the daemon, toggle autostart, and install or
+upgrade the CLI. It is a single rail panel with no page and no filesystem grant:
+everything it reads is the CLI's own JSON output (`daemon status --output json`,
+`update --check --output json`, `update --manifest --output json`,
+`version --output json`), and the only file it writes is
+`~/.xuangene/install.json` plus the CLI binary it installs. The daemon probe
+does not read `HOME` and ignores `XUANGENE_DAEMON_PORT` outside a task-identity
+context, so a stop it issues really reaches the daemon the user is running:
+daemon actions are user-initiated only, and every install/upgrade spawns the CLI
+under a sandboxed `HOME`/`USERPROFILE`/`APPDATA`/`XDG_*` for its own writes, not
+to isolate that connection.
+
+The release source is a single trust root: `RELEASE_BASE` in
+`service/release.ts` is compiled into the signed build and handed to the CLI on
+every spawn, with `XUANGENE_KF_RELEASE_API_BASE` an explicit local override for
+fixtures. Only `https` and loopback `http` are accepted, checked on every
+redirect hop (five at most) rather than on the final URL, and the channel is
+probed before the install button is enabled, so a 404 channel shows manual
+install instructions instead of a button that cannot work.
+
+Installs are staged: the archive is downloaded to a per-process temp directory,
+hashed against the manifest, extracted to a sibling temp file, then swapped in
+under a machine-level `<target>.lock`, with the previous binary renamed aside
+and restored if the new one cannot run or reports a different version than the
+manifest promised. Two backends under one OS user cannot upgrade the same binary
+at once. The side-effect chain is ordered stop → replace → start → record: a
+failed replace restarts the old daemon, while a new binary that installs but
+fails to start is reported as `daemon-restart-failed` and deliberately not
+rolled back. `panel/main.ts` owns the user-facing copy for every code and falls
+back to the service's message only for codes it does not know.
+
 ## Adding a package
 
 1. Add its SDK manifest and source under this directory.

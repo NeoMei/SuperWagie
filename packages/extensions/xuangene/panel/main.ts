@@ -142,18 +142,22 @@ const PHASES = new Map<string, string>([
   ['start', '正在启动'],
 ]);
 
-const errorCopy = (code: string | null, phase: 'install' | 'update' = 'update'): string => {
+/** Copy for the codes we explain; null means "the service message is all we have". */
+const knownCopy = (code: string | null, phase: 'install' | 'update' = 'update'): string | null => {
   if (code === 'cli-not-installed') return '未检测到璇玑 CLI。';
   if (code === 'release-unavailable') return '发布渠道尚未配置，无法自动升级，请手动安装。';
   if (code === 'binary-not-runnable') return '检测到璇玑 CLI，但它无法运行（可能被系统策略拦截）。';
   if (code === 'daemon-timeout') return '璇玑 daemon 无响应：3 秒内没有返回状态。';
   if (code === 'daemon-error') return '璇玑 daemon 命令执行失败。';
   if (code === 'daemon-probe-failed') return '璇玑 daemon 状态探测失败：CLI 能运行，但读不到 daemon 状态。';
+  if (code === 'daemon-restart-failed') return '已安装，但没能启动 daemon。可手动执行 xuangene daemon start。';
+  if (code === 'version-mismatch') return '发布清单与实际产物版本不一致，已回滚到原版本。';
   if (code === 'log-unavailable') return '没有找到 daemon 日志。';
   if (code === 'package-managed') return '这个 xuangene 由系统包管理器维护，扩展不能覆盖它。';
   if (code === 'checksums-incomplete') return '发布元数据缺少校验和，扩展拒绝安装。';
   if (code === 'checksum-mismatch') return '下载内容与校验和不一致，已放弃，原版本未改动。';
   if (code === 'binary-locked') return '文件被占用，替换失败。请先停止 daemon。';
+  if (code === 'busy') return '另一个安装作业还在运行，请等它结束。';
   if (code === 'unsupported-platform') return '发布渠道里没有本平台的产物。';
   if (code === 'download-failed') return '下载失败：网络或代理不可用。';
   if (code === 'insecure-source') return '发布源不是 https（回环地址除外），扩展拒绝下载。';
@@ -166,8 +170,12 @@ const errorCopy = (code: string | null, phase: 'install' | 'update' = 'update'):
   if (code === 'cli-too-old') return '当前 CLI 版本过旧，请手动升级。';
   if (code === 'non-release-build') return '当前 CLI 是非发布构建（dev），扩展不会自动覆盖，请手动安装发布版。';
   if (code === 'job-interrupted') return '安装被中断，请重试。';
-  return code ? `璇玑返回错误：${code}` : '璇玑状态未知。';
+  return null;
 };
+
+const errorCopy = (code: string | null, phase: 'install' | 'update' = 'update'): string => (
+  knownCopy(code, phase) ?? (code ? `璇玑返回错误：${code}` : '璇玑状态未知。')
+);
 
 const formatBytes = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
@@ -267,9 +275,17 @@ const checkUpdate = async (): Promise<void> => {
 const loadLogs = async (show: boolean): Promise<void> => {
   try {
     const result = await host.serviceRequest({ method: 'GET', path: '/logs' });
-    logsText = result.body ?? '';
     logsChecked = true;
-    showLogs = show;
+    // A 404 carries `{"ok":false,"code":"log-unavailable"}` and a body is still
+    // present: showing it as the log printed JSON to the user.
+    if (result.status >= 400) {
+      logsText = null;
+      showLogs = false;
+      if (show) toast('没有找到 daemon 日志', 'error');
+    } else {
+      logsText = result.body ?? '';
+      showLogs = show;
+    }
   } catch {
     logsChecked = true;
     logsText = null;
@@ -295,9 +311,9 @@ const startJobPolling = (jobId: string): void => {
     }
     const done = job.state === 'done';
     const phase: 'install' | 'update' = status?.binary ? 'update' : 'install';
-    const reason = job.errorCode === 'release-check-failed'
-      ? errorCopy(job.errorCode, phase)
-      : (job.errorMessage ?? errorCopy(job.errorCode, phase));
+    // Known codes get our Chinese copy; anything else falls back to the service's
+    // own message, which is more useful than a bare code.
+    const reason = knownCopy(job.errorCode, phase) ?? job.errorMessage ?? errorCopy(job.errorCode, phase);
     toast(done ? '安装完成' : `安装失败：${reason}`, done ? 'success' : 'error');
     if (done) void checkUpdate();
     await refresh();
@@ -391,7 +407,9 @@ const statusCard = (view: StatusView): HTMLElement => {
   if (kind === 'not-installed') {
     card.append(el('div', 'meta', '这台电脑上没有璇玑 CLI'));
     if (!view.installAvailable) {
-      card.append(el('div', 'hint', '自动安装暂不可用，请按璇玑官方文档手动安装 CLI，装好后回到本面板。'));
+      card.append(el('div', 'hint', view.probing
+        ? '正在检查发布渠道…'
+        : '自动安装暂不可用（发布渠道未响应）。请按璇玑官方文档手动安装 CLI，装好后回到本面板；渠道恢复后这里会自动出现安装按钮。'));
     }
     if (view.lastError) card.append(el('div', 'error', errorCopy(view.lastError.code, 'install')));
     const acts = el('div', 'acts');

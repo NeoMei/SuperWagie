@@ -37,6 +37,8 @@ export type StatusView = {
   busy: JsonRow | null;
   /** True once a release source is compiled in: the static manifest can install without a CLI. */
   installAvailable: boolean;
+  /** The channel probe behind `installAvailable` has not answered yet. */
+  probing: boolean;
   /** Last terminal job failure, so a failed first install stays visible. */
   lastError: { code: string; message: string } | null;
 };
@@ -79,6 +81,7 @@ export const normalizeStatus = (raw: JsonValue | undefined): StatusView => {
     desktopSession: value.desktopSession !== false,
     busy: jsonRow(value.busy),
     installAvailable: value.installAvailable === true,
+    probing: value.probing === true,
     lastError: lastError
       ? { code: jsonText(lastError.code) ?? '', message: jsonText(lastError.message) ?? '' }
       : null,
@@ -142,12 +145,14 @@ export const normalizeJob = (raw: JsonValue | undefined): JobView => {
   const value = jsonRow(raw) ?? {};
   const error = jsonRow(value.error) ?? {};
   const state = value.state === 'running' || value.state === 'done' || value.state === 'failed' ? value.state : 'unknown';
+  // A 404 job (service restarted mid-job) puts the code at the top level, not in
+  // `error`; without this the panel showed the generic "status unknown" copy.
   return {
     state,
     phase: jsonText(value.phase) ?? 'download',
     bytes: jsonNumber(value.bytes) ?? 0,
     total: jsonNumber(value.total),
-    errorCode: jsonText(error.code),
+    errorCode: jsonText(error.code) ?? (state === 'unknown' ? jsonText(value.code) : null),
     errorMessage: jsonText(error.message),
   };
 };
