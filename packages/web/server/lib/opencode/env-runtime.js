@@ -322,14 +322,6 @@ export const createOpenCodeEnvRuntime = (deps) => {
 
   const isBundledOpenCodePath = (candidate) => isBundledOpenCodeServer(candidate, bundledOpenCodeServerDirectories());
 
-  const bundledOpenCodeFallback = () => {
-    const bundled = resolveBundledOpenCodeServer(bundledOpenCodeServerDirectories());
-    if (!bundled) return null;
-    clearWslOpencodeResolution();
-    state.resolvedOpencodeBinarySource = 'bundled';
-    return bundled;
-  };
-
   const packagedOpenCodeCliCandidates = () => {
     const names = process.platform === 'win32' ? ['opencode.exe'] : ['opencode'];
     const roots = [
@@ -364,8 +356,10 @@ export const createOpenCodeEnvRuntime = (deps) => {
 
   const readBinaryVersionSync = deps.readBinaryVersionSync ?? ((binary) => {
     try {
-      const result = runSpawnSync(binary, ['--version'], {
-        env: process.env.OPENCHAMBER_RUNTIME === 'desktop' ? desktopOpenCodeProbeEnvironment() : undefined,
+      const launch = resolveManagedOpenCodeLaunchSpec(binary);
+      const env = process.env.OPENCHAMBER_RUNTIME === 'desktop' ? desktopOpenCodeProbeEnvironment() : process.env;
+      const result = runSpawnSync(launch.binary, [...launch.args, '--version'], {
+        env: { ...env, ...launch.env },
         encoding: 'utf8', timeout: 5_000, windowsHide: true,
       });
       if (result.status !== 0) return null;
@@ -397,14 +391,19 @@ export const createOpenCodeEnvRuntime = (deps) => {
     return null;
   };
 
-  const resolveBundledOpenCodeCliPath = () => {
-    const packaged = resolvePackagedOpenCodeCliPath();
+  const resolvePackagedOpenCodeRuntimePath = () => resolveBundledOpenCodeServer(bundledOpenCodeServerDirectories())
+    ?? resolvePackagedOpenCodeCliPath();
+
+  const resolveBundledOpenCodeRuntime = () => {
+    const packaged = resolvePackagedOpenCodeRuntimePath();
+    if (!isDesktopManagedRuntime() && isBundledOpenCodePath(packaged)) return packaged;
     if (!supportsManagedOpenCodeRuntimeUpdates()) return packaged;
     const managed = managedOpenCodeRuntimeCandidates().find((runtime) => isExecutable(runtime.binary)) ?? null;
     if (!managed) return packaged;
     if (!packaged) return managed.binary;
     const packagedVersion = readBinaryVersionSync(packaged);
-    return !packagedVersion || compareOpenCodeVersions(managed.version, packagedVersion) > 0
+    if (!packagedVersion) return isBundledOpenCodePath(packaged) ? packaged : managed.binary;
+    return compareOpenCodeVersions(managed.version, packagedVersion) > 0
       ? managed.binary
       : packaged;
   };
@@ -420,16 +419,16 @@ export const createOpenCodeEnvRuntime = (deps) => {
     }
   };
 
-  const isBundledOpenCodeCliPath = (candidate) => {
+  const isBundledOpenCodeRuntime = (candidate) => {
     const canonicalCandidate = canonicalExecutablePath(candidate);
     if (!canonicalCandidate) return false;
-    return bundledOpenCodeCliCandidates().some((bundledCandidate) => (
+    return isBundledOpenCodePath(canonicalCandidate) || bundledOpenCodeCliCandidates().some((bundledCandidate) => (
       canonicalExecutablePath(bundledCandidate) === canonicalCandidate
     ));
   };
 
-  const bundledOpenCodeCliFallback = () => {
-    const bundled = resolveBundledOpenCodeCliPath();
+  const bundledOpenCodeRuntimeFallback = () => {
+    const bundled = resolveBundledOpenCodeRuntime();
     if (!bundled) return null;
     clearWslOpencodeResolution();
     state.resolvedOpencodeBinarySource = 'bundled';
@@ -477,10 +476,7 @@ export const createOpenCodeEnvRuntime = (deps) => {
       }
     }
 
-    const bundledServer = bundledOpenCodeFallback();
-    if (bundledServer) return bundledServer;
-
-    const bundled = bundledOpenCodeCliFallback();
+    const bundled = bundledOpenCodeRuntimeFallback();
     if (bundled) return bundled;
 
     if (isDesktopManagedRuntime() || !supportsManagedOpenCodeRuntimeUpdates()) return null;
@@ -1403,9 +1399,9 @@ export const createOpenCodeEnvRuntime = (deps) => {
     applyOpencodeBinaryFromSettings,
     getLoginShellEnvSnapshot,
     resolveOpencodeCliPath,
-    resolvePackagedOpenCodeCliPath,
+    resolvePackagedOpenCodeRuntimePath,
     supportsManagedOpenCodeRuntimeUpdates,
-    isBundledOpenCodeCliPath,
+    isBundledOpenCodeRuntime,
     resolveManagedOpenCodeLaunchSpec,
     isExecutable,
     searchPathFor,
