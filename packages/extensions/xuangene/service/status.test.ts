@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { composeStatus, isCapabilityMissing, normalizeAutostart, upgradeGate, type StatusDeps } from './status.ts';
+import { composeStatus, isCapabilityMissing, normalizeAutostart, probeDetail, upgradeGate, type StatusDeps } from './status.ts';
 
 const VERSION = JSON.stringify({ version: '0.4.37', os: 'windows', arch: 'amd64', commit: 'x', date: 'x', go: 'go1.26' });
 
@@ -250,15 +250,45 @@ describe('binary-not-runnable 只用于 version', () => {
     expect(status.detail).toBe('本地 CLI 3 秒未返回');
   });
 
-  test('daemon status 的 code 与 detail 原样透传', async () => {
+  test('daemon status 的 code 与 message 原样透传（真实失败分支无 detail）', async () => {
     const status = await composeStatus(deps({
       resolveBinary: () => '/x/xuangene',
       runCli: async (_file, args) => (args[0] === 'version'
         ? { code: 0, stdout: VERSION, stderr: '', timedOut: false }
-        : { code: 1, stdout: JSON.stringify({ ok: false, code: 'daemon-probe-failed', detail: 'cannot read daemon status' }), stderr: '', timedOut: false }),
+        : { code: 1, stdout: JSON.stringify({ ok: false, status: 'unresponsive', code: 'daemon-probe-failed', message: 'daemon health is not JSON: bad response' }), stderr: '', timedOut: false }),
     }));
     expect(status.code).toBe('daemon-probe-failed');
-    expect(status.detail).toBe('cannot read daemon status');
+    expect(status.detail).toBe('daemon health is not JSON: bad response');
+  });
+});
+
+describe('probeDetail', () => {
+  const run = (over: Partial<{ code: number; stderr: string; timedOut: boolean }> = {}) => ({
+    code: 1, stdout: '', stderr: '', timedOut: false, ...over,
+  });
+
+  test('message 优先（CLI 失败分支的真实字段）', () => {
+    expect(probeDetail({ ok: false, code: 'daemon-probe-failed', message: 'connection refused' }, run())).toBe('connection refused');
+  });
+
+  test('message 缺失时退回 detail', () => {
+    expect(probeDetail({ detail: 'inner detail' }, run())).toBe('inner detail');
+  });
+
+  test('message 压过 detail', () => {
+    expect(probeDetail({ message: 'm', detail: 'd' }, run())).toBe('m');
+  });
+
+  test('超时且无消息时给固定说明', () => {
+    expect(probeDetail(null, run({ timedOut: true }))).toBe('本地 CLI 3 秒未返回');
+  });
+
+  test('都没有时取 stderr 最后一行非空', () => {
+    expect(probeDetail({ ok: false }, run({ stderr: 'line1\nport in use\n\n' }))).toBe('port in use');
+  });
+
+  test('全空返回 undefined', () => {
+    expect(probeDetail({ ok: false }, run())).toBe(undefined);
   });
 });
 

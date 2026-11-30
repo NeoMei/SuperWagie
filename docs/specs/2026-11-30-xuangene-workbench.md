@@ -310,6 +310,8 @@ packages/extensions/registry.json   加一条登记（见 §3）
 
 ## 11. 错误码（service → 面板）
 
+**出处**：**只有四条是 CLI 透传**——`release-check-failed` / `checksums-incomplete` / `daemon-timeout` / `daemon-probe-failed`；**其余全部是我方自产**。这个归属必须写死，因为 CLI 侧保证的是「这四个的集合封闭」（新增码 = 解冻），而自产码由我们自己演进。**同名不同源是真实发生过的错**（`checkReason` / `status.reason`），所以归属不清时先说清「这个码是谁产生的」，再说它什么意思。
+
 | code | 含义 |
 |---|---|
 | `cli-not-installed` | 没找到二进制（`binary: null`） |
@@ -343,6 +345,24 @@ packages/extensions/registry.json   加一条登记（见 §3）
 - 反例（对方仓库的真实过期）：其 spec 曾写 `reason ∈ … | unsupported`，而 `unsupported` 从未被 emit 过，grep 零匹配。**「有定义」不等于「有产生」**——枚举里每个值都要有一次 grep 证明它被产生过，否则就是一段永不触发的分支，外加一个「这种情况存在」的错觉。
 
 **透传码必须有文案，未知码才允许裸码**：CLI 侧保证码集合封闭（新增码 = 解冻），我方保证每个已知码有人话。**表只能补漏，封闭才能防漏**——不要指望文案表让界面稳定。
+
+**诊断字段（不参与任何决策，缺失一律不猜）**：
+
+| 字段 | 出处 | 含义 |
+|---|---|---|
+| `source` | CLI `--manifest` | 这份清单是从 `manifest` 还是 `assets` 拼出来的 |
+| `channel` | CLI `--check` / `--manifest` | **实际参与拼接的 base 字符串** |
+| `checkReason` | CLI `--check` | 结论词（`newer-available` / `up-to-date` / `dev-build` / `check-failed`），面板不消费 |
+
+三条共同规则：**谁拼的谁填；缺失 = 没人能告诉我，不许回填默认值；不参与决策；面板显示它不改变按钮可用性。**
+
+**`channel` 的定义是三选一里的第三种**：不是「用户设进去的原文」（那是意图，会骗你「我设的就是它」），不是「规范化后的 origin」（那是等价类，会骗你「它们相等」），而是**实际参与拼接的那个值**——只做「裁掉不参与行为的字符」（尾部 `/`），不做「把不同的东西变相等」（不转小写、不去端口、不去 scheme、不补默认路径）。
+
+**威胁模型（渠道）**：渠道可被本机环境 `XUANGENE_KF_RELEASE_API_BASE` 覆盖。能设它的人已经能在本机执行任意代码，**故不构成提权**；面板 spawn 用白名单 env，暴露面只剩用户自己的终端。**处理方式是可见性（靠 `channel` 字段），不是禁止**——加「生产环境禁用」的开关会同时毁掉「在要发布的那个二进制上验渠道」这唯一手段（v1.1.6 的联调正是这么跑的）。
+
+**读字段一律用正向判据（「有 X 就用 X」），不用负向判据（「没有 Y 才用 Z」）**：`daemon status` 成功分支**原样透传 daemon `/health` 的 JSON**，键集由 daemon 决定、不可预先枚举；失败分支的键是 `ok / status / code / message / binary / autostart`（**顶层没有 `detail`，`detail` 只在 `autostart` 内层**）。所以读「CLI 给的失败原因」写 `jsonText(probed?.message) ?? jsonText(probed?.detail)`，不写「没有 detail 就…」——后者只覆盖我们见过的那种形状，**分母是路径不是全部路径**。
+
+> 这是「白名单形状优于枚举允许」在**判据写法**上的形态：正向判据按「要什么」读，分支怎么变都成立；负向判据按「不要什么」排除，只能覆盖见过的分支。
 
 `GET /status` 的可重试信号：作业进入终态后 `busy` 必须为 `false`，失败原因放 `lastError: { code, detail? }`。面板据此把按钮恢复成可点；`lastError` 为 `null` 表示最近一次作业成功或没有作业。
 

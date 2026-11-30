@@ -161,8 +161,9 @@ export const stderrTail = (stderr: string): string => {
   return (lines[lines.length - 1] ?? '').slice(0, 200);
 };
 
-const probeDetail = (probed: JsonRow | null, daemon: RunResult): string | undefined => {
-  const reported = jsonText(probed?.detail);
+export const probeDetail = (probed: JsonRow | null, daemon: RunResult): string | undefined => {
+  // The CLI's failure branch carries `message` (err.Error()), not `detail`.
+  const reported = jsonText(probed?.message) ?? jsonText(probed?.detail);
   if (reported) return reported.slice(0, 200);
   if (daemon.timedOut) return `本地 CLI ${STATUS_TIMEOUT_MS / 1000} 秒未返回`;
   return stderrTail(daemon.stderr) || undefined;

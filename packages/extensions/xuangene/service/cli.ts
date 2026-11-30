@@ -147,11 +147,31 @@ export const detectManagedBy = async (binary: string): Promise<ManagedBy> => {
   return 'unknown';
 };
 
-export const cliEnv = (binary: string, managedBy: ManagedBy): NodeJS.ProcessEnv => {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  // The host allowlist drops XUANGENE_*, so the CLI would fall back to its own
-  // base and return artifact URLs our scheme gate then refuses. Forward ours.
-  const base = process.env.XUANGENE_KF_RELEASE_API_BASE;
+// The CLI runs on a need-to-know env. Spreading process.env would leak every
+// user XUANGENE_* (tokens, ports) into a process we launched; the base is the
+// one override we actually set.
+const CLI_ENV_ALLOW = [
+  'PATH', 'PATHEXT', 'COMSPEC', 'SystemRoot', 'SYSTEMROOT', 'WINDIR',
+  'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME',
+  'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'USERNAME', 'USER',
+];
+
+const readEnv = (source: NodeJS.ProcessEnv, key: string): string | undefined => {
+  const direct = source[key];
+  if (direct !== undefined) return direct;
+  // Windows env names are case-insensitive; process.env keeps the original case.
+  const lower = key.toLowerCase();
+  const actual = Object.keys(source).find((name) => name.toLowerCase() === lower);
+  return actual ? source[actual] : undefined;
+};
+
+export const buildCliEnv = (source: NodeJS.ProcessEnv, binary: string, managedBy: ManagedBy): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of CLI_ENV_ALLOW) {
+    const value = readEnv(source, key);
+    if (value !== undefined) env[key] = value;
+  }
+  const base = readEnv(source, 'XUANGENE_KF_RELEASE_API_BASE');
   if (base) env.XUANGENE_KF_RELEASE_API_BASE = base;
   if (managedBy === 'download') {
     const dir = path.dirname(binary);
@@ -159,6 +179,8 @@ export const cliEnv = (binary: string, managedBy: ManagedBy): NodeJS.ProcessEnv 
   }
   return env;
 };
+
+export const cliEnv = (binary: string, managedBy: ManagedBy): NodeJS.ProcessEnv => buildCliEnv(process.env, binary, managedBy);
 
 export const runCli = (binary: string, args: string[], timeoutMs: number, managedBy: ManagedBy): Promise<RunResult> => (
   runProcess(binary, args, timeoutMs, cliEnv(binary, managedBy))

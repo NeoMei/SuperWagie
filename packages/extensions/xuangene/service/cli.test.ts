@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { isCleanReleaseVersion, parseCliVersion } from './cli.ts';
+import { buildCliEnv, isCleanReleaseVersion, parseCliVersion, runProcess } from './cli.ts';
 
 describe('parseCliVersion', () => {
   test('JSON 输出取 version 字段', () => {
@@ -30,5 +30,28 @@ describe('isCleanReleaseVersion', () => {
     for (const version of ['dev', '1.2.0-rc1', '0.4.37-3-g5be2c4f3', '0.4.37-dirty', 'v0.4', '', null]) {
       expect(isCleanReleaseVersion(version)).toBe(false);
     }
+  });
+});
+
+describe('buildCliEnv 信任边界', () => {
+  test('用户 XUANGENE_* 不进子进程，唯独显式 base 除外（读子进程真实 env）', async () => {
+    const env = buildCliEnv(
+      { ...process.env, XUANGENE_ADMIN_TOKEN: 'leak-me', XUANGENE_KF_RELEASE_API_BASE: 'http://127.0.0.1:8080/x' },
+      '/x/xuangene',
+      'unknown',
+    );
+    expect(env.XUANGENE_ADMIN_TOKEN).toBeUndefined();
+    expect(env.XUANGENE_KF_RELEASE_API_BASE).toBe('http://127.0.0.1:8080/x');
+
+    const run = await runProcess('node', ['-p', 'JSON.stringify(process.env)'], 8000, env);
+    expect(run.code).toBe(0);
+    expect(run.stdout).not.toContain('leak-me');
+    expect(run.stdout).not.toContain('XUANGENE_ADMIN_TOKEN');
+    expect(run.stdout).toContain('XUANGENE_KF_RELEASE_API_BASE');
+  });
+
+  test('没有 base 时不写入该键，生产用编译期常量', () => {
+    const env = buildCliEnv({ PATH: 'C:\\bin' }, '/x/xuangene', 'unknown');
+    expect('XUANGENE_KF_RELEASE_API_BASE' in env).toBe(false);
   });
 });

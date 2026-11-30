@@ -252,11 +252,34 @@
 ### 9.11 码表与诊断字段（第二轮收尾）
 
 - `daemon-start-failed` 的文案已删：该码只存在于我手写的假桩里，没有任何真实路径产生。
-- 恢复 `probed?.code` 透传：璇玑确认 `daemon status --output json` 的 `code` 只在探测失败时出现，取值 `daemon-timeout` / `daemon-probe-failed`。`/status` 顶层新增 `detail`，优先用 CLI 的 `detail`，没有则用 stderr 尾行或「本地 CLI 3 秒未返回」；面板状态卡把 `detail` 拼在文案后。
+- 恢复 `probed?.code` 透传：璇玑确认 `daemon status --output json` 的 `code` 只在探测失败时出现，取值 `daemon-timeout` / `daemon-probe-failed`。`/status` 顶层新增 `detail`。
+- **`probeDetail` 的字段顺序是 `message` 在前、`detail` 在后**：CLI 失败分支的实际字段是 `message`（`err.Error()`），不是顶层 `detail`；`autostart` 内层才有 `detail`。没有 `message` 时用 `detail` 防御。都没有则用 stderr 尾行，我们自己的 spawn 超时写「本地 CLI 3 秒未返回」。
 - 新增 `daemon-probe-failed` 文案：「璇玑 daemon 状态探测失败：CLI 能运行，但读不到 daemon 状态。」；与 `daemon-timeout` 分开。
 - `panel/model.ts` 的 `UpdateView.reason` 改名 `checkReason`（来源是 CLI、只作诊断、当前无 UI 消费）；`status.reason` 不动（来源是我方 service，`kindOf()` 在读）。按 `code` 出文案，不按 `reason` 分支。
-- 本轮测试新增：`daemon status` 的 `code`/`detail` 透传、真超时的固定 detail。
-- 本轮命令（对象写清）：`bun test` → 76 pass；`tsc` service/panel → 0；`oxlint` 本扩展 → 0；`oxlint anti-slop` 本扩展 → 0 findings；`extensions:build` → Built 3。
+- **spawn env 改成显式白名单**：`buildCliEnv(source, binary, managedBy)` 只挑 OS/runtime 必需键（PATH、PATHEXT、COMSPEC、SystemRoot、WINDIR、HOME/USERPROFILE/APPDATA/LOCALAPPDATA/XDG_CONFIG_HOME、TEMP/TMP、LANG/LC_ALL、TZ、USERNAME 等），外加显式 `XUANGENE_KF_RELEASE_API_BASE`。用户的其它 `XUANGENE_*` 不再漏进子进程。
+- 本轮测试新增：`probeDetail` 的 message/detail 优先级与 stderr 兜底、`daemon status` 的 `code`/`message` 透传、**真 spawn 读子进程 env** 的白名单负向断言（`node -p JSON.stringify(process.env)` 的输出不含 `XUANGENE_ADMIN_TOKEN`，含显式 base）。
+- 本轮命令（对象写清）：`bun test` → **84 pass / 0 fail**；`tsc` service/panel → 0；`oxlint` 本扩展 → 0；`oxlint anti-slop` 本扩展 → 0 findings；`extensions:build` → Built 3。
+
+### 9.12 假桩的证明边界，与一次失败的「真输入」尝试
+
+**边界规则**（可当规则用）：
+
+| 替换了什么 | 输出能不能当证据 |
+|---|---|
+| 假桩替换**被测对象**（`fake.ts` 换掉真 CLI） | 不能。验的是接收端，而接收端和它读同一份文档；一致不构成证据。 |
+| 假环境替换**上游**（假 daemon / 假 HTTP 服务） | 能。被测者仍是真件，它的输出就是待验输入。 |
+
+分界线不是「真不真」，是**被测者有没有被换掉**。
+
+**本轮尝试用真 CLI 打假 daemon，失败**：
+
+- 命令：起一个 127.0.0.1:28111 的临时 HTTP 服务（对任意路径回非 JSON），设 `XUANGENE_DAEMON_PORT=28111`，跑真 v1.1.6 `xuangene.exe daemon status --output json`。
+- 分别在**真实 HOME** 和**沙箱 HOME**（无 daemon.pid）下各跑一次。
+- 结果：临时服务收到 **0 个请求**；CLI 两次都返回真实运行中 daemon 的状态（pid 18504 / 127.0.0.1:19514）。
+- 结论：该 build 的 `daemon status` **不使用 `XUANGENE_DAEMON_PORT`** 选目标，且发现 daemon 的路径不受 HOME 影响（疑似固定命名管道/端口）。要拿到 `daemon-probe-failed` 必须停掉或替换真实 daemon，违反纪律，没有做。
+
+**因此**：`probeDetail` 的测试夹具用的是**璇玑确认的失败 JSON 形状**（`{ok:false, status, code, message, binary, autostart}`，顶层无 `detail`），不是真机抓包。夹具出处记在这里：**schema 由璇玑在 2026-11-30 确认，非本机捕获**。若将来能真机抓到，应替换并更新本段。
+
 
 
 
