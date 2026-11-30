@@ -8,4 +8,8 @@ Trust is keyed by repository identity and a fingerprint of the reviewed settings
 
 The proxy and app-owned OpenCode transport check the directory from the route, header, request body, or session owner before dispatch. The host leaves isolated space directories to their owning runtimes. The VS Code bridge uses the same assessment and keeps its checks with the connected OpenCode instance. An endpoint switch cancels a pending review. Paused projects can be reviewed from the session sidebar.
 
+The UI displays built-in configuration directory and file names as localized source labels. The assessment and its fingerprint use the original paths.
+
+The seven language server settings in the project's template are trusted by default. The host matches each server's name and setting digest. The settings still contribute to the repository fingerprint so existing approvals for mixed configurations continue to work. Project agent permissions remain in the review whenever they can relax host rules. An agent can invoke scripts supplied by the repository even if its own definition matches the template.
+
 Assessment uses the filesystem visible to the app-owned runtime. Standalone OpenCode processes, engine requests outside the proxy or bridge, and external engine filesystems are outside this gate.

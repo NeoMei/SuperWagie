@@ -4,6 +4,17 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useI18n } from '@/lib/i18n';
 import { folderTrust } from '@/lib/opencodeTrust';
 
+function trustSourceLabel(source: string, t: ReturnType<typeof useI18n>['t']): string {
+  return source.split('/').map((part) => {
+    switch (part) {
+      case '.opencode': return t('projects.openCodeTrust.source.directory');
+      case 'opencode.json': return t('projects.openCodeTrust.source.json');
+      case 'opencode.jsonc': return t('projects.openCodeTrust.source.jsonc');
+      default: return part;
+    }
+  }).join(' › ');
+}
+
 export const OpenCodeTrustDialog: React.FC = () => {
   const { t } = useI18n();
   const prompt = React.useSyncExternalStore(folderTrust.subscribe, folderTrust.getPrompt, folderTrust.getPrompt);
@@ -36,7 +47,7 @@ export const OpenCodeTrustDialog: React.FC = () => {
             <li key={item.source + ':' + index} className="space-y-0.5">
               <p className="typography-ui-label">{t(`projects.openCodeTrust.item.${item.kind}`)}{item.name ? ' · ' + item.name : null}</p>
               {item.detail ? <p dir="auto" className="oc-ui-start-align break-all font-mono typography-meta">{item.detail}</p> : null}
-              <p dir="auto" className="oc-ui-start-align break-all typography-meta text-muted-foreground">{item.source}</p>
+              <p dir="auto" className="oc-ui-start-align break-all typography-meta text-muted-foreground">{trustSourceLabel(item.source, t)}</p>
             </li>
           ))}
         </ul>

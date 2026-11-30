@@ -27,7 +27,6 @@ export function createFolderTrustCoordinator({ read, save }: {
 }) {
     const listeners = new Set<() => void>();
     const active = new Map<string, Promise<boolean>>();
-    const declined = new Map<string, string | null>();
     const pausedDirectories = new Map<string, string>();
     let pending: FolderPrompt | null = null;
     let tail: Promise<boolean> = Promise.resolve(false);
@@ -40,24 +39,35 @@ export function createFolderTrustCoordinator({ read, save }: {
 
     const aliasesFor = new Map<string, Set<string>>();
     const ask = (directory: string, deliberate: boolean, isCurrent: () => boolean, alias?: string): Promise<boolean> => {
+        if (!isCurrent()) return Promise.resolve(false);
         const existing = active.get(directory);
         if (alias && existing) aliasesFor.get(directory)?.add(normalizePath(alias) ?? alias);
         if (existing) return existing;
         const aliases = new Set([normalizePath(directory) ?? directory, ...(alias ? [normalizePath(alias) ?? alias] : [])]);
+        const pause = (resolved: string) => {
+            aliases.add(normalizePath(resolved) ?? resolved);
+            let changed = false;
+            for (const name of aliases) {
+                if (pausedDirectories.get(name) === resolved) continue;
+                pausedDirectories.set(name, resolved);
+                changed = true;
+            }
+            if (changed) notify();
+        };
+        if (!deliberate) {
+            // The host already refused this read. Startup can expose the review
+            // action without fetching the assessment or waiting for a dialog.
+            pause(directory);
+            return Promise.resolve(false);
+        }
         aliasesFor.set(directory, aliases);
         const owner = generation;
         const current = () => generation === owner && isCurrent();
         const unpause = (resolved: string) => {
-            declined.delete(resolved);
             for (const [name, canonical] of pausedDirectories) {
                 if (canonical === resolved || aliases.has(name)) pausedDirectories.delete(name);
             }
             notify();
-        };
-        const pause = (resolved: string, fingerprint: string | null) => {
-            declined.set(resolved, fingerprint);
-            pausedDirectories.set(normalizePath(resolved) ?? resolved, resolved);
-            for (const name of aliases) pausedDirectories.set(name, resolved);
         };
         const confirm = async () => {
             if (!current()) return false;
@@ -66,11 +76,6 @@ export function createFolderTrustCoordinator({ read, save }: {
             if (assessment.trusted) {
                 unpause(assessment.directory);
                 return true;
-            }
-            if (!deliberate && declined.get(assessment.directory) === assessment.fingerprint) {
-                pause(assessment.directory, assessment.fingerprint);
-                notify();
-                return false;
             }
             return new Promise<boolean>((resolve) => {
                 const display = (shown: FolderAssessment) => {
@@ -83,7 +88,7 @@ export function createFolderTrustCoordinator({ read, save }: {
                     const prompt: FolderPrompt = {
                         assessment: shown,
                         decline: () => {
-                            if (answerable()) pause(shown.directory, shown.fingerprint);
+                            if (answerable()) pause(shown.directory);
                             finish(false);
                         },
                         trust: async () => {
@@ -137,7 +142,6 @@ export function createFolderTrustCoordinator({ read, save }: {
             pending?.decline();
             active.clear();
             aliasesFor.clear();
-            declined.clear();
             pausedDirectories.clear();
             tail = Promise.resolve(false);
             notify();
