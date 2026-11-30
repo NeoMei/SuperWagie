@@ -179,6 +179,30 @@ describe('replaceBinary', () => {
     expect(await fs.readFile(target, 'utf8')).toBe('new');
     expect(await fs.access(`${target}.previous`).then(() => true, () => false)).toBe(false);
   });
+
+  test('回滚本身失败 → 原错误码不变，note 是 rollback-failed', async () => {
+    const dir = await tempDir();
+    const target = path.join(dir, 'xuangene.exe');
+    const staged = path.join(dir, 'staged.exe');
+    await fs.writeFile(target, 'old');
+    await fs.writeFile(staged, 'new');
+    let calls = 0;
+    // target→backup, staged→target, then the rollback backup→target must fail.
+    const renameImpl = async (from: string, to: string): Promise<void> => {
+      calls += 1;
+      if (calls === 3) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      await fs.rename(from, to);
+    };
+    let thrown: InstallError | null = null;
+    try {
+      await replaceBinary({ staged, target, expectVersion: '1.1.7', runVersion: async () => '1.1.5', renameImpl });
+    } catch (error) {
+      // SAFETY: replaceBinary only throws InstallError.
+      thrown = error as InstallError;
+    }
+    expect(thrown?.code).toBe('version-mismatch');
+    expect(thrown?.note).toBe('rollback-failed');
+  });
 });
 
 describe('fetchSafe（逐跳检查）', () => {
@@ -295,9 +319,18 @@ describe('selectArtifact', () => {
   });
 
   test('缺 sha256 → checksums-incomplete', () => {
-    const result = selectArtifact({ ok: true, artifacts: [{ os: 'windows', arch: 'amd64', format: 'zip', url: 'https://x/a.zip' }] }, 'windows', 'amd64');
+    const result = selectArtifact({ ok: true, version: '1.0.0', artifacts: [{ os: 'windows', arch: 'amd64', format: 'zip', url: 'https://x/a.zip' }] }, 'windows', 'amd64');
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.code).toBe('checksums-incomplete');
+  });
+
+  test('缺 version → release-inconsistent（否则装完的版本核对整条失效）', () => {
+    const result = selectArtifact({
+      ok: true,
+      artifacts: [{ os: 'windows', arch: 'amd64', format: 'zip', url: 'https://x/a.zip', sha256: 'a'.repeat(64) }],
+    }, 'windows', 'amd64');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe('release-inconsistent');
   });
 
   test('CLI 失败原样透传 code', () => {

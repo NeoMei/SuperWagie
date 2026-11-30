@@ -166,16 +166,16 @@ const readEnv = (source: NodeJS.ProcessEnv, key: string): string | undefined => 
   return actual ? source[actual] : undefined;
 };
 
-export const buildCliEnv = (source: NodeJS.ProcessEnv, binary: string, managedBy: ManagedBy): NodeJS.ProcessEnv => {
+export const buildCliEnv = (source: NodeJS.ProcessEnv, binary: string, managedBy: ManagedBy, base: string): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = {};
   for (const key of CLI_ENV_ALLOW) {
     const value = readEnv(source, key);
     if (value !== undefined) env[key] = value;
   }
-  // One trust root: the CLI gets our effective base. Without this it falls back
-  // to the base baked into its build, so the upgrade target would be decided by
-  // whatever the CLI was compiled with. A user-set env still wins for fixtures.
-  const base = readEnv(source, 'XUANGENE_KF_RELEASE_API_BASE') || RELEASE_BASE;
+  // One trust root: the caller passes the effective base; the environment is not
+  // read for it. Without this the CLI falls back to the base baked into its
+  // build, so the upgrade target would be decided by whatever it was compiled
+  // with.
   env.XUANGENE_KF_RELEASE_API_BASE = base;
   if (managedBy === 'download') {
     const dir = path.dirname(binary);
@@ -184,7 +184,9 @@ export const buildCliEnv = (source: NodeJS.ProcessEnv, binary: string, managedBy
   return env;
 };
 
-export const cliEnv = (binary: string, managedBy: ManagedBy): NodeJS.ProcessEnv => buildCliEnv(process.env, binary, managedBy);
+export const cliEnv = (binary: string, managedBy: ManagedBy): NodeJS.ProcessEnv => (
+  buildCliEnv(process.env, binary, managedBy, RELEASE_BASE)
+);
 
 export const runCli = (binary: string, args: string[], timeoutMs: number, managedBy: ManagedBy): Promise<RunResult> => (
   runProcess(binary, args, timeoutMs, cliEnv(binary, managedBy))

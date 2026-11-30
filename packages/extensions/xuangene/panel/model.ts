@@ -139,7 +139,14 @@ export type JobView = {
   total: number | null;
   errorCode: string | null;
   errorMessage: string | null;
+  /** A machine note for a second fact the error code cannot carry. */
+  errorNote: string | null;
 };
+
+/** A finished job says "installed"; that is the whole truth only if the daemon is up. */
+export const jobOutcome = (status: StatusView | null): 'done' | 'done-stopped' => (
+  status && status.ok && status.binary && !status.running.running ? 'done-stopped' : 'done'
+);
 
 export const normalizeJob = (raw: JsonValue | undefined): JobView => {
   const value = jsonRow(raw) ?? {};
@@ -154,5 +161,6 @@ export const normalizeJob = (raw: JsonValue | undefined): JobView => {
     total: jsonNumber(value.total),
     errorCode: jsonText(error.code) ?? (state === 'unknown' ? jsonText(value.code) : null),
     errorMessage: jsonText(error.message),
+    errorNote: jsonText(error.note),
   };
 };

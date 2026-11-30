@@ -318,6 +318,24 @@
 - 结论：`manifest.json` 仍 404 时走 assets 回落，url 与 base 传什么无关；因此「默认传 `RELEASE_BASE`」这条补丁**要等 manifest 上传后才会体现为 https url**；现在断言 https 会红，红的原因是回落/资产绝对地址路径，不是补丁没生效。对应待启用测试在 `service/release.test.ts` 末尾（`test.skip`，注释写明启用条件）。
 - 另：真实 v1.1.6 的 `update --manifest` 输出**已经带 `channel` 字段**（本次实测），与「C2 才有」的说法不符；按诊断字段处理，缺失才不显示。
 
+---
+
+## 勘误（2026-11-30，PR #88 合并后补）
+
+本文 §9.1 与 §9.13 有三处关于渠道覆盖的结论需要更正。**它们不是编造，是验错了层**：验的是 `buildCliEnv`（service → CLI 子进程那一层），却用它证明了另一层（宿主 → service 进程能不能读到用户的 env）。
+
+宿主 spawn 服务进程时只透传固定白名单（`packages/web/server/lib/guests/service.js` 的 `INHERITED_SERVICE_ENV_NAMES`），`XUANGENE_KF_RELEASE_API_BASE` 不在名单里。所以：
+
+| 位置 | 原话 | 事实 |
+|---|---|---|
+| §9.1 结论（L159） | 「env 已透传到 CLI 子进程」 | 在**直接起服务**的场景成立；经宿主起服务时不成立——那个 env 到不了服务进程 |
+| §9.13 读取（L300） | 「service 自己会读用户设的渠道，这条没有被白名单堵住」 | **假**。白名单堵的正是这一层，所以「读取」从来读不到 |
+| §9.13 默认值（L305） | 「现在改为 `用户 env \|\| RELEASE_BASE`」 | PR #88 已删掉 `\|\|` 左侧，只剩 `RELEASE_BASE` |
+
+**为什么单测抓不到**：测试里直接 `process.env.X = …`，等于测试自己扮演了那个透传的宿主——生产从来没做这件事，测试替它做了。
+
+处置（PR #88）：删除 `process.env` 读取，`RELEASE_BASE` 是唯一渠道；`buildCliEnv` 的 base 改为显式参数；联调改为临时改常量。**代价是服务进程再也无法指向本地 fixture，安装链路只剩单测。**
+
 
 **2. daemon 发现路径不读 HOME（实测事实）：**
 

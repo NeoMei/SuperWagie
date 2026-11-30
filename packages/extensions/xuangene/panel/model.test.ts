@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { archMismatch, kindOf, normalizeCheck, normalizeJob, normalizeStatus, versionMismatch } from './model.ts';
+import { archMismatch, jobOutcome, kindOf, normalizeCheck, normalizeJob, normalizeStatus, versionMismatch } from './model.ts';
 
 describe('normalizeStatus', () => {
   test('最小桩 {"ok":true,"binary":null} 不抛异常', () => {
@@ -102,18 +102,19 @@ describe('normalizeCheck', () => {
 describe('normalizeJob', () => {
   test('下载进度', () => {
     expect(normalizeJob({ state: 'running', phase: 'download', bytes: 1024, total: 2048 }))
-      .toEqual({ state: 'running', phase: 'download', bytes: 1024, total: 2048, errorCode: null, errorMessage: null });
+      .toEqual({ state: 'running', phase: 'download', bytes: 1024, total: 2048, errorCode: null, errorMessage: null, errorNote: null });
   });
 
-  test('失败带 code 与文案', () => {
-    const job = normalizeJob({ state: 'failed', phase: 'verify', error: { code: 'checksum-mismatch', message: 'x' } });
+  test('失败带 code、文案与 note', () => {
+    const job = normalizeJob({ state: 'failed', phase: 'verify', error: { code: 'checksum-mismatch', message: 'x', note: 'daemon-recovery-failed' } });
     expect(job.state).toBe('failed');
     expect(job.errorCode).toBe('checksum-mismatch');
     expect(job.errorMessage).toBe('x');
+    expect(job.errorNote).toBe('daemon-recovery-failed');
   });
 
   test('缺键宽容', () => {
-    expect(normalizeJob(null)).toEqual({ state: 'unknown', phase: 'download', bytes: 0, total: null, errorCode: null, errorMessage: null });
+    expect(normalizeJob(null)).toEqual({ state: 'unknown', phase: 'download', bytes: 0, total: null, errorCode: null, errorMessage: null, errorNote: null });
   });
 
   test('job 404：顶层 code 必须读出来，否则面板只剩「状态未知」', () => {
@@ -125,5 +126,25 @@ describe('normalizeJob', () => {
 
   test('已知状态不读顶层 code（那是响应错误，不是 job 错误）', () => {
     expect(normalizeJob({ state: 'running', code: 'unauthorized' }).errorCode).toBe(null);
+  });
+});
+
+describe('jobOutcome', () => {
+  const installed = (running: boolean, ok = true) => normalizeStatus({
+    ok, binary: { path: 'x' }, running: { running, state: running ? 'running' : 'stopped' }, installAvailable: true,
+  });
+
+  test('装完但 daemon 没运行 → 不能说「安装完成」', () => {
+    expect(jobOutcome(installed(false))).toBe('done-stopped');
+  });
+
+  test('daemon 在跑，或状态本身不可信 → 只说安装完成', () => {
+    expect(jobOutcome(installed(true))).toBe('done');
+    expect(jobOutcome(installed(false, false))).toBe('done');
+    expect(jobOutcome(null)).toBe('done');
+  });
+
+  test('全新安装（无二进制）仍然是安装完成', () => {
+    expect(jobOutcome(normalizeStatus({ ok: true, binary: null, installAvailable: true }))).toBe('done');
   });
 });

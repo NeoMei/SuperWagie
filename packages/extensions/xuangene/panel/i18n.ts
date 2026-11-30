@@ -60,8 +60,8 @@ const messages = {
   'upd.current': { 'zh-CN': '当前 {version}', en: 'Current {version}' },
   'upd.currentUnknown': { 'zh-CN': '当前版本未知', en: 'Current version unknown' },
   'upd.packageHint': {
-    'zh-CN': '由系统包管理器维护，请执行 sudo apt install --only-upgrade xuangene（RPM 系：sudo dnf upgrade xuangene）。',
-    en: 'Managed by the system package manager. Run sudo apt install --only-upgrade xuangene (RPM: sudo dnf upgrade xuangene).',
+    'zh-CN': '由系统包管理器维护，请用对应的包管理器升级。',
+    en: 'Managed by the system package manager. Upgrade it with that package manager.',
   },
   'upd.unknownHint': {
     'zh-CN': '无法判断安装来源，扩展不会覆盖它。',
@@ -74,7 +74,24 @@ const messages = {
   'upd.rowLatest': { 'zh-CN': '已是最新 {version}', en: 'Up to date ({version})' },
 
   'job.done': { 'zh-CN': '安装完成', en: 'Installed' },
+  'job.doneNotRunning': { 'zh-CN': '安装完成，daemon 未运行', en: 'Installed, but the daemon is not running' },
   'job.failed': { 'zh-CN': '安装失败：{reason}', en: 'Install failed: {reason}' },
+  'job.recoveryFailed': {
+    'zh-CN': '旧版本已还原，但 daemon 没能重新启动，可手动执行 xuangene daemon start。',
+    en: 'The previous version was restored, but the daemon did not start again. Run xuangene daemon start.',
+  },
+  'job.rollbackFailed': {
+    'zh-CN': '旧版本恢复失败，请重新安装。',
+    en: 'Could not restore the previous version. Reinstall it.',
+  },
+  'job.rollbackAndRecoveryFailed': {
+    'zh-CN': '旧版本可能未恢复，且 daemon 未启动；请重新安装。',
+    en: 'The previous version may not be restored and the daemon did not start. Reinstall.',
+  },
+  'job.recordNotWritten': {
+    'zh-CN': '已安装，但安装记录未写入；请重新安装以修复。',
+    en: 'Installed, but the install record was not written. Reinstall to repair it.',
+  },
   'job.downloaded': { 'zh-CN': '已下载 {done} / {total}', en: 'Downloaded {done} / {total}' },
   'job.downloadedPartial': { 'zh-CN': '已下载 {done}', en: 'Downloaded {done}' },
 
@@ -109,9 +126,9 @@ const messages = {
   'toast.checkLog': { 'zh-CN': '{message}，请查看 xuangene 日志', en: '{message}. See the xuangene log' },
 
   'err.cli-not-installed': { 'zh-CN': '未检测到璇玑 CLI。', en: 'No Xuangene CLI detected.' },
-  'err.release-unavailable': {
-    'zh-CN': '发布渠道尚未配置，无法自动升级，请手动安装。',
-    en: 'No release channel is configured. Install manually.',
+  'err.release-inconsistent': {
+    'zh-CN': '发布清单与渠道版本不一致，已拒绝安装。',
+    en: 'The manifest does not match the release version; refusing to install.',
   },
   'err.binary-not-runnable': {
     'zh-CN': '检测到璇玑 CLI，但它无法运行（可能被系统策略拦截）。',
@@ -130,7 +147,11 @@ const messages = {
     'zh-CN': '已安装，但没能启动 daemon。可手动执行 xuangene daemon start。',
     en: 'Installed, but the daemon did not start. Run xuangene daemon start when convenient.',
   },
-  'err.version-mismatch': {
+  'err.version-mismatch.install': {
+    'zh-CN': '安装包版本与清单不一致，已取消安装。',
+    en: 'The artifact does not match the version in the manifest; the install was cancelled.',
+  },
+  'err.version-mismatch.update': {
     'zh-CN': '发布清单与实际产物版本不一致，已回滚到原版本。',
     en: 'The release manifest and the artifact disagree; the previous version was restored.',
   },
@@ -187,7 +208,61 @@ const messages = {
 } as const;
 
 export type MessageKey = keyof typeof messages;
+
+/**
+ * Notes say "a second thing is also true". One of them is the whole message
+ * (the code it rides on is only a placeholder), the others are added to it.
+ */
+export type NoteCopy = { key: MessageKey; replacesReason: boolean };
+
+export const noteFor = (note: string | null | undefined): NoteCopy | null => {
+  if (note === 'daemon-recovery-failed') return { key: 'job.recoveryFailed', replacesReason: false };
+  // A failed rollback makes the code's own copy ("rolled back to the previous
+  // version") false, so these two stand alone.
+  if (note === 'rollback-failed') return { key: 'job.rollbackFailed', replacesReason: true };
+  if (note === 'rollback-and-recovery-failed') return { key: 'job.rollbackAndRecoveryFailed', replacesReason: true };
+  if (note === 'record-not-written') return { key: 'job.recordNotWritten', replacesReason: true };
+  return null;
+};
 export type PanelLocale = 'en' | 'zh-CN';
+export type PanelPhase = 'install' | 'update';
+
+/**
+ * Copy for the codes we explain; null means "the service message is all we have".
+ * The phase matters for the two codes whose meaning depends on what was being
+ * attempted: nothing was rolled back when there was nothing to roll back.
+ */
+export const errorKey = (code: string | null, phase: PanelPhase = 'update'): MessageKey | null => {
+  if (code === 'release-check-failed') {
+    return phase === 'install' ? 'err.release-check-failed.install' : 'err.release-check-failed.update';
+  }
+  if (code === 'version-mismatch') {
+    return phase === 'install' ? 'err.version-mismatch.install' : 'err.version-mismatch.update';
+  }
+  switch (code) {
+    case 'cli-not-installed': return 'err.cli-not-installed';
+    case 'release-inconsistent': return 'err.release-inconsistent';
+    case 'binary-not-runnable': return 'err.binary-not-runnable';
+    case 'daemon-timeout': return 'err.daemon-timeout';
+    case 'daemon-error': return 'err.daemon-error';
+    case 'daemon-probe-failed': return 'err.daemon-probe-failed';
+    case 'daemon-restart-failed': return 'err.daemon-restart-failed';
+    case 'log-unavailable': return 'err.log-unavailable';
+    case 'package-managed': return 'err.package-managed';
+    case 'checksums-incomplete': return 'err.checksums-incomplete';
+    case 'checksum-mismatch': return 'err.checksum-mismatch';
+    case 'binary-locked': return 'err.binary-locked';
+    case 'busy': return 'err.busy';
+    case 'unsupported-platform': return 'err.unsupported-platform';
+    case 'download-failed': return 'err.download-failed';
+    case 'insecure-source': return 'err.insecure-source';
+    case 'unknown-source': return 'err.unknown-source';
+    case 'cli-too-old': return 'err.cli-too-old';
+    case 'non-release-build': return 'err.non-release-build';
+    case 'job-interrupted': return 'err.job-interrupted';
+    default: return null;
+  }
+};
 
 let locale: PanelLocale = 'zh-CN';
 

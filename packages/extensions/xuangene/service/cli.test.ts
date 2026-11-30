@@ -35,14 +35,16 @@ describe('isCleanReleaseVersion', () => {
 });
 
 describe('buildCliEnv 信任边界', () => {
-  test('用户 XUANGENE_* 不进子进程，唯独显式 base 除外（读子进程真实 env）', async () => {
+  test('用户 XUANGENE_* 不进子进程；base 只来自显式参数（读子进程真实 env）', async () => {
     const env = buildCliEnv(
       { ...process.env, XUANGENE_ADMIN_TOKEN: 'leak-me', XUANGENE_KF_RELEASE_API_BASE: 'http://127.0.0.1:8080/x' },
       '/x/xuangene',
       'unknown',
+      'https://base.test/api',
     );
     expect(env.XUANGENE_ADMIN_TOKEN).toBeUndefined();
-    expect(env.XUANGENE_KF_RELEASE_API_BASE).toBe('http://127.0.0.1:8080/x');
+    // The environment is not a channel: the explicit argument wins, always.
+    expect(env.XUANGENE_KF_RELEASE_API_BASE).toBe('https://base.test/api');
 
     const run = await runProcess('node', ['-p', 'JSON.stringify(process.env)'], 8000, env);
     expect(run.code).toBe(0);
@@ -51,13 +53,8 @@ describe('buildCliEnv 信任边界', () => {
     expect(run.stdout).toContain('XUANGENE_KF_RELEASE_API_BASE');
   });
 
-  test('未设 env 时默认传 RELEASE_BASE，渠道由我们的常量决定', () => {
-    const env = buildCliEnv({ PATH: 'C:\\bin' }, '/x/xuangene', 'unknown');
+  test('生产调用点传的就是编进包的常量', () => {
+    const env = buildCliEnv({ PATH: 'C:\\bin' }, '/x/xuangene', 'unknown', RELEASE_BASE);
     expect(env.XUANGENE_KF_RELEASE_API_BASE).toBe(RELEASE_BASE);
-  });
-
-  test('设了 env 时用户值优先（联调覆盖）', () => {
-    const env = buildCliEnv({ XUANGENE_KF_RELEASE_API_BASE: 'http://127.0.0.1:8080/x' }, '/x/xuangene', 'unknown');
-    expect(env.XUANGENE_KF_RELEASE_API_BASE).toBe('http://127.0.0.1:8080/x');
   });
 });
