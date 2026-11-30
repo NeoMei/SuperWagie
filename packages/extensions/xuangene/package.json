@@ -1,0 +1,23 @@
+{
+  "name": "@openchamber/builtin-xuangene",
+  "version": "1.0.0",
+  "private": true,
+  "description": "璇玑工作台：本机璇玑 CLI 的状态、启停与升级。",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.5.0" },
+    "contributes": {
+      "panel": {
+        "id": "openchamber-builtin-xuangene",
+        "name": "璇玑工作台",
+        "icon": "panel/icon.svg",
+        "entry": "panel/index.html"
+      },
+      "service": {
+        "runtime": "host",
+        "entry": "service/main.mjs",
+        "permissions": { "exec": ["xuangene", "dpkg", "rpm"] }
+      }
+    }
+  }
+}

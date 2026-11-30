@@ -41,7 +41,9 @@ export const creationI18n = {
     "builtins.workbench.name": "Today",
     "builtins.workbench.page": "Workbench",
     "builtins.workbench.saveTask": "Save as task",
-    "builtins.creation.name": "Create"
+    "builtins.creation.name": "Create",
+    "builtins.xuangene.name": "Xuangene",
+    "builtins.xuangene.page": "Xuangene Workbench"
   },
   "zh-CN": {
     "creation.workLabel": "作品",
@@ -84,6 +86,8 @@ export const creationI18n = {
     "builtins.workbench.name": "今日",
     "builtins.workbench.page": "工作台",
     "builtins.workbench.saveTask": "存为任务",
-    "builtins.creation.name": "创作"
+    "builtins.creation.name": "创作",
+    "builtins.xuangene.name": "璇玑工作台",
+    "builtins.xuangene.page": "璇玑工作台"
   }
 } as const;

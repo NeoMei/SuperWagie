@@ -1,0 +1,205 @@
+/** Panel copy lives inside the guest iframe; host ready events pick the language. */
+const messages = {
+  'title': { 'zh-CN': '璇玑工作台', en: 'Xuangene Workbench' },
+  'footer': { 'zh-CN': '本扩展会在本机执行 xuangene 命令。', en: 'This extension runs xuangene commands on this machine.' },
+
+  'kind.running': { 'zh-CN': '运行中', en: 'Running' },
+  'kind.stopped': { 'zh-CN': '已停止', en: 'Stopped' },
+  'kind.notInstalled': { 'zh-CN': '未安装', en: 'Not installed' },
+  'kind.unresponsive': { 'zh-CN': '无响应', en: 'Unresponsive' },
+  'kind.error': { 'zh-CN': '出错', en: 'Error' },
+
+  'phase.download': { 'zh-CN': '正在下载', en: 'Downloading' },
+  'phase.verify': { 'zh-CN': '正在校验', en: 'Verifying' },
+  'phase.extract': { 'zh-CN': '正在解压', en: 'Extracting' },
+  'phase.place': { 'zh-CN': '正在替换', en: 'Replacing' },
+  'phase.start': { 'zh-CN': '正在启动', en: 'Starting' },
+  'phase.working': { 'zh-CN': '正在处理', en: 'Working' },
+
+  'action.install': { 'zh-CN': '一键安装', en: 'Install' },
+  'action.restart': { 'zh-CN': '重启', en: 'Restart' },
+  'action.stop': { 'zh-CN': '停止', en: 'Stop' },
+  'action.stopConfirm': { 'zh-CN': '确认停止？', en: 'Stop anyway?' },
+  'action.start': { 'zh-CN': '启动', en: 'Start' },
+  'action.logs': { 'zh-CN': '日志', en: 'Log' },
+  'action.logsHide': { 'zh-CN': '收起日志', en: 'Hide log' },
+  'action.check': { 'zh-CN': '检查', en: 'Check' },
+  'action.checking': { 'zh-CN': '检查中', en: 'Checking' },
+  'action.retry': { 'zh-CN': '重试', en: 'Retry' },
+  'action.update': { 'zh-CN': '更新到 {version}', en: 'Update to {version}' },
+  'action.autostart': { 'zh-CN': '开机自启', en: 'Start at login' },
+
+  'card.noCli': { 'zh-CN': '这台电脑上没有璇玑 CLI', en: 'No Xuangene CLI on this machine' },
+  'card.probing': { 'zh-CN': '正在检查发布渠道…', en: 'Checking the release channel…' },
+  'card.installUnavailable': {
+    'zh-CN': '自动安装暂不可用（发布渠道未响应）。请按璇玑官方文档手动安装 CLI，装好后回到本面板；渠道恢复后这里会自动出现安装按钮。',
+    en: 'Automatic install is unavailable: the release channel did not answer. Install the CLI manually following the Xuangene documentation, then reopen this panel. The install button returns by itself once the channel is back.',
+  },
+  'card.connected': { 'zh-CN': '启动 · 已连接', en: 'started · connected' },
+  'card.installed': { 'zh-CN': '已安装 {version}', en: 'Installed {version}' },
+  'card.runningVersion': { 'zh-CN': '运行 {version}', en: 'Running {version}' },
+  'card.using': { 'zh-CN': '当前使用：{path}（{managedBy}）', en: 'In use: {path} ({managedBy})' },
+  'card.versionDrift': {
+    'zh-CN': '运行的 {running}，磁盘上是 {disk}，重启后生效',
+    en: 'Running {running}, on disk {disk}; a restart applies it',
+  },
+  'card.archDrift': {
+    'zh-CN': '当前 CLI 是 {binary}，犇马运行在 {host} 下',
+    en: 'The CLI is {binary}; the app runs as {host}',
+  },
+  'card.stoppedHint': {
+    'zh-CN': '任务不会被接收，工作流会卡在这一步',
+    en: 'Tasks are not accepted; workflows stop at this step',
+  },
+  'card.stopWarning': {
+    'zh-CN': '停止会中断这台机器上正在运行的任务。',
+    en: 'Stopping interrupts tasks running on this machine.',
+  },
+
+  'upd.available': { 'zh-CN': '可更新到 {version}', en: 'Update available: {version}' },
+  'upd.current': { 'zh-CN': '当前 {version}', en: 'Current {version}' },
+  'upd.currentUnknown': { 'zh-CN': '当前版本未知', en: 'Current version unknown' },
+  'upd.packageHint': {
+    'zh-CN': '由系统包管理器维护，请执行 sudo apt install --only-upgrade xuangene（RPM 系：sudo dnf upgrade xuangene）。',
+    en: 'Managed by the system package manager. Run sudo apt install --only-upgrade xuangene (RPM: sudo dnf upgrade xuangene).',
+  },
+  'upd.unknownHint': {
+    'zh-CN': '无法判断安装来源，扩展不会覆盖它。',
+    en: 'The install source is unknown; the extension will not overwrite it.',
+  },
+  'upd.rowTitle': { 'zh-CN': '版本更新', en: 'Updates' },
+  'upd.rowIdle': { 'zh-CN': '检查是否有新版本', en: 'Check for a new version' },
+  'upd.rowChecking': { 'zh-CN': '正在检查…', en: 'Checking…' },
+  'upd.rowFailed': { 'zh-CN': '上次检查没有通过', en: 'The last check failed' },
+  'upd.rowLatest': { 'zh-CN': '已是最新 {version}', en: 'Up to date ({version})' },
+
+  'job.done': { 'zh-CN': '安装完成', en: 'Installed' },
+  'job.failed': { 'zh-CN': '安装失败：{reason}', en: 'Install failed: {reason}' },
+  'job.downloaded': { 'zh-CN': '已下载 {done} / {total}', en: 'Downloaded {done} / {total}' },
+  'job.downloadedPartial': { 'zh-CN': '已下载 {done}', en: 'Downloaded {done}' },
+
+  'cfg.title': { 'zh-CN': '开机自启', en: 'Start at login' },
+  'cfg.enabled': { 'zh-CN': '登录系统后自动启动璇玑 daemon', en: 'Starts the Xuangene daemon after you log in' },
+  'cfg.disabled': { 'zh-CN': '登录系统后不会自动启动', en: 'Does not start after you log in' },
+  'cfg.cliUnsupported': { 'zh-CN': '当前 CLI 不支持开机自启', en: 'This CLI cannot start at login' },
+  'cfg.unsupported': { 'zh-CN': '本机没有可用的开机自启机制', en: 'This machine has no way to start at login' },
+  'cfg.unknown': { 'zh-CN': '无法读取当前设置', en: 'Could not read the current setting' },
+  'cfg.cliUnsupportedShort': { 'zh-CN': '当前 CLI 不支持', en: 'Unsupported by this CLI' },
+  'cfg.unsupportedShort': { 'zh-CN': '本机不支持', en: 'Not supported here' },
+  'cfg.unknownShort': { 'zh-CN': '无法读取', en: 'Unknown' },
+  'cfg.toastOn': { 'zh-CN': '已开启开机自启', en: 'Start at login enabled' },
+  'cfg.toastOff': { 'zh-CN': '已关闭开机自启', en: 'Start at login disabled' },
+  'cfg.toastFailed': { 'zh-CN': '设置开机自启失败', en: 'Could not change the login setting' },
+
+  'cold.title': { 'zh-CN': '正在启动本地服务…', en: 'Starting the local service…' },
+  'cold.body': {
+    'zh-CN': '首次打开面板要拉起一个本地进程，通常几秒内完成。',
+    en: 'The first open starts a local process; it usually takes a few seconds.',
+  },
+
+  'toast.stopped': { 'zh-CN': '已停止', en: 'Stopped' },
+  'toast.stopFailed': { 'zh-CN': '停止失败', en: 'Could not stop' },
+  'toast.restarted': { 'zh-CN': '已重启', en: 'Restarted' },
+  'toast.restartFailed': { 'zh-CN': '重启失败', en: 'Could not restart' },
+  'toast.startRequested': { 'zh-CN': '已发起启动', en: 'Start requested' },
+  'toast.startFailed': { 'zh-CN': '启动失败', en: 'Could not start' },
+  'toast.noLog': { 'zh-CN': '没有找到 daemon 日志', en: 'No daemon log found' },
+  'toast.serviceDown': { 'zh-CN': '本地服务不可用，请稍后重试', en: 'The local service is unavailable. Try again shortly.' },
+  'toast.withDetail': { 'zh-CN': '{message}：{detail}', en: '{message}: {detail}' },
+  'toast.checkLog': { 'zh-CN': '{message}，请查看 xuangene 日志', en: '{message}. See the xuangene log' },
+
+  'err.cli-not-installed': { 'zh-CN': '未检测到璇玑 CLI。', en: 'No Xuangene CLI detected.' },
+  'err.release-unavailable': {
+    'zh-CN': '发布渠道尚未配置，无法自动升级，请手动安装。',
+    en: 'No release channel is configured. Install manually.',
+  },
+  'err.binary-not-runnable': {
+    'zh-CN': '检测到璇玑 CLI，但它无法运行（可能被系统策略拦截）。',
+    en: 'A Xuangene CLI was found but cannot run (system policy may be blocking it).',
+  },
+  'err.daemon-timeout': {
+    'zh-CN': '璇玑 daemon 无响应：3 秒内没有返回状态。',
+    en: 'The Xuangene daemon did not answer within 3 seconds.',
+  },
+  'err.daemon-error': { 'zh-CN': '璇玑 daemon 命令执行失败。', en: 'The Xuangene daemon command failed.' },
+  'err.daemon-probe-failed': {
+    'zh-CN': '璇玑 daemon 状态探测失败：CLI 能运行，但读不到 daemon 状态。',
+    en: 'The CLI runs, but its daemon status could not be read.',
+  },
+  'err.daemon-restart-failed': {
+    'zh-CN': '已安装，但没能启动 daemon。可手动执行 xuangene daemon start。',
+    en: 'Installed, but the daemon did not start. Run xuangene daemon start when convenient.',
+  },
+  'err.version-mismatch': {
+    'zh-CN': '发布清单与实际产物版本不一致，已回滚到原版本。',
+    en: 'The release manifest and the artifact disagree; the previous version was restored.',
+  },
+  'err.log-unavailable': { 'zh-CN': '没有找到 daemon 日志。', en: 'No daemon log found.' },
+  'err.package-managed': {
+    'zh-CN': '这个 xuangene 由系统包管理器维护，扩展不能覆盖它。',
+    en: 'This xuangene is managed by the system package manager; the extension will not overwrite it.',
+  },
+  'err.checksums-incomplete': {
+    'zh-CN': '发布元数据缺少校验和，扩展拒绝安装。',
+    en: 'The release metadata has no checksum; refusing to install.',
+  },
+  'err.checksum-mismatch': {
+    'zh-CN': '下载内容与校验和不一致，已放弃，原版本未改动。',
+    en: 'The download did not match its checksum. Nothing was changed.',
+  },
+  'err.binary-locked': {
+    'zh-CN': '文件被占用，替换失败。请先停止 daemon。',
+    en: 'The file is in use. Stop the daemon first.',
+  },
+  'err.busy': { 'zh-CN': '另一个安装作业还在运行，请等它结束。', en: 'Another install is already running.' },
+  'err.unsupported-platform': {
+    'zh-CN': '发布渠道里没有本平台的产物。',
+    en: 'The channel has no build for this platform.',
+  },
+  'err.download-failed': {
+    'zh-CN': '下载失败：网络或代理不可用。',
+    en: 'The download failed: network or proxy unavailable.',
+  },
+  'err.insecure-source': {
+    'zh-CN': '发布源不是 https（回环地址除外），扩展拒绝下载。',
+    en: 'The source is not https (loopback excepted); refusing to download.',
+  },
+  'err.unknown-source': {
+    'zh-CN': '检测到 xuangene，但无法判断安装来源，扩展不会覆盖它。',
+    en: 'A xuangene was found but its source is unknown; the extension will not overwrite it.',
+  },
+  'err.release-check-failed.install': {
+    'zh-CN': '发布渠道暂不可用，请稍后重试或手动安装。',
+    en: 'The release channel is unavailable. Try again later or install manually.',
+  },
+  'err.release-check-failed.update': {
+    'zh-CN': '检查更新失败：发布渠道不可达，或 CLI 不支持该命令。',
+    en: 'The update check failed: the channel is unreachable, or the CLI lacks the command.',
+  },
+  'err.cli-too-old': { 'zh-CN': '当前 CLI 版本过旧，请手动升级。', en: 'This CLI is too old; upgrade it manually.' },
+  'err.non-release-build': {
+    'zh-CN': '当前 CLI 是非发布构建（dev），扩展不会自动覆盖，请手动安装发布版。',
+    en: 'This CLI is a non-release (dev) build; the extension will not overwrite it. Install a release build manually.',
+  },
+  'err.job-interrupted': { 'zh-CN': '安装被中断，请重试。', en: 'The install was interrupted. Try again.' },
+  'err.code': { 'zh-CN': '璇玑返回错误：{code}', en: 'Xuangene returned an error: {code}' },
+  'err.unknown': { 'zh-CN': '璇玑状态未知。', en: 'Xuangene status unknown.' },
+} as const;
+
+export type MessageKey = keyof typeof messages;
+export type PanelLocale = 'en' | 'zh-CN';
+
+let locale: PanelLocale = 'zh-CN';
+
+/** Returns true when the language actually changed, so callers only re-render then. */
+export const setPanelLocale = (value: string): boolean => {
+  const next: PanelLocale = value.toLowerCase().startsWith('en') ? 'en' : 'zh-CN';
+  if (next === locale) return false;
+  locale = next;
+  return true;
+};
+
+export const panelLocale = (): PanelLocale => locale;
+
+export const t = (key: MessageKey, values: { [name: string]: string | number } = {}): string =>
+  messages[key][locale].replace(/\{(\w+)\}/g, (placeholder: string, name: string) => String(values[name] ?? placeholder));
