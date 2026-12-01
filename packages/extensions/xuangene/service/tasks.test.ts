@@ -1,0 +1,119 @@
+import { describe, expect, test } from 'bun:test';
+
+import type { RunResult } from './cli.ts';
+import { interpretRun, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs } from './tasks.ts';
+import type { JsonRow } from '../shared/json.ts';
+
+const run = (overrides: Partial<RunResult> = {}): RunResult => ({
+  code: 0,
+  stdout: '',
+  stderr: '',
+  timedOut: false,
+  ...overrides,
+});
+
+const conflictBody = (taskStatus: string, holder?: string): string => {
+  const body: JsonRow = { error: '就这一步没做成', code: 'conflict', taskStatus };
+  if (holder !== undefined) body.holder = { daemonId: 'd_1', daemonName: holder, sessionId: 'ses_9' };
+  return JSON.stringify(body);
+};
+
+describe('interpretRun', () => {
+  test('stdout 能 parse 就是成功，原样透传', () => {
+    expect(interpretRun(run({ stdout: '{"daemon":{"id":"d_1"},"pending":[]}' })))
+      .toEqual({ ok: true, payload: { daemon: { id: 'd_1' }, pending: [] } });
+  });
+
+  test('exit 0 但 stdout 为空：当失败（坏输出，不是旧版）', () => {
+    expect(interpretRun(run({ code: 0, stdout: '  ' })))
+      .toEqual({ ok: false, code: 'bad-output', message: 'task command returned no JSON' });
+  });
+
+  test('stderr 不是 JSON：判 CLI 太旧', () => {
+    expect(interpretRun(run({ code: 1, stderr: 'Error: unknown command "task" for "xuangene"\n' })))
+      .toEqual({ ok: false, code: 'cli-too-old', message: 'task commands are unavailable' });
+  });
+
+  test('exit 4 就是 daemon 未就绪，即使 stderr 不可读', () => {
+    expect(interpretRun(run({ code: 4, stderr: 'dial tcp: refused\n' })))
+      .toEqual({ ok: false, code: 'daemon-unavailable', message: 'daemon is not ready' });
+  });
+
+  test('exit 4 时 JSON 里的说明优先于默认文案', () => {
+    const stderr = JSON.stringify({ error: '本机 daemon 还没启动', code: 'daemon-unavailable' });
+    expect(interpretRun(run({ code: 4, stderr })))
+      .toEqual({ ok: false, code: 'daemon-unavailable', message: '本机 daemon 还没启动' });
+  });
+
+  test('其它 code 原样透传，只带 error 文案', () => {
+    const stderr = JSON.stringify({ error: '任务不存在', code: 'server' });
+    expect(interpretRun(run({ code: 5, stderr })))
+      .toEqual({ ok: false, code: 'server', message: '任务不存在' });
+  });
+
+  test('conflict 带 taskStatus 与 holder', () => {
+    expect(interpretRun(run({ code: 3, stderr: conflictBody('claimed', '构建机-01') }))).toEqual({
+      ok: false,
+      code: 'conflict',
+      message: '就这一步没做成',
+      conflict: {
+        taskStatus: 'claimed',
+        holder: { daemonId: 'd_1', daemonName: '构建机-01', sessionId: 'ses_9' },
+      },
+    });
+  });
+
+  test('conflict 的五个 taskStatus 都原样带出；没有 holder 时是 null', () => {
+    for (const status of ['pending', 'claimed', 'running', 'completed', 'stopped']) {
+      const reply = interpretRun(run({ code: 3, stderr: conflictBody(status) }));
+      expect(reply.ok).toBe(false);
+      if (reply.ok) throw new Error('expected failure');
+      expect(reply.code).toBe('conflict');
+      expect(reply.conflict?.taskStatus).toBe(status);
+      expect(reply.conflict?.holder).toBeNull();
+    }
+  });
+
+  test('非 conflict 的失败不带 conflict 键', () => {
+    const reply = interpretRun(run({ code: 2, stderr: JSON.stringify({ error: '用法错误', code: 'usage' }) }));
+    expect(reply).toEqual({ ok: false, code: 'usage', message: '用法错误' });
+  });
+
+  test('超时单独一个 code，不冒充业务错误', () => {
+    expect(interpretRun(run({ code: -1, stdout: '', timedOut: true })))
+      .toEqual({ ok: false, code: 'cli-timeout', message: 'task command timed out' });
+  });
+});
+
+describe('task argv', () => {
+  test('list / show / claim', () => {
+    expect(taskListArgs()).toEqual(['task', 'list']);
+    expect(taskShowArgs('tsk_01', 0)).toEqual(['task', 'show', 'tsk_01', '--max-chars', '0']);
+    expect(taskClaimArgs('tsk_01')).toEqual(['task', 'claim', 'tsk_01']);
+  });
+
+  test('bind：目录、送达标记、换绑', () => {
+    expect(taskBindArgs({
+      taskId: 'tsk_01', session: 'ses_9', directory: ' D:\\work\\order center ', promptDispatched: true,
+    })).toEqual([
+      'task', 'bind', 'tsk_01', '--session', 'ses_9',
+      '--dir', 'D:\\work\\order center', '--prompt-dispatched=true',
+    ]);
+    expect(taskBindArgs({
+      taskId: 'tsk_01', session: 'ses_9', directory: 'D:\\x', promptDispatched: false, rebind: true,
+    })).toEqual([
+      'task', 'bind', 'tsk_01', '--session', 'ses_9',
+      '--dir', 'D:\\x', '--prompt-dispatched=false', '--rebind',
+    ]);
+  });
+
+  test('释放只有一种形状：--session= 一个参数，不带 dir', () => {
+    expect(taskBindArgs({ taskId: 'tsk_01', session: '', directory: 'D:\\x', promptDispatched: true }))
+      .toEqual(['task', 'bind', 'tsk_01', '--session=']);
+  });
+
+  test('带会话却没有目录：本地就拒，不猜一个目录', () => {
+    expect(taskBindArgs({ taskId: 'tsk_01', session: 'ses_9', directory: '  ' })).toBeNull();
+    expect(taskBindArgs({ taskId: 'tsk_01', session: 'ses_9' })).toBeNull();
+  });
+});

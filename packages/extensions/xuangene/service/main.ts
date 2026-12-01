@@ -4,7 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { jsonRow, jsonText, parseJson, type JsonValue } from '../shared/json.ts';
+import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
 import { extractRootEntry } from './archive.ts';
 import { createChannelProbe } from './channel.ts';
 import {
@@ -20,6 +20,10 @@ import {
   composeStatus, isCapabilityMissing, normalizeAutostart, probeVersion, stderrTail, upgradeGate,
   type JobPhaseView, type StatusView,
 } from './status.ts';
+import {
+  interpretRun, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs,
+  type BindRequest, type TaskReply,
+} from './tasks.ts';
 
 // Windows refuses to rename a directory that some process uses as its cwd, and
 // the host spawns services with cwd = package directory. Leaving it keeps the
@@ -42,6 +46,10 @@ const DAEMON_TIMEOUT_MS = 15_000;
 const AUTOSTART_TIMEOUT_MS = 15_000;
 const RELEASE_TIMEOUT_MS = 10_000;
 const VERSION_TIMEOUT_MS = 3_000;
+// Below the guest's 20s request budget, so a hung CLI comes back as a timeout
+// reply instead of a transport failure the panel cannot explain.
+const TASK_TIMEOUT_MS = 15_000;
+const BODY_MAX_BYTES = 64 * 1024;
 
 const json = (res: http.ServerResponse, status: number, body: JsonValue): void => {
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -454,6 +462,38 @@ const readLogTail = async (): Promise<string | null> => {
   return second ? second.text : null;
 };
 
+// ---- tasks: argv and exit codes are translated in tasks.ts; this only wraps
+// the binary lookup and the HTTP body.
+
+const taskCall = async (args: string[]): Promise<TaskReply> => {
+  const binary = resolveBinary();
+  if (!binary) return { ok: false, code: 'cli-not-installed', message: 'no xuangene binary to run task commands' };
+  return interpretRun(await runCli(binary, args, TASK_TIMEOUT_MS, await managedByOf(binary)));
+};
+
+/** Absent means the CLI default; an explicit 0 means "send the whole text". */
+const maxCharsOf = (url: URL): number => {
+  const raw = url.searchParams.get('maxChars');
+  if (raw === null) return 2000;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? Math.min(value, 200_000) : 2000;
+};
+
+const readBody = async (req: http.IncomingMessage): Promise<JsonRow | null> => {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of req) {
+    // SAFETY: an IncomingMessage without setEncoding yields Buffers.
+    const buffer = chunk as Buffer;
+    bytes += buffer.length;
+    if (bytes > BODY_MAX_BYTES) return null;
+    chunks.push(buffer);
+  }
+  return jsonRow(parseJson(Buffer.concat(chunks).toString('utf8')));
+};
+
+const taskIdOf = (body: JsonRow | null): string => jsonText(body?.taskId)?.trim() ?? '';
+
 const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
   if (req.headers.authorization !== `Bearer ${token}`) {
     json(res, 401, { ok: false, code: 'unauthorized' });
@@ -489,6 +529,45 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
 
   if (route === 'GET /release/check') { json(res, 200, await releaseCheck()); return; }
   if (route === 'GET /release/manifest') { json(res, 200, await releaseCall('--manifest')); return; }
+
+  if (route === 'GET /tasks') { json(res, 200, await taskCall(taskListArgs())); return; }
+
+  if (route === 'GET /task/show') {
+    const taskId = (url.searchParams.get('taskId') ?? '').trim();
+    if (!taskId) { json(res, 400, { ok: false, code: 'usage', message: 'taskId is required' }); return; }
+    json(res, 200, await taskCall(taskShowArgs(taskId, maxCharsOf(url))));
+    return;
+  }
+
+  if (route === 'POST /task/claim') {
+    const taskId = taskIdOf(await readBody(req));
+    if (!taskId) { json(res, 400, { ok: false, code: 'usage', message: 'taskId is required' }); return; }
+    json(res, 200, await taskCall(taskClaimArgs(taskId)));
+    return;
+  }
+
+  if (route === 'POST /task/bind') {
+    const body = await readBody(req);
+    const taskId = taskIdOf(body);
+    if (!taskId) { json(res, 400, { ok: false, code: 'usage', message: 'taskId is required' }); return; }
+    const session = jsonText(body?.session);
+    if (session === null) { json(res, 400, { ok: false, code: 'usage', message: 'session is required' }); return; }
+    const request: BindRequest = {
+      taskId,
+      session,
+      promptDispatched: body?.promptDispatched === true,
+      rebind: body?.rebind === true,
+    };
+    const directory = jsonText(body?.directory);
+    if (directory !== null) request.directory = directory;
+    const args = taskBindArgs(request);
+    if (!args) {
+      json(res, 400, { ok: false, code: 'usage', message: 'directory is required with a session' });
+      return;
+    }
+    json(res, 200, await taskCall(args));
+    return;
+  }
 
   if (route === 'POST /install' || route === 'POST /update') {
     const started = await startInstall(route === 'POST /install' ? 'install' : 'update');

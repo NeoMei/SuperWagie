@@ -165,6 +165,18 @@ const messages = {
     en: 'The node is bound, but the server does not list this machine.',
   },
   'tasks.unknown': { 'zh-CN': '任务状态未知', en: 'Task status unknown.' },
+  'tasks.errorOld': {
+    'zh-CN': 'xuangene 版本太旧，任务命令用不了，请先升级',
+    en: 'xuangene is too old for task commands; update it first.',
+  },
+  'tasks.errorDaemon': {
+    'zh-CN': 'daemon 还没启动，先启动 daemon 再看任务',
+    en: 'The daemon is not running; start it to see tasks.',
+  },
+  'tasks.errorLoad': {
+    'zh-CN': '任务列表没读到，稍后会自动重试',
+    en: 'Could not read the task list; retrying shortly.',
+  },
 
   'time.now': { 'zh-CN': '刚刚', en: 'just now' },
   'time.minutes': { 'zh-CN': '{n} 分钟前', en: '{n} min ago' },

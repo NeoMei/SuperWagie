@@ -9,12 +9,13 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  agoFrom, groupByDirectory, recentCompleted, runningRows, taskAvailability, taskTitle,
+  agoFrom, groupByDirectory, normalizeTaskList, recentCompleted, runningRows, taskAvailability, taskTitle,
   type RunningKind, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
 import {
-  attachmentPreview, beginHandoff, canCancel, conflictCopy, detailFailed, detailLoaded, formatSize,
-  normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, runHandoff, submitBlock, taskStatusFrom,
+  attachmentPreview, beginHandoff, canCancel, conflictCopy, detailFailed, detailLoaded, failuresToClear,
+  formatSize, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, runHandoff, submitBlock,
+  taskStatusFrom,
   type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView,
 } from './handoff.ts';
 
@@ -237,6 +238,14 @@ let handoffChoice: HandoffChoice = { directory: '', directoryStatus: 'unknown', 
 let projects: GuestProject[] = [];
 let projectsLoaded = false;
 let submitting = false;
+// Every task read spawns the CLI, so the fast poll must not drive one per tick.
+const TASKS_TTL_MS = 5_000;
+let lastTasks = 0;
+let tasksInflight = false;
+/** Last `/tasks` failure code, null when the last read worked. */
+let tasksCode: string | null = null;
+/** Tasks whose device-stored failure has been looked up in this panel session. */
+const failureChecks = new Set<string>();
 
 const toast = (message: string, kind: 'info' | 'success' | 'error' = 'info'): void => {
   void host.toast({ kind, message }).catch(() => {});
@@ -246,6 +255,62 @@ const requestJson = async (method: 'GET' | 'POST', path: string): Promise<JsonRo
   const result = await host.serviceRequest({ method, path });
   const parsed: JsonValue | null = result.body ? parseJson(result.body) : null;
   return jsonRow(parsed) ?? {};
+};
+
+/** The stairs are already on screen: start is above, install/update in the version card. */
+const tasksProblem = (): string | null => {
+  if (tasksCode === null) return null;
+  if (tasksCode === 'cli-too-old') return t('tasks.errorOld');
+  if (tasksCode === 'daemon-unavailable') return t('tasks.errorDaemon');
+  // A missing binary is the status card's story, not a second copy of it.
+  if (tasksCode === 'cli-not-installed') return null;
+  return t('tasks.errorLoad');
+};
+
+/**
+ * A failure record survives a panel reload, but memory starts empty; without
+ * this the claimed row would offer a fresh handoff and create a second session.
+ */
+const hydrateFailures = (view: TaskBuckets): void => {
+  for (const task of [...view.claimed, ...view.running]) {
+    if (failureChecks.has(task.taskId)) continue;
+    failureChecks.add(task.taskId);
+    void failureStore.read(task.taskId).then((stored) => {
+      if (!stored || failuresById.has(task.taskId)) return;
+      failuresById.set(task.taskId, stored);
+      render();
+    });
+  }
+};
+
+const loadTasks = async (): Promise<void> => {
+  if (tasksInflight) return;
+  tasksInflight = true;
+  lastTasks = Date.now();
+  try {
+    const payload = await requestJson('GET', '/tasks');
+    if (payload.ok === false) {
+      tasksCode = jsonText(payload.code) ?? 'task-list-failed';
+      return;
+    }
+    tasksCode = null;
+    const view = normalizeTaskList(payload);
+    taskState.list = view;
+    hydrateFailures(view);
+    // Back in pending means somebody else's now; our old reason is stale.
+    for (const taskId of failuresToClear(view.pending, failuresById)) void handoffEffects.clearFailure(taskId);
+  } catch {
+    tasksCode = 'service-unavailable';
+  } finally {
+    tasksInflight = false;
+    render();
+  }
+};
+
+/** A handoff just changed a row; do not wait out the task TTL for it. */
+const refreshWithTasks = (): void => {
+  lastTasks = 0;
+  void refresh();
 };
 
 const schedule = (): void => {
@@ -297,6 +362,7 @@ const refresh = async (): Promise<void> => {
     schedule();
   }
   if (status?.binary && !logsChecked) void loadLogs(false);
+  if (status?.binary && Date.now() - lastTasks > TASKS_TTL_MS) void loadTasks();
   if (status?.binary && (update === null || Date.now() - lastCheck > CHECK_TTL_MS)) void checkUpdate();
 };
 
@@ -937,7 +1003,7 @@ const closeHandoff = (): void => {
   handoff = null;
   render();
   // schedule() stops while a dialog is open; refresh restarts the poll loop.
-  void refresh();
+  refreshWithTasks();
 };
 
 const submitHandoff = async (): Promise<void> => {
@@ -953,7 +1019,7 @@ const submitHandoff = async (): Promise<void> => {
     if (outcome.ok) {
       handoff = null;
       toast(t('handoff.done'), 'success');
-      void refresh();
+      refreshWithTasks();
       return;
     }
     if (handoff?.taskId === current.taskId) handoff = { ...handoff, phase: 'failed', error: outcome.error };
@@ -976,7 +1042,7 @@ const retryConfirm = async (task: TaskItem, sessionId: string | null): Promise<v
   toast(ok ? t('handoff.retryOk') : t('handoff.retryFailed'), ok ? 'success' : 'error');
   if (ok) {
     render();
-    void refresh();
+    refreshWithTasks();
   }
 };
 
@@ -985,7 +1051,7 @@ const returnTask = async (task: TaskItem): Promise<void> => {
   toast(ok ? t('tasks.action.returned') : t('tasks.action.returnFailed'), ok ? 'success' : 'error');
   if (ok) {
     render();
-    void refresh();
+    refreshWithTasks();
   }
 };
 
@@ -1147,6 +1213,8 @@ const render = (): void => {
     panel.append(coldStartCard());
   } else if (status) {
     panel.append(statusCard(status));
+    const problem = tasksProblem();
+    if (problem) panel.append(el('div', 'error', problem));
     if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, taskHandlers));
     if (status.binary) {
       panel.append(job?.state === 'running' ? progressCard() : versionCard(status));
