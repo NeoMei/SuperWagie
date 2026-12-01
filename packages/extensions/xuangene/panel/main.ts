@@ -10,7 +10,7 @@ import {
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
   agoFrom, groupByDirectory, issueRef, normalizeTaskList, promptNotDispatched, recentCompleted, runningRows,
-  shortenPath, taskAvailability, taskData, taskTitle,
+  shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
 import {
@@ -772,7 +772,7 @@ const taskRow = (
 ): HTMLElement => {
   const row = el('div', 'it');
   const top = el('div', 't');
-  top.append(el('b', '', taskTitle(task)));
+  top.append(el('b', '', taskRowTitle(task)));
   if (tag) top.append(el('span', 'tag', tag));
   row.append(top);
   if (meta) row.append(el('div', 'm', meta));

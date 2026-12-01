@@ -11,6 +11,7 @@ import {
   shortenPath,
   taskAvailability,
   taskTitle,
+  taskRowTitle,
   type TaskBuckets,
   type TaskItem,
 } from './tasks.ts';
@@ -223,6 +224,12 @@ describe('taskTitle', () => {
     expect(taskTitle(item({ issueTitle: '订单导出' }))).toBe('订单导出');
     expect(taskTitle(item({ issueTitle: '', issueNumber: '1284' }))).toBe('#1284');
     expect(taskTitle(item({ issueTitle: '', issueNumber: null, taskId: 'tsk_01' }))).toBe('tsk_01');
+  });
+
+  test('行标题带 issue 号；没有号时原样，不重复标题', () => {
+    expect(taskRowTitle(item({ issueTitle: '订单导出', issueNumber: '62' }))).toBe('#62 订单导出');
+    expect(taskRowTitle(item({ issueTitle: '订单导出', issueNumber: null }))).toBe('订单导出');
+    expect(taskRowTitle(item({ issueTitle: '', issueNumber: null, taskId: 'tsk_01' }))).toBe('tsk_01');
   });
 });
 
