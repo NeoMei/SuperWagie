@@ -64,6 +64,13 @@ everything it reads is the CLI's own JSON output (`daemon status --output json`,
 it. There is no environment variable and no test-only entry point: the channel
 has exactly one source.
 
+Outside the CLI, the panel keeps only task handoff failure reasons. They live in
+the guest's device storage, keyed `fail:<taskId>`, because that store survives a
+panel reload and belongs to the panel; the extension service never reads or
+writes them (the host strips `OPENCHAMBER_DATA_DIR` from a service's
+environment, so it cannot own a state file). A host without device storage
+keeps them in memory for that panel session.
+
 The daemon probe
 does not read `HOME` and ignores `XUANGENE_DAEMON_PORT` outside a task-identity
 context, so a stop it issues really reaches the daemon the user is running:
