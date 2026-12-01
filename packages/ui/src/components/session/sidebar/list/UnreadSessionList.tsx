@@ -22,7 +22,6 @@ function useUnreadSessions() {
 export function UnreadSessionBell({ open, onToggle, className }: { open: boolean; onToggle: () => void; className: string }) {
   const { t } = useI18n();
   const count = useUnreadSessions().length;
-  if (!count && !open) return null;
   return (
     <Tooltip>
       <TooltipTrigger asChild>

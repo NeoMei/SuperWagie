@@ -267,7 +267,9 @@ membership semantics (`sameMultiRunIdentity`, including the run title) so
 metadata-only changes update rows. See `lib/multirun/DOCUMENTATION.md`.
 
 The full web and desktop sidebar can switch from the project tree to unread
-sessions using the bell next to Search. The list and its count use the Dock's
+sessions using the bell next to Search. The bell stays visible when the list
+is empty and appears pressed while the list is open. Its badge shows only
+positive counts. The list and its count use the Dock's
 global unread-root rule, including sessions outside registered project rows.
 Opening the list leaves read marks alone. Opening a row takes its directory
 from the session and records the view through ordinary chat navigation.
