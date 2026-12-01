@@ -55,6 +55,7 @@ describe('setPanelLocale', () => {
     expect(t('tasks.createFailedReason', { reason: 'R' })).toBe('建会话失败，也没能放回：R');
     expect(t('tasks.recent30')).toBe('最近 30 天');
     expect(t('tasks.recent30Short')).toBe('30 天');
+    expect(t('tasks.openSessionFailed')).toBe('会话没打开，稍后再试');
     expect(t('handoff.taskGone')).toBe('这个任务已经不在当前机器上了，刷新一下');
     expect(t('handoff.conflictStopped')).toBe('工作流已停止，这个任务不用再接手了');
     expect(t('handoff.conflictRunning')).toContain('运行中');

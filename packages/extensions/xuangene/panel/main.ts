@@ -1251,7 +1251,10 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
 const taskHandlers = {
   'open-session': (_task: TaskItem, sessionId: string | null) => {
     if (!sessionId) return;
-    void host.openSession(sessionId).catch(() => {});
+    void host.openSession(sessionId).catch((error) => {
+      console.warn('openSession failed', error);
+      toast(t('tasks.openSessionFailed'), 'error');
+    });
   },
   take: (task: TaskItem) => { void openHandoff(task.taskId); },
   'retry-handoff': (task: TaskItem) => { void openHandoff(task.taskId); },

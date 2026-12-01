@@ -186,6 +186,10 @@ const messages = {
     'zh-CN': '会话已建，但首轮说明没送到。打开会话，从 {ref} 开始',
     en: 'The session exists but the first prompt never arrived; open it and start from {ref}.',
   },
+  'tasks.openSessionFailed': {
+    'zh-CN': '会话没打开，稍后再试',
+    en: 'The session did not open; try again.',
+  },
 
   'time.now': { 'zh-CN': '刚刚', en: 'just now' },
   'time.minutes': { 'zh-CN': '{n} 分钟前', en: '{n} min ago' },
