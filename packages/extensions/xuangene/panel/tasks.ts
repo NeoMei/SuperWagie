@@ -35,7 +35,7 @@ export type TaskBuckets = {
 
 const rows = (value: JsonValue | undefined): JsonValue[] => (Array.isArray(value) ? value : []);
 
-const normalizeItem = (raw: JsonValue): TaskItem | null => {
+export const normalizeTaskItem = (raw: JsonValue): TaskItem | null => {
   const row = jsonRow(raw);
   if (!row) return null;
   const taskId = jsonText(row.taskId)?.trim() ?? '';
@@ -63,7 +63,7 @@ const normalizeItem = (raw: JsonValue): TaskItem | null => {
 };
 
 const list = (value: JsonValue | undefined): TaskItem[] => rows(value)
-  .map(normalizeItem)
+  .map(normalizeTaskItem)
   .filter((item): item is TaskItem => item !== null);
 
 const daemonStatus = (value: JsonValue | undefined): TaskDaemonStatus => {
