@@ -96,7 +96,7 @@ export const resolveSendSelection = (
   };
 };
 
-export type GuestModelVerdict = 'passed' | 'rolled-back' | 'alias-or-third';
+type GuestModelVerdict = 'passed' | 'rolled-back' | 'alias-or-third';
 
 /**
  * A model counts as not applied only when the guest asked for one, a default
