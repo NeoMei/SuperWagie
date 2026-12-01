@@ -33,6 +33,7 @@ const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
   staleSince: null,
   lastAgentCommentAt: null,
   completedAt: null,
+  createdAt: null,
   promptDispatched: null,
   ...overrides,
 });
@@ -220,6 +221,21 @@ describe('agoFrom', () => {
   test('缺失或坏时间戳不显示', () => {
     expect(agoFrom(null, now)).toBe(null);
     expect(agoFrom('not-a-date', now)).toBe(null);
+  });
+
+  test('服务器时钟快于本机时显示刚刚，不显示负数', () => {
+    expect(agoFrom(iso(-2 * MINUTE), now)).toEqual({ kind: 'now' });
+  });
+});
+
+describe('createdAt', () => {
+  test('四个桶都读 createdAt，待办行据此显示时间', () => {
+    const view = normalizeTaskList({
+      pending: [{ taskId: 'tsk_01', createdAt: '2026-12-01T04:00:00Z' }],
+      completed: [{ taskId: 'tsk_02', createdAt: '2026-11-20T04:00:00Z' }],
+    });
+    expect(view.pending[0]?.createdAt).toBe('2026-12-01T04:00:00Z');
+    expect(view.completed[0]?.createdAt).toBe('2026-11-20T04:00:00Z');
   });
 });
 

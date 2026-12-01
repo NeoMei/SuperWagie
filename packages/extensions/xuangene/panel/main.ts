@@ -685,7 +685,7 @@ const tasksView = (
     for (const task of view.pending) {
       wrap.append(taskRow(
         task,
-        null,
+        newAgoText(task.createdAt, now),
         task.nodeName ? t('tasks.fromNode', { node: task.nodeName }) : null,
         failures.get(task.taskId) ?? null,
         ['take'],

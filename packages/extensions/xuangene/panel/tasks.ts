@@ -20,6 +20,8 @@ export type TaskItem = {
   staleSince: string | null;
   lastAgentCommentAt: string | null;
   completedAt: string | null;
+  /** RFC3339; present in all four buckets, so every row can show a time. */
+  createdAt: string | null;
   promptDispatched: boolean | null;
 };
 
@@ -55,6 +57,7 @@ const normalizeItem = (raw: JsonValue): TaskItem | null => {
     staleSince: jsonText(row.staleSince),
     lastAgentCommentAt: jsonText(row.lastAgentCommentAt),
     completedAt: jsonText(row.completedAt),
+    createdAt: jsonText(row.createdAt),
     promptDispatched: row.promptDispatched === true ? true : row.promptDispatched === false ? false : null,
   };
 };
@@ -193,7 +196,8 @@ export const agoFrom = (iso: string | null, now: number): Ago | null => {
   if (!iso) return null;
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return null;
-  const elapsed = Math.max(0, now - at);
+  // A server clock ahead of this machine must read "just now", not "-2 min".
+  const elapsed = now - at;
   if (elapsed < 60_000) return { kind: 'now' };
   if (elapsed < 3_600_000) return { kind: 'minutes', value: Math.floor(elapsed / 60_000) };
   if (elapsed < 86_400_000) return { kind: 'hours', value: Math.floor(elapsed / 3_600_000) };
