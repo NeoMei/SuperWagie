@@ -11,6 +11,7 @@ import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
   agoFrom, groupByDirectory, issueRef, normalizeTaskList, promptNotDispatched, recentCompleted, runningRows,
   shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
+  HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
 import {
@@ -102,7 +103,7 @@ button{font:inherit;color:inherit}
 .sum{display:flex;flex-direction:column;gap:4px;padding:10px;border:1px solid var(--oc-border);border-radius:9px;background:var(--oc-bg)}
 .sum .h{font-size:12px;font-weight:600}
 .sum .k{font-size:11px;color:var(--oc-muted)}
-.sum .c{font-size:11.5px;color:var(--oc-muted);white-space:pre-wrap;max-height:66px;overflow:hidden}
+.sum .c{font-size:11.5px;color:var(--oc-muted);white-space:pre-wrap;max-height:66px;overflow:auto}
 .att{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11px;color:var(--oc-muted)}
 .att .n{font-family:var(--oc-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .field{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--oc-muted)}
@@ -891,10 +892,6 @@ const coldStartCard = (): HTMLElement => {
   return card;
 };
 
-const taskShowPath = (taskId: string, maxChars: number): string => (
-  `/task/show?taskId=${encodeURIComponent(taskId)}&maxChars=${maxChars}`
-);
-
 const postJson = async (path: string, body: JsonRow): Promise<JsonRow> => {
   const result = await host.serviceRequest({ method: 'POST', path, body: JSON.stringify(body) });
   const parsed: JsonValue | null = result.body ? parseJson(result.body) : null;
@@ -1010,7 +1007,7 @@ const openHandoff = async (taskId: string): Promise<void> => {
   void ensureProjects();
   try {
     const [payload, stored] = await Promise.all([
-      requestJson('GET', taskShowPath(taskId, 2000)),
+      requestJson('GET', taskShowPath(taskId, HANDOFF_MAX_CHARS)),
       failureStore.read(taskId),
     ]);
     if (!handoff || handoff.taskId !== taskId) return;
@@ -1037,7 +1034,7 @@ const expandHandoff = async (): Promise<void> => {
   const current = handoff;
   if (!current || !current.detail) return;
   try {
-    const payload = await requestJson('GET', taskShowPath(current.taskId, 0));
+    const payload = await requestJson('GET', taskShowPath(current.taskId, HANDOFF_MAX_CHARS));
     if (!handoff || handoff.taskId !== current.taskId) return;
     const detail = normalizeHandoffDetail(taskData(payload));
     if (detail) {

@@ -12,6 +12,8 @@ import {
   taskAvailability,
   taskTitle,
   taskRowTitle,
+  taskShowPath,
+  HANDOFF_MAX_CHARS,
   type TaskBuckets,
   type TaskItem,
 } from './tasks.ts';
@@ -245,6 +247,12 @@ describe('promptNotDispatched', () => {
   test('issueRef 有编号就写编号', () => {
     expect(issueRef(item({ issueNumber: '1284', issueTitle: '导出' }))).toBe('#1284');
     expect(issueRef(item({ issueNumber: null, issueTitle: '导出' }))).toBe('导出');
+  });
+});
+
+describe('taskShowPath', () => {
+  test('对话框读整段：maxChars=0，taskId 编码', () => {
+    expect(taskShowPath('abc/def', HANDOFF_MAX_CHARS)).toBe('/task/show?taskId=abc%2Fdef&maxChars=0');
   });
 });
 

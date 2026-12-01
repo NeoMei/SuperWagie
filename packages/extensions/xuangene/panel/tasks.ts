@@ -119,6 +119,16 @@ export const issueRef = (task: TaskItem): string => (
 );
 
 /**
+ * The dialog exists so a person can read the description before taking the task.
+ * The CLI's 2000 default truncates that silently; `0` means the whole text.
+ */
+export const HANDOFF_MAX_CHARS = 0;
+
+export const taskShowPath = (taskId: string, maxChars: number): string => (
+  `/task/show?taskId=${encodeURIComponent(taskId)}&maxChars=${maxChars}`
+);
+
+/**
  * A pending row says `false` because nobody has a session yet. Only a session
  * that exists can be missing its first prompt.
  */
