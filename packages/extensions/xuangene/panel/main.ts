@@ -10,7 +10,7 @@ import {
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
   agoFrom, groupByDirectory, issueRef, normalizeTaskList, promptNotDispatched, recentCompleted, runningRows,
-  taskAvailability, taskTitle,
+  shortenPath, taskAvailability, taskTitle,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
 import {
@@ -87,12 +87,13 @@ button{font:inherit;color:inherit}
 .sh b{font-size:11.5px;font-weight:600}
 .sh .n{font-size:10.5px;color:var(--oc-subtle)}
 .sh .r{margin-left:auto;font-size:10px;color:var(--oc-subtle)}
-.grp{font-family:var(--oc-mono);font-size:10px;color:var(--oc-subtle);margin:6px 0 3px 1px;word-break:break-all}
+.grp{font-family:var(--oc-mono);font-size:10px;color:var(--oc-subtle);margin:6px 0 3px 1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .it{border:1px solid var(--oc-border);background:var(--oc-elevated);border-radius:9px;padding:8px 10px;margin-bottom:5px}
 .it .t{display:flex;align-items:center;gap:6px;min-width:0}
 .it .t b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .it .t .tag{margin-left:auto;flex:none;font-size:10px;color:var(--oc-muted);white-space:nowrap}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
+.it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
 .mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0/.45)}
 .dlg{width:100%;max-width:440px;max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:14px;border:1px solid var(--oc-border);border-radius:10px;background:var(--oc-elevated)}
@@ -742,10 +743,18 @@ const sectionHead = (label: string, count: number, aside?: string): HTMLElement 
   return head;
 };
 
+/** The group header shortens a deep path but keeps the full one on hover. */
+const directoryHead = (directory: string): HTMLElement => {
+  const head = el('div', 'grp', shortenPath(directory));
+  head.title = directory;
+  return head;
+};
+
 const taskRow = (
   task: TaskItem,
   tag: string | null,
   meta: string | null,
+  note: string | null,
   failure: TaskFailure | null,
   actions: TaskAction[],
   handlers: TaskHandlers,
@@ -756,6 +765,7 @@ const taskRow = (
   if (tag) top.append(el('span', 'tag', tag));
   row.append(top);
   if (meta) row.append(el('div', 'm', meta));
+  if (note) row.append(el('div', 'w', note));
   if (failure) row.append(el('div', 'e', t('tasks.handoffFailed', { reason: failure.message })));
   const acts = el('div', 'acts');
   for (const action of actions) {
@@ -803,6 +813,7 @@ const tasksView = (
         task,
         newAgoText(task.createdAt, now),
         task.nodeName ? t('tasks.fromNode', { node: task.nodeName }) : null,
+        null,
         failures.get(task.taskId) ?? null,
         ['take'],
         handlers,
@@ -818,13 +829,13 @@ const tasksView = (
       (row) => row.task.directory,
       (row) => row.task.claimedAt ?? row.task.lastAgentCommentAt,
     )) {
-      if (group.directory) wrap.append(el('div', 'grp', group.directory));
+      if (group.directory) wrap.append(directoryHead(group.directory));
       for (const row of group.items) {
         const marker = RUNNING_TAG[row.kind];
         const ago = newAgoText(row.task.lastAgentCommentAt, now);
-        const note = runningNote(row);
-        const meta = note ? (ago ? `${note} · ${ago}` : note) : null;
-        wrap.append(taskRow(row.task, marker ? t(marker) : ago, meta, row.failure, row.actions, handlers));
+        wrap.append(taskRow(
+          row.task, marker ? t(marker) : ago, marker ? ago : null, runningNote(row), row.failure, row.actions, handlers,
+        ));
       }
     }
   }
@@ -833,9 +844,12 @@ const tasksView = (
   if (done.length > 0) {
     wrap.append(sectionHead(t('tasks.done'), done.length, t('tasks.recent30')));
     for (const group of groupByDirectory(done, (task) => task.directory, (task) => task.completedAt)) {
-      if (group.directory) wrap.append(el('div', 'grp', group.directory));
+      if (group.directory) wrap.append(directoryHead(group.directory));
       for (const task of group.items) {
-        wrap.append(taskRow(task, newAgoText(task.completedAt, now), null, null, task.sessionId ? ['open-session'] : [], handlers));
+        wrap.append(taskRow(
+          task, newAgoText(task.completedAt, now), null, null, null,
+          task.sessionId ? ['open-session'] : [], handlers,
+        ));
       }
     }
     wrap.append(el('div', 'hint', t('tasks.olderHidden')));

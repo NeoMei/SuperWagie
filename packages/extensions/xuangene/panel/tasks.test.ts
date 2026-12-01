@@ -8,6 +8,7 @@ import {
   promptNotDispatched,
   recentCompleted,
   runningRows,
+  shortenPath,
   taskAvailability,
   taskTitle,
   type TaskBuckets,
@@ -237,6 +238,27 @@ describe('promptNotDispatched', () => {
   test('issueRef 有编号就写编号', () => {
     expect(issueRef(item({ issueNumber: '1284', issueTitle: '导出' }))).toBe('#1284');
     expect(issueRef(item({ issueNumber: null, issueTitle: '导出' }))).toBe('导出');
+  });
+});
+
+describe('shortenPath', () => {
+  test('短路径原样保留', () => {
+    expect(shortenPath('D:\\work\\app')).toBe('D:\\work\\app');
+    expect(shortenPath('/home/cq/app')).toBe('/home/cq/app');
+  });
+
+  test('Windows 深路径保留盘符与末两段', () => {
+    expect(shortenPath('D:\\cq\\work\\code\\openky\\super_wagie\\packages\\extensions\\xuangene'))
+      .toBe('D:\\…\\extensions\\xuangene');
+  });
+
+  test('POSIX 深路径保留根与末两段', () => {
+    expect(shortenPath('/home/cq/work/projects/order-center/src', 30)).toBe('/…/order-center/src');
+  });
+
+  test('只有两三层的不动，避免截出比原文还长', () => {
+    expect(shortenPath('/a/b/c')).toBe('/a/b/c');
+    expect(shortenPath('C:\\a\\b\\c')).toBe('C:\\a\\b\\c');
   });
 });
 

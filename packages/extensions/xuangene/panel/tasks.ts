@@ -143,6 +143,22 @@ export const groupByDirectory = <T>(
 
 export const COMPLETED_WINDOW_DAYS = 30;
 
+const PATH_ELLIPSIS = '…';
+
+/**
+ * A 320px panel cannot show a deep path. Keep the drive (or root) and the last
+ * two segments: the drive says which disk, the tail says which project, and the
+ * middle is the part the eye skips.
+ */
+export const shortenPath = (path: string, max = 40): string => {
+  if (path.length <= max) return path;
+  const separator = path.includes('\\') ? '\\' : '/';
+  const parts = path.split(/[\\/]/).filter((part) => part !== '');
+  if (parts.length <= 3) return path;
+  const head = path.startsWith(separator) ? separator : `${parts[0]}${separator}`;
+  return `${head}${PATH_ELLIPSIS}${separator}${parts.slice(-2).join(separator)}`;
+};
+
 /** The service already filters with `--since 30d`; the panel applies the same window locally. */
 export const recentCompleted = (items: TaskItem[], now: number): TaskItem[] => {
   const floor = now - COMPLETED_WINDOW_DAYS * 86_400_000;
