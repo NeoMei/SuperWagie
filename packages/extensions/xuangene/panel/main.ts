@@ -755,6 +755,8 @@ const taskHandlers = {
 
 const render = (): void => {
   installStyles();
+  // The whole tree is rebuilt on every poll; keep the reader where they were.
+  const scrolled = root.querySelector<HTMLElement>('.panel')?.scrollTop ?? 0;
   root.replaceChildren();
   const panel = el('div', 'panel');
 
@@ -783,6 +785,7 @@ const render = (): void => {
 
   panel.append(el('p', 'foot', t('footer')));
   root.append(panel);
+  panel.scrollTop = scrolled;
 };
 
 let readySeen = false;
