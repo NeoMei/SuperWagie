@@ -10,7 +10,7 @@ import {
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
   agoFrom, groupByDirectory, issueRef, normalizeTaskList, promptNotDispatched, recentCompleted, runningRows,
-  shortenPath, taskAvailability, taskTitle,
+  shortenPath, taskAvailability, taskData, taskTitle,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
 import {
@@ -309,7 +309,7 @@ const loadTasks = async (): Promise<void> => {
       return;
     }
     tasksCode = null;
-    const view = normalizeTaskList(payload);
+    const view = normalizeTaskList(taskData(payload));
     taskState.list = view;
     hydrateFailures(view);
     // Back in pending means somebody else's now; our old reason is stale.
@@ -905,7 +905,7 @@ const handoffEffects = {
   claim: async (taskId: string) => {
     try {
       const payload = await postJson('/task/claim', { taskId });
-      if (payload.ok === true) return { ok: true, issueId: jsonText(payload.issueId) };
+      if (payload.ok === true) return { ok: true, issueId: jsonText(taskData(payload).issueId) };
       const code = jsonText(payload.code);
       const conflict = jsonRow(payload.conflict);
       // Only `code: conflict` carries a conflict block; the CLI's holder is
@@ -1015,7 +1015,7 @@ const openHandoff = async (taskId: string): Promise<void> => {
     ]);
     if (!handoff || handoff.taskId !== taskId) return;
     if (stored) failuresById.set(taskId, stored);
-    const detail = normalizeHandoffDetail(payload);
+    const detail = normalizeHandoffDetail(taskData(payload));
     if (!detail) {
       if (jsonText(payload.code) === 'not-found') { taskGone(); return; }
       handoff = detailFailed(handoff);
@@ -1039,7 +1039,7 @@ const expandHandoff = async (): Promise<void> => {
   try {
     const payload = await requestJson('GET', taskShowPath(current.taskId, 0));
     if (!handoff || handoff.taskId !== current.taskId) return;
-    const detail = normalizeHandoffDetail(payload);
+    const detail = normalizeHandoffDetail(taskData(payload));
     if (detail) {
       handoff = { ...handoff, detail };
       render();

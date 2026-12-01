@@ -8,9 +8,44 @@ import { readFileSync } from 'node:fs';
 
 import { parseJson } from '../shared/json.ts';
 import { normalizeHandoffDetail } from './handoff.ts';
-import { normalizeTaskList, taskAvailability } from './tasks.ts';
+import { firstPrompt } from './prompt.ts';
+import { normalizeTaskList, taskAvailability, taskData } from './tasks.ts';
 
 const golden = (name: string) => parseJson(readFileSync(new URL(`../testdata/golden/${name}`, import.meta.url), 'utf8'));
+const envelope = (name: string) => taskData({ ok: true, payload: golden(name) });
+
+describe('service envelope', () => {
+  test('{ok,payload} 里的列表：四桶有数据，daemon 仍是 online', () => {
+    const view = normalizeTaskList(envelope('task_list.json'));
+    expect(taskAvailability(view)).toBe('online');
+    expect(view.pending).toHaveLength(1);
+    expect(view.claimed).toHaveLength(1);
+    expect(view.running).toHaveLength(1);
+    expect(view.completed).toHaveLength(1);
+    expect(view.pending[0].issueNumber).toBe('42');
+  });
+
+  test('{ok,payload} 里的详情：context 与 attachments 都在，对话框不会读取失败', () => {
+    const detail = normalizeHandoffDetail(envelope('task_show_full.json'));
+    if (!detail) throw new Error('expected a detail');
+    expect(detail.context.length).toBeGreaterThanOrEqual(2000);
+    expect(detail.attachments.length).toBeGreaterThan(0);
+    expect(detail.truncated).toBe(true);
+  });
+
+  test('{ok,payload} 里的 claim：issueId 取到，首轮提示词不为 null', () => {
+    const claim = envelope('task_claim.json');
+    const prompt = firstPrompt({
+      issueId: typeof claim.issueId === 'string' ? claim.issueId : null,
+      issueNumber: typeof claim.issueNumber === 'number' ? String(claim.issueNumber) : null,
+      issueTitle: typeof claim.issueTitle === 'string' ? claim.issueTitle : '',
+      nodeName: typeof claim.nodeName === 'string' ? claim.nodeName : null,
+    });
+    expect(claim.issueId).toBe('e41c7a86-9d02-4b53-8f17-2a6c5e9d3018');
+    expect(prompt).not.toBeNull();
+    expect(prompt).toContain('xuangene issue get e41c7a86-9d02-4b53-8f17-2a6c5e9d3018');
+  });
+});
 
 describe('task list', () => {
   test('四桶各一条：每个字段都取到，issueNumber 数字变字符串', () => {

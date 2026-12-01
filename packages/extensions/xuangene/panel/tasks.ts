@@ -35,6 +35,10 @@ export type TaskBuckets = {
 
 const rows = (value: JsonValue | undefined): JsonValue[] => (Array.isArray(value) ? value : []);
 
+// Every task route answers { ok: true, payload } or { ok: false, code, message };
+// the CLI JSON always sits under `payload`.
+export const taskData = (reply: JsonRow): JsonRow => jsonRow(reply.payload) ?? {};
+
 export const normalizeTaskItem = (raw: JsonValue): TaskItem | null => {
   const row = jsonRow(raw);
   if (!row) return null;
