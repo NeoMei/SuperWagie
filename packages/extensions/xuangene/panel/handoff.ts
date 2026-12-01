@@ -6,7 +6,8 @@ import type { StartSessionResult } from '@openchamber/sdk';
 import { jsonNumber, jsonRow, jsonText, type JsonValue } from '../shared/json.ts';
 import type { TaskFailure } from './failures.ts';
 import type { MessageKey } from './i18n.ts';
-import { normalizeTaskItem, type TaskItem } from './tasks.ts';
+import { firstPrompt } from './prompt.ts';
+import { normalizeTaskItem, type TaskBuckets, type TaskItem } from './tasks.ts';
 
 export type AttachmentView = { id: string | null; name: string; sizeBytes: number | null };
 export type RepoView = { url: string; fullName: string | null };
@@ -167,12 +168,14 @@ export const conflictCopy = (info: ConflictInfo): ConflictCopy => {
 export type HandoffEffects = {
   claim: (
     taskId: string,
-  ) => Promise<{ ok: true } | { ok: false; conflict: ConflictInfo | null; code: string | null }>;
+  ) => Promise<{ ok: true; issueId: string | null } | { ok: false; conflict: ConflictInfo | null; code: string | null }>;
   create: (input: {
     taskId: string;
     detail: HandoffDetail;
     directory: string;
     model: string | null;
+    /** The first prompt, or null when the claim carried no issueId. */
+    text: string | null;
   }) => Promise<StartSessionResult>;
   bind: (input: {
     taskId: string;
@@ -213,7 +216,15 @@ export const runHandoff = async (
   }
 
   effects.onStep?.('creating');
-  const started = await effects.create({ taskId, detail: input.detail, directory, model: choice.model });
+  // The first prompt comes from the claim, not the row: `issue get` knows issue
+  // ids, and the template must point at one that exists.
+  const text = firstPrompt({
+    issueId: claimed.issueId,
+    issueNumber: input.detail.task.issueNumber,
+    issueTitle: input.detail.task.issueTitle,
+    nodeName: input.detail.task.nodeName,
+  });
+  const started = await effects.create({ taskId, detail: input.detail, directory, model: choice.model, text });
   if (started.sessionId === null) {
     const modelFailed = started.failure === 'model-not-applied';
     const failure: TaskFailure = {
@@ -310,3 +321,21 @@ export const failuresToClear = (
   pending: TaskItem[],
   failures: ReadonlyMap<string, TaskFailure>,
 ): string[] => pending.filter((task) => failures.has(task.taskId)).map((task) => task.taskId);
+
+export type HydratePlan = { retire: string[]; restore: string[] };
+
+/**
+ * Which stored failure records a fresh list should look up. One in a claimed or
+ * running row is still actionable and comes back; one whose task is pending
+ * describes an attempt that ended and must be retired. Each task is asked once
+ * per panel session.
+ */
+export const hydratePlan = (
+  view: Pick<TaskBuckets, 'pending' | 'claimed' | 'running'>,
+  checked: ReadonlySet<string>,
+): HydratePlan => ({
+  retire: view.pending.filter((task) => !checked.has(task.taskId)).map((task) => task.taskId),
+  restore: [...view.claimed, ...view.running]
+    .filter((task) => !checked.has(task.taskId))
+    .map((task) => task.taskId),
+});

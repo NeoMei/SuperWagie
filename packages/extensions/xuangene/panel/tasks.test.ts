@@ -3,7 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import {
   agoFrom,
   groupByDirectory,
+  issueRef,
   normalizeTaskList,
+  promptNotDispatched,
   recentCompleted,
   runningRows,
   taskAvailability,
@@ -220,6 +222,21 @@ describe('taskTitle', () => {
     expect(taskTitle(item({ issueTitle: '订单导出' }))).toBe('订单导出');
     expect(taskTitle(item({ issueTitle: '', issueNumber: '1284' }))).toBe('#1284');
     expect(taskTitle(item({ issueTitle: '', issueNumber: null, taskId: 'tsk_01' }))).toBe('tsk_01');
+  });
+});
+
+describe('promptNotDispatched', () => {
+  test('只有在会话存在、且首轮确实没送到时才提示', () => {
+    expect(promptNotDispatched(item({ sessionId: 'ses_9', promptDispatched: false }))).toBe(true);
+    expect(promptNotDispatched(item({ sessionId: 'ses_9', promptDispatched: true }))).toBe(false);
+    expect(promptNotDispatched(item({ sessionId: 'ses_9', promptDispatched: null }))).toBe(false);
+    // 待办里的 false 是「还没有会话」，不是「没送到」。
+    expect(promptNotDispatched(item({ sessionId: null, promptDispatched: false }))).toBe(false);
+  });
+
+  test('issueRef 有编号就写编号', () => {
+    expect(issueRef(item({ issueNumber: '1284', issueTitle: '导出' }))).toBe('#1284');
+    expect(issueRef(item({ issueNumber: null, issueTitle: '导出' }))).toBe('导出');
   });
 });
 

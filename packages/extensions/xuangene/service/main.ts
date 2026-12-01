@@ -21,7 +21,7 @@ import {
   type JobPhaseView, type StatusView,
 } from './status.ts';
 import {
-  interpretRun, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs,
+  interpretRun, maxCharsFrom, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs,
   type BindRequest, type TaskReply,
 } from './tasks.ts';
 
@@ -471,13 +471,8 @@ const taskCall = async (args: string[]): Promise<TaskReply> => {
   return interpretRun(await runCli(binary, args, TASK_TIMEOUT_MS, await managedByOf(binary)));
 };
 
-/** Absent means the CLI default; an explicit 0 means "send the whole text". */
-const maxCharsOf = (url: URL): number => {
-  const raw = url.searchParams.get('maxChars');
-  if (raw === null) return 2000;
-  const value = Number(raw);
-  return Number.isFinite(value) && value >= 0 ? Math.min(value, 200_000) : 2000;
-};
+/** Absent means the CLI default; the number itself is never rewritten. */
+const maxCharsOf = (url: URL): number => maxCharsFrom(url.searchParams.get('maxChars'));
 
 const readBody = async (req: http.IncomingMessage): Promise<JsonRow | null> => {
   const chunks: Buffer[] = [];

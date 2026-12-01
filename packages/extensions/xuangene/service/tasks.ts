@@ -64,6 +64,21 @@ export const interpretRun = (run: RunResult): TaskReply => {
 
 export const taskListArgs = (): string[] => ['task', 'list'];
 
+export const DEFAULT_MAX_CHARS = 2000;
+
+/**
+ * Truncation belongs to the side that does it: pass the number through so the
+ * server can still answer `truncated` truthfully. Only a value we cannot read
+ * as a number falls back to the default (that is our own bad client, not a
+ * request to change the size). `0` means the whole text; negatives are the
+ * CLI's to reject.
+ */
+export const maxCharsFrom = (raw: string | null): number => {
+  if (raw === null) return DEFAULT_MAX_CHARS;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : DEFAULT_MAX_CHARS;
+};
+
 export const taskShowArgs = (taskId: string, maxChars: number): string[] => (
   ['task', 'show', taskId, '--max-chars', String(maxChars)]
 );

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { RunResult } from './cli.ts';
-import { interpretRun, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs } from './tasks.ts';
+import { interpretRun, maxCharsFrom, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs } from './tasks.ts';
 import type { JsonRow } from '../shared/json.ts';
 
 const run = (overrides: Partial<RunResult> = {}): RunResult => ({
@@ -86,6 +86,15 @@ describe('interpretRun', () => {
 });
 
 describe('task argv', () => {
+  test('maxChars 原样透传，只有读不成数字才回落', () => {
+    expect(maxCharsFrom(null)).toBe(2000);
+    expect(maxCharsFrom('500000')).toBe(500000);
+    expect(maxCharsFrom('0')).toBe(0);
+    // 负数留给 CLI 判用法错误，我们不抢着改。
+    expect(maxCharsFrom('-1')).toBe(-1);
+    expect(maxCharsFrom('abc')).toBe(2000);
+  });
+
   test('list / show / claim', () => {
     expect(taskListArgs()).toEqual(['task', 'list']);
     expect(taskShowArgs('tsk_01', 0)).toEqual(['task', 'show', 'tsk_01', '--max-chars', '0']);

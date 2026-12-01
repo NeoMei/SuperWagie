@@ -100,6 +100,19 @@ export const taskTitle = (task: TaskItem): string => (
   task.issueTitle || (task.issueNumber ? `#${task.issueNumber}` : task.taskId)
 );
 
+/** What to call the task in copy: the issue number when there is one. */
+export const issueRef = (task: TaskItem): string => (
+  task.issueNumber ? `#${task.issueNumber}` : taskTitle(task)
+);
+
+/**
+ * A pending row says `false` because nobody has a session yet. Only a session
+ * that exists can be missing its first prompt.
+ */
+export const promptNotDispatched = (task: TaskItem): boolean => (
+  task.promptDispatched === false && task.sessionId !== null
+);
+
 const timeValue = (iso: string | null): number => {
   const at = iso ? Date.parse(iso) : Number.NaN;
   return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;

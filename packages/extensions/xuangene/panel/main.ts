@@ -9,13 +9,14 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  agoFrom, groupByDirectory, normalizeTaskList, recentCompleted, runningRows, taskAvailability, taskTitle,
-  type RunningKind, type TaskAction, type TaskBuckets, type TaskItem,
+  agoFrom, groupByDirectory, issueRef, normalizeTaskList, promptNotDispatched, recentCompleted, runningRows,
+  taskAvailability, taskTitle,
+  type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
 import {
   attachmentPreview, beginHandoff, canCancel, conflictCopy, detailFailed, detailLoaded, failuresToClear,
-  formatSize, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, runHandoff, submitBlock,
-  taskStatusFrom,
+  formatSize, hydratePlan, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, runHandoff,
+  submitBlock, taskStatusFrom,
   type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView,
 } from './handoff.ts';
 
@@ -270,15 +271,22 @@ const tasksProblem = (): string | null => {
 /**
  * A failure record survives a panel reload, but memory starts empty; without
  * this the claimed row would offer a fresh handoff and create a second session.
+ * Pending rows are looked up too, only to retire a reason nobody can act on.
  */
 const hydrateFailures = (view: TaskBuckets): void => {
-  for (const task of [...view.claimed, ...view.running]) {
-    if (failureChecks.has(task.taskId)) continue;
-    failureChecks.add(task.taskId);
-    void failureStore.read(task.taskId).then((stored) => {
-      if (!stored || failuresById.has(task.taskId)) return;
-      failuresById.set(task.taskId, stored);
+  const plan = hydratePlan(view, failureChecks);
+  for (const taskId of plan.retire) failureChecks.add(taskId);
+  for (const taskId of plan.restore) failureChecks.add(taskId);
+  for (const taskId of plan.restore) {
+    void failureStore.read(taskId).then((stored) => {
+      if (!stored || failuresById.has(taskId)) return;
+      failuresById.set(taskId, stored);
       render();
+    });
+  }
+  for (const taskId of plan.retire) {
+    void failureStore.read(taskId).then((stored) => {
+      if (stored) void handoffEffects.clearFailure(taskId);
     });
   }
 };
@@ -289,6 +297,8 @@ const loadTasks = async (): Promise<void> => {
   lastTasks = Date.now();
   try {
     const payload = await requestJson('GET', '/tasks');
+    // The service answers 200 even for a failed CLI run; `ok: false` is the
+    // discriminant. Never turn this into a status-code check.
     if (payload.ok === false) {
       tasksCode = jsonText(payload.code) ?? 'task-list-failed';
       return;
@@ -757,6 +767,15 @@ const taskRow = (
   return row;
 };
 
+const runningNote = (row: RunningRow): string | null => {
+  if (row.kind === 'unconfirmed-session') return t('tasks.sessionBuilt');
+  if (row.kind === 'unconfirmed-none' || row.kind === 'create-failed') return t('tasks.claimedNoSession');
+  // The session exists but the first prompt never landed; there is no resend
+  // path in v1, so the copy says so instead of offering a dead button.
+  if (!promptNotDispatched(row.task)) return null;
+  return t('tasks.promptMissing', { ref: issueRef(row.task) });
+};
+
 const tasksView = (
   view: TaskBuckets,
   failures: ReadonlyMap<string, TaskFailure>,
@@ -803,12 +822,8 @@ const tasksView = (
       for (const row of group.items) {
         const marker = RUNNING_TAG[row.kind];
         const ago = newAgoText(row.task.lastAgentCommentAt, now);
-        const reason = row.kind === 'unconfirmed-session'
-          ? t('tasks.sessionBuilt')
-          : row.kind === 'unconfirmed-none' || row.kind === 'create-failed'
-            ? t('tasks.claimedNoSession')
-            : null;
-        const meta = reason ? (ago ? `${reason} · ${ago}` : reason) : null;
+        const note = runningNote(row);
+        const meta = note ? (ago ? `${note} · ${ago}` : note) : null;
         wrap.append(taskRow(row.task, marker ? t(marker) : ago, meta, row.failure, row.actions, handlers));
       }
     }
@@ -857,7 +872,7 @@ const handoffEffects = {
   claim: async (taskId: string) => {
     try {
       const payload = await postJson('/task/claim', { taskId });
-      if (payload.ok === true) return { ok: true };
+      if (payload.ok === true) return { ok: true, issueId: jsonText(payload.issueId) };
       const code = jsonText(payload.code);
       const holder = jsonRow(payload.holder);
       // Only `code: conflict` carries a taskStatus and holder; absence of a
@@ -873,11 +888,12 @@ const handoffEffects = {
       return { ok: false, conflict: null, code: null };
     }
   },
-  create: async ({ taskId, detail, directory, model }: {
+  create: async ({ taskId, detail, directory, model, text }: {
     taskId: string;
     detail: HandoffDetail;
     directory: string;
     model: string | null;
+    text: string | null;
   }) => {
     const request: StartSessionRequest = {
       providerId: 'xuangene',
@@ -890,6 +906,7 @@ const handoffEffects = {
       metadata: { openchamber: { xuangene: { taskId } } },
     };
     if (model) request.model = model;
+    if (text) request.text = text;
     try {
       return await host.startSession(request);
     } catch {

@@ -9,6 +9,7 @@ import {
   detailLoaded,
   failuresToClear,
   formatSize,
+  hydratePlan,
   normalizeHandoffDetail,
   returnToTodo,
   retryBind,
@@ -21,7 +22,7 @@ import {
   type HandoffEffects,
 } from './handoff.ts';
 import type { TaskFailure } from './failures.ts';
-import type { TaskItem } from './tasks.ts';
+import type { TaskBuckets, TaskItem } from './tasks.ts';
 
 const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
   taskId: 'tsk_01',
@@ -68,7 +69,7 @@ const effects = (overrides: Partial<HandoffEffects> = {}): Tracked => {
   const saved: TaskFailure[] = [];
   const cleared: string[] = [];
   const base: HandoffEffects = {
-    claim: async () => ({ ok: true }),
+    claim: async () => ({ ok: true, issueId: 'iss_1' }),
     create: async () => ({ sessionId: 'ses_9', sent: 'sent', directory: 'D:\\work\\order center' }),
     bind: async () => true,
     release: async () => true,
@@ -307,6 +308,48 @@ describe('runHandoff', () => {
     // Without a failure record the row is all we have.
     expect(retryConfirmInput(item({ directory: null }), undefined, 'ses_9')).toBeNull();
     expect(retryConfirmInput(item(), undefined, null)).toBeNull();
+  });
+
+  test('首轮提示词用 claim 返回的 issueId，不是 detail 里那份', async () => {
+    let created: Parameters<HandoffEffects['create']>[0] | null = null;
+    const fx = effects({
+      claim: async () => ({ ok: true, issueId: 'iss_claim' }),
+      create: async (input) => {
+        created = input;
+        return { sessionId: 'ses_9', sent: 'sent', directory: 'D:\\work\\order center' };
+      },
+    });
+    await runHandoff({ taskId: 'tsk_01', detail: detail({ task: item({ issueId: 'iss_row' }) }), choice: choice() }, fx);
+    if (!created) throw new Error('expected create');
+    expect(created.text).toContain('xuangene issue get iss_claim');
+    expect(created.text).not.toContain('iss_row');
+    expect(created.text).not.toContain('tsk_01');
+  });
+
+  test('claim 没给 issueId：不带首轮，也不去猜', async () => {
+    let created: Parameters<HandoffEffects['create']>[0] | null = null;
+    const fx = effects({
+      claim: async () => ({ ok: true, issueId: null }),
+      create: async (input) => {
+        created = input;
+        return { sessionId: 'ses_9', sent: 'skipped', directory: 'D:\\work\\order center' };
+      },
+    });
+    await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
+    if (!created) throw new Error('expected create');
+    expect(created.text).toBeNull();
+  });
+
+  test('水化计划：待办的旧记录被退休，在手的才恢复', () => {
+    const view: TaskBuckets = {
+      daemon: { id: null, name: null, status: 'online' },
+      pending: [item({ taskId: 'tsk_p', sessionId: null })],
+      claimed: [item({ taskId: 'tsk_c' })],
+      running: [item({ taskId: 'tsk_r', status: 'running' })],
+      completed: [],
+    };
+    expect(hydratePlan(view, new Set())).toEqual({ retire: ['tsk_p'], restore: ['tsk_c', 'tsk_r'] });
+    expect(hydratePlan(view, new Set(['tsk_p', 'tsk_c', 'tsk_r']))).toEqual({ retire: [], restore: [] });
   });
 
   test('重试接手也重新 claim（服务端幂等，顺带刷新 TTL）', async () => {
