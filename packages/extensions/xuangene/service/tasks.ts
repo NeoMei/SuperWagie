@@ -4,49 +4,45 @@
 import { jsonRow, jsonText, parseJson, type JsonValue } from '../shared/json.ts';
 import type { RunResult } from './cli.ts';
 
-export type TaskHolder = { daemonId: string | null; daemonName: string | null; sessionId: string | null };
-
-export type TaskConflict = { taskStatus: string | null; holder: TaskHolder | null };
+export type TaskConflict = { taskStatus: string | null };
 
 export type TaskFailure = {
   ok: false;
   code: string;
   message: string;
-  /** Only for `conflict`: the server's fresh status and, when someone else holds it, who. */
+  /** Only for `conflict`: the server's fresh status. The holder is deliberately not forwarded. */
   conflict?: TaskConflict;
 };
 
 export type TaskReply = { ok: true; payload: JsonValue } | TaskFailure;
 
-const holderOf = (value: JsonValue | undefined): TaskHolder | null => {
-  const row = jsonRow(value);
-  if (!row) return null;
-  return { daemonId: jsonText(row.daemonId), daemonName: jsonText(row.daemonName), sessionId: jsonText(row.sessionId) };
-};
-
 /**
  * Exit codes are business semantics here: 1 is "cobra ran out of ideas" and
- * must never be read as a reason, 4 is a missing daemon even when the CLI says
- * nothing useful, and a stderr we cannot parse means the binary predates these
- * commands (capability, not version).
+ * must never be read as a reason, 4 is a missing daemon, 6 is a task that does
+ * not exist or is not this machine's, and a stderr we cannot parse means the
+ * binary predates these commands (capability, not version).
  */
 export const failureReply = (run: RunResult): TaskFailure => {
   if (run.timedOut) return { ok: false, code: 'cli-timeout', message: 'task command timed out' };
   const parsed = jsonRow(parseJson(run.stderr.trim()));
   const message = jsonText(parsed?.error) ?? '';
   if (run.code === 4) return { ok: false, code: 'daemon-unavailable', message: message || 'daemon is not ready' };
+  // 404 means "not yours any more", whatever the task's status is; it must not
+  // reach the panel as a claim failure it can retry.
+  if (run.code === 6) return { ok: false, code: 'not-found', message: message || 'task not found' };
   const code = jsonText(parsed?.code);
   if (!code) {
     // `unknown command "task"` and friends land here: cobra prints prose.
     return { ok: false, code: 'cli-too-old', message: message || 'task commands are unavailable' };
   }
   if (code !== 'conflict') return { ok: false, code, message: message || `exit ${run.code}` };
-  const holder = holderOf(parsed?.holder);
+  // The holder is always this machine, so a cross-machine story cannot be told;
+  // forwarding it would only invite a wrong branch.
   return {
     ok: false,
     code,
     message: message || 'conflict',
-    conflict: { taskStatus: jsonText(parsed?.taskStatus), holder },
+    conflict: { taskStatus: jsonText(parsed?.taskStatus) },
   };
 };
 

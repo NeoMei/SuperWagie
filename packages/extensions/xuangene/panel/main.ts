@@ -14,7 +14,7 @@ import {
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
 import {
-  attachmentPreview, beginHandoff, canCancel, conflictCopy, detailFailed, detailLoaded, failuresToClear,
+  attachmentPreview, beginHandoff, canCancel, conflictKey, detailFailed, detailLoaded, failuresToClear,
   formatSize, hydratePlan, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, runHandoff,
   submitBlock, taskStatusFrom,
   type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView,
@@ -907,14 +907,14 @@ const handoffEffects = {
       const payload = await postJson('/task/claim', { taskId });
       if (payload.ok === true) return { ok: true, issueId: jsonText(payload.issueId) };
       const code = jsonText(payload.code);
-      const holder = jsonRow(payload.holder);
-      // Only `code: conflict` carries a taskStatus and holder; absence of a
-      // holder is not what makes it a conflict.
+      const conflict = jsonRow(payload.conflict);
+      // Only `code: conflict` carries a conflict block; the CLI's holder is
+      // never read here because a conflict is always this machine's own state.
       return code === 'conflict'
         ? {
           ok: false,
           code,
-          conflict: { taskStatus: taskStatusFrom(payload.taskStatus), daemonName: jsonText(holder?.daemonName) },
+          conflict: { taskStatus: taskStatusFrom(conflict?.taskStatus) },
         }
         : { ok: false, conflict: null, code };
     } catch {
@@ -1017,6 +1017,7 @@ const openHandoff = async (taskId: string): Promise<void> => {
     if (stored) failuresById.set(taskId, stored);
     const detail = normalizeHandoffDetail(payload);
     if (!detail) {
+      if (jsonText(payload.code) === 'not-found') { taskGone(); return; }
       handoff = detailFailed(handoff);
       render();
       return;
@@ -1056,6 +1057,12 @@ const closeHandoff = (): void => {
   refreshWithTasks();
 };
 
+/** 404 means the task is not this machine's any more; a dialog over it would lie. */
+const taskGone = (): void => {
+  toast(t('handoff.taskGone'), 'error');
+  closeHandoff();
+};
+
 const submitHandoff = async (): Promise<void> => {
   const current = handoff;
   if (!current || !current.detail || submitting || submitBlock(handoffChoice) !== null) return;
@@ -1069,6 +1076,14 @@ const submitHandoff = async (): Promise<void> => {
     if (outcome.ok) {
       handoff = null;
       toast(t('handoff.done'), 'success');
+      refreshWithTasks();
+      return;
+    }
+    // The task left this machine between show and claim; do not leave a
+    // retryable-looking failure over something we can no longer claim.
+    if (outcome.error.kind === 'claim-failed' && outcome.error.code === 'not-found') {
+      handoff = null;
+      toast(t('handoff.taskGone'), 'error');
       refreshWithTasks();
       return;
     }
@@ -1115,10 +1130,7 @@ const handoffErrorText = (view: HandoffView): string => {
       if (error.code === 'cli-too-old') return t('handoff.cliTooOld');
       return t('handoff.claimFailed');
     case 'submit-failed': return t('handoff.submitFailed');
-    case 'conflict': {
-      const copy = conflictCopy(error.conflict);
-      return t(copy.key, copy.values);
-    }
+    case 'conflict': return t(conflictKey(error.conflict));
     case 'create-failed':
       return `${error.failure.message} ${error.released ? t('handoff.createReleased') : t('handoff.createHeld')}`;
     case 'bind-failed': return error.failure.message;

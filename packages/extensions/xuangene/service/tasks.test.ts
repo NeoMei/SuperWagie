@@ -12,9 +12,8 @@ const run = (overrides: Partial<RunResult> = {}): RunResult => ({
   ...overrides,
 });
 
-const conflictBody = (taskStatus: string, holder?: string): string => {
+const conflictBody = (taskStatus: string): string => {
   const body: JsonRow = { error: '就这一步没做成', code: 'conflict', taskStatus };
-  if (holder !== undefined) body.holder = { daemonId: 'd_1', daemonName: holder, sessionId: 'ses_9' };
   return JSON.stringify(body);
 };
 
@@ -45,32 +44,45 @@ describe('interpretRun', () => {
       .toEqual({ ok: false, code: 'daemon-unavailable', message: '本机 daemon 还没启动' });
   });
 
+  test('exit 6 就是任务不在本机，哪怕 stderr 读不出来', () => {
+    expect(interpretRun(run({ code: 6, stderr: '' })))
+      .toEqual({ ok: false, code: 'not-found', message: 'task not found' });
+    const stderr = JSON.stringify({ error: '任务不存在', code: 'not-found' });
+    expect(interpretRun(run({ code: 6, stderr })))
+      .toEqual({ ok: false, code: 'not-found', message: '任务不存在' });
+  });
+
   test('其它 code 原样透传，只带 error 文案', () => {
     const stderr = JSON.stringify({ error: '任务不存在', code: 'server' });
     expect(interpretRun(run({ code: 5, stderr })))
       .toEqual({ ok: false, code: 'server', message: '任务不存在' });
   });
 
-  test('conflict 带 taskStatus 与 holder', () => {
-    expect(interpretRun(run({ code: 3, stderr: conflictBody('claimed', '构建机-01') }))).toEqual({
+  test('conflict 带 taskStatus，不带 holder（409 的 holder 一定是本机）', () => {
+    const reply = interpretRun(run({
+      code: 3,
+      stderr: JSON.stringify({
+        error: '就这一步没做成',
+        code: 'conflict',
+        taskStatus: 'claimed',
+        holder: { daemonId: 'd_1', daemonName: '本机', sessionId: 'ses_9' },
+      }),
+    }));
+    expect(reply).toEqual({
       ok: false,
       code: 'conflict',
       message: '就这一步没做成',
-      conflict: {
-        taskStatus: 'claimed',
-        holder: { daemonId: 'd_1', daemonName: '构建机-01', sessionId: 'ses_9' },
-      },
+      conflict: { taskStatus: 'claimed' },
     });
   });
 
-  test('conflict 的五个 taskStatus 都原样带出；没有 holder 时是 null', () => {
+  test('conflict 的五个 taskStatus 都原样带出', () => {
     for (const status of ['pending', 'claimed', 'running', 'completed', 'stopped']) {
       const reply = interpretRun(run({ code: 3, stderr: conflictBody(status) }));
       expect(reply.ok).toBe(false);
       if (reply.ok) throw new Error('expected failure');
       expect(reply.code).toBe('conflict');
       expect(reply.conflict?.taskStatus).toBe(status);
-      expect(reply.conflict?.holder).toBeNull();
     }
   });
 

@@ -4,7 +4,7 @@ import {
   attachmentPreview,
   beginHandoff,
   canCancel,
-  conflictCopy,
+  conflictKey,
   detailFailed,
   detailLoaded,
   failuresToClear,
@@ -187,19 +187,12 @@ describe('runHandoff', () => {
     expect(fx.saved).toEqual([]);
   });
 
-  test('claim 409：带上服务端最新状态与持有者', async () => {
+  test('claim 409：带上服务端最新状态', async () => {
     const fx = effects({
-      claim: async () => ({
-        ok: false,
-        code: 'conflict',
-        conflict: { taskStatus: 'claimed', daemonName: '构建机-01' },
-      }),
+      claim: async () => ({ ok: false, code: 'conflict', conflict: { taskStatus: 'running' } }),
     });
     const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
-    expect(outcome).toEqual({
-      ok: false,
-      error: { kind: 'conflict', conflict: { taskStatus: 'claimed', daemonName: '构建机-01' } },
-    });
+    expect(outcome).toEqual({ ok: false, error: { kind: 'conflict', conflict: { taskStatus: 'running' } } });
     expect(fx.calls).toEqual(['claim']);
   });
 
@@ -211,22 +204,14 @@ describe('runHandoff', () => {
     expect(fx.saved).toEqual([]);
   });
 
-  test('冲突文案按 taskStatus 选，不按 holder 在不在', () => {
-    const name = '构建机-01';
-    expect(conflictCopy({ taskStatus: 'claimed', daemonName: name }))
-      .toEqual({ key: 'handoff.conflict', values: { name } });
-    expect(conflictCopy({ taskStatus: 'running', daemonName: name }))
-      .toEqual({ key: 'handoff.conflict', values: { name } });
-    expect(conflictCopy({ taskStatus: 'claimed', daemonName: null }))
-      .toEqual({ key: 'handoff.conflictUnknown', values: {} });
-    expect(conflictCopy({ taskStatus: 'completed', daemonName: null }))
-      .toEqual({ key: 'handoff.conflictCompleted', values: {} });
-    expect(conflictCopy({ taskStatus: 'stopped', daemonName: null }))
-      .toEqual({ key: 'handoff.conflictStopped', values: {} });
-    expect(conflictCopy({ taskStatus: 'pending', daemonName: null }))
-      .toEqual({ key: 'handoff.conflictStale', values: {} });
-    expect(conflictCopy({ taskStatus: 'unknown', daemonName: null }))
-      .toEqual({ key: 'handoff.conflictStale', values: {} });
+  test('冲突文案只看 taskStatus，五值各一路', () => {
+    expect(conflictKey({ taskStatus: 'running' })).toBe('handoff.conflictRunning');
+    // 409 的 holder 一定是本机，所以 claimed 只说「状态变了，刷新」。
+    expect(conflictKey({ taskStatus: 'claimed' })).toBe('handoff.conflictStale');
+    expect(conflictKey({ taskStatus: 'pending' })).toBe('handoff.conflictStale');
+    expect(conflictKey({ taskStatus: 'completed' })).toBe('handoff.conflictCompleted');
+    expect(conflictKey({ taskStatus: 'stopped' })).toBe('handoff.conflictStopped');
+    expect(conflictKey({ taskStatus: 'unknown' })).toBe('handoff.conflictUnknown');
   });
 
   test('taskStatus 只认五个值，其余归 unknown', () => {

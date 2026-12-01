@@ -229,11 +229,21 @@ const messages = {
   'handoff.step.claim': { 'zh-CN': '认领', en: 'Claim' },
   'handoff.step.session': { 'zh-CN': '建会话', en: 'Create session' },
   'handoff.step.bind': { 'zh-CN': '绑定', en: 'Bind' },
-  'handoff.conflict': { 'zh-CN': '已被 {name} 接手', en: '{name} has taken it over' },
+  'handoff.conflictRunning': {
+    'zh-CN': '这个任务已经有会话了，去「运行中」打开',
+    en: 'This task already has a session; open it from Running.',
+  },
   'handoff.conflictUnknown': { 'zh-CN': '这个任务已被接手', en: 'This task was taken over' },
   'handoff.conflictCompleted': { 'zh-CN': '这个任务已经完成了，不能再接手', en: 'This task is already completed.' },
-  'handoff.conflictStopped': { 'zh-CN': '这个任务已经停止，不能再接手', en: 'This task was stopped; it cannot be taken over.' },
+  'handoff.conflictStopped': {
+    'zh-CN': '工作流已停止，这个任务不用再接手了',
+    en: 'The workflow was stopped; there is nothing left to take over.',
+  },
   'handoff.conflictStale': { 'zh-CN': '任务状态刚刚变了，刷新一下再试', en: 'The task just changed; refresh and try again.' },
+  'handoff.taskGone': {
+    'zh-CN': '这个任务已经不在当前机器上了，刷新一下',
+    en: 'This task is no longer on this machine; refresh.',
+  },
   'handoff.daemonDown': { 'zh-CN': '本机 daemon 还没启动，先启动 daemon', en: 'The local daemon is not running; start it first.' },
   'handoff.cliTooOld': { 'zh-CN': 'xuangene 版本太旧，先升级', en: 'xuangene is too old; update it first.' },
   'handoff.claimFailed': { 'zh-CN': '认领失败，稍后再试', en: 'Could not claim it; try again.' },

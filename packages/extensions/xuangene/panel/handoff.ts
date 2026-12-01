@@ -94,11 +94,7 @@ export const submitBlock = (choice: HandoffChoice): SubmitBlock | null => {
 /** Server-side task status, echoed by a claim conflict. */
 export type TaskStatus = 'pending' | 'claimed' | 'running' | 'completed' | 'stopped' | 'unknown';
 
-export type ConflictInfo = {
-  taskStatus: TaskStatus;
-  /** Only set when another daemon holds the task. */
-  daemonName: string | null;
-};
+export type ConflictInfo = { taskStatus: TaskStatus };
 
 export type HandoffError =
   | { kind: 'show-failed' }
@@ -143,25 +139,20 @@ export const taskStatusFrom = (value: JsonValue | undefined): TaskStatus => {
     || status === 'completed' || status === 'stopped' ? status : 'unknown';
 };
 
-export type ConflictCopy = { key: MessageKey; values: Record<string, string> };
-
 /**
  * The conflict's taskStatus is fresher than the row we rendered, so the copy
- * follows it and never repeats the local item's state.
+ * follows it. Every branch speaks from this machine: the task either is not
+ * ours any more (not-found, handled before this) or our own state forbids it.
  */
-export const conflictCopy = (info: ConflictInfo): ConflictCopy => {
+export const conflictKey = (info: ConflictInfo): MessageKey => {
   switch (info.taskStatus) {
+    case 'running': return 'handoff.conflictRunning';
+    // Claimed, or moved between our show and our claim: refresh and look again.
     case 'claimed':
-    case 'running':
-      return info.daemonName
-        ? { key: 'handoff.conflict', values: { name: info.daemonName } }
-        : { key: 'handoff.conflictUnknown', values: {} };
-    case 'completed': return { key: 'handoff.conflictCompleted', values: {} };
-    case 'stopped': return { key: 'handoff.conflictStopped', values: {} };
-    // `pending` means it moved between our show and our claim; anything we
-    // cannot name gets the same "refresh and retry" copy.
-    case 'pending':
-    case 'unknown': return { key: 'handoff.conflictStale', values: {} };
+    case 'pending': return 'handoff.conflictStale';
+    case 'completed': return 'handoff.conflictCompleted';
+    case 'stopped': return 'handoff.conflictStopped';
+    case 'unknown': return 'handoff.conflictUnknown';
   }
 };
 
