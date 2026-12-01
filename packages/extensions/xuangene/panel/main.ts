@@ -7,6 +7,11 @@ import {
   archMismatch, jobOutcome, kindOf, normalizeCheck, normalizeJob, normalizeStatus, versionMismatch,
   type JobView, type PanelKind, type StatusView, type UpdateView,
 } from './model.ts';
+import type { TaskFailure } from './failures.ts';
+import {
+  agoFrom, groupByDirectory, recentCompleted, runningRows, taskAvailability, taskTitle,
+  type RunningKind, type TaskAction, type TaskBuckets, type TaskItem,
+} from './tasks.ts';
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
@@ -70,6 +75,18 @@ button{font:inherit;color:inherit}
 .foot{margin:auto 0 0;padding-top:9px;border-top:1px solid var(--oc-border);font-size:10.5px;color:var(--oc-subtle)}
 .pre{white-space:pre-wrap;word-break:break-all;font-family:var(--oc-mono);font-size:11px;max-height:320px;overflow:auto;border:1px solid var(--oc-border);border-radius:8px;padding:8px;margin:0;background:var(--oc-bg)}
 .code{font-family:var(--oc-mono);font-size:11px;border:1px solid var(--oc-border);border-radius:6px;padding:4px 8px;background:var(--oc-bg);user-select:all}
+.banner{font-size:11.5px;color:var(--oc-warning-text)}
+.sh{display:flex;align-items:baseline;gap:6px;margin:11px 0 5px}
+.sh b{font-size:11.5px;font-weight:600}
+.sh .n{font-size:10.5px;color:var(--oc-subtle)}
+.sh .r{margin-left:auto;font-size:10px;color:var(--oc-subtle)}
+.grp{font-family:var(--oc-mono);font-size:10px;color:var(--oc-subtle);margin:6px 0 3px 1px;word-break:break-all}
+.it{border:1px solid var(--oc-border);background:var(--oc-elevated);border-radius:9px;padding:8px 10px;margin-bottom:5px}
+.it .t{display:flex;align-items:center;gap:6px;min-width:0}
+.it .t b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .t .tag{margin-left:auto;flex:none;font-size:10px;color:var(--oc-muted);white-space:nowrap}
+.it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
+.it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
 @media (max-width:429px){
   .panel{padding:11px;gap:8px}
   .head{padding-bottom:8px}
@@ -88,6 +105,12 @@ button{font:inherit;color:inherit}
   .line{padding:10px 11px}
   .line .t{font-size:12px}
   .foot{font-size:10px}
+}
+@media (max-width:429px){
+  .it .m{display:none}
+  .it .t b{font-size:12px}
+  .sh{margin:9px 0 4px}
+  .grp{font-size:9.5px}
 }
 `;
 
@@ -183,6 +206,11 @@ let pollingJobId: string | null = null;
 let logsText: string | null = null;
 let logsChecked = false;
 let showLogs = false;
+// Filled by the task data layer; until then the sections stay out of the panel.
+type TaskState = { list: TaskBuckets | null };
+const taskState: TaskState = { list: null };
+const preparingTasks = new Set<string>();
+const failuresById = new Map<string, TaskFailure>();
 
 const toast = (message: string, kind: 'info' | 'success' | 'error' = 'info'): void => {
   void host.toast({ kind, message }).catch(() => {});
@@ -568,6 +596,141 @@ const autostartRow = (view: StatusView): HTMLElement => {
   return line;
 };
 
+const RUNNING_TAG = {
+  confirmed: null,
+  preparing: 'tasks.preparing',
+  'unconfirmed-session': 'tasks.unconfirmedSession',
+  'unconfirmed-none': 'tasks.unconfirmedNone',
+  'create-failed': 'tasks.createFailed',
+} satisfies Record<RunningKind, MessageKey | null>;
+
+const ACTION_LABEL = {
+  'open-session': 'tasks.action.openSession',
+  'retry-confirm': 'tasks.action.retryConfirm',
+  'return-todo': 'tasks.action.returnTodo',
+  'retry-handoff': 'tasks.action.retryHandoff',
+  take: 'tasks.action.take',
+} satisfies Record<TaskAction, MessageKey>;
+
+const PRIMARY_ACTIONS = new Set<TaskAction>(['take', 'retry-confirm', 'retry-handoff']);
+
+type TaskHandlers = Partial<Record<TaskAction, (task: TaskItem) => void>>;
+
+const newAgoText = (iso: string | null, now: number): string | null => {
+  const ago = agoFrom(iso, now);
+  if (!ago) return null;
+  switch (ago.kind) {
+    case 'now': return t('time.now');
+    case 'minutes': return t('time.minutes', { n: ago.value });
+    case 'hours': return t('time.hours', { n: ago.value });
+    case 'yesterday': return t('time.yesterday', { time: ago.clock });
+    case 'days': return t('time.days', { n: ago.value });
+  }
+};
+
+const sectionHead = (label: string, count: number, aside?: string): HTMLElement => {
+  const head = el('div', 'sh');
+  head.append(el('b', '', label), el('span', 'n', String(count)));
+  if (aside) head.append(el('span', 'r', aside));
+  return head;
+};
+
+const taskRow = (
+  task: TaskItem,
+  tag: string | null,
+  meta: string | null,
+  failure: TaskFailure | null,
+  actions: TaskAction[],
+  handlers: TaskHandlers,
+): HTMLElement => {
+  const row = el('div', 'it');
+  const top = el('div', 't');
+  top.append(el('b', '', taskTitle(task)));
+  if (tag) top.append(el('span', 'tag', tag));
+  row.append(top);
+  if (meta) row.append(el('div', 'm', meta));
+  if (failure) row.append(el('div', 'e', t('tasks.handoffFailed', { reason: failure.message })));
+  const acts = el('div', 'acts');
+  for (const action of actions) {
+    const handler = handlers[action];
+    if (!handler) continue;
+    acts.append(button(t(ACTION_LABEL[action]), PRIMARY_ACTIONS.has(action) ? 'pri' : '', () => handler(task)));
+  }
+  if (acts.childElementCount > 0) row.append(acts);
+  return row;
+};
+
+const tasksView = (
+  view: TaskBuckets,
+  failures: ReadonlyMap<string, TaskFailure>,
+  preparing: ReadonlySet<string>,
+  handlers: TaskHandlers,
+): HTMLElement => {
+  const wrap = el('div');
+  const availability = taskAvailability(view);
+  if (availability !== 'online') {
+    const key: MessageKey = availability === 'offline'
+      ? 'tasks.offline'
+      : availability === 'not-bound'
+        ? 'tasks.notBound'
+        : availability === 'not-found'
+          ? 'tasks.notFound'
+          : 'tasks.unknown';
+    wrap.append(el('div', 'banner', t(key)));
+  }
+  const now = Date.now();
+
+  if (view.pending.length > 0) {
+    wrap.append(sectionHead(t('tasks.todo'), view.pending.length));
+    for (const task of view.pending) {
+      wrap.append(taskRow(
+        task,
+        null,
+        task.nodeName ? t('tasks.fromNode', { node: task.nodeName }) : null,
+        failures.get(task.taskId) ?? null,
+        ['take'],
+        handlers,
+      ));
+    }
+  }
+
+  const running = runningRows(view, preparing, failures);
+  if (running.length > 0) {
+    wrap.append(sectionHead(t('tasks.running'), running.length));
+    for (const group of groupByDirectory(
+      running,
+      (row) => row.task.directory,
+      (row) => row.task.claimedAt ?? row.task.lastAgentCommentAt,
+    )) {
+      if (group.directory) wrap.append(el('div', 'grp', group.directory));
+      for (const row of group.items) {
+        const marker = RUNNING_TAG[row.kind];
+        const ago = newAgoText(row.task.lastAgentCommentAt, now);
+        const reason = row.kind === 'unconfirmed-session'
+          ? t('tasks.sessionBuilt')
+          : row.kind === 'unconfirmed-none' || row.kind === 'create-failed'
+            ? t('tasks.claimedNoSession')
+            : null;
+        const meta = reason ? (ago ? `${reason} · ${ago}` : reason) : null;
+        wrap.append(taskRow(row.task, marker ? t(marker) : ago, meta, row.failure, row.actions, handlers));
+      }
+    }
+  }
+
+  const done = recentCompleted(view.completed, now);
+  if (done.length > 0) {
+    wrap.append(sectionHead(t('tasks.done'), done.length, t('tasks.recent30')));
+    for (const group of groupByDirectory(done, (task) => task.directory, (task) => task.completedAt)) {
+      if (group.directory) wrap.append(el('div', 'grp', group.directory));
+      for (const task of group.items) {
+        wrap.append(taskRow(task, newAgoText(task.completedAt, now), null, null, task.sessionId ? ['open-session'] : [], handlers));
+      }
+    }
+    wrap.append(el('div', 'hint', t('tasks.olderHidden')));
+  }
+  return wrap;
+};
+
 const coldStartCard = (): HTMLElement => {
   const card = el('div', 'card');
   const row = el('div', 'row');
@@ -582,6 +745,13 @@ const coldStartCard = (): HTMLElement => {
   }
   return card;
 };
+
+const taskHandlers = {
+  'open-session': (task: TaskItem) => {
+    if (!task.sessionId) return;
+    void host.openSession(task.sessionId).catch(() => {});
+  },
+} satisfies TaskHandlers;
 
 const render = (): void => {
   installStyles();
@@ -598,6 +768,7 @@ const render = (): void => {
     panel.append(coldStartCard());
   } else if (status) {
     panel.append(statusCard(status));
+    if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, taskHandlers));
     if (status.binary) {
       panel.append(job?.state === 'running' ? progressCard() : versionCard(status));
       panel.append(autostartRow(status));

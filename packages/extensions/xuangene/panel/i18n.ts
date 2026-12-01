@@ -125,6 +125,53 @@ const messages = {
   'toast.withDetail': { 'zh-CN': '{message}：{detail}', en: '{message}: {detail}' },
   'toast.checkLog': { 'zh-CN': '{message}，请查看 xuangene 日志', en: '{message}. See the xuangene log' },
 
+  'tasks.todo': { 'zh-CN': '待办', en: 'Todo' },
+  'tasks.running': { 'zh-CN': '运行中', en: 'Running' },
+  'tasks.done': { 'zh-CN': '已完成', en: 'Done' },
+  'tasks.recent30': { 'zh-CN': '最近 30 天', en: 'Last 30 days' },
+  'tasks.olderHidden': {
+    'zh-CN': '更早的任务不在这里显示，在璇玑平台查',
+    en: 'Older tasks are not listed here; open them on the Xuangene platform.',
+  },
+  'tasks.fromNode': { 'zh-CN': '来自节点 {node}', en: 'From node {node}' },
+  'tasks.lastReply': { 'zh-CN': '最后回传 {ago}', en: 'Last reply {ago}' },
+  'tasks.handoffFailed': { 'zh-CN': '上次接手失败：{reason}', en: 'Previous handoff failed: {reason}' },
+  'tasks.failedTag': { 'zh-CN': '失败', en: 'Failed' },
+  'tasks.preparing': { 'zh-CN': '正在准备…', en: 'Preparing…' },
+  'tasks.unconfirmedSession': { 'zh-CN': '有会话，未确认', en: 'Session, unconfirmed' },
+  'tasks.unconfirmedNone': { 'zh-CN': '未确认', en: 'Unconfirmed' },
+  'tasks.createFailed': { 'zh-CN': '未建出会话', en: 'No session' },
+  'tasks.sessionBuilt': {
+    'zh-CN': '会话已建好，绑定回执还没到',
+    en: 'The session is ready; the bind receipt has not arrived.',
+  },
+  'tasks.claimedNoSession': { 'zh-CN': '已认领，没有建出会话', en: 'Claimed, but no session was created.' },
+  'tasks.action.take': { 'zh-CN': '接手', en: 'Take over' },
+  'tasks.action.retryConfirm': { 'zh-CN': '重试确认', en: 'Retry confirm' },
+  'tasks.action.openSession': { 'zh-CN': '打开会话', en: 'Open session' },
+  'tasks.action.open': { 'zh-CN': '打开', en: 'Open' },
+  'tasks.action.returnTodo': { 'zh-CN': '放回待办', en: 'Return to todo' },
+  'tasks.action.retryHandoff': { 'zh-CN': '重新接手', en: 'Try again' },
+  'tasks.offline': {
+    'zh-CN': '本机任务暂时同步不上，先显示上次取到的列表',
+    en: 'Task sync is offline; showing the last list we received.',
+  },
+  'tasks.notBound': {
+    'zh-CN': '这台机器还没绑定璇玑节点',
+    en: 'This machine is not bound to a Xuangene node yet.',
+  },
+  'tasks.notFound': {
+    'zh-CN': '节点已绑定，但服务器上找不到这台机器',
+    en: 'The node is bound, but the server does not list this machine.',
+  },
+  'tasks.unknown': { 'zh-CN': '任务状态未知', en: 'Task status unknown.' },
+
+  'time.now': { 'zh-CN': '刚刚', en: 'just now' },
+  'time.minutes': { 'zh-CN': '{n} 分钟前', en: '{n} min ago' },
+  'time.hours': { 'zh-CN': '{n} 小时前', en: '{n} h ago' },
+  'time.yesterday': { 'zh-CN': '昨天 {time}', en: 'Yesterday {time}' },
+  'time.days': { 'zh-CN': '{n} 天前', en: '{n} d ago' },
+
   'err.cli-not-installed': { 'zh-CN': '未检测到璇玑 CLI。', en: 'No Xuangene CLI detected.' },
   'err.release-inconsistent': {
     'zh-CN': '发布清单与渠道版本不一致，已拒绝安装。',

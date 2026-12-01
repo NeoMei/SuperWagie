@@ -1,0 +1,234 @@
+import { describe, expect, test } from 'bun:test';
+
+import {
+  agoFrom,
+  groupByDirectory,
+  normalizeTaskList,
+  recentCompleted,
+  runningRows,
+  taskAvailability,
+  taskTitle,
+  type TaskBuckets,
+  type TaskItem,
+} from './tasks.ts';
+import type { TaskFailure } from './failures.ts';
+
+const now = new Date(2026, 11, 1, 12, 0, 0).getTime();
+const iso = (offsetMs: number): string => new Date(now - offsetMs).toISOString();
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
+  taskId: 'tsk_01',
+  issueId: null,
+  issueNumber: null,
+  issueTitle: 'Task',
+  nodeName: null,
+  projectTitle: null,
+  status: null,
+  sessionId: null,
+  directory: null,
+  claimedAt: null,
+  staleSince: null,
+  lastAgentCommentAt: null,
+  completedAt: null,
+  promptDispatched: null,
+  ...overrides,
+});
+
+const buckets = (overrides: Partial<TaskBuckets> = {}): TaskBuckets => ({
+  daemon: { id: null, name: null, status: 'online' },
+  pending: [],
+  claimed: [],
+  running: [],
+  completed: [],
+  ...overrides,
+});
+
+const failure = (code = 'session-create-failed'): TaskFailure => ({ code, message: '建会话失败', at: now });
+
+describe('normalizeTaskList', () => {
+  test('缺字段与空桶都落 unknown / 空数组，不抛异常', () => {
+    const empty = normalizeTaskList({});
+    expect(empty.daemon).toEqual({ id: null, name: null, status: 'unknown' });
+    expect(empty.pending).toEqual([]);
+    expect(empty.claimed).toEqual([]);
+    expect(empty.running).toEqual([]);
+    expect(empty.completed).toEqual([]);
+  });
+
+  test('非对象输入不抛异常', () => {
+    for (const input of [null, undefined, 'x', 42, []]) {
+      expect(normalizeTaskList(input).pending).toEqual([]);
+    }
+  });
+
+  test('daemon 只有四种已知状态，其它落 unknown', () => {
+    expect(normalizeTaskList({ daemon: { status: 'offline' } }).daemon.status).toBe('offline');
+    expect(normalizeTaskList({ daemon: { status: 'online' } }).daemon.status).toBe('online');
+    expect(normalizeTaskList({ daemon: { status: 'unbound' } }).daemon.status).toBe('unbound');
+    expect(normalizeTaskList({ daemon: { status: 'detached' } }).daemon.status).toBe('detached');
+    expect(normalizeTaskList({ daemon: { status: 'something-new' } }).daemon.status).toBe('unknown');
+  });
+
+  test('offline 时桶里的数据原样保留（不清空）', () => {
+    const view = normalizeTaskList({
+      daemon: { status: 'offline' },
+      pending: [{ taskId: 'tsk_01', issueTitle: '待办任务' }],
+      running: [{ taskId: 'tsk_02', issueTitle: '运行任务', sessionId: 'ses_1' }],
+    });
+    expect(taskAvailability(view)).toBe('offline');
+    expect(view.pending.map((task) => task.taskId)).toEqual(['tsk_01']);
+    expect(view.running.map((task) => task.taskId)).toEqual(['tsk_02']);
+  });
+
+  test('没有 taskId 的条目丢掉，可选字段缺失落 null / 空串', () => {
+    const view = normalizeTaskList({ pending: [{ issueTitle: 'no id' }, { taskId: '  ' }, { taskId: 'tsk_01' }] });
+    expect(view.pending).toHaveLength(1);
+    expect(view.pending[0]).toEqual(item({ taskId: 'tsk_01', issueTitle: '' }));
+  });
+
+  test('issueNumber 字符串和数字都读成字符串', () => {
+    expect(normalizeTaskList({ pending: [{ taskId: 'a', issueNumber: 1234 }] }).pending[0]?.issueNumber).toBe('1234');
+    expect(normalizeTaskList({ pending: [{ taskId: 'b', issueNumber: '1284' }] }).pending[0]?.issueNumber).toBe('1284');
+  });
+
+  test('taskId 当不透明字符串：不截取、不 split、不按数字排序', () => {
+    const view = normalizeTaskList({
+      claimed: [
+        { taskId: '10/part-a', claimedAt: iso(HOUR) },
+        { taskId: '9/part-b', claimedAt: iso(2 * HOUR) },
+      ],
+    });
+    expect(view.claimed.map((task) => task.taskId)).toEqual(['10/part-a', '9/part-b']);
+  });
+
+  test('目录里的中文与空格原样保留', () => {
+    const view = normalizeTaskList({
+      running: [{ taskId: 'tsk_01', directory: 'D:\\work\\订单 中心' }],
+    });
+    expect(view.running[0]?.directory).toBe('D:\\work\\订单 中心');
+  });
+});
+
+describe('groupByDirectory', () => {
+  test('按目录分组，组内按时间倒序，组顺序按首次出现', () => {
+    const groups = groupByDirectory(
+      [
+        item({ taskId: 'a', directory: 'D:/one', claimedAt: iso(HOUR) }),
+        item({ taskId: 'b', directory: 'D:/two', claimedAt: iso(3 * HOUR) }),
+        item({ taskId: 'c', directory: 'D:/one', claimedAt: iso(2 * HOUR) }),
+      ],
+      (task) => task.directory,
+      (task) => task.claimedAt,
+    );
+    expect(groups.map((group) => group.directory)).toEqual(['D:/one', 'D:/two']);
+    expect(groups[0]?.items.map((task) => task.taskId)).toEqual(['a', 'c']);
+  });
+
+  test('没有目录的条目单独成组，directory 为 null', () => {
+    const groups = groupByDirectory(
+      [item({ taskId: 'a' }), item({ taskId: 'b', directory: 'D:/two' })],
+      (task) => task.directory,
+      (task) => task.claimedAt,
+    );
+    expect(groups[0]?.directory).toBe(null);
+    expect(groups[0]?.items.map((task) => task.taskId)).toEqual(['a']);
+  });
+});
+
+describe('recentCompleted', () => {
+  test('只留最近 30 天，缺 completedAt 的不进已完成', () => {
+    const kept = recentCompleted([
+      item({ taskId: 'recent', completedAt: iso(29 * DAY) }),
+      item({ taskId: 'edge', completedAt: iso(31 * DAY) }),
+      item({ taskId: 'missing' }),
+    ], now);
+    expect(kept.map((task) => task.taskId)).toEqual(['recent']);
+  });
+
+  test('组内按完成时间倒序', () => {
+    const kept = recentCompleted([
+      item({ taskId: 'older', completedAt: iso(2 * DAY) }),
+      item({ taskId: 'newer', completedAt: iso(HOUR) }),
+    ], now);
+    expect(kept.map((task) => task.taskId)).toEqual(['newer', 'older']);
+  });
+});
+
+describe('runningRows 的四种 claimed 标记', () => {
+  test('正在准备：已 claim、本面板正在建会话，不给按钮', () => {
+    const task = item({ taskId: 'tsk_01' });
+    const rows = runningRows(buckets({ claimed: [task] }), new Set(['tsk_01']), new Map());
+    expect(rows[0]).toMatchObject({ kind: 'preparing', actions: [] });
+  });
+
+  test('有会话，未确认：会话已建，bind 未回执', () => {
+    const task = item({ taskId: 'tsk_01', sessionId: 'ses_1' });
+    const rows = runningRows(buckets({ claimed: [task] }), new Set(), new Map());
+    expect(rows[0]?.kind).toBe('unconfirmed-session');
+    expect(rows[0]?.actions).toEqual(['retry-confirm', 'open-session']);
+  });
+
+  test('未确认：无 sessionId、bind 未回执', () => {
+    const task = item({ taskId: 'tsk_01' });
+    const rows = runningRows(buckets({ claimed: [task] }), new Set(), new Map());
+    expect(rows[0]?.kind).toBe('unconfirmed-none');
+    expect(rows[0]?.actions).toEqual(['return-todo']);
+  });
+
+  test('未建出会话：create 失败且没能放回，带失败原因', () => {
+    const task = item({ taskId: 'tsk_01' });
+    const rows = runningRows(buckets({ claimed: [task] }), new Set(), new Map([['tsk_01', failure()]]));
+    expect(rows[0]?.kind).toBe('create-failed');
+    expect(rows[0]?.failure?.message).toBe('建会话失败');
+    expect(rows[0]?.actions).toEqual(['retry-handoff']);
+  });
+
+  test('running 桶是已确认的运行中，不带未确认标记', () => {
+    const task = item({ taskId: 'tsk_01', sessionId: 'ses_1', directory: 'D:/one' });
+    const rows = runningRows(buckets({ running: [task] }), new Set(), new Map());
+    expect(rows[0]?.kind).toBe('confirmed');
+    expect(rows[0]?.actions).toEqual(['open-session']);
+  });
+
+  test('正在准备优先于 sessionId 与失败原因', () => {
+    const task = item({ taskId: 'tsk_01', sessionId: 'ses_1' });
+    const rows = runningRows(buckets({ claimed: [task] }), new Set(['tsk_01']), new Map([['tsk_01', failure()]]));
+    expect(rows[0]?.kind).toBe('preparing');
+  });
+});
+
+describe('taskTitle', () => {
+  test('标题、issue 号、taskId 依次兜底', () => {
+    expect(taskTitle(item({ issueTitle: '订单导出' }))).toBe('订单导出');
+    expect(taskTitle(item({ issueTitle: '', issueNumber: '1284' }))).toBe('#1284');
+    expect(taskTitle(item({ issueTitle: '', issueNumber: null, taskId: 'tsk_01' }))).toBe('tsk_01');
+  });
+});
+
+describe('agoFrom', () => {
+  test('刚刚 / 分钟 / 小时 / 昨天 / 天', () => {
+    expect(agoFrom(iso(30_000), now)).toEqual({ kind: 'now' });
+    expect(agoFrom(iso(90_000), now)).toEqual({ kind: 'minutes', value: 1 });
+    expect(agoFrom(iso(3 * HOUR), now)).toEqual({ kind: 'hours', value: 3 });
+    expect(agoFrom(iso(25 * HOUR), now)).toMatchObject({ kind: 'yesterday' });
+    expect(agoFrom(iso(3 * DAY), now)).toEqual({ kind: 'days', value: 3 });
+  });
+
+  test('缺失或坏时间戳不显示', () => {
+    expect(agoFrom(null, now)).toBe(null);
+    expect(agoFrom('not-a-date', now)).toBe(null);
+  });
+});
+
+describe('taskAvailability', () => {
+  test('四种 daemon 状态映射到各自的可读态', () => {
+    expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'online' } }))).toBe('online');
+    expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'offline' } }))).toBe('offline');
+    expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'unbound' } }))).toBe('not-bound');
+    expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'detached' } }))).toBe('not-found');
+    expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'unknown' } }))).toBe('unknown');
+  });
+});

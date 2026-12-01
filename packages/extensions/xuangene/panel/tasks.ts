@@ -1,0 +1,208 @@
+// Panel task view. The service payload is untrusted and may lag the panel, so
+// every field degrades instead of throwing. The four running markers are local
+// pipeline states, not the server's `status`.
+import { jsonNumber, jsonRow, jsonText, type JsonValue } from '../shared/json.ts';
+import type { TaskFailure } from './failures.ts';
+
+export type TaskDaemonStatus = 'online' | 'offline' | 'unbound' | 'detached' | 'unknown';
+
+export type TaskItem = {
+  taskId: string;
+  issueId: string | null;
+  issueNumber: string | null;
+  issueTitle: string;
+  nodeName: string | null;
+  projectTitle: string | null;
+  status: string | null;
+  sessionId: string | null;
+  directory: string | null;
+  claimedAt: string | null;
+  staleSince: string | null;
+  lastAgentCommentAt: string | null;
+  completedAt: string | null;
+  promptDispatched: boolean | null;
+};
+
+export type TaskBuckets = {
+  daemon: { id: string | null; name: string | null; status: TaskDaemonStatus };
+  pending: TaskItem[];
+  claimed: TaskItem[];
+  running: TaskItem[];
+  completed: TaskItem[];
+};
+
+const rows = (value: JsonValue | undefined): JsonValue[] => (Array.isArray(value) ? value : []);
+
+const normalizeItem = (raw: JsonValue): TaskItem | null => {
+  const row = jsonRow(raw);
+  if (!row) return null;
+  const taskId = jsonText(row.taskId)?.trim() ?? '';
+  if (!taskId) return null;
+  const project = jsonRow(row.project);
+  const number = jsonNumber(row.issueNumber);
+  const issueNumber = number !== null ? String(number) : jsonText(row.issueNumber);
+  return {
+    taskId,
+    issueId: jsonText(row.issueId),
+    issueNumber,
+    issueTitle: jsonText(row.issueTitle) ?? '',
+    nodeName: jsonText(row.nodeName),
+    projectTitle: project ? jsonText(project.title) : null,
+    status: jsonText(row.status),
+    sessionId: jsonText(row.sessionId),
+    directory: jsonText(row.directory),
+    claimedAt: jsonText(row.claimedAt),
+    staleSince: jsonText(row.staleSince),
+    lastAgentCommentAt: jsonText(row.lastAgentCommentAt),
+    completedAt: jsonText(row.completedAt),
+    promptDispatched: row.promptDispatched === true ? true : row.promptDispatched === false ? false : null,
+  };
+};
+
+const list = (value: JsonValue | undefined): TaskItem[] => rows(value)
+  .map(normalizeItem)
+  .filter((item): item is TaskItem => item !== null);
+
+const daemonStatus = (value: JsonValue | undefined): TaskDaemonStatus => {
+  const status = jsonText(value);
+  return status === 'online' || status === 'offline' || status === 'unbound' || status === 'detached' ? status : 'unknown';
+};
+
+export const normalizeTaskList = (raw: JsonValue | undefined): TaskBuckets => {
+  const value = jsonRow(raw) ?? {};
+  const daemon = jsonRow(value.daemon) ?? {};
+  return {
+    daemon: { id: jsonText(daemon.id), name: jsonText(daemon.name), status: daemonStatus(daemon.status) },
+    pending: list(value.pending),
+    claimed: list(value.claimed),
+    running: list(value.running),
+    completed: list(value.completed),
+  };
+};
+
+/** `online` is the only state that promises a fresh list. Everything else keeps the last one. */
+export type TaskAvailability = 'online' | 'offline' | 'not-bound' | 'not-found' | 'unknown';
+
+export const taskAvailability = (view: TaskBuckets): TaskAvailability => {
+  switch (view.daemon.status) {
+    case 'online': return 'online';
+    case 'offline': return 'offline';
+    case 'unbound': return 'not-bound';
+    case 'detached': return 'not-found';
+    default: return 'unknown';
+  }
+};
+
+export const taskTitle = (task: TaskItem): string => (
+  task.issueTitle || (task.issueNumber ? `#${task.issueNumber}` : task.taskId)
+);
+
+const timeValue = (iso: string | null): number => {
+  const at = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
+};
+
+const newestFirst = <T>(items: T[], timeOf: (item: T) => string | null): T[] => [...items].sort((left, right) => {
+  const diff = timeValue(timeOf(right)) - timeValue(timeOf(left));
+  return Number.isFinite(diff) ? diff : 0;
+});
+
+export type TaskGroup<T> = { directory: string | null; items: T[] };
+
+/** Groups keep the order they first appear in; rows inside a group are newest first. */
+export const groupByDirectory = <T>(
+  items: T[],
+  directoryOf: (item: T) => string | null,
+  timeOf: (item: T) => string | null,
+): TaskGroup<T>[] => {
+  const groups = new Map<string | null, T[]>();
+  for (const item of items) {
+    const key = directoryOf(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...groups].map(([directory, group]) => ({ directory, items: newestFirst(group, timeOf) }));
+};
+
+export const COMPLETED_WINDOW_DAYS = 30;
+
+/** The service already filters with `--since 30d`; the panel applies the same window locally. */
+export const recentCompleted = (items: TaskItem[], now: number): TaskItem[] => {
+  const floor = now - COMPLETED_WINDOW_DAYS * 86_400_000;
+  return newestFirst(items.filter((item) => {
+    const at = item.completedAt ? Date.parse(item.completedAt) : Number.NaN;
+    return Number.isFinite(at) && at >= floor;
+  }), (item) => item.completedAt);
+};
+
+export type RunningKind = 'confirmed' | 'preparing' | 'unconfirmed-session' | 'unconfirmed-none' | 'create-failed';
+
+export type TaskAction = 'open-session' | 'retry-confirm' | 'return-todo' | 'retry-handoff' | 'take';
+
+export type RunningRow = {
+  task: TaskItem;
+  kind: RunningKind;
+  failure: TaskFailure | null;
+  actions: TaskAction[];
+};
+
+/**
+ * `claimed` is a server bucket; which of its three markers shows depends on
+ * what this panel session knows: an in-flight create, a created session, or a
+ * recorded failure. A row in `running` has its bind receipt and needs no marker.
+ */
+export const runningRows = (
+  view: TaskBuckets,
+  preparing: ReadonlySet<string>,
+  failures: ReadonlyMap<string, TaskFailure>,
+): RunningRow[] => {
+  const entries: RunningRow[] = [];
+  for (const task of view.running) {
+    entries.push({
+      task,
+      kind: 'confirmed',
+      failure: failures.get(task.taskId) ?? null,
+      actions: task.sessionId ? ['open-session'] : [],
+    });
+  }
+  for (const task of view.claimed) {
+    const failure = failures.get(task.taskId) ?? null;
+    if (preparing.has(task.taskId)) {
+      entries.push({ task, kind: 'preparing', failure, actions: [] });
+    } else if (task.sessionId) {
+      entries.push({ task, kind: 'unconfirmed-session', failure, actions: ['retry-confirm', 'open-session'] });
+    } else if (failure) {
+      entries.push({ task, kind: 'create-failed', failure, actions: ['retry-handoff'] });
+    } else {
+      entries.push({ task, kind: 'unconfirmed-none', failure, actions: ['return-todo'] });
+    }
+  }
+  return entries;
+};
+
+export type Ago =
+  | { kind: 'now' }
+  | { kind: 'minutes' | 'hours' | 'days'; value: number }
+  | { kind: 'yesterday'; clock: string };
+
+const pad = (value: number): string => String(value).padStart(2, '0');
+
+/** Relative time for a row tag. Invalid or missing input has no tag. */
+export const agoFrom = (iso: string | null, now: number): Ago | null => {
+  if (!iso) return null;
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return null;
+  const elapsed = Math.max(0, now - at);
+  if (elapsed < 60_000) return { kind: 'now' };
+  if (elapsed < 3_600_000) return { kind: 'minutes', value: Math.floor(elapsed / 60_000) };
+  if (elapsed < 86_400_000) return { kind: 'hours', value: Math.floor(elapsed / 3_600_000) };
+  const date = new Date(at);
+  const yesterday = new Date(now - 86_400_000);
+  if (date.getFullYear() === yesterday.getFullYear()
+    && date.getMonth() === yesterday.getMonth()
+    && date.getDate() === yesterday.getDate()) {
+    return { kind: 'yesterday', clock: `${pad(date.getHours())}:${pad(date.getMinutes())}` };
+  }
+  return { kind: 'days', value: Math.floor(elapsed / 86_400_000) };
+};
