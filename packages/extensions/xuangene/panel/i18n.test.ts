@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { errorKey, noteFor, panelLocale, setPanelLocale, t } from './i18n.ts';
+import { errorKey, joinSentences, noteFor, panelLocale, setPanelLocale, t } from './i18n.ts';
 
 afterEach(() => { setPanelLocale('zh-CN'); });
+
+describe('joinSentences', () => {
+  test('中文句子没有句号时补一个，英文已有句号只加空格', () => {
+    expect(joinSentences('没能在这个目录建出会话。重试，或换一个目录', '任务已放回待办。'))
+      .toBe('没能在这个目录建出会话。重试，或换一个目录。任务已放回待办。');
+    expect(joinSentences('Could not create a session. Try again.', 'The task went back to the queue.'))
+      .toBe('Could not create a session. Try again. The task went back to the queue.');
+  });
+});
 
 describe('errorKey', () => {
   test('version-mismatch 两档：全新安装不提「回滚」', () => {

@@ -2,7 +2,7 @@ import { connectHost, type GuestProject, type HostReadyContext, type StartSessio
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
 import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
-import { errorKey, noteFor, panelLocale, setPanelLocale, t, type MessageKey, type PanelPhase } from './i18n.ts';
+import { errorKey, joinSentences, noteFor, panelLocale, setPanelLocale, t, type MessageKey, type PanelPhase } from './i18n.ts';
 import {
   archMismatch, jobOutcome, kindOf, normalizeCheck, normalizeJob, normalizeStatus, versionMismatch,
   type JobView, type PanelKind, type StatusView, type UpdateView,
@@ -1132,7 +1132,7 @@ const handoffErrorText = (view: HandoffView): string => {
     case 'submit-failed': return t('handoff.submitFailed');
     case 'conflict': return t(conflictKey(error.conflict));
     case 'create-failed':
-      return `${error.failure.message} ${error.released ? t('handoff.createReleased') : t('handoff.createHeld')}`;
+      return joinSentences(error.failure.message, error.released ? t('handoff.createReleased') : t('handoff.createHeld'));
     case 'bind-failed': return error.failure.message;
   }
 };

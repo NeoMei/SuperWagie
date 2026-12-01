@@ -216,8 +216,8 @@ const messages = {
     en: 'You can change it in the session afterwards.',
   },
   'handoff.failureCreate': {
-    'zh-CN': '这个目录建不了会话（可能已被移动或没有权限），重新选一个',
-    en: 'A session cannot be created in that directory (it may have moved, or you lack permission). Pick another one.',
+    'zh-CN': '没能在这个目录建出会话。重试，或换一个目录',
+    en: 'Could not create a session in this directory. Try again, or pick another one.',
   },
   'handoff.failureModel': {
     'zh-CN': '模型未能生效，已取消接手，请重选模型重试',
@@ -346,6 +346,15 @@ const messages = {
 } as const;
 
 export type MessageKey = keyof typeof messages;
+
+/**
+ * Two complete messages, each written for its own locale: the English ones end
+ * in `.`, the Chinese ones do not. Joining with a bare space reads as one
+ * run-on sentence in Chinese, so supply the missing full stop.
+ */
+export const joinSentences = (first: string, second: string): string => (
+  /[.!?。！？]$/.test(first) ? `${first} ${second}` : `${first}。${second}`
+);
 
 /**
  * Notes say "a second thing is also true". One of them is the whole message
