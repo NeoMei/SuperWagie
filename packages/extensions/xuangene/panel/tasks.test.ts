@@ -47,7 +47,9 @@ const buckets = (overrides: Partial<TaskBuckets> = {}): TaskBuckets => ({
   ...overrides,
 });
 
-const failure = (code = 'session-create-failed'): TaskFailure => ({ code, message: '建会话失败', at: now });
+const failure = (code = 'session-create-failed', sessionId?: string): TaskFailure => (
+  sessionId ? { code, message: '建会话失败', at: now, sessionId } : { code, message: '建会话失败', at: now }
+);
 
 describe('normalizeTaskList', () => {
   test('缺字段与空桶都落 unknown / 空数组，不抛异常', () => {
@@ -170,6 +172,18 @@ describe('runningRows 的四种 claimed 标记', () => {
     const rows = runningRows(buckets({ claimed: [task] }), new Set(), new Map());
     expect(rows[0]?.kind).toBe('unconfirmed-session');
     expect(rows[0]?.actions).toEqual(['retry-confirm', 'open-session']);
+  });
+
+  test('bind 失败记录的 sessionId 也走「有会话，未确认」，绝不重新接手造第二个会话', () => {
+    const task = item({ taskId: 'tsk_01' });
+    const rows = runningRows(
+      buckets({ claimed: [task] }),
+      new Set(),
+      new Map([['tsk_01', failure('bind-failed', 'ses_9')]]),
+    );
+    expect(rows[0]?.kind).toBe('unconfirmed-session');
+    expect(rows[0]?.actions).toEqual(['retry-confirm', 'open-session']);
+    expect(rows[0]?.actions.includes('retry-handoff')).toBe(false);
   });
 
   test('未确认：无 sessionId、bind 未回执', () => {

@@ -173,7 +173,9 @@ export const runningRows = (
     const failure = failures.get(task.taskId) ?? null;
     if (preparing.has(task.taskId)) {
       entries.push({ task, kind: 'preparing', failure, actions: [] });
-    } else if (task.sessionId) {
+    } else if (task.sessionId || failure?.sessionId) {
+      // A bind failure already has a session; retrying the bind is the only
+      // safe move. Treating it as "no session" would create a second one.
       entries.push({ task, kind: 'unconfirmed-session', failure, actions: ['retry-confirm', 'open-session'] });
     } else if (failure) {
       entries.push({ task, kind: 'create-failed', failure, actions: ['retry-handoff'] });

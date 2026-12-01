@@ -48,6 +48,13 @@ describe('任务失败原因', () => {
     expect(storage.scopes).toEqual(['device']);
   });
 
+  test('bind-failed 的 sessionId 跟着记录一起存取', async () => {
+    const store = createFailureStore(fakeStorage());
+    const failure: TaskFailure = { code: 'bind-failed', message: '绑定失败', at: 1, sessionId: 'ses_9' };
+    await store.write('tsk_01', failure);
+    expect(await store.read('tsk_01')).toEqual(failure);
+  });
+
   test('同一个任务覆盖写，不是追加', async () => {
     const storage = fakeStorage();
     const store = createFailureStore(storage);

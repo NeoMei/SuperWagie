@@ -153,18 +153,20 @@ export type HandoffOutcome =
   | { ok: false; error: HandoffError };
 
 export const runHandoff = async (
-  input: { taskId: string; detail: HandoffDetail; choice: HandoffChoice },
+  input: { taskId: string; detail: HandoffDetail; choice: HandoffChoice; alreadyClaimed?: boolean },
   effects: HandoffEffects,
 ): Promise<HandoffOutcome> => {
   const { taskId, choice } = input;
   const directory = choice.directory.trim();
-  effects.onStep?.('claiming');
-  const claimed = await effects.claim(taskId);
-  if (!claimed.ok) {
-    return {
-      ok: false,
-      error: claimed.conflict ? { kind: 'conflict', node: claimed.conflict.node } : { kind: 'claim-failed' },
-    };
+  if (!input.alreadyClaimed) {
+    effects.onStep?.('claiming');
+    const claimed = await effects.claim(taskId);
+    if (!claimed.ok) {
+      return {
+        ok: false,
+        error: claimed.conflict ? { kind: 'conflict', node: claimed.conflict.node } : { kind: 'claim-failed' },
+      };
+    }
   }
 
   effects.onStep?.('creating');
@@ -199,6 +201,7 @@ export const runHandoff = async (
       code: 'bind-failed',
       message: effects.messages.bindFailed,
       at: effects.now(),
+      sessionId,
     };
     await effects.saveFailure(taskId, failure);
     return { ok: false, error: { kind: 'bind-failed', failure, sessionId } };

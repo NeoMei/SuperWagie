@@ -243,9 +243,19 @@ describe('runHandoff', () => {
     const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
     expect(outcome).toEqual({
       ok: false,
-      error: { kind: 'bind-failed', sessionId: 'ses_9', failure: { code: 'bind-failed', message: '绑定失败', at: 1000 } },
+      error: {
+        kind: 'bind-failed',
+        sessionId: 'ses_9',
+        failure: { code: 'bind-failed', message: '绑定失败', at: 1000, sessionId: 'ses_9' },
+      },
     });
     expect(fx.calls).toEqual(['claim', 'create', 'bind', 'save']);
+  });
+
+  test('已持有的任务重试接手时跳过 claim，不再重复认领', async () => {
+    const fx = effects();
+    await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice(), alreadyClaimed: true }, fx);
+    expect(fx.calls).toEqual(['create', 'bind', 'clear']);
   });
 
   test('首轮没发出时 promptDispatched 为 false', async () => {

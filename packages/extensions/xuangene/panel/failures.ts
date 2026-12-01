@@ -3,7 +3,13 @@ import type { GuestStorageOptions, JsonValue } from '@openchamber/sdk';
 import { jsonNumber, jsonRow, jsonText } from '../shared/json.ts';
 
 /** What the task panel remembers about a handoff that failed. */
-export type TaskFailure = { code: string; message: string; at: number };
+export type TaskFailure = {
+  code: string;
+  message: string;
+  at: number;
+  /** Set only for `bind-failed`: the session this panel already created. */
+  sessionId?: string;
+};
 
 export type FailureStorage = {
   get: (key: string, options?: GuestStorageOptions) => Promise<JsonValue | undefined>;
@@ -25,7 +31,8 @@ const parseFailure = (value: JsonValue | undefined): TaskFailure | null => {
   const message = jsonText(row.message);
   const at = jsonNumber(row.at);
   if (code === null || message === null || at === null) return null;
-  return { code, message, at };
+  const sessionId = jsonText(row.sessionId);
+  return sessionId === null ? { code, message, at } : { code, message, at, sessionId };
 };
 
 /**

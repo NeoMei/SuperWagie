@@ -1,4 +1,4 @@
-import { connectHost, type HostReadyContext } from '@openchamber/sdk';
+import { connectHost, type GuestProject, type HostReadyContext, type StartSessionRequest } from '@openchamber/sdk';
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
 import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
@@ -7,11 +7,16 @@ import {
   archMismatch, jobOutcome, kindOf, normalizeCheck, normalizeJob, normalizeStatus, versionMismatch,
   type JobView, type PanelKind, type StatusView, type UpdateView,
 } from './model.ts';
-import type { TaskFailure } from './failures.ts';
+import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
   agoFrom, groupByDirectory, recentCompleted, runningRows, taskAvailability, taskTitle,
   type RunningKind, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
+import {
+  attachmentPreview, beginHandoff, canCancel, detailFailed, detailLoaded, formatSize,
+  normalizeHandoffDetail, returnToTodo, retryBind, runHandoff, submitBlock,
+  type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView,
+} from './handoff.ts';
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
@@ -87,6 +92,20 @@ button{font:inherit;color:inherit}
 .it .t .tag{margin-left:auto;flex:none;font-size:10px;color:var(--oc-muted);white-space:nowrap}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
+.mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0/.45)}
+.dlg{width:100%;max-width:440px;max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:14px;border:1px solid var(--oc-border);border-radius:10px;background:var(--oc-elevated)}
+.dlg h3{margin:0;font-size:14px;font-weight:600}
+.sum{display:flex;flex-direction:column;gap:4px;padding:10px;border:1px solid var(--oc-border);border-radius:9px;background:var(--oc-bg)}
+.sum .h{font-size:12px;font-weight:600}
+.sum .c{font-size:11.5px;color:var(--oc-muted);white-space:pre-wrap;max-height:66px;overflow:hidden}
+.att{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11px;color:var(--oc-muted)}
+.att .n{font-family:var(--oc-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.field{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--oc-muted)}
+.field select,.field input{height:28px;min-width:0;padding:0 8px;border:1px solid var(--oc-border);border-radius:7px;background:var(--oc-bg);color:var(--oc-fg);font:inherit;font-size:12px}
+.field .val{font-size:12px;color:var(--oc-fg)}
+.steps{display:flex;gap:8px;font-size:11px;color:var(--oc-subtle)}
+.steps .on{color:var(--oc-fg);font-weight:600}
+.end{justify-content:flex-end;gap:6px}
 @media (max-width:429px){
   .panel{padding:11px;gap:8px}
   .head{padding-bottom:8px}
@@ -111,6 +130,7 @@ button{font:inherit;color:inherit}
   .it .t b{font-size:12px}
   .sh{margin:9px 0 4px}
   .grp{font-size:9.5px}
+  .dlg{padding:11px}
 }
 `;
 
@@ -211,6 +231,12 @@ type TaskState = { list: TaskBuckets | null };
 const taskState: TaskState = { list: null };
 const preparingTasks = new Set<string>();
 const failuresById = new Map<string, TaskFailure>();
+const failureStore = createFailureStore(host.storage);
+let handoff: HandoffView | null = null;
+let handoffChoice: HandoffChoice = { directory: '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
+let projects: GuestProject[] = [];
+let projectsLoaded = false;
+let submitting = false;
 
 const toast = (message: string, kind: 'info' | 'success' | 'error' = 'info'): void => {
   void host.toast({ kind, message }).catch(() => {});
@@ -224,7 +250,8 @@ const requestJson = async (method: 'GET' | 'POST', path: string): Promise<JsonRo
 
 const schedule = (): void => {
   clearTimeout(pollTimer);
-  if (document.visibilityState === 'hidden') return;
+  // A dialog owns the interaction; polling under it would rebuild the input.
+  if (document.visibilityState === 'hidden' || handoff !== null) return;
   const fast = acting || job !== null || status?.running.state === 'starting';
   pollTimer = window.setTimeout(() => { void refresh(); }, fast ? FAST_MS : POLL_MS);
 };
@@ -614,7 +641,7 @@ const ACTION_LABEL = {
 
 const PRIMARY_ACTIONS = new Set<TaskAction>(['take', 'retry-confirm', 'retry-handoff']);
 
-type TaskHandlers = Partial<Record<TaskAction, (task: TaskItem) => void>>;
+type TaskHandlers = Partial<Record<TaskAction, (task: TaskItem, sessionId: string | null) => void>>;
 
 const newAgoText = (iso: string | null, now: number): string | null => {
   const ago = agoFrom(iso, now);
@@ -654,7 +681,7 @@ const taskRow = (
   for (const action of actions) {
     const handler = handlers[action];
     if (!handler) continue;
-    acts.append(button(t(ACTION_LABEL[action]), PRIMARY_ACTIONS.has(action) ? 'pri' : '', () => handler(task)));
+    acts.append(button(t(ACTION_LABEL[action]), PRIMARY_ACTIONS.has(action) ? 'pri' : '', () => handler(task, task.sessionId ?? failure?.sessionId ?? null)));
   }
   if (acts.childElementCount > 0) row.append(acts);
   return row;
@@ -746,11 +773,340 @@ const coldStartCard = (): HTMLElement => {
   return card;
 };
 
-const taskHandlers = {
-  'open-session': (task: TaskItem) => {
-    if (!task.sessionId) return;
-    void host.openSession(task.sessionId).catch(() => {});
+const taskShowPath = (taskId: string, maxChars: number): string => (
+  `/task/show?taskId=${encodeURIComponent(taskId)}&maxChars=${maxChars}`
+);
+
+const postJson = async (path: string, body: JsonRow): Promise<JsonRow> => {
+  const result = await host.serviceRequest({ method: 'POST', path, body: JSON.stringify(body) });
+  const parsed: JsonValue | null = result.body ? parseJson(result.body) : null;
+  return jsonRow(parsed) ?? {};
+};
+
+const handoffEffects = {
+  claim: async (taskId: string) => {
+    try {
+      const payload = await postJson('/task/claim', { taskId });
+      if (payload.ok === true) return { ok: true };
+      const holder = jsonRow(payload.holder);
+      const conflict = jsonText(payload.code) === 'conflict' || holder !== null;
+      return conflict
+        ? { ok: false, conflict: { node: jsonText(holder?.nodeName) } }
+        : { ok: false, conflict: null };
+    } catch {
+      return { ok: false, conflict: null };
+    }
   },
+  create: async ({ taskId, detail, directory, model }: {
+    taskId: string;
+    detail: HandoffDetail;
+    directory: string;
+    model: string | null;
+  }) => {
+    const request: StartSessionRequest = {
+      providerId: 'xuangene',
+      id: taskId,
+      title: taskTitle(detail.task),
+      // start-session only accepts http(s); the task has no page URL of its own.
+      url: `https://xuangene.local/task/${encodeURIComponent(taskId)}`,
+      directory,
+      navigation: 'preserve',
+      metadata: { openchamber: { xuangene: { taskId } } },
+    };
+    if (model) request.model = model;
+    try {
+      return await host.startSession(request);
+    } catch {
+      return { sessionId: null, sent: 'skipped' as const, directory, failure: 'session-create-failed' as const };
+    }
+  },
+  bind: async (input: { taskId: string; sessionId: string; directory: string; promptDispatched: boolean; rebind: boolean }) => {
+    try {
+      const body: JsonRow = {
+        taskId: input.taskId,
+        session: input.sessionId,
+        directory: input.directory,
+        promptDispatched: input.promptDispatched,
+      };
+      if (input.rebind) body.rebind = true;
+      const payload = await postJson('/task/bind', body);
+      return payload.ok !== false;
+    } catch {
+      return false;
+    }
+  },
+  release: async (taskId: string) => {
+    try {
+      // Frozen contract: an empty --session releases the task back to pending.
+      const payload = await postJson('/task/bind', { taskId, session: '' });
+      return payload.ok !== false;
+    } catch {
+      return false;
+    }
+  },
+  saveFailure: async (taskId: string, failure: TaskFailure) => {
+    failuresById.set(taskId, failure);
+    await failureStore.write(taskId, failure);
+  },
+  clearFailure: async (taskId: string) => {
+    failuresById.delete(taskId);
+    await failureStore.clear(taskId);
+  },
+  now: () => Date.now(),
+  messages: {
+    createFailed: t('handoff.failureCreate'),
+    modelNotApplied: t('handoff.failureModel'),
+    bindFailed: t('handoff.failureBind'),
+  },
+  onStep: (phase: 'claiming' | 'creating' | 'binding') => {
+    if (!handoff) return;
+    handoff = { ...handoff, phase };
+    render();
+  },
+} satisfies HandoffEffects;
+
+let handoffAlreadyClaimed = false;
+
+const ensureProjects = async (): Promise<void> => {
+  if (projectsLoaded) return;
+  projectsLoaded = true;
+  try {
+    projects = (await host.listProjects()).projects;
+  } catch {
+    projects = [];
+  }
+  render();
+};
+
+const openHandoff = async (taskId: string, alreadyClaimed: boolean): Promise<void> => {
+  if (submitting) return;
+  handoffAlreadyClaimed = alreadyClaimed;
+  handoff = beginHandoff(taskId);
+  handoffChoice = { directory: '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
+  render();
+  void ensureProjects();
+  try {
+    const [payload, stored] = await Promise.all([
+      requestJson('GET', taskShowPath(taskId, 2000)),
+      failureStore.read(taskId),
+    ]);
+    if (!handoff || handoff.taskId !== taskId) return;
+    if (stored) failuresById.set(taskId, stored);
+    const detail = normalizeHandoffDetail(payload);
+    if (!detail) {
+      handoff = detailFailed(handoff);
+      render();
+      return;
+    }
+    handoff = detailLoaded(handoff, detail);
+    handoffChoice = { ...handoffChoice, directory: detail.task.directory ?? '' };
+    render();
+  } catch {
+    if (handoff?.taskId === taskId) {
+      handoff = detailFailed(handoff);
+      render();
+    }
+  }
+};
+
+const expandHandoff = async (): Promise<void> => {
+  const current = handoff;
+  if (!current || !current.detail) return;
+  try {
+    const payload = await requestJson('GET', taskShowPath(current.taskId, 0));
+    if (!handoff || handoff.taskId !== current.taskId) return;
+    const detail = normalizeHandoffDetail(payload);
+    if (detail) {
+      handoff = { ...handoff, detail };
+      render();
+    }
+  } catch {
+    // Keep the shortened text.
+  }
+};
+
+const submitHandoff = async (): Promise<void> => {
+  const current = handoff;
+  if (!current || !current.detail || submitting || submitBlock(handoffChoice) !== null) return;
+  submitting = true;
+  const outcome = await runHandoff({
+    taskId: current.taskId,
+    detail: current.detail,
+    choice: handoffChoice,
+    alreadyClaimed: handoffAlreadyClaimed,
+  }, handoffEffects);
+  submitting = false;
+  if (outcome.ok) {
+    handoff = null;
+    toast(t('handoff.done'), 'success');
+    render();
+    void refresh();
+    return;
+  }
+  if (!handoff || handoff.taskId !== current.taskId) return;
+  handoff = { ...handoff, phase: 'failed', error: outcome.error };
+  render();
+};
+
+const retryConfirm = async (task: TaskItem, sessionId: string | null): Promise<void> => {
+  if (!sessionId || !task.directory) {
+    toast(t('handoff.retryFailed'), 'error');
+    return;
+  }
+  const ok = await retryBind({
+    taskId: task.taskId,
+    sessionId,
+    directory: task.directory,
+    promptDispatched: task.promptDispatched === true,
+  }, handoffEffects);
+  toast(ok ? t('handoff.retryOk') : t('handoff.retryFailed'), ok ? 'success' : 'error');
+  if (ok) {
+    render();
+    void refresh();
+  }
+};
+
+const returnTask = async (task: TaskItem): Promise<void> => {
+  const ok = await returnToTodo(task.taskId, handoffEffects);
+  toast(ok ? t('tasks.action.returned') : t('tasks.action.returnFailed'), ok ? 'success' : 'error');
+  if (ok) {
+    render();
+    void refresh();
+  }
+};
+
+const handoffErrorText = (view: HandoffView): string => {
+  const error = view.error;
+  if (!error) return '';
+  switch (error.kind) {
+    case 'show-failed': return t('handoff.loadFailed');
+    case 'claim-failed': return t('handoff.claimFailed');
+    case 'conflict': return error.node ? t('handoff.conflict', { node: error.node }) : t('handoff.conflictUnknown');
+    case 'create-failed':
+      return `${error.failure.message} ${error.released ? t('handoff.createReleased') : t('handoff.createHeld')}`;
+    case 'bind-failed': return error.failure.message;
+  }
+};
+
+const handoffDialog = (view: HandoffView): HTMLElement => {
+  const mask = el('div', 'mask');
+  const dialog = el('div', 'dlg');
+  dialog.append(el('h3', '', t('handoff.title')));
+
+  if (view.detail) {
+    const summary = el('div', 'sum');
+    const heading = [
+      view.detail.task.projectTitle,
+      view.detail.task.issueNumber ? `#${view.detail.task.issueNumber}` : null,
+      view.detail.task.nodeName,
+    ].filter((part): part is string => Boolean(part));
+    if (heading.length > 0) summary.append(el('div', 'h', heading.join(' · ')));
+    if (view.detail.context) summary.append(el('div', 'c', view.detail.context));
+    if (view.detail.truncated) {
+      summary.append(button(t('handoff.contextExpand'), '', () => { void expandHandoff(); }));
+    }
+    const attachments = attachmentPreview(view.detail.attachments);
+    for (const file of attachments.shown) {
+      const line = el('div', 'att');
+      line.append(el('span', 'n', file.name));
+      const size = formatSize(file.sizeBytes);
+      if (size) line.append(el('span', '', size));
+      summary.append(line);
+    }
+    if (attachments.more > 0) summary.append(el('div', 'att', t('handoff.attachmentsMore', { n: attachments.more })));
+    dialog.append(summary);
+    const previous = failuresById.get(view.taskId);
+    if (previous) dialog.append(el('div', 'error', t('tasks.handoffFailed', { reason: previous.message })));
+  }
+
+  const error = handoffErrorText(view);
+  if (error) dialog.append(el('div', 'error', error));
+  if (view.phase === 'loading') dialog.append(el('div', 'hint', t('handoff.loading')));
+  if (view.phase === 'claiming' || view.phase === 'creating' || view.phase === 'binding') {
+    const steps = el('div', 'steps');
+    steps.append(
+      el('span', view.phase === 'claiming' ? 'on' : '', t('handoff.step.claim')),
+      el('span', view.phase === 'creating' ? 'on' : '', t('handoff.step.session')),
+      el('span', view.phase === 'binding' ? 'on' : '', t('handoff.step.bind')),
+    );
+    dialog.append(steps);
+  }
+
+  const confirm = button(t('handoff.confirm'), 'pri', () => { void submitHandoff(); });
+  const confirmable = Boolean(view.detail);
+  confirm.disabled = !confirmable || submitBlock(handoffChoice) !== null || !canCancel(view);
+
+  if (view.detail) {
+    const directory = el('label', 'field');
+    directory.append(el('span', '', t('handoff.directory')));
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = handoffChoice.directory;
+    input.placeholder = t('handoff.directoryPlaceholder');
+    input.disabled = !canCancel(view);
+    input.addEventListener('input', () => {
+      handoffChoice = { ...handoffChoice, directory: input.value, directoryStatus: 'unknown' };
+      confirm.disabled = submitBlock(handoffChoice) !== null || !canCancel(view);
+    });
+    if (projects.length > 0) {
+      const select = document.createElement('select');
+      const placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = t('handoff.directoryPick');
+      select.append(placeholder);
+      for (const project of projects) {
+        const option = document.createElement('option');
+        option.value = project.directory;
+        option.textContent = `${project.name} — ${project.directory}`;
+        select.append(option);
+      }
+      select.value = projects.some((project) => project.directory === handoffChoice.directory)
+        ? handoffChoice.directory
+        : '';
+      select.disabled = !canCancel(view);
+      select.addEventListener('change', () => {
+        if (!select.value) return;
+        handoffChoice = { ...handoffChoice, directory: select.value, directoryStatus: 'unknown' };
+        render();
+      });
+      directory.append(select);
+    }
+    directory.append(input);
+    if (handoffChoice.directoryStatus === 'missing') directory.append(el('div', 'error', t('handoff.directoryMissing')));
+    dialog.append(directory);
+
+    const model = el('div', 'field');
+    model.append(
+      el('span', '', t('handoff.model')),
+      el('div', 'val', t('handoff.modelDefault')),
+      el('div', 'hint', t('handoff.modelHint')),
+    );
+    dialog.append(model);
+  }
+
+  const footer = el('div', 'row end');
+  if (view.error?.kind === 'show-failed') {
+    footer.append(button(t('handoff.retry'), '', () => { void openHandoff(view.taskId, handoffAlreadyClaimed); }));
+  }
+  const cancel = button(t('handoff.cancel'), '', () => { handoff = null; render(); });
+  cancel.disabled = !canCancel(view);
+  footer.append(cancel);
+  if (view.detail) footer.append(confirm);
+  dialog.append(footer);
+
+  mask.append(dialog);
+  return mask;
+};
+
+const taskHandlers = {
+  'open-session': (_task: TaskItem, sessionId: string | null) => {
+    if (!sessionId) return;
+    void host.openSession(sessionId).catch(() => {});
+  },
+  take: (task: TaskItem) => { void openHandoff(task.taskId, false); },
+  'retry-handoff': (task: TaskItem) => { void openHandoff(task.taskId, true); },
+  'retry-confirm': (task: TaskItem, sessionId: string | null) => { void retryConfirm(task, sessionId); },
+  'return-todo': (task: TaskItem) => { void returnTask(task); },
 } satisfies TaskHandlers;
 
 const render = (): void => {
@@ -786,6 +1142,7 @@ const render = (): void => {
   panel.append(el('p', 'foot', t('footer')));
   root.append(panel);
   panel.scrollTop = scrolled;
+  if (handoff) panel.append(handoffDialog(handoff));
 };
 
 let readySeen = false;
