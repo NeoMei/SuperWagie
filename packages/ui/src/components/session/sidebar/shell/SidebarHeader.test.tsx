@@ -217,6 +217,7 @@ describe('SidebarHeader', () => {
       useUIStore.setState({ sessionRecapEnabled: true });
       await act(async () => root.render(<Page />));
       const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Unread sessions (2)"]')!;
+      expect(bell.getAttribute('aria-pressed')).toBe('false');
       expect(bell.nextElementSibling?.getAttribute('aria-label')).toBe('Search sessions');
       await act(async () => bell.click());
       const list = document.querySelector<HTMLElement>('section[aria-label="Unread sessions"]')!;
@@ -232,7 +233,12 @@ describe('SidebarHeader', () => {
       expect(list.textContent).toContain('No unread sessions');
       await act(async () => bell.click());
       expect(document.querySelector('section[aria-label="Unread sessions"]')).toBeNull();
-      expect(document.querySelector('button[aria-label="Unread sessions (0)"]')).toBeNull();
+      expect(bell.isConnected).toBe(true);
+      expect(bell.getAttribute('aria-pressed')).toBe('false');
+      expect(bell.textContent).toBe('');
+      await act(async () => bell.click());
+      expect(bell.getAttribute('aria-pressed')).toBe('true');
+      expect(document.querySelector('section[aria-label="Unread sessions"]')?.textContent).toContain('No unread sessions');
     } finally {
       await act(async () => {
         useGlobalSessionsStore.setState(global);
