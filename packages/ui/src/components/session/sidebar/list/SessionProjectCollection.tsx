@@ -1,3 +1,4 @@
+import { groupUnownedSessionDirectories } from './sessionDirectoryGroups';
 import { SidebarTerminalActivity } from './SidebarTerminalActivity';
 import { UnreadSessionList } from './UnreadSessionList';
 import React from 'react';
@@ -74,9 +75,8 @@ import { selectBlockingBadgeSessionScopes } from '../sessions/sessionNodeItemUti
 // user coming back to the window (when its answer is older than this).
 const SIDEBAR_MISSING_CHANGE_REQUEST_RETURN_MS = 60_000;
 
-// A stable empty array: without a chats group the sections hook must not see a
-// new reference on every render.
-const EMPTY_STANDALONE_GROUPS: SessionGroup[] = [];
+// Shared by surfaces that only show explicitly scoped sessions.
+const EMPTY_DIRECTORY_GROUPS = new Map<string, SessionGroup>();
 
 const EMPTY_TIMELINE_ITEMS: ReturnType<typeof deriveTimelineActivityItems> = [];
 /** Top-level sessions listed in the Pinned and In work zones. */
@@ -315,10 +315,13 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
         .map((session) => buildActiveSessionNode(collection.childrenMap, session)),
     };
   }, [collection.chatSessions, collection.childrenMap, knownChatsRoot, topology.isVSCode]);
-  const standaloneGroups = React.useMemo<SessionGroup[]>(
-    () => chatGroup ? [chatGroup] : EMPTY_STANDALONE_GROUPS,
-    [chatGroup],
-  );
+  const sessionDirectoryGroups = React.useMemo(() => {
+    if (topology.isVSCode || view.mobileVariant || view.hideDirectoryControls || view.showOnlyMainWorkspace || singleProjectMode) return EMPTY_DIRECTORY_GROUPS;
+    return groupUnownedSessionDirectories(collection.rootSessions, ownership.bySessionId, collection.childrenMap);
+  }, [collection.childrenMap, collection.rootSessions, ownership.bySessionId, singleProjectMode, topology.isVSCode, view.hideDirectoryControls, view.mobileVariant, view.showOnlyMainWorkspace]);
+  const standaloneGroups = React.useMemo(() => [
+    ...(chatGroup ? [chatGroup] : []), ...sessionDirectoryGroups.values(),
+  ], [chatGroup, sessionDirectoryGroups]);
   const { projectSections, groupSearchDataByGroup, sectionsForRender, flatSectionsForRender } = useSessionSidebarSections({
     normalizedProjects: topology.projects,
     getSessionsForProject,
@@ -898,6 +901,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     listGrouping: listSessionGrouping,
     sections: orderedSectionsForRender,
     authoritativeSections: projectSections,
+    sessionDirectoryGroups,
     // Hidden only from the list: folders and search keep the group.
     chatGroup: showChatsSection ? chatGroup : null,
     timelineItems,
@@ -926,7 +930,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     hideDirectoryControls: view.hideDirectoryControls,
     sessionBatchSize: singleProjectMode && !view.useGroupedSections ? 20 : undefined,
     runIndex,
-  }), [runIndex, chatGroup, showChatsSection, projectView.collapsedActivities, projectView.collapsedCategories, timelineItems, timelineMode, listSessionGrouping, pinnedItems, workItems, zoneSessionIds, detailedZoneRows, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, projectView.collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, view.useGroupedSections, visibleCountByContainer]);
+  }), [runIndex, chatGroup, sessionDirectoryGroups, showChatsSection, projectView.collapsedActivities, projectView.collapsedCategories, timelineItems, timelineMode, listSessionGrouping, pinnedItems, workItems, zoneSessionIds, detailedZoneRows, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, projectView.collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, view.useGroupedSections, visibleCountByContainer]);
   React.useEffect(() => {
     onSearchMatchCountChange(sidebarRowModel.searchMatchCount);
   }, [onSearchMatchCountChange, sidebarRowModel.searchMatchCount]);
