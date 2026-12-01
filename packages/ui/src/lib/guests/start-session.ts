@@ -450,7 +450,11 @@ export const startGuestSession = async (args: {
       throw new HostRequestError('NOT_GRANTED', args.t('creation.start.skillDisabled', { skill: skillId }));
     }
   };
-  let failure: 'bootstrap-failed' | 'session-create-failed' | 'model-not-applied' = 'session-create-failed';
+  type StartSessionFailure = 'bootstrap-failed' | 'session-create-failed' | 'model-not-applied';
+  let failure: StartSessionFailure = 'session-create-failed';
+  // TS narrows a captured `let` to its initializer because the assignments live
+  // in nested closures; reading through a call uses the declared union instead.
+  const failureCause = (): StartSessionFailure => failure;
   let linked = true;
   let createdDirectory = directory ?? '';
   const worktreeResult = (): GuestWorktree | undefined => {
@@ -561,7 +565,7 @@ export const startGuestSession = async (args: {
       if (worktree) return { sessionId: null, sent: 'skipped', directory: worktree.directory, worktree, failure };
       // The guest panel owns this copy; a generic toast here would hide which
       // model was asked for and which one the session came back on.
-      if (failure === 'model-not-applied') return { sessionId: null, sent: 'skipped', directory: createdDirectory, failure };
+      if (failureCause() === 'model-not-applied') return { sessionId: null, sent: 'skipped', directory: createdDirectory, failure };
       toast.error(args.t('contextPanel.plugin.startSession.failed'));
       return null;
     }
