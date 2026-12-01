@@ -114,6 +114,9 @@ sidebar worktree row) showed no chip, until some other surface happened to ask. 
 their scope: the work-status Changes row counts working-tree changes and opens
 `working`, and a file opened from the Git panel or a tool card opens its own
 working or staged diff.
+Opening a file in the editor uses the diff side of the clicked row for the
+line lookup. In All, a staged selection can sit beside working-tree rows
+whose line numbers come from different changes.
 
 The comparison picker shows its Automatic action first, then each remote's
 known default branch when it is in the branch list. Search still ranks matches
