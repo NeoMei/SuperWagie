@@ -25,8 +25,10 @@ export interface ComposerEditorViewStore {
      * whichever instance is currently mounted, never a dead one.
      */
     handlers: { current: ComposerEditorProps } | null;
+    /** Last draft revision applied to the retained view. */
+    historyRevision: { current: number | undefined };
 }
 
 export function createComposerEditorViewStore(): ComposerEditorViewStore {
-    return { view: null, handlers: null };
+    return { view: null, handlers: null, historyRevision: { current: undefined } };
 }

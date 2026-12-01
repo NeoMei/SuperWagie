@@ -461,6 +461,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         }
         return snapshot.text;
     });
+    const [editorHistoryRevision, setEditorHistoryRevision] = React.useState(0);
+    const resetEditorHistory = React.useCallback(() => setEditorHistoryRevision((revision) => revision + 1), []);
     const confirmedMentionsRef = React.useRef<Set<string>>(initialDraftSnapshotRef.current.confirmedMentions);
     const [storedInputMode, setInputMode] = React.useState<'normal' | 'shell'>('normal');
     const inputModeParentRef = React.useRef<string | null>(null);
@@ -582,6 +584,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const newSessionDraft = useSessionUIStore((s) => s.newSessionDraft);
     // The new-session draft is the main chat's; a pinned composer is never on it.
     const newSessionDraftOpen = !columnPinned && Boolean(newSessionDraft?.open);
+    const materializedDraftSessionId = useSessionUIStore((state) => columnPinned ? null : state.materializedDraftSessionId);
     const draftPermissionMode = useSessionUIStore((s) => (
         s.newSessionDraft?.open ? s.newSessionDraft.permissionMode : undefined
     ));
@@ -1196,6 +1199,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             identity: initialDraftIdentityRef.current,
         },
         newSessionDraftId: newSessionDraftOpen ? newSessionDraft.draftId : null,
+        materializedDraftSessionId,
+        onDraftSwitch: resetEditorHistory,
         onIdentityChange: () => {
             setInputMode('normal');
             draftCaretModeRef.current.atEnd = isBtwActive || draftCaretModeRef.current.btw;
@@ -1317,6 +1322,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         restoreDraft,
         message,
         setMessage,
+        resetEditorHistory,
     });
     const parallelProjectId = newSessionDraft?.selectedProjectId ?? null;
     const parallelProject = useProjectsStore(React.useCallback((state) => {
@@ -4658,6 +4664,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                                 viewStore={composerViewStore}
                                 data-testid="chat-input"
                                 value={message}
+                                historyRevision={editorHistoryRevision}
                                 languageContext={languageContext}
                                 onChange={handleEditorChange}
                                 onKeyDown={handleEditorKeyDown}

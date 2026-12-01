@@ -6,7 +6,7 @@ import { installHookTestDom } from '@/components/session/sidebar/test-utils/test
 import { getChatDraftIdentityKey, readChatDraft, writeChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { useInputStore } from '@/sync/input-store';
-import { useComposerDraft } from '../useComposerDraft';
+import { useComposerDraft, type ComposerDraftControls } from '../useComposerDraft';
 
 const projectDraft: ChatDraftIdentity = { runtimeKey: 'runtime-a', directory: '/repo-a', sessionId: null };
 const otherProjectDraft: ChatDraftIdentity = { ...projectDraft, directory: '/repo-b' };
@@ -27,17 +27,24 @@ function renderComposer(initialText: string) {
     const root = createRoot(dom.container);
     const restored: string[] = [];
     const mentionsRef: React.RefObject<Set<string>> = { current: new Set() };
-    const result = { text: '', mentionsRef, restored };
+    const result = { text: '', mentionsRef, restored, historyResets: 0 };
+    let controls: ComposerDraftControls | undefined;
 
-    function Probe({ identity, draftId }: { identity: ChatDraftIdentity; draftId: number | null }) {
+    function Probe({ identity, draftId, materializedDraftSessionId }: {
+        identity: ChatDraftIdentity;
+        draftId: number | null;
+        materializedDraftSessionId: string | null;
+    }) {
         const [message, setMessage] = React.useState(initialText);
         const messageRef = React.useRef(message);
         const confirmedMentionsRef = React.useRef(new Set(initialText.includes('@a.ts') ? ['a.ts'] : []));
         React.useEffect(() => { messageRef.current = message; }, [message]);
-        useComposerDraft({
+        controls = useComposerDraft({
             message, messageRef, setMessage, confirmedMentionsRef, identity,
             initialDraft: { text: '', identity: projectDraft },
             newSessionDraftId: draftId,
+            materializedDraftSessionId,
+            onDraftSwitch: () => { result.historyResets += 1; },
             onDraftRestored: (reason) => { result.restored.push(reason); },
         });
         result.text = message;
@@ -45,13 +52,16 @@ function renderComposer(initialText: string) {
         return null;
     }
 
-    const render = (identity: ChatDraftIdentity, draftId: number | null = 1) => {
-        act(() => { root.render(React.createElement(Probe, { identity, draftId })); });
+    const render = (identity: ChatDraftIdentity, draftId: number | null = 1, materializedDraftSessionId: string | null = null) => {
+        act(() => { root.render(React.createElement(Probe, { identity, draftId, materializedDraftSessionId })); });
     };
     render(projectDraft);
     return {
         result,
         render,
+        migrate: (from: ChatDraftIdentity, to: ChatDraftIdentity) => {
+            act(() => { controls?.migrateDraft(from, to); });
+        },
         flushFrames: () => {
             const pending = [...frames.values()];
             frames.clear();
@@ -82,6 +92,7 @@ describe('new-session draft changing its directory', () => {
             composer.flushFrames();
 
             expect(composer.result.text).toBe('fix the login form @a.ts');
+            expect(composer.result.historyResets).toBe(0);
             // The mention named a file of the old directory.
             expect(composer.result.mentionsRef.current.size).toBe(0);
             // The text stays where the caret is, not selected as a restored draft.
@@ -135,6 +146,30 @@ describe('new-session draft changing its directory', () => {
             composer.render(session, null);
             expect(composer.result.text).toBe('session draft');
             expect(readChatDraft(projectDraft).text).toBe('new chat text');
+            expect(composer.result.historyResets).toBe(1);
+        } finally {
+            composer.teardown();
+        }
+    });
+
+    test('a replacement new draft resets undo even when it uses the same storage key', () => {
+        const composer = renderComposer('typed text');
+        try {
+            composer.render(projectDraft, 2);
+            expect(composer.result.text).toBe('typed text');
+            expect(composer.result.historyResets).toBe(1);
+        } finally {
+            composer.teardown();
+        }
+    });
+
+    test('the submitted draft becoming its own session keeps undo even if draft close renders first', () => {
+        const composer = renderComposer('typed text');
+        try {
+            composer.render(projectDraft, null, session.sessionId);
+            composer.render(session, null, session.sessionId);
+            expect(composer.result.historyResets).toBe(0);
+            expect(readChatDraft(projectDraft).text).toBe('typed text');
         } finally {
             composer.teardown();
         }
@@ -188,6 +223,7 @@ describe('session moved to another directory', () => {
             expect(composer.result.restored).toEqual([]);
             expect(readChatDraft(movedSession).text).toBe('typed before the move');
             expect(readChatDraft(session).text).toBe('');
+            expect(composer.result.historyResets).toBe(1);
             const input = useInputStore.getState();
             expect(input.attachmentDraftKey).toBe(getChatDraftIdentityKey(movedSession));
             expect(input.attachedFiles.map((attached) => attached.filename)).toEqual(['notes.txt']);
@@ -207,6 +243,42 @@ describe('session moved to another directory', () => {
             composer.render(otherSession, null);
             expect(composer.result.text).toBe('session two');
             expect(readChatDraft(session).text).toBe('session one');
+            expect(composer.result.historyResets).toBe(2);
+        } finally {
+            composer.teardown();
+        }
+    });
+});
+
+describe('/btw draft becoming its fork', () => {
+    const pending = { ...session, sessionId: 'btw-pending:session-1' };
+    const fork = { ...session, sessionId: 'btw-fork' };
+
+    test('keeps undo when the pending draft is still on screen', () => {
+        writeChatDraft(pending, 'typed while creating', []);
+        const composer = renderComposer('');
+        try {
+            composer.render(pending, null);
+            expect(composer.result.historyResets).toBe(1);
+            composer.migrate(pending, fork);
+            composer.render(fork, null);
+            expect(composer.result.text).toBe('typed while creating');
+            expect(composer.result.historyResets).toBe(1);
+        } finally {
+            composer.teardown();
+        }
+    });
+
+    test('resets undo when coming to the migrated fork from another draft', () => {
+        writeChatDraft(pending, 'typed while creating', []);
+        const composer = renderComposer('');
+        try {
+            composer.render(pending, null);
+            composer.migrate(pending, fork);
+            composer.render(session, null);
+            composer.render(fork, null);
+            expect(composer.result.text).toBe('typed while creating');
+            expect(composer.result.historyResets).toBe(3);
         } finally {
             composer.teardown();
         }

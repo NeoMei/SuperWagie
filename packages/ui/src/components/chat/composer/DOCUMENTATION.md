@@ -571,6 +571,29 @@ composer holds a prompt, not a source file: it is short enough that a full pass
 is cheaper and far simpler than incremental mapping, and it keeps the editor
 and the send path reading the same grammar.
 
+### Undo follows the visible draft
+
+The composer reuses its CodeMirror view across drafts. When a different draft
+takes the editor, the composer advances a history revision even if the text
+matches. The editor removes and reinstalls CodeMirror's history extension to
+clear undo and redo. The applied revision stays with the retained view when a
+mobile composer collapses.
+
+Undo survives a directory change for the same draft, a submitted draft becoming
+its session, and a pending `/btw` draft becoming its fork while it is still on
+screen. Switching to another parallel variant, adding a copy, or removing the
+active variant clears history. App edits within a draft stay undoable.
+
+Controlled value writes pause during IME composition. A pending draft switch
+applies after CodeMirror processes the final composition change. While it
+waits, the outgoing editor changes stay out of the incoming draft and explicit
+text reads use the incoming value. Safari's dead-key fallback can end
+composition inside CodeMirror without a DOM event or an editor update. A
+composing `insertText` schedules one check after CodeMirror's fallback timer.
+A retained view that still reports composition when it reattaches is rebuilt
+with fresh IME state. Its document, selection and history follow it when the
+same draft is still active.
+
 ## Ordering rules worth knowing
 
 - `editor/ComposerEditor.tsx` forwards a click on the composer's padding by

@@ -22,7 +22,7 @@
  */
 
 import React from 'react';
-import { history, historyKeymap, standardKeymap } from '@codemirror/commands';
+import { history, historyField, historyKeymap, standardKeymap } from '@codemirror/commands';
 import { Annotation, Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
 import {
     EditorView,
@@ -85,6 +85,8 @@ export interface ComposerEditorHandle {
 
 export interface ComposerEditorProps {
     value: string;
+    /** Changes when a different draft takes the editor. */
+    historyRevision?: number;
     onChange: (change: ComposerChange) => void;
     /** Caret or selection moved without the document changing. */
     onSelectionChange?: (selection: ComposerSelection) => void;
@@ -180,6 +182,7 @@ function isDeferredSyntheticEvent(event: KeyboardEvent): boolean {
  * the component that created it: per-instance compartments would be unknown to
  * the reused view's configuration, and reconfiguring it would throw.
  */
+const historyCompartment = new Compartment();
 const editableCompartment = new Compartment();
 const placeholderCompartment = new Compartment();
 const enterKeyHintCompartment = new Compartment();
@@ -223,6 +226,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
     function ComposerEditor(props, ref) {
         const {
             value,
+            historyRevision,
             languageContext,
             placeholder,
             editable = true,
@@ -240,6 +244,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
 
         const hostRef = React.useRef<HTMLDivElement | null>(null);
         const viewRef = React.useRef<EditorView | null>(null);
+        const pendingDraftWriteRef = React.useRef<(() => void) | null>(null);
 
         // CodeMirror defers Enter on iOS and Chrome Android, then re-dispatches
         // a synthetic keydown. Keep modifiers only for that short handoff.
@@ -260,6 +265,8 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
         // component instance is currently mounted rather than a dead one.
         const localHandlersRef = React.useRef(props);
         const store = props.viewStore ?? null;
+        const localHistoryRevisionRef = React.useRef<number | undefined>(undefined);
+        const appliedHistoryRevision = store?.historyRevision ?? localHistoryRevisionRef;
         if (store && !store.handlers) store.handlers = { current: props };
         const handlersRef = store?.handlers ?? localHandlersRef;
         handlersRef.current = props;
@@ -280,7 +287,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
             // from this instance beyond a parent to live in; the effects below
             // re-apply editable, placeholder, value and language context.
             const keptView = store?.view;
-            if (keptView) {
+            if (keptView && !keptView.compositionStarted) {
                 host.appendChild(keptView.dom);
                 // Measurements taken while detached are meaningless; the view
                 // re-reads its geometry now that it is back in the document.
@@ -291,6 +298,15 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                     viewRef.current = null;
                 };
             }
+
+            // A detached DOM node cannot finish the old IME session reliably.
+            // Rebuild a view that still reports composition on reattach. Its
+            // document, selection and history can follow the same draft.
+            const retainedState = appliedHistoryRevision.current === handlersRef.current.historyRevision
+                ? keptView?.state
+                : undefined;
+            const retainedHistory = retainedState?.field(historyField, false);
+            keptView?.destroy();
 
             const interceptKeys: KeyBinding[] = [{
                 any: (_view, event) => {
@@ -304,11 +320,15 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                 },
             }];
 
+            appliedHistoryRevision.current = handlersRef.current.historyRevision;
             const view = new ComposerEditorView({
                 state: EditorState.create({
-                    doc: handlersRef.current.value,
+                    doc: retainedState?.doc ?? handlersRef.current.value,
+                    selection: retainedState?.selection,
                     extensions: [
-                        history(),
+                        historyCompartment.of(retainedHistory
+                            ? [history(), historyField.init(() => retainedHistory)]
+                            : history()),
                         // `drawSelection()` must stay on every platform.
                         // `composerSelectionExtension()` changes only who
                         // paints the selection; removing `drawSelection()`
@@ -349,6 +369,8 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                         composerEditorTheme,
                         EditorView.updateListener.of((update) => {
                             const handlers = handlersRef.current;
+                            // Late IME changes can arrive while a switch is pending or after detach.
+                            if (!update.view.dom.isConnected || appliedHistoryRevision.current !== handlers.historyRevision) return;
                             const selection = readSelection(update.state);
 
                             if (update.docChanged) {
@@ -431,45 +453,80 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
             // oxlint-disable-next-line react-hooks/exhaustive-deps
         }, []);
 
+        React.useEffect(() => {
+            const view = viewRef.current;
+            if (!view) return;
+            const retryPendingDraft = () => pendingDraftWriteRef.current?.();
+            view.contentDOM.addEventListener('compositionend', retryPendingDraft);
+
+            // On Safari, CodeMirror also handles missed compositionend on a
+            // composing insertText. Its 20 ms fallback may change only an
+            // internal flag. Listen after CodeMirror and check on the next
+            // frame so its timer and any final DOM flush run first.
+            let deadKeyTimer = 0;
+            const onBeforeInput = (event: InputEvent) => {
+                if (event.inputType !== 'insertText' || !view.compositionStarted) return;
+                window.clearTimeout(deadKeyTimer);
+                deadKeyTimer = window.setTimeout(retryPendingDraft, 20);
+            };
+            const safari = view.dom.ownerDocument.defaultView?.navigator.vendor.includes('Apple Computer');
+            if (safari) view.contentDOM.addEventListener('beforeinput', onBeforeInput);
+            return () => {
+                view.contentDOM.removeEventListener('compositionend', retryPendingDraft);
+                if (safari) view.contentDOM.removeEventListener('beforeinput', onBeforeInput);
+                window.clearTimeout(deadKeyTimer);
+            };
+        }, []);
+
         // Controlled value: only write back when the prop and the document
         // genuinely differ, otherwise every keystroke would round-trip and
         // reset the caret.
         React.useEffect(() => {
             const view = viewRef.current;
             if (!view) return;
-            const current = view.state.doc.toString();
-            if (current === value) return;
-            // Skip every controlled writeback while the browser is composing.
-            // A stale value echo can differ from CodeMirror's newer document,
-            // and replacing it would interrupt the IME session and move the caret.
-            if (view.compositionStarted) return;
-            // An external rewrite (draft restore, history navigation,
-            // "add to chat", dictation insert) lands the caret at the END,
-            // matching what a plain textarea did when its value was replaced.
-            // Every rewrite that reaches here appends or replaces wholesale;
-            // keeping the old caret instead left it stranded before the
-            // inserted text, and the next insertion or keystroke landed inside
-            // the previous one.
-            view.dispatch({
-                ...replaceWithCaret(view.state, 0, current.length, value),
-                annotations: valuePropWrite.of(true),
-            });
-            // A large insert can push the caret below the fold, and a
-            // transaction-time `scrollIntoView` cannot reach it: wrapped-line
-            // heights are still estimates during the update, and the
-            // grow-with-content effect applies the scroller's max-height cap
-            // through a ResizeObserver a frame later — at scroll time the
-            // overflow does not exist yet, so the scroller stays at the top.
-            // The caret is at the end here, so once the layout has settled
-            // (two frames: one for the cap, one after it) pin the scroller to
-            // the bottom.
-            requestAnimationFrame(() => {
+            const applyValue = () => {
+                if (view.compositionStarted) return;
+                const resetHistory = appliedHistoryRevision.current !== historyRevision;
+                const current = view.state.doc.toString();
+                if (current === value && !resetHistory) return;
+
+                // App writes land the caret at the end. On a draft switch the
+                // history field has to leave the state altogether to clear both stacks.
+                const writeback = current !== value
+                    ? { ...replaceWithCaret(view.state, 0, current.length, value), annotations: valuePropWrite.of(true) }
+                    : {};
+                appliedHistoryRevision.current = historyRevision;
+                view.dispatch(resetHistory ? { ...writeback, effects: historyCompartment.reconfigure([]) } : writeback);
+                if (resetHistory) view.dispatch({ effects: historyCompartment.reconfigure(history()) });
+                if (current === value) return;
+
+                // The height cap settles on the next frame. Scroll after it
+                // takes effect so a wrapped paste keeps the caret in view.
                 requestAnimationFrame(() => {
-                    if (viewRef.current !== view) return;
-                    view.scrollDOM.scrollTop = view.scrollDOM.scrollHeight;
+                    requestAnimationFrame(() => {
+                        if (viewRef.current !== view) return;
+                        view.scrollDOM.scrollTop = view.scrollDOM.scrollHeight;
+                    });
                 });
-            });
-        }, [value]);
+            };
+
+            if (!view.compositionStarted) {
+                applyValue();
+                return;
+            }
+            // A same-draft echo can be older than the IME document. Only a
+            // draft switch needs a retry, after CodeMirror flushes the final IME change.
+            if (appliedHistoryRevision.current === historyRevision) return;
+            let frame = 0;
+            pendingDraftWriteRef.current = () => {
+                cancelAnimationFrame(frame);
+                frame = requestAnimationFrame(applyValue);
+            };
+            return () => {
+                pendingDraftWriteRef.current = null;
+                cancelAnimationFrame(frame);
+            };
+        }, [value, historyRevision, appliedHistoryRevision]);
 
         React.useEffect(() => {
             viewRef.current?.dispatch({ effects: setLanguageContext.of(languageContext) });
@@ -605,7 +662,12 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                 return viewRef.current?.hasFocus ?? false;
             },
             getValue() {
-                return viewRef.current?.state.doc.toString() ?? '';
+                const view = viewRef.current;
+                if (!view) return '';
+                const handlers = handlersRef.current;
+                return appliedHistoryRevision.current === handlers.historyRevision
+                    ? view.state.doc.toString()
+                    : handlers.value;
             },
             getSelection() {
                 const view = viewRef.current;
@@ -659,7 +721,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
             getScrollDOM() {
                 return viewRef.current?.scrollDOM ?? null;
             },
-        }), []);
+        }), [appliedHistoryRevision, handlersRef]);
 
         return (
             <div
