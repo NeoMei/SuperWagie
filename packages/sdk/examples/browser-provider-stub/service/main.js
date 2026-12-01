@@ -6373,6 +6373,7 @@ var GUEST_ATTACH_DATA_MAX = 16000;
 var GUEST_ACCOUNT_MAX = 200;
 var GUEST_SESSION_MODEL_MAX = 200;
 var GUEST_SESSION_AGENT_MAX = 80;
+var GUEST_SESSION_METADATA_MAX = 2000;
 var GUEST_SETTING_VALUE_MAX = 2000;
 var GUEST_REQUEST_PATH_MAX = 2000;
 var GUEST_REQUEST_BODY_MAX = 64000;
@@ -6519,7 +6520,7 @@ var startSessionResultPayloadSchema = union([object({
   directory: string2().optional(),
   worktree: resultWorktree.optional(),
   linked: boolean2().optional()
-}), object({ sessionId: _null3(), sent: literal("skipped"), directory: string2(), worktree: resultWorktree, failure: _enum(["bootstrap-failed", "session-create-failed"]) })]);
+}), object({ sessionId: _null3(), sent: literal("skipped"), directory: string2(), worktree: resultWorktree.optional(), failure: _enum(["bootstrap-failed", "session-create-failed", "model-not-applied"]) })]);
 var promptResultPayloadSchema = object({
   sent: _enum(START_SESSION_SENT)
 });
@@ -6944,6 +6945,11 @@ var guestMessageSchema = discriminatedUnion("type", [
     payload: attachPayloadSchema.extend({
       worktree: guestSessionWorktreeSchema.optional(),
       projectId: string2().trim().min(1).max(1024).optional(),
+      directory: string2().trim().min(1).max(GUEST_FILE_PATH_MAX).optional(),
+      model: string2().trim().min(1).max(GUEST_SESSION_MODEL_MAX).optional(),
+      agent: string2().trim().min(1).max(GUEST_SESSION_AGENT_MAX).optional(),
+      variant: string2().trim().min(1).max(GUEST_SESSION_AGENT_MAX).optional(),
+      metadata: object({ openchamber: record(string2(), json()).optional() }).refine((value) => JSON.stringify(value).length <= GUEST_SESSION_METADATA_MAX).optional(),
       navigation: _enum(["preserve", "open"]).optional()
     })
   }),
