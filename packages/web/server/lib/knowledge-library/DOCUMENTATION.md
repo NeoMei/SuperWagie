@@ -78,6 +78,10 @@ The user-facing feature over the embedded knowledge backend:
 - Ordinary folder preview reads metadata only. It returns file counts plus
   broad token and time ranges without parsing files or calling a model. Managed
   TXT preview also freezes the bounded file bytes for exact confirmation.
+- On desktop the chat window can open while the knowledge worker initializes
+  its database and installs its extensions. Conversation memory starts after
+  the library startup attempt. Shutdown cancels pending worker readiness and
+  drains memory before stopping a running worker.
 - A failed start keeps its error code and backend log path in status. An
   explicit retry returns that status after a second failure so the settings
   page and library panel can show the cause.

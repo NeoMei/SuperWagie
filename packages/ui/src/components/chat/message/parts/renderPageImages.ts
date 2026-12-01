@@ -3,6 +3,7 @@ import React from 'react';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import type { ToolPart } from '@/lib/opencode/model';
+import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import {
     ImageGrantRequestError,
     loadPreparedImageAsDataUrl,
@@ -23,6 +24,7 @@ const LOCAL_IMAGE_RE = /(["'`])((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])[^"'`<>\n]*
 const PAGE_IMAGE_BUDGET_BYTES = 25 * 1024 * 1024;
 // A server from before the weight budget refuses a request naming more images.
 const OLDER_SERVER_MAX_IMAGES = 12;
+const PAGE_IMAGES_DEADLINE_MS = 30_000;
 
 /** The local image paths a page names, in order, once each. */
 export function renderPageImageSources(html: string): string[] {
@@ -75,37 +77,36 @@ export function prepareRenderPageImages(
  * through its workspace file bridge, one by one up to the same budget. One
  * image that fails does not stop the others.
  */
-async function loadRenderPageImages({ sources, sessionId, messageId, callId, directory, signal }: {
+async function loadRenderPageImages({ sources, sessionId, messageId, callId, directory }: {
     sources: string[];
     sessionId: string;
     messageId: string;
     callId: string;
     directory: string;
-    signal: AbortSignal;
-}): Promise<Map<string, string>> {
-    const images = new Map<string, string>();
+}, images: Map<string, string>, signal: AbortSignal): Promise<void> {
     const keep = (source: string) => (url: string) => {
-        images.set(source, url);
+        if (!signal.aborted) images.set(source, url);
     };
     const skip = () => undefined;
     if (isVSCodeRuntime()) {
         let bytes = 0;
         for (const source of sources) {
             const url = await resolveWorkspaceMarkdownImageSource(source, directory, signal).catch(skip);
+            if (signal.aborted) break;
             if (!url) continue;
             bytes += dataUrlBytes(url);
             if (bytes > PAGE_IMAGE_BUDGET_BYTES) break;
             images.set(source, url);
         }
-        return images;
+        return;
     }
     const prepared = await prepareRenderPageImages({ sources, directory, sessionId, messageId, callId, signal });
+    if (signal.aborted) return;
     await Promise.all(sources.map((source) => {
         const image = prepared.get(source);
         if (image?.status !== 'ready') return undefined;
         return loadPreparedImageAsDataUrl(image, directory, signal).then(keep(source), skip);
     }));
-    return images;
 }
 
 // A timeline row unmounts when it scrolls away; the page it showed comes back
@@ -116,55 +117,87 @@ async function loadRenderPageImages({ sources, sessionId, messageId, callId, dir
 const MAX_REMEMBERED_CHARACTERS = 100 * 1024 * 1024;
 const rememberedPages = new Map<string, { html: string; inlined: string }>();
 let rememberedCharacters = 0;
-const forgetPage = (partId: string) => {
-    const page = rememberedPages.get(partId);
+const forgetPage = (key: string) => {
+    const page = rememberedPages.get(key);
     if (!page) return;
-    rememberedPages.delete(partId);
+    rememberedPages.delete(key);
     rememberedCharacters -= page.inlined.length;
 };
-const rememberPage = (partId: string, html: string, inlined: string) => {
-    forgetPage(partId);
-    rememberedPages.set(partId, { html, inlined });
+const rememberPage = (key: string, html: string, inlined: string) => {
+    forgetPage(key);
+    rememberedPages.set(key, { html, inlined });
     rememberedCharacters += inlined.length;
     // Deleting the key just visited is safe while a Map iterates its keys.
     for (const oldest of rememberedPages.keys()) {
-        if (rememberedCharacters <= MAX_REMEMBERED_CHARACTERS || oldest === partId) break;
+        if (rememberedCharacters <= MAX_REMEMBERED_CHARACTERS || oldest === key) break;
         forgetPage(oldest);
     }
 };
 
 /**
  * The page's HTML with its local images in place, or null while they load. A
- * page that names none is ready at once. The page is drawn once its images are
- * in, not before: drawing it again would reload it and lose what its script
- * holds.
+ * page that names none is ready at once. At the deadline the page draws with
+ * the images available then. Drawing it again would reset its script state.
  */
 export function useRenderPageHtml(part: ToolPart, html: string): string | null {
     const directory = useEffectiveDirectory() ?? '';
     const sources = React.useMemo(() => renderPageImageSources(html), [html]);
-    const [loaded, setLoaded] = React.useState(() => rememberedPages.get(part.id) ?? null);
     const { id: partId, sessionID: sessionId, messageID: messageId, callID: callId } = part;
+    const runtimeKey = getRuntimeKey();
+    const request = React.useMemo(() => ({
+        key: JSON.stringify([runtimeKey, sessionId, messageId, callId, partId, directory]),
+        html, sources, sessionId, messageId, callId, directory, runtimeKey,
+    }), [runtimeKey, partId, callId, directory, html, messageId, sessionId, sources]);
+    const [loaded, setLoaded] = React.useState(() => {
+        const remembered = rememberedPages.get(request.key);
+        return remembered?.html === html ? { request, inlined: remembered.inlined } : null;
+    });
 
     React.useEffect(() => {
-        if (sources.length === 0) return;
-        const remembered = rememberedPages.get(partId);
-        if (remembered?.html === html) {
-            setLoaded(remembered);
+        if (request.sources.length === 0 || request.runtimeKey !== getRuntimeKey()) return;
+        const remembered = rememberedPages.get(request.key);
+        if (remembered?.html === request.html) {
+            setLoaded((current) => current?.request === request ? current : { request, inlined: remembered.inlined });
             return;
         }
         const controller = new AbortController();
+        const { signal } = controller;
+        const ownsRuntime = captureRuntimeInstance();
+        const images = new Map<string, string>();
+        const stopWaiting = () => {
+            clearTimeout(deadline);
+            unsubscribe();
+        };
+        const cancel = () => {
+            stopWaiting();
+            controller.abort();
+            images.clear();
+        };
+        const finish = (timedOut: boolean) => {
+            if (signal.aborted) return;
+            if (!ownsRuntime()) {
+                cancel();
+                return;
+            }
+            stopWaiting();
+            if (timedOut) controller.abort();
+            const inlined = inlineRenderPageImages(request.html, images);
+            images.clear();
+            if (!timedOut) rememberPage(request.key, request.html, inlined);
+            setLoaded({ request, inlined });
+        };
+        // Some transports keep waiting after abort. Release the page from
+        // the timer itself and stop accepting images from this load.
+        const deadline = setTimeout(() => finish(true), PAGE_IMAGES_DEADLINE_MS);
+        const unsubscribe = subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+            if (runtimeKey !== previousRuntimeKey) cancel();
+        });
         // A failed grant request draws the page with its paths, as images that did not load.
-        loadRenderPageImages({ sources, sessionId, messageId, callId, directory, signal: controller.signal })
-            .catch(() => new Map<string, string>())
-            .then((images) => {
-                if (controller.signal.aborted) return;
-                const page = { html, inlined: inlineRenderPageImages(html, images) };
-                rememberPage(partId, page.html, page.inlined);
-                setLoaded(page);
-            });
-        return () => controller.abort();
-    }, [callId, directory, html, messageId, partId, sessionId, sources]);
+        const complete = () => finish(false);
+        void loadRenderPageImages(request, images, signal).then(complete, complete);
+        return cancel;
+    }, [request]);
 
     if (sources.length === 0) return html;
-    return loaded?.html === html ? loaded.inlined : null;
+    return loaded?.request === request ? loaded.inlined : null;
 }

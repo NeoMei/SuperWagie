@@ -3,7 +3,7 @@ import { createMobileOfficialAccess } from './lib/guests/mobile-official-auth.js
 import { registerMobileOfficialRoutes } from './lib/guests/mobile-official.js';
 import { createManagedKnowledgeContext, createManagedKnowledgeMiddleware } from './lib/knowledge-library/managed-context.js';
 import { installOpenCodeV2, supportsOpenCodeV2Install } from './lib/opencode/v2-install.js';
-import { describeOpenCodeCompatibility, readOpenCodeCliVersion, readExternalOpenCodeVersion } from './lib/opencode/compatibility.js';
+import { describeOpenCodeCompatibility, readOpenCodeCliVersion, readOpenCodeInfo, readExternalOpenCodeVersion } from './lib/opencode/compatibility.js';
 import 'reflect-metadata';
 import express from 'express';
 import compression from 'compression';
@@ -1045,15 +1045,17 @@ const managedOpenCodeIsIdle = async () => {
 
 const openCodeBundledRuntimeUpdater = createManagedOpenCodeRuntimeUpdater({
   dataDir: OPENCHAMBER_DATA_DIR,
-  packagedBinary: openCodeEnvRuntime.resolvePackagedOpenCodeCliPath(),
+  packagedBinary: openCodeEnvRuntime.resolvePackagedOpenCodeRuntimePath(),
+  readVersion: (entry) => readOpenCodeCliVersion(openCodeEnvRuntime.resolveManagedOpenCodeLaunchSpec(entry)),
   shouldCheck: shouldManageOpenCodeRuntime,
   canActivate: managedOpenCodeIsIdle,
   activate: async (installed) => {
-    if (lastOpenCodeLaunchDiagnostics?.sourceBinary === installed.binary) return;
     let activationError = null;
     try {
-      clearResolvedOpenCodeBinary();
-      await restartOpenCode('official-opencode-runtime-update');
+      if (lastOpenCodeLaunchDiagnostics?.sourceBinary !== installed.binary) {
+        clearResolvedOpenCodeBinary();
+        await restartOpenCode('official-opencode-runtime-update');
+      }
       // A restart already in flight when activation started may have selected
       // the previous binary. Verify the launch receipt and retry once the
       // lifecycle has released that promise.
@@ -1062,8 +1064,16 @@ const openCodeBundledRuntimeUpdater = createManagedOpenCodeRuntimeUpdater({
       }
       if (lastOpenCodeLaunchDiagnostics?.sourceBinary !== installed.binary) {
         const error = new Error('The managed OpenCode runtime was installed but not activated.');
-        error.code = 'opencode_runtime_activation_mismatch';
+        error.code = 'opencode_runtime_launch_mismatch';
         throw error;
+      }
+      const response = await fetch(buildOpenCodeUrl('/api/info', ''), {
+        headers: getOpenCodeAuthHeaders(), redirect: 'error', signal: AbortSignal.timeout(5_000),
+      });
+      if ((await readOpenCodeInfo(response))?.version !== installed.version) {
+        throw Object.assign(new Error('The running engine did not report the installed version.'), {
+          code: 'opencode_runtime_version_mismatch',
+        });
       }
     } catch (error) {
       activationError = error;
@@ -1101,7 +1111,7 @@ const getLoginShellEnvSnapshot = (...args) => openCodeEnvRuntime.getLoginShellEn
 const ensureOpencodeCliEnv = (...args) => openCodeEnvRuntime.ensureOpencodeCliEnv(...args);
 const applyOpencodeBinaryFromSettings = (...args) => openCodeEnvRuntime.applyOpencodeBinaryFromSettings(...args);
 const resolveOpencodeCliPath = (...args) => openCodeEnvRuntime.resolveOpencodeCliPath(...args);
-const isBundledOpenCodeCliPath = (...args) => openCodeEnvRuntime.isBundledOpenCodeCliPath(...args);
+const isBundledOpenCodeRuntime = (...args) => openCodeEnvRuntime.isBundledOpenCodeRuntime(...args);
 const isExecutable = (...args) => openCodeEnvRuntime.isExecutable(...args);
 const searchPathFor = (...args) => openCodeEnvRuntime.searchPathFor(...args);
 const resolveGitBinaryForSpawn = (...args) => openCodeEnvRuntime.resolveGitBinaryForSpawn(...args);
@@ -2036,7 +2046,7 @@ const getOpenCodeCompatibility = async () => {
       null,
     );
   }
-  const installation = isBundledOpenCodeCliPath(binary) ? 'bundled' : 'managed';
+  const installation = isBundledOpenCodeRuntime(binary) ? 'bundled' : 'managed';
   const version = await readOpenCodeCliVersion(resolveManagedOpenCodeLaunchSpec(binary)).catch(() => null);
   // A CLI pinned by the administrator is theirs to replace, never ours.
   const pinnedByPolicy = Boolean(readEnterprisePolicy().opencodeBinary);
@@ -2051,7 +2061,7 @@ const getOpenCodeUpgradeCapability = () => {
     isExternal: isExternalOpenCode,
     hasManagedProcess: Boolean(openCodeProcess),
     activeBinary,
-    isBundledBinary: isBundledOpenCodeCliPath,
+    isBundledBinary: isBundledOpenCodeRuntime,
     pinnedByPolicy: Boolean(readEnterprisePolicy().opencodeBinary),
   });
 };
@@ -3448,19 +3458,23 @@ async function main(options = {}) {
     console.warn('[ScheduledTasks] Failed to start runtime:', error?.message || error);
   }
 
-  // Best effort: a knowledge backend that cannot start degrades the feature and
-  // never delays the app.
-  try {
-    await knowledgeLibraryRuntime.start();
-  } catch (error) {
-    console.warn('[KnowledgeLibrary] Failed to start runtime:', error?.message || error);
-  }
-
-  try {
-    await conversationMemoryRuntime.start();
-  } catch {
-    console.warn('[ConversationMemory] Runtime state is unavailable');
-  }
+  // The desktop renderer can use the listening server while the knowledge
+  // worker initializes its database and extensions. Memory follows the library.
+  const startKnowledgeAndMemory = async () => {
+    try {
+      await knowledgeLibraryRuntime.start();
+    } catch (error) {
+      console.warn('[KnowledgeLibrary] Failed to start runtime:', error?.message || error);
+    }
+    if (isShuttingDown) return;
+    try {
+      await conversationMemoryRuntime.start();
+    } catch {
+      console.warn('[ConversationMemory] Runtime state is unavailable');
+    }
+  };
+  const knowledgeStartup = startKnowledgeAndMemory();
+  if (!isDesktopRuntime()) await knowledgeStartup;
 
   // Only opens a relay control socket when the user opted in (config enabled).
   // Reconcile the relay lifecycle from demand on startup: run it if any relay

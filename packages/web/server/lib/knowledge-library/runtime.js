@@ -124,6 +124,7 @@ export function createKnowledgeLibraryRuntime({
   let started = false;
   let initializationComplete = false;
   let startQueue = Promise.resolve();
+  let shuttingDown = false;
   let consumerQueue = Promise.resolve();
   let accountKeyOcr = null;
   const resolveAccountKeyOcr = captureAccountKeyOwner ? async (binding) => {
@@ -545,7 +546,9 @@ export function createKnowledgeLibraryRuntime({
 
       started = true;
     }
+    if (shuttingDown) return status();
     await supervisor.start();
+    if (shuttingDown) return status();
     if (supervisor.getState() !== 'running') {
       notify({ type: 'status' });
       return status();
@@ -591,6 +594,7 @@ export function createKnowledgeLibraryRuntime({
     // Initialization includes local model creation. Serialize it while letting
     // each caller re-read settings once the previous start has settled.
     const operation = startQueue.then(async () => {
+      if (shuttingDown) return status();
       startError = null;
       try {
         return await startRuntime();
@@ -1776,6 +1780,13 @@ export function createKnowledgeLibraryRuntime({
   return {
     start,
     stop,
+    async prepareForShutdown() {
+      shuttingDown = true;
+      // Interrupt worker readiness/backoff. Keep a ready backend available
+      // while conversation memory drains, then stop() releases its resources.
+      if (supervisor && supervisor.getState() !== 'running') await supervisor.stop();
+      await startQueue;
+    },
     status,
     getStatus: async ({ includeModelConfiguration = false } = {}) => {
       const result = { ...status(), indexing: await ingestStats() };

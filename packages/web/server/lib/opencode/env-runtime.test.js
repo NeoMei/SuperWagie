@@ -198,7 +198,7 @@ describe('OpenCode env runtime', () => {
     const newRuntime = createRuntime({});
     expect(newRuntime.runtime.ensureOpencodeCliEnv()).toBe(newBinary);
     expect(newRuntime.state.resolvedOpencodeBinarySource).toBe('bundled');
-    expect(newRuntime.runtime.isBundledOpenCodeCliPath(newBinary)).toBe(true);
+    expect(newRuntime.runtime.isBundledOpenCodeRuntime(newBinary)).toBe(true);
     expect(process.env.OPENCODE_BINARY).toBeUndefined();
   });
 
@@ -499,6 +499,28 @@ describe('OpenCode env runtime', () => {
     expect(state.resolvedOpencodeBinarySource).toBe('bundled');
   });
 
+  it('launches a newer managed engine ahead of the desktop server and falls back after quarantine', () => {
+    process.env.OPENCHAMBER_RUNTIME = 'desktop';
+    createBundledCli();
+    const server = path.join(process.resourcesPath, 'opencode-server', 'serve.mjs');
+    fs.mkdirSync(path.dirname(server));
+    fs.writeFileSync(server, '');
+    const root = createTempDir('openchamber-managed-runtime-');
+    createManagedRuntime({ root, version: '2.4.2' });
+    const { runtime } = createRuntime({}, {
+      managedRuntimeDir: root,
+      readBinaryVersionSync: (binary) => binary === server ? '2.4.2' : null,
+    });
+    expect(runtime.ensureOpencodeCliEnv()).toBe(server);
+    expect(runtime.isBundledOpenCodeRuntime(server)).toBe(true);
+    const newer = createManagedRuntime({ root, version: '2.4.3' });
+    runtime.clearResolvedOpenCodeBinary();
+    expect(runtime.ensureOpencodeCliEnv()).toBe(newer);
+    fs.writeFileSync(path.join(path.dirname(newer), 'failed.json'), '{}');
+    runtime.clearResolvedOpenCodeBinary();
+    expect(runtime.ensureOpencodeCliEnv()).toBe(server);
+  });
+
   it('uses a newer auto-updated runtime and still treats it as the bundled engine', () => {
     process.env.OPENCHAMBER_RUNTIME = 'desktop';
     delete process.env.OPENCODE_BINARY;
@@ -515,8 +537,8 @@ describe('OpenCode env runtime', () => {
 
     expect(runtime.ensureOpencodeCliEnv()).toBe(managed);
     expect(state.resolvedOpencodeBinarySource).toBe('bundled');
-    expect(runtime.isBundledOpenCodeCliPath(managed)).toBe(true);
-    expect(runtime.resolvePackagedOpenCodeCliPath()).toBe(packaged);
+    expect(runtime.isBundledOpenCodeRuntime(managed)).toBe(true);
+    expect(runtime.resolvePackagedOpenCodeRuntimePath()).toBe(packaged);
     expect(runtime.supportsManagedOpenCodeRuntimeUpdates()).toBe(true);
   });
 
@@ -618,7 +640,7 @@ describe('OpenCode env runtime', () => {
     createManagedRuntime({ root: managedRoot, version: '2.1.5' });
     const { runtime } = createRuntime({}, { managedRuntimeDir: managedRoot });
 
-    expect(runtime.resolvePackagedOpenCodeCliPath()).toBeNull();
+    expect(runtime.resolvePackagedOpenCodeRuntimePath()).toBeNull();
     expect(runtime.ensureOpencodeCliEnv()).toBeNull();
     expect(runtime.supportsManagedOpenCodeRuntimeUpdates()).toBe(false);
   });
@@ -654,8 +676,8 @@ describe('OpenCode env runtime', () => {
     process.env.OPENCHAMBER_BUNDLED_OPENCODE_CLI_DIR = bundledDir;
     const { runtime } = createRuntime({});
 
-    expect(runtime.isBundledOpenCodeCliPath(bundledBinary)).toBe(true);
-    expect(runtime.isBundledOpenCodeCliPath(path.join(bundledDir, 'other'))).toBe(false);
+    expect(runtime.isBundledOpenCodeRuntime(bundledBinary)).toBe(true);
+    expect(runtime.isBundledOpenCodeRuntime(path.join(bundledDir, 'other'))).toBe(false);
   });
 
   it('keeps explicit OpenCode binary ahead of bundled CLI', () => {

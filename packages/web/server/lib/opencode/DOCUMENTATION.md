@@ -66,7 +66,7 @@ An explicit origin allows its authenticated requests without removing browser
 fetch metadata or allowing arbitrary origins at the proxy.
 
 Packaged Desktop resolves its engine in this order: administrator policy, the
-user's explicit `settings.opencodeBinary` binding, then the bundled OpenCode
+user's explicit `settings.opencodeBinary` binding, then a verified managed release newer than the packaged engine, then the bundled OpenCode
 server entry in `resources/opencode-server/serve.mjs`. The server is launched
 through the host runtime with the same private data root, authenticated loopback
 port and health checks as the previous CLI path. Shell-level OpenCode variables,
@@ -81,6 +81,12 @@ so the desktop package does not need a CLI command path for ordinary operation.
 The existing CLI staging remains available for explicit development and recovery
 paths until all packaged runtimes have completed server acceptance. Administrator
 and explicit Settings bindings keep their existing priority.
+
+The desktop updater compares against the packaged server's version and launches the
+verified platform executable in server mode when it is newer. It confirms both
+the selected executable and the running server's version before reporting success.
+A cache entry marked by the former launcher's selection mismatch gets one retry
+during the update check. Other startup failures remain quarantined.
 
 ### Why compatibility engines stay with their package
 
@@ -441,6 +447,12 @@ credentials. Requests from multiple clients share the in-flight operation. The
 executor supplies EOF and bounds captured output; installation has no fixed time
 limit, and the VS Code bridge does not apply its usual 30-second request timeout.
 
+Bundled desktop updates download the official npm archive in 4 MiB ranges.
+Each request has its own deadline. A transient transfer failure retries the
+current range, and the complete local file must match the registry's SHA-512
+integrity before extraction. Servers returning a full response replace the
+staged file from byte zero.
+
 ### Why Windows stops the server for an upgrade and not lets OpenCode handle it
 
 Windows refuses to delete the last link of a running executable. OpenCode guards
@@ -667,7 +679,7 @@ Desktop therefore binds the file writers and child process to the same private
 root. Standalone web and VS Code keep their existing storage contracts.
 
 - `createOpenCodeEnvRuntime(dependencies)`: creates runtime that owns OpenCode bundled-server/CLI environment and binary discovery state.
-- Web/VS Code OpenCode CLI resolution order is persisted settings, environment overrides, bundled CLI when available, PATH, known install locations, then platform shell discovery. Desktop resolves an administrator pin, an explicit Settings binding, then the bundled server entry, with the bundled CLI as a compatibility fallback; shell-level bindings and system installs are ignored. A path pinned by the administrator (`opencodeBinary` in the machine policy file, `../enterprise-mode.js`) comes before all of them and has no fallback: `applyOpencodeBinaryFromSettings()` and `ensureOpencodeCliEnv()` resolve only that path (source `policy`), an unusable pin fails strict start with `OPENCODE_BINARY_INVALID`, and a removed pin hands resolution back to the order above. While pinned, the install-v2 and upgrade capabilities report unsupported (`reason: 'policy'`) and upgrade status never announces a newer version.
+- Web/VS Code OpenCode CLI resolution order is persisted settings, environment overrides, bundled CLI when available, PATH, known install locations, then platform shell discovery. Desktop resolves an administrator pin, an explicit Settings binding, a newer verified managed engine on eligible packages, then the bundled server entry, with the bundled CLI as a compatibility fallback; shell-level bindings and system installs are ignored. A path pinned by the administrator (`opencodeBinary` in the machine policy file, `../enterprise-mode.js`) comes before all of them and has no fallback: `applyOpencodeBinaryFromSettings()` and `ensureOpencodeCliEnv()` resolve only that path (source `policy`), an unusable pin fails strict start with `OPENCODE_BINARY_INVALID`, and a removed pin hands resolution back to the order above. While pinned, the install-v2 and upgrade capabilities report unsupported (`reason: 'policy'`) and upgrade status never announces a newer version.
 - Automatic bundled resolution under `OPENCHAMBER_RUNTIME=desktop` stays in runtime state and is returned to the managed launch function, including on OpenCode restart. It does not populate `process.env.OPENCODE_BINARY`: AppImage updater relaunch inherits that environment and would mistake the previous bundle path for an explicit override. Explicit settings/env selections and non-desktop or non-bundled resolution retain their existing environment behavior. This prevents future inheritance; it does not reinterpret overrides already inherited from older releases.
 - The login-shell snapshot (`$SHELL -lic 'echo __OPENCHAMBER_ENV__; env -0'`, parsed from after the last marker line so text an rc file prints to stdout never fuses with the first variable) is taken synchronously at import time, so it blocks whatever process embeds the server for as long as the user's shell startup files take. An embedding host that already probed the shell hands its result over before importing the server through `login-shell-env.js` (`provideLoginShellEnvSnapshot(snapshot | null)`); the runtime then uses that and never probes, `null` included. Desktop supplies this snapshot on every platform. On Windows it contains PATH from the registry and desktop tool locations. The handoff is a module slot, never an environment variable: the snapshot is the user's whole shell environment and `process.env` reaches every child.
 - Returned API:

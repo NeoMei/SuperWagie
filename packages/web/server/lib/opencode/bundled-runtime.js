@@ -1,10 +1,10 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { z } from 'zod';
 
+import { downloadRuntimeArchive } from './download-runtime-archive.js';
 import { isSupportedOpenCodeVersion, readOpenCodeCliVersion } from './compatibility.js';
 
 const OPENCODE_NPM_REGISTRY = 'https://registry.npmjs.org';
@@ -103,6 +103,14 @@ const extractArchive = (tarCommand, archive, destination) => new Promise((resolv
   });
 });
 
+const readManagedRuntime = (directory, platform, arch, fsImpl) => {
+  const manifest = manifestSchema.parse(JSON.parse(fsImpl.readFileSync(path.join(directory, 'manifest.json'), 'utf8')));
+  if (manifest.platform !== platform || manifest.arch !== arch) return null;
+  if (manifest.binary !== (platform === 'win32' ? 'opencode.exe' : 'opencode')) return null;
+  const binary = path.join(directory, manifest.binary);
+  return fsImpl.statSync(binary).isFile() ? { ...manifest, binary, directory } : null;
+};
+
 export const listManagedOpenCodeRuntimes = ({ root, platform, arch, fsImpl = fs }) => {
   let entries;
   try {
@@ -116,12 +124,8 @@ export const listManagedOpenCodeRuntimes = ({ root, platform, arch, fsImpl = fs 
     const directory = path.join(root, entry.name);
     try {
       if (fsImpl.existsSync(path.join(directory, FAILED_MARKER))) continue;
-      const manifest = manifestSchema.parse(JSON.parse(fsImpl.readFileSync(path.join(directory, 'manifest.json'), 'utf8')));
-      if (manifest.platform !== platform || manifest.arch !== arch) continue;
-      const binary = path.join(directory, manifest.binary);
-      const stat = fsImpl.statSync(binary);
-      if (!stat.isFile()) continue;
-      runtimes.push({ ...manifest, binary, directory });
+      const runtime = readManagedRuntime(directory, platform, arch, fsImpl);
+      if (runtime) runtimes.push(runtime);
     } catch {
       // A partial install or a manifest for another architecture is invisible.
     }
@@ -169,11 +173,6 @@ export const installManagedOpenCodeRuntime = async ({
   const artifact = artifactFor(platform, arch);
   await fsPromises.mkdir(root, { recursive: true });
   const finalDirectory = path.join(root, `${parsedVersion}-${artifact.target}`);
-  if (fs.existsSync(path.join(finalDirectory, FAILED_MARKER))) {
-    throw Object.assign(new Error(`OpenCode ${parsedVersion} was quarantined after a failed activation.`), {
-      code: 'opencode_runtime_quarantined',
-    });
-  }
   const existing = listManagedOpenCodeRuntimes({ root, platform, arch })
     .find((runtime) => runtime.directory === finalDirectory);
   if (existing) return existing;
@@ -184,6 +183,22 @@ export const installManagedOpenCodeRuntime = async ({
   });
   let temporary = null;
   try {
+    const marker = path.join(finalDirectory, FAILED_MARKER);
+    if (fs.existsSync(marker)) {
+      // Older launchers selected the packaged server even after installing the update.
+      // A fresh launch failure writes a different code and remains quarantined.
+      const failure = await fsPromises.readFile(marker, 'utf8').then(JSON.parse).catch(() => null);
+      if (failure?.error === 'opencode_runtime_activation_mismatch') {
+        const cached = readManagedRuntime(finalDirectory, platform, arch, fs);
+        if (cached?.version === parsedVersion && await readOpenCodeCliVersion({ binary: cached.binary, args: [] }) === parsedVersion) {
+          await fsPromises.unlink(marker);
+          return cached;
+        }
+      }
+      throw Object.assign(new Error(`OpenCode ${parsedVersion} was quarantined after a failed activation.`), {
+        code: 'opencode_runtime_quarantined',
+      });
+    }
     const metadataResponse = await fetchImpl(packageMetadataUrl(artifact, parsedVersion), {
       signal: AbortSignal.timeout(15_000),
     });
@@ -192,17 +207,10 @@ export const installManagedOpenCodeRuntime = async ({
     if (new URL(dist.tarball).origin !== OPENCODE_NPM_REGISTRY) {
       throw new Error('The OpenCode runtime is not served by the official npm registry.');
     }
-    const archiveResponse = await fetchImpl(dist.tarball, { signal: AbortSignal.timeout(INSTALL_TIMEOUT_MS) });
-    if (!archiveResponse.ok) throw new Error('Could not download the official OpenCode runtime.');
-    const archive = Buffer.from(await archiveResponse.arrayBuffer());
-    if (`sha512-${crypto.createHash('sha512').update(archive).digest('base64')}` !== dist.integrity) {
-      throw new Error('The OpenCode runtime failed its npm integrity check.');
-    }
-
     temporary = await fsPromises.mkdtemp(path.join(root, '.install-'));
     const archivePath = path.join(temporary, 'runtime.tgz');
     const extractDirectory = path.join(temporary, 'extract');
-    await fsPromises.writeFile(archivePath, archive);
+    await downloadRuntimeArchive({ url: dist.tarball, integrity: dist.integrity, file: archivePath, fetchImpl });
     await fsPromises.mkdir(extractDirectory);
     await extractArchive(tarCommand, archivePath, extractDirectory);
     const extracted = findBinary(extractDirectory, artifact.binary);

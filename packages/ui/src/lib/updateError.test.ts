@@ -19,6 +19,16 @@ describe('formatUpdateError', () => {
     expect(formatUpdateError(new Error('E_UPDATE:checksum:'))).toContain('checksum');
   });
 
+  test('translates Electron-wrapped download errors without exposing IPC names', () => {
+    const prefix = "Error invoking remote method 'openchamber:invoke': ";
+    useDictionary('zh-CN');
+    const message = formatUpdateError(prefix + 'Error: E_UPDATE:downloadInterrupted:');
+    expect(message).toContain('重试');
+    expect(formatUpdateError(prefix + 'TypeError: terminated')).toBe(message);
+    expect(formatUpdateError(prefix + 'Error: E_UPDATE:checksum:')).toContain('校验');
+    expect(formatUpdateError(prefix + 'Error: ENOSPC')).toBe('ENOSPC');
+  });
+
   test('keeps the detail the main process attached', () => {
     useDictionary('en');
     expect(formatUpdateError(new Error('E_UPDATE:downloadFailed:HTTP 404'))).toContain('HTTP 404');

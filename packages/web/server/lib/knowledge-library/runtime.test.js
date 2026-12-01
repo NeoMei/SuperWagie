@@ -111,7 +111,7 @@ describe('local library lookup', () => {
   });
 });
 
-const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dictionary = false, prepareModelBindings = false, captureAccountKeyOwner, beforeModelCreate = async () => {} } = {}) => {
+const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dictionary = false, prepareModelBindings = false, captureAccountKeyOwner, probeHealth, beforeModelCreate = async () => {} } = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-model-hosts-'));
   vi.stubEnv('OPENCHAMBER_EMBEDDED_KNOWLEDGE_IMPORT_DB', path.join(dataDir, 'absent-import.db'));
   const binaryPath = dictionary ? path.join(dataDir, 'backend/embedded-knowledge') : '/fixture/embedded-knowledge';
@@ -165,6 +165,7 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const fetchImpl = async (url, options = {}) => {
     const route = new URL(url).pathname;
+    if (route === '/health' && probeHealth) return probeHealth(options.signal);
     if (route === '/health') return json({ status: child || externalRunning ? 'ok' : 'stopped' }, child || externalRunning ? 200 : 503);
     if (route === '/api/v1/auth/login') return json({ token: 'fixture-session', user: { tenant_id: 5 } });
     if (route === '/api/v1/models') {
@@ -291,6 +292,36 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
     },
   };
 };
+
+describe('knowledge worker shutdown', () => {
+  it('aborts pending readiness and skips queued starts once shutdown begins', async () => {
+    const entered = Promise.withResolvers();
+    const probeHealth = vi.fn((signal) => {
+      entered.resolve(signal);
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    });
+    const f = await setupConfiguredBackend({ probeHealth });
+    const starting = f.runtime.start();
+    const signal = await entered.promise;
+    const queued = f.runtime.start();
+    await f.runtime.prepareForShutdown();
+    await Promise.all([starting, queued, f.runtime.start()]);
+    expect(signal.aborted).toBe(true);
+    expect(probeHealth).toHaveBeenCalledTimes(1);
+    expect(f.spawns).toHaveLength(0);
+    expect(f.runtime.status().backend.state).toBe('stopped');
+  });
+
+  it('keeps a ready worker available until its consumers finish draining', async () => {
+    const f = await setupConfiguredBackend();
+    await f.runtime.start();
+    await f.runtime.prepareForShutdown();
+    expect(f.runtime.status().backend.state).toBe('running');
+    expect(f.kills()).toBe(0);
+    await f.runtime.stop();
+    expect(f.kills()).toBe(1);
+  });
+});
 
 describe('portable knowledge dictionary', () => {
   it('uses the dictionaries beside the selected backend without a build-machine path', async () => {

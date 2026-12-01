@@ -66,9 +66,10 @@ export function useParallelComposer(input: {
   restoreDraft: (target: ChatDraftIdentity | null, text: string, mentions: Set<string>) => void;
   message: string;
   setMessage: (text: string) => void;
+  resetEditorHistory: () => void;
 }) {
   const { t } = useI18n();
-  const { enabled, draftOpen, draftProjectId, attachmentDraft, restoreDraft, message, setMessage } = input;
+  const { enabled, draftOpen, draftProjectId, attachmentDraft, restoreDraft, message, setMessage, resetEditorHistory } = input;
   const [state, setState] = React.useState<ParallelComposerState | null>(null);
   const [isLaunching, setIsLaunching] = React.useState(false);
   const messageRef = React.useRef(message);
@@ -147,14 +148,16 @@ export function useParallelComposer(input: {
   }, [updateActiveModels]);
 
   const addVariant = React.useCallback(() => {
+    if (!state) return;
     update((current) => {
       const activeText = messageRef.current;
-    const variants = current.variants.map((variant, index) => (index === current.active ? { ...variant, text: activeText } : variant));
+      const variants = current.variants.map((variant, index) => (index === current.active ? { ...variant, text: activeText } : variant));
       const source = variants[current.active];
       const next: ParallelVariant = { id: variantId(variants.length), text: source.text, models: source.models.map((model) => ({ ...model })) };
       return { ...current, variants: [...variants, next], active: variants.length };
     });
-  }, [update]);
+    resetEditorHistory();
+  }, [resetEditorHistory, state, update]);
 
   const switchVariant = React.useCallback((target: number) => {
     const current = state;
@@ -163,7 +166,8 @@ export function useParallelComposer(input: {
     const variants = current.variants.map((variant, index) => (index === current.active ? { ...variant, text: activeText } : variant));
     setState({ ...current, variants, active: target });
     setMessage(variants[target].text);
-  }, [setMessage, state]);
+    resetEditorHistory();
+  }, [resetEditorHistory, setMessage, state]);
 
   const removeVariant = React.useCallback((target: number) => {
     const current = state;
@@ -173,7 +177,8 @@ export function useParallelComposer(input: {
     const active = Math.min(target <= current.active && current.active > 0 ? current.active - 1 : current.active, variants.length - 1);
     setState({ ...current, variants, active });
     setMessage(variants[active].text);
-  }, [setMessage, state]);
+    if (target === current.active) resetEditorHistory();
+  }, [resetEditorHistory, setMessage, state]);
 
   const setIsolate = React.useCallback((isolate: boolean) => update((current) => ({ ...current, isolate })), [update]);
   const setBaseBranch = React.useCallback((baseBranch: string) => update((current) => ({ ...current, baseBranch })), [update]);

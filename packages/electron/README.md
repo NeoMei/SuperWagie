@@ -45,7 +45,10 @@ surfacing an error. macOS feed and release-note fetches allow 30 seconds per
 request. A failed recheck never discards an already offered or downloaded
 update.
 
-Each macOS download uses a private temporary directory. An interrupted unpack
+Each macOS download uses a private temporary directory. The downloader requests
+16 MiB ranges and resumes interrupted transfers from the flushed file size. A
+server returning the entire ZIP replaces the partial file. The downloader checks the full ZIP
+against the feed size and SHA-256 before extraction. An interrupted unpack
 can contain an `app.asar` file that Electron presents as a virtual directory.
 Failure cleanup uses the physical filesystem, and a retry creates a fresh
 directory. If the running bundle has been moved or removed, the update dialog
