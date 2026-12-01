@@ -18,6 +18,10 @@ const fakeStorage = (limit = Number.POSITIVE_INFINITY) => {
       if (JSON.stringify(value).length > limit) throw new Error('Device storage value exceeds 64 KiB.');
       values.set(key, value);
     },
+    delete: async (key, options) => {
+      scopes.push(options?.scope);
+      values.delete(key);
+    },
   };
   return storage;
 };
@@ -53,6 +57,34 @@ describe('任务失败原因', () => {
     expect(storage.values.size).toBe(1);
   });
 
+  test('clear 删掉内存与存储，之后再读为空', async () => {
+    const storage = fakeStorage();
+    const store = createFailureStore(storage);
+    await store.write('tsk_01', reason('claim-failed'));
+    await store.clear('tsk_01');
+    expect(await store.read('tsk_01')).toBeNull();
+    expect(storage.values.has(failureKey('tsk_01'))).toBe(false);
+    expect(storage.scopes).toEqual(['device', 'device']);
+  });
+
+  test('存储 delete 抛错时，clear 仍然让本条在本面板里读为空', async () => {
+    const storage = fakeStorage();
+    const store = createFailureStore(storage);
+    await store.write('tsk_01', reason('claim-failed'));
+    storage.delete = async () => { throw new Error('device storage delete failed'); };
+    await store.clear('tsk_01');
+    expect(storage.values.has(failureKey('tsk_01'))).toBe(true);
+    expect(await store.read('tsk_01')).toBeNull();
+  });
+
+  test('clear 之后再写会恢复显示', async () => {
+    const store = createFailureStore(fakeStorage());
+    await store.write('tsk_01', reason('first'));
+    await store.clear('tsk_01');
+    await store.write('tsk_01', reason('again'));
+    expect(await store.read('tsk_01')).toEqual(reason('again'));
+  });
+
   test('键不存在读到空', async () => {
     expect(await createFailureStore(fakeStorage()).read('tsk_404')).toBeNull();
   });
@@ -65,7 +97,7 @@ describe('任务失败原因', () => {
 
   test('宿主不支持 device storage 时退回内存', async () => {
     const unsupported = () => Promise.reject(Object.assign(new Error('This host does not support device storage.'), { code: 'UNSUPPORTED' }));
-    const store = createFailureStore({ get: unsupported, set: unsupported });
+    const store = createFailureStore({ get: unsupported, set: unsupported, delete: unsupported });
     expect(await store.read('tsk_03')).toBeNull();
     const failure = reason('claim-failed');
     await store.write('tsk_03', failure);

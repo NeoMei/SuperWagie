@@ -8,6 +8,7 @@ export type TaskFailure = { code: string; message: string; at: number };
 export type FailureStorage = {
   get: (key: string, options?: GuestStorageOptions) => Promise<JsonValue | undefined>;
   set: (key: string, value: JsonValue, options?: GuestStorageOptions) => Promise<void>;
+  delete: (key: string, options?: GuestStorageOptions) => Promise<void>;
 };
 
 export const failureKey = (taskId: string): string => `fail:${taskId}`;
@@ -34,9 +35,13 @@ const parseFailure = (value: JsonValue | undefined): TaskFailure | null => {
  */
 export const createFailureStore = (storage: FailureStorage) => {
   const memory = new Map<string, TaskFailure>();
+  // A cleared task stays cleared for this panel session even when the delete
+  // failed; otherwise the next read would bring the old reason back.
+  const cleared = new Set<string>();
 
   return {
     async read(taskId: string): Promise<TaskFailure | null> {
+      if (cleared.has(taskId)) return null;
       const cached = memory.get(taskId);
       if (cached) return cached;
       try {
@@ -54,11 +59,22 @@ export const createFailureStore = (storage: FailureStorage) => {
 
     async write(taskId: string, failure: TaskFailure): Promise<void> {
       const record: TaskFailure = { ...failure, message: failure.message.slice(0, FAILURE_MESSAGE_MAX) };
+      cleared.delete(taskId);
       memory.set(taskId, record);
       try {
         await storage.set(failureKey(taskId), record, DEVICE);
       } catch {
         // The in-memory copy is enough for this session.
+      }
+    },
+
+    async clear(taskId: string): Promise<void> {
+      cleared.add(taskId);
+      memory.delete(taskId);
+      try {
+        await storage.delete(failureKey(taskId), DEVICE);
+      } catch {
+        // The tombstone keeps it hidden here; a reload sees whatever the store has.
       }
     },
   };
