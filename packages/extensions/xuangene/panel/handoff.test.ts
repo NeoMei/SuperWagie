@@ -12,6 +12,7 @@ import {
   normalizeHandoffDetail,
   returnToTodo,
   retryBind,
+  retryConfirmInput,
   runHandoff,
   submitBlock,
   taskStatusFrom,
@@ -273,7 +274,7 @@ describe('runHandoff', () => {
     expect(fx.saved).toEqual([]);
   });
 
-  test('bind 失败：保留会话与失败原因，供「重试确认」使用', async () => {
+  test('bind 失败：保留会话、目录与失败原因，供「重试确认」使用', async () => {
     const fx = effects({ bind: async () => false });
     const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
     expect(outcome).toEqual({
@@ -281,10 +282,31 @@ describe('runHandoff', () => {
       error: {
         kind: 'bind-failed',
         sessionId: 'ses_9',
-        failure: { code: 'bind-failed', message: '绑定失败', at: 1000, sessionId: 'ses_9' },
+        failure: {
+          code: 'bind-failed',
+          message: '绑定失败',
+          at: 1000,
+          sessionId: 'ses_9',
+          directory: 'D:\\work\\order center',
+          promptDispatched: true,
+        },
       },
     });
     expect(fx.calls).toEqual(['claim', 'create', 'bind', 'save']);
+  });
+
+  test('重试确认：任务行没有目录、也没送达标记时，用失败时那份', () => {
+    const failure = { code: 'bind-failed', message: '绑定失败', at: 1000, sessionId: 'ses_9', directory: 'D:\\work\\order center', promptDispatched: true };
+    expect(retryConfirmInput(item({ directory: null, promptDispatched: false }), failure, 'ses_9'))
+      .toEqual({
+        taskId: 'tsk_01',
+        sessionId: 'ses_9',
+        directory: 'D:\\work\\order center',
+        promptDispatched: true,
+      });
+    // Without a failure record the row is all we have.
+    expect(retryConfirmInput(item({ directory: null }), undefined, 'ses_9')).toBeNull();
+    expect(retryConfirmInput(item(), undefined, null)).toBeNull();
   });
 
   test('重试接手也重新 claim（服务端幂等，顺带刷新 TTL）', async () => {

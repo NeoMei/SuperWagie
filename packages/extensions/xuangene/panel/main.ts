@@ -14,7 +14,7 @@ import {
 } from './tasks.ts';
 import {
   attachmentPreview, beginHandoff, canCancel, conflictCopy, detailFailed, detailLoaded, formatSize,
-  normalizeHandoffDetail, returnToTodo, retryBind, runHandoff, submitBlock, taskStatusFrom,
+  normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, runHandoff, submitBlock, taskStatusFrom,
   type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView,
 } from './handoff.ts';
 
@@ -257,7 +257,11 @@ const schedule = (): void => {
 };
 
 const refresh = async (): Promise<void> => {
-  if (inflight) return;
+  // A close during an in-flight poll still has to leave a timer behind.
+  if (inflight) {
+    schedule();
+    return;
+  }
   inflight = true;
   try {
     let result;
@@ -963,16 +967,12 @@ const submitHandoff = async (): Promise<void> => {
 };
 
 const retryConfirm = async (task: TaskItem, sessionId: string | null): Promise<void> => {
-  if (!sessionId || !task.directory) {
+  const input = retryConfirmInput(task, failuresById.get(task.taskId), sessionId);
+  if (!input) {
     toast(t('handoff.retryFailed'), 'error');
     return;
   }
-  const ok = await retryBind({
-    taskId: task.taskId,
-    sessionId,
-    directory: task.directory,
-    promptDispatched: task.promptDispatched === true,
-  }, handoffEffects);
+  const ok = await retryBind(input, handoffEffects);
   toast(ok ? t('handoff.retryOk') : t('handoff.retryFailed'), ok ? 'success' : 'error');
   if (ok) {
     render();

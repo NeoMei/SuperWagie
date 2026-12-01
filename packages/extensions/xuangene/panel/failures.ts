@@ -9,6 +9,9 @@ export type TaskFailure = {
   at: number;
   /** Set only for `bind-failed`: the session this panel already created. */
   sessionId?: string;
+  /** Also only for `bind-failed`: the bind arguments, since the server has none yet. */
+  directory?: string;
+  promptDispatched?: boolean;
 };
 
 export type FailureStorage = {
@@ -31,8 +34,15 @@ const parseFailure = (value: JsonValue | undefined): TaskFailure | null => {
   const message = jsonText(row.message);
   const at = jsonNumber(row.at);
   if (code === null || message === null || at === null) return null;
+  const failure: TaskFailure = { code, message, at };
   const sessionId = jsonText(row.sessionId);
-  return sessionId === null ? { code, message, at } : { code, message, at, sessionId };
+  if (sessionId !== null) failure.sessionId = sessionId;
+  const directory = jsonText(row.directory);
+  if (directory !== null) failure.directory = directory;
+  if (row.promptDispatched === true || row.promptDispatched === false) {
+    failure.promptDispatched = row.promptDispatched;
+  }
+  return failure;
 };
 
 /**

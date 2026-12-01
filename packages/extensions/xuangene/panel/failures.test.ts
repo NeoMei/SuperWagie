@@ -55,6 +55,17 @@ describe('任务失败原因', () => {
     expect(await store.read('tsk_01')).toEqual(failure);
   });
 
+  test('bind-failed 的目录与送达标记也要跨面板存活', async () => {
+    const storage = fakeStorage();
+    const failure: TaskFailure = {
+      code: 'bind-failed', message: '绑定失败', at: 1,
+      sessionId: 'ses_9', directory: 'D:\\work\\order center', promptDispatched: true,
+    };
+    await createFailureStore(storage).write('tsk_01', failure);
+    const reread = createFailureStore(storage);
+    expect(await reread.read('tsk_01')).toEqual(failure);
+  });
+
   test('同一个任务覆盖写，不是追加', async () => {
     const storage = fakeStorage();
     const store = createFailureStore(storage);

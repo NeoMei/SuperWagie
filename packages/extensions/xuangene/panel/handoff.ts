@@ -232,19 +232,24 @@ export const runHandoff = async (
   effects.onStep?.('binding');
   const sessionId = started.sessionId;
   const sessionDirectory = started.directory ?? directory;
+  const promptDispatched = started.sent === 'sent';
   const bound = await effects.bind({
     taskId,
     sessionId,
     directory: sessionDirectory,
-    promptDispatched: started.sent === 'sent',
+    promptDispatched,
     rebind: false,
   });
   if (!bound) {
+    // The server has no session row yet, so it cannot tell the user which
+    // directory to retry with; keep the bind arguments with the reason.
     const failure: TaskFailure = {
       code: 'bind-failed',
       message: effects.messages.bindFailed,
       at: effects.now(),
       sessionId,
+      directory: sessionDirectory,
+      promptDispatched,
     };
     await effects.saveFailure(taskId, failure);
     return { ok: false, error: { kind: 'bind-failed', failure, sessionId } };
@@ -261,6 +266,30 @@ export const retryBind = async (
   const bound = await effects.bind({ ...input, rebind: true });
   if (bound) await effects.clearFailure(input.taskId);
   return bound;
+};
+
+export type RetryBindInput = { taskId: string; sessionId: string; directory: string; promptDispatched: boolean };
+
+/**
+ * What retry-confirm needs. A failed bind never reached the server, so the task
+ * row has neither a directory nor a delivered flag; the failure record is the
+ * only copy of them.
+ */
+export const retryConfirmInput = (
+  task: Pick<TaskItem, 'taskId' | 'directory' | 'promptDispatched'>,
+  failure: TaskFailure | undefined,
+  sessionId: string | null,
+): RetryBindInput | null => {
+  const directory = task.directory ?? failure?.directory ?? '';
+  if (!sessionId || !directory) return null;
+  return {
+    taskId: task.taskId,
+    sessionId,
+    directory,
+    // Our own record of the attempt outranks the row, which still says false
+    // because the bind that would have set it is the one that failed.
+    promptDispatched: failure?.promptDispatched ?? task.promptDispatched === true,
+  };
 };
 
 /** `bind --session=` puts the task back in pending; that also retires its failure. */
