@@ -13,8 +13,8 @@ import {
   type RunningKind, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
 import {
-  attachmentPreview, beginHandoff, canCancel, detailFailed, detailLoaded, formatSize,
-  normalizeHandoffDetail, returnToTodo, retryBind, runHandoff, submitBlock,
+  attachmentPreview, beginHandoff, canCancel, conflictCopy, detailFailed, detailLoaded, formatSize,
+  normalizeHandoffDetail, returnToTodo, retryBind, runHandoff, submitBlock, taskStatusFrom,
   type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView,
 } from './handoff.ts';
 
@@ -788,13 +788,19 @@ const handoffEffects = {
     try {
       const payload = await postJson('/task/claim', { taskId });
       if (payload.ok === true) return { ok: true };
+      const code = jsonText(payload.code);
       const holder = jsonRow(payload.holder);
-      const conflict = jsonText(payload.code) === 'conflict' || holder !== null;
-      return conflict
-        ? { ok: false, conflict: { node: jsonText(holder?.nodeName) } }
-        : { ok: false, conflict: null };
+      // Only `code: conflict` carries a taskStatus and holder; absence of a
+      // holder is not what makes it a conflict.
+      return code === 'conflict'
+        ? {
+          ok: false,
+          code,
+          conflict: { taskStatus: taskStatusFrom(payload.taskStatus), daemonName: jsonText(holder?.daemonName) },
+        }
+        : { ok: false, conflict: null, code };
     } catch {
-      return { ok: false, conflict: null };
+      return { ok: false, conflict: null, code: null };
     }
   },
   create: async ({ taskId, detail, directory, model }: {
@@ -865,8 +871,6 @@ const handoffEffects = {
   },
 } satisfies HandoffEffects;
 
-let handoffAlreadyClaimed = false;
-
 const ensureProjects = async (): Promise<void> => {
   if (projectsLoaded) return;
   projectsLoaded = true;
@@ -878,9 +882,8 @@ const ensureProjects = async (): Promise<void> => {
   render();
 };
 
-const openHandoff = async (taskId: string, alreadyClaimed: boolean): Promise<void> => {
+const openHandoff = async (taskId: string): Promise<void> => {
   if (submitting) return;
-  handoffAlreadyClaimed = alreadyClaimed;
   handoff = beginHandoff(taskId);
   handoffChoice = { directory: '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
   render();
@@ -925,27 +928,38 @@ const expandHandoff = async (): Promise<void> => {
   }
 };
 
+const closeHandoff = (): void => {
+  if (handoff && !canCancel(handoff)) return;
+  handoff = null;
+  render();
+  // schedule() stops while a dialog is open; refresh restarts the poll loop.
+  void refresh();
+};
+
 const submitHandoff = async (): Promise<void> => {
   const current = handoff;
   if (!current || !current.detail || submitting || submitBlock(handoffChoice) !== null) return;
   submitting = true;
-  const outcome = await runHandoff({
-    taskId: current.taskId,
-    detail: current.detail,
-    choice: handoffChoice,
-    alreadyClaimed: handoffAlreadyClaimed,
-  }, handoffEffects);
-  submitting = false;
-  if (outcome.ok) {
-    handoff = null;
-    toast(t('handoff.done'), 'success');
+  try {
+    const outcome = await runHandoff({
+      taskId: current.taskId,
+      detail: current.detail,
+      choice: handoffChoice,
+    }, handoffEffects);
+    if (outcome.ok) {
+      handoff = null;
+      toast(t('handoff.done'), 'success');
+      void refresh();
+      return;
+    }
+    if (handoff?.taskId === current.taskId) handoff = { ...handoff, phase: 'failed', error: outcome.error };
+  } catch {
+    // A rejected service call must not leave the dialog locked in a step.
+    if (handoff?.taskId === current.taskId) handoff = { ...handoff, phase: 'failed', error: { kind: 'submit-failed' } };
+  } finally {
+    submitting = false;
     render();
-    void refresh();
-    return;
   }
-  if (!handoff || handoff.taskId !== current.taskId) return;
-  handoff = { ...handoff, phase: 'failed', error: outcome.error };
-  render();
 };
 
 const retryConfirm = async (task: TaskItem, sessionId: string | null): Promise<void> => {
@@ -980,8 +994,15 @@ const handoffErrorText = (view: HandoffView): string => {
   if (!error) return '';
   switch (error.kind) {
     case 'show-failed': return t('handoff.loadFailed');
-    case 'claim-failed': return t('handoff.claimFailed');
-    case 'conflict': return error.node ? t('handoff.conflict', { node: error.node }) : t('handoff.conflictUnknown');
+    case 'claim-failed':
+      if (error.code === 'daemon-unavailable') return t('handoff.daemonDown');
+      if (error.code === 'cli-too-old') return t('handoff.cliTooOld');
+      return t('handoff.claimFailed');
+    case 'submit-failed': return t('handoff.submitFailed');
+    case 'conflict': {
+      const copy = conflictCopy(error.conflict);
+      return t(copy.key, copy.values);
+    }
     case 'create-failed':
       return `${error.failure.message} ${error.released ? t('handoff.createReleased') : t('handoff.createHeld')}`;
     case 'bind-failed': return error.failure.message;
@@ -1086,9 +1107,9 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
 
   const footer = el('div', 'row end');
   if (view.error?.kind === 'show-failed') {
-    footer.append(button(t('handoff.retry'), '', () => { void openHandoff(view.taskId, handoffAlreadyClaimed); }));
+    footer.append(button(t('handoff.retry'), '', () => { void openHandoff(view.taskId); }));
   }
-  const cancel = button(t('handoff.cancel'), '', () => { handoff = null; render(); });
+  const cancel = button(t('handoff.cancel'), '', closeHandoff);
   cancel.disabled = !canCancel(view);
   footer.append(cancel);
   if (view.detail) footer.append(confirm);
@@ -1103,8 +1124,8 @@ const taskHandlers = {
     if (!sessionId) return;
     void host.openSession(sessionId).catch(() => {});
   },
-  take: (task: TaskItem) => { void openHandoff(task.taskId, false); },
-  'retry-handoff': (task: TaskItem) => { void openHandoff(task.taskId, true); },
+  take: (task: TaskItem) => { void openHandoff(task.taskId); },
+  'retry-handoff': (task: TaskItem) => { void openHandoff(task.taskId); },
   'retry-confirm': (task: TaskItem, sessionId: string | null) => { void retryConfirm(task, sessionId); },
   'return-todo': (task: TaskItem) => { void returnTask(task); },
 } satisfies TaskHandlers;
@@ -1173,6 +1194,11 @@ document.addEventListener('visibilitychange', () => {
   // The job may have finished while hidden, and refresh alone would leave a
   // stale "running" job card; one poll settles it.
   if (job?.state === 'running' && pollingJobId) startJobPolling(pollingJobId);
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !handoff) return;
+  closeHandoff();
 });
 
 document.addEventListener('click', (event) => {

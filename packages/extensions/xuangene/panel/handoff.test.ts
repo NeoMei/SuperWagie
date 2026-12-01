@@ -4,6 +4,7 @@ import {
   attachmentPreview,
   beginHandoff,
   canCancel,
+  conflictCopy,
   detailFailed,
   detailLoaded,
   failuresToClear,
@@ -13,6 +14,7 @@ import {
   retryBind,
   runHandoff,
   submitBlock,
+  taskStatusFrom,
   type HandoffChoice,
   type HandoffDetail,
   type HandoffEffects,
@@ -183,19 +185,52 @@ describe('runHandoff', () => {
     expect(fx.saved).toEqual([]);
   });
 
-  test('claim 409：给出持有者，不建会话', async () => {
-    const fx = effects({ claim: async () => ({ ok: false, conflict: { node: '构建机-01' } }) });
+  test('claim 409：带上服务端最新状态与持有者', async () => {
+    const fx = effects({
+      claim: async () => ({
+        ok: false,
+        code: 'conflict',
+        conflict: { taskStatus: 'claimed', daemonName: '构建机-01' },
+      }),
+    });
     const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
-    expect(outcome).toEqual({ ok: false, error: { kind: 'conflict', node: '构建机-01' } });
+    expect(outcome).toEqual({
+      ok: false,
+      error: { kind: 'conflict', conflict: { taskStatus: 'claimed', daemonName: '构建机-01' } },
+    });
     expect(fx.calls).toEqual(['claim']);
   });
 
   test('claim 其它失败：不建会话、不写失败原因', async () => {
-    const fx = effects({ claim: async () => ({ ok: false, conflict: null }) });
+    const fx = effects({ claim: async () => ({ ok: false, conflict: null, code: 'daemon-unavailable' }) });
     const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
-    expect(outcome).toEqual({ ok: false, error: { kind: 'claim-failed' } });
+    expect(outcome).toEqual({ ok: false, error: { kind: 'claim-failed', code: 'daemon-unavailable' } });
     expect(fx.calls).toEqual(['claim']);
     expect(fx.saved).toEqual([]);
+  });
+
+  test('冲突文案按 taskStatus 选，不按 holder 在不在', () => {
+    const name = '构建机-01';
+    expect(conflictCopy({ taskStatus: 'claimed', daemonName: name }))
+      .toEqual({ key: 'handoff.conflict', values: { name } });
+    expect(conflictCopy({ taskStatus: 'running', daemonName: name }))
+      .toEqual({ key: 'handoff.conflict', values: { name } });
+    expect(conflictCopy({ taskStatus: 'claimed', daemonName: null }))
+      .toEqual({ key: 'handoff.conflictUnknown', values: {} });
+    expect(conflictCopy({ taskStatus: 'completed', daemonName: null }))
+      .toEqual({ key: 'handoff.conflictCompleted', values: {} });
+    expect(conflictCopy({ taskStatus: 'stopped', daemonName: null }))
+      .toEqual({ key: 'handoff.conflictStopped', values: {} });
+    expect(conflictCopy({ taskStatus: 'pending', daemonName: null }))
+      .toEqual({ key: 'handoff.conflictStale', values: {} });
+    expect(conflictCopy({ taskStatus: 'unknown', daemonName: null }))
+      .toEqual({ key: 'handoff.conflictStale', values: {} });
+  });
+
+  test('taskStatus 只认五个值，其余归 unknown', () => {
+    expect(taskStatusFrom('running')).toBe('running');
+    expect(taskStatusFrom('archived')).toBe('unknown');
+    expect(taskStatusFrom(undefined)).toBe('unknown');
   });
 
   test('建会话失败且放不回待办：保留失败原因，不 bind', async () => {
@@ -252,10 +287,10 @@ describe('runHandoff', () => {
     expect(fx.calls).toEqual(['claim', 'create', 'bind', 'save']);
   });
 
-  test('已持有的任务重试接手时跳过 claim，不再重复认领', async () => {
+  test('重试接手也重新 claim（服务端幂等，顺带刷新 TTL）', async () => {
     const fx = effects();
-    await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice(), alreadyClaimed: true }, fx);
-    expect(fx.calls).toEqual(['create', 'bind', 'clear']);
+    await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
+    expect(fx.calls).toEqual(['claim', 'create', 'bind', 'clear']);
   });
 
   test('首轮没发出时 promptDispatched 为 false', async () => {

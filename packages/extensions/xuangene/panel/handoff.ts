@@ -5,6 +5,7 @@ import type { StartSessionResult } from '@openchamber/sdk';
 
 import { jsonNumber, jsonRow, jsonText, type JsonValue } from '../shared/json.ts';
 import type { TaskFailure } from './failures.ts';
+import type { MessageKey } from './i18n.ts';
 import { normalizeTaskItem, type TaskItem } from './tasks.ts';
 
 export type AttachmentView = { id: string | null; name: string; sizeBytes: number | null };
@@ -89,10 +90,20 @@ export const submitBlock = (choice: HandoffChoice): SubmitBlock | null => {
   return null;
 };
 
+/** Server-side task status, echoed by a claim conflict. */
+export type TaskStatus = 'pending' | 'claimed' | 'running' | 'completed' | 'stopped' | 'unknown';
+
+export type ConflictInfo = {
+  taskStatus: TaskStatus;
+  /** Only set when another daemon holds the task. */
+  daemonName: string | null;
+};
+
 export type HandoffError =
   | { kind: 'show-failed' }
-  | { kind: 'claim-failed' }
-  | { kind: 'conflict'; node: string | null }
+  | { kind: 'claim-failed'; code: string | null }
+  | { kind: 'submit-failed' }
+  | { kind: 'conflict'; conflict: ConflictInfo }
   | { kind: 'create-failed'; failure: TaskFailure; released: boolean }
   | { kind: 'bind-failed'; failure: TaskFailure; sessionId: string };
 
@@ -125,8 +136,38 @@ export const canCancel = (view: HandoffView): boolean => (
   view.phase !== 'claiming' && view.phase !== 'creating' && view.phase !== 'binding'
 );
 
+export const taskStatusFrom = (value: JsonValue | undefined): TaskStatus => {
+  const status = jsonText(value);
+  return status === 'pending' || status === 'claimed' || status === 'running'
+    || status === 'completed' || status === 'stopped' ? status : 'unknown';
+};
+
+export type ConflictCopy = { key: MessageKey; values: Record<string, string> };
+
+/**
+ * The conflict's taskStatus is fresher than the row we rendered, so the copy
+ * follows it and never repeats the local item's state.
+ */
+export const conflictCopy = (info: ConflictInfo): ConflictCopy => {
+  switch (info.taskStatus) {
+    case 'claimed':
+    case 'running':
+      return info.daemonName
+        ? { key: 'handoff.conflict', values: { name: info.daemonName } }
+        : { key: 'handoff.conflictUnknown', values: {} };
+    case 'completed': return { key: 'handoff.conflictCompleted', values: {} };
+    case 'stopped': return { key: 'handoff.conflictStopped', values: {} };
+    // `pending` means it moved between our show and our claim; anything we
+    // cannot name gets the same "refresh and retry" copy.
+    case 'pending':
+    case 'unknown': return { key: 'handoff.conflictStale', values: {} };
+  }
+};
+
 export type HandoffEffects = {
-  claim: (taskId: string) => Promise<{ ok: true } | { ok: false; conflict: { node: string | null } | null }>;
+  claim: (
+    taskId: string,
+  ) => Promise<{ ok: true } | { ok: false; conflict: ConflictInfo | null; code: string | null }>;
   create: (input: {
     taskId: string;
     detail: HandoffDetail;
@@ -153,20 +194,22 @@ export type HandoffOutcome =
   | { ok: false; error: HandoffError };
 
 export const runHandoff = async (
-  input: { taskId: string; detail: HandoffDetail; choice: HandoffChoice; alreadyClaimed?: boolean },
+  input: { taskId: string; detail: HandoffDetail; choice: HandoffChoice },
   effects: HandoffEffects,
 ): Promise<HandoffOutcome> => {
   const { taskId, choice } = input;
   const directory = choice.directory.trim();
-  if (!input.alreadyClaimed) {
-    effects.onStep?.('claiming');
-    const claimed = await effects.claim(taskId);
-    if (!claimed.ok) {
-      return {
-        ok: false,
-        error: claimed.conflict ? { kind: 'conflict', node: claimed.conflict.node } : { kind: 'claim-failed' },
-      };
-    }
+  // Claim is idempotent for this daemon: re-claiming refreshes the TTL, so
+  // every attempt claims again, including retries of a task we already hold.
+  effects.onStep?.('claiming');
+  const claimed = await effects.claim(taskId);
+  if (!claimed.ok) {
+    return {
+      ok: false,
+      error: claimed.conflict
+        ? { kind: 'conflict', conflict: claimed.conflict }
+        : { kind: 'claim-failed', code: claimed.code },
+    };
   }
 
   effects.onStep?.('creating');
