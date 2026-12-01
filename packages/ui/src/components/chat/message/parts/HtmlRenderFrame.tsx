@@ -6,6 +6,7 @@ import type { IconName } from '@/components/icon/icons';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Spinner } from '@/components/ui/spinner';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useFrameAnnotation } from '@/components/browser/useFrameAnnotation';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
@@ -396,11 +397,12 @@ interface HtmlRenderFrameProps {
 }
 
 /** A small quiet icon button in the row above a page, like the Files preview toolbar's. */
-function PageToolButton({ label, icon, pressed, onClick }: {
+function PageToolButton({ label, icon, pressed, disabled, onClick }: {
     label: string;
     icon: IconName;
     /** Set for a toggle: it carries the selection fill while on. */
     pressed?: boolean;
+    disabled?: boolean;
     onClick: () => void;
 }) {
     return (
@@ -410,6 +412,7 @@ function PageToolButton({ label, icon, pressed, onClick }: {
             aria-label={label}
             title={label}
             aria-pressed={pressed}
+            disabled={disabled}
             onClick={onClick}
             className={cn(
                 'size-6 p-0',
@@ -538,14 +541,21 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
                         onClick={annotation.toggle}
                     />
                 ) : null}
-                <PageToolButton label={t('chat.htmlRender.fullscreen')} icon="fullscreen" onClick={() => setFullscreen(true)} />
+                <PageToolButton
+                    label={t('chat.htmlRender.fullscreen')}
+                    icon="fullscreen"
+                    disabled={loadedHtml === null}
+                    onClick={() => setFullscreen(true)}
+                />
                 {canDownload ? (
                     <PageToolButton label={t('chat.htmlRender.download')} icon="download" onClick={() => { void handleDownload(); }} />
                 ) : null}
             </div>
         )}
         <PageSelectionScope messageId={messageId} partId={partId} className="relative" style={{ height }}>
-            {loadedHtml === null ? null : (
+            {loadedHtml === null ? (
+                <Spinner className="text-muted-foreground" aria-label={t('common.loading')} />
+            ) : (
                 <HtmlRenderDocument
                     partId={partId}
                     html={loadedHtml}
@@ -557,7 +567,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
                     frameRef={frameRef}
                 />
             )}
-            {isMobile ? null : (
+            {isMobile || loadedHtml === null ? null : (
                 <>
                     <Dialog open={fullscreen} onOpenChange={setFullscreen}>
                         <DialogContent className="max-w-[min(72rem,100%)] gap-0 overflow-hidden bg-background p-0">
@@ -566,7 +576,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
                                 <FullscreenPage
                                     partId={partId}
                                     messageId={messageId}
-                                    html={pageHtml}
+                                    html={loadedHtml}
                                     title={title}
                                     initialHeight={height}
                                     answerState={answerState}
