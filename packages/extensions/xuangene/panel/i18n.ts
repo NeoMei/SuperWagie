@@ -129,6 +129,7 @@ const messages = {
   'tasks.running': { 'zh-CN': '运行中', en: 'Running' },
   'tasks.done': { 'zh-CN': '已完成', en: 'Done' },
   'tasks.recent30': { 'zh-CN': '最近 30 天', en: 'Last 30 days' },
+  'tasks.recent30Short': { 'zh-CN': '30 天', en: '30 days' },
   'tasks.olderHidden': {
     'zh-CN': '更早的任务不在这里显示，在璇玑平台查',
     en: 'Older tasks are not listed here; open them on the Xuangene platform.',
@@ -141,6 +142,10 @@ const messages = {
   'tasks.unconfirmedSession': { 'zh-CN': '有会话，未确认', en: 'Session, unconfirmed' },
   'tasks.unconfirmedNone': { 'zh-CN': '未确认', en: 'Unconfirmed' },
   'tasks.createFailed': { 'zh-CN': '未建出会话', en: 'No session' },
+  'tasks.createFailedReason': {
+    'zh-CN': '建会话失败，也没能放回：{reason}',
+    en: 'Could not create the session, and it could not go back: {reason}',
+  },
   'tasks.sessionBuilt': {
     'zh-CN': '会话已建好，绑定回执还没到',
     en: 'The session is ready; the bind receipt has not arrived.',

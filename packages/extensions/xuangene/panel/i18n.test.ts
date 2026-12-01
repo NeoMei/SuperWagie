@@ -51,6 +51,14 @@ describe('setPanelLocale', () => {
     expect(t('job.rollbackAndRecoveryFailed')).toContain('可能未恢复');
   });
 
+  test('定稿文案逐字：建会话失败那行、320 短词', () => {
+    expect(t('tasks.createFailedReason', { reason: 'R' })).toBe('建会话失败，也没能放回：R');
+    expect(t('tasks.recent30')).toBe('最近 30 天');
+    expect(t('tasks.recent30Short')).toBe('30 天');
+    setPanelLocale('en');
+    expect(t('tasks.recent30Short')).toBe('30 days');
+  });
+
   test('note → 文案映射：回滚类替换原 code 文案，daemon 恢复类追加', () => {
     expect(noteFor('daemon-recovery-failed')).toEqual({ key: 'job.recoveryFailed', replacesReason: false });
     expect(noteFor('rollback-failed')?.replacesReason).toBe(true);

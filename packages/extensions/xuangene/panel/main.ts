@@ -87,6 +87,7 @@ button{font:inherit;color:inherit}
 .sh b{font-size:11.5px;font-weight:600}
 .sh .n{font-size:10.5px;color:var(--oc-subtle)}
 .sh .r{margin-left:auto;font-size:10px;color:var(--oc-subtle)}
+.sh .r .sm{display:none}
 .grp{font-family:var(--oc-mono);font-size:10px;color:var(--oc-subtle);margin:6px 0 3px 1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .it{border:1px solid var(--oc-border);background:var(--oc-elevated);border-radius:9px;padding:8px 10px;margin-bottom:5px}
 .it .t{display:flex;align-items:center;gap:6px;min-width:0}
@@ -100,6 +101,7 @@ button{font:inherit;color:inherit}
 .dlg h3{margin:0;font-size:14px;font-weight:600}
 .sum{display:flex;flex-direction:column;gap:4px;padding:10px;border:1px solid var(--oc-border);border-radius:9px;background:var(--oc-bg)}
 .sum .h{font-size:12px;font-weight:600}
+.sum .k{font-size:11px;color:var(--oc-muted)}
 .sum .c{font-size:11.5px;color:var(--oc-muted);white-space:pre-wrap;max-height:66px;overflow:hidden}
 .att{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11px;color:var(--oc-muted)}
 .att .n{font-family:var(--oc-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -134,6 +136,8 @@ button{font:inherit;color:inherit}
   .sh{margin:9px 0 4px}
   .grp{font-size:9.5px}
   .dlg{padding:11px}
+  .sh .r .lg{display:none}
+  .sh .r .sm{display:inline}
 }
 `;
 
@@ -736,11 +740,18 @@ const newAgoText = (iso: string | null, now: number): string | null => {
   }
 };
 
-const sectionHead = (label: string, count: number, aside?: string): HTMLElement => {
+const sectionHead = (label: string, count: number, aside?: HTMLElement): HTMLElement => {
   const head = el('div', 'sh');
   head.append(el('b', '', label), el('span', 'n', String(count)));
-  if (aside) head.append(el('span', 'r', aside));
+  if (aside) head.append(aside);
   return head;
+};
+
+/** Both labels are in the DOM; CSS picks the one that fits the width. */
+const recentAside = (): HTMLElement => {
+  const aside = el('span', 'r');
+  aside.append(el('span', 'lg', t('tasks.recent30')), el('span', 'sm', t('tasks.recent30Short')));
+  return aside;
 };
 
 /** The group header shortens a deep path but keeps the full one on hover. */
@@ -779,7 +790,13 @@ const taskRow = (
 
 const runningNote = (row: RunningRow): string | null => {
   if (row.kind === 'unconfirmed-session') return t('tasks.sessionBuilt');
-  if (row.kind === 'unconfirmed-none' || row.kind === 'create-failed') return t('tasks.claimedNoSession');
+  if (row.kind === 'create-failed') {
+    // This row's reason belongs to the session, not to the queue: the create
+    // failed and the release failed too, so the note carries the reason and the
+    // row does not repeat it as "last handoff failed".
+    return t('tasks.createFailedReason', { reason: row.failure?.message ?? t('tasks.createFailed') });
+  }
+  if (row.kind === 'unconfirmed-none') return t('tasks.claimedNoSession');
   // The session exists but the first prompt never landed; there is no resend
   // path in v1, so the copy says so instead of offering a dead button.
   if (!promptNotDispatched(row.task)) return null;
@@ -833,8 +850,10 @@ const tasksView = (
       for (const row of group.items) {
         const marker = RUNNING_TAG[row.kind];
         const ago = newAgoText(row.task.lastAgentCommentAt, now);
+        // create-failed already carries its reason inside the note.
+        const failure = row.kind === 'create-failed' ? null : row.failure;
         wrap.append(taskRow(
-          row.task, marker ? t(marker) : ago, marker ? ago : null, runningNote(row), row.failure, row.actions, handlers,
+          row.task, marker ? t(marker) : ago, marker ? ago : null, runningNote(row), failure, row.actions, handlers,
         ));
       }
     }
@@ -842,7 +861,7 @@ const tasksView = (
 
   const done = recentCompleted(view.completed, now);
   if (done.length > 0) {
-    wrap.append(sectionHead(t('tasks.done'), done.length, t('tasks.recent30')));
+    wrap.append(sectionHead(t('tasks.done'), done.length, recentAside()));
     for (const group of groupByDirectory(done, (task) => task.directory, (task) => task.completedAt)) {
       if (group.directory) wrap.append(directoryHead(group.directory));
       for (const task of group.items) {
@@ -1113,12 +1132,13 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
 
   if (view.detail) {
     const summary = el('div', 'sum');
-    const heading = [
-      view.detail.task.projectTitle,
-      view.detail.task.issueNumber ? `#${view.detail.task.issueNumber}` : null,
+    const project = view.detail.task.projectTitle;
+    if (project) summary.append(el('div', 'h', project));
+    const line = [
+      view.detail.task.issueNumber ? `issue #${view.detail.task.issueNumber}` : null,
       view.detail.task.nodeName,
     ].filter((part): part is string => Boolean(part));
-    if (heading.length > 0) summary.append(el('div', 'h', heading.join(' · ')));
+    if (line.length > 0) summary.append(el('div', 'k', line.join(' · ')));
     if (view.detail.context) summary.append(el('div', 'c', view.detail.context));
     if (view.detail.truncated) {
       summary.append(button(t('handoff.contextExpand'), '', () => { void expandHandoff(); }));
