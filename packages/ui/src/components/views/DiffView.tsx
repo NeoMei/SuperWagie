@@ -901,7 +901,7 @@ interface MultiFileDiffEntryProps {
     registerSectionRef: (path: string, node: HTMLDivElement | null) => void;
     showOpenInEditorAction?: boolean;
     isOpeningInEditor?: boolean;
-    onOpenInEditor?: (filePath: string, diffData: DiffData | null) => void;
+    onOpenInEditor?: (filePath: string, diffData: DiffData | null, staged: boolean) => void;
     staged?: boolean;
     /**
      * Start with full file contents instead of the 3-line patch. Off in the
@@ -1366,7 +1366,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                                 title={t('diffView.actions.openFileInEditorAtChange')}
                                 onClick={(event) => {
                                     event.stopPropagation();
-                                    onOpenInEditor(file.path, diffData);
+                                    onOpenInEditor(file.path, diffData, staged);
                                 }}
                                 disabled={isOpeningInEditor}
                             >
@@ -1624,7 +1624,6 @@ export const DiffView: React.FC<DiffViewProps> = ({
     const sessionMessages = useSessionMessages(activeDiffScope === 'turn' ? currentSessionId ?? '' : '', rootDirectory ?? undefined);
     const diffWrapLines = diffWrapLinesStore;
     const forcedStaged = activeDiffScope === 'staged' ? true : activeDiffScope === 'working' ? false : null;
-    const activeDiffStaged = forcedStaged ?? displayFileStaged;
 
     const isMobileLayout = isMobile || screenWidth <= 768;
     const showReviewAction = Boolean(currentSessionId) && activeDiffScope !== 'turn' && activeDiffScope !== 'commit' && activeDiffScope !== 'pr' && !isMobileLayout && !isVSCodeRuntime();
@@ -2733,7 +2732,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
 
     const [openingEditorFilePath, setOpeningEditorFilePath] = React.useState<string | null>(null);
 
-    const openFileInEditorAtChange = React.useCallback(async (filePath: string, cachedDiffData: DiffData | null) => {
+    const openFileInEditorAtChange = React.useCallback(async (filePath: string, cachedDiffData: DiffData | null, staged: boolean) => {
         if (!rootDirectory || !effectiveDirectory || !filePath) {
             return;
         }
@@ -2753,7 +2752,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                 try {
                     const patchResponse = await git.getGitDiff(effectiveDirectory, {
                         path: filePath,
-                        staged: activeDiffStaged,
+                        staged,
                         contextLines: 3,
                     });
                     targetLine = getFirstChangedModifiedLineFromPatch(patchResponse.diff);
@@ -2764,7 +2763,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
 
             let diffForNavigation = cachedDiffData;
             if (targetLine === null || !diffForNavigation) {
-                const response = await git.getGitFileDiff(effectiveDirectory, { path: filePath, staged: activeDiffStaged });
+                const response = await git.getGitFileDiff(effectiveDirectory, { path: filePath, staged });
                 const fetchedDiff = {
                     original: response.original ?? '',
                     modified: response.modified ?? '',
@@ -2772,7 +2771,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                     submodule: response.submodule,
                 };
                 diffForNavigation = fetchedDiff;
-                if (!activeDiffStaged) {
+                if (!staged) {
                     setDiff(effectiveDirectory, filePath, fetchedDiff, runtimeKey);
                 }
             }
@@ -2800,9 +2799,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
         } finally {
             setOpeningEditorFilePath((current) => (current === filePath ? null : current));
         }
-    }, [activeDiffStaged, effectiveDirectory, files, git, openContextFileAtLine, rootDirectory, setDiff]);
-    const handleOpenInEditor = React.useCallback((filePath: string, diffData: DiffData | null) => {
-        void openFileInEditorAtChange(filePath, diffData);
+    }, [effectiveDirectory, files, git, openContextFileAtLine, rootDirectory, setDiff]);
+    const handleOpenInEditor = React.useCallback((filePath: string, diffData: DiffData | null, staged: boolean) => {
+        void openFileInEditorAtChange(filePath, diffData, staged);
     }, [openFileInEditorAtChange]);
     const handleRetryComparisonDiff = React.useCallback(() => setComparisonRetryRevision((revision) => revision + 1), []);
 

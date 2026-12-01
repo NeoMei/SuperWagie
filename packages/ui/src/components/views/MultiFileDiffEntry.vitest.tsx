@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
+import type { GitStatus } from '@/lib/api/types';
 
 // The whole-file comment in each entry's header reads the session's directory
 // from sync; an empty client is enough for an entry with no session.
@@ -37,6 +38,78 @@ const installDom = () => {
     }
   };
 };
+
+test('the editor uses the clicked file side in a mixed Changes list', async () => {
+  const restoreDom = installDom();
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { SyncProvider } = await import('@/sync/sync-context');
+  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const { DiffView } = await import('./DiffView');
+  const directory = '/repo/changes-navigation';
+  const stagedPath = 'selected.txt';
+  const workingPath = 'other.txt';
+  const status: GitStatus = {
+    current: 'main', tracking: null, ahead: 0, behind: 0, isClean: false,
+    files: [stagedPath, workingPath].map((path) => ({ path, index: 'M', working_dir: 'M' })),
+  };
+  const base = createWebAPIs();
+  const anchorReads: Array<{ path: string; staged: boolean | undefined }> = [];
+  const fullReads: typeof anchorReads = [];
+  const apis = {
+    ...base,
+    files: {
+      ...base.files,
+      statFile: undefined,
+      readFile: async (path: string) => ({ path, content: 'readable working file' }),
+    },
+    git: {
+      ...base.git,
+      checkIsGitRepository: async () => true,
+      getGitStatus: async () => status,
+      getGitDiff: async (_directory: string, { path, staged }: { path: string; staged?: boolean }) => {
+        if (path === stagedPath) return new Promise<{ diff: string; submodule: null }>(() => {});
+        anchorReads.push({ path, staged });
+        const line = staged ? 7 : 23;
+        return { diff: `@@ -${line},1 +${line},1 @@\n-before\n+after\n`, submodule: null };
+      },
+      getGitFileDiff: async (_directory: string, { path, staged }: { path: string; staged?: boolean }) => {
+        fullReads.push({ path, staged });
+        return { path, original: '', modified: '', submodule: null };
+      },
+    },
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const previousDirectory = useDirectoryStore.getState().currentDirectory;
+  try {
+    useDirectoryStore.setState({ currentDirectory: directory });
+    await useGitStore.getState().fetchStatus(directory, apis.git);
+    useUIStore.getState().setPendingDiffFile(stagedPath, true);
+    await act(async () => {
+      root.render(<SyncProvider sdk={SYNC_SDK} directory={directory}><I18nProvider><RuntimeAPIContext.Provider value={apis}>
+        <DiffView diffScope="all" hideStackedFileSidebar stackedDefaultCollapsedAll showOpenInEditorAction />
+      </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
+    });
+    const button = container.querySelector(`[title="${workingPath}"]`)?.closest('[role="button"]')
+      ?.querySelector<HTMLButtonElement>('button[title="Open this file in editor at change"]');
+    if (!button) throw new Error(`Missing the working file editor action: ${container.textContent}`);
+    await act(async () => button.click());
+    expect(useUIStore.getState().pendingFileNavigation).toEqual({ path: `${directory}/${workingPath}`, line: 23, column: 1 });
+    expect(anchorReads).toEqual([{ path: workingPath, staged: false }]);
+    expect(fullReads).toEqual(anchorReads);
+  } finally {
+    await act(async () => root.unmount());
+    useDirectoryStore.setState({ currentDirectory: previousDirectory });
+    useUIStore.getState().setPendingFileNavigation(null);
+    restoreDom();
+  }
+});
 
 test('hidden diff entries defer reads, retain completed content and refresh changed files on resume', async () => {
   const restoreDom = installDom();
