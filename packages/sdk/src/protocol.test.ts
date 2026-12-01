@@ -406,6 +406,25 @@ describe('parseHostMessage', () => {
     });
   });
 
+  test('accepts a start-session failure with no worktree, and only the three failure codes', () => {
+    const result = (failure: string) => parseHostMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-1',
+      ok: true,
+      payload: { sessionId: null, sent: 'skipped', directory: '/repo', failure },
+    });
+    expect(result('model-not-applied')).toMatchObject({
+      payload: { sessionId: null, sent: 'skipped', directory: '/repo', failure: 'model-not-applied' },
+    });
+    expect(result('session-create-failed')).not.toBeNull();
+    expect(result('bootstrap-failed')).not.toBeNull();
+    // An unknown code cannot match the start-session branch; the loose prompt
+    // result branch still strips it instead of passing it to a guest.
+    expect(result('nope')).toMatchObject({ payload: { sent: 'skipped' } });
+  });
+
   test('accepts a prompt result payload', () => {
     const message = parseHostMessage({
       channel: OPENCHAMBER_SDK_CHANNEL,
@@ -685,6 +704,81 @@ describe('parseGuestMessage', () => {
       url: 'https://gitlab.com/acme/app/-/issues/12',
       worktree: false,
     }).worktree).toBeUndefined();
+  });
+
+  test('lets directory, model, agent, variant and guest metadata through the wire', () => {
+    const payload = {
+      providerId: 'xuangene',
+      id: 'tsk_01',
+      title: 'Fix login',
+      url: 'https://example.test/tasks/1',
+      kind: 'issue' as const,
+      directory: '/repo/app',
+      model: 'openai/gpt-5',
+      agent: 'build',
+      variant: 'high',
+      metadata: { openchamber: { xuangene: { taskId: 'tsk_01' }, work: { state: 'done' } } },
+    };
+    const parsed = parseGuestMessage({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'start-session', id: 'oc-13', payload });
+    expect(parsed).toMatchObject({
+      payload: {
+        directory: '/repo/app',
+        model: 'openai/gpt-5',
+        agent: 'build',
+        variant: 'high',
+        metadata: { openchamber: { xuangene: { taskId: 'tsk_01' }, work: { state: 'done' } } },
+      },
+    });
+    expect(clampStartSessionRequest(payload)).toMatchObject({
+      directory: '/repo/app',
+      model: 'openai/gpt-5',
+      agent: 'build',
+      variant: 'high',
+      metadata: { openchamber: { xuangene: { taskId: 'tsk_01' }, work: { state: 'done' } } },
+    });
+  });
+
+  test('drops empty session fields and caps them at their limits', () => {
+    const clamped = clampStartSessionRequest({
+      providerId: 'xuangene',
+      id: 'tsk_01',
+      title: 'Task',
+      url: 'https://example.test/tasks/1',
+      directory: '  /repo/app  ',
+      model: 'm'.repeat(500),
+      agent: 'a'.repeat(500),
+      variant: 'v'.repeat(500),
+    });
+    expect(clamped.directory).toBe('/repo/app');
+    expect(clamped.model).toHaveLength(200);
+    expect(clamped.agent).toHaveLength(80);
+    expect(clamped.variant).toHaveLength(80);
+    expect(clampStartSessionRequest({
+      providerId: 'xuangene',
+      id: 'tsk_01',
+      title: 'Task',
+      url: 'https://example.test/tasks/1',
+      directory: '   ',
+      model: '   ',
+      agent: '   ',
+      variant: '   ',
+    })).toMatchObject({ kind: 'issue' });
+  });
+
+  test('rejects a start-session directory over the file path limit', () => {
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'start-session',
+      id: 'oc-14',
+      payload: {
+        providerId: 'xuangene',
+        id: 'tsk_01',
+        title: 'Task',
+        url: 'https://example.test/tasks/1',
+        directory: `/${'x'.repeat(1_024)}`,
+      },
+    })).toBeNull();
   });
 
   test('accepts prompt and session-link', () => {

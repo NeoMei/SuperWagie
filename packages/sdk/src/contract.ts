@@ -108,8 +108,9 @@ export type StartSessionResult = {
   sessionId: null;
   sent: 'skipped';
   directory: string;
-  worktree: GuestWorktree;
-  failure: 'bootstrap-failed' | 'session-create-failed';
+  /** Present only for a worktree that was created before the session failed. */
+  worktree?: GuestWorktree;
+  failure: 'bootstrap-failed' | 'session-create-failed' | 'model-not-applied';
 };
 
 export type PromptRequest = {
@@ -382,8 +383,25 @@ export type AttachIssueRequest = {
   data?: JsonValue;
 };
 
+/**
+ * Guest-owned session metadata. The host keeps only `openchamber.xuangene.*`,
+ * drops every other key and logs it, so a guest cannot touch host state such as
+ * `openchamber.work`.
+ */
+export type GuestSessionMetadata = {
+  openchamber?: Record<string, JsonValue>;
+};
+
 export type StartSessionRequest = AttachIssueRequest & {
   projectId?: string;
+  /** An explicit directory wins over `projectId`; the host still validates it exists. */
+  directory?: string;
+  /** `providerID/modelID`, like the session snapshot's `model`. */
+  model?: string;
+  agent?: string;
+  variant?: string;
+  /** Sanitized by the host: only `openchamber.xuangene.*` survives. */
+  metadata?: GuestSessionMetadata;
   worktree?: GuestSessionWorktree;
   /** Preserve the current page/chat by default. */
   navigation?: 'preserve' | 'open';
@@ -557,6 +575,15 @@ export const clampStartSessionRequest = (request: StartSessionRequest): StartSes
   if (request.worktree) {
     next.worktree = request.worktree;
   }
+  const directory = request.directory?.trim().slice(0, GUEST_FILE_PATH_MAX);
+  if (directory) next.directory = directory;
+  const model = request.model?.trim().slice(0, GUEST_SESSION_MODEL_MAX);
+  if (model) next.model = model;
+  const agent = request.agent?.trim().slice(0, GUEST_SESSION_AGENT_MAX);
+  if (agent) next.agent = agent;
+  const variant = request.variant?.trim().slice(0, GUEST_SESSION_AGENT_MAX);
+  if (variant) next.variant = variant;
+  if (request.metadata) next.metadata = request.metadata;
   return next;
 };
 

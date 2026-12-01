@@ -130,7 +130,7 @@ const startSessionResultPayloadSchema = z.union([z.object({
   sessionId: z.string().min(1),
   sent: z.enum(START_SESSION_SENT),
   directory: z.string().optional(), worktree: resultWorktree.optional(), linked: z.boolean().optional(),
-}), z.object({ sessionId: z.null(), sent: z.literal('skipped'), directory: z.string(), worktree: resultWorktree, failure: z.enum(['bootstrap-failed', 'session-create-failed']) })]);
+}), z.object({ sessionId: z.null(), sent: z.literal('skipped'), directory: z.string(), worktree: resultWorktree.optional(), failure: z.enum(['bootstrap-failed', 'session-create-failed', 'model-not-applied']) })]);
 
 const promptResultPayloadSchema = z.object({
   sent: z.enum(START_SESSION_SENT),
@@ -584,6 +584,13 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
     payload: attachPayloadSchema.extend({
       worktree: guestSessionWorktreeSchema.optional(),
       projectId: z.string().trim().min(1).max(1024).optional(),
+      directory: z.string().trim().min(1).max(GUEST_FILE_PATH_MAX).optional(),
+      model: z.string().trim().min(1).max(GUEST_SESSION_MODEL_MAX).optional(),
+      agent: z.string().trim().min(1).max(GUEST_SESSION_AGENT_MAX).optional(),
+      variant: z.string().trim().min(1).max(GUEST_SESSION_AGENT_MAX).optional(),
+      // Kept broad so the host can log the keys it drops; only
+      // `openchamber.xuangene.*` reaches a created session.
+      metadata: z.object({ openchamber: z.record(z.string(), z.json()).optional() }).optional(),
       navigation: z.enum(['preserve', 'open']).optional(),
     }),
   }),

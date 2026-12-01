@@ -307,6 +307,7 @@ export type {
   PromptResult,
   SessionLifecycleEvent,
   SessionLifecyclePhase,
+  GuestSessionMetadata,
   StartSessionRequest,
   StartSessionResult,
   StartSessionSent,

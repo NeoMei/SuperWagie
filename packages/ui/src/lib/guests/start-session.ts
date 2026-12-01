@@ -1,7 +1,9 @@
 import { toast } from 'sonner';
 import type {
   AttachIssueRequest,
+  GuestSessionMetadata,
   HostRequestErrorCode,
+  JsonValue,
   PromptRequest,
   PromptResult,
   StartSessionRequest,
@@ -17,6 +19,8 @@ import { isIntegrationDenied } from '@/lib/opencode/projection';
 import { generateBranchSlug } from '@/lib/git/branchNameGenerator';
 import { buildLinkedGuestIssue, type LinkedGuestIssue } from '@/lib/linkedIssues';
 import { captureDefaultSendSelection } from '@/lib/defaultSendSelection';
+import { parseModelSelection } from '@/lib/modelIdentifier';
+import type { Metadata, ModelRef } from '@/lib/opencode/model';
 import { resolveProjectRef } from '@/lib/worktreeSessionCreator';
 import { createWorktreeWithDefaults } from '@/lib/worktrees/worktreeCreate';
 import { waitForWorktreeBootstrap } from '@/lib/worktrees/worktreeBootstrap';
@@ -55,6 +59,88 @@ export const guestSessionTitle = (request: StartSessionRequest): string => (
 export const guestWorktreeBranch = (id: string, kind: 'issue' | 'pull'): string => {
   const slug = id.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
   return `${kind === 'pull' ? 'pr' : 'issue'}-${slug || 'guest'}`;
+};
+
+type GuestSendSelection = NonNullable<ReturnType<typeof captureDefaultSendSelection>>;
+
+/** An explicit directory from the guest wins over the project and the open frame. */
+export const startDirectory = (
+  request: Pick<StartSessionRequest, 'directory'>,
+  projectPath: string | null,
+  frameDirectory: string | null,
+): string | null => {
+  const explicit = request.directory?.trim();
+  if (explicit) return explicit;
+  return projectPath ?? frameDirectory;
+};
+
+/**
+ * The model, agent and variant both the create call and the first prompt use.
+ * The guest's request wins in part; anything it omits stays on the default.
+ */
+export const resolveSendSelection = (
+  fallback: GuestSendSelection | null,
+  request: Pick<StartSessionRequest, 'model' | 'agent' | 'variant'>,
+): GuestSendSelection | null => {
+  const asked = request.model?.trim() ?? '';
+  const requested = asked ? parseModelSelection(asked) : null;
+  if (asked && !requested) return null;
+  const providerID = requested?.providerID ?? fallback?.providerID;
+  const modelID = requested?.modelID ?? fallback?.modelID;
+  if (!providerID || !modelID) return null;
+  return {
+    providerID,
+    modelID,
+    agentName: request.agent?.trim() || fallback?.agentName,
+    variant: request.variant?.trim() || requested?.variant || (requested ? undefined : fallback?.variant),
+  };
+};
+
+export type GuestModelVerdict = 'passed' | 'rolled-back' | 'alias-or-third';
+
+/**
+ * A model counts as not applied only when the guest asked for one, a default
+ * exists, and the session came back on that default instead. An alias or a
+ * third value still runs a model the guest named, so it passes; `variant` is
+ * not compared.
+ */
+export const modelVerdict = (
+  requested: { providerID: string; modelID: string } | null,
+  fallback: { providerID: string; modelID: string } | null,
+  readback: ModelRef | null,
+): GuestModelVerdict => {
+  if (!requested || !fallback || !readback) return 'passed';
+  const actual = `${readback.providerID}/${readback.id}`;
+  if (actual === `${requested.providerID}/${requested.modelID}`) return 'passed';
+  if (actual === `${fallback.providerID}/${fallback.modelID}`) return 'rolled-back';
+  return 'alias-or-third';
+};
+
+const METADATA_MAX_CHARS = 2_000;
+
+const isDataRow = (value: JsonValue | undefined): value is { [key: string]: JsonValue } => (
+  value !== null && value !== undefined && Object.getPrototypeOf(value) === Object.prototype
+);
+
+/**
+ * Only `openchamber.xuangene.*` reaches the created session. Anything else is
+ * dropped and logged: letting a guest write `openchamber.work` would let it
+ * bypass the host's own work-state rules.
+ */
+export const taskMetadata = (metadata: GuestSessionMetadata | undefined): Metadata | undefined => {
+  const openchamber = metadata?.openchamber;
+  if (!openchamber) return undefined;
+  for (const key of Object.keys(openchamber)) {
+    if (key !== 'xuangene') console.warn('[guests] start-session metadata dropped', { key });
+  }
+  const xuangene = openchamber.xuangene;
+  if (!isDataRow(xuangene)) return undefined;
+  const kept = { openchamber: { xuangene } };
+  if (JSON.stringify(kept).length > METADATA_MAX_CHARS) {
+    console.warn('[guests] start-session metadata dropped: over the size limit');
+    return undefined;
+  }
+  return kept;
 };
 
 export const planStartGuestSession = (
@@ -323,7 +409,11 @@ export const startGuestSession = async (args: {
   args.assertAuthorized();
   const project = args.request.projectId ? await resolveGuestProject(args.request.projectId) : args.directory ? resolveProjectRef(args.directory) : null;
   const target = args.request.worktree;
-  let directory = args.request.projectId ? project?.path ?? null : args.directory;
+  let directory = startDirectory(
+    args.request,
+    args.request.projectId ? project?.path ?? null : null,
+    args.directory,
+  );
   let metadata: WorktreeMetadata | undefined;
   if (target && target !== true && target.kind === 'existing') {
     if (!project) throw new HostRequestError('NO_DIRECTORY', 'Project is not registered.');
@@ -341,7 +431,9 @@ export const startGuestSession = async (args: {
 
   const navigation = args.request.navigation ?? 'preserve';
   const creationSkill = args.creationIntent ? CREATION_SKILL_ID[args.creationIntent] : null;
-  const sendSelection = captureDefaultSendSelection();
+  const fallbackSelection = captureDefaultSendSelection();
+  const requestedModel = args.request.model ? parseModelSelection(args.request.model) : null;
+  const sendSelection = resolveSendSelection(fallbackSelection, args.request);
   let cancelled = false;
   const unsubscribe = subscribeRuntimeEndpointChanged(() => { cancelled = true; });
   const assertCurrent = () => {
@@ -356,7 +448,7 @@ export const startGuestSession = async (args: {
       throw new HostRequestError('NOT_GRANTED', args.t('creation.start.skillDisabled', { skill: skillId }));
     }
   };
-  let failure: 'bootstrap-failed' | 'session-create-failed' = 'session-create-failed';
+  let failure: 'bootstrap-failed' | 'session-create-failed' | 'model-not-applied' = 'session-create-failed';
   let linked = true;
   let createdDirectory = directory ?? '';
   const worktreeResult = (): GuestWorktree | undefined => {
@@ -384,7 +476,7 @@ export const startGuestSession = async (args: {
     const session = await sessionActions.createSession(
       title,
       directory,
-      undefined,
+      taskMetadata(args.request.metadata),
       undefined,
       sendSelection
         ? {
@@ -396,6 +488,17 @@ export const startGuestSession = async (args: {
     );
     assertCurrent();
     if (!session) return null;
+    const verdict = modelVerdict(requestedModel, fallbackSelection, session.model ?? null);
+    console.info('[guests] start-session model', {
+      requested: args.request.model ?? null,
+      fallback: fallbackSelection ? `${fallbackSelection.providerID}/${fallbackSelection.modelID}` : null,
+      readback: session.model ? `${session.model.providerID}/${session.model.id}` : null,
+      verdict,
+    });
+    if (verdict === 'rolled-back') {
+      failure = 'model-not-applied';
+      return null;
+    }
     createdDirectory = session.directory ?? directory;
     if (creationSkill) {
       if (createdDirectory !== directory) await requireCreationSkillEnabled(creationSkill, createdDirectory);
@@ -453,6 +556,9 @@ export const startGuestSession = async (args: {
     if (!result.ok) {
       const worktree = worktreeResult();
       if (worktree) return { sessionId: null, sent: 'skipped', directory: worktree.directory, worktree, failure };
+      // The guest panel owns this copy; a generic toast here would hide which
+      // model was asked for and which one the session came back on.
+      if (failure === 'model-not-applied') return { sessionId: null, sent: 'skipped', directory: createdDirectory, failure };
       toast.error(args.t('contextPanel.plugin.startSession.failed'));
       return null;
     }
