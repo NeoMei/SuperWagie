@@ -11,6 +11,7 @@ import {
 } from '@dnd-kit/core';
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { formatDirectoryName, formatPathForDisplay } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
@@ -443,6 +444,14 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       />;
     }
     if (row.kind === 'group-header') {
+      if (row.projectId === null) {
+        return <Button variant="ghost" size="xs" className="w-full justify-start gap-1 text-start" title={row.group.directory ?? row.group.label}
+          aria-expanded={!row.collapsed} onClick={() => { if (!row.forceExpanded) actions.group.onToggleCollapsedGroup(row.groupKey); }}>
+          <Icon name={row.collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="size-3 shrink-0" />
+          <Icon name="folder" className="size-3.5 shrink-0 text-muted-foreground" />
+          <span dir="auto" className="truncate">{row.group.label}</span>
+        </Button>;
+      }
       return <SortableGroupItem id={row.groupKey} disabled={row.forceExpanded || model.state.editingId !== null || view.worktreeSortOrder !== 'manual'}>
         {(dragHandleProps) => <SessionGroupSection
           {...model.groupProps} {...actions.group}
@@ -550,7 +559,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
 
   const structuralIds = React.useMemo(() => model.rowModel.rows.flatMap((row) => {
     if (row.kind === 'project-header') return activeDrag?.kind === 'group' ? [] : [row.section.project.id];
-    if (row.kind !== 'group-header') return [];
+    if (row.kind !== 'group-header' || row.projectId === null) return [];
     if (activeDrag?.kind === 'project') return [];
     if (activeDrag?.kind === 'group' && row.projectId !== activeDrag.projectId) return [];
     return [row.groupKey];
