@@ -68,6 +68,10 @@ export interface ComposerDraftOptions {
      * and changes when a new draft opens.
      */
     newSessionDraftId?: number | null;
+    /** Session created from the submitted draft, as marked by the session UI store. */
+    materializedDraftSessionId?: string | null;
+    /** Called when a different draft takes the editor, even if its text matches. */
+    onDraftSwitch?: () => void;
     /** Called when the composer switches to a different draft identity. */
     onIdentityChange?: () => void;
     /** Called after restoring a saved draft or fork replay, to select its text. */
@@ -99,6 +103,8 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         persistEnabled = true,
         initialDraft,
         newSessionDraftId = null,
+        materializedDraftSessionId = null,
+        onDraftSwitch,
         onIdentityChange,
         onDraftRestored,
     } = options;
@@ -109,6 +115,7 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
     const currentIdentityRef = React.useRef<ChatDraftIdentity | null>(initialDraft.identity);
     const draftMemoryRef = React.useRef(new Map<string, ChatDraftSnapshot>());
     const skipOutgoingDraftRef = React.useRef(false);
+    const shownDraftMigratedToKeyRef = React.useRef<string | null>(null);
     const initialKey = initialDraft.identity ? getChatDraftIdentityKey(initialDraft.identity) : null;
     if (persistEnabled && initialKey && !draftMemoryRef.current.has(initialKey) && initialDraft.text) {
         draftMemoryRef.current.set(initialKey, {
@@ -127,8 +134,8 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
 
     // Callbacks reach the effects through a ref so a caller passing inline
     // functions does not re-run the persistence effects on every render.
-    const callbacksRef = React.useRef({ onIdentityChange, onDraftRestored });
-    callbacksRef.current = { onIdentityChange, onDraftRestored };
+    const callbacksRef = React.useRef({ onDraftSwitch, onIdentityChange, onDraftRestored });
+    callbacksRef.current = { onDraftSwitch, onIdentityChange, onDraftRestored };
 
     React.useEffect(() => {
         currentIdentityRef.current = identity;
@@ -189,12 +196,19 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
     // same draft moving from a new draft replacing it.
     const previousNewSessionDraftIdRef = React.useRef<number | null>(newSessionDraftId);
     React.useEffect(() => {
-        const sameNewSessionDraft = newSessionDraftId !== null && previousNewSessionDraftIdRef.current === newSessionDraftId;
+        const previousNewSessionDraftId = previousNewSessionDraftIdRef.current;
+        const sameNewSessionDraft = newSessionDraftId !== null && previousNewSessionDraftId === newSessionDraftId;
         previousNewSessionDraftIdRef.current = newSessionDraftId;
         const previous = previousIdentityRef.current;
         const previousKey = previous ? getChatDraftIdentityKey(previous) : null;
         const currentKey = identity ? getChatDraftIdentityKey(identity) : null;
-        if (previousKey === currentKey) return;
+        if (previousKey === currentKey) {
+            if (previousNewSessionDraftId !== null && newSessionDraftId !== null && !sameNewSessionDraft) {
+                shownDraftMigratedToKeyRef.current = null;
+                callbacksRef.current.onDraftSwitch?.();
+            }
+            return;
+        }
 
         previousIdentityRef.current = identity;
         callbacksRef.current.onIdentityChange?.();
@@ -217,6 +231,14 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
             && (previous.sessionId === null
                 ? sameNewSessionDraft && identity.sessionId === null
                 : previous.sessionId === identity.sessionId);
+        const draftBecameSession = previous?.sessionId === null
+            && identity?.sessionId != null
+            && previous.runtimeKey === identity.runtimeKey
+            && identity.sessionId === materializedDraftSessionId;
+        const migratedHere = currentKey !== null && shownDraftMigratedToKeyRef.current === currentKey;
+        shownDraftMigratedToKeyRef.current = null;
+        if (!sameDraftMoved && !draftBecameSession && !migratedHere) callbacksRef.current.onDraftSwitch?.();
+
         const carriesText = sameDraftMoved && outgoing.text.length > 0;
         if (sameDraftMoved) useInputStore.getState().moveAttachedFiles(previous, identity);
         if (carriesText && previousKey) {
@@ -248,7 +270,7 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         } else if (restored.text) {
             requestAnimationFrame(() => callbacksRef.current.onDraftRestored?.('saved'));
         }
-    }, [clearPending, confirmedMentionsRef, identity, messageRef, newSessionDraftId, persistEnabled, persistNow, setMessage]);
+    }, [clearPending, confirmedMentionsRef, identity, materializedDraftSessionId, messageRef, newSessionDraftId, persistEnabled, persistNow, setMessage]);
 
     // The chat column can still show the source after navigation selects a fork.
     // Apply its replay only after the destination's draft has been loaded above.
@@ -379,15 +401,18 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
     const migrateDraft = React.useCallback((from: ChatDraftIdentity | null, to: ChatDraftIdentity | null) => {
         if (!to) return;
         const current = currentIdentityRef.current;
-        const draft = from && current && getChatDraftIdentityKey(from) === getChatDraftIdentityKey(current)
+        const isCurrent = from && current && getChatDraftIdentityKey(from) === getChatDraftIdentityKey(current);
+        const draft = isCurrent
             ? { text: messageRef.current, confirmedMentions: new Set(confirmedMentionsRef.current) }
             : (from && draftMemoryRef.current.get(getChatDraftIdentityKey(from)))
             || (persistEnabled ? readChatDraft(from) : null);
         if (!draft) return;
-        draftMemoryRef.current.set(getChatDraftIdentityKey(to), { text: draft.text, confirmedMentions: new Set(draft.confirmedMentions) });
+        const toKey = getChatDraftIdentityKey(to);
+        if (isCurrent) shownDraftMigratedToKeyRef.current = toKey;
+        draftMemoryRef.current.set(toKey, { text: draft.text, confirmedMentions: new Set(draft.confirmedMentions) });
         if (persistEnabled) {
             writeChatDraft(to, draft.text, draft.confirmedMentions);
-            lastPersistedRef.current.set(getChatDraftIdentityKey(to), draftSignature(draft.text, draft.confirmedMentions));
+            lastPersistedRef.current.set(toKey, draftSignature(draft.text, draft.confirmedMentions));
         }
     }, [confirmedMentionsRef, messageRef, persistEnabled]);
 
