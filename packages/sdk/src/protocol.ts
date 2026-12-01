@@ -39,6 +39,7 @@ import {
   GUEST_REQUEST_PATH_MAX,
   GUEST_REQUEST_RESPONSE_MAX,
   GUEST_SESSION_AGENT_MAX,
+  GUEST_SESSION_METADATA_MAX,
   GUEST_SESSION_MODEL_MAX,
   GUEST_SETTING_VALUE_MAX,
   GUEST_TOAST_MAX,
@@ -590,7 +591,9 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
       variant: z.string().trim().min(1).max(GUEST_SESSION_AGENT_MAX).optional(),
       // Kept broad so the host can log the keys it drops; only
       // `openchamber.xuangene.*` reaches a created session.
-      metadata: z.object({ openchamber: z.record(z.string(), z.json()).optional() }).optional(),
+      metadata: z.object({ openchamber: z.record(z.string(), z.json()).optional() })
+        .refine((value) => JSON.stringify(value).length <= GUEST_SESSION_METADATA_MAX)
+        .optional(),
       navigation: z.enum(['preserve', 'open']).optional(),
     }),
   }),

@@ -10,7 +10,7 @@ import type {
   StartSessionResult,
   GuestWorktree,
 } from '@openchamber/sdk';
-import { HostRequestError, clampPromptRequest, clampStartSessionRequest } from '@openchamber/sdk';
+import { GUEST_SESSION_METADATA_MAX, HostRequestError, clampPromptRequest, clampStartSessionRequest } from '@openchamber/sdk';
 
 import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { CREATION_SKILL_ID, type CreationIntent } from '@/lib/creation';
@@ -116,8 +116,6 @@ export const modelVerdict = (
   return 'alias-or-third';
 };
 
-const METADATA_MAX_CHARS = 2_000;
-
 const isDataRow = (value: JsonValue | undefined): value is { [key: string]: JsonValue } => (
   value !== null && value !== undefined && Object.getPrototypeOf(value) === Object.prototype
 );
@@ -136,7 +134,7 @@ export const taskMetadata = (metadata: GuestSessionMetadata | undefined): Metada
   const xuangene = openchamber.xuangene;
   if (!isDataRow(xuangene)) return undefined;
   const kept = { openchamber: { xuangene } };
-  if (JSON.stringify(kept).length > METADATA_MAX_CHARS) {
+  if (JSON.stringify(kept).length > GUEST_SESSION_METADATA_MAX) {
     console.warn('[guests] start-session metadata dropped: over the size limit');
     return undefined;
   }
@@ -434,6 +432,10 @@ export const startGuestSession = async (args: {
   const fallbackSelection = captureDefaultSendSelection();
   const requestedModel = args.request.model ? parseModelSelection(args.request.model) : null;
   const sendSelection = resolveSendSelection(fallbackSelection, args.request);
+  if (args.request.model && !requestedModel) {
+    console.warn('[guests] start-session model not parseable', { model: args.request.model });
+    return { sessionId: null, sent: 'skipped', directory: plan.directory, failure: 'model-not-applied' };
+  }
   let cancelled = false;
   const unsubscribe = subscribeRuntimeEndpointChanged(() => { cancelled = true; });
   const assertCurrent = () => {
@@ -490,6 +492,7 @@ export const startGuestSession = async (args: {
     if (!session) return null;
     const verdict = modelVerdict(requestedModel, fallbackSelection, session.model ?? null);
     console.info('[guests] start-session model', {
+      session: session.id,
       requested: args.request.model ?? null,
       fallback: fallbackSelection ? `${fallbackSelection.providerID}/${fallbackSelection.modelID}` : null,
       readback: session.model ? `${session.model.providerID}/${session.model.id}` : null,

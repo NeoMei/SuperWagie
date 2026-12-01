@@ -421,6 +421,8 @@ export const GUEST_ATTACH_DATA_MAX = 16_000;
 export const GUEST_ACCOUNT_MAX = 200;
 export const GUEST_SESSION_MODEL_MAX = 200;
 export const GUEST_SESSION_AGENT_MAX = 80;
+/** `JSON.stringify(metadata).length` ceiling for `StartSessionRequest.metadata`. */
+export const GUEST_SESSION_METADATA_MAX = 2_000;
 export const GUEST_SETTING_VALUE_MAX = 2_000;
 export const GUEST_REQUEST_PATH_MAX = 2_000;
 export const GUEST_REQUEST_BODY_MAX = 64_000;
@@ -583,7 +585,9 @@ export const clampStartSessionRequest = (request: StartSessionRequest): StartSes
   if (agent) next.agent = agent;
   const variant = request.variant?.trim().slice(0, GUEST_SESSION_AGENT_MAX);
   if (variant) next.variant = variant;
-  if (request.metadata) next.metadata = request.metadata;
+  if (request.metadata && JSON.stringify(request.metadata).length <= GUEST_SESSION_METADATA_MAX) {
+    next.metadata = request.metadata;
+  }
   return next;
 };
 

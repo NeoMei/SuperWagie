@@ -11,6 +11,7 @@ import {
   GUEST_GENERATE_PROMPT_MAX,
   GUEST_GENERATE_SYSTEM_MAX,
   GUEST_GENERATE_TIMEOUT_MS,
+  GUEST_SESSION_METADATA_MAX,
   readHostMessage,
 } from './contract.ts';
 import { GUEST_POPOVER_DATA_MAX, isGuestPopoverRequest } from './popover.ts';
@@ -778,6 +779,26 @@ describe('parseGuestMessage', () => {
         url: 'https://example.test/tasks/1',
         directory: `/${'x'.repeat(1_024)}`,
       },
+    })).toBeNull();
+  });
+
+  test('drops session metadata over the limit at the clamp and on the wire', () => {
+    const base = {
+      providerId: 'xuangene',
+      id: 'tsk_01',
+      title: 'Task',
+      url: 'https://example.test/tasks/1',
+    };
+    const over = { openchamber: { xuangene: { blob: 'x'.repeat(GUEST_SESSION_METADATA_MAX) } } };
+    const kept = { openchamber: { xuangene: { taskId: 'tsk_01' } } };
+    expect(clampStartSessionRequest({ ...base, metadata: kept }).metadata).toEqual(kept);
+    expect(clampStartSessionRequest({ ...base, metadata: over }).metadata).toBeUndefined();
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'start-session',
+      id: 'oc-15',
+      payload: { ...base, metadata: over },
     })).toBeNull();
   });
 
