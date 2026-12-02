@@ -617,6 +617,23 @@ describe('connectHost', () => {
     host.dispose();
   });
 
+  test('lists models only when the host advertises the picker', async () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    await expect(host.listModels()).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    guest.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, features: { modelPicker: true } } } }));
+    const listing = host.listModels();
+    const posted = parent.posted[1];
+    if (posted?.type !== 'list-models') throw new Error('expected list-models request');
+    expect('payload' in posted).toBe(false);
+    const models = [{ id: 'p/m1', name: 'One', providerName: 'P' }];
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: posted.id, ok: true, payload: { models, current: null } } }));
+    await expect(listing).resolves.toEqual({ models, current: null });
+    host.dispose();
+  });
+
   test('opens another extension page by id', async () => {
     const parent = createFrame();
     const guest = createFrame();

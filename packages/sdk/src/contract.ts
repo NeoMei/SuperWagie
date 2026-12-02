@@ -178,6 +178,17 @@ export type GenerateResult = { text: string };
 /** The folder the user picked for a handoff, or `null` when they cancelled. */
 export type GuestPickDirectoryResult = { path: string | null };
 
+/** One model the host may start a session with. */
+export type GuestModelOption = {
+  /** `providerID/modelID`, the same string StartSessionRequest.model takes. */
+  id: string;
+  name: string;
+  providerName: string;
+};
+
+/** The models a handoff may pick, plus the host's current default (`null` when it has none). */
+export type GuestListModelsResult = { models: GuestModelOption[]; current: string | null };
+
 /**
  * The outcome of a `generate` whose frame was gone when the model answered:
  * the panel closed or its frame reloaded first. `request` is what that frame
@@ -204,12 +215,20 @@ export type HostResultPayload =
   | FileStatResult
   | GuestThumbnailResult
   | GenerateResult
-  | GuestPickDirectoryResult;
+  | GuestPickDirectoryResult
+  | GuestListModelsResult;
 
 export const isPickDirectoryResult = (
   value: HostResultPayload | undefined,
 ): value is GuestPickDirectoryResult => Boolean(
   value && 'path' in value && (value.path === null || String(value.path) === value.path),
+);
+
+export const isGuestListModelsResult = (
+  value: HostResultPayload | undefined,
+): value is GuestListModelsResult => Boolean(
+  value && 'models' in value && Array.isArray(value.models) && 'current' in value
+    && (value.current === null || String(value.current) === value.current),
 );
 
 export const isStartSessionResult = (
@@ -253,6 +272,8 @@ export type HostReadyContext = {
     lateGenerateResults?: true;
     /** The host can ask the desktop shell for a folder; absent on web, remote, and older hosts. */
     nativeDirectoryPicker?: true;
+    /** The host can list the models a handoff may start a session with. */
+    modelPicker?: true;
   };
 };
 
@@ -727,6 +748,7 @@ export type GuestOpenUrlMessage = GuestCall<'open-url', { url: string }>;
 export type GuestOpenSurfaceMessage = GuestCall<'open-surface', { surfaceId: string }>;
 export type GuestOpenProjectDialogMessage = GuestCall<'open-project-dialog'>;
 export type GuestPickDirectoryMessage = GuestCall<'pick-directory'>;
+export type GuestListModelsMessage = GuestCall<'list-models'>;
 export type GuestOpenPageMessage = GuestCall<'open-page', { pageId: string; intent?: string }>;
 export type GuestPreviewFileMessage = GuestCall<'preview-file', { path: string }>;
 type GuestOpenFileMessage = GuestCall<'open-file', { path: string }>;
@@ -794,6 +816,7 @@ export type GuestMessage =
   | GuestOpenPageMessage
   | GuestOpenProjectDialogMessage
   | GuestPickDirectoryMessage
+  | GuestListModelsMessage
   | GuestPreviewFileMessage
   | GuestOpenFileMessage
   | GuestThumbnailFileMessage

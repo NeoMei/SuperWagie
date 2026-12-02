@@ -70,6 +70,8 @@ import {
   type LateGenerateResult,
   type GuestPickDirectoryResult,
   isPickDirectoryResult,
+  type GuestListModelsResult,
+  isGuestListModelsResult,
   isGenerateResult,
   isFileListResult,
   isFileReadResult,
@@ -183,6 +185,11 @@ export type HostClient = {
    * `UNSUPPORTED`.
    */
   pickDirectory: () => Promise<GuestPickDirectoryResult>;
+  /**
+   * The models a handoff may start a session with, plus the host's current
+   * default. A host without the picker rejects `UNSUPPORTED`.
+   */
+  listModels: () => Promise<GuestListModelsResult>;
   /**
    * Show a project file above this page: an image, a video, or an HTML page.
    * `path` is relative to the open project; absolute paths, `..` and drive
@@ -1002,6 +1009,22 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       }).then((result) => {
         if (!isPickDirectoryResult(result)) {
           throw new HostRequestError('HOST_REJECTED', 'Host did not return a directory.');
+        }
+        return result;
+      });
+    },
+    listModels: () => {
+      if (lastReady?.features?.modelPicker !== true) {
+        return Promise.reject(new HostRequestError('UNSUPPORTED', 'This host cannot list models.'));
+      }
+      return send({
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: OPENCHAMBER_SDK_API_VERSION,
+        type: 'list-models',
+        id: nextId(ids),
+      }).then((result) => {
+        if (!isGuestListModelsResult(result)) {
+          throw new HostRequestError('HOST_REJECTED', 'Host did not return a model list.');
         }
         return result;
       });

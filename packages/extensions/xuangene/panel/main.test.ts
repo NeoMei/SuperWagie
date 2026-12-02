@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
-import type { GuestLoadState, GuestMessage, GuestProject, HostMessage, HostReadyContext, HostResultPayload } from '../../../sdk/src/index.ts';
+import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
 
 const T5 = 'D:\\cq\\work\\code\\testCode\\t5';
 
@@ -30,7 +30,7 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; features?: HostReadyContext['features'] }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[] }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -56,6 +56,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   let state: GuestLoadState = options.state;
   let projects: GuestProject[] = options.projects;
   let subscription = '';
+  const started: StartSessionRequest[] = [];
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
   const reply = (message: GuestMessage, payload?: HostResultPayload) => {
     if (!('id' in message)) throw new Error('Cannot reply to hello');
@@ -73,6 +74,15 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         subscription = message.payload.subscriptionId;
         reply(message);
         publishProjects();
+        return;
+      }
+      if (message.type === 'list-models') {
+        reply(message, { models: options.models ?? [], current: null });
+        return;
+      }
+      if (message.type === 'start-session') {
+        started.push(message.payload);
+        reply(message, { sessionId: 'ses_model', sent: 'skipped' });
         return;
       }
       if (message.type === 'pick-directory') {
@@ -93,6 +103,8 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
             taskId: 'tsk_pending', issueTitle: '目录测试', directory: null, project: { title: 'T5' }, context: { text: '任务正文' },
           } }) });
+        } else if (path === '/task/claim') {
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: { issueId: 'iss_model' } }) });
         } else if (path === '/release/check') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, update_available: false }) });
         } else if (path === '/logs') {
@@ -118,6 +130,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   return {
     window,
     document: window.document,
+    started,
     setSnapshot: (nextState: GuestLoadState, nextProjects: GuestProject[] = []) => {
       state = nextState;
       projects = nextProjects;
@@ -205,6 +218,46 @@ describe('handoff directory picker', () => {
     browse.click();
     for (let index = 0; index < 6; index++) await tick();
     expect(directoryInput(capable.document).value).toBe('D:\\picked\\dir');
+  });
+
+  test('选中模型后建会话传 provider/model，不选则不带 model 字段', async () => {
+    const models: GuestModelOption[] = [
+      { id: 'alpha/one', name: 'One', providerName: 'Alpha' },
+      { id: 'beta/two', name: 'Two', providerName: 'Beta' },
+    ];
+    const panel = await mountPanel({ state: 'ready', projects: [], features: { modelPicker: true }, models });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 8; index++) await tick();
+    const select = panel.document.querySelector<HTMLSelectElement>('.field.model select');
+    if (!select) throw new Error('Missing model picker');
+    expect([...select.options].map((option) => option.textContent))
+      .toEqual(['沿用当前默认模型', 'Alpha — One', 'Beta — Two']);
+    select.value = 'beta/two';
+    select.dispatchEvent(new panel.window.Event('change'));
+    const input = directoryInput(panel.document);
+    input.value = T5;
+    input.dispatchEvent(new panel.window.Event('input'));
+    [...panel.document.querySelectorAll<HTMLButtonElement>('.dlg button')]
+      .find((button) => button.textContent === '确定')?.click();
+    for (let index = 0; index < 10; index++) await tick();
+    expect(panel.started).toHaveLength(1);
+    expect(panel.started[0]?.model).toBe('beta/two');
+  });
+
+  test('没有能力位时保留静态文案，建会话不带 model', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [] });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 8; index++) await tick();
+    expect(panel.document.querySelector('.field.model select')).toBe(null);
+    expect(panel.document.body.textContent).toContain('沿用当前默认模型');
+    const input = directoryInput(panel.document);
+    input.value = T5;
+    input.dispatchEvent(new panel.window.Event('input'));
+    [...panel.document.querySelectorAll<HTMLButtonElement>('.dlg button')]
+      .find((button) => button.textContent === '确定')?.click();
+    for (let index = 0; index < 10; index++) await tick();
+    expect(panel.started).toHaveLength(1);
+    expect(panel.started[0]).not.toHaveProperty('model');
   });
 
   test('完成过的任务目录进入候选，即使它不在项目列表里；英文界面同步', async () => {

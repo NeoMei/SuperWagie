@@ -899,6 +899,16 @@ describe('parseGuestMessage', () => {
     expect(parseGuestMessage({ ...envelope, type: 'pick-directory' })).toBeNull();
   });
 
+  test('accepts the model list request and a well-formed answer, and drops a malformed one', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    expect(parseGuestMessage({ ...envelope, type: 'list-models', id: 'm-1' })?.type).toBe('list-models');
+    const answer = { ...envelope, type: 'result' as const, id: 'm-1', ok: true as const, payload: { models: [{ id: 'p/m1', name: 'One', providerName: 'P' }], current: null } };
+    expect(parseHostMessage(answer)).toEqual(answer);
+    expect(parseHostMessage({ ...answer, payload: { ...answer.payload, current: 5 } })).toBeNull();
+    expect(parseHostMessage({ ...answer, payload: { models: 'none', current: null } })).toBeNull();
+    expect(parseHostMessage({ ...answer, payload: { models: [{ name: 'One' }], current: null } })).toBeNull();
+  });
+
   test('accepts file messages and drops an empty or backslash path', () => {
     const base = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const, id: 'oc-20' };
     expect(parseGuestMessage({ ...base, type: 'file-read', payload: { path: 'README.md' } })?.type).toBe('file-read');

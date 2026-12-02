@@ -274,6 +274,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       && (surface === 'page' || surface === 'panel')) features.projectDialog = true;
     // The picker acts on this machine, so a remote runtime never advertises it.
     if (canRequestNativeDirectoryAccess()) features.nativeDirectoryPicker = true;
+    // A hidden frame has no dialog to fill.
+    if (!headless) features.modelPicker = true;
     if (guest?.storageId && globalThis.indexedDB) features.deviceStorage = true;
     if (surface === 'status' && onStatusControls) features.statusControls = true;
     if (!popoverHost && !popover && !headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime()
@@ -741,6 +743,25 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           // whose folder would not be the one the task runs on.
           const picked = await requestDirectoryAccess('');
           return { path: picked.success ? picked.path ?? null : null };
+        },
+        // Same visibility rule as the composer's picker (ModelControls): a
+        // hidden model is offered nowhere, and a provider with nothing left is
+        // dropped. Keep the two in step or the panel lists unpickable models.
+        listModels: async () => {
+          const { providers, currentProviderId, currentModelId } = useConfigStore.getState();
+          const hidden = useUIStore.getState().hiddenModels;
+          const models = providers.flatMap((provider) => {
+            const providerModels = Array.isArray(provider.models) ? provider.models : [];
+            return providerModels
+              .filter((model) => !hidden.some((item) => item.providerID === provider.id && item.modelID === model.id))
+              .map((model) => ({
+                id: `${provider.id}/${model.id}`,
+                name: model.name || model.id,
+                providerName: provider.name || provider.id,
+              }));
+          });
+          const current = currentProviderId && currentModelId ? `${currentProviderId}/${currentModelId}` : null;
+          return { models, current };
         },
         openPage: (pageId, intent) => {
           const page = useGuestsStore.getState().guests.find((entry) => entry.id === pageId && entry.pageEntry && isGuestActive(entry));

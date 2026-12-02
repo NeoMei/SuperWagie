@@ -191,6 +191,15 @@ const pickDirectoryResultPayloadSchema = z.object({
   path: z.string().min(1).nullable(),
 });
 
+const listModelsResultPayloadSchema = z.object({
+  models: z.array(z.object({
+    id: z.string().min(1),
+    name: z.string(),
+    providerName: z.string(),
+  })),
+  current: z.string().min(1).nullable(),
+});
+
 const hostResultPayloadSchema = z.union([
   guestStorageResultSchema,
   guestWorkspaceSnapshotSchema,
@@ -207,6 +216,7 @@ const hostResultPayloadSchema = z.union([
   z.object({ dataUrl: z.string().nullable() }),
   generateResultPayloadSchema,
   pickDirectoryResultPayloadSchema,
+  listModelsResultPayloadSchema,
 ]);
 
 const attachPayloadSchema = z.object({
@@ -531,6 +541,11 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({
     ...envelope,
     type: z.literal('pick-directory'),
+    id: z.string().min(1),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('list-models'),
     id: z.string().min(1),
   }),
   z.object({

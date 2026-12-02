@@ -1,4 +1,4 @@
-import { connectHost, type GuestLoadState, type GuestProject, type HostReadyContext, type StartSessionRequest } from '@openchamber/sdk';
+import { connectHost, type GuestLoadState, type GuestModelOption, type GuestProject, type HostReadyContext, type StartSessionRequest } from '@openchamber/sdk';
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
 import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
@@ -246,6 +246,8 @@ let projects: GuestProject[] = [];
 let projectsState: GuestLoadState = 'loading';
 /** The dialog's picker container; project snapshots rebuild only this node. */
 let pickerMount: HTMLElement | null = null;
+/** Models offered by the host; null until it answers (or when it has none). */
+let modelOptions: GuestModelOption[] | null = null;
 let submitting = false;
 // Every task read spawns the CLI, so the fast poll must not drive one per tick.
 const TASKS_TTL_MS = 5_000;
@@ -1045,17 +1047,31 @@ const subscribeProjects = (): void => {
     .catch(() => { applyProjects('error', []); });
 };
 
+/** One question per dialog: the host's visible models, or null when it cannot answer. */
+const readModelOptions = async (): Promise<GuestModelOption[] | null> => {
+  if (!canPickModels) return null;
+  try {
+    const { models } = await host.listModels();
+    return models.length > 0 ? models : null;
+  } catch {
+    return null;
+  }
+};
+
 const openHandoff = async (taskId: string): Promise<void> => {
   if (submitting) return;
   handoff = beginHandoff(taskId);
   handoffChoice = { directory: '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
+  modelOptions = null;
   render();
   try {
-    const [payload, stored] = await Promise.all([
+    const [payload, stored, models] = await Promise.all([
       requestJson('GET', taskShowPath(taskId, HANDOFF_MAX_CHARS)),
       failureStore.read(taskId),
+      readModelOptions(),
     ]);
     if (!handoff || handoff.taskId !== taskId) return;
+    modelOptions = models;
     if (stored) failuresById.set(taskId, stored);
     const detail = normalizeHandoffDetail(taskData(payload));
     if (!detail) {
@@ -1260,12 +1276,36 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
     if (handoffChoice.directoryStatus === 'missing') directory.append(el('div', 'error', t('handoff.directoryMissing')));
     dialog.append(directory);
 
-    const model = el('div', 'field');
-    model.append(
-      el('span', '', t('handoff.model')),
-      el('div', 'val', t('handoff.modelDefault')),
-      el('div', 'hint', t('handoff.modelHint')),
-    );
+    const model = el('div', 'field model');
+    model.append(el('span', '', t('handoff.model')));
+    if (modelOptions && modelOptions.length > 0) {
+      const select = document.createElement('select');
+      const fallback = document.createElement('option');
+      fallback.value = '';
+      fallback.textContent = t('handoff.modelDefault');
+      select.append(fallback);
+      for (const option of modelOptions) {
+        const item = document.createElement('option');
+        item.value = option.id;
+        item.textContent = `${option.providerName} — ${option.name}`;
+        item.title = item.textContent;
+        select.append(item);
+      }
+      select.value = handoffChoice.model ?? '';
+      select.disabled = !canCancel(view);
+      select.addEventListener('change', () => {
+        // Empty means "keep the host default": start-session must not receive ''.
+        handoffChoice = {
+          ...handoffChoice,
+          model: select.value || null,
+          modelStatus: select.value ? 'ok' : 'default',
+        };
+      });
+      model.append(select);
+    } else {
+      model.append(el('div', 'val', t('handoff.modelDefault')));
+    }
+    model.append(el('div', 'hint', t('handoff.modelHint')));
     dialog.append(model);
   }
 
@@ -1339,8 +1379,12 @@ let readySeen = false;
 // The host picks the folder itself; only a host that can reach the desktop
 // shell advertises it, so web and remote frames never see the button.
 let canPickDirectory = false;
+// Only a host that can answer list-models gets a dropdown; otherwise the row
+// stays the static "current default" line.
+let canPickModels = false;
 host.onReady((context: HostReadyContext) => {
   canPickDirectory = context.features?.nativeDirectoryPicker === true;
+  canPickModels = context.features?.modelPicker === true;
   applyHostReady(context, document.documentElement);
   const languageChanged = setPanelLocale(context.locale);
   document.documentElement.lang = panelLocale();

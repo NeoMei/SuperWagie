@@ -287,6 +287,8 @@ export type {
   GenerateRequest,
   GenerateResult,
   LateGenerateResult,
+  GuestModelOption,
+  GuestListModelsResult,
   GuestFileEntryKind,
   GuestFileListMessage,
   GuestFileReadMessage,

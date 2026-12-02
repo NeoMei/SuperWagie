@@ -37,6 +37,7 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   openSurface: overrides.openSurface ?? (() => ({ ok: true })),
   openProjectDialog: overrides.openProjectDialog ?? (() => ({ ok: true })),
   pickDirectory: overrides.pickDirectory ?? (async () => ({ path: null })),
+  listModels: overrides.listModels ?? (async () => ({ models: [], current: null })),
   openPage: overrides.openPage ?? (() => ({ ok: true })),
   previewFile: overrides.previewFile ?? (() => ({ ok: true })),
   openFile: overrides.openFile ?? (async () => true),
@@ -148,6 +149,15 @@ describe('answerGuestMessage', () => {
     expect(picked).toMatchObject({ ok: true, payload: { path: 'D:\\projects\\demo' } });
     const cancelled = await answerGuestMessage(message, effects({ pickDirectory: async () => ({ path: null }) }));
     expect(cancelled).toMatchObject({ ok: true, payload: { path: null } });
+  });
+
+  test('lists the host models with the current selection', async () => {
+    const models = [{ id: 'p/m1', name: 'Model One', providerName: 'P' }];
+    const reply = await answerGuestMessage(
+      { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'list-models', id: 'models-1' },
+      effects({ listModels: async () => ({ models, current: 'p/m1' }) }),
+    );
+    expect(reply).toMatchObject({ ok: true, payload: { models, current: 'p/m1' } });
   });
 
   test('rejects an unknown surface', async () => {

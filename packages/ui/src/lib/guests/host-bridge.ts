@@ -26,6 +26,7 @@ import {
   type GenerateRequest,
   type GuestConnection,
   type GuestMessage,
+  type GuestModelOption,
   type GuestRequest,
   type GuestSettings,
   type HostMessage,
@@ -76,6 +77,8 @@ type HostBridgeEffects = {
   openProjectDialog: () => GuestOpenSurfaceResult;
   /** Ask the shell for a folder; `path` is null when the user cancelled. */
   pickDirectory: () => Promise<{ path: string | null }>;
+  /** The models a handoff may pick, plus the host default. */
+  listModels: () => Promise<{ models: GuestModelOption[]; current: string | null }>;
   /** Show a project file above the page; the guest names a project-relative path. */
   previewFile: (path: string) => GuestOpenSurfaceResult;
   openFile: (path: string) => Promise<boolean>;
@@ -329,6 +332,8 @@ export const answerGuestMessage = async (
     }
     case 'pick-directory':
       return okResult(message.id, await effects.pickDirectory());
+    case 'list-models':
+      return okResult(message.id, await effects.listModels());
     case 'open-page': {
       const opened = effects.openPage(message.payload.pageId, message.payload.intent);
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
