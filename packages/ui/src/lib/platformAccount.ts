@@ -208,7 +208,9 @@ interface PlatformRegistrationInput {
 const registrationSchema = z.object({ registrationId: z.string(), status: z.enum(['CREATED', 'UNKNOWN']), loginRequired: z.boolean(), retryAfter: z.number().int().nonnegative().optional() });
 export const registerPlatformAccount = (input: PlatformRegistrationInput) => requestPlatformAccount('/api/platform-account/register', registrationSchema, 'POST', JSON.stringify(input));
 const loginUsernameKey = (runtimeKey: string) => `superwagie.unihub.login-username.v1:${encodeURIComponent(runtimeKey)}`;
-const loginUsernameSchema = z.string().trim().min(1).max(254);
+const loginUsernameSchema = z.string().trim().min(1).max(254).refine((value) => (
+  value.includes('@') ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) : value.length <= 64
+));
 export const readPlatformLoginUsername = (runtimeKey: string): string => {
   if (isTransientRuntimeKey(runtimeKey)) return '';
   try {
