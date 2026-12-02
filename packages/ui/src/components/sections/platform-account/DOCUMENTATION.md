@@ -287,3 +287,33 @@ seat count, quote, QR and receipt. Returning to the original account can
 recover its own unresolved operation. Refreshes and registration never submit
 a purchase. An open QR polls the payment status and stops on read failure.
 Pending entitlement orders refresh while the page is visible.
+# Platform account authentication
+
+## Ownership
+
+`PlatformAccountAuth` owns the native sign-in and registration flow. Device
+account sessions, payer authorization and server-side identity validation stay
+in the runtime and UniHub. Legacy browser-device challenges remain isolated in
+`DeviceAccountAuth`.
+
+## Invariants
+
+- Passwords, MFA codes and payer choices use SuperWagie controls and runtime
+  JSON APIs. The native flow never opens an authorization page.
+- A response only publishes identity after the runtime reports `signed-in`.
+  Account selection and MFA responses retain their opaque authorization ID and
+  keep the workspace closed.
+- Payer selection uses the accounts returned by the current authorization.
+  Profile sharing is an explicit checkbox and defaults to enabled.
+- Authorization and MFA publish identity only when the initiating runtime key
+  is still current. Terminal authorization expiry clears the continuation and
+  returns to password login.
+- A runtime switch remounts the form and discards pending authorization state.
+
+## Decisions
+
+### Why native authentication uses product UI
+
+The user sees one account flow with consistent controls. UniHub authenticates
+and authorizes through APIs while SuperWagie owns the interaction and presents
+the selected payer and profile-sharing consent directly.

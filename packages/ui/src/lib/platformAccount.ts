@@ -149,9 +149,36 @@ export const readPlatformLoginUsername = (runtimeKey: string): string => {
     return parsed.success ? parsed.data : '';
   } catch { return ''; }
 };
+const nativeAuthorizationSchema = z.object({
+  status: z.literal('account_required'),
+  authorizationId: z.string().min(1).max(128),
+  user: z.object({ id: z.string().min(1), name: z.string(), email: z.string() }),
+  accounts: z.array(z.object({ id: z.string().min(1), name: z.string().min(1), kind: z.enum(['personal', 'enterprise']) })).min(2).max(200),
+});
+const nativeMfaSchema = z.object({
+  status: z.literal('mfa_required'),
+  authorizationId: z.string().min(1).max(128),
+  factors: z.array(z.enum(['Totp', 'BackupCode'])).min(1).max(2),
+});
+const nativeLoginSchema = z.discriminatedUnion('status', [signedInIdentitySchema, nativeAuthorizationSchema, nativeMfaSchema]);
+type PlatformNativeLoginResult = z.infer<typeof nativeLoginSchema>;
+export type PlatformNativeAuthorization = z.infer<typeof nativeAuthorizationSchema>;
+export type PlatformNativeMfa = z.infer<typeof nativeMfaSchema>;
+const publishNativeLogin = (state: PlatformNativeLoginResult, runtimeKey: string) => {
+  if (state.status === 'signed-in' && runtimeKey === getRuntimeKey()) notifyPlatformAccountState(state, runtimeKey);
+  return state;
+};
+export const authorizePlatformAccount = async (input: { authorizationId: string; accountId: string; shareProfile: boolean }) => {
+  const runtimeKey = getRuntimeKey();
+  return publishNativeLogin(await requestPlatformAccount('/api/platform-account/device/authorize', nativeLoginSchema, 'POST', JSON.stringify(input)), runtimeKey);
+};
+export const completePlatformAccountMfa = async (input: { authorizationId: string; factor: 'Totp' | 'BackupCode'; code: string }) => {
+  const runtimeKey = getRuntimeKey();
+  return publishNativeLogin(await requestPlatformAccount('/api/platform-account/device/mfa', nativeLoginSchema, 'POST', JSON.stringify(input)), runtimeKey);
+};
 export const passwordLoginPlatformAccount = async (input: { username: string; password: string }) => {
   const runtimeKey = getRuntimeKey();
-  const state = await requestPlatformAccount('/api/platform-account/password-login', identitySessionSchema, 'POST', JSON.stringify(input));
+  const state = await requestPlatformAccount('/api/platform-account/password-login', nativeLoginSchema, 'POST', JSON.stringify(input));
   if (state.status === 'signed-in' && runtimeKey === getRuntimeKey() && !isTransientRuntimeKey(runtimeKey)) {
     const username = loginUsernameSchema.safeParse(input.username);
     if (username.success) {
@@ -160,7 +187,7 @@ export const passwordLoginPlatformAccount = async (input: { username: string; pa
       catch { /* Username storage is optional; authentication already succeeded. */ }
     }
   }
-  notifyPlatformAccountState(state, runtimeKey);
+  if (state.status === 'signed-in') notifyPlatformAccountState(state, runtimeKey);
   return state;
 };
 
