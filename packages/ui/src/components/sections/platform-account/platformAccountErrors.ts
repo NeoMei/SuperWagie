@@ -4,6 +4,9 @@ import { PlatformAccountError } from '@/lib/platformAccount';
 export const platformAccountErrorKey = (error: PlatformAccountError | null, fallback: I18nKey = 'platformAccount.failed'): I18nKey => {
   if (!error) return fallback;
   switch (error.code) {
+    case 'platform_runtime_auth_required': return 'platformAccount.runtimeCredential';
+    case 'expired_token': case 'platform_login_expired': return 'platformAccount.deviceExpired';
+    case 'access_denied': return 'platformAccount.deviceDenied';
     case 'invalid_credentials': case 'invalid_password': return 'platformAccount.error.credentials';
     case 'interaction_required': return 'platformAccount.error.interaction';
     case 'rate_limited': return 'platformAccount.error.rateLimited';

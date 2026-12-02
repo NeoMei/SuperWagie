@@ -1,5 +1,5 @@
 import React from 'react';
-import { PlatformServicesContext } from './platformServicesContext';
+import { DeviceAccountContext, PlatformServicesContext } from './platformServicesContext';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { SuperWagieWordmark } from '@/components/ui/SuperWagieWordmark';
@@ -21,9 +21,13 @@ import {
   type PlatformIdentitySession,
 } from '@/lib/platformAccount';
 
-const unexpiredState = (state: PlatformIdentitySession): PlatformIdentitySession => state.status === 'signed-in' && !(Date.parse(state.expiresAt) > Date.now())
-  ? { status: 'expired' }
-  : state;
+const workspaceState = (state: PlatformIdentitySession): PlatformIdentitySession => {
+  if (state.status === 'disabled' && isDesktopShell()) return { status: 'unconfigured' };
+  if (state.status === 'signed-in' && !(Date.parse(state.expiresAt) > Date.now())) {
+    return { status: 'expired', deviceAccount: state.deviceAccount };
+  }
+  return state;
+};
 
 // A rejected runtime device credential says nothing about the account. The
 // desktop mints a fresh one and reads again; a server whose client store lost
@@ -35,14 +39,21 @@ const RUNTIME_CREDENTIAL_ERROR = 'platform_runtime_auth_required';
 const unreachablePlatform = (cause: unknown): boolean => cause instanceof PlatformAccountError
   && ['platform_unavailable', 'platform_access_unavailable'].includes(cause.code);
 
-const readIdentity = async (): Promise<PlatformIdentitySession> => {
+const readIdentity = async (renewCredential: boolean, current: () => boolean): Promise<PlatformIdentitySession> => {
   try {
     return await readPlatformIdentitySession();
   } catch (cause) {
-    if (!(cause instanceof PlatformAccountError) || cause.code !== RUNTIME_CREDENTIAL_ERROR || !isDesktopShell()) throw cause;
-    if (!await ensureDesktopClientIdentity()) throw cause;
+    if (!(cause instanceof PlatformAccountError) || cause.code !== RUNTIME_CREDENTIAL_ERROR || !isDesktopShell() || !renewCredential || !current()) throw cause;
+    if (!await ensureDesktopClientIdentity() || !current()) throw cause;
     return readPlatformIdentitySession();
   }
+};
+
+const retainDeviceMode = (next: PlatformIdentitySession | null, previous: PlatformIdentitySession | null): PlatformIdentitySession | null => {
+  if ((next?.status === 'signed-out' || next?.status === 'expired') && previous && previous.status !== 'disabled' && previous.deviceAccount) {
+    return { ...next, deviceAccount: true };
+  }
+  return next;
 };
 
 const AuthenticatedRuntimeBootstrap: React.FC<React.PropsWithChildren<{ bootstrap: boolean; onBootstrap: () => void }>> = ({ children, bootstrap, onBootstrap }) => {
@@ -82,20 +93,30 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
   const hasBootstrapped = React.useRef(false);
   const markBootstrapped = React.useCallback(() => { hasBootstrapped.current = true; }, []);
 
-  const refresh = React.useCallback(async () => {
+  const receiveAccountState = React.useCallback((next: PlatformIdentitySession) => {
+    invalidatePendingRead();
+    const resolved = workspaceState(next);
+    if (resolved.status !== 'expired') hasMountedAuthenticatedApp.current = resolved.status === 'signed-in';
+    setState((current) => retainDeviceMode(resolved, current));
+    setError(null);
+    setBusy(false);
+  }, [invalidatePendingRead]);
+
+  const refresh = React.useCallback(async (renewCredential = true) => {
     const runtimeKey = getRuntimeKey();
     const revision = ++generation.current;
+    const current = () => runtimeKey === getRuntimeKey() && revision === generation.current;
     setBusy(true);
     setError(null);
     try {
-      const next = await readIdentity();
-      if (runtimeKey === getRuntimeKey() && revision === generation.current) {
-        const resolved = unexpiredState(next);
-        if (resolved.status === 'signed-in') hasMountedAuthenticatedApp.current = true;
+      const next = await readIdentity(renewCredential, current);
+      if (current()) {
+        const resolved = workspaceState(next);
+        if (resolved.status !== 'expired') hasMountedAuthenticatedApp.current = resolved.status === 'signed-in';
         setState(resolved);
       }
     } catch (cause) {
-      if (runtimeKey === getRuntimeKey() && revision === generation.current) {
+      if (current()) {
         const recoverableSession = cause instanceof PlatformAccountError && ['platform_session_changed', 'platform_session_expired', 'unauthenticated'].includes(cause.code);
         const expiredSession = cause instanceof PlatformAccountError && cause.code === 'platform_session_expired';
         const platformUnreachable = unreachablePlatform(cause);
@@ -109,11 +130,11 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
         const failedState: PlatformIdentitySession | null = recoverableSession
           ? { status: expiredSession ? 'expired' : 'signed-out' }
           : platformUnreachable ? { status: 'signed-out' } : null;
-        setState((current) => platformUnreachable && current?.status === 'disabled' ? current : failedState);
+        setState((current) => platformUnreachable && current?.status === 'disabled' ? current : retainDeviceMode(failedState, current));
         setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.failed'));
       }
     } finally {
-      if (runtimeKey === getRuntimeKey() && revision === generation.current) setBusy(false);
+      if (current()) setBusy(false);
     }
   }, []);
 
@@ -135,22 +156,17 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
     if (unsupported) return;
     void refresh();
     const unsubscribeState = subscribePlatformAccountState((next, runtimeKey) => {
-      if (runtimeKey === getRuntimeKey()) {
-        invalidatePendingRead();
-        if (next.status === 'signed-in') hasMountedAuthenticatedApp.current = true;
-        if (next.status === 'signed-out') hasMountedAuthenticatedApp.current = false;
-        setState(unexpiredState(next));
-        setError(null);
-        setBusy(false);
-      }
+      if (runtimeKey === getRuntimeKey()) receiveAccountState(next);
     });
-    const unsubscribeRuntime = subscribeRuntimeEndpointChanged(() => {
+    const unsubscribeRuntime = subscribeRuntimeEndpointChanged((detail) => {
       invalidatePendingRead();
       setState(null);
       hasMountedAuthenticatedApp.current = false;
       setError(null);
       hasBootstrapped.current = false;
-      void refresh();
+      // Installing a replacement credential also emits this event. Read it once.
+      const sameEndpoint = detail && detail.runtimeKey === detail.previousRuntimeKey && detail.apiBaseUrl === detail.previousApiBaseUrl;
+      void refresh(!sameEndpoint);
     });
     const focus = () => { void refresh(); };
     window.addEventListener('focus', focus);
@@ -160,21 +176,38 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
       unsubscribeRuntime();
       window.removeEventListener('focus', focus);
     };
-  }, [invalidatePendingRead, refresh, unsupported]);
+  }, [invalidatePendingRead, receiveAccountState, refresh, unsupported]);
 
+  const expiresAt = state?.status === 'signed-in' ? state.expiresAt : null;
   React.useEffect(() => {
-    if (state?.status !== 'signed-in') return;
-    const refreshAt = Date.parse(state.expiresAt) - Date.now() - 5 * 60_000;
-    const timeout = setTimeout(() => { void refresh(); }, Math.min(Math.max(0, refreshAt), 2_147_483_647));
-    return () => clearTimeout(timeout);
-  }, [refresh, state]);
+    if (!expiresAt) return;
+    const deadline = Date.parse(expiresAt);
+    const remaining = deadline - Date.now();
+    const early = remaining > 5 * 60_000
+      ? setTimeout(() => { void refresh(); }, Math.min(remaining - 5 * 60_000, 2_147_483_647))
+      : undefined;
+    // The server can return the same expiry on refresh. Keep the hard deadline
+    // even if the renewal fails or returns the original identity.
+    let timer: ReturnType<typeof setTimeout>;
+    const expire = () => {
+      const delay = deadline - Date.now();
+      if (delay > 0) {
+        timer = setTimeout(expire, Math.min(delay, 2_147_483_647));
+      } else {
+        setState((current) => current?.status === 'signed-in' && current.expiresAt === expiresAt ? workspaceState(current) : current);
+        void refresh();
+      }
+    };
+    expire();
+    return () => { clearTimeout(early); clearTimeout(timer); };
+  }, [expiresAt, refresh]);
 
   React.useEffect(() => { document.getElementById('initial-loading')?.remove(); }, []);
 
   if (state === null && error === null) {
     return <div className="flex h-full items-center justify-center bg-background text-muted-foreground" role="status">{t('common.loading')}</div>;
   }
-  if (legacyView !== undefined && state && state.status !== 'disabled') return <>{legacyView}</>;
+  if (legacyView !== undefined && state && state.status !== 'disabled' && !state.deviceAccount) return <>{legacyView}</>;
 
   const quit = getDesktopQuitAction();
   const quitButton = quit && <Button
@@ -188,27 +221,31 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
   ><Icon name="close" className="size-4" /></Button>;
 
   const preserveWorkspaceDuringReauth = hasMountedAuthenticatedApp.current && state?.status === 'expired';
-  if (preserveWorkspaceDuringReauth) {
-    return (
-      <div className="relative h-full min-h-0">
-        <PlatformServicesContext.Provider value>{children}</PlatformServicesContext.Provider>
+  if (!unsupported && state && (state.status === 'disabled' || state.status === 'signed-in' || preserveWorkspaceDuringReauth)) {
+    const deviceAccount = state.status === 'signed-in' && state.deviceAccount === true;
+    const managed = state.status !== 'disabled' && !state.deviceAccount;
+    const workspace = (
+      <DeviceAccountContext.Provider value={deviceAccount}>
+        <PlatformServicesContext.Provider value={managed}>{children}</PlatformServicesContext.Provider>
+      </DeviceAccountContext.Provider>
+    );
+    return <>
+      <div className="contents" inert={preserveWorkspaceDuringReauth}>
+        {bootstrapRuntime
+          ? <AuthenticatedRuntimeBootstrap bootstrap={!hasBootstrapped.current} onBootstrap={markBootstrapped}>{workspace}</AuthenticatedRuntimeBootstrap>
+          : workspace}
+      </div>
+      {preserveWorkspaceDuringReauth && (
         <div className="oc-glass-backdrop fixed inset-0 z-[200] flex flex-col items-center overflow-y-auto bg-black/25 px-6 py-10 backdrop-blur-sm dark:bg-black/40" role="dialog" aria-modal="true" aria-labelledby="platform-account-expired-title">
           {quitButton}
           <div className="oc-glass-popover oc-glass-floating my-auto flex w-full max-w-md shrink-0 flex-col items-center rounded-xl p-6 text-center">
             <h1 id="platform-account-expired-title" className="text-xl font-semibold tracking-tight">{t('platformAccount.sessionExpiredOverlayTitle')}</h1>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground text-balance">{t('platformAccount.sessionExpiredOverlayDescription')}</p>
-            <div className="mt-6 w-full max-w-sm"><PlatformAccountAuth key={getRuntimeKey()} onSignedIn={(next) => { if (next.status === 'signed-in') hasMountedAuthenticatedApp.current = true; setState(unexpiredState(next)); }} /></div>
+            <div className="mt-6 w-full max-w-sm"><PlatformAccountAuth key={getRuntimeKey()} onSignedIn={receiveAccountState} /></div>
           </div>
         </div>
-      </div>
-    );
-  }
-
-  if (!unsupported && (state?.status === 'disabled' || state?.status === 'signed-in')) {
-    const workspace = <PlatformServicesContext.Provider value={state.status === 'signed-in'}>{children}</PlatformServicesContext.Provider>;
-    return bootstrapRuntime
-      ? <AuthenticatedRuntimeBootstrap bootstrap={!hasBootstrapped.current} onBootstrap={markBootstrapped}>{workspace}</AuthenticatedRuntimeBootstrap>
-      : workspace;
+      )}
+    </>;
   }
 
   const titleId = 'platform-account-gate-title';
@@ -224,7 +261,7 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
         </p>
         {unsupported && unsupportedActions}
         {error && <p className="mt-5 rounded-md bg-[var(--status-error-background)] px-3 py-2 text-sm text-[var(--status-error-text)]" role="alert">{t(error)}</p>}
-        {!unavailable && state && <div className="mt-5 w-full"><PlatformAccountAuth key={getRuntimeKey()} onSignedIn={(next) => { if (next.status === 'signed-in') hasMountedAuthenticatedApp.current = true; setState(unexpiredState(next)); }} /></div>}
+        {!unavailable && state && <div className="mt-5 w-full"><PlatformAccountAuth key={getRuntimeKey()} onSignedIn={receiveAccountState} /></div>}
         <div className="mt-3 flex items-center justify-center gap-2">
           {!unsupported && (error === 'platformAccount.error.authorizationUnknown' || error === 'platformAccount.error.signOut') && <Button variant="outline" size="sm" disabled={busy} onClick={() => void signInAgain()}>{t('platformAccount.signInAgain')}</Button>}
           {!unsupported && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void refresh()}>{t('platformAccount.refresh')}</Button>}

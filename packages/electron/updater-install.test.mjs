@@ -170,11 +170,16 @@ function storageFlush({ stalledPage = false } = {}) {
     set: async details => { writes.push(details); events.push('cookie-persistent'); },
     flushStore: async () => { events.push('cookie-store'); },
   }, flushStorageData() { events.push('panel-storage'); } };
+  const portal = { isDestroyed: () => false, webContents: {
+    executeJavaScript: async () => { events.push('portal-renderer'); },
+  } };
+  const appWindow = { isDestroyed: () => false, webContents: {
+    executeJavaScript: async () => { events.push('renderer'); if (stalledPage) await new Promise(() => {}); },
+  } };
   const flush = vm.runInNewContext(`${flushSource}\nflushRendererStorage;`, {
     Promise, keepSessionCookies, BROWSER_PANEL_PARTITION: 'persist:openchamber-browser',
-    BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: {
-      executeJavaScript: async () => { events.push('renderer'); if (stalledPage) await new Promise(() => {}); },
-    } }] },
+    BrowserWindow: { getAllWindows: () => [appWindow, portal] },
+    accountWindows: { owns: (window) => window === portal },
     session: { fromPartition(partition) { assert.equal(partition, 'persist:openchamber-browser'); return panelSession; },
       defaultSession: { flushStorageData() { events.push('default-storage'); } } },
     log: { warn() { assert.fail('storage fixture must flush successfully'); } },
@@ -183,7 +188,7 @@ function storageFlush({ stalledPage = false } = {}) {
   return { flush, clock, events, writes };
 }
 
-test('production flush converts browser session cookies before committing both storage sessions', async () => {
+test('production flush skips the account window and converts browser session cookies before committing storage', async () => {
   const h = storageFlush();
   const before = Date.now() / 1000;
   await h.flush();
