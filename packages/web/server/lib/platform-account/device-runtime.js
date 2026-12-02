@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { PlatformAccountError } from './runtime.js';
 import { createDeviceSessionStore } from './device-session-store.js';
+import { createDeviceProfileRuntime } from './profile.js';
 
 const user = z.object({ id: z.string().min(1), name: z.string(), email: z.string() });
 const upstreamSession = z.object({ user, accountId: z.string().min(1), expiresAt: z.iso.datetime({ offset: true }) });
@@ -50,16 +51,18 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return session;
   };
 
-  async function request(endpoint, method, body, token) {
-    const headers = { Accept: 'application/json' };
+  async function request(endpoint, method, body, token, readImage) {
+    const headers = { Accept: readImage ? 'image/png,image/jpeg' : 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (token) headers.Authorization = 'Bearer ' + token;
     try {
       const res = await fetchImpl(new URL('/api/device/' + endpoint, origin), {
         method, headers, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(15000),
       });
+      if (readImage && res.ok) return { status: res.status, body: await readImage(res) };
       return { status: res.status, body: res.status === 204 ? null : await res.json() };
-    } catch {
+    } catch (error) {
+      if (error instanceof PlatformAccountError) throw error;
       throw denied('platform_unavailable', 502);
     }
   }
@@ -175,11 +178,8 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return actor(identity);
   }
 
-  async function commerce(identity, endpoint, method, body) {
-    const key = keyFor(identity);
-    const session = sessionFor(key);
-    if (!session) throw denied('platform_session_expired', 401);
-    const reply = await request(endpoint, method, body, session.grant.accessToken);
+  async function sessionRequest(key, session, endpoint, method, body, readImage) {
+    const reply = await request(endpoint, method, body, session.grant.accessToken, readImage);
     checkCurrent(key, session);
     if (reply.status === 401) {
       forget(key);
@@ -187,6 +187,31 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
     return reply;
   }
+
+  async function commerce(identity, endpoint, method, body) {
+    const key = keyFor(identity);
+    const session = sessionFor(key);
+    if (!session) throw denied('platform_session_expired', 401);
+    return sessionRequest(key, session, endpoint, method, body);
+  }
+
+  const profile = createDeviceProfileRuntime(async (identity, endpoint, method, body, readImage, parseInput) => {
+    try {
+      const key = keyFor(identity);
+      const session = sessionFor(key);
+      if (!session) throw denied('platform_session_expired', 401);
+      if (!session.verified) await verify(key, session);
+      checkCurrent(key, session);
+      let input;
+      try { input = parseInput?.(); }
+      catch { throw denied('invalid_request'); }
+      const reply = await sessionRequest(key, session, endpoint, method, input, readImage);
+      return { userId: session.verified.user.id, body: result(reply) };
+    } catch (error) {
+      if (error instanceof PlatformAccountError) throw error;
+      throw denied('platform_unavailable', 502);
+    }
+  });
 
   async function logout(identity) {
     const key = keyFor(identity);
@@ -200,7 +225,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
     return signedOut;
   }
-  return { begin, poll, identitySession, refreshSession, actor, commerce, logout,
+  return { begin, poll, identitySession, refreshSession, actor, commerce, profile, logout,
     instancePrincipal: (identity) => ({ issuer: origin.origin, userId: actor(identity).actingUserId }),
   };
 }

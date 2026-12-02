@@ -15,7 +15,8 @@ The SuperWagie account page owns in-app registration and login, the user center 
 
 - The renderer receives public account data and a one-time login initiation URL. Platform access and refresh tokens never reach state, persisted settings or browser storage. Password inputs are cleared before credential requests are sent and unmounted on runtime/account changes.
 - Successful password login remembers only the submitted username in browser storage under the connected runtime identity. Reopened login forms restore that username with an empty password. Failed logins do not replace it, transient runtime identities do not share it, and unavailable browser storage never blocks login. Registration recovery takes precedence over the remembered username. Existing server session restoration and expiry remain unchanged.
-- The user center reads the profile from UniHub and keeps the login username and email read-only. Users can change the display name, upload a PNG or JPEG avatar up to 512 KiB, and change the password. Avatar bytes stay behind the authenticated runtime route; object URLs are revoked when replaced or unmounted. A successful password change signs the current runtime out and returns to the gate.
+- The device and managed user centers share the dialog layout, identity rail, responsive benefits summary, credit tiles and profile card. Device mode displays the bound payer, membership term, available and held credits from the store. Its profile shows the returned name and email. The device contract provides no avatar, account switching, profile edits or password changes.
+- The managed user center reads the profile from UniHub and keeps the login username and email read-only. Users can change the display name, upload a PNG or JPEG avatar up to 512 KiB, and change the password. Avatar bytes stay behind the authenticated runtime route; object URLs are revoked when replaced or unmounted. A successful password change signs the current runtime out and returns to the gate.
 - Profile editing uses one compact avatar row with a button-backed hidden file input. Username and email are read-only text, the display name keeps an explicit Save action, and password changes remain a separate form. The session expiry follows the controls. Keyboard activation uses a real button, and the file-format hint is associated with it.
 - Avatar file reads capture their profile and runtime owner. If either changes before the file finishes reading, the upload is cancelled before any request is sent. Profile controls belong to the user center, not Settings search.
 - Sign-in methods come from the backend configuration. Registration recovery stores only the original idempotency key, username and optional display name/email under the runtime identity. The password is never persisted. Unknown outcomes expose a same-key recovery action without a password; if the backend reports that the original key has no registration record, the form asks for the original password and retries the same key and metadata. Browser storage failure blocks new registration. Display names are limited to 80 Unicode code points. Registration passwords require at least 8 Unicode code points, at most 128 code points and 72 UTF-8 bytes, and no control characters. No baseline composition or username/email exclusion applies. Local validation shows a specific issue while typing and preserves unsent input for correction. Passwords are cleared when dispatched. Whitelisted provider password issues explain explicit organization requirements; malformed or legacy errors use a generic rejection without displaying upstream text.
@@ -233,11 +234,14 @@ opens renewal. An insufficient-credit response opens purchase choices.
 ## Device-authorized accounts
 
 A signed-in device session opens the user center with its UniHub identity and
-authorized payer. Membership, Wallet, Orders and Personal details share the
-existing responsive dialog. The profile is read-only and supports sign-out.
+authorized payer. Membership, Wallet, API Keys, Usage, Orders and Personal
+details share the existing responsive dialog and full-height identity rail.
+The original personal profile allows shared name and PNG/JPEG avatar edits.
+The sidebar refreshes the same identity and avatar. Local sign-out remains
+available. A device session cannot invoke the legacy password endpoint.
 A new sign-in or registration selects the payer through UniHub. The sidebar
-uses the device identity's initials. Managed-model, native key, profile-edit
-and usage-report APIs belong to the managed account flow.
+uses the shared identity's portrait. API keys and usage use the current app,
+user and authorized payer, rather than the legacy managed account flow.
 
 The runtime mirrors these UniHub routes under `/api/platform-account/device`.
 
@@ -247,6 +251,16 @@ The runtime mirrors these UniHub routes under `/api/platform-account/device`.
 | POST `/checkout` | Confirms the exact catalog version, tier, quantity and UUID retry key. Enterprise subscriptions charge the displayed unit price times seats. Personal upgrades request a quote with `operation: "quote"`, then confirm the old subscription ID and estimated return. |
 | POST `/topups` | Creates or recovers a top-up using provider, minor-unit amount and UUID retry key. Enabled and configured WeChat Native and Alipay scan channels return merchant QR payloads. |
 | GET `/topups/:id` | Reads the original payment and its QR while pending. A successful settlement credits shared cash. Buying the selected product still requires confirmation. |
+| GET and PATCH `/profile` through the existing platform profile route | Reads or edits the shared display name. Other identity fields stay read-only. |
+| GET and PUT `/avatar` through the existing platform avatar route | Reads the private shared image or uploads bounded PNG/JPEG content. |
+| GET and POST `/keys` | Reads keys for the current grant or creates a key. The complete secret appears once in the create response. |
+| POST `/keys/:id/rotate` and DELETE `/keys/:id` | Rotates or revokes a key within the same app, user and payer. |
+| GET `/activity` | Returns the user's actual usage, settlement and cash summary for this grant. Read failures remain errors. |
+
+Selecting a card moves keyboard focus and scrolls to its confirmation heading.
+Confirmation shows the authorized payer beside the amount. A frozen wallet
+explains the disabled purchase action. The purchase requires a separate confirmation. Changing renewal terms and
+refreshing store or payment data preserve the user's focus and scroll position.
 
 Membership cards and checkout show the single-term charge from `priceMinor`
 and the monthly credit grant. When the catalog publishes `recurringPriceMinor`,

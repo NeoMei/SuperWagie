@@ -4,12 +4,13 @@ import { Icon } from '@/components/icon/Icon';
 import { Input } from '@/components/ui/input';
 import { SettingsSection, SettingsStackedField, SettingsTwoColumn, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { reportSettingsSaveState } from '@/lib/persistence';
 import { platformAccountErrorKey } from './platformAccountErrors';
 import { PlatformAccountError } from '@/lib/platformAccount';
 import {
   changePlatformPassword,
+  notifyProfileUpdated,
   readPlatformAvatar,
   readPlatformProfile,
   updatePlatformAvatar,
@@ -26,7 +27,7 @@ const fileBase64 = async (file: File): Promise<string> => {
   return btoa(binary);
 };
 
-export const PlatformAccountProfile: React.FC<{ userId: string; onProfileUpdated?: () => void }> = ({ userId, onProfileUpdated }) => {
+export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordChange?: boolean; refreshRevision?: number }> = ({ userId, allowPasswordChange = true, refreshRevision = 0 }) => {
   const { t } = useI18n();
   const runtimeKey = getRuntimeKey();
   const [profile, setProfile] = React.useState<PlatformProfile | null>(null);
@@ -41,7 +42,14 @@ export const PlatformAccountProfile: React.FC<{ userId: string; onProfileUpdated
   const [confirmPassword, setConfirmPassword] = React.useState('');
   const avatarURLRef = React.useRef<string | null>(null);
   const avatarInputRef = React.useRef<HTMLInputElement>(null);
-  const revision = React.useRef(0);
+  const pending = React.useRef<AbortController | null>(null);
+  const begin = React.useCallback(() => {
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    const runtimeCurrent = captureRuntimeInstance();
+    return { signal: request.signal, current: () => !request.signal.aborted && runtimeCurrent() };
+  }, []);
 
   const replaceAvatarURL = React.useCallback((next: string | null) => {
     if (avatarURLRef.current) URL.revokeObjectURL(avatarURLRef.current);
@@ -51,37 +59,38 @@ export const PlatformAccountProfile: React.FC<{ userId: string; onProfileUpdated
   React.useEffect(() => () => { if (avatarURLRef.current) URL.revokeObjectURL(avatarURLRef.current); }, []);
 
   const refresh = React.useCallback(async () => {
-    const current = ++revision.current;
-    setLoading(true); setError(null);
+    const request = begin();
+    setLoading(true); setBusy(false); setError(null);
     try {
-      const next = await readPlatformProfile();
-      if (current !== revision.current || runtimeKey !== getRuntimeKey()) return;
+      const next = await readPlatformProfile(request.signal);
+      if (!request.current()) return;
       if (next.id !== userId) { setProfile(null); setError('platformAccount.profileFailed'); replaceAvatarURL(null); return; }
       setProfile(next); setDisplayName(next.displayName);
       replaceAvatarURL(null);
       if (next.avatarAvailable) {
         try {
-          const avatar = await readPlatformAvatar();
-          if (current === revision.current && runtimeKey === getRuntimeKey()) replaceAvatarURL(URL.createObjectURL(avatar));
-        } catch { if (current === revision.current && runtimeKey === getRuntimeKey()) setError('platformAccount.profileAvatarFailed'); }
+          const avatar = await readPlatformAvatar(request.signal);
+          if (request.current()) replaceAvatarURL(URL.createObjectURL(avatar));
+        } catch { if (request.current()) setError('platformAccount.profileAvatarFailed'); }
       }
     } catch (cause) {
-      if (current === revision.current && runtimeKey === getRuntimeKey()) { setProfile(null); setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.profileFailed')); }
-    } finally { if (current === revision.current && runtimeKey === getRuntimeKey()) setLoading(false); }
-  }, [replaceAvatarURL, runtimeKey, userId]);
-  React.useEffect(() => { void refresh(); return () => { revision.current += 1; }; }, [refresh]);
+      if (request.current()) { setProfile(null); replaceAvatarURL(null); setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.profileFailed')); }
+    } finally { if (request.current()) setLoading(false); }
+  }, [begin, replaceAvatarURL, userId]);
+  React.useLayoutEffect(() => { void refresh(); return () => pending.current?.abort(); }, [refresh, runtimeKey, refreshRevision]);
 
   const saveProfile = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!profile || busy) return;
-    const current = ++revision.current;
+    const request = begin();
     setBusy(true); setError(null); reportSettingsSaveState('saving');
     try {
-      const next = await updatePlatformProfile({ displayName: displayName.trim() });
-      if (current !== revision.current || runtimeKey !== getRuntimeKey()) return;
-      setProfile(next); setDisplayName(next.displayName); reportSettingsSaveState('saved'); onProfileUpdated?.();
-    } catch (cause) { if (current === revision.current && runtimeKey === getRuntimeKey()) { setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.profileFailed')); reportSettingsSaveState('error'); } }
-    finally { if (current === revision.current && runtimeKey === getRuntimeKey()) setBusy(false); }
+      const next = await updatePlatformProfile({ displayName: displayName.trim() }, request.signal);
+      if (!request.current()) return;
+      if (next.id !== userId) throw new PlatformAccountError('platform_session_changed');
+      setProfile(next); setDisplayName(next.displayName); reportSettingsSaveState('saved'); notifyProfileUpdated(userId);
+    } catch (cause) { if (request.current()) { setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.profileFailed')); reportSettingsSaveState('error'); } }
+    finally { if (request.current()) setBusy(false); }
   };
 
   const uploadAvatar = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -90,19 +99,20 @@ export const PlatformAccountProfile: React.FC<{ userId: string; onProfileUpdated
     if (!file || busy) return;
     if ((file.type !== 'image/png' && file.type !== 'image/jpeg') || file.size > MAX_AVATAR_BYTES) { setError('platformAccount.profileAvatarInvalid'); return; }
     const contentType = file.type;
-    const current = ++revision.current;
+    const request = begin();
     setBusy(true); setError(null); reportSettingsSaveState('saving');
     try {
       const dataBase64 = await fileBase64(file);
-      if (current !== revision.current || runtimeKey !== getRuntimeKey()) return;
-      const next = await updatePlatformAvatar({ contentType, dataBase64 });
-      if (current !== revision.current || runtimeKey !== getRuntimeKey()) return;
-      setProfile(next);
-      const avatar = await readPlatformAvatar();
-      if (current !== revision.current || runtimeKey !== getRuntimeKey()) return;
-      replaceAvatarURL(URL.createObjectURL(avatar)); reportSettingsSaveState('saved'); onProfileUpdated?.();
-    } catch (cause) { if (current === revision.current && runtimeKey === getRuntimeKey()) { setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.profileAvatarFailed')); reportSettingsSaveState('error'); } }
-    finally { if (current === revision.current && runtimeKey === getRuntimeKey()) setBusy(false); }
+      if (!request.current()) return;
+      const next = await updatePlatformAvatar({ contentType, dataBase64 }, request.signal);
+      if (!request.current()) return;
+      if (next.id !== userId) throw new PlatformAccountError('platform_session_changed');
+      setProfile(next); replaceAvatarURL(null); notifyProfileUpdated(userId);
+      const avatar = await readPlatformAvatar(request.signal);
+      if (!request.current()) return;
+      replaceAvatarURL(URL.createObjectURL(avatar)); reportSettingsSaveState('saved');
+    } catch (cause) { if (request.current()) { setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.profileAvatarFailed')); reportSettingsSaveState('error'); } }
+    finally { if (request.current()) setBusy(false); }
   };
 
   const changePassword = async (event: React.FormEvent) => {
@@ -112,11 +122,11 @@ export const PlatformAccountProfile: React.FC<{ userId: string; onProfileUpdated
     const old = currentPassword; const next = newPassword; const confirm = confirmPassword;
     setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
     if (next !== confirm) { setPasswordError('platformAccount.profilePasswordMismatch'); return; }
-    const current = ++revision.current;
+    const request = begin();
     setBusy(true);
     try { await changePlatformPassword({ currentPassword: old, newPassword: next }); }
-    catch (cause) { if (current === revision.current && runtimeKey === getRuntimeKey()) setPasswordError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.profilePasswordFailed')); }
-    finally { if (current === revision.current && runtimeKey === getRuntimeKey()) setBusy(false); }
+    catch (cause) { if (request.current()) setPasswordError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.profilePasswordFailed')); }
+    finally { if (request.current()) setBusy(false); }
   };
 
   if (loading && !profile) return <SettingsSection divider={false}><p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.loading')}</p></SettingsSection>;
@@ -138,10 +148,10 @@ export const PlatformAccountProfile: React.FC<{ userId: string; onProfileUpdated
         <div className="min-w-0 space-y-4">
           <SettingsTwoColumn className="gap-4 @xl:grid-cols-2">
             <SettingsStackedField label={t('platformAccount.username')} info={t('platformAccount.usernameFixed')}>
-              <p id="unihub-profile-username" dir="auto" className="break-words typography-ui-label">{profile.username}</p>
+              <p id="unihub-profile-username" dir="auto" className="break-words typography-ui-label">{profile.username || '—'}</p>
             </SettingsStackedField>
             <SettingsStackedField label={t('platformAccount.profileEmail')}>
-              <p id="unihub-profile-email" dir="auto" className="break-all typography-ui-label">{profile.email}</p>
+              <p id="unihub-profile-email" dir="auto" className="break-all typography-ui-label">{profile.email || '—'}</p>
             </SettingsStackedField>
           </SettingsTwoColumn>
           <form onSubmit={(event) => void saveProfile(event)} className="space-y-4">
@@ -157,7 +167,7 @@ export const PlatformAccountProfile: React.FC<{ userId: string; onProfileUpdated
       </div>
       {error && <p className="typography-meta text-[var(--status-error-text)]" role="alert">{t(error)}</p>}
     </SettingsSection>
-    <SettingsSection title={t('platformAccount.security')} className="py-4" contentClassName="space-y-4" settingsItem="platform-account.password">
+    {allowPasswordChange && <SettingsSection title={t('platformAccount.security')} className="py-4" contentClassName="space-y-4" settingsItem="platform-account.password">
       <form onSubmit={(event) => void changePassword(event)} className="max-w-[36rem] space-y-4">
         <SettingsStackedField label={<label htmlFor="unihub-current-password">{t('platformAccount.currentPassword')}</label>}><Input id="unihub-current-password" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} disabled={busy} required /></SettingsStackedField>
         <SettingsTwoColumn className="gap-4 @xl:grid-cols-2">
@@ -170,6 +180,6 @@ export const PlatformAccountProfile: React.FC<{ userId: string; onProfileUpdated
           <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.passwordChangeHint')}</p>
         </div>
       </form>
-    </SettingsSection>
+    </SettingsSection>}
   </>;
 };
