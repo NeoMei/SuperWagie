@@ -3115,7 +3115,18 @@ async function main(options = {}) {
     });
   } else {
     if (deviceAccount) {
-      const ensureDeviceAutoKey = async (identity) => {
+      const restoreDeviceAutoKey = async (identity) => {
+        if (!deviceAccountKeyActivation) return;
+        const actor = deviceAccount.actor(identity);
+        if (actor.accessTier === 'free' || actor.usageMode === 'included') return;
+        await deviceAccountKeyActivation.restoreExisting({
+          identity,
+          owner: identity,
+          accountId: actor.billingAccountId,
+          fundingMode: 'credits',
+        });
+      };
+      const ensureDeviceAutoKey = async (identity, options = {}) => {
         if (!deviceAccountKeyActivation) return;
         const actor = await deviceAccount.refreshSession(identity);
         if (actor.accessTier === 'free' || actor.usageMode === 'included') return;
@@ -3124,15 +3135,15 @@ async function main(options = {}) {
           owner: identity,
           accountId: actor.billingAccountId,
           fundingMode: 'credits',
-        });
+        }, options);
       };
       registerDeviceAccountRoutes(app, {
         runtime: deviceAccount,
         isRequestOriginAllowed,
         resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
-        onSessionRead: ensureDeviceAutoKey,
-        onStoreRead: ensureDeviceAutoKey,
-        onCheckoutSucceeded: ensureDeviceAutoKey,
+        onSessionRead: restoreDeviceAutoKey,
+        onStoreRead: (identity, storeBody) => ensureDeviceAutoKey(identity, { storeBody }),
+        onCheckoutSucceeded: (identity) => ensureDeviceAutoKey(identity, { paidConfirmed: true }),
       });
     } else {
       app.get('/api/platform-account/session', async (req, res) => {
