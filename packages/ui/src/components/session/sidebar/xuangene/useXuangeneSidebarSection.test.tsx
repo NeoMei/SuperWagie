@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -9,6 +9,31 @@ import { getXuangeneTasks, resetXuangeneTaskFeed, subscribeXuangeneTasks } from 
 import { installHookTestDom } from '../test-utils/testDom';
 import { useXuangeneSidebarSection } from './useXuangeneSidebarSection';
 import type { XgSidebarSection } from './xuangeneSidebarModel';
+
+let statusCalls = 0;
+let taskCalls = 0;
+
+// The gate tests use the feed's default deps; this keeps the real HTTP layer
+// out and counts what the feed actually asked for.
+mock.module('@/lib/guests/service', () => ({
+  loadGuestServiceStatus: async () => {
+    statusCalls += 1;
+    return { ok: true, result: { status: 'ready' } };
+  },
+  proxyGuestServiceRequest: async () => {
+    taskCalls += 1;
+    return {
+      ok: true,
+      result: {
+        status: 200,
+        body: JSON.stringify({ ok: true, payload: {
+          daemon: { status: 'online' },
+          pending: [{ taskId: 'mock', issueTitle: 'mock', directory: '/repo', createdAt: '2026-12-02T00:00:00Z' }],
+        } }),
+      },
+    };
+  },
+}));
 
 const guest: InstalledGuest = {
   id: 'openchamber-builtin-xuangene',
@@ -41,11 +66,11 @@ type FeedHandles = {
  * The hook reads a module singleton, so each case seeds it with injected deps
  * before mounting; this keeps the real service out of the test.
  */
-const startFeed = async (initialBody: string): Promise<FeedHandles> => {
+const startFeed = async (initialBody: string, service: 'ready' | 'stopped' = 'ready'): Promise<FeedHandles> => {
   let current = initialBody;
   let nextTick: (() => void) | null = null;
   const stop = subscribeXuangeneTasks(() => {}, {
-    readStatus: async () => ({ ok: true, result: { status: 'ready' } }),
+    readStatus: async () => ({ ok: true, result: { status: service } }),
     readTasks: async () => ({ ok: true, result: { status: 200, body: current } }),
     schedule: (callback) => {
       nextTick = callback;
@@ -55,6 +80,7 @@ const startFeed = async (initialBody: string): Promise<FeedHandles> => {
     },
     isHidden: () => false,
     onVisible: () => () => {},
+    runtimeChanges: () => () => {},
   });
   await flush();
   return {
@@ -102,11 +128,15 @@ const resetGuest = (): void => {
 beforeEach(() => {
   resetXuangeneTaskFeed();
   resetGuest();
+  statusCalls = 0;
+  taskCalls = 0;
 });
 
 afterEach(() => {
   resetXuangeneTaskFeed();
   resetGuest();
+  statusCalls = 0;
+  taskCalls = 0;
 });
 
 describe('useXuangeneSidebarSection', () => {
@@ -151,6 +181,45 @@ describe('useXuangeneSidebarSection', () => {
       expect(after).not.toBe(before);
       if (!after || after.kind !== 'groups') throw new Error('expected groups');
       expect(after.groups[0].tasks[0].taskId).toBe('b');
+    } finally {
+      await probe.close();
+      feed.stop();
+    }
+  });
+
+  test('an inactive guest does not start the feed', async () => {
+    const probe = await mountProbe();
+    try {
+      await flush();
+      expect(probe.seen()).toBe(null);
+      expect(statusCalls).toBe(0);
+      expect(taskCalls).toBe(0);
+    } finally {
+      await probe.close();
+    }
+  });
+
+  test('an active guest starts the feed and unmounting stops it', async () => {
+    installGuest();
+    const probe = await mountProbe();
+    try {
+      await flush();
+      expect(statusCalls).toBeGreaterThanOrEqual(1);
+      expect(taskCalls).toBe(1);
+    } finally {
+      await probe.close();
+    }
+    const settled = statusCalls;
+    await flush();
+    expect(statusCalls).toBe(settled);
+  });
+
+  test('a stopped service line is passed through unchanged', async () => {
+    installGuest();
+    const feed = await startFeed(body('a'), 'stopped');
+    const probe = await mountProbe();
+    try {
+      expect(probe.seen()).toEqual({ kind: 'message', total: 0, messageId: 'stopped' });
     } finally {
       await probe.close();
       feed.stop();

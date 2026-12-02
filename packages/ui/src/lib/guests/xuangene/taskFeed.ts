@@ -3,6 +3,7 @@ import {
   type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
 } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import { loadGuestServiceStatus, proxyGuestServiceRequest } from '@/lib/guests/service';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 
 export type XgTasksSnapshot = {
   /** What the sidebar renders; null while no list has been read yet. */
@@ -24,6 +25,8 @@ type FeedDeps = {
   isHidden: () => boolean;
   /** Calls the listener when the window becomes visible again. */
   onVisible: (listener: () => void) => () => void;
+  /** Calls the listener when the app switches to another runtime. */
+  runtimeChanges: (listener: () => void) => () => void;
 };
 
 const VISIBLE_INTERVAL_MS = 30_000;
@@ -48,6 +51,7 @@ const defaultFeedDeps: FeedDeps = {
     document.addEventListener('visibilitychange', handler);
     return () => document.removeEventListener('visibilitychange', handler);
   },
+  runtimeChanges: (listener) => subscribeRuntimeEndpointChanged(() => listener()),
 };
 
 let snapshot: XgTasksSnapshot = { section: null, pending: 0, revision: 0 };
@@ -60,6 +64,7 @@ let active = false;
 let generation = 0;
 let timer: (() => void) | null = null;
 let visibilityOff: (() => void) | null = null;
+let runtimeOff: (() => void) | null = null;
 
 export const getXuangeneTasks = (): XgTasksSnapshot => snapshot;
 
@@ -157,20 +162,27 @@ const showFirstFailure = (): void => {
   publish({ kind: 'message', total: 0, messageId: 'unreachable' }, snapshot.pending);
 };
 
-const stop = (): void => {
-  active = false;
-  generation += 1;
+const clearFeedState = (): void => {
+  snapshot = { section: null, pending: 0, revision: snapshot.revision + 1 };
+  seen = new Set();
+  baselined = false;
+  arrivals = [];
+  lastBody = null;
+};
+
+const teardownSubscriptions = (): void => {
   if (visibilityOff !== null) {
     visibilityOff();
     visibilityOff = null;
   }
-  if (timer !== null) {
-    timer();
-    timer = null;
+  if (runtimeOff !== null) {
+    runtimeOff();
+    runtimeOff = null;
   }
 };
 
-const start = (deps: FeedDeps): void => {
+const beginRun = (deps: FeedDeps): void => {
+  teardownSubscriptions();
   active = true;
   generation += 1;
   const runGeneration = generation;
@@ -182,7 +194,28 @@ const start = (deps: FeedDeps): void => {
     timer = null;
     void tick(deps, runGeneration);
   });
+  // Tasks and the baseline belong to the previous machine: drop both and read
+  // the new runtime at once, so its first list is only a baseline.
+  runtimeOff = deps.runtimeChanges(() => {
+    if (!active || runGeneration !== generation) return;
+    clearFeedState();
+    if (timer !== null) {
+      timer();
+      timer = null;
+    }
+    beginRun(deps);
+  });
   void tick(deps, runGeneration);
+};
+
+const stop = (): void => {
+  active = false;
+  generation += 1;
+  teardownSubscriptions();
+  if (timer !== null) {
+    timer();
+    timer = null;
+  }
 };
 
 /**
@@ -195,7 +228,7 @@ export const subscribeXuangeneTasks = (
   deps: FeedDeps = defaultFeedDeps,
 ): (() => void) => {
   listeners.add(listener);
-  if (!active) start(deps);
+  if (!active) beginRun(deps);
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) stop();
@@ -213,9 +246,5 @@ export const takeXuangeneArrivals = (): XgSidebarTask[] => {
 export const resetXuangeneTaskFeed = (): void => {
   stop();
   listeners = new Set();
-  snapshot = { section: null, pending: 0, revision: 0 };
-  seen = new Set();
-  baselined = false;
-  arrivals = [];
-  lastBody = null;
+  clearFeedState();
 };

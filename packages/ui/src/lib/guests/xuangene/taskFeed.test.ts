@@ -26,6 +26,7 @@ type FakeFeed = {
   schedule: (callback: () => void, delay: number) => () => void;
   isHidden: () => boolean;
   onVisible: (listener: () => void) => () => void;
+  runtimeChanges: (listener: () => void) => () => void;
   setStatus: (status: ServiceStatus) => void;
   setTasks: (buckets: Buckets) => void;
   failTasks: () => void;
@@ -35,6 +36,7 @@ type FakeFeed = {
   holdTasks: () => void;
   releaseTasks: () => void;
   fireVisible: () => void;
+  fireRuntimeChange: () => void;
   taskReads: () => number;
   delays: () => number[];
   scheduled: () => number;
@@ -69,6 +71,7 @@ const createFakeFeed = (): FakeFeed => {
   const jobs = new Map<number, () => void>();
   const delays: number[] = [];
   const visibleListeners = new Set<() => void>();
+  const runtimeListeners = new Set<() => void>();
 
   return {
     readStatus: async (): Promise<StatusAnswer> => ({ ok: true, result: { status } }),
@@ -94,6 +97,12 @@ const createFakeFeed = (): FakeFeed => {
       visibleListeners.add(listener);
       return () => {
         visibleListeners.delete(listener);
+      };
+    },
+    runtimeChanges: (listener) => {
+      runtimeListeners.add(listener);
+      return () => {
+        runtimeListeners.delete(listener);
       };
     },
     setStatus: (next) => {
@@ -129,6 +138,9 @@ const createFakeFeed = (): FakeFeed => {
     fireVisible: () => {
       for (const listener of [...visibleListeners]) listener();
     },
+    fireRuntimeChange: () => {
+      for (const listener of [...runtimeListeners]) listener();
+    },
     taskReads: () => reads,
     delays: () => delays,
     scheduled: () => jobs.size,
@@ -160,6 +172,7 @@ describe('xuangene task feed', () => {
 
     expect(getXuangeneTasks().section?.kind).toBe('groups');
     expect(getXuangeneTasks().pending).toBe(3);
+    expect(fake.taskReads()).toBe(1);
     expect(takeXuangeneArrivals()).toEqual([]);
     unsubscribe();
   });
@@ -346,6 +359,39 @@ describe('xuangene task feed', () => {
     await flush();
 
     expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'unreachable' });
+    unsubscribe();
+  });
+
+  test('a runtime switch drops the old snapshot and baselines the new runtime', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('old')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(getXuangeneTasks().pending).toBe(1);
+
+    fake.setTasks({ pending: [rawTask('new-one'), rawTask('new-two')] });
+    fake.fireRuntimeChange();
+    await flush();
+
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
+    expect(getXuangeneTasks().pending).toBe(2);
+    expect(takeXuangeneArrivals()).toEqual([]);
+    unsubscribe();
+  });
+
+  test('a failed first read after a runtime switch does not keep the old tasks', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('old')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(getXuangeneTasks().pending).toBe(1);
+
+    fake.failTasks();
+    fake.fireRuntimeChange();
+    await flush();
+
+    expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'unreachable' });
+    expect(getXuangeneTasks().pending).toBe(0);
     unsubscribe();
   });
 
