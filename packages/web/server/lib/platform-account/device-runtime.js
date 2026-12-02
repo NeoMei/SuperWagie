@@ -4,7 +4,11 @@ import { PlatformAccountError } from './runtime.js';
 import { createDeviceSessionStore } from './device-session-store.js';
 
 const user = z.object({ id: z.string().min(1), name: z.string(), email: z.string() });
-const upstreamSession = z.object({ user, accountId: z.string().min(1), expiresAt: z.iso.datetime({ offset: true }) });
+const upstreamSession = z.object({
+  user, accountId: z.string().min(1), expiresAt: z.iso.datetime({ offset: true }),
+  accessTier: z.enum(['free', 'paid']).default('paid'),
+  usageMode: z.enum(['included', 'paid']).default('paid'),
+});
 const credential = z.object({ accessToken: z.string().min(1), expiresAt: z.iso.datetime({ offset: true }) });
 const deviceStart = z.object({
   verificationUrl: z.url(), deviceCode: z.string().min(16), userCode: z.string().min(4).max(32),
@@ -88,7 +92,10 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       }
       session.verified = verified;
       session.checked = now();
-      return { status: 'signed-in', deviceAccount: true, user: verified.user, expiresAt: verified.expiresAt };
+      return {
+        status: 'signed-in', deviceAccount: true, user: verified.user, expiresAt: verified.expiresAt,
+        accessTier: verified.accessTier, usageMode: verified.usageMode,
+      };
     })().finally(() => { delete session.verifying; });
     return session.verifying;
   }
@@ -165,6 +172,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return {
       actingUserId: session.verified.user.id, billingAccountId: session.verified.accountId,
       authSession: createHash('sha256').update(session.grant.accessToken).digest('hex'), expiresAt: Date.parse(session.verified.expiresAt),
+      accessTier: session.verified.accessTier, usageMode: session.verified.usageMode,
     };
   }
   async function refreshSession(identity) {

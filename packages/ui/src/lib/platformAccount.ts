@@ -8,6 +8,8 @@ const signedInSchema = z.object({
   accounts: z.array(z.object({ id: z.string(), kind: z.enum(['personal', 'team']), name: z.string(), role: z.string() })),
   accountId: z.string().nullable(), expiresAt: z.string(),
   deviceAccount: z.literal(true).optional(),
+  accessTier: z.enum(['free', 'paid']).optional(),
+  usageMode: z.enum(['included', 'paid']).optional(),
   productCreditWallet: z.literal(true).optional(),
   membership: z.array(z.object({ id: z.string(), product_id: z.string(), status: z.string(), paid_through: z.string(), offer: z.object({ name: z.string(), id: z.string().optional(), rank: z.number().int().nonnegative().optional(), period: z.string().optional(), price: z.string().regex(/^(0|[1-9]\d*)$/).optional(), monthly_credit: z.string().regex(/^(0|[1-9]\d*)$/).optional() }) })),
   credits: z.object({ available: z.string().regex(/^\d+$/), reserved: z.string().regex(/^\d+$/), activeMembership: z.boolean().optional(), membershipPaidThrough: z.string().optional(), batches: z.array(z.object({ id: z.string(), kind: z.enum(['subscription', 'addon', 'other']), sourceScope: z.enum(['product', 'shared']), productId: z.literal('superwagie').optional(), available: z.string().regex(/^\d+$/), reserved: z.string().regex(/^\d+$/), startsAt: z.string(), expiresAt: z.string(), frozen: z.boolean() })).optional() }),
@@ -17,7 +19,9 @@ const signedInSchema = z.object({
 });
 const stateSchema = z.discriminatedUnion('status', [signedInSchema, z.object({ status: z.enum(['unsupported', 'unconfigured', 'signed-out', 'expired']), deviceAccount: z.literal(true).optional() })]);
 export type PlatformAccountState = z.infer<typeof stateSchema>;
-const signedInIdentitySchema = signedInSchema.pick({ status: true, user: true, expiresAt: true, deviceAccount: true });
+const signedInIdentitySchema = signedInSchema.pick({
+  status: true, user: true, expiresAt: true, deviceAccount: true, accessTier: true, usageMode: true,
+});
 const identitySessionSchema = z.discriminatedUnion('status', [
   signedInIdentitySchema,
   z.object({ status: z.literal('disabled') }),
@@ -26,13 +30,19 @@ const identitySessionSchema = z.discriminatedUnion('status', [
 export type PlatformIdentitySession = z.infer<typeof identitySessionSchema>;
 type PlatformAccountStateListener = (state: PlatformIdentitySession, runtimeKey: string) => void;
 let retiredModelsRuntime: (() => boolean) | undefined;
+let includedModelsRuntime: (() => boolean) | undefined;
+const isIncludedDeviceSession = (state: PlatformIdentitySession): boolean => state.status === 'signed-in'
+  && state.deviceAccount === true && (state.accessTier === 'free' || state.usageMode === 'included');
 const stateListeners = new Set<PlatformAccountStateListener>();
 export const subscribePlatformAccountState = (listener: PlatformAccountStateListener): (() => void) => {
   stateListeners.add(listener);
   return () => { stateListeners.delete(listener); };
 };
 export const notifyPlatformAccountState = (state: PlatformIdentitySession, runtimeKey: string): void => {
-  if (runtimeKey === getRuntimeKey() && state.status !== 'disabled' && state.deviceAccount) retiredModelsRuntime = captureRuntimeInstance();
+  if (runtimeKey === getRuntimeKey()) {
+    if (state.status !== 'disabled' && state.deviceAccount) retiredModelsRuntime = captureRuntimeInstance();
+    includedModelsRuntime = isIncludedDeviceSession(state) ? captureRuntimeInstance() : undefined;
+  }
   for (const listener of stateListeners) listener(state, runtimeKey);
 };
 const passwordIssueSchema = z.enum(['too_short', 'too_long', 'too_many_bytes', 'control_character', 'special_character_required', 'repeated_character', 'letter_case_and_digit_required']);
@@ -68,9 +78,14 @@ export const readPlatformAccount = () => requestPlatformAccount('/api/platform-a
 export const readPlatformIdentitySession = async (signal?: AbortSignal) => {
   const isCurrent = captureRuntimeInstance();
   const state = await requestPlatformAccount('/api/platform-account/session', identitySessionSchema, 'GET', undefined, signal);
-  if (isCurrent() && !signal?.aborted) retiredModelsRuntime = state.status === 'disabled' || state.deviceAccount ? isCurrent : undefined;
+  if (isCurrent() && !signal?.aborted) {
+    retiredModelsRuntime = state.status === 'disabled' || state.deviceAccount ? isCurrent : undefined;
+    includedModelsRuntime = isIncludedDeviceSession(state) ? isCurrent : undefined;
+  }
   return state;
 };
+
+export const usesIncludedModelAllowance = (): boolean => includedModelsRuntime?.() === true;
 
 export const isRetiredPlatformProvider = (id?: string | null): boolean =>
   (id === 'unihub' || id === 'llmrouter' || id?.startsWith('superwagie-account-') === true)
