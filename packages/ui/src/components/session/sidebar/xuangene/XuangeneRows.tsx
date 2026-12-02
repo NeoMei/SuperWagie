@@ -125,7 +125,7 @@ export const XuangeneTaskRow: React.FC<{
       {xuangeneTaskMenuEntries(task).map((entry) => {
         if (entry.id === 'open') {
           return <ContextMenuItem key={entry.id} disabled={entry.disabled} onClick={onOpen}>
-            {t('chat.dispatchedSession.open')}
+            {t('sessions.sidebar.xuangene.taskMenu.openSession')}
           </ContextMenuItem>;
         }
         if (entry.id === 'copy-session') {

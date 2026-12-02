@@ -156,6 +156,23 @@ describe('XuangeneRows', () => {
     expect(labels).not.toContain('delete');
   });
 
+  test('a left click still opens the session, and a finished row ignores it', async () => {
+    const opened: string[] = [];
+    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => opened.push('open')} onOpenPanel={() => {}} />);
+    await act(async () => { host.querySelector<HTMLElement>('[title="修一下登录页"]')!.click(); });
+    expect(opened).toEqual(['open']);
+
+    await render(<XuangeneTaskRow
+      task={task({ sessionId: null })}
+      running={false}
+      clickable={false}
+      onOpen={() => opened.push('finished')}
+      onOpenPanel={() => {}}
+    />);
+    await act(async () => { host.querySelector<HTMLElement>('[title="修一下登录页"]')!.click(); });
+    expect(opened).toEqual(['open']);
+  });
+
   test('a finished task without a session still opens a menu, minus the session copy', async () => {
     await render(<XuangeneTaskRow
       task={task({ sessionId: null })}
@@ -168,7 +185,9 @@ describe('XuangeneRows', () => {
     expect(row.tagName).toBe('DIV');
     const menu = await openMenu(row);
 
-    expect(menu.textContent).toContain('Open session');
+    const openItem = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes('Open session'))!;
+    expect(openItem.getAttribute('aria-disabled')).toBe('true');
     expect(menu.textContent).not.toContain('Copy session ID');
     expect(menu.textContent).toContain('Copy task ID');
     expect(menu.textContent).toContain('Open in the Xuangene workbench');
@@ -184,6 +203,14 @@ describe('XuangeneRows', () => {
     await act(async () => {});
     expect(copies).toEqual(['task-1']);
     expect(toasts).toEqual([{ kind: 'success', text: 'Task ID copied' }]);
+
+    const sessionMenu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
+    const copySession = [...sessionMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes('Copy session ID'))!;
+    await act(async () => { copySession.click(); });
+    await act(async () => {});
+    expect(copies).toEqual(['task-1', 'ses_1']);
+    expect(toasts.at(-1)).toEqual({ kind: 'success', text: 'Session ID copied' });
 
     clipboardOk = false;
     const reopened = await openMenu(host.querySelector('[title="修一下登录页"]')!);
