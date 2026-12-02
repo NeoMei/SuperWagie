@@ -866,6 +866,7 @@ export const createPlatformModelRuntime = async ({ dataDir, instanceDir, env = p
     const identity = identities.get(input.sessionID);
     if (!identity) refuse('platform_prompt_authorization_required', 401);
     taskFor(identity, input.sessionID);
+    assertPaidAdmission(candidateScope(identity));
     const permit = permits.get(input.sessionID);
     await validatePromptPermit(input.sessionID, permit, task);
     if (inflight.has(input.sessionID)) refuse('platform_call_in_progress');
@@ -897,6 +898,7 @@ export const createPlatformModelRuntime = async ({ dataDir, instanceDir, env = p
     const identity = identities.get(sessionID);
     if (!identity) refuse('platform_prompt_authorization_required', 401);
     const task = taskFor(identity, sessionID);
+    assertPaidAdmission(candidateScope(identity));
     const permit = permits.get(sessionID);
     const assertPermit = () => { if (!permit || permits.get(sessionID) !== permit) refuse('platform_prompt_authorization_required', 403); };
     assertPermit();
@@ -940,7 +942,7 @@ export const createPlatformModelRuntime = async ({ dataDir, instanceDir, env = p
       for (;;) {
         await validatePromptPermit(sessionID, permit, task);
         checkDispatch();
-        scopeFor(identity);
+        assertPaidAdmission(scopeFor(identity));
         assertPermit();
         if (res.destroyed || req.aborted || signal.aborted) refuse('platform_runtime_unsupported', 409);
         upstreamStarted = true;

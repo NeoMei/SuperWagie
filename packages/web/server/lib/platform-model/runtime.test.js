@@ -1675,6 +1675,18 @@ describe('UniHub model transport', () => {
     expect(f.requests()).toBe(0);
   });
 
+  it('rejects a prepared paid chat when access changes before dispatch', async () => {
+    const f = await fixture();
+    await f.runtime().admit(alice, session(), 'msg_test');
+    expect((await f.prepare('prepared-paid-call')).status).toBe(200);
+
+    f.included();
+    const response = await f.completion('prepared-paid-call');
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: { code: 'platform_model_access_unavailable' } });
+    expect(f.requests()).toBe(0);
+  });
+
   it('reconciles the original paid call after access changes to included mode', async () => {
     const f = await fixture();
     await f.runtime().admit(alice, session(), 'msg_test');
@@ -1684,6 +1696,7 @@ describe('UniHub model transport', () => {
     await expect(response.text()).rejects.toThrow();
 
     f.included();
+    expect((await f.prepare('next-paid-call')).status).toBe(403);
     const grants = f.grants.length;
     await expect(f.runtime().mediaCall({
       identity: alice, sessionID: 'ses_one', callID: 'included-media', model: 'wan2.6-t2v',

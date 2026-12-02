@@ -17,7 +17,9 @@ the suspended factory until that option is present.
   `free` or whose `usageMode` is `included` before minting or using a paid model
   credential. Missing fields retain paid behavior for older account services.
   Existing task scope and receipt reconciliation do not change when entitlement
-  changes, so an already-admitted paid call keeps its original call ID.
+  changes, so an already-admitted paid call keeps its original call ID. Each new
+  chat call checks the current identity again before preparation and dispatch.
+  Receipt reads and reconciliation of the original call remain available.
 - A bounded gateway HTTP 413 with exact `request_too_large` or
   `platform_request_body_too_large` maps to `platform_gateway_request_too_large`.
   Only the latter code together with `stage: pre_admission` proves that this
