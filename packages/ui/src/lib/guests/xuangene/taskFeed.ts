@@ -22,6 +22,8 @@ type FeedDeps = {
   /** Schedules the next tick and returns the way to cancel it. */
   schedule: (callback: () => void, delay: number) => () => void;
   isHidden: () => boolean;
+  /** Calls the listener when the window becomes visible again. */
+  onVisible: (listener: () => void) => () => void;
 };
 
 const VISIBLE_INTERVAL_MS = 30_000;
@@ -38,6 +40,14 @@ const defaultFeedDeps: FeedDeps = {
     return () => globalThis.clearTimeout(handle);
   },
   isHidden: () => document.visibilityState === 'hidden',
+  onVisible: (listener) => {
+    const handler = (): void => {
+      if (document.visibilityState === 'hidden') return;
+      listener();
+    };
+    document.addEventListener('visibilitychange', handler);
+    return () => document.removeEventListener('visibilitychange', handler);
+  },
 };
 
 let snapshot: XgTasksSnapshot = { section: null, pending: 0, revision: 0 };
@@ -49,12 +59,20 @@ let listeners = new Set<() => void>();
 let active = false;
 let generation = 0;
 let timer: (() => void) | null = null;
+let visibilityOff: (() => void) | null = null;
 
 export const getXuangeneTasks = (): XgTasksSnapshot => snapshot;
 
 const publish = (section: XgSidebarSection, pending: number): void => {
   snapshot = { section, pending, revision: snapshot.revision + 1 };
-  for (const listener of [...listeners]) listener();
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch (error) {
+      // One listener failing must not hide the update from the others.
+      console.error('Xuangene task feed listener failed', error);
+    }
+  }
 };
 
 const applyMessage = (messageId: XgSidebarMessageId): void => {
@@ -108,27 +126,44 @@ const scheduleNext = (deps: FeedDeps, runGeneration: number): void => {
 const tick = async (deps: FeedDeps, runGeneration: number): Promise<void> => {
   timer = null;
   if (!active || runGeneration !== generation) return;
-  const status = await deps.readStatus();
-  if (!active || runGeneration !== generation) return;
-  const plan = xuangeneTickPlan(status.ok ? status.result.status : null);
-  if (!plan.readTasks) {
-    applyMessage(plan.messageId);
+  try {
+    const status = await deps.readStatus();
+    if (!active || runGeneration !== generation) return;
+    const plan = xuangeneTickPlan(status.ok ? status.result.status : null);
+    if (!plan.readTasks) {
+      applyMessage(plan.messageId);
+      return;
+    }
+    const answer = await deps.readTasks();
+    if (!active || runGeneration !== generation) return;
+    if (answer.ok && answer.result.status < 400) {
+      const next = parseXuangeneTasks(answer.result.body);
+      // A malformed answer keeps the last good snapshot.
+      if (next) applyTasks(next, answer.result.body);
+      else showFirstFailure();
+    } else {
+      // A failed refresh keeps the last good snapshot; with no snapshot at all,
+      // the sidebar still needs a line instead of staying blank.
+      showFirstFailure();
+    }
+  } finally {
+    // A listener that throws must not break the polling chain for good.
     scheduleNext(deps, runGeneration);
-    return;
   }
-  const answer = await deps.readTasks();
-  if (!active || runGeneration !== generation) return;
-  if (answer.ok && answer.result.status < 400) {
-    const next = parseXuangeneTasks(answer.result.body);
-    // A failed or malformed answer keeps the last good snapshot.
-    if (next) applyTasks(next, answer.result.body);
-  }
-  scheduleNext(deps, runGeneration);
+};
+
+const showFirstFailure = (): void => {
+  if (snapshot.section !== null) return;
+  publish({ kind: 'message', total: 0, messageId: 'unreachable' }, snapshot.pending);
 };
 
 const stop = (): void => {
   active = false;
   generation += 1;
+  if (visibilityOff !== null) {
+    visibilityOff();
+    visibilityOff = null;
+  }
   if (timer !== null) {
     timer();
     timer = null;
@@ -138,7 +173,16 @@ const stop = (): void => {
 const start = (deps: FeedDeps): void => {
   active = true;
   generation += 1;
-  void tick(deps, generation);
+  const runGeneration = generation;
+  // Coming back to the foreground reads now; otherwise a 60s hidden timer
+  // would keep the sidebar stale after the window is visible again.
+  visibilityOff = deps.onVisible(() => {
+    if (!active || runGeneration !== generation || timer === null) return;
+    timer();
+    timer = null;
+    void tick(deps, runGeneration);
+  });
+  void tick(deps, runGeneration);
 };
 
 /**
