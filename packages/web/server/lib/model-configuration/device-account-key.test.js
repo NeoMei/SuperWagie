@@ -321,4 +321,39 @@ describe('createDeviceAccountKeyActivation', () => {
       .expect(200);
     expect(postRes.body.activation?.status).toBe('testing');
   });
+
+  it('restoreExisting never calls upstream /device/store and ensureConfigured reuses storeBody / paidConfirmed without extra store fetches', async () => {
+    const f = await createFixture();
+    // Before any key exists, restoreExisting is a pure local disk check with zero commerce calls.
+    const none = await f.activation.restoreExisting({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+    expect(none).toBeNull();
+    expect(f.deviceAccount.commerce).not.toHaveBeenCalled();
+
+    // Passing paidConfirmed (from checkout) issues the key without calling GET store.
+    const ensured = await f.activation.ensureConfigured(
+      { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' },
+      { paidConfirmed: true },
+    );
+    expect(ensured?.key?.last4).toBe('A9z7');
+    const storeCalls = f.deviceAccount.commerce.mock.calls.filter(([, endpoint]) => endpoint === 'store');
+    expect(storeCalls).toHaveLength(0);
+
+    // After restart, restoreExisting restores consumer ownership with zero upstream calls.
+    f.deviceAccount.commerce.mockClear();
+    const restarted = createDeviceAccountKeyActivation({
+      dataDir: f.dataDir,
+      store: f.store,
+      modelRuntime: f.modelRuntime,
+      deviceAccount: f.deviceAccount,
+      provider: f.provider,
+      fetchImpl: vi.fn(),
+      env: { OPENCHAMBER_LLMROUTER_API_URL: 'https://llmrouter.quukk.com/v1' },
+    });
+    const restored = await restarted.restoreExisting({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+    expect(restored?.key?.last4).toBe('A9z7');
+    expect(f.deviceAccount.commerce).not.toHaveBeenCalled();
+    const embedding = await f.modelRuntime.resolveBinding('embedding');
+    const owner = await restarted.captureConsumerOwner(embedding);
+    await owner.assertCurrent();
+  });
 });

@@ -654,10 +654,24 @@ export const createDeviceAccountKeyActivation = ({
   };
 
   /**
-   * Idempotent zero-credit auto-provisioning & module wiring.
-   * Safe to invoke on session read, store read, checkout completion, or API Key tab open.
+   * Local-only restart recovery: restores consumer ownership from an existing
+   * durable receipt without making any upstream UniHub HTTP calls.
    */
-  const ensureConfigured = async (input, { forceReconfigure = false } = {}) => {
+  const restoreExisting = async (input) => {
+    const ctx = context(input);
+    const record = unsavedTests.get(ctx.receiptId) ?? await journal.read(ctx.storageId);
+    assertOwner(ctx, record);
+    if (!record?.key) return null;
+    rememberConsumerOwner(ctx, record);
+    await onConfigured?.().catch(() => {});
+    return record;
+  };
+
+  /**
+   * Idempotent zero-credit auto-provisioning & module wiring.
+   * Safe to invoke on store read (with storeBody), checkout completion (paidConfirmed), or API Key tab open.
+   */
+  const ensureConfigured = async (input, { forceReconfigure = false, storeBody, paidConfirmed = false } = {}) => {
     const ctx = context(input);
     if (enterprise() || !provider) return null;
     if (ctx.actor.accessTier === 'free' || ctx.actor.usageMode === 'included') return null;
@@ -682,8 +696,12 @@ export const createDeviceAccountKeyActivation = ({
             }
             record = observed ?? record;
           } else {
-            const eligibility = await readEligibility(ctx, null);
-            if (!eligibility.hasPaidAccess) return null;
+            const hasPaidAccess = paidConfirmed
+              ? true
+              : storeBody !== undefined
+                ? hasPaidStoreAccess(storeBody)
+                : (await readEligibility(ctx, null)).hasPaidAccess;
+            if (!hasPaidAccess) return null;
             record = await issueDeviceKey(ctx);
             if (record.stage === 'issue') return record;
           }
@@ -877,5 +895,5 @@ export const createDeviceAccountKeyActivation = ({
     return { id: ctx.consumerId, assertCurrent };
   };
 
-  return { read, activate, ensureConfigured, captureConsumerOwner };
+  return { read, activate, ensureConfigured, restoreExisting, captureConsumerOwner };
 };
