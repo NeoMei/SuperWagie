@@ -59,6 +59,7 @@ import { useProjectsInSidebarOrder } from '../list/useProjectsInSidebarOrder';
 import { useOpenCodeTrustPausedDirectory, useReviewOpenCodeFolder } from '@/components/projects/useOpenCodeTrustPause';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
+import { setOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { XuangeneDirectoryRow, XuangeneGroupRow, XuangeneHeaderRow, XuangeneMessageRow, XuangeneTaskRow } from '../xuangene/XuangeneRows';
 import { xuangeneGroupKey, type XgSidebarTask } from '../xuangene/xuangeneSidebarModel';
 
@@ -331,6 +332,13 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     openXuangenePanel(task.directory);
   }, [actions, view.mobileVariant]);
 
+  // The panel picks the directory and the handoff validates it; a pending row
+  // has no directory of its own, so the panel's own directory stands in.
+  const claimXuangeneTask = React.useCallback((task: XgSidebarTask): void => {
+    const directory = openXuangenePanel(task.directory);
+    if (directory) setOpenTaskIntent({ taskId: task.taskId, directory });
+  }, []);
+
   const renderRow = React.useCallback((row: SessionSidebarRow): React.ReactNode => {
     if (row.kind === 'category-header') {
       return <WorkCategoryHeader
@@ -382,6 +390,8 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         task={row.task}
         running={row.groupId === 'running'}
         clickable={clickable}
+        claimable={row.groupId === 'pending'}
+        onClaim={() => claimXuangeneTask(row.task)}
         onOpen={() => openXuangeneTask(row.task)}
         onOpenPanel={() => openXuangenePanel(row.task.directory)}
       />;
@@ -610,7 +620,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
       {t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;
-  }, [actions, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
+  }, [actions, claimXuangeneTask, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
 
   const structuralIds = React.useMemo(() => model.rowModel.rows.flatMap((row) => {
     if (row.kind === 'project-header') return activeDrag?.kind === 'group' ? [] : [row.section.project.id];

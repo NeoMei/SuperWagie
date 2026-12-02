@@ -193,6 +193,23 @@ describe('XuangeneRows', () => {
     expect(menu.textContent).toContain('Open in the Xuangene workbench');
   });
 
+  test('a pending row offers Pick up, a running row does not', async () => {
+    await render(<XuangeneTaskRow task={task()} running={false} clickable claimable onClaim={() => {}} onOpen={() => {}} onOpenPanel={() => {}} />);
+    expect(host.textContent).toContain('Pick up');
+
+    await render(<XuangeneTaskRow task={task()} running clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    expect(host.textContent).not.toContain('Pick up');
+  });
+
+  test('Pick up opens the workbench without opening the session', async () => {
+    const calls: string[] = [];
+    await render(<XuangeneTaskRow task={task()} running={false} clickable claimable onClaim={() => calls.push('claim')} onOpen={() => calls.push('open')} onOpenPanel={() => {}} />);
+    const pickUp = [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Pick up')!;
+    await act(async () => { pickUp.click(); });
+    expect(calls).toEqual(['claim']);
+  });
+
   test('copying the task id reports the result and never throws', async () => {
     await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
     const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);

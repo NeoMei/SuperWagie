@@ -58,6 +58,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   let subscription = '';
   const started: StartSessionRequest[] = [];
   const details: GuestTaskDetail[] = [];
+  const requests: string[] = [];
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
   const reply = (message: GuestMessage, payload?: HostResultPayload) => {
     if (!('id' in message)) throw new Error('Cannot reply to hello');
@@ -97,6 +98,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       }
       if (message.type === 'service-request') {
         const path = message.payload.path;
+        requests.push(path);
         if (path === '/status') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }) });
         } else if (path === '/tasks') {
@@ -138,6 +140,10 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     document: window.document,
     started,
     details,
+    requests,
+    openTask: (taskId: string, directory: string | null) => send({
+      channel: 'openchamber.sdk', v: 1, type: 'open-task', payload: { taskId, directory },
+    }),
     setSnapshot: (nextState: GuestLoadState, nextProjects: GuestProject[] = []) => {
       state = nextState;
       projects = nextProjects;
@@ -306,5 +312,17 @@ describe('handoff directory picker', () => {
     for (let index = 0; index < 6; index++) await tick();
     expect(panel.document.body.textContent).toContain('Pick an existing project…');
     expect([...panel.document.querySelectorAll('.dlg select option')].map((option) => option.textContent)).toContain(`${T5} (used last time)`);
+  });
+
+  test('open-task 推送直接打开交接对话框，目录用宿主给的预填', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [] });
+    expect(panel.document.querySelector('.dlg')).toBeNull();
+
+    panel.openTask('tsk_pending', 'D:\\hint\\dir');
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.dlg')).not.toBeNull();
+    expect(directoryInput(panel.document).value).toBe('D:\\hint\\dir');
+    expect(panel.requests).toContain('/task/show?taskId=tsk_pending&maxChars=0');
   });
 });

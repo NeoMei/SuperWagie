@@ -703,6 +703,8 @@ type Envelope = {
 
 export type HostReadyMessage = Envelope & { type: 'ready'; payload: HostReadyContext };
 export type HostDirectoryMessage = Envelope & { type: 'directory'; payload: { directory: string | null } };
+/** Open this task's handoff in a panel that may not be listening yet. */
+export type HostOpenTaskMessage = Envelope & { type: 'open-task'; payload: { taskId: string; directory: string | null } };
 export type HostSessionMessage = Envelope & { type: 'session'; payload: { session: SessionSnapshot | null } };
 export type HostConnectionMessage = Envelope & { type: 'connection'; payload: { connection: GuestConnection } };
 export type HostSettingsMessage = Envelope & { type: 'settings'; payload: { settings: GuestSettings } };
@@ -733,6 +735,7 @@ export type HostMessage =
   | HostShellsMessage
   | HostReadyMessage
   | HostDirectoryMessage
+| HostOpenTaskMessage
   | HostSessionMessage
   | HostConnectionMessage
   | HostSettingsMessage
@@ -906,7 +909,7 @@ export const isGenerateResult = (
 const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
   'workspace',
   'shells',
-  'ready', 'directory', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action',
+  'ready', 'directory', 'open-task', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',
   'generate-late',

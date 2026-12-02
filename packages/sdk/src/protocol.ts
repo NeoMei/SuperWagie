@@ -377,6 +377,14 @@ export const hostMessageSchema = z.union([
   }),
   z.object({
     ...envelope,
+    type: z.literal('open-task'),
+    payload: z.object({
+      taskId: z.string().trim().min(1).max(200),
+      directory: z.string().nullable(),
+    }),
+  }),
+  z.object({
+    ...envelope,
     type: z.literal('session'),
     payload: z.object({
       session: sessionSnapshotSchema,

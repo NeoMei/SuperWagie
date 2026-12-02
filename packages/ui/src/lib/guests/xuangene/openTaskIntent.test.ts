@@ -1,0 +1,26 @@
+import { describe, expect, test } from 'bun:test';
+
+import {
+  setOpenTaskIntent, subscribeOpenTaskIntent, takeOpenTaskIntent,
+} from './openTaskIntent';
+
+describe('openTaskIntent', () => {
+  test('an intent is consumed once', () => {
+    setOpenTaskIntent({ taskId: 'tsk_1', directory: '/repo' });
+    expect(takeOpenTaskIntent()).toEqual({ taskId: 'tsk_1', directory: '/repo' });
+    expect(takeOpenTaskIntent()).toBeNull();
+  });
+
+  test('a listener is woken once per intent and stops when released', () => {
+    let woken = 0;
+    const stop = subscribeOpenTaskIntent(() => { woken += 1; });
+
+    setOpenTaskIntent({ taskId: 'tsk_1', directory: null });
+    setOpenTaskIntent({ taskId: 'tsk_2', directory: '/repo' });
+    expect(woken).toBe(2);
+
+    stop();
+    setOpenTaskIntent({ taskId: 'tsk_3', directory: null });
+    expect(woken).toBe(2);
+  });
+});

@@ -1058,10 +1058,10 @@ const readModelOptions = async (): Promise<GuestModelOption[] | null> => {
   }
 };
 
-const openHandoff = async (taskId: string): Promise<void> => {
+const openHandoff = async (taskId: string, directory: string | null = null): Promise<void> => {
   if (submitting) return;
   handoff = beginHandoff(taskId);
-  handoffChoice = { directory: '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
+  handoffChoice = { directory: directory ?? '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
   modelOptions = null;
   render();
   try {
@@ -1081,7 +1081,8 @@ const openHandoff = async (taskId: string): Promise<void> => {
       return;
     }
     handoff = detailLoaded(handoff, detail);
-    handoffChoice = { ...handoffChoice, directory: detail.task.directory ?? '' };
+    // The host's directory hint wins; the task's own directory fills the gap.
+    handoffChoice = { ...handoffChoice, directory: handoffChoice.directory || detail.task.directory || '' };
     render();
   } catch {
     if (handoff?.taskId === taskId) {
@@ -1393,6 +1394,12 @@ let canPickDirectory = false;
 // stays the static "current default" line.
 let canPickModels = false;
 let canOpenTaskDetail = false;
+// A sidebar click may land before this frame was ready, so the host holds it
+// until hello and pushes it once. There is no replay: a repeated subscription
+// must not reopen a dialog that was already handled.
+host.onOpenTask((intent) => {
+  void openHandoff(intent.taskId, intent.directory);
+});
 host.onReady((context: HostReadyContext) => {
   canPickDirectory = context.features?.nativeDirectoryPicker === true;
   canPickModels = context.features?.modelPicker === true;

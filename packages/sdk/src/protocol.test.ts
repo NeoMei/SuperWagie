@@ -918,6 +918,14 @@ describe('parseGuestMessage', () => {
     expect(parseGuestMessage({ ...envelope, type: 'open-task-detail', id: 'd-1', payload: { ...payload, body: 'x'.repeat(40_001) } })).toBeNull();
   });
 
+  test('accepts the open-task push and drops one without a task id', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: 'tsk_1', directory: '/repo' } })).not.toBeNull();
+    expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: 'tsk_1', directory: null } })).not.toBeNull();
+    expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: '', directory: null } })).toBeNull();
+    expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { directory: null } })).toBeNull();
+  });
+
   test('accepts file messages and drops an empty or backslash path', () => {
     const base = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const, id: 'oc-20' };
     expect(parseGuestMessage({ ...base, type: 'file-read', payload: { path: 'README.md' } })?.type).toBe('file-read');

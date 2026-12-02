@@ -143,6 +143,13 @@ export const buildDirectoryMessage = (directory: string | null): HostMessage => 
   payload: { directory },
 });
 
+export const buildOpenTaskMessage = (taskId: string, directory: string | null): HostMessage => ({
+  channel: OPENCHAMBER_SDK_CHANNEL,
+  v: OPENCHAMBER_SDK_API_VERSION,
+  type: 'open-task',
+  payload: { taskId, directory },
+});
+
 export const buildSessionMessage = (session: SessionSnapshot | null): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,

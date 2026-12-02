@@ -440,6 +440,32 @@ describe('connectHost', () => {
     host.dispose();
   });
 
+  test('delivers an open-task push once and never replays it', () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    guest.dispatch(new MessageEvent('message', { data: ready }));
+
+    const seen: Array<{ taskId: string; directory: string | null }> = [];
+    host.onOpenTask((intent) => seen.push(intent));
+    guest.dispatch(new MessageEvent('message', {
+      data: {
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: OPENCHAMBER_SDK_API_VERSION,
+        type: 'open-task',
+        payload: { taskId: 'tsk_1', directory: '/repo' },
+      },
+    }));
+    expect(seen).toEqual([{ taskId: 'tsk_1', directory: '/repo' }]);
+
+    let late = 0;
+    host.onOpenTask(() => { late += 1; });
+    expect(late).toBe(0);
+    host.dispose();
+  });
+
   test('keeps lastReady current after a directory and session push', () => {
     const parent = createFrame();
     const guest = createFrame();

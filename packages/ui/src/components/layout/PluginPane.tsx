@@ -40,6 +40,7 @@ import {
   answerGuestMessage,
   buildConnectionMessage,
   buildDirectoryMessage,
+  buildOpenTaskMessage,
   buildItemMessage,
   buildReadyMessage,
   buildResolveMessage,
@@ -69,6 +70,8 @@ import { sessionEvents } from '@/lib/sessionEvents';
 import { canRequestNativeDirectoryAccess, isVSCodeRuntime, requestDirectoryAccess } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { providersWithVisibleModels } from '@/lib/models/visible-models';
+import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
+import { subscribeOpenTaskIntent, takeOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { useXuangeneTaskDetailStore } from '@/lib/guests/xuangene/taskDetailStore';
 import { registerGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
 import type { GuestBackgroundAction } from '@/lib/guests/run-action';
@@ -597,6 +600,10 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     });
     let stopLateGenerate: (() => void) | null = null;
     const stopLateGenerateListening = () => { stopLateGenerate?.(); stopLateGenerate = null; };
+    // The Xuangene panel claims a queued open-task intent on hello, and then
+    // listens for later clicks until the next document replaces this one.
+    let stopOpenTask: (() => void) | null = null;
+    const stopOpenTaskListening = () => { stopOpenTask?.(); stopOpenTask = null; };
     const runtimeUnsubscribe = subscribeRuntimeEndpointChanged(() => { disposed = true; closeActivePopover('owner'); statusControls.dispose(); clearSubscriptions(); stopOauthPoll(); });
     const requireSessions = () => {
       if (!guestMay(currentGuest(), 'sessions')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
@@ -626,12 +633,26 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       if (message.type === 'hello') {
         frameDocumentRef.current += 1;
         stopLateGenerateListening();
+        stopOpenTaskListening();
         acknowledgeHandshake();
         clearSubscriptions();
         pushHostState();
         connectFileChannel();
         registerResolver();
         sendBackgroundAction();
+        if (!headless && guestIdRef.current === XUANGENE_GUEST_ID && (surface === 'panel' || surface === 'page')) {
+          const deliver = (intent: { taskId: string; directory: string | null }) => {
+            if (ownsFrame() && iframeRef.current === frame) postToGuest(buildOpenTaskMessage(intent.taskId, intent.directory));
+          };
+          stopOpenTask = subscribeOpenTaskIntent(() => {
+            const intent = takeOpenTaskIntent();
+            if (intent) deliver(intent);
+          });
+          // Subscribe first, then drain: a click that landed while this frame
+          // was still loading is claimed here, and only once.
+          const queued = takeOpenTaskIntent();
+          if (queued) deliver(queued);
+        }
         return;
       }
 
@@ -1144,6 +1165,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       statusControls.dispose();
       if (statusControlsRef.current === statusControls) statusControlsRef.current = null;
       clearSubscriptions();
+      stopOpenTaskListening();
       stopLateGenerateListening();
       runtimeUnsubscribe();
       window.removeEventListener('message', onMessage);

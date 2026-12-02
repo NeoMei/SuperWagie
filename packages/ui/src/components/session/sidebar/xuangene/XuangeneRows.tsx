@@ -84,9 +84,12 @@ export const XuangeneTaskRow: React.FC<{
   task: XgSidebarTask;
   running: boolean;
   clickable: boolean;
+  /** A pending row can be picked up: opens the workbench on this task's handoff. */
+  claimable?: boolean;
+  onClaim?: () => void;
   onOpen: () => void;
   onOpenPanel: () => void;
-}> = ({ task, running, clickable, onOpen, onOpenPanel }) => {
+}> = ({ task, running, clickable, claimable, onClaim, onOpen, onOpenPanel }) => {
   const { t } = useI18n();
   const meta = running ? t('sessions.sidebar.xuangene.runningBadge') : xuangeneTimeLabel(task.time, t);
   const content = <>
@@ -95,6 +98,7 @@ export const XuangeneTaskRow: React.FC<{
   </>;
   const className = cn(
     'flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-2.5 ps-14 text-start',
+    claimable && 'pe-14',
     clickable && 'hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
   );
   const copy = (value: string, doneKey: Parameters<typeof t>[0], failedKey: Parameters<typeof t>[0]) => {
@@ -106,9 +110,10 @@ export const XuangeneTaskRow: React.FC<{
   const trigger = clickable
     ? <button type="button" onClick={onOpen} className={className} title={task.title} />
     : <div className={className} title={task.title} />;
-  return <ContextMenu>
-    <ContextMenuTrigger render={trigger}>{content}</ContextMenuTrigger>
-    <ContextMenuContent>
+  return <div className="group/xg relative min-w-0">
+    <ContextMenu>
+      <ContextMenuTrigger render={trigger}>{content}</ContextMenuTrigger>
+      <ContextMenuContent>
       {xuangeneTaskMenuEntries(task).map((entry) => {
         if (entry.id === 'open') {
           return <ContextMenuItem key={entry.id} disabled={entry.disabled} onClick={onOpen}>
@@ -131,7 +136,15 @@ export const XuangeneTaskRow: React.FC<{
         {t('sessions.sidebar.xuangene.taskMenu.openPanel')}
       </ContextMenuItem>
     </ContextMenuContent>
-  </ContextMenu>;
+    </ContextMenu>
+    {claimable && onClaim ? <button
+      type="button"
+      onClick={(event) => { event.stopPropagation(); onClaim(); }}
+      className="absolute inset-e-1.5 top-1/2 z-10 -translate-y-1/2 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:bg-interactive-hover/60 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 group-hover/xg:opacity-100"
+    >
+      {t('sessions.sidebar.xuangene.claim')}
+    </button> : null}
+  </div>;
 };
 
 /** Why the list is empty. Only a line that names an action is clickable. */
