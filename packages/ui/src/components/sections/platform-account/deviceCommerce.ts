@@ -4,14 +4,16 @@ import type { I18nKey } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 
 const uuid = z.uuid();
+const billingCycle = z.enum(['monthly', 'yearly']);
 const units = z.string().regex(/^\d+$/);
 const provider = z.enum(['wechat', 'alipay']);
 const card = z.object({
   tierId: z.string(), tierRank: z.number().int(), productType: z.enum(['membership', 'credit_pack']),
   rule: z.object({
-    priceMinor: z.number().int().nonnegative(), billingCycle: z.enum(['monthly', 'yearly']).optional(),
+    priceMinor: z.number().int().nonnegative(), recurringPriceMinor: z.number().int().nonnegative().nullish(),
+    billingCycle: billingCycle.optional(),
     baseCredits: z.number().int().optional(), bonusCredits: z.number().int().optional(),
-    packCredits: z.number().int().optional(), validDays: z.number().int().optional(),
+    packCredits: z.number().int().optional(), validDays: z.number().int().optional(), validMonths: z.number().int().positive().optional(),
     packEligibility: z.enum(['any_user', 'active_member', 'min_tier_pro']).optional(), minTierRank: z.number().int().optional(),
   }),
   display: z.object({ name: z.string(), description: z.string(), benefits: z.array(z.string()) }),
@@ -41,13 +43,13 @@ export const readDeviceStore = (signal?: AbortSignal) => requestPlatformAccount(
 export const readDeviceTopup = (id: string, signal?: AbortSignal) => requestPlatformAccount(base + '/topups/' + encodeURIComponent(id), receipt, 'GET', undefined, signal);
 const upgrade = z.object({ oldSubscriptionId: uuid, estimatedReturnMinor: units });
 const quote = upgrade.extend({ priceMinor: units });
-export const quoteDeviceUpgrade = (versionId: string, tierId: string) => requestPlatformAccount(base + '/checkout', z.object({ quote }), 'POST',
-  JSON.stringify({ operation: 'quote', versionId, tierId }));
+export const quoteDeviceUpgrade = (versionId: string, tierId: string, autoRenew: boolean) => requestPlatformAccount(base + '/checkout', z.object({ quote }), 'POST',
+  JSON.stringify({ operation: 'quote', versionId, tierId, autoRenew }));
 export type DeviceQuote = z.infer<typeof quote>;
-const checkout = z.object({ versionId: uuid, tierId: z.string(), quantity: z.number().int().positive(), idempotencyKey: uuid, upgrade: upgrade.optional() });
+const checkout = z.object({ versionId: uuid, tierId: z.string(), quantity: z.number().int().positive(), idempotencyKey: uuid, autoRenew: z.boolean().optional(), upgrade: upgrade.optional() });
 const funding = z.object({ amountMinor: units, provider, idempotencyKey: uuid });
 const intent = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('checkout'), input: checkout, name: z.string(), priceMinor: units }),
+  z.object({ kind: z.literal('checkout'), input: checkout, name: z.string(), priceMinor: units, billingCycle: billingCycle.optional() }),
   z.object({ kind: z.literal('topup'), input: funding }),
 ]);
 export type DeviceIntent = z.infer<typeof intent>;

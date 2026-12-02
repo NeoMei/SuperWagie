@@ -248,7 +248,19 @@ The runtime mirrors these UniHub routes under `/api/platform-account/device`.
 | POST `/topups` | Creates or recovers a top-up using provider, minor-unit amount and UUID retry key. Enabled and configured WeChat Native and Alipay scan channels return merchant QR payloads. |
 | GET `/topups/:id` | Reads the original payment and its QR while pending. A successful settlement credits shared cash. Buying the selected product still requires confirmation. |
 
-Cards show the published name, description, perks, price and grant terms.
+Membership cards and checkout show the single-term charge from `priceMinor`
+and the monthly credit grant. When the catalog publishes `recurringPriceMinor`,
+both show that rate for the corresponding month or year. Enterprise cards show
+per-seat terms and confirmation totals use the selected seat count. Device
+checkout defaults to one term. Opting into automatic renewal charges the
+recurring rate immediately and on renewal. Without a separate recurring rate, the standard rate applies.
+Renewals draw from the same wallet up to the authorized price. The UniHub
+portal manages cancellation. The choice sets the wallet
+shortfall, upgrade quote and confirmed debit. Changing terms discards the
+previous quote. An uncertain debit retains its original renewal consent and
+retry key, including after restart. Credit packs are one-time
+purchases. A pack's validity comes from its published rule at selection and
+confirmation. `validMonths` counts calendar months and `validDays` counts days.
 Personal upgrades debit the full new-plan price and return the calculated
 old-plan credit to cash. A confirmed subscription or pack order can still
 be awaiting its entitlement grant. The order list shows fulfillment once the
