@@ -26,7 +26,7 @@ export const XuangeneArrivalCard: React.FC<{
     ? xuangeneTimeLabel(task.time, t)
     : t('sessions.sidebar.xuangene.arrival.waiting', { count: waitingMinutes });
   const meta = [projectName(task.directory), when].filter(Boolean).join(' · ');
-  return <div className="oc-surface-elevated w-[266px] rounded-[10px] border border-border p-[11px_12px]">
+  return <div data-xuangene-arrival="" className="oc-surface-elevated w-[266px] rounded-[10px] border border-border p-[11px_12px]">
     <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
       <Icon name="sparkling" className="h-3.5 w-3.5 shrink-0" />
       <span>{t('sessions.sidebar.xuangene.arrival.source')}</span>
