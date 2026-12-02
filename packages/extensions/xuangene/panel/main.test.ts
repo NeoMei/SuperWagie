@@ -30,7 +30,7 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[] }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -109,7 +109,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           } }) });
         } else if (path.startsWith('/task/show')) {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
-            taskId: 'tsk_pending', issueTitle: '目录测试', directory: null, project: { title: 'T5' }, context: { text: '任务正文' },
+            taskId: 'tsk_pending', issueTitle: '目录测试', directory: null, project: { title: 'T5' }, context: { text: options.context ?? '任务正文' },
           } }) });
         } else if (path === '/task/claim') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: { issueId: 'iss_model' } }) });
@@ -286,6 +286,21 @@ describe('handoff directory picker', () => {
     expect(panel.details[0].taskId).toBe('tsk_pending');
     expect(panel.details[0].body).toBe('任务正文');
     expect(panel.details[0].title).toContain('目录测试');
+  });
+
+  test('展开超长正文时按契约上限截断到 40000', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { taskDetail: true }, context: 'x'.repeat(45_000),
+    });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 8; index++) await tick();
+    const expand = [...panel.document.querySelectorAll<HTMLButtonElement>('.dlg button')]
+      .find((button) => button.textContent === '展开');
+    if (!expand) throw new Error('Missing expand button');
+    expand.click();
+    for (let index = 0; index < 6; index++) await tick();
+    expect(panel.details).toHaveLength(1);
+    expect(panel.details[0].body).toHaveLength(40_000);
   });
 
   test('旧宿主没有能力位时不渲染「展开」', async () => {

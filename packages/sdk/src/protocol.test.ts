@@ -154,6 +154,27 @@ describe('parseHostMessage', () => {
     expect(message.payload.features).toEqual({ statusControls: true });
   });
 
+  test('a ready document keeps the picker and detail features the host advertises', () => {
+    // The panel only sees what survives this parse, so the three capabilities
+    // Task 9-11 added must be part of the schema, not just the TS type.
+    const message = parseHostMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: OPENCHAMBER_SDK_API_VERSION,
+      type: 'ready',
+      payload: {
+        ...readyPayload,
+        features: { nativeDirectoryPicker: true, modelPicker: true, taskDetail: true, futureCapability: true },
+      },
+    });
+    expect(message?.type).toBe('ready');
+    if (message?.type !== 'ready') throw new Error('Expected ready snapshot');
+    expect(message.payload.features).toEqual({
+      nativeDirectoryPicker: true,
+      modelPicker: true,
+      taskDetail: true,
+    });
+  });
+
   test('accepts a null directory', () => {
     const message = parseHostMessage({
       channel: OPENCHAMBER_SDK_CHANNEL,

@@ -30,6 +30,9 @@ const FAST_MS = 2_000;
 const JOB_POLL_MS = 1_500;
 const STOP_CONFIRM_MS = 4_000;
 const CHECK_TTL_MS = 30 * 60_000;
+// Matches the host contract's cap for `open-task-detail`; anything longer is
+// dropped by the host schema, so the button would appear to do nothing.
+const DETAIL_BODY_MAX = 40_000;
 
 const css = `
 *{box-sizing:border-box}
@@ -1217,7 +1220,7 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
         void host.openTaskDetail({
           taskId: view.taskId,
           title: taskTitle(view.detail.task),
-          body: view.detail.context,
+          body: view.detail.context.slice(0, DETAIL_BODY_MAX),
         }).catch(() => {});
       }));
     }

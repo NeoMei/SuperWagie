@@ -286,6 +286,9 @@ const readyPayloadSchema = z.object({
     resultCards: z.literal(true).optional(),
     popovers: z.literal(true).optional(),
     lateGenerateResults: z.literal(true).optional(),
+    nativeDirectoryPicker: z.literal(true).optional(),
+    modelPicker: z.literal(true).optional(),
+    taskDetail: z.literal(true).optional(),
   }).optional(),
 });
 
