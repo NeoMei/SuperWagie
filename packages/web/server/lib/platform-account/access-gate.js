@@ -27,7 +27,7 @@ const isBootstrapRequest = (req) => {
   const path = pathOf(req).toLowerCase();
   if (method === 'OPTIONS' || isMobileOfficialAuthRequest(req)) return true;
   if (method === 'GET' && ['/api/platform-account', '/api/platform-account/session', '/api/platform-account/auth-methods', '/api/platform-account/start', '/api/platform-account/callback'].includes(path)) return true;
-  if (method === 'POST' && ['/api/platform-account/register', '/api/platform-account/password-login', '/api/platform-account/login', '/api/platform-account/logout'].includes(path)) return true;
+  if (method === 'POST' && ['/api/platform-account/register', '/api/platform-account/password-login', '/api/platform-account/device/poll', '/api/platform-account/login', '/api/platform-account/logout'].includes(path)) return true;
   if (method === 'PUT' && path === '/api/platform-account/account') return true;
 
   // Runtime pairing/client-token flows must remain reachable before the UniHub
@@ -75,7 +75,7 @@ const codeFor = (error) => {
 export const createPlatformAccessGate = ({
   resolveIdentity, getAccountRuntime, authorizeServiceRequest = () => false,
   isRequestOriginAllowed = () => false, isStandaloneRequestHostAllowed = () => false,
-  runtimeOnly = false, env = process.env,
+  runtimeOnly = false, protectRequestHost = runtimeOnly, env = process.env,
 }) => {
   if (!requiredCallback.safeParse(resolveIdentity).success || !requiredCallback.safeParse(getAccountRuntime).success) {
     throw new TypeError('platform access gate requires identity and account runtime resolvers');
@@ -104,7 +104,7 @@ export const createPlatformAccessGate = ({
   const authorize = async (req, res, { allowUrlToken = false } = {}) => {
     const standalone = runtimeOnly && !hasPlatformOwnerPolicy(env);
     const reading = ['GET', 'HEAD'].includes(methodOf(req));
-    if (standalone) {
+    if (protectRequestHost) {
       const origin = req.headers?.origin;
       const fetchSite = req.headers?.['sec-fetch-site'];
       const untrustedOrigin = origin !== undefined && !await isRequestOriginAllowed(req);
@@ -117,7 +117,7 @@ export const createPlatformAccessGate = ({
     }
     // The passwordless resolver can issue a cookie when given a response.
     // A write must arrive with a credential that already grants access.
-    const identity = await resolveIdentity(req, standalone && !reading ? null : res, { allowUrlToken });
+    const identity = await resolveIdentity(req, protectRequestHost && !reading ? null : res, { allowUrlToken });
     if (standalone) {
       if (identity) return { identity, actor: null, ownerPolicy: null };
       const error = new Error('runtime authentication required');
@@ -186,7 +186,7 @@ export const createPlatformAccessGate = ({
     // namespace under the same rule so /API cannot skip the user boundary.
     const apiPath = path.toLowerCase();
     try {
-      if (runtimeOnly) await requireStandaloneRequestHost(req);
+      if (protectRequestHost) await requireStandaloneRequestHost(req);
       if ((apiPath !== API_PREFIX && !apiPath.startsWith(`${API_PREFIX}/`)) || isBootstrapRequest(req) || isGrantOnlyRequest(req)) return next();
       if (methodOf(req) === 'POST' && ['/api/openchamber/agent-tool', '/api/openchamber/limit-failover', '/api/openchamber/limit-failover/settle', '/api/notifications/emit', '/api/git/repository-credential'].includes(path) && await authorizeServiceRequest(req)) return next();
       const authorization = await authorize(req, res, { allowUrlToken: true });
@@ -203,7 +203,7 @@ export const createPlatformAccessGate = ({
 
   const authorizeUpgrade = async (req, { allowUrlToken = true } = {}) => {
     try {
-      if (runtimeOnly) await requireStandaloneRequestHost(req);
+      if (protectRequestHost) await requireStandaloneRequestHost(req);
       await authorize(req, null, { allowUrlToken });
       return null;
     } catch (error) {
@@ -213,7 +213,7 @@ export const createPlatformAccessGate = ({
 
   const guardUpgrade = async (req, socket, reject, onAuthorized) => {
     try {
-      if (runtimeOnly) await requireStandaloneRequestHost(req);
+      if (protectRequestHost) await requireStandaloneRequestHost(req);
       const authorization = await authorize(req, null, { allowUrlToken: true });
       onAuthorized?.(authorization);
       if (authorization.actor) track(authorization, socket);

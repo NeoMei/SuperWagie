@@ -23,6 +23,7 @@ import { applyDevDockIdentity, applyDockBadge } from './dev-dock-identity.mjs';
 import { attachDevWindowTape } from './dev-window-tape.mjs';
 import { APP_NAME, APP_NAME_EN, UPDATES_ENABLED } from './branding.mjs';
 import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
+import { createAccountWindows } from './account-window.mjs';
 import { createOfficialSelectionIpc } from './official-selection-ipc.mjs';
 import { loadPackagedProductModelOrigin } from './product-model-distribution.mjs';
 import { createEventNotificationRegistry } from './event-notifications.mjs';
@@ -446,6 +447,10 @@ const shutdownSshSessions = async () => {
   await state.sshShutdownPromise;
 };
 
+const accountWindows = createAccountWindows({
+  BrowserWindow, session, configuredPortal: () => process.env.OPENCHAMBER_UNIHUB_API_URL,
+});
+
 const RENDERER_STORAGE_FLUSH_TIMEOUT_MS = 500;
 
 /**
@@ -457,7 +462,7 @@ const RENDERER_STORAGE_FLUSH_TIMEOUT_MS = 500;
  */
 const flushRendererStorage = async () => {
   const pages = BrowserWindow.getAllWindows()
-    .filter((window) => !window.isDestroyed())
+    .filter((window) => !window.isDestroyed() && !accountWindows.owns(window))
     .map((window) => window.webContents
       .executeJavaScript("window.dispatchEvent(new Event('openchamber:flush-persisted-state'))", true)
       .catch(() => undefined));
@@ -1980,7 +1985,7 @@ const loginRemoteAndIssueClientToken = async ({ url, password, trustDevice, requ
 };
 
 const emitToWindow = (browserWindow, event, detail) => {
-  if (!browserWindow || browserWindow.isDestroyed()) return;
+  if (!browserWindow || browserWindow.isDestroyed() || accountWindows.owns(browserWindow)) return;
   browserWindow.webContents.send('openchamber:emit', { event, detail });
 };
 
@@ -2248,7 +2253,7 @@ const extractInitialDeepLinks = () =>
   process.argv.filter((arg) => typeof arg === 'string' && arg.startsWith(`${DEEP_LINK_PROTOCOL}://`));
 
 const dispatchDomEventToWindow = (browserWindow, event, detail) => {
-  if (!browserWindow || browserWindow.isDestroyed()) return;
+  if (!browserWindow || browserWindow.isDestroyed() || accountWindows.owns(browserWindow)) return;
 
   const eventLiteral = JSON.stringify(event);
   const script = detail === undefined
@@ -2720,7 +2725,7 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
 
     if (process.platform === 'darwin' && !state.quitRequested) {
       const remainingVisible = BrowserWindow.getAllWindows().filter(
-        (window) => !window.isDestroyed() && window.isVisible() && !isBrowserPanelPopup(window),
+        (window) => !window.isDestroyed() && window.isVisible() && !isBrowserPanelPopup(window) && !accountWindows.owns(window),
       ).length;
 
       if (remainingVisible <= 1) {
@@ -5691,6 +5696,7 @@ const buildAutoHiddenMenu = (locale = 'en', shortcuts = {}) => {
 const { labels: contextMenuLabels, apply: setContextMenuLocale } = createContextMenuLabels();
 
 contextMenu({
+  shouldShowMenu: (event) => !accountWindows.owns(event.sender ? BrowserWindow.fromWebContents(event.sender) : BrowserWindow.getFocusedWindow()),
   labels: contextMenuLabels,
   prepend: createCopyLinkMenuHook({
     clipboard,
@@ -5890,6 +5896,19 @@ const officialSelectionIpc = createOfficialSelectionIpc({
 });
 
 ipcMain.handle('openchamber:invoke', async (event, command, args) => {
+  if (command === 'desktop_open_account_window' || command === 'desktop_close_account_window') {
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    if (!windowMenuShortcuts.has(parent) || !isAppShortcutFrame(event, parent, shortcutHmrOrigin)) {
+      throw new Error('Account access requires the application top frame');
+    }
+    const id = z.uuid().safeParse(args?.windowId);
+    if (!id.success) throw new Error('Invalid account window');
+    if (command === 'desktop_close_account_window') {
+      accountWindows.close(parent, id.data);
+      return true;
+    }
+    return accountWindows.open(parent, id.data, args?.url);
+  }
   if (command === 'desktop_official_select' || command === 'desktop_official_revoke' || command === 'desktop_official_selection_cancel' || command === 'desktop_creation_approval') {
     return officialSelectionIpc(event, command, args);
   }

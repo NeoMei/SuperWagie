@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { DialogTrigger } from '@/components/ui/dialog';
-import { usePlatformServices } from '@/components/auth/platformServicesContext';
+import { useAccountAvatar, useDeviceAccount } from '@/components/auth/platformServicesContext';
 import { PlatformAccountDialog } from '@/components/sections/platform-account/PlatformAccountDialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Icon } from "@/components/icon/Icon";
@@ -46,6 +46,7 @@ const UserCenterButton: React.FC = () => {
   const [profile, setProfile] = React.useState<PlatformProfile | null>(null);
   const [avatarUrl, setAvatarUrl] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
+  const device = useDeviceAccount();
   const signedIn = session?.status === 'signed-in';
   const signedInUserId = signedIn ? session.user.id : null;
   const refresh = React.useCallback(async () => {
@@ -76,7 +77,7 @@ const UserCenterButton: React.FC = () => {
   React.useEffect(() => {
     setProfile(null);
     setAvatarUrl(null);
-    if (!signedInUserId) return;
+    if (!signedInUserId || device) return;
 
     let cancelled = false;
     let objectUrl: string | null = null;
@@ -100,9 +101,9 @@ const UserCenterButton: React.FC = () => {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [signedInUserId, open]);
+  }, [signedInUserId, open, device]);
 
-  const initials = signedIn ? getInitials(profile?.displayName || session.user.name || session.user.email) : null;
+  const initials = signedIn ? getInitials((!device && profile?.displayName) || session.user.name || session.user.email) : null;
   const label = t('sessions.sidebar.footer.accountMenu.userCenter');
 
   return (
@@ -112,7 +113,7 @@ const UserCenterButton: React.FC = () => {
           <DialogTrigger asChild>
             <Button variant="ghost" size="sm" aria-label={label} aria-pressed={open} className={cn(footerButtonClassName, 'rounded-full')}>
               <span className="oc-tile-inset inline-flex size-6 items-center justify-center rounded-full typography-micro">
-                {avatarUrl ? <img src={avatarUrl} alt="" className="size-full rounded-full object-cover" /> : initials ?? <Icon name="user-3" className="size-4" />}
+                {!device && avatarUrl ? <img src={avatarUrl} alt="" className="size-full rounded-full object-cover" /> : initials ?? <Icon name="user-3" className="size-4" />}
               </span>
             </Button>
           </DialogTrigger>
@@ -132,7 +133,7 @@ export function SidebarFooter({
   showUpdateButton = true,
 }: Props): React.ReactNode {
   const { t } = useI18n();
-  const platformServicesEnabled = usePlatformServices();
+  const showAccountAvatar = useAccountAvatar();
   const isUsageOpen = useUIStore((state) => state.isUsageStatsPageOpen);
   // On a remote host the button updates this app, not the server it shows.
   const isDesktopRemote = useDesktopRemoteHostActive();
@@ -162,7 +163,7 @@ export function SidebarFooter({
     <div className="flex shrink-0 items-center justify-start gap-1 px-2.5 py-2">
       {showRuntimeButtons ? (
         <>
-          {platformServicesEnabled ? <UserCenterButton /> : null}
+          {showAccountAvatar ? <UserCenterButton /> : null}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant="ghost" size="sm" onClick={onOpenSettings} className={footerButtonClassName} aria-label={t('sessions.sidebar.footer.actions.settings')}>

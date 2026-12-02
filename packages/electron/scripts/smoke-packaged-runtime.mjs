@@ -130,12 +130,22 @@ try {
   checkpoint('packaged identity mode');
   const identity = await rendererFetch('/api/platform-account/session');
   assert.equal(identity.status, 200);
-  const { status } = await identity.json();
+  const { status, deviceAccount } = await identity.json();
   receipt.platformIdentityMode = status;
   if (status === 'disabled') {
     assert.equal((await fetch(`http://127.0.0.1:${port}/api/info`, { headers: { Authorization: 'Bearer invalid-device-fixture' } })).status, 401);
     assert.equal((await rendererFetch('/api/platform-account/commerce')).status, 410);
     assert.deepEqual(fixture.counts(), { authorizations: 0, tokens: 0, authenticatedReads: 0, rejected: 0 });
+  } else if (deviceAccount) {
+    assert.equal(status, 'signed-out');
+    assert.equal((await rendererFetch('/api/info')).status, 401);
+    const start = await rendererFetch('/api/platform-account/login', { method: 'POST', body: JSON.stringify({ intent: 'login' }) });
+    assert.equal(start.status, 200);
+    fixture.approveDevice((await start.json()).userCode);
+    await until(async () => {
+      const poll = await rendererFetch('/api/platform-account/device/poll', { method: 'POST' });
+      return poll.ok && (await poll.json()).status === 'signed-in';
+    });
   } else {
     assert.equal(status, 'signed-out');
     assert.equal((await rendererFetch('/api/info')).status, 401);

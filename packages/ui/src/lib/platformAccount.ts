@@ -7,6 +7,7 @@ const signedInSchema = z.object({
   user: z.object({ id: z.string(), name: z.string(), email: z.string() }),
   accounts: z.array(z.object({ id: z.string(), kind: z.enum(['personal', 'team']), name: z.string(), role: z.string() })),
   accountId: z.string().nullable(), expiresAt: z.string(),
+  deviceAccount: z.literal(true).optional(),
   productCreditWallet: z.literal(true).optional(),
   membership: z.array(z.object({ id: z.string(), product_id: z.string(), status: z.string(), paid_through: z.string(), offer: z.object({ name: z.string(), id: z.string().optional(), rank: z.number().int().nonnegative().optional(), period: z.string().optional(), price: z.string().regex(/^(0|[1-9]\d*)$/).optional(), monthly_credit: z.string().regex(/^(0|[1-9]\d*)$/).optional() }) })),
   credits: z.object({ available: z.string().regex(/^\d+$/), reserved: z.string().regex(/^\d+$/), activeMembership: z.boolean().optional(), membershipPaidThrough: z.string().optional(), batches: z.array(z.object({ id: z.string(), kind: z.enum(['subscription', 'addon', 'other']), sourceScope: z.enum(['product', 'shared']), productId: z.literal('superwagie').optional(), available: z.string().regex(/^\d+$/), reserved: z.string().regex(/^\d+$/), startsAt: z.string(), expiresAt: z.string(), frozen: z.boolean() })).optional() }),
@@ -14,21 +15,24 @@ const signedInSchema = z.object({
   modelRecoveryAvailable: z.boolean().optional(),
   modelUnavailableReason: z.string().optional(),
 });
-const stateSchema = z.discriminatedUnion('status', [signedInSchema, z.object({ status: z.enum(['unsupported', 'unconfigured', 'signed-out', 'expired']) })]);
+const stateSchema = z.discriminatedUnion('status', [signedInSchema, z.object({ status: z.enum(['unsupported', 'unconfigured', 'signed-out', 'expired']), deviceAccount: z.literal(true).optional() })]);
 export type PlatformAccountState = z.infer<typeof stateSchema>;
+const signedInIdentitySchema = signedInSchema.pick({ status: true, user: true, expiresAt: true, deviceAccount: true });
 const identitySessionSchema = z.discriminatedUnion('status', [
-  signedInSchema.pick({ status: true, user: true, expiresAt: true }),
+  signedInIdentitySchema,
   z.object({ status: z.literal('disabled') }),
-  z.object({ status: z.enum(['unsupported', 'unconfigured', 'signed-out', 'expired']) }),
+  z.object({ status: z.enum(['unsupported', 'unconfigured', 'signed-out', 'expired']), deviceAccount: z.literal(true).optional() }),
 ]);
 export type PlatformIdentitySession = z.infer<typeof identitySessionSchema>;
 type PlatformAccountStateListener = (state: PlatformIdentitySession, runtimeKey: string) => void;
+let retiredModelsRuntime: (() => boolean) | undefined;
 const stateListeners = new Set<PlatformAccountStateListener>();
 export const subscribePlatformAccountState = (listener: PlatformAccountStateListener): (() => void) => {
   stateListeners.add(listener);
   return () => { stateListeners.delete(listener); };
 };
 export const notifyPlatformAccountState = (state: PlatformIdentitySession, runtimeKey: string): void => {
+  if (runtimeKey === getRuntimeKey() && state.status !== 'disabled' && state.deviceAccount) retiredModelsRuntime = captureRuntimeInstance();
   for (const listener of stateListeners) listener(state, runtimeKey);
 };
 const passwordIssueSchema = z.enum(['too_short', 'too_long', 'too_many_bytes', 'control_character', 'special_character_required', 'repeated_character', 'letter_case_and_digit_required']);
@@ -38,6 +42,7 @@ export class PlatformAccountError extends Error {
 }
 export const requestPlatformAccount = async <T>(path: string, schema: z.ZodType<T>, method: 'GET' | 'POST' | 'PUT' | 'PATCH' = 'GET', body?: string, signal?: AbortSignal): Promise<T> => {
   const runtimeKey = getRuntimeKey();
+  const currentRuntime = captureRuntimeInstance();
   let response: Response;
   try {
     response = await runtimeFetch(path, {
@@ -51,7 +56,7 @@ export const requestPlatformAccount = async <T>(path: string, schema: z.ZodType<
   catch { throw new PlatformAccountError('platform_response_invalid'); }
   if (!response.ok) {
     const error = z.object({ error: z.string(), interaction: z.object({ kind: z.string() }).optional(), password_issues: z.array(passwordIssueSchema).max(8).catch([]), retry_after: z.number().int().positive().max(86400).optional().catch(undefined) }).safeParse(raw);
-    if (error.success && error.data.error === 'platform_session_expired') notifyPlatformAccountState({ status: 'expired' }, runtimeKey);
+    if (error.success && error.data.error === 'platform_session_expired' && currentRuntime() && !signal?.aborted) notifyPlatformAccountState({ status: 'expired' }, runtimeKey);
     throw new PlatformAccountError(error.success ? error.data.error : 'platform_unavailable', error.success ? error.data.interaction?.kind : undefined, response.status, error.success && error.data.error === 'invalid_password' ? error.data.password_issues : [], error.success && error.data.error === 'rate_limited' ? error.data.retry_after : undefined);
   }
   const parsed = schema.safeParse(raw);
@@ -59,19 +64,37 @@ export const requestPlatformAccount = async <T>(path: string, schema: z.ZodType<
   return parsed.data;
 };
 export const readPlatformAccount = () => requestPlatformAccount('/api/platform-account', stateSchema);
-let standaloneRuntime: (() => boolean) | undefined;
 
 export const readPlatformIdentitySession = async (signal?: AbortSignal) => {
   const isCurrent = captureRuntimeInstance();
   const state = await requestPlatformAccount('/api/platform-account/session', identitySessionSchema, 'GET', undefined, signal);
-  if (isCurrent() && !signal?.aborted) standaloneRuntime = state.status === 'disabled' ? isCurrent : undefined;
+  if (isCurrent() && !signal?.aborted) retiredModelsRuntime = state.status === 'disabled' || state.deviceAccount ? isCurrent : undefined;
   return state;
 };
 
 export const isRetiredPlatformProvider = (id?: string | null): boolean =>
   (id === 'unihub' || id === 'llmrouter' || id?.startsWith('superwagie-account-') === true)
-  && standaloneRuntime?.() === true;
+  && retiredModelsRuntime?.() === true;
 export const loginPlatformAccount = () => requestPlatformAccount('/api/platform-account/login', z.object({ authorizationUrl: z.string().url() }), 'POST');
+const deviceChallengeSchema = z.object({
+  authorizationUrl: z.url({ protocol: /^https?$/ }).refine((value) => {
+    const url = new URL(value);
+    return !url.username && !url.password
+      && /^\/device\/verify\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(url.pathname);
+  }),
+  userCode: z.string().trim().min(1).max(128),
+  interval: z.number().int().positive().max(2_147_483),
+  expiresIn: z.number().int().positive().max(2_147_483),
+});
+const devicePollSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('pending') }),
+  signedInIdentitySchema.extend({ deviceAccount: z.literal(true) }),
+]);
+export const startDeviceAccountLogin = (intent: 'login' | 'register', signal: AbortSignal) =>
+  requestPlatformAccount('/api/platform-account/login', deviceChallengeSchema, 'POST', JSON.stringify({ intent }), signal);
+export const pollDeviceAccountLogin = (signal: AbortSignal) =>
+  requestPlatformAccount('/api/platform-account/device/poll', devicePollSchema, 'POST', undefined, signal);
+
 export const selectPlatformAccount = async (accountId: string) => {
   const runtimeKey = getRuntimeKey();
   const state = await requestPlatformAccount('/api/platform-account/account', stateSchema, 'PUT', JSON.stringify({ accountId }));
@@ -89,6 +112,7 @@ const authMethodsSchema = z.object({
   passwordLogin: z.boolean(),
   registration: z.boolean(),
   browserLogin: z.boolean(),
+  deviceLogin: z.boolean().optional(),
   passwordRecoveryUrl: z.string().url().nullable().optional(),
 });
 export const readPlatformAuthMethods = () => requestPlatformAccount('/api/platform-account/auth-methods', authMethodsSchema);

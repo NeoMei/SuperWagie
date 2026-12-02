@@ -8,12 +8,20 @@ authorization owns access enforcement independently of these React gates.
 
 ## Invariants
 
-- An authenticated runtime that explicitly reports `disabled` mounts the
+- Outside Electron, an authenticated runtime that explicitly reports `disabled` mounts the
   workspace through the usual bootstrap without a product login. Platform
   account, billing and model setup controls stay hidden. A transient identity
   read failure keeps the active standalone workspace available. An unsupported,
   broken or unreachable service response cannot select standalone mode.
 
+- Electron requires product sign-in at startup and on host switches. A disabled
+  account service on the selected host shows the configuration error and host
+  switcher. The desktop main window and Mini Chat share this gate.
+- Hosted mobile follows the server's `deviceAccount` marker through sign-in,
+  expiry and logout. A signed-in device identity enables the account avatar.
+  Managed model services require a legacy managed identity. Signed-out and
+  expired device identities keep their mode when the backend sends a bare
+  logout or expiry event. A runtime switch clears the previous mode.
 - With legacy platform services enabled, managed web, Electron main and Electron Mini Chat defer workspace bootstrap
   until UniHub reports a signed-in identity. The identity check reads no wallets,
   subscriptions or model credits.
