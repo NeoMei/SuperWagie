@@ -25,6 +25,7 @@ export function registerDeviceAccountRoutes(app, {
       if (error instanceof PlatformAccountError) {
         const body = { error: error.code };
         if (error.code === 'invalid_password' && error.passwordIssues?.length) body.password_issues = error.passwordIssues;
+        if (error.code === 'invalid_password' && error.codeVerified) body.codeVerified = true;
         if (error.code === 'rate_limited' && error.retryAfter !== undefined) body.retry_after = error.retryAfter;
         return res.status(error.status).json(body);
       }
@@ -39,10 +40,11 @@ export function registerDeviceAccountRoutes(app, {
     }
     res.json(session);
   }));
-  app.get(prefix + '/auth-methods', route((_identity, _req, res) => res.json({
-    passwordLogin: true, registration: true, browserLogin: false,
-  })));
+  app.get(prefix + '/auth-methods', route(async (identity, _req, res) => res.json(await runtime.authMethods(identity))));
   app.post(prefix + '/password-login', body, route(async (identity, req, res) => res.json(await runtime.passwordLogin(identity, req.body))));
+  app.post(prefix + '/device/code/send', body, route(async (identity, req, res) => res.json(await runtime.sendVerificationCode(identity, req.body))));
+  app.post(prefix + '/device/code/resend', body, route(async (identity, req, res) => res.json(await runtime.resendVerificationCode(identity, req.body))));
+  app.post(prefix + '/device/code/verify', body, route(async (identity, req, res) => res.json(await runtime.verifyVerificationCode(identity, req.body))));
   app.post(prefix + '/device/authorize', body, route(async (identity, req, res) => res.json(await runtime.authorize(identity, req.body))));
   app.post(prefix + '/device/mfa', body, route(async (identity, req, res) => res.json(await runtime.completeMfa(identity, req.body))));
   app.post(prefix + '/register', body, route(async (identity, req, res) => {

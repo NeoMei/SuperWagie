@@ -437,4 +437,141 @@ describe('UniHub device runtime', () => {
       registrationId: 'registration-unknown', status: 'UNKNOWN', loginRequired: false, retryAfter: 2,
     });
   });
+
+  it('discovers UniHub auth methods, logs in with email or mixed-case username, and completes email-code registration with password retry', async () => {
+    const methodsPayload = {
+      signIn: {
+        methods: [
+          { identifier: 'email', password: true, verificationCode: true },
+          { identifier: 'username', password: true, verificationCode: false },
+        ],
+      },
+      signUp: { enabled: true, identifiers: ['email'], password: true, verify: true },
+      forgotPassword: { email: true, phone: false, url: env.OPENCHAMBER_UNIHUB_API_URL + '/forgot-password' },
+      passwordPolicy: {
+        minLength: 10, maxLength: 128, characterTypesMin: 2,
+        rejectSequences: true, rejectPwned: true, rejectUserInfo: true, asciiPrintableOnly: true,
+      },
+    };
+    const originalAuthority = authority;
+    let verifyAttempt = 0;
+    authority = async (url, init) => {
+      if (url.pathname === '/api/device/native/methods') {
+        expect(url.searchParams.get('appId')).toBe(env.OPENCHAMBER_UNIHUB_APP_ID);
+        return Response.json(methodsPayload);
+      }
+      if (url.pathname === '/api/device/native/code/send') {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, search: url.search, body, authorization: init.headers.Authorization });
+        return Response.json({
+          status: 'verification_required',
+          verificationId: 'verify-email-1',
+          intent: body.intent,
+          identifierType: body.identifierType,
+          identifier: body.identifier,
+          requirePassword: body.intent === 'register',
+          resendAfter: 60,
+        });
+      }
+      if (url.pathname === '/api/device/native/code/resend') {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, search: url.search, body, authorization: init.headers.Authorization });
+        return Response.json({
+          status: 'verification_required',
+          verificationId: body.verificationId,
+          intent: 'register',
+          identifierType: 'email',
+          identifier: 'alice@example.com',
+          requirePassword: true,
+          resendAfter: 60,
+        });
+      }
+      if (url.pathname === '/api/device/native/code/verify') {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, search: url.search, body, authorization: init.headers.Authorization });
+        verifyAttempt += 1;
+        if (verifyAttempt === 1) {
+          return Response.json({
+            error: 'invalid_password',
+            password_issues: ['pwned', 'sequential_character'],
+            codeVerified: true,
+          }, { status: 422 });
+        }
+        return Response.json({ status: 'issued', ...grant });
+      }
+      return originalAuthority(url, init);
+    };
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime, resolveIdentity: async () => owner, isRequestOriginAllowed: async () => true,
+    });
+
+    // 1. Auth methods expose UniHub capabilities, recovery URL, and password policy
+    const methodsRes = await request(app).get('/api/platform-account/auth-methods').expect(200);
+    expect(methodsRes.body).toEqual({
+      passwordLogin: true,
+      registration: true,
+      browserLogin: false,
+      passwordRecoveryUrl: env.OPENCHAMBER_UNIHUB_API_URL + '/forgot-password',
+      signInMethods: methodsPayload.signIn.methods,
+      signUp: methodsPayload.signUp,
+      passwordPolicy: methodsPayload.passwordPolicy,
+    });
+
+    // 2. Email password login succeeds and normalizes email to lowercase
+    await request(app).post('/api/platform-account/password-login')
+      .send({ identifierType: 'email', identifier: 'Alice@Example.com', password: 'StrongPassword9!' })
+      .expect(200)
+      .expect(res => expect(res.body).toMatchObject({ status: 'signed-in', deviceAccount: true }));
+    expect(nativeCalls[0].body).toEqual({
+      appId: env.OPENCHAMBER_UNIHUB_APP_ID,
+      identifierType: 'email',
+      identifier: 'alice@example.com',
+      password: 'StrongPassword9!',
+    });
+
+    // 3. Mixed-case username login succeeds
+    await request(app).post('/api/platform-account/password-login')
+      .send({ identifierType: 'username', identifier: 'NeoMei', password: 'StrongPassword9!' })
+      .expect(200);
+    expect(nativeCalls[1].body).toEqual({
+      appId: env.OPENCHAMBER_UNIHUB_APP_ID,
+      identifierType: 'username',
+      identifier: 'NeoMei',
+      password: 'StrongPassword9!',
+    });
+
+    // 4. Email verification-code registration + resend + password retry after codeVerified
+    await request(app).post('/api/platform-account/logout').expect(200);
+    revoked = false;
+    const sent = await request(app).post('/api/platform-account/device/code/send')
+      .send({ intent: 'register', identifierType: 'email', identifier: 'Alice@Example.com' })
+      .expect(200);
+    expect(sent.body).toMatchObject({
+      status: 'verification_required',
+      verificationId: 'verify-email-1',
+      identifier: 'alice@example.com',
+      requirePassword: true,
+    });
+
+    await request(app).post('/api/platform-account/device/code/resend')
+      .send({ verificationId: 'verify-email-1' })
+      .expect(200);
+
+    const weak = await request(app).post('/api/platform-account/device/code/verify')
+      .send({ verificationId: 'verify-email-1', code: '123456', password: 'pwned-12345' })
+      .expect(422);
+    expect(weak.body).toEqual({
+      error: 'invalid_password',
+      password_issues: ['pwned', 'sequential_character'],
+      codeVerified: true,
+    });
+
+    await request(app).post('/api/platform-account/device/code/verify')
+      .send({ verificationId: 'verify-email-1', password: 'X9$mK7!vQ2' })
+      .expect(200)
+      .expect(res => expect(res.body).toMatchObject({ status: 'signed-in', deviceAccount: true }));
+  });
 });
