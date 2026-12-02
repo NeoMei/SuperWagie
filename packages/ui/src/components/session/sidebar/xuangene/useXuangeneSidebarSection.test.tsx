@@ -3,7 +3,8 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import type { InstalledGuest } from '@/lib/guests/types';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import * as runtimeSwitch from '@/lib/runtime-switch';
+import { getRuntimeKey, type RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
 import { useGuestsStore } from '@/lib/guests/store';
 import { getXuangeneTasks, resetXuangeneTaskFeed, subscribeXuangeneTasks } from '@/lib/guests/xuangene/taskFeed';
 import { installHookTestDom } from '../test-utils/testDom';
@@ -12,6 +13,21 @@ import type { XgSidebarSection } from './xuangeneSidebarModel';
 
 let statusCalls = 0;
 let taskCalls = 0;
+let taskGate: Promise<void> | null = null;
+let openTaskGate: (() => void) | null = null;
+
+const holdTaskRead = (): void => {
+  taskGate = new Promise((resolve) => {
+    openTaskGate = resolve;
+  });
+};
+
+const releaseTaskRead = (): void => {
+  const open = openTaskGate;
+  openTaskGate = null;
+  taskGate = null;
+  open?.();
+};
 
 // The gate tests use the feed's default deps; this keeps the real HTTP layer
 // out and counts what the feed actually asked for.
@@ -22,6 +38,8 @@ mock.module('@/lib/guests/service', () => ({
   },
   proxyGuestServiceRequest: async () => {
     taskCalls += 1;
+    const held = taskGate;
+    if (held) await held;
     return {
       ok: true,
       result: {
@@ -34,6 +52,31 @@ mock.module('@/lib/guests/service', () => ({
     };
   },
 }));
+
+// Keep the runtime subscription observable: a feed that forgets to unsubscribe
+// leaves a handler behind and keeps receiving events after unmount.
+const runtimeHandlers = new Set<(detail: RuntimeEndpointChangedDetail) => void>();
+
+mock.module('@/lib/runtime-switch', () => ({
+  ...runtimeSwitch,
+  subscribeRuntimeEndpointChanged: (handler: (detail: RuntimeEndpointChangedDetail) => void) => {
+    runtimeHandlers.add(handler);
+    return () => {
+      runtimeHandlers.delete(handler);
+    };
+  },
+}));
+
+const fireRuntimeChange = (detail: RuntimeEndpointChangedDetail): void => {
+  for (const handler of [...runtimeHandlers]) handler(detail);
+};
+
+const switchingRuntime = (): RuntimeEndpointChangedDetail => ({
+  apiBaseUrl: 'http://new.test',
+  previousApiBaseUrl: 'http://old.test',
+  runtimeKey: 'url:new.test',
+  previousRuntimeKey: 'url:old.test',
+});
 
 const guest: InstalledGuest = {
   id: 'openchamber-builtin-xuangene',
@@ -128,15 +171,19 @@ const resetGuest = (): void => {
 beforeEach(() => {
   resetXuangeneTaskFeed();
   resetGuest();
+  releaseTaskRead();
   statusCalls = 0;
   taskCalls = 0;
+  runtimeHandlers.clear();
 });
 
 afterEach(() => {
   resetXuangeneTaskFeed();
   resetGuest();
+  releaseTaskRead();
   statusCalls = 0;
   taskCalls = 0;
+  runtimeHandlers.clear();
 });
 
 describe('useXuangeneSidebarSection', () => {
@@ -224,5 +271,45 @@ describe('useXuangeneSidebarSection', () => {
       await probe.close();
       feed.stop();
     }
+  });
+
+  test('a runtime switch clears the section before the new read lands', async () => {
+    installGuest();
+    const probe = await mountProbe();
+    try {
+      await flush();
+      expect(probe.seen()?.kind).toBe('groups');
+
+      holdTaskRead();
+      await act(async () => {
+        fireRuntimeChange(switchingRuntime());
+        await flush();
+      });
+      expect(probe.seen()).toBe(null);
+
+      releaseTaskRead();
+      await act(async () => {
+        await flush();
+      });
+      expect(probe.seen()?.kind).toBe('groups');
+    } finally {
+      releaseTaskRead();
+      await probe.close();
+    }
+  });
+
+  test('unmounting unsubscribes the runtime listener', async () => {
+    installGuest();
+    const probe = await mountProbe();
+    await flush();
+    expect(runtimeHandlers.size).toBe(1);
+
+    await probe.close();
+    expect(runtimeHandlers.size).toBe(0);
+
+    const settled = statusCalls;
+    fireRuntimeChange(switchingRuntime());
+    await flush();
+    expect(statusCalls).toBe(settled);
   });
 });

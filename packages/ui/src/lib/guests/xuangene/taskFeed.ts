@@ -2,8 +2,9 @@ import {
   XUANGENE_GUEST_ID, newArrivals, parseXuangeneTasks, xuangeneTickPlan,
   type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
 } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
+import { isSameRuntimeEndpoint } from '@/apps/runtimeEndpointReset';
 import { loadGuestServiceStatus, proxyGuestServiceRequest } from '@/lib/guests/service';
-import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { subscribeRuntimeEndpointChanged, type RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
 
 export type XgTasksSnapshot = {
   /** What the sidebar renders; null while no list has been read yet. */
@@ -26,7 +27,7 @@ type FeedDeps = {
   /** Calls the listener when the window becomes visible again. */
   onVisible: (listener: () => void) => () => void;
   /** Calls the listener when the app switches to another runtime. */
-  runtimeChanges: (listener: () => void) => () => void;
+  runtimeChanges: (listener: (detail: RuntimeEndpointChangedDetail) => void) => () => void;
 };
 
 const VISIBLE_INTERVAL_MS = 30_000;
@@ -51,7 +52,7 @@ const defaultFeedDeps: FeedDeps = {
     document.addEventListener('visibilitychange', handler);
     return () => document.removeEventListener('visibilitychange', handler);
   },
-  runtimeChanges: (listener) => subscribeRuntimeEndpointChanged(() => listener()),
+  runtimeChanges: (listener) => subscribeRuntimeEndpointChanged(listener),
 };
 
 let snapshot: XgTasksSnapshot = { section: null, pending: 0, revision: 0 };
@@ -68,8 +69,7 @@ let runtimeOff: (() => void) | null = null;
 
 export const getXuangeneTasks = (): XgTasksSnapshot => snapshot;
 
-const publish = (section: XgSidebarSection, pending: number): void => {
-  snapshot = { section, pending, revision: snapshot.revision + 1 };
+const notify = (): void => {
   for (const listener of [...listeners]) {
     try {
       listener();
@@ -78,6 +78,11 @@ const publish = (section: XgSidebarSection, pending: number): void => {
       console.error('Xuangene task feed listener failed', error);
     }
   }
+};
+
+const publish = (section: XgSidebarSection, pending: number): void => {
+  snapshot = { section, pending, revision: snapshot.revision + 1 };
+  notify();
 };
 
 const applyMessage = (messageId: XgSidebarMessageId): void => {
@@ -168,6 +173,9 @@ const clearFeedState = (): void => {
   baselined = false;
   arrivals = [];
   lastBody = null;
+  // The empty snapshot is a real update: a mounted sidebar must stop drawing
+  // the previous runtime's tasks while the new read is in flight.
+  notify();
 };
 
 const teardownSubscriptions = (): void => {
@@ -195,9 +203,10 @@ const beginRun = (deps: FeedDeps): void => {
     void tick(deps, runGeneration);
   });
   // Tasks and the baseline belong to the previous machine: drop both and read
-  // the new runtime at once, so its first list is only a baseline.
-  runtimeOff = deps.runtimeChanges(() => {
-    if (!active || runGeneration !== generation) return;
+  // the new runtime at once, so its first list is only a baseline. A credential
+  // refresh for the same endpoint is not a switch and must keep the baseline.
+  runtimeOff = deps.runtimeChanges((detail) => {
+    if (!active || runGeneration !== generation || isSameRuntimeEndpoint(detail)) return;
     clearFeedState();
     if (timer !== null) {
       timer();

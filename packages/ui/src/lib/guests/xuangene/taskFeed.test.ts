@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import type { HostRequestErrorCode, ServiceStatus } from '@openchamber/sdk';
+import type { RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
 import type { GuestRequestProxyResult } from '@/lib/guests/oauth';
 
 import {
@@ -26,7 +27,7 @@ type FakeFeed = {
   schedule: (callback: () => void, delay: number) => () => void;
   isHidden: () => boolean;
   onVisible: (listener: () => void) => () => void;
-  runtimeChanges: (listener: () => void) => () => void;
+  runtimeChanges: (listener: (detail: RuntimeEndpointChangedDetail) => void) => () => void;
   setStatus: (status: ServiceStatus) => void;
   setTasks: (buckets: Buckets) => void;
   failTasks: () => void;
@@ -36,7 +37,7 @@ type FakeFeed = {
   holdTasks: () => void;
   releaseTasks: () => void;
   fireVisible: () => void;
-  fireRuntimeChange: () => void;
+  fireRuntimeChange: (detail: RuntimeEndpointChangedDetail) => void;
   taskReads: () => number;
   delays: () => number[];
   scheduled: () => number;
@@ -59,6 +60,20 @@ const envelope = (buckets: Buckets): string => JSON.stringify({
   payload: { daemon: { status: 'online' }, ...buckets },
 });
 
+const switchingFrom = (from: string, to: string): RuntimeEndpointChangedDetail => ({
+  apiBaseUrl: `http://${to}.test`,
+  previousApiBaseUrl: `http://${from}.test`,
+  runtimeKey: `url:${to}.test`,
+  previousRuntimeKey: `url:${from}.test`,
+});
+
+const sameEndpoint = (key: string): RuntimeEndpointChangedDetail => ({
+  apiBaseUrl: `http://${key}.test`,
+  previousApiBaseUrl: `http://${key}.test`,
+  runtimeKey: `url:${key}.test`,
+  previousRuntimeKey: `url:${key}.test`,
+});
+
 const createFakeFeed = (): FakeFeed => {
   let status: ServiceStatus = 'ready';
   let tasksBody = envelope({});
@@ -71,7 +86,7 @@ const createFakeFeed = (): FakeFeed => {
   const jobs = new Map<number, () => void>();
   const delays: number[] = [];
   const visibleListeners = new Set<() => void>();
-  const runtimeListeners = new Set<() => void>();
+  const runtimeListeners = new Set<(detail: RuntimeEndpointChangedDetail) => void>();
 
   return {
     readStatus: async (): Promise<StatusAnswer> => ({ ok: true, result: { status } }),
@@ -138,8 +153,8 @@ const createFakeFeed = (): FakeFeed => {
     fireVisible: () => {
       for (const listener of [...visibleListeners]) listener();
     },
-    fireRuntimeChange: () => {
-      for (const listener of [...runtimeListeners]) listener();
+    fireRuntimeChange: (detail) => {
+      for (const listener of [...runtimeListeners]) listener(detail);
     },
     taskReads: () => reads,
     delays: () => delays,
@@ -370,7 +385,7 @@ describe('xuangene task feed', () => {
     expect(getXuangeneTasks().pending).toBe(1);
 
     fake.setTasks({ pending: [rawTask('new-one'), rawTask('new-two')] });
-    fake.fireRuntimeChange();
+    fake.fireRuntimeChange(switchingFrom('old', 'new'));
     await flush();
 
     expect(getXuangeneTasks().section?.kind).toBe('groups');
@@ -387,11 +402,53 @@ describe('xuangene task feed', () => {
     expect(getXuangeneTasks().pending).toBe(1);
 
     fake.failTasks();
-    fake.fireRuntimeChange();
+    fake.fireRuntimeChange(switchingFrom('old', 'new'));
     await flush();
 
     expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'unreachable' });
     expect(getXuangeneTasks().pending).toBe(0);
+    unsubscribe();
+  });
+
+  test('a same-runtime event keeps the baseline and does not re-read', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('a')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    takeXuangeneArrivals();
+    const reads = fake.taskReads();
+
+    fake.fireRuntimeChange(sameEndpoint('x'));
+    await flush();
+    expect(fake.taskReads()).toBe(reads);
+    expect(getXuangeneTasks().pending).toBe(1);
+
+    fake.setTasks({ pending: [rawTask('a'), rawTask('b')] });
+    await fake.runNext();
+    expect(takeXuangeneArrivals().map((task) => task.taskId)).toEqual(['b']);
+    unsubscribe();
+  });
+
+  test('clearing on a runtime switch notifies the subscribers before the read lands', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('old')] });
+    let notifications = 0;
+    const unsubscribe = subscribeXuangeneTasks(() => { notifications += 1; }, fake);
+    await flush();
+    const before = notifications;
+
+    fake.setTasks({ pending: [rawTask('new')] });
+    fake.holdTasks();
+    fake.fireRuntimeChange(switchingFrom('old', 'new'));
+    await flush();
+
+    expect(notifications).toBe(before + 1);
+    expect(getXuangeneTasks().section).toBe(null);
+    expect(getXuangeneTasks().pending).toBe(0);
+
+    fake.releaseTasks();
+    await flush();
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
     unsubscribe();
   });
 
