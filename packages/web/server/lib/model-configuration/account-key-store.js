@@ -17,12 +17,12 @@ const recordSchema = z.object({
   stage: z.enum(['issue', 'configure', 'test']), errorCode: id.nullable(),
   key: z.object({ id, last4: z.string().length(4), createdAt: date, expiresAt: date.nullable() }).strict().nullable(),
   secretRef: id.nullable(), keyFingerprint: z.string().regex(/^[a-f0-9]{64}$/).nullable(), baseUrl: z.string().url(),
-  providerId: id, connectionId: id, modelId: id,
+  providerId: id, connectionId: id, modelId: id.nullable(),
   modelScope: z.enum(['selected', 'llmrouter_available']).default('selected'),
   fundingMode: fundingModeSchema.default('prepaid_cash'),
   pricingSource: nativePricingSourceSchema.optional(), credentialVersion: z.number().int().positive().optional(),
   // Bounded catalog snapshots support configuration recovery, not authorization.
-  models: z.array(z.object({ id, name: id }).strict()).min(1).max(1000),
+  models: z.array(z.object({ id, name: id }).strict()).max(1000),
   chatModels: z.array(accountModelSchema).min(1).max(1000).optional(),
   previousChatModels: z.array(accountModelSchema).min(1).max(1000).optional(),
   purposeModels: z.array(z.object({ purpose: z.enum(PURPOSE_IDS), modelId: id.nullable(), parameters: z.object({ dimensions: z.number().int().min(1).max(65536).optional(), voice: id.optional(), language: id.optional(), speechOperation: z.literal('bailian.audio.speech.create').optional() }).strict(), errorCode: id.nullable() }).strict()).max(PURPOSE_IDS.length).default([]),
@@ -30,7 +30,8 @@ const recordSchema = z.object({
   tests: z.array(z.object({ id, purpose: z.enum(PURPOSE_IDS), modelId: z.string().min(1).max(256).nullable(), status: z.enum(['queued', 'testing', 'verified', 'failed', 'unknown', 'skipped']), testedAt: date.nullable(), errorCode: id.nullable(), applied: z.boolean().default(false), applicationError: z.object({ status: z.enum(['failed', 'unknown']), errorCode: id }).strict().optional() }).strict().refine((row) => !row.applicationError || row.status === 'verified' && !row.applied)).max(PURPOSE_IDS.length + 1).default([]),
   test: z.object({ status: z.enum(['verified', 'failed', 'unknown']), testedAt: date.nullable(), errorCode: id.nullable() }).strict().nullable(),
   createdAt: date, updatedAt: date,
-}).strict().refine((record) => record.modelScope !== 'llmrouter_available' || record.pricingSource === (record.fundingMode === 'credits' ? 'llmrouter_native_credit' : 'llmrouter_native') && record.credentialVersion !== undefined);
+}).strict().refine((record) => (record.stage !== 'test' || (record.modelId !== null && record.models.length > 0))
+  && (record.modelScope !== 'llmrouter_available' || record.pricingSource === (record.fundingMode === 'credits' ? 'llmrouter_native_credit' : 'llmrouter_native') && record.credentialVersion !== undefined));
 const fail = (code, status = 500) => { throw new ModelConfigurationError(code, status); };
 
 /** Durable private receipts. Secret values remain in the bootstrap secret store. */

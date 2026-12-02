@@ -61,6 +61,7 @@ export function configurationErrorMessage(code: string, t: ReturnType<typeof use
 
 /** Public provider failures stay actionable without exposing upstream messages. */
 export function modelTestErrorKey(code: string): I18nKey {
+  if (['model_configuration_provider_http_402', 'platform_insufficient_funds', 'platform_model_credits_required'].includes(code)) return 'platformAccount.keySetup.managedCredits';
   if (['model_configuration_provider_http_401', 'model_configuration_credential_missing', 'model_configuration_credential_unavailable'].includes(code)) return 'modelConfiguration.overview.error.credentials';
   if (code === 'model_configuration_provider_http_400') return 'modelConfiguration.overview.error.parameters';
   if (code === 'model_configuration_provider_http_403') return 'modelConfiguration.overview.error.permission';

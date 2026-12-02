@@ -23,6 +23,9 @@ const DISABLED_BUILTIN_PLUGINS = ['-opencode.browser', '-opencode.tool.image-gen
 const retiredProviderPolicies = ['unihub', 'llmrouter', 'superwagie-account-*'].map((resource) => ({
   action: 'provider.use', resource, effect: 'deny',
 }));
+const retiredManagedProxyPolicies = [{
+  action: 'provider.use', resource: 'unihub', effect: 'deny',
+}];
 
 /**
  * The managed OpenCode config layer.
@@ -69,6 +72,7 @@ export const createManagedConfigRuntime = ({
   limitFailoverRuntime = null,
   platformModelRuntime = null,
   disablePlatformProviders = false,
+  allowAccountKeyProviders = false,
   readSettings,
   isAgentMemoryAvailable,
   isWorkflowAvailable = () => false,
@@ -88,13 +92,15 @@ export const createManagedConfigRuntime = ({
     return resolved === runInstancesRoot || resolved.startsWith(`${runInstancesRoot}${path.sep}`);
   };
 
+  const activeRetiredPolicies = () => (allowAccountKeyProviders ? retiredManagedProxyPolicies : retiredProviderPolicies);
+
   const writeConfigFile = async ({ directories, permissions = [] }) => {
     await fsPromises.mkdir(instanceDir, { recursive: true });
     const providers = platformModelRuntime?.enabled() ? platformModelRuntime.providerConfig() : {};
     const config = { plugins: [...DISABLED_BUILTIN_PLUGINS, ...directories] };
     if (Object.keys(providers).length) config.providers = providers;
     if (permissions.length > 0) config.permissions = permissions;
-    if (disablePlatformProviders) config.policies = retiredProviderPolicies;
+    if (disablePlatformProviders) config.policies = activeRetiredPolicies();
     const text = `${JSON.stringify(config, null, 2)}\n`;
     // Temp + rename: OpenCode reacts to the write immediately, and a partial
     // read would make it drop every managed plugin until the next change.
@@ -174,7 +180,7 @@ export const createManagedConfigRuntime = ({
       if (config.policies !== undefined && !Array.isArray(config.policies)) {
         throw new Error('OPENCODE_CONFIG_CONTENT policies must be an array');
       }
-      config.policies = [...(config.policies ?? []), ...retiredProviderPolicies];
+      config.policies = [...(config.policies ?? []), ...activeRetiredPolicies()];
       content = JSON.stringify(config);
     }
     if (enabled.permissions.length > 0) content = appendManagedPermissions(content, enabled.permissions);

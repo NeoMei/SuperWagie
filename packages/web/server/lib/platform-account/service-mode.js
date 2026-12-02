@@ -12,3 +12,6 @@ export const requiresDesktopAccount = (env = process.env) =>
 export const isDeviceAccountEnabled = (env = process.env) =>
   env.OPENCHAMBER_UNIHUB_DISABLED !== '1' &&
   (env.OPENCHAMBER_UNIHUB_MODE === 'device' || (requiresDesktopAccount(env) && !['off', 'on'].includes(env.OPENCHAMBER_UNIHUB_MODE)));
+
+export const isAccountKeyModelAccessEnabled = (env = process.env) =>
+  isPlatformServiceEnabled(env) || isDeviceAccountEnabled(env);

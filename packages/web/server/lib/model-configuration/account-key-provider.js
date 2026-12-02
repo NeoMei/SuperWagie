@@ -94,7 +94,8 @@ const readAuxiliarySettings = async (env) => {
   return parseNative(settingsSchema, { ...base, ...flattenPreferences(parsed.fields) });
 };
 const probeError = (error) => (
-  isModelNotFoundError(error) || isProviderNotFoundError(error) || isUnsupportedModelError(error)
+  isProviderRequestError(error) && error.status === 402 ? 'model_configuration_provider_http_402'
+  : isModelNotFoundError(error) || isProviderNotFoundError(error) || isUnsupportedModelError(error)
   || (isProviderRequestError(error) && error.status >= 400 && error.status < 500 && error.status !== 408)
     ? PROBE_FAILED : PROBE_UNKNOWN
 );

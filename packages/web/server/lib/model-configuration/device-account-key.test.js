@@ -1,0 +1,324 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { createModelConfigurationRuntime } from './runtime.js';
+import { createModelBootstrapStore } from './bootstrap-store.js';
+import { createDeviceAccountKeyActivation } from './device-account-key.js';
+import { registerModelBootstrapRoutes } from './bootstrap-routes.js';
+import express from 'express';
+import request from 'supertest';
+
+const tempDirs = [];
+const makeTempDir = async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-device-account-key-'));
+  tempDirs.push(dir);
+  return dir;
+};
+
+afterEach(async () => {
+  while (tempDirs.length) {
+    await fs.rm(tempDirs.pop(), { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+const createFixture = async ({
+  accessTier = 'paid',
+  usageMode = 'paid',
+  hasActiveMembership = true,
+  availableUnits = '240000000',
+  fulfilledOrder = true,
+  catalogModels,
+  probeStatus = 200,
+  chatProbeError = null,
+} = {}) => {
+  const dataDir = await makeTempDir();
+  const store = createModelBootstrapStore({ dataDir });
+  const env = { OPENCHAMBER_LLMROUTER_API_URL: 'https://llmrouter.quukk.com/v1' };
+  const fetchCalls = [];
+  const fetchImpl = vi.fn(async (url, init) => {
+    fetchCalls.push({ url: String(url), method: init?.method ?? 'GET', headers: init?.headers });
+    const href = String(url);
+    if (href.endsWith('/models')) {
+      return new Response(JSON.stringify({
+        object: 'list',
+        data: catalogModels ?? [
+          { id: 'deepseek-v4-flash', object: 'model', operations: ['chat'] },
+          { id: 'text-embedding-v4', object: 'model', operations: ['embedding'] },
+          { id: 'gte-rerank-v2', object: 'model', operations: ['rerank'] },
+          { id: 'seedream-4.0', object: 'model', operations: ['image_generation'] },
+        ],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (probeStatus === 402) {
+      return new Response(JSON.stringify({ error: 'insufficient_credits' }), { status: 402, headers: { 'content-type': 'application/json' } });
+    }
+    if (href.endsWith('/embeddings')) {
+      return new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.2, 0.3] }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (href.endsWith('/rerank')) {
+      return new Response(JSON.stringify({ results: [{ index: 0, relevance_score: 0.99 }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (href.endsWith('/images/generations')) {
+      return new Response(JSON.stringify({ data: [{ b64_json: 'AAAA' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ error: 'unexpected' }), { status: 404 });
+  });
+
+  const modelRuntime = createModelConfigurationRuntime({
+    dataDir,
+    env,
+    fetchImpl,
+    platformServicesEnabled: () => true,
+    readModelBootstrapCredential: (ref) => store.getSecret(ref),
+    deleteModelBootstrapCredential: (ref) => store.deleteSecret(ref),
+  });
+
+  const accountId = 'acc-1111-2222-3333-444444444444';
+  const userId = 'usr-1111-2222-3333-444444444444';
+  const appId = '909e1319-20f9-492c-a659-5d3d24bdcf9a';
+  const issuedKeys = [];
+  const state = {
+    accessTier,
+    usageMode,
+    hasActiveMembership,
+    availableUnits,
+    fulfilledOrder,
+    authSession: 'session-hash-1',
+  };
+
+  const deviceAccount = {
+    appId,
+    actor: () => ({
+      actingUserId: userId,
+      billingAccountId: accountId,
+      authSession: state.authSession,
+      expiresAt: Date.now() + 60_000,
+      accessTier: state.accessTier,
+      usageMode: state.usageMode,
+    }),
+    refreshSession: async () => deviceAccount.actor(),
+    instancePrincipal: () => ({ issuer: 'https://unihub.quukk.com', userId }),
+    commerce: vi.fn(async (_identity, endpoint, method, body) => {
+      if (endpoint === 'store' && method === 'GET') {
+        return {
+          status: 200,
+          body: {
+            account: { id: accountId, kind: 'personal', name: 'Personal' },
+            credits: { availableUnits: state.availableUnits, heldUnits: '0' },
+            memberships: state.hasActiveMembership ? [{ id: 'sub-1', current: true, status: 'active' }] : [],
+            orders: state.fulfilledOrder ? [{ id: 'ord-1', grantStatus: 'fulfilled' }] : [],
+          },
+        };
+      }
+      if (endpoint === 'keys' && method === 'POST') {
+        const idx = issuedKeys.length + 1;
+        const plaintextKey = `uh_live_auto_device_secret_key_000${idx}A9z7`;
+        const key = {
+          id: `key-id-${idx}`,
+          accountId,
+          appId,
+          name: body?.name ?? 'SuperWagie',
+          createdAt: '2026-12-02T12:00:00.000Z',
+        };
+        issuedKeys.push({ key, plaintextKey });
+        return { status: 201, body: { key, plaintextKey } };
+      }
+      return { status: 404, body: { error: 'not_found' } };
+    }),
+  };
+
+  const configuredProviders = new Map();
+  const selectedNative = { agent: null, auxiliary: null };
+  const settings = { defaultModel: 'opencode/free-model', defaultVariant: '', smallModelUseDefault: true, smallModelOverride: '', smallModelVariant: '' };
+
+  const provider = {
+    configure: vi.fn(async (req) => {
+      configuredProviders.set(req.providerId, req);
+      return { providerId: req.providerId, modelId: req.modelId };
+    }),
+    verify: vi.fn(async (req) => {
+      const saved = configuredProviders.get(req.providerId);
+      if (!saved || saved.apiKey !== req.apiKey) {
+        throw Object.assign(new Error('model_configuration_account_provider_conflict'), { code: 'model_configuration_account_provider_conflict', status: 409 });
+      }
+    }),
+    readConfiguredModels: vi.fn(async () => ({
+      models: [
+        selectedNative.agent
+          ? { id: 'native-agent', purpose: 'agent', providerId: selectedNative.agent.providerId, modelId: selectedNative.agent.modelId }
+          : { id: 'native-agent', purpose: 'agent', providerId: 'opencode', modelId: 'free-model' },
+        selectedNative.auxiliary
+          ? { id: 'native-auxiliary', purpose: 'auxiliary', providerId: selectedNative.auxiliary.providerId, modelId: selectedNative.auxiliary.modelId }
+          : { id: 'native-auxiliary', purpose: 'auxiliary', providerId: 'opencode', modelId: 'free-model' },
+      ],
+      settings: { ...settings },
+      nativeSelections: { agent: null, auxiliary: null },
+    })),
+    selectConfiguredModel: vi.fn(async (req, target) => {
+      selectedNative[target.purpose] = { providerId: req.providerId, modelId: target.modelId };
+      if (target.purpose === 'agent') settings.defaultModel = `${req.providerId}/${target.modelId}`;
+      else {
+        settings.smallModelUseDefault = false;
+        settings.smallModelOverride = `${req.providerId}/${target.modelId}`;
+      }
+      return { purpose: target.purpose, providerId: req.providerId, modelId: target.modelId };
+    }),
+    verifyConfiguredModel: vi.fn(async (req, target) => {
+      const entry = selectedNative[target.purpose];
+      if (!entry || entry.providerId !== req.providerId || entry.modelId !== target.modelId) {
+        throw Object.assign(new Error('model_configuration_account_provider_conflict'), { code: 'model_configuration_account_provider_conflict', status: 409 });
+      }
+      return entry;
+    }),
+    probe: vi.fn(async () => {
+      if (chatProbeError) throw chatProbeError;
+      return { status: 'verified', testedAt: '2026-12-02T12:01:00.000Z' };
+    }),
+  };
+
+  const activation = createDeviceAccountKeyActivation({
+    dataDir,
+    store,
+    modelRuntime,
+    deviceAccount,
+    provider,
+    fetchImpl,
+    env,
+  });
+  const identity = { type: 'session', token: 'browser-session-token' };
+
+  return {
+    dataDir, store, modelRuntime, deviceAccount, provider, activation, identity,
+    accountId, issuedKeys, configuredProviders, selectedNative, fetchCalls, state,
+  };
+};
+
+describe('createDeviceAccountKeyActivation', () => {
+  it('auto-issues 1 durable key after paid access, hides plaintext, wires OpenCode & all modules/skills, and reuses it across restarts', async () => {
+    const f = await createFixture();
+    const first = await f.activation.read({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+
+    expect(f.issuedKeys).toHaveLength(1);
+    expect(first.mode).toBe('managed');
+    expect(first.nativeCredits).toEqual({ ready: true });
+    expect(first.activation?.stage).toBe('test');
+    expect(first.activation?.key?.last4).toBe('A9z7');
+    expect(JSON.stringify(first)).not.toContain('uh_live_');
+
+    // OpenCode native provider + agent & auxiliary models configured automatically.
+    expect(f.configuredProviders.size).toBe(1);
+    expect(f.selectedNative.agent?.modelId).toBe('deepseek-v4-flash');
+    expect(f.selectedNative.auxiliary?.modelId).toBe('deepseek-v4-flash');
+
+    // All discovered model-configuration modules/skills wired automatically (0 credit cost).
+    const embedding = await f.modelRuntime.resolveBinding('embedding');
+    const rerank = await f.modelRuntime.resolveBinding('rerank');
+    const image = await f.modelRuntime.resolveBinding('image-generation');
+    expect(embedding?.model).toBe('text-embedding-v4');
+    expect(embedding?.apiKey).toBe(f.issuedKeys[0].plaintextKey);
+    expect(rerank?.model).toBe('gte-rerank-v2');
+    expect(image?.model).toBe('seedream-4.0');
+
+    // Consumer owner capture works for knowledge-library & memory.
+    const owner = await f.activation.captureConsumerOwner(embedding);
+    await owner.assertCurrent();
+
+    // Subsequent reads and restarts never issue a second key.
+    await f.activation.read({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+    await f.activation.ensureConfigured({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+    expect(f.issuedKeys).toHaveLength(1);
+  });
+
+  it('does not issue a key before first purchase/recharge and tells UI credits are required', async () => {
+    const f = await createFixture({ hasActiveMembership: false, availableUnits: '0', fulfilledOrder: false });
+    const result = await f.activation.read({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+
+    expect(f.issuedKeys).toHaveLength(0);
+    expect(result.mode).toBe('managed');
+    expect(result.activation).toBeNull();
+    expect(result.nativeCredits).toEqual({ ready: false, reason: 'credits_required' });
+  });
+
+  it('never issues a paid key for free enterprise members using included models', async () => {
+    const f = await createFixture({ accessTier: 'free', usageMode: 'included' });
+    const result = await f.activation.read({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+
+    expect(f.issuedKeys).toHaveLength(0);
+    expect(result.activation).toBeNull();
+    expect(result.nativeCredits).toEqual({ ready: false, reason: 'included_access_only' });
+  });
+
+  it('runs live per-model connectivity tests on retest and reports verified results', async () => {
+    const f = await createFixture();
+    await f.activation.read({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+
+    const started = await f.activation.activate({
+      accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits', action: 'retest',
+    });
+    expect(started.activation?.status).toBe('testing');
+    expect(started.activation?.testRunId).toBeTruthy();
+
+    let latest = started;
+    for (let i = 0; i < 40; i++) {
+      latest = await f.activation.read({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+      if (latest.activation?.status !== 'testing') break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    expect(latest.activation?.status).toBe('ready');
+    expect(latest.activation?.test?.status).toBe('verified');
+    const byPurpose = Object.fromEntries(latest.activation.tests.map((row) => [row.purpose, row]));
+    expect(byPurpose.agent.status).toBe('verified');
+    expect(byPurpose.auxiliary.status).toBe('verified');
+    expect(byPurpose.embedding.status).toBe('verified');
+    expect(byPurpose.rerank.status).toBe('verified');
+    expect(byPurpose['image-generation'].status).toBe('verified');
+  });
+
+  it('maps HTTP 402 insufficient credits cleanly during retest and stops remaining probes', async () => {
+    const f = await createFixture({
+      probeStatus: 402,
+      chatProbeError: Object.assign(new Error('model_configuration_provider_http_402'), { code: 'model_configuration_provider_http_402' }),
+    });
+    await f.activation.read({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+    await f.activation.activate({
+      accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits', action: 'retest',
+    });
+
+    let latest;
+    for (let i = 0; i < 40; i++) {
+      latest = await f.activation.read({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+      if (latest.activation?.status !== 'testing') break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    expect(latest.activation?.status).toBe('failed');
+    expect(latest.activation?.errorCode).toBe('platform_insufficient_funds');
+    expect(latest.activation?.tests.some((row) => row.errorCode === 'platform_insufficient_funds')).toBe(true);
+  });
+
+  it('exposes GET/POST /api/model-configuration/bootstrap/account-key through registerModelBootstrapRoutes', async () => {
+    const f = await createFixture();
+    const app = express();
+    registerModelBootstrapRoutes(app, {
+      managedAccountKey: f.activation,
+      resolveIdentity: () => f.identity,
+      resolveOwner: () => f.identity,
+      isRequestOriginAllowed: () => true,
+    });
+
+    const readRes = await request(app)
+      .get(`/api/model-configuration/bootstrap/account-key?accountId=${f.accountId}&fundingMode=credits`)
+      .expect(200);
+    expect(readRes.body.mode).toBe('managed');
+    expect(readRes.body.activation?.key?.last4).toBe('A9z7');
+
+    const postRes = await request(app)
+      .post('/api/model-configuration/bootstrap/account-key')
+      .send({ accountId: f.accountId, fundingMode: 'credits', action: 'retest' })
+      .expect(200);
+    expect(postRes.body.activation?.status).toBe('testing');
+  });
+});

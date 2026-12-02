@@ -367,7 +367,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
     return signedOut;
   }
-  return { begin, poll, passwordLogin, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout,
+  return { appId, begin, poll, passwordLogin, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout,
     instancePrincipal: (identity) => ({ issuer: origin.origin, userId: actor(identity).actingUserId }),
   };
 }
