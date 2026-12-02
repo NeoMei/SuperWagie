@@ -1,0 +1,127 @@
+import React from 'react';
+
+import { Icon } from '@/components/icon/Icon';
+import { useI18n } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
+import {
+  XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY,
+  type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarTask,
+} from './xuangeneSidebarModel';
+
+const timeLabel = (
+  iso: string | null,
+  t: ReturnType<typeof useI18n>['t'],
+): string => {
+  const at = iso ? Date.parse(iso) : Number.NaN;
+  if (!Number.isFinite(at)) return '';
+  const minutes = Math.floor((Date.now() - at) / 60_000);
+  if (minutes < 1) return t('sessions.sidebar.xuangene.justNow');
+  if (minutes < 60) return t('sessions.sidebar.xuangene.minutesAgo', { count: minutes });
+  if (minutes < 1_440) return t('sessions.sidebar.xuangene.hoursAgo', { count: Math.floor(minutes / 60) });
+  return t('sessions.sidebar.xuangene.daysAgo', { count: Math.floor(minutes / 1_440) });
+};
+
+/** A worktree header without a folder: the section opens like the zones do. */
+export const XuangeneHeaderRow: React.FC<{ total: number; collapsed: boolean; onToggle: () => void }> = ({
+  total, collapsed, onToggle,
+}) => {
+  const { t } = useI18n();
+  return <div className="relative group/xuangene -ms-2.5 -me-2">
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={!collapsed}
+      className="flex w-full items-center gap-1.5 rounded-md py-1 pe-3.5 ps-4 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+    >
+      <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <span className="typography-ui-header font-semibold text-foreground">{t('sessions.sidebar.xuangene.title')}</span>
+      <span className="text-[11px] text-muted-foreground">({total})</span>
+    </button>
+  </div>;
+};
+
+export const XuangeneGroupRow: React.FC<{
+  groupId: XgSidebarGroupId;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+}> = ({ groupId, count, collapsed, onToggle }) => {
+  const { t } = useI18n();
+  return <button
+    type="button"
+    onClick={onToggle}
+    aria-expanded={!collapsed}
+    className="flex w-full items-center gap-1.5 rounded-md py-1 pe-3.5 ps-8 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+  >
+    <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3 w-3 shrink-0 text-muted-foreground" />
+    <span className="text-[13px] font-medium text-foreground">{t(XG_GROUP_LABEL_KEY[groupId])}</span>
+    <span className="text-[11px] text-muted-foreground">({count})</span>
+  </button>;
+};
+
+const directoryLabel = (directory: string, fallback: string): string => {
+  if (!directory) return fallback;
+  const parts = directory.split(/[\\/]+/).filter(Boolean);
+  return parts.slice(-2).join('/') || directory;
+};
+
+export const XuangeneDirectoryRow: React.FC<{
+  directory: string;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+}> = ({ directory, count, collapsed, onToggle }) => {
+  const { t } = useI18n();
+  const label = directoryLabel(directory, t('sessions.sidebar.xuangene.noDirectory'));
+  return <button
+    type="button"
+    onClick={onToggle}
+    aria-expanded={!collapsed}
+    title={directory || undefined}
+    className="flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-3.5 ps-11 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+  >
+    <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3 w-3 shrink-0 text-muted-foreground" />
+    <Icon name="folder" className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
+    <span className="min-w-0 truncate text-[12.5px] text-muted-foreground">{label}</span>
+    <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{count}</span>
+  </button>;
+};
+
+/** A task row is navigation only; no action button lives here. */
+export const XuangeneTaskRow: React.FC<{
+  task: XgSidebarTask;
+  running: boolean;
+  clickable: boolean;
+  onOpen: () => void;
+}> = ({ task, running, clickable, onOpen }) => {
+  const { t } = useI18n();
+  const meta = running ? t('sessions.sidebar.xuangene.runningBadge') : timeLabel(task.time, t);
+  const content = <>
+    <span className={cn('min-w-0 truncate text-[13px]', clickable ? 'text-foreground' : 'text-muted-foreground')}>{task.title}</span>
+    {meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null}
+  </>;
+  const className = cn(
+    'flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-2.5 ps-14 text-start',
+    clickable && 'hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+  );
+  if (!clickable) return <div className={className} title={task.title}>{content}</div>;
+  return <button type="button" onClick={onOpen} className={className} title={task.title}>{content}</button>;
+};
+
+/** Why the list is empty. Only a line that names an action is clickable. */
+export const XuangeneMessageRow: React.FC<{
+  messageId: XgSidebarMessageId;
+  onOpen?: () => void;
+}> = ({ messageId, onOpen }) => {
+  const { t } = useI18n();
+  const text = t(XG_MESSAGE_KEY[messageId]);
+  const className = 'flex w-full items-center gap-1.5 rounded-md py-1 pe-3.5 ps-8 text-start text-[12.5px] text-muted-foreground';
+  if (!onOpen) return <div className={className}>{text}</div>;
+  return <button
+    type="button"
+    onClick={onOpen}
+    className={cn(className, 'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50')}
+  >
+    {text}
+  </button>;
+};

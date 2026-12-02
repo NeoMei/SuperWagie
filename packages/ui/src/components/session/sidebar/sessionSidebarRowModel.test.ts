@@ -4,10 +4,12 @@ import type { SessionGroup, SessionNode } from './types';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import { buildSessionSidebarRowModel, countSessionSearchMatches, resolveSessionSidebarStickyHeader, runExpansionKey, timelineProjectContainerKey, type SessionSidebarActivityItem, type SessionSidebarRowModelArgs } from './sessionSidebarRowModel';
 import { countSessionTreeQueryMatches } from './recent/activitySections';
+import { sectionSpacingAfter } from './sessionSidebarVirtualization';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
 import { withMultiRunMembership } from '@/lib/multirun/identity';
 import { getPinnedSessionKey } from '@/lib/sessionPins';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { XUANGENE_HEADER_KEY, xuangeneDirectoryKey, type XgSidebarSection } from './xuangene/xuangeneSidebarModel';
 
 const timelineItem = (id: string, overrides: Partial<SessionSidebarActivityItem> = {}): SessionSidebarActivityItem => ({
   node: { session: session(id), children: [], worktree: null },
@@ -895,5 +897,79 @@ describe('buildSessionSidebarRowModel', () => {
     input.authoritativeSections = [authoritative];
 
     expect(buildSessionSidebarRowModel(input).sessionById.get('hidden')?.id).toBe('hidden');
+  });
+});
+
+const xuangeneSection: XgSidebarSection = {
+  kind: 'groups',
+  total: 3,
+  groups: [
+    { id: 'pending', count: 1, tasks: [{ taskId: 'p1', title: '待办一', sessionId: null, directory: null, time: null }], directories: [] },
+    { id: 'running', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ taskId: 'r1', title: '运行一', sessionId: 'ses_1', directory: '/repo', time: null }] }] },
+    { id: 'completed', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ taskId: 'd1', title: '完成一', sessionId: null, directory: '/repo', time: null }] }] },
+  ],
+};
+
+const xuangeneKinds = (input: SessionSidebarRowModelArgs): string[] => buildSessionSidebarRowModel(input).rows.map((row) => (
+  row.kind === 'xuangene-group' ? `group:${row.groupId}` : row.kind
+));
+
+describe('Xuangene sidebar group', () => {
+  test('sits between the zones and the projects, pending flat and the other groups under directories', () => {
+    const input = args([project([group([node('chat')])])]);
+    input.xuangene = xuangeneSection;
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const kinds = xuangeneKinds(input);
+    const blockStart = kinds.indexOf('xuangene-header');
+    expect(kinds.slice(blockStart, blockStart + 9)).toEqual([
+      'xuangene-header',
+      'group:pending', 'xuangene-task',
+      'group:running', 'xuangene-directory', 'xuangene-task',
+      'group:completed', 'xuangene-directory', 'xuangene-task',
+    ]);
+    const headerIndex = rows.findIndex((row) => row.kind === 'xuangene-header');
+    const projectIndex = rows.findIndex((row) => row.kind === 'project-header');
+    expect(headerIndex).toBeGreaterThanOrEqual(0);
+    expect(headerIndex).toBeLessThan(projectIndex);
+    // The virtualizer takes the gaps from here: a missing branch misplaces
+    // every row below the section.
+    const beforeHeader = rows[headerIndex - 1];
+    expect(beforeHeader ? sectionSpacingAfter(beforeHeader, rows[headerIndex]) : null).toBe('pb-2');
+    expect(sectionSpacingAfter(rows[headerIndex], rows[headerIndex + 1])).toBe('pb-1.5');
+  });
+
+  test('search hides the whole group: task rows are outside the session index', () => {
+    const input = args([project([group([node('chat')])])]);
+    input.xuangene = xuangeneSection;
+    input.mode = 'search';
+
+    expect(xuangeneKinds(input)).not.toContain('xuangene-header');
+  });
+
+  test('the section header collapses everything under it', () => {
+    const input = args([project([group([node('chat')])])]);
+    input.xuangene = xuangeneSection;
+    input.collapsedXuangene = new Set([XUANGENE_HEADER_KEY]);
+
+    expect(xuangeneKinds(input).filter((kind) => kind.startsWith('xuangene') || kind.startsWith('group:')))
+      .toEqual(['xuangene-header']);
+  });
+
+  test('a collapsed directory hides only its own tasks', () => {
+    const input = args([project([group([node('chat')])])]);
+    input.xuangene = xuangeneSection;
+    input.collapsedXuangene = new Set([xuangeneDirectoryKey('running', '/repo')]);
+
+    const rows = buildSessionSidebarRowModel(input).rows.filter((row) => row.kind === 'xuangene-task');
+    expect(rows.map((row) => row.kind === 'xuangene-task' ? row.task.taskId : '')).toEqual(['p1', 'd1']);
+  });
+
+  test('a message section renders one line under the header, without groups', () => {
+    const input = args([]);
+    input.xuangene = { kind: 'message', total: 0, messageId: 'stopped' };
+
+    expect(xuangeneKinds(input).filter((kind) => kind.startsWith('xuangene')))
+      .toEqual(['xuangene-header', 'xuangene-message']);
   });
 });

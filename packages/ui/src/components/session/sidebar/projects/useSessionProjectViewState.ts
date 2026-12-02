@@ -11,6 +11,7 @@ const GROUP_ORDER_STORAGE_KEY = 'oc.sessions.groupOrder';
 const GROUP_COLLAPSE_STORAGE_KEY = 'oc.sessions.groupCollapse';
 const ACTIVITY_COLLAPSE_STORAGE_KEY = 'oc.sessions.activityCollapse';
 const CATEGORY_COLLAPSE_STORAGE_KEY = 'oc.sessions.categoryCollapse';
+const XUANGENE_COLLAPSE_STORAGE_KEY = 'oc.sessions.xuangeneCollapse';
 
 type Project = { id: string };
 
@@ -61,6 +62,9 @@ export const useSessionProjectViewState = ({
   const [collapsedCategories, setCollapsedCategories] = React.useState<Set<string>>(() => (
     parseStringSet(safeStorage.getItem(CATEGORY_COLLAPSE_STORAGE_KEY))
   ));
+  const [collapsedXuangene, setCollapsedXuangene] = React.useState<Set<string>>(() => (
+    parseStringSet(safeStorage.getItem(XUANGENE_COLLAPSE_STORAGE_KEY))
+  ));
   const [groupOrderByProject, setGroupOrderByProject] = React.useState<Map<string, string[]>>(() => (
     parseGroupOrder(safeStorage.getItem(GROUP_ORDER_STORAGE_KEY))
   ));
@@ -68,6 +72,7 @@ export const useSessionProjectViewState = ({
   const groupCollapseDirty = React.useRef(false);
   const activityCollapseDirty = React.useRef(false);
   const categoryCollapseDirty = React.useRef(false);
+  const xuangeneCollapseDirty = React.useRef(false);
   const groupOrderDirty = React.useRef(false);
   const persistCollapsedProjectsTimer = React.useRef<number | null>(null);
   const pendingCollapsedProjects = React.useRef<Set<string> | null>(null);
@@ -144,6 +149,15 @@ export const useSessionProjectViewState = ({
     }
   }, [collapsedCategories, safeStorage]);
 
+  React.useEffect(() => {
+    if (!xuangeneCollapseDirty.current) return;
+    try {
+      safeStorage.setItem(XUANGENE_COLLAPSE_STORAGE_KEY, JSON.stringify(Array.from(collapsedXuangene)));
+    } catch {
+      // ignored
+    }
+  }, [collapsedXuangene, safeStorage]);
+
   const updateCollapsedActivities = React.useCallback<React.Dispatch<React.SetStateAction<Set<string>>>>((update) => {
     activityCollapseDirty.current = true;
     setCollapsedActivities(update);
@@ -154,6 +168,19 @@ export const useSessionProjectViewState = ({
       const next = new Set(current);
       if (next.has(category)) next.delete(category);
       else next.add(category);
+      return next;
+    });
+  }, []);
+  const updateCollapsedXuangene = React.useCallback<React.Dispatch<React.SetStateAction<Set<string>>>>((update) => {
+    xuangeneCollapseDirty.current = true;
+    setCollapsedXuangene(update);
+  }, []);
+  const toggleXuangene = React.useCallback((key: string) => {
+    xuangeneCollapseDirty.current = true;
+    setCollapsedXuangene((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   }, []);
@@ -243,9 +270,10 @@ export const useSessionProjectViewState = ({
     collapsedGroups,
     collapsedActivities,
     collapsedCategories,
+    collapsedXuangene,
     groupOrderByProject,
     toggleCategory,
-  }), [collapsedActivities, collapsedCategories, collapsedGroups, collapsedProjects, groupOrderByProject, toggleCategory]);
+  }), [collapsedActivities, collapsedCategories, collapsedGroups, collapsedProjects, collapsedXuangene, groupOrderByProject, toggleCategory]);
   const actions = React.useMemo(() => ({
     setCollapsedProjects,
     toggleProject,
@@ -257,9 +285,11 @@ export const useSessionProjectViewState = ({
     toggleCategory,
     expandCategory,
     toggleGroup,
+    toggleXuangene,
+    setCollapsedXuangene: updateCollapsedXuangene,
     setGroupOrderByProject: updateGroupOrderByProject,
     getOrderedGroups,
-  }), [collapseAll, expandAll, expandCategory, getOrderedGroups, scheduleCollapsedProjectsPersist, toggleCategory, toggleGroup, toggleProject, updateCollapsedActivities, updateGroupOrderByProject]);
+  }), [collapseAll, expandAll, expandCategory, getOrderedGroups, scheduleCollapsedProjectsPersist, toggleCategory, toggleGroup, toggleProject, toggleXuangene, updateCollapsedActivities, updateCollapsedXuangene, updateGroupOrderByProject]);
 
   return { state, actions };
 };
