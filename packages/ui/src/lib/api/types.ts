@@ -1533,6 +1533,7 @@ export interface NotificationPayload {
   tag?: string;
   kind?: string;
   sessionId?: string;
+  panelId?: string;
   directory?: string;
   // Runtime key of the instance that owns the session ('local' or 'host:<id>').
   // The desktop shell uses it to route a notification click to the owning

@@ -77,6 +77,8 @@ import { resetAppForRuntimeEndpointChange } from '@/apps/runtimeEndpointReset';
 import { useAppFontEffects } from '@/apps/useAppFontEffects';
 import { OpenCodeUpdateToast } from '@/components/update/OpenCodeUpdateToast';
 import { useXuangeneArrivals } from '@/components/xuangene/useXuangeneArrivals';
+import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
+import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { ProjectConfigErrorToast } from '@/components/projects/ProjectConfigErrorToast';
 import { markStartupTrace, startupTraceEnabled } from '@/lib/startupTrace';
 import { fetchStartupDiagnostics, getInitRecoveryDescriptionKey, type StartupDiagnostics } from '@/lib/startupDiagnostics';
@@ -555,6 +557,21 @@ function App({ apis }: AppProps) {
       }
     });
     return () => window.removeEventListener('openchamber:open-session', handler as EventListener);
+  }, []);
+
+  // A workbench notification names a panel, not a session: open the panel and
+  // never a chat.
+  React.useEffect(() => {
+    const handler = (event: Event) => {
+      // SAFETY: the desktop shell owns this event's detail shape.
+      const detail = (event as CustomEvent<{ panelId?: string; directory?: string | null }>).detail;
+      if (detail?.panelId !== XUANGENE_GUEST_ID) return;
+      openXuangenePanel(detail.directory ?? null);
+    };
+    // SAFETY: the shell emits a custom event; the handler is its only reader.
+    window.addEventListener('openchamber:open-guest-panel', handler as EventListener);
+    // SAFETY: same handler reference, so the removal casts nothing new.
+    return () => window.removeEventListener('openchamber:open-guest-panel', handler as EventListener);
   }, []);
 
   // Host work the desktop shell queued (a confirmed pairing link, a relay host

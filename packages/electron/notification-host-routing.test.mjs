@@ -110,6 +110,16 @@ test('a forwarded payload from an untagged window keeps the renderer key', () =>
   assert.equal(stamped.payload, undefined);
 });
 
+test('a workbench panel target survives forwarding untouched', () => {
+  const stamped = stampForwardedNotification(
+    { payload: { title: 'Xuangene task arrived', panelId: 'xuangene', directory: '/repo/project' } },
+    null,
+  );
+  assert.equal(stamped.panelId, 'xuangene');
+  assert.equal(stamped.directory, '/repo/project');
+  assert.equal(stamped.sessionId, undefined);
+});
+
 test('a deep link host id resolves like a notification runtime key', () => {
   const deps = {
     hosts: [{ id: 'host-a', url: 'https://a.example.com' }],

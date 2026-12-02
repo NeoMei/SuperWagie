@@ -3,10 +3,12 @@ import React from 'react';
 import { XUANGENE_GUEST_ID, type XgSidebarTask } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import { toast } from '@/components/ui';
 import { XuangeneArrivalCard } from '@/components/xuangene/XuangeneArrivalCard';
+import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useGuestsStore } from '@/lib/guests/store';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { subscribeXuangeneTasks, takeXuangeneArrivals } from '@/lib/guests/xuangene/taskFeed';
+import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 
 // The hint is an onboarding nudge, not a per-task nag: one process shows it once.
@@ -35,6 +37,7 @@ const newestArrival = (arrivals: XgSidebarTask[]): XgSidebarTask => arrivals.red
  * gated like the sidebar hook, so an extension nobody enabled costs nothing.
  */
 export const useXuangeneArrivals = (): void => {
+  const { t } = useI18n();
   const guest = useGuestsStore((state) => state.guests.find((entry) => entry.id === XUANGENE_GUEST_ID));
   const available = guest !== undefined && isGuestActive(guest) && guest.service !== undefined;
 
@@ -49,7 +52,20 @@ export const useXuangeneArrivals = (): void => {
       if (arrivals.length === 0) return;
       const task = newestArrival(arrivals);
       showing = true;
-      const showHint = !useUIStore.getState().nativeNotificationsEnabled && !hintShown;
+      const ui = useUIStore.getState();
+      if (ui.nativeNotificationsEnabled && ui.notifyOnTaskArrival) {
+        void getRegisteredRuntimeAPIs()?.notifications?.notifyAgentCompletion({
+          title: t('sessions.sidebar.xuangene.arrival.notifyTitle'),
+          body: task.title.slice(0, 120),
+          tag: 'xuangene-arrival',
+          kind: 'xuangene-task-arrival',
+          // No sessionId: the click must open the workbench, not a chat.
+          panelId: XUANGENE_GUEST_ID,
+          directory: task.directory ?? undefined,
+          requireHidden: ui.notificationMode !== 'always',
+        });
+      }
+      const showHint = !ui.nativeNotificationsEnabled && !hintShown;
       if (showHint) hintShown = true;
       toast.custom((id) => (
         <XuangeneArrivalCard
@@ -61,9 +77,9 @@ export const useXuangeneArrivals = (): void => {
           }}
           onLater={() => toast.dismiss(id)}
           onEnableNotifications={() => {
-            const ui = useUIStore.getState();
-            ui.setSettingsPage('notifications');
-            ui.setSettingsDialogOpen(true);
+            const current = useUIStore.getState();
+            current.setSettingsPage('notifications');
+            current.setSettingsDialogOpen(true);
             toast.dismiss(id);
           }}
         />
@@ -84,5 +100,5 @@ export const useXuangeneArrivals = (): void => {
       });
     });
     return unsubscribe;
-  }, [available]);
+  }, [available, t]);
 };

@@ -4,6 +4,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 import type { InstalledGuest } from '@/lib/guests/types';
+import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import type { XgSidebarTask } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 
 // Base UI and React pick their effect flavour when their modules load, so a
@@ -75,6 +76,23 @@ const toasts: CapturedToast[] = [];
 const dismissed: (string | number)[] = [];
 let toastSequence = 0;
 
+type NotifyPayload = {
+  title?: string;
+  body?: string;
+  tag?: string;
+  kind?: string;
+  panelId?: string;
+  directory?: string;
+  requireHidden?: boolean;
+  sessionId?: string;
+};
+const notifications: NotifyPayload[] = [];
+let runtimeApis: { notifications: { notifyAgentCompletion: (payload: NotifyPayload) => Promise<boolean> } } | null = null;
+
+mock.module('@/contexts/runtimeAPIRegistry', () => ({
+  getRegisteredRuntimeAPIs: () => runtimeApis,
+}));
+
 mock.module('@/components/ui', () => ({
   toast: {
     custom: (render: (id: string) => React.ReactNode, options: CapturedOptions) => {
@@ -128,7 +146,7 @@ describe('useXuangeneArrivals', () => {
       useXuangeneArrivals();
       return null;
     };
-    await act(async () => root.render(<Probe />));
+    await act(async () => root.render(<I18nProvider><Probe /></I18nProvider>));
   };
 
   const emit = async (tasks: XgSidebarTask[]): Promise<void> => {
@@ -154,6 +172,15 @@ describe('useXuangeneArrivals', () => {
     toasts.length = 0;
     dismissed.length = 0;
     panelCalls.length = 0;
+    notifications.length = 0;
+    runtimeApis = {
+      notifications: {
+        notifyAgentCompletion: async (payload) => {
+          notifications.push(payload);
+          return true;
+        },
+      },
+    };
     toastSequence = 0;
     cardHost = null;
     cardRoot = null;
@@ -163,6 +190,8 @@ describe('useXuangeneArrivals', () => {
     useI18nStore.getState().setLocale('en');
     useUIStore.setState({
       nativeNotificationsEnabled: false,
+      notifyOnTaskArrival: true,
+      notificationMode: 'hidden-only',
       isSettingsDialogOpen: false,
       settingsPage: 'general',
     });
@@ -289,5 +318,42 @@ describe('useXuangeneArrivals', () => {
     await emit([task('b')]);
     await renderCard(toasts[1]!);
     expect(cardText()).not.toContain('Turn on desktop notifications');
+  });
+
+  test('a task arrival sends a desktop notification that opens the workbench', async () => {
+    useUIStore.setState({ nativeNotificationsEnabled: true, notifyOnTaskArrival: true });
+    await mount();
+    await emit([task('a')]);
+
+    expect(notifications).toHaveLength(1);
+    const payload = notifications[0]!;
+    expect(payload.title).toBe('Xuangene task arrived');
+    expect(payload.body).toBe('任务 a');
+    expect(payload.tag).toBe('xuangene-arrival');
+    expect(payload.kind).toBe('xuangene-task-arrival');
+    expect(payload.panelId).toBe(XUANGENE_GUEST_ID);
+    expect(payload.sessionId).toBeUndefined();
+    expect(payload.directory).toBe('/repo/project');
+    expect(payload.requireHidden).toBe(true);
+    // The card still shows; the system notification rides alongside it.
+    expect(toasts.length).toBe(1);
+  });
+
+  test('the arrival switch keeps the system notification quiet', async () => {
+    useUIStore.setState({ nativeNotificationsEnabled: true, notifyOnTaskArrival: false });
+    await mount();
+    await emit([task('a')]);
+
+    expect(notifications).toEqual([]);
+    expect(toasts.length).toBe(1);
+  });
+
+  test('native notifications off keeps the system notification quiet', async () => {
+    useUIStore.setState({ nativeNotificationsEnabled: false, notifyOnTaskArrival: true });
+    await mount();
+    await emit([task('a')]);
+
+    expect(notifications).toEqual([]);
+    expect(toasts.length).toBe(1);
   });
 });

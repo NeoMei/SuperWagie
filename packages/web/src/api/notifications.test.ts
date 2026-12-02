@@ -353,4 +353,29 @@ describe('web notifications API', () => {
       payload: expect.objectContaining({ sessionId: 'ses_123', runtimeKey: 'host:abc123' }),
     });
   });
+
+  it('forwards a workbench panel target through the desktop bridge', async () => {
+    installWindowMock();
+    installFocusedDocument();
+    installEmptyNavigator();
+    const invoke = vi.fn(async () => null);
+    // SAFETY: same own mock as the runtime-key case above.
+    (globalThis.window as { __OPENCHAMBER_DESKTOP__?: unknown }).__OPENCHAMBER_DESKTOP__ = { invoke };
+
+    const { createWebNotificationsAPI } = await import('./notifications');
+    const api = createWebNotificationsAPI();
+
+    await expect(api.notifyAgentCompletion({
+      title: 'Xuangene task arrived',
+      body: 'Task a',
+      tag: 'xuangene-arrival',
+      panelId: 'xuangene',
+      directory: '/repo/project',
+    })).resolves.toBe(true);
+
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('desktop_notify', {
+      payload: expect.objectContaining({ panelId: 'xuangene', sessionId: undefined }),
+    });
+  });
 });
