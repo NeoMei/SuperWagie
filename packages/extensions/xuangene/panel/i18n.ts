@@ -208,6 +208,7 @@ const messages = {
   'handoff.directory': { 'zh-CN': '运行目录', en: 'Working directory' },
   'handoff.directoryPick': { 'zh-CN': '从已有项目选择…', en: 'Pick an existing project…' },
   'handoff.directoryPlaceholder': { 'zh-CN': '输入目录路径', en: 'Type a directory path' },
+  'handoff.browse': { 'zh-CN': '浏览…', en: 'Browse…' },
   'handoff.directoryMissing': { 'zh-CN': '这个目录不存在了，重新选一个', en: 'That directory is gone; pick another one' },
   'handoff.directoryUsed': { 'zh-CN': '{path}（上次用过）', en: '{path} (used last time)' },
   'handoff.projectsEmpty': {

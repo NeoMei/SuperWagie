@@ -175,6 +175,9 @@ export type GenerateRequest = {
 
 export type GenerateResult = { text: string };
 
+/** The folder the user picked for a handoff, or `null` when they cancelled. */
+export type GuestPickDirectoryResult = { path: string | null };
+
 /**
  * The outcome of a `generate` whose frame was gone when the model answered:
  * the panel closed or its frame reloaded first. `request` is what that frame
@@ -200,7 +203,14 @@ export type HostResultPayload =
   | FileListResult
   | FileStatResult
   | GuestThumbnailResult
-  | GenerateResult;
+  | GenerateResult
+  | GuestPickDirectoryResult;
+
+export const isPickDirectoryResult = (
+  value: HostResultPayload | undefined,
+): value is GuestPickDirectoryResult => Boolean(
+  value && 'path' in value && (value.path === null || String(value.path) === value.path),
+);
 
 export const isStartSessionResult = (
   value: HostResultPayload | undefined,
@@ -241,6 +251,8 @@ export type HostReadyContext = {
     popovers?: true;
     /** The host keeps `generate` answers that arrive after their frame is gone (`onLateGenerateResult`). */
     lateGenerateResults?: true;
+    /** The host can ask the desktop shell for a folder; absent on web, remote, and older hosts. */
+    nativeDirectoryPicker?: true;
   };
 };
 
@@ -714,6 +726,7 @@ export type GuestToastMessage = GuestCall<'toast', ToastRequest>;
 export type GuestOpenUrlMessage = GuestCall<'open-url', { url: string }>;
 export type GuestOpenSurfaceMessage = GuestCall<'open-surface', { surfaceId: string }>;
 export type GuestOpenProjectDialogMessage = GuestCall<'open-project-dialog'>;
+export type GuestPickDirectoryMessage = GuestCall<'pick-directory'>;
 export type GuestOpenPageMessage = GuestCall<'open-page', { pageId: string; intent?: string }>;
 export type GuestPreviewFileMessage = GuestCall<'preview-file', { path: string }>;
 type GuestOpenFileMessage = GuestCall<'open-file', { path: string }>;
@@ -780,6 +793,7 @@ export type GuestMessage =
   | GuestOpenSurfaceMessage
   | GuestOpenPageMessage
   | GuestOpenProjectDialogMessage
+  | GuestPickDirectoryMessage
   | GuestPreviewFileMessage
   | GuestOpenFileMessage
   | GuestThumbnailFileMessage

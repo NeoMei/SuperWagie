@@ -601,6 +601,22 @@ describe('connectHost', () => {
     host.dispose();
   });
 
+  test('asks for a folder only when the host advertises the picker', async () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    await expect(host.pickDirectory()).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    guest.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, features: { nativeDirectoryPicker: true } } } }));
+    const picking = host.pickDirectory();
+    const posted = parent.posted[1];
+    if (posted?.type !== 'pick-directory') throw new Error('expected pick-directory request');
+    expect('payload' in posted).toBe(false);
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: posted.id, ok: true, payload: { path: 'D:\\picked' } } }));
+    await expect(picking).resolves.toEqual({ path: 'D:\\picked' });
+    host.dispose();
+  });
+
   test('opens another extension page by id', async () => {
     const parent = createFrame();
     const guest = createFrame();

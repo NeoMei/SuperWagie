@@ -36,6 +36,7 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   openUrl: overrides.openUrl ?? (async () => true),
   openSurface: overrides.openSurface ?? (() => ({ ok: true })),
   openProjectDialog: overrides.openProjectDialog ?? (() => ({ ok: true })),
+  pickDirectory: overrides.pickDirectory ?? (async () => ({ path: null })),
   openPage: overrides.openPage ?? (() => ({ ok: true })),
   previewFile: overrides.previewFile ?? (() => ({ ok: true })),
   openFile: overrides.openFile ?? (async () => true),
@@ -139,6 +140,14 @@ describe('answerGuestMessage', () => {
     expect(await answerGuestMessage(message, effects({ openProjectDialog: () => { opened++; return { ok: true }; } }))).toMatchObject({ ok: true });
     expect(opened).toBe(1);
     expect(await answerGuestMessage(message, effects({ openProjectDialog: () => ({ ok: false, code: 'UNSUPPORTED', message: 'Unsupported surface.' }) }))).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
+  });
+
+  test('asks the host for a folder and reports a cancelled pick as null', async () => {
+    const message: GuestMessage = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'pick-directory', id: 'picked-1' };
+    const picked = await answerGuestMessage(message, effects({ pickDirectory: async () => ({ path: 'D:\\projects\\demo' }) }));
+    expect(picked).toMatchObject({ ok: true, payload: { path: 'D:\\projects\\demo' } });
+    const cancelled = await answerGuestMessage(message, effects({ pickDirectory: async () => ({ path: null }) }));
+    expect(cancelled).toMatchObject({ ok: true, payload: { path: null } });
   });
 
   test('rejects an unknown surface', async () => {

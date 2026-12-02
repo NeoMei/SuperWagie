@@ -187,6 +187,10 @@ const shellStopResultPayloadSchema = z.object({
   stopped: z.literal(true),
 });
 
+const pickDirectoryResultPayloadSchema = z.object({
+  path: z.string().min(1).nullable(),
+});
+
 const hostResultPayloadSchema = z.union([
   guestStorageResultSchema,
   guestWorkspaceSnapshotSchema,
@@ -202,6 +206,7 @@ const hostResultPayloadSchema = z.union([
   fileStatResultPayloadSchema,
   z.object({ dataUrl: z.string().nullable() }),
   generateResultPayloadSchema,
+  pickDirectoryResultPayloadSchema,
 ]);
 
 const attachPayloadSchema = z.object({
@@ -521,6 +526,11 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({
     ...envelope,
     type: z.literal('open-project-dialog'),
+    id: z.string().min(1),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('pick-directory'),
     id: z.string().min(1),
   }),
   z.object({

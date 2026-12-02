@@ -893,6 +893,12 @@ describe('parseGuestMessage', () => {
     expect(parseHostMessage({ ...failed, payload: { ...failed.payload, code: 'NOPE' } })).toBeNull();
   });
 
+  test('accepts the directory pick request and drops one without its id', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    expect(parseGuestMessage({ ...envelope, type: 'pick-directory', id: 'p-2' })?.type).toBe('pick-directory');
+    expect(parseGuestMessage({ ...envelope, type: 'pick-directory' })).toBeNull();
+  });
+
   test('accepts file messages and drops an empty or backslash path', () => {
     const base = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const, id: 'oc-20' };
     expect(parseGuestMessage({ ...base, type: 'file-read', payload: { path: 'README.md' } })?.type).toBe('file-read');

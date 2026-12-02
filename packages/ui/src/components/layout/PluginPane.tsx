@@ -66,7 +66,7 @@ import { openGuestWalkthrough, readWalkthroughRepository, supportsGuestWalkthrou
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { sessionEvents } from '@/lib/sessionEvents';
-import { isVSCodeRuntime } from '@/lib/desktop';
+import { canRequestNativeDirectoryAccess, isVSCodeRuntime, requestDirectoryAccess } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { registerGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
 import type { GuestBackgroundAction } from '@/lib/guests/run-action';
@@ -272,6 +272,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       && (surface === 'panel' || surface === 'page')) features.resultCards = true;
     if (!headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime()
       && (surface === 'page' || surface === 'panel')) features.projectDialog = true;
+    // The picker acts on this machine, so a remote runtime never advertises it.
+    if (canRequestNativeDirectoryAccess()) features.nativeDirectoryPicker = true;
     if (guest?.storageId && globalThis.indexedDB) features.deviceStorage = true;
     if (surface === 'status' && onStatusControls) features.statusControls = true;
     if (!popoverHost && !popover && !headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime()
@@ -733,6 +735,12 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           }
           sessionEvents.requestDirectoryDialog();
           return { ok: true as const };
+        },
+        pickDirectory: async () => {
+          // The shell answers null for a cancelled pick and for every runtime
+          // whose folder would not be the one the task runs on.
+          const picked = await requestDirectoryAccess('');
+          return { path: picked.success ? picked.path ?? null : null };
         },
         openPage: (pageId, intent) => {
           const page = useGuestsStore.getState().guests.find((entry) => entry.id === pageId && entry.pageEntry && isGuestActive(entry));

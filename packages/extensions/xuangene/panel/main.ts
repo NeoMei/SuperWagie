@@ -1241,6 +1241,18 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
       confirm.disabled = submitBlock(handoffChoice) !== null || !canCancel(view);
     });
     directory.append(input);
+    if (canPickDirectory) {
+      const browse = button(t('handoff.browse'), 'browse', () => {
+        void host.pickDirectory().then((result) => {
+          // Cancel is not an error: the field keeps what the user typed.
+          if (!result.path) return;
+          handoffChoice = { ...handoffChoice, directory: result.path, directoryStatus: 'unknown' };
+          render();
+        }).catch(() => {});
+      });
+      browse.disabled = !canCancel(view);
+      directory.append(browse);
+    }
     const picker = el('div');
     pickerMount = picker;
     fillDirectoryPicker(picker, view);
@@ -1324,7 +1336,11 @@ const render = (): void => {
 };
 
 let readySeen = false;
+// The host picks the folder itself; only a host that can reach the desktop
+// shell advertises it, so web and remote frames never see the button.
+let canPickDirectory = false;
 host.onReady((context: HostReadyContext) => {
+  canPickDirectory = context.features?.nativeDirectoryPicker === true;
   applyHostReady(context, document.documentElement);
   const languageChanged = setPanelLocale(context.locale);
   document.documentElement.lang = panelLocale();

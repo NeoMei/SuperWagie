@@ -68,6 +68,8 @@ import {
   type GenerateRequest,
   type GenerateResult,
   type LateGenerateResult,
+  type GuestPickDirectoryResult,
+  isPickDirectoryResult,
   isGenerateResult,
   isFileListResult,
   isFileReadResult,
@@ -175,6 +177,12 @@ export type HostClient = {
   openPage: (pageId: string, intent?: string) => Promise<void>;
   /** Open the host's create/add project dialog. Resolves when shown, before user confirmation. */
   openProjectDialog: () => Promise<void>;
+  /**
+   * Ask the desktop shell for a folder. `path` is `null` when the user
+   * cancelled. A host without the picker (web, remote, older) rejects
+   * `UNSUPPORTED`.
+   */
+  pickDirectory: () => Promise<GuestPickDirectoryResult>;
   /**
    * Show a project file above this page: an image, a video, or an HTML page.
    * `path` is relative to the open project; absolute paths, `..` and drive
@@ -980,6 +988,22 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         v: OPENCHAMBER_SDK_API_VERSION,
         type: 'open-project-dialog',
         id: nextId(ids),
+      });
+    },
+    pickDirectory: () => {
+      if (lastReady?.features?.nativeDirectoryPicker !== true) {
+        return Promise.reject(new HostRequestError('UNSUPPORTED', 'This host cannot pick a directory.'));
+      }
+      return send({
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: OPENCHAMBER_SDK_API_VERSION,
+        type: 'pick-directory',
+        id: nextId(ids),
+      }).then((result) => {
+        if (!isPickDirectoryResult(result)) {
+          throw new HostRequestError('HOST_REJECTED', 'Host did not return a directory.');
+        }
+        return result;
       });
     },
     openPage: (pageId, intent) => request({

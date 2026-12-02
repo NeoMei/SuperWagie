@@ -74,6 +74,8 @@ type HostBridgeEffects = {
   /** Open another extension's full page by its guest id. */
   openPage: (pageId: string, intent?: string) => GuestOpenSurfaceResult;
   openProjectDialog: () => GuestOpenSurfaceResult;
+  /** Ask the shell for a folder; `path` is null when the user cancelled. */
+  pickDirectory: () => Promise<{ path: string | null }>;
   /** Show a project file above the page; the guest names a project-relative path. */
   previewFile: (path: string) => GuestOpenSurfaceResult;
   openFile: (path: string) => Promise<boolean>;
@@ -325,6 +327,8 @@ export const answerGuestMessage = async (
       const opened = effects.openProjectDialog();
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
     }
+    case 'pick-directory':
+      return okResult(message.id, await effects.pickDirectory());
     case 'open-page': {
       const opened = effects.openPage(message.payload.pageId, message.payload.intent);
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);

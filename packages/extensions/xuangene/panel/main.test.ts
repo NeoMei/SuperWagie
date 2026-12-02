@@ -30,7 +30,7 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[] }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; features?: HostReadyContext['features'] }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -75,6 +75,10 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         publishProjects();
         return;
       }
+      if (message.type === 'pick-directory') {
+        reply(message, { path: 'D:\\picked\\dir' });
+        return;
+      }
       if (message.type === 'service-request') {
         const path = message.payload.path;
         if (path === '/status') {
@@ -108,7 +112,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     ResizeObserver: window.ResizeObserver,
   });
-  send({ channel: 'openchamber.sdk', v: 1, type: 'ready', payload: { ...context } });
+  send({ channel: 'openchamber.sdk', v: 1, type: 'ready', payload: { ...context, ...(options.features ? { features: options.features } : {}) } });
   for (let index = 0; index < 8; index++) await tick();
 
   return {
@@ -184,6 +188,23 @@ describe('handoff directory picker', () => {
     input.dispatchEvent(new panel.window.Event('input'));
     const confirm = [...panel.document.querySelectorAll<HTMLButtonElement>('.dlg button')].find((button) => button.textContent === '确定');
     expect(confirm?.disabled).toBe(false);
+  });
+
+  test('只有宿主报了能力位才出现「浏览…」，选完写回输入框', async () => {
+    const plain = await mountPanel({ state: 'ready', projects: [] });
+    takeButton(plain.document).click();
+    for (let index = 0; index < 6; index++) await tick();
+    expect(plain.document.querySelector('.field button')).toBe(null);
+
+    const capable = await mountPanel({ state: 'ready', projects: [], features: { nativeDirectoryPicker: true } });
+    takeButton(capable.document).click();
+    for (let index = 0; index < 6; index++) await tick();
+    const browse = [...capable.document.querySelectorAll<HTMLButtonElement>('.field button')]
+      .find((button) => button.textContent === '浏览…');
+    if (!browse) throw new Error('Missing browse button');
+    browse.click();
+    for (let index = 0; index < 6; index++) await tick();
+    expect(directoryInput(capable.document).value).toBe('D:\\picked\\dir');
   });
 
   test('完成过的任务目录进入候选，即使它不在项目列表里；英文界面同步', async () => {
