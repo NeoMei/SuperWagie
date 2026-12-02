@@ -14,6 +14,11 @@ function usageDetails(value: DeviceActivity['entries'][number]['usage']): Array<
   return Object.entries(value ?? {}).map(([key, v]) => [key, String(v)]);
 }
 
+function signedCredits(value: string): string {
+  const negative = value.startsWith('-');
+  return (negative ? '−' : '') + formatPlatformQuantity({ value: value.replace(/^-/, ''), scale: 6 });
+}
+
 function KeyRow({ item, onIssued, onRevoked }: { item: DeviceKey; onIssued: (plaintext: string, name: string) => void; onRevoked: () => void }) {
   const { t, locale } = useI18n();
   const [busy, setBusy] = React.useState(false);
@@ -109,7 +114,7 @@ function Activity() {
           <span className="text-sm tabular-nums">{t('platformAccount.usageCreditAmount', { amount: formatPlatformQuantity({ value: entry.settledUnits, scale: 6 }) })}</span>
         </SettingsFieldRow>
         <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 text-sm">{usageDetails(entry.usage).map(([key, value]) => <React.Fragment key={key}><dt className="min-w-0 break-words text-muted-foreground">{key}</dt><dd className="max-w-64 break-words text-end">{value}</dd></React.Fragment>)}</dl>
-        {entry.entries.map(item => <p key={item.createdAt + item.entryType} className="text-sm text-muted-foreground">{item.entryType} · {formatPlatformQuantity({ value: item.deltaSettled || item.deltaAvailable, scale: 6 })} · {new Date(item.createdAt).toLocaleString(locale)}</p>)}
+        {entry.entries.map(item => <p key={item.createdAt + item.entryType} className="text-sm text-muted-foreground">{item.entryType} · {t('platformAccount.available')} {signedCredits(item.deltaAvailable)} · {t('platformAccount.usageSettledCalls')} {signedCredits(item.deltaSettled)} · {new Date(item.createdAt).toLocaleString(locale)}</p>)}
       </div>)}
     </SettingsSection>
   </>;

@@ -17,7 +17,7 @@ const usage = z.object({
   entries: z.array(z.object({
     id: z.string(), requestId: z.string(), status: z.string(), authorizedUnits: z.string(), settledUnits: z.string(),
     usage: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).nullable(), createdAt: z.string(), settledAt: z.string().nullable(),
-    entries: z.array(z.object({ entryType: z.string(), deltaAvailable: z.string(), deltaSettled: z.string(), createdAt: z.string() })),
+    entries: z.array(z.object({ entryType: z.string(), deltaAvailable: z.string(), deltaSettled: z.string(), deltaHeld: z.string(), deltaExpired: z.string(), createdAt: z.string() })),
   })),
 });
 export type DeviceActivity = z.infer<typeof usage>;
