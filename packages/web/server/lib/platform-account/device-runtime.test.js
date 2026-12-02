@@ -178,6 +178,7 @@ describe('UniHub device runtime', () => {
     expect((await runtime.commerce(owner, 'activity', 'GET')).body.entries[0].requestId).toBe('request');
     await runtime.logout(owner);
     await expect(runtime.commerce(owner, 'keys', 'GET')).rejects.toMatchObject({ status: 401 });
+  });
 
   it('exposes free enterprise included access to identity and model admission', async () => {
     session = { ...session, accessTier: 'free', usageMode: 'included' };
