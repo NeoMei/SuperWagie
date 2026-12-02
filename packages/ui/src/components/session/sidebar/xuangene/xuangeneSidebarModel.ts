@@ -187,3 +187,11 @@ export const parseXuangeneTasks = (body: string | null): XgSidebarSection | null
     ],
   };
 };
+
+/** The ids of the tasks waiting for a run, in the order they were listed. */
+export const pendingTaskIds = (tasks: XgSidebarTask[]): string[] => tasks.map((task) => task.taskId);
+
+/** The tasks the caller has not listed before, in the order they were listed. */
+export const newArrivals = (seen: ReadonlySet<string>, tasks: XgSidebarTask[]): XgSidebarTask[] => (
+  tasks.filter((task) => !seen.has(task.taskId))
+);

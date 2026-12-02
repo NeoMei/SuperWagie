@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { parseXuangeneTasks, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneTickPlan } from './xuangeneSidebarModel';
+import { newArrivals, parseXuangeneTasks, pendingTaskIds, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneTickPlan, type XgSidebarTask } from './xuangeneSidebarModel';
 
 type RawTask = {
   taskId: string;
@@ -121,5 +121,21 @@ describe('xuangeneTickPlan', () => {
     expect(xuangeneTickPlan('failed').messageId).toBe('failed');
     expect(xuangeneTickPlan('stopped').messageId).toBe('stopped');
     expect(xuangeneTickPlan(null).messageId).toBe('stopped');
+  });
+});
+
+describe('arrival diff', () => {
+  // The wire helper above builds raw CLI rows; these functions work on the
+  // already-parsed row the sidebar renders.
+  const arrivalTask = (taskId: string): XgSidebarTask => ({ taskId, title: taskId, sessionId: null, directory: null, time: null });
+
+  test('newArrivals returns only ids the caller has not seen', () => {
+    const tasks = [arrivalTask('a'), arrivalTask('b'), arrivalTask('c')];
+    expect(newArrivals(new Set(['a', 'c']), tasks).map((t) => t.taskId)).toEqual(['b']);
+    expect(newArrivals(new Set(), tasks)).toHaveLength(3);
+  });
+
+  test('pendingTaskIds keeps order and drops nothing', () => {
+    expect(pendingTaskIds([arrivalTask('a'), arrivalTask('b')])).toEqual(['a', 'b']);
   });
 });
