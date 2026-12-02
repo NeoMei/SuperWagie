@@ -972,7 +972,7 @@ describe('PlatformAccountPage', () => {
     useSessionUIStore.setState({ currentSessionId: 'ses-platform' }); await render(false, 'usage');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Restart SuperWagie');
     await act(async () => { useI18nStore.getState().setLocale('zh-CN'); await import('@/lib/i18n/messages/zh-CN'); });
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('重启 SuperWagie');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('重启犇马');
   });
   test('clears the previous task when reconciliation requires a restart', async () => {
     useI18nStore.getState().setLocale('en'); modelEnabled = true;

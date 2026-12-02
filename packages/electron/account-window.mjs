@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { menuLabel } from './menu-locales.mjs';
 
 const verificationPath = /^\/device\/verify\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const publicPortal = 'https://unihub.quukk.com';
@@ -20,7 +21,21 @@ function allowsUrl(origin, target) {
   } catch { return false; }
 }
 
-export function createAccountWindows({ BrowserWindow, session, configuredPortal }) {
+const identityPages = new Set(['/login', '/register', '/forgot-password']);
+const formActions = new Set(['/login', '/register', '/login/mfa', '/auth/code/send', '/auth/code/resend', '/auth/code/verify']);
+
+function allowsPage(url, challenge, method) {
+  if (url.pathname === challenge) return method === 'GET' || method === 'POST';
+  // Forms carry the device context in the sealed session and submit to bare paths.
+  if (method === 'POST') return !url.search && formActions.has(url.pathname);
+  if (method !== 'GET') return false;
+  if (url.pathname === '/auth/callback') return true;
+  return identityPages.has(url.pathname) && url.searchParams.getAll('return_to').length === 1
+    && url.searchParams.get('return_to') === challenge
+    && [...url.searchParams.keys()].every(key => ['return_to', 'method', 'mode', 'reset'].includes(key));
+}
+
+export function createAccountWindows({ BrowserWindow, session, dialog, configuredPortal }) {
   const attempts = new WeakMap();
   const windows = new WeakSet();
 
@@ -29,11 +44,14 @@ export function createAccountWindows({ BrowserWindow, session, configuredPortal 
     if (current?.id === id && !current.window.isDestroyed()) current.window.destroy();
   }
 
-  async function open(parent, id, target) {
+  async function open(parent, id, target, locale) {
     const origin = portalOrigin(configuredPortal());
     if (!allowsUrl(origin, target) || !verificationPath.test(new URL(target).pathname)) throw new Error('Invalid account portal');
+    const challenge = new URL(target).pathname;
+    const title = menuLabel(locale, 'account.windowTitle');
     const previous = attempts.get(parent);
     if (previous?.id === id) {
+      previous.window.setTitle(title);
       previous.window.show();
       previous.window.focus();
       return true;
@@ -45,14 +63,14 @@ export function createAccountWindows({ BrowserWindow, session, configuredPortal 
     isolated.setPermissionCheckHandler(() => false);
     isolated.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
     isolated.on('will-download', (event) => event.preventDefault());
-    isolated.webRequest.onBeforeRequest((request, reply) => reply({ cancel: !allowsUrl(origin, request.url) }));
     const popup = new BrowserWindow({
-      parent, width: 600, height: 760, show: false, autoHideMenuBar: true,
+      parent, title, width: 600, height: 760, show: false, autoHideMenuBar: true,
       webPreferences: {
         session: isolated, sandbox: true, contextIsolation: true, nodeIntegration: false,
         webviewTag: false, devTools: false, navigateOnDragDrop: false,
       },
     });
+    popup.on('page-title-updated', event => event.preventDefault());
     windows.add(popup);
     attempts.set(parent, { id, window: popup });
     const retire = () => close(parent, id);
@@ -69,7 +87,34 @@ export function createAccountWindows({ BrowserWindow, session, configuredPortal 
     });
     if (process.platform !== 'darwin') popup.removeMenu();
     popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    const guard = (event) => { if (!allowsUrl(origin, event.url)) event.preventDefault(); };
+    let blocked = false;
+    const showRetry = () => {
+      if (blocked || popup.isDestroyed()) return;
+      blocked = true;
+      // Let Chromium finish cancelling the navigation before presenting the native sheet.
+      setImmediate(async () => {
+        if (popup.isDestroyed()) return;
+        popup.show();
+        try {
+          await dialog.showMessageBox(popup, { type: 'info', title, message: menuLabel(locale, 'account.retryVerification') });
+        } finally {
+          if (!popup.isDestroyed()) popup.destroy();
+        }
+      });
+    };
+    isolated.webRequest.onBeforeRequest((request, reply) => {
+      const mainFrame = request.resourceType === 'mainFrame';
+      const allowed = !blocked && allowsUrl(origin, request.url)
+        && (!mainFrame || allowsPage(new URL(request.url), challenge, request.method));
+      if (mainFrame && !allowed) showRetry();
+      reply({ cancel: !allowed });
+    });
+    const guard = (event) => {
+      if (blocked || !allowsUrl(origin, event.url)) {
+        event.preventDefault();
+        if (event.isMainFrame) showRetry();
+      }
+    };
     popup.webContents.on('will-frame-navigate', guard);
     popup.webContents.on('will-redirect', guard);
     popup.webContents.on('will-attach-webview', (event) => event.preventDefault());
@@ -79,7 +124,7 @@ export function createAccountWindows({ BrowserWindow, session, configuredPortal 
       return true;
     } catch {
       // Closing the page leaves the code active. The user can reopen it until expiry.
-      if (popup.isDestroyed()) return true;
+      if (blocked || popup.isDestroyed()) return true;
       popup.destroy();
       throw new Error('Could not open the account portal');
     }

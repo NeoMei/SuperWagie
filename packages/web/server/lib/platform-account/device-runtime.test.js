@@ -11,6 +11,7 @@ const env = { OPENCHAMBER_UNIHUB_API_URL: 'http://127.0.0.1:8080' };
 
 describe('UniHub device runtime', () => {
   let dataDir, clock, revoked, calls, authority, runtime, grant, session, finishToken;
+  const avatar = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   beforeEach(async () => {
     dataDir = await mkdtemp(path.join(os.tmpdir(), 'unihub-account-test-'));
     clock = Date.now();
@@ -33,6 +34,22 @@ describe('UniHub device runtime', () => {
       expect(init.headers.Authorization).toBe('Bearer ' + grant.accessToken);
       if (revoked) return Response.json({ error: 'login_required' }, { status: 401 });
       if (url.pathname.endsWith('/logout')) { revoked = true; return new Response(null, { status: 204 }); }
+      if (url.pathname.endsWith('/profile/avatar') && init.method === 'GET') {
+        expect(init.headers.Accept).toBe('image/png,image/jpeg');
+        return new Response(avatar, { headers: { 'Content-Type': 'image/png' } });
+      }
+      if (url.pathname.endsWith('/profile/avatar') && init.method === 'PUT') {
+        const body = JSON.parse(init.body);
+        expect(body).toEqual({ contentType: 'image/png', dataBase64: avatar.toString('base64') });
+        return Response.json({ ...session.user, username: 'user', displayName: session.user.name, avatarAvailable: true, version: '2' });
+      }
+      if (url.pathname.endsWith('/profile')) {
+        if (init.method === 'PATCH') {
+          expect(JSON.parse(init.body)).toEqual({ displayName: 'Shared name' });
+          session.user.name = 'Shared name';
+        }
+        return Response.json({ ...session.user, username: 'user', displayName: session.user.name, avatarAvailable: false, version: '2' });
+      }
       return Response.json(session);
     };
     runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
@@ -85,6 +102,82 @@ describe('UniHub device runtime', () => {
     release();
     await expect(pending).rejects.toMatchObject({ code: 'platform_login_expired' });
     expect((await runtime.identitySession(owner)).status).toBe('signed-out');
+  });
+  it('reads and edits the shared profile and avatar for only the signed-in runtime', async () => {
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: (...args) => authority(...args) });
+    await expect(runtime.profile.read(owner)).rejects.toMatchObject({ status: 401 });
+    await runtime.begin(owner, 'login');
+    clock += 1500;
+    await runtime.poll(owner);
+    expect(await runtime.profile.read(owner)).toMatchObject({ id: 'actor', username: 'user', displayName: 'User', avatarAvailable: false });
+    expect(await runtime.profile.update(owner, { displayName: 'Shared name' })).toMatchObject({ displayName: 'Shared name', email: '' });
+    await expect(runtime.profile.update(owner, { displayName: 'name', email: 'someone@example.test' })).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(await runtime.profile.updateAvatar(owner, { contentType: 'image/png', dataBase64: avatar.toString('base64') })).toMatchObject({ avatarAvailable: true });
+    expect(await runtime.profile.avatar(owner)).toEqual({ contentType: 'image/png', bytes: avatar });
+    expect((await runtime.identitySession(owner)).user.name).toBe('Shared name');
+    await expect(runtime.profile.read(other)).rejects.toMatchObject({ status: 401 });
+    await runtime.logout(owner);
+    await expect(runtime.profile.read(owner)).rejects.toMatchObject({ status: 401 });
+    await expect(runtime.profile.read({ type: 'client', token: 'broken' })).rejects.toMatchObject({ status: 401 });
+    await expect(runtime.profile.update(other, { displayName: 'Rejected' })).rejects.toMatchObject({ status: 401 });
+  });
+  it('bounds avatar downloads and rejects non-image responses', async () => {
+    await runtime.begin(owner, 'login');
+    clock += 1500;
+    await runtime.poll(owner);
+    const previous = authority;
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: (...args) => authority(...args) });
+    authority = async (url, init) => url.pathname.endsWith('/profile/avatar')
+      ? new Response('<svg></svg>', { headers: { 'Content-Type': 'image/svg+xml' } })
+      : previous(url, init);
+    await expect(runtime.profile.avatar(owner)).rejects.toMatchObject({ code: 'platform_response_invalid', status: 502 });
+    authority = async (url, init) => url.pathname.endsWith('/profile/avatar')
+      ? new Response(new Uint8Array(512 * 1024 + 1), { headers: { 'Content-Type': 'image/png' } })
+      : previous(url, init);
+    await expect(runtime.profile.avatar(owner)).rejects.toMatchObject({ code: 'platform_response_invalid', status: 502 });
+    authority = async (url, init) => url.pathname.endsWith('/profile/avatar')
+      ? new Response(null, { status: 204 }) : previous(url, init);
+    await expect(runtime.profile.avatar(owner)).rejects.toMatchObject({ code: 'platform_response_invalid', status: 502 });
+  });
+  it('does not accept a profile mutation after the device is signed out mid-request', async () => {
+    await runtime.begin(owner, 'login');
+    clock += 1500;
+    await runtime.poll(owner);
+    let release, started;
+    const writeStarted = new Promise(resolve => { started = resolve; });
+    const previous = authority;
+    const pendingResponse = new Promise(resolve => { release = resolve; });
+    authority = async (url, init) => url.pathname.endsWith('/profile') && init.method === 'PATCH'
+      ? (started(), await pendingResponse) : previous(url, init);
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: (...args) => authority(...args) });
+    const write = runtime.profile.update(owner, { displayName: 'Race' });
+    await writeStarted;
+    await runtime.logout(owner);
+    release(Response.json({ id: 'actor', username: 'user', displayName: 'Race', email: '', avatarAvailable: false, version: '2' }));
+    await expect(write).rejects.toMatchObject({ code: 'platform_session_changed', status: 409 });
+  });
+  it('forwards API keys and usage only over the authenticated device grant', async () => {
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: (...args) => authority(...args) });
+    await runtime.begin(owner, 'login');
+    clock += 1500;
+    await runtime.poll(owner);
+    const key = { id: 'key', accountId: 'payer', appId: 'fixture-app', name: 'Dev', keyPrefix: 'uh_live_prefix', status: 'active', createdAt: new Date(clock).toISOString() };
+    const previous = authority;
+    authority = async (url, init) => {
+      if (url.pathname.endsWith('/keys') && init.method === 'GET') return Response.json({ keys: [key] });
+      if (url.pathname.endsWith('/keys') && init.method === 'POST') return Response.json({ key, plaintextKey: 'once-only' });
+      if (url.pathname.endsWith('/keys/rotate-id/rotate')) return Response.json({ key, plaintextKey: 'rotated-once' });
+      if (url.pathname.endsWith('/keys/delete-id') && init.method === 'DELETE') return new Response(null, { status: 204 });
+      if (url.pathname.endsWith('/activity')) return Response.json({ summary: { calls: 1, settled: 1 }, entries: [{ requestId: 'request' }] });
+      return previous(url, init);
+    };
+    expect((await runtime.commerce(owner, 'keys', 'GET')).body.keys[0]).toEqual(key);
+    expect((await runtime.commerce(owner, 'keys', 'POST', { name: 'Dev' })).body.plaintextKey).toBe('once-only');
+    expect((await runtime.commerce(owner, 'keys/rotate-id/rotate', 'POST', {})).body.plaintextKey).toBe('rotated-once');
+    expect((await runtime.commerce(owner, 'keys/delete-id', 'DELETE', {})).status).toBe(204);
+    expect((await runtime.commerce(owner, 'activity', 'GET')).body.entries[0].requestId).toBe('request');
+    await runtime.logout(owner);
+    await expect(runtime.commerce(owner, 'keys', 'GET')).rejects.toMatchObject({ status: 401 });
   });
 
   it('exposes free enterprise included access to identity and model admission', async () => {

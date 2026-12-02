@@ -20,6 +20,17 @@ Queries of the workspace and live streams have a bounded identity lease.
 The store reads the current published goods for the grant. Checkout uses the
 selected version and a purchase identifier so a retry can recover the order.
 
+Device mode retains the existing self-service profile and avatar browser
+routes. The device profile runtime reads and writes the user's shared profile
+through `/api/device/profile` and `/api/device/profile/avatar`, using the
+current device grant. The JSON profile contains the fixed user ID, display
+name, email, avatar availability and authoritative version. The UI never
+receives the device bearer or an external avatar URL. PNG and JPEG downloads
+are bounded to 512 KiB and retain their private read-only proxy behavior.
+Profile mutations recheck the runtime and session after upstream IO. The
+password-change endpoint belongs to the legacy mode and has no device-mode
+route; device users retain their explicit local logout.
+
 ## Ownership
 
 This module owns UniHub browser and JSON login, registration, the global user gate, self-service profile operations, account projection, personal API key metadata reads, subscription purchases and upgrade quotes for managed web and desktop backends. UI authentication and device pairing remain in `ui-auth` and `client-auth`. UniHub owns identity, billing membership, credits, funds and account permissions. Platform model transport owns immutable task payer bindings separately.

@@ -67,8 +67,12 @@ on the bundled UI origin or the configured development HMR origin. Both actions
 start at `/device/verify/<uuid>` on `OPENCHAMBER_UNIHUB_API_URL`, which defaults
 to `https://unihub.quukk.com`. Explicit loopback fixtures can use HTTP.
 
-Each attempt uses its own in-memory session with sandboxing, context isolation
-and no preload. Requests and redirects stay on the configured origin. The
+The native window title uses the parent window's language and stays fixed when
+the verification page changes its document title. Each attempt uses its own
+in-memory session with sandboxing, context isolation and no preload. Top-level
+navigation follows only this challenge, its identity forms and the authentication
+callback. An unrelated destination prompts the user to retry in SuperWagie and
+closes the child. Styles and other subresources use the configured origin. The
 window denies popups, downloads and permission requests. Its owner can close
 or reopen the page while the code remains valid. Replacing the attempt or
 closing the owner discards the portal session. The server owns device grants.

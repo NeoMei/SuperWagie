@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PlatformAccountError } from './runtime.js';
+import { readBoundedResponse } from '../platform-model/native-media.js';
 
 const profileSchema = z.object({
   id: z.string().min(1),
@@ -17,6 +18,52 @@ const MAX_AVATAR_BYTES = 512 * 1024;
 class PlatformProfileError extends PlatformAccountError {}
 
 const reject = (code, status = 400) => { throw new PlatformProfileError(code, status); };
+
+const parseDisplayName = (input) => {
+  const parsed = updateSchema.safeParse(input);
+  if (!parsed.success) reject('invalid_request');
+  return parsed.data;
+};
+
+const parseAvatarUpload = (input) => {
+  const parsed = avatarSchema.safeParse(input);
+  if (!parsed.success) reject('invalid_request');
+  const bytes = Buffer.from(parsed.data.dataBase64, 'base64');
+  if (!bytes.length || bytes.length > MAX_AVATAR_BYTES || bytes.toString('base64') !== parsed.data.dataBase64.replace(/\s/g, '')) reject('invalid_request');
+  return parsed.data;
+};
+
+async function readDeviceAvatarResponse(response) {
+  const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (contentType !== 'image/png' && contentType !== 'image/jpeg') {
+    await response.body?.cancel().catch(() => {});
+    reject('platform_response_invalid', 502);
+  }
+  const bytes = await readBoundedResponse(response, MAX_AVATAR_BYTES).catch(() => reject('platform_response_invalid', 502));
+  if (!bytes.length) reject('platform_response_invalid', 502);
+  return { bytes, contentType };
+}
+
+const deviceProfile = z.object({
+  id: z.string().min(1), username: z.string(), displayName: z.string(),
+  email: z.string(), avatarAvailable: z.boolean(), version: z.string().min(1),
+});
+
+export function createDeviceProfileRuntime(request) {
+  const profile = (identity, endpoint, method, parse) => {
+    return Promise.resolve().then(() => request(identity, endpoint, method, undefined, undefined, parse)).then(({ userId, body }) => {
+      const parsed = deviceProfile.safeParse(body);
+      if (!parsed.success || parsed.data.id !== userId) reject('platform_response_invalid', 502);
+      return parsed.data;
+    });
+  };
+  return {
+    read: (identity) => profile(identity, 'profile', 'GET'),
+    update: (identity, input) => profile(identity, 'profile', 'PATCH', () => parseDisplayName(input ?? {})),
+    updateAvatar: (identity, input) => profile(identity, 'profile/avatar', 'PUT', () => parseAvatarUpload(input ?? {})),
+    avatar: (identity) => Promise.resolve().then(() => request(identity, 'profile/avatar', 'GET', undefined, readDeviceAvatarResponse)).then(({ body }) => body),
+  };
+}
 
 const profileFor = (capture, raw) => {
   const value = profileSchema.safeParse(raw);
@@ -39,12 +86,11 @@ export const createPlatformProfileRuntime = (accountRuntime) => {
   };
   const update = async (identity, input) => {
     const session = capture(identity);
-    const parsed = updateSchema.safeParse(input);
-    if (!parsed.success) reject('invalid_request');
+    const { displayName } = parseDisplayName(input);
     return profileFor(session, await session.request('/v1/me/profile', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ display_name: parsed.data.displayName }),
+      body: JSON.stringify({ display_name: displayName }),
     }));
   };
   const changePassword = async (identity, input) => {
@@ -67,15 +113,11 @@ export const createPlatformProfileRuntime = (accountRuntime) => {
   };
   const updateAvatar = async (identity, input) => {
     const session = capture(identity);
-    const parsed = avatarSchema.safeParse(input);
-    if (!parsed.success) reject('invalid_request');
-    let bytes;
-    try { bytes = Buffer.from(parsed.data.dataBase64, 'base64'); } catch { reject('invalid_request'); }
-    if (!bytes.length || bytes.length > MAX_AVATAR_BYTES || bytes.toString('base64') !== parsed.data.dataBase64.replace(/\s/g, '')) reject('invalid_request');
+    const { contentType, dataBase64 } = parseAvatarUpload(input);
     return profileFor(session, await session.request('/v1/me/avatar', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content_type: parsed.data.contentType, data_base64: parsed.data.dataBase64 }),
+      body: JSON.stringify({ content_type: contentType, data_base64: dataBase64 }),
     }));
   };
   const avatar = async (identity) => {

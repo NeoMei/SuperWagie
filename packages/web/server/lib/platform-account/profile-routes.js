@@ -23,10 +23,15 @@ export const registerPlatformProfileRoutes = (app, { runtime, resolveIdentity, i
   });
   app.get('/api/platform-account/profile', route(async (req, res) => res.json(await runtime.read(await identity(req, res)))));
   app.patch('/api/platform-account/profile', bodyRoute(async (req, res) => res.json(await runtime.update(await identity(req, res), req.body))));
-  app.post('/api/platform-account/password', bodyRoute(async (req, res) => res.json(await runtime.changePassword(await identity(req, res), req.body))));
+  if (runtime.changePassword) {
+    app.post('/api/platform-account/password', bodyRoute(async (req, res) => res.json(await runtime.changePassword(await identity(req, res), req.body))));
+  }
   app.put('/api/platform-account/avatar', bodyRoute(async (req, res) => res.json(await runtime.updateAvatar(await identity(req, res), req.body))));
   app.get('/api/platform-account/avatar', route(async (req, res) => {
     const value = await runtime.avatar(await identity(req, res));
+    if (!Buffer.isBuffer(value.bytes) || !['image/png', 'image/jpeg'].includes(value.contentType) || value.bytes.length > 512 * 1024) {
+      throw new PlatformAccountError('platform_response_invalid', 502);
+    }
     res.setHeader('Content-Type', value.contentType);
     res.setHeader('Content-Length', String(value.bytes.length));
     res.end(value.bytes);

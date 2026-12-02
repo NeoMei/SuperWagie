@@ -1,0 +1,33 @@
+import { z } from 'zod';
+import { requestPlatformAccount } from '@/lib/platformAccount';
+import { runtimeFetch } from '@/lib/runtime-fetch';
+import { PlatformAccountError } from '@/lib/platformAccount';
+
+const deviceKey = z.object({
+  id: z.string(), accountId: z.string(), appId: z.string(), name: z.string(), keyPrefix: z.string(),
+  status: z.enum(['active', 'revoked']), createdAt: z.string(), lastUsedAt: z.string().nullable(), revokedAt: z.string().nullable(),
+});
+export type DeviceKey = z.infer<typeof deviceKey>;
+const issuedKey = z.object({ key: deviceKey, plaintextKey: z.string(), rotatedFromId: z.string().optional() });
+export type DeviceIssuedKey = z.infer<typeof issuedKey>;
+const list = z.object({ keys: z.array(deviceKey) });
+const usage = z.object({
+  accountId: z.string(), appId: z.string(),
+  summary: z.object({ calls: z.number().int().nonnegative(), settled: z.number().int().nonnegative(), currency: z.string(), charged: z.string(), spent: z.string(), toppedUp: z.string() }),
+  entries: z.array(z.object({
+    id: z.string(), requestId: z.string(), status: z.string(), authorizedUnits: z.string(), settledUnits: z.string(),
+    usage: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).nullable(), createdAt: z.string(), settledAt: z.string().nullable(),
+    entries: z.array(z.object({ entryType: z.string(), deltaAvailable: z.string(), deltaSettled: z.string(), deltaHeld: z.string(), deltaExpired: z.string(), createdAt: z.string() })),
+  })),
+});
+export type DeviceActivity = z.infer<typeof usage>;
+export const readDeviceKeys = () => requestPlatformAccount('/api/platform-account/device/keys', list);
+export const readDeviceActivity = () => requestPlatformAccount('/api/platform-account/device/activity', usage);
+export const createDeviceKey = (name: string) => requestPlatformAccount('/api/platform-account/device/keys', issuedKey, 'POST', JSON.stringify({ name }));
+export const rotateDeviceKey = (id: string) => requestPlatformAccount('/api/platform-account/device/keys/' + encodeURIComponent(id) + '/rotate', issuedKey, 'POST');
+export const revokeDeviceKey = async (id: string): Promise<void> => {
+  let response: Response;
+  try { response = await runtimeFetch('/api/platform-account/device/keys/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'include' }); }
+  catch { throw new PlatformAccountError('platform_unavailable'); }
+  if (!response.ok) throw new PlatformAccountError('platform_unavailable', undefined, response.status);
+};

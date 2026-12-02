@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { DialogTrigger } from '@/components/ui/dialog';
-import { useAccountAvatar, useDeviceAccount } from '@/components/auth/platformServicesContext';
+import { useAccountAvatar } from '@/components/auth/platformServicesContext';
 import { PlatformAccountDialog } from '@/components/sections/platform-account/PlatformAccountDialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Icon } from "@/components/icon/Icon";
@@ -19,7 +19,7 @@ import {
   subscribePlatformAccountState,
   type PlatformIdentitySession,
 } from '@/lib/platformAccount';
-import { readPlatformAvatar, readPlatformProfile, type PlatformProfile } from '@/lib/platformProfile';
+import { useAccountPortrait } from '@/components/sections/platform-account/useAccountPortrait';
 
 type Props = {
   onOpenSettings: () => void;
@@ -43,67 +43,41 @@ const getInitials = (name: string): string => {
 const UserCenterButton: React.FC = () => {
   const { t } = useI18n();
   const [session, setSession] = React.useState<PlatformIdentitySession | null>(null);
-  const [profile, setProfile] = React.useState<PlatformProfile | null>(null);
-  const [avatarUrl, setAvatarUrl] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
-  const device = useDeviceAccount();
   const signedIn = session?.status === 'signed-in';
   const signedInUserId = signedIn ? session.user.id : null;
-  const refresh = React.useCallback(async () => {
-    const runtimeKey = getRuntimeKey();
-    try {
-      const next = await readPlatformIdentitySession();
-      if (runtimeKey === getRuntimeKey()) setSession(next);
-    } catch {
-      if (runtimeKey === getRuntimeKey()) setSession(null);
-    }
-  }, []);
-
+  const portrait = useAccountPortrait(signedInUserId, open);
   React.useEffect(() => {
+    let request: AbortController;
+    const refresh = async () => {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      try {
+        const next = await readPlatformIdentitySession(controller.signal);
+        if (!controller.signal.aborted) setSession(next);
+      } catch {
+        if (!controller.signal.aborted) setSession(null);
+      }
+    };
     void refresh();
     const unsubscribeState = subscribePlatformAccountState((next, runtimeKey) => {
-      if (runtimeKey === getRuntimeKey()) setSession(next);
+      if (runtimeKey !== getRuntimeKey()) return;
+      request.abort();
+      setSession(next);
     });
     const unsubscribeRuntime = subscribeRuntimeEndpointChanged(() => {
       setSession(null);
       void refresh();
     });
     return () => {
+      request.abort();
       unsubscribeState();
       unsubscribeRuntime();
     };
-  }, [refresh]);
+  }, []);
 
-  React.useEffect(() => {
-    setProfile(null);
-    setAvatarUrl(null);
-    if (!signedInUserId || device) return;
-
-    let cancelled = false;
-    let objectUrl: string | null = null;
-    const runtimeKey = getRuntimeKey();
-    void (async () => {
-      try {
-        const nextProfile = await readPlatformProfile();
-        if (cancelled || runtimeKey !== getRuntimeKey()) return;
-        setProfile(nextProfile);
-        if (!nextProfile.avatarAvailable) return;
-        const avatar = await readPlatformAvatar();
-        if (cancelled || runtimeKey !== getRuntimeKey()) return;
-        objectUrl = URL.createObjectURL(avatar);
-        setAvatarUrl(objectUrl);
-      } catch {
-        if (!cancelled && runtimeKey === getRuntimeKey()) setProfile(null);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [signedInUserId, open, device]);
-
-  const initials = signedIn ? getInitials((!device && profile?.displayName) || session.user.name || session.user.email) : null;
+  const initials = signedIn ? getInitials(portrait?.profile.displayName || session.user.name || session.user.email) : null;
   const label = t('sessions.sidebar.footer.accountMenu.userCenter');
 
   return (
@@ -113,7 +87,7 @@ const UserCenterButton: React.FC = () => {
           <DialogTrigger asChild>
             <Button variant="ghost" size="sm" aria-label={label} aria-pressed={open} className={cn(footerButtonClassName, 'rounded-full')}>
               <span className="oc-tile-inset inline-flex size-6 items-center justify-center rounded-full typography-micro">
-                {!device && avatarUrl ? <img src={avatarUrl} alt="" className="size-full rounded-full object-cover" /> : initials ?? <Icon name="user-3" className="size-4" />}
+                {portrait?.url ? <img src={portrait.url} alt="" className="size-full rounded-full object-cover" /> : initials ?? <Icon name="user-3" className="size-4" />}
               </span>
             </Button>
           </DialogTrigger>
