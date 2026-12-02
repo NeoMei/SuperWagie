@@ -106,7 +106,7 @@ export type SessionSidebarRow =
   // Xuangene's task group: one block between the zones and the projects. Its
   // headers and directories collapse through the same store as the sidebar's
   // own groups, so the keys come from xuangeneSidebarModel.
-  | (RowBase & { kind: 'xuangene-header'; total: number; collapsed: boolean })
+  | (RowBase & { kind: 'xuangene-header'; pending: number; collapsed: boolean })
   | (RowBase & { kind: 'xuangene-group'; groupId: XgSidebarGroupId; count: number; collapsed: boolean })
   | (RowBase & { kind: 'xuangene-directory'; collapseKey: string; directory: string; count: number; collapsed: boolean })
   | (RowBase & { kind: 'xuangene-task'; task: XgSidebarTask; groupId: XgSidebarGroupId })
@@ -854,9 +854,14 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (search || !section) return;
     const collapsed = args.collapsedXuangene ?? EMPTY_XUANGENE_COLLAPSED;
     const headerCollapsed = collapsed.has(XUANGENE_HEADER_KEY);
+    // The header counts what is waiting for a person; running and completed
+    // tasks are not work to pick up.
+    const pending = section.kind === 'groups'
+      ? section.groups.find((group) => group.id === 'pending')?.count ?? 0
+      : 0;
     push({
       kind: 'xuangene-header', key: XUANGENE_HEADER_KEY, estimateSize: HEADER_ESTIMATE,
-      total: section.total, collapsed: headerCollapsed,
+      pending, collapsed: headerCollapsed,
     });
     if (headerCollapsed) return;
     if (section.kind === 'message') {

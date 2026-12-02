@@ -22,8 +22,8 @@ const timeLabel = (
 };
 
 /** A worktree header without a folder: the section opens like the zones do. */
-export const XuangeneHeaderRow: React.FC<{ total: number; collapsed: boolean; onToggle: () => void }> = ({
-  total, collapsed, onToggle,
+export const XuangeneHeaderRow: React.FC<{ pending: number; collapsed: boolean; onToggle: () => void }> = ({
+  pending, collapsed, onToggle,
 }) => {
   const { t } = useI18n();
   return <div className="relative group/xuangene -ms-2.5 -me-2">
@@ -35,7 +35,7 @@ export const XuangeneHeaderRow: React.FC<{ total: number; collapsed: boolean; on
     >
       <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <span className="typography-ui-header font-semibold text-foreground">{t('sessions.sidebar.xuangene.title')}</span>
-      <span className="text-[11px] text-muted-foreground">({total})</span>
+      {pending > 0 ? <span className="text-[11px] text-muted-foreground">({pending})</span> : null}
     </button>
   </div>;
 };

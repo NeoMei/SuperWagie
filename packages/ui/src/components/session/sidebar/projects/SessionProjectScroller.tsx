@@ -361,7 +361,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     }
     if (row.kind === 'xuangene-header') {
       return <XuangeneHeaderRow
-        total={row.total}
+        pending={row.pending}
         collapsed={row.collapsed}
         onToggle={() => actions.toggleXuangene(row.key)}
       />;

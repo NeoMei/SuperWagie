@@ -939,6 +939,33 @@ describe('Xuangene sidebar group', () => {
     expect(sectionSpacingAfter(rows[headerIndex], rows[headerIndex + 1])).toBe('pb-1.5');
   });
 
+  test('the header counts only the waiting tasks', () => {
+    const input = args([project([group([node('chat')])])]);
+    input.xuangene = {
+      kind: 'groups',
+      total: 7,
+      groups: [
+        { id: 'pending', count: 2, tasks: [
+          { taskId: 'p1', title: '一', sessionId: null, directory: null, time: null },
+          { taskId: 'p2', title: '二', sessionId: null, directory: null, time: null },
+        ], directories: [] },
+        { id: 'running', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [
+          { taskId: 'r1', title: '跑', sessionId: 'ses_1', directory: '/repo', time: null },
+        ] }] },
+        { id: 'completed', count: 4, tasks: [], directories: [{ directory: '/repo', tasks: [
+          { taskId: 'd1', title: '完1', sessionId: null, directory: '/repo', time: null },
+          { taskId: 'd2', title: '完2', sessionId: null, directory: '/repo', time: null },
+          { taskId: 'd3', title: '完3', sessionId: null, directory: '/repo', time: null },
+          { taskId: 'd4', title: '完4', sessionId: null, directory: '/repo', time: null },
+        ] }] },
+      ],
+    };
+
+    const header = buildSessionSidebarRowModel(input).rows.find((row) => row.kind === 'xuangene-header');
+    if (header?.kind !== 'xuangene-header') throw new Error('expected header');
+    expect(header.pending).toBe(2);
+  });
+
   test('search hides the whole group: task rows are outside the session index', () => {
     const input = args([project([group([node('chat')])])]);
     input.xuangene = xuangeneSection;
@@ -971,5 +998,8 @@ describe('Xuangene sidebar group', () => {
 
     expect(xuangeneKinds(input).filter((kind) => kind.startsWith('xuangene')))
       .toEqual(['xuangene-header', 'xuangene-message']);
+    const header = buildSessionSidebarRowModel(input).rows.find((row) => row.kind === 'xuangene-header');
+    if (header?.kind !== 'xuangene-header') throw new Error('expected header');
+    expect(header.pending).toBe(0);
   });
 });
