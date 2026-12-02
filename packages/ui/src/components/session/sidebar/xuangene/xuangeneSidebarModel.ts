@@ -3,6 +3,8 @@
 // the grouping rules are testable without a host.
 import { z } from 'zod';
 
+import type { I18nContextValue } from '@/lib/i18n/react-context';
+
 export const XUANGENE_GUEST_ID = 'openchamber-builtin-xuangene';
 
 export type XgSidebarTask = {
@@ -15,6 +17,17 @@ export type XgSidebarTask = {
 };
 
 export type XgSidebarGroupId = 'pending' | 'running' | 'completed';
+
+/** The same "just now / 3m ago" wording the sidebar rows and the arrival card use. */
+export const xuangeneTimeLabel = (iso: string | null, t: I18nContextValue['t']): string => {
+  const at = iso ? Date.parse(iso) : Number.NaN;
+  if (!Number.isFinite(at)) return '';
+  const minutes = Math.floor((Date.now() - at) / 60_000);
+  if (minutes < 1) return t('sessions.sidebar.xuangene.justNow');
+  if (minutes < 60) return t('sessions.sidebar.xuangene.minutesAgo', { count: minutes });
+  if (minutes < 1_440) return t('sessions.sidebar.xuangene.hoursAgo', { count: Math.floor(minutes / 60) });
+  return t('sessions.sidebar.xuangene.daysAgo', { count: Math.floor(minutes / 1_440) });
+};
 
 /** The menu keeps to what cannot break a task: opening and copying. */
 export type XuangeneTaskMenuEntry = {

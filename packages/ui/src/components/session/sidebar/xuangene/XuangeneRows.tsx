@@ -9,22 +9,9 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import {
-  XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY, xuangeneTaskMenuEntries,
+  XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTimeLabel,
   type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarTask,
 } from './xuangeneSidebarModel';
-
-const timeLabel = (
-  iso: string | null,
-  t: ReturnType<typeof useI18n>['t'],
-): string => {
-  const at = iso ? Date.parse(iso) : Number.NaN;
-  if (!Number.isFinite(at)) return '';
-  const minutes = Math.floor((Date.now() - at) / 60_000);
-  if (minutes < 1) return t('sessions.sidebar.xuangene.justNow');
-  if (minutes < 60) return t('sessions.sidebar.xuangene.minutesAgo', { count: minutes });
-  if (minutes < 1_440) return t('sessions.sidebar.xuangene.hoursAgo', { count: Math.floor(minutes / 60) });
-  return t('sessions.sidebar.xuangene.daysAgo', { count: Math.floor(minutes / 1_440) });
-};
 
 /** A worktree header without a folder: the section opens like the zones do. */
 export const XuangeneHeaderRow: React.FC<{ pending: number; collapsed: boolean; onToggle: () => void }> = ({
@@ -101,7 +88,7 @@ export const XuangeneTaskRow: React.FC<{
   onOpenPanel: () => void;
 }> = ({ task, running, clickable, onOpen, onOpenPanel }) => {
   const { t } = useI18n();
-  const meta = running ? t('sessions.sidebar.xuangene.runningBadge') : timeLabel(task.time, t);
+  const meta = running ? t('sessions.sidebar.xuangene.runningBadge') : xuangeneTimeLabel(task.time, t);
   const content = <>
     <span className={cn('min-w-0 truncate text-[13px]', clickable ? 'text-foreground' : 'text-muted-foreground')}>{task.title}</span>
     {meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null}
