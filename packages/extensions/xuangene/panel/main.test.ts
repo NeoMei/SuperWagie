@@ -30,7 +30,7 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -59,6 +59,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   const started: StartSessionRequest[] = [];
   const details: GuestTaskDetail[] = [];
   const requests: string[] = [];
+  const opened: string[] = [];
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
   const reply = (message: GuestMessage, payload?: HostResultPayload) => {
     if (!('id' in message)) throw new Error('Cannot reply to hello');
@@ -96,6 +97,18 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         reply(message, { path: 'D:\\picked\\dir' });
         return;
       }
+      if (message.type === 'open-session') {
+        opened.push(message.payload.sessionId);
+        reply(message);
+        return;
+      }
+      if (message.type === 'storage') {
+        const op = message.payload.op;
+        reply(message, op === 'get'
+          ? { storage: true, op, found: false }
+          : { storage: true, op });
+        return;
+      }
       if (message.type === 'service-request') {
         const path = message.payload.path;
         requests.push(path);
@@ -113,6 +126,8 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           } }) });
         } else if (path === '/task/claim') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: { issueId: 'iss_model' } }) });
+        } else if (path === '/task/bind') {
+          reply(message, { status: 200, body: JSON.stringify({ ok: options.bindOk !== false }) });
         } else if (path === '/release/check') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, update_available: false }) });
         } else if (path === '/logs') {
@@ -141,6 +156,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     started,
     details,
     requests,
+    opened,
     openTask: (taskId: string, directory: string | null) => send({
       channel: 'openchamber.sdk', v: 1, type: 'open-task', payload: { taskId, directory },
     }),
@@ -339,5 +355,34 @@ describe('handoff directory picker', () => {
     expect(panel.document.querySelector('.dlg')).not.toBeNull();
     expect(directoryInput(panel.document).value).toBe('D:\\hint\\dir');
     expect(panel.requests).toContain('/task/show?taskId=tsk_pending&maxChars=0');
+  });
+
+  const completeHandoff = async (panel: Awaited<ReturnType<typeof mountPanel>>): Promise<void> => {
+    takeButton(panel.document).click();
+    for (let index = 0; index < 8; index++) await tick();
+    const input = directoryInput(panel.document);
+    input.value = 'D:\\picked\\dir';
+    input.dispatchEvent(new panel.window.Event('input'));
+    const confirm = [...panel.document.querySelectorAll<HTMLButtonElement>('.dlg button')]
+      .find((button) => button.textContent === '确定');
+    if (!confirm) throw new Error('Missing confirm button');
+    confirm.click();
+    for (let index = 0; index < 15; index++) await tick();
+  };
+
+  test('交接成功后直接打开新建的会话', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [] });
+    await completeHandoff(panel);
+
+    expect(panel.started).toHaveLength(1);
+    expect(panel.opened).toEqual(['ses_model']);
+  });
+
+  test('绑定失败时留在面板，不打开会话', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], bindOk: false });
+    await completeHandoff(panel);
+
+    expect(panel.opened).toEqual([]);
+    expect(panel.document.querySelector('.dlg')).not.toBeNull();
   });
 });

@@ -1139,6 +1139,9 @@ const submitHandoff = async (): Promise<void> => {
       handoff = null;
       toast(t('handoff.done'), 'success');
       refreshWithTasks();
+      // The handoff is bound, so the panel can hand the user over: this closes
+      // the panel, hence it runs after the state updates.
+      void host.openSession(outcome.sessionId).catch(() => {});
       return;
     }
     // The task left this machine between show and claim; do not leave a
