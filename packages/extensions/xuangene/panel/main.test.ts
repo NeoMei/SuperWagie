@@ -30,7 +30,7 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -118,7 +118,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
             daemon: { status: 'online' },
             pending: [pendingTask(null)],
-            claimed: [], running: [], completed: options.tasks ?? [],
+            claimed: [], running: options.running ?? [], completed: options.tasks ?? [],
           } }) });
         } else if (path.startsWith('/task/show')) {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
@@ -384,5 +384,20 @@ describe('handoff directory picker', () => {
 
     expect(panel.opened).toEqual([]);
     expect(panel.document.querySelector('.dlg')).not.toBeNull();
+  });
+
+  test('已完成任务只留在侧栏，面板不再渲染它', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      tasks: [{ ...pendingTask(null), taskId: 'tsk_done', issueTitle: '已完成的任务', completedAt: '2026-12-02T01:00:00Z' }],
+      running: [{
+        ...pendingTask(T5), taskId: 'tsk_run', issueTitle: '运行中的任务', claimedAt: '2026-12-02T01:00:00Z',
+      }],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.body.textContent).toContain('运行中的任务');
+    expect(panel.document.body.textContent).not.toContain('已完成的任务');
   });
 });

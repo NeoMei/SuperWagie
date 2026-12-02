@@ -9,7 +9,7 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  agoFrom, directoryCandidates, groupByDirectory, issueRef, normalizeDirectory, normalizeTaskList, promptNotDispatched, recentCompleted, runningRows,
+  agoFrom, directoryCandidates, groupByDirectory, issueRef, normalizeDirectory, normalizeTaskList, promptNotDispatched, runningRows,
   shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
@@ -748,18 +748,10 @@ const newAgoText = (iso: string | null, now: number): string | null => {
   }
 };
 
-const sectionHead = (label: string, count: number, aside?: HTMLElement): HTMLElement => {
+const sectionHead = (label: string, count: number): HTMLElement => {
   const head = el('div', 'sh');
   head.append(el('b', '', label), el('span', 'n', String(count)));
-  if (aside) head.append(aside);
   return head;
-};
-
-/** Both labels are in the DOM; CSS picks the one that fits the width. */
-const recentAside = (): HTMLElement => {
-  const aside = el('span', 'r');
-  aside.append(el('span', 'lg', t('tasks.recent30')), el('span', 'sm', t('tasks.recent30Short')));
-  return aside;
 };
 
 /** The group header shortens a deep path but keeps the full one on hover. */
@@ -867,20 +859,6 @@ const tasksView = (
     }
   }
 
-  const done = recentCompleted(view.completed, now);
-  if (done.length > 0) {
-    wrap.append(sectionHead(t('tasks.done'), done.length, recentAside()));
-    for (const group of groupByDirectory(done, (task) => task.directory, (task) => task.completedAt)) {
-      if (group.directory) wrap.append(directoryHead(group.directory));
-      for (const task of group.items) {
-        wrap.append(taskRow(
-          task, newAgoText(task.completedAt, now), null, null, null,
-          task.sessionId ? ['open-session'] : [], handlers,
-        ));
-      }
-    }
-    wrap.append(el('div', 'hint', t('tasks.olderHidden')));
-  }
   return wrap;
 };
 

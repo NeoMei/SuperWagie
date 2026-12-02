@@ -165,8 +165,6 @@ export const groupByDirectory = <T>(
   return [...groups].map(([directory, group]) => ({ directory, items: newestFirst(group, timeOf) }));
 };
 
-export const COMPLETED_WINDOW_DAYS = 30;
-
 /**
  * Windows paths differ by case and separator but point at one directory. Used
  * for dedupe only; the label and the submitted value keep the original text.
@@ -224,15 +222,6 @@ export const shortenPath = (path: string, max = 40): string => {
   if (parts.length <= 3) return path;
   const head = path.startsWith(separator) ? separator : `${parts[0]}${separator}`;
   return `${head}${PATH_ELLIPSIS}${separator}${parts.slice(-2).join(separator)}`;
-};
-
-/** The service already filters with `--since 30d`; the panel applies the same window locally. */
-export const recentCompleted = (items: TaskItem[], now: number): TaskItem[] => {
-  const floor = now - COMPLETED_WINDOW_DAYS * 86_400_000;
-  return newestFirst(items.filter((item) => {
-    const at = item.completedAt ? Date.parse(item.completedAt) : Number.NaN;
-    return Number.isFinite(at) && at >= floor;
-  }), (item) => item.completedAt);
 };
 
 export type RunningKind = 'confirmed' | 'preparing' | 'unconfirmed-session' | 'unconfirmed-none' | 'create-failed';

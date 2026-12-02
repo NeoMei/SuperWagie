@@ -7,7 +7,6 @@ import {
   issueRef,
   normalizeTaskList,
   promptNotDispatched,
-  recentCompleted,
   runningRows,
   shortenPath,
   taskAvailability,
@@ -145,25 +144,6 @@ describe('groupByDirectory', () => {
     );
     expect(groups[0]?.directory).toBe(null);
     expect(groups[0]?.items.map((task) => task.taskId)).toEqual(['a']);
-  });
-});
-
-describe('recentCompleted', () => {
-  test('只留最近 30 天，缺 completedAt 的不进已完成', () => {
-    const kept = recentCompleted([
-      item({ taskId: 'recent', completedAt: iso(29 * DAY) }),
-      item({ taskId: 'edge', completedAt: iso(31 * DAY) }),
-      item({ taskId: 'missing' }),
-    ], now);
-    expect(kept.map((task) => task.taskId)).toEqual(['recent']);
-  });
-
-  test('组内按完成时间倒序', () => {
-    const kept = recentCompleted([
-      item({ taskId: 'older', completedAt: iso(2 * DAY) }),
-      item({ taskId: 'newer', completedAt: iso(HOUR) }),
-    ], now);
-    expect(kept.map((task) => task.taskId)).toEqual(['newer', 'older']);
   });
 });
 

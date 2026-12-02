@@ -127,13 +127,6 @@ const messages = {
 
   'tasks.todo': { 'zh-CN': '待办', en: 'Todo' },
   'tasks.running': { 'zh-CN': '运行中', en: 'Running' },
-  'tasks.done': { 'zh-CN': '已完成', en: 'Done' },
-  'tasks.recent30': { 'zh-CN': '最近 30 天', en: 'Last 30 days' },
-  'tasks.recent30Short': { 'zh-CN': '30 天', en: '30 days' },
-  'tasks.olderHidden': {
-    'zh-CN': '更早的任务不在这里显示，在璇玑平台查',
-    en: 'Older tasks are not listed here; open them on the Xuangene platform.',
-  },
   'tasks.fromNode': { 'zh-CN': '来自节点 {node}', en: 'From node {node}' },
   'tasks.lastReply': { 'zh-CN': '最后回传 {ago}', en: 'Last reply {ago}' },
   'tasks.handoffFailed': { 'zh-CN': '上次接手失败：{reason}', en: 'Previous handoff failed: {reason}' },
