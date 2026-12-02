@@ -15,12 +15,17 @@ const projectName = (directory: string | null): string => {
 export const XuangeneArrivalCard: React.FC<{
   task: XgSidebarTask;
   showNotificationHint: boolean;
+  /** Set on the five-minute reminder: says how long the task has waited. */
+  waitingMinutes?: number;
   onPickUp(): void;
   onLater(): void;
   onEnableNotifications(): void;
-}> = ({ task, showNotificationHint, onPickUp, onLater, onEnableNotifications }) => {
+}> = ({ task, showNotificationHint, waitingMinutes, onPickUp, onLater, onEnableNotifications }) => {
   const { t } = useI18n();
-  const meta = [projectName(task.directory), xuangeneTimeLabel(task.time, t)].filter(Boolean).join(' · ');
+  const when = waitingMinutes === undefined
+    ? xuangeneTimeLabel(task.time, t)
+    : t('sessions.sidebar.xuangene.arrival.waiting', { count: waitingMinutes });
+  const meta = [projectName(task.directory), when].filter(Boolean).join(' · ');
   return <div className="oc-surface-elevated w-[266px] rounded-[10px] border border-border p-[11px_12px]">
     <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
       <Icon name="sparkling" className="h-3.5 w-3.5 shrink-0" />

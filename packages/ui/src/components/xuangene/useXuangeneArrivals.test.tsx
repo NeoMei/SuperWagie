@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -38,6 +38,7 @@ const task = (taskId: string, overrides: Partial<XgSidebarTask> = {}): XgSidebar
 let feedListener: (() => void) | null = null;
 let subscribeCount = 0;
 let queue: XgSidebarTask[] = [];
+let pendingNow: string[] = [];
 
 mock.module('@/lib/guests/xuangene/taskFeed', () => ({
   subscribeXuangeneTasks: (listener: () => void) => {
@@ -52,6 +53,20 @@ mock.module('@/lib/guests/xuangene/taskFeed', () => ({
     queue = [];
     return taken;
   },
+  getXuangeneTasks: () => ({
+    section: {
+      kind: 'groups' as const,
+      total: pendingNow.length,
+      groups: [{
+        id: 'pending' as const,
+        count: pendingNow.length,
+        tasks: pendingNow.map((id) => task(id)),
+        directories: [],
+      }],
+    },
+    pending: pendingNow.length,
+    revision: pendingNow.length,
+  }),
 }));
 
 const panelCalls: (string | null)[] = [];
@@ -169,6 +184,7 @@ describe('useXuangeneArrivals', () => {
     feedListener = null;
     subscribeCount = 0;
     queue = [];
+    pendingNow = [];
     toasts.length = 0;
     dismissed.length = 0;
     panelCalls.length = 0;
@@ -187,6 +203,7 @@ describe('useXuangeneArrivals', () => {
     input = null;
     resetXuangeneArrivalHintForTests();
     installGuests(true);
+    jest.useFakeTimers();
     useI18nStore.getState().setLocale('en');
     useUIStore.setState({
       nativeNotificationsEnabled: false,
@@ -201,6 +218,7 @@ describe('useXuangeneArrivals', () => {
     await act(async () => root.unmount());
     if (cardRoot) await act(async () => cardRoot!.unmount());
     useGuestsStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+    jest.useRealTimers();
   });
 
   afterAll(() => bootstrapWindow.close());
@@ -354,6 +372,50 @@ describe('useXuangeneArrivals', () => {
     await emit([task('a')]);
 
     expect(notifications).toEqual([]);
+    expect(toasts.length).toBe(1);
+  });
+
+  test('a task still waiting after five minutes is shown once more, without another notification', async () => {
+    useUIStore.setState({ nativeNotificationsEnabled: true, notifyOnTaskArrival: true });
+    await mount();
+    await emit([task('a')]);
+    expect(toasts.length).toBe(1);
+    expect(notifications).toHaveLength(1);
+
+    await act(async () => {
+      toasts[0]!.options.onAutoClose?.();
+    });
+    pendingNow = ['a'];
+    await act(async () => {
+      jest.advanceTimersByTime(5 * 60_000);
+    });
+
+    expect(toasts.length).toBe(2);
+    await renderCard(toasts[1]!);
+    expect(cardText()).toContain('Waiting 5 min');
+    expect(notifications).toHaveLength(1);
+
+    // The reminder is the only second chance: five more minutes add nothing.
+    await act(async () => {
+      toasts[1]!.options.onAutoClose?.();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(5 * 60_000);
+    });
+    expect(toasts.length).toBe(2);
+  });
+
+  test('a task picked up before five minutes does not come back', async () => {
+    await mount();
+    await emit([task('a')]);
+    await act(async () => {
+      toasts[0]!.options.onAutoClose?.();
+    });
+
+    pendingNow = [];
+    await act(async () => {
+      jest.advanceTimersByTime(5 * 60_000);
+    });
     expect(toasts.length).toBe(1);
   });
 });

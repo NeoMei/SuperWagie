@@ -7,7 +7,7 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useGuestsStore } from '@/lib/guests/store';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
-import { subscribeXuangeneTasks, takeXuangeneArrivals } from '@/lib/guests/xuangene/taskFeed';
+import { getXuangeneTasks, subscribeXuangeneTasks, takeXuangeneArrivals } from '@/lib/guests/xuangene/taskFeed';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -32,6 +32,15 @@ const newestArrival = (arrivals: XgSidebarTask[]): XgSidebarTask => arrivals.red
   (latest, task) => (timeOf(task) >= timeOf(latest) ? task : latest),
 );
 
+const RE_REMIND_AFTER_MS = 5 * 60_000;
+
+/** The tasks waiting right now; a stopped runtime has no pending list. */
+const pendingTaskIdsNow = (): string[] => {
+  const section = getXuangeneTasks().section;
+  if (section?.kind !== 'groups') return [];
+  return section.groups.find((group) => group.id === 'pending')?.tasks.map((task) => task.taskId) ?? [];
+};
+
 /**
  * The app-wide arrival reminder. It rides the same feed as the sidebar and is
  * gated like the sidebar hook, so an extension nobody enabled costs nothing.
@@ -44,33 +53,19 @@ export const useXuangeneArrivals = (): void => {
   React.useEffect(() => {
     if (!available) return;
     let showing = false;
-    const unsubscribe = subscribeXuangeneTasks(() => {
-      // While a card is up, leave the new arrivals queued: they are counted by
-      // the badge, not stacked as cards.
-      if (showing) return;
-      const arrivals = takeXuangeneArrivals();
-      if (arrivals.length === 0) return;
-      const task = newestArrival(arrivals);
+    const reReminderTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const reRemindedOnce = new Set<string>();
+
+    const showCard = (
+      task: XgSidebarTask,
+      { waitingMinutes, showNotificationHint }: { waitingMinutes?: number; showNotificationHint: boolean },
+    ): void => {
       showing = true;
-      const ui = useUIStore.getState();
-      if (ui.nativeNotificationsEnabled && ui.notifyOnTaskArrival) {
-        void getRegisteredRuntimeAPIs()?.notifications?.notifyAgentCompletion({
-          title: t('sessions.sidebar.xuangene.arrival.notifyTitle'),
-          body: task.title.slice(0, 120),
-          tag: 'xuangene-arrival',
-          kind: 'xuangene-task-arrival',
-          // No sessionId: the click must open the workbench, not a chat.
-          panelId: XUANGENE_GUEST_ID,
-          directory: task.directory ?? undefined,
-          requireHidden: ui.notificationMode !== 'always',
-        });
-      }
-      const showHint = !ui.nativeNotificationsEnabled && !hintShown;
-      if (showHint) hintShown = true;
       toast.custom((id) => (
         <XuangeneArrivalCard
           task={task}
-          showNotificationHint={showHint}
+          waitingMinutes={waitingMinutes}
+          showNotificationHint={showNotificationHint}
           onPickUp={() => {
             openXuangenePanel(task.directory);
             toast.dismiss(id);
@@ -98,7 +93,50 @@ export const useXuangeneArrivals = (): void => {
         onDismiss: () => { showing = false; },
         onAutoClose: () => { showing = false; },
       });
+    };
+
+    // One reminder, only while the task is still waiting; a card already up
+    // drops this chance instead of queueing a third appearance.
+    const scheduleReReminder = (task: XgSidebarTask): void => {
+      const handle = setTimeout(() => {
+        reReminderTimers.delete(task.taskId);
+        if (reRemindedOnce.has(task.taskId) || showing) return;
+        if (!pendingTaskIdsNow().includes(task.taskId)) return;
+        reRemindedOnce.add(task.taskId);
+        showCard(task, { waitingMinutes: 5, showNotificationHint: false });
+      }, RE_REMIND_AFTER_MS);
+      reReminderTimers.set(task.taskId, handle);
+    };
+
+    const unsubscribe = subscribeXuangeneTasks(() => {
+      // While a card is up, leave the new arrivals queued: they are counted by
+      // the badge, not stacked as cards.
+      if (showing) return;
+      const arrivals = takeXuangeneArrivals();
+      if (arrivals.length === 0) return;
+      const task = newestArrival(arrivals);
+      const ui = useUIStore.getState();
+      if (ui.nativeNotificationsEnabled && ui.notifyOnTaskArrival) {
+        void getRegisteredRuntimeAPIs()?.notifications?.notifyAgentCompletion({
+          title: t('sessions.sidebar.xuangene.arrival.notifyTitle'),
+          body: task.title.slice(0, 120),
+          tag: 'xuangene-arrival',
+          kind: 'xuangene-task-arrival',
+          // No sessionId: the click must open the workbench, not a chat.
+          panelId: XUANGENE_GUEST_ID,
+          directory: task.directory ?? undefined,
+          requireHidden: ui.notificationMode !== 'always',
+        });
+      }
+      const showHint = !ui.nativeNotificationsEnabled && !hintShown;
+      if (showHint) hintShown = true;
+      showCard(task, { showNotificationHint: showHint });
+      scheduleReReminder(task);
     });
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      for (const handle of reReminderTimers.values()) clearTimeout(handle);
+      reReminderTimers.clear();
+    };
   }, [available, t]);
 };
