@@ -73,9 +73,12 @@ describe('UniHub device runtime', () => {
     clock += 1500;
     const [first, second] = await Promise.all([runtime.poll(owner), runtime.poll(owner)]);
     expect(first).toEqual(second);
-    expect(first).toEqual({ status: 'signed-in', deviceAccount: true, user: session.user, expiresAt: session.expiresAt });
+    expect(first).toEqual({
+      status: 'signed-in', deviceAccount: true, user: session.user, expiresAt: session.expiresAt,
+      accessTier: 'paid', usageMode: 'paid',
+    });
     expect(calls.filter(route => route.endsWith('/token'))).toHaveLength(1);
-    expect(runtime.actor(owner).billingAccountId).toBe('payer');
+    expect(runtime.actor(owner)).toMatchObject({ billingAccountId: 'payer', accessTier: 'paid', usageMode: 'paid' });
     const directory = path.join(dataDir, 'credentials', 'unihub-device');
     for (const filename of await readdir(directory)) {
       expect((await readFile(path.join(directory, filename))).includes(Buffer.from(grant.accessToken))).toBe(false);
@@ -175,5 +178,14 @@ describe('UniHub device runtime', () => {
     expect((await runtime.commerce(owner, 'activity', 'GET')).body.entries[0].requestId).toBe('request');
     await runtime.logout(owner);
     await expect(runtime.commerce(owner, 'keys', 'GET')).rejects.toMatchObject({ status: 401 });
+
+  it('exposes free enterprise included access to identity and model admission', async () => {
+    session = { ...session, accessTier: 'free', usageMode: 'included' };
+    await runtime.begin(owner, 'login');
+    clock += 2000;
+
+    expect(await runtime.poll(owner)).toMatchObject({ accessTier: 'free', usageMode: 'included' });
+    expect(await runtime.identitySession(owner)).toMatchObject({ accessTier: 'free', usageMode: 'included' });
+    expect(runtime.actor(owner)).toMatchObject({ accessTier: 'free', usageMode: 'included' });
   });
 });
