@@ -6,6 +6,13 @@ The SuperWagie account page owns in-app registration and login, the user center 
 
 ## Invariants
 
+- In device mode, Sign in and Create account start separate UniHub portal flows.
+  The runtime returns a public verification code, a verification URL and the
+  polling interval and lifetime in seconds. The UI displays the code until the
+  runtime confirms the device identity, the request fails, or the code expires.
+  A retry, runtime switch or unmount retires the previous poll and closes its
+  Electron window. Browser clients can reopen the portal directly while waiting.
+
 - The renderer receives public account data and a one-time login initiation URL. Platform access and refresh tokens never reach state, persisted settings or browser storage. Password inputs are cleared before credential requests are sent and unmounted on runtime/account changes.
 - Successful password login remembers only the submitted username in browser storage under the connected runtime identity. Reopened login forms restore that username with an empty password. Failed logins do not replace it, transient runtime identities do not share it, and unavailable browser storage never blocks login. Registration recovery takes precedence over the remembered username. Existing server session restoration and expiry remain unchanged.
 - The user center reads the profile from UniHub and keeps the login username and email read-only. Users can change the display name, upload a PNG or JPEG avatar up to 512 KiB, and change the password. Avatar bytes stay behind the authenticated runtime route; object URLs are revoked when replaced or unmounted. A successful password change signs the current runtime out and returns to the gate.
@@ -222,3 +229,47 @@ Membership and usage shows this product's spendable credit total and original
 batch expiry dates. A membership expiry preserves unexpired pack amounts on
 screen while the spendable total is zero. An expired-membership model response
 opens renewal. An insufficient-credit response opens purchase choices.
+
+## Device-authorized accounts
+
+A signed-in device session opens the user center with its UniHub identity and
+authorized payer. Membership, Wallet, Orders and Personal details share the
+existing responsive dialog. The profile is read-only and supports sign-out.
+A new sign-in or registration selects the payer through UniHub. The sidebar
+uses the device identity's initials. Managed-model, native key, profile-edit
+and usage-report APIs belong to the managed account flow.
+
+The runtime mirrors these UniHub routes under `/api/platform-account/device`.
+
+| Method and path | Behavior |
+| --- | --- |
+| GET `/store` | Reads the published catalog, profile, current memberships, usable and held product credits, cash, buyer orders and device top-ups. An unavailable section is null and named in `errors`. |
+| POST `/checkout` | Confirms the exact catalog version, tier, quantity and UUID retry key. Enterprise subscriptions charge the displayed unit price times seats. Personal upgrades request a quote with `operation: "quote"`, then confirm the old subscription ID and estimated return. |
+| POST `/topups` | Creates or recovers a top-up using provider, minor-unit amount and UUID retry key. Enabled and configured WeChat Native and Alipay scan channels return merchant QR payloads. |
+| GET `/topups/:id` | Reads the original payment and its QR while pending. A successful settlement credits shared cash. Buying the selected product still requires confirmation. |
+
+Membership cards and checkout show the single-term charge from `priceMinor`
+and the monthly credit grant. When the catalog publishes `recurringPriceMinor`,
+both show that rate for the corresponding month or year. Enterprise cards show
+per-seat terms and confirmation totals use the selected seat count. Device
+checkout defaults to one term. Opting into automatic renewal charges the
+recurring rate immediately and on renewal. Without a separate recurring rate, the standard rate applies.
+Renewals draw from the same wallet up to the authorized price. The UniHub
+portal manages cancellation. The choice sets the wallet
+shortfall, upgrade quote and confirmed debit. Changing terms discards the
+previous quote. An uncertain debit retains its original renewal consent and
+retry key, including after restart. Credit packs are one-time
+purchases. A pack's validity comes from its published rule at selection and
+confirmation. `validMonths` counts calendar months and `validDays` counts days.
+Personal upgrades debit the full new-plan price and return the calculated
+old-plan credit to cash. A confirmed subscription or pack order can still
+be awaiting its entitlement grant. The order list shows fulfillment once the
+billing worker completes it, and flags a grant that needs review.
+
+The dialog saves the request details before submitting a financial command.
+An uncertain response leaves an explicit same-key retry. Runtime, user, payer
+and app scope that recovery. Switching accounts clears the displayed offer,
+seat count, quote, QR and receipt. Returning to the original account can
+recover its own unresolved operation. Refreshes and registration never submit
+a purchase. An open QR polls the payment status and stops on read failure.
+Pending entitlement orders refresh while the page is visible.

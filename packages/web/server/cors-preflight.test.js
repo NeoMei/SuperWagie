@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import request from 'supertest';
 import { expect, it } from 'vitest';
 
-it.each(['on', 'off'])('permits packaged preflight and protects runtime writes with platform mode %s', async (platformMode) => {
+it.each(['on', 'off', 'desktop-default'])('permits packaged preflight and protects runtime writes with platform mode %s', async (platformMode) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-cors-preflight-'));
   const data = path.join(root, 'data');
   for (const name of ['projects', 'themes', 'speech-models']) {
@@ -28,7 +28,9 @@ it.each(['on', 'off'])('permits packaged preflight and protects runtime writes w
       SHELL: '/usr/bin/false', OPENCHAMBER_DATA_DIR: data,
       XDG_CONFIG_HOME: path.join(root, 'config'), XDG_DATA_HOME: data,
       XDG_CACHE_HOME: path.join(root, 'cache'), OPENCODE_SKIP_START: 'true',
-      OPENCHAMBER_RELAY_HOST: 'off', OPENCHAMBER_UNIHUB_MODE: platformMode, OPENCHAMBER_UNIHUB_API_URL: 'http://127.0.0.1:9',
+      OPENCHAMBER_RELAY_HOST: 'off',
+      ...(platformMode === 'desktop-default' ? { OPENCHAMBER_RUNTIME: 'desktop' } : { OPENCHAMBER_UNIHUB_MODE: platformMode }),
+      OPENCHAMBER_UNIHUB_API_URL: 'http://127.0.0.1:9',
       OPENCHAMBER_UNIHUB_ISSUER: 'http://127.0.0.1:9',
       OPENCHAMBER_UNIHUB_GATEWAY_URL: 'http://127.0.0.1:9/platform/v1',
     },
@@ -86,6 +88,19 @@ it.each(['on', 'off'])('permits packaged preflight and protects runtime writes w
       body: '{}',
     });
     expect([401, 403, 409]).toContain(unauthenticated.status);
+    if (platformMode === 'desktop-default') {
+      const origin = new URL(url).origin;
+      // The packaged renderer uses its desktop client token. An anonymous caller
+      // cannot obtain a desktop device's UniHub identity or open a purchase.
+      const store = await fetch(new URL('/api/platform-account/device/store', origin));
+      expect(store.status).toBe(401);
+      const wrongHost = await request(origin).get('/api/platform-account/session').set('Host', 'invalid.example.test');
+      expect(wrongHost.status).toBe(403);
+      const poll = await fetch(new URL('/api/platform-account/device/poll', origin), {
+        method: 'POST', headers: { Origin: 'https://untrusted.invalid' },
+      });
+      expect(poll.status).toBe(403);
+    }
     if (platformMode === 'off') {
       const origin = new URL(url).origin;
       const settings = new URL('/api/config/settings', origin);

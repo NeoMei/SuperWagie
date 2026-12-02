@@ -59,6 +59,20 @@ Windows build workflows run it before their builds. The release process and
 required bilingual notes format are in
 [`docs/specs/2026-10-24-auto-update.md`](../../docs/specs/2026-10-24-auto-update.md).
 
+## Device account window
+
+Sign in and Create account open the UniHub verification page in a child window.
+Main accepts these requests from a registered application window's top frame
+on the bundled UI origin or the configured development HMR origin. Both actions
+start at `/device/verify/<uuid>` on `OPENCHAMBER_UNIHUB_API_URL`, which defaults
+to `https://unihub.quukk.com`. Explicit loopback fixtures can use HTTP.
+
+Each attempt uses its own in-memory session with sandboxing, context isolation
+and no preload. Requests and redirects stay on the configured origin. The
+window denies popups, downloads and permission requests. Its owner can close
+or reopen the page while the code remains valid. Replacing the attempt or
+closing the owner discards the portal session. The server owns device grants.
+
 ## How It Runs
 
 Desktop starts the OpenChamber web server in the same Electron main process. There is no separate sidecar subprocess for the OpenChamber server.

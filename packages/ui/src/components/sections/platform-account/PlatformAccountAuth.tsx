@@ -9,6 +9,7 @@ import { useI18n, type I18nKey } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { loginPlatformAccount, passwordLoginPlatformAccount, readPlatformAuthMethods, readPlatformLoginUsername, registerPlatformAccount, PlatformAccountError, type PlatformIdentitySession, type PlatformPasswordIssue } from '@/lib/platformAccount';
+import { DeviceAccountAuth } from './DeviceAccountAuth';
 import { platformAccountErrorKey } from './platformAccountErrors';
 
 const recoverySchema = z.object({
@@ -82,7 +83,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
     const requestGeneration = generation;
     const version = ++requestGeneration.current;
     void readPlatformAuthMethods().then((value) => { if (requestGeneration.current === version && runtimeKey === getRuntimeKey()) { setMethods(value); if (!value.passwordLogin && value.registration) setMode('register'); } })
-      .catch(() => { if (requestGeneration.current === version && runtimeKey === getRuntimeKey()) setError('platformAccount.error.methods'); });
+      .catch((cause) => { if (requestGeneration.current === version && runtimeKey === getRuntimeKey()) setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.error.methods')); });
     return () => { ++requestGeneration.current; };
   }, [runtimeKey]);
 
@@ -155,6 +156,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
     } catch (cause) { if (current(version)) { setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.error.login')); if (cause instanceof PlatformAccountError && cause.code === 'rate_limited' && cause.retryAfter !== undefined) setRetryAt(Date.now() + cause.retryAfter * 1000); } }
     finally { submissionActive.current = false; if (current(version)) setBusy(false); }
   };
+  if (methods?.deviceLogin) return <DeviceAccountAuth onSignedIn={onSignedIn} />;
   const passwordForm = methods && (mode === 'login' ? methods.passwordLogin : methods.registration);
   return <div className="w-full max-w-[24rem] space-y-4 text-start">
     {methods?.passwordLogin && methods.registration && <div className="flex justify-center"><SettingsChipGroup value={mode} onChange={(value) => { setMode(value); setPassword(''); setPasswordVisible(false); setPasswordIssues([]); setPasswordRequired(false); setError(null); setRetryAt(null); setMessage(null); }} aria-label={t('platformAccount.authMode')} options={[

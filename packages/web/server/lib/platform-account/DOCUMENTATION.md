@@ -1,10 +1,24 @@
 # Platform account
 
-SuperWagie runs independently by default. It does not start platform login,
-commerce, account-key setup or the managed model gateway. The runtime-authenticated
-identity endpoint reports `disabled`, and retired account, model and reader routes
-return HTTP 410. `OPENCHAMBER_UNIHUB_MODE=on` enables the legacy integration for
-an explicitly configured instance. `OPENCHAMBER_UNIHUB_DISABLED=1` takes precedence.
+Desktop requires a verified UniHub device session before opening the workspace.
+A web host can use the same contract with `OPENCHAMBER_UNIHUB_MODE=device`.
+The client needs no callback or shared client secret. UniHub handles registration,
+verification and user consent. A device grant is scoped to the registered app
+and the payer that the user authorized. Account login does not enable the legacy
+model gateway. Web hosts default to standalone. An explicitly configured legacy host uses
+`on`. Disabling UniHub with `off` or `OPENCHAMBER_UNIHUB_DISABLED=1` keeps a
+desktop backend locked. A standalone web host can still authorize by runtime
+identity unless it has an instance-owner policy.
+
+The device authority defaults to `https://unihub.quukk.com` and the registered
+SuperWagie application. Private instances configure `OPENCHAMBER_UNIHUB_API_URL`
+and `OPENCHAMBER_UNIHUB_APP_ID` together. The runtime keeps the private device
+code during authorization and encrypts the issued bearer in its credentials
+directory. A different runtime identity, authority or application cannot reuse
+that login. A restored grant must pass a fresh authority check before use.
+Queries of the workspace and live streams have a bounded identity lease.
+The store reads the current published goods for the grant. Checkout uses the
+selected version and a purchase identifier so a retry can recover the order.
 
 ## Ownership
 

@@ -49,7 +49,9 @@ import { registerTtsRoutes } from './lib/tts/routes.js';
 import { createPlatformAccountRuntime } from './lib/platform-account/runtime.js';
 import { createProductModelProxyClient } from './lib/platform-account/product-model-proxy.js';
 import { createPlatformAccessGate } from './lib/platform-account/access-gate.js';
-import { hasPlatformOwnerPolicy, isPlatformServiceEnabled } from './lib/platform-account/service-mode.js';
+import { createDeviceAccountRuntime } from './lib/platform-account/device-runtime.js';
+import { registerDeviceAccountRoutes } from './lib/platform-account/device-routes.js';
+import { hasPlatformOwnerPolicy, isPlatformServiceEnabled, isDeviceAccountEnabled, requiresDesktopAccount } from './lib/platform-account/service-mode.js';
 import { registerPlatformAccountRoutes } from './lib/platform-account/routes.js';
 import { createPlatformCommerceRuntime } from './lib/platform-account/commerce.js';
 import { registerPlatformCommerceRoutes } from './lib/platform-account/commerce-routes.js';
@@ -2557,6 +2559,7 @@ async function main(options = {}) {
     broadcastUiEvent: (event) => broadcastOpenChamberUiEvent(event),
   });
   const platformServicesEnabled = isPlatformServiceEnabled();
+  const deviceAccount = isDeviceAccountEnabled() ? createDeviceAccountRuntime({ dataDir: OPENCHAMBER_DATA_DIR }) : null;
   const productModelOrigin = options.productModelProxyOrigin ?? process.env.OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL;
   productModelProxy = platformServicesEnabled && productModelOrigin && !isExternalOpenCode && !ENV_SKIP_OPENCODE_START
     ? createProductModelProxyClient(productModelOrigin)
@@ -2575,14 +2578,15 @@ async function main(options = {}) {
     isRequestOriginAllowed,
   }) : null;
   const platformAccessGate = createPlatformAccessGate({
-    runtimeOnly: !platformServicesEnabled,
+    runtimeOnly: !platformServicesEnabled && !deviceAccount && !requiresDesktopAccount(),
+    protectRequestHost: !platformServicesEnabled,
     isRequestOriginAllowed,
     isStandaloneRequestHostAllowed: (req) => requestSecurityRuntime.isStandaloneRequestHostAllowed(req, {
       bindHost: effectiveBindHost,
       lanUrl: advertisedLanUrl,
       tunnelHost: tunnelAuthController.getActiveTunnelHost(),
     }),
-    getAccountRuntime: () => platformAccountRuntime,
+    getAccountRuntime: () => deviceAccount ?? platformAccountRuntime,
     resolveIdentity: mobileOfficialAccess?.resolveIdentity ?? ((req, res, options) => uiAuthController.resolvePlatformAccessContext(req, res, options)),
     authorizeServiceRequest: (req) => req.path === '/api/git/repository-credential'
       ? featureRoutesRuntime.authorizeRepositoryCredentialRequest(req)
@@ -3088,13 +3092,20 @@ async function main(options = {}) {
       readSession: (sessionID) => openCodeSessionClient().session.get({ sessionID }),
     });
   } else {
-    app.get('/api/platform-account/session', async (req, res) => {
-      res.setHeader('Cache-Control', 'no-store');
-      if (!await uiAuthController.resolvePlatformAuthContext(req, res)) {
-        return res.status(401).json({ error: 'platform_runtime_auth_required' });
-      }
-      return res.json({ status: hasPlatformOwnerPolicy() ? 'unconfigured' : 'disabled' });
-    });
+    if (deviceAccount) {
+      registerDeviceAccountRoutes(app, {
+        runtime: deviceAccount, isRequestOriginAllowed,
+        resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
+      });
+    } else {
+      app.get('/api/platform-account/session', async (req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        if (!await uiAuthController.resolvePlatformAuthContext(req, res)) {
+          return res.status(401).json({ error: 'platform_runtime_auth_required' });
+        }
+        return res.json({ status: requiresDesktopAccount() || hasPlatformOwnerPolicy() ? 'unconfigured' : 'disabled' });
+      });
+    }
     app.use(['/api/platform-account', '/api/platform-model', '/api/mobile-official'], (_req, res) => {
       res.status(410).json({ error: 'platform_service_disabled' });
     });

@@ -27,7 +27,8 @@ const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { useI18nStore } = await import('@/lib/i18n/store');
 const { PlatformAccountGate } = await import('./PlatformAccountGate');
-const { logoutPlatformAccount } = await import('@/lib/platformAccount');
+const { useDeviceAccount, usePlatformServices } = await import('./platformServicesContext');
+const { isRetiredPlatformProvider, logoutPlatformAccount } = await import('@/lib/platformAccount');
 const { changePlatformPassword } = await import('@/lib/platformProfile');
 const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 
@@ -38,9 +39,11 @@ let readResponse: (() => Promise<Response>) | null;
 let logoutResponse: (() => Promise<Response>) | null;
 const requests: { path: string; method: string }[] = [];
 const passwordWrites: string[] = [];
+let deviceFixture: ((path: string, init?: RequestInit) => Promise<Response>) | null;
 const fetchFixture = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
   const path = String(input instanceof Request ? input.url : input);
   requests.push({ path, method: init?.method ?? 'GET' });
+  if (deviceFixture) return deviceFixture(path, init);
   if (path.endsWith('/api/platform-account/session')) return readResponse ? readResponse() : Response.json(response);
   if (path.endsWith('/api/platform-account/password')) {
     passwordWrites.push(String(init?.body));
@@ -68,6 +71,7 @@ beforeEach(async () => {
   useI18nStore.getState().setLocale('en');
   response = { status: 'signed-out' };
   readResponse = null;
+  deviceFixture = null;
   logoutResponse = null;
   requests.length = 0;
   passwordWrites.length = 0;
@@ -176,14 +180,225 @@ test('keeps the application blocked when account sign-in is not configured', asy
   expect(host.textContent).toContain('Account login is not configured');
 });
 
+function AccountContexts() {
+  const device = useDeviceAccount();
+  const managed = usePlatformServices();
+  return <main>{device ? 'Device account' : 'No device account'} / {managed ? 'Managed models' : 'No managed models'}</main>;
+}
+
+const deviceMethods = { passwordLogin: false, registration: false, browserLogin: false, deviceLogin: true };
+const issuedCode = { authorizationUrl: 'https://portal.example.test/device/verify/11111111-2222-4333-8444-555555555555', userCode: 'ABCD-1234', interval: 1, expiresIn: 10 };
+const renderHosted = () => act(async () => root.render(
+  <I18nProvider><PlatformAccountGate legacyView={<div>Legacy mobile</div>}><AccountContexts /></PlatformAccountGate></I18nProvider>,
+));
+const clickButton = async (text: string) => {
+  const button = Array.from(host.querySelectorAll('button')).find((item) => item.textContent === text);
+  if (!button) throw new Error('Missing button ' + text);
+  await act(async () => { button.click(); });
+};
+const waitForPoll = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 1050)); });
+
+test('Electron keeps the workspace closed when a newly selected server reports standalone mode', async () => {
+  const previous = window.__OPENCHAMBER_ELECTRON__;
+  window.__OPENCHAMBER_ELECTRON__ = { runtime: 'electron', arch: 'arm64' };
+  try {
+    response = { ...signedIn, deviceAccount: true };
+    await render();
+    expect(host.textContent).toContain('Application mounted');
+    response = { status: 'disabled' };
+    await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'http://old-host.test', runtimeKey: 'old-host' }));
+    expect(host.querySelector('main')).toBeNull();
+    expect(host.textContent).toContain('Account login is not configured');
+  } finally { window.__OPENCHAMBER_ELECTRON__ = previous; }
+});
+
+test('hosted mobile can register, poll a device grant, and sign out without enabling managed models', async () => {
+  let polls = 0;
+  const intents: string[] = [];
+  const open = spyOn(window, 'open').mockReturnValue(null);
+  deviceFixture = async (path, init) => {
+    if (path.endsWith('/session')) return Response.json({ status: 'expired', deviceAccount: true });
+    if (path.endsWith('/auth-methods')) return Response.json(deviceMethods);
+    if (path.endsWith('/logout')) return Response.json({ status: 'signed-out' });
+    if (path.endsWith('/login')) {
+      intents.push(String(init?.body));
+      return Response.json(issuedCode);
+    }
+    if (path.endsWith('/device/poll') && init?.method === 'POST') {
+      return Response.json(++polls === 1 ? { status: 'pending' } : { ...signedIn, deviceAccount: true });
+    }
+    throw new Error('Unexpected fixture request');
+  };
+  try {
+    await renderHosted();
+    expect(host.querySelector('main')).toBeNull();
+    expect(host.textContent).not.toContain('Legacy mobile');
+    expect(host.textContent).toContain('Sign in');
+    await clickButton('Create account');
+    expect(intents).toEqual([JSON.stringify({ intent: 'register' })]);
+    expect(open).toHaveBeenCalledWith(issuedCode.authorizationUrl, '_blank', 'noopener,noreferrer');
+    expect(host.textContent).toContain(issuedCode.userCode);
+    expect(polls).toBe(0);
+    await waitForPoll();
+    expect(host.querySelector('main')).toBeNull();
+    await waitForPoll();
+    expect(host.querySelector('main')?.textContent).toBe('Device account / No managed models');
+    expect(isRetiredPlatformProvider('unihub')).toBe(true);
+    await act(async () => { await logoutPlatformAccount(); });
+    expect(host.querySelector('main')).toBeNull();
+    expect(host.textContent).toContain('Create account');
+  } finally { open.mockRestore(); }
+});
+
+test('Electron registration requests its portal window and reports a rejected URL without opening a browser', async () => {
+  const previousIdentity = window.__OPENCHAMBER_ELECTRON__;
+  const previousBridge = Object.getOwnPropertyDescriptor(window, '__OPENCHAMBER_DESKTOP__');
+  const open = spyOn(window, 'open').mockReturnValue(null);
+  const calls: string[] = [];
+  window.__OPENCHAMBER_ELECTRON__ = { runtime: 'electron' };
+  Object.defineProperty(window, '__OPENCHAMBER_DESKTOP__', { configurable: true, value: {
+    invoke: async (command: string) => {
+      if (command.includes('account_window')) calls.push(command);
+      if (command === 'desktop_open_account_window') throw new Error('Invalid account portal');
+      return null;
+    },
+  } });
+  deviceFixture = async (path) => {
+    if (path.endsWith('/api/platform-account/session')) return Response.json({ status: 'signed-out', deviceAccount: true });
+    if (path.endsWith('/auth-methods')) return Response.json(deviceMethods);
+    if (path.endsWith('/login')) return Response.json(issuedCode);
+    throw new Error('Unexpected fixture request');
+  };
+  try {
+    await render();
+    await clickButton('Create account');
+    expect(calls).toEqual(['desktop_open_account_window', 'desktop_close_account_window']);
+    expect(open).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not authorize');
+    expect(host.querySelector('main')).toBeNull();
+  } finally {
+    open.mockRestore();
+    window.__OPENCHAMBER_ELECTRON__ = previousIdentity;
+    if (previousBridge) Object.defineProperty(window, '__OPENCHAMBER_DESKTOP__', previousBridge);
+    else Reflect.deleteProperty(window, '__OPENCHAMBER_DESKTOP__');
+  }
+});
+
+test('a superseded poll cannot unlock a retry or a return visit to the same runtime', async () => {
+  const open = spyOn(window, 'open').mockReturnValue(null);
+  const stale: Array<(reply: Response) => void> = [];
+  const intents: string[] = [];
+  deviceFixture = async (path, init) => {
+    if (path.endsWith('/session')) return Response.json({ status: 'signed-out', deviceAccount: true });
+    if (path.endsWith('/auth-methods')) return Response.json(deviceMethods);
+    if (path.endsWith('/login')) {
+      intents.push(String(init?.body));
+      return Response.json(issuedCode);
+    }
+    if (path.endsWith('/device/poll')) return new Promise(resolve => stale.push(resolve));
+    throw new Error('Unexpected fixture request');
+  };
+  const runtimeA = { apiBaseUrl: 'http://device-a.test', runtimeKey: 'device-a' };
+  try {
+    switchRuntimeEndpoint(runtimeA);
+    await renderHosted();
+    await clickButton('Sign in');
+    await waitForPoll();
+    await clickButton('Create account');
+    await act(async () => stale[0](Response.json({ ...signedIn, deviceAccount: true })));
+    expect(host.querySelector('main')).toBeNull();
+    await waitForPoll();
+    await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'http://device-b.test', runtimeKey: 'device-b' }));
+    await act(async () => switchRuntimeEndpoint(runtimeA));
+    await act(async () => stale[1](Response.json({ ...signedIn, deviceAccount: true })));
+    expect(host.querySelector('main')).toBeNull();
+    expect(host.textContent).not.toContain(issuedCode.userCode);
+    expect(intents).toEqual(['{"intent":"login"}', '{"intent":"register"}']);
+  } finally { open.mockRestore(); }
+});
+
+test('device codes expire while a poll is in flight and non-device success cannot unlock the gate', async () => {
+  const open = spyOn(window, 'open').mockReturnValue(null);
+  let starts = 0;
+  let polls = 0;
+  let finish: ((response: Response) => void) | undefined;
+  deviceFixture = async (path) => {
+    if (path.endsWith('/session')) return Response.json({ status: 'signed-out', deviceAccount: true });
+    if (path.endsWith('/auth-methods')) return Response.json(deviceMethods);
+    if (path.endsWith('/login')) return Response.json({ ...issuedCode, expiresIn: ++starts === 1 ? 2 : 10 });
+    if (path.endsWith('/device/poll')) {
+      polls++;
+      return starts === 1 ? new Promise(resolve => { finish = resolve; }) : Response.json(signedIn);
+    }
+    throw new Error('Unexpected fixture request');
+  };
+  try {
+    await renderHosted();
+    await clickButton('Sign in');
+    await waitForPoll();
+    await waitForPoll();
+    expect(polls).toBe(1);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('code expired');
+    await act(async () => finish?.(Response.json({ ...signedIn, deviceAccount: true })));
+    expect(host.querySelector('main')).toBeNull();
+    await clickButton('Sign in');
+    await waitForPoll();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not authorize');
+    expect(host.querySelector('main')).toBeNull();
+  } finally { open.mockRestore(); }
+});
+
+test('a short-lived device identity stays gated at expiry without repeated early refreshes', async () => {
+  let reads = 0;
+  response = { ...signedIn, deviceAccount: true, expiresAt: new Date(Date.now() + 130).toISOString() };
+  deviceFixture = async (path) => {
+    if (path.endsWith('/session')) { reads++; return Response.json(response); }
+    return Response.json(deviceMethods);
+  };
+  await renderHosted();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(reads).toBe(1);
+  const workspace = host.querySelector('main');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+  expect(reads).toBe(2);
+  expect(host.querySelector('main')).toBe(workspace);
+  expect(workspace?.closest('[inert]')).not.toBeNull();
+  expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Create account');
+  expect(host.querySelector('main')?.textContent).toBe('No device account / No managed models');
+});
+
+test('a rejected replacement runtime credential stops after one mint and offers recovery', async () => {
+  const previous = window.__OPENCHAMBER_ELECTRON__;
+  window.__OPENCHAMBER_ELECTRON__ = { runtime: 'electron' };
+  let mints = 0;
+  let reads = 0;
+  deviceFixture = async (path) => {
+    if (path.endsWith('/api/platform-account/session')) {
+      reads++;
+      return Response.json({ error: 'platform_runtime_auth_required' }, { status: 401 });
+    }
+    if (path.endsWith('/api/client-auth/clients')) {
+      mints++;
+      return mints === 1 ? Response.json({ token: 'fixture-client' }) : new Response(null, { status: 403 });
+    }
+    throw new Error('Unexpected fixture request');
+  };
+  try {
+    await render();
+    expect(host.querySelector('main')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Reconnect to the server');
+    expect(reads).toBe(2);
+    expect(mints).toBe(1);
+  } finally { window.__OPENCHAMBER_ELECTRON__ = previous; }
+});
+
 // A server whose device store lost this desktop's record answers 401 to every
 // request the window already had a bearer for. The gate re-mints the credential
 // once and reads again, so the account still resolves instead of parking the
 // user on a screen whose only action repeats the same failed request.
 test('renews a rejected desktop device credential before giving up', async () => {
-  const desktopGlobals = window as typeof window & { __OPENCHAMBER_ELECTRON__?: { runtime?: string; arch?: string } };
-  const savedDesktop = desktopGlobals.__OPENCHAMBER_ELECTRON__;
-  desktopGlobals.__OPENCHAMBER_ELECTRON__ = { runtime: 'electron', arch: 'arm64' };
+  const savedDesktop = window.__OPENCHAMBER_ELECTRON__;
+  window.__OPENCHAMBER_ELECTRON__ = { runtime: 'electron', arch: 'arm64' };
   const sessionFixture = async (path: string) => {
     if (path.endsWith('/api/platform-account/session')) return Response.json(response);
     throw new Error(`Unexpected request: ${path}`);
@@ -223,8 +438,8 @@ test('renews a rejected desktop device credential before giving up', async () =>
       if (path.endsWith('/api/platform-account/auth-methods')) return Response.json({ passwordLogin: true, registration: true, browserLogin: false });
       return sessionFixture(path);
     });
-    if (savedDesktop === undefined) Reflect.deleteProperty(desktopGlobals, '__OPENCHAMBER_ELECTRON__');
-    else desktopGlobals.__OPENCHAMBER_ELECTRON__ = savedDesktop;
+    if (savedDesktop === undefined) delete window.__OPENCHAMBER_ELECTRON__;
+    else window.__OPENCHAMBER_ELECTRON__ = savedDesktop;
   }
 });
 

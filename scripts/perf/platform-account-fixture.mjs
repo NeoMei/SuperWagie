@@ -1,4 +1,4 @@
-import { createHash, generateKeyPair, randomBytes, sign, timingSafeEqual } from 'node:crypto';
+import { createHash, generateKeyPair, randomBytes, randomUUID, sign, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { z } from 'zod';
@@ -42,6 +42,8 @@ export async function startPlatformAccountFixture() {
   const otherUsername = 'local-outsider';
   const otherPassword = `A9!${randomBytes(24).toString('base64url')}`;
   const grants = new Map();
+  const deviceAttempts = new Map();
+  const deviceSessions = new Map();
   const accessTokens = new Map();
   const counters = { authorizations: 0, tokens: 0, authenticatedReads: 0, rejected: 0 };
   let origin;
@@ -73,6 +75,36 @@ export async function startPlatformAccountFixture() {
     try {
       if (req.headers.host !== new URL(origin).host) return reject(res, 400, 'fixture_host_invalid');
       const url = new URL(req.url, origin);
+      if (req.method === 'POST' && url.pathname === '/api/device/start') {
+        const { intent } = await readJson(req);
+        if (intent !== 'login' && intent !== 'register') return reject(res, 400, 'invalid_request');
+        const deviceCode = opaque();
+        const userCode = randomBytes(4).toString('hex').toUpperCase();
+        deviceAttempts.set(deviceCode, { userCode, approved: false });
+        return reply(res, 200, { deviceCode, userCode, verificationUrl: origin + '/device/verify/' + randomUUID(), interval: 1, expiresIn: 300 });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/device/token') {
+        const { deviceCode } = await readJson(req);
+        const attempt = deviceAttempts.get(deviceCode);
+        if (!attempt) return reply(res, 400, { error: 'expired_token' });
+        if (!attempt.approved) return reply(res, 400, { error: 'authorization_pending' });
+        deviceAttempts.delete(deviceCode);
+        const accessToken = opaque();
+        const expiresAt = new Date(Date.now() + 1800000).toISOString();
+        deviceSessions.set(accessToken, { user, accountId: account.id, expiresAt });
+        return reply(res, 200, { accessToken, expiresAt });
+      }
+      if (url.pathname === '/api/device/session' || url.pathname === '/api/device/logout') {
+        const token = req.headers.authorization?.replace(/^Bearer /, '');
+        const session = deviceSessions.get(token);
+        if (!session) return reply(res, 401, { error: 'expired_token' });
+        if (req.method === 'GET' && url.pathname.endsWith('/session')) return reply(res, 200, session);
+        if (req.method === 'POST' && url.pathname.endsWith('/logout')) {
+          deviceSessions.delete(token);
+          return reply(res, 200, {});
+        }
+        return reject(res, 405, 'method_not_allowed');
+      }
       if (req.method === 'GET' && url.pathname === '/.well-known/openid-configuration') return reply(res, 200, {
         issuer: origin, authorization_endpoint: `${origin}/v1/identity/authorize/password`,
         token_endpoint: `${origin}/v1/identity/token`, jwks_uri: `${origin}/keys`,
@@ -140,6 +172,11 @@ export async function startPlatformAccountFixture() {
       OPENCHAMBER_UNIHUB_ISSUER: origin, OPENCHAMBER_UNIHUB_API_URL: origin,
       OPENCHAMBER_UNIHUB_HEADLESS_CLIENT_ID: clientId, OPENCHAMBER_UNIHUB_HEADLESS_REDIRECT_URI: redirectUri,
       OPENCHAMBER_UNIHUB_CONSOLE_URL: `${origin}/console`, OPENCHAMBER_UNIHUB_GATEWAY_URL: `${origin}/platform/v1`,
+    },
+    approveDevice(userCode) {
+      const match = [...deviceAttempts.values()].find(attempt => attempt.userCode === userCode);
+      if (!match) throw new Error('Unknown fixture device');
+      match.approved = true;
     },
     counts: () => ({ ...counters }),
     stop: async () => {
