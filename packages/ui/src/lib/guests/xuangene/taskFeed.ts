@@ -108,7 +108,9 @@ const applyTasks = (section: XgSidebarSection, body: string): void => {
   const groups = section.kind === 'groups' ? section.groups : [];
   const pendingTasks = groups.find((group) => group.id === 'pending')?.tasks ?? [];
   const runningTasks = groups.find((group) => group.id === 'running')?.directories.flatMap((directory) => directory.tasks) ?? [];
-  const fresh = newArrivals(seen, pendingTasks);
+  // A task that moved straight into claimed/running before the next poll is
+  // still an arrival; a handoff can also list it in both buckets for a moment.
+  const fresh = newArrivals(seen, [...pendingTasks, ...runningTasks]);
   for (const task of [...pendingTasks, ...runningTasks]) seen.add(task.taskId);
   // The first list is the baseline, so a cold start does not replay what was
   // already waiting. A failure message is not a list read.
