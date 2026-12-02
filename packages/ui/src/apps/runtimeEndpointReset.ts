@@ -5,7 +5,7 @@ import { resetSpaceCreationRequests } from '@/lib/spaces/space-creation-requests
 import { useGuestsStore } from '@/lib/guests/store';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
 import { opencodeClient } from '@/lib/opencode/client';
-import { subscribeRuntimeEndpointChanged, type RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
+import { isSameRuntimeEndpoint, subscribeRuntimeEndpointChanged, type RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
 import { disposeTerminalInputTransport } from '@/lib/terminalApi';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -150,14 +150,6 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   resetStreamingState();
   // The authenticated root reloads settings after UniHub accepts this runtime.
 };
-
-/**
- * True when the endpoint event only replaced credentials for the runtime that
- * was already active, as the login gate does after a successful sign-in.
- */
-export const isSameRuntimeEndpoint = (detail: RuntimeEndpointChangedDetail): boolean => (
-  detail.runtimeKey === detail.previousRuntimeKey && detail.apiBaseUrl === detail.previousApiBaseUrl
-);
 
 // Web and desktop reset for a change of runtime from the entry point, not from
 // App: the auth and compatibility gates unmount App while they show the login,

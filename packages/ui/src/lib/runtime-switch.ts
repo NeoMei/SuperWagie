@@ -13,6 +13,14 @@ export type RuntimeEndpointChangedDetail = {
   previousRuntimeKey: string;
 };
 
+/**
+ * True when the endpoint event only replaced credentials for the runtime that
+ * was already active, as the login gate does after a successful sign-in.
+ */
+export const isSameRuntimeEndpoint = (detail: RuntimeEndpointChangedDetail): boolean => (
+  detail.runtimeKey === detail.previousRuntimeKey && detail.apiBaseUrl === detail.previousApiBaseUrl
+);
+
 const RUNTIME_ENDPOINT_CHANGED_EVENT = 'openchamber:runtime-endpoint-changed';
 const RUNTIME_ENDPOINT_WILL_CHANGE_EVENT = 'openchamber:runtime-endpoint-will-change';
 

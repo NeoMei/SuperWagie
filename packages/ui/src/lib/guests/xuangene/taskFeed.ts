@@ -2,9 +2,10 @@ import {
   XUANGENE_GUEST_ID, newArrivals, parseXuangeneTasks, xuangeneTickPlan,
   type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
 } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
-import { isSameRuntimeEndpoint } from '@/apps/runtimeEndpointReset';
 import { loadGuestServiceStatus, proxyGuestServiceRequest } from '@/lib/guests/service';
-import { subscribeRuntimeEndpointChanged, type RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
+import {
+  isSameRuntimeEndpoint, subscribeRuntimeEndpointChanged, type RuntimeEndpointChangedDetail,
+} from '@/lib/runtime-switch';
 
 export type XgTasksSnapshot = {
   /** What the sidebar renders; null while no list has been read yet. */
