@@ -27,7 +27,7 @@ const isBootstrapRequest = (req) => {
   const path = pathOf(req).toLowerCase();
   if (method === 'OPTIONS' || isMobileOfficialAuthRequest(req)) return true;
   if (method === 'GET' && ['/api/platform-account', '/api/platform-account/session', '/api/platform-account/auth-methods', '/api/platform-account/start', '/api/platform-account/callback'].includes(path)) return true;
-  if (method === 'POST' && ['/api/platform-account/register', '/api/platform-account/password-login', '/api/platform-account/device/poll', '/api/platform-account/login', '/api/platform-account/logout'].includes(path)) return true;
+  if (method === 'POST' && ['/api/platform-account/register', '/api/platform-account/password-login', '/api/platform-account/device/authorize', '/api/platform-account/device/mfa', '/api/platform-account/device/poll', '/api/platform-account/login', '/api/platform-account/logout'].includes(path)) return true;
   if (method === 'PUT' && path === '/api/platform-account/account') return true;
 
   // Runtime pairing/client-token flows must remain reachable before the UniHub

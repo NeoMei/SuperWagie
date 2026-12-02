@@ -11,14 +11,61 @@ const upstreamSession = z.object({
   usageMode: z.enum(['included', 'paid']).default('paid'),
 });
 const credential = z.object({ accessToken: z.string().min(1), expiresAt: z.iso.datetime({ offset: true }) });
+const authorizationId = z.string().min(1).max(128);
+const nativeAccountRequired = z.object({
+  status: z.literal('account_required'), authorizationId, user,
+  accounts: z.array(z.object({
+    id: z.string().min(1), name: z.string().min(1), kind: z.enum(['personal', 'enterprise']),
+  })).min(2).max(200),
+});
+const nativeMfaRequired = z.object({
+  status: z.literal('mfa_required'), authorizationId,
+  factors: z.array(z.enum(['Totp', 'BackupCode'])).min(1).max(2),
+});
+const nativeIssued = credential.extend({ status: z.literal('issued') });
+const nativeLoginResult = z.discriminatedUnion('status', [nativeIssued, nativeAccountRequired, nativeMfaRequired]);
+const nativeMfaResult = z.discriminatedUnion('status', [nativeIssued, nativeAccountRequired]);
+const nativeRegistrationResult = z.object({
+  registrationId: z.string().min(1), status: z.enum(['CREATED', 'UNKNOWN']), loginRequired: z.boolean(),
+  retryAfter: z.number().int().nonnegative().max(86_400).optional(),
+});
+const nativePasswordIssues = z.array(z.enum([
+  'too_short', 'too_long', 'too_many_bytes', 'control_character',
+  'special_character_required', 'repeated_character', 'letter_case_and_digit_required',
+])).max(16);
+const nativeRetryAfter = z.number().int().positive().max(86_400);
+const username = z.string().regex(/^[a-z][a-z0-9_-]{1,63}$/);
+const passwordLoginInput = z.object({ username, password: z.string().min(1).max(512) }).strict();
+const authorizeInput = z.object({
+  authorizationId, accountId: z.string().min(1).max(128), shareProfile: z.boolean(),
+}).strict();
+const mfaInput = z.object({
+  authorizationId, factor: z.enum(['Totp', 'BackupCode']), code: z.string().trim().min(1).max(128),
+}).strict();
+const registrationInput = z.object({
+  username, password: z.string().max(512).optional(), email: z.string().max(254).optional(),
+  displayName: z.string().max(160).refine(value => [...value].length <= 80).optional(),
+  idempotencyKey: z.string().min(1).max(128).refine(value => value.trim() === value),
+}).strict();
 const deviceStart = z.object({
   verificationUrl: z.url(), deviceCode: z.string().min(16), userCode: z.string().min(4).max(32),
   interval: z.number().int().positive().max(60), expiresIn: z.number().int().positive().max(3600),
 });
 const identitySchema = z.object({ type: z.enum(['client', 'session']), token: z.string().min(1) });
 const denied = (code, status) => new PlatformAccountError(code, status);
+const parseInput = (schema, value) => {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw denied('invalid_request', 400);
+  return parsed.data;
+};
+const parseResponse = (schema, value) => {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw denied('platform_response_invalid', 502);
+  return parsed.data;
+};
 const signedOut = { status: 'signed-out', deviceAccount: true };
 const freshness = 60_000;
+const nativeAuthorizationLifetime = 5 * 60_000;
 
 export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchImpl = fetch, now = Date.now }) {
   const origin = new URL(env.OPENCHAMBER_UNIHUB_API_URL || 'https://unihub.quukk.com');
@@ -73,7 +120,11 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
   const result = (reply) => {
     if (reply.status >= 200 && reply.status < 300) return reply.body;
     const code = z.string().regex(/^[a-z_]{1,64}$/).safeParse(reply.body?.error);
-    throw denied(code.success ? code.data : 'platform_unavailable', reply.status);
+    if (!code.success) throw denied('platform_unavailable', reply.status);
+    const passwordIssues = code.data === 'invalid_password' ? nativePasswordIssues.safeParse(reply.body?.password_issues) : null;
+    const retryAfter = code.data === 'rate_limited' ? nativeRetryAfter.safeParse(reply.body?.retry_after) : null;
+    throw new PlatformAccountError(code.data, reply.status, undefined,
+      passwordIssues?.success ? passwordIssues.data : undefined, retryAfter?.success ? retryAfter.data : undefined);
   };
   const checkCurrent = (key, session) => {
     if (sessions.get(key) !== session) throw denied('platform_session_changed', 409);
@@ -111,12 +162,58 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     catch (error) { if (error.code === 'platform_session_expired') return { status: 'expired', deviceAccount: true }; throw error; }
   }
 
+  const pruneAttempts = () => {
+    for (const [id, entry] of attempts) if (entry.deadline <= now()) attempts.delete(id);
+  };
+  const checkNativeAttempt = (key, attempt, expectedAuthorizationId) => {
+    if (!attempt) throw denied('platform_login_expired', 400);
+    if (attempts.get(key) === attempt && attempt.deadline <= now()) attempts.delete(key);
+    if (attempts.get(key) !== attempt || attempt.kind !== 'native'
+      || attempt.authorizationId !== expectedAuthorizationId || attempt.deadline <= now()) {
+      throw denied('platform_login_expired', 400);
+    }
+  };
+  const startNativeAttempt = (key) => {
+    pruneAttempts();
+    if (attempts.size >= 100 && !attempts.has(key)) throw denied('platform_login_busy', 429);
+    const attempt = { kind: 'native', authorizationId: null, deadline: now() + nativeAuthorizationLifetime };
+    attempts.set(key, attempt);
+    return attempt;
+  };
+  const persistGrant = (key, grant, attempt, expectedAuthorizationId) => {
+    const session = { grant };
+    store.write(key, grant);
+    sessions.set(key, session);
+    return (async () => {
+      try {
+        const result = await verify(key, session);
+        if (attempt) checkNativeAttempt(key, attempt, expectedAuthorizationId);
+        if (attempt && attempts.get(key) === attempt) attempts.delete(key);
+        return result;
+      } catch (error) {
+        if (attempt && sessions.get(key) === session && attempts.get(key) !== attempt) forget(key);
+        throw error;
+      }
+    })();
+  };
+  const nativeExchange = async (key, attempt, expectedAuthorizationId, endpoint, body, schema) => {
+    checkNativeAttempt(key, attempt, expectedAuthorizationId);
+    const reply = await request(endpoint, 'POST', { appId, ...body });
+    checkNativeAttempt(key, attempt, expectedAuthorizationId);
+    const response = parseResponse(schema, result(reply));
+    if (response.status === 'issued') {
+      return persistGrant(key, { accessToken: response.accessToken, expiresAt: response.expiresAt }, attempt, expectedAuthorizationId);
+    }
+    attempt.authorizationId = response.authorizationId;
+    return response;
+  };
+
   async function begin(identity, intent) {
     const key = keyFor(identity);
     if (intent !== 'login' && intent !== 'register') throw denied('invalid_request', 400);
-    for (const [id, entry] of attempts) if (entry.deadline <= now()) attempts.delete(id);
+    pruneAttempts();
     if (attempts.size >= 100 && !attempts.has(key)) throw denied('platform_login_busy', 429);
-    const attempt = { deadline: now() + 15000 };
+    const attempt = { kind: 'browser', deadline: now() + 15000 };
     attempts.set(key, attempt);
     try {
       const start = deviceStart.parse(result(await request('start', 'POST', { appId, intent })));
@@ -154,12 +251,49 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       if (reply.body?.error === 'authorization_pending') return { status: 'pending' };
       if (reply.status < 500) attempts.delete(key);
       const grant = credential.parse(result(reply));
-      const session = { grant };
-      store.write(key, grant);
-      sessions.set(key, session);
-      return verify(key, session);
+      return persistGrant(key, grant);
     })().finally(() => { delete attempt.polling; });
     return attempt.polling;
+  }
+
+  async function passwordLogin(identity, input) {
+    const key = keyFor(identity);
+    const body = parseInput(passwordLoginInput, input);
+    const attempt = startNativeAttempt(key);
+    try {
+      return await nativeExchange(key, attempt, null, 'native/login', body, nativeLoginResult);
+    } catch (error) {
+      if (attempts.get(key) === attempt) attempts.delete(key);
+      throw error;
+    }
+  }
+
+  async function authorize(identity, input) {
+    const key = keyFor(identity);
+    const body = parseInput(authorizeInput, input);
+    return nativeExchange(key, attempts.get(key), body.authorizationId, 'native/authorize', body, nativeIssued);
+  }
+
+  async function completeMfa(identity, input) {
+    const key = keyFor(identity);
+    const body = parseInput(mfaInput, input);
+    return nativeExchange(key, attempts.get(key), body.authorizationId, 'native/mfa', body, nativeMfaResult);
+  }
+
+  async function register(identity, input) {
+    keyFor(identity);
+    const body = parseInput(registrationInput, input);
+    const passwordIssues = [];
+    if (body.password !== undefined) {
+      const length = [...body.password].length;
+      if (length < 8) passwordIssues.push('too_short');
+      if (length > 128) passwordIssues.push('too_long');
+      if (Buffer.byteLength(body.password, 'utf8') > 72) passwordIssues.push('too_many_bytes');
+      if (/\p{Cc}/u.test(body.password)) passwordIssues.push('control_character');
+    }
+    if (passwordIssues.length) throw new PlatformAccountError('invalid_password', 400, undefined, passwordIssues);
+    const reply = await request('native/register', 'POST', { appId, ...body });
+    return parseResponse(nativeRegistrationResult, result(reply));
   }
 
   function actor(identity) {
@@ -233,7 +367,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
     return signedOut;
   }
-  return { begin, poll, identitySession, refreshSession, actor, commerce, profile, logout,
+  return { begin, poll, passwordLogin, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout,
     instancePrincipal: (identity) => ({ issuer: origin.origin, userId: actor(identity).actingUserId }),
   };
 }

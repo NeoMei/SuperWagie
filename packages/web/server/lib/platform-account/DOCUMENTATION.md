@@ -2,8 +2,10 @@
 
 Desktop requires a verified UniHub device session before opening the workspace.
 A web host can use the same contract with `OPENCHAMBER_UNIHUB_MODE=device`.
-The client needs no callback or shared client secret. UniHub handles registration,
-verification and user consent. A device grant is scoped to the registered app
+The client needs no callback or shared client secret. Native JSON login handles
+registration, password verification, account selection, MFA and profile-sharing
+consent through the managed backend. The legacy browser device-code endpoints
+remain available for compatibility. A device grant is scoped to the registered app
 and the payer that the user authorized. Account login does not enable the legacy
 model gateway. Web hosts default to standalone. An explicitly configured legacy host uses
 `on`. Disabling UniHub with `off` or `OPENCHAMBER_UNIHUB_DISABLED=1` keeps a
@@ -13,7 +15,7 @@ identity unless it has an instance-owner policy.
 The device authority defaults to `https://unihub.quukk.com` and the registered
 SuperWagie application. Private instances configure `OPENCHAMBER_UNIHUB_API_URL`
 and `OPENCHAMBER_UNIHUB_APP_ID` together. The runtime keeps the private device
-code during authorization and encrypts the issued bearer in its credentials
+code during legacy browser authorization and encrypts the issued bearer in its credentials
 directory. A different runtime identity, authority or application cannot reuse
 that login. A restored grant must pass a fresh authority check before use.
 Queries of the workspace and live streams have a bounded identity lease.
@@ -57,6 +59,10 @@ This module owns UniHub browser and JSON login, registration, the global user ga
   unavailable.
 - With the platform enabled, the managed server installs `access-gate.js` before bootstrap route registration. Every `/api/*` business request and every host WebSocket upgrade must carry a validated UniHub actor. Identity, runtime pairing, discovery and health metadata remain exact bootstrap exceptions; the GET-only preview, guest-file and guest OAuth callback paths carry their own capability and are validated by their owning routes. Missing configuration, external OpenCode, expired sessions and unsupported runtimes fail closed.
 - `GET /api/platform-account/session` returns only the verified identity status, public user and expiry. Password login returns this same contract. Financial projection has a separate request, so unavailable balances cannot prevent a valid user from entering the app. The renderer defers workspace bootstrap and app mounting until identity is verified or the server authoritatively reports standalone mode.
+- Native password login, account authorization and MFA exchange fixed JSON bodies with `/api/device/native/login`, `/api/device/native/authorize` and `/api/device/native/mfa`. `account_required` and `mfa_required` preserve their public challenge without creating or publishing a session. Only an `issued` grant enters the existing encrypted store and verified-session pipeline. Passwords, MFA codes and access tokens never enter URLs or logs, and access tokens never enter renderer responses.
+- The access gate admits the exact native authorization and MFA POST continuations before a session exists. Other business APIs still require a verified actor.
+- A native authorization ID belongs to the runtime identity that started password login. Account selection and MFA must continue that same 5 minute attempt. A newer login, an authorization ID returned by MFA, attempt expiry and logout invalidate the previous ID before any issued grant can be persisted. Native registration uses `/api/device/native/register` with the configured app ID and caller's stable idempotency key. Its `UNKNOWN` result remains HTTP 202.
+- Attempt ownership is checked again after asynchronous grant verification. An obsolete grant is removed before it can become the authoritative session or unlock a replacement login.
 - Personal identity reads and profile operations remain valid across billing-account selection. Commerce captures still reject a billing-account change. An authoritative upstream authentication failure revokes the exact captured local session; a late response cannot revoke a newer login in the same runtime namespace.
 - Self-service routes capture the current identity session before network IO and reject replacement or expiry before accepting the result. Profile reads and display-name writes expose the fixed provider username, display name, email, avatar availability and version. Only the display name is writable through the profile endpoint; email and login username remain read-only.
 - Profile and avatar GET/HEAD reads accept a missing Origin only when Fetch Metadata explicitly reports `Sec-Fetch-Site: same-origin`. Explicit origins still require the configured origin check, including packaged desktop origins. Writes always require that check. Runtime authentication and the platform access gate remain mandatory, and reads accept no URL-token identity.
@@ -67,7 +73,7 @@ This module owns UniHub browser and JSON login, registration, the global user ga
 
 - The dedicated `uiAuthController.resolvePlatformAuthContext` validates runtime identity before selecting a server session through an HMAC namespace. Explicit bearers have sole authority; invalid bearers cannot inherit ambient cookies. Passwordless browser identities require the independent signed instance cookie. Session and client identities are distinct. Without an explicit instance-owner policy, an instance has no global platform user or account.
 - Authorization uses Code + S256 PKCE, state, nonce, a fixed redirect URI and signature, issuer and audience verification. Browser login uses its configured public OIDC client; a one-time start ticket and HttpOnly transaction cookie bind the callback. JSON login uses an explicitly configured headless client and verifies its exact audience. Logout and a newer login invalidate pending authorization, including a pending token response.
-- Registration forwards the caller's stable idempotency key. `UNKNOWN`, an invalid success payload or a service failure after dispatch preserve uncertainty. Reconciliation sends the original key and metadata without a password. `CREATED` still requires login. Passwords and provider responses are never logged or persisted. The access-token session is persisted only in the encrypted, mode-`0600` backend store described below; the public error contract contains only known error codes, supported interaction kinds and allowlisted password issue codes.
+- Legacy registration forwards the caller's stable idempotency key. `UNKNOWN`, an invalid success payload or a service failure after dispatch preserve uncertainty. Legacy reconciliation sends the original key and metadata without a password. `CREATED` still requires login. Passwords and provider responses are never logged or persisted. The access-token session is persisted only in the encrypted, mode-`0600` backend store described below; the public error contract contains only known error codes, supported interaction kinds and allowlisted password issue codes.
 - Upstream `rate_limited` errors retain a validated positive integer wait of at most 86400 seconds through `retry_after` and the numeric `Retry-After` response header. Valid JSON metadata takes precedence; a bounded numeric upstream header is the fallback. Missing, malformed, zero, negative and excessive waits keep the generic error, and other error codes never receive wait metadata. The adapter does not infer a cooldown, parse HTTP-date wait headers or retry a registration, password authorization or token exchange automatically.
 - Registration limits match UniHub: display names contain at most 80 Unicode code points; a supplied registration password contains 8 to 128 Unicode code points, at most 72 UTF-8 bytes and no control characters. The adapter adds no composition, username or email exclusion rule. UniHub remains authoritative for explicit organization policy. `invalid_password` errors may include `password_issues` containing only `too_short`, `too_long`, `too_many_bytes`, `control_character`, `letter_case_and_digit_required`, `special_character_required` or `repeated_character`; absent or malformed metadata retains the generic error. New profile passwords also accept the 8-character minimum, while current-password login remains unchanged. A passwordless recovery rejected with `invalid_password` becomes `platform_registration_password_required`; the caller can re-enter a password using the same key and metadata. Other recovery errors do not authorize a new key.
 - The managed backend keeps the current UniHub access-token session encrypted in `$OPENCHAMBER_DATA_DIR/platform-account-sessions.json`, with an opaque identity index, atomic writes and `0600` file permissions. The file never contains the raw runtime identity or a plaintext token, and public responses never contain tokens. Approved UniHub clients also return an opaque refresh token; the backend stores it in the same encrypted record with a 30-day refresh expiry and rotates it before the one-hour access token expires. A restart restores both credentials without exposing either token to the renderer. If the refresh family is expired, revoked or rejected by UniHub, the local session is cleared and the UI asks for a fresh login. Runtime authentication, BYOK configuration and pairing are unchanged by platform logout.
@@ -77,7 +83,7 @@ This module owns UniHub browser and JSON login, registration, the global user ga
 - Managed result evidence comes from one no-store HTTPS response. The adapter hashes the exact body bytes and validates the receipt from that response, including duplicate fields, schema, identity, task, call, current reader credential, settled status, model, wire, expiry and body digest. The historical producer and pin remain historical facts; a consumer checks the active route before reuse. Raw credentials and encoded receipts stay private.
 - Managed knowledge preflight, route reads, dispatch and result reads refuse external gateways in enterprise mode. Loopback-only gateways remain local to the machine.
 - The product client sends no OIDC client secret. Configuration pins the issuer and API URL. Browser login uses `OPENCHAMBER_UNIHUB_CLIENT_ID` and `OPENCHAMBER_UNIHUB_REDIRECT_URI`. JSON login and registration require `OPENCHAMBER_UNIHUB_HEADLESS_CLIENT_ID`; `OPENCHAMBER_UNIHUB_HEADLESS_REDIRECT_URI` defaults to the existing redirect. There is no audience fallback. The console URL is optional. HTTP is allowed only for loopback services. Discovery endpoints share the configured issuer origin.
-- Auth-method availability reports local configuration. UniHub still controls whether that client may register or authenticate. MFA, CAPTCHA and policy challenges remain explicit unsupported interactions; a product login cannot bypass them.
+- Legacy auth-method availability reports local configuration. UniHub still controls whether that client may register or authenticate. Legacy MFA, CAPTCHA and policy challenges remain explicit unsupported interactions. Device mode advertises native password login and registration, with Totp and BackupCode challenges handled by the native JSON flow.
 - The auth-method response includes a same-issuer password recovery URL when UniHub is configured. The UI opens that provider-owned page in the system browser; SuperWagie never handles or stores recovery passwords.
 - Upstream requests use an exact method and path allowlist. A commerce capture fixes the backend session, actor, account, service URL and client audience. It rejects a changed account or login before and after network IO. A mutation interrupted after dispatch remains uncertain and must be reconciled by its original operation; an HTTP failure is not evidence that no mutation occurred.
 - VS Code, external OpenCode and mobile are unsupported in this slice. The shared UI displays that state. The backend refuses external OpenCode independently.
@@ -145,8 +151,16 @@ web and desktop backends need the same restart behavior. The session store keeps
  runtime identity. The access token remains bounded to 1 hour; renewal happens
  through UniHub's one-use rotating refresh grant, never by extending an access
  token or storing a provider password. Desktop uses its existing device identity
- to select its independent platform session and opens login in the system
- browser.
+ to select its independent platform session. Native login uses local JSON forms;
+ the system-browser device flow remains available through its compatibility routes.
+
+### Why native device login shares the existing grant pipeline
+
+The renderer submits passwords and MFA codes only to the managed backend. Native
+challenges use the identity-keyed transaction map that also fences the legacy
+device flow, and issued grants use the same encrypted store and authority
+verification. This keeps restart recovery, logout, revocation and session
+replacement consistent across both login paths.
 
 ### Why managed knowledge requests stay in the account owner
 

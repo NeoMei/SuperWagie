@@ -17,6 +17,9 @@ authorization owns access enforcement independently of these React gates.
 - Electron requires product sign-in at startup and on host switches. A disabled
   account service on the selected host shows the configuration error and host
   switcher. The desktop main window and Mini Chat share this gate.
+- Native device authentication keeps password registration, sign-in, payer
+  selection, profile-sharing consent and MFA in the SuperWagie form. Only a
+  legacy host that explicitly reports `deviceLogin` uses the browser challenge.
 - Hosted mobile follows the server's `deviceAccount` marker through sign-in,
   expiry and logout. A signed-in device identity enables the account avatar.
   Managed model services require a legacy managed identity. Signed-out and

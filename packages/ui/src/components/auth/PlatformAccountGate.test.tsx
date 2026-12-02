@@ -28,7 +28,7 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { useI18nStore } = await import('@/lib/i18n/store');
 const { PlatformAccountGate } = await import('./PlatformAccountGate');
 const { useDeviceAccount, usePlatformServices } = await import('./platformServicesContext');
-const { isRetiredPlatformProvider, logoutPlatformAccount } = await import('@/lib/platformAccount');
+const { isRetiredPlatformProvider, logoutPlatformAccount, authorizePlatformAccount } = await import('@/lib/platformAccount');
 const { changePlatformPassword } = await import('@/lib/platformProfile');
 const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 
@@ -196,6 +196,17 @@ const clickButton = async (text: string) => {
   if (!button) throw new Error('Missing button ' + text);
   await act(async () => { button.click(); });
 };
+const fillNativeField = async (id: string, value: string) => {
+  const field = host.querySelector<HTMLInputElement>('#' + id);
+  if (!field) throw new Error('Missing input ' + id);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')?.set?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const submitNativeForm = async () => {
+  await act(async () => { host.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+};
 const waitForPoll = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 1050)); });
 
 test('Electron keeps the workspace closed when a newly selected server reports standalone mode', async () => {
@@ -248,6 +259,126 @@ test('hosted mobile can register, poll a device grant, and sign out without enab
     expect(host.querySelector('main')).toBeNull();
     expect(host.textContent).toContain('Create account');
   } finally { open.mockRestore(); }
+});
+
+test('native login selects a payer and shares a profile without opening a portal', async () => {
+  const open = spyOn(window, 'open').mockReturnValue(null);
+  let authorizationBody = '';
+  deviceFixture = async (path, init) => {
+    if (path.endsWith('/session')) return Response.json({ status: 'signed-out', deviceAccount: true });
+    if (path.endsWith('/auth-methods')) return Response.json({ passwordLogin: true, registration: true, browserLogin: false });
+    if (path.endsWith('/password-login')) return Response.json({
+      status: 'account_required', authorizationId: 'native-authorization',
+      user: signedIn.user,
+      accounts: [
+        { id: 'account-a', kind: 'personal', name: 'Alice' },
+        { id: 'account-b', kind: 'enterprise', name: 'Team' },
+      ],
+    });
+    if (path.endsWith('/device/authorize')) {
+      authorizationBody = String(init?.body);
+      return Response.json({ ...signedIn, deviceAccount: true });
+    }
+    throw new Error('Unexpected native fixture request ' + path);
+  };
+  try {
+    await renderHosted();
+    await fillNativeField('unihub-username', 'alice');
+    await fillNativeField('unihub-password', 'SyntheticPassword9!');
+    await submitNativeForm();
+    expect(host.textContent).toContain('Choose a billing account');
+    expect(host.textContent).toContain('Personal · Alice');
+    expect(host.querySelector('main')).toBeNull();
+    await clickButton('Confirm');
+    expect(JSON.parse(authorizationBody)).toMatchObject({ authorizationId: 'native-authorization', accountId: 'account-a', shareProfile: true });
+    expect(host.querySelector('main')?.textContent).toBe('Device account / No managed models');
+    expect(open).not.toHaveBeenCalled();
+  } finally { open.mockRestore(); }
+});
+
+test('native MFA stays in the SuperWagie form', async () => {
+  const open = spyOn(window, 'open').mockReturnValue(null);
+  let mfaBody = '';
+  deviceFixture = async (path, init) => {
+    if (path.endsWith('/session')) return Response.json({ status: 'signed-out', deviceAccount: true });
+    if (path.endsWith('/auth-methods')) return Response.json({ passwordLogin: true, registration: true, browserLogin: false });
+    if (path.endsWith('/password-login')) return Response.json({ status: 'mfa_required', authorizationId: 'native-mfa', factors: ['Totp', 'BackupCode'] });
+    if (path.endsWith('/device/mfa')) {
+      mfaBody = String(init?.body);
+      return Response.json({ ...signedIn, deviceAccount: true });
+    }
+    throw new Error('Unexpected native fixture request ' + path);
+  };
+  try {
+    await renderHosted();
+    await fillNativeField('unihub-username', 'alice');
+    await fillNativeField('unihub-password', 'SyntheticPassword9!');
+    await submitNativeForm();
+    expect(host.querySelector('main')).toBeNull();
+    await fillNativeField('unihub-mfa-code', '123456');
+    await submitNativeForm();
+    expect(JSON.parse(mfaBody)).toMatchObject({ authorizationId: 'native-mfa', factor: 'Totp', code: '123456' });
+    expect(host.querySelector('main')?.textContent).toBe('Device account / No managed models');
+    expect(open).not.toHaveBeenCalled();
+  } finally { open.mockRestore(); }
+});
+
+test('native authorization does not publish an old host identity after a runtime switch', async () => {
+  let finish: ((response: Response) => void) | undefined;
+  const runtimeA = { apiBaseUrl: 'http://native-a.test', runtimeKey: 'native-a' };
+  deviceFixture = async (path) => {
+    if (path.endsWith('/session')) return Response.json({ status: 'signed-out', deviceAccount: true });
+    if (path.endsWith('/device/authorize')) return new Promise<Response>(resolve => { finish = resolve; });
+    throw new Error('Unexpected native fixture request ' + path);
+  };
+  switchRuntimeEndpoint(runtimeA);
+  await renderHosted();
+  const continuation = authorizePlatformAccount({ authorizationId: 'native-old', accountId: 'account-a', shareProfile: true });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(finish).toBeDefined();
+  await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'http://native-b.test', runtimeKey: 'native-b' }));
+  await act(async () => { finish?.(Response.json({ ...signedIn, deviceAccount: true })); });
+  const result = await continuation;
+  expect(result.status).toBe('signed-in');
+  expect(host.querySelector('main')).toBeNull();
+});
+
+test('an expired native account selection returns to password login', async () => {
+  deviceFixture = async (path) => {
+    if (path.endsWith('/session')) return Response.json({ status: 'signed-out', deviceAccount: true });
+    if (path.endsWith('/auth-methods')) return Response.json({ passwordLogin: true, registration: true, browserLogin: false });
+    if (path.endsWith('/password-login')) return Response.json({
+      status: 'account_required', authorizationId: 'native-expired', user: signedIn.user,
+      accounts: [{ id: 'account-a', kind: 'personal', name: 'Alice' }, { id: 'account-b', kind: 'enterprise', name: 'Team' }],
+    });
+    if (path.endsWith('/device/authorize')) return Response.json({ error: 'platform_login_expired' }, { status: 400 });
+    throw new Error('Unexpected native fixture request ' + path);
+  };
+  await renderHosted();
+  await fillNativeField('unihub-username', 'alice');
+  await fillNativeField('unihub-password', 'SyntheticPassword9!');
+  await submitNativeForm();
+  await clickButton('Confirm');
+  expect(host.querySelector('#unihub-username')).not.toBeNull();
+  expect(host.querySelector('main')).toBeNull();
+});
+
+test('an expired native MFA challenge returns to password login', async () => {
+  deviceFixture = async (path) => {
+    if (path.endsWith('/session')) return Response.json({ status: 'signed-out', deviceAccount: true });
+    if (path.endsWith('/auth-methods')) return Response.json({ passwordLogin: true, registration: true, browserLogin: false });
+    if (path.endsWith('/password-login')) return Response.json({ status: 'mfa_required', authorizationId: 'native-expired', factors: ['Totp'] });
+    if (path.endsWith('/device/mfa')) return Response.json({ error: 'platform_login_expired' }, { status: 400 });
+    throw new Error('Unexpected native fixture request ' + path);
+  };
+  await renderHosted();
+  await fillNativeField('unihub-username', 'alice');
+  await fillNativeField('unihub-password', 'SyntheticPassword9!');
+  await submitNativeForm();
+  await fillNativeField('unihub-mfa-code', '123456');
+  await submitNativeForm();
+  expect(host.querySelector('#unihub-username')).not.toBeNull();
+  expect(host.querySelector('main')).toBeNull();
 });
 
 test('Electron registration requests its portal window and reports a rejected URL without opening a browser', async () => {

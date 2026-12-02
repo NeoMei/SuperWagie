@@ -3,12 +3,13 @@ import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Icon } from '@/components/icon/Icon';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useDurationTickerNow } from '@/hooks/useDurationTicker';
-import { SettingsChipGroup, SettingsStackedField, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SettingsCheckboxRow, SettingsChipGroup, SettingsStackedField, SETTINGS_HELPER_CLASS, SETTINGS_SELECT_TRIGGER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
-import { loginPlatformAccount, passwordLoginPlatformAccount, readPlatformAuthMethods, readPlatformLoginUsername, registerPlatformAccount, PlatformAccountError, type PlatformIdentitySession, type PlatformPasswordIssue } from '@/lib/platformAccount';
+import { authorizePlatformAccount, completePlatformAccountMfa, loginPlatformAccount, passwordLoginPlatformAccount, readPlatformAuthMethods, readPlatformLoginUsername, registerPlatformAccount, PlatformAccountError, type PlatformIdentitySession, type PlatformNativeAuthorization, type PlatformNativeMfa, type PlatformPasswordIssue } from '@/lib/platformAccount';
 import { DeviceAccountAuth } from './DeviceAccountAuth';
 import { platformAccountErrorKey } from './platformAccountErrors';
 
@@ -72,6 +73,12 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
   const [message, setMessage] = React.useState<I18nKey | null>(null);
   const [error, setError] = React.useState<I18nKey | null>(null);
   const [retryAt, setRetryAt] = React.useState<number | null>(null);
+  const [nativeAuthorization, setNativeAuthorization] = React.useState<PlatformNativeAuthorization | null>(null);
+  const [nativeAccountId, setNativeAccountId] = React.useState('');
+  const [shareProfile, setShareProfile] = React.useState(true);
+  const [nativeMfa, setNativeMfa] = React.useState<PlatformNativeMfa | null>(null);
+  const [nativeFactor, setNativeFactor] = React.useState<'Totp' | 'BackupCode'>('Totp');
+  const [nativeCode, setNativeCode] = React.useState('');
   const generation = React.useRef(0);
   const submissionActive = React.useRef(false);
   const current = (version: number) => generation.current === version && runtimeKey === getRuntimeKey();
@@ -97,6 +104,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
     }
     submissionActive.current = true;
     const submittedPassword = password;
+    setNativeAuthorization(null); setNativeMfa(null); setNativeCode('');
     setPassword(''); setPasswordVisible(false); setPasswordIssues([]); setError(null); setRetryAt(null); setMessage(null);
     const version = ++generation.current;
     setBusy(true);
@@ -104,6 +112,14 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
       if (mode === 'login') {
         const state = await passwordLoginPlatformAccount({ username: username.trim(), password: submittedPassword });
         if (!current(version)) return;
+        if (state.status === 'account_required') {
+          setNativeAuthorization(state); setNativeAccountId(state.accounts[0].id);
+          return;
+        }
+        if (state.status === 'mfa_required') {
+          setNativeMfa(state); setNativeFactor(state.factors[0]);
+          return;
+        }
         if (state.status === 'signed-in' && pending?.username === username.trim()) clearRecovery();
         onSignedIn(state);
       } else {
@@ -143,6 +159,61 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
       }
     } finally { submissionActive.current = false; if (current(version)) setBusy(false); }
   };
+  const authorizeNative = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!nativeAuthorization || submissionActive.current) return;
+    submissionActive.current = true;
+    const version = ++generation.current;
+    setBusy(true); setError(null);
+    try {
+      const state = await authorizePlatformAccount({ authorizationId: nativeAuthorization.authorizationId, accountId: nativeAccountId, shareProfile });
+      if (!current(version)) return;
+      if (state.status === 'mfa_required') {
+        setNativeAuthorization(null); setNativeMfa(state); setNativeFactor(state.factors[0]);
+        return;
+      }
+      if (state.status === 'account_required') {
+        setNativeAuthorization(state); setNativeAccountId(state.accounts[0].id);
+        return;
+      }
+      setNativeAuthorization(null);
+      onSignedIn(state);
+    } catch (cause) {
+      if (current(version)) {
+        if (cause instanceof PlatformAccountError && cause.code === 'platform_login_expired') setNativeAuthorization(null);
+        setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.error.login'));
+      }
+    } finally { submissionActive.current = false; if (current(version)) setBusy(false); }
+  };
+  const completeNativeMfa = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!nativeMfa || !nativeCode.trim() || submissionActive.current) return;
+    submissionActive.current = true;
+    const version = ++generation.current;
+    setBusy(true); setError(null);
+    try {
+      const state = await completePlatformAccountMfa({ authorizationId: nativeMfa.authorizationId, factor: nativeFactor, code: nativeCode.trim() });
+      if (!current(version)) return;
+      setNativeCode('');
+      if (state.status === 'account_required') {
+        setNativeMfa(null); setNativeAuthorization(state); setNativeAccountId(state.accounts[0].id);
+        return;
+      }
+      if (state.status === 'mfa_required') {
+        setNativeMfa(state); setNativeFactor(state.factors[0]);
+        return;
+      }
+      setNativeMfa(null);
+      onSignedIn(state);
+    } catch (cause) {
+      if (current(version)) {
+        if (cause instanceof PlatformAccountError && cause.code === 'platform_login_expired') {
+          setNativeMfa(null); setNativeCode('');
+        }
+        setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.error.login'));
+      }
+    } finally { submissionActive.current = false; if (current(version)) setBusy(false); }
+  };
   const browserLogin = async () => {
     if (submissionActive.current) return;
     submissionActive.current = true;
@@ -157,6 +228,37 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
     finally { submissionActive.current = false; if (current(version)) setBusy(false); }
   };
   if (methods?.deviceLogin) return <DeviceAccountAuth onSignedIn={onSignedIn} />;
+  const selectedNativeAccount = nativeAuthorization?.accounts.find(account => account.id === nativeAccountId);
+  const selectedNativeAccountLabel = selectedNativeAccount
+    ? t('platformAccount.accountName', { kind: t(selectedNativeAccount.kind === 'personal' ? 'platformAccount.personal' : 'platformAccount.team'), name: selectedNativeAccount.name })
+    : undefined;
+  if (nativeAuthorization) return <div className="w-full max-w-[24rem] space-y-4 text-start">
+    <form onSubmit={(event) => void authorizeNative(event)} className="space-y-4">
+      <SettingsStackedField label={t('platformAccount.chooseAccount')}>
+        <Select value={nativeAccountId} onValueChange={setNativeAccountId} disabled={busy}>
+          <SelectTrigger className={SETTINGS_SELECT_TRIGGER_CLASS} aria-label={t('platformAccount.chooseAccount')}><SelectValue>{selectedNativeAccountLabel}</SelectValue></SelectTrigger>
+          <SelectContent>{nativeAuthorization.accounts.map((account) => <SelectItem key={account.id} value={account.id}>{t('platformAccount.accountName', { kind: t(account.kind === 'personal' ? 'platformAccount.personal' : 'platformAccount.team'), name: account.name })}</SelectItem>)}</SelectContent>
+        </Select>
+      </SettingsStackedField>
+      <SettingsCheckboxRow checked={shareProfile} onChange={setShareProfile} disabled={busy}
+        label={t('platformAccount.shareProfile')} description={t('platformAccount.shareProfileHint')} ariaLabel={t('platformAccount.shareProfile')} />
+      <Button type="submit" className="w-full" disabled={busy || !nativeAccountId}>{t('platformAccount.confirmAuthorization')}</Button>
+      {error && <p role="alert" className="min-h-5 text-sm text-[var(--status-error-text)]">{t(error)}</p>}
+    </form>
+  </div>;
+  if (nativeMfa) return <div className="w-full max-w-[24rem] space-y-4 text-start">
+    <form onSubmit={(event) => void completeNativeMfa(event)} className="space-y-4">
+      {nativeMfa.factors.length > 1 && <SettingsChipGroup value={nativeFactor} onChange={setNativeFactor} aria-label={t('platformAccount.mfaCode')} options={[
+        { value: 'Totp', label: t('platformAccount.mfaAuthenticator'), disabled: busy },
+        { value: 'BackupCode', label: t('platformAccount.mfaBackupCode'), disabled: busy },
+      ]} />}
+      <SettingsStackedField label={<label htmlFor="unihub-mfa-code">{t('platformAccount.mfaCode')}</label>} description={t('platformAccount.mfaHint')}>
+        <Input id="unihub-mfa-code" inputMode="numeric" autoComplete="one-time-code" value={nativeCode} onChange={(event) => setNativeCode(event.target.value)} disabled={busy} required maxLength={32} />
+      </SettingsStackedField>
+      <Button type="submit" className="w-full" disabled={busy || !nativeCode.trim()}>{t('platformAccount.signIn')}</Button>
+      {error && <p role="alert" className="min-h-5 text-sm text-[var(--status-error-text)]">{t(error)}</p>}
+    </form>
+  </div>;
   const passwordForm = methods && (mode === 'login' ? methods.passwordLogin : methods.registration);
   return <div className="w-full max-w-[24rem] space-y-4 text-start">
     {methods?.passwordLogin && methods.registration && <div className="flex justify-center"><SettingsChipGroup value={mode} onChange={(value) => { setMode(value); setPassword(''); setPasswordVisible(false); setPasswordIssues([]); setPasswordRequired(false); setError(null); setRetryAt(null); setMessage(null); }} aria-label={t('platformAccount.authMode')} options={[
