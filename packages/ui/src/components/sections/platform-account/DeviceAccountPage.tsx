@@ -5,11 +5,15 @@ import { Input } from '@/components/ui/input';
 import { Icon } from '@/components/icon/Icon';
 import { PlatformAccountIdentity } from './PlatformAccountIdentity';
 import { PlatformAccountProfile } from './PlatformAccountProfile';
+import { PlatformAccountApiKeys } from './PlatformAccountApiKeys';
 import { DeviceAccountActivity } from './DeviceAccountActivity';
 import { PlatformAccountLayout } from './PlatformAccountLayout';
 import { AccountBalanceCard, AccountBenefitsSummary } from './AccountSummaryCards';
 import { SETTINGS_SECTION_TITLE_CLASS, SettingsSection, SettingsFieldRow, SettingsCheckboxRow } from '@/components/sections/shared/SettingsSection';
 import { useI18n, type I18nKey } from '@/lib/i18n';
+import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { useConfigStore } from '@/stores/useConfigStore';
+import { useModelConfigurationTabStore } from '../model-configuration/modelConfigurationTabs';
 import { formatPlatformQuantity, logoutPlatformAccount, PlatformAccountError, subscribePlatformAccountState } from '@/lib/platformAccount';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { usePlatformAccountTabStore } from './platformAccountTabs';
@@ -73,6 +77,14 @@ function QrPayment({ payment }: { payment: DeviceTopup }) {
 
 function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh: () => Promise<void>; stale: boolean }) {
   const { t, locale } = useI18n();
+  const settingsDirectory = useSettingsDirectory();
+  const refreshModelConfiguration = React.useCallback(() => {
+    useModelConfigurationTabStore.getState().requestRefresh();
+    const runtimeCurrent = captureRuntimeInstance();
+    void useConfigStore.getState().loadSessionDefaults({ fresh: true }).then(() => {
+      if (runtimeCurrent()) return useConfigStore.getState().loadProviders({ directory: settingsDirectory, source: 'platform-account:key-setup', fresh: true });
+    });
+  }, [settingsDirectory]);
   const [profileRevision, setProfileRevision] = React.useState(0);
   const currentTab = usePlatformAccountTabStore(state => state.tab);
   const setTab = usePlatformAccountTabStore(state => state.setTab);
@@ -127,6 +139,7 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
         const { order } = await submitDeviceCheckout(intent.input);
         if (!current()) return;
         setResult(order.id); setSelection(null); setQuote(null); setTab('orders');
+        refreshModelConfiguration();
       } else {
         const next = await submitDeviceTopup(intent.input);
         if (!current()) return;
@@ -282,7 +295,15 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
         ? renewalTerms(original.billingCycle, money(original.priceMinor)) : t('platformAccount.oneTimePurchase')}</p>}
       <Button disabled={working || stale} onClick={() => void submit(original)}>{t('platformAccount.retryOriginal')}</Button>
     </SettingsSection>}
-    {(tab[0] === 'keys' || tab[0] === 'usage') && <DeviceAccountActivity view={tab[0]} userId={data.user.id} accountId={data.account.id} appId={data.appId} />}
+    {tab[0] === 'keys' && (
+      <PlatformAccountApiKeys
+        key={JSON.stringify([getRuntimeKey(), data.user.id, data.account.id])}
+        accountId={data.account.id}
+        onConfigured={refreshModelConfiguration}
+        onOpenBilling={() => setTab('billing')}
+      />
+    )}
+    {tab[0] === 'usage' && <DeviceAccountActivity view="usage" userId={data.user.id} accountId={data.account.id} appId={data.appId} />}
     {tab[0] === 'profile' && <>
       <PlatformAccountProfile userId={data.user.id} allowPasswordChange={false} refreshRevision={profileRevision} />
       <div className="flex justify-end border-t border-border/60 pt-4">

@@ -15,18 +15,22 @@ type StepStatus = 'pending' | 'running' | 'completed' | 'partial' | 'failed' | '
 const stages: SetupStage[] = ['issue', 'configure', 'test'];
 const managedGuidanceKey = (code: string | null | undefined) => {
   if (code === 'product_membership_expired') return 'platformAccount.productWallet.modelMembershipExpired';
-  if (code === 'platform_model_credits_required' || code === 'platform_insufficient_funds') return 'platformAccount.keySetup.managedCredits';
+  if (code === 'platform_model_credits_required' || code === 'platform_insufficient_funds' || code === 'model_configuration_provider_http_402') return 'platformAccount.keySetup.managedCredits';
   if (code === 'model_configuration_test_invalid_response' || code === 'native_media_invalid_response') return 'modelConfiguration.overview.error.response';
   if (code === 'account_key_checks_stopped') return 'platformAccount.keySetup.managedStopped';
   return null;
 };
+const isCreditShortfallCode = (code: string | null | undefined) => code === 'platform_insufficient_funds'
+  || code === 'platform_model_credits_required'
+  || code === 'model_configuration_provider_http_402'
+  || code === 'product_membership_expired';
 const runtimeGuidanceKey = (code: string | null | undefined) => code === 'native_credits_unavailable' ? 'platformAccount.keySetup.creditsUnavailable' : code === 'model_configuration_account_runtime_required' || code === 'platform_runtime_unsupported'
   ? 'platformAccount.keySetup.runtimeRequired'
   : code === 'model_configuration_account_runtime_unavailable' ? 'platformAccount.keySetup.runtimeUnavailable' : null;
 type SetupErrorKey = 'platformAccount.apiKeysDenied' | 'platformAccount.keySetup.readFailed'
   | 'platformAccount.keySetup.runtimeRequired' | 'platformAccount.keySetup.runtimeUnavailable' | 'platformAccount.keySetup.creditsUnavailable';
 
-export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?: () => void }> = ({ accountId, onConfigured }) => {
+export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?: () => void; onOpenBilling?: () => void }> = ({ accountId, onConfigured, onOpenBilling }) => {
   const { t, locale } = useI18n();
   const fundingMode: PlatformKeyFundingMode = 'credits';
   const [state, setState] = React.useState<PlatformAccountKeySetupState | null>(null);
@@ -160,16 +164,28 @@ export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?
     {error && refreshAction}
   </SettingsSection>;
   const title = t(managed ? 'platformAccount.keySetup.managedTitle' : 'platformAccount.keySetup.panelTitle');
+  const managedEmptyReason = managed && !activation ? state.nativeCredits?.reason : undefined;
+  const showUnavailableNotice = state?.nativeCredits?.ready === false && !reading && !error
+    && !(managed && ['credits_required', 'included_access_only'].includes(managedEmptyReason ?? ''));
+  const needsRecharge = Boolean(
+    onOpenBilling && !busy && !error && !awaitingRun
+    && (isCreditShortfallCode(activation?.errorCode) || tests.some((test) => isCreditShortfallCode(test.errorCode))),
+  );
   return <SettingsSection description={t(managed ? 'platformAccount.keySetup.managedDescription' : 'platformAccount.keySetup.description')} divider={false} className="py-0" contentClassName="space-y-3" headerAction={refreshAction}>
     {!managed && <SettingsFieldRow label={t('platformAccount.keySetup.fundingMode')} info={t('platformAccount.keySetup.fundingSwitchHint')}>
       <span className="typography-ui-label text-foreground">{t('platformAccount.keySetup.credits')}</span>
     </SettingsFieldRow>}
-    {state?.nativeCredits?.ready === false && !reading && !error && <p role="status" className={SETTINGS_HELPER_CLASS}>{t(managed ? 'platformAccount.keySetup.managedUnavailable' : 'platformAccount.keySetup.creditsUnavailable')}</p>}
+    {showUnavailableNotice && <p role="status" className={SETTINGS_HELPER_CLASS}>{t(managed ? 'platformAccount.keySetup.managedUnavailable' : 'platformAccount.keySetup.creditsUnavailable')}</p>}
     <ModelTestMotion><section role="region" aria-label={title} className="oc-tile min-w-0 space-y-3 rounded-lg p-4">
       <h3 className="typography-ui-label text-foreground">{title}</h3>
       {managed && activation && <div className="space-y-2">
-        <Button disabled={busy || reading || creditsUnavailable || Boolean(error) || state?.enterpriseMode || !activation.actions.includes('retest')} onClick={() => void run('retest')}>{t('platformAccount.keySetup.managedCheck')}</Button>
-        <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.managedCost')}</p>
+        <div className="flex flex-wrap gap-2">
+          {activation.stage === 'configure' && activation.actions.includes('resume')
+            ? <Button disabled={busy || reading || creditsUnavailable || Boolean(error) || state?.enterpriseMode} onClick={() => void run('resume')}>{t('platformAccount.keySetup.managedSync')}</Button>
+            : <Button disabled={busy || reading || creditsUnavailable || Boolean(error) || state?.enterpriseMode || !activation.actions.includes('retest')} onClick={() => void run('retest')}>{t('platformAccount.keySetup.managedCheck')}</Button>}
+          {needsRecharge && <Button variant="outline" onClick={onOpenBilling}>{t('platformAccount.keySetup.openBilling')}</Button>}
+        </div>
+        {activation.stage !== 'configure' && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.managedCost')}</p>}
       </div>}
       <div className="space-y-2" aria-live="polite">
         {error && <p className="text-[var(--status-error)]" role="alert">{t(error)}</p>}
@@ -177,7 +193,7 @@ export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?
         {verified && <p role="status" className="flex items-start gap-2 font-medium text-[var(--status-success)]"><RiCheckLine aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{t('platformAccount.keySetup.verified')}</p>}
         {partial && <p role="alert" className="text-[var(--status-warning)]">{t('platformAccount.keySetup.partial')}</p>}
         {applicationIncomplete && <p role="alert" className="text-[var(--status-warning)]">{t('platformAccount.keySetup.applicationIncomplete')}</p>}
-        {!busy && !error && !awaitingRun && !applicationIncomplete && activation?.status === 'failed' && <p role="alert" className="text-[var(--status-error)]">{t(runtimeGuidanceKey(activation.errorCode) ?? (activation.errorCode === 'account_key_scope_limit' ? 'platformAccount.keySetup.scopeLimit' : activation.errorCode === 'account_key_scope_unavailable' ? 'platformAccount.keySetup.scopeUnavailable' : activation.stage === 'issue' ? 'platformAccount.keySetup.issueFailed' : activation.stage === 'configure' ? 'platformAccount.keySetup.configureFailed' : managed ? 'platformAccount.keySetup.managedFailed' : 'platformAccount.keySetup.testFailed'))}</p>}
+        {!busy && !error && !awaitingRun && !applicationIncomplete && activation?.status === 'failed' && <p role="alert" className="text-[var(--status-error)]">{t(runtimeGuidanceKey(activation.errorCode) ?? (managed ? managedGuidanceKey(activation.errorCode) : null) ?? (activation.errorCode === 'account_key_scope_limit' ? 'platformAccount.keySetup.scopeLimit' : activation.errorCode === 'account_key_scope_unavailable' ? 'platformAccount.keySetup.scopeUnavailable' : activation.stage === 'issue' ? 'platformAccount.keySetup.issueFailed' : activation.stage === 'configure' ? 'platformAccount.keySetup.configureFailed' : managed ? 'platformAccount.keySetup.managedFailed' : 'platformAccount.keySetup.testFailed'))}</p>}
         {!busy && !error && !awaitingRun && (!managed || activation?.testRunId) && (activation?.status === 'unknown' || activation?.status === 'interrupted') && <p role="alert" className="text-[var(--status-warning)]">{t(runtimeGuidanceKey(activation.errorCode) ?? (activation.errorCode === 'account_key_apply_required' ? 'platformAccount.keySetup.applyRequired' : activation.stage === 'issue' ? 'platformAccount.keySetup.issueUnknown' : activation.stage === 'test' ? 'platformAccount.keySetup.testUnknown' : 'platformAccount.keySetup.configureInterrupted'))}</p>}
         {state?.enterpriseMode && <p className={SETTINGS_HELPER_CLASS} role="status">{t('platformAccount.keySetup.enterprise')}</p>}
       </div>
@@ -194,16 +210,20 @@ export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?
           </li>;
         })}
       </ol>}
-      {state && !activation && !error && (!awaitingRun || acting) && <>
+      {!managed && state && !activation && !error && (!awaitingRun || acting) && <>
         <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.offer')}</p>
         <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.cost')}</p>
         <Button disabled={busy || reading || creditsUnavailable || state.enterpriseMode} onClick={() => void run('activate')}>{t('platformAccount.keySetup.activate')}</Button>
       </>}
+      {managed && state && !activation && !error && (!awaitingRun || acting) && <div className="space-y-2">
+        <p className={SETTINGS_HELPER_CLASS}>{t(managedEmptyReason === 'included_access_only' ? 'platformAccount.keySetup.includedAccessNotice' : managedEmptyReason === 'credits_required' ? 'platformAccount.keySetup.autoProvisionOnPurchase' : 'platformAccount.keySetup.managedUnavailable')}</p>
+        {managedEmptyReason === 'credits_required' && onOpenBilling && <Button variant="outline" onClick={onOpenBilling}>{t('platformAccount.keySetup.openBilling')}</Button>}
+      </div>}
       {activation && <>
         {activation.key && <div className="space-y-1">
           <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.apiKeysTab')}</p>
           <p dir="ltr" className="break-all font-mono text-xl">•••• {activation.key.last4}</p>
-          <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.secretHint')}</p>
+          <p className={SETTINGS_HELPER_CLASS}>{t(managed ? 'platformAccount.keySetup.managedKeyHint' : 'platformAccount.keySetup.secretHint')}</p>
         </div>}
         <div className="border-t border-border/50 pt-3">
           {testCount > 0 && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.testSummary', { passed: passedCount, total: testCount })}</p>}

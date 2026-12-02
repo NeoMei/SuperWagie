@@ -71,8 +71,54 @@ test('device store shows single-term and recurring prices, funds seats and recov
   const oldSubscriptionId = randomUUID();
   const profile = { id: user.id, username: 'fixture-buyer', displayName: user.name, email: user.email, avatarAvailable: false, version: '1' };
   const apiKeys = [];
+  let keySetupState = {
+    accountId: store.account.id,
+    enterpriseMode: false,
+    mode: 'managed',
+    fundingMode: 'credits',
+    nativeCredits: { ready: true },
+    activation: {
+      operationId: 'device-op-1',
+      fundingMode: 'credits',
+      pricingSource: 'llmrouter_native_credit',
+      status: 'unknown',
+      stage: 'test',
+      key: { id: randomUUID(), last4: 'A9z7', createdAt: new Date().toISOString(), expiresAt: null },
+      modelId: 'deepseek-v4-flash',
+      connectionId: 'account-key-device-op-1',
+      providerId: 'superwagie-account-device-op-1',
+      test: null,
+      testRunId: null,
+      tests: [
+        { id: 'account-chat', purpose: 'agent', modelId: 'deepseek-v4-flash', status: 'queued', applied: true, testedAt: null, errorCode: null },
+        { id: 'purpose:embedding', purpose: 'embedding', modelId: 'text-embedding-v4', status: 'queued', applied: true, testedAt: null, errorCode: null },
+      ],
+      errorCode: null,
+      actions: ['retest'],
+    },
+  };
   let payment;
   const api = { name: 'device-api-fixture', configureServer(server) {
+    server.middlewares.use('/api/model-configuration/bootstrap/account-key', async (req, res) => {
+      res.setHeader('content-type', 'application/json');
+      const send = value => res.end(JSON.stringify(value));
+      keySetupState = { ...keySetupState, accountId: store.account.id };
+      if (req.method === 'POST') {
+        const nowIso = new Date().toISOString();
+        keySetupState = {
+          ...keySetupState,
+          activation: {
+            ...keySetupState.activation,
+            status: 'ready',
+            testRunId: 'run-1',
+            test: { status: 'verified', testedAt: nowIso, errorCode: null },
+            tests: keySetupState.activation.tests.map(row => ({ ...row, status: 'verified', testedAt: nowIso })),
+          },
+        };
+        return send(keySetupState);
+      }
+      return send(keySetupState);
+    });
     server.middlewares.use('/api/platform-account', async (req, res) => {
       paths.push(req.url);
       res.setHeader('content-type', 'application/json');
@@ -365,20 +411,20 @@ test('device store shows single-term and recurring prices, funds seats and recov
     assert.equal(checkoutBodies[0].autoRenew, true);
     assert.deepEqual(checkoutBodies[1], checkoutBodies[0]);
     assert.equal(paths.includes('/commerce'), false);
-    for (const [tab, content] of [['keys', 'Create API key'], ['usage', 'Fixture API call'], ['wallet', 'CNY'], ['orders', 'UH-FIXTURE']]) {
+    for (const [tab, content] of [['keys', 'Model connection tests'], ['usage', 'Fixture API call'], ['wallet', 'CNY'], ['orders', 'UH-FIXTURE']]) {
       await click('[data-platform-account-tab="' + tab + '"]');
       await until('document.body.innerText.includes(' + JSON.stringify(content) + ')');
       if (tab === 'wallet') await until("document.body.innerText.includes('CNY 3.00')");
       await capture('device-' + tab + '-1280');
     }
     await click('[data-platform-account-tab="keys"]');
-    await cdp.send('Runtime.evaluate', { expression: "document.querySelector('input[maxlength=\"80\"]').focus()" });
-    await cdp.send('Input.insertText', { text: 'Development' });
-    await until("[...document.querySelectorAll('button')].some(b => b.textContent.includes('Create API key') && !b.disabled)");
-    await button('Create API key');
-    await until("document.querySelector('[data-new-api-key]')?.textContent === 'uh_live_fixture_once_only'");
-    assert.equal(apiKeys[0].name, 'Development');
-    await capture('device-key-created-1280');
+    await until("document.body.innerText.includes('deepseek-v4-flash') && document.body.innerText.includes('A9z7')");
+    assert.equal(await evaluate("document.body.innerText.includes('Create API key')"), false);
+    assert.equal(await evaluate("document.querySelector('[data-new-api-key]')"), null);
+    await button('Test all models');
+    await until("document.body.innerText.includes('Passed')");
+    assert.equal(apiKeys.length, 0);
+    await capture('device-key-tested-1280');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
     await capture('device-keys-390');
     assert.equal(await evaluate("sessionStorage.getItem('unexpectedOpen')"), null);

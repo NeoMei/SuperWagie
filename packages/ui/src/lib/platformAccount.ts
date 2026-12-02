@@ -29,7 +29,8 @@ const identitySessionSchema = z.discriminatedUnion('status', [
 ]);
 export type PlatformIdentitySession = z.infer<typeof identitySessionSchema>;
 type PlatformAccountStateListener = (state: PlatformIdentitySession, runtimeKey: string) => void;
-let retiredModelsRuntime: (() => boolean) | undefined;
+let disabledPlatformRuntime: (() => boolean) | undefined;
+let deviceAccountRuntime: (() => boolean) | undefined;
 let includedModelsRuntime: (() => boolean) | undefined;
 const isIncludedDeviceSession = (state: PlatformIdentitySession): boolean => state.status === 'signed-in'
   && state.deviceAccount === true && (state.accessTier === 'free' || state.usageMode === 'included');
@@ -40,8 +41,15 @@ export const subscribePlatformAccountState = (listener: PlatformAccountStateList
 };
 export const notifyPlatformAccountState = (state: PlatformIdentitySession, runtimeKey: string): void => {
   if (runtimeKey === getRuntimeKey()) {
-    if (state.status !== 'disabled' && state.deviceAccount) retiredModelsRuntime = captureRuntimeInstance();
-    includedModelsRuntime = isIncludedDeviceSession(state) ? captureRuntimeInstance() : undefined;
+    const current = captureRuntimeInstance();
+    if (state.status === 'disabled') {
+      disabledPlatformRuntime = current;
+      deviceAccountRuntime = undefined;
+    } else if (state.deviceAccount) {
+      disabledPlatformRuntime = undefined;
+      deviceAccountRuntime = current;
+    }
+    includedModelsRuntime = isIncludedDeviceSession(state) ? current : undefined;
   }
   for (const listener of stateListeners) listener(state, runtimeKey);
 };
@@ -79,7 +87,8 @@ export const readPlatformIdentitySession = async (signal?: AbortSignal) => {
   const isCurrent = captureRuntimeInstance();
   const state = await requestPlatformAccount('/api/platform-account/session', identitySessionSchema, 'GET', undefined, signal);
   if (isCurrent() && !signal?.aborted) {
-    retiredModelsRuntime = state.status === 'disabled' || state.deviceAccount ? isCurrent : undefined;
+    disabledPlatformRuntime = state.status === 'disabled' ? isCurrent : undefined;
+    deviceAccountRuntime = state.status !== 'disabled' && state.deviceAccount ? isCurrent : undefined;
     includedModelsRuntime = isIncludedDeviceSession(state) ? isCurrent : undefined;
   }
   return state;
@@ -87,9 +96,17 @@ export const readPlatformIdentitySession = async (signal?: AbortSignal) => {
 
 export const usesIncludedModelAllowance = (): boolean => includedModelsRuntime?.() === true;
 
-export const isRetiredPlatformProvider = (id?: string | null): boolean =>
-  (id === 'unihub' || id === 'llmrouter' || id?.startsWith('superwagie-account-') === true)
-  && retiredModelsRuntime?.() === true;
+export const isRetiredPlatformProvider = (id?: string | null): boolean => {
+  if (!id) return false;
+  if (disabledPlatformRuntime?.() === true) {
+    return id === 'unihub' || id === 'llmrouter' || id.startsWith('superwagie-account-');
+  }
+  if (deviceAccountRuntime?.() === true) {
+    if (id === 'unihub') return true;
+    if (usesIncludedModelAllowance() && (id === 'llmrouter' || id.startsWith('superwagie-account-'))) return true;
+  }
+  return false;
+};
 export const loginPlatformAccount = () => requestPlatformAccount('/api/platform-account/login', z.object({ authorizationUrl: z.string().url() }), 'POST');
 const deviceChallengeSchema = z.object({
   authorizationUrl: z.url({ protocol: /^https?$/ }).refine((value) => {
