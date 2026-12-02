@@ -301,10 +301,12 @@ describe('useXuangeneSidebarSection', () => {
   test('unmounting unsubscribes the runtime listener', async () => {
     installGuest();
     const probe = await mountProbe();
-    await flush();
-    expect(runtimeHandlers.size).toBe(1);
-
-    await probe.close();
+    try {
+      await flush();
+      expect(runtimeHandlers.size).toBe(1);
+    } finally {
+      await probe.close();
+    }
     expect(runtimeHandlers.size).toBe(0);
 
     const settled = statusCalls;

@@ -5,7 +5,7 @@ import { Icon } from '@/components/icon/Icon';
 import { SuperWagieWordmark } from '@/components/ui/SuperWagieWordmark';
 import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcher';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { getRuntimeKey, isSameRuntimeEndpoint, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { syncDesktopSettings, initializeAppearancePreferences } from '@/lib/persistence';
 import { applyPersistedDirectoryPreferences } from '@/lib/directoryPersistence';
 import { ensureHomeDirectoryResolved } from '@/stores/useDirectoryStore';
@@ -165,7 +165,7 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
       setError(null);
       hasBootstrapped.current = false;
       // Installing a replacement credential also emits this event. Read it once.
-      const sameEndpoint = detail && detail.runtimeKey === detail.previousRuntimeKey && detail.apiBaseUrl === detail.previousApiBaseUrl;
+      const sameEndpoint = detail ? isSameRuntimeEndpoint(detail) : false;
       void refresh(!sameEndpoint);
     });
     const focus = () => { void refresh(); };

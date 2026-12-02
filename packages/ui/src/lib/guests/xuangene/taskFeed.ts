@@ -209,6 +209,9 @@ const beginRun = (deps: FeedDeps): void => {
   runtimeOff = deps.runtimeChanges((detail) => {
     if (!active || runGeneration !== generation || isSameRuntimeEndpoint(detail)) return;
     clearFeedState();
+    // A listener can unsubscribe while the cleared snapshot is delivered, which
+    // stops the run; do not restart it from here.
+    if (!active || runGeneration !== generation) return;
     if (timer !== null) {
       timer();
       timer = null;

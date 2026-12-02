@@ -452,6 +452,29 @@ describe('xuangene task feed', () => {
     unsubscribe();
   });
 
+  test('a listener that unsubscribes during a runtime clear does not leave the feed polling', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('old')] });
+    let armed = false;
+    let unsubscribe: (() => void) | null = null;
+    unsubscribe = subscribeXuangeneTasks(() => {
+      if (!armed) return;
+      armed = false;
+      unsubscribe?.();
+      unsubscribe = null;
+    }, fake);
+    await flush();
+    expect(fake.taskReads()).toBe(1);
+
+    const reads = fake.taskReads();
+    armed = true;
+    fake.fireRuntimeChange(switchingFrom('old', 'new'));
+    await flush();
+
+    expect(fake.taskReads()).toBe(reads);
+    expect(fake.scheduled()).toBe(0);
+  });
+
   test('a listener that throws does not keep the others from updating', async () => {
     const fake = createFakeFeed();
     fake.setTasks({ pending: [rawTask('a')] });
