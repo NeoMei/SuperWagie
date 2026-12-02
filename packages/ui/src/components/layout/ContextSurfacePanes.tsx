@@ -54,6 +54,11 @@ const ReviewDiffView = lazyWithChunkRecovery(() => import('@/components/views/Re
 const FilesView = lazyWithChunkRecovery(() => import('@/components/views/FilesView').then((m) => ({ default: m.FilesView })));
 const PluginPane = React.lazy(() => import('./PluginPane').then((module) => ({ default: module.PluginPane })));
 const GuestSurfacePane = React.lazy(() => import('./GuestSurfacePane').then((module) => ({ default: module.GuestSurfacePane })));
+const ClawWorkspacePane = React.lazy(() => import('./ClawWorkspacePane').then((module) => ({ default: module.ClawWorkspacePane })));
+
+// The workbench panel is the agentsbb web app itself, not a sandboxed guest
+// page: it must render in a real webview inside this panel slot.
+const CLAW_WORKSPACE_GUEST_ID = 'openchamber-builtin-clawmessenger';
 
 // How an extension page sits beside its shared surface: flex direction puts
 // the page first on top/left and last on bottom/right; the page's size is
@@ -792,7 +797,9 @@ export const ContextSurfacePanes: React.FC = () => {
             className={cn('absolute inset-0', shown ? 'block' : 'hidden')}
           >
             <React.Suspense fallback={null}>
-              {!sharedSurface ? (
+              {guestId === CLAW_WORKSPACE_GUEST_ID ? (
+                <ClawWorkspacePane visible={shown && pluginZone.isOpen} />
+              ) : !sharedSurface ? (
                 <PluginPane mode={tab.mode} />
               ) : !docking ? (
                 <GuestSurfacePane mode={tab.mode} />

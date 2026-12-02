@@ -52,6 +52,15 @@
           "target": "browser"
         }
       ]
+    },
+    {
+      "id": "openchamber-builtin-clawmessenger",
+      "directory": "clawmessenger",
+      "files": ["panel/index.html", "panel/icon.svg"],
+      "build": [
+        { "entry": "panel/main.ts", "out": "panel/main.js", "target": "browser" },
+        { "entry": "service/main.ts", "out": "service/main.mjs", "target": "node" }
+      ]
     }
   ]
 }

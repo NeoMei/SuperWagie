@@ -1,0 +1,72 @@
+import React from 'react';
+
+import { proxyGuestServiceRequest } from '@/lib/guests/service';
+import { cn } from '@/lib/utils';
+
+/**
+ * The ClawMessenger workbench panel renders the real agentsbb web app in a
+ * Chromium webview instead of the sandboxed guest iframe. Guest frames run
+ * with an opaque origin under a CSP that forbids external `frame-src`, so they
+ * can never host a third-party site; a webview is a real top-level page and is
+ * the only way to show the app inside this panel slot.
+ *
+ * The webview shares the built-in browser's persistent partition, so a login
+ * established in either place carries over. When the app's secret is present,
+ * the local service mints a one-time `login_ticket` URL so the page signs in
+ * automatically; otherwise we fall back to the plain URL.
+ */
+const CLAW_GUEST_ID = 'openchamber-builtin-clawmessenger';
+const WEB_URL = 'https://agentsbb.quukk.com';
+const BROWSER_PARTITION = 'persist:openchamber-browser';
+
+type LoginUrlResult = { ok: true; url: string } | { ok: false; code?: string };
+
+const resolveLoginUrl = async (): Promise<string> => {
+  try {
+    const proxy = await proxyGuestServiceRequest(CLAW_GUEST_ID, { method: 'GET', path: '/login-url' });
+    if (proxy.ok) {
+      const parsed = JSON.parse(proxy.result.body) as LoginUrlResult;
+      if (parsed?.ok && typeof parsed.url === 'string' && parsed.url) return parsed.url;
+    }
+  } catch {
+    // Fall through to the plain URL.
+  }
+  return WEB_URL;
+};
+
+export type ClawWorkspacePaneProps = {
+  /** Whether this panel slot is the active tab in its zone. */
+  visible?: boolean;
+};
+
+export const ClawWorkspacePane = ({ visible = true }: ClawWorkspacePaneProps) => {
+  const [src, setSrc] = React.useState<string | null>(null);
+  const webviewRef = React.useRef<WebviewElement | null>(null);
+  const attachWebview = React.useCallback((node: WebviewElement | null) => {
+    webviewRef.current = node;
+  }, []);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    void resolveLoginUrl().then((url) => {
+      if (!cancelled) setSrc(url);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  return (
+    <div className={cn('h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
+      {src ? (
+        <webview
+          ref={attachWebview}
+          src={src}
+          partition={BROWSER_PARTITION}
+          allowpopups
+          style={{ width: '100%', height: '100%', border: 'none' }}
+        />
+      ) : null}
+    </div>
+  );
+};
+
+export default ClawWorkspacePane;
