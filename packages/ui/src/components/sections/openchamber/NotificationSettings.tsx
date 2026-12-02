@@ -68,6 +68,8 @@ export const NotificationSettings: React.FC = () => {
   const setNotifyOnError = useUIStore(state => state.setNotifyOnError);
   const notifyOnQuestion = useUIStore(state => state.notifyOnQuestion);
   const setNotifyOnQuestion = useUIStore(state => state.setNotifyOnQuestion);
+  const notifyOnTaskArrival = useUIStore(state => state.notifyOnTaskArrival);
+  const setNotifyOnTaskArrival = useUIStore(state => state.setNotifyOnTaskArrival);
   const notificationTemplates = useUIStore(state => state.notificationTemplates);
   const setNotificationTemplates = useUIStore(state => state.setNotificationTemplates);
 
@@ -554,6 +556,13 @@ export const NotificationSettings: React.FC = () => {
                   onChange={setNotifyOnQuestion}
                   label={t('settings.notifications.page.events.questionLabel')}
                   ariaLabel={t('settings.notifications.page.events.questionAria')}
+                />
+
+                <SettingsCheckboxRow
+                  checked={notifyOnTaskArrival}
+                  onChange={setNotifyOnTaskArrival}
+                  label={t('settings.notifications.page.events.taskArrivalLabel')}
+                  ariaLabel={t('settings.notifications.page.events.taskArrivalAria')}
                 />
               </div>
             </SettingsSection>

@@ -2079,6 +2079,8 @@ export const settingsDict = {
   'settings.notifications.page.events.errorLabel': '智能体错误',
   'settings.notifications.page.events.questionAria': '智能体提问',
   'settings.notifications.page.events.questionLabel': '智能体提问',
+  'settings.notifications.page.events.taskArrivalAria': '璇玑有新任务到达',
+  'settings.notifications.page.events.taskArrivalLabel': '璇玑有新任务到达',
   'settings.notifications.page.template.title': '通知模板',
   'settings.notifications.page.template.variablesLabel': '变量：',
   'settings.notifications.page.template.event.completion': '完成',
