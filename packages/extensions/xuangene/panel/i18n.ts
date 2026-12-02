@@ -209,6 +209,15 @@ const messages = {
   'handoff.directoryPick': { 'zh-CN': '从已有项目选择…', en: 'Pick an existing project…' },
   'handoff.directoryPlaceholder': { 'zh-CN': '输入目录路径', en: 'Type a directory path' },
   'handoff.directoryMissing': { 'zh-CN': '这个目录不存在了，重新选一个', en: 'That directory is gone; pick another one' },
+  'handoff.directoryUsed': { 'zh-CN': '{path}（上次用过）', en: '{path} (used last time)' },
+  'handoff.projectsEmpty': {
+    'zh-CN': '这台机器还没有已注册项目，直接填路径',
+    en: 'No projects on this machine yet; type a path instead',
+  },
+  'handoff.projectsError': {
+    'zh-CN': '项目列表读取失败，直接填路径也能接手',
+    en: 'Could not read the project list; typing a path still works',
+  },
   'handoff.model': { 'zh-CN': '模型', en: 'Model' },
   'handoff.modelDefault': { 'zh-CN': '沿用当前默认模型', en: 'Current default model' },
   'handoff.modelHint': {

@@ -3,6 +3,7 @@
 // pipeline states, not the server's `status`.
 import { jsonNumber, jsonRow, jsonText, type JsonValue } from '../shared/json.ts';
 import type { TaskFailure } from './failures.ts';
+import { t } from './i18n.ts';
 
 export type TaskDaemonStatus = 'online' | 'offline' | 'unbound' | 'detached' | 'unknown';
 
@@ -165,6 +166,49 @@ export const groupByDirectory = <T>(
 };
 
 export const COMPLETED_WINDOW_DAYS = 30;
+
+/**
+ * Windows paths differ by case and separator but point at one directory. Used
+ * for dedupe only; the label and the submitted value keep the original text.
+ */
+export const normalizeDirectory = (directory: string): string => (
+  directory.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+);
+
+const lastTouched = (task: TaskItem): string | null => {
+  let latest: string | null = null;
+  for (const at of [task.claimedAt, task.lastAgentCommentAt, task.completedAt, task.createdAt]) {
+    if (at && timeValue(at) > timeValue(latest)) latest = at;
+  }
+  return latest;
+};
+
+/**
+ * Shortcuts for the directory field: registered projects first, then
+ * directories from earlier tasks, newest activity first. The text field stays
+ * the primary input, so the value already typed is never repeated as an option.
+ */
+export const directoryCandidates = (input: {
+  projects: { name: string; directory: string }[];
+  tasks: TaskItem[];
+  current: string;
+}): { directory: string; label: string; source: 'project' | 'task' }[] => {
+  const typed = input.current.trim() ? normalizeDirectory(input.current) : null;
+  const seen = new Set<string>();
+  const candidates: { directory: string; label: string; source: 'project' | 'task' }[] = [];
+  const add = (directory: string, label: string, source: 'project' | 'task'): void => {
+    if (!directory.trim()) return;
+    const key = normalizeDirectory(directory);
+    if (key === typed || seen.has(key)) return;
+    seen.add(key);
+    candidates.push({ directory, label, source });
+  };
+  for (const project of input.projects) add(project.directory, `${project.name} — ${project.directory}`, 'project');
+  for (const task of newestFirst(input.tasks, lastTouched)) {
+    if (task.directory) add(task.directory, t('handoff.directoryUsed', { path: task.directory }), 'task');
+  }
+  return candidates;
+};
 
 const PATH_ELLIPSIS = '…';
 

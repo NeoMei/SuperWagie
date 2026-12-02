@@ -85,4 +85,18 @@ describe('setPanelLocale', () => {
     expect(t('err.code', { code: 'busy' })).toContain('busy');
     expect(t('toast.withDetail', { message: 'M', detail: 'D' })).toContain('M');
   });
+
+  test('目录下拉的三种说明中英各有独立文案', () => {
+    for (const key of ['handoff.projectsEmpty', 'handoff.projectsError'] as const) {
+      const zh = t(key);
+      expect(zh.length).toBeGreaterThan(10);
+      expect(setPanelLocale('en')).toBe(true);
+      expect(t(key)).not.toBe(zh);
+      expect(t(key).length).toBeGreaterThan(10);
+      expect(setPanelLocale('zh-CN')).toBe(true);
+    }
+    expect(t('handoff.directoryUsed', { path: 'P' })).toBe('P（上次用过）');
+    expect(setPanelLocale('en')).toBe(true);
+    expect(t('handoff.directoryUsed', { path: 'P' })).toBe('P (used last time)');
+  });
 });

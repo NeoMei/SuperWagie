@@ -1,0 +1,207 @@
+// The dialog is driven through the real guest protocol: the panel bundle runs in
+// happy-dom and the host answers like PluginPane does. These cases are the ones
+// that used to need a real machine: a loading snapshot landing late, a failed
+// read, and a directory only known from a finished task.
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { runInNewContext } from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
+import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
+import type { GuestLoadState, GuestMessage, GuestProject, HostMessage, HostReadyContext, HostResultPayload } from '../../../sdk/src/index.ts';
+
+const T5 = 'D:\\cq\\work\\code\\testCode\\t5';
+
+const windows: Window[] = [];
+const context: HostReadyContext = {
+  locale: 'zh-CN', directory: null, session: null, surface: 'page', connection: { connected: false, account: '' }, settings: {}, item: null,
+  theme: { mode: 'light', tokens: {
+    background: '#fff', elevated: '#fff', foreground: '#111', muted: '#666', subtle: '#eee', border: '#ccc', hover: '#eee',
+    selection: '#ddd', focus: '#444', primary: '#444', font: 'sans-serif', mutedSurface: '#eee', elevatedForeground: '#111',
+    active: '#ddd', selectionForeground: '#111', primaryForeground: '#fff', primaryText: '#444', successText: '#444',
+    warningText: '#444', errorText: '#444', infoText: '#444', success: '#444', warning: '#444', error: '#444', info: '#444', mono: 'monospace', radius: '8px',
+  } },
+};
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+const pendingTask = (directory: string | null) => ({
+  taskId: 'tsk_pending',
+  issueTitle: '目录测试',
+  directory,
+  createdAt: '2026-12-02T00:00:00Z',
+});
+
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[] }) => {
+  const bundle = await Bun.build({
+    entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
+    target: 'browser', format: 'iife', write: false,
+    plugins: [{
+      name: 'public-sdk-entrypoints',
+      setup(build) {
+        build.onResolve({ filter: /^@openchamber\/sdk(?:\/ui)?$/ }, ({ path }) => ({
+          path: fileURLToPath(new URL(`../../../sdk/src/${path.endsWith('/ui') ? 'ui/index.ts' : 'index.ts'}`, import.meta.url)),
+        }));
+      },
+    }],
+  });
+  expect(bundle.success).toBe(true);
+  const script = bundle.outputs[0];
+  if (!script) throw new Error('Missing xuangene bundle');
+
+  const parent = new Window();
+  const window = new Window({ settings: { disableJavaScriptEvaluation: false } });
+  windows.push(window, parent);
+  Object.defineProperty(window, 'parent', { value: parent });
+  window.document.body.innerHTML = '<div id="root"></div>';
+
+  let state: GuestLoadState = options.state;
+  let projects: GuestProject[] = options.projects;
+  let subscription = '';
+  const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
+  const reply = (message: GuestMessage, payload?: HostResultPayload) => {
+    if (!('id' in message)) throw new Error('Cannot reply to hello');
+    send({ channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id, ok: true, payload });
+  };
+  const publishProjects = () => {
+    if (!subscription) return;
+    send({ channel: 'openchamber.sdk', v: 1, type: 'workspace', payload: { subscriptionId: subscription, snapshot: { kind: 'projects', state, projects } } });
+  };
+
+  spyOn(parent, 'postMessage').mockImplementation((data) => {
+    const message = guestMessageSchema.parse(data);
+    queueMicrotask(() => {
+      if (message.type === 'workspace-subscribe' && message.payload.query.kind === 'projects') {
+        subscription = message.payload.subscriptionId;
+        reply(message);
+        publishProjects();
+        return;
+      }
+      if (message.type === 'service-request') {
+        const path = message.payload.path;
+        if (path === '/status') {
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }) });
+        } else if (path === '/tasks') {
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
+            daemon: { status: 'online' },
+            pending: [pendingTask(null)],
+            claimed: [], running: [], completed: options.tasks ?? [],
+          } }) });
+        } else if (path.startsWith('/task/show')) {
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
+            taskId: 'tsk_pending', issueTitle: '目录测试', directory: null, project: { title: 'T5' }, context: { text: '任务正文' },
+          } }) });
+        } else if (path === '/release/check') {
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, update_available: false }) });
+        } else if (path === '/logs') {
+          reply(message, { status: 200, body: '' });
+        } else {
+          reply(message, { status: 404, body: '{}' });
+        }
+        return;
+      }
+    });
+  });
+
+  runInNewContext(await script.text(), {
+    window, document: window.document, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement, HTMLStyleElement: window.HTMLStyleElement,
+    MessageEvent: window.MessageEvent, Image: window.Image, console, URL, TextEncoder, crypto, performance,
+    setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
+    ResizeObserver: window.ResizeObserver,
+  });
+  send({ channel: 'openchamber.sdk', v: 1, type: 'ready', payload: { ...context } });
+  for (let index = 0; index < 8; index++) await tick();
+
+  return {
+    window,
+    document: window.document,
+    setSnapshot: (nextState: GuestLoadState, nextProjects: GuestProject[] = []) => {
+      state = nextState;
+      projects = nextProjects;
+      publishProjects();
+    },
+    setLocale: (locale: string) => send({ channel: 'openchamber.sdk', v: 1, type: 'ready', payload: { ...context, locale } }),
+  };
+};
+
+const takeButton = (document: Document): HTMLButtonElement => {
+  const found = [...document.querySelectorAll('button')].find((button) => button.textContent === '接手');
+  if (!found) throw new Error('Missing take button');
+  return found;
+};
+
+const directoryInput = (document: Document): HTMLInputElement => {
+  const found = document.querySelector<HTMLInputElement>('.field input');
+  if (!found) throw new Error('Missing directory input');
+  return found;
+};
+
+afterEach(async () => {
+  for (const window of windows.splice(0)) await window.happyDOM.close();
+});
+
+describe('handoff directory picker', () => {
+  test('快照后到时下拉自动出现，正在输入的文本框不丢焦点、不丢字', async () => {
+    const panel = await mountPanel({ state: 'loading', projects: [] });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 6; index++) await tick();
+
+    const dialog = panel.document.querySelector('.dlg');
+    if (!dialog) throw new Error('Missing dialog');
+    // A loading snapshot is not "no projects": no hint yet, and no dropdown.
+    expect(dialog.querySelector('select')).toBe(null);
+    expect(panel.document.body.textContent).not.toContain('还没有已注册项目');
+
+    const input = directoryInput(panel.document);
+    input.focus();
+    input.value = 'D:\\typed\\now';
+    input.dispatchEvent(new panel.window.Event('input'));
+    expect(panel.document.activeElement).toBe(input);
+
+    panel.setSnapshot('ready', [{ id: 'p1', name: 'T5', directory: T5 }]);
+    for (let index = 0; index < 6; index++) await tick();
+
+    const select = panel.document.querySelector<HTMLSelectElement>('.dlg select');
+    if (!select) throw new Error('Picker did not appear after the snapshot');
+    const labels = [...select.options].map((option) => option.textContent);
+    expect(labels).toContain(`T5 — ${T5}`);
+    expect(panel.document.activeElement).toBe(input);
+    expect(input.value).toBe('D:\\typed\\now');
+  });
+
+  test('读取失败与真的没有项目是两条提示，文本框仍可提交', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [] });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 6; index++) await tick();
+    expect(panel.document.body.textContent).toContain('这台机器还没有已注册项目，直接填路径');
+
+    panel.setSnapshot('error');
+    for (let index = 0; index < 6; index++) await tick();
+    expect(panel.document.body.textContent).toContain('项目列表读取失败，直接填路径也能接手');
+    expect(panel.document.querySelector('.dlg select')).toBe(null);
+
+    const input = directoryInput(panel.document);
+    input.value = T5;
+    input.dispatchEvent(new panel.window.Event('input'));
+    const confirm = [...panel.document.querySelectorAll<HTMLButtonElement>('.dlg button')].find((button) => button.textContent === '确定');
+    expect(confirm?.disabled).toBe(false);
+  });
+
+  test('完成过的任务目录进入候选，即使它不在项目列表里；英文界面同步', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      tasks: [{ ...pendingTask(T5), taskId: 'tsk_done', completedAt: '2026-12-02T01:00:00Z' }],
+    });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 6; index++) await tick();
+
+    const select = panel.document.querySelector<HTMLSelectElement>('.dlg select');
+    if (!select) throw new Error('Missing history picker');
+    expect([...select.options].map((option) => option.textContent)).toContain(`${T5}（上次用过）`);
+
+    panel.setLocale('en');
+    for (let index = 0; index < 6; index++) await tick();
+    expect(panel.document.body.textContent).toContain('Pick an existing project…');
+    expect([...panel.document.querySelectorAll('.dlg select option')].map((option) => option.textContent)).toContain(`${T5} (used last time)`);
+  });
+});

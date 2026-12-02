@@ -1,4 +1,4 @@
-import { connectHost, type GuestProject, type HostReadyContext, type StartSessionRequest } from '@openchamber/sdk';
+import { connectHost, type GuestLoadState, type GuestProject, type HostReadyContext, type StartSessionRequest } from '@openchamber/sdk';
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
 import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
@@ -9,7 +9,7 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  agoFrom, groupByDirectory, issueRef, normalizeTaskList, promptNotDispatched, recentCompleted, runningRows,
+  agoFrom, directoryCandidates, groupByDirectory, issueRef, normalizeDirectory, normalizeTaskList, promptNotDispatched, recentCompleted, runningRows,
   shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
@@ -243,7 +243,9 @@ const failureStore = createFailureStore(host.storage);
 let handoff: HandoffView | null = null;
 let handoffChoice: HandoffChoice = { directory: '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
 let projects: GuestProject[] = [];
-let projectsLoaded = false;
+let projectsState: GuestLoadState = 'loading';
+/** The dialog's picker container; project snapshots rebuild only this node. */
+let pickerMount: HTMLElement | null = null;
 let submitting = false;
 // Every task read spawns the CLI, so the fast poll must not drive one per tick.
 const TASKS_TTL_MS = 5_000;
@@ -988,15 +990,59 @@ const handoffEffects = {
   },
 } satisfies HandoffEffects;
 
-const ensureProjects = async (): Promise<void> => {
-  if (projectsLoaded) return;
-  projectsLoaded = true;
-  try {
-    projects = (await host.listProjects()).projects;
-  } catch {
-    projects = [];
+/** The picker slot: a shortcut dropdown when there is one, or why there is none. */
+const fillDirectoryPicker = (mount: HTMLElement, view: HandoffView): void => {
+  mount.replaceChildren();
+  const candidates = directoryCandidates({
+    projects,
+    tasks: taskState.list
+      ? [...taskState.list.pending, ...taskState.list.claimed, ...taskState.list.running, ...taskState.list.completed]
+      : [],
+    current: handoffChoice.directory,
+  });
+  if (candidates.length > 0) {
+    const select = document.createElement('select');
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = t('handoff.directoryPick');
+    select.append(placeholder);
+    for (const candidate of candidates) {
+      const option = document.createElement('option');
+      option.value = candidate.directory;
+      option.textContent = candidate.label;
+      select.append(option);
+    }
+    const chosen = candidates.find((candidate) => (
+      normalizeDirectory(candidate.directory) === normalizeDirectory(handoffChoice.directory)
+    ));
+    select.value = chosen?.directory ?? '';
+    select.disabled = !canCancel(view);
+    select.addEventListener('change', () => {
+      if (!select.value) return;
+      handoffChoice = { ...handoffChoice, directory: select.value, directoryStatus: 'unknown' };
+      render();
+    });
+    mount.append(select);
   }
-  render();
+  if (projectsState === 'error') mount.append(el('div', 'hint', t('handoff.projectsError')));
+  else if (projectsState === 'ready' && projects.length === 0) mount.append(el('div', 'hint', t('handoff.projectsEmpty')));
+};
+
+/**
+ * The project registry is live: a snapshot can land while the dialog is open,
+ * and `loading` is a state, not an empty list. Rebuild only the picker so a
+ * snapshot arriving mid-typing leaves the caret in the text field.
+ */
+const applyProjects = (state: GuestLoadState, list: GuestProject[]): void => {
+  projectsState = state;
+  projects = list;
+  if (handoff?.detail && pickerMount?.isConnected) fillDirectoryPicker(pickerMount, handoff);
+  else render();
+};
+
+const subscribeProjects = (): void => {
+  void host.onProjects((snapshot) => { applyProjects(snapshot.state, snapshot.projects); })
+    .catch(() => { applyProjects('error', []); });
 };
 
 const openHandoff = async (taskId: string): Promise<void> => {
@@ -1004,7 +1050,6 @@ const openHandoff = async (taskId: string): Promise<void> => {
   handoff = beginHandoff(taskId);
   handoffChoice = { directory: '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
   render();
-  void ensureProjects();
   try {
     const [payload, stored] = await Promise.all([
       requestJson('GET', taskShowPath(taskId, HANDOFF_MAX_CHARS)),
@@ -1195,30 +1240,11 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
       handoffChoice = { ...handoffChoice, directory: input.value, directoryStatus: 'unknown' };
       confirm.disabled = submitBlock(handoffChoice) !== null || !canCancel(view);
     });
-    if (projects.length > 0) {
-      const select = document.createElement('select');
-      const placeholder = document.createElement('option');
-      placeholder.value = '';
-      placeholder.textContent = t('handoff.directoryPick');
-      select.append(placeholder);
-      for (const project of projects) {
-        const option = document.createElement('option');
-        option.value = project.directory;
-        option.textContent = `${project.name} — ${project.directory}`;
-        select.append(option);
-      }
-      select.value = projects.some((project) => project.directory === handoffChoice.directory)
-        ? handoffChoice.directory
-        : '';
-      select.disabled = !canCancel(view);
-      select.addEventListener('change', () => {
-        if (!select.value) return;
-        handoffChoice = { ...handoffChoice, directory: select.value, directoryStatus: 'unknown' };
-        render();
-      });
-      directory.append(select);
-    }
     directory.append(input);
+    const picker = el('div');
+    pickerMount = picker;
+    fillDirectoryPicker(picker, view);
+    directory.append(picker);
     if (handoffChoice.directoryStatus === 'missing') directory.append(el('div', 'error', t('handoff.directoryMissing')));
     dialog.append(directory);
 
@@ -1310,6 +1336,7 @@ host.onReady((context: HostReadyContext) => {
     return;
   }
   readySeen = true;
+  subscribeProjects();
   void refresh();
 });
 

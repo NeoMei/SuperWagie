@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   agoFrom,
+  directoryCandidates,
   groupByDirectory,
   issueRef,
   normalizeTaskList,
@@ -314,5 +315,57 @@ describe('taskAvailability', () => {
     expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'unbound' } }))).toBe('not-bound');
     expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'detached' } }))).toBe('not-found');
     expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'unknown' } }))).toBe('unknown');
+  });
+});
+
+describe('directoryCandidates', () => {
+  test('项目按宿主顺序在前，任务历史按最近活动倒序在后', () => {
+    const candidates = directoryCandidates({
+      projects: [
+        { name: 'B', directory: 'D:\\work\\b' },
+        { name: 'A', directory: 'D:\\work\\a' },
+      ],
+      tasks: [
+        item({ directory: 'D:\\old', createdAt: iso(2 * DAY) }),
+        item({ directory: 'D:\\recent', completedAt: iso(HOUR) }),
+      ],
+      current: '',
+    });
+    expect(candidates.map((candidate) => candidate.directory))
+      .toEqual(['D:\\work\\b', 'D:\\work\\a', 'D:\\recent', 'D:\\old']);
+    expect(candidates.map((candidate) => candidate.source)).toEqual(['project', 'project', 'task', 'task']);
+  });
+
+  test('大小写与分隔符视为同一目录，项目优先于任务历史', () => {
+    const candidates = directoryCandidates({
+      projects: [{ name: 'Repo', directory: 'D:/Work/Repo' }],
+      tasks: [item({ directory: 'd:\\work\\repo\\', createdAt: iso(MINUTE) })],
+      current: '',
+    });
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].source).toBe('project');
+  });
+
+  test('已填的目录不再占一行候选', () => {
+    const candidates = directoryCandidates({
+      projects: [
+        { name: 'Here', directory: 'D:\\here' },
+        { name: 'Else', directory: 'D:\\else' },
+      ],
+      tasks: [item({ directory: 'D:\\here\\', createdAt: iso(MINUTE) })],
+      current: 'd:\\here',
+    });
+    expect(candidates.map((candidate) => candidate.directory)).toEqual(['D:\\else']);
+  });
+
+  test('标签：项目为「名称 — 路径」，历史为「路径（上次用过）」，空目录不出现', () => {
+    const candidates = directoryCandidates({
+      projects: [{ name: '订单中心', directory: 'D:\\order' }],
+      tasks: [item({ directory: 'D:\\t5', createdAt: iso(MINUTE) }), item({ directory: null, createdAt: iso(2 * MINUTE) })],
+      current: '',
+    });
+    expect(candidates[0].label).toBe('订单中心 — D:\\order');
+    expect(candidates[1].label).toBe('D:\\t5（上次用过）');
+    expect(candidates).toHaveLength(2);
   });
 });
