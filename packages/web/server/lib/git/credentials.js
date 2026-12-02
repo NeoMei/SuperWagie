@@ -108,50 +108,42 @@ export function createManagedSshInventory({
   const discover = async () => {
     pruneExpiredCandidates();
     let approvedRoot;
-    let directory;
+    let names;
     try {
       const configuredRoot = await fsImpl.lstat(discoveryRoot);
       if (!configuredRoot.isDirectory() || configuredRoot.isSymbolicLink()) {
         throw new Error('Managed SSH discovery root is invalid');
       }
       approvedRoot = await fsImpl.realpath(discoveryRoot);
-      directory = await fsImpl.opendir(approvedRoot);
+      // readdir, never opendir: inside Electron on Windows an opendir that fails
+      // can come back as a success without a directory and crash the app.
+      names = await fsImpl.readdir(approvedRoot);
     } catch (error) {
       if (error?.code === 'ENOENT') return { status: 'discovered', candidates: [], truncated: false };
       throw error;
     }
-    const entries = [];
-    let truncated = false;
-    try {
-      for await (const entry of directory) {
-        if (entries.length >= discoveryEntryLimit) {
-          truncated = true;
-          break;
-        }
-        entries.push(entry);
-      }
-    } finally {
-      try {
-        // The async iterator closes the directory when it finishes, so this is
-        // the second close; Node rejects with ERR_DIR_CLOSED and Bun returns
-        // undefined rather than a promise, and both mean the same thing.
-        await directory.close();
-      } catch (error) {
-        if (error?.code !== 'ERR_DIR_CLOSED') throw error;
-      }
-    }
-    entries.sort((left, right) => left.name.localeCompare(right.name));
+    const truncated = names.length > discoveryEntryLimit;
+    // Likely key names go first, so a folder with more files than the limit
+    // still reports the keys it holds.
+    const selected = [...names.filter(likelyPrivateKeyName), ...names.filter((name) => !likelyPrivateKeyName(name))]
+      .slice(0, discoveryEntryLimit)
+      .sort((left, right) => left.localeCompare(right));
     const discovered = [];
     const deadline = now() + 10_000;
-    for (const entry of entries) {
+    for (const name of selected) {
       if (now() >= deadline) throw new Error('Managed SSH credential discovery timed out');
-      const label = SAFE_LABEL.test(entry.name) ? entry.name : null;
+      const label = SAFE_LABEL.test(name) ? name : null;
       if (!label) continue;
-      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+      // A name that vanished since readdir is skipped; any other lstat failure
+      // leaves the entry unchecked and the snapshot step reports it.
+      const entry = await fsImpl.lstat(path.join(approvedRoot, name)).catch((error) => (
+        error?.code === 'ENOENT' ? null : 'unchecked'
+      ));
+      if (!entry || (entry !== 'unchecked' && !entry.isFile() && !entry.isSymbolicLink())) continue;
       let snapshot;
       try {
         snapshot = await snapshotSshPrivateKey({
-          privateKeyPath: path.join(approvedRoot, entry.name),
+          privateKeyPath: path.join(approvedRoot, name),
           realpath: fsImpl.realpath,
           execute: executeFile,
           fsImpl,
@@ -186,7 +178,7 @@ export function createManagedSshInventory({
           discovered.push({ label, capability: { status: 'unavailable', reason: 'encrypted-or-unverifiable' } });
           continue;
         }
-        if (error?.code === 'SSH_KEY_UNREADABLE' && likelyPrivateKeyName(entry.name)) {
+        if (error?.code === 'SSH_KEY_UNREADABLE' && likelyPrivateKeyName(name)) {
           discovered.push({ label, capability: { status: 'unavailable', reason: 'unreadable' } });
           continue;
         }

@@ -38,24 +38,17 @@ const fixture = async (inventoryOptions = {}) => {
 };
 
 describe('connected-server managed SSH inventory', () => {
-  it('discovers keys on a runtime whose directory close returns no promise', async () => {
-    // Bun's Dir.close() returns undefined where Node returns a promise, and the
-    // async iterator has already closed the directory. Assuming a promise threw
-    // before any key was seen, which broke discovery in the Docker image.
-    const { discoveryRoot, inventory } = await fixture({
-      fsImpl: {
-        ...fs,
-        opendir: async (target) => {
-          const directory = await fs.opendir(target);
-          return { [Symbol.asyncIterator]: () => directory[Symbol.asyncIterator](), close: () => undefined };
-        },
-      },
-    });
-    expect(discoveryRoot).toContain('.ssh');
+  it('finds a likely key past the entry limit and reports the folder as truncated', async () => {
+    const { discoveryRoot, inventory } = await fixture({ discoveryEntryLimit: 2 });
+    // Both sort before id_ed25519, so a plain sorted listing would never reach the key.
+    for (const name of ['aaa_0.txt', 'aab_1.txt']) {
+      await fs.writeFile(path.join(discoveryRoot, name), 'not a key', { mode: 0o600 });
+    }
 
     const result = await inventory.discover();
     expect(result.status).toBe('discovered');
-    expect(result.candidates.map((candidate) => candidate.label)).toContain('id_ed25519');
+    expect(result.truncated).toBe(true);
+    expect(result.candidates.map((candidate) => candidate.label)).toEqual(['id_ed25519']);
   });
 
   it('binds only an existing verified SSH reference to both exact endpoints, without provider accounts', async () => {
