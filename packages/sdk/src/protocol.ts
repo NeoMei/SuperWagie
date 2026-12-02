@@ -550,6 +550,17 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     ...envelope,
+    type: z.literal('open-task-detail'),
+    id: z.string().min(1),
+    payload: z.object({
+      taskId: z.string().trim().min(1).max(200),
+      title: z.string().max(500),
+      // The host trims it again when it stores the detail.
+      body: z.string().max(40_000),
+    }),
+  }),
+  z.object({
+    ...envelope,
     type: z.literal('open-page'),
     id: z.string().min(1),
     payload: z.object({

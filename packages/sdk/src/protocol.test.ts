@@ -909,6 +909,15 @@ describe('parseGuestMessage', () => {
     expect(parseHostMessage({ ...answer, payload: { models: [{ name: 'One' }], current: null } })).toBeNull();
   });
 
+  test('accepts the task detail notice and drops one without its body', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    const payload = { taskId: 'tsk_1', title: 'Issue title', body: '**bold**' };
+    expect(parseGuestMessage({ ...envelope, type: 'open-task-detail', id: 'd-1', payload })?.type).toBe('open-task-detail');
+    expect(parseGuestMessage({ ...envelope, type: 'open-task-detail', id: 'd-1', payload: { ...payload, taskId: '' } })).toBeNull();
+    expect(parseGuestMessage({ ...envelope, type: 'open-task-detail', id: 'd-1', payload: { ...payload, body: undefined } })).toBeNull();
+    expect(parseGuestMessage({ ...envelope, type: 'open-task-detail', id: 'd-1', payload: { ...payload, body: 'x'.repeat(40_001) } })).toBeNull();
+  });
+
   test('accepts file messages and drops an empty or backslash path', () => {
     const base = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const, id: 'oc-20' };
     expect(parseGuestMessage({ ...base, type: 'file-read', payload: { path: 'README.md' } })?.type).toBe('file-read');

@@ -1210,6 +1210,16 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
     ].filter((part): part is string => Boolean(part));
     if (line.length > 0) summary.append(el('div', 'k', line.join(' · ')));
     if (view.detail.context) summary.append(el('div', 'c', view.detail.context));
+    if (canOpenTaskDetail && view.detail.context) {
+      // The host renders it at full size; the panel has no Markdown of its own.
+      summary.append(button(t('handoff.detailExpand'), '', () => {
+        void host.openTaskDetail({
+          taskId: view.taskId,
+          title: taskTitle(view.detail.task),
+          body: view.detail.context,
+        }).catch(() => {});
+      }));
+    }
     if (view.detail.truncated) {
       summary.append(button(t('handoff.contextExpand'), '', () => { void expandHandoff(); }));
     }
@@ -1382,9 +1392,11 @@ let canPickDirectory = false;
 // Only a host that can answer list-models gets a dropdown; otherwise the row
 // stays the static "current default" line.
 let canPickModels = false;
+let canOpenTaskDetail = false;
 host.onReady((context: HostReadyContext) => {
   canPickDirectory = context.features?.nativeDirectoryPicker === true;
   canPickModels = context.features?.modelPicker === true;
+  canOpenTaskDetail = context.features?.taskDetail === true;
   applyHostReady(context, document.documentElement);
   const languageChanged = setPanelLocale(context.locale);
   document.documentElement.lang = panelLocale();

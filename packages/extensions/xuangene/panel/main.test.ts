@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
-import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
+import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, GuestTaskDetail, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
 
 const T5 = 'D:\\cq\\work\\code\\testCode\\t5';
 
@@ -57,6 +57,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   let projects: GuestProject[] = options.projects;
   let subscription = '';
   const started: StartSessionRequest[] = [];
+  const details: GuestTaskDetail[] = [];
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
   const reply = (message: GuestMessage, payload?: HostResultPayload) => {
     if (!('id' in message)) throw new Error('Cannot reply to hello');
@@ -74,6 +75,11 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         subscription = message.payload.subscriptionId;
         reply(message);
         publishProjects();
+        return;
+      }
+      if (message.type === 'open-task-detail') {
+        details.push(message.payload);
+        reply(message);
         return;
       }
       if (message.type === 'list-models') {
@@ -131,6 +137,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     window,
     document: window.document,
     started,
+    details,
     setSnapshot: (nextState: GuestLoadState, nextProjects: GuestProject[] = []) => {
       state = nextState;
       projects = nextProjects;
@@ -258,6 +265,28 @@ describe('handoff directory picker', () => {
     for (let index = 0; index < 10; index++) await tick();
     expect(panel.started).toHaveLength(1);
     expect(panel.started[0]).not.toHaveProperty('model');
+  });
+
+  test('详情区在宿主支持时给「展开」，把标题和正文原样交给宿主', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], features: { taskDetail: true } });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 8; index++) await tick();
+    const expand = [...panel.document.querySelectorAll<HTMLButtonElement>('.dlg button')]
+      .find((button) => button.textContent === '展开');
+    if (!expand) throw new Error('Missing expand button');
+    expand.click();
+    for (let index = 0; index < 6; index++) await tick();
+    expect(panel.details).toHaveLength(1);
+    expect(panel.details[0].taskId).toBe('tsk_pending');
+    expect(panel.details[0].body).toBe('任务正文');
+    expect(panel.details[0].title).toContain('目录测试');
+  });
+
+  test('旧宿主没有能力位时不渲染「展开」', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [] });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 8; index++) await tick();
+    expect([...panel.document.querySelectorAll('.dlg button')].map((button) => button.textContent)).not.toContain('展开');
   });
 
   test('完成过的任务目录进入候选，即使它不在项目列表里；英文界面同步', async () => {

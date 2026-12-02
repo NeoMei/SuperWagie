@@ -38,6 +38,7 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   openProjectDialog: overrides.openProjectDialog ?? (() => ({ ok: true })),
   pickDirectory: overrides.pickDirectory ?? (async () => ({ path: null })),
   listModels: overrides.listModels ?? (async () => ({ models: [], current: null })),
+  openTaskDetail: overrides.openTaskDetail ?? (() => ({ ok: true })),
   openPage: overrides.openPage ?? (() => ({ ok: true })),
   previewFile: overrides.previewFile ?? (() => ({ ok: true })),
   openFile: overrides.openFile ?? (async () => true),
@@ -158,6 +159,17 @@ describe('answerGuestMessage', () => {
       effects({ listModels: async () => ({ models, current: 'p/m1' }) }),
     );
     expect(reply).toMatchObject({ ok: true, payload: { models, current: 'p/m1' } });
+  });
+
+  test('forwards the task detail the panel wants shown', async () => {
+    const detail = { taskId: 'tsk_1', title: 'Issue title', body: '# Heading' };
+    let seen: unknown = null;
+    const reply = await answerGuestMessage(
+      { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'open-task-detail', id: 'detail-1', payload: detail },
+      effects({ openTaskDetail: (value) => { seen = value; return { ok: true }; } }),
+    );
+    expect(reply).toMatchObject({ ok: true });
+    expect(seen).toEqual(detail);
   });
 
   test('rejects an unknown surface', async () => {

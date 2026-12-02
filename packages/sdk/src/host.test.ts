@@ -601,6 +601,23 @@ describe('connectHost', () => {
     host.dispose();
   });
 
+  test('shows a task detail only when the host advertises the reader', async () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    const detail = { taskId: 'tsk_1', title: 'Issue', body: '# Heading' };
+    await expect(host.openTaskDetail(detail)).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    guest.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, features: { taskDetail: true } } } }));
+    const opening = host.openTaskDetail(detail);
+    const posted = parent.posted[1];
+    if (posted?.type !== 'open-task-detail') throw new Error('expected open-task-detail');
+    expect(posted.payload).toEqual(detail);
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: posted.id, ok: true } }));
+    await expect(opening).resolves.toBeUndefined();
+    host.dispose();
+  });
+
   test('asks for a folder only when the host advertises the picker', async () => {
     const parent = createFrame();
     const guest = createFrame();

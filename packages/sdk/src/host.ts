@@ -72,6 +72,7 @@ import {
   isPickDirectoryResult,
   type GuestListModelsResult,
   isGuestListModelsResult,
+  type GuestTaskDetail,
   isGenerateResult,
   isFileListResult,
   isFileReadResult,
@@ -190,6 +191,11 @@ export type HostClient = {
    * default. A host without the picker rejects `UNSUPPORTED`.
    */
   listModels: () => Promise<GuestListModelsResult>;
+  /**
+   * Show a task's description at full size in the host's own dialog. A host
+   * without the reader rejects `UNSUPPORTED`.
+   */
+  openTaskDetail: (detail: GuestTaskDetail) => Promise<void>;
   /**
    * Show a project file above this page: an image, a video, or an HTML page.
    * `path` is relative to the open project; absolute paths, `..` and drive
@@ -1027,6 +1033,18 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
           throw new HostRequestError('HOST_REJECTED', 'Host did not return a model list.');
         }
         return result;
+      });
+    },
+    openTaskDetail: (detail) => {
+      if (lastReady?.features?.taskDetail !== true) {
+        return Promise.reject(new HostRequestError('UNSUPPORTED', 'This host cannot show a task detail.'));
+      }
+      return request({
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: OPENCHAMBER_SDK_API_VERSION,
+        type: 'open-task-detail',
+        id: nextId(ids),
+        payload: detail,
       });
     },
     openPage: (pageId, intent) => request({

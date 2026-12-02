@@ -27,6 +27,7 @@ import {
   type GuestConnection,
   type GuestMessage,
   type GuestModelOption,
+  type GuestTaskDetail,
   type GuestRequest,
   type GuestSettings,
   type HostMessage,
@@ -79,6 +80,8 @@ type HostBridgeEffects = {
   pickDirectory: () => Promise<{ path: string | null }>;
   /** The models a handoff may pick, plus the host default. */
   listModels: () => Promise<{ models: GuestModelOption[]; current: string | null }>;
+  /** Show a task's description in the host's full-size reader. */
+  openTaskDetail: (detail: GuestTaskDetail) => GuestOpenSurfaceResult;
   /** Show a project file above the page; the guest names a project-relative path. */
   previewFile: (path: string) => GuestOpenSurfaceResult;
   openFile: (path: string) => Promise<boolean>;
@@ -334,6 +337,10 @@ export const answerGuestMessage = async (
       return okResult(message.id, await effects.pickDirectory());
     case 'list-models':
       return okResult(message.id, await effects.listModels());
+    case 'open-task-detail': {
+      const opened = effects.openTaskDetail(message.payload);
+      return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
+    }
     case 'open-page': {
       const opened = effects.openPage(message.payload.pageId, message.payload.intent);
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);

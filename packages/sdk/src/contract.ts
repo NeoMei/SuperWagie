@@ -189,6 +189,14 @@ export type GuestModelOption = {
 /** The models a handoff may pick, plus the host's current default (`null` when it has none). */
 export type GuestListModelsResult = { models: GuestModelOption[]; current: string | null };
 
+/** One task's detail, for the host's full-size reader. */
+export type GuestTaskDetail = {
+  taskId: string;
+  title: string;
+  /** Markdown. The host renders and sanitizes it; the panel never renders HTML. */
+  body: string;
+};
+
 /**
  * The outcome of a `generate` whose frame was gone when the model answered:
  * the panel closed or its frame reloaded first. `request` is what that frame
@@ -274,6 +282,8 @@ export type HostReadyContext = {
     nativeDirectoryPicker?: true;
     /** The host can list the models a handoff may start a session with. */
     modelPicker?: true;
+    /** The host can show a task's description at full size in its own dialog. */
+    taskDetail?: true;
   };
 };
 
@@ -749,6 +759,7 @@ export type GuestOpenSurfaceMessage = GuestCall<'open-surface', { surfaceId: str
 export type GuestOpenProjectDialogMessage = GuestCall<'open-project-dialog'>;
 export type GuestPickDirectoryMessage = GuestCall<'pick-directory'>;
 export type GuestListModelsMessage = GuestCall<'list-models'>;
+export type GuestOpenTaskDetailMessage = GuestCall<'open-task-detail', GuestTaskDetail>;
 export type GuestOpenPageMessage = GuestCall<'open-page', { pageId: string; intent?: string }>;
 export type GuestPreviewFileMessage = GuestCall<'preview-file', { path: string }>;
 type GuestOpenFileMessage = GuestCall<'open-file', { path: string }>;
@@ -817,6 +828,7 @@ export type GuestMessage =
   | GuestOpenProjectDialogMessage
   | GuestPickDirectoryMessage
   | GuestListModelsMessage
+  | GuestOpenTaskDetailMessage
   | GuestPreviewFileMessage
   | GuestOpenFileMessage
   | GuestThumbnailFileMessage

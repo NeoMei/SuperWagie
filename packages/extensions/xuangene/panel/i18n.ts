@@ -204,6 +204,7 @@ const messages = {
     en: 'Could not load the task. Close this and try again.',
   },
   'handoff.contextExpand': { 'zh-CN': '展开全文', en: 'Show full text' },
+  'handoff.detailExpand': { 'zh-CN': '展开', en: 'Expand' },
   'handoff.attachmentsMore': { 'zh-CN': '还有 {n} 个', en: '{n} more' },
   'handoff.directory': { 'zh-CN': '运行目录', en: 'Working directory' },
   'handoff.directoryPick': { 'zh-CN': '从已有项目选择…', en: 'Pick an existing project…' },

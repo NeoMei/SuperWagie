@@ -69,6 +69,7 @@ import { sessionEvents } from '@/lib/sessionEvents';
 import { canRequestNativeDirectoryAccess, isVSCodeRuntime, requestDirectoryAccess } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { providersWithVisibleModels } from '@/lib/models/visible-models';
+import { useXuangeneTaskDetailStore } from '@/lib/guests/xuangene/taskDetailStore';
 import { registerGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
 import type { GuestBackgroundAction } from '@/lib/guests/run-action';
 import { useGuestFrameUrl } from '@/lib/guests/useGuestFrameUrl';
@@ -276,7 +277,10 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     // The picker acts on this machine, so a remote runtime never advertises it.
     if (canRequestNativeDirectoryAccess()) features.nativeDirectoryPicker = true;
     // A hidden frame has no dialog to fill.
-    if (!headless) features.modelPicker = true;
+    if (!headless) {
+      features.modelPicker = true;
+      features.taskDetail = true;
+    }
     if (guest?.storageId && globalThis.indexedDB) features.deviceStorage = true;
     if (surface === 'status' && onStatusControls) features.statusControls = true;
     if (!popoverHost && !popover && !headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime()
@@ -759,6 +763,13 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           ));
           const current = currentProviderId && currentModelId ? `${currentProviderId}/${currentModelId}` : null;
           return { models, current };
+        },
+        openTaskDetail: (detail) => {
+          if (headless || !ownsFrame()) {
+            return { ok: false as const, code: 'UNSUPPORTED' as const, message: 'This frame cannot show the task detail.' };
+          }
+          useXuangeneTaskDetailStore.getState().open(detail);
+          return { ok: true as const };
         },
         openPage: (pageId, intent) => {
           const page = useGuestsStore.getState().guests.find((entry) => entry.id === pageId && entry.pageEntry && isGuestActive(entry));

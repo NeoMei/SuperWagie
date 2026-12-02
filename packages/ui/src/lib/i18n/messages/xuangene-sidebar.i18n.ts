@@ -32,6 +32,9 @@ export const xuangeneSidebarI18n = {
     'sessions.sidebar.xuangene.arrival.pickUp': 'Pick up',
     'sessions.sidebar.xuangene.arrival.later': 'Later',
     'sessions.sidebar.xuangene.arrival.enableNotifications': 'Turn on desktop notifications',
+    'sessions.sidebar.xuangene.detail.title': 'Xuangene · Task details',
+    'sessions.sidebar.xuangene.detail.taskId': 'Task ID',
+    'sessions.sidebar.xuangene.detail.close': 'Close',
   },
 
   'zh-CN': {
@@ -61,6 +64,9 @@ export const xuangeneSidebarI18n = {
     'sessions.sidebar.xuangene.arrival.pickUp': '去接手',
     'sessions.sidebar.xuangene.arrival.later': '稍后',
     'sessions.sidebar.xuangene.arrival.enableNotifications': '开启桌面通知',
+    'sessions.sidebar.xuangene.detail.title': '璇玑 · 任务详情',
+    'sessions.sidebar.xuangene.detail.taskId': '任务 ID',
+    'sessions.sidebar.xuangene.detail.close': '关闭',
   },
 
 } as const;

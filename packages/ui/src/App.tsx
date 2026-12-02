@@ -77,6 +77,7 @@ import { resetAppForRuntimeEndpointChange } from '@/apps/runtimeEndpointReset';
 import { useAppFontEffects } from '@/apps/useAppFontEffects';
 import { OpenCodeUpdateToast } from '@/components/update/OpenCodeUpdateToast';
 import { useXuangeneArrivals } from '@/components/xuangene/useXuangeneArrivals';
+import { XuangeneTaskDetailDialog } from '@/components/xuangene/XuangeneTaskDetailDialog';
 import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { ProjectConfigErrorToast } from '@/components/projects/ProjectConfigErrorToast';
@@ -920,6 +921,7 @@ function App({ apis }: AppProps) {
                   <MainLayout />
                   {isDesktopRuntime ? <AppStartupOverlay ready={bootOutcomeKnown && bootViewIsMain} /> : null}
                   <Toaster />
+                  <XuangeneTaskDetailDialog />
                   <AppLinkConfirmDialog />
                   <SharedTrustConfirmDialog />
                   <OpenCodeTrustDialog />
