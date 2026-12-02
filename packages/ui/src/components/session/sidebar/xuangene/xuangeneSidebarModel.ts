@@ -194,10 +194,14 @@ export const parseXuangeneTasks = (body: string | null): XgSidebarSection | null
   const success = successSchema.safeParse(parsed);
   if (!success.success) return null;
   const payload = success.data.payload;
-  const pending = tasksOf(payload.pending, 'pending');
   // A claimed task has a session but not its bind receipt yet; it is still work
   // in flight, and rows without a session open the panel instead.
-  const running = newestFirst([...tasksOf(payload.claimed, 'running'), ...tasksOf(payload.running, 'running')]);
+  const claimed = tasksOf(payload.claimed, 'running');
+  const running = newestFirst([...claimed, ...tasksOf(payload.running, 'running')]);
+  // The CLI can list the same task in both buckets for a moment; the running
+  // copy is the current truth, so the waiting row must not also appear.
+  const inFlight = new Set(running.map((task) => task.taskId));
+  const pending = tasksOf(payload.pending, 'pending').filter((task) => !inFlight.has(task.taskId));
   const completed = tasksOf(payload.completed, 'completed');
   const total = pending.length + running.length + completed.length;
   if (total === 0) {

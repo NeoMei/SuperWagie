@@ -53,7 +53,7 @@ import {
   toGuestSessionSnapshot,
 } from '@/lib/guests/host-bridge';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
-import { guestMay, isGuestActive } from '@/lib/guests/capabilities';
+import { canAdvertiseDirectoryPicker, guestMay, isGuestActive } from '@/lib/guests/capabilities';
 import { guestFileOperation } from '@/lib/guests/files';
 import { guestGenerate } from '@/lib/guests/generate';
 import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/lib/guests/generate-results';
@@ -277,8 +277,9 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       && (surface === 'panel' || surface === 'page')) features.resultCards = true;
     if (!headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime()
       && (surface === 'page' || surface === 'panel')) features.projectDialog = true;
-    // The picker acts on this machine, so a remote runtime never advertises it.
-    if (canRequestNativeDirectoryAccess()) features.nativeDirectoryPicker = true;
+    // The picker acts on this machine, so a remote runtime never advertises it,
+    // and a hidden frame has no dialog to fill.
+    if (canAdvertiseDirectoryPicker(headless, canRequestNativeDirectoryAccess())) features.nativeDirectoryPicker = true;
     // A hidden frame has no dialog to fill.
     if (!headless) {
       features.modelPicker = true;

@@ -21,6 +21,11 @@ export const takeOpenTaskIntent = (): XgOpenTaskIntent | null => {
   return intent;
 };
 
+/** Drop a parked intent: the directory and task belong to the old runtime. */
+export const clearOpenTaskIntent = (): void => {
+  pending = null;
+};
+
 /** Listen while a panel is ready; returns the way to stop. */
 export const subscribeOpenTaskIntent = (listener: () => void): (() => void) => {
   listeners.add(listener);

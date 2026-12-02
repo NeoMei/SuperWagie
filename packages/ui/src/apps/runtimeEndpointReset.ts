@@ -3,6 +3,7 @@ import { useSpaceArchivesStore } from '@/lib/spaces/space-archives';
 import { resetSpaceModelAccess } from '@/lib/spaces/space-model-access';
 import { resetSpaceCreationRequests } from '@/lib/spaces/space-creation-requests';
 import { useGuestsStore } from '@/lib/guests/store';
+import { clearOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
 import { opencodeClient } from '@/lib/opencode/client';
 import { isSameRuntimeEndpoint, subscribeRuntimeEndpointChanged, type RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
@@ -124,6 +125,9 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   // Guest rail icons are instance-owned. Keep the previous catalog and the
   // new instance mints icon URLs that 404: an invisible, still-clickable slot.
   useGuestsStore.getState().resetForRuntimeSwitch(detail.runtimeKey);
+  // A parked "open this task" belongs to the old machine; if a frame on the new
+  // runtime claims it, it would open a task that does not exist there.
+  clearOpenTaskIntent();
   // Guest OAuth status is answered by the instance too; a stale "connected"
   // would otherwise be pushed to a guest frame on the new instance.
   useGuestOauthStore.getState().resetForRuntimeSwitch();

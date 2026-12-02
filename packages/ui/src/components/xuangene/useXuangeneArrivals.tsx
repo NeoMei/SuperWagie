@@ -90,16 +90,20 @@ export const useXuangeneArrivals = (): void => {
           border: 'none',
           borderRadius: '10px',
         },
-        onDismiss: () => { showing = false; },
-        onAutoClose: () => { showing = false; },
+        onDismiss: () => { showing = false; presentNext(); },
+        onAutoClose: () => { showing = false; presentNext(); },
       });
     };
 
     // One reminder, only while the task is still waiting; a card already up
     // drops this chance instead of queueing a third appearance.
     const scheduleReReminder = (task: XgSidebarTask): void => {
+      // A second schedule for the same task replaces the old timer; leaving it
+      // running would fire a duplicate and delete the new entry instead.
+      const previous = reReminderTimers.get(task.taskId);
+      if (previous) clearTimeout(previous);
       const handle = setTimeout(() => {
-        reReminderTimers.delete(task.taskId);
+        if (reReminderTimers.get(task.taskId) === handle) reReminderTimers.delete(task.taskId);
         if (reRemindedOnce.has(task.taskId) || showing) return;
         if (!pendingTaskIdsNow().includes(task.taskId)) return;
         reRemindedOnce.add(task.taskId);
@@ -108,7 +112,8 @@ export const useXuangeneArrivals = (): void => {
       reReminderTimers.set(task.taskId, handle);
     };
 
-    const unsubscribe = subscribeXuangeneTasks(() => {
+    /** Show the queued arrivals, newest first, one card at a time. */
+    const presentNext = (): void => {
       // While a card is up, leave the new arrivals queued: they are counted by
       // the badge, not stacked as cards.
       if (showing) return;
@@ -132,7 +137,9 @@ export const useXuangeneArrivals = (): void => {
       if (showHint) hintShown = true;
       showCard(task, { showNotificationHint: showHint });
       scheduleReReminder(task);
-    });
+    };
+
+    const unsubscribe = subscribeXuangeneTasks(presentNext);
     return () => {
       unsubscribe();
       for (const handle of reReminderTimers.values()) clearTimeout(handle);

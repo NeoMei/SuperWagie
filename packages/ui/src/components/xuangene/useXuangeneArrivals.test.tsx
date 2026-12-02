@@ -246,6 +246,37 @@ describe('useXuangeneArrivals', () => {
     expect(toasts.length).toBe(1);
     expect(cardText()).toContain('任务 a');
     expect(cardText()).not.toContain('任务 b');
+
+    // Closing the first card presents the arrival that waited behind it.
+    await act(async () => {
+      toasts[0]!.options.onDismiss?.();
+    });
+    expect(toasts.length).toBe(2);
+    await renderCard(toasts[1]!);
+    expect(cardText()).toContain('任务 b');
+  });
+
+  test('replacing a reminder cancels the old timer, so nothing fires after close', async () => {
+    await mount();
+    await emit([task('a')]);
+    await act(async () => {
+      toasts[0]!.options.onAutoClose?.();
+    });
+
+    // The same task arrives again through a new batch: the second reminder
+    // replaces the first, and unmounting must clear the one that is still live.
+    pendingNow = ['a'];
+    await emit([task('a')]);
+    expect(toasts.length).toBe(2);
+    await act(async () => {
+      toasts[1]!.options.onDismiss?.();
+    });
+    await act(async () => root.unmount());
+
+    await act(async () => {
+      jest.advanceTimersByTime(5 * 60_000);
+    });
+    expect(toasts.length).toBe(2);
   });
 
   test('the card closes itself after eight seconds, then the next arrival may show', async () => {

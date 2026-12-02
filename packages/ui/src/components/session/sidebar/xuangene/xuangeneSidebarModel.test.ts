@@ -51,8 +51,19 @@ describe('parseXuangeneTasks', () => {
       .toEqual(['c1', 'r1']);
   });
 
-  test('directories keep the most recently active first and tasks inside are newest first', () => {
+  test('a task listed as both waiting and in flight keeps only the running row', () => {
     const section = parseXuangeneTasks(envelope({
+      daemon: { status: 'online' },
+      pending: [task({ taskId: 'tsk_dup', directory: null })],
+      claimed: [task({ taskId: 'tsk_dup', claimedAt: '2026-12-02T01:00:00Z' })],
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    expect(section.groups[0].count).toBe(0);
+    expect(section.groups[1].directories.flatMap((directory) => directory.tasks.map((entry) => entry.taskId)))
+      .toEqual(['tsk_dup']);
+  });
+
+  test('directories keep the most recently active first and tasks inside are newest first', () => {    const section = parseXuangeneTasks(envelope({
       daemon: { status: 'online' },
       completed: [
         task({ taskId: 'old-a', directory: 'D:\\a', completedAt: '2026-12-01T00:00:00Z' }),

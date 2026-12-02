@@ -1,13 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-  setOpenTaskIntent, subscribeOpenTaskIntent, takeOpenTaskIntent,
+  clearOpenTaskIntent, setOpenTaskIntent, subscribeOpenTaskIntent, takeOpenTaskIntent,
 } from './openTaskIntent';
 
 describe('openTaskIntent', () => {
   test('an intent is consumed once', () => {
     setOpenTaskIntent({ taskId: 'tsk_1', directory: '/repo' });
     expect(takeOpenTaskIntent()).toEqual({ taskId: 'tsk_1', directory: '/repo' });
+    expect(takeOpenTaskIntent()).toBeNull();
+  });
+
+  test('a runtime switch drops an intent parked for the old one', () => {
+    setOpenTaskIntent({ taskId: 'tsk_old', directory: '/old/machine' });
+    clearOpenTaskIntent();
     expect(takeOpenTaskIntent()).toBeNull();
   });
 
