@@ -8,6 +8,8 @@ export const platformAccountErrorKey = (error: PlatformAccountError | null, fall
     case 'expired_token': case 'platform_login_expired': return 'platformAccount.deviceExpired';
     case 'access_denied': return 'platformAccount.deviceDenied';
     case 'invalid_credentials': case 'invalid_password': return 'platformAccount.error.credentials';
+    case 'invalid_verification_code': return 'platformAccount.error.invalidVerificationCode';
+    case 'verification_code_expired': return 'platformAccount.error.verificationCodeExpired';
     case 'interaction_required': return 'platformAccount.error.interaction';
     case 'rate_limited': return 'platformAccount.error.rateLimited';
     case 'registration_conflict': return 'platformAccount.error.registrationConflict';

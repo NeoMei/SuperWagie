@@ -53,10 +53,21 @@ export const notifyPlatformAccountState = (state: PlatformIdentitySession, runti
   }
   for (const listener of stateListeners) listener(state, runtimeKey);
 };
-const passwordIssueSchema = z.enum(['too_short', 'too_long', 'too_many_bytes', 'control_character', 'special_character_required', 'repeated_character', 'letter_case_and_digit_required']);
+const passwordIssueSchema = z.enum([
+  'too_short', 'too_long', 'too_many_bytes', 'control_character',
+  'special_character_required', 'repeated_character', 'letter_case_and_digit_required',
+  'sequential_character', 'pwned', 'contains_user_info', 'restricted_word',
+]);
 export type PlatformPasswordIssue = z.infer<typeof passwordIssueSchema>;
 export class PlatformAccountError extends Error {
-  constructor(readonly code: string, readonly interactionKind?: string, readonly status = 400, readonly passwordIssues: PlatformPasswordIssue[] = [], readonly retryAfter?: number) { super(code); this.name = 'PlatformAccountError'; }
+  constructor(
+    readonly code: string,
+    readonly interactionKind?: string,
+    readonly status = 400,
+    readonly passwordIssues: PlatformPasswordIssue[] = [],
+    readonly retryAfter?: number,
+    readonly codeVerified = false,
+  ) { super(code); this.name = 'PlatformAccountError'; }
 }
 export const requestPlatformAccount = async <T>(path: string, schema: z.ZodType<T>, method: 'GET' | 'POST' | 'PUT' | 'PATCH' = 'GET', body?: string, signal?: AbortSignal): Promise<T> => {
   const runtimeKey = getRuntimeKey();
@@ -73,9 +84,22 @@ export const requestPlatformAccount = async <T>(path: string, schema: z.ZodType<
   try { raw = await response.json(); }
   catch { throw new PlatformAccountError('platform_response_invalid'); }
   if (!response.ok) {
-    const error = z.object({ error: z.string(), interaction: z.object({ kind: z.string() }).optional(), password_issues: z.array(passwordIssueSchema).max(8).catch([]), retry_after: z.number().int().positive().max(86400).optional().catch(undefined) }).safeParse(raw);
+    const error = z.object({
+      error: z.string(),
+      interaction: z.object({ kind: z.string() }).optional(),
+      password_issues: z.array(passwordIssueSchema).max(16).catch([]),
+      retry_after: z.number().int().positive().max(86400).optional().catch(undefined),
+      codeVerified: z.boolean().optional().catch(undefined),
+    }).safeParse(raw);
     if (error.success && error.data.error === 'platform_session_expired' && currentRuntime() && !signal?.aborted) notifyPlatformAccountState({ status: 'expired' }, runtimeKey);
-    throw new PlatformAccountError(error.success ? error.data.error : 'platform_unavailable', error.success ? error.data.interaction?.kind : undefined, response.status, error.success && error.data.error === 'invalid_password' ? error.data.password_issues : [], error.success && error.data.error === 'rate_limited' ? error.data.retry_after : undefined);
+    throw new PlatformAccountError(
+      error.success ? error.data.error : 'platform_unavailable',
+      error.success ? error.data.interaction?.kind : undefined,
+      response.status,
+      error.success && error.data.error === 'invalid_password' ? error.data.password_issues : [],
+      error.success && error.data.error === 'rate_limited' ? error.data.retry_after : undefined,
+      Boolean(error.success && error.data.error === 'invalid_password' && error.data.codeVerified),
+    );
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw new PlatformAccountError('platform_response_invalid');
@@ -140,13 +164,39 @@ export const logoutPlatformAccount = async () => {
   return state;
 };
 
+const identifierTypeSchema = z.enum(['email', 'username', 'phone']);
+export type PlatformIdentifierType = z.infer<typeof identifierTypeSchema>;
+const signInMethodSchema = z.object({
+  identifier: identifierTypeSchema,
+  password: z.boolean(),
+  verificationCode: z.boolean(),
+});
+const signUpConfigSchema = z.object({
+  enabled: z.boolean(),
+  identifiers: z.array(identifierTypeSchema).max(6),
+  password: z.boolean(),
+  verify: z.boolean(),
+});
+const passwordPolicySchema = z.object({
+  minLength: z.number().int().min(1).max(256).default(8),
+  maxLength: z.number().int().min(1).max(1024).default(256),
+  characterTypesMin: z.number().int().min(1).max(4).default(1),
+  rejectSequences: z.boolean().default(true),
+  rejectPwned: z.boolean().default(true),
+  rejectUserInfo: z.boolean().default(true),
+  asciiPrintableOnly: z.boolean().default(true),
+});
 const authMethodsSchema = z.object({
   passwordLogin: z.boolean(),
   registration: z.boolean(),
   browserLogin: z.boolean(),
   deviceLogin: z.boolean().optional(),
   passwordRecoveryUrl: z.string().url().nullable().optional(),
+  signInMethods: z.array(signInMethodSchema).optional(),
+  signUp: signUpConfigSchema.optional(),
+  passwordPolicy: passwordPolicySchema.optional(),
 });
+export type PlatformAuthMethods = z.infer<typeof authMethodsSchema>;
 export const readPlatformAuthMethods = () => requestPlatformAccount('/api/platform-account/auth-methods', authMethodsSchema);
 interface PlatformRegistrationInput {
   username: string;
@@ -158,7 +208,7 @@ interface PlatformRegistrationInput {
 const registrationSchema = z.object({ registrationId: z.string(), status: z.enum(['CREATED', 'UNKNOWN']), loginRequired: z.boolean(), retryAfter: z.number().int().nonnegative().optional() });
 export const registerPlatformAccount = (input: PlatformRegistrationInput) => requestPlatformAccount('/api/platform-account/register', registrationSchema, 'POST', JSON.stringify(input));
 const loginUsernameKey = (runtimeKey: string) => `superwagie.unihub.login-username.v1:${encodeURIComponent(runtimeKey)}`;
-const loginUsernameSchema = z.string().trim().min(1).max(64);
+const loginUsernameSchema = z.string().trim().min(1).max(254);
 export const readPlatformLoginUsername = (runtimeKey: string): string => {
   if (isTransientRuntimeKey(runtimeKey)) return '';
   try {
@@ -177,12 +227,32 @@ const nativeMfaSchema = z.object({
   authorizationId: z.string().min(1).max(128),
   factors: z.array(z.enum(['Totp', 'BackupCode'])).min(1).max(2),
 });
+const nativeVerificationChallengeSchema = z.object({
+  status: z.literal('verification_required'),
+  verificationId: z.string().min(1).max(128),
+  intent: z.enum(['register', 'login']),
+  identifierType: z.enum(['email', 'phone']),
+  identifier: z.string().min(1).max(254),
+  requirePassword: z.boolean(),
+  resendAfter: z.number().int().positive().max(86_400),
+});
 const nativeLoginSchema = z.discriminatedUnion('status', [signedInIdentitySchema, nativeAuthorizationSchema, nativeMfaSchema]);
 type PlatformNativeLoginResult = z.infer<typeof nativeLoginSchema>;
 export type PlatformNativeAuthorization = z.infer<typeof nativeAuthorizationSchema>;
 export type PlatformNativeMfa = z.infer<typeof nativeMfaSchema>;
-const publishNativeLogin = (state: PlatformNativeLoginResult, runtimeKey: string) => {
-  if (state.status === 'signed-in' && runtimeKey === getRuntimeKey()) notifyPlatformAccountState(state, runtimeKey);
+export type PlatformNativeVerification = z.infer<typeof nativeVerificationChallengeSchema>;
+const rememberLoginIdentifier = (identifier: string | undefined, runtimeKey: string) => {
+  if (!identifier || runtimeKey !== getRuntimeKey() || isTransientRuntimeKey(runtimeKey)) return;
+  const parsed = loginUsernameSchema.safeParse(identifier);
+  if (!parsed.success) return;
+  try { localStorage.setItem(loginUsernameKey(runtimeKey), parsed.data); }
+  catch { /* Username storage is optional; authentication already succeeded. */ }
+};
+const publishNativeLogin = (state: PlatformNativeLoginResult, runtimeKey: string, rememberedIdentifier?: string) => {
+  if (state.status === 'signed-in') {
+    rememberLoginIdentifier(rememberedIdentifier, runtimeKey);
+    if (runtimeKey === getRuntimeKey()) notifyPlatformAccountState(state, runtimeKey);
+  }
   return state;
 };
 export const authorizePlatformAccount = async (input: { authorizationId: string; accountId: string; shareProfile: boolean }) => {
@@ -193,19 +263,20 @@ export const completePlatformAccountMfa = async (input: { authorizationId: strin
   const runtimeKey = getRuntimeKey();
   return publishNativeLogin(await requestPlatformAccount('/api/platform-account/device/mfa', nativeLoginSchema, 'POST', JSON.stringify(input)), runtimeKey);
 };
-export const passwordLoginPlatformAccount = async (input: { username: string; password: string }) => {
+export const sendPlatformVerificationCode = (input: { intent: 'register' | 'login'; identifierType: 'email' | 'phone'; identifier: string }) =>
+  requestPlatformAccount('/api/platform-account/device/code/send', nativeVerificationChallengeSchema, 'POST', JSON.stringify(input));
+export const resendPlatformVerificationCode = (input: { verificationId: string }) =>
+  requestPlatformAccount('/api/platform-account/device/code/resend', nativeVerificationChallengeSchema, 'POST', JSON.stringify(input));
+export const verifyPlatformVerificationCode = async (input: { verificationId: string; code?: string; password?: string; identifier?: string }) => {
+  const runtimeKey = getRuntimeKey();
+  const { identifier, ...payload } = input;
+  const state = await requestPlatformAccount('/api/platform-account/device/code/verify', nativeLoginSchema, 'POST', JSON.stringify(payload));
+  return publishNativeLogin(state, runtimeKey, identifier);
+};
+export const passwordLoginPlatformAccount = async (input: { identifierType?: PlatformIdentifierType; identifier?: string; username?: string; password: string }) => {
   const runtimeKey = getRuntimeKey();
   const state = await requestPlatformAccount('/api/platform-account/password-login', nativeLoginSchema, 'POST', JSON.stringify(input));
-  if (state.status === 'signed-in' && runtimeKey === getRuntimeKey() && !isTransientRuntimeKey(runtimeKey)) {
-    const username = loginUsernameSchema.safeParse(input.username);
-    if (username.success) {
-      // Save before publishing identity, which can unmount the login form.
-      try { localStorage.setItem(loginUsernameKey(runtimeKey), username.data); }
-      catch { /* Username storage is optional; authentication already succeeded. */ }
-    }
-  }
-  if (state.status === 'signed-in') notifyPlatformAccountState(state, runtimeKey);
-  return state;
+  return publishNativeLogin(state, runtimeKey, input.identifier ?? input.username);
 };
 
 const usageCount = z.string().regex(/^(0|[1-9]\d*)$/);

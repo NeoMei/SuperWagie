@@ -32,10 +32,91 @@ const nativeRegistrationResult = z.object({
 const nativePasswordIssues = z.array(z.enum([
   'too_short', 'too_long', 'too_many_bytes', 'control_character',
   'special_character_required', 'repeated_character', 'letter_case_and_digit_required',
+  'sequential_character', 'pwned', 'contains_user_info', 'restricted_word',
 ])).max(16);
+const nativePasswordPolicy = z.object({
+  minLength: z.number().int().min(1).max(256).default(8),
+  maxLength: z.number().int().min(1).max(1024).default(256),
+  characterTypesMin: z.number().int().min(1).max(4).default(1),
+  rejectSequences: z.boolean().default(true),
+  rejectPwned: z.boolean().default(true),
+  rejectUserInfo: z.boolean().default(true),
+  asciiPrintableOnly: z.boolean().default(true),
+});
+const nativeSignInMethod = z.object({
+  identifier: z.enum(['email', 'username', 'phone']),
+  password: z.boolean(),
+  verificationCode: z.boolean(),
+});
+const nativeMethodsResult = z.object({
+  signIn: z.object({ methods: z.array(nativeSignInMethod).min(1).max(6) }),
+  signUp: z.object({
+    enabled: z.boolean(),
+    identifiers: z.array(z.enum(['email', 'username', 'phone'])).max(6),
+    password: z.boolean(),
+    verify: z.boolean(),
+  }),
+  forgotPassword: z.object({
+    email: z.boolean(),
+    phone: z.boolean(),
+    url: z.string().url().nullable().optional(),
+  }).optional(),
+  passwordPolicy: nativePasswordPolicy,
+});
+const nativeVerificationChallenge = z.object({
+  status: z.literal('verification_required'),
+  verificationId: authorizationId,
+  intent: z.enum(['register', 'login']),
+  identifierType: z.enum(['email', 'phone']),
+  identifier: z.string().min(1).max(254),
+  requirePassword: z.boolean(),
+  resendAfter: z.number().int().positive().max(86_400),
+});
 const nativeRetryAfter = z.number().int().positive().max(86_400);
-const username = z.string().regex(/^[a-z][a-z0-9_-]{1,63}$/);
-const passwordLoginInput = z.object({ username, password: z.string().min(1).max(512) }).strict();
+const registrationUsername = z.string().regex(/^[a-z][a-z0-9_-]{1,63}$/);
+const loginUsername = z.string().trim().regex(/^[A-Za-z0-9_.-]{1,128}$/);
+const loginEmail = z.string().trim().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/);
+const loginPhone = z.string().trim().regex(/^[+\d][\d\s\-()]{6,31}$/);
+const passwordLoginInput = z.object({
+  identifierType: z.enum(['email', 'username', 'phone']).optional(),
+  identifier: z.string().min(1).max(254).optional(),
+  username: z.string().min(1).max(254).optional(),
+  password: z.string().min(1).max(512),
+}).strict().superRefine((data, ctx) => {
+  const hasIdentifier = data.identifier !== undefined;
+  const hasUsername = data.username !== undefined;
+  if (hasIdentifier === hasUsername) {
+    ctx.addIssue({ code: 'custom', message: 'identifier_required' });
+    return;
+  }
+  const raw = (hasIdentifier ? data.identifier : data.username).trim();
+  const type = data.identifierType ?? (raw.includes('@') ? 'email' : 'username');
+  const valid = type === 'email'
+    ? loginEmail.safeParse(raw).success
+    : type === 'phone'
+      ? loginPhone.safeParse(raw).success
+      : loginUsername.safeParse(raw).success;
+  if (!valid) ctx.addIssue({ code: 'custom', message: 'invalid_identifier' });
+});
+const codeSendInput = z.object({
+  intent: z.enum(['register', 'login']),
+  identifierType: z.enum(['email', 'phone']),
+  identifier: z.string().min(1).max(254),
+}).strict().superRefine((data, ctx) => {
+  const raw = data.identifier.trim();
+  const valid = data.identifierType === 'email'
+    ? loginEmail.safeParse(raw).success
+    : loginPhone.safeParse(raw).success;
+  if (!valid) ctx.addIssue({ code: 'custom', message: 'invalid_identifier' });
+});
+const codeResendInput = z.object({
+  verificationId: authorizationId,
+}).strict();
+const codeVerifyInput = z.object({
+  verificationId: authorizationId,
+  code: z.string().trim().max(64).optional(),
+  password: z.string().max(512).optional(),
+}).strict();
 const authorizeInput = z.object({
   authorizationId, accountId: z.string().min(1).max(128), shareProfile: z.boolean(),
 }).strict();
@@ -43,7 +124,7 @@ const mfaInput = z.object({
   authorizationId, factor: z.enum(['Totp', 'BackupCode']), code: z.string().trim().min(1).max(128),
 }).strict();
 const registrationInput = z.object({
-  username, password: z.string().max(512).optional(), email: z.string().max(254).optional(),
+  username: registrationUsername, password: z.string().max(512).optional(), email: z.string().max(254).optional(),
   displayName: z.string().max(160).refine(value => [...value].length <= 80).optional(),
   idempotencyKey: z.string().min(1).max(128).refine(value => value.trim() === value),
 }).strict();
@@ -123,8 +204,10 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     if (!code.success) throw denied('platform_unavailable', reply.status);
     const passwordIssues = code.data === 'invalid_password' ? nativePasswordIssues.safeParse(reply.body?.password_issues) : null;
     const retryAfter = code.data === 'rate_limited' ? nativeRetryAfter.safeParse(reply.body?.retry_after) : null;
-    throw new PlatformAccountError(code.data, reply.status, undefined,
+    const error = new PlatformAccountError(code.data, reply.status, undefined,
       passwordIssues?.success ? passwordIssues.data : undefined, retryAfter?.success ? retryAfter.data : undefined);
+    if (code.data === 'invalid_password' && reply.body?.codeVerified === true) error.codeVerified = true;
+    throw error;
   };
   const checkCurrent = (key, session) => {
     if (sessions.get(key) !== session) throw denied('platform_session_changed', 409);
@@ -256,16 +339,107 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return attempt.polling;
   }
 
+  let cachedMethods = null;
+  const fallbackAuthMethods = { passwordLogin: true, registration: true, browserLogin: false };
+
+  async function authMethods(identity) {
+    keyFor(identity);
+    if (cachedMethods && cachedMethods.expiresAt > now()) return cachedMethods.value;
+    try {
+      const reply = await request('native/methods?appId=' + encodeURIComponent(appId), 'GET');
+      if (reply.status >= 200 && reply.status < 300) {
+        const parsed = nativeMethodsResult.safeParse(reply.body);
+        if (parsed.success) {
+          const data = parsed.data;
+          let passwordRecoveryUrl = null;
+          if (data.forgotPassword?.url) {
+            try {
+              const recovery = new URL(data.forgotPassword.url);
+              if (recovery.origin === origin.origin && recovery.protocol === origin.protocol && !recovery.username && !recovery.password) {
+                passwordRecoveryUrl = recovery.href;
+              }
+            } catch {
+              passwordRecoveryUrl = null;
+            }
+          }
+          const value = {
+            passwordLogin: data.signIn.methods.some((method) => method.password || method.verificationCode),
+            registration: data.signUp.enabled && data.signUp.identifiers.length > 0,
+            browserLogin: false,
+            ...(passwordRecoveryUrl ? { passwordRecoveryUrl } : {}),
+            signInMethods: data.signIn.methods,
+            signUp: data.signUp,
+            passwordPolicy: data.passwordPolicy,
+          };
+          cachedMethods = { value, expiresAt: now() + 30_000 };
+          return value;
+        }
+      }
+    } catch {
+      // Older UniHub deployments do not expose /api/device/native/methods yet.
+    }
+    return fallbackAuthMethods;
+  }
+
   async function passwordLogin(identity, input) {
     const key = keyFor(identity);
-    const body = parseInput(passwordLoginInput, input);
+    const parsed = parseInput(passwordLoginInput, input);
+    const raw = (parsed.identifier ?? parsed.username).trim();
+    const inferredType = parsed.identifierType ?? (raw.includes('@') ? 'email' : 'username');
+    const upstreamBody = (parsed.identifier !== undefined || parsed.identifierType !== undefined || inferredType !== 'username')
+      ? { identifierType: inferredType, identifier: inferredType === 'email' ? raw.toLowerCase() : raw, password: parsed.password }
+      : { username: raw, password: parsed.password };
     const attempt = startNativeAttempt(key);
     try {
-      return await nativeExchange(key, attempt, null, 'native/login', body, nativeLoginResult);
+      return await nativeExchange(key, attempt, null, 'native/login', upstreamBody, nativeLoginResult);
     } catch (error) {
       if (attempts.get(key) === attempt) attempts.delete(key);
       throw error;
     }
+  }
+
+  async function sendVerificationCode(identity, input) {
+    const key = keyFor(identity);
+    const body = parseInput(codeSendInput, input);
+    const attempt = startNativeAttempt(key);
+    attempt.deadline = now() + 10 * 60_000;
+    try {
+      checkNativeAttempt(key, attempt, null);
+      const reply = await request('native/code/send', 'POST', {
+        appId,
+        intent: body.intent,
+        identifierType: body.identifierType,
+        identifier: body.identifierType === 'email' ? body.identifier.trim().toLowerCase() : body.identifier.trim(),
+      });
+      checkNativeAttempt(key, attempt, null);
+      const challenge = parseResponse(nativeVerificationChallenge, result(reply));
+      attempt.authorizationId = challenge.verificationId;
+      return challenge;
+    } catch (error) {
+      if (attempts.get(key) === attempt) attempts.delete(key);
+      throw error;
+    }
+  }
+
+  async function resendVerificationCode(identity, input) {
+    const key = keyFor(identity);
+    const body = parseInput(codeResendInput, input);
+    const attempt = attempts.get(key);
+    checkNativeAttempt(key, attempt, body.verificationId);
+    const reply = await request('native/code/resend', 'POST', { appId, verificationId: body.verificationId });
+    checkNativeAttempt(key, attempt, body.verificationId);
+    const challenge = parseResponse(nativeVerificationChallenge, result(reply));
+    attempt.authorizationId = challenge.verificationId;
+    return challenge;
+  }
+
+  async function verifyVerificationCode(identity, input) {
+    const key = keyFor(identity);
+    const body = parseInput(codeVerifyInput, input);
+    const payload = { verificationId: body.verificationId };
+    if (body.code !== undefined && body.code.length > 0) payload.code = body.code;
+    if (body.password !== undefined && body.password.length > 0) payload.password = body.password;
+    return nativeExchange(key, attempts.get(key), body.verificationId, 'native/code/verify', payload, nativeLoginResult);
   }
 
   async function authorize(identity, input) {
@@ -367,7 +541,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
     return signedOut;
   }
-  return { appId, begin, poll, passwordLogin, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout,
+  return { appId, authMethods, begin, poll, passwordLogin, sendVerificationCode, resendVerificationCode, verifyVerificationCode, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout,
     instancePrincipal: (identity) => ({ issuer: origin.origin, userId: actor(identity).actingUserId }),
   };
 }

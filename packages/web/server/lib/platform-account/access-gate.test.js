@@ -27,7 +27,13 @@ describe('UniHub global access gate', () => {
       resolveIdentity: async () => ({ type: 'client', token: 'fixture' }),
       getAccountRuntime: () => ({ actor() { const error = new Error(); error.code = 'platform_session_expired'; throw error; } }),
     });
-    for (const path of ['/api/platform-account/device/authorize', '/api/platform-account/device/mfa']) {
+    for (const path of [
+      '/api/platform-account/device/authorize',
+      '/api/platform-account/device/mfa',
+      '/api/platform-account/device/code/send',
+      '/api/platform-account/device/code/resend',
+      '/api/platform-account/device/code/verify',
+    ]) {
       expect(isBootstrapRequest(request('POST', path))).toBe(true);
       const res = response(); let reached = false;
       await gate.middleware(request('POST', path), res, () => { reached = true; });
