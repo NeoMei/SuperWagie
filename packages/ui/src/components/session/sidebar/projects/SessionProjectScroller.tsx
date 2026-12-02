@@ -58,9 +58,9 @@ import { useOpenProjectOnBoard } from '@/components/sourceBoard/openTrackerItem'
 import { useProjectsInSidebarOrder } from '../list/useProjectsInSidebarOrder';
 import { useOpenCodeTrustPausedDirectory, useReviewOpenCodeFolder } from '@/components/projects/useOpenCodeTrustPause';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { pluginModeFromId } from '@/lib/surfaces/modes';
+import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { XuangeneDirectoryRow, XuangeneGroupRow, XuangeneHeaderRow, XuangeneMessageRow, XuangeneTaskRow } from '../xuangene/XuangeneRows';
-import { XUANGENE_GUEST_ID, xuangeneGroupKey, type XgSidebarTask } from '../xuangene/xuangeneSidebarModel';
+import { xuangeneGroupKey, type XgSidebarTask } from '../xuangene/xuangeneSidebarModel';
 
 const ProjectStatusContent = ({ directory, children }: { directory?: string | null; children: React.ReactNode }) => {
   const { t } = useI18n();
@@ -322,14 +322,6 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     </div>;
   }, [childStores, t]);
 
-  // The panel is keyed by a directory; a task's own directory is the best hint,
-  // and the open project stands in when the task has none (待办 rows).
-  const openXuangenePanel = React.useCallback((directory: string | null): void => {
-    const target = directory ?? resolveEffectiveDirectory();
-    if (!target) return;
-    useUIStore.getState().openContextPanelTab(target, { mode: pluginModeFromId(XUANGENE_GUEST_ID) });
-  }, []);
-
   const openXuangeneTask = React.useCallback((task: XgSidebarTask): void => {
     if (task.sessionId) {
       useSessionUIStore.getState().setCurrentSession(task.sessionId, task.directory ?? resolveEffectiveDirectory() ?? null);
@@ -337,7 +329,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       return;
     }
     openXuangenePanel(task.directory);
-  }, [actions, openXuangenePanel, view.mobileVariant]);
+  }, [actions, view.mobileVariant]);
 
   const renderRow = React.useCallback((row: SessionSidebarRow): React.ReactNode => {
     if (row.kind === 'category-header') {
@@ -618,7 +610,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
       {t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;
-  }, [actions, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangenePanel, openXuangeneTask, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
+  }, [actions, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
 
   const structuralIds = React.useMemo(() => model.rowModel.rows.flatMap((row) => {
     if (row.kind === 'project-header') return activeDrag?.kind === 'group' ? [] : [row.section.project.id];

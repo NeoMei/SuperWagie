@@ -1,0 +1,293 @@
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { Window } from 'happy-dom';
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+import type { InstalledGuest } from '@/lib/guests/types';
+import type { XgSidebarTask } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
+
+// Base UI and React pick their effect flavour when their modules load, so a
+// document has to exist before the hook (and the card) are imported.
+const bootstrapWindow = new Window({ width: 900, height: 700 });
+Object.assign(globalThis, {
+  window: bootstrapWindow,
+  document: bootstrapWindow.document,
+  navigator: bootstrapWindow.navigator,
+  HTMLElement: bootstrapWindow.HTMLElement,
+  Element: bootstrapWindow.Element,
+  Node: bootstrapWindow.Node,
+  MouseEvent: bootstrapWindow.MouseEvent,
+  DOMRect: bootstrapWindow.DOMRect,
+  MutationObserver: bootstrapWindow.MutationObserver,
+  requestAnimationFrame: bootstrapWindow.requestAnimationFrame.bind(bootstrapWindow),
+  cancelAnimationFrame: bootstrapWindow.cancelAnimationFrame.bind(bootstrapWindow),
+  getComputedStyle: bootstrapWindow.getComputedStyle.bind(bootstrapWindow),
+  IS_REACT_ACT_ENVIRONMENT: true,
+});
+
+const task = (taskId: string, overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
+  taskId,
+  title: `任务 ${taskId}`,
+  sessionId: null,
+  directory: '/repo/project',
+  time: '2026-12-02T10:00:00Z',
+  ...overrides,
+});
+
+let feedListener: (() => void) | null = null;
+let subscribeCount = 0;
+let queue: XgSidebarTask[] = [];
+
+mock.module('@/lib/guests/xuangene/taskFeed', () => ({
+  subscribeXuangeneTasks: (listener: () => void) => {
+    subscribeCount += 1;
+    feedListener = listener;
+    return () => {
+      if (feedListener === listener) feedListener = null;
+    };
+  },
+  takeXuangeneArrivals: () => {
+    const taken = queue;
+    queue = [];
+    return taken;
+  },
+}));
+
+const panelCalls: (string | null)[] = [];
+mock.module('@/lib/guests/xuangene/openPanel', () => ({
+  openXuangenePanel: (directory: string | null) => {
+    panelCalls.push(directory);
+  },
+}));
+
+type CapturedOptions = {
+  duration?: number;
+  unstyled?: boolean;
+  onDismiss?: () => void;
+  onAutoClose?: () => void;
+};
+type CapturedToast = {
+  id: string;
+  node: React.ReactNode;
+  options: CapturedOptions;
+};
+const toasts: CapturedToast[] = [];
+const dismissed: (string | number)[] = [];
+let toastSequence = 0;
+
+mock.module('@/components/ui', () => ({
+  toast: {
+    custom: (render: (id: string) => React.ReactNode, options: CapturedOptions) => {
+      const id = `toast-${++toastSequence}`;
+      toasts.push({ id, node: render(id), options });
+      return id;
+    },
+    dismiss: (id: string | number) => {
+      dismissed.push(id);
+    },
+  },
+}));
+
+const { I18nProvider } = await import('@/lib/i18n');
+const { useI18nStore } = await import('@/lib/i18n/store');
+const { useGuestsStore } = await import('@/lib/guests/store');
+const { getRuntimeKey } = await import('@/lib/runtime-switch');
+const { useUIStore } = await import('@/stores/useUIStore');
+const { useXuangeneArrivals, resetXuangeneArrivalHintForTests } = await import('./useXuangeneArrivals');
+
+const guest = (enabled = true): InstalledGuest => {
+  const installed: InstalledGuest = {
+    id: 'openchamber-builtin-xuangene',
+    name: 'Xuangene',
+    icon: 'sparkle',
+    source: 'bundled',
+    capabilities: { requested: [], granted: [] },
+    service: { runtime: 'host', granted: true },
+  };
+  return enabled ? installed : { ...installed, enabled: false };
+};
+
+const installGuests = (enabled = true): void => {
+  const runtime = getRuntimeKey();
+  useGuestsStore.getState().resetForRuntimeSwitch(runtime);
+  useGuestsStore.getState().replaceCatalog([guest(enabled)], runtime);
+};
+
+describe('useXuangeneArrivals', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  let cardHost: HTMLDivElement | null;
+  let cardRoot: Root | null;
+  let input: HTMLInputElement | null;
+
+  const mount = async (): Promise<void> => {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    const Probe: React.FC = () => {
+      useXuangeneArrivals();
+      return null;
+    };
+    await act(async () => root.render(<Probe />));
+  };
+
+  const emit = async (tasks: XgSidebarTask[]): Promise<void> => {
+    queue.push(...tasks);
+    await act(async () => { feedListener?.(); });
+  };
+
+  const renderCard = async (toast: CapturedToast): Promise<void> => {
+    if (!cardRoot) {
+      cardHost = document.createElement('div');
+      document.body.append(cardHost);
+      cardRoot = createRoot(cardHost);
+    }
+    await act(async () => cardRoot!.render(<I18nProvider>{toast.node}</I18nProvider>));
+  };
+
+  const cardText = (): string => cardHost?.textContent ?? '';
+
+  beforeEach(() => {
+    feedListener = null;
+    subscribeCount = 0;
+    queue = [];
+    toasts.length = 0;
+    dismissed.length = 0;
+    panelCalls.length = 0;
+    toastSequence = 0;
+    cardHost = null;
+    cardRoot = null;
+    input = null;
+    resetXuangeneArrivalHintForTests();
+    installGuests(true);
+    useI18nStore.getState().setLocale('en');
+    useUIStore.setState({
+      nativeNotificationsEnabled: false,
+      isSettingsDialogOpen: false,
+      settingsPage: 'general',
+    });
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    if (cardRoot) await act(async () => cardRoot!.unmount());
+    useGuestsStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  });
+
+  afterAll(() => bootstrapWindow.close());
+
+  test('the first list is the baseline, and one arrival shows one card', async () => {
+    await mount();
+    await emit([]);
+    expect(toasts.length).toBe(0);
+
+    await emit([task('a')]);
+    expect(toasts.length).toBe(1);
+    expect(toasts[0]!.options.duration).toBe(8000);
+    expect(toasts[0]!.options.unstyled).toBe(true);
+
+    await renderCard(toasts[0]!);
+    expect(cardText()).toContain('任务 a');
+  });
+
+  test('a second arrival while a card shows keeps the first card', async () => {
+    await mount();
+    await emit([task('a')]);
+    await renderCard(toasts[0]!);
+
+    await emit([task('b')]);
+    expect(toasts.length).toBe(1);
+    expect(cardText()).toContain('任务 a');
+    expect(cardText()).not.toContain('任务 b');
+  });
+
+  test('the card closes itself after eight seconds, then the next arrival may show', async () => {
+    await mount();
+    await emit([task('a')]);
+    expect(toasts.length).toBe(1);
+    expect(toasts[0]!.options.duration).toBe(8000);
+
+    await act(async () => {
+      toasts[0]!.options.onAutoClose?.();
+    });
+    await emit([task('b')]);
+    expect(toasts.length).toBe(2);
+  });
+
+  test('shows the newest of several arrivals at once', async () => {
+    await mount();
+    await emit([
+      task('newest', { time: '2026-12-02T10:03:00Z' }),
+      task('middle', { time: '2026-12-02T10:02:00Z' }),
+      task('oldest', { time: '2026-12-02T10:01:00Z' }),
+    ]);
+
+    expect(toasts.length).toBe(1);
+    await renderCard(toasts[0]!);
+    expect(cardText()).toContain('任务 newest');
+  });
+
+  test('the card does not take focus from the input being typed in', async () => {
+    input = document.createElement('input');
+    document.body.append(input);
+    input.focus();
+    expect(document.activeElement).toBe(input);
+
+    await mount();
+    await emit([task('a')]);
+    await renderCard(toasts[0]!);
+    expect(document.activeElement).toBe(input);
+  });
+
+  test('later dismisses only the card, pick up also opens the workbench', async () => {
+    await mount();
+    await emit([task('a')]);
+    await renderCard(toasts[0]!);
+    const later = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Later'))!;
+    await act(async () => later.click());
+    expect(dismissed).toEqual([toasts[0]!.id]);
+    expect(panelCalls).toEqual([]);
+
+    await act(async () => {
+      toasts[0]!.options.onDismiss?.();
+    });
+    await emit([task('b')]);
+    await renderCard(toasts[1]!);
+    const pickUp = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Pick up'))!;
+    await act(async () => pickUp.click());
+    expect(panelCalls).toEqual(['/repo/project']);
+    expect(dismissed).toEqual([toasts[0]!.id, toasts[1]!.id]);
+  });
+
+  test('an inactive extension never starts the feed', async () => {
+    installGuests(false);
+    await mount();
+    await emit([task('a')]);
+    expect(subscribeCount).toBe(0);
+    expect(toasts.length).toBe(0);
+  });
+
+  test('the notification hint appears once and opens the notifications page', async () => {
+    await mount();
+    await emit([task('a')]);
+    await renderCard(toasts[0]!);
+    expect(cardText()).toContain('Turn on desktop notifications');
+
+    const hint = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Turn on desktop notifications'))!;
+    await act(async () => hint.click());
+    const ui = useUIStore.getState();
+    expect(ui.settingsPage).toBe('notifications');
+    expect(ui.isSettingsDialogOpen).toBe(true);
+    expect(dismissed).toEqual([toasts[0]!.id]);
+
+    await act(async () => {
+      toasts[0]!.options.onDismiss?.();
+    });
+    await emit([task('b')]);
+    await renderCard(toasts[1]!);
+    expect(cardText()).not.toContain('Turn on desktop notifications');
+  });
+});

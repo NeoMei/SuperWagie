@@ -26,6 +26,10 @@ export const xuangeneSidebarI18n = {
     'sessions.sidebar.xuangene.taskMenu.copyTaskId': 'Copy task ID',
     'sessions.sidebar.xuangene.taskMenu.copyTaskIdDone': 'Task ID copied',
     'sessions.sidebar.xuangene.taskMenu.copyTaskIdFailed': 'Could not copy the task ID',
+    'sessions.sidebar.xuangene.arrival.source': 'Xuangene · New task',
+    'sessions.sidebar.xuangene.arrival.pickUp': 'Pick up',
+    'sessions.sidebar.xuangene.arrival.later': 'Later',
+    'sessions.sidebar.xuangene.arrival.enableNotifications': 'Turn on desktop notifications',
   },
 
   'zh-CN': {
@@ -49,6 +53,10 @@ export const xuangeneSidebarI18n = {
     'sessions.sidebar.xuangene.taskMenu.copyTaskId': '复制任务 ID',
     'sessions.sidebar.xuangene.taskMenu.copyTaskIdDone': '已复制任务 ID',
     'sessions.sidebar.xuangene.taskMenu.copyTaskIdFailed': '无法复制任务 ID',
+    'sessions.sidebar.xuangene.arrival.source': '璇玑 · 新任务',
+    'sessions.sidebar.xuangene.arrival.pickUp': '去接手',
+    'sessions.sidebar.xuangene.arrival.later': '稍后',
+    'sessions.sidebar.xuangene.arrival.enableNotifications': '开启桌面通知',
   },
 
 } as const;
