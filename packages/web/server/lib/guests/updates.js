@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import { parseManifestJson } from '@openchamber/sdk/schemas';
@@ -15,8 +16,11 @@ import { stopGuestService } from './service.js';
 /** A remote check runs at most this often per guest unless the user forces it. */
 export const UPDATE_CHECK_TTL_MS = 60 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 20_000;
-/** A `shallow.lock` older than this belongs to a fetch that died, not one that is running. */
-const STALE_LOCK_MS = 60_000;
+/** A scratch repository this old whose process is gone belongs to a check that died. */
+const STALE_GIT_TEMP_MS = 60 * 60 * 1000;
+const SCRATCH_PREFIX = 'openchamber-update-check-';
+const SCRATCH_NAME = /^openchamber-update-check-([1-9]\d*)-[A-Za-z0-9]{6}$/;
+const scratchToRetry = new Set();
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 
@@ -80,9 +84,9 @@ const inFlightChecks = new Map();
 
 /**
  * Ask the installed clone's remote for its current `package.json` and compare
- * the version with what is on disk. Runs inside the installed copy so the
- * clone's own credentials-free remote is used; nothing is written. Every
- * failure is `{ available: false, error }`; nothing throws to the route.
+ * the version with what is on disk. The fetch runs in a throwaway bare
+ * repository, so nothing is written into the installed copy. Every failure is
+ * `{ available: false, error }`; nothing throws to the route.
  *
  * Checks for the same installed copy never overlap: a caller that arrives
  * while one is running gets that check's result.
@@ -102,19 +106,93 @@ export const checkGuestUpdate = (input) => {
 };
 
 /**
- * A fetch killed mid-run can leave `.git/shallow.lock`, and every later fetch
- * then fails on it. Only called when no check of ours is running for this copy,
- * so an old enough lock is stale.
+ * Remove a check's scratch repository. A removal that fails is retried by the
+ * next check: a folder left in the temp directory is the only thing a check
+ * can leave behind.
  */
-const removeStaleShallowLock = async (cwd) => {
-  const lock = path.join(cwd, '.git', 'shallow.lock');
+const removeScratch = async (scratch) => {
   try {
-    const { mtimeMs } = await fs.stat(lock);
-    if (Date.now() - mtimeMs > STALE_LOCK_MS) {
-      await fs.rm(lock, { force: true });
-    }
+    await fs.rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    scratchToRetry.delete(scratch);
   } catch {
-    // No lock, or it vanished: nothing to clear.
+    if (!scratchToRetry.has(scratch)) console.warn(`[guests] Could not remove ${path.basename(scratch)}`);
+    scratchToRetry.add(scratch);
+  }
+};
+
+/**
+ * Scratch folders record the pid of the process that made them. One whose
+ * process is gone and that is an hour old belongs to a check that died before
+ * it could clean up. A folder without a pid comes from an older format and is
+ * left alone, because nothing here can tell who owns it.
+ */
+const removeAbandonedScratch = async () => {
+  await Promise.all([...scratchToRetry].map(removeScratch));
+  const tmp = os.tmpdir();
+  const uid = process.getuid?.();
+  for (const name of await fs.readdir(tmp).catch(() => [])) {
+    const owner = SCRATCH_NAME.exec(name)?.[1];
+    if (!owner) continue;
+    try {
+      process.kill(Number(owner), 0);
+      continue;
+    } catch (error) {
+      if (error?.code !== 'ESRCH') continue;
+    }
+    const dir = path.join(tmp, name);
+    const stat = await fs.lstat(dir).catch(() => null);
+    if (stat?.isDirectory() && (uid === undefined || stat.uid === uid) && Date.now() - stat.mtimeMs >= STALE_GIT_TEMP_MS) {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+};
+
+const MANIFEST_ENTRY = /^\d+ blob ([0-9a-f]+)\tpackage\.json$/;
+
+/**
+ * Read the remote's `package.json` without touching the installed copy.
+ *
+ * The check fetches into a throwaway bare repository: one shallow commit with
+ * `--filter=blob:none`, so the tree's files stay on the remote, and then only
+ * the manifest blob. The installed clone's `.git` receives no pack, which is
+ * what let repeated checks grow an install for as long as the app ran.
+ *
+ * @returns {Promise<{ ok: true, text: string } | { ok: false, error: 'fetch-failed' | 'invalid-manifest' }>}
+ */
+const readRemoteManifest = async (origin, { gitBinary, lookup, timeoutMs }) => {
+  await removeAbandonedScratch();
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), `${SCRATCH_PREFIX}${process.pid}-`)).catch(() => null);
+  if (!scratch) {
+    return { ok: false, error: 'fetch-failed' };
+  }
+  const repo = ['--git-dir', scratch];
+  const remoteName = `update-${crypto.randomUUID()}`;
+  const local = { gitBinary, cwd: scratch, timeoutMs };
+  const remoteGit = async (args, capture = false) => {
+    // The fetch is a network operation like the clone: no redirects, and the
+    // connection pinned to the addresses the public hostname resolves to now.
+    const network = await prepareGuestGitNetwork(origin.url, { gitIdentityId: origin.gitIdentityId, lookup }).catch(() => null);
+    if (!network) return null;
+    return runGitNetwork([...network.args, '-c', 'protocol.version=2', ...repo, ...args], { ...local, capture, env: network.env });
+  };
+  try {
+    const created = await runGit([...repo, 'init', '--quiet', '--bare', '--template='], local);
+    if (!created.ok || !(await runGit([...repo, 'remote', 'add', '--', remoteName, origin.url], local)).ok) {
+      return { ok: false, error: 'fetch-failed' };
+    }
+    const fetched = await remoteGit(['fetch', '--quiet', '--no-tags', '--depth', '1', '--filter=blob:none', '--', remoteName, origin.ref ?? 'HEAD']);
+    if (!fetched?.ok) {
+      return { ok: false, error: 'fetch-failed' };
+    }
+    const entry = await runGit([...repo, 'ls-tree', 'FETCH_HEAD', '--', 'package.json'], { ...local, capture: true });
+    const blob = entry.ok ? MANIFEST_ENTRY.exec(entry.stdout.trim())?.[1] : undefined;
+    if (!blob) {
+      return { ok: false, error: 'invalid-manifest' };
+    }
+    const shown = await remoteGit(['cat-file', 'blob', blob], true);
+    return shown?.ok ? { ok: true, text: shown.stdout } : { ok: false, error: 'fetch-failed' };
+  } finally {
+    await removeScratch(scratch);
   }
 };
 
@@ -125,26 +203,11 @@ const runGuestUpdateCheck = async ({ guest, origin, gitBinary, timeoutMs = CHECK
   if (!guest.version) {
     return { available: false, error: 'invalid-manifest' };
   }
-  const cwd = guest.packageRoot;
-  // The fetch is a network operation like the clone: no redirects, and the
-  // connection pinned to the addresses the public hostname resolves to now.
-  const network = await prepareGuestGitNetwork(origin.url, { gitIdentityId: origin.gitIdentityId, lookup }).catch(() => null);
-  if (!network) {
-    return { available: false, error: 'fetch-failed' };
+  const remote = await readRemoteManifest(origin, { gitBinary, lookup, timeoutMs });
+  if (!remote.ok) {
+    return { available: false, error: remote.error };
   }
-  await removeStaleShallowLock(cwd);
-  const fetched = await runGitNetwork(
-    [...network.args, 'fetch', '--depth', '1', '--', 'origin', origin.ref ?? 'HEAD'],
-    { gitBinary, cwd, timeoutMs, env: network.env },
-  );
-  if (!fetched.ok) {
-    return { available: false, error: 'fetch-failed' };
-  }
-  const shown = await runGit(['show', 'FETCH_HEAD:package.json'], { gitBinary, cwd, timeoutMs, capture: true });
-  if (!shown.ok) {
-    return { available: false, error: 'invalid-manifest' };
-  }
-  const parsed = parseManifestJson(shown.stdout ?? '');
+  const parsed = parseManifestJson(remote.text);
   if (!parsed.ok || !parsed.version) {
     return { available: false, error: 'invalid-manifest' };
   }
