@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { newArrivals, parseXuangeneTasks, pendingTaskIds, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneTickPlan, type XgSidebarTask } from './xuangeneSidebarModel';
+import { newArrivals, parseXuangeneTasks, pendingTaskIds, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneTaskClaimable, xuangeneTickPlan, type XgSidebarTask } from './xuangeneSidebarModel';
 
 type RawTask = {
   taskId: string;
@@ -137,5 +137,17 @@ describe('arrival diff', () => {
 
   test('pendingTaskIds keeps order and drops nothing', () => {
     expect(pendingTaskIds([arrivalTask('a'), arrivalTask('b')])).toEqual(['a', 'b']);
+  });
+});
+
+describe('xuangeneTaskClaimable', () => {
+  test('only a waiting task that can reach a directory is claimable', () => {
+    // A pending row has no directory of its own; the open project stands in.
+    expect(xuangeneTaskClaimable('pending', null, '/repo')).toBe(true);
+    expect(xuangeneTaskClaimable('pending', '/repo', undefined)).toBe(true);
+    // No project open and nothing to fall back to: the button would do nothing.
+    expect(xuangeneTaskClaimable('pending', null, undefined)).toBe(false);
+    expect(xuangeneTaskClaimable('running', '/repo', '/repo')).toBe(false);
+    expect(xuangeneTaskClaimable('completed', '/repo', '/repo')).toBe(false);
   });
 });

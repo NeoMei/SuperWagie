@@ -221,3 +221,13 @@ export const pendingTaskIds = (tasks: XgSidebarTask[]): string[] => tasks.map((t
 export const newArrivals = (seen: ReadonlySet<string>, tasks: XgSidebarTask[]): XgSidebarTask[] => (
   tasks.filter((task) => !seen.has(task.taskId))
 );
+
+/**
+ * Only a waiting task can be picked up, and only when the panel has a
+ * directory to open on: a pending row has none of its own.
+ */
+export const xuangeneTaskClaimable = (
+  groupId: XgSidebarGroupId,
+  directory: string | null,
+  effectiveDirectory: string | undefined,
+): boolean => groupId === 'pending' && Boolean(directory || effectiveDirectory);

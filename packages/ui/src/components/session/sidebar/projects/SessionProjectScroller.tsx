@@ -57,11 +57,11 @@ import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { useOpenProjectOnBoard } from '@/components/sourceBoard/openTrackerItem';
 import { useProjectsInSidebarOrder } from '../list/useProjectsInSidebarOrder';
 import { useOpenCodeTrustPausedDirectory, useReviewOpenCodeFolder } from '@/components/projects/useOpenCodeTrustPause';
-import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { resolveEffectiveDirectory, useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { setOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { XuangeneDirectoryRow, XuangeneGroupRow, XuangeneHeaderRow, XuangeneMessageRow, XuangeneTaskRow } from '../xuangene/XuangeneRows';
-import { xuangeneGroupKey, type XgSidebarTask } from '../xuangene/xuangeneSidebarModel';
+import { xuangeneGroupKey, xuangeneTaskClaimable, type XgSidebarTask } from '../xuangene/xuangeneSidebarModel';
 
 const ProjectStatusContent = ({ directory, children }: { directory?: string | null; children: React.ReactNode }) => {
   const { t } = useI18n();
@@ -170,6 +170,9 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
   const leadsAvailable = useLeadAvailability();
   const spacesPageAvailable = useUIStore((state) => state.isolatedSpacesEnabled) && !isVSCodeRuntime();
   const openProjectOnBoard = useOpenProjectOnBoard();
+  // A pending task has no directory of its own, so the pick-up button needs
+  // one the panel can actually open on; without it the button is not offered.
+  const effectiveDirectory = useEffectiveDirectory();
   const [folderDeleteConfirm, setFolderDeleteConfirm] = React.useState<DeleteFolderConfirmState>(null);
   const [stickyIdentity, setStickyIdentity] = React.useState<string | null>(null);
   const [focusedRowKey, setFocusedRowKey] = React.useState<string | null>(null);
@@ -390,7 +393,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         task={row.task}
         running={row.groupId === 'running'}
         clickable={clickable}
-        claimable={row.groupId === 'pending'}
+        claimable={xuangeneTaskClaimable(row.groupId, row.task.directory, effectiveDirectory)}
         onClaim={() => claimXuangeneTask(row.task)}
         onOpen={() => openXuangeneTask(row.task)}
         onOpenPanel={() => openXuangenePanel(row.task.directory)}
@@ -620,7 +623,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
       {t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;
-  }, [actions, claimXuangeneTask, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
+  }, [actions, claimXuangeneTask, deleteFolder, effectiveDirectory, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
 
   const structuralIds = React.useMemo(() => model.rowModel.rows.flatMap((row) => {
     if (row.kind === 'project-header') return activeDrag?.kind === 'group' ? [] : [row.section.project.id];
