@@ -48,6 +48,7 @@ const fixture = async (options = {}) => {
   cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
   let promptID = 'msg_test'; let idle = null;
   let selected = 'personal'; let currentActor = 'alice'; let authSession = 'login-1'; let enabled = true; let enterprise = false; let mode = 'ok';
+  let accessTier = options.accessTier; let usageMode = options.usageMode;
   const productRequests = [];
   let requests = 0; let receiptRequests = 0; const grants = []; const calls = new Map(); const grantModels = new Map(); const callModels = new Map(); let release; let waitForGrant; let waitForReceipt;
   const server = http.createServer(async (req, res) => {
@@ -126,7 +127,7 @@ const fixture = async (options = {}) => {
   cleanups.push(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
   const env = { OPENCHAMBER_UNIHUB_GATEWAY_URL: `http://127.0.0.1:${server.address().port}/platform/v1`, OPENCHAMBER_UNIHUB_REDIRECT_URI: 'http://localhost:57991/api/platform-account/callback', OPENCHAMBER_UNIHUB_MODELS: JSON.stringify([{ id: 'fixture', name: 'Fixture', context: 8192, maxOutput: 100 }]), OPENCHAMBER_UNIHUB_MEDIA_MODELS: JSON.stringify(['qwen3-tts-flash', 'qwen3-asr-flash', 'qwen-image-2.0', 'wan2.6-t2v']) };
   const account = {
-    actor: () => { if (!enabled) throw new Error('expired'); return { actingUserId: currentActor, billingAccountId: selected, authSession };  },
+    actor: () => { if (!enabled) throw new Error('expired'); return { actingUserId: currentActor, billingAccountId: selected, authSession, accessTier, usageMode };  },
     usesProductCreditWallet: async () => options.productCredit ?? false,
     proxyProductModel: options.productModelProxy ?? (async (_identity, { callId, body, signal }) => fetch(env.OPENCHAMBER_UNIHUB_GATEWAY_URL + (body === undefined ? '/calls/' + encodeURIComponent(callId) : '/chat/completions'), {
       method: body === undefined ? 'GET' : 'POST', body, signal,
@@ -155,6 +156,7 @@ const fixture = async (options = {}) => {
   const completion = (callId, sid = 'ses_one', content = 'hi') => internal('/v1/chat/completions', { model: 'fixture', stream: true, messages: [{ role: 'user', content }] }, { 'x-unihub-session-id': sid, 'idempotency-key': callId });
   return { runtime: () => runtime, productRequests, internal, prepare, completion, dir, requests: () => requests, receiptRequests: () => receiptRequests, grants, calls, callModels,
     select: (value) => { selected = value; }, selectActor: (value) => { currentActor = value; }, relogin: () => { authSession = 'login-2'; }, expire: () => { enabled = false; }, enable: () => { enabled = true; }, enterprise: () => { enterprise = true; }, partial: () => { mode = 'partial'; }, hold: () => { mode = 'held'; }, release: () => release?.(), newUnadmittedPrompt: () => { promptID = 'msg_unadmitted'; }, setPrompt: (value) => { promptID = value; }, finished: () => { idle = Date.now(); },
+    included: () => { accessTier = 'free'; usageMode = 'included'; },
     gatewayMode: (value) => { mode = value; },
     restart: async () => { await runtime.close(); runtime = await create(); },
     restartProduct: async () => {
@@ -1655,6 +1657,46 @@ describe('UniHub model transport', () => {
     expect((await ended.prepare('after-idle')).status).toBe(403);
     expect(f.requests() + ended.requests()).toBe(0);
   });
+
+  it.each([
+    { accessTier: 'free', usageMode: 'included' },
+    { accessTier: 'free', usageMode: 'paid' },
+    { accessTier: 'paid', usageMode: 'included' },
+  ])('rejects free or included access before paid admission or credential creation (%j)', async (entitlement) => {
+    const f = await fixture(entitlement);
+
+    await expect(f.runtime().admit(alice, session(), 'msg_test')).rejects.toMatchObject({
+      code: 'platform_model_access_unavailable', status: 403,
+    });
+    await expect(f.runtime().admitMediaTask(alice, {
+      model: { providerID: 'unihub', id: 'wan2.6-t2v' },
+    })).rejects.toMatchObject({ code: 'platform_model_access_unavailable', status: 403 });
+    expect(f.grants).toHaveLength(0);
+    expect(f.requests()).toBe(0);
+  });
+
+  it('reconciles the original paid call after access changes to included mode', async () => {
+    const f = await fixture();
+    await f.runtime().admit(alice, session(), 'msg_test');
+    f.partial();
+    expect((await f.prepare('original-paid-call')).status).toBe(200);
+    const response = await f.completion('original-paid-call');
+    await expect(response.text()).rejects.toThrow();
+
+    f.included();
+    const grants = f.grants.length;
+    await expect(f.runtime().mediaCall({
+      identity: alice, sessionID: 'ses_one', callID: 'included-media', model: 'wan2.6-t2v',
+      operation: 'video', inputs: { prompt: 'cat' }, dispatch: async () => ({}),
+    })).rejects.toMatchObject({ code: 'platform_model_access_unavailable', status: 403 });
+    expect(f.grants).toHaveLength(grants);
+    f.calls.set('original-paid-call', 'SETTLED');
+    await expect(f.runtime().reconcile(alice, 'ses_one')).resolves.toMatchObject({
+      blocked: false, calls: [{ callID: 'original-paid-call', status: 'SETTLED' }],
+    });
+    expect(f.requests()).toBe(1);
+  });
+
   it('rejects unbound, auxiliary, child, expired auth and enterprise requests before model IO', async () => {
     const f = await fixture();
     expect((await f.prepare('unbound')).status).toBe(403);

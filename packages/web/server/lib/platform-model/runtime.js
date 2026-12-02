@@ -245,7 +245,13 @@ export const createPlatformModelRuntime = async ({ dataDir, instanceDir, env = p
     let current;
     try { current = actor(identity); } catch (error) { if (childScope?.owner === owner) childScopeInvalidated = true; throw error; }
     if (!current.actingUserId || !current.billingAccountId || !z.string().min(1).safeParse(current.authSession).success) refuse('platform_account_required', 403);
-    return { owner, actorID: current.actingUserId, accountID: current.billingAccountId, authSession: current.authSession };
+    return {
+      owner, actorID: current.actingUserId, accountID: current.billingAccountId, authSession: current.authSession,
+      accessTier: current.accessTier ?? 'paid', usageMode: current.usageMode ?? 'paid',
+    };
+  };
+  const assertPaidAdmission = (scope) => {
+    if (scope.accessTier === 'free' || scope.usageMode === 'included') refuse('platform_model_access_unavailable', 403);
   };
   const scopeFor = (identity, claim = false) => {
     const scope = candidateScope(identity);
@@ -331,6 +337,7 @@ export const createPlatformModelRuntime = async ({ dataDir, instanceDir, env = p
       return dispatch({ taskID: task.id, idempotencyKey, requestOperation: () => readProductMediaResult(task, previous, identity) });
     }
     const productCredit = await productMode(identity);
+    assertPaidAdmission(candidateScope(identity));
     if (!productCredit && (productOnly || SYNCHRONOUS_MEDIA.has(operation))) refuse('platform_media_recovery_unavailable', 503);
     if (!productCredit) await mediaCredential(task, identity, model);
     checkDispatch();
@@ -749,6 +756,7 @@ export const createPlatformModelRuntime = async ({ dataDir, instanceDir, env = p
       mediaSessions.set(sessionID, { owner, model: model.id });
       return { sessionID, taskID: existing.id, actorID: existing.actorID, accountID: existing.accountID, model: existing.model };
     }
+    assertPaidAdmission(scope);
     const managedModels = await refreshManagedModels();
     if (!Object.keys(MEDIA_METHODS).some((operation) => mediaAllowed(model.id, operation, managedModels))) refuse('platform_media_model_not_allowed', 403);
     checkDispatch();
@@ -784,6 +792,7 @@ export const createPlatformModelRuntime = async ({ dataDir, instanceDir, env = p
     if (session.parentID) refuse('platform_child_unsupported', 403);
     const managedModels = await refreshManagedModels();
     const scope = candidateScope(identity);
+    assertPaidAdmission(scope);
     if (childScope) scopeFor(identity);
     const owner = scope.owner;
     const existing = store.read().tasks[session.id];

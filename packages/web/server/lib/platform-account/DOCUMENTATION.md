@@ -26,6 +26,10 @@ This module owns UniHub browser and JSON login, registration, the global user ga
 
 ## Invariants
 
+- A signed-in device session exposes UniHub's `accessTier` and `usageMode` to
+  both identity consumers and the server-side actor. Responses that omit these
+  fields retain paid behavior. The device bearer remains an identity credential
+  and never becomes a model API key.
 - The account projection reports `modelRecoveryAvailable` separately from
   `modelService`: a suspended model runtime can still allow the original
   authenticated owner to read and reconcile an existing task. This flag
