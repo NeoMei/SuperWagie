@@ -16,6 +16,19 @@ export type XgSidebarTask = {
 
 export type XgSidebarGroupId = 'pending' | 'running' | 'completed';
 
+/** The menu keeps to what cannot break a task: opening and copying. */
+export type XuangeneTaskMenuEntry = {
+  id: 'open' | 'copy-session' | 'copy-task';
+  disabled: boolean;
+};
+
+export const xuangeneTaskMenuEntries = (task: XgSidebarTask): XuangeneTaskMenuEntry[] => {
+  const entries: XuangeneTaskMenuEntry[] = [{ id: 'open', disabled: task.sessionId === null }];
+  if (task.sessionId !== null) entries.push({ id: 'copy-session', disabled: false });
+  entries.push({ id: 'copy-task', disabled: false });
+  return entries;
+};
+
 export type XgSidebarDirectory = { directory: string; tasks: XgSidebarTask[] };
 
 export type XgSidebarGroup = {

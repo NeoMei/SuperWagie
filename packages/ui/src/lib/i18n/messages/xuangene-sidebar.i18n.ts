@@ -21,6 +21,10 @@ export const xuangeneSidebarI18n = {
     'sessions.sidebar.xuangene.unbound': 'No runtime is bound on this machine · Open panel',
     'sessions.sidebar.xuangene.unreachable': 'Cannot reach the server · Open panel',
     'sessions.sidebar.xuangene.empty': 'No new tasks right now',
+    'sessions.sidebar.xuangene.taskMenu.openPanel': 'Open in the Xuangene workbench',
+    'sessions.sidebar.xuangene.taskMenu.copyTaskId': 'Copy task ID',
+    'sessions.sidebar.xuangene.taskMenu.copyTaskIdDone': 'Task ID copied',
+    'sessions.sidebar.xuangene.taskMenu.copyTaskIdFailed': 'Could not copy the task ID',
   },
 
   'zh-CN': {
@@ -39,6 +43,10 @@ export const xuangeneSidebarI18n = {
     'sessions.sidebar.xuangene.unbound': '这台机器还没绑定运行时 · 打开面板',
     'sessions.sidebar.xuangene.unreachable': '连不上服务器 · 打开面板',
     'sessions.sidebar.xuangene.empty': '暂时没有新任务',
+    'sessions.sidebar.xuangene.taskMenu.openPanel': '在璇玑工作台处理',
+    'sessions.sidebar.xuangene.taskMenu.copyTaskId': '复制任务 ID',
+    'sessions.sidebar.xuangene.taskMenu.copyTaskIdDone': '已复制任务 ID',
+    'sessions.sidebar.xuangene.taskMenu.copyTaskIdFailed': '无法复制任务 ID',
   },
 
 } as const;

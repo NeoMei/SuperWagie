@@ -1,10 +1,15 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { toast } from '@/components/ui';
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import {
-  XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY,
+  XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY, xuangeneTaskMenuEntries,
   type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarTask,
 } from './xuangeneSidebarModel';
 
@@ -87,13 +92,14 @@ export const XuangeneDirectoryRow: React.FC<{
   </button>;
 };
 
-/** A task row is navigation only; no action button lives here. */
+/** A task row is navigation, a menu, or both; no destructive action lives here. */
 export const XuangeneTaskRow: React.FC<{
   task: XgSidebarTask;
   running: boolean;
   clickable: boolean;
   onOpen: () => void;
-}> = ({ task, running, clickable, onOpen }) => {
+  onOpenPanel: () => void;
+}> = ({ task, running, clickable, onOpen, onOpenPanel }) => {
   const { t } = useI18n();
   const meta = running ? t('sessions.sidebar.xuangene.runningBadge') : timeLabel(task.time, t);
   const content = <>
@@ -104,8 +110,41 @@ export const XuangeneTaskRow: React.FC<{
     'flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-2.5 ps-14 text-start',
     clickable && 'hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
   );
-  if (!clickable) return <div className={className} title={task.title}>{content}</div>;
-  return <button type="button" onClick={onOpen} className={className} title={task.title}>{content}</button>;
+  const copy = (value: string, doneKey: Parameters<typeof t>[0], failedKey: Parameters<typeof t>[0]) => {
+    void copyTextToClipboard(value).then((result) => {
+      toast[result.ok ? 'success' : 'error'](t(result.ok ? doneKey : failedKey));
+    }).catch(() => toast.error(t(failedKey)));
+  };
+  const sessionId = task.sessionId;
+  const trigger = clickable
+    ? <button type="button" onClick={onOpen} className={className} title={task.title} />
+    : <div className={className} title={task.title} />;
+  return <ContextMenu>
+    <ContextMenuTrigger render={trigger}>{content}</ContextMenuTrigger>
+    <ContextMenuContent>
+      {xuangeneTaskMenuEntries(task).map((entry) => {
+        if (entry.id === 'open') {
+          return <ContextMenuItem key={entry.id} disabled={entry.disabled} onClick={onOpen}>
+            {t('chat.dispatchedSession.open')}
+          </ContextMenuItem>;
+        }
+        if (entry.id === 'copy-session') {
+          return <ContextMenuItem key={entry.id} onClick={() => {
+            if (sessionId !== null) copy(sessionId, 'sessions.sidebar.session.copyId.success', 'sessions.sidebar.session.copyId.error');
+          }}>
+            {t('sessions.sidebar.session.menu.copyId')}
+          </ContextMenuItem>;
+        }
+        return <ContextMenuItem key={entry.id} onClick={() => copy(task.taskId, 'sessions.sidebar.xuangene.taskMenu.copyTaskIdDone', 'sessions.sidebar.xuangene.taskMenu.copyTaskIdFailed')}>
+          {t('sessions.sidebar.xuangene.taskMenu.copyTaskId')}
+        </ContextMenuItem>;
+      })}
+      <ContextMenuSeparator />
+      <ContextMenuItem onClick={onOpenPanel}>
+        {t('sessions.sidebar.xuangene.taskMenu.openPanel')}
+      </ContextMenuItem>
+    </ContextMenuContent>
+  </ContextMenu>;
 };
 
 /** Why the list is empty. Only a line that names an action is clickable. */

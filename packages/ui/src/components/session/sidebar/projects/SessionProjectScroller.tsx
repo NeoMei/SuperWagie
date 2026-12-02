@@ -391,6 +391,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         running={row.groupId === 'running'}
         clickable={clickable}
         onOpen={() => openXuangeneTask(row.task)}
+        onOpenPanel={() => openXuangenePanel(row.task.directory)}
       />;
     }
     if (row.kind === 'xuangene-message') {
