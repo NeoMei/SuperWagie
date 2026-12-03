@@ -52,6 +52,9 @@ export type ReviewDiffRequest = {
 };
 export type { ContextPanelMode };
 
+// Remembered per-model efforts; the oldest entries drop once the list is full.
+const MAX_LAST_USED_EFFORTS = 512;
+
 // The docked column and the tree-only panel share one pixel width.
 export const clampContextEditorTreeWidth = (width: number): number =>
   Math.min(480, Math.max(200, Math.round(width)));
@@ -77,7 +80,9 @@ const persistedZoneSizesSchema = z.object({
 });
 type MermaidRenderingMode = 'svg' | 'ascii';
 type UserMessageRenderingMode = 'markdown' | 'plain';
-type ActivityRenderMode = 'collapsed' | 'text' | 'summary';
+// Upstream v2.8.2 replaced 'text' with 'grouped'. 'text' stays until the
+// upstream timeline flow replaces the custom MessageList and settings options.
+type ActivityRenderMode = 'collapsed' | 'text' | 'grouped' | 'summary';
 export type SessionRetentionAction = 'archive' | 'delete';
 export type TimeFormatPreference = 'auto' | '12h' | '24h';
 type WeekStartPreference = 'auto' | 'sunday' | 'monday';
@@ -982,6 +987,7 @@ interface UIStore {
   pendingDiffStaged: boolean;
   pendingDiffScope: PendingDiffScope | null;
   reviewDiffRequest: ReviewDiffRequest | null;
+  pendingTurnDiffFile: { file: string; sessionId: string | null; turnId?: string; panelSessionId: string | null } | null;
   pendingFileNavigation: PendingFileNavigation | null;
   pendingFileFocusPath: string | null;
   isMobile: boolean;
@@ -1063,6 +1069,12 @@ interface UIStore {
   /** A collapsible reasoning block opens while its model thinks. Off: it stays folded to its header. */
   expandReasoningWhileStreaming: boolean;
   activityRenderMode: ActivityRenderMode;
+  /** A streaming turn previews its newest Activity rows. Off: only the settled turn renders. */
+  showLiveActivityPreview: boolean;
+  /** Keep replaced turns whole instead of folding them into the turn that superseded them. */
+  keepEarlierReplies: boolean;
+  /** Ask questions inside the chat transcript instead of the dock. */
+  questionsInChat: boolean;
   showDeletionDialog: boolean;
   autoDeleteEnabled: boolean;
   /** Global file-editor autosave. Default true for backward compatibility. */
@@ -1090,6 +1102,7 @@ interface UIStore {
   autoDeleteLastRunAt: number | null;
   messageLimit: number;
   fontSize: number;
+  chatFontSize: number;
   // Global draft welcome starters; null = unset (use the default built-in set).
   globalDraftStarters: DraftStarterRef[] | null;
   draftStartersVisible: boolean;
@@ -1119,6 +1132,7 @@ interface UIStore {
   /** Agents starred in the agent menu. While any of them is available, agent cycling (Tab) goes through those only. */
   favoriteAgents: string[];
   recentEfforts: Record<string, string[]>;
+  lastUsedEfforts: Record<string, string | null>;
 
   diffLayoutPreference: 'dynamic' | 'inline' | 'side-by-side';
   diffFileLayout: Record<string, 'inline' | 'side-by-side'>;
@@ -1332,6 +1346,7 @@ interface UIStore {
   setSessionDropdownOpen: (open: boolean) => void;
   setPendingDiffFile: (filePath: string | null, staged?: boolean, scope?: PendingDiffScope | null) => void;
   setReviewDiffRequest: (request: ReviewDiffRequest | null) => void;
+  setPendingTurnDiffFile: (request: { file: string; sessionId: string | null; turnId?: string; panelSessionId: string | null } | null) => void;
   setPendingFileNavigation: (navigation: PendingFileNavigation | null) => void;
   setPendingFileFocusPath: (path: string | null) => void;
   navigateToDiff: (filePath: string, staged?: boolean, scope?: PendingDiffScope | null) => void;
@@ -1389,6 +1404,9 @@ interface UIStore {
   setCollapsibleThinkingBlocks: (value: boolean) => void;
   setExpandReasoningWhileStreaming: (value: boolean) => void;
   setActivityRenderMode: (value: ActivityRenderMode) => void;
+  setShowLiveActivityPreview: (value: boolean) => void;
+  setKeepEarlierReplies: (value: boolean) => void;
+  setQuestionsInChat: (value: boolean) => void;
   setShowDeletionDialog: (value: boolean) => void;
   setAutoDeleteEnabled: (value: boolean) => void;
   setMergedWorktreeCleanupEnabled: (value: boolean) => void;
@@ -1406,6 +1424,7 @@ interface UIStore {
   setAutoDeleteLastRunAt: (timestamp: number | null) => void;
   setMessageLimit: (value: number) => void;
   setFontSize: (size: number) => void;
+  setChatFontSize: (size: number) => void;
   setGlobalDraftStarters: (refs: DraftStarterRef[]) => void;
   setDraftStartersVisible: (value: boolean) => void;
   setTerminalFontSize: (size: number) => void;
@@ -1443,6 +1462,7 @@ interface UIStore {
   addRecentAgent: (agentName: string) => void;
   toggleFavoriteAgent: (agentName: string) => void;
   addRecentEffort: (providerID: string, modelID: string, variant: string | undefined) => void;
+  rememberLastUsedEffort: (providerID: string, modelID: string, variant: string | null) => void;
   setDiffLayoutPreference: (mode: 'dynamic' | 'inline' | 'side-by-side') => void;
   /** The layout setting for every diff, dropping the per-file choices (the Changes header toggle). */
   setDiffLayoutForAllFiles: (mode: 'inline' | 'side-by-side') => void;
@@ -1595,6 +1615,7 @@ export const useUIStore = create<UIStore>()(
         pendingDiffStaged: false,
         pendingDiffScope: null,
         reviewDiffRequest: null,
+        pendingTurnDiffFile: null,
         pendingFileNavigation: null,
         pendingFileFocusPath: null,
         isMobile: false,
@@ -1646,6 +1667,9 @@ export const useUIStore = create<UIStore>()(
         collapsibleThinkingBlocks: true,
         expandReasoningWhileStreaming: false,
         activityRenderMode: 'summary',
+        showLiveActivityPreview: true,
+        keepEarlierReplies: false,
+        questionsInChat: false,
         showDeletionDialog: true,
         autoDeleteEnabled: false,
         autoSaveEnabled: true,
@@ -1662,6 +1686,7 @@ export const useUIStore = create<UIStore>()(
         autoDeleteLastRunAt: null,
         messageLimit: 200,
         fontSize: 100,
+        chatFontSize: 100,
         globalDraftStarters: null,
         terminalFontSize: 14,
         terminalShell: 'auto',
@@ -1685,6 +1710,7 @@ export const useUIStore = create<UIStore>()(
         recentAgents: [],
         favoriteAgents: [],
         recentEfforts: {},
+        lastUsedEfforts: {},
         diffLayoutPreference: 'inline',
         diffFileLayout: {},
         diffWrapLines: false,
@@ -2555,6 +2581,10 @@ export const useUIStore = create<UIStore>()(
           set({ reviewDiffRequest });
         },
 
+        setPendingTurnDiffFile: (request) => {
+          set({ pendingTurnDiffFile: request });
+        },
+
         setPendingFileFocusPath: (path) => {
           set({ pendingFileFocusPath: path });
         },
@@ -2822,6 +2852,18 @@ export const useUIStore = create<UIStore>()(
           set({ activityRenderMode: value });
         },
 
+        setShowLiveActivityPreview: (value) => {
+          set({ showLiveActivityPreview: value });
+        },
+
+        setKeepEarlierReplies: (value) => {
+          set({ keepEarlierReplies: value });
+        },
+
+        setQuestionsInChat: (value) => {
+          set({ questionsInChat: value });
+        },
+
         setShowDeletionDialog: (value) => {
           set({ showDeletionDialog: value });
         },
@@ -2896,6 +2938,10 @@ export const useUIStore = create<UIStore>()(
           const clampedSize = Math.max(50, Math.min(200, size));
           set({ fontSize: clampedSize });
           get().applyTypography();
+        },
+
+        setChatFontSize: (size) => {
+          set({ chatFontSize: Math.max(50, Math.min(200, Math.round(size))) });
         },
 
         setGlobalDraftStarters: (refs) => {
@@ -3287,6 +3333,29 @@ export const useUIStore = create<UIStore>()(
                 ...state.recentEfforts,
                 [key]: [normalizedVariant, ...filtered].slice(0, 5),
               },
+            };
+          });
+        },
+
+        rememberLastUsedEffort: (providerID, modelID, variant) => {
+          // Upstream tolerates untyped callers with `typeof` guards; the action
+          // signature already types both ids, and the anti-slop ratchet counts
+          // those guards as new findings.
+          const provider = providerID.trim();
+          const model = modelID.trim();
+          if (!provider || !model) {
+            return;
+          }
+          const key = `${provider}/${model}`;
+          const normalizedVariant = variant?.trim() || null;
+          set((state) => {
+            if (state.lastUsedEfforts[key] === normalizedVariant) {
+              return state;
+            }
+            const entries = Object.entries(state.lastUsedEfforts).filter(([entryKey]) => entryKey !== key);
+            entries.push([key, normalizedVariant]);
+            return {
+              lastUsedEfforts: Object.fromEntries(entries.slice(-MAX_LAST_USED_EFFORTS)),
             };
           });
         },
@@ -3934,6 +4003,9 @@ export const useUIStore = create<UIStore>()(
           collapsibleThinkingBlocks: state.collapsibleThinkingBlocks,
           expandReasoningWhileStreaming: state.expandReasoningWhileStreaming,
           activityRenderMode: state.activityRenderMode,
+          showLiveActivityPreview: state.showLiveActivityPreview,
+          keepEarlierReplies: state.keepEarlierReplies,
+          questionsInChat: state.questionsInChat,
           showDeletionDialog: state.showDeletionDialog,
           autoDeleteEnabled: state.autoDeleteEnabled,
           autoSaveEnabled: state.autoSaveEnabled,
@@ -3950,6 +4022,7 @@ export const useUIStore = create<UIStore>()(
           autoDeleteLastRunAt: state.autoDeleteLastRunAt,
           messageLimit: state.messageLimit,
           fontSize: state.fontSize,
+          chatFontSize: state.chatFontSize,
           globalDraftStarters: state.globalDraftStarters,
           terminalFontSize: state.terminalFontSize,
           terminalShell: state.terminalShell,
@@ -3971,6 +4044,7 @@ export const useUIStore = create<UIStore>()(
           recentAgents: state.recentAgents,
           favoriteAgents: state.favoriteAgents,
           recentEfforts: state.recentEfforts,
+          lastUsedEfforts: state.lastUsedEfforts,
           diffLayoutPreference: state.diffLayoutPreference,
           diffWrapLines: state.diffWrapLines,
           diffHideWhitespace: state.diffHideWhitespace,
