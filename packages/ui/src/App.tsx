@@ -54,7 +54,7 @@ import { beginLastSessionRestore, type LastSessionRestoreResult } from '@/sync/l
 import { markSessionViewed } from '@/sync/notification-store';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { opencodeClient } from '@/lib/opencode/client';
-import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { getRuntimeKey, isSameRuntimeEndpoint, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useAutoReviewStore } from '@/stores/useAutoReviewStore';
 import { resumeAutoReviewRun } from '@/lib/reviewFlow';
 import { SyncProvider } from '@/sync/sync-context';
@@ -73,9 +73,14 @@ import { preloadFileTypeSprite } from '@/lib/fileTypeIcons';
 import { useI18n } from '@/lib/i18n';
 import { applyMobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import { SyncAppEffects } from '@/apps/AppEffects';
-import { isSameRuntimeEndpoint, resetAppForRuntimeEndpointChange } from '@/apps/runtimeEndpointReset';
+import { resetAppForRuntimeEndpointChange } from '@/apps/runtimeEndpointReset';
 import { useAppFontEffects } from '@/apps/useAppFontEffects';
 import { OpenCodeUpdateToast } from '@/components/update/OpenCodeUpdateToast';
+import { useXuangeneArrivals } from '@/components/xuangene/useXuangeneArrivals';
+import { XuangeneTaskDetailDialog } from '@/components/xuangene/XuangeneTaskDetailDialog';
+import { XuangeneLogDialog } from '@/components/xuangene/XuangeneLogDialog';
+import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
+import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { ProjectConfigErrorToast } from '@/components/projects/ProjectConfigErrorToast';
 import { markStartupTrace, startupTraceEnabled } from '@/lib/startupTrace';
 import { fetchStartupDiagnostics, getInitRecoveryDescriptionKey, type StartupDiagnostics } from '@/lib/startupDiagnostics';
@@ -556,6 +561,21 @@ function App({ apis }: AppProps) {
     return () => window.removeEventListener('openchamber:open-session', handler as EventListener);
   }, []);
 
+  // A workbench notification names a panel, not a session: open the panel and
+  // never a chat.
+  React.useEffect(() => {
+    const handler = (event: Event) => {
+      // SAFETY: the desktop shell owns this event's detail shape.
+      const detail = (event as CustomEvent<{ panelId?: string; directory?: string | null }>).detail;
+      if (detail?.panelId !== XUANGENE_GUEST_ID) return;
+      openXuangenePanel(detail.directory ?? null);
+    };
+    // SAFETY: the shell emits a custom event; the handler is its only reader.
+    window.addEventListener('openchamber:open-guest-panel', handler as EventListener);
+    // SAFETY: same handler reference, so the removal casts nothing new.
+    return () => window.removeEventListener('openchamber:open-guest-panel', handler as EventListener);
+  }, []);
+
   // Host work the desktop shell queued (a confirmed pairing link, a relay host
   // to activate): on mount for links that launched the app, then whenever the
   // shell queues more.
@@ -695,6 +715,7 @@ function App({ apis }: AppProps) {
   useEnterprisePolicySync();
   // Desktop windows on a relay host; the phone has its own handling in MobileApp.
   useRelayLimitToast();
+  useXuangeneArrivals();
   useIntegrationCatalogPrefetch(isInitialized && isConnected, runtimeEndpointEpoch);
   usePwaInstallPrompt();
 
@@ -901,6 +922,8 @@ function App({ apis }: AppProps) {
                   <MainLayout />
                   {isDesktopRuntime ? <AppStartupOverlay ready={bootOutcomeKnown && bootViewIsMain} /> : null}
                   <Toaster />
+                  <XuangeneTaskDetailDialog />
+                  <XuangeneLogDialog />
                   <AppLinkConfirmDialog />
                   <SharedTrustConfirmDialog />
                   <OpenCodeTrustDialog />

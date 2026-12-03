@@ -1479,6 +1479,7 @@ const maybeShowNativeNotification = (rawInput) => {
   const directory = typeof payload.directory === 'string' && payload.directory.trim()
     ? payload.directory.trim()
     : null;
+  const panelId = readTrimmedString(payload.panelId) || null;
   const runtimeKey = readTrimmedString(payload.runtimeKey) || null;
 
   const notificationId = globalThis.crypto.randomUUID();
@@ -1501,7 +1502,11 @@ const maybeShowNativeNotification = (rawInput) => {
 
   notification.on('click', () => {
     focusForegroundWindow();
-    if (sessionId) {
+    if (panelId) {
+      // A workbench notification opens its panel instead of a session; the
+      // sender deliberately leaves sessionId empty.
+      emitToPrimaryWindow('openchamber:open-guest-panel', { panelId, directory });
+    } else if (sessionId) {
       // Name the runtime that owns the session so the receiving window can
       // tell a session of its own instance from one of another, and route
       // cross-instance clicks to the owning instance's window.

@@ -36,6 +36,7 @@ import {
   clampFrameHeight,
   isGuestCommitSha,
   clampPromptRequest,
+  clampSessionPromptRequest,
   clampStartSessionRequest,
   readHostMessage,
   type AttachIssueRequest,
@@ -44,6 +45,8 @@ import {
   type ComposeRequest,
   type PromptRequest,
   type PromptResult,
+  type GuestSessionPromptRequest,
+  type GuestSessionPromptResult,
   type SessionLifecycleEvent,
   type StartSessionRequest,
   type GuestConnection,
@@ -68,6 +71,11 @@ import {
   type GenerateRequest,
   type GenerateResult,
   type LateGenerateResult,
+  type GuestPickDirectoryResult,
+  isPickDirectoryResult,
+  type GuestListModelsResult,
+  isGuestListModelsResult,
+  type GuestTaskDetail,
   isGenerateResult,
   isFileListResult,
   isFileReadResult,
@@ -78,6 +86,7 @@ import {
   isServiceStatusResult,
   isGuestRequestResult,
   isPromptResult,
+  isSessionPromptResult,
   isStartSessionResult,
 } from './contract.ts';
 import { GUEST_SHELL_ID_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX, type GuestRunningShellsSnapshot, type GuestShellOutputResult, type GuestShellStopResult, type GuestShellsScope } from './shells.ts';
@@ -119,6 +128,8 @@ export type HostClient = {
   };
   onReady: (listener: (context: HostReadyContext) => void) => () => void;
   onDirectory: (listener: (directory: string | null) => void) => () => void;
+  /** A host push asking this frame to open one task's handoff. */
+  onOpenTask: (listener: (intent: { taskId: string; directory: string | null }) => void) => () => void;
   onSession: (listener: (session: SessionSnapshot | null) => void) => () => void;
   onSessionLifecycle: (listener: (event: SessionLifecycleEvent) => void) => () => void;
   onConnection: (listener: (connection: GuestConnection) => void) => () => void;
@@ -176,6 +187,28 @@ export type HostClient = {
   /** Open the host's create/add project dialog. Resolves when shown, before user confirmation. */
   openProjectDialog: () => Promise<void>;
   /**
+   * Ask the desktop shell for a folder. `path` is `null` when the user
+   * cancelled. A host without the picker (web, remote, older) rejects
+   * `UNSUPPORTED`.
+   */
+  pickDirectory: () => Promise<GuestPickDirectoryResult>;
+  /**
+   * The models a handoff may start a session with, plus the host's current
+   * default. A host without the picker rejects `UNSUPPORTED`.
+   */
+  listModels: () => Promise<GuestListModelsResult>;
+  /**
+   * Show a task's description at full size in the host's own dialog. A host
+   * without the reader rejects `UNSUPPORTED`.
+   */
+  openTaskDetail: (detail: GuestTaskDetail) => Promise<void>;
+  /**
+   * Show the CLI's daemon log in the host's own window. The host reads and
+   * refreshes it, so the panel can close while the window stays. A host older
+   * than this message drops it and the request times out.
+   */
+  openLogs: () => Promise<void>;
+  /**
    * Show a project file above this page: an image, a video, or an HTML page.
    * `path` is relative to the open project; absolute paths, `..` and drive
    * letters are `BAD_PATH`. The host reads the file itself and closes back to
@@ -191,6 +224,15 @@ export type HostClient = {
   attach: (request: AttachIssueRequest) => Promise<void>;
   startSession: (request: StartSessionRequest) => Promise<StartSessionResult>;
   prompt: (request: PromptRequest) => Promise<PromptResult>;
+  /**
+   * Send one text turn to an existing task session that carries
+   * `openchamber.xuangene.*` metadata, on the connected runtime. Uses that
+   * session's own model, agent and directory; a session with no model is
+   * `NO_MODEL`, one without the marker (or from another runtime) is
+   * `NOT_OWNED`, a missing directory is `LOCATION_MISSING`. Requires the
+   * `prompt` capability.
+   */
+  sessionPrompt: (request: GuestSessionPromptRequest) => Promise<GuestSessionPromptResult>;
   sessionLink: (request: AttachIssueRequest) => Promise<void>;
   close: () => Promise<void>;
   oauthStart: () => Promise<void>;
@@ -330,6 +372,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
 
   const readyListeners = new Set<(context: HostReadyContext) => void>();
   const directoryListeners = new Set<(directory: string | null) => void>();
+  const openTaskListeners = new Set<(intent: { taskId: string; directory: string | null }) => void>();
   const sessionListeners = new Set<(session: SessionSnapshot | null) => void>();
   const lifecycleListeners = new Set<(event: SessionLifecycleEvent) => void>();
   const connectionListeners = new Set<(connection: GuestConnection) => void>();
@@ -428,6 +471,11 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       // The host already let go of it; keep it for the next listener.
       if (lateGenerateListeners.size === 0) unclaimedLateGenerate.push(message.payload);
       else emit(lateGenerateListeners, message.payload);
+      return;
+    }
+
+    if (message.type === 'open-task') {
+      emit(openTaskListeners, message.payload);
       return;
     }
 
@@ -844,6 +892,14 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         directoryListeners.delete(listener);
       };
     },
+    onOpenTask: (listener) => {
+      // No replay: an intent is consumed once, and a late listener must not
+      // reopen a dialog the previous one already handled.
+      openTaskListeners.add(listener);
+      return () => {
+        openTaskListeners.delete(listener);
+      };
+    },
     onSession: (listener) => {
       sessionListeners.add(listener);
       if (lastReady) listener(lastReady.session);
@@ -982,6 +1038,56 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         id: nextId(ids),
       });
     },
+    pickDirectory: () => {
+      if (lastReady?.features?.nativeDirectoryPicker !== true) {
+        return Promise.reject(new HostRequestError('UNSUPPORTED', 'This host cannot pick a directory.'));
+      }
+      return send({
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: OPENCHAMBER_SDK_API_VERSION,
+        type: 'pick-directory',
+        id: nextId(ids),
+      }).then((result) => {
+        if (!isPickDirectoryResult(result)) {
+          throw new HostRequestError('HOST_REJECTED', 'Host did not return a directory.');
+        }
+        return result;
+      });
+    },
+    listModels: () => {
+      if (lastReady?.features?.modelPicker !== true) {
+        return Promise.reject(new HostRequestError('UNSUPPORTED', 'This host cannot list models.'));
+      }
+      return send({
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: OPENCHAMBER_SDK_API_VERSION,
+        type: 'list-models',
+        id: nextId(ids),
+      }).then((result) => {
+        if (!isGuestListModelsResult(result)) {
+          throw new HostRequestError('HOST_REJECTED', 'Host did not return a model list.');
+        }
+        return result;
+      });
+    },
+    openTaskDetail: (detail) => {
+      if (lastReady?.features?.taskDetail !== true) {
+        return Promise.reject(new HostRequestError('UNSUPPORTED', 'This host cannot show a task detail.'));
+      }
+      return request({
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: OPENCHAMBER_SDK_API_VERSION,
+        type: 'open-task-detail',
+        id: nextId(ids),
+        payload: detail,
+      });
+    },
+    openLogs: () => request({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: OPENCHAMBER_SDK_API_VERSION,
+      type: 'open-logs',
+      id: nextId(ids),
+    }),
     openPage: (pageId, intent) => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
@@ -1085,6 +1191,18 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     }).then((result) => {
       if (!isPromptResult(result)) {
         throw new HostRequestError('HOST_REJECTED', 'Host did not return a prompt result.');
+      }
+      return result;
+    }),
+    sessionPrompt: (payload) => send({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: OPENCHAMBER_SDK_API_VERSION,
+      type: 'session-prompt',
+      id: nextId(ids),
+      payload: clampSessionPromptRequest(payload),
+    }).then((result) => {
+      if (!isSessionPromptResult(result)) {
+        throw new HostRequestError('HOST_REJECTED', 'Host did not return a session prompt result.');
       }
       return result;
     }),
@@ -1312,6 +1430,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       pending.clear();
       readyListeners.clear();
       directoryListeners.clear();
+      openTaskListeners.clear();
       sessionListeners.clear();
       lifecycleListeners.clear();
       connectionListeners.clear();

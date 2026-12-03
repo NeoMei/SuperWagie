@@ -26,8 +26,12 @@ import {
   type GenerateRequest,
   type GuestConnection,
   type GuestMessage,
+  type GuestModelOption,
+  type GuestTaskDetail,
   type GuestRequest,
   type GuestSettings,
+  type GuestSessionPromptRequest,
+  type GuestSessionPromptResult,
   type HostMessage,
   type HostReadyContext,
   type HostRequestErrorCode,
@@ -74,6 +78,14 @@ type HostBridgeEffects = {
   /** Open another extension's full page by its guest id. */
   openPage: (pageId: string, intent?: string) => GuestOpenSurfaceResult;
   openProjectDialog: () => GuestOpenSurfaceResult;
+  /** Ask the shell for a folder; `path` is null when the user cancelled. */
+  pickDirectory: () => Promise<{ path: string | null }>;
+  /** The models a handoff may pick, plus the host default. */
+  listModels: () => Promise<{ models: GuestModelOption[]; current: string | null }>;
+  /** Show a task's description in the host's full-size reader. */
+  openTaskDetail: (detail: GuestTaskDetail) => GuestOpenSurfaceResult;
+  /** Show the CLI's daemon log in the host's own window. */
+  openLogs: () => GuestOpenSurfaceResult;
   /** Show a project file above the page; the guest names a project-relative path. */
   previewFile: (path: string) => GuestOpenSurfaceResult;
   openFile: (path: string) => Promise<boolean>;
@@ -88,6 +100,10 @@ type HostBridgeEffects = {
   >;
   prompt: (request: PromptRequest) => Promise<
     | { ok: true; result: PromptResult }
+    | { ok: false; code: HostRequestErrorCode; message: string }
+  >;
+  sessionPrompt: (request: GuestSessionPromptRequest) => Promise<
+    | { ok: true; result: GuestSessionPromptResult }
     | { ok: false; code: HostRequestErrorCode; message: string }
   >;
   sessionLink: (issue: AttachIssueRequest) => Promise<
@@ -133,6 +149,13 @@ export const buildDirectoryMessage = (directory: string | null): HostMessage => 
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'directory',
   payload: { directory },
+});
+
+export const buildOpenTaskMessage = (taskId: string, directory: string | null): HostMessage => ({
+  channel: OPENCHAMBER_SDK_CHANNEL,
+  v: OPENCHAMBER_SDK_API_VERSION,
+  type: 'open-task',
+  payload: { taskId, directory },
 });
 
 export const buildSessionMessage = (session: SessionSnapshot | null): HostMessage => ({
@@ -325,6 +348,18 @@ export const answerGuestMessage = async (
       const opened = effects.openProjectDialog();
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
     }
+    case 'pick-directory':
+      return okResult(message.id, await effects.pickDirectory());
+    case 'list-models':
+      return okResult(message.id, await effects.listModels());
+    case 'open-task-detail': {
+      const opened = effects.openTaskDetail(message.payload);
+      return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
+    }
+    case 'open-logs': {
+      const opened = effects.openLogs();
+      return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
+    }
     case 'open-page': {
       const opened = effects.openPage(message.payload.pageId, message.payload.intent);
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
@@ -371,6 +406,13 @@ export const answerGuestMessage = async (
     }
     case 'prompt': {
       const prompted = await effects.prompt(message.payload);
+      if (!prompted.ok) {
+        return errorResult(message.id, prompted.message, prompted.code);
+      }
+      return okResult(message.id, prompted.result);
+    }
+    case 'session-prompt': {
+      const prompted = await effects.sessionPrompt(message.payload);
       if (!prompted.ok) {
         return errorResult(message.id, prompted.message, prompted.code);
       }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { HostRequestError, OPENCHAMBER_SDK_CHANNEL, type GuestMessage, type GuestStatusControl, type ResolveResultPayload, type StartSessionRequest, type ToastRequest } from '@openchamber/sdk';
+import { HostRequestError, OPENCHAMBER_SDK_CHANNEL, type GuestMessage, type GuestSessionPromptRequest, type GuestStatusControl, type ResolveResultPayload, type StartSessionRequest, type ToastRequest } from '@openchamber/sdk';
 import type { GuestFileProxyResult, GuestFileRequest } from './files.ts';
 import type { GuestGenerateProxyResult } from './generate.ts';
 
@@ -36,6 +36,10 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   openUrl: overrides.openUrl ?? (async () => true),
   openSurface: overrides.openSurface ?? (() => ({ ok: true })),
   openProjectDialog: overrides.openProjectDialog ?? (() => ({ ok: true })),
+  pickDirectory: overrides.pickDirectory ?? (async () => ({ path: null })),
+  listModels: overrides.listModels ?? (async () => ({ models: [], current: null })),
+  openTaskDetail: overrides.openTaskDetail ?? (() => ({ ok: true })),
+  openLogs: overrides.openLogs ?? (() => ({ ok: true })),
   openPage: overrides.openPage ?? (() => ({ ok: true })),
   previewFile: overrides.previewFile ?? (() => ({ ok: true })),
   openFile: overrides.openFile ?? (async () => true),
@@ -45,6 +49,7 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   attach: overrides.attach ?? (() => {}),
   startSession: overrides.startSession ?? (async () => ({ sessionId: 'ses-1', sent: 'skipped' })),
   prompt: overrides.prompt ?? (async () => ({ ok: true, result: { sent: 'skipped' } })),
+  sessionPrompt: overrides.sessionPrompt ?? (async () => ({ ok: true, result: { sent: 'sent' } })),
   sessionLink: overrides.sessionLink ?? (async () => ({ ok: true })),
   close: overrides.close ?? (() => {}),
   oauthStart: overrides.oauthStart ?? (async () => true),
@@ -139,6 +144,34 @@ describe('answerGuestMessage', () => {
     expect(await answerGuestMessage(message, effects({ openProjectDialog: () => { opened++; return { ok: true }; } }))).toMatchObject({ ok: true });
     expect(opened).toBe(1);
     expect(await answerGuestMessage(message, effects({ openProjectDialog: () => ({ ok: false, code: 'UNSUPPORTED', message: 'Unsupported surface.' }) }))).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
+  });
+
+  test('asks the host for a folder and reports a cancelled pick as null', async () => {
+    const message: GuestMessage = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'pick-directory', id: 'picked-1' };
+    const picked = await answerGuestMessage(message, effects({ pickDirectory: async () => ({ path: 'D:\\projects\\demo' }) }));
+    expect(picked).toMatchObject({ ok: true, payload: { path: 'D:\\projects\\demo' } });
+    const cancelled = await answerGuestMessage(message, effects({ pickDirectory: async () => ({ path: null }) }));
+    expect(cancelled).toMatchObject({ ok: true, payload: { path: null } });
+  });
+
+  test('lists the host models with the current selection', async () => {
+    const models = [{ id: 'p/m1', name: 'Model One', providerName: 'P' }];
+    const reply = await answerGuestMessage(
+      { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'list-models', id: 'models-1' },
+      effects({ listModels: async () => ({ models, current: 'p/m1' }) }),
+    );
+    expect(reply).toMatchObject({ ok: true, payload: { models, current: 'p/m1' } });
+  });
+
+  test('forwards the task detail the panel wants shown', async () => {
+    const detail = { taskId: 'tsk_1', title: 'Issue title', body: '# Heading' };
+    let seen: unknown = null;
+    const reply = await answerGuestMessage(
+      { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'open-task-detail', id: 'detail-1', payload: detail },
+      effects({ openTaskDetail: (value) => { seen = value; return { ok: true }; } }),
+    );
+    expect(reply).toMatchObject({ ok: true });
+    expect(seen).toEqual(detail);
   });
 
   test('rejects an unknown surface', async () => {
@@ -406,6 +439,42 @@ describe('answerGuestMessage', () => {
       error: 'Session is busy.',
       code: 'SESSION_BUSY',
     });
+  });
+
+  test('routes a session prompt and keeps its refusal code', async () => {
+    const seen: GuestSessionPromptRequest[] = [];
+    const answered = await answerGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'session-prompt',
+      id: 'oc-15a',
+      payload: { sessionId: 'ses-9', text: 'Rework the header' },
+    }, effects({
+      sessionPrompt: async (request) => {
+        seen.push(request);
+        return { ok: true, result: { sent: 'failed', code: 'LOCATION_MISSING' } };
+      },
+    }));
+    expect(seen).toEqual([{ sessionId: 'ses-9', text: 'Rework the header' }]);
+    expect(answered).toEqual({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-15a',
+      ok: true,
+      payload: { sent: 'failed', code: 'LOCATION_MISSING' },
+    });
+
+    const notGranted = await answerGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'session-prompt',
+      id: 'oc-15b',
+      payload: { sessionId: 'ses-9', text: 'Rework the header' },
+    }, effects({
+      sessionPrompt: async () => ({ ok: false, code: 'NOT_GRANTED', message: 'Not allowed.' }),
+    }));
+    expect(notGranted).toMatchObject({ ok: false, code: 'NOT_GRANTED' });
   });
 
   test('links the current session and rejects a file url', async () => {

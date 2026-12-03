@@ -40,6 +40,7 @@ import {
   answerGuestMessage,
   buildConnectionMessage,
   buildDirectoryMessage,
+  buildOpenTaskMessage,
   buildItemMessage,
   buildReadyMessage,
   buildResolveMessage,
@@ -52,7 +53,7 @@ import {
   toGuestSessionSnapshot,
 } from '@/lib/guests/host-bridge';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
-import { guestMay, isGuestActive } from '@/lib/guests/capabilities';
+import { canAdvertiseDirectoryPicker, guestMay, isGuestActive } from '@/lib/guests/capabilities';
 import { guestFileOperation } from '@/lib/guests/files';
 import { guestGenerate } from '@/lib/guests/generate';
 import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/lib/guests/generate-results';
@@ -66,8 +67,13 @@ import { openGuestWalkthrough, readWalkthroughRepository, supportsGuestWalkthrou
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { sessionEvents } from '@/lib/sessionEvents';
-import { isVSCodeRuntime } from '@/lib/desktop';
+import { canRequestNativeDirectoryAccess, isVSCodeRuntime, requestDirectoryAccess } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { providersWithVisibleModels } from '@/lib/models/visible-models';
+import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
+import { subscribeOpenTaskIntent, takeOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
+import { useXuangeneTaskDetailStore } from '@/lib/guests/xuangene/taskDetailStore';
+import { useXuangeneLogDialogStore } from '@/lib/guests/xuangene/logDialogStore';
 import { registerGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
 import type { GuestBackgroundAction } from '@/lib/guests/run-action';
 import { useGuestFrameUrl } from '@/lib/guests/useGuestFrameUrl';
@@ -86,6 +92,7 @@ import {
 } from '@/lib/guests/oauth';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
 import { linkGuestSession, promptGuestSession, startGuestSession } from '@/lib/guests/start-session';
+import { promptExistingSession } from '@/lib/guests/session-prompt';
 import { useGuestsStore } from '@/lib/guests/store';
 import { useUIStore } from '@/stores/useUIStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -272,6 +279,14 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       && (surface === 'panel' || surface === 'page')) features.resultCards = true;
     if (!headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime()
       && (surface === 'page' || surface === 'panel')) features.projectDialog = true;
+    // The picker acts on this machine, so a remote runtime never advertises it,
+    // and a hidden frame has no dialog to fill.
+    if (canAdvertiseDirectoryPicker(headless, canRequestNativeDirectoryAccess())) features.nativeDirectoryPicker = true;
+    // A hidden frame has no dialog to fill.
+    if (!headless) {
+      features.modelPicker = true;
+      features.taskDetail = true;
+    }
     if (guest?.storageId && globalThis.indexedDB) features.deviceStorage = true;
     if (surface === 'status' && onStatusControls) features.statusControls = true;
     if (!popoverHost && !popover && !headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime()
@@ -588,6 +603,10 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     });
     let stopLateGenerate: (() => void) | null = null;
     const stopLateGenerateListening = () => { stopLateGenerate?.(); stopLateGenerate = null; };
+    // The Xuangene panel claims a queued open-task intent on hello, and then
+    // listens for later clicks until the next document replaces this one.
+    let stopOpenTask: (() => void) | null = null;
+    const stopOpenTaskListening = () => { stopOpenTask?.(); stopOpenTask = null; };
     const runtimeUnsubscribe = subscribeRuntimeEndpointChanged(() => { disposed = true; closeActivePopover('owner'); statusControls.dispose(); clearSubscriptions(); stopOauthPoll(); });
     const requireSessions = () => {
       if (!guestMay(currentGuest(), 'sessions')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
@@ -617,12 +636,26 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       if (message.type === 'hello') {
         frameDocumentRef.current += 1;
         stopLateGenerateListening();
+        stopOpenTaskListening();
         acknowledgeHandshake();
         clearSubscriptions();
         pushHostState();
         connectFileChannel();
         registerResolver();
         sendBackgroundAction();
+        if (!headless && guestIdRef.current === XUANGENE_GUEST_ID && (surface === 'panel' || surface === 'page')) {
+          const deliver = (intent: { taskId: string; directory: string | null }) => {
+            if (ownsFrame() && iframeRef.current === frame) postToGuest(buildOpenTaskMessage(intent.taskId, intent.directory));
+          };
+          stopOpenTask = subscribeOpenTaskIntent(() => {
+            const intent = takeOpenTaskIntent();
+            if (intent) deliver(intent);
+          });
+          // Subscribe first, then drain: a click that landed while this frame
+          // was still loading is claimed here, and only once.
+          const queued = takeOpenTaskIntent();
+          if (queued) deliver(queued);
+        }
         return;
       }
 
@@ -734,6 +767,41 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           sessionEvents.requestDirectoryDialog();
           return { ok: true as const };
         },
+        pickDirectory: async () => {
+          // The shell answers null for a cancelled pick and for every runtime
+          // whose folder would not be the one the task runs on.
+          const picked = await requestDirectoryAccess('');
+          return { path: picked.success ? picked.path ?? null : null };
+        },
+        // Same rule as the composer's picker, from the same helper: a hidden
+        // model is offered nowhere, and a provider with nothing left is gone.
+        listModels: async () => {
+          const { providers, currentProviderId, currentModelId } = useConfigStore.getState();
+          const hidden = useUIStore.getState().hiddenModels;
+          const models = providersWithVisibleModels(providers, hidden).flatMap((provider) => (
+            (provider.models ?? []).map((model) => ({
+              id: `${provider.id}/${model.id}`,
+              name: model.name || model.id,
+              providerName: provider.name || provider.id,
+            }))
+          ));
+          const current = currentProviderId && currentModelId ? `${currentProviderId}/${currentModelId}` : null;
+          return { models, current };
+        },
+        openTaskDetail: (detail) => {
+          if (headless || !ownsFrame()) {
+            return { ok: false as const, code: 'UNSUPPORTED' as const, message: 'This frame cannot show the task detail.' };
+          }
+          useXuangeneTaskDetailStore.getState().open(detail);
+          return { ok: true as const };
+        },
+        openLogs: () => {
+          if (headless || !ownsFrame()) {
+            return { ok: false as const, code: 'UNSUPPORTED' as const, message: 'This frame cannot show the log.' };
+          }
+          useXuangeneLogDialogStore.getState().open();
+          return { ok: true as const };
+        },
         openPage: (pageId, intent) => {
           const page = useGuestsStore.getState().guests.find((entry) => entry.id === pageId && entry.pageEntry && isGuestActive(entry));
           if (!page) return { ok: false as const, code: 'NOT_FOUND' as const, message: 'No extension page with that id.' };
@@ -837,6 +905,36 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           },
           t: translateRef.current,
           });
+        },
+        sessionPrompt: async (request) => {
+          if (!guestMay(guestRef.current, 'prompt')) {
+            return { ok: false as const, code: 'NOT_GRANTED' as const, message: NOT_GRANTED_MESSAGE };
+          }
+          return promptExistingSession(request, {
+            runtimeKey: getRuntimeKey(),
+            getSession: (sessionId) => opencodeClient.getSession(sessionId),
+            // A background delivery must not change what the user sees: no tab
+            // state and no send animation for a session they have not opened.
+            send: (input) => useSessionUIStore.getState().sendMessage(
+              input.text,
+              input.providerID,
+              input.modelID,
+              input.agent,
+              undefined,
+              undefined,
+              undefined,
+              input.variant,
+              'normal',
+              {
+                target: {
+                  runtimeKey: input.runtimeKey,
+                  sessionId: input.sessionId,
+                  directory: input.directory,
+                },
+                background: true,
+              },
+            ),
+          }).then((result) => ({ ok: true as const, result }));
         },
         sessionLink: (issue) => linkGuestSession({
           request: issue,
@@ -1107,6 +1205,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       statusControls.dispose();
       if (statusControlsRef.current === statusControls) statusControlsRef.current = null;
       clearSubscriptions();
+      stopOpenTaskListening();
       stopLateGenerateListening();
       runtimeUnsubscribe();
       window.removeEventListener('message', onMessage);

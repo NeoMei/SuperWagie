@@ -16,3 +16,8 @@ export const guestNeedsApproval = (guest: InstalledGuest): boolean => !isGuestAp
 export const guestMay = (guest: InstalledGuest | null, capability: GuestCapability): boolean => (
   guest !== null && isGuestActive(guest) && hasGuestCapability(guest.capabilities, capability)
 );
+
+/** A hidden frame has no dialog to fill, so it never gets the native picker. */
+export const canAdvertiseDirectoryPicker = (headless: boolean, canRequest: boolean): boolean => (
+  !headless && canRequest
+);

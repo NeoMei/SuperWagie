@@ -108,8 +108,9 @@ export type StartSessionResult = {
   sessionId: null;
   sent: 'skipped';
   directory: string;
-  worktree: GuestWorktree;
-  failure: 'bootstrap-failed' | 'session-create-failed';
+  /** Present only for a worktree that was created before the session failed. */
+  worktree?: GuestWorktree;
+  failure: 'bootstrap-failed' | 'session-create-failed' | 'model-not-applied';
 };
 
 export type PromptRequest = {
@@ -120,6 +121,40 @@ export type PromptRequest = {
 export type PromptResult = {
   sent: StartSessionSent;
 };
+
+export const SESSION_PROMPT_FAILURE_CODES = ['NOT_OWNED', 'NOT_FOUND', 'NO_MODEL', 'LOCATION_MISSING'] as const;
+
+export type SessionPromptFailureCode = (typeof SESSION_PROMPT_FAILURE_CODES)[number];
+
+/**
+ * Send one text turn to an existing task session.
+ *
+ * The host checks two things: the session metadata carries
+ * `openchamber.xuangene.*`, and the request is for the connected runtime —
+ * `runtimeKey` is omitted or equals the host's current one. Every other
+ * session is `NOT_OWNED`; that includes the user's own conversations, which
+ * never carry the marker. The host runs the turn on the session's own model
+ * and directory; this call never picks a model, creates a session, or creates
+ * a directory. A missing directory is `LOCATION_MISSING`; it is not
+ * recreated.
+ */
+export type GuestSessionPromptRequest = {
+  sessionId: string;
+  /** Trimmed and clamped to `GUEST_COMPOSE_TEXT_MAX`; a longer body is cut, not refused. */
+  text: string;
+  runtimeKey?: string;
+};
+
+/**
+ * `failed` names the four refusals a caller can act on: a session without the
+ * `openchamber.xuangene.*` marker (or from another runtime), one the host
+ * cannot read, one with no model recorded, or a directory the engine no longer
+ * knows. Any other send error rejects as a host error instead of becoming a
+ * code.
+ */
+export type GuestSessionPromptResult =
+  | { sent: 'sent' }
+  | { sent: 'failed'; code: SessionPromptFailureCode };
 
 export const SESSION_LIFECYCLE_PHASES = ['started', 'completed', 'failure'] as const;
 
@@ -174,6 +209,28 @@ export type GenerateRequest = {
 
 export type GenerateResult = { text: string };
 
+/** The folder the user picked for a handoff, or `null` when they cancelled. */
+export type GuestPickDirectoryResult = { path: string | null };
+
+/** One model the host may start a session with. */
+export type GuestModelOption = {
+  /** `providerID/modelID`, the same string StartSessionRequest.model takes. */
+  id: string;
+  name: string;
+  providerName: string;
+};
+
+/** The models a handoff may pick, plus the host's current default (`null` when it has none). */
+export type GuestListModelsResult = { models: GuestModelOption[]; current: string | null };
+
+/** One task's detail, for the host's full-size reader. */
+export type GuestTaskDetail = {
+  taskId: string;
+  title: string;
+  /** Markdown. The host renders and sanitizes it; the panel never renders HTML. */
+  body: string;
+};
+
 /**
  * The outcome of a `generate` whose frame was gone when the model answered:
  * the panel closed or its frame reloaded first. `request` is what that frame
@@ -193,13 +250,29 @@ export type HostResultPayload =
   | GuestRequestResult
   | StartSessionResult
   | PromptResult
+  | GuestSessionPromptResult
   | ServiceStatusResult
   | FileReadResult
   | FileWriteResult
   | FileListResult
   | FileStatResult
   | GuestThumbnailResult
-  | GenerateResult;
+  | GenerateResult
+  | GuestPickDirectoryResult
+  | GuestListModelsResult;
+
+export const isPickDirectoryResult = (
+  value: HostResultPayload | undefined,
+): value is GuestPickDirectoryResult => Boolean(
+  value && 'path' in value && (value.path === null || String(value.path) === value.path),
+);
+
+export const isGuestListModelsResult = (
+  value: HostResultPayload | undefined,
+): value is GuestListModelsResult => Boolean(
+  value && 'models' in value && Array.isArray(value.models) && 'current' in value
+    && (value.current === null || String(value.current) === value.current),
+);
 
 export const isStartSessionResult = (
   value: HostResultPayload | undefined,
@@ -208,6 +281,16 @@ export const isStartSessionResult = (
 export const isPromptResult = (
   value: HostResultPayload | undefined,
 ): value is PromptResult => Boolean(value && 'sent' in value && !('sessionId' in value));
+
+const sessionPromptFailureCodeSet: ReadonlySet<string> = new Set(SESSION_PROMPT_FAILURE_CODES);
+
+export const isSessionPromptResult = (
+  value: HostResultPayload | undefined,
+): value is GuestSessionPromptResult => Boolean(
+  value && 'sent' in value && !('sessionId' in value)
+  && (value.sent === 'sent'
+    || (value.sent === 'failed' && 'code' in value && sessionPromptFailureCodeSet.has(String(value.code)))),
+);
 
 export const EMPTY_GUEST_CONNECTION: GuestConnection = {
   connected: false,
@@ -240,6 +323,12 @@ export type HostReadyContext = {
     popovers?: true;
     /** The host keeps `generate` answers that arrive after their frame is gone (`onLateGenerateResult`). */
     lateGenerateResults?: true;
+    /** The host can ask the desktop shell for a folder; absent on web, remote, and older hosts. */
+    nativeDirectoryPicker?: true;
+    /** The host can list the models a handoff may start a session with. */
+    modelPicker?: true;
+    /** The host can show a task's description at full size in its own dialog. */
+    taskDetail?: true;
   };
 };
 
@@ -382,8 +471,25 @@ export type AttachIssueRequest = {
   data?: JsonValue;
 };
 
+/**
+ * Guest-owned session metadata. The host keeps only `openchamber.xuangene.*`,
+ * drops every other key and logs it, so a guest cannot touch host state such as
+ * `openchamber.work`.
+ */
+export type GuestSessionMetadata = {
+  openchamber?: Record<string, JsonValue>;
+};
+
 export type StartSessionRequest = AttachIssueRequest & {
   projectId?: string;
+  /** An explicit directory wins over `projectId`; the host still validates it exists. */
+  directory?: string;
+  /** `providerID/modelID`, like the session snapshot's `model`. */
+  model?: string;
+  agent?: string;
+  variant?: string;
+  /** Sanitized by the host: only `openchamber.xuangene.*` survives. */
+  metadata?: GuestSessionMetadata;
   worktree?: GuestSessionWorktree;
   /** Preserve the current page/chat by default. */
   navigation?: 'preserve' | 'open';
@@ -403,6 +509,8 @@ export const GUEST_ATTACH_DATA_MAX = 16_000;
 export const GUEST_ACCOUNT_MAX = 200;
 export const GUEST_SESSION_MODEL_MAX = 200;
 export const GUEST_SESSION_AGENT_MAX = 80;
+/** `JSON.stringify(metadata).length` ceiling for `StartSessionRequest.metadata`. */
+export const GUEST_SESSION_METADATA_MAX = 2_000;
 export const GUEST_SETTING_VALUE_MAX = 2_000;
 export const GUEST_REQUEST_PATH_MAX = 2_000;
 export const GUEST_REQUEST_BODY_MAX = 64_000;
@@ -557,6 +665,17 @@ export const clampStartSessionRequest = (request: StartSessionRequest): StartSes
   if (request.worktree) {
     next.worktree = request.worktree;
   }
+  const directory = request.directory?.trim().slice(0, GUEST_FILE_PATH_MAX);
+  if (directory) next.directory = directory;
+  const model = request.model?.trim().slice(0, GUEST_SESSION_MODEL_MAX);
+  if (model) next.model = model;
+  const agent = request.agent?.trim().slice(0, GUEST_SESSION_AGENT_MAX);
+  if (agent) next.agent = agent;
+  const variant = request.variant?.trim().slice(0, GUEST_SESSION_AGENT_MAX);
+  if (variant) next.variant = variant;
+  if (request.metadata && JSON.stringify(request.metadata).length <= GUEST_SESSION_METADATA_MAX) {
+    next.metadata = request.metadata;
+  }
   return next;
 };
 
@@ -568,6 +687,17 @@ export const clampPromptRequest = (request: PromptRequest): PromptRequest => {
   if (request.send) {
     next.send = true;
   }
+  return next;
+};
+
+/** Same text limit; ids are trimmed, not cut, and a blank runtime key is dropped. */
+export const clampSessionPromptRequest = (request: GuestSessionPromptRequest): GuestSessionPromptRequest => {
+  const next: GuestSessionPromptRequest = {
+    sessionId: request.sessionId.trim(),
+    text: request.text.trim().slice(0, GUEST_COMPOSE_TEXT_MAX),
+  };
+  const runtimeKey = request.runtimeKey?.trim();
+  if (runtimeKey) next.runtimeKey = runtimeKey;
   return next;
 };
 
@@ -629,6 +759,8 @@ type Envelope = {
 
 export type HostReadyMessage = Envelope & { type: 'ready'; payload: HostReadyContext };
 export type HostDirectoryMessage = Envelope & { type: 'directory'; payload: { directory: string | null } };
+/** Open this task's handoff in a panel that may not be listening yet. */
+export type HostOpenTaskMessage = Envelope & { type: 'open-task'; payload: { taskId: string; directory: string | null } };
 export type HostSessionMessage = Envelope & { type: 'session'; payload: { session: SessionSnapshot | null } };
 export type HostConnectionMessage = Envelope & { type: 'connection'; payload: { connection: GuestConnection } };
 export type HostSettingsMessage = Envelope & { type: 'settings'; payload: { settings: GuestSettings } };
@@ -659,6 +791,7 @@ export type HostMessage =
   | HostShellsMessage
   | HostReadyMessage
   | HostDirectoryMessage
+| HostOpenTaskMessage
   | HostSessionMessage
   | HostConnectionMessage
   | HostSettingsMessage
@@ -683,6 +816,10 @@ export type GuestToastMessage = GuestCall<'toast', ToastRequest>;
 export type GuestOpenUrlMessage = GuestCall<'open-url', { url: string }>;
 export type GuestOpenSurfaceMessage = GuestCall<'open-surface', { surfaceId: string }>;
 export type GuestOpenProjectDialogMessage = GuestCall<'open-project-dialog'>;
+export type GuestPickDirectoryMessage = GuestCall<'pick-directory'>;
+export type GuestListModelsMessage = GuestCall<'list-models'>;
+export type GuestOpenTaskDetailMessage = GuestCall<'open-task-detail', GuestTaskDetail>;
+export type GuestOpenLogsMessage = GuestCall<'open-logs'>;
 export type GuestOpenPageMessage = GuestCall<'open-page', { pageId: string; intent?: string }>;
 export type GuestPreviewFileMessage = GuestCall<'preview-file', { path: string }>;
 type GuestOpenFileMessage = GuestCall<'open-file', { path: string }>;
@@ -692,6 +829,7 @@ export type GuestComposeMessage = GuestCall<'compose', ComposeRequest>;
 export type GuestAttachMessage = GuestCall<'attach', AttachIssueRequest>;
 export type GuestStartSessionMessage = GuestCall<'start-session', StartSessionRequest>;
 export type GuestPromptMessage = GuestCall<'prompt', PromptRequest>;
+export type GuestSessionPromptMessage = GuestCall<'session-prompt', GuestSessionPromptRequest>;
 export type GuestSessionLinkMessage = GuestCall<'session-link', AttachIssueRequest>;
 export type GuestCloseMessage = GuestCall<'close'>;
 export type GuestOauthStartMessage = GuestCall<'oauth-start'>;
@@ -749,6 +887,10 @@ export type GuestMessage =
   | GuestOpenSurfaceMessage
   | GuestOpenPageMessage
   | GuestOpenProjectDialogMessage
+  | GuestPickDirectoryMessage
+  | GuestListModelsMessage
+  | GuestOpenTaskDetailMessage
+  | GuestOpenLogsMessage
   | GuestPreviewFileMessage
   | GuestOpenFileMessage
   | GuestThumbnailFileMessage
@@ -757,6 +899,7 @@ export type GuestMessage =
   | GuestAttachMessage
   | GuestStartSessionMessage
   | GuestPromptMessage
+  | GuestSessionPromptMessage
   | GuestSessionLinkMessage
   | GuestCloseMessage
   | GuestOauthStartMessage
@@ -826,7 +969,7 @@ export const isGenerateResult = (
 const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
   'workspace',
   'shells',
-  'ready', 'directory', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action',
+  'ready', 'directory', 'open-task', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',
   'generate-late',

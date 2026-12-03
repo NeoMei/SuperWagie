@@ -1,0 +1,575 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+
+import type { HostRequestErrorCode, ServiceStatus } from '@openchamber/sdk';
+import type { RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
+import type { GuestRequestProxyResult } from '@/lib/guests/oauth';
+
+import {
+  getXuangeneTasks, resetXuangeneTaskFeed, subscribeXuangeneTasks, takeXuangeneArrivals,
+  takeXuangeneResumeNotices,
+} from './taskFeed';
+
+type StatusAnswer =
+  | { ok: true; result: { status: ServiceStatus } }
+  | { ok: false; code: HostRequestErrorCode; message: string };
+
+type Buckets = { pending?: RawTask[]; running?: RawTask[]; completed?: RawTask[] };
+
+type RawTask = {
+  taskId: string;
+  issueTitle: string;
+  issueNumber?: number;
+  directory: string;
+  createdAt: string;
+  completedAt?: string;
+  sessionId?: string;
+  attempt?: number;
+};
+
+type FakeFeed = {
+  readStatus: () => Promise<StatusAnswer>;
+  readTasks: () => Promise<GuestRequestProxyResult>;
+  schedule: (callback: () => void, delay: number) => () => void;
+  isHidden: () => boolean;
+  onVisible: (listener: () => void) => () => void;
+  runtimeChanges: (listener: (detail: RuntimeEndpointChangedDetail) => void) => () => void;
+  setStatus: (status: ServiceStatus) => void;
+  setTasks: (buckets: Buckets) => void;
+  failTasks: () => void;
+  garbageTasks: () => void;
+  failCli: () => void;
+  setHidden: (hidden: boolean) => void;
+  holdTasks: () => void;
+  releaseTasks: () => void;
+  fireVisible: () => void;
+  fireRuntimeChange: (detail: RuntimeEndpointChangedDetail) => void;
+  taskReads: () => number;
+  delays: () => number[];
+  scheduled: () => number;
+  runNext: () => Promise<void>;
+};
+
+const flush = async (): Promise<void> => {
+  for (let index = 0; index < 12; index += 1) await Promise.resolve();
+};
+
+const rawTask = (taskId: string, overrides: Partial<RawTask> = {}): RawTask => ({
+  taskId,
+  issueTitle: taskId,
+  directory: '/repo',
+  createdAt: '2026-12-02T00:00:00Z',
+  ...overrides,
+});
+
+const envelope = (buckets: Buckets): string => JSON.stringify({
+  ok: true,
+  payload: { daemon: { status: 'online' }, ...buckets },
+});
+
+const switchingFrom = (from: string, to: string): RuntimeEndpointChangedDetail => ({
+  apiBaseUrl: `http://${to}.test`,
+  previousApiBaseUrl: `http://${from}.test`,
+  runtimeKey: `url:${to}.test`,
+  previousRuntimeKey: `url:${from}.test`,
+});
+
+const sameEndpoint = (key: string): RuntimeEndpointChangedDetail => ({
+  apiBaseUrl: `http://${key}.test`,
+  previousApiBaseUrl: `http://${key}.test`,
+  runtimeKey: `url:${key}.test`,
+  previousRuntimeKey: `url:${key}.test`,
+});
+
+const createFakeFeed = (): FakeFeed => {
+  let status: ServiceStatus = 'ready';
+  let tasksBody = envelope({});
+  let answer: 'ok' | 'failed' | 'garbage' | 'cli' = 'ok';
+  let hidden = false;
+  let reads = 0;
+  let nextTimer = 1;
+  let gate: Promise<void> | null = null;
+  let openGate: (() => void) | null = null;
+  const jobs = new Map<number, () => void>();
+  const delays: number[] = [];
+  const visibleListeners = new Set<() => void>();
+  const runtimeListeners = new Set<(detail: RuntimeEndpointChangedDetail) => void>();
+
+  return {
+    readStatus: async (): Promise<StatusAnswer> => ({ ok: true, result: { status } }),
+    readTasks: async (): Promise<GuestRequestProxyResult> => {
+      reads += 1;
+      const held = gate;
+      if (held) await held;
+      if (answer === 'failed') return { ok: false, code: 'HOST_REJECTED', message: 'failed' };
+      if (answer === 'cli') return { ok: true, result: { status: 200, body: JSON.stringify({ ok: false, code: 'cli-failed' }) } };
+      return { ok: true, result: { status: 200, body: answer === 'garbage' ? 'not json' : tasksBody } };
+    },
+    schedule: (callback, delay) => {
+      const id = nextTimer;
+      nextTimer += 1;
+      delays.push(delay);
+      jobs.set(id, callback);
+      return () => {
+        jobs.delete(id);
+      };
+    },
+    isHidden: () => hidden,
+    onVisible: (listener) => {
+      visibleListeners.add(listener);
+      return () => {
+        visibleListeners.delete(listener);
+      };
+    },
+    runtimeChanges: (listener) => {
+      runtimeListeners.add(listener);
+      return () => {
+        runtimeListeners.delete(listener);
+      };
+    },
+    setStatus: (next) => {
+      status = next;
+    },
+    setTasks: (buckets) => {
+      tasksBody = envelope(buckets);
+      answer = 'ok';
+    },
+    failTasks: () => {
+      answer = 'failed';
+    },
+    garbageTasks: () => {
+      answer = 'garbage';
+    },
+    failCli: () => {
+      answer = 'cli';
+    },
+    setHidden: (next) => {
+      hidden = next;
+    },
+    holdTasks: () => {
+      gate = new Promise((resolve) => {
+        openGate = resolve;
+      });
+    },
+    releaseTasks: () => {
+      const open = openGate;
+      openGate = null;
+      gate = null;
+      open?.();
+    },
+    fireVisible: () => {
+      for (const listener of [...visibleListeners]) listener();
+    },
+    fireRuntimeChange: (detail) => {
+      for (const listener of [...runtimeListeners]) listener(detail);
+    },
+    taskReads: () => reads,
+    delays: () => delays,
+    scheduled: () => jobs.size,
+    runNext: async () => {
+      const first = jobs.entries().next();
+      if (first.done) throw new Error('no scheduled tick');
+      const [id, callback] = first.value;
+      jobs.delete(id);
+      callback();
+      await flush();
+    },
+  };
+};
+
+const subscribe = (fake: FakeFeed): (() => void) => (
+  subscribeXuangeneTasks(() => {}, fake)
+);
+
+afterEach(() => {
+  resetXuangeneTaskFeed();
+});
+
+describe('xuangene task feed', () => {
+  test('the first successful read only builds the baseline', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('a'), rawTask('b'), rawTask('c')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
+    expect(getXuangeneTasks().pending).toBe(3);
+    expect(fake.taskReads()).toBe(1);
+    expect(takeXuangeneArrivals()).toEqual([]);
+    unsubscribe();
+  });
+
+  test('a task that appears later is an arrival once', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('a'), rawTask('b'), rawTask('c')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(takeXuangeneArrivals()).toEqual([]);
+
+    fake.setTasks({ pending: [rawTask('a'), rawTask('b'), rawTask('c'), rawTask('d')] });
+    await fake.runNext();
+    expect(takeXuangeneArrivals().map((task) => task.taskId)).toEqual(['d']);
+    expect(takeXuangeneArrivals()).toEqual([]);
+
+    await fake.runNext();
+    expect(takeXuangeneArrivals()).toEqual([]);
+    unsubscribe();
+  });
+
+  test('a failed read keeps the last good pending count', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('a'), rawTask('b'), rawTask('c')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(getXuangeneTasks().pending).toBe(3);
+
+    fake.failTasks();
+    await fake.runNext();
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
+    expect(getXuangeneTasks().pending).toBe(3);
+
+    fake.garbageTasks();
+    await fake.runNext();
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
+    expect(getXuangeneTasks().pending).toBe(3);
+
+    fake.failCli();
+    await fake.runNext();
+    expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'unreachable' });
+    expect(getXuangeneTasks().pending).toBe(3);
+    unsubscribe();
+  });
+
+  test('a not-ready service never requests /tasks', async () => {
+    const fake = createFakeFeed();
+    fake.setStatus('stopped');
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    expect(fake.taskReads()).toBe(0);
+    expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'stopped' });
+
+    fake.setStatus('failed');
+    await fake.runNext();
+    expect(fake.taskReads()).toBe(0);
+    expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'failed' });
+    unsubscribe();
+  });
+
+  test('one task listed in two buckets arrives once', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(takeXuangeneArrivals()).toEqual([]);
+
+    fake.setTasks({ pending: [rawTask('x')], running: [rawTask('x')] });
+    await fake.runNext();
+    expect(takeXuangeneArrivals().map((task) => task.taskId)).toEqual(['x']);
+    unsubscribe();
+  });
+
+  test('an unchanged body keeps the same snapshot object', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('a')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    const first = getXuangeneTasks();
+
+    await fake.runNext();
+    expect(getXuangeneTasks()).toBe(first);
+    unsubscribe();
+  });
+
+  test('a hidden tab polls at 60 seconds and keeps polling', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(fake.delays()).toEqual([30_000]);
+
+    fake.setHidden(true);
+    await fake.runNext();
+    expect(fake.delays()).toEqual([30_000, 60_000]);
+
+    await fake.runNext();
+    expect(fake.delays()).toEqual([30_000, 60_000, 60_000]);
+    unsubscribe();
+  });
+
+  test('the same new task twice in one pending list arrives once', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+    takeXuangeneArrivals();
+
+    fake.setTasks({ pending: [rawTask('x'), rawTask('x')] });
+    await fake.runNext();
+    expect(takeXuangeneArrivals()).toHaveLength(1);
+    unsubscribe();
+  });
+
+  test('two subscribers share one timer and the last one stops it', async () => {
+    const fake = createFakeFeed();
+    const first = subscribeXuangeneTasks(() => {}, fake);
+    const second = subscribeXuangeneTasks(() => {}, fake);
+    await flush();
+    expect(fake.scheduled()).toBe(1);
+
+    first();
+    expect(fake.scheduled()).toBe(1);
+
+    await fake.runNext();
+    expect(fake.scheduled()).toBe(1);
+    second();
+    expect(fake.scheduled()).toBe(0);
+  });
+
+  test('a read that lands after the last unsubscribe neither publishes nor reschedules', async () => {
+    const fake = createFakeFeed();
+    fake.holdTasks();
+    let published = 0;
+    const unsubscribe = subscribeXuangeneTasks(() => { published += 1; }, fake);
+    await flush();
+    expect(fake.scheduled()).toBe(0);
+
+    unsubscribe();
+    fake.releaseTasks();
+    await flush();
+    expect(published).toBe(0);
+    expect(fake.scheduled()).toBe(0);
+  });
+
+  test('the same body after a stopped message goes back to the list', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('a')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
+
+    fake.setStatus('stopped');
+    await fake.runNext();
+    expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'stopped' });
+
+    fake.setStatus('ready');
+    await fake.runNext();
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
+    unsubscribe();
+  });
+
+  test('returning to the foreground refreshes before the hidden delay elapses', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(fake.delays()).toEqual([30_000]);
+
+    fake.setHidden(true);
+    await fake.runNext();
+    expect(fake.delays()).toEqual([30_000, 60_000]);
+    const readsBefore = fake.taskReads();
+
+    fake.setHidden(false);
+    fake.fireVisible();
+    await flush();
+    expect(fake.taskReads()).toBe(readsBefore + 1);
+    expect(fake.delays()).toEqual([30_000, 60_000, 30_000]);
+    unsubscribe();
+  });
+
+  test('a first failed read still shows a line', async () => {
+    const fake = createFakeFeed();
+    fake.failTasks();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'unreachable' });
+    unsubscribe();
+  });
+
+  test('a runtime switch drops the old snapshot and baselines the new runtime', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('old')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(getXuangeneTasks().pending).toBe(1);
+
+    fake.setTasks({ pending: [rawTask('new-one'), rawTask('new-two')] });
+    fake.fireRuntimeChange(switchingFrom('old', 'new'));
+    await flush();
+
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
+    expect(getXuangeneTasks().pending).toBe(2);
+    expect(takeXuangeneArrivals()).toEqual([]);
+    unsubscribe();
+  });
+
+  test('a failed first read after a runtime switch does not keep the old tasks', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('old')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(getXuangeneTasks().pending).toBe(1);
+
+    fake.failTasks();
+    fake.fireRuntimeChange(switchingFrom('old', 'new'));
+    await flush();
+
+    expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'unreachable' });
+    expect(getXuangeneTasks().pending).toBe(0);
+    unsubscribe();
+  });
+
+  test('a same-runtime event keeps the baseline and does not re-read', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('a')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    takeXuangeneArrivals();
+    const reads = fake.taskReads();
+
+    fake.fireRuntimeChange(sameEndpoint('x'));
+    await flush();
+    expect(fake.taskReads()).toBe(reads);
+    expect(getXuangeneTasks().pending).toBe(1);
+
+    fake.setTasks({ pending: [rawTask('a'), rawTask('b')] });
+    await fake.runNext();
+    expect(takeXuangeneArrivals().map((task) => task.taskId)).toEqual(['b']);
+    unsubscribe();
+  });
+
+  test('clearing on a runtime switch notifies the subscribers before the read lands', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('old')] });
+    let notifications = 0;
+    const unsubscribe = subscribeXuangeneTasks(() => { notifications += 1; }, fake);
+    await flush();
+    const before = notifications;
+
+    fake.setTasks({ pending: [rawTask('new')] });
+    fake.holdTasks();
+    fake.fireRuntimeChange(switchingFrom('old', 'new'));
+    await flush();
+
+    expect(notifications).toBe(before + 1);
+    expect(getXuangeneTasks().section).toBe(null);
+    expect(getXuangeneTasks().pending).toBe(0);
+
+    fake.releaseTasks();
+    await flush();
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
+    unsubscribe();
+  });
+
+  test('a listener that unsubscribes during a runtime clear does not leave the feed polling', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('old')] });
+    let armed = false;
+    let unsubscribe: (() => void) | null = null;
+    unsubscribe = subscribeXuangeneTasks(() => {
+      if (!armed) return;
+      armed = false;
+      unsubscribe?.();
+      unsubscribe = null;
+    }, fake);
+    await flush();
+    expect(fake.taskReads()).toBe(1);
+
+    const reads = fake.taskReads();
+    armed = true;
+    fake.fireRuntimeChange(switchingFrom('old', 'new'));
+    await flush();
+
+    expect(fake.taskReads()).toBe(reads);
+    expect(fake.scheduled()).toBe(0);
+  });
+
+  test('a listener that throws does not keep the others from updating', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('a')] });
+    let good = 0;
+    const failures: unknown[][] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      failures.push(args);
+    };
+    try {
+      const unsubscribeBad = subscribeXuangeneTasks(() => { throw new Error('boom'); }, fake);
+      const unsubscribeGood = subscribeXuangeneTasks(() => { good += 1; }, fake);
+      await flush();
+      expect(good).toBe(1);
+      expect(failures).toHaveLength(1);
+      unsubscribeBad();
+      unsubscribeGood();
+    } finally {
+      console.error = original;
+    }
+  });
+});
+
+describe('return-round notices', () => {
+  const previousRound = (attempt: number, sessionId = 'ses_old'): RawTask => (
+    rawTask(`prev-${attempt}`, { issueNumber: 93, attempt, sessionId, completedAt: '2026-12-03T10:00:00Z' })
+  );
+
+  test('a running round that continues the previous session is reported once', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    // One snapshot: the running round and the completed round before it.
+    fake.setTasks({
+      completed: [previousRound(1)],
+      running: [rawTask('r', { issueNumber: 93, attempt: 2, sessionId: 'ses_old' })],
+    });
+    await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([{ taskId: 'r', attempt: 2, kind: 'resumed' }]);
+
+    // The task stays in flight; the same task is never reported again.
+    await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([]);
+    unsubscribe();
+  });
+
+  test('a different session means the round moved to a new one', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({
+      completed: [previousRound(2)],
+      running: [rawTask('r', { issueNumber: 93, attempt: 3, sessionId: 'ses_new' })],
+    });
+    await fake.runNext();
+
+    expect(takeXuangeneResumeNotices()).toEqual([{ taskId: 'r', attempt: 3, kind: 'restarted' }]);
+    unsubscribe();
+  });
+
+  test('without the previous round it stays silent', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({
+      completed: [previousRound(1, 'ses_old')],
+      running: [rawTask('r', { issueNumber: 93, attempt: 3, sessionId: 'ses_new' })],
+    });
+    await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([]);
+
+    // No issue number is not enough to tell two tasks apart.
+    fake.setTasks({ completed: [previousRound(1)], running: [rawTask('x', { attempt: 2 })] });
+    await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([]);
+    unsubscribe();
+  });
+
+  test('a first round is not a return round', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({ completed: [previousRound(1)], running: [rawTask('r', { issueNumber: 93, attempt: 1 })] });
+    await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([]);
+    unsubscribe();
+  });
+});

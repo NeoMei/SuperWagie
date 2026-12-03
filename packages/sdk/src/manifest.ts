@@ -34,9 +34,14 @@ export const GUEST_SURFACE_DOCK_SIZE_DEFAULT = 40;
 export const GUEST_SURFACE_DOCK_SIZE_MIN = 24;
 export const GUEST_SURFACE_DOCK_SIZE_MAX = 480;
 
-/** Sandboxed HTML loaded on demand for background actions and slash commands. */
+/**
+ * Sandboxed HTML for background work. By default the host loads it on demand,
+ * only while an action or slash command is running; `when: "always"` keeps one
+ * headless frame mounted while the extension is enabled.
+ */
 export type BackgroundContribution = {
   entry: string;
+  when?: 'action' | 'always';
 };
 
 export type AttachMode = 'panel' | 'dialog';

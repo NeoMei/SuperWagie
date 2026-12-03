@@ -166,6 +166,14 @@ test('a project still unknown after the sync fails as not found', async () => {
   expect(sync.mock.calls.length).toBe(1);
 });
 
+test('an unparseable model fails before creating a session', async () => {
+  const create = setup();
+  const result = await startGuestSession({ directory: '/project-a', t: (key) => key, assertAuthorized: () => {},
+    request: { providerId: 'xuangene', id: 'tsk_01', title: 'Task', url: 'https://example.com/task', projectId: 'a', model: 'not-a-model' } });
+  expect(create).not.toHaveBeenCalled();
+  expect(result).toEqual({ sessionId: null, sent: 'skipped', directory: '/project-a', failure: 'model-not-applied' });
+});
+
 test('a replaced SDK client cannot publish a late creation even when the runtime key is unchanged', async () => {
   const create = setup();
   let client = createRuntimeOpencodeClient({ baseUrl: 'http://localhost:1' });

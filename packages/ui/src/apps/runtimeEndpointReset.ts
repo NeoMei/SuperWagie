@@ -3,9 +3,10 @@ import { useSpaceArchivesStore } from '@/lib/spaces/space-archives';
 import { resetSpaceModelAccess } from '@/lib/spaces/space-model-access';
 import { resetSpaceCreationRequests } from '@/lib/spaces/space-creation-requests';
 import { useGuestsStore } from '@/lib/guests/store';
+import { clearOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
 import { opencodeClient } from '@/lib/opencode/client';
-import { subscribeRuntimeEndpointChanged, type RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
+import { isSameRuntimeEndpoint, subscribeRuntimeEndpointChanged, type RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
 import { disposeTerminalInputTransport } from '@/lib/terminalApi';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -124,6 +125,9 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   // Guest rail icons are instance-owned. Keep the previous catalog and the
   // new instance mints icon URLs that 404: an invisible, still-clickable slot.
   useGuestsStore.getState().resetForRuntimeSwitch(detail.runtimeKey);
+  // A parked "open this task" belongs to the old machine; if a frame on the new
+  // runtime claims it, it would open a task that does not exist there.
+  clearOpenTaskIntent();
   // Guest OAuth status is answered by the instance too; a stale "connected"
   // would otherwise be pushed to a guest frame on the new instance.
   useGuestOauthStore.getState().resetForRuntimeSwitch();
@@ -150,14 +154,6 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   resetStreamingState();
   // The authenticated root reloads settings after UniHub accepts this runtime.
 };
-
-/**
- * True when the endpoint event only replaced credentials for the runtime that
- * was already active, as the login gate does after a successful sign-in.
- */
-export const isSameRuntimeEndpoint = (detail: RuntimeEndpointChangedDetail): boolean => (
-  detail.runtimeKey === detail.previousRuntimeKey && detail.apiBaseUrl === detail.previousApiBaseUrl
-);
 
 // Web and desktop reset for a change of runtime from the entry point, not from
 // App: the auth and compatibility gates unmount App while they show the login,

@@ -59,6 +59,8 @@ import { isCapacitorApp } from '@/lib/platform';
 import { deriveTimelineActivityItems, matchZoneSessionsForSidebarQuery, pruneSessionTreeForSidebarQuery } from '../recent/activitySections';
 import { resolveSidebarSessionLocations } from '../recent/sessionLocation';
 import { buildSessionSidebarRowModel, timelineProjectContainerKey } from '../sessionSidebarRowModel';
+import { useXuangeneSidebarSection } from '../xuangene/useXuangeneSidebarSection';
+import { xuangeneDirectoryKey } from '../xuangene/xuangeneSidebarModel';
 import { useSidebarGroupStatus } from './useSidebarGroupStatus';
 import { getSessionFolderOwnerKey, getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
 import { SessionRowOrderProvider } from '../sessions/sessionRowOrder';
@@ -161,7 +163,7 @@ type SessionProjectCollectionProps = {
     persistActiveSessionByProject: (value: Map<string, string>) => void;
     projectViewActions: Pick<
       ReturnType<typeof useSessionProjectViewState>['actions'],
-      'getOrderedGroups' | 'setGroupOrderByProject' | 'toggleGroup' | 'toggleProject' | 'setCollapsedActivities' | 'toggleCategory' | 'expandCategory'
+      'getOrderedGroups' | 'setGroupOrderByProject' | 'toggleGroup' | 'toggleProject' | 'setCollapsedActivities' | 'toggleCategory' | 'expandCategory' | 'toggleXuangene' | 'setCollapsedXuangene'
     >;
   };
 };
@@ -173,7 +175,9 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const createFolder = useSessionFoldersStore((state) => state.createFolder);
   const addSessionToFolder = useSessionFoldersStore((state) => state.addSessionToFolder);
   const projectView = view.projectView;
-  const { getOrderedGroups, setGroupOrderByProject, toggleGroup, toggleProject, setCollapsedActivities, toggleCategory, expandCategory } = projectViewActions;
+  const { getOrderedGroups, setGroupOrderByProject, toggleGroup, toggleProject, setCollapsedActivities, toggleCategory, expandCategory, toggleXuangene, setCollapsedXuangene } = projectViewActions;
+  const xuangene = useXuangeneSidebarSection();
+  const xuangeneSeeded = React.useRef(false);
   const collection = useSessionProjectCollection({ knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, isVisible: true });
   const authoritativeProjects = useGlobalSyncStore((state) => state.projects);
   const spaceList = useSidebarSpaces();
@@ -930,7 +934,9 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     hideDirectoryControls: view.hideDirectoryControls,
     sessionBatchSize: singleProjectMode && !view.useGroupedSections ? 20 : undefined,
     runIndex,
-  }), [runIndex, chatGroup, sessionDirectoryGroups, showChatsSection, projectView.collapsedActivities, projectView.collapsedCategories, timelineItems, timelineMode, listSessionGrouping, pinnedItems, workItems, zoneSessionIds, detailedZoneRows, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, projectView.collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, view.useGroupedSections, visibleCountByContainer]);
+    xuangene,
+    collapsedXuangene: projectView.collapsedXuangene,
+  }), [runIndex, chatGroup, sessionDirectoryGroups, showChatsSection, projectView.collapsedActivities, projectView.collapsedCategories, projectView.collapsedXuangene, xuangene, timelineItems, timelineMode, listSessionGrouping, pinnedItems, workItems, zoneSessionIds, detailedZoneRows, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, projectView.collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, view.useGroupedSections, visibleCountByContainer]);
   React.useEffect(() => {
     onSearchMatchCountChange(sidebarRowModel.searchMatchCount);
   }, [onSearchMatchCountChange, sidebarRowModel.searchMatchCount]);
@@ -949,6 +955,20 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       }
     }
   }, [collapsedFolderIds, projectView.collapsedGroups, sidebarRowModel.rows, toggleGroup, view.hasSessionSearchQuery]);
+  // More than five directories open at once would bury the projects below, so
+  // only the newest stays open. Seeded once: an expansion the user makes later
+  // survives every refresh.
+  React.useEffect(() => {
+    if (xuangeneSeeded.current || xuangene?.kind !== 'groups') return;
+    xuangeneSeeded.current = true;
+    const keys = xuangene.groups.flatMap((group) => (
+      group.id === 'pending' || group.directories.length <= 5
+        ? []
+        : group.directories.slice(1).map((directory) => xuangeneDirectoryKey(group.id, directory.directory))
+    ));
+    if (keys.length === 0) return;
+    setCollapsedXuangene((current) => new Set([...current, ...keys]));
+  }, [setCollapsedXuangene, xuangene]);
   const scrollerModel = React.useMemo(() => ({
     rowModel: sidebarRowModel,
     sectionsForRender: orderedSectionsForRender,
@@ -1017,6 +1037,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     setSingleProjectId,
     toggleCategory,
     expandCategory,
+    toggleXuangene,
   }), [
     groupActions,
     scrollerActions.openNewSessionDraft,
@@ -1033,6 +1054,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     setSingleProjectId,
     toggleCategory,
     expandCategory,
+    toggleXuangene,
   ]);
   return <>
     {!view.unreadOpen && <SidebarTerminalActivity />}

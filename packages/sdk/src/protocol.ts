@@ -39,10 +39,12 @@ import {
   GUEST_REQUEST_PATH_MAX,
   GUEST_REQUEST_RESPONSE_MAX,
   GUEST_SESSION_AGENT_MAX,
+  GUEST_SESSION_METADATA_MAX,
   GUEST_SESSION_MODEL_MAX,
   GUEST_SETTING_VALUE_MAX,
   GUEST_TOAST_MAX,
   SESSION_LIFECYCLE_PHASES,
+  SESSION_PROMPT_FAILURE_CODES,
   SETTING_KEY,
   START_SESSION_SENT,
   isGuestFilePath,
@@ -130,7 +132,14 @@ const startSessionResultPayloadSchema = z.union([z.object({
   sessionId: z.string().min(1),
   sent: z.enum(START_SESSION_SENT),
   directory: z.string().optional(), worktree: resultWorktree.optional(), linked: z.boolean().optional(),
-}), z.object({ sessionId: z.null(), sent: z.literal('skipped'), directory: z.string(), worktree: resultWorktree, failure: z.enum(['bootstrap-failed', 'session-create-failed']) })]);
+}), z.object({ sessionId: z.null(), sent: z.literal('skipped'), directory: z.string(), worktree: resultWorktree.optional(), failure: z.enum(['bootstrap-failed', 'session-create-failed', 'model-not-applied']) })]);
+
+// Before `promptResultPayloadSchema`: both carry `sent`, and this schema is the
+// only one that keeps the failure `code`.
+const sessionPromptResultPayloadSchema = z.union([
+  z.object({ sent: z.literal('sent') }),
+  z.object({ sent: z.literal('failed'), code: z.enum(SESSION_PROMPT_FAILURE_CODES) }),
+]);
 
 const promptResultPayloadSchema = z.object({
   sent: z.enum(START_SESSION_SENT),
@@ -186,6 +195,19 @@ const shellStopResultPayloadSchema = z.object({
   stopped: z.literal(true),
 });
 
+const pickDirectoryResultPayloadSchema = z.object({
+  path: z.string().min(1).nullable(),
+});
+
+const listModelsResultPayloadSchema = z.object({
+  models: z.array(z.object({
+    id: z.string().min(1),
+    name: z.string(),
+    providerName: z.string(),
+  })),
+  current: z.string().min(1).nullable(),
+});
+
 const hostResultPayloadSchema = z.union([
   guestStorageResultSchema,
   guestWorkspaceSnapshotSchema,
@@ -193,6 +215,7 @@ const hostResultPayloadSchema = z.union([
   shellStopResultPayloadSchema,
   startSessionResultPayloadSchema,
   requestResultPayloadSchema,
+  sessionPromptResultPayloadSchema,
   promptResultPayloadSchema,
   serviceStatusResultPayloadSchema,
   fileReadResultPayloadSchema,
@@ -201,6 +224,8 @@ const hostResultPayloadSchema = z.union([
   fileStatResultPayloadSchema,
   z.object({ dataUrl: z.string().nullable() }),
   generateResultPayloadSchema,
+  pickDirectoryResultPayloadSchema,
+  listModelsResultPayloadSchema,
 ]);
 
 const attachPayloadSchema = z.object({
@@ -270,6 +295,9 @@ const readyPayloadSchema = z.object({
     resultCards: z.literal(true).optional(),
     popovers: z.literal(true).optional(),
     lateGenerateResults: z.literal(true).optional(),
+    nativeDirectoryPicker: z.literal(true).optional(),
+    modelPicker: z.literal(true).optional(),
+    taskDetail: z.literal(true).optional(),
   }).optional(),
 });
 
@@ -356,6 +384,14 @@ export const hostMessageSchema = z.union([
     ...envelope,
     type: z.literal('directory'),
     payload: z.object({
+      directory: z.string().nullable(),
+    }),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('open-task'),
+    payload: z.object({
+      taskId: z.string().trim().min(1).max(200),
       directory: z.string().nullable(),
     }),
   }),
@@ -524,6 +560,32 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     ...envelope,
+    type: z.literal('pick-directory'),
+    id: z.string().min(1),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('list-models'),
+    id: z.string().min(1),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('open-task-detail'),
+    id: z.string().min(1),
+    payload: z.object({
+      taskId: z.string().trim().min(1).max(200),
+      title: z.string().max(500),
+      // The host trims it again when it stores the detail.
+      body: z.string().max(40_000),
+    }),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('open-logs'),
+    id: z.string().min(1),
+  }),
+  z.object({
+    ...envelope,
     type: z.literal('open-page'),
     id: z.string().min(1),
     payload: z.object({
@@ -584,6 +646,15 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
     payload: attachPayloadSchema.extend({
       worktree: guestSessionWorktreeSchema.optional(),
       projectId: z.string().trim().min(1).max(1024).optional(),
+      directory: z.string().trim().min(1).max(GUEST_FILE_PATH_MAX).optional(),
+      model: z.string().trim().min(1).max(GUEST_SESSION_MODEL_MAX).optional(),
+      agent: z.string().trim().min(1).max(GUEST_SESSION_AGENT_MAX).optional(),
+      variant: z.string().trim().min(1).max(GUEST_SESSION_AGENT_MAX).optional(),
+      // Kept broad so the host can log the keys it drops; only
+      // `openchamber.xuangene.*` reaches a created session.
+      metadata: z.object({ openchamber: z.record(z.string(), z.json()).optional() })
+        .refine((value) => JSON.stringify(value).length <= GUEST_SESSION_METADATA_MAX)
+        .optional(),
       navigation: z.enum(['preserve', 'open']).optional(),
     }),
   }),
@@ -594,6 +665,16 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
     payload: z.object({
       text: z.string().trim().min(1).max(GUEST_COMPOSE_TEXT_MAX),
       send: z.boolean().optional(),
+    }),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('session-prompt'),
+    id: z.string().min(1),
+    payload: z.object({
+      sessionId: z.string().trim().min(1).max(1024),
+      text: z.string().trim().min(1).max(GUEST_COMPOSE_TEXT_MAX),
+      runtimeKey: z.string().trim().min(1).max(GUEST_SESSION_MODEL_MAX).optional(),
     }),
   }),
   z.object({

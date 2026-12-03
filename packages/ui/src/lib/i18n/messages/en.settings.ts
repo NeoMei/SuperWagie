@@ -2117,6 +2117,8 @@ export const settingsDict = {
   'settings.notifications.page.events.errorLabel': 'Agent errors',
   'settings.notifications.page.events.questionAria': 'Agent questions',
   'settings.notifications.page.events.questionLabel': 'Agent questions',
+  'settings.notifications.page.events.taskArrivalAria': 'Xuangene tasks arriving',
+  'settings.notifications.page.events.taskArrivalLabel': 'Xuangene tasks arriving',
   'settings.notifications.page.template.title': 'Notification templates',
   'settings.notifications.page.template.variablesLabel': 'Variables:',
   'settings.notifications.page.template.event.completion': 'completion',

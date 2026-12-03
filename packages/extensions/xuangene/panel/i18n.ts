@@ -5,6 +5,7 @@ const messages = {
 
   'kind.running': { 'zh-CN': '运行中', en: 'Running' },
   'kind.stopped': { 'zh-CN': '已停止', en: 'Stopped' },
+  'kind.installing': { 'zh-CN': '安装中', en: 'Installing' },
   'kind.notInstalled': { 'zh-CN': '未安装', en: 'Not installed' },
   'kind.unresponsive': { 'zh-CN': '无响应', en: 'Unresponsive' },
   'kind.error': { 'zh-CN': '出错', en: 'Error' },
@@ -22,22 +23,19 @@ const messages = {
   'action.stopConfirm': { 'zh-CN': '确认停止？', en: 'Stop anyway?' },
   'action.start': { 'zh-CN': '启动', en: 'Start' },
   'action.logs': { 'zh-CN': '日志', en: 'Log' },
-  'action.logsHide': { 'zh-CN': '收起日志', en: 'Hide log' },
   'action.check': { 'zh-CN': '检查', en: 'Check' },
   'action.checking': { 'zh-CN': '检查中', en: 'Checking' },
   'action.retry': { 'zh-CN': '重试', en: 'Retry' },
   'action.update': { 'zh-CN': '更新到 {version}', en: 'Update to {version}' },
   'action.autostart': { 'zh-CN': '开机自启', en: 'Start at login' },
 
-  'card.noCli': { 'zh-CN': '这台电脑上没有璇玑 CLI', en: 'No Xuangene CLI on this machine' },
+  'card.name': { 'zh-CN': '璇玑 CLI', en: 'Xuangene CLI' },
+  'card.started': { 'zh-CN': '{time} 启动', en: 'Started {time}' },
   'card.probing': { 'zh-CN': '正在检查发布渠道…', en: 'Checking the release channel…' },
   'card.installUnavailable': {
     'zh-CN': '自动安装暂不可用（发布渠道未响应）。请按璇玑官方文档手动安装 CLI，装好后回到本面板；渠道恢复后这里会自动出现安装按钮。',
     en: 'Automatic install is unavailable: the release channel did not answer. Install the CLI manually following the Xuangene documentation, then reopen this panel. The install button returns by itself once the channel is back.',
   },
-  'card.connected': { 'zh-CN': '启动 · 已连接', en: 'started · connected' },
-  'card.installed': { 'zh-CN': '已安装 {version}', en: 'Installed {version}' },
-  'card.runningVersion': { 'zh-CN': '运行 {version}', en: 'Running {version}' },
   'card.using': { 'zh-CN': '当前使用：{path}（{managedBy}）', en: 'In use: {path} ({managedBy})' },
   'card.versionDrift': {
     'zh-CN': '运行的 {running}，磁盘上是 {disk}，重启后生效',
@@ -47,18 +45,17 @@ const messages = {
     'zh-CN': '当前 CLI 是 {binary}，犇马运行在 {host} 下',
     en: 'The CLI is {binary}; the app runs as {host}',
   },
-  'card.stoppedHint': {
-    'zh-CN': '任务不会被接收，工作流会卡在这一步',
-    en: 'Tasks are not accepted; workflows stop at this step',
-  },
   'card.stopWarning': {
     'zh-CN': '停止会中断这台机器上正在运行的任务。',
     en: 'Stopping interrupts tasks running on this machine.',
   },
+  'card.stoppedHint': {
+    'zh-CN': '任务不会被接收，工作流会卡在这一步',
+    en: 'Tasks are not accepted; workflows stop at this step',
+  },
 
   'upd.available': { 'zh-CN': '可更新到 {version}', en: 'Update available: {version}' },
-  'upd.current': { 'zh-CN': '当前 {version}', en: 'Current {version}' },
-  'upd.currentUnknown': { 'zh-CN': '当前版本未知', en: 'Current version unknown' },
+  'upd.latest': { 'zh-CN': '已是最新', en: 'Up to date' },
   'upd.packageHint': {
     'zh-CN': '由系统包管理器维护，请用对应的包管理器升级。',
     en: 'Managed by the system package manager. Upgrade it with that package manager.',
@@ -67,11 +64,7 @@ const messages = {
     'zh-CN': '无法判断安装来源，扩展不会覆盖它。',
     en: 'The install source is unknown; the extension will not overwrite it.',
   },
-  'upd.rowTitle': { 'zh-CN': '版本更新', en: 'Updates' },
-  'upd.rowIdle': { 'zh-CN': '检查是否有新版本', en: 'Check for a new version' },
-  'upd.rowChecking': { 'zh-CN': '正在检查…', en: 'Checking…' },
   'upd.rowFailed': { 'zh-CN': '上次检查没有通过', en: 'The last check failed' },
-  'upd.rowLatest': { 'zh-CN': '已是最新 {version}', en: 'Up to date ({version})' },
 
   'job.done': { 'zh-CN': '安装完成', en: 'Installed' },
   'job.doneNotRunning': { 'zh-CN': '安装完成，daemon 未运行', en: 'Installed, but the daemon is not running' },
@@ -95,12 +88,6 @@ const messages = {
   'job.downloaded': { 'zh-CN': '已下载 {done} / {total}', en: 'Downloaded {done} / {total}' },
   'job.downloadedPartial': { 'zh-CN': '已下载 {done}', en: 'Downloaded {done}' },
 
-  'cfg.title': { 'zh-CN': '开机自启', en: 'Start at login' },
-  'cfg.enabled': { 'zh-CN': '登录系统后自动启动璇玑 daemon', en: 'Starts the Xuangene daemon after you log in' },
-  'cfg.disabled': { 'zh-CN': '登录系统后不会自动启动', en: 'Does not start after you log in' },
-  'cfg.cliUnsupported': { 'zh-CN': '当前 CLI 不支持开机自启', en: 'This CLI cannot start at login' },
-  'cfg.unsupported': { 'zh-CN': '本机没有可用的开机自启机制', en: 'This machine has no way to start at login' },
-  'cfg.unknown': { 'zh-CN': '无法读取当前设置', en: 'Could not read the current setting' },
   'cfg.cliUnsupportedShort': { 'zh-CN': '当前 CLI 不支持', en: 'Unsupported by this CLI' },
   'cfg.unsupportedShort': { 'zh-CN': '本机不支持', en: 'Not supported here' },
   'cfg.unknownShort': { 'zh-CN': '无法读取', en: 'Unknown' },
@@ -120,10 +107,182 @@ const messages = {
   'toast.restartFailed': { 'zh-CN': '重启失败', en: 'Could not restart' },
   'toast.startRequested': { 'zh-CN': '已发起启动', en: 'Start requested' },
   'toast.startFailed': { 'zh-CN': '启动失败', en: 'Could not start' },
-  'toast.noLog': { 'zh-CN': '没有找到 daemon 日志', en: 'No daemon log found' },
   'toast.serviceDown': { 'zh-CN': '本地服务不可用，请稍后重试', en: 'The local service is unavailable. Try again shortly.' },
+  'toast.logFailed': { 'zh-CN': '打不开日志窗口，稍后再试', en: 'Could not open the log window. Try again shortly.' },
   'toast.withDetail': { 'zh-CN': '{message}：{detail}', en: '{message}: {detail}' },
   'toast.checkLog': { 'zh-CN': '{message}，请查看 xuangene 日志', en: '{message}. See the xuangene log' },
+
+  'tasks.todo': { 'zh-CN': '待办', en: 'Todo' },
+  'tasks.running': { 'zh-CN': '运行中', en: 'Running' },
+  'tasks.fromNode': { 'zh-CN': '来自节点 {node}', en: 'From node {node}' },
+  'tasks.lastReply': { 'zh-CN': '最后回传 {ago}', en: 'Last reply {ago}' },
+  'tasks.handoffFailed': { 'zh-CN': '上次接手失败：{reason}', en: 'Previous handoff failed: {reason}' },
+  'tasks.failedTag': { 'zh-CN': '失败', en: 'Failed' },
+  'tasks.preparing': { 'zh-CN': '正在准备…', en: 'Preparing…' },
+  'tasks.unconfirmedSession': { 'zh-CN': '有会话，未确认', en: 'Session, unconfirmed' },
+  'tasks.unconfirmedNone': { 'zh-CN': '未确认', en: 'Unconfirmed' },
+  'tasks.createFailed': { 'zh-CN': '未建出会话', en: 'No session' },
+  'tasks.createFailedReason': {
+    'zh-CN': '建会话失败，也没能放回：{reason}',
+    en: 'Could not create the session, and it could not go back: {reason}',
+  },
+  'tasks.sessionBuilt': {
+    'zh-CN': '会话已建好，绑定回执还没到',
+    en: 'The session is ready; the bind receipt has not arrived.',
+  },
+  'tasks.claimedNoSession': { 'zh-CN': '已认领，没有建出会话', en: 'Claimed, but no session was created.' },
+  'tasks.action.take': { 'zh-CN': '接手', en: 'Take over' },
+  'tasks.action.retryConfirm': { 'zh-CN': '重试确认', en: 'Retry confirm' },
+  'tasks.action.openSession': { 'zh-CN': '打开会话', en: 'Open session' },
+  'tasks.action.open': { 'zh-CN': '打开', en: 'Open' },
+  'tasks.action.returnTodo': { 'zh-CN': '放回待办', en: 'Return to todo' },
+  'tasks.action.retryHandoff': { 'zh-CN': '重新接手', en: 'Try again' },
+  'tasks.offline': {
+    'zh-CN': '本机任务暂时同步不上，先显示上次取到的列表',
+    en: 'Task sync is offline; showing the last list we received.',
+  },
+  'tasks.notBound': {
+    'zh-CN': '这台机器还没绑定璇玑节点',
+    en: 'This machine is not bound to a Xuangene node yet.',
+  },
+  'tasks.notFound': {
+    'zh-CN': '节点已绑定，但服务器上找不到这台机器',
+    en: 'The node is bound, but the server does not list this machine.',
+  },
+  'tasks.unknown': { 'zh-CN': '任务状态未知', en: 'Task status unknown.' },
+  'tasks.errorOld': {
+    'zh-CN': 'xuangene 版本太旧，任务命令用不了，请先升级',
+    en: 'xuangene is too old for task commands; update it first.',
+  },
+  'tasks.errorDaemon': {
+    'zh-CN': 'daemon 还没启动，先启动 daemon 再看任务',
+    en: 'The daemon is not running; start it to see tasks.',
+  },
+  'tasks.errorLoad': {
+    'zh-CN': '任务列表没读到，稍后会自动重试',
+    en: 'Could not read the task list; retrying shortly.',
+  },
+  'tasks.promptMissing': {
+    'zh-CN': '会话已建，但首轮说明没送到；换一个有效目录重试',
+    en: 'The session was created but the first prompt never arrived; retry in an existing directory.',
+  },
+  'tasks.promptMissingTag': { 'zh-CN': '首轮未送达', en: 'Prompt not sent' },
+  'tasks.action.retryDirectory': { 'zh-CN': '换目录重试', en: 'Retry in another directory' },
+  'tasks.openSessionFailed': {
+    'zh-CN': '会话没打开，稍后再试',
+    en: 'The session did not open; try again.',
+  },
+  'tasks.idle': { 'zh-CN': '空闲', en: 'Idle' },
+  'tasks.viewWorkflow': { 'zh-CN': '查看工作流 ↗', en: 'View workflow ↗' },
+  'tasks.copyWorkflowId': { 'zh-CN': '复制工作流 ID', en: 'Copy workflow ID' },
+  'tasks.copiedWorkflowId': { 'zh-CN': '已复制工作流 ID', en: 'Copied workflow ID' },
+  'tasks.copyFailed': { 'zh-CN': '复制失败', en: 'Could not copy' },
+  'tasks.openFailed': { 'zh-CN': '打开失败', en: 'Could not open' },
+  'tasks.takenBy': { 'zh-CN': '{name} 接手', en: 'Taken over by {name}' },
+  'tasks.attempt': { 'zh-CN': '第 {count} 轮', en: 'Round {count}' },
+  'tasks.resumedRound': { 'zh-CN': '第 {count} 轮 · 已续跑', en: 'Round {count} · resumed' },
+  'tasks.reworkReason': { 'zh-CN': '打回原因：{reason}', en: 'Rework reason: {reason}' },
+  'tasks.viewRun': { 'zh-CN': '查看运行 ↗', en: 'View run ↗' },
+  'tasks.stale': { 'zh-CN': '可能已失联', en: 'Possibly disconnected' },
+  'tasks.platformOnline': { 'zh-CN': '平台在线', en: 'Platform online' },
+  'tasks.platformOffline': { 'zh-CN': '平台离线', en: 'Platform offline' },
+  'tasks.syncedAt': { 'zh-CN': '{time}同步', en: 'Synced {time}' },
+  'tasks.fromWorkflow': { 'zh-CN': '来自工作流 {workflow}', en: 'From workflow {workflow}' },
+
+  'time.now': { 'zh-CN': '刚刚', en: 'just now' },
+  'time.minutes': { 'zh-CN': '{n} 分钟前', en: '{n} min ago' },
+  'time.hours': { 'zh-CN': '{n} 小时前', en: '{n} h ago' },
+  'time.yesterday': { 'zh-CN': '昨天 {time}', en: 'Yesterday {time}' },
+  'time.days': { 'zh-CN': '{n} 天前', en: '{n} d ago' },
+
+  'handoff.title': { 'zh-CN': '接手任务', en: 'Take over task' },
+  'handoff.loading': { 'zh-CN': '正在读取任务…', en: 'Loading the task…' },
+  'handoff.loadFailed': {
+    'zh-CN': '任务内容没读到，可以关掉重试。',
+    en: 'Could not load the task. Close this and try again.',
+  },
+  'handoff.contextExpand': { 'zh-CN': '展开全文', en: 'Show full text' },
+  'handoff.detailExpand': { 'zh-CN': '展开', en: 'Expand' },
+  'handoff.attachmentsMore': { 'zh-CN': '还有 {n} 个', en: '{n} more' },
+  'handoff.directory': { 'zh-CN': '运行目录', en: 'Working directory' },
+  'handoff.directoryPick': { 'zh-CN': '从已有项目选择…', en: 'Pick an existing project…' },
+  'handoff.directoryPlaceholder': { 'zh-CN': '输入目录路径', en: 'Type a directory path' },
+  'handoff.browse': { 'zh-CN': '浏览…', en: 'Browse…' },
+  'handoff.directoryMissing': { 'zh-CN': '这个目录不存在了，重新选一个', en: 'That directory is gone; pick another one' },
+  'handoff.promptNotSent': {
+    'zh-CN': '首轮说明没送到，任务稍后会自动回到待办',
+    en: 'The first prompt was not delivered; the task will return to the queue shortly.',
+  },
+  'retry.title': { 'zh-CN': '换目录重试', en: 'Retry in another directory' },
+  'retry.hint': {
+    'zh-CN': '选一个已存在的目录；会在那里新建会话并重发首轮说明。',
+    en: 'Pick an existing directory; a new session is created there and the first prompt is sent again.',
+  },
+  'retry.confirm': { 'zh-CN': '重试', en: 'Retry' },
+  'retry.ok': { 'zh-CN': '已换到新目录并重新绑定', en: 'Switched to the new directory' },
+  'retry.failed': { 'zh-CN': '换目录失败，稍后再试', en: 'Could not retry in another directory; try again.' },
+  'handoff.directoryUsed': { 'zh-CN': '{path}（上次用过）', en: '{path} (used last time)' },
+  'handoff.projectsEmpty': {
+    'zh-CN': '这台机器还没有已注册项目，直接填路径',
+    en: 'No projects on this machine yet; type a path instead',
+  },
+  'handoff.projectsError': {
+    'zh-CN': '项目列表读取失败，直接填路径也能接手',
+    en: 'Could not read the project list; typing a path still works',
+  },
+  'handoff.model': { 'zh-CN': '模型', en: 'Model' },
+  'handoff.modelDefault': { 'zh-CN': '沿用当前默认模型', en: 'Current default model' },
+  'handoff.modelHint': {
+    'zh-CN': '建完会话后仍可在会话里改。',
+    en: 'You can change it in the session afterwards.',
+  },
+  'handoff.failureCreate': {
+    'zh-CN': '没能在这个目录建出会话。重试，或换一个目录',
+    en: 'Could not create a session in this directory. Try again, or pick another one.',
+  },
+  'handoff.failureModel': {
+    'zh-CN': '模型未能生效，已取消接手，请重选模型重试',
+    en: 'The model did not apply; the handoff was cancelled. Pick a model and try again.',
+  },
+  'handoff.failureBind': {
+    'zh-CN': '会话已建好，但绑定回执没有收到，可以重试确认',
+    en: 'The session is ready, but the bind receipt did not arrive. Retry the confirmation.',
+  },
+  'handoff.cancel': { 'zh-CN': '取消', en: 'Cancel' },
+  'handoff.confirm': { 'zh-CN': '确定', en: 'Confirm' },
+  'handoff.retry': { 'zh-CN': '重试', en: 'Retry' },
+  'handoff.step.claim': { 'zh-CN': '认领', en: 'Claim' },
+  'handoff.step.session': { 'zh-CN': '建会话', en: 'Create session' },
+  'handoff.step.bind': { 'zh-CN': '绑定', en: 'Bind' },
+  'handoff.conflictRunning': {
+    'zh-CN': '这个任务已经有会话了，去「运行中」打开',
+    en: 'This task already has a session; open it from Running.',
+  },
+  'handoff.conflictUnknown': { 'zh-CN': '这个任务已被接手', en: 'This task was taken over' },
+  'handoff.conflictCompleted': { 'zh-CN': '这个任务已经完成了，不能再接手', en: 'This task is already completed.' },
+  'handoff.conflictStopped': {
+    'zh-CN': '工作流已停止，这个任务不用再接手了',
+    en: 'The workflow was stopped; there is nothing left to take over.',
+  },
+  'handoff.conflictStale': { 'zh-CN': '任务状态刚刚变了，刷新一下再试', en: 'The task just changed; refresh and try again.' },
+  'handoff.taskGone': {
+    'zh-CN': '这个任务已经不在当前机器上了，刷新一下',
+    en: 'This task is no longer on this machine; refresh.',
+  },
+  'handoff.daemonDown': { 'zh-CN': '本机 daemon 还没启动，先启动 daemon', en: 'The local daemon is not running; start it first.' },
+  'handoff.cliTooOld': { 'zh-CN': 'xuangene 版本太旧，先升级', en: 'xuangene is too old; update it first.' },
+  'handoff.claimFailed': { 'zh-CN': '认领失败，稍后再试', en: 'Could not claim it; try again.' },
+  'handoff.submitFailed': {
+    'zh-CN': '提交时出错了，可以重试或取消。',
+    en: 'Something failed while submitting; retry or cancel.',
+  },
+  'handoff.createReleased': { 'zh-CN': '任务已放回待办。', en: 'The task went back to the queue.' },
+  'handoff.createHeld': { 'zh-CN': '任务仍由本机持有。', en: 'This machine still holds the task.' },
+  'handoff.done': { 'zh-CN': '已接手', en: 'Taken over' },
+  'handoff.retryOk': { 'zh-CN': '绑定已确认', en: 'Bind confirmed' },
+  'handoff.retryFailed': { 'zh-CN': '确认失败，稍后再试', en: 'Could not confirm the bind; try again.' },
+  'tasks.action.returned': { 'zh-CN': '已放回待办', en: 'Returned to the queue' },
+  'tasks.action.returnFailed': { 'zh-CN': '放回失败，稍后再试', en: 'Could not return it; try again.' },
 
   'err.cli-not-installed': { 'zh-CN': '未检测到璇玑 CLI。', en: 'No Xuangene CLI detected.' },
   'err.release-inconsistent': {
@@ -208,6 +367,15 @@ const messages = {
 } as const;
 
 export type MessageKey = keyof typeof messages;
+
+/**
+ * Two complete messages, each written for its own locale: the English ones end
+ * in `.`, the Chinese ones do not. Joining with a bare space reads as one
+ * run-on sentence in Chinese, so supply the missing full stop.
+ */
+export const joinSentences = (first: string, second: string): string => (
+  /[.!?。！？]$/.test(first) ? `${first} ${second}` : `${first}。${second}`
+);
 
 /**
  * Notes say "a second thing is also true". One of them is the whole message

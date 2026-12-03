@@ -273,6 +273,7 @@ const notifyWithDesktop = async (payload?: NotificationPayload): Promise<boolean
         tag: payload?.tag,
         kind: payload?.kind,
         sessionId: payload?.sessionId,
+        panelId: payload?.panelId,
         directory: payload?.directory,
         runtimeKey: payload?.runtimeKey,
         requireHidden: payload?.requireHidden,

@@ -5,6 +5,7 @@
 - `registry.json` is the app-owned allowlist. IDs use the reserved `openchamber-builtin-` prefix and remain stable across releases.
 - Each package uses the ordinary SDK manifest and public SDK APIs. Built-in status does not expose private stores, credentials, or native bridges to its iframe.
 - `scripts/build-builtin-extensions.mjs` copies only declared files, bundles declared entries, stamps the app version, and validates the staged output before replacing the previous complete bundle. Browser output is a self-contained IIFE. Node service output is ESM.
+- `contributes.background.when` is author-side: `"always"` asks the host to keep one headless frame mounted while the extension is enabled. Omit it and the entry loads only for an action or slash command — the default `action`, which is what every built-in and existing package declares.
 - Panel translations live with the package and use `HostReadyContext.locale`. They cannot consume the host React i18n context across the iframe boundary. Cover the two supported host languages, English and Simplified Chinese. Repeated ready messages update copy without remounting the iframe or discarding user input. Host navigation and action labels for these app-owned packages use the host dictionary; external extension metadata stays unchanged.
 - `packages/web/server/built-in-extensions/` is generated app code, not user data. Web builds, web prepack and root postinstall prepare it. Packaged Electron keeps it in `app.asar.unpacked/node_modules/@openchamber/web/server/built-in-extensions` and supplies that physical root to the in-process backend.
 
@@ -63,6 +64,33 @@ everything it reads is the CLI's own JSON output (`daemon status --output json`,
 `RELEASE_BASE` at a local fixture and reverting afterwards, without committing
 it. There is no environment variable and no test-only entry point: the channel
 has exactly one source.
+
+The extension also runs an always-on background entry (`when: "always"`), so a
+reworked task can continue without the panel being open. While the app is open,
+one silent poll of the local task list runs every 30 seconds; only a pending task
+on a later round (`attempt > 1`) that carries a `resumeSessionId` is claimed, and
+that session gets the rework prompt. A session that cannot continue
+(`NOT_FOUND` / `NOT_OWNED` / `LOCATION_MISSING`) is replaced in the task's own
+directory and the new session is bound. Claim 404/409 and every other failure
+stop that task for the current listing: there is no local retry counter, and the
+platform's TTL recycle is the only retry. `promptDispatched` records delivery,
+not that the agent started. A prompt delivered just before a failed bind can be
+delivered once more after the TTL recycle; without a platform delivery id that
+is the accepted cost of retrying.
+
+In a recorded live run the claim landed 3–14 seconds after the task appeared,
+usually before the UI's 30-second poll could see the pending row, which is why
+the UI explains a return round from one snapshot instead of remembering a
+pending frame. The platform also gives every round a new task id under the same
+issue, and `reworkReason` can be absent rather than empty; both are normal
+shapes, not missing data.
+
+Outside the CLI, the panel keeps only task handoff failure reasons. They live in
+the guest's device storage, keyed `fail:<taskId>`, because that store survives a
+panel reload and belongs to the panel; the extension service never reads or
+writes them (the host strips `OPENCHAMBER_DATA_DIR` from a service's
+environment, so it cannot own a state file). A host without device storage
+keeps them in memory for that panel session.
 
 The daemon probe
 does not read `HOME` and ignores `XUANGENE_DAEMON_PORT` outside a task-identity

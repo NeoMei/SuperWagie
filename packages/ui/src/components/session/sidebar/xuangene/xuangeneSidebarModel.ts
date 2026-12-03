@@ -1,0 +1,273 @@
+// The Xuangene sidebar group reads the extension's own task list and shows it
+// as 璇玑 → 待办 / 运行中 / 已完成 → directory → task. Everything here is pure so
+// the grouping rules are testable without a host.
+import { z } from 'zod';
+
+import type { I18nContextValue } from '@/lib/i18n/react-context';
+
+export const XUANGENE_GUEST_ID = 'openchamber-builtin-xuangene';
+
+export type XgSidebarTask = {
+  taskId: string;
+  title: string;
+  /** The platform's issue number, as text; a rework round matches on it. */
+  issueNumber: string | null;
+  sessionId: string | null;
+  directory: string | null;
+  /** ISO timestamp of the activity this row shows: created, claimed or completed. */
+  time: string | null;
+  /** The platform's task status; `stopped` is what a finished row can say more about. */
+  status: string | null;
+  /** The round this task is on; every bucket has it. */
+  attempt: number | null;
+};
+
+export type XgSidebarGroupId = 'pending' | 'running' | 'completed';
+
+/** The same "just now / 3m ago" wording the sidebar rows and the arrival card use. */
+export const xuangeneTimeLabel = (iso: string | null, t: I18nContextValue['t']): string => {
+  const at = iso ? Date.parse(iso) : Number.NaN;
+  if (!Number.isFinite(at)) return '';
+  const minutes = Math.floor((Date.now() - at) / 60_000);
+  if (minutes < 1) return t('sessions.sidebar.xuangene.justNow');
+  if (minutes < 60) return t('sessions.sidebar.xuangene.minutesAgo', { count: minutes });
+  if (minutes < 1_440) return t('sessions.sidebar.xuangene.hoursAgo', { count: Math.floor(minutes / 60) });
+  return t('sessions.sidebar.xuangene.daysAgo', { count: Math.floor(minutes / 1_440) });
+};
+
+/**
+ * The right edge of a row: the live badge while running, otherwise when it last
+ * moved. Only a finished row that stopped says so; the other two buckets keep
+ * their time alone.
+ */
+export const xuangeneTaskMeta = (
+  task: XgSidebarTask,
+  groupId: XgSidebarGroupId,
+  t: I18nContextValue['t'],
+): string => {
+  if (groupId === 'running') return t('sessions.sidebar.xuangene.runningBadge');
+  const ago = xuangeneTimeLabel(task.time, t);
+  if (groupId === 'completed' && task.status === 'stopped') {
+    return ago
+      ? t('sessions.sidebar.xuangene.stoppedAt', { time: ago })
+      : t('sessions.sidebar.xuangene.stoppedStatus');
+  }
+  return ago;
+};
+
+/** The menu keeps to what cannot break a task: opening and copying. */
+export type XuangeneTaskMenuEntry = {
+  id: 'open' | 'copy-session' | 'copy-task';
+  disabled: boolean;
+};
+
+export const xuangeneTaskMenuEntries = (task: XgSidebarTask): XuangeneTaskMenuEntry[] => {
+  const entries: XuangeneTaskMenuEntry[] = [{ id: 'open', disabled: task.sessionId === null }];
+  if (task.sessionId !== null) entries.push({ id: 'copy-session', disabled: false });
+  entries.push({ id: 'copy-task', disabled: false });
+  return entries;
+};
+
+export type XgSidebarDirectory = { directory: string; tasks: XgSidebarTask[] };
+
+export type XgSidebarGroup = {
+  id: XgSidebarGroupId;
+  count: number;
+  /** Only 待办 rows sit here; the other two groups are listed by directory. */
+  tasks: XgSidebarTask[];
+  directories: XgSidebarDirectory[];
+};
+
+export type XgSidebarMessageId = 'stopped' | 'failed' | 'unbound' | 'unreachable' | 'empty';
+
+export const XG_MESSAGE_KEY = {
+  stopped: 'sessions.sidebar.xuangene.stopped',
+  failed: 'sessions.sidebar.xuangene.failed',
+  unbound: 'sessions.sidebar.xuangene.unbound',
+  unreachable: 'sessions.sidebar.xuangene.unreachable',
+  empty: 'sessions.sidebar.xuangene.empty',
+} as const;
+
+export type XgSidebarSection =
+  | { kind: 'groups'; total: number; groups: XgSidebarGroup[] }
+  | { kind: 'message'; total: 0; messageId: XgSidebarMessageId };
+
+export type XgServiceState = 'stopped' | 'starting' | 'ready' | 'failed' | null;
+
+/**
+ * What one poll tick may do. A runtime that is not ready gets a line, never a
+ * `/tasks` request: that would fail every 30 seconds and fill the console.
+ */
+export const xuangeneTickPlan = (service: XgServiceState): (
+  | { readTasks: true; messageId: null }
+  | { readTasks: false; messageId: XgSidebarMessageId }
+) => (
+  service === 'ready'
+    ? { readTasks: true, messageId: null }
+    : { readTasks: false, messageId: service === 'failed' ? 'failed' : 'stopped' }
+);
+
+export const XG_GROUP_LABEL_KEY = {
+  pending: 'sessions.sidebar.xuangene.pending',
+  running: 'sessions.sidebar.xuangene.running',
+  completed: 'sessions.sidebar.xuangene.completed',
+} as const;
+
+/** One key per directory node; the collapse store keeps this key. */
+export const xuangeneDirectoryKey = (groupId: XgSidebarGroupId, directory: string): string => (
+  `xuangene:dir:${groupId}:${directory.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()}`
+);
+
+export const xuangeneGroupKey = (groupId: XgSidebarGroupId): string => `xuangene:group:${groupId}`;
+
+export const XUANGENE_HEADER_KEY = 'xuangene:header';
+
+// The service forwards the CLI's JSON untouched, so the shape is parsed here
+// once and every row below works on a typed task.
+const taskSchema = z.object({
+  taskId: z.string(),
+  issueTitle: z.string().nullish(),
+  issueNumber: z.union([z.number(), z.string()]).nullish(),
+  status: z.string().nullish(),
+  attempt: z.number().nullish(),
+  sessionId: z.string().nullish(),
+  directory: z.string().nullish(),
+  createdAt: z.string().nullish(),
+  claimedAt: z.string().nullish(),
+  lastAgentCommentAt: z.string().nullish(),
+  completedAt: z.string().nullish(),
+}).passthrough();
+type RawTask = z.infer<typeof taskSchema>;
+
+const bucketSchema = z.array(taskSchema).optional();
+
+const successSchema = z.object({
+  ok: z.literal(true),
+  payload: z.object({
+    daemon: z.object({ status: z.string().nullish() }).passthrough().optional(),
+    pending: bucketSchema,
+    claimed: bucketSchema,
+    running: bucketSchema,
+    completed: bucketSchema,
+  }).passthrough(),
+}).passthrough();
+
+const failureSchema = z.object({ ok: z.literal(false), code: z.string().optional() }).passthrough();
+
+const text = (value: string | null | undefined): string | null => (value && value.trim() !== '' ? value : null);
+
+const timeOf = (value: string | null): number => {
+  const at = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
+};
+
+const newestFirst = (tasks: XgSidebarTask[]): XgSidebarTask[] => [...tasks].sort((left, right) => {
+  const diff = timeOf(right.time) - timeOf(left.time);
+  return Number.isFinite(diff) ? diff : 0;
+});
+
+const toTask = (row: RawTask, groupId: XgSidebarGroupId): XgSidebarTask => {
+  const issueNumber = row.issueNumber === null || row.issueNumber === undefined ? null : String(row.issueNumber);
+  const time = groupId === 'completed'
+    ? text(row.completedAt) ?? text(row.createdAt)
+    : groupId === 'running'
+      ? text(row.claimedAt) ?? text(row.lastAgentCommentAt) ?? text(row.createdAt)
+      : text(row.createdAt);
+  const issueTitle = text(row.issueTitle);
+  const title = issueTitle ?? (issueNumber ? `#${issueNumber}` : row.taskId);
+  return {
+    taskId: row.taskId,
+    // Same composition as the panel's taskRowTitle: two rows with one title are
+    // indistinguishable, so the issue number leads whenever there is one; a
+    // task without a title keeps the number alone.
+    title: issueNumber && issueTitle ? `#${issueNumber} ${issueTitle}` : title,
+    issueNumber,
+    sessionId: text(row.sessionId),
+    directory: text(row.directory),
+    time,
+    status: text(row.status),
+    attempt: row.attempt ?? null,
+  };
+};
+
+const tasksOf = (rows: RawTask[] | undefined, groupId: XgSidebarGroupId): XgSidebarTask[] => (
+  newestFirst((rows ?? [])
+    .filter((row) => row.taskId.trim() !== '')
+    .map((row) => toTask(row, groupId)))
+);
+
+/** Directories keep the order of their most recent task. */
+const byDirectory = (tasks: XgSidebarTask[]): XgSidebarDirectory[] => {
+  const groups = new Map<string, XgSidebarDirectory>();
+  for (const task of tasks) {
+    const directory = task.directory ?? '';
+    const group = groups.get(directory);
+    if (group) group.tasks.push(task);
+    else groups.set(directory, { directory, tasks: [task] });
+  }
+  return [...groups.values()];
+};
+
+const message = (messageId: XgSidebarMessageId): XgSidebarSection => ({ kind: 'message', total: 0, messageId });
+
+/**
+ * `/tasks` answers `{ ok: true, payload: { daemon, pending, claimed, running,
+ * completed } }`, or `{ ok: false, code }` when the CLI could not run. A
+ * malformed answer is null, so the caller can keep its previous snapshot.
+ */
+export const parseXuangeneTasks = (body: string | null): XgSidebarSection | null => {
+  if (!body) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  const failure = failureSchema.safeParse(parsed);
+  if (failure.success) {
+    return message(failure.data.code === 'daemon-unavailable' ? 'unbound' : 'unreachable');
+  }
+  const success = successSchema.safeParse(parsed);
+  if (!success.success) return null;
+  const payload = success.data.payload;
+  // A claimed task has a session but not its bind receipt yet; it is still work
+  // in flight, and rows without a session open the panel instead.
+  const claimed = tasksOf(payload.claimed, 'running');
+  const running = newestFirst([...claimed, ...tasksOf(payload.running, 'running')]);
+  // The CLI can list the same task in both buckets for a moment; the running
+  // copy is the current truth, so the waiting row must not also appear.
+  const inFlight = new Set(running.map((task) => task.taskId));
+  const pending = tasksOf(payload.pending, 'pending').filter((task) => !inFlight.has(task.taskId));
+  const completed = tasksOf(payload.completed, 'completed');
+  const total = pending.length + running.length + completed.length;
+  if (total === 0) {
+    return message(payload.daemon?.status === 'unbound' ? 'unbound' : 'empty');
+  }
+  return {
+    kind: 'groups',
+    total,
+    groups: [
+      { id: 'pending', count: pending.length, tasks: pending, directories: [] },
+      { id: 'running', count: running.length, tasks: [], directories: byDirectory(running) },
+      { id: 'completed', count: completed.length, tasks: [], directories: byDirectory(completed) },
+    ],
+  };
+};
+
+/** The ids of the tasks waiting for a run, in the order they were listed. */
+export const pendingTaskIds = (tasks: XgSidebarTask[]): string[] => tasks.map((task) => task.taskId);
+
+/** The tasks the caller has not listed before, in the order they were listed. */
+export const newArrivals = (seen: ReadonlySet<string>, tasks: XgSidebarTask[]): XgSidebarTask[] => (
+  tasks.filter((task) => !seen.has(task.taskId))
+);
+
+/**
+ * Only a waiting task can be picked up, and only when the panel has a
+ * directory to open on: a pending row has none of its own.
+ */
+export const xuangeneTaskClaimable = (
+  groupId: XgSidebarGroupId,
+  directory: string | null,
+  effectiveDirectory: string | undefined,
+): boolean => groupId === 'pending' && Boolean(directory || effectiveDirectory);

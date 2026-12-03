@@ -7,6 +7,7 @@
     "apiVersion": 1,
     "engines": { "openchamber": ">=2.5.0" },
     "contributes": {
+      "capabilities": ["sessions", "prompt"],
       "panel": {
         "id": "openchamber-builtin-xuangene",
         "name": "璇玑工作台",
@@ -17,6 +18,10 @@
         "runtime": "host",
         "entry": "service/main.mjs",
         "permissions": { "exec": ["xuangene", "dpkg", "rpm"] }
+      },
+      "background": {
+        "entry": "background/index.html",
+        "when": "always"
       }
     }
   }

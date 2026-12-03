@@ -440,6 +440,32 @@ describe('connectHost', () => {
     host.dispose();
   });
 
+  test('delivers an open-task push once and never replays it', () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    guest.dispatch(new MessageEvent('message', { data: ready }));
+
+    const seen: Array<{ taskId: string; directory: string | null }> = [];
+    host.onOpenTask((intent) => seen.push(intent));
+    guest.dispatch(new MessageEvent('message', {
+      data: {
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: OPENCHAMBER_SDK_API_VERSION,
+        type: 'open-task',
+        payload: { taskId: 'tsk_1', directory: '/repo' },
+      },
+    }));
+    expect(seen).toEqual([{ taskId: 'tsk_1', directory: '/repo' }]);
+
+    let late = 0;
+    host.onOpenTask(() => { late += 1; });
+    expect(late).toBe(0);
+    host.dispose();
+  });
+
   test('keeps lastReady current after a directory and session push', () => {
     const parent = createFrame();
     const guest = createFrame();
@@ -598,6 +624,56 @@ describe('connectHost', () => {
     expect('payload' in posted).toBe(false);
     guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: posted.id, ok: true } }));
     await expect(opening).resolves.toBeUndefined();
+    host.dispose();
+  });
+
+  test('shows a task detail only when the host advertises the reader', async () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    const detail = { taskId: 'tsk_1', title: 'Issue', body: '# Heading' };
+    await expect(host.openTaskDetail(detail)).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    guest.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, features: { taskDetail: true } } } }));
+    const opening = host.openTaskDetail(detail);
+    const posted = parent.posted[1];
+    if (posted?.type !== 'open-task-detail') throw new Error('expected open-task-detail');
+    expect(posted.payload).toEqual(detail);
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: posted.id, ok: true } }));
+    await expect(opening).resolves.toBeUndefined();
+    host.dispose();
+  });
+
+  test('asks for a folder only when the host advertises the picker', async () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    await expect(host.pickDirectory()).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    guest.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, features: { nativeDirectoryPicker: true } } } }));
+    const picking = host.pickDirectory();
+    const posted = parent.posted[1];
+    if (posted?.type !== 'pick-directory') throw new Error('expected pick-directory request');
+    expect('payload' in posted).toBe(false);
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: posted.id, ok: true, payload: { path: 'D:\\picked' } } }));
+    await expect(picking).resolves.toEqual({ path: 'D:\\picked' });
+    host.dispose();
+  });
+
+  test('lists models only when the host advertises the picker', async () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    await expect(host.listModels()).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    guest.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, features: { modelPicker: true } } } }));
+    const listing = host.listModels();
+    const posted = parent.posted[1];
+    if (posted?.type !== 'list-models') throw new Error('expected list-models request');
+    expect('payload' in posted).toBe(false);
+    const models = [{ id: 'p/m1', name: 'One', providerName: 'P' }];
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: posted.id, ok: true, payload: { models, current: null } } }));
+    await expect(listing).resolves.toEqual({ models, current: null });
     host.dispose();
   });
 
@@ -800,6 +876,31 @@ describe('connectHost', () => {
         expect(error.code).toBe('SESSION_BUSY');
       }
     }
+    host.dispose();
+  });
+
+  test('posts session-prompt and returns the refusal payload', async () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    const pending = host.sessionPrompt({ sessionId: 'ses_9', text: '  Rework  ', runtimeKey: 'runtime-1' });
+    const posted = parent.posted[1];
+    if (posted?.type !== 'session-prompt') {
+      throw new Error('expected session-prompt');
+    }
+    expect(posted.payload).toEqual({ sessionId: 'ses_9', text: 'Rework', runtimeKey: 'runtime-1' });
+    guest.dispatch(new MessageEvent('message', {
+      data: {
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: 1,
+        type: 'result',
+        id: posted.id,
+        ok: true,
+        payload: { sent: 'failed', code: 'LOCATION_MISSING' },
+      },
+    }));
+    expect(await pending).toEqual({ sent: 'failed', code: 'LOCATION_MISSING' });
     host.dispose();
   });
 

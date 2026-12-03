@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { errorKey, noteFor, panelLocale, setPanelLocale, t } from './i18n.ts';
+import { errorKey, joinSentences, noteFor, panelLocale, setPanelLocale, t } from './i18n.ts';
 
 afterEach(() => { setPanelLocale('zh-CN'); });
+
+describe('joinSentences', () => {
+  test('中文句子没有句号时补一个，英文已有句号只加空格', () => {
+    expect(joinSentences('没能在这个目录建出会话。重试，或换一个目录', '任务已放回待办。'))
+      .toBe('没能在这个目录建出会话。重试，或换一个目录。任务已放回待办。');
+    expect(joinSentences('Could not create a session. Try again.', 'The task went back to the queue.'))
+      .toBe('Could not create a session. Try again. The task went back to the queue.');
+  });
+});
 
 describe('errorKey', () => {
   test('version-mismatch 两档：全新安装不提「回滚」', () => {
@@ -51,6 +60,14 @@ describe('setPanelLocale', () => {
     expect(t('job.rollbackAndRecoveryFailed')).toContain('可能未恢复');
   });
 
+  test('定稿文案逐字：建会话失败那行、任务不在本机', () => {
+    expect(t('tasks.createFailedReason', { reason: 'R' })).toBe('建会话失败，也没能放回：R');
+    expect(t('tasks.openSessionFailed')).toBe('会话没打开，稍后再试');
+    expect(t('handoff.taskGone')).toBe('这个任务已经不在当前机器上了，刷新一下');
+    expect(t('handoff.conflictStopped')).toBe('工作流已停止，这个任务不用再接手了');
+    expect(t('handoff.conflictRunning')).toContain('运行中');
+  });
+
   test('note → 文案映射：回滚类替换原 code 文案，daemon 恢复类追加', () => {
     expect(noteFor('daemon-recovery-failed')).toEqual({ key: 'job.recoveryFailed', replacesReason: false });
     expect(noteFor('rollback-failed')?.replacesReason).toBe(true);
@@ -63,5 +80,19 @@ describe('setPanelLocale', () => {
   test('占位符按传入值替换，缺值保留占位符', () => {
     expect(t('err.code', { code: 'busy' })).toContain('busy');
     expect(t('toast.withDetail', { message: 'M', detail: 'D' })).toContain('M');
+  });
+
+  test('目录下拉的三种说明中英各有独立文案', () => {
+    for (const key of ['handoff.projectsEmpty', 'handoff.projectsError'] as const) {
+      const zh = t(key);
+      expect(zh.length).toBeGreaterThan(10);
+      expect(setPanelLocale('en')).toBe(true);
+      expect(t(key)).not.toBe(zh);
+      expect(t(key).length).toBeGreaterThan(10);
+      expect(setPanelLocale('zh-CN')).toBe(true);
+    }
+    expect(t('handoff.directoryUsed', { path: 'P' })).toBe('P（上次用过）');
+    expect(setPanelLocale('en')).toBe(true);
+    expect(t('handoff.directoryUsed', { path: 'P' })).toBe('P (used last time)');
   });
 });

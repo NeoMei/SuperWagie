@@ -13,6 +13,10 @@ import { computeSessionTreeGuides, type SessionTreeGuide } from './sessions/sess
 import { countSessionTreeQueryMatches } from './recent/activitySections';
 import { EMPTY_MULTI_RUN_INDEX, type MultiRunIndex, type MultiRunSummary } from '@/lib/multirun/runs';
 import { categoryOfProjectPath, WORK_CATEGORIES, type WorkCategory, type WorkCategoryHeaderKey } from '@/lib/creation';
+import {
+  XUANGENE_HEADER_KEY, xuangeneDirectoryKey, xuangeneGroupKey,
+  type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
+} from './xuangene/xuangeneSidebarModel';
 
 export type SessionSidebarActivityItem = {
   node: SessionNode;
@@ -98,7 +102,15 @@ export type SessionSidebarRow =
   // gutterless timeline-style rows, otherwise with the tree level `depth`.
   | (RowBase & { kind: 'empty'; emptyKind: 'sidebar' | 'search' | 'archived'; depth?: number })
   | (RowBase & { kind: 'status'; status: SessionSidebarGroupStatus; group: SessionGroup; groupKey: string; depth?: number; flat?: boolean })
-  | (RowBase & { kind: 'show-control'; control: 'more' | 'fewer'; containerKey: string; currentCount: number; increment: number; depth?: number; flat?: boolean });
+  | (RowBase & { kind: 'show-control'; control: 'more' | 'fewer'; containerKey: string; currentCount: number; increment: number; depth?: number; flat?: boolean })
+  // Xuangene's task group: one block between the zones and the projects. Its
+  // headers and directories collapse through the same store as the sidebar's
+  // own groups, so the keys come from xuangeneSidebarModel.
+  | (RowBase & { kind: 'xuangene-header'; pending: number; collapsed: boolean })
+  | (RowBase & { kind: 'xuangene-group'; groupId: XgSidebarGroupId; count: number; collapsed: boolean })
+  | (RowBase & { kind: 'xuangene-directory'; collapseKey: string; directory: string; count: number; collapsed: boolean })
+  | (RowBase & { kind: 'xuangene-task'; task: XgSidebarTask; groupId: XgSidebarGroupId })
+  | (RowBase & { kind: 'xuangene-message'; messageId: XgSidebarMessageId });
 
 export type SessionSidebarStickyHeader = {
   rowIndex: number;
@@ -181,6 +193,10 @@ export type SessionSidebarRowModelArgs = {
   sessionBatchSize?: number;
   /** Active multi-runs; their member sessions collapse into one run row per container. */
   runIndex?: MultiRunIndex;
+  /** Xuangene's task group; null when the extension is absent or paused. */
+  xuangene?: XgSidebarSection | null;
+  /** Collapse store keys for the Xuangene headers and directories. */
+  collapsedXuangene?: ReadonlySet<string>;
 };
 
 type RunEntry = { run: MultiRunSummary; lanes: SessionNode[] };
@@ -243,6 +259,7 @@ const EMPTY_FOLDERS: readonly SessionFolder[] = [];
 const EMPTY_ZONE_SESSION_IDS: ReadonlySet<string> = new Set();
 const SESSION_ESTIMATE = 32;
 const TIMELINE_SESSION_ESTIMATE = 52;
+const EMPTY_XUANGENE_COLLAPSED: ReadonlySet<string> = new Set();
 // A third fixed line: the 20px title line and its 1px gap.
 const TIMELINE_THREE_LINE_ESTIMATE = TIMELINE_SESSION_ESTIMATE + 21;
 const estimateSessionRow = (context: SessionSidebarRenderContext): number => {
@@ -830,6 +847,62 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     }
   };
 
+  const appendXuangene = (): void => {
+    const section = args.xuangene;
+    // Task rows live outside the session index; a search that showed them would
+    // return a list it never really searched.
+    if (search || !section) return;
+    const collapsed = args.collapsedXuangene ?? EMPTY_XUANGENE_COLLAPSED;
+    const headerCollapsed = collapsed.has(XUANGENE_HEADER_KEY);
+    // The header counts what is waiting for a person; running and completed
+    // tasks are not work to pick up.
+    const pending = section.kind === 'groups'
+      ? section.groups.find((group) => group.id === 'pending')?.count ?? 0
+      : 0;
+    push({
+      kind: 'xuangene-header', key: XUANGENE_HEADER_KEY, estimateSize: HEADER_ESTIMATE,
+      pending, collapsed: headerCollapsed,
+    });
+    if (headerCollapsed) return;
+    if (section.kind === 'message') {
+      push({
+        kind: 'xuangene-message', key: 'xuangene:message', estimateSize: HEADER_ESTIMATE,
+        messageId: section.messageId,
+      });
+      return;
+    }
+    for (const group of section.groups) {
+      const groupKey = xuangeneGroupKey(group.id);
+      const groupCollapsed = collapsed.has(groupKey);
+      push({
+        kind: 'xuangene-group', key: keyFor(groupKey), estimateSize: HEADER_ESTIMATE,
+        groupId: group.id, count: group.count, collapsed: groupCollapsed,
+      });
+      if (groupCollapsed) continue;
+      if (group.id === 'pending') {
+        for (const task of group.tasks) {
+          push({ kind: 'xuangene-task', key: keyFor(`xuangene:task:${task.taskId}`), estimateSize: SESSION_ESTIMATE, task, groupId: 'pending' });
+        }
+        continue;
+      }
+      for (const directory of group.directories) {
+        const collapseKey = xuangeneDirectoryKey(group.id, directory.directory);
+        const directoryCollapsed = collapsed.has(collapseKey);
+        push({
+          kind: 'xuangene-directory', key: keyFor(collapseKey), estimateSize: HEADER_ESTIMATE,
+          collapseKey, directory: directory.directory, count: directory.tasks.length, collapsed: directoryCollapsed,
+        });
+        if (directoryCollapsed) continue;
+        for (const task of directory.tasks) {
+          push({
+            kind: 'xuangene-task', key: keyFor(`xuangene:task:${task.taskId}`), estimateSize: SESSION_ESTIMATE,
+            task, groupId: group.id,
+          });
+        }
+      }
+    }
+  };
+
   if (timeList && !args.singleProjectMode) {
     // One list of every project's root sessions in lifecycle order, pinned
     // first, under one zone header. It is virtualized, so it reveals all of
@@ -949,6 +1022,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         for (const section of byCategory.get(category) ?? []) appendTimelineProject(section);
       }
       appendZone('work', args.workItems ?? []);
+      appendXuangene();
       const generalProjects = byCategory.get('chat') ?? [];
       const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
       push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });
@@ -1012,6 +1086,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       for (const section of byCategory.get(category) ?? []) appendProjectSection(section);
     }
     appendZone('work', args.workItems ?? []);
+    appendXuangene();
     const generalProjects = byCategory.get('chat') ?? [];
     const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
     push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });

@@ -1,0 +1,385 @@
+// Panel task view. The service payload is untrusted and may lag the panel, so
+// every field degrades instead of throwing. The four running markers are local
+// pipeline states, not the server's `status`.
+import { jsonNumber, jsonRow, jsonText, type JsonValue } from '../shared/json.ts';
+import type { TaskFailure } from './failures.ts';
+import { t } from './i18n.ts';
+
+export type TaskDaemonStatus = 'online' | 'offline' | 'unbound' | 'detached' | 'unknown';
+
+export type TaskItem = {
+  taskId: string;
+  issueId: string | null;
+  issueNumber: string | null;
+  issueTitle: string;
+  nodeName: string | null;
+  projectTitle: string | null;
+  status: string | null;
+  sessionId: string | null;
+  directory: string | null;
+  claimedAt: string | null;
+  staleSince: string | null;
+  lastAgentCommentAt: string | null;
+  completedAt: string | null;
+  /** RFC3339; present in all four buckets, so every row can show a time. */
+  createdAt: string | null;
+  promptDispatched: boolean | null;
+  workflowId: string | null;
+  workflowName: string | null;
+  workflowUrl: string | null;
+  runUrl: string | null;
+  daemonName: string | null;
+  runtimeName: string | null;
+  /** The platform's machine state; missing is unknown (`null`), not offline. */
+  machineOnline: boolean | null;
+  /** The round this task is on; every bucket has it. */
+  attempt: number | null;
+  /** Pending only: why the task came back and the session it wants to continue. */
+  reworkReason: string | null;
+  resumeSessionId: string | null;
+  resumeFromStatus: 'completed' | 'stopped' | null;
+};
+
+export type RoleItem = {
+  workflowId: string | null;
+  workflowName: string | null;
+  nodeId: string | null;
+  nodeName: string | null;
+  runtimeId: string | null;
+  runtimeName: string | null;
+  workflowUrl: string | null;
+};
+
+export type TaskBuckets = {
+  daemon: {
+    id: string | null;
+    name: string | null;
+    status: TaskDaemonStatus;
+    lastSeenAt: string | null;
+    ownerId: string | null;
+    ownerName: string | null;
+  };
+  roles: RoleItem[];
+  pending: TaskItem[];
+  claimed: TaskItem[];
+  running: TaskItem[];
+  completed: TaskItem[];
+};
+
+const rows = (value: JsonValue | undefined): JsonValue[] => (Array.isArray(value) ? value : []);
+
+// Every task route answers { ok: true, payload } or { ok: false, code, message };
+// the CLI JSON always sits under `payload`.
+export const taskData = (reply: JsonRow): JsonRow => jsonRow(reply.payload) ?? {};
+
+const resumeStatus = (value: JsonValue | undefined): 'completed' | 'stopped' | null => {
+  const status = jsonText(value);
+  return status === 'completed' || status === 'stopped' ? status : null;
+};
+
+// The round is on every bucket; the rework details exist only on pending rows,
+// and the panel must not read them elsewhere.
+export const normalizeTaskItem = (raw: JsonValue, pending = false): TaskItem | null => {
+  const row = jsonRow(raw);
+  if (!row) return null;
+  const taskId = jsonText(row.taskId)?.trim() ?? '';
+  if (!taskId) return null;
+  const project = jsonRow(row.project);
+  const number = jsonNumber(row.issueNumber);
+  const issueNumber = number !== null ? String(number) : jsonText(row.issueNumber);
+  return {
+    taskId,
+    issueId: jsonText(row.issueId),
+    issueNumber,
+    issueTitle: jsonText(row.issueTitle) ?? '',
+    nodeName: jsonText(row.nodeName),
+    projectTitle: project ? jsonText(project.title) : null,
+    status: jsonText(row.status),
+    sessionId: jsonText(row.sessionId),
+    directory: jsonText(row.directory),
+    claimedAt: jsonText(row.claimedAt),
+    staleSince: jsonText(row.staleSince),
+    lastAgentCommentAt: jsonText(row.lastAgentCommentAt),
+    completedAt: jsonText(row.completedAt),
+    createdAt: jsonText(row.createdAt),
+    promptDispatched: row.promptDispatched === true ? true : row.promptDispatched === false ? false : null,
+    workflowId: jsonText(row.workflowId),
+    workflowName: jsonText(row.workflowName),
+    workflowUrl: jsonText(row.workflowUrl),
+    runUrl: jsonText(row.runUrl),
+    daemonName: jsonText(row.daemonName),
+    runtimeName: jsonText(row.runtimeName),
+    machineOnline: row.machineOnline === true ? true : row.machineOnline === false ? false : null,
+    attempt: jsonNumber(row.attempt),
+    reworkReason: pending ? jsonText(row.reworkReason) : null,
+    resumeSessionId: pending ? jsonText(row.resumeSessionId) : null,
+    resumeFromStatus: pending ? resumeStatus(row.resumeFromStatus) : null,
+  };
+};
+
+const list = (value: JsonValue | undefined, pending = false): TaskItem[] => rows(value)
+  .map((row) => normalizeTaskItem(row, pending))
+  .filter((item): item is TaskItem => item !== null);
+
+const daemonStatus = (value: JsonValue | undefined): TaskDaemonStatus => {
+  const status = jsonText(value);
+  return status === 'online' || status === 'offline' || status === 'unbound' || status === 'detached' ? status : 'unknown';
+};
+
+export const normalizeTaskList = (raw: JsonValue | undefined): TaskBuckets => {
+  const value = jsonRow(raw) ?? {};
+  const daemon = jsonRow(value.daemon) ?? {};
+  return {
+    daemon: {
+      id: jsonText(daemon.id),
+      name: jsonText(daemon.name),
+      status: daemonStatus(daemon.status),
+      lastSeenAt: jsonText(daemon.lastSeenAt),
+      ownerId: jsonText(daemon.ownerId),
+      ownerName: jsonText(daemon.ownerName),
+    },
+    roles: rows(value.roles)
+      .map((rawRole): RoleItem | null => {
+        const role = jsonRow(rawRole);
+        if (!role) return null;
+        return {
+          workflowId: jsonText(role.workflowId),
+          workflowName: jsonText(role.workflowName),
+          nodeId: jsonText(role.nodeId),
+          nodeName: jsonText(role.nodeName),
+          runtimeId: jsonText(role.runtimeId),
+          runtimeName: jsonText(role.runtimeName),
+          workflowUrl: jsonText(role.workflowUrl),
+        };
+      })
+      .filter((role): role is RoleItem => role !== null),
+    pending: list(value.pending, true),
+    claimed: list(value.claimed),
+    running: list(value.running),
+    completed: list(value.completed),
+  };
+};
+
+/** `online` is the only state that promises a fresh list. Everything else keeps the last one. */
+export type TaskAvailability = 'online' | 'offline' | 'not-bound' | 'not-found' | 'unknown';
+
+export const taskAvailability = (view: TaskBuckets): TaskAvailability => {
+  switch (view.daemon.status) {
+    case 'online': return 'online';
+    case 'offline': return 'offline';
+    case 'unbound': return 'not-bound';
+    case 'detached': return 'not-found';
+    default: return 'unknown';
+  }
+};
+
+export const taskTitle = (task: TaskItem): string => (
+  task.issueTitle || (task.issueNumber ? `#${task.issueNumber}` : task.taskId)
+);
+
+/**
+ * A row title carries the issue number: real queues hold several tasks with the
+ * same title and a reader cannot tell them apart. Without a title the number is
+ * the whole title, not a number in front of itself.
+ */
+export const taskRowTitle = (task: TaskItem): string => (
+  task.issueNumber
+    ? `#${task.issueNumber}${task.issueTitle ? ` ${task.issueTitle}` : ''}`
+    : taskTitle(task)
+);
+
+/** What to call the task in copy: the issue number when there is one. */
+export const issueRef = (task: TaskItem): string => (
+  task.issueNumber ? `#${task.issueNumber}` : taskTitle(task)
+);
+
+/**
+ * The dialog exists so a person can read the description before taking the task.
+ * The CLI's 2000 default truncates that silently; `0` means the whole text.
+ */
+export const HANDOFF_MAX_CHARS = 0;
+
+export const taskShowPath = (taskId: string, maxChars: number): string => (
+  `/task/show?taskId=${encodeURIComponent(taskId)}&maxChars=${maxChars}`
+);
+
+/**
+ * A pending row says `false` because nobody has a session yet. Only a session
+ * that exists can be missing its first prompt.
+ */
+export const promptNotDispatched = (task: TaskItem): boolean => (
+  task.promptDispatched === false && task.sessionId !== null
+);
+
+const timeValue = (iso: string | null): number => {
+  const at = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
+};
+
+const newestFirst = <T>(items: T[], timeOf: (item: T) => string | null): T[] => [...items].sort((left, right) => {
+  const diff = timeValue(timeOf(right)) - timeValue(timeOf(left));
+  return Number.isFinite(diff) ? diff : 0;
+});
+
+export type TaskGroup<T> = { directory: string | null; items: T[] };
+
+/** Groups keep the order they first appear in; rows inside a group are newest first. */
+export const groupByDirectory = <T>(
+  items: T[],
+  directoryOf: (item: T) => string | null,
+  timeOf: (item: T) => string | null,
+): TaskGroup<T>[] => {
+  const groups = new Map<string | null, T[]>();
+  for (const item of items) {
+    const key = directoryOf(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...groups].map(([directory, group]) => ({ directory, items: newestFirst(group, timeOf) }));
+};
+
+/**
+ * Windows paths differ by case and separator but point at one directory. Used
+ * for dedupe only; the label and the submitted value keep the original text.
+ */
+export const normalizeDirectory = (directory: string): string => (
+  directory.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+);
+
+const lastTouched = (task: TaskItem): string | null => {
+  let latest: string | null = null;
+  for (const at of [task.claimedAt, task.lastAgentCommentAt, task.completedAt, task.createdAt]) {
+    if (at && timeValue(at) > timeValue(latest)) latest = at;
+  }
+  return latest;
+};
+
+/**
+ * Shortcuts for the directory field: registered projects first, then
+ * directories from earlier tasks, newest activity first. The text field stays
+ * the primary input, so the value already typed is never repeated as an option.
+ */
+export const directoryCandidates = (input: {
+  projects: { name: string; directory: string }[];
+  tasks: TaskItem[];
+  current: string;
+}): { directory: string; label: string; source: 'project' | 'task' }[] => {
+  const typed = input.current.trim() ? normalizeDirectory(input.current) : null;
+  const seen = new Set<string>();
+  const candidates: { directory: string; label: string; source: 'project' | 'task' }[] = [];
+  const add = (directory: string, label: string, source: 'project' | 'task'): void => {
+    if (!directory.trim()) return;
+    const key = normalizeDirectory(directory);
+    if (key === typed || seen.has(key)) return;
+    seen.add(key);
+    candidates.push({ directory, label, source });
+  };
+  for (const project of input.projects) add(project.directory, `${project.name} — ${project.directory}`, 'project');
+  for (const task of newestFirst(input.tasks, lastTouched)) {
+    if (task.directory) add(task.directory, t('handoff.directoryUsed', { path: task.directory }), 'task');
+  }
+  return candidates;
+};
+
+const PATH_ELLIPSIS = '…';
+
+/**
+ * A 320px panel cannot show a deep path. Keep the drive (or root) and the last
+ * two segments: the drive says which disk, the tail says which project, and the
+ * middle is the part the eye skips.
+ */
+export const shortenPath = (path: string, max = 40): string => {
+  if (path.length <= max) return path;
+  const separator = path.includes('\\') ? '\\' : '/';
+  const parts = path.split(/[\\/]/).filter((part) => part !== '');
+  if (parts.length <= 3) return path;
+  const head = path.startsWith(separator) ? separator : `${parts[0]}${separator}`;
+  return `${head}${PATH_ELLIPSIS}${separator}${parts.slice(-2).join(separator)}`;
+};
+
+export type RunningKind = 'confirmed' | 'preparing' | 'unconfirmed-session' | 'unconfirmed-none' | 'create-failed' | 'prompt-missing';
+
+export type TaskAction = 'open-session' | 'retry-confirm' | 'return-todo' | 'retry-handoff' | 'retry-directory' | 'take';
+
+export type RunningRow = {
+  task: TaskItem;
+  kind: RunningKind;
+  failure: TaskFailure | null;
+  actions: TaskAction[];
+};
+
+/**
+ * `claimed` is a server bucket; which of its three markers shows depends on
+ * what this panel session knows: an in-flight create, a created session, or a
+ * recorded failure. A row in `running` has its bind receipt and needs no marker.
+ */
+export const runningRows = (
+  view: TaskBuckets,
+  preparing: ReadonlySet<string>,
+  failures: ReadonlyMap<string, TaskFailure>,
+): RunningRow[] => {
+  const entries: RunningRow[] = [];
+  for (const task of view.running) {
+    const failure = failures.get(task.taskId) ?? null;
+    // A running task whose first prompt never landed has a session nobody can
+    // use; it cannot go back to the queue, so replacing the directory is the
+    // only way out.
+    if (promptNotDispatched(task) || failure?.code === 'prompt-not-sent') {
+      entries.push({ task, kind: 'prompt-missing', failure, actions: ['retry-directory'] });
+      continue;
+    }
+    entries.push({
+      task,
+      kind: 'confirmed',
+      failure,
+      actions: task.sessionId ? ['open-session'] : [],
+    });
+  }
+  for (const task of view.claimed) {
+    const failure = failures.get(task.taskId) ?? null;
+    if (failure?.code === 'prompt-not-sent') {
+      // Nothing was bound, so the platform's TTL returns this to pending; there
+      // is no session worth opening until then.
+      entries.push({ task, kind: 'prompt-missing', failure, actions: [] });
+    } else if (preparing.has(task.taskId)) {
+      entries.push({ task, kind: 'preparing', failure, actions: [] });
+    } else if (task.sessionId || failure?.sessionId) {
+      // A bind failure already has a session; retrying the bind is the only
+      // safe move. Treating it as "no session" would create a second one.
+      entries.push({ task, kind: 'unconfirmed-session', failure, actions: ['retry-confirm', 'open-session'] });
+    } else if (failure) {
+      entries.push({ task, kind: 'create-failed', failure, actions: ['retry-handoff'] });
+    } else {
+      entries.push({ task, kind: 'unconfirmed-none', failure, actions: ['return-todo'] });
+    }
+  }
+  return entries;
+};
+
+export type Ago =
+  | { kind: 'now' }
+  | { kind: 'minutes' | 'hours' | 'days'; value: number }
+  | { kind: 'yesterday'; clock: string };
+
+const pad = (value: number): string => String(value).padStart(2, '0');
+
+/** Relative time for a row tag. Invalid or missing input has no tag. */
+export const agoFrom = (iso: string | null, now: number): Ago | null => {
+  if (!iso) return null;
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return null;
+  // A server clock ahead of this machine must read "just now", not "-2 min".
+  const elapsed = now - at;
+  if (elapsed < 60_000) return { kind: 'now' };
+  if (elapsed < 3_600_000) return { kind: 'minutes', value: Math.floor(elapsed / 60_000) };
+  if (elapsed < 86_400_000) return { kind: 'hours', value: Math.floor(elapsed / 3_600_000) };
+  const date = new Date(at);
+  const yesterday = new Date(now - 86_400_000);
+  if (date.getFullYear() === yesterday.getFullYear()
+    && date.getMonth() === yesterday.getMonth()
+    && date.getDate() === yesterday.getDate()) {
+    return { kind: 'yesterday', clock: `${pad(date.getHours())}:${pad(date.getMinutes())}` };
+  }
+  return { kind: 'days', value: Math.floor(elapsed / 86_400_000) };
+};

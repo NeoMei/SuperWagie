@@ -120,6 +120,8 @@ const installedGuestSchema = z.object({
   entryDock: z.enum(GUEST_SURFACE_DOCKS).optional(),
   entrySize: z.number().int().positive().optional(),
   backgroundEntry: z.string().trim().min(1).optional(),
+  /** Host instruction derived from the manifest's `background.when`. */
+  backgroundWhen: z.enum(['action', 'always']).optional(),
   version: z.string().trim().min(1).max(64).optional(),
   attach: z.union([z.boolean(), z.enum(['panel', 'dialog'])]).optional(),
   attachEntry: z.string().trim().min(1).optional(),

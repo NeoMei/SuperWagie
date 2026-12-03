@@ -6,6 +6,7 @@ import { Window } from 'happy-dom';
 import { hostMessageSchema } from '@openchamber/sdk/schemas';
 import type { GuestMessage, HostMessage } from '@openchamber/sdk';
 import { toast } from 'sonner';
+import workbenchManifest from '../../../../extensions/workbench/package.json';
 
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
@@ -247,3 +248,86 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
   }
 });
 }
+
+test('a background entry is permanent only when the catalog says always', async () => {
+  const dom = new Window({ url: 'http://guest.test', settings: { disableIframePageLoading: true } });
+  class NoopSocket extends EventTarget {
+    static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
+    readyState = 0;
+    send() {}
+    close() { this.readyState = 3; }
+  }
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries({ WebSocket: NoopSocket, window: dom, document: dom.document, navigator: dom.navigator,
+    localStorage: dom.localStorage, getComputedStyle: dom.getComputedStyle.bind(dom), Event: dom.Event, MessageEvent: dom.MessageEvent,
+    IS_REACT_ACT_ENVIRONMENT: true })) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const target = String(input instanceof Request ? input.url : input);
+    if (target.includes('/frame-grant')) return Response.json({ grant: 'grant-test', expiresAt: Date.now() + 60_000 });
+    if (target.includes('/auth/url-token')) return Response.json({ token: 'scoped-test', expiresAt: Date.now() + 60_000 });
+    if (target.includes('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
+    if (target.includes('/session/active')) return Response.json({});
+    if (target.includes('/location')) return Response.json({ directory: '/visible', project: { id: 'project', directory: '/visible', canonical: '/visible' } });
+    return Response.json({ data: [] });
+  });
+  const sdk = OpenCode.make({ baseUrl: 'http://sync.test', fetch: async (request) => {
+    const path = new URL(request instanceof Request ? request.url : request.toString()).pathname;
+    if (path.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
+    const body = path.endsWith('/location')
+      ? { directory: '/visible', project: { id: 'project', directory: '/visible', canonical: '/visible' } }
+      : path.endsWith('/session/active') ? {}
+      : { data: [] };
+    return Response.json(body);
+  } });
+  const theme = getDefaultTheme(false);
+  const themeContext: ThemeContextValue = {
+    currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
+    reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
+    isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+    lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
+  };
+  // The workbench's own manifest is the negative case: no `when`, so it must
+  // never hold a frame at rest.
+  const background = workbenchManifest.openchamber.contributes.background;
+  expect('when' in background).toBe(false);
+  const guest = (backgroundWhen?: 'always') => ({
+    id: 'pulse', name: 'Pulse', icon: 'pulse', backgroundEntry: background.entry, backgroundWhen,
+    capabilities: { requested: [], granted: [] }, source: 'path' as const,
+  });
+  const runtimeKey = getRuntimeKey();
+  useGuestsStore.getState().resetForRuntimeSwitch(runtimeKey);
+  useGuestsStore.getState().replaceCatalog([guest()], runtimeKey);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<React.StrictMode><I18nProvider><ThemeSystemContext.Provider value={themeContext}>
+      <SyncProvider sdk={sdk} directory="/visible"><GuestHosts /></SyncProvider>
+    </ThemeSystemContext.Provider></I18nProvider></React.StrictMode>));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
+    expect(container.querySelector('iframe')).toBeNull();
+
+    await act(async () => { useGuestsStore.getState().replaceCatalog([guest('always')], runtimeKey); });
+    for (let attempt = 0; attempt < 100 && !container.querySelector('[aria-hidden="true"] iframe'); attempt++) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    }
+    const frame = container.querySelector<HTMLIFrameElement>('[aria-hidden="true"] iframe');
+    if (!frame) throw new Error('Always-on background did not mount');
+    expect(frame.src.includes(`/${background.entry}`)).toBe(true);
+    expect(frame.closest('[inert]')).not.toBeNull();
+
+    await act(async () => { useGuestsStore.getState().replaceCatalog([{ ...guest('always'), enabled: false }], runtimeKey); });
+    expect(container.querySelector('iframe')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    fetch.mockRestore();
+    await dom.happyDOM.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

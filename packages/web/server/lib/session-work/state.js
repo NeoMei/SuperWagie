@@ -31,6 +31,10 @@ const patchOf = (work) => ({ openchamber: { work } });
 
 /** The user sent a message at `requestAt`. */
 export const openPatch = (metadata, { requestAt, now }) => {
+  // A xuangene task session belongs to the task panel, not the In work block;
+  // the host writes this key when it creates the session for a task.
+  // shortcut: keyed on one product key; generalize when a second guest needs the same exclusion.
+  if (metadata?.openchamber?.xuangene?.taskId) return null;
   const work = readWork(metadata);
   if (work?.state === 'open') return null;
   // Closed after this message was sent: the user's decision stands.

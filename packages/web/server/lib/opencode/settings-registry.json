@@ -783,6 +783,9 @@
     "notifyOnCompletion": {
       "scope": "profile"
     },
+    "notifyOnTaskArrival": {
+      "scope": "profile"
+    },
     "notifyOnError": {
       "scope": "profile"
     },

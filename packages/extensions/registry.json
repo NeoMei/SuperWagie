@@ -32,9 +32,10 @@
     {
       "id": "openchamber-builtin-xuangene",
       "directory": "xuangene",
-      "files": ["panel/index.html", "panel/icon.svg"],
+      "files": ["panel/index.html", "panel/icon.svg", "background/index.html"],
       "build": [
         { "entry": "panel/main.ts", "out": "panel/main.js", "target": "browser" },
+        { "entry": "background/main.ts", "out": "background/main.js", "target": "browser" },
         { "entry": "service/main.ts", "out": "service/main.mjs", "target": "node" }
       ]
     },

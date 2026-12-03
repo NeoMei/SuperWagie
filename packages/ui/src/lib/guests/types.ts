@@ -27,6 +27,8 @@ export type InstalledGuest = {
   entrySize?: number;
   /** Sandboxed HTML loaded on demand for actions and commands, without a rail surface. */
   backgroundEntry?: string;
+  /** `always` keeps the background entry mounted while the extension is enabled. */
+  backgroundWhen?: 'action' | 'always';
   /** npm package.json version when the package declared one. */
   version?: string;
   attach?: AttachContribution;

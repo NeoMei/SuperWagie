@@ -1,0 +1,168 @@
+import React from 'react';
+
+import { Icon } from '@/components/icon/Icon';
+import { toast } from '@/components/ui';
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import { copyTextToClipboard } from '@/lib/clipboard';
+import { useI18n } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
+import {
+  XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
+  type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarTask,
+} from './xuangeneSidebarModel';
+
+/** A worktree header without a folder: the section opens like the zones do. */
+export const XuangeneHeaderRow: React.FC<{ pending: number; collapsed: boolean; onToggle: () => void }> = ({
+  pending, collapsed, onToggle,
+}) => {
+  const { t } = useI18n();
+  return <div className="relative group/xuangene -ms-2.5 -me-2">
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={!collapsed}
+      className="flex w-full items-center gap-1.5 rounded-md py-1 pe-3.5 ps-4 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+    >
+      <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <span className="typography-ui-header font-semibold text-foreground">{t('sessions.sidebar.xuangene.title')}</span>
+      {pending > 0 ? <span className="text-[11px] text-muted-foreground">({pending})</span> : null}
+    </button>
+  </div>;
+};
+
+export const XuangeneGroupRow: React.FC<{
+  groupId: XgSidebarGroupId;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+}> = ({ groupId, count, collapsed, onToggle }) => {
+  const { t } = useI18n();
+  return <button
+    type="button"
+    onClick={onToggle}
+    aria-expanded={!collapsed}
+    className="flex w-full items-center gap-1.5 rounded-md py-1 pe-3.5 ps-8 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+  >
+    <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3 w-3 shrink-0 text-muted-foreground" />
+    <span className="text-[13px] font-medium text-foreground">{t(XG_GROUP_LABEL_KEY[groupId])}</span>
+    <span className="text-[11px] text-muted-foreground">({count})</span>
+  </button>;
+};
+
+const directoryLabel = (directory: string, fallback: string): string => {
+  if (!directory) return fallback;
+  const parts = directory.split(/[\\/]+/).filter(Boolean);
+  return parts.slice(-2).join('/') || directory;
+};
+
+export const XuangeneDirectoryRow: React.FC<{
+  directory: string;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+}> = ({ directory, count, collapsed, onToggle }) => {
+  const { t } = useI18n();
+  const label = directoryLabel(directory, t('sessions.sidebar.xuangene.noDirectory'));
+  return <button
+    type="button"
+    onClick={onToggle}
+    aria-expanded={!collapsed}
+    title={directory || undefined}
+    className="flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-3.5 ps-11 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+  >
+    <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3 w-3 shrink-0 text-muted-foreground" />
+    <Icon name="folder" className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
+    <span className="min-w-0 truncate text-[12.5px] text-muted-foreground">{label}</span>
+    <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{count}</span>
+  </button>;
+};
+
+/** A task row is navigation, a menu, or both; no destructive action lives here. */
+export const XuangeneTaskRow: React.FC<{
+  task: XgSidebarTask;
+  running: boolean;
+  /** A finished row can report a stopped task; the other buckets never do. */
+  completed?: boolean;
+  clickable: boolean;
+  /** A pending row can be picked up: opens the workbench on this task's handoff. */
+  claimable?: boolean;
+  onClaim?: () => void;
+  onOpen: () => void;
+  onOpenPanel: () => void;
+}> = ({ task, running, completed, clickable, claimable, onClaim, onOpen, onOpenPanel }) => {
+  const { t } = useI18n();
+  const meta = xuangeneTaskMeta(task, running ? 'running' : completed ? 'completed' : 'pending', t);
+  const content = <>
+    <span className={cn('min-w-0 truncate text-[13px]', clickable ? 'text-foreground' : 'text-muted-foreground')}>{task.title}</span>
+    {meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null}
+  </>;
+  const className = cn(
+    'flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-2.5 ps-14 text-start',
+    claimable && 'pe-14',
+    clickable && 'hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+  );
+  const copy = (value: string, doneKey: Parameters<typeof t>[0], failedKey: Parameters<typeof t>[0]) => {
+    void copyTextToClipboard(value).then((result) => {
+      toast[result.ok ? 'success' : 'error'](t(result.ok ? doneKey : failedKey));
+    }).catch(() => toast.error(t(failedKey)));
+  };
+  const sessionId = task.sessionId;
+  const trigger = clickable
+    ? <button type="button" onClick={onOpen} className={className} title={task.title} />
+    : <div className={className} title={task.title} />;
+  return <div className="group/xg relative min-w-0">
+    <ContextMenu>
+      <ContextMenuTrigger render={trigger}>{content}</ContextMenuTrigger>
+      <ContextMenuContent>
+      {xuangeneTaskMenuEntries(task).map((entry) => {
+        if (entry.id === 'open') {
+          return <ContextMenuItem key={entry.id} disabled={entry.disabled} onClick={onOpen}>
+            {t('sessions.sidebar.xuangene.taskMenu.openSession')}
+          </ContextMenuItem>;
+        }
+        if (entry.id === 'copy-session') {
+          return <ContextMenuItem key={entry.id} onClick={() => {
+            if (sessionId !== null) copy(sessionId, 'sessions.sidebar.session.copyId.success', 'sessions.sidebar.session.copyId.error');
+          }}>
+            {t('sessions.sidebar.session.menu.copyId')}
+          </ContextMenuItem>;
+        }
+        return <ContextMenuItem key={entry.id} onClick={() => copy(task.taskId, 'sessions.sidebar.xuangene.taskMenu.copyTaskIdDone', 'sessions.sidebar.xuangene.taskMenu.copyTaskIdFailed')}>
+          {t('sessions.sidebar.xuangene.taskMenu.copyTaskId')}
+        </ContextMenuItem>;
+      })}
+      <ContextMenuSeparator />
+      <ContextMenuItem onClick={onOpenPanel}>
+        {t('sessions.sidebar.xuangene.taskMenu.openPanel')}
+      </ContextMenuItem>
+    </ContextMenuContent>
+    </ContextMenu>
+    {claimable && onClaim ? <button
+      type="button"
+      onClick={(event) => { event.stopPropagation(); onClaim(); }}
+      className="absolute inset-e-1.5 top-1/2 z-10 -translate-y-1/2 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:bg-interactive-hover/60 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 group-hover/xg:opacity-100"
+    >
+      {t('sessions.sidebar.xuangene.claim')}
+    </button> : null}
+  </div>;
+};
+
+/** Why the list is empty. Only a line that names an action is clickable. */
+export const XuangeneMessageRow: React.FC<{
+  messageId: XgSidebarMessageId;
+  onOpen?: () => void;
+}> = ({ messageId, onOpen }) => {
+  const { t } = useI18n();
+  const text = t(XG_MESSAGE_KEY[messageId]);
+  const className = 'flex w-full items-center gap-1.5 rounded-md py-1 pe-3.5 ps-8 text-start text-[12.5px] text-muted-foreground';
+  if (!onOpen) return <div className={className}>{text}</div>;
+  return <button
+    type="button"
+    onClick={onOpen}
+    className={cn(className, 'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50')}
+  >
+    {text}
+  </button>;
+};

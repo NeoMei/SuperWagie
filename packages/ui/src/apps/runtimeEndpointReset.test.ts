@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { installRuntimeEndpointReset } from './runtimeEndpointReset';
 import { opencodeClient } from '@/lib/opencode/client';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { setOpenTaskIntent, takeOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { useMcpStore } from '@/stores/useMcpStore';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -56,6 +57,20 @@ describe('installRuntimeEndpointReset', () => {
       expect(opencodeClient.getBaseUrl().startsWith('http://127.0.0.1:4100')).toBe(true);
       expect(useConfigStore.getState().isInitialized).toBe(false);
       expect(useConfigStore.getState().isConnected).toBe(false);
+    } finally {
+      uninstall();
+    }
+  });
+
+  test('drops a Xuangene open-task intent parked for the previous runtime', () => {
+    installWindow();
+    stubFetch();
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://remote.example', runtimeKey: 'remote' });
+    const uninstall = installRuntimeEndpointReset();
+    try {
+      setOpenTaskIntent({ taskId: 'tsk_old', directory: '/old/machine' });
+      switchRuntimeEndpoint({ apiBaseUrl: 'http://127.0.0.1:4100', runtimeKey: 'local' });
+      expect(takeOpenTaskIntent()).toBeNull();
     } finally {
       uninstall();
     }

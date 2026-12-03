@@ -1,0 +1,243 @@
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { Window } from 'happy-dom';
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+import { xuangeneTaskMenuEntries, type XgSidebarTask } from './xuangeneSidebarModel';
+
+// Base UI picks `useLayoutEffect` or a no-op when its modules load, so a
+// document has to exist before the rows (and their menus) are imported.
+const bootstrapWindow = new Window({ width: 900, height: 700 });
+Object.assign(globalThis, {
+  window: bootstrapWindow,
+  document: bootstrapWindow.document,
+  navigator: bootstrapWindow.navigator,
+  HTMLElement: bootstrapWindow.HTMLElement,
+  Element: bootstrapWindow.Element,
+  Node: bootstrapWindow.Node,
+  MouseEvent: bootstrapWindow.MouseEvent,
+  DOMRect: bootstrapWindow.DOMRect,
+  MutationObserver: bootstrapWindow.MutationObserver,
+  requestAnimationFrame: bootstrapWindow.requestAnimationFrame.bind(bootstrapWindow),
+  cancelAnimationFrame: bootstrapWindow.cancelAnimationFrame.bind(bootstrapWindow),
+  getComputedStyle: bootstrapWindow.getComputedStyle.bind(bootstrapWindow),
+  IS_REACT_ACT_ENVIRONMENT: true,
+});
+
+const copies: string[] = [];
+const toasts: { kind: 'success' | 'error'; text: string }[] = [];
+let clipboardOk = true;
+
+mock.module('@/lib/clipboard', () => ({
+  copyTextToClipboard: async (text: string) => {
+    copies.push(text);
+    return clipboardOk
+      ? { ok: true as const, method: 'clipboard' as const }
+      : { ok: false as const, error: 'denied' };
+  },
+}));
+
+mock.module('@/components/ui', () => ({
+  toast: {
+    success: (text: string) => { toasts.push({ kind: 'success', text }); },
+    error: (text: string) => { toasts.push({ kind: 'error', text }); },
+  },
+}));
+
+const { I18nProvider } = await import('@/lib/i18n');
+const { useI18nStore } = await import('@/lib/i18n/store');
+const { XuangeneHeaderRow, XuangeneTaskRow } = await import('./XuangeneRows');
+
+const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
+  taskId: 'task-1',
+  title: '修一下登录页',
+  issueNumber: null,
+  sessionId: 'ses_1',
+  directory: '/repo',
+  time: null,
+  status: null,
+  attempt: null,
+  ...overrides,
+});
+
+describe('xuangeneTaskMenuEntries', () => {
+  test('a task without a session keeps open disabled and offers no session copy', () => {
+    expect(xuangeneTaskMenuEntries(task({ sessionId: null }))).toEqual([
+      { id: 'open', disabled: true },
+      { id: 'copy-task', disabled: false },
+    ]);
+  });
+
+  test('a task with a session can open it and copy its id', () => {
+    expect(xuangeneTaskMenuEntries(task())).toEqual([
+      { id: 'open', disabled: false },
+      { id: 'copy-session', disabled: false },
+      { id: 'copy-task', disabled: false },
+    ]);
+  });
+});
+
+describe('XuangeneRows', () => {
+  let windowInstance: Window;
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(async () => {
+    windowInstance = new Window({ width: 900, height: 700 });
+    Object.assign(globalThis, {
+      window: windowInstance,
+      document: windowInstance.document,
+      navigator: windowInstance.navigator,
+      HTMLElement: windowInstance.HTMLElement,
+      Element: windowInstance.Element,
+      Node: windowInstance.Node,
+      MouseEvent: windowInstance.MouseEvent,
+      DOMRect: windowInstance.DOMRect,
+      MutationObserver: windowInstance.MutationObserver,
+      requestAnimationFrame: windowInstance.requestAnimationFrame.bind(windowInstance),
+      cancelAnimationFrame: windowInstance.cancelAnimationFrame.bind(windowInstance),
+      getComputedStyle: windowInstance.getComputedStyle.bind(windowInstance),
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    useI18nStore.getState().setLocale('en');
+    copies.length = 0;
+    toasts.length = 0;
+    clipboardOk = true;
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    windowInstance.close();
+  });
+
+  afterAll(() => bootstrapWindow.close());
+
+  const render = async (node: React.ReactNode) => {
+    await act(async () => root.render(<I18nProvider>{node}</I18nProvider>));
+  };
+
+  const openMenu = async (row: Element) => {
+    await act(async () => {
+      // Base UI only reads the pointer coordinates to anchor the menu. The
+      // global MouseEvent is happy-dom's, assigned in the setups above.
+      row.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        buttons: 2,
+        clientX: 12,
+        clientY: 12,
+      }));
+    });
+    const menu = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]');
+    if (!menu) throw new Error('expected the row menu to open');
+    return menu;
+  };
+
+  test('the header shows the pending count, and no brackets when it is zero', async () => {
+    await render(<XuangeneHeaderRow pending={2} collapsed={false} onToggle={() => {}} />);
+    expect(host.textContent).toContain('(2)');
+
+    await render(<XuangeneHeaderRow pending={0} collapsed={false} onToggle={() => {}} />);
+    expect(host.textContent).not.toContain('(');
+  });
+
+  test('a clickable task row offers open, both copies and the workbench', async () => {
+    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
+
+    expect(menu.textContent).toContain('Open session');
+    expect(menu.textContent).toContain('Copy session ID');
+    expect(menu.textContent).toContain('Copy task ID');
+    expect(menu.textContent).toContain('Open in the Xuangene workbench');
+    const labels = menu.textContent?.toLowerCase() ?? '';
+    expect(labels).not.toContain('rename');
+    expect(labels).not.toContain('archive');
+    expect(labels).not.toContain('delete');
+  });
+
+  test('a left click still opens the session, and a finished row ignores it', async () => {
+    const opened: string[] = [];
+    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => opened.push('open')} onOpenPanel={() => {}} />);
+    await act(async () => { host.querySelector<HTMLElement>('[title="修一下登录页"]')!.click(); });
+    expect(opened).toEqual(['open']);
+
+    await render(<XuangeneTaskRow
+      task={task({ sessionId: null })}
+      running={false}
+      clickable={false}
+      onOpen={() => opened.push('finished')}
+      onOpenPanel={() => {}}
+    />);
+    await act(async () => { host.querySelector<HTMLElement>('[title="修一下登录页"]')!.click(); });
+    expect(opened).toEqual(['open']);
+  });
+
+  test('a finished task without a session still opens a menu, minus the session copy', async () => {
+    await render(<XuangeneTaskRow
+      task={task({ sessionId: null })}
+      running={false}
+      clickable={false}
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    const row = host.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    expect(row.tagName).toBe('DIV');
+    const menu = await openMenu(row);
+
+    const openItem = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes('Open session'))!;
+    expect(openItem.getAttribute('aria-disabled')).toBe('true');
+    expect(menu.textContent).not.toContain('Copy session ID');
+    expect(menu.textContent).toContain('Copy task ID');
+    expect(menu.textContent).toContain('Open in the Xuangene workbench');
+  });
+
+  test('a pending row offers Pick up, a running row does not', async () => {
+    await render(<XuangeneTaskRow task={task()} running={false} clickable claimable onClaim={() => {}} onOpen={() => {}} onOpenPanel={() => {}} />);
+    expect(host.textContent).toContain('Pick up');
+
+    await render(<XuangeneTaskRow task={task()} running clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    expect(host.textContent).not.toContain('Pick up');
+  });
+
+  test('Pick up opens the workbench without opening the session', async () => {
+    const calls: string[] = [];
+    await render(<XuangeneTaskRow task={task()} running={false} clickable claimable onClaim={() => calls.push('claim')} onOpen={() => calls.push('open')} onOpenPanel={() => {}} />);
+    const pickUp = [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'Pick up')!;
+    await act(async () => { pickUp.click(); });
+    expect(calls).toEqual(['claim']);
+  });
+
+  test('copying the task id reports the result and never throws', async () => {
+    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
+    const copyTask = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes('Copy task ID'))!;
+
+    await act(async () => { copyTask.click(); });
+    await act(async () => {});
+    expect(copies).toEqual(['task-1']);
+    expect(toasts).toEqual([{ kind: 'success', text: 'Task ID copied' }]);
+
+    const sessionMenu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
+    const copySession = [...sessionMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes('Copy session ID'))!;
+    await act(async () => { copySession.click(); });
+    await act(async () => {});
+    expect(copies).toEqual(['task-1', 'ses_1']);
+    expect(toasts.at(-1)).toEqual({ kind: 'success', text: 'Session ID copied' });
+
+    clipboardOk = false;
+    const reopened = await openMenu(host.querySelector('[title="修一下登录页"]')!);
+    const copyTaskAgain = [...reopened.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes('Copy task ID'))!;
+    await act(async () => { copyTaskAgain.click(); });
+    await act(async () => {});
+    expect(toasts.at(-1)).toEqual({ kind: 'error', text: 'Could not copy the task ID' });
+  });
+});

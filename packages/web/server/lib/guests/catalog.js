@@ -214,6 +214,11 @@ export const inspectGuestPackage = async (packageRoot, { openchamberVersion, ski
       return { ok: false, code: 'missing-build' };
     }
     guest.backgroundEntry = backgroundEntry;
+    // Author-side `when` becomes a host-side instruction; only the one value
+    // that changes host behavior crosses over, so old rows stay byte-identical.
+    if (parsed.manifest.contributes.background?.when === 'always') {
+      guest.backgroundWhen = 'always';
+    }
   }
   if (parsed.version) {
     guest.version = parsed.version;
@@ -359,6 +364,9 @@ export const toPublicGuest = (guest) => {
   }
   if (guest.backgroundEntry) {
     row.backgroundEntry = guest.backgroundEntry;
+  }
+  if (guest.backgroundWhen === 'always') {
+    row.backgroundWhen = 'always';
   }
   if (typeof guest.version === 'string' && guest.version) {
     row.version = guest.version;

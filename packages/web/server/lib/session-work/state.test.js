@@ -24,6 +24,23 @@ describe('session work state', () => {
     expect(openPatch(closedAt7, { requestAt: 8, now: 10 })).toMatchObject({ openchamber: { work: { state: 'open' } } });
   });
 
+  it('leaves a xuangene task session out of work: the task panel owns it', () => {
+    const taskSession = { openchamber: { xuangene: { taskId: 'tsk_01' } } };
+    expect(openPatch(taskSession, { requestAt: 5, now: 10 })).toBeNull();
+    // Not even a close record on the same session reopens it.
+    expect(openPatch({
+      openchamber: { xuangene: { taskId: 'tsk_01' }, work: { state: 'done', doneAt: 7 } },
+    }, { requestAt: 8, now: 10 })).toBeNull();
+  });
+
+  it('keeps ordinary sessions on the existing path with the xuangene key present', () => {
+    expect(openPatch({ openchamber: { goal: { id: 'g' }, xuangene: {} } }, { requestAt: 5, now: 10 })).toEqual({
+      openchamber: { work: { state: 'open', openedAt: 10, openedBy: 'auto', doneAt: null, suggestDoneAt: null } },
+    });
+    expect(openPatch({ openchamber: { xuangene: { taskId: '' } } }, { requestAt: 5, now: 10 }))
+      .toMatchObject({ openchamber: { work: { state: 'open' } } });
+  });
+
   it('hints done only on a session in work, and retires the hint once', () => {
     expect(suggestDonePatch(withWork({ state: 'open' }), { now: 3 })).toEqual({ openchamber: { work: { suggestDoneAt: 3 } } });
     expect(suggestDonePatch(withWork({ state: 'done' }), { now: 3 })).toBeNull();

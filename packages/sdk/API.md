@@ -148,6 +148,7 @@ Access tokens never appear in `ready` or in request results.
 | `attach`          | `AttachIssueRequest`              | `Promise<void>`                | Composer chip, alongside other attached items                                         |
 | `startSession`    | `StartSessionRequest`             | `Promise<{ sessionId, sent }>` | Create session (+ optional worktree), write snapshot. `text` can become first message |
 | `prompt`          | `{ text, send?: boolean }`        | `Promise<{ sent }>`            | Current session: omit/`false` = replace-compose; `send: true` = send                  |
+| `sessionPrompt`   | `{ sessionId, text, runtimeKey? }` | `Promise<{ sent } \| { sent: 'failed', code }>` | Send one text turn to an existing session this extension created. See below |
 | `sessionLink`     | `AttachIssueRequest`              | `Promise<void>`                | Write snapshot on **current** session. Does not create one                            |
 | `close`           | —                                 | `Promise<void>`                | Dismiss an attach dialog or the calling popover. No-op on the rail |
 | `oauthStart`      | —                                 | `Promise<void>`                | Open provider authorize URL (or first-party Linear)                                   |
@@ -197,6 +198,12 @@ Access tokens never appear in `ready` or in request results.
 `worktree` is `false` or omitted for the target directory, `true` for a generated new worktree, `{ kind: 'existing', directory }` for a known worktree belonging to the project, or `{ kind: 'new', name?, baseBranch? }`. `name` names both the branch and worktree. Omitted name/base use the host's normal defaults. First-message model/agent/variant selection is captured when the call starts.
 
 A created session returns `{ sessionId, directory, sent, linked, worktree? }`. `linked: false` means the session exists but saving the attached item failed. If a worktree was created but bootstrap or session creation failed, the result is `{ sessionId: null, sent: 'skipped', directory, worktree, failure }`, where `failure` is `bootstrap-failed` or `session-create-failed`. The worktree is retained. Inspect the result before offering Retry, which would otherwise create another worktree. The call waits up to 180 seconds; a timeout does not prove the server rolled back.
+
+### Continuing an existing session
+
+`host.sessionPrompt({ sessionId, text, runtimeKey? })` sends one text turn to an existing task session. The host accepts a session only when its metadata carries `openchamber.xuangene.*` and the request is for the connected runtime (`runtimeKey` omitted or equal to the host's current one); every other session is `NOT_OWNED`, including the user's own conversations, which never carry the marker.
+
+The turn runs on the session's own model, agent and directory; the host never substitutes the app's current model and never creates a session or directory. The result is `{ sent: 'sent' }` or `{ sent: 'failed', code }`, where `code` is `NOT_OWNED`, `NOT_FOUND`, `NO_MODEL` (the session has no model recorded), or `LOCATION_MISSING` (the engine no longer knows the session's directory; it is not recreated). `text` uses the compose limit and is cut, not refused. A `runtimeKey` that does not match the connected runtime is `NOT_OWNED`. A busy session queues the turn rather than failing with `SESSION_BUSY`; other transport errors reject as host errors.
 
 ### Changes Walkthrough
 
@@ -306,6 +313,8 @@ The host keeps the file. It hands you the text (`onFileOpen`), asks for the edit
 
 `sent` **values** (`startSession` / `prompt`): `sent` | `no-model` | `skipped` | `failed`. After `no-model` / `failed` on `startSession`, the session still exists.
 
+`startSession` **metadata** is capped at 2 000 serialized characters. A larger payload fails wire validation outright; a direct `clampStartSessionRequest` call drops the whole `metadata` field and still creates the session, so a task ID that large leaves the session unmarked and it appears as ordinary work. Only `openchamber.xuangene.*` reaches the session; other keys are dropped and logged.
+
 **File path rules** (`readFile` / `writeFile` / `listDir` / `stat`): a relative path (`README.md`, `src/x.ts`, `.`) is joined to the project that is open when the call runs and needs the `files` capability; no open project is `NO_DIRECTORY`. A path starting with `/` or `~/` is outside the project, must match one of the package's `contributes.filesystem` globs, and needs the `filesystem` capability. Any `..` segment, a backslash, or a symlink that leads out of the allowed tree is `BAD_PATH`. The host compares canonical (realpath) paths, so `/tmp/x` on macOS is checked as `/private/tmp/x` and a pattern's literal prefix is canonicalized the same way. Content over 2 000 000 characters is `FILE_TOO_LARGE` in both directions; an OS permission refusal is `DENIED`.
 
 `request` **/** `serviceRequest` **rules:** `method` is `GET` | `POST` | `PUT` | `PATCH` | `DELETE`. `path` must start with `/`, no scheme, stay on the declared origin (cloud API or service loopback). Guest parses `body` as JSON when needed.
@@ -398,7 +407,8 @@ Use `mountPopoverAnchor` from `@openchamber/sdk/ui` for DOM anchors. It measures
 | Field                            | Max       |
 | -------------------------------- | --------- |
 | Clipboard text                   | 32 000    |
-| Compose / prompt / attach `text` | 16 000    |
+| Compose / prompt / session prompt / attach `text` | 16 000    |
+| Session id                       | 1 024     |
 | Attach `data` (serialized)       | 16 000    |
 | Attach `id`                      | 128       |
 | Attach `title`                   | 200       |
@@ -598,14 +608,14 @@ Extra keys are dropped, not forwarded.
 | `readHostMessage` (`@openchamber/sdk`)                                                                            | Guest-side read of a host push; no schema library |
 | `parseHostMessage` / `parseGuestMessage` (`@openchamber/sdk/schemas`)                                             | Host-side typed parse              |
 | `hostMessageSchema` / `guestMessageSchema` (`@openchamber/sdk/schemas`)                                           | Zod schemas for `postMessage` data |
-| `clampAttachRequest` / `clampStartSessionRequest` / `clampPromptRequest`                                          | Enforce field max lengths          |
-| `isGuestRequestPath` / `isGuestRequestResult` / `isStartSessionResult` / `isPromptResult` / `isServiceStatusResult` | Narrow result payloads             |
+| `clampAttachRequest` / `clampStartSessionRequest` / `clampPromptRequest` / `clampSessionPromptRequest`           | Enforce field max lengths          |
+| `isGuestRequestPath` / `isGuestRequestResult` / `isStartSessionResult` / `isPromptResult` / `isSessionPromptResult` / `isServiceStatusResult` | Narrow result payloads             |
 | `isGuestAttachItem` / `isGuestMessageItem` / `isGuestSessionItem`                                                 | Narrow `ready.item`                |
 | `clampBadgeCount` / `guestActionsNeedConversation`                                                                | Badge range; whether declared actions need `conversation` |
 | `isHostRequestErrorCode` / `resolveHostRequestErrorCode`                                                          | Error code validation              |
 
 
-Constants: `OPENCHAMBER_SDK_CHANNEL`, `OPENCHAMBER_SDK_API_VERSION`, `HOST_LINEAR_API_ORIGIN`, `GUEST_*_MAX`, `GUEST_REQUEST_TIMEOUT_MS`, `GUEST_ACTIONS_MAX`, `GUEST_COMMANDS_MAX`, `GUEST_COMMAND_NAME`, `GUEST_TOOLS_MAX`, `GUEST_TOOL_MATCH`, `GUEST_TOOL_OUTPUTS`, `HOST_REQUEST_ERROR_CODES`, `SERVICE_STATUS_VALUES`, `SESSION_LIFECYCLE_PHASES`, `START_SESSION_SENT`.
+Constants: `OPENCHAMBER_SDK_CHANNEL`, `OPENCHAMBER_SDK_API_VERSION`, `HOST_LINEAR_API_ORIGIN`, `GUEST_*_MAX`, `GUEST_REQUEST_TIMEOUT_MS`, `GUEST_ACTIONS_MAX`, `GUEST_COMMANDS_MAX`, `GUEST_COMMAND_NAME`, `GUEST_TOOLS_MAX`, `GUEST_TOOL_MATCH`, `GUEST_TOOL_OUTPUTS`, `HOST_REQUEST_ERROR_CODES`, `SERVICE_STATUS_VALUES`, `SESSION_LIFECYCLE_PHASES`, `SESSION_PROMPT_FAILURE_CODES`, `START_SESSION_SENT`.
 
 Wire messages added for these: host → guest `resolve` (`{ id, payload: { command, args } }`), guest → host `resolve-result` (`{ id, payload: { item } | { error } }`, no `result` comes back) and `badge` (`{ count }`).
 

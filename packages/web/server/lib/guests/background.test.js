@@ -9,14 +9,14 @@ import { registerGuestRoutes } from './routes.js';
 
 const roots = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true }))); });
-const fixture = async () => {
+const fixture = async (background = { entry: 'index.html' }) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-background-')); roots.push(root);
   const packageRoot = path.join(root, 'package');
   await fs.mkdir(packageRoot);
   await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ name: 'background-test', version: '1.0.0', openchamber: {
     apiVersion: 1, contributes: {
       panel: { id: 'background-test', name: 'Background Test', icon: 'apps' },
-      background: { entry: 'index.html' },
+      background,
       capabilities: ['files'], commands: [{ name: 'test-background' }],
       actions: [{ id: 'count', label: 'Count', where: 'message', mode: 'background' }],
     },
@@ -37,14 +37,26 @@ test('background-only packages validate HTML and built scripts and expose a sepa
   const row = toPublicGuest(result.guest);
   expect(row.entry).toBeUndefined();
   expect(row.backgroundEntry).toBe('index.html');
+  expect(row.backgroundWhen).toBeUndefined();
   expect(row.attach).toBeUndefined();
   expect(row.actions).toHaveLength(1);
   expect(row.commands).toHaveLength(1);
   expect(row.capabilities).toEqual({ requested: ['files'], granted: [] });
 });
 
-test('background entry and its scripts cannot escape the installed package through symlinks', async () => {
-  const { root, packageRoot } = await fixture();
+test('only a background that declares when:"always" is marked for a permanent frame', async () => {
+  const { packageRoot } = await fixture({ entry: 'index.html', when: 'always' });
+  await fs.writeFile(path.join(packageRoot, 'index.html'), '<script src="main.js"></script>');
+  await fs.writeFile(path.join(packageRoot, 'main.js'), 'void 0;');
+  const result = await inspectGuestPackage(packageRoot);
+  expect(result.ok).toBe(true);
+  if (!result.ok) throw new Error(result.code);
+  const row = toPublicGuest(result.guest);
+  expect(row.backgroundEntry).toBe('index.html');
+  expect(row.backgroundWhen).toBe('always');
+});
+
+test('background entry and its scripts cannot escape the installed package through symlinks', async () => {  const { root, packageRoot } = await fixture();
   const outside = path.join(root, 'outside.html');
   await fs.writeFile(outside, '<p>Outside</p>');
   await fs.symlink(outside, path.join(packageRoot, 'index.html'));

@@ -45,6 +45,17 @@ A file URL has an authority and an encoded path. Removing only `file://` loses U
 The visible context panel follows its chat/session/draft, not the active project. Switching projects and keying the tab by the file owner can hide the result behind the unchanged chat. Opening beside that chat preserves navigation, while checking its content root prevents FilesView from routing the file to the wrong host or space. Hook-derived refs retain the visible column's live directory rather than imposing the main chat's imperative directory on every guest surface.
 
 
+## Continuing a task session
+
+`session-prompt.ts` owns the host checks behind the `sessionPrompt` capability. The session must carry `openchamber.xuangene.*` metadata, the request must be for the connected runtime, the session must have a recorded model, and its directory must still be one the engine knows. Model, agent and variant always come from the session record; the app's current selection is never substituted. Unknown send errors propagate as host errors; only `NOT_OWNED`, `NOT_FOUND`, `NO_MODEL` and `LOCATION_MISSING` become `sent: 'failed'` codes the panel can name.
+
+The delivery uses `sendMessage` with `background: true`. That skips the tab pin and the send animation for a session the user has not opened: `pinOnOpenIds` lives until the user opens that session, and a background continue must not decide then that its tab is pinned. Sending itself is unchanged.
+
+### Why only four failures are result codes
+
+A missing session, a session the extension does not own, a session with no model and a directory the engine forgot are conditions the panel can explain and act on. A transport or provider failure is not; flattening it into one of those codes would tell the user the wrong thing, so it stays a host error.
+
+
 ## Passive results and hosted phone selections
 
 The SDK owns result-card types and parsing. `PluginPane` accepts plain cards only from the bundled workbench and creation while that frame owns the visible directory/session. It clears them when that authority changes. `GuestResultCards` draws the text and owns local desktop selection/revocation controls; an iframe receives no account key or selection credential. Selection uses the optional `RuntimeAPIs.officialSelections` capability. The web adapter reaches privileged native IPC only in the Electron local runtime; every unsupported runtime reports `mobile_selector_unsupported`. Account/project changes cancel the caller's pending operation, and runtime switches cancel the native lease. Selection-list ownership includes the runtime instance so an old response cannot restore previous titles.

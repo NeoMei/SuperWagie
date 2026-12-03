@@ -33,6 +33,15 @@ describe('parseGuestCatalogJson', () => {
     });
   });
 
+  test('a background entry is permanent only when the catalog marks it always', () => {
+    const guests = readGuests(JSON.stringify({ guests: [
+      { id: 'pulse', name: 'Pulse', icon: 'pulse', backgroundEntry: 'background/index.html', backgroundWhen: 'always', capabilities: { requested: [], granted: [] }, source: 'path' },
+      { id: 'quiet', name: 'Quiet', icon: 'window', backgroundEntry: 'background/index.html', capabilities: { requested: [], granted: [] }, source: 'path' },
+    ] }));
+    expect(guests?.[0]?.backgroundWhen).toBe('always');
+    expect(guests?.[1]?.backgroundWhen).toBeUndefined();
+  });
+
   test('a response without a guest list is still a failure', () => {
     expect(parseGuestCatalogJson('<html>Fallback</html>')).toBeNull();
     expect(parseGuestCatalogJson(JSON.stringify({ guests: {} }))).toBeNull();

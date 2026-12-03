@@ -4,6 +4,7 @@ import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-vers
 import {
   clampAttachRequest,
   clampPromptRequest,
+  clampSessionPromptRequest,
   clampStartSessionRequest,
   GUEST_ATTACH_DATA_MAX,
   GUEST_ATTACH_TITLE_MAX,
@@ -11,6 +12,7 @@ import {
   GUEST_GENERATE_PROMPT_MAX,
   GUEST_GENERATE_SYSTEM_MAX,
   GUEST_GENERATE_TIMEOUT_MS,
+  GUEST_SESSION_METADATA_MAX,
   readHostMessage,
 } from './contract.ts';
 import { GUEST_POPOVER_DATA_MAX, isGuestPopoverRequest } from './popover.ts';
@@ -151,6 +153,27 @@ describe('parseHostMessage', () => {
     expect(message?.type).toBe('ready');
     if (message?.type !== 'ready') throw new Error('Expected ready snapshot');
     expect(message.payload.features).toEqual({ statusControls: true });
+  });
+
+  test('a ready document keeps the picker and detail features the host advertises', () => {
+    // The panel only sees what survives this parse, so the three capabilities
+    // Task 9-11 added must be part of the schema, not just the TS type.
+    const message = parseHostMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: OPENCHAMBER_SDK_API_VERSION,
+      type: 'ready',
+      payload: {
+        ...readyPayload,
+        features: { nativeDirectoryPicker: true, modelPicker: true, taskDetail: true, futureCapability: true },
+      },
+    });
+    expect(message?.type).toBe('ready');
+    if (message?.type !== 'ready') throw new Error('Expected ready snapshot');
+    expect(message.payload.features).toEqual({
+      nativeDirectoryPicker: true,
+      modelPicker: true,
+      taskDetail: true,
+    });
   });
 
   test('accepts a null directory', () => {
@@ -406,6 +429,25 @@ describe('parseHostMessage', () => {
     });
   });
 
+  test('accepts a start-session failure with no worktree, and only the three failure codes', () => {
+    const result = (failure: string) => parseHostMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-1',
+      ok: true,
+      payload: { sessionId: null, sent: 'skipped', directory: '/repo', failure },
+    });
+    expect(result('model-not-applied')).toMatchObject({
+      payload: { sessionId: null, sent: 'skipped', directory: '/repo', failure: 'model-not-applied' },
+    });
+    expect(result('session-create-failed')).not.toBeNull();
+    expect(result('bootstrap-failed')).not.toBeNull();
+    // An unknown code cannot match the start-session branch; the loose prompt
+    // result branch still strips it instead of passing it to a guest.
+    expect(result('nope')).toMatchObject({ payload: { sent: 'skipped' } });
+  });
+
   test('accepts a prompt result payload', () => {
     const message = parseHostMessage({
       channel: OPENCHAMBER_SDK_CHANNEL,
@@ -419,6 +461,22 @@ describe('parseHostMessage', () => {
       type: 'result',
       ok: true,
       payload: { sent: 'sent' },
+    });
+  });
+
+  test('accepts a session-prompt refusal and keeps its code', () => {
+    const message = parseHostMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-1',
+      ok: true,
+      payload: { sent: 'failed', code: 'LOCATION_MISSING' },
+    });
+    expect(message).toMatchObject({
+      type: 'result',
+      ok: true,
+      payload: { sent: 'failed', code: 'LOCATION_MISSING' },
     });
   });
 
@@ -687,6 +745,131 @@ describe('parseGuestMessage', () => {
     }).worktree).toBeUndefined();
   });
 
+  test('lets directory, model, agent, variant and guest metadata through the wire', () => {
+    const payload = {
+      providerId: 'xuangene',
+      id: 'tsk_01',
+      title: 'Fix login',
+      url: 'https://example.test/tasks/1',
+      kind: 'issue' as const,
+      directory: '/repo/app',
+      model: 'openai/gpt-5',
+      agent: 'build',
+      variant: 'high',
+      metadata: { openchamber: { xuangene: { taskId: 'tsk_01' }, work: { state: 'done' } } },
+    };
+    const parsed = parseGuestMessage({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'start-session', id: 'oc-13', payload });
+    expect(parsed).toMatchObject({
+      payload: {
+        directory: '/repo/app',
+        model: 'openai/gpt-5',
+        agent: 'build',
+        variant: 'high',
+        metadata: { openchamber: { xuangene: { taskId: 'tsk_01' }, work: { state: 'done' } } },
+      },
+    });
+    expect(clampStartSessionRequest(payload)).toMatchObject({
+      directory: '/repo/app',
+      model: 'openai/gpt-5',
+      agent: 'build',
+      variant: 'high',
+      metadata: { openchamber: { xuangene: { taskId: 'tsk_01' }, work: { state: 'done' } } },
+    });
+  });
+
+  test('drops empty session fields and caps them at their limits', () => {
+    const clamped = clampStartSessionRequest({
+      providerId: 'xuangene',
+      id: 'tsk_01',
+      title: 'Task',
+      url: 'https://example.test/tasks/1',
+      directory: '  /repo/app  ',
+      model: 'm'.repeat(500),
+      agent: 'a'.repeat(500),
+      variant: 'v'.repeat(500),
+    });
+    expect(clamped.directory).toBe('/repo/app');
+    expect(clamped.model).toHaveLength(200);
+    expect(clamped.agent).toHaveLength(80);
+    expect(clamped.variant).toHaveLength(80);
+    expect(clampStartSessionRequest({
+      providerId: 'xuangene',
+      id: 'tsk_01',
+      title: 'Task',
+      url: 'https://example.test/tasks/1',
+      directory: '   ',
+      model: '   ',
+      agent: '   ',
+      variant: '   ',
+    })).toMatchObject({ kind: 'issue' });
+  });
+
+  test('rejects a start-session directory over the file path limit', () => {
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'start-session',
+      id: 'oc-14',
+      payload: {
+        providerId: 'xuangene',
+        id: 'tsk_01',
+        title: 'Task',
+        url: 'https://example.test/tasks/1',
+        directory: `/${'x'.repeat(1_024)}`,
+      },
+    })).toBeNull();
+  });
+
+  test('accepts a session-prompt and rejects blank or overlong text', () => {
+    const message = {
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'session-prompt' as const,
+      id: 'oc-15',
+      payload: { sessionId: '  ses_9  ', text: '  Rework  ', runtimeKey: '  runtime-1  ' },
+    };
+    expect(parseGuestMessage(message)).toMatchObject({
+      payload: { sessionId: 'ses_9', text: 'Rework', runtimeKey: 'runtime-1' },
+    });
+    for (const text of ['', '   ', 'x'.repeat(GUEST_COMPOSE_TEXT_MAX + 1)]) {
+      expect(parseGuestMessage({ ...message, payload: { sessionId: 'ses_9', text } })).toBeNull();
+    }
+    expect(parseGuestMessage({ ...message, payload: { sessionId: '   ', text: 'Rework' } })).toBeNull();
+  });
+
+  test('session-prompt clamps text instead of refusing it', () => {
+    const clamped = clampSessionPromptRequest({
+      sessionId: '  ses_9  ',
+      text: `  ${'x'.repeat(GUEST_COMPOSE_TEXT_MAX + 5)}  `,
+      runtimeKey: '  runtime-1  ',
+    });
+    expect(clamped.sessionId).toBe('ses_9');
+    expect(clamped.text).toHaveLength(GUEST_COMPOSE_TEXT_MAX);
+    expect(clamped.runtimeKey).toBe('runtime-1');
+    expect(clampSessionPromptRequest({ sessionId: 'ses_9', text: 'x', runtimeKey: '   ' }))
+      .toEqual({ sessionId: 'ses_9', text: 'x' });
+  });
+
+  test('drops session metadata over the limit at the clamp and on the wire', () => {
+    const base = {
+      providerId: 'xuangene',
+      id: 'tsk_01',
+      title: 'Task',
+      url: 'https://example.test/tasks/1',
+    };
+    const over = { openchamber: { xuangene: { blob: 'x'.repeat(GUEST_SESSION_METADATA_MAX) } } };
+    const kept = { openchamber: { xuangene: { taskId: 'tsk_01' } } };
+    expect(clampStartSessionRequest({ ...base, metadata: kept }).metadata).toEqual(kept);
+    expect(clampStartSessionRequest({ ...base, metadata: over }).metadata).toBeUndefined();
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'start-session',
+      id: 'oc-15',
+      payload: { ...base, metadata: over },
+    })).toBeNull();
+  });
+
   test('accepts prompt and session-link', () => {
     expect(parseGuestMessage({
       channel: OPENCHAMBER_SDK_CHANNEL,
@@ -776,6 +959,45 @@ describe('parseGuestMessage', () => {
     expect(parseHostMessage(failed)).toEqual(failed);
     expect(parseHostMessage({ ...answered, payload: { request: { prompt: '' }, ok: true, result: { text: 'x' } } })).toBeNull();
     expect(parseHostMessage({ ...failed, payload: { ...failed.payload, code: 'NOPE' } })).toBeNull();
+  });
+
+  test('accepts the directory pick request and drops one without its id', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    expect(parseGuestMessage({ ...envelope, type: 'pick-directory', id: 'p-2' })?.type).toBe('pick-directory');
+    expect(parseGuestMessage({ ...envelope, type: 'pick-directory' })).toBeNull();
+  });
+
+  test('accepts the model list request and a well-formed answer, and drops a malformed one', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    expect(parseGuestMessage({ ...envelope, type: 'list-models', id: 'm-1' })?.type).toBe('list-models');
+    const answer = { ...envelope, type: 'result' as const, id: 'm-1', ok: true as const, payload: { models: [{ id: 'p/m1', name: 'One', providerName: 'P' }], current: null } };
+    expect(parseHostMessage(answer)).toEqual(answer);
+    expect(parseHostMessage({ ...answer, payload: { ...answer.payload, current: 5 } })).toBeNull();
+    expect(parseHostMessage({ ...answer, payload: { models: 'none', current: null } })).toBeNull();
+    expect(parseHostMessage({ ...answer, payload: { models: [{ name: 'One' }], current: null } })).toBeNull();
+  });
+
+  test('accepts the log request without a payload', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    expect(parseGuestMessage({ ...envelope, type: 'open-logs', id: 'log-1' })?.type).toBe('open-logs');
+    expect(parseGuestMessage({ ...envelope, type: 'open-logs' })).toBeNull();
+  });
+
+  test('accepts the task detail notice and drops one without its body', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    const payload = { taskId: 'tsk_1', title: 'Issue title', body: '**bold**' };
+    expect(parseGuestMessage({ ...envelope, type: 'open-task-detail', id: 'd-1', payload })?.type).toBe('open-task-detail');
+    expect(parseGuestMessage({ ...envelope, type: 'open-task-detail', id: 'd-1', payload: { ...payload, taskId: '' } })).toBeNull();
+    expect(parseGuestMessage({ ...envelope, type: 'open-task-detail', id: 'd-1', payload: { ...payload, body: undefined } })).toBeNull();
+    expect(parseGuestMessage({ ...envelope, type: 'open-task-detail', id: 'd-1', payload: { ...payload, body: 'x'.repeat(40_001) } })).toBeNull();
+  });
+
+  test('accepts the open-task push and drops one without a task id', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: 'tsk_1', directory: '/repo' } })).not.toBeNull();
+    expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: 'tsk_1', directory: null } })).not.toBeNull();
+    expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: '', directory: null } })).toBeNull();
+    expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { directory: null } })).toBeNull();
   });
 
   test('accepts file messages and drops an empty or backslash path', () => {

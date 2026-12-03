@@ -3,10 +3,14 @@ import { describe, expect, test } from 'bun:test';
 import {
   guestSessionTitle,
   guestWorktreeBranch,
+  modelVerdict,
   planLinkGuestSession,
   planPromptGuestSession,
   planStartGuestSession,
+  resolveSendSelection,
   runStartGuestSession,
+  startDirectory,
+  taskMetadata,
   type StartGuestSessionDeps,
 } from './start-session.ts';
 
@@ -209,5 +213,101 @@ describe('planPromptGuestSession', () => {
       sessionId: 'ses-1',
       directory: '/repo',
     });
+  });
+});
+
+const fallback = { providerID: 'anthropic', modelID: 'claude', agentName: 'build', variant: 'low' };
+
+describe('model handoff', () => {
+  test('explicit directory wins over the project and the open frame', () => {
+    expect(startDirectory({ directory: '  /tmp/work  ' }, '/repo', '/frame')).toBe('/tmp/work');
+    expect(startDirectory({}, '/repo', '/frame')).toBe('/repo');
+    expect(startDirectory({}, null, '/frame')).toBe('/frame');
+    expect(startDirectory({ directory: '   ' }, '/repo', '/frame')).toBe('/repo');
+    expect(startDirectory({}, null, null)).toBeNull();
+  });
+
+  test('the request model, agent and variant override the defaults, the rest stays', () => {
+    expect(resolveSendSelection(fallback, { model: 'openai/gpt-5', agent: 'plan', variant: 'high' })).toEqual({
+      providerID: 'openai',
+      modelID: 'gpt-5',
+      agentName: 'plan',
+      variant: 'high',
+    });
+    expect(resolveSendSelection(fallback, { model: 'openai/gpt-5' })).toEqual({
+      providerID: 'openai',
+      modelID: 'gpt-5',
+      agentName: 'build',
+      variant: undefined,
+    });
+    expect(resolveSendSelection(fallback, {})).toEqual(fallback);
+    expect(resolveSendSelection(null, {})).toBeNull();
+  });
+
+  test('a malformed requested model is no selection, not a silent default', () => {
+    expect(resolveSendSelection(fallback, { model: 'no-slash' })).toBeNull();
+  });
+
+  test('passes when the session came back on the requested model', () => {
+    expect(modelVerdict({ providerID: 'openai', modelID: 'gpt-5' }, fallback, { providerID: 'openai', id: 'gpt-5' }))
+      .toBe('passed');
+  });
+
+  test('fails only when the session came back on the default instead of the request', () => {
+    expect(modelVerdict({ providerID: 'openai', modelID: 'gpt-5' }, fallback, { providerID: 'anthropic', id: 'claude' }))
+      .toBe('rolled-back');
+  });
+
+  test('passes on an alias or third value, and when nothing was asked for or no default exists', () => {
+    expect(modelVerdict({ providerID: 'openai', modelID: 'gpt-5' }, fallback, { providerID: 'openai', id: 'gpt-5-2026' }))
+      .toBe('alias-or-third');
+    expect(modelVerdict(null, fallback, { providerID: 'anthropic', id: 'claude' })).toBe('passed');
+    expect(modelVerdict({ providerID: 'openai', modelID: 'gpt-5' }, null, { providerID: 'anthropic', id: 'claude' }))
+      .toBe('passed');
+    expect(modelVerdict({ providerID: 'openai', modelID: 'gpt-5' }, fallback, null)).toBe('passed');
+  });
+
+  test('ignores the variant when comparing', () => {
+    expect(modelVerdict(
+      { providerID: 'openai', modelID: 'gpt-5' },
+      fallback,
+      { providerID: 'openai', id: 'gpt-5', variant: 'high' },
+    )).toBe('passed');
+  });
+});
+
+describe('task metadata', () => {
+  const captureWarnings = <T>(run: () => T) => {
+    const warnings: unknown[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => { warnings.push(args); };
+    try {
+      return { value: run(), warnings: warnings.length };
+    } finally {
+      console.warn = original;
+    }
+  };
+
+  test('keeps only openchamber.xuangene and logs the keys it drops', () => {
+    const { value, warnings } = captureWarnings(() => taskMetadata({
+      openchamber: { xuangene: { taskId: 'tsk_01' }, work: { state: 'done' } },
+    }));
+    expect(value).toEqual({ openchamber: { xuangene: { taskId: 'tsk_01' } } });
+    expect(warnings).toBe(1);
+  });
+
+  test('drops metadata without a xuangene object', () => {
+    expect(taskMetadata(undefined)).toBeUndefined();
+    expect(taskMetadata({})).toBeUndefined();
+    expect(taskMetadata({ openchamber: {} })).toBeUndefined();
+    expect(taskMetadata({ openchamber: { xuangene: 'nope' } })).toBeUndefined();
+  });
+
+  test('drops metadata over the size limit instead of shipping it', () => {
+    const { value, warnings } = captureWarnings(() => taskMetadata({
+      openchamber: { xuangene: { blob: 'x'.repeat(2_100) } },
+    }));
+    expect(value).toBeUndefined();
+    expect(warnings).toBeGreaterThan(0);
   });
 });
