@@ -204,21 +204,30 @@ describe('createDeviceAccountKeyActivation', () => {
     expect(first.mode).toBe('managed');
     expect(first.nativeCredits).toEqual({ ready: true });
     expect(first.activation?.stage).toBe('test');
+    expect(first.activation?.providerId).toBe('superwagie');
+    expect(first.activation?.connectionId).toBe('superwagie');
     expect(first.activation?.key?.last4).toBe('A9z7');
     expect(JSON.stringify(first)).not.toContain('uh_live_');
 
     // OpenCode native provider + agent & auxiliary models configured automatically.
     expect(f.configuredProviders.size).toBe(1);
+    expect(f.configuredProviders.has('superwagie')).toBe(true);
+    expect(f.selectedNative.agent?.providerId).toBe('superwagie');
     expect(f.selectedNative.agent?.modelId).toBe('deepseek-v4-flash');
+    expect(f.selectedNative.auxiliary?.providerId).toBe('superwagie');
     expect(f.selectedNative.auxiliary?.modelId).toBe('deepseek-v4-flash');
 
     // All discovered model-configuration modules/skills wired automatically (0 credit cost).
     const embedding = await f.modelRuntime.resolveBinding('embedding');
     const rerank = await f.modelRuntime.resolveBinding('rerank');
     const image = await f.modelRuntime.resolveBinding('image-generation');
+    expect(embedding?.connectionId).toBe('superwagie');
+    expect(embedding?.providerId).toBe('superwagie');
     expect(embedding?.model).toBe('text-embedding-v4');
     expect(embedding?.apiKey).toBe(f.issuedKeys[0].plaintextKey);
+    expect(rerank?.providerId).toBe('superwagie');
     expect(rerank?.model).toBe('gte-rerank-v2');
+    expect(image?.providerId).toBe('superwagie');
     expect(image?.model).toBe('seedream-4.0');
 
     // Consumer owner capture works for knowledge-library & memory.

@@ -49,6 +49,7 @@ const providers = {
   minimax: { protocol: 'minimax', baseUrl: 'https://api.minimax.cn/v1', keyUrl: 'https://platform.minimax.cn/console/access?tab=api-keys' },
   jev: { protocol: 'jev', baseUrl: 'https://api.typesafe.ai/v1/systemone', keyUrl: 'https://console.typesafe.ai/' },
   unihub: { protocol: 'managed-media', baseUrl: 'https://llmrouter.quukk.com/platform/v1', keyUrl: 'https://unihub.quukk.com' },
+  superwagie: { protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1', keyUrl: 'https://unihub.quukk.com' },
   llmrouter: { protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1', keyUrl: 'https://llmrouter.quukk.com' },
 };
 const preset = (id, providerId, name, origin, purposes, model, docsUrl, options = {}) => ({
@@ -89,6 +90,7 @@ export const MODEL_PRESETS = [
   preset('cohere-rerank', 'cohere', 'Cohere Rerank v5 Pro', 'international', ['rerank'], 'rerank-v5.0-pro', 'https://docs.cohere.com/docs/rerank-overview', { status: 'requires-adapter' }),
   preset('voyage-rerank', 'voyage', 'Voyage Rerank 3', 'international', ['rerank'], 'rerank-3', 'https://docs.voyageai.com/docs/reranker', { status: 'requires-adapter' }),
   preset('qwen-stt-short', 'aliyun', 'Qwen Audio 3.1 ASR Message', 'china', ['stt-short'], 'qwen-audio-3.1-asr-flash-message', 'https://help.aliyun.com/zh/model-studio/automatic-speech-recognition', { status: 'requires-adapter' }),
+  preset('superwagie-doubao-asr', 'superwagie', 'SuperWagie / doubao-asr', 'china', ['stt-short', 'stt-realtime'], 'doubao-asr', 'https://unihub.quukk.com', { notes: ['Continuous dictation submits buffered WAV segments, not a native realtime stream.'], noteCodes: ['buffered-dictation'] }),
   preset('llmrouter-qwen3-asr-flash', 'llmrouter', 'LLMRouter / qwen3-asr-flash', 'china', ['stt-short', 'stt-realtime'], 'qwen3-asr-flash', 'https://llmrouter.quukk.com', { notes: ['Continuous dictation submits buffered WAV segments, not a native realtime stream.'], noteCodes: ['buffered-dictation'] }),
   preset('qwen-stt-realtime', 'aliyun', 'Qwen Audio 3.1 ASR Streaming', 'china', ['stt-realtime'], 'qwen-audio-3.1-asr-flash-streaming', 'https://help.aliyun.com/zh/model-studio/automatic-speech-recognition', { status: 'requires-adapter' }),
   preset('qwen-stt-file', 'aliyun', 'Qwen Audio 3.1 ASR File', 'china', ['stt-file'], 'qwen-audio-3.1-asr-flash-filetrans', 'https://help.aliyun.com/zh/model-studio/audio-file-recognition', { status: 'requires-adapter' }),
@@ -97,6 +99,7 @@ export const MODEL_PRESETS = [
   preset('eleven-stt-file', 'elevenlabs', 'ElevenLabs Scribe v2', 'international', ['stt-file'], 'scribe_v2', 'https://elevenlabs.io/docs/overview/capabilities/speech-to-text', { status: 'requires-adapter' }),
   preset('deepgram-stt', 'deepgram', 'Deepgram Nova 3', 'international', ['stt-short', 'stt-realtime', 'stt-file'], 'nova-3', 'https://developers.deepgram.com/docs/models-languages-overview/', { status: 'requires-adapter' }),
   preset('qwen-tts', 'aliyun', 'Qwen Audio 3.1 TTS Plus', 'china', ['tts'], 'qwen-audio-3.1-tts-plus', 'https://help.aliyun.com/zh/model-studio/qwen-tts', { status: 'requires-adapter' }),
+  preset('superwagie-doubao-tts', 'superwagie', 'SuperWagie / doubao-tts', 'china', ['tts'], 'doubao-tts', 'https://unihub.quukk.com', { parameters: { voice: 'alloy' } }),
   preset('alibaba-qwen3-tts-flash', 'unihub', 'Alibaba / qwen3-tts-flash', 'china', ['tts'], 'qwen3-tts-flash', 'https://llmrouter.quukk.com', { parameters: { voice: 'Cherry' } }),
   preset('minimax-tts', 'minimax', 'MiniMax Speech 2.8 HD', 'china', ['tts'], 'speech-2.8-hd', 'https://platform.minimax.cn/docs/api-reference/speech-t2a-http', { parameters: { voice: 'male-qn-qingse' } }),
   preset('minimax-tts-turbo', 'minimax', 'MiniMax Speech 2.8 Turbo', 'china', ['tts'], 'speech-2.8-turbo', 'https://platform.minimax.cn/docs/api-reference/speech-t2a-http', { parameters: { voice: 'male-qn-qingse' } }),

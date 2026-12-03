@@ -8,7 +8,7 @@ const protocols = ['openai-compatible', 'aliyun', 'volcengine', 'gemini', 'anthr
 const parametersSchema = z.object({ dimensions: z.number().int().positive().optional(), voice: z.string().optional(), language: z.string().optional(), workspaceId: z.string().optional(), region: z.string().optional(), speechOperation: z.literal('bailian.audio.speech.create').optional() }).strict();
 const credentialSourceSchema = z.union([
   z.object({ type: z.literal('opencode'), providerId: z.string() }).strict(),
-  z.object({ type: z.literal('model-bootstrap'), providerId: z.literal('llmrouter') }).strict(),
+  z.object({ type: z.literal('model-bootstrap'), providerId: z.enum(['superwagie', 'llmrouter']) }).strict(),
 ]);
 const purposeSchema = z.object({ id: modelPurposeIdSchema, labelKey: z.string(), status: z.enum(['native', 'available', 'planned']), consumerIds: z.array(z.string()), required: z.boolean(), probeProtocols: z.array(z.enum(protocols)).optional() });
 const presetSchema = z.object({
@@ -29,7 +29,7 @@ const bindingSchema = z.object({
 });
 const credentialSourceListSchema = z.union([
   z.object({ type: z.literal('opencode'), providerId: z.string(), name: z.string().optional() }).strict(),
-  z.object({ type: z.literal('model-bootstrap'), providerId: z.literal('llmrouter'), name: z.string().optional() }).strict(),
+  z.object({ type: z.literal('model-bootstrap'), providerId: z.enum(['superwagie', 'llmrouter']), name: z.string().optional() }).strict(),
 ]);
 export const modelConfigurationSchema = z.object({ version: z.literal(1), revision: z.number().int().nonnegative(), enterpriseMode: z.boolean(), purposes: z.array(purposeSchema), presets: z.array(presetSchema), connections: z.array(connectionSchema), bindings: z.array(bindingSchema), credentialSources: z.object({ status: z.enum(['available', 'unavailable', 'failed']), sources: z.array(credentialSourceListSchema) }) });
 export type ModelPurposeId = z.infer<typeof purposeSchema>['id'];

@@ -123,11 +123,11 @@ export const usesIncludedModelAllowance = (): boolean => includedModelsRuntime?.
 export const isRetiredPlatformProvider = (id?: string | null): boolean => {
   if (!id) return false;
   if (disabledPlatformRuntime?.() === true) {
-    return id === 'unihub' || id === 'llmrouter' || id.startsWith('superwagie-account-');
+    return id === 'superwagie' || id === 'unihub' || id === 'llmrouter' || id.startsWith('superwagie-account-');
   }
   if (deviceAccountRuntime?.() === true) {
     if (id === 'unihub') return true;
-    if (usesIncludedModelAllowance() && (id === 'llmrouter' || id.startsWith('superwagie-account-'))) return true;
+    if (usesIncludedModelAllowance() && (id === 'superwagie' || id === 'llmrouter' || id.startsWith('superwagie-account-'))) return true;
   }
   return false;
 };
@@ -208,33 +208,15 @@ interface PlatformRegistrationInput {
 const registrationSchema = z.object({ registrationId: z.string(), status: z.enum(['CREATED', 'UNKNOWN']), loginRequired: z.boolean(), retryAfter: z.number().int().nonnegative().optional() });
 export const registerPlatformAccount = (input: PlatformRegistrationInput) => requestPlatformAccount('/api/platform-account/register', registrationSchema, 'POST', JSON.stringify(input));
 const loginUsernameKey = (runtimeKey: string) => `superwagie.unihub.login-username.v1:${encodeURIComponent(runtimeKey)}`;
-const rememberedAccountKey = (runtimeKey: string) => `superwagie.unihub.remembered-account.v1:${encodeURIComponent(runtimeKey)}`;
 const loginUsernameSchema = z.string().trim().min(1).max(254).refine((value) => (
   value.includes('@') ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) : value.length <= 64
 ));
-const rememberedAccountSchema = z.object({
-  identifier: loginUsernameSchema,
-  displayName: z.string().trim().max(80).optional(),
-});
-export type PlatformRememberedAccount = z.infer<typeof rememberedAccountSchema>;
 export const readPlatformLoginUsername = (runtimeKey: string): string => {
   if (isTransientRuntimeKey(runtimeKey)) return '';
   try {
     const parsed = loginUsernameSchema.safeParse(localStorage.getItem(loginUsernameKey(runtimeKey)));
     return parsed.success ? parsed.data : '';
   } catch { return ''; }
-};
-export const readPlatformRememberedAccount = (runtimeKey: string): PlatformRememberedAccount | null => {
-  if (isTransientRuntimeKey(runtimeKey)) return null;
-  try {
-    const raw = localStorage.getItem(rememberedAccountKey(runtimeKey));
-    if (raw) {
-      const parsed = rememberedAccountSchema.safeParse(JSON.parse(raw));
-      if (parsed.success) return parsed.data;
-    }
-  } catch { /* Fall back to plain identifier storage. */ }
-  const identifier = readPlatformLoginUsername(runtimeKey);
-  return identifier ? { identifier } : null;
 };
 const nativeAuthorizationSchema = z.object({
   status: z.literal('account_required'),
@@ -261,23 +243,16 @@ type PlatformNativeLoginResult = z.infer<typeof nativeLoginSchema>;
 export type PlatformNativeAuthorization = z.infer<typeof nativeAuthorizationSchema>;
 export type PlatformNativeMfa = z.infer<typeof nativeMfaSchema>;
 export type PlatformNativeVerification = z.infer<typeof nativeVerificationChallengeSchema>;
-const rememberLoginIdentifier = (identifier: string | undefined, runtimeKey: string, displayName?: string) => {
+const rememberLoginIdentifier = (identifier: string | undefined, runtimeKey: string) => {
   if (!identifier || runtimeKey !== getRuntimeKey() || isTransientRuntimeKey(runtimeKey)) return;
   const parsed = loginUsernameSchema.safeParse(identifier);
   if (!parsed.success) return;
-  try {
-    localStorage.setItem(loginUsernameKey(runtimeKey), parsed.data);
-    const trimmedName = displayName?.trim();
-    const record: PlatformRememberedAccount = trimmedName && trimmedName.toLowerCase() !== parsed.data.toLowerCase()
-      ? { identifier: parsed.data, displayName: Array.from(trimmedName).slice(0, 80).join('') }
-      : { identifier: parsed.data };
-    localStorage.setItem(rememberedAccountKey(runtimeKey), JSON.stringify(record));
-  }
+  try { localStorage.setItem(loginUsernameKey(runtimeKey), parsed.data); }
   catch { /* Username storage is optional; authentication already succeeded. */ }
 };
 const publishNativeLogin = (state: PlatformNativeLoginResult, runtimeKey: string, rememberedIdentifier?: string) => {
   if (state.status === 'signed-in') {
-    rememberLoginIdentifier(rememberedIdentifier ?? state.user.email, runtimeKey, state.user.name);
+    rememberLoginIdentifier(rememberedIdentifier, runtimeKey);
     if (runtimeKey === getRuntimeKey()) notifyPlatformAccountState(state, runtimeKey);
   }
   return state;

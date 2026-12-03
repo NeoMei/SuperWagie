@@ -11,12 +11,14 @@ export type DeviceKey = z.infer<typeof deviceKey>;
 const issuedKey = z.object({ key: deviceKey, plaintextKey: z.string(), rotatedFromId: z.string().optional() });
 export type DeviceIssuedKey = z.infer<typeof issuedKey>;
 const list = z.object({ keys: z.array(deviceKey) });
+const usageValue = z.unknown();
 const usage = z.object({
   accountId: z.string(), appId: z.string(),
+  provider: z.object({ id: z.string(), name: z.string() }).optional(),
   summary: z.object({ calls: z.number().int().nonnegative(), settled: z.number().int().nonnegative(), currency: z.string(), charged: z.string(), spent: z.string(), toppedUp: z.string() }),
   entries: z.array(z.object({
     id: z.string(), requestId: z.string(), status: z.string(), authorizedUnits: z.string(), settledUnits: z.string(),
-    usage: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).nullable(), createdAt: z.string(), settledAt: z.string().nullable(),
+    usage: z.record(z.string(), usageValue).nullable(), createdAt: z.string(), settledAt: z.string().nullable(),
     entries: z.array(z.object({ entryType: z.string(), deltaAvailable: z.string(), deltaSettled: z.string(), deltaHeld: z.string(), deltaExpired: z.string(), createdAt: z.string() })),
   })),
 });
