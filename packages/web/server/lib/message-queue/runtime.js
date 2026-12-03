@@ -66,7 +66,7 @@ const sessionSelectionSchema = z.object({
 const isRetiredProvider = (id) => {
   if (isPlatformServiceEnabled()) return false;
   if (isDeviceAccountEnabled()) return id === 'unihub';
-  return id === 'unihub' || id === 'llmrouter' || id?.startsWith('superwagie-account-');
+  return id === 'superwagie' || id === 'unihub' || id === 'llmrouter' || id?.startsWith('superwagie-account-');
 };
 
 const getQueuedSendRetryDelayMs = (failures) =>

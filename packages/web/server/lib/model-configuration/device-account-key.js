@@ -36,7 +36,10 @@ const stopErrorCodes = new Set([
   'account_key_session_changed', 'enterprise_mode', 'account_key_configuration_changed',
   'account_key_configuration_conflict', ...runtimeErrorCodes,
 ]);
+const PRODUCT_PROVIDER_ID = 'superwagie';
+const PRODUCT_PROVIDER_NAME = 'SuperWagie';
 const isFreeOrManagedProvider = (providerId) => !providerId
+  || providerId === PRODUCT_PROVIDER_ID
   || providerId === 'opencode'
   || providerId === 'unihub'
   || providerId === 'llmrouter'
@@ -145,14 +148,17 @@ export const createDeviceAccountKeyActivation = ({
     if (record && Object.entries(ctx.ownership).some(([name, value]) => record[name] !== value)) fail('platform_account_forbidden', 403);
   };
 
-  const connectionFor = (record) => ({
-    id: record.connectionId,
-    name: 'SuperWagie',
-    providerId: 'llmrouter',
-    protocol: 'openai-compatible',
-    baseUrl: record.baseUrl,
-    credentialSource: { type: 'model-bootstrap', providerId: 'llmrouter', ref: record.secretRef },
-  });
+  const connectionFor = (record) => {
+    const providerId = record.connectionId === PRODUCT_PROVIDER_ID ? PRODUCT_PROVIDER_ID : 'llmrouter';
+    return {
+      id: record.connectionId,
+      name: PRODUCT_PROVIDER_NAME,
+      providerId,
+      protocol: 'openai-compatible',
+      baseUrl: record.baseUrl,
+      credentialSource: { type: 'model-bootstrap', providerId, ref: record.secretRef },
+    };
+  };
 
   const providerRequest = (ctx, record, apiKey) => {
     const request = {
@@ -291,8 +297,8 @@ export const createDeviceAccountKeyActivation = ({
       secretRef: null,
       keyFingerprint: null,
       baseUrl,
-      providerId: `superwagie-account-${operationId}`,
-      connectionId: `account-key-${operationId}`,
+      providerId: PRODUCT_PROVIDER_ID,
+      connectionId: PRODUCT_PROVIDER_ID,
       modelId: null,
       modelScope: 'llmrouter_available',
       pricingSource: 'llmrouter_native_credit',
@@ -363,10 +369,13 @@ export const createDeviceAccountKeyActivation = ({
     const selection = selectAccountKeyModels(catalog, configuration, legacy, nativeState.models);
     if (!selection) fail('account_key_chat_model_unavailable', 409);
 
-    const previousChatModels = record.chatModels && record.chatModels.length > 0 ? record.chatModels : undefined;
+    const migratedProvider = record.providerId !== PRODUCT_PROVIDER_ID || record.connectionId !== PRODUCT_PROVIDER_ID;
+    const previousChatModels = !migratedProvider && record.chatModels && record.chatModels.length > 0 ? record.chatModels : undefined;
     record = await persist(ctx, {
       ...record,
       ...selection,
+      providerId: PRODUCT_PROVIDER_ID,
+      connectionId: PRODUCT_PROVIDER_ID,
       ...(previousChatModels ? { previousChatModels } : {}),
       status: 'configuring',
       stage: 'configure',
@@ -396,6 +405,7 @@ export const createDeviceAccountKeyActivation = ({
       const canBind = !existingBinding
         || existingBinding.connectionId === record.connectionId
         || existingBinding.connectionId.startsWith('account-key-')
+        || existingConnection?.providerId === PRODUCT_PROVIDER_ID
         || existingConnection?.providerId === 'unihub'
         || existingConnection?.providerId === 'llmrouter';
       if (!canBind) continue;
@@ -691,7 +701,8 @@ export const createDeviceAccountKeyActivation = ({
             rememberConsumerOwner(ctx, record);
             if (record.stage === 'issue') return record;
             const observed = await observe(ctx, record);
-            if (!forceReconfigure && observed?.stage === 'test' && observed.modelId) {
+            const needsProviderMigration = observed?.providerId !== PRODUCT_PROVIDER_ID || observed?.connectionId !== PRODUCT_PROVIDER_ID;
+            if (!forceReconfigure && !needsProviderMigration && observed?.stage === 'test' && observed.modelId) {
               return observed;
             }
             record = observed ?? record;
@@ -746,7 +757,8 @@ export const createDeviceAccountKeyActivation = ({
     } else if (record) {
       rememberConsumerOwner(ctx, record);
       record = await observe(ctx, record);
-      if (record?.stage === 'configure' && record.key && provider && !enterprise() && !active.has(ctx.activeId)) {
+      const needsProviderMigration = record?.providerId !== PRODUCT_PROVIDER_ID || record?.connectionId !== PRODUCT_PROVIDER_ID;
+      if ((record?.stage === 'configure' || needsProviderMigration) && record?.key && provider && !enterprise() && !active.has(ctx.activeId)) {
         try {
           const repaired = await ensureConfigured(input);
           if (repaired) record = repaired;
@@ -859,7 +871,7 @@ export const createDeviceAccountKeyActivation = ({
   };
 
   const captureConsumerOwner = async (binding) => {
-    if (!binding?.apiKey || binding.providerId !== 'llmrouter' || binding.protocol !== 'openai-compatible') {
+    if (!binding?.apiKey || (binding.providerId !== PRODUCT_PROVIDER_ID && binding.providerId !== 'llmrouter') || binding.protocol !== 'openai-compatible') {
       fail('account_key_consumer_owner_unavailable');
     }
     const ctx = consumerOwners.get(binding.connectionId) ?? credentialOwners.get(store.fingerprint(binding.apiKey));

@@ -11,7 +11,25 @@ import { deviceMoney } from './deviceCommerce';
 import { createDeviceKey, readDeviceActivity, readDeviceKeys, revokeDeviceKey, rotateDeviceKey, type DeviceActivity, type DeviceIssuedKey, type DeviceKey } from './deviceActivity';
 
 function usageDetails(value: DeviceActivity['entries'][number]['usage']): Array<[string, string]> {
-  return Object.entries(value ?? {}).map(([key, v]) => [key, String(v)]);
+  const rows: Array<[string, string]> = [];
+  const seen = new Set<string>();
+  const push = (key: string, entry: unknown) => {
+    if (seen.has(key)) return;
+    if (typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean') {
+      seen.add(key);
+      rows.push([key, String(entry)]);
+    }
+  };
+  for (const [key, entry] of Object.entries(value ?? {})) {
+    if (key === 'nativeUsage' && entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      for (const [nestedKey, nestedValue] of Object.entries(entry as Record<string, unknown>)) {
+        push(nestedKey, nestedValue);
+      }
+      continue;
+    }
+    push(key, entry);
+  }
+  return rows;
 }
 
 function signedCredits(value: string): string {

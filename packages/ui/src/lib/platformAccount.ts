@@ -123,11 +123,11 @@ export const usesIncludedModelAllowance = (): boolean => includedModelsRuntime?.
 export const isRetiredPlatformProvider = (id?: string | null): boolean => {
   if (!id) return false;
   if (disabledPlatformRuntime?.() === true) {
-    return id === 'unihub' || id === 'llmrouter' || id.startsWith('superwagie-account-');
+    return id === 'superwagie' || id === 'unihub' || id === 'llmrouter' || id.startsWith('superwagie-account-');
   }
   if (deviceAccountRuntime?.() === true) {
     if (id === 'unihub') return true;
-    if (usesIncludedModelAllowance() && (id === 'llmrouter' || id.startsWith('superwagie-account-'))) return true;
+    if (usesIncludedModelAllowance() && (id === 'superwagie' || id === 'llmrouter' || id.startsWith('superwagie-account-'))) return true;
   }
   return false;
 };

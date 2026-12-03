@@ -173,4 +173,45 @@ describe('account key candidate test plan', () => {
     expect(selected.purposeModels.find((entry) => entry.purpose === 'embedding')).toMatchObject({ errorCode: 'account_key_existing_configuration_unknown' });
     expect(selected.models.map(({ id }) => id)).toEqual(['chat']);
   });
+
+  it('matches ocr_parse gateway operations for the ocr purpose', () => {
+    const selected = selectAccountKeyModels([model('chat', ['chat']), model('PaddleOCR-VL-1.6', ['ocr_parse'])], configuration, []);
+    expect(selected.purposeModels.find((entry) => entry.purpose === 'ocr')).toMatchObject({ modelId: 'PaddleOCR-VL-1.6', errorCode: null });
+  });
+
+  it('unifies all 10 capabilities including Doubao ASR/TTS, OCR, and vision under the superwagie provider', () => {
+    const catalog = [
+      model('qwen3.7-plus', ['chat'], { capabilitiesKnown: true }),
+      model('PaddleOCR-VL-1.6', ['ocr_parse'], { capabilitiesKnown: true }),
+      model('qwen3-vl-plus', ['chat'], { capabilitiesKnown: true, input_modalities: ['text', 'image'] }),
+      model('text-embedding-v4', ['embedding'], { capabilitiesKnown: true, dimensions: 1024 }),
+      model('gte-rerank-v2', ['rerank'], { capabilitiesKnown: true }),
+      model('doubao-asr', ['transcription'], { capabilitiesKnown: true }),
+      model('doubao-tts', ['speech'], { capabilitiesKnown: true }),
+      model('doubao-seedream-5-5-261028', ['image_generation'], { capabilitiesKnown: true }),
+    ];
+    const native = [
+      { id: 'account-chat', purpose: 'agent', providerId: 'superwagie', modelId: 'qwen3.7-plus' },
+      { id: 'native-auxiliary', purpose: 'auxiliary', providerId: 'superwagie', modelId: 'qwen3.7-plus' },
+    ];
+    const selected = selectAccountKeyModels(catalog, configuration, [], native);
+    const plan = planAccountKeyTests({
+      connectionId: 'superwagie', providerId: 'superwagie', modelScope: 'llmrouter_available', ...selected,
+    }, configuration, [], native, catalog);
+    expect(plan).toHaveLength(10);
+    expect(plan.every((row) => row.status === 'queued' && row.errorCode === null)).toBe(true);
+    expect(plan.filter((row) => !row.native).every((row) => row.binding.connectionId === 'superwagie')).toBe(true);
+    expect(Object.fromEntries(plan.map((row) => [row.purpose, row.modelId]))).toEqual({
+      agent: 'qwen3.7-plus',
+      auxiliary: 'qwen3.7-plus',
+      ocr: 'PaddleOCR-VL-1.6',
+      vision: 'qwen3-vl-plus',
+      embedding: 'text-embedding-v4',
+      rerank: 'gte-rerank-v2',
+      'stt-short': 'doubao-asr',
+      'stt-realtime': 'doubao-asr',
+      tts: 'doubao-tts',
+      'image-generation': 'doubao-seedream-5-5-261028',
+    });
+  });
 });

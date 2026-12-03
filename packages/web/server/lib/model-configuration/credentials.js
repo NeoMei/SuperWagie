@@ -2,9 +2,10 @@ import { z } from 'zod';
 import { llmRouterInferenceApiUrl } from './bootstrap-endpoints.js';
 
 const providerIdSchema = z.string().min(1).max(100).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/);
+const bootstrapProviderIdSchema = z.enum(['superwagie', 'llmrouter']);
 export const credentialSourceSchema = z.union([
   z.object({ type: z.literal('opencode'), providerId: providerIdSchema }).strict(),
-  z.object({ type: z.literal('model-bootstrap'), providerId: z.literal('llmrouter'), ref: z.string().min(1).max(200) }).strict(),
+  z.object({ type: z.literal('model-bootstrap'), providerId: bootstrapProviderIdSchema, ref: z.string().min(1).max(200) }).strict(),
 ]);
 const credentialsSchema = z.record(z.string(), z.union([
   z.object({ type: z.literal('api'), key: z.string().trim().min(1) }),
@@ -43,7 +44,10 @@ export const credentialDestinationAllowed = (connection, metadata = [], env = pr
   const providerId = connection.credentialSource.providerId;
   if (connection.credentialSource.type === 'model-bootstrap') {
     try {
-      return connection.providerId === 'llmrouter' && connection.protocol === 'openai-compatible' && normalizeUrl(connection.baseUrl) === llmRouterInferenceApiUrl(env);
+      return (connection.providerId === 'superwagie' || connection.providerId === 'llmrouter')
+        && connection.providerId === providerId
+        && connection.protocol === 'openai-compatible'
+        && normalizeUrl(connection.baseUrl) === llmRouterInferenceApiUrl(env);
     } catch { return false; }
   }
   const destination = normalizeUrl(connection.baseUrl);

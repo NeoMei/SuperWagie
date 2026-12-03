@@ -60,7 +60,7 @@ export function knowledgeModelParameters(purpose, binding, existing = {}) {
   if (purpose === 'embedding' && binding.parameters.dimensions !== undefined) {
     parameters.embedding_parameters = { ...existing.embedding_parameters, dimension: binding.parameters.dimensions };
   }
-  if (purpose === 'embedding' && binding.providerId === 'llmrouter' && binding.protocol === 'openai-compatible' && binding.model === 'text-embedding-v4') {
+  if (purpose === 'embedding' && (binding.providerId === 'superwagie' || binding.providerId === 'llmrouter') && binding.protocol === 'openai-compatible' && binding.model === 'text-embedding-v4') {
     const bound = existing.spec?.compat?.max_batch_size;
     // The account gateway rejects an input array with more than one text for
     // this embedding model. Serial requests keep long cards indexable while
@@ -142,7 +142,7 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
 
   const prepareModelBindingChange = async (purpose, next) => {
     if (!PURPOSES.includes(purpose) || !next) return;
-    if (!knowledgeBindingProtocols(purpose, Boolean(resolveManagedBinding), Boolean(resolveAccountKeyOcr)).includes(next.protocol) || purpose === 'ocr' && next.protocol === 'openai-compatible' && next.providerId !== 'llmrouter') {
+    if (!knowledgeBindingProtocols(purpose, Boolean(resolveManagedBinding), Boolean(resolveAccountKeyOcr)).includes(next.protocol) || purpose === 'ocr' && next.protocol === 'openai-compatible' && next.providerId !== 'superwagie' && next.providerId !== 'llmrouter') {
       throw new ProvisionError('model_configuration_unsupported_protocol', 'This knowledge consumer does not support the selected model protocol');
     }
     const state = getState();

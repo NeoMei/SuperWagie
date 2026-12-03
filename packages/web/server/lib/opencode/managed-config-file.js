@@ -20,7 +20,7 @@ export const MANAGED_CONFIG_FILE_NAME = 'opencode.managed.json';
  */
 const DISABLED_BUILTIN_PLUGINS = ['-opencode.browser', '-opencode.tool.image-generate', '-opencode.provider.claude-agent'];
 
-const retiredProviderPolicies = ['unihub', 'llmrouter', 'superwagie-account-*'].map((resource) => ({
+const retiredProviderPolicies = ['superwagie', 'unihub', 'llmrouter', 'superwagie-account-*'].map((resource) => ({
   action: 'provider.use', resource, effect: 'deny',
 }));
 const retiredManagedProxyPolicies = [{
