@@ -95,6 +95,17 @@ describe('autoResumeCandidate', () => {
     expect(autoResumeCandidate([item({ attempt: null })])).toBeNull();
   });
 
+  test('没有目录的行不自动续：不能 bind 空 work_dir', () => {
+    expect(autoResumeCandidate([item({ directory: null })])).toBeNull();
+    expect(autoResumeCandidate([item({ directory: '   ' })])).toBeNull();
+  });
+
+  test('已被丢掉的任务不再挡住后面的候选', () => {
+    const first = item({ taskId: 'tsk_a' });
+    const second = item({ taskId: 'tsk_b' });
+    expect(autoResumeCandidate([first, second], new Set(['tsk_a']))?.taskId).toBe('tsk_b');
+  });
+
   test('会话续不上时用任务自己的目录', () => {
     expect(fallbackDirectory(item({ directory: ' D:\\work\\t5 ' }))).toBe('D:\\work\\t5');
     expect(fallbackDirectory(item({ directory: null }))).toBeNull();
@@ -180,6 +191,33 @@ describe('createAutoResume', () => {
     await run.auto.runOnce();
     await run.auto.runOnce();
     expect(run.calls.claim).toEqual(['tsk_1']);
+  });
+
+  test('第一个候选被丢掉后，下一次 tick 处理第二个', async () => {
+    const run = harness({
+      claim: async (taskId) => {
+        run.calls.claim.push(taskId);
+        return taskId === 'tsk_a' ? { kind: 'gone' } : { kind: 'ok', issueId: 'iss_1' };
+      },
+    });
+    run.setList(payload([rawTask({ taskId: 'tsk_a' }), rawTask({ taskId: 'tsk_b' })]));
+    await run.auto.runOnce();
+    await run.auto.runOnce();
+    expect(run.calls.claim).toEqual(['tsk_a', 'tsk_b']);
+    expect(run.calls.prompt).toHaveLength(1);
+  });
+
+  test('新会话没收到提示就不 bind：空会话看起来在跑，其实不会动', async () => {
+    const run = harness({
+      prompt: async () => 'unavailable',
+      startSession: async (task, text) => {
+        run.calls.start.push({ taskId: task.taskId, text });
+        return { sessionId: 'ses_new', sent: false, directory: task.directory };
+      },
+    });
+    await run.auto.runOnce();
+    expect(run.calls.start).toHaveLength(1);
+    expect(run.calls.bind).toEqual([]);
   });
 
   test('bind 409：不重试，回列表读一次就停', async () => {

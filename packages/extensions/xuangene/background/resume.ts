@@ -46,25 +46,33 @@ export type ResumeEffects = {
   bind: (input: BindInput) => Promise<BindOutcome>;
 };
 
-/** The only tasks that may start without a person clicking: a comeback round. */
-export const autoResumeCandidate = (pending: TaskItem[]): TaskItem | null => (
-  pending.find((task) => task.attempt !== null && task.attempt > 1 && Boolean(task.resumeSessionId)) ?? null
-);
-
 /** A session we cannot continue is replaced in the task's own directory. */
 export const fallbackDirectory = (task: TaskItem): string | null => task.directory?.trim() || null;
+
+/** The only tasks that may start without a person clicking: a comeback round. */
+export const autoResumeCandidate = (
+  pending: TaskItem[],
+  /** Tasks this loop already gave up on for the current listing. */
+  skipped: ReadonlySet<string> = new Set(),
+): TaskItem | null => (
+  pending.find((task) => !skipped.has(task.taskId)
+    && task.attempt !== null && task.attempt > 1
+    && Boolean(task.resumeSessionId)
+    && Boolean(fallbackDirectory(task))) ?? null
+);
 
 // shortcut: retry after TTL may redeliver the first prompt, upgrade when the platform exposes a delivery id
 const bindResumed = async (
   effects: ResumeEffects,
   task: TaskItem,
   sessionId: string,
+  directory: string,
   promptDispatched: boolean,
 ): Promise<void> => {
   const outcome = await effects.bind({
     taskId: task.taskId,
     sessionId,
-    directory: fallbackDirectory(task) ?? '',
+    directory,
     promptDispatched,
   });
   // 409 means another process bound or finished it; a second bind would only
@@ -83,7 +91,10 @@ export const createAutoResume = (effects: ResumeEffects): AutoResume => {
 
   const resume = async (task: TaskItem, issueId: string | null): Promise<void> => {
     const sessionId = task.resumeSessionId;
-    if (!sessionId) return;
+    const directory = fallbackDirectory(task);
+    // The candidate already requires a directory; binding an empty work_dir
+    // would overwrite the platform's own field, so never fall back to ''.
+    if (!sessionId || !directory) return;
     const identity = {
       issueId,
       issueNumber: task.issueNumber,
@@ -94,17 +105,18 @@ export const createAutoResume = (effects: ResumeEffects): AutoResume => {
     if (!text) return;
     const outcome = await effects.prompt(sessionId, text);
     if (outcome === 'sent') {
-      await bindResumed(effects, task, sessionId, true);
+      await bindResumed(effects, task, sessionId, directory, true);
       return;
     }
     if (outcome === 'failed') return;
 
-    const directory = fallbackDirectory(task);
     const first = firstPrompt(identity);
-    if (!directory || !first) return;
+    if (!first) return;
     const started = await effects.startSession(task, first);
-    if (!started.sessionId) return;
-    await bindResumed(effects, task, started.sessionId, started.sent);
+    // A session that never received its prompt looks busy forever; leave the
+    // task claimed and let the platform's TTL bring it back instead of binding it.
+    if (!started.sessionId || !started.sent) return;
+    await bindResumed(effects, task, started.sessionId, started.directory ?? directory, true);
   };
 
   const runOnce = async (): Promise<void> => {
@@ -120,8 +132,8 @@ export const createAutoResume = (effects: ResumeEffects): AutoResume => {
       for (const id of [...dropped]) {
         if (!pendingIds.has(id)) dropped.delete(id);
       }
-      const task = autoResumeCandidate(view.pending);
-      if (!task || dropped.has(task.taskId)) return;
+      const task = autoResumeCandidate(view.pending, dropped);
+      if (!task) return;
 
       const claim = await effects.claim(task.taskId);
       if (claim.kind !== 'ok') {

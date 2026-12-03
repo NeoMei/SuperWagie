@@ -33,8 +33,9 @@ export type ReworkPromptInput = FirstPromptInput & {
 };
 
 /**
- * The resumed session has none of the earlier conversation, so the same prompt
- * names the round and the reason before the issue read. The reason is the
+ * The resumed session keeps its earlier conversation; what it lacks is this
+ * round. The prompt names the round and the reason before the issue read, so
+ * the agent knows why it is working the task again. The reason is the
  * platform's own text: no client-side truncation or line handling.
  */
 export const reworkPrompt = (input: ReworkPromptInput): string | null => {
