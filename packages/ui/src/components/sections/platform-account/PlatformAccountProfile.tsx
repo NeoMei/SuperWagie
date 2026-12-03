@@ -146,10 +146,12 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
           <input ref={avatarInputRef} id="unihub-profile-avatar" type="file" accept="image/png,image/jpeg" aria-label={t('platformAccount.avatarUpload')} onChange={(event) => void uploadAvatar(event)} disabled={busy} hidden />
         </div>
         <div className="min-w-0 space-y-4">
-          <SettingsTwoColumn className="gap-4 @xl:grid-cols-2">
-            <SettingsStackedField label={t('platformAccount.username')} info={t('platformAccount.usernameFixed')}>
-              <p id="unihub-profile-username" dir="auto" className="break-words typography-ui-label">{profile.username || '—'}</p>
-            </SettingsStackedField>
+          <SettingsTwoColumn className={`gap-4 ${profile.username?.trim() ? '@xl:grid-cols-2' : ''}`}>
+            {profile.username?.trim() && (
+              <SettingsStackedField label={t('platformAccount.username')} info={t('platformAccount.usernameFixed')}>
+                <p id="unihub-profile-username" dir="auto" className="break-words typography-ui-label">{profile.username}</p>
+              </SettingsStackedField>
+            )}
             <SettingsStackedField label={t('platformAccount.profileEmail')}>
               <p id="unihub-profile-email" dir="auto" className="break-all typography-ui-label">{profile.email || '—'}</p>
             </SettingsStackedField>
