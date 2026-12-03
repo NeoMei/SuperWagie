@@ -127,7 +127,30 @@ describe('XuangeneLogDialog', () => {
 
     expect(logNode()?.textContent).toBe('first line\nsecond line');
     expect(document.body.textContent).toContain('Paused · selecting');
+    expect(document.body.textContent).toContain('Paused · last updated');
     expect(service.calls).toBe(before);
+  });
+
+  test('follow clears a selection and resumes polling', async () => {
+    await openDialog();
+    const pre = logNode();
+    if (!pre) throw new Error('Missing log body');
+    const range = document.createRange();
+    range.selectNodeContents(pre);
+    document.getSelection()?.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    await act(async () => { await Promise.resolve(); });
+    expect(document.body.textContent).toContain('Paused · selecting');
+
+    const follow = buttonWith('Follow latest');
+    if (!follow) throw new Error('Missing follow button');
+    await act(async () => { follow.click(); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(document.body.textContent).not.toContain('Paused');
+    const before = service.calls;
+    await sleep(2_300);
+    expect(service.calls).toBeGreaterThan(before);
   });
 
   test('copy with no selection copies everything and says how much', async () => {

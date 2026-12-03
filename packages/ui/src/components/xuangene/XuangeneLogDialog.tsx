@@ -122,6 +122,8 @@ export const XuangeneLogDialog: React.FC = () => {
   }, [isOpen]);
 
   const follow = (): void => {
+    document.getSelection()?.removeAllRanges();
+    setHasSelection(false);
     const el = preRef.current;
     if (el) el.scrollTop = el.scrollHeight;
     evaluate();
@@ -194,7 +196,9 @@ export const XuangeneLogDialog: React.FC = () => {
         </div>
         <DialogFooter className="flex-row items-center justify-between gap-3">
           <span className="text-muted-foreground typography-micro">
-            {lastAt ? `${t('sessions.sidebar.xuangene.log.every')} · ${lastAt}` : null}
+            {lastAt ? (paused
+              ? t('sessions.sidebar.xuangene.log.pausedAt', { time: lastAt })
+              : `${t('sessions.sidebar.xuangene.log.every')} · ${lastAt}`) : null}
           </span>
           <Button variant="outline" size="sm" onClick={close}>
             {t('sessions.sidebar.xuangene.log.close')}
