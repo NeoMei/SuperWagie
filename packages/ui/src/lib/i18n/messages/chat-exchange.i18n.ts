@@ -1,0 +1,31 @@
+/** Replies a newer one replaced, what woke the agent, and grouped activity lines. Merged into each locale's main dictionary. */
+export const chatExchangeI18n = {
+  en: {
+    'chat.exchange.earlier': '{count} earlier replies',
+    'chat.exchange.noAnswer': 'No reply',
+    'chat.exchange.unread': 'unread',
+    'chat.exchange.wake': 'Background event',
+    'chat.exchange.subagentFinished': 'Subagent finished: {title}',
+    'chat.exchange.subagentFailed': 'Subagent failed: {title}',
+    'chat.exchange.subagentStopped': 'Subagent stopped: {title}',
+    'chat.exchange.commandFinished': 'Background command finished',
+    'chat.exchange.commandFailed': 'Background command failed',
+    'chat.exchange.commandStopped': 'Background command stopped',
+    'chat.activityGroup.step': '{count} step',
+    'chat.activityGroup.steps': '{count} steps',
+  },
+  'zh-CN': {
+    'chat.exchange.earlier': '{count} 条较早的回复',
+    'chat.exchange.noAnswer': '没有回复',
+    'chat.exchange.unread': '未读',
+    'chat.exchange.wake': '后台事件',
+    'chat.exchange.subagentFinished': '子代理已完成：{title}',
+    'chat.exchange.subagentFailed': '子代理失败：{title}',
+    'chat.exchange.subagentStopped': '子代理已停止：{title}',
+    'chat.exchange.commandFinished': '后台命令已完成',
+    'chat.exchange.commandFailed': '后台命令失败',
+    'chat.exchange.commandStopped': '后台命令已停止',
+    'chat.activityGroup.step': '{count} 个步骤',
+    'chat.activityGroup.steps': '{count} 个步骤',
+  },
+};

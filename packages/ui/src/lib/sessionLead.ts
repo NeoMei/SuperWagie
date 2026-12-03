@@ -36,20 +36,32 @@ export const leadTargets = (sessions: Iterable<Session>, source: Session) => [..
 ));
 
 export const LEAD_REPLY_KEY = 'openchamberLeadAnswer';
-const leadReplySchema = z.object({
+/** The metadata key a lead answer is stored under; the same key `LEAD_REPLY_KEY` names. */
+export const LEAD_ANSWER_METADATA_KEY = LEAD_REPLY_KEY;
+const leadReplyReceiptSchema = z.object({
   updatedAt: z.number(),
   answers: z.array(z.object({ question: z.string(), answer: z.string() })),
   suggestions: z.array(z.object({ item: z.string(), accepted: z.boolean() })),
 });
-export type LeadReply = Omit<z.infer<typeof leadReplySchema>, 'updatedAt'>;
+export type LeadReply = Omit<z.infer<typeof leadReplyReceiptSchema>, 'updatedAt'>;
 export type LeadDigest = z.infer<typeof digestSchema>;
+
+/** A lead answer as the timeline reads it: the batched form, or the single answer written before batching. */
+export const leadReplySchema = z.union([
+  z.object({ question: z.string(), answer: z.string() })
+    .transform((answer) => ({ answers: [answer], suggestions: [] })),
+  z.object({
+    answers: z.array(z.object({ question: z.string(), answer: z.string() })),
+    suggestions: z.array(z.object({ item: z.string(), accepted: z.boolean() })),
+  }),
+]);
 
 // Keep per-item receipts so a partial reply leaves unanswered items available.
 export function leadReplyReceipts(messages: Message[], updatedAt: number): ReadonlySet<string> {
   const received = new Set<string>();
   for (const message of messages) {
     if (message.role !== 'user') continue;
-    const reply = leadReplySchema.safeParse(message.metadata?.[LEAD_REPLY_KEY]).data;
+    const reply = leadReplyReceiptSchema.safeParse(message.metadata?.[LEAD_REPLY_KEY]).data;
     if (!reply || reply.updatedAt !== updatedAt) continue;
     for (const { question } of reply.answers) received.add(`question:${question}`);
     for (const { item } of reply.suggestions) received.add(`suggestion:${item}`);

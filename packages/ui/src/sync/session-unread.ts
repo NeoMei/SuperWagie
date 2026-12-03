@@ -48,6 +48,23 @@ export const useSessionUnread = (sessionId: string): boolean => (
   useGlobalSessionsStore(useCallback((state) => isSessionUnread(state.entityById.get(sessionId)), [sessionId]))
 )
 
+/**
+ * The `viewed` watermark a visit started from, kept per session so the timeline
+ * can still tell which turns arrived after it once the visit has recorded a
+ * newer watermark. A session nobody has visited yet reads its own watermark.
+ */
+const visitBaselines = new Map<string, number | undefined>()
+
+export const readVisitBaseline = (sessionId: string): number | undefined => {
+  const session = useGlobalSessionsStore.getState().entityById.get(sessionId)
+  if (!session || session.parentID || session.time.archived !== undefined) return undefined
+  return (visitBaselines.has(sessionId) ? visitBaselines.get(sessionId) : session.time.viewed) ?? 0
+}
+
+export const endSessionVisit = (sessionId: string): void => {
+  visitBaselines.delete(sessionId)
+}
+
 /** Idle stamps being recorded right now, so repeated calls send one request. */
 const pendingViews = new Map<string, { idle: number; request: Promise<void>; ownerCurrent: () => boolean }>()
 const pendingManualWrites = new Map<string, { request: Promise<void>; ownerCurrent: () => boolean }>()
@@ -103,6 +120,7 @@ function recordViewedTurn(sessionId: string): Promise<void> {
 
   const previousViewed = session.time.viewed
   const ownerCurrent = captureRuntimeInstance()
+  if (!visitBaselines.has(sessionId)) visitBaselines.set(sessionId, previousViewed)
   store.upsertSession({ ...session, time: { ...session.time, viewed: idle } })
 
   const request = opencodeClient.viewSession(sessionId, idle, session.directory)

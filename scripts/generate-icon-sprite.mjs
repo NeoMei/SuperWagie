@@ -20,6 +20,24 @@ const remixPath = resolve(repoRoot, "node_modules/@remixicon/react/index.mjs")
 const outPath = resolve(repoRoot, "packages/ui/src/components/icon/sprite.ts")
 
 const customIconData = new Map([
+  // Grouped calls in the transcript: one family, a sheet with another behind it, and inside it what
+  // the calls did. The single call's own icon in its place read as another call.
+  [
+    "group-run",
+    `<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6.5 4H17.5"/><rect fill="none" stroke="currentColor" stroke-width="2" x="3" y="8" width="18" height="13" rx="2"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M7.5 12L10 14.5L7.5 17M12.5 17H16.5"/>`,
+  ],
+  [
+    "group-edit",
+    `<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6.5 4H17.5"/><rect fill="none" stroke="currentColor" stroke-width="2" x="3" y="8" width="18" height="13" rx="2"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6.5 14.5H10.5M8.5 12.5V16.5M13.5 14.5H17.5"/>`,
+  ],
+  [
+    "group-explore",
+    `<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6.5 4H17.5"/><rect fill="none" stroke="currentColor" stroke-width="2" x="3" y="8" width="18" height="13" rx="2"/><circle fill="none" stroke="currentColor" stroke-width="1.8" cx="11.2" cy="13.8" r="2.6"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M13.2 15.8L15.5 18"/>`,
+  ],
+  [
+    "group-other",
+    `<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6.5 4H17.5"/><rect fill="none" stroke="currentColor" stroke-width="2" x="3" y="8" width="18" height="13" rx="2"/><circle fill="currentColor" cx="8" cy="14.5" r="1.3"/><circle fill="currentColor" cx="12" cy="14.5" r="1.3"/><circle fill="currentColor" cx="16" cy="14.5" r="1.3"/>`,
+  ],
   // The OpenChamber glyph from scripts/brand, scaled from its 32 grid to 24.
   ["openchamber", `<g transform="scale(0.75)">${glyphInner()}</g>`],
   // Command Code — corner squares + center square (official logo geometry).
@@ -366,6 +384,13 @@ for (const file of allSrcFiles) {
   // Shared constants can live outside JSX files and need no naming suffix.
   for (const match of content.matchAll(/\b(?:const|let|var)\s+\w+\s*:\s*IconName\s*=\s*["']([a-z][a-z0-9-]*)["']/g)) {
     addKebabIcon(match[1])
+  }
+
+  // A lookup table such as `const GROUP_ICON = { edit: 'group-edit', … }` names
+  // its glyphs through `satisfies Record<Key, string>`, so it carries neither an
+  // IconName annotation nor an icon prop to scan.
+  for (const match of content.matchAll(/\b(?:const|let|var)\s+\w*(?:ICON|Icon|Icons)\s*(?::[^=]*)?=\s*(\{[\s\S]*?\})\s*(?:as const)?\s*(?:satisfies[^;]*)?;/g)) {
+    for (const literal of match[1].matchAll(/["']([a-z][a-z0-9-]*)["']/g)) addKebabIcon(literal[1])
   }
 }
 

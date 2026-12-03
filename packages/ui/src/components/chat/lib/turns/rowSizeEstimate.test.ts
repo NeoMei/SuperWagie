@@ -43,29 +43,18 @@ test('a tool step is one line, and reasoning the model kept to itself adds nothi
     expect(estimateTimelineRowSize(messageRow(rows, 'step'), metrics)).toBe(36);
 });
 
-test('a thought and a folded exploration phase each estimate one header', () => {
+test('reasoning shown and each tool add a line', () => {
     const rows = rowsOf([
         assistant('step', [reasoning('thought', 'Looking at the file first.'), tool('read', 'read'), tool('grep', 'grep')]),
         assistant('answer', [text('done', 'Done.')]),
     ]);
-    expect(estimateTimelineRowSize(messageRow(rows, 'step'), metrics)).toBe(2 * metrics.lineHeight);
-});
-
-test('each thought has its own height before the command header', () => {
-    const messages = [
-        assistant('step', [reasoning('r1', 'First thought'), reasoning('r2', 'Second thought'), tool('s1', 'shell'), tool('s2', 'shell')]),
-        assistant('answer', [text('done', 'Done.')]),
-    ];
-    expect(estimateTimelineRowSize(messageRow(rowsOf(messages), 'step'), metrics)).toBe(3 * metrics.lineHeight);
-    const plain = estimateTimelineRowSize(messageRow(rowsOf(messages), 'step'), { ...metrics, collapsibleThinkingBlocks: false });
-    expect(plain).toBe(112);
+    expect(estimateTimelineRowSize(messageRow(rows, 'step'), metrics)).toBe(108);
 });
 
 test('a patch across many files grows with the rows of files it lists', () => {
     const files = (count: number) => ({ files: Array.from({ length: count }, (_, index) => ({ filePath: `/f${index}.ts` })) });
     const rows = rowsOf([
         assistant('one', [tool('p1', 'patch', files(1))]),
-        assistant('note', [text('note', 'Another change')]),
         assistant('many', [tool('p15', 'patch', files(15))]),
         assistant('answer', [text('done', 'Done.')]),
     ]);
@@ -94,12 +83,12 @@ test('nothing is estimated before the column has a width', () => {
 });
 
 test('reasoning drawn as text when thinking blocks do not fold', () => {
-    const messages = [
+    const rows = rowsOf([
         assistant('step', [reasoning('thought', 'Thinking it through. '.repeat(40)), tool('shell', 'shell')]),
         assistant('answer', [text('done', 'Done.')]),
-    ];
-    const folded = estimateTimelineRowSize(messageRow(rowsOf(messages), 'step'), metrics)!;
-    const open = estimateTimelineRowSize(messageRow(rowsOf(messages), 'step'), { ...metrics, collapsibleThinkingBlocks: false })!;
-    expect(folded).toBe(2 * metrics.lineHeight);
+    ]);
+    const folded = estimateTimelineRowSize(messageRow(rows, 'step'), metrics)!;
+    const open = estimateTimelineRowSize(messageRow(rows, 'step'), { ...metrics, collapsibleThinkingBlocks: false })!;
+    expect(folded).toBe(72);
     expect(open).toBeGreaterThan(400);
 });

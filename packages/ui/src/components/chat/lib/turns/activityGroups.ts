@@ -1,123 +1,176 @@
-import type { Part, ToolPart } from '@/lib/opencode/model';
 import { readBackgroundShellID } from '@/lib/opencode/background-shell';
+import type { Part, ToolPart } from '@/lib/opencode/model';
 import { isSessionNoticePart } from '@/lib/opencode/session-notices';
+import {
+    executeToolCalls,
+    isExecuteTool,
+    isFileChangeTool,
+    isExplorationTool,
+    isQuestionTool,
+    isShellTool,
+    isShownInPlace,
+    isSubagentTool,
+    isTodoWriteTool,
+    isWebTool,
+    normalizeToolName,
+    opencodeNamespaceTool,
+} from '@/lib/opencode/tools';
 import { isInvisibleText } from '@/lib/invisibleText';
-import { isExplorationTool, isFileChangeTool, isQuestionTool, isShellTool, isShownInPlace, isSubagentTool, isWebTool, openChamberToolCall } from '@/lib/opencode/tools';
+import { filterVisibleParts, isEmptyTextPart } from '../../message/partUtils';
+import { isStandaloneTool } from '../../message/parts/toolRenderUtils';
+import { isToolRowShown } from './activityRows';
 import type { ChatMessageEntry } from './types';
-import { isToolRowShown } from './toolRowVisibility';
 
-type ActivityPhase = 'explore' | 'edit' | 'run' | 'other';
-type Member = { message: ChatMessageEntry; part: ToolPart };
-type Run = { phase: ActivityPhase; members: Member[] };
-type ActivityGroup = { kind: 'command'; phase?: ActivityPhase; id: string; members: readonly Member[] };
-export type ActivityGroups = ReadonlyMap<string, ActivityGroup>;
+export type ActivityPhase = 'explore' | 'edit' | 'run' | 'other';
 
-const plans = new WeakMap<readonly ChatMessageEntry[], Map<string, ActivityGroups>>();
+export interface ActivitySegment {
+    key: string;
+    phase: ActivityPhase | null;
+    grouped: boolean;
+    parts: Part[];
+    messageIds: string[];
+}
+
+type SegmentedPart = { part: Part; messageId: string };
+type Run = { phase: ActivityPhase | null; items: SegmentedPart[] };
+
 const MAX_ABSORBED_LOOKUPS = 5;
 
-// A completed empty text part draws no row; a live empty part can still become prose.
-const isSealedInvisibleText = (part: Part, message: ChatMessageEntry): boolean => (
-    part.type === 'text' && isInvisibleText(part.text)
-    && (part.time?.end !== undefined || (message.info.role === 'assistant' && message.info.time.completed !== undefined))
+export const isStandalonePart = (part: ToolPart): boolean => (
+    isSessionNoticePart(part)
+    || isStandaloneTool(part.tool)
+    || isQuestionTool(part.tool)
+    || isShownInPlace(part.tool, part.state)
+    || (isShellTool(part.tool) && readBackgroundShellID(part) !== undefined)
 );
 
-const phaseOf = (part: ToolPart): ActivityPhase | null => {
-    if (!isToolRowShown(part) || part.state.status === 'error' || isSessionNoticePart(part)
-        || isSubagentTool(part.tool) || isQuestionTool(part.tool) || isShownInPlace(part.tool, part.state)
-        || (isShellTool(part.tool) && readBackgroundShellID(part) !== undefined)) return null;
+const phaseOf = (part: ToolPart): ActivityPhase => {
     if (isFileChangeTool(part.tool)) return 'edit';
     if (isShellTool(part.tool)) return 'run';
     if (isExplorationTool(part.tool) || isWebTool(part.tool)) return 'explore';
-    // A live integration may be waiting for permission or an answer before
-    // its result has enough metadata to render a page.
-    if (part.state.status !== 'completed' || openChamberToolCall(part.tool, part.state.input)?.awaitsAnswer) return null;
     return 'other';
 };
 
-/** Fold short lookups into the following edit, otherwise into preceding work.
- * The last lookup of a live turn can still grow into its own phase. */
-const absorbLookups = (runs: Run[], live: boolean): Run[] => {
+export const isActivityRowDrawn = (part: Part, messageDone: boolean): boolean => {
+    if (part.type === 'reasoning') return (part.time?.end === undefined && !messageDone) || !isInvisibleText(part.text);
+    return part.type === 'tool' && isToolRowShown(part);
+};
+
+const callCount = (run: Run): number => run.items.filter(({ part }) => part.type === 'tool').length;
+
+const mergeNeighbours = (runs: readonly Run[]): Run[] => {
     const merged: Run[] = [];
-    for (const [index, run] of runs.entries()) {
+    for (const run of runs) {
         const previous = merged.at(-1);
-        const next = runs[index + 1];
-        if (run.phase === 'explore' && run.members.length <= MAX_ABSORBED_LOOKUPS) {
-            if (next?.phase === 'edit') {
-                next.members = run.members.concat(next.members);
-                continue;
-            }
-            if ((next || !live) && (previous?.phase === 'run' || previous?.phase === 'edit')) {
-                for (const member of run.members) previous.members.push(member);
-                continue;
-            }
-        }
-        if (previous?.phase === run.phase) {
-            for (const member of run.members) previous.members.push(member);
-        } else {
-            merged.push(run);
-        }
+        if (previous && run.phase !== null && previous.phase === run.phase) previous.items.push(...run.items);
+        else merged.push({ phase: run.phase, items: [...run.items] });
     }
     return merged;
 };
 
-export const getActivityGroups = (messages: readonly ChatMessageEntry[], showReasoningTraces = true, live = false): ActivityGroups => {
-    const key = (showReasoningTraces ? 'visible' : 'hidden') + (live ? '-live' : '');
-    const variants = plans.get(messages) ?? new Map<string, ActivityGroups>();
-    const cached = variants.get(key);
-    if (cached) return cached;
-    const groups = new Map<string, ActivityGroup>();
-    let runs: Run[] = [];
-    const flush = (liveTail = false) => {
-        const phases = absorbLookups(runs, liveTail);
-        for (const run of phases) {
-            const first = run.members[0];
-            const growing = liveTail && run === phases.at(-1);
-            if (!first || (run.members.length < 2 && !growing)) continue;
-            const group: ActivityGroup = { kind: 'command', id: first.part.id, phase: run.phase, members: run.members };
-            for (const member of run.members) groups.set(member.part.id, group);
+const absorbLookups = (runs: readonly Run[], live: boolean): Run[] => {
+    const absorbed: Run[] = [];
+    let carried: SegmentedPart[] = [];
+    runs.forEach((run, index) => {
+        const previous = absorbed.at(-1);
+        const next = runs[index + 1];
+        const small = run.phase === 'explore' && callCount(run) <= MAX_ABSORBED_LOOKUPS;
+        if (small && next?.phase === 'edit') {
+            carried = run.items;
+            return;
         }
-        runs = [];
+        const stillGrowing = live && index === runs.length - 1;
+        if (small && !stillGrowing && (previous?.phase === 'edit' || previous?.phase === 'run')) {
+            previous.items.push(...run.items);
+            return;
+        }
+        absorbed.push({ phase: run.phase, items: [...carried, ...run.items] });
+        carried = [];
+    });
+    return absorbed;
+};
+
+export const visibleMessageParts = (message: ChatMessageEntry, showReasoning: boolean): Part[] => (
+    filterVisibleParts(message.parts, { includeReasoning: showReasoning }).filter((part) => !isEmptyTextPart(part))
+);
+
+export const segmentActivity = (messages: readonly ChatMessageEntry[], showReasoning: boolean, live: boolean): ActivitySegment[] => {
+    const runs: Run[] = [];
+    let thoughts: SegmentedPart[] = [];
+    const pushAlone = (items: SegmentedPart[]) => {
+        for (const item of items) runs.push({ phase: null, items: [item] });
+    };
+    const releaseThoughts = () => {
+        pushAlone(thoughts);
+        thoughts = [];
     };
     for (const message of messages) {
-        const messageDone = message.info.role === 'assistant' && message.info.time.completed !== undefined;
-        for (const part of message.parts) {
-            if (isSealedInvisibleText(part, message)) continue;
-            const previous = runs.at(-1);
+        for (const part of visibleMessageParts(message, showReasoning)) {
+            const item = { part, messageId: message.info.id };
             if (part.type === 'reasoning') {
-                const ended = !live || messageDone || part.time?.end !== undefined;
-                if (!showReasoningTraces || (ended && isInvisibleText(part.text))) continue;
-                flush();
+                const open = runs.at(-1);
+                if (open && open.phase !== null) open.items.push(item);
+                else thoughts.push(item);
                 continue;
             }
-            const phase = part.type === 'tool' ? phaseOf(part) : null;
-            if (part.type !== 'tool' || !phase) {
-                flush();
+            if (part.type !== 'tool' || isStandalonePart(part)) {
+                releaseThoughts();
+                pushAlone([item]);
                 continue;
             }
-            if (previous && (previous.phase === phase || phase === 'other' || previous.phase === 'other')) {
-                if (previous.phase === 'other') previous.phase = phase;
-                previous.members.push({ message, part });
-            } else {
-                runs.push({ phase, members: [{ message, part }] });
-            }
+            const phase = phaseOf(part);
+            const previous = runs.at(-1);
+            const items = [...thoughts, item];
+            thoughts = [];
+            if (previous && previous.phase !== null && phase === 'other') previous.items.push(...items);
+            else if (previous && previous.phase === 'other') {
+                previous.phase = phase;
+                previous.items.push(...items);
+            } else runs.push({ phase, items });
         }
-        if (message.info.role === 'assistant' && message.info.error) flush();
     }
-    flush(live);
-    variants.set(key, groups);
-    plans.set(messages, variants);
-    return groups;
+    releaseThoughts();
+    return mergeNeighbours(absorbLookups(mergeNeighbours(runs), live)).map(({ phase, items }, index, all) => ({
+        key: `group:${items[0].part.id}`,
+        phase,
+        grouped: phase !== null && ((live && index === all.length - 1) || items.filter(({ part }) => isActivityRowDrawn(part, false)).length > 1),
+        parts: items.map(({ part }) => part),
+        messageIds: [...new Set(items.map(({ messageId }) => messageId))],
+    }));
 };
 
-/** Whether a part's details are drawn by an earlier member's disclosure. */
-export const isActivityGroupContinuation = (part: Part, groups: ActivityGroups | null | undefined): boolean => {
-    const group = groups?.get(part.id);
-    return group !== undefined && group.id !== part.id;
+interface ActivityGroupCounts {
+    commands: number;
+    subagents: number;
+    explored: boolean;
+    searchedWeb: boolean;
+}
+
+const EXPLORING = new Set(['list', 'lsp', 'codesearch']);
+const UNCOUNTED = new Set([
+    'todoread', 'plan_enter', 'plan_exit', 'structuredoutput', 'invalid', 'session_rename', 'session_move', 'models',
+    'openchamber_memory', 'openchamber_knowledge', 'openchamber_usage', 'openchamber_notify',
+]);
+
+const isUncounted = (tool: string): boolean => {
+    const name = normalizeToolName(tool);
+    const namespace = tool.trim().toLowerCase().split('.')[0];
+    return isTodoWriteTool(name) || isQuestionTool(name) || UNCOUNTED.has(name) || UNCOUNTED.has(namespace)
+        || UNCOUNTED.has(opencodeNamespaceTool(tool) ?? '');
 };
 
-/** The original message still owns its footer, errors and any ungrouped content. */
-export const isActivityContinuationOnlyMessage = (message: ChatMessageEntry, groups: ActivityGroups): boolean => (
-    message.parts.some((part) => isActivityGroupContinuation(part, groups))
-    && message.parts.every((part) => isActivityGroupContinuation(part, groups) || isSealedInvisibleText(part, message))
-    && !(message.info.role === 'assistant' && (message.info.error || message.info.finish === 'stop'))
-);
+export const countActivityGroup = (parts: readonly Part[]): ActivityGroupCounts => {
+    const counts: ActivityGroupCounts = { commands: 0, subagents: 0, explored: false, searchedWeb: false };
+    for (const part of parts) {
+        if (part.type !== 'tool') continue;
+        const name = normalizeToolName(part.tool);
+        if (isFileChangeTool(name) || isUncounted(part.tool)) continue;
+        const scriptCalls = isExecuteTool(name) && part.state.status !== 'pending' ? executeToolCalls(part.state.metadata) : [];
+        if (scriptCalls.length > 0 && scriptCalls.every(({ tool }) => isUncounted(tool))) continue;
+        if (isSubagentTool(name)) counts.subagents += 1;
+        else if (isWebTool(name)) counts.searchedWeb = true;
+        else if (isExplorationTool(name) || EXPLORING.has(name)) counts.explored = true;
+        else counts.commands += 1;
+    }
+    return counts;
+};

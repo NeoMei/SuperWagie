@@ -1,4 +1,5 @@
 import { chatStreamI18n } from './chat-stream.i18n';
+import { chatExchangeI18n } from './chat-exchange.i18n';
 import { productHelpI18n } from './product-help.i18n';
 import { platformAccountI18n } from './platform-account.i18n';
 import { platformUsageActivityI18n } from './platform-usage-activity.i18n';
@@ -227,6 +228,7 @@ const baseDict = {
   'commitComparison.emptyDiff': '此提交没有更改',
   'chat.liveActivity.title': '活动',
   'chat.liveActivity.running': '正在执行',
+  'chat.liveActivity.working': '工作中…',
   'chat.liveActivity.moreRows': '还有 {count} 项',
   'chat.liveActivity.changedFile': '更改了 {count} 个文件',
   'chat.liveActivity.changedFiles': '更改了 {count} 个文件',
@@ -236,6 +238,8 @@ const baseDict = {
   'chat.liveActivity.researched': '进行了网络研究',
   'chat.liveActivity.usedSubagent': '使用了 {count} 个子智能体',
   'chat.liveActivity.usedSubagents': '使用了 {count} 个子智能体',
+  'chat.sharePage.answer.titleUntitled': '{label} 已回答',
+  'chat.waits.timerFired': '计时器 · {minutes} 分钟已到',
   'sessions.sidebar.projectAction.active': '项目操作正在运行',
   ...settingsDict,
   'gitView.operation.title': 'Git 操作',
@@ -4265,4 +4269,4 @@ const baseDict = {
   'references.pasted.close': '关闭',
 };
 
-export const dict: Record<I18nKey, string> = { ...baseDict, ...chatStreamI18n["zh-CN"] };
+export const dict: Record<I18nKey, string> = { ...baseDict, ...chatStreamI18n["zh-CN"], ...chatExchangeI18n["zh-CN"] };

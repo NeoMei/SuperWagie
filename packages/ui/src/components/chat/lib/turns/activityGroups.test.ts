@@ -1,98 +1,79 @@
-import { describe, expect, test } from 'bun:test';
-import type { Part, ReasoningPart, TextPart, ToolPart } from '@/lib/opencode/model';
-import { getActivityGroups, isActivityContinuationOnlyMessage } from './activityGroups';
+import { expect, test } from 'bun:test';
+
+import type { Part, ToolPart } from '@/lib/opencode/model';
+import { countActivityGroup, segmentActivity } from './activityGroups';
 import type { ChatMessageEntry } from './types';
 
-const reasoning = (id: string): ReasoningPart => ({ id, messageID: 'm', sessionID: 's', type: 'reasoning', text: id, time: { start: 1 } });
-const text = (id: string, value = id): TextPart => ({ id, messageID: 'm', sessionID: 's', type: 'text', text: value });
-const tool = (id: string, name = 'shell'): ToolPart => ({
-    id, messageID: 'm', sessionID: 's', type: 'tool', tool: name, callID: id,
-    state: { status: 'running', input: {}, time: { start: 1 } },
-});
-const message = (id: string, parts: Part[]): ChatMessageEntry => ({
-    info: { id, sessionID: 's', role: 'assistant', agent: 'build', providerID: 'provider', modelID: 'model', time: { created: 1 } },
+let next = 0;
+const tool = (name: string, metadata: ToolPart['state'] extends infer S ? S extends { metadata?: infer M } ? M : never : never = {}): Part => {
+    const id = `${name}-${next++}`;
+    return {
+        type: 'tool', tool: name, id, callID: id, sessionID: 's', messageID: 'm',
+        state: { status: 'completed', input: {}, output: '', metadata, time: { start: 1, end: 2 } },
+    };
+};
+const text = (value: string): Part => ({ type: 'text', id: `text-${next++}`, text: value, sessionID: 's', messageID: 'm' });
+const reads = (count: number) => Array.from({ length: count }, () => tool('read'));
+const step = (parts: Part[]): ChatMessageEntry => ({
+    info: {
+        id: `m-${next++}`, sessionID: 's', role: 'assistant', time: { created: 1 }, modelID: 'm', providerID: 'p', agent: 'build',
+        cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
     parts,
 });
+const lines = (parts: Part[], live = false) => segmentActivity(parts.map((part) => step([part])), false, live)
+    .map((segment) => `${segment.phase ?? 'alone'}:${segment.parts.length}`);
 
-describe('getActivityGroups', () => {
-    test('visible thoughts split tool phases before, between and after commands across messages', () => {
-        const first = message('first', [reasoning('before'), tool('s1'), tool('s2')]);
-        const next = message('next', [reasoning('between'), tool('s3'), tool('s4'), reasoning('after')]);
-        for (const live of [true, false]) {
-            const groups = getActivityGroups([first, next], true, live);
-            expect([...groups.keys()]).toEqual(['s1', 's2', 's3', 's4']);
-            expect(groups.get('s1')?.members.map(({ part }) => part.id)).toEqual(['s1', 's2']);
-            expect(groups.get('s3')?.members.map(({ part }) => part.id)).toEqual(['s3', 's4']);
-        }
-    });
-
-    test('absorbs five lookups before an edit, keeps six independent, and waits for a live trailing run to settle', () => {
-        const lookups = Array.from({ length: 6 }, (_, i) => tool('read' + i, 'read'));
-        const first = tool('first', 'edit');
-        const last = tool('last', 'edit');
-        const plan = (parts: Part[], live = false) => getActivityGroups([message('m', parts)], true, live);
-        expect(plan([first, ...lookups.slice(0, 5), last]).get('first')?.members).toHaveLength(7);
-        expect(plan([first, ...lookups, last]).get('read0')?.members).toHaveLength(6);
-        expect(plan([first], true).get('first')?.phase).toBe('edit');
-        expect(plan([first]).size).toBe(0);
-        expect(plan([first, ...lookups.slice(0, 2)], true).get('read0')?.phase).toBe('explore');
-        expect(plan([first, ...lookups.slice(0, 2)]).get('read0')?.phase).toBe('edit');
-    });
-
-    test('text, growing placeholders, interactive tools, failures and background commands end a phase', () => {
-        const failed = tool('failed', 'websearch');
-        failed.state = { status: 'error', input: {}, error: 'Request failed', time: { start: 1, end: 2 } };
-        const background = tool('background');
-        background.state = { status: 'completed', input: {}, metadata: { status: 'running', shellID: 'sh_1' }, output: '', time: { start: 1, end: 2 } };
-        for (const separator of [text('answer'), text('empty', ''), tool('q', 'question'), tool('agent', 'subagent'), tool('request', 'openchamber_secret'), failed, background]) {
-            expect(getActivityGroups([message('m', [tool('a'), separator, tool('b')])]).size).toBe(0);
-        }
-    });
-
-    test('keeps visible reasoning in place and removes hidden reasoning before choosing an anchor', () => {
-        const messages = [message('m', [tool('s1'), reasoning('r1'), reasoning('r2'), tool('s2'), tool('s3')])];
-        const plain = getActivityGroups(messages, true);
-        expect([...plain.keys()]).toEqual(['s2', 's3']);
-        expect(getActivityGroups(messages, true)).toBe(plain);
-        expect([...getActivityGroups(messages, false).keys()]).toEqual(['s1', 's2', 's3']);
-    });
-
-    test('adjacent reasoning keeps upstream part and message boundaries', () => {
-        const messages = [message('first', [reasoning('r1')]), message('next', [reasoning('r2'), reasoning('r3')])];
-        expect(getActivityGroups(messages).size).toBe(0);
-    });
-
-    test('an invalid settled shell row separates runs and cannot hide a later valid call', () => {
-        const invalid = tool('invalid');
-        invalid.state = { status: 'completed', input: {}, output: '', metadata: {}, time: { start: 2, end: 1 } };
-        const groups = getActivityGroups([message('m', [tool('first'), invalid, tool('next'), tool('last')])]);
-        expect(groups.has('first')).toBe(false);
-        expect(groups.has('invalid')).toBe(false);
-        expect(groups.get('next')?.members.map((member) => member.part.id)).toEqual(['next', 'last']);
-    });
-
-    test('caches an immutable turn array and rebuilds source members when the live record changes', () => {
-        const first = message('first', [tool('s1')]);
-        const last = message('last', [tool('s2')]);
-        const messages = [first, last];
-        const initial = getActivityGroups(messages);
-        expect(getActivityGroups(messages)).toBe(initial);
-        const updated = { ...last, parts: [tool('s2'), tool('s3')] };
-        const next = getActivityGroups([first, updated]);
-        expect(next.get('s1')?.id).toBe('s1');
-        expect(next.get('s1')?.members.map((member) => member.part.id)).toEqual(['s1', 's2', 's3']);
-        expect(next.get('s1')?.members[1]?.message).toBe(updated);
-        expect(initial.get('s1')?.members).toHaveLength(2);
-    });
+test('a long turn reads as its phases, across steps', () => {
+    expect(lines([...reads(12), tool('shell'), tool('edit'), tool('edit'), tool('shell'), tool('shell')]))
+        .toEqual(['explore:12', 'run:1', 'edit:2', 'run:2']);
 });
 
+test('a few look-ups between edits belong to the edits, many are a phase of their own', () => {
+    expect(lines([tool('edit'), ...reads(4), tool('edit')])).toEqual(['edit:6']);
+    expect(lines([tool('edit'), ...reads(6), tool('edit')])).toEqual(['edit:1', 'explore:6', 'edit:1']);
+});
 
-test('sealed invisible text leaves visually consecutive commands in one disclosure', () => {
-    const first = message('first', [tool('s1'), { ...text('blank', '\u200b'), time: { start: 1, end: 2 } }]);
-    const second = message('second', [text('empty', ''), tool('s2')]);
-    if (second.info.role !== 'assistant') throw new Error('Expected assistant fixture');
-    second.info.time.completed = 3;
-    const groups = getActivityGroups([first, second]);
-    expect(groups.get('s1')?.members.map((member) => member.part.id)).toEqual(['s1', 's2']);
-    expect(isActivityContinuationOnlyMessage(second, groups)).toBe(true);
+test('look-ups after the last work join it once the turn ends', () => {
+    const parts = [tool('edit'), tool('shell'), ...reads(2)];
+    expect(lines(parts, true)).toEqual(['edit:1', 'run:1', 'explore:2']);
+    expect(lines(parts)).toEqual(['edit:1', 'run:3']);
+});
+
+test('notes, subagents, questions and background commands stand alone and split the work around them', () => {
+    expect(lines([...reads(2), text('Found it'), ...reads(2), tool('subagent'), tool('shell', { status: 'running', shellID: 'sh_1' }), ...reads(2)]))
+        .toEqual(['explore:2', 'alone:1', 'explore:2', 'alone:1', 'alone:1', 'explore:2']);
+});
+
+test('a call of no phase goes with the work around it', () => {
+    expect(lines([tool('execute'), ...reads(3), tool('todowrite'), ...reads(3)])).toEqual(['explore:8']);
+});
+
+test('sums calls up by kind: anything that acts is a command, notes and questions are not counted', () => {
+    const failedCall = tool('shell');
+    if (failedCall.type === 'tool') failedCall.state = { status: 'error', input: {}, error: 'Timed out', time: { start: 1, end: 2 } };
+    expect(countActivityGroup([...reads(2), tool('grep'), tool('skill'), tool('shell', { exit: 1 }), failedCall, tool('linear_save_issue'), tool('execute'),
+        tool('subagent'), tool('webfetch'), tool('todowrite'), tool('question'), tool('openchamber_memory')]))
+        .toEqual({ commands: 4, subagents: 1, explored: true, searchedWeb: true });
+    expect(countActivityGroup([tool('todowrite'), tool('question')])).toEqual({ commands: 0, subagents: 0, explored: false, searchedWeb: false });
+    const script = (calls: string[]) => tool('execute', { toolCalls: calls.map((name) => ({ tool: name, status: 'completed' })) });
+    expect(countActivityGroup([tool('opencode_session_rename'), script(['opencode.session.rename', 'openchamber_memory'])]).commands).toBe(0);
+    expect(countActivityGroup([script(['opencode.session.rename', 'linear.save_issue'])]).commands).toBe(1);
+});
+
+test('a thought joins the work before it as soon as it appears, and stays there', () => {
+    const thought = (): Part => ({ type: 'reasoning', id: `thought-${next++}`, text: 'Thinking', sessionID: 's', messageID: 'm', time: { start: 1, end: 2 } });
+    const parts = [thought(), tool('shell'), tool('shell'), thought()];
+    const phases = (all: Part[]) => segmentActivity(all.map((part) => step([part])), true, true).map((segment) => `${segment.phase ?? 'alone'}:${segment.parts.length}`);
+    expect(phases(parts)).toEqual(['run:4']);
+    expect(phases([...parts, tool('shell')])).toEqual(['run:5']);
+    expect(phases([...parts, text('Done')])).toEqual(['run:4', 'alone:1']);
+});
+
+test('the group at the end of a running turn has its header from the first call', () => {
+    const grouped = (parts: Part[], live: boolean) => segmentActivity(parts.map((part) => step([part])), false, live).map((segment) => segment.grouped);
+    expect(grouped([tool('shell')], true)).toEqual([true]);
+    expect(grouped([tool('shell')], false)).toEqual([false]);
+    expect(grouped([tool('shell'), text('Done')], true)).toEqual([false, false]);
+    expect(grouped([tool('subagent')], true)).toEqual([false]);
 });

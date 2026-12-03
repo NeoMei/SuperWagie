@@ -1,4 +1,5 @@
 import { chatStreamI18n } from './chat-stream.i18n';
+import { chatExchangeI18n } from './chat-exchange.i18n';
 import { productHelpI18n } from './product-help.i18n';
 import { platformAccountI18n } from './platform-account.i18n';
 import { platformUsageActivityI18n } from './platform-usage-activity.i18n';
@@ -235,6 +236,7 @@ const baseDict = {
   'commitComparison.emptyDiff': 'No changes in this commit',
   'chat.liveActivity.title': 'Activity',
   'chat.liveActivity.running': 'Working',
+  'chat.liveActivity.working': 'Working…',
   'chat.liveActivity.moreRows': '+{count} more',
   'chat.liveActivity.changedFile': 'Changed {count} file',
   'chat.liveActivity.changedFiles': 'Changed {count} files',
@@ -244,6 +246,8 @@ const baseDict = {
   'chat.liveActivity.researched': 'Researched the web',
   'chat.liveActivity.usedSubagent': 'Used {count} subagent',
   'chat.liveActivity.usedSubagents': 'Used {count} subagents',
+  'chat.sharePage.answer.titleUntitled': '{label} answered',
+  'chat.waits.timerFired': 'Timer · {minutes} min is up',
   'sessions.sidebar.projectAction.active': 'Project action active',
   ...settingsDict,
   'gitView.operation.title': 'Git operation',
@@ -4273,6 +4277,6 @@ const baseDict = {
   'references.pasted.close': 'Close',
 } as const;
 
-export const dict = { ...baseDict, ...chatStreamI18n.en } as const;
+export const dict = { ...baseDict, ...chatStreamI18n.en, ...chatExchangeI18n.en } as const;
 
 export type I18nKey = keyof typeof dict;
