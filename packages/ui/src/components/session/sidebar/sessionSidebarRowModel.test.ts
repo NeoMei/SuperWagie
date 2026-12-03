@@ -904,9 +904,9 @@ const xuangeneSection: XgSidebarSection = {
   kind: 'groups',
   total: 3,
   groups: [
-    { id: 'pending', count: 1, tasks: [{ taskId: 'p1', title: '待办一', sessionId: null, directory: null, time: null, status: null }], directories: [] },
-    { id: 'running', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ taskId: 'r1', title: '运行一', sessionId: 'ses_1', directory: '/repo', time: null, status: null }] }] },
-    { id: 'completed', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ taskId: 'd1', title: '完成一', sessionId: null, directory: '/repo', time: null, status: null }] }] },
+    { id: 'pending', count: 1, tasks: [{ taskId: 'p1', title: '待办一', sessionId: null, directory: null, time: null, status: null, attempt: null, resumeSessionId: null }], directories: [] },
+    { id: 'running', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ taskId: 'r1', title: '运行一', sessionId: 'ses_1', directory: '/repo', time: null, status: null, attempt: null, resumeSessionId: null }] }] },
+    { id: 'completed', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ taskId: 'd1', title: '完成一', sessionId: null, directory: '/repo', time: null, status: null, attempt: null, resumeSessionId: null }] }] },
   ],
 };
 
@@ -946,17 +946,17 @@ describe('Xuangene sidebar group', () => {
       total: 7,
       groups: [
         { id: 'pending', count: 2, tasks: [
-          { taskId: 'p1', title: '一', sessionId: null, directory: null, time: null, status: null },
-          { taskId: 'p2', title: '二', sessionId: null, directory: null, time: null, status: null },
+          { taskId: 'p1', title: '一', sessionId: null, directory: null, time: null, status: null, attempt: null, resumeSessionId: null },
+          { taskId: 'p2', title: '二', sessionId: null, directory: null, time: null, status: null, attempt: null, resumeSessionId: null },
         ], directories: [] },
         { id: 'running', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [
-          { taskId: 'r1', title: '跑', sessionId: 'ses_1', directory: '/repo', time: null, status: null },
+          { taskId: 'r1', title: '跑', sessionId: 'ses_1', directory: '/repo', time: null, status: null, attempt: null, resumeSessionId: null },
         ] }] },
         { id: 'completed', count: 4, tasks: [], directories: [{ directory: '/repo', tasks: [
-          { taskId: 'd1', title: '完1', sessionId: null, directory: '/repo', time: null, status: null },
-          { taskId: 'd2', title: '完2', sessionId: null, directory: '/repo', time: null, status: null },
-          { taskId: 'd3', title: '完3', sessionId: null, directory: '/repo', time: null, status: null },
-          { taskId: 'd4', title: '完4', sessionId: null, directory: '/repo', time: null, status: null },
+          { taskId: 'd1', title: '完1', sessionId: null, directory: '/repo', time: null, status: null, attempt: null, resumeSessionId: null },
+          { taskId: 'd2', title: '完2', sessionId: null, directory: '/repo', time: null, status: null, attempt: null, resumeSessionId: null },
+          { taskId: 'd3', title: '完3', sessionId: null, directory: '/repo', time: null, status: null, attempt: null, resumeSessionId: null },
+          { taskId: 'd4', title: '完4', sessionId: null, directory: '/repo', time: null, status: null, attempt: null, resumeSessionId: null },
         ] }] },
       ],
     };

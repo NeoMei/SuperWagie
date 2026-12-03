@@ -7,7 +7,7 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useGuestsStore } from '@/lib/guests/store';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
-import { getXuangeneTasks, subscribeXuangeneTasks, takeXuangeneArrivals } from '@/lib/guests/xuangene/taskFeed';
+import { getXuangeneTasks, subscribeXuangeneTasks, takeXuangeneArrivals, takeXuangeneResumeNotices } from '@/lib/guests/xuangene/taskFeed';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -139,7 +139,24 @@ export const useXuangeneArrivals = (): void => {
       scheduleReReminder(task);
     };
 
-    const unsubscribe = subscribeXuangeneTasks(presentNext);
+    /** A return round reported by the feed; it does not wait for the card slot. */
+    const drainResumeNotices = (): void => {
+      for (const notice of takeXuangeneResumeNotices()) {
+        toast.message(t(notice.kind === 'restarted'
+          ? 'sessions.sidebar.xuangene.arrival.reworkRestarted'
+          : 'sessions.sidebar.xuangene.arrival.reworkResumed', { count: notice.attempt }));
+      }
+    };
+
+    const onFeed = (): void => {
+      drainResumeNotices();
+      presentNext();
+    };
+
+    // A notice can be queued before this hook ran (or while the locale changed);
+    // the first tick after mount shows it instead of losing it.
+    drainResumeNotices();
+    const unsubscribe = subscribeXuangeneTasks(onFeed);
     return () => {
       unsubscribe();
       for (const handle of reReminderTimers.values()) clearTimeout(handle);

@@ -16,6 +16,10 @@ export type XgSidebarTask = {
   time: string | null;
   /** The platform's task status; `stopped` is what a finished row can say more about. */
   status: string | null;
+  /** The round this task is on; every bucket has it. */
+  attempt: number | null;
+  /** Pending only: the session a return round wants to continue. */
+  resumeSessionId: string | null;
 };
 
 export type XgSidebarGroupId = 'pending' | 'running' | 'completed';
@@ -125,6 +129,8 @@ const taskSchema = z.object({
   issueTitle: z.string().nullish(),
   issueNumber: z.union([z.number(), z.string()]).nullish(),
   status: z.string().nullish(),
+  attempt: z.number().nullish(),
+  resumeSessionId: z.string().nullish(),
   sessionId: z.string().nullish(),
   directory: z.string().nullish(),
   createdAt: z.string().nullish(),
@@ -180,6 +186,9 @@ const toTask = (row: RawTask, groupId: XgSidebarGroupId): XgSidebarTask => {
     directory: text(row.directory),
     time,
     status: text(row.status),
+    attempt: row.attempt ?? null,
+    // Only a waiting task can be continued; the other buckets keep the key out.
+    resumeSessionId: groupId === 'pending' ? text(row.resumeSessionId) : null,
   };
 };
 

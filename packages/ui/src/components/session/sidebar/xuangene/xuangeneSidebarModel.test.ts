@@ -15,6 +15,8 @@ type RawTask = {
   claimedAt?: string | null;
   lastAgentCommentAt?: string | null;
   completedAt?: string | null;
+  attempt?: number | null;
+  resumeSessionId?: string | null;
 };
 
 type RawBuckets = {
@@ -137,6 +139,18 @@ describe('parseXuangeneTasks', () => {
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
     expect(section.groups[0].tasks.map((entry) => entry.taskId)).toEqual(['ok']);
   });
+
+  test('the round is on every row, the resume session only on waiting ones', () => {
+    const section = parseXuangeneTasks(envelope({
+      pending: [task({ taskId: 'p', attempt: 2, resumeSessionId: 'ses_old' })],
+      running: [task({ taskId: 'r', attempt: 2, resumeSessionId: 'ses_old' })],
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    expect(section.groups[0].tasks[0]?.attempt).toBe(2);
+    expect(section.groups[0].tasks[0]?.resumeSessionId).toBe('ses_old');
+    expect(section.groups[1].directories[0]?.tasks[0]?.attempt).toBe(2);
+    expect(section.groups[1].directories[0]?.tasks[0]?.resumeSessionId).toBeNull();
+  });
 });
 
 describe('xuangene collapse keys', () => {
@@ -171,6 +185,8 @@ describe('xuangeneTaskMeta', () => {
     directory: null,
     time: null,
     status: null,
+    attempt: null,
+    resumeSessionId: null,
     ...overrides,
   });
   const daysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1_000).toISOString();
@@ -203,7 +219,9 @@ describe('xuangeneTaskMeta', () => {
 describe('arrival diff', () => {
   // The wire helper above builds raw CLI rows; these functions work on the
   // already-parsed row the sidebar renders.
-  const arrivalTask = (taskId: string): XgSidebarTask => ({ taskId, title: taskId, sessionId: null, directory: null, time: null, status: null });
+  const arrivalTask = (taskId: string): XgSidebarTask => ({
+    taskId, title: taskId, sessionId: null, directory: null, time: null, status: null, attempt: null, resumeSessionId: null,
+  });
 
   test('newArrivals returns only ids the caller has not seen', () => {
     const tasks = [arrivalTask('a'), arrivalTask('b'), arrivalTask('c')];

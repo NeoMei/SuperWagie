@@ -888,8 +888,13 @@ const tasksView = (
           label: t('tasks.viewRun'),
           onClick: () => { void host.openUrl(runUrl).catch(() => toast(t('tasks.openFailed'), 'error')); },
         } : null;
+        // A later round says so before the title; the round is the same for a
+        // resumed session and a replacement one, so no claim about which.
+        const resumed = row.task.attempt !== null && row.task.attempt > 1
+          ? t('tasks.resumedRound', { count: row.task.attempt })
+          : null;
         wrap.append(taskRow(
-          row.task, tags, marker ? ago : null, runningNote(row), failure, row.actions, handlers, runLink,
+          row.task, tags, marker ? ago : null, runningNote(row), failure, row.actions, handlers, runLink, null, resumed,
         ));
       }
     }

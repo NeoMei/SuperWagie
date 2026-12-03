@@ -136,7 +136,7 @@ describe('normalizeTaskList', () => {
     });
   });
 
-  test('非 pending 桶即使带这些键也不读', () => {
+  test('非 pending 桶只读轮次，不读打回原因和续跑来源', () => {
     const row = {
       taskId: 'tsk_other',
       attempt: 3,
@@ -146,7 +146,7 @@ describe('normalizeTaskList', () => {
     };
     const view = normalizeTaskList({ claimed: [row], running: [row], completed: [row] });
     for (const item of [...view.claimed, ...view.running, ...view.completed]) {
-      expect(item.attempt).toBeNull();
+      expect(item.attempt).toBe(3);
       expect(item.reworkReason).toBeNull();
       expect(item.resumeSessionId).toBeNull();
       expect(item.resumeFromStatus).toBeNull();

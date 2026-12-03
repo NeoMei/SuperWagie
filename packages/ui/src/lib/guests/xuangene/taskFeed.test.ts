@@ -6,6 +6,7 @@ import type { GuestRequestProxyResult } from '@/lib/guests/oauth';
 
 import {
   getXuangeneTasks, resetXuangeneTaskFeed, subscribeXuangeneTasks, takeXuangeneArrivals,
+  takeXuangeneResumeNotices,
 } from './taskFeed';
 
 type StatusAnswer =
@@ -19,6 +20,9 @@ type RawTask = {
   issueTitle: string;
   directory: string;
   createdAt: string;
+  sessionId?: string;
+  attempt?: number;
+  resumeSessionId?: string;
 };
 
 type FakeFeed = {
@@ -48,11 +52,12 @@ const flush = async (): Promise<void> => {
   for (let index = 0; index < 12; index += 1) await Promise.resolve();
 };
 
-const rawTask = (taskId: string): RawTask => ({
+const rawTask = (taskId: string, overrides: Partial<RawTask> = {}): RawTask => ({
   taskId,
   issueTitle: taskId,
   directory: '/repo',
   createdAt: '2026-12-02T00:00:00Z',
+  ...overrides,
 });
 
 const envelope = (buckets: Buckets): string => JSON.stringify({
@@ -495,5 +500,54 @@ describe('xuangene task feed', () => {
     } finally {
       console.error = original;
     }
+  });
+});
+
+describe('return-round notices', () => {
+  test('a waiting round that continues its session is reported once', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({ pending: [rawTask('r', { attempt: 2, resumeSessionId: 'ses_old' })] });
+    await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([]);
+
+    fake.setTasks({ running: [rawTask('r', { sessionId: 'ses_old', attempt: 2 })] });
+    await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([{ taskId: 'r', attempt: 2, kind: 'resumed' }]);
+
+    // The task stays in flight; the same task is never reported again.
+    await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([]);
+    unsubscribe();
+  });
+
+  test('another session means the waiting one was gone', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({ pending: [rawTask('r', { attempt: 3, resumeSessionId: 'ses_old' })] });
+    await fake.runNext();
+    fake.setTasks({ running: [rawTask('r', { sessionId: 'ses_new', attempt: 3 })] });
+    await fake.runNext();
+
+    expect(takeXuangeneResumeNotices()).toEqual([{ taskId: 'r', attempt: 3, kind: 'restarted' }]);
+    unsubscribe();
+  });
+
+  test('a first round is not a return round', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({ pending: [rawTask('r', { attempt: 1 })] });
+    await fake.runNext();
+    fake.setTasks({ running: [rawTask('r', { sessionId: 'ses_new', attempt: 1 })] });
+    await fake.runNext();
+
+    expect(takeXuangeneResumeNotices()).toEqual([]);
+    unsubscribe();
   });
 });

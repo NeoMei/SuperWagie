@@ -55,6 +55,8 @@ const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   directory: '/repo',
   time: null,
   status: null,
+  attempt: null,
+  resumeSessionId: null,
   ...overrides,
 });
 

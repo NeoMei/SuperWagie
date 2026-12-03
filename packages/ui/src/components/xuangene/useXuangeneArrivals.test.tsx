@@ -33,12 +33,15 @@ const task = (taskId: string, overrides: Partial<XgSidebarTask> = {}): XgSidebar
   directory: '/repo/project',
   time: '2026-12-02T10:00:00Z',
   status: null,
+  attempt: null,
+  resumeSessionId: null,
   ...overrides,
 });
 
 let feedListener: (() => void) | null = null;
 let subscribeCount = 0;
 let queue: XgSidebarTask[] = [];
+let notices: { taskId: string; attempt: number; kind: 'resumed' | 'restarted' }[] = [];
 let pendingNow: string[] = [];
 
 mock.module('@/lib/guests/xuangene/taskFeed', () => ({
@@ -52,6 +55,11 @@ mock.module('@/lib/guests/xuangene/taskFeed', () => ({
   takeXuangeneArrivals: () => {
     const taken = queue;
     queue = [];
+    return taken;
+  },
+  takeXuangeneResumeNotices: () => {
+    const taken = notices;
+    notices = [];
     return taken;
   },
   getXuangeneTasks: () => ({
@@ -89,6 +97,7 @@ type CapturedToast = {
   options: CapturedOptions;
 };
 const toasts: CapturedToast[] = [];
+const messages: string[] = [];
 const dismissed: (string | number)[] = [];
 let toastSequence = 0;
 
@@ -115,6 +124,9 @@ mock.module('@/components/ui', () => ({
       const id = `toast-${++toastSequence}`;
       toasts.push({ id, node: render(id), options });
       return id;
+    },
+    message: (text: string) => {
+      messages.push(text);
     },
     dismiss: (id: string | number) => {
       dismissed.push(id);
@@ -186,7 +198,9 @@ describe('useXuangeneArrivals', () => {
     subscribeCount = 0;
     queue = [];
     pendingNow = [];
+    notices = [];
     toasts.length = 0;
+    messages.length = 0;
     dismissed.length = 0;
     panelCalls.length = 0;
     notifications.length = 0;
@@ -338,6 +352,35 @@ describe('useXuangeneArrivals', () => {
     await act(async () => pickUp.click());
     expect(panelCalls).toEqual(['/repo/project']);
     expect(dismissed).toEqual([toasts[0]!.id, toasts[1]!.id]);
+  });
+
+  test('a later round card offers View, not Pick up', async () => {
+    await mount();
+    await emit([task('a', { attempt: 2 })]);
+    await renderCard(toasts[0]!);
+    const labels = [...cardHost!.querySelectorAll('button')].map((button) => button.textContent);
+    expect(labels).toContain('View');
+    expect(labels).not.toContain('Pick up');
+
+    const view = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('View'))!;
+    await act(async () => view.click());
+    expect(panelCalls).toEqual(['/repo/project']);
+  });
+
+  test('a resume notice is toasted even while a card is up', async () => {
+    await mount();
+    await emit([task('a')]);
+    await renderCard(toasts[0]!);
+
+    notices = [{ taskId: 'r', attempt: 3, kind: 'resumed' }];
+    await act(async () => { feedListener?.(); });
+    expect(messages).toEqual(['Round 3 resumed']);
+    expect(toasts.length).toBe(1);
+
+    notices = [{ taskId: 'r2', attempt: 2, kind: 'restarted' }];
+    await act(async () => { feedListener?.(); });
+    expect(messages[1]).toBe('Round 2: the earlier session is gone, opened a new one');
   });
 
   test('an inactive extension never starts the feed', async () => {

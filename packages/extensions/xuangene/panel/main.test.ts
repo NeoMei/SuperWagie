@@ -414,6 +414,22 @@ describe('handoff directory picker', () => {
 
     expect(panel.document.body.textContent).toContain('运行中的任务');
     expect(panel.document.body.textContent).not.toContain('已完成的任务');
+    expect(panel.document.body.textContent).not.toContain('已续跑');
+  });
+
+  test('运行中的返工行带轮次标签，不写「自动」', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      running: [{
+        ...pendingTask(T5), taskId: 'tsk_r2', issueTitle: '返工任务',
+        claimedAt: '2026-12-02T01:00:00Z', attempt: 3,
+      }],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.body.textContent).toContain('第 3 轮 · 已续跑');
+    expect(panel.document.body.textContent).not.toContain('已自动');
   });
 });
 

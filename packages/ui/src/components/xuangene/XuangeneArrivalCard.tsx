@@ -37,7 +37,9 @@ export const XuangeneArrivalCard: React.FC<{
     <div className="mb-[9px] mt-[3px] text-[10.5px] text-muted-foreground">{meta}</div>
     <div className="flex gap-1.5">
       <Button type="button" variant="neutral" size="sm" className="h-[27px] rounded-[6px] px-2.5 text-[11px]" onClick={onPickUp}>
-        {t('sessions.sidebar.xuangene.arrival.pickUp')}
+        {t(task.attempt !== null && task.attempt > 1
+          ? 'sessions.sidebar.xuangene.arrival.view'
+          : 'sessions.sidebar.xuangene.arrival.pickUp')}
       </Button>
       <Button type="button" variant="outline" size="sm" className="h-[27px] rounded-[6px] px-2.5 text-[11px]" onClick={onLater}>
         {t('sessions.sidebar.xuangene.arrival.later')}

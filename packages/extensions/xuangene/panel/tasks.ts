@@ -32,8 +32,9 @@ export type TaskItem = {
   runtimeName: string | null;
   /** The platform's machine state; missing is unknown (`null`), not offline. */
   machineOnline: boolean | null;
-  /** Pending only: the round this task is on, and why it came back. */
+  /** The round this task is on; every bucket has it. */
   attempt: number | null;
+  /** Pending only: why the task came back and the session it wants to continue. */
   reworkReason: string | null;
   resumeSessionId: string | null;
   resumeFromStatus: 'completed' | 'stopped' | null;
@@ -76,8 +77,8 @@ const resumeStatus = (value: JsonValue | undefined): 'completed' | 'stopped' | n
   return status === 'completed' || status === 'stopped' ? status : null;
 };
 
-// The rework fields exist only on pending rows; the platform may send them
-// elsewhere, and the panel must not read them there.
+// The round is on every bucket; the rework details exist only on pending rows,
+// and the panel must not read them elsewhere.
 export const normalizeTaskItem = (raw: JsonValue, pending = false): TaskItem | null => {
   const row = jsonRow(raw);
   if (!row) return null;
@@ -109,7 +110,7 @@ export const normalizeTaskItem = (raw: JsonValue, pending = false): TaskItem | n
     daemonName: jsonText(row.daemonName),
     runtimeName: jsonText(row.runtimeName),
     machineOnline: row.machineOnline === true ? true : row.machineOnline === false ? false : null,
-    attempt: pending ? jsonNumber(row.attempt) : null,
+    attempt: jsonNumber(row.attempt),
     reworkReason: pending ? jsonText(row.reworkReason) : null,
     resumeSessionId: pending ? jsonText(row.resumeSessionId) : null,
     resumeFromStatus: pending ? resumeStatus(row.resumeFromStatus) : null,

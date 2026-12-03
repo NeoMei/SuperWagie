@@ -178,6 +178,7 @@ const messages = {
   'tasks.openFailed': { 'zh-CN': '打开失败', en: 'Could not open' },
   'tasks.takenBy': { 'zh-CN': '{name} 接手', en: 'Taken over by {name}' },
   'tasks.attempt': { 'zh-CN': '第 {count} 轮', en: 'Round {count}' },
+  'tasks.resumedRound': { 'zh-CN': '第 {count} 轮 · 已续跑', en: 'Round {count} · resumed' },
   'tasks.reworkReason': { 'zh-CN': '打回原因：{reason}', en: 'Rework reason: {reason}' },
   'tasks.viewRun': { 'zh-CN': '查看运行 ↗', en: 'View run ↗' },
   'tasks.stale': { 'zh-CN': '可能已失联', en: 'Possibly disconnected' },
