@@ -30,7 +30,7 @@ const store = z.object({
   catalog: z.object({ versionId: uuid.nullable(), cards: z.array(card) }).nullable(),
   wallet: z.object({ availableMinor: units, arrearsMinor: units, frozenReason: z.string().nullable() }).nullable(),
   credits: z.object({ availableUnits: units, heldUnits: units }).nullable(),
-  memberships: z.array(z.object({ id: uuid, name: z.string(), tierRank: z.number().int(), seatCount: z.number().int(), tierId: z.string(), billingCycle: z.enum(['monthly','yearly']), current: z.boolean(), status: z.string(), periodEnd: z.string() })).nullable(),
+  memberships: z.array(z.object({ id: uuid, name: z.string(), tierRank: z.number().int(), seatCount: z.number().int(), tierId: z.string(), billingCycle: z.enum(['monthly', 'yearly']), current: z.boolean(), status: z.string(), periodEnd: z.string() })).nullable(),
   orders: z.array(z.object({
     id: uuid, orderNo: z.string(), name: z.string(), orderType: z.string(), paidMinor: units, refundedMinor: units,
     grantStatus: z.enum(['pending', 'fulfilled', 'review']), createdAt: z.string(),
@@ -48,15 +48,27 @@ export const quoteDeviceUpgrade = (versionId: string, tierId: string, autoRenew:
 export type DeviceQuote = z.infer<typeof quote>;
 const checkout = z.object({ versionId: uuid, tierId: z.string(), quantity: z.number().int().positive(), idempotencyKey: uuid, autoRenew: z.boolean().optional(), upgrade: upgrade.optional() });
 const funding = z.object({ amountMinor: units, provider, idempotencyKey: uuid });
+const checkoutTarget = z.object({
+  input: checkout,
+  name: z.string(),
+  priceMinor: units,
+  billingCycle: billingCycle.optional(),
+});
 const intent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('checkout'), input: checkout, name: z.string(), priceMinor: units, billingCycle: billingCycle.optional() }),
-  z.object({ kind: z.literal('topup'), input: funding }),
+  z.object({ kind: z.literal('topup'), input: funding, topupId: uuid.optional(), pendingCheckout: checkoutTarget.optional() }),
 ]);
 export type DeviceIntent = z.infer<typeof intent>;
+export type DeviceCheckoutTarget = z.infer<typeof checkoutTarget>;
+export type DeviceCheckoutInput = z.infer<typeof checkout>;
+export type DevicePaymentProvider = z.infer<typeof provider>;
+export type DeviceBillingCycle = z.infer<typeof billingCycle>;
 export type DeviceStore = z.infer<typeof store>;
 export type DeviceTopup = z.infer<typeof receipt>;
 export type DeviceOffer = z.infer<typeof card>;
-export const submitDeviceCheckout = (input: z.infer<typeof checkout>) => requestPlatformAccount(base + '/checkout',
+export type DeviceOrderResult = { id: string; orderNo: string; status: 'confirmed' | 'fulfilled'; paidMinor: string };
+
+export const submitDeviceCheckout = (input: DeviceCheckoutInput) => requestPlatformAccount(base + '/checkout',
   z.object({ order: z.object({ id: uuid, orderNo: z.string(), status: z.enum(['confirmed', 'fulfilled']), paidMinor: units }) }), 'POST', JSON.stringify(input));
 export const submitDeviceTopup = (input: z.infer<typeof funding>) => requestPlatformAccount(base + '/topups', receipt, 'POST', JSON.stringify(input));
 
@@ -65,10 +77,128 @@ export function readDeviceIntent(key: string) {
   const stored = localStorage.getItem(key);
   return stored ? intent.parse(JSON.parse(stored)) : null;
 }
-export const deviceMoney = (minor: string | number, currency: string) => {
+
+const currencyPrefix = (currency: string) => currency === 'CNY' ? '¥' : currency === 'USD' ? '$' : currency + ' ';
+
+export const deviceMoney = (minor: string | number | bigint, currency: string) => {
   const value = String(minor).padStart(3, '0');
-  return currency + ' ' + value.slice(0, -2) + '.' + value.slice(-2);
+  return currencyPrefix(currency) + value.slice(0, -2) + '.' + value.slice(-2);
 };
+
+export const deviceMoneyCompact = (minor: string | number | bigint, currency: string) => {
+  const formatted = deviceMoney(minor, currency);
+  return formatted.endsWith('.00') ? formatted.slice(0, -3) : formatted;
+};
+
+export const deviceMonthlyEquivalent = (yearlyMinor: number, currency: string) => {
+  const perMonth = Math.round(yearlyMinor / 12);
+  return deviceMoneyCompact(perMonth, currency);
+};
+
+export const deviceDiscountPercent = (standardMinor: number, discountedMinor: number | null | undefined) => {
+  if (discountedMinor == null || standardMinor <= 0 || discountedMinor >= standardMinor) return 0;
+  return Math.round(((standardMinor - discountedMinor) / standardMinor) * 100);
+};
+
+export type FormattedDeviceCredits = {
+  display: string;
+  exact: string;
+  numeric: number;
+};
+
+/**
+ * Formats scale-6 credit units as whole integers for display:
+ * - `display`: grouped whole integer (`floor` by default so spendable balances are never overstated)
+ * - `exact`: grouped thousands with full non-zero precision for tooltips
+ * - `numeric`: numeric value for quota/progress bars
+ */
+export function formatDeviceCredits(
+  units: string,
+  locale: string,
+  rounding: 'floor' | 'ceil' | 'round' = 'floor',
+): FormattedDeviceCredits {
+  const negative = units.startsWith('-');
+  const digits = (negative ? units.slice(1) : units).replace(/\D/g, '') || '0';
+  const padded = digits.padStart(7, '0');
+  const wholeRaw = padded.slice(0, -6);
+  const fracRaw = padded.slice(-6);
+  const wholeBig = BigInt(wholeRaw);
+  const fracBig = BigInt(fracRaw);
+  const signExact = negative && (wholeBig > 0n || fracBig > 0n) ? '-' : '';
+  const fracTrimmed = fracRaw.replace(/0+$/, '');
+  const exact = fracTrimmed
+    ? `${signExact}${wholeBig.toLocaleString(locale)}.${fracTrimmed}`
+    : `${signExact}${wholeBig.toLocaleString(locale)}`;
+  const numeric = (negative ? -1 : 1) * (Number(wholeBig) + Number(fracBig) / 1_000_000);
+
+  let whole = wholeBig;
+  if (rounding === 'ceil' && fracBig > 0n) {
+    whole += 1n;
+  } else if (rounding === 'round' && fracBig >= 500_000n) {
+    whole += 1n;
+  }
+  const sign = negative && whole > 0n ? '-' : '';
+  return { display: `${sign}${whole.toLocaleString(locale)}`, exact, numeric };
+}
+
+export type PartitionedCatalog = {
+  memberships: DeviceOffer[];
+  monthlyMemberships: DeviceOffer[];
+  yearlyMemberships: DeviceOffer[];
+  otherMemberships: DeviceOffer[];
+  creditPacks: DeviceOffer[];
+  hasCycleToggle: boolean;
+  maxYearlySavingsPct: number;
+};
+
+export function partitionDeviceCatalog(cards: DeviceOffer[]): PartitionedCatalog {
+  const memberships = cards.filter(c => c.productType === 'membership').sort((a, b) => a.tierRank - b.tierRank);
+  const creditPacks = cards.filter(c => c.productType === 'credit_pack').sort((a, b) => a.tierRank - b.tierRank);
+  const monthlyMemberships = memberships.filter(c => c.rule.billingCycle === 'monthly');
+  const yearlyMemberships = memberships.filter(c => c.rule.billingCycle === 'yearly');
+  const otherMemberships = memberships.filter(c => !c.rule.billingCycle);
+  const hasCycleToggle = monthlyMemberships.length > 0 && yearlyMemberships.length > 0;
+
+  let maxYearlySavingsPct = 0;
+  if (hasCycleToggle) {
+    for (const yearly of yearlyMemberships) {
+      const baseKey = yearly.tierId.replace(/_yearly$|_annual$/i, '');
+      const pairedMonthly = monthlyMemberships.find(m => m.tierId.replace(/_monthly$/i, '') === baseKey);
+      if (!pairedMonthly) continue;
+      const yearlyEffective = yearly.rule.recurringPriceMinor ?? yearly.rule.priceMinor;
+      const monthlyAnnualized = (pairedMonthly.rule.recurringPriceMinor ?? pairedMonthly.rule.priceMinor) * 12;
+      const pct = deviceDiscountPercent(monthlyAnnualized, yearlyEffective);
+      if (pct > maxYearlySavingsPct) maxYearlySavingsPct = pct;
+    }
+  }
+  return {
+    memberships,
+    monthlyMemberships,
+    yearlyMemberships,
+    otherMemberships,
+    creditPacks,
+    hasCycleToggle,
+    maxYearlySavingsPct,
+  };
+}
+
+export function devicePlanTitle(card: DeviceOffer, stripCycleSuffix: boolean) {
+  const raw = card.display.name.trim();
+  if (!stripCycleSuffix || card.productType !== 'membership') return raw;
+  const cleaned = raw
+    .replace(/\s*(?:月付|年付|连续包月|连续包年)$/u, '')
+    .replace(/\s*(?:Monthly|Annual|Yearly)$/i, '')
+    .trim();
+  return cleaned || raw;
+}
+
+export function deviceRecommendedTierId(visibleMemberships: DeviceOffer[], activeTierId?: string) {
+  if (visibleMemberships.length < 2) return null;
+  const explicitMax = visibleMemberships.find(c => /^max(?:_|$)/i.test(c.tierId));
+  const candidate = explicitMax
+    ?? (visibleMemberships.length >= 3 ? visibleMemberships[1] : activeTierId === visibleMemberships[0].tierId ? visibleMemberships[1] : null);
+  return candidate && candidate.tierId !== activeTierId ? candidate.tierId : null;
+}
 
 export function devicePurchaseError(cause: unknown): I18nKey {
   if (!(cause instanceof PlatformAccountError)) return 'platformAccount.commandUnknown';

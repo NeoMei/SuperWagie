@@ -6,7 +6,7 @@ import test from 'node:test';
 import { createBrowserFixture } from '../../../../../../scripts/perf/browser-test-fixture.mjs';
 import { wait } from '../../../../../../scripts/perf/cdp.mjs';
 
-test('device store shows single-term and recurring prices, funds seats and recovers the original debit', { timeout: 120_000 }, async t => {
+test('device store provides WorkBuddy-style sidebar navigation, single-modal recharge, upgrade, seat funding, API key testing and crash recovery without tab jumps', { timeout: 120_000 }, async t => {
   const { directory, run } = createBrowserFixture(t, 'device-account');
   writeFileSync(path.join(directory, 'index.html'), '<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div><script type="module" src="/fixture.tsx"></script>');
   writeFileSync(path.join(directory, 'fixture.tsx'), `
@@ -36,35 +36,67 @@ test('device store shows single-term and recurring prices, funds seats and recov
       <DeviceAccountContext.Provider value={true}><SidebarFooter showUpdateButton={false} onOpenAbout={() => {}} onOpenSettings={() => {}} onOpenShortcuts={() => {}} /></DeviceAccountContext.Provider>
     </I18nProvider></RuntimeAPIContext.Provider>);
   `);
+
   const user = { id: randomUUID(), name: 'Fixture buyer', email: 'buyer@example.test' };
-  const account = { id: randomUUID(), name: 'Fixture team', kind: 'enterprise', canPurchase: true, canRecharge: true };
-  const store = {
-    user, account, appId: randomUUID(), currency: 'CNY',
-    catalog: { versionId: randomUUID(), cards: [{ tierId: 'team', tierRank: 10, productType: 'membership',
-      rule: { priceMinor: 150, recurringPriceMinor: 100, baseCredits: 500, billingCycle: 'monthly' },
-      display: { name: 'Fixture seat', description: 'Seat subscription', benefits: ['Per-seat monthly grant', 'Published model access'] } }] },
-    credits: null, memberships: [], orders: [], topups: [], providers: ['wechat'], errors: ['credits'],
-    wallet: { availableMinor: '200', arrearsMinor: '0', frozenReason: null },
+  const teamAccount = { id: randomUUID(), name: 'Fixture team', kind: 'enterprise', canPurchase: true, canRecharge: true };
+  const personalAccount = { id: randomUUID(), name: '个人账户', kind: 'personal', canPurchase: true, canRecharge: true };
+
+  const makePlan = (name, rank, monthly, recurringMonth, yearly, recurringYear, base, bonus, benefit) => [
+    {
+      tierId: name.toLowerCase() + '_monthly', tierRank: rank, productType: 'membership',
+      rule: { priceMinor: monthly * 100, recurringPriceMinor: recurringMonth * 100, billingCycle: 'monthly', baseCredits: base, bonusCredits: bonus },
+      display: { name: name + ' 月付', description: '每月发放订阅积分', benefits: [`每月 ${base.toLocaleString('en-US')} 基础积分 + ${bonus.toLocaleString('en-US')} 限时赠送`, benefit] },
+    },
+    {
+      tierId: name.toLowerCase() + '_yearly', tierRank: rank + 10, productType: 'membership',
+      rule: { priceMinor: yearly * 100, recurringPriceMinor: recurringYear * 100, billingCycle: 'yearly', baseCredits: base, bonusCredits: bonus },
+      display: { name: name + ' 年付', description: '分 12 期按月发放积分', benefits: [`每月 ${base.toLocaleString('en-US')} 基础积分 + ${bonus.toLocaleString('en-US')} 限时赠送`, benefit] },
+    },
+  ];
+
+  const pack = {
+    tierId: 'pack_1000', tierRank: 90, productType: 'credit_pack',
+    rule: { priceMinor: 5000, packCredits: 1000, validMonths: 1, packEligibility: 'any_user' },
+    display: { name: '加量积分包 1,000', description: '按需补充积分，先到期先扣', benefits: ['到账即用'] },
   };
-  const teamCatalog = store.catalog;
-  const pro = { tierId: 'pro_monthly', tierRank: 20, productType: 'membership',
-    rule: { priceMinor: 9900, recurringPriceMinor: 7000, billingCycle: 'monthly', baseCredits: 2000, bonusCredits: 2000 },
-    display: { name: 'Pro', description: '', benefits: [] } };
-  const pack = { tierId: 'pack', tierRank: 90, productType: 'credit_pack',
-    rule: { priceMinor: 5000, packCredits: 1000, packEligibility: 'any_user' }, display: { name: 'Pack', description: '', benefits: [] } };
-  store.account = { ...account, id: randomUUID(), name: 'Personal', kind: 'personal' };
-  store.wallet.availableMinor = '9900';
-  store.catalog = { versionId: randomUUID(), cards: [
-    pro, { ...pro, tierId: 'pro_yearly', rule: { ...pro.rule, billingCycle: 'yearly', priceMinor: 84000, recurringPriceMinor: 67200 },
-      display: { ...pro.display, name: 'Pro Annual' } },
-    { ...pro, tierId: 'legacy', rule: { priceMinor: 1200, baseCredits: 500, billingCycle: 'monthly' }, display: { ...pro.display, name: 'Legacy' } },
-    { ...pack, rule: { ...pack.rule, validMonths: 1 } },
-    ...['Max', 'Ultra'].map(name => ({ ...pro, tierId: name.toLowerCase(), display: { ...pro.display, name } })),
-    { ...pack, tierId: 'legacy_pack', rule: { ...pack.rule, validDays: 31 }, display: { ...pack.display, name: 'Day pack' } },
-  ] };
-  store.orders = [{ id: randomUUID(), orderNo: 'PACK-1', orderType: 'credit_pack', name: 'Pack', paidMinor: '5000', refundedMinor: '0',
-    grantStatus: 'pending', createdAt: new Date().toISOString() }];
+  const dayPack = {
+    tierId: 'day_pack', tierRank: 95, productType: 'credit_pack',
+    rule: { priceMinor: 3000, packCredits: 600, validDays: 31, packEligibility: 'any_user' },
+    display: { name: 'Day pack', description: 'Short term pack', benefits: [] },
+  };
+
+  const personalCatalog = {
+    versionId: randomUUID(),
+    cards: [
+      ...makePlan('Pro', 20, 99, 70, 840, 672, 2000, 2000, '全五类云 API 模型接入'),
+      ...makePlan('Max', 40, 199, 140, 1680, 1344, 4000, 5000, '高额度优先调度'),
+      ...makePlan('Ultra', 60, 999, 700, 8400, 6720, 20000, 30000, '高并发配额支持'),
+      pack,
+      dayPack,
+    ],
+  };
+
+  const teamCatalog = {
+    versionId: randomUUID(),
+    cards: [
+      {
+        tierId: 'team_seat', tierRank: 10, productType: 'membership',
+        rule: { priceMinor: 150, recurringPriceMinor: 100, baseCredits: 500, billingCycle: 'monthly' },
+        display: { name: 'Fixture seat', description: 'Seat subscription', benefits: ['Per-seat monthly grant', 'Published model access'] },
+      },
+      { ...pack, rule: { ...pack.rule, validMonths: 6 } },
+    ],
+  };
+
+  const store = {
+    user, account: personalAccount, appId: randomUUID(), currency: 'CNY',
+    catalog: personalCatalog,
+    credits: null, memberships: [], orders: [], topups: [], providers: ['wechat', 'alipay'], errors: ['credits'],
+    wallet: { availableMinor: '0', arrearsMinor: '0', frozenReason: null },
+  };
+
   const paths = [];
+  const topupBodies = [];
   const checkoutBodies = [];
   const proPurchases = [];
   const quoteModes = [];
@@ -97,7 +129,9 @@ test('device store shows single-term and recurring prices, funds seats and recov
       actions: ['retest'],
     },
   };
-  let payment;
+  const paymentsById = new Map();
+  let lastPayment;
+
   const api = { name: 'device-api-fixture', configureServer(server) {
     server.middlewares.use('/api/model-configuration/bootstrap/account-key', async (req, res) => {
       res.setHeader('content-type', 'application/json');
@@ -133,7 +167,7 @@ test('device store shows single-term and recurring prices, funds seats and recov
         apiKeys.push(key); res.statusCode = 201; return send({ key, plaintextKey: 'uh_live_fixture_once_only' });
       }
       if (req.url === '/device/activity') return send({ accountId: store.account.id, appId: store.appId,
-        summary: { calls: 1, settled: 1, currency: 'CNY', charged: '0', spent: '9900', toppedUp: '20000' },
+        summary: { calls: 1, settled: 1, currency: 'CNY', charged: '0', spent: '7000', toppedUp: '20000' },
         entries: [{ id: randomUUID(), requestId: 'Fixture API call', status: 'settled', authorizedUnits: '2500000', settledUnits: '1800000', usage: { modelId: 'fixture-model', input: 12, output: 8 }, createdAt: new Date().toISOString(), settledAt: new Date().toISOString(), entries: [] }] });
       if (req.url === '/profile' && req.method === 'GET') return send(profile);
       if (req.url === '/avatar' && req.method === 'GET') { res.statusCode = 404; return send({ error: 'avatar_not_found' }); }
@@ -144,54 +178,81 @@ test('device store shows single-term and recurring prices, funds seats and recov
         user.name = profile.displayName;
         return send(profile);
       }
-      if (payment && req.url === '/device/topups/' + payment.id) return send(payment);
+      if (req.url.startsWith('/device/topups/') && req.method === 'GET') {
+        const id = req.url.slice('/device/topups/'.length);
+        const found = paymentsById.get(id);
+        if (found) return send(found);
+      }
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
-      if (req.url === '/device/topups') {
-        assert.equal(body.amountMinor, '100');
-        payment = { id: randomUUID(), ...body, status: 'pending', checkoutSession: {
-          kind: 'qrcode', codeUrl: 'weixin://wxpay/bizpayurl?pr=fixture', expiresAt: new Date(Date.now() + 900000).toISOString(),
-        } };
-        store.topups.push(payment);
-        return send(payment);
+      if (req.url === '/device/topups' && req.method === 'POST') {
+        topupBodies.push(body);
+        const created = {
+          id: randomUUID(),
+          ...body,
+          status: 'pending',
+          checkoutSession: {
+            kind: 'qrcode',
+            codeUrl: body.provider === 'alipay' ? 'https://qr.alipay.com/fixture-' + topupBodies.length : 'weixin://wxpay/bizpayurl?pr=fixture-' + topupBodies.length,
+            expiresAt: new Date(Date.now() + 900000).toISOString(),
+          },
+        };
+        paymentsById.set(created.id, created);
+        lastPayment = created;
+        store.topups.unshift({ id: created.id, provider: created.provider, amountMinor: created.amountMinor, status: created.status });
+        return send(created);
       }
-      if (req.url === '/device/checkout') {
-        if (body.tierId === 'pro_monthly') {
+      if (req.url === '/device/checkout' && req.method === 'POST') {
+        if (body.tierId === 'pro_monthly' || body.tierId === 'max_monthly') {
           assert.equal(body.versionId, store.catalog.versionId);
           if (body.operation === 'quote') {
             quoteModes.push(body.autoRenew);
-            return send({ quote: { oldSubscriptionId, estimatedReturnMinor: '500', priceMinor: body.autoRenew ? '7000' : '9900' } });
+            const priceMinor = body.tierId === 'max_monthly'
+              ? (body.autoRenew ? '14000' : '19900')
+              : (body.autoRenew ? '7000' : '9900');
+            return send({ quote: { oldSubscriptionId, estimatedReturnMinor: '500', priceMinor } });
           }
           proPurchases.push(body);
           assert.equal(body.quantity, 1);
-          const order = { id: randomUUID(), orderNo: body.autoRenew ? 'PRO-70' : 'PRO-99', status: 'fulfilled', paidMinor: body.autoRenew ? '7000' : '9900' };
-          store.orders = [{ ...order, orderType: 'subscribe', name: 'Pro', refundedMinor: '0', grantStatus: 'fulfilled', createdAt: new Date().toISOString() }];
+          const paidMinor = body.tierId === 'max_monthly'
+            ? (body.autoRenew ? '14000' : '19900')
+            : (body.autoRenew ? '7000' : '9900');
+          const order = {
+            id: randomUUID(),
+            orderNo: body.tierId === 'max_monthly' ? 'MAX-' + (body.autoRenew ? '140' : '199') : 'PRO-' + (body.autoRenew ? '70' : '99'),
+            status: 'fulfilled',
+            paidMinor,
+          };
+          store.orders.unshift({ ...order, orderType: 'subscribe', name: body.tierId === 'max_monthly' ? 'Max 月付' : 'Pro 月付', refundedMinor: '0', grantStatus: 'fulfilled', createdAt: new Date().toISOString() });
+          store.wallet.availableMinor = String(Math.max(0, Number(store.wallet.availableMinor) - Number(paidMinor)));
           return send({ order });
         }
         checkoutBodies.push(body);
         if (checkoutBodies.length === 1) { res.statusCode = 502; return send({ error: 'platform_unavailable' }); }
         const order = { id: randomUUID(), orderNo: 'UH-FIXTURE', status: 'confirmed', paidMinor: '300' };
-        store.orders = [{ ...order, orderType: 'subscribe', name: 'Fixture seat', refundedMinor: '0', grantStatus: 'pending', createdAt: new Date().toISOString() }];
+        store.orders.unshift({ ...order, orderType: 'subscribe', name: 'Fixture seat', refundedMinor: '0', grantStatus: 'pending', createdAt: new Date().toISOString() });
         return send({ order });
       }
       res.statusCode = 404;
       return send({ error: 'not_found' });
     });
   } };
+
   await run(async ({ cdp, evaluate, navigate, errors, url }) => {
     const popups = [];
     const navigations = [];
     cdp.on('Page.windowOpen', event => popups.push(event.url));
     cdp.on('Page.frameNavigated', ({ frame }) => navigations.push(frame.url));
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+
     const until = async expr => {
       const deadline = Date.now() + 15000;
       while (Date.now() < deadline) { if (await evaluate(expr)) return; await wait(50); }
       assert.fail(expr + '\n' + (await evaluate('document.body.innerText')) + '\n' + errors.join('\n'));
     };
     const click = async selector => {
-      await until(`document.querySelector(${JSON.stringify(selector)}) && !document.querySelector(${JSON.stringify(selector)}).disabled`);
+      await until(`Boolean(document.querySelector(${JSON.stringify(selector)}) && !document.querySelector(${JSON.stringify(selector)}).disabled)`);
       await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     };
     const button = async label => {
@@ -199,6 +260,12 @@ test('device store shows single-term and recurring prices, funds seats and recov
       await until(expr + ' != null');
       await evaluate(expr + '.click()');
     };
+    const clickOfferCta = async tierId => {
+      const expr = `document.querySelector('[data-device-offer="${tierId}"] button:not(:disabled)')`;
+      await until(expr + ' != null');
+      await evaluate(expr + '.click()');
+    };
+    const activeTab = () => evaluate(`document.querySelector('[data-platform-account-tab][aria-current="page"]')?.getAttribute('data-platform-account-tab')`);
     const capture = async name => {
       const directory = process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR;
       if (!directory) return;
@@ -206,216 +273,210 @@ test('device store shows single-term and recurring prices, funds seats and recov
       const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(path.join(directory, name + '.png'), Buffer.from(shot.data, 'base64'));
     };
-    const renewCheckbox = '[role=dialog] [role=checkbox]';
+
     await navigate();
     await click('button[aria-label="User center"]');
     await until("document.body.innerText.includes('Could not load Remaining credits')");
-    await click('[data-platform-account-tab="profile"]');
-    await until("document.body.innerText.includes('buyer@example.test') && document.body.innerText.includes('Sign out')");
-    await click('[data-platform-account-tab="billing"]');
-    const tile = name => `[...document.querySelectorAll('.oc-tile[aria-pressed]')].find(e => e.querySelector('strong')?.textContent === ${JSON.stringify(name)})`;
-    const section = name => `[...document.querySelectorAll('section')].find(e => e.querySelector('h2')?.textContent === ${JSON.stringify(name)})`;
-    const confirmation = (name, locale = 'en') => section(locale === 'en' ? 'Review purchase of ' + name : '确认购买「' + name + '」');
-    const hasText = (element, phrase) => `${element}?.innerText.includes(${JSON.stringify(phrase)})`;
-    await until(hasText(tile('Pro'), 'Auto-renew for CNY 70.00/month'));
-    await until(hasText(tile('Pro'), 'One month CNY 99.00'));
-    await until(hasText(tile('Pro'), '4,000 credits each month'));
-    await until(hasText(tile('Pro Annual'), 'Auto-renew for CNY 672.00/year'));
-    const press = async (key, code, windowsVirtualKeyCode, text) => {
-      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, text });
-      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode });
-    };
-    for (const width of [1100, 390]) {
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
-      await evaluate(tile('Pro') + '.focus()');
-      await until(tile('Pro') + ' === document.activeElement');
-      await press('Enter', 'Enter', 13, '\r');
-      await until("document.activeElement?.textContent === 'Review purchase of Pro'");
-      await until(hasText(confirmation('Pro'), 'Personal'));
-      const visible = await evaluate(`(() => {
-        const panel = ${confirmation('Pro')};
-        const controls = [document.activeElement, [...panel.querySelectorAll('button')].find(b => b.textContent === 'Buy Pro for CNY 99.00')];
-        return controls.every(el => {
-          const rect = el.getBoundingClientRect();
-          return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-        });
-      })()`);
-      assert.equal(visible, true, 'Confirmation heading and payment button must be in view at width ' + width);
-      assert.equal(paths.includes('/device/checkout') || paths.includes('/device/topups'), false);
-      await capture('device-confirmation-' + width);
-    }
-    await press('Tab', 'Tab', 9);
-    const renewalRow = '[role=button][aria-pressed]:has([role=checkbox])';
-    await until(`document.activeElement.matches('${renewalRow}')`);
-    const rowTop = await evaluate(`document.activeElement.getBoundingClientRect().top`);
-    await press(' ', 'Space', 32, ' ');
-    await until(hasText(confirmation('Pro'), 'Buy Pro for CNY 70.00'));
-    assert.equal(await evaluate(`document.activeElement.matches('${renewalRow}')`), true);
-    assert.ok(Math.abs(await evaluate('document.activeElement.getBoundingClientRect().top') - rowTop) <= 1);
-    // Read the actual polling response while the buyer is looking back at the first card.
-    await evaluate(tile('Pro') + ".scrollIntoView({ block: 'start' })");
-    const cardTop = await evaluate(tile('Pro') + '.getBoundingClientRect().top');
-    store.wallet.availableMinor = '9901';
-    store.wallet.frozenReason = 'internal_fixture_reason';
-    store.orders = [];
-    await until(hasText(confirmation('Pro'), 'CNY 99.01'));
-    await until(hasText(confirmation('Pro'), 'This wallet is frozen. Purchases are paused.'));
-    assert.equal(await evaluate(confirmation('Pro') + ".querySelector('button:disabled')?.textContent"), 'Buy Pro for CNY 70.00');
-    assert.equal(await evaluate(hasText(confirmation('Pro'), 'internal_fixture_reason')), false);
-    await evaluate("window.setLocale('zh-CN')");
-    await until(hasText(confirmation('Pro', 'zh-CN'), '钱包已冻结，暂时无法购买。'));
-    await until(hasText(confirmation('Pro', 'zh-CN'), '付费账户'));
-    await evaluate("window.setLocale('en')");
-    store.wallet.frozenReason = null;
-    assert.equal(await evaluate(`document.activeElement.matches('${renewalRow}')`), true);
-    assert.ok(Math.abs(await evaluate(tile('Pro') + '.getBoundingClientRect().top') - cardTop) <= 1);
-    assert.equal(paths.includes('/device/checkout') || paths.includes('/device/topups'), false);
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
-    await click('button[aria-label="Refresh account"]');
-    await until('!' + hasText(confirmation('Pro'), 'This wallet is frozen'));
-    await button('Legacy');
-    await until(hasText(confirmation('Legacy'), 'Auto-renew for CNY 12.00/month'));
-    await until(hasText(tile('Day pack'), 'Valid for 31 days'));
-    await button('Day pack');
-    await until(hasText(confirmation('Day pack'), 'Valid for 31 days'));
-    await until(hasText(tile('Pack'), 'Valid for 1 calendar month'));
-    await button('Pack');
-    await until(hasText(confirmation('Pack'), 'Valid for 1 calendar month'));
-    await until(hasText(confirmation('Pack'), 'CNY 50.00'));
-    for (const element of [tile('Legacy'), tile('Pack'), confirmation('Pack')]) {
-      assert.equal(await evaluate(hasText(element, 'Auto-renew for')), false);
-    }
-    await button('Pro Annual');
-    await until(hasText(confirmation('Pro Annual'), 'Auto-renew for CNY 672.00/year'));
-    await until(hasText(confirmation('Pro Annual'), 'CNY 840.00'));
-    await evaluate(tile('Pro') + '.click()');
-    await evaluate("window.setLocale('zh-CN')");
-    await until(hasText(tile('Pack'), '有效期 1 个日历月'));
-    await until(hasText(tile('Pro'), '单月购买 CNY 99.00'));
-    await until(hasText(tile('Pro'), '连续包月 CNY 70.00/月'));
-    await until(hasText(confirmation('Pro', 'zh-CN'), '连续包月 CNY 70.00/月'));
-    await until(hasText(confirmation('Pro', 'zh-CN'), '每月 4,000 积分'));
-    await until(hasText(confirmation('Pro', 'zh-CN'), '本次为单次购买，不自动续费。'));
-    assert.equal(paths.includes('/device/checkout'), false);
-    await evaluate("window.setLocale('en')");
-    await button('Buy Pro for CNY 99.00');
-    await until("document.body.innerText.includes('PRO-99') && document.body.innerText.includes('CNY 99.00')");
-    assert.equal(proPurchases[0].autoRenew, false);
-    await click('[data-platform-account-tab="billing"]');
-    await button('One month CNY 99.00');
-    await click(renewCheckbox);
-    await button('Buy Pro for CNY 70.00');
-    await until("document.body.innerText.includes('PRO-70') && document.body.innerText.includes('CNY 70.00')");
-    assert.equal(proPurchases[1].autoRenew, true);
-    assert.equal(proPurchases[1].upgrade, undefined);
 
-    store.memberships = [{ id: oldSubscriptionId, name: 'Starter', tierId: 'starter', tierRank: 1, billingCycle: 'monthly',
-      current: true, seatCount: 1, status: 'active', periodEnd: new Date(Date.now() + 86400000).toISOString() }];
-    store.credits = { availableUnits: '240000000', heldUnits: '500000' };
+    // Verify WorkBuddy-style sidebar vertical navigation on desktop (no top horizontal tab bar, no duplicate sidebar summary)
+    assert.equal(await evaluate(`(() => {
+      const sidebar = document.querySelector('[data-platform-account-sidebar]');
+      const tabs = [...sidebar.querySelectorAll('[data-platform-account-tab]')];
+      if (tabs.length !== 6) return false;
+      const rects = tabs.map(el => el.getBoundingClientRect());
+      return rects.every((r, i) => i === 0 || (r.top >= rects[i - 1].bottom - 1 && Math.abs(r.left - rects[0].left) < 2));
+    })()`), true, 'Device account tabs should stack vertically inside the left sidebar on desktop');
+    assert.equal(await evaluate("!!document.querySelector('[data-platform-account-summary]')"), false, 'Sidebar must not duplicate the benefits summary');
+
+    // Verify clean WorkBuddy-style catalog grouping (monthly vs annual toggle + separate credit packs)
+    await until("Boolean(document.querySelector('[data-device-offer=\"pro_monthly\"]') && document.querySelector('[data-device-offer=\"max_monthly\"]') && document.querySelector('[data-device-offer=\"ultra_monthly\"]'))");
+    assert.equal(await evaluate("!!document.querySelector('[data-device-offer=\"pro_yearly\"]')"), false);
+    await until("document.querySelector('[data-device-offer=\"pack_1000\"]')?.innerText.includes('Valid for 1 calendar month')");
+    await until("document.querySelector('[data-device-offer=\"day_pack\"]')?.innerText.includes('Valid for 31 days')");
+
+    // Switch to zh-CN and verify clean account badge (no redundant "个人账户 个人") & monthly/annual catalog
+    store.credits = { availableUnits: '0', heldUnits: '0' };
     await click('button[aria-label="Refresh account"]');
-    await until("document.body.innerText.includes('Starter')");
-    await evaluate('window.setLocale("zh-CN")');
-    const summary = 'document.querySelector("[data-platform-account-summary]")';
-    await until(hasText(summary, '240'));
-    await until(hasText(summary, 'Starter'));
-    assert.equal(await evaluate(summary + '.querySelector("time").dateTime'), store.memberships[0].periodEnd);
-    for (const width of [1280, 390]) {
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
-      await click('[data-platform-account-tab="profile"]');
-      await until("!!document.querySelector('[data-settings-item=\"platform-account.avatar\"]')");
-      const layout = await evaluate(`(() => {
-        const rect = selector => document.querySelector(selector).getBoundingClientRect();
-        const rail = rect('[data-platform-account-sidebar]');
-        const nav = rect('nav[aria-label]');
-        const avatar = rect('[data-settings-item="platform-account.avatar"] .rounded-full');
-        const details = document.querySelector('[data-settings-item="platform-account.avatar"]').parentElement;
-        return { beside: rail.right <= nav.left + 1, above: rail.bottom <= nav.top + 1, avatar: avatar.width,
-          profile: details.innerText, edits: details.querySelectorAll('input, button').length };
-      })()`);
-      assert.equal(width === 1280 ? layout.beside : layout.above, true);
-      assert.equal(layout.avatar, 64);
-      assert.ok(layout.profile.includes('buyer@example.test'), layout.profile);
-      assert.ok(layout.edits > 0);
-      assert.equal(await evaluate("document.querySelector('#unihub-profile-display-name').value"), 'Fixture buyer');
-      await capture('device-profile-' + width);
-      await click('[data-platform-account-tab="billing"]');
-      await until("document.querySelector('dl .oc-tile')?.innerText.includes('240')");
-      await capture('device-billing-' + width);
-    }
-    await evaluate('window.setLocale("en")');
-    await click('[data-platform-account-tab="profile"]');
-    await until("!!document.querySelector('#unihub-profile-display-name')");
-    await cdp.send('Runtime.evaluate', { expression: "document.querySelector('#unihub-profile-display-name').focus()" });
-    await cdp.send('Input.insertText', { text: 'Shared buyer' });
-    await evaluate("(() => { const input = document.querySelector('#unihub-profile-display-name'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Shared buyer'); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
-    await button('Save profile');
-    await until("document.querySelector('#unihub-profile-display-name').value === 'Shared buyer'");
-    await click('[data-platform-account-tab="billing"]');
-    await button('One month CNY 99.00');
-    await button('Check upgrade price');
-    await until(hasText(confirmation('Pro'), 'Confirm upgrade for CNY 99.00'));
-    await click(renewCheckbox);
-    await until(hasText(confirmation('Pro'), 'Check upgrade price'));
-    assert.equal(await evaluate(hasText(confirmation('Pro'), 'Confirm upgrade')), false);
-    await button('Check upgrade price');
-    await button('Confirm upgrade for CNY 70.00');
-    await until("document.body.innerText.includes('PRO-70') && !document.body.innerText.includes('Check upgrade price')");
+    await evaluate("window.setLocale('zh-CN')");
+    await until("document.body.innerText.includes('订阅会员') && document.body.innerText.includes('购买加量包')");
+    assert.equal(await evaluate("document.querySelector('[data-platform-account-sidebar]')?.innerText.includes('个人账户 个人')"), false, 'Personal account badge should not repeat 个人');
+    await capture('redesign-billing-monthly-1280');
+
+    await button('按年');
+    await until("!!document.querySelector('[data-device-offer=\"pro_yearly\"]') && document.body.innerText.includes('¥56')");
+    await capture('redesign-billing-yearly-1280');
+
+    await button('按月');
+    await until("!!document.querySelector('[data-device-offer=\"pro_monthly\"]')");
+
+    // 1) SINGLE-MODAL SCAN-TO-PAY + AUTO-ACTIVATION (ZERO TAB JUMPS!)
+    await clickOfferCta('pro_monthly');
+    await until("document.body.innerText.includes('开通 Pro 月付') && document.body.innerText.includes('连续包月') && document.body.innerText.includes('单月购买')");
+    assert.equal(await activeTab(), 'billing');
+    assert.equal(paths.includes('/device/topups') || paths.includes('/device/checkout'), false);
+
+    // Choose continuous monthly (¥70) right in the modal
+    await button('连续包月');
+    await until("document.body.innerText.includes('立即使用微信支付 · ¥70.00')");
+    await capture('redesign-checkout-configure-1280');
+
+    // Click Pay -> QR opens IN-PLACE inside the same modal (NEVER jumps to wallet tab!)
+    await button('立即使用微信支付 · ¥70.00');
+    await until("document.querySelector('img[alt*=\"微信\"]')?.naturalWidth > 0");
+    assert.equal(await activeTab(), 'billing', 'Scanning QR must stay on billing tab, never jump to wallet');
+    assert.equal(topupBodies.length, 1);
+    assert.equal(topupBodies[0].provider, 'wechat');
+    assert.equal(topupBodies[0].amountMinor, '7000');
+    await capture('redesign-checkout-qr-1280');
+
+    // Switch payment channel WeChat -> Alipay right inside the QR modal!
+    await button('支付宝');
+    await until("document.querySelector('img[alt*=\"支付宝\"]')?.naturalWidth > 0");
+    assert.equal(await activeTab(), 'billing');
+    assert.equal(topupBodies.length, 2);
+    assert.equal(topupBodies[1].provider, 'alipay');
+    assert.equal(topupBodies[1].amountMinor, '7000');
+
+    // Simulate Alipay settlement with fractional credits (3907.55892) -> verifies 2-decimal rounding + exact tooltip + progress bar!
+    lastPayment.status = 'succeeded';
+    lastPayment.checkoutSession = null;
+    store.topups[0].status = 'succeeded';
+    store.wallet.availableMinor = '7000';
+    store.memberships = [{
+      id: oldSubscriptionId, name: 'Pro 月付', tierId: 'pro_monthly', tierRank: 20, billingCycle: 'monthly',
+      current: true, seatCount: 1, status: 'active', periodEnd: new Date(Date.now() + 30 * 86400000).toISOString(),
+    }];
+    store.credits = { availableUnits: '3907558920', heldUnits: '0' };
+    await button('我已支付，查询状态');
+    await until("document.body.innerText.includes('购买成功') && document.body.innerText.includes('PRO-70')");
+    assert.equal(await activeTab(), 'billing', 'Checkout success must stay in-place on billing tab, never jump to orders');
+    assert.equal(proPurchases.length, 1);
+    assert.equal(proPurchases[0].autoRenew, true);
+    await capture('redesign-checkout-success-1280');
+
+    // Click Done -> closes modal right back to updated Billing screen showing Pro active, whole-integer 3,907 credits & progress bar!
+    await button('完成');
+    await until("!document.body.innerText.includes('PRO-70') && document.querySelector('[data-device-offer=\"pro_monthly\"]')?.innerText.includes('当前方案')");
+    assert.equal(await activeTab(), 'billing');
+    assert.equal(await evaluate("document.body.innerText.includes('3,907')"), true, 'Credits must display as a whole integer');
+    assert.equal(await evaluate("document.body.innerText.includes('3907.55892') || document.body.innerText.includes('3,907.56')"), false, 'Fractional decimals must not clutter the credits display');
+    assert.equal(await evaluate("Boolean(document.querySelector('[title=\"3,907.55892\"]'))"), true, 'Exact credit precision should remain available via tooltip');
+    assert.equal(await evaluate("Boolean(document.querySelector('[role=\"progressbar\"]'))"), true, 'Active membership should render a credits progress bar');
+    await capture('redesign-billing-active-1280');
+
+    // Mobile 390px responsive check on Billing
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), true, 'Narrow layout must not overflow viewport');
+    await capture('redesign-billing-390');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+
+    // 2) FROZEN WALLET CHECK & AUTO-QUOTED PERSONAL UPGRADE (Pro -> Max)
+    await evaluate("window.setLocale('en')");
+    store.wallet.availableMinor = '20000';
+    store.wallet.frozenReason = 'internal_fixture_reason';
+    await click('button[aria-label="Refresh account"]');
+    await clickOfferCta('max_monthly');
+    await until("document.body.innerText.includes('This wallet is frozen. Purchases are paused.')");
+    assert.equal(await evaluate("document.body.innerText.includes('internal_fixture_reason')"), false);
+    // Auto-quote already fired without clicking a separate quote button!
+    await until("document.body.innerText.includes('¥5.00')");
+    assert.deepEqual(quoteModes, [false]);
+
+    // Unfreeze, toggle auto-renew -> auto-re-quotes for ¥140 -> confirm upgrade in 1 click!
+    store.wallet.frozenReason = null;
+    await click('button[aria-label="Refresh account"]');
+    await until("!document.body.innerText.includes('This wallet is frozen')");
+    await button('Auto-renew monthly');
+    await until("document.body.innerText.includes('Confirm upgrade for ¥140.00')");
     assert.deepEqual(quoteModes, [false, true]);
-    assert.equal(proPurchases[2].autoRenew, true);
-    assert.deepEqual(proPurchases[2].upgrade, { oldSubscriptionId, estimatedReturnMinor: '500' });
+    await button('Confirm upgrade for ¥140.00');
+    await until("document.body.innerText.includes('Order complete') && document.body.innerText.includes('MAX-140')");
+    assert.equal(proPurchases[1].autoRenew, true);
+    assert.deepEqual(proPurchases[1].upgrade, { oldSubscriptionId, estimatedReturnMinor: '500' });
+    await button('Done');
+
+    // 3) WALLET TAB (Preset chips, styled recharge history)
+    await evaluate("window.setLocale('zh-CN')");
+    await click('[data-platform-account-tab="wallet"]');
+    await until("document.body.innerText.includes('快捷金额') && document.body.innerText.includes('¥100') && document.body.innerText.includes('¥500')");
+    await capture('redesign-wallet-1280');
+
+    // 4) ORDERS, USAGE & PROFILE TABS (zh-CN visual captures)
+    await click('[data-platform-account-tab="orders"]');
+    await until("document.body.innerText.includes('MAX-140') && document.body.innerText.includes('PRO-70')");
+    await capture('redesign-orders-1280');
+
+    await click('[data-platform-account-tab="usage"]');
+    await until("document.body.innerText.includes('调用明细') && document.body.innerText.includes('已结算') && document.body.innerText.includes('Fixture API call')");
+    await capture('redesign-usage-1280');
+
+    await click('[data-platform-account-tab="profile"]');
+    await until("document.body.innerText.includes('账号信息') && document.body.innerText.includes('退出当前设备') && document.querySelector('#unihub-profile-username')?.textContent === 'fixture-buyer'");
+    await capture('redesign-profile-1280');
+
+    // 5) ENTERPRISE SEATS + WALLET OFFSET + 502 CRASH RECOVERY & ACCOUNT SWITCH ISOLATION
+    await evaluate("window.setLocale('en')");
     store.memberships = [];
-    teamCatalog.cards.push({ ...pack, rule: { ...pack.rule, validMonths: 6 } });
-    store.account = account; store.catalog = teamCatalog; store.wallet.availableMinor = '200'; store.orders = [];
+    store.account = teamAccount;
+    store.catalog = teamCatalog;
+    store.wallet.availableMinor = '200';
+    store.orders = [];
+    store.topups = [];
     await click('button[aria-label="Refresh account"]');
     await until("document.body.innerText.includes('Fixture team')");
     await click('[data-platform-account-tab="billing"]');
-    await until("document.querySelector('[aria-pressed=false].oc-tile')?.innerText.includes('Published model access')");
-    await until(hasText(tile('Pack'), 'Valid for 6 calendar months'));
-    await button('Pack');
-    await until(hasText(confirmation('Pack'), 'Valid for 6 calendar months'));
-    await button('Fixture seat');
+    await until("document.querySelector('[data-device-offer=\"team_seat\"]')?.innerText.includes('Published model access')");
+    await clickOfferCta('team_seat');
+    await until("document.body.innerText.includes('Subscribe to Fixture seat')");
     await evaluate(`(() => { const e = document.querySelector('input[type=number]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '3'); e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(hasText(tile('Fixture seat'), 'Auto-renew for CNY 1.00/month'));
-    await until(hasText(confirmation('Fixture seat'), 'Auto-renew for CNY 3.00/month'));
-    await until(hasText(confirmation('Fixture seat'), '1,500 credits each month'));
-    await until(hasText(confirmation('Fixture seat'), 'Fixture team'));
-    await until(hasText(confirmation('Fixture seat'), 'Pay CNY 2.50 to add cash'));
-    await click(renewCheckbox);
-    await button('Pay CNY 1.00 to add cash');
-    await until("document.querySelector('[role=dialog] img[alt=\"Scan to pay\"]')?.naturalWidth > 0");
+    await until("document.body.innerText.includes('1,500 credits each month') && document.body.innerText.includes('Pay ¥2.50 with Alipay')");
+    await button('WeChat Pay');
+    await until("document.body.innerText.includes('Pay ¥2.50 with WeChat Pay')");
+    await button('Auto-renew monthly');
+    await until("document.body.innerText.includes('Pay ¥1.00 with WeChat Pay')");
+    await button('Pay ¥1.00 with WeChat Pay');
+    await until("document.querySelector('img[alt*=\"WeChat\"]')?.naturalWidth > 0");
     assert.equal(checkoutBodies.length, 0);
+
+    // Responsive check at 390px while QR modal is open
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 750, deviceScaleFactor: 1, mobile: false });
-    assert.equal(await evaluate("document.querySelector('[role=dialog]').scrollWidth <= document.querySelector('[role=dialog]').clientWidth + 1"), true);
-    payment.status = 'succeeded'; payment.checkoutSession = null;
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), true);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+
+    // Top-up succeeds -> auto-checkout hits 502 -> retains idempotent recovery!
+    lastPayment.status = 'succeeded';
+    lastPayment.checkoutSession = null;
     store.wallet.availableMinor = '300';
-    await button('Refresh status');
-    await button('Continue to payment');
-    await button('Buy Fixture seat for CNY 3.00');
-    await until("document.body.innerText.includes('Unconfirmed payment')");
+    await button("I've paid, check status");
+    await until("document.body.innerText.includes('Submit this payment again')");
+    assert.equal(checkoutBodies.length, 1);
+
+    // Switch account -> clears recovery & modal state cleanly
     const originalAccount = store.account;
     const originalUser = store.user;
-    store.account = { ...account, id: randomUUID(), name: 'Second payer' };
+    store.account = { ...teamAccount, id: randomUUID(), name: 'Second payer' };
     store.user = { ...user, id: randomUUID(), name: 'Second actor' };
     await evaluate('window.changeAccount(' + JSON.stringify(store.user) + ')');
     await until("document.body.innerText.includes('Second payer')");
-    assert.equal(await evaluate("document.body.innerText.includes('Unconfirmed payment') || document.body.innerText.includes('Fixture buyer') || !!document.querySelector('input[type=number]')"), false);
-    assert.equal(checkoutBodies.length, 1);
+    assert.equal(await evaluate("document.body.innerText.includes('Submit this payment again') || document.body.innerText.includes('Fixture buyer')"), false);
+
+    // Return to original account & reload -> recovers exact original idempotencyKey!
     store.account = originalAccount;
     store.user = originalUser;
     await navigate();
     await click('button[aria-label="User center"]');
-    await until(hasText(section('Unconfirmed payment'), 'Auto-renew for CNY 3.00/month'));
+    await until("document.body.innerText.includes('Unconfirmed payment') && document.body.innerText.includes('Auto-renew for ¥3.00/month')");
     await button('Submit this payment again');
-    await until("document.body.innerText.includes('UH-FIXTURE') && document.body.innerText.includes('Activating')");
+    await until("!document.body.innerText.includes('Unconfirmed payment')");
+    assert.equal(checkoutBodies.length, 2);
     assert.equal(checkoutBodies[0].quantity, 3);
     assert.equal(checkoutBodies[0].autoRenew, true);
     assert.deepEqual(checkoutBodies[1], checkoutBodies[0]);
-    assert.equal(paths.includes('/commerce'), false);
-    for (const [tab, content] of [['keys', 'Model connection tests'], ['usage', 'Fixture API call'], ['wallet', 'CNY'], ['orders', 'UH-FIXTURE']]) {
+
+    // 6) Verify API Keys (dedicated provider testing), Usage, Orders, Profile tabs
+    for (const [tab, content] of [['keys', 'Model connection tests'], ['usage', 'Fixture API call'], ['orders', 'UH-FIXTURE'], ['profile', 'buyer@example.test']]) {
       await click('[data-platform-account-tab="' + tab + '"]');
       await until('document.body.innerText.includes(' + JSON.stringify(content) + ')');
-      if (tab === 'wallet') await until("document.body.innerText.includes('CNY 3.00')");
-      await capture('device-' + tab + '-1280');
     }
     await click('[data-platform-account-tab="keys"]');
     await until("document.body.innerText.includes('deepseek-v4-flash') && document.body.innerText.includes('A9z7')");
@@ -424,9 +485,8 @@ test('device store shows single-term and recurring prices, funds seats and recov
     await button('Test all models');
     await until("document.body.innerText.includes('Passed')");
     assert.equal(apiKeys.length, 0);
-    await capture('device-key-tested-1280');
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
-    await capture('device-keys-390');
+
+    assert.equal(paths.includes('/commerce'), false);
     assert.equal(await evaluate("sessionStorage.getItem('unexpectedOpen')"), null);
     assert.deepEqual(popups, []);
     assert.deepEqual([...new Set(navigations)], [url]);

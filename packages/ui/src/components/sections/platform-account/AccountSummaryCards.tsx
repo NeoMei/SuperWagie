@@ -3,10 +3,95 @@ import { Icon } from '@/components/icon/Icon';
 import { SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
 
-export function AccountIdentityCard({ name, email, username, avatarURL }: {
-  name: string; email: string; username?: string; avatarURL?: string | null;
+function avatarMonogram(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return '';
+  const first = Array.from(trimmed)[0] ?? '';
+  return /[a-z]/i.test(first) ? first.toUpperCase() : first;
+}
+
+export function AccountAvatar({
+  name,
+  avatarURL,
+  size = 'md',
+  decorative = false,
+}: {
+  name: string;
+  avatarURL?: string | null;
+  size?: 'md' | 'lg';
+  decorative?: boolean;
 }) {
   const { t } = useI18n();
+  const initial = avatarMonogram(name);
+  const sizeClass = size === 'lg' ? 'size-16 text-xl' : 'size-10 text-sm';
+  const iconClass = size === 'lg' ? 'size-7' : 'size-4';
+  if (avatarURL) {
+    return (
+      <img
+        src={avatarURL}
+        alt={t('platformAccount.avatar')}
+        className={`${sizeClass} shrink-0 rounded-full object-cover ring-1 ring-border/60`}
+      />
+    );
+  }
+  return (
+    <div
+      aria-hidden={decorative || undefined}
+      aria-label={decorative ? undefined : t('platformAccount.avatar')}
+      className={`flex ${sizeClass} shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--primary-base,var(--primary))_14%,transparent)] font-semibold text-[var(--primary-text,var(--primary))] ring-1 ring-[color-mix(in_srgb,var(--primary-base,var(--primary))_22%,transparent)]`}
+    >
+      {initial ? <span aria-hidden>{initial}</span> : <Icon name="user" className={iconClass} />}
+    </div>
+  );
+}
+
+export function AccountIdentityCard({
+  name,
+  email,
+  username,
+  avatarURL,
+  compact = false,
+  footer,
+}: {
+  name: string;
+  email: string;
+  username?: string;
+  avatarURL?: string | null;
+  compact?: boolean;
+  footer?: React.ReactNode;
+}) {
+  const { t } = useI18n();
+
+  if (compact) {
+    const secondary = email && email !== name ? email : username && username !== name ? username : undefined;
+    return (
+      <div
+        className="min-w-0 rounded-xl border border-border/55 bg-background/80 p-3 shadow-2xs"
+        data-platform-account-identity
+        data-settings-item="platform-account.login"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <AccountAvatar name={name} avatarURL={avatarURL} size="md" />
+          <div className="min-w-0 flex-1">
+            <p dir="auto" title={name} className="truncate typography-ui-label font-semibold leading-tight" data-platform-account-name>
+              {name}
+            </p>
+            {secondary && (
+              <p dir="auto" title={secondary} className="mt-0.5 truncate typography-micro text-muted-foreground">
+                {secondary}
+              </p>
+            )}
+          </div>
+        </div>
+        {footer && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-border/45 pt-2">
+            {footer}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return <div className="min-w-0 space-y-1 @xl/account:space-y-1.5" data-platform-account-identity data-settings-item="platform-account.login">
     <div className="flex min-w-0 items-center gap-2.5">
       {avatarURL
