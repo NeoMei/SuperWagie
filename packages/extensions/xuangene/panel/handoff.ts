@@ -1,13 +1,13 @@
 // Handoff pipeline. Claim happens on confirm, never when the dialog opens:
 // opening is a read-only `task show` so several people can look at the same
 // task without turning that into a race.
-import type { StartSessionResult } from '@openchamber/sdk';
+import type { StartSessionRequest, StartSessionResult } from '@openchamber/sdk';
 
 import { jsonNumber, jsonRow, jsonText, type JsonValue } from '../shared/json.ts';
 import type { TaskFailure } from './failures.ts';
 import type { MessageKey } from './i18n.ts';
 import { firstPrompt } from './prompt.ts';
-import { normalizeTaskItem, type TaskBuckets, type TaskItem } from './tasks.ts';
+import { normalizeTaskItem, taskTitle, type TaskBuckets, type TaskItem } from './tasks.ts';
 
 export type AttachmentView = { id: string | null; name: string; sizeBytes: number | null };
 export type RepoView = { url: string; fullName: string | null };
@@ -186,6 +186,28 @@ export type HandoffEffects = {
 export type HandoffOutcome =
   | { ok: true; sessionId: string; directory: string }
   | { ok: false; error: HandoffError };
+
+/** The session a handoff creates; the background fallback creates the same one. */
+export const taskSessionRequest = (
+  task: TaskItem,
+  text: string | null,
+  directory: string,
+  model: string | null,
+): StartSessionRequest => {
+  const request: StartSessionRequest = {
+    providerId: 'xuangene',
+    id: task.taskId,
+    title: taskTitle(task),
+    // start-session only accepts http(s); the task has no page URL of its own.
+    url: `https://xuangene.local/task/${encodeURIComponent(task.taskId)}`,
+    directory,
+    navigation: 'preserve',
+    metadata: { openchamber: { xuangene: { taskId: task.taskId } } },
+  };
+  if (model) request.model = model;
+  if (text) request.text = text;
+  return request;
+};
 
 export const runHandoff = async (
   input: { taskId: string; detail: HandoffDetail; choice: HandoffChoice },

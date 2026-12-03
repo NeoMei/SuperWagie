@@ -65,6 +65,19 @@ everything it reads is the CLI's own JSON output (`daemon status --output json`,
 it. There is no environment variable and no test-only entry point: the channel
 has exactly one source.
 
+The extension also runs an always-on background entry (`when: "always"`), so a
+reworked task can continue without the panel being open. While the app is open,
+one silent poll of the local task list runs every 30 seconds; only a pending task
+on a later round (`attempt > 1`) that carries a `resumeSessionId` is claimed, and
+that session gets the rework prompt. A session that cannot continue
+(`NOT_FOUND` / `NOT_OWNED` / `LOCATION_MISSING`) is replaced in the task's own
+directory and the new session is bound. Claim 404/409 and every other failure
+stop that task for the current listing: there is no local retry counter, and the
+platform's TTL recycle is the only retry. `promptDispatched` records delivery,
+not that the agent started. A prompt delivered just before a failed bind can be
+delivered once more after the TTL recycle; without a platform delivery id that
+is the accepted cost of retrying.
+
 Outside the CLI, the panel keeps only task handoff failure reasons. They live in
 the guest's device storage, keyed `fail:<taskId>`, because that store survives a
 panel reload and belongs to the panel; the extension service never reads or

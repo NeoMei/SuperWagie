@@ -1,4 +1,4 @@
-import { connectHost, type GuestLoadState, type GuestModelOption, type GuestProject, type HostReadyContext, type StartSessionRequest } from '@openchamber/sdk';
+import { connectHost, type GuestLoadState, type GuestModelOption, type GuestProject, type HostReadyContext } from '@openchamber/sdk';
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
 import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
@@ -18,7 +18,7 @@ import { agoText, identityRows, platformMeta, type IdentityRow } from './platfor
 import {
   attachmentPreview, beginHandoff, canCancel, conflictKey, detailFailed, detailLoaded, failuresToClear,
   formatSize, hydratePlan, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, runHandoff,
-  submitBlock, taskStatusFrom,
+  submitBlock, taskSessionRequest, taskStatusFrom,
   type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView,
 } from './handoff.ts';
 
@@ -939,25 +939,14 @@ const handoffEffects = {
       return { ok: false, conflict: null, code: null };
     }
   },
-  create: async ({ taskId, detail, directory, model, text }: {
+  create: async ({ detail, directory, model, text }: {
     taskId: string;
     detail: HandoffDetail;
     directory: string;
     model: string | null;
     text: string | null;
   }) => {
-    const request: StartSessionRequest = {
-      providerId: 'xuangene',
-      id: taskId,
-      title: taskTitle(detail.task),
-      // start-session only accepts http(s); the task has no page URL of its own.
-      url: `https://xuangene.local/task/${encodeURIComponent(taskId)}`,
-      directory,
-      navigation: 'preserve',
-      metadata: { openchamber: { xuangene: { taskId } } },
-    };
-    if (model) request.model = model;
-    if (text) request.text = text;
+    const request = taskSessionRequest(detail.task, text, directory, model);
     try {
       return await host.startSession(request);
     } catch {

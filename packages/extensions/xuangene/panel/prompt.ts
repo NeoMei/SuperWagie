@@ -24,3 +24,27 @@ export const firstPrompt = (input: FirstPromptInput): string | null => {
   );
   return lines.join('\n');
 };
+
+export type ReworkPromptInput = FirstPromptInput & {
+  /** The round the platform put the task on; only > 1 means it came back. */
+  attempt: number | null;
+  /** Already one line, at most 80 characters, possibly empty. Used verbatim. */
+  reworkReason: string | null;
+};
+
+/**
+ * The resumed session has none of the earlier conversation, so the same prompt
+ * names the round and the reason before the issue read. The reason is the
+ * platform's own text: no client-side truncation or line handling.
+ */
+export const reworkPrompt = (input: ReworkPromptInput): string | null => {
+  const base = firstPrompt(input);
+  if (!base) return null;
+  const lines: string[] = [];
+  if (input.attempt !== null && input.attempt > 1) lines.push(`这是第 ${input.attempt} 轮返工。`);
+  const reason = input.reworkReason?.trim() ?? '';
+  if (reason) lines.push(`上次打回的原因：${reason}`);
+  if (lines.length === 0) return base;
+  const [heading, ...rest] = base.split('\n');
+  return [heading, ...lines, ...rest].join('\n');
+};

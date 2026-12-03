@@ -18,6 +18,10 @@
         "runtime": "host",
         "entry": "service/main.mjs",
         "permissions": { "exec": ["xuangene", "dpkg", "rpm"] }
+      },
+      "background": {
+        "entry": "background/index.html",
+        "when": "always"
       }
     }
   }
