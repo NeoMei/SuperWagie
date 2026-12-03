@@ -36,6 +36,7 @@ import {
   clampFrameHeight,
   isGuestCommitSha,
   clampPromptRequest,
+  clampSessionPromptRequest,
   clampStartSessionRequest,
   readHostMessage,
   type AttachIssueRequest,
@@ -44,6 +45,8 @@ import {
   type ComposeRequest,
   type PromptRequest,
   type PromptResult,
+  type GuestSessionPromptRequest,
+  type GuestSessionPromptResult,
   type SessionLifecycleEvent,
   type StartSessionRequest,
   type GuestConnection,
@@ -83,6 +86,7 @@ import {
   isServiceStatusResult,
   isGuestRequestResult,
   isPromptResult,
+  isSessionPromptResult,
   isStartSessionResult,
 } from './contract.ts';
 import { GUEST_SHELL_ID_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX, type GuestRunningShellsSnapshot, type GuestShellOutputResult, type GuestShellStopResult, type GuestShellsScope } from './shells.ts';
@@ -220,6 +224,14 @@ export type HostClient = {
   attach: (request: AttachIssueRequest) => Promise<void>;
   startSession: (request: StartSessionRequest) => Promise<StartSessionResult>;
   prompt: (request: PromptRequest) => Promise<PromptResult>;
+  /**
+   * Send one text turn to an existing session this extension created (one
+   * carrying `openchamber.xuangene.*` metadata). Uses that session's own
+   * model, agent and directory; a session with no model is `NO_MODEL`, one
+   * the extension does not own is `NOT_OWNED`, a missing directory is
+   * `LOCATION_MISSING`. Requires the `prompt` capability.
+   */
+  sessionPrompt: (request: GuestSessionPromptRequest) => Promise<GuestSessionPromptResult>;
   sessionLink: (request: AttachIssueRequest) => Promise<void>;
   close: () => Promise<void>;
   oauthStart: () => Promise<void>;
@@ -1178,6 +1190,18 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     }).then((result) => {
       if (!isPromptResult(result)) {
         throw new HostRequestError('HOST_REJECTED', 'Host did not return a prompt result.');
+      }
+      return result;
+    }),
+    sessionPrompt: (payload) => send({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: OPENCHAMBER_SDK_API_VERSION,
+      type: 'session-prompt',
+      id: nextId(ids),
+      payload: clampSessionPromptRequest(payload),
+    }).then((result) => {
+      if (!isSessionPromptResult(result)) {
+        throw new HostRequestError('HOST_REJECTED', 'Host did not return a session prompt result.');
       }
       return result;
     }),

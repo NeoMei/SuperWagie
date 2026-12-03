@@ -494,6 +494,12 @@ export type SendMessageOptions = SessionSelectionPolicy & {
   /** Immutable copy of the new-session draft at submit time; used instead of the live draft. */
   draftSnapshot?: NewSessionDraftState
   delivery?: 'steer'
+  /**
+   * A host-side delivery to a session the user has not opened. It skips the
+   * tab pin and the send animation so nothing changes in their UI; the send
+   * itself is the same.
+   */
+  background?: boolean
   /** Skills named inline, attached to the prompt once the session exists. */
   skills?: SkillMentions
   /**
@@ -2453,10 +2459,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         : null
       if (targetSessionId) {
         notifyMessageSent(targetSessionId)
-        useSessionTabsStore.getState().pinTab(targetSessionId)
+        if (!options?.background) useSessionTabsStore.getState().pinTab(targetSessionId)
       }
 
-      if (targetSessionId) {
+      if (targetSessionId && !options?.background) {
         markPendingUserSendAnimation(targetSessionId)
       }
 

@@ -4,6 +4,7 @@ import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-vers
 import {
   clampAttachRequest,
   clampPromptRequest,
+  clampSessionPromptRequest,
   clampStartSessionRequest,
   GUEST_ATTACH_DATA_MAX,
   GUEST_ATTACH_TITLE_MAX,
@@ -463,6 +464,22 @@ describe('parseHostMessage', () => {
     });
   });
 
+  test('accepts a session-prompt refusal and keeps its code', () => {
+    const message = parseHostMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-1',
+      ok: true,
+      payload: { sent: 'failed', code: 'LOCATION_MISSING' },
+    });
+    expect(message).toMatchObject({
+      type: 'result',
+      ok: true,
+      payload: { sent: 'failed', code: 'LOCATION_MISSING' },
+    });
+  });
+
   test('accepts a request result payload', () => {
     const message = parseHostMessage({
       channel: OPENCHAMBER_SDK_CHANNEL,
@@ -801,6 +818,36 @@ describe('parseGuestMessage', () => {
         directory: `/${'x'.repeat(1_024)}`,
       },
     })).toBeNull();
+  });
+
+  test('accepts a session-prompt and rejects blank or overlong text', () => {
+    const message = {
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'session-prompt' as const,
+      id: 'oc-15',
+      payload: { sessionId: '  ses_9  ', text: '  Rework  ', runtimeKey: '  runtime-1  ' },
+    };
+    expect(parseGuestMessage(message)).toMatchObject({
+      payload: { sessionId: 'ses_9', text: 'Rework', runtimeKey: 'runtime-1' },
+    });
+    for (const text of ['', '   ', 'x'.repeat(GUEST_COMPOSE_TEXT_MAX + 1)]) {
+      expect(parseGuestMessage({ ...message, payload: { sessionId: 'ses_9', text } })).toBeNull();
+    }
+    expect(parseGuestMessage({ ...message, payload: { sessionId: '   ', text: 'Rework' } })).toBeNull();
+  });
+
+  test('session-prompt clamps text instead of refusing it', () => {
+    const clamped = clampSessionPromptRequest({
+      sessionId: '  ses_9  ',
+      text: `  ${'x'.repeat(GUEST_COMPOSE_TEXT_MAX + 5)}  `,
+      runtimeKey: '  runtime-1  ',
+    });
+    expect(clamped.sessionId).toBe('ses_9');
+    expect(clamped.text).toHaveLength(GUEST_COMPOSE_TEXT_MAX);
+    expect(clamped.runtimeKey).toBe('runtime-1');
+    expect(clampSessionPromptRequest({ sessionId: 'ses_9', text: 'x', runtimeKey: '   ' }))
+      .toEqual({ sessionId: 'ses_9', text: 'x' });
   });
 
   test('drops session metadata over the limit at the clamp and on the wire', () => {

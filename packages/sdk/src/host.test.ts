@@ -879,6 +879,31 @@ describe('connectHost', () => {
     host.dispose();
   });
 
+  test('posts session-prompt and returns the refusal payload', async () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    const pending = host.sessionPrompt({ sessionId: 'ses_9', text: '  Rework  ', runtimeKey: 'runtime-1' });
+    const posted = parent.posted[1];
+    if (posted?.type !== 'session-prompt') {
+      throw new Error('expected session-prompt');
+    }
+    expect(posted.payload).toEqual({ sessionId: 'ses_9', text: 'Rework', runtimeKey: 'runtime-1' });
+    guest.dispatch(new MessageEvent('message', {
+      data: {
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: 1,
+        type: 'result',
+        id: posted.id,
+        ok: true,
+        payload: { sent: 'failed', code: 'LOCATION_MISSING' },
+      },
+    }));
+    expect(await pending).toEqual({ sent: 'failed', code: 'LOCATION_MISSING' });
+    host.dispose();
+  });
+
   test('replays connection and settings from ready', () => {
     const parent = createFrame();
     const guest = createFrame();

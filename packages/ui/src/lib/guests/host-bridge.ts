@@ -30,6 +30,8 @@ import {
   type GuestTaskDetail,
   type GuestRequest,
   type GuestSettings,
+  type GuestSessionPromptRequest,
+  type GuestSessionPromptResult,
   type HostMessage,
   type HostReadyContext,
   type HostRequestErrorCode,
@@ -98,6 +100,10 @@ type HostBridgeEffects = {
   >;
   prompt: (request: PromptRequest) => Promise<
     | { ok: true; result: PromptResult }
+    | { ok: false; code: HostRequestErrorCode; message: string }
+  >;
+  sessionPrompt: (request: GuestSessionPromptRequest) => Promise<
+    | { ok: true; result: GuestSessionPromptResult }
     | { ok: false; code: HostRequestErrorCode; message: string }
   >;
   sessionLink: (issue: AttachIssueRequest) => Promise<
@@ -400,6 +406,13 @@ export const answerGuestMessage = async (
     }
     case 'prompt': {
       const prompted = await effects.prompt(message.payload);
+      if (!prompted.ok) {
+        return errorResult(message.id, prompted.message, prompted.code);
+      }
+      return okResult(message.id, prompted.result);
+    }
+    case 'session-prompt': {
+      const prompted = await effects.sessionPrompt(message.payload);
       if (!prompted.ok) {
         return errorResult(message.id, prompted.message, prompted.code);
       }

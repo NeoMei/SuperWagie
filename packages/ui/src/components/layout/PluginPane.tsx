@@ -92,6 +92,7 @@ import {
 } from '@/lib/guests/oauth';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
 import { linkGuestSession, promptGuestSession, startGuestSession } from '@/lib/guests/start-session';
+import { promptExistingSession } from '@/lib/guests/session-prompt';
 import { useGuestsStore } from '@/lib/guests/store';
 import { useUIStore } from '@/stores/useUIStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -904,6 +905,36 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           },
           t: translateRef.current,
           });
+        },
+        sessionPrompt: async (request) => {
+          if (!guestMay(guestRef.current, 'prompt')) {
+            return { ok: false as const, code: 'NOT_GRANTED' as const, message: NOT_GRANTED_MESSAGE };
+          }
+          return promptExistingSession(request, {
+            runtimeKey: getRuntimeKey(),
+            getSession: (sessionId) => opencodeClient.getSession(sessionId),
+            // A background delivery must not change what the user sees: no tab
+            // state and no send animation for a session they have not opened.
+            send: (input) => useSessionUIStore.getState().sendMessage(
+              input.text,
+              input.providerID,
+              input.modelID,
+              input.agent,
+              undefined,
+              undefined,
+              undefined,
+              input.variant,
+              'normal',
+              {
+                target: {
+                  runtimeKey: input.runtimeKey,
+                  sessionId: input.sessionId,
+                  directory: input.directory,
+                },
+                background: true,
+              },
+            ),
+          }).then((result) => ({ ok: true as const, result }));
         },
         sessionLink: (issue) => linkGuestSession({
           request: issue,

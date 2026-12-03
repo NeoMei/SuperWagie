@@ -122,6 +122,41 @@ export type PromptResult = {
   sent: StartSessionSent;
 };
 
+export const SESSION_PROMPT_FAILURE_CODES = ['NOT_OWNED', 'NOT_FOUND', 'NO_MODEL', 'LOCATION_MISSING'] as const;
+
+export type SessionPromptFailureCode = (typeof SESSION_PROMPT_FAILURE_CODES)[number];
+
+/**
+ * Send one text turn to an existing session the guest created.
+ *
+ * The host accepts only a session that carries `openchamber.xuangene.*`
+ * session metadata, the namespace the extension writes when it creates the
+ * session. Every other session is `NOT_OWNED`, so this capability cannot type
+ * into the user's own conversations. The host runs the turn on the session's
+ * own model and directory; this call never picks a model, creates a session,
+ * or creates a directory. A missing directory is `LOCATION_MISSING`; it is
+ * not recreated.
+ *
+ * `runtimeKey`, when present, must match the host's current runtime. A
+ * mismatch is `NOT_OWNED` and nothing is sent.
+ */
+export type GuestSessionPromptRequest = {
+  sessionId: string;
+  /** Trimmed and clamped to `GUEST_COMPOSE_TEXT_MAX`; a longer body is cut, not refused. */
+  text: string;
+  runtimeKey?: string;
+};
+
+/**
+ * `failed` names the four refusals a caller can act on: a session the guest
+ * does not own, one the host cannot read, one with no model recorded, or a
+ * directory the engine no longer knows. Any other send error rejects as a
+ * host error instead of becoming a code.
+ */
+export type GuestSessionPromptResult =
+  | { sent: 'sent' }
+  | { sent: 'failed'; code: SessionPromptFailureCode };
+
 export const SESSION_LIFECYCLE_PHASES = ['started', 'completed', 'failure'] as const;
 
 export type SessionLifecyclePhase = (typeof SESSION_LIFECYCLE_PHASES)[number];
@@ -216,6 +251,7 @@ export type HostResultPayload =
   | GuestRequestResult
   | StartSessionResult
   | PromptResult
+  | GuestSessionPromptResult
   | ServiceStatusResult
   | FileReadResult
   | FileWriteResult
@@ -246,6 +282,16 @@ export const isStartSessionResult = (
 export const isPromptResult = (
   value: HostResultPayload | undefined,
 ): value is PromptResult => Boolean(value && 'sent' in value && !('sessionId' in value));
+
+const sessionPromptFailureCodeSet: ReadonlySet<string> = new Set(SESSION_PROMPT_FAILURE_CODES);
+
+export const isSessionPromptResult = (
+  value: HostResultPayload | undefined,
+): value is GuestSessionPromptResult => Boolean(
+  value && 'sent' in value && !('sessionId' in value)
+  && (value.sent === 'sent'
+    || (value.sent === 'failed' && 'code' in value && sessionPromptFailureCodeSet.has(String(value.code)))),
+);
 
 export const EMPTY_GUEST_CONNECTION: GuestConnection = {
   connected: false,
@@ -645,6 +691,17 @@ export const clampPromptRequest = (request: PromptRequest): PromptRequest => {
   return next;
 };
 
+/** Same text limit; ids are trimmed, not cut, and a blank runtime key is dropped. */
+export const clampSessionPromptRequest = (request: GuestSessionPromptRequest): GuestSessionPromptRequest => {
+  const next: GuestSessionPromptRequest = {
+    sessionId: request.sessionId.trim(),
+    text: request.text.trim().slice(0, GUEST_COMPOSE_TEXT_MAX),
+  };
+  const runtimeKey = request.runtimeKey?.trim();
+  if (runtimeKey) next.runtimeKey = runtimeKey;
+  return next;
+};
+
 /** Badge counts are whole numbers from 0 to `GUEST_BADGE_MAX`; anything else clears. */
 export const clampBadgeCount = (count: number | null): number | null => {
   if (count === null || !Number.isFinite(count)) return null;
@@ -773,6 +830,7 @@ export type GuestComposeMessage = GuestCall<'compose', ComposeRequest>;
 export type GuestAttachMessage = GuestCall<'attach', AttachIssueRequest>;
 export type GuestStartSessionMessage = GuestCall<'start-session', StartSessionRequest>;
 export type GuestPromptMessage = GuestCall<'prompt', PromptRequest>;
+export type GuestSessionPromptMessage = GuestCall<'session-prompt', GuestSessionPromptRequest>;
 export type GuestSessionLinkMessage = GuestCall<'session-link', AttachIssueRequest>;
 export type GuestCloseMessage = GuestCall<'close'>;
 export type GuestOauthStartMessage = GuestCall<'oauth-start'>;
@@ -842,6 +900,7 @@ export type GuestMessage =
   | GuestAttachMessage
   | GuestStartSessionMessage
   | GuestPromptMessage
+  | GuestSessionPromptMessage
   | GuestSessionLinkMessage
   | GuestCloseMessage
   | GuestOauthStartMessage

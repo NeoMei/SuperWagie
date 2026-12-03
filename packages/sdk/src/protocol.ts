@@ -44,6 +44,7 @@ import {
   GUEST_SETTING_VALUE_MAX,
   GUEST_TOAST_MAX,
   SESSION_LIFECYCLE_PHASES,
+  SESSION_PROMPT_FAILURE_CODES,
   SETTING_KEY,
   START_SESSION_SENT,
   isGuestFilePath,
@@ -133,6 +134,13 @@ const startSessionResultPayloadSchema = z.union([z.object({
   directory: z.string().optional(), worktree: resultWorktree.optional(), linked: z.boolean().optional(),
 }), z.object({ sessionId: z.null(), sent: z.literal('skipped'), directory: z.string(), worktree: resultWorktree.optional(), failure: z.enum(['bootstrap-failed', 'session-create-failed', 'model-not-applied']) })]);
 
+// Before `promptResultPayloadSchema`: both carry `sent`, and this schema is the
+// only one that keeps the failure `code`.
+const sessionPromptResultPayloadSchema = z.union([
+  z.object({ sent: z.literal('sent') }),
+  z.object({ sent: z.literal('failed'), code: z.enum(SESSION_PROMPT_FAILURE_CODES) }),
+]);
+
 const promptResultPayloadSchema = z.object({
   sent: z.enum(START_SESSION_SENT),
 });
@@ -207,6 +215,7 @@ const hostResultPayloadSchema = z.union([
   shellStopResultPayloadSchema,
   startSessionResultPayloadSchema,
   requestResultPayloadSchema,
+  sessionPromptResultPayloadSchema,
   promptResultPayloadSchema,
   serviceStatusResultPayloadSchema,
   fileReadResultPayloadSchema,
@@ -656,6 +665,16 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
     payload: z.object({
       text: z.string().trim().min(1).max(GUEST_COMPOSE_TEXT_MAX),
       send: z.boolean().optional(),
+    }),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('session-prompt'),
+    id: z.string().min(1),
+    payload: z.object({
+      sessionId: z.string().trim().min(1).max(1024),
+      text: z.string().trim().min(1).max(GUEST_COMPOSE_TEXT_MAX),
+      runtimeKey: z.string().trim().min(1).max(GUEST_SESSION_MODEL_MAX).optional(),
     }),
   }),
   z.object({
