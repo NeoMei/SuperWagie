@@ -44,6 +44,7 @@ const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
   workflowId: null,
   workflowName: null,
   workflowUrl: null,
+  runUrl: null,
   daemonName: null,
   runtimeName: null,
   machineOnline: null,
@@ -177,6 +178,17 @@ describe('平台字段解析', () => {
     });
     expect(view.roles[0]?.workflowUrl).toBeNull();
     expect(view.running[0]?.workflowUrl).toBeNull();
+  });
+
+  test('runUrl 有值保留、缺失为 null', () => {
+    const view = normalizeTaskList({
+      running: [
+        { taskId: 'tsk_a', runUrl: 'https://kf.example/wf/run' },
+        { taskId: 'tsk_b' },
+      ],
+    });
+    expect(view.running[0]?.runUrl).toBe('https://kf.example/wf/run');
+    expect(view.running[1]?.runUrl).toBeNull();
   });
 });
 

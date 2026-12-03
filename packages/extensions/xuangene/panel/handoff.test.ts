@@ -43,6 +43,7 @@ const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
   workflowId: null,
   workflowName: null,
   workflowUrl: null,
+  runUrl: null,
   daemonName: null,
   runtimeName: null,
   machineOnline: null,

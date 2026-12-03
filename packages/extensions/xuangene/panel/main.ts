@@ -726,6 +726,7 @@ const taskRow = (
   failure: TaskFailure | null,
   actions: TaskAction[],
   handlers: TaskHandlers,
+  link: { label: string; onClick: () => void } | null = null,
 ): HTMLElement => {
   const row = el('div', 'it');
   const top = el('div', 't');
@@ -744,6 +745,11 @@ const taskRow = (
     const handler = handlers[action];
     if (!handler) continue;
     acts.append(button(t(ACTION_LABEL[action]), PRIMARY_ACTIONS.has(action) ? 'pri' : '', () => handler(task, task.sessionId ?? failure?.sessionId ?? null)));
+  }
+  if (link) {
+    const node = el('button', 'link', link.label);
+    node.addEventListener('click', link.onClick);
+    acts.append(node);
   }
   if (acts.childElementCount > 0) row.append(acts);
   return row;
@@ -864,8 +870,13 @@ const tasksView = (
         if (row.task.status === 'stale') tags.push({ text: t('tasks.stale'), tone: 'stale' });
         // create-failed already carries its reason inside the note.
         const failure = row.kind === 'create-failed' ? null : row.failure;
+        const runUrl = row.task.runUrl;
+        const runLink = runUrl ? {
+          label: t('tasks.viewRun'),
+          onClick: () => { void host.openUrl(runUrl).catch(() => toast(t('tasks.openFailed'), 'error')); },
+        } : null;
         wrap.append(taskRow(
-          row.task, tags, marker ? ago : null, runningNote(row), failure, row.actions, handlers,
+          row.task, tags, marker ? ago : null, runningNote(row), failure, row.actions, handlers, runLink,
         ));
       }
     }

@@ -27,6 +27,7 @@ export type TaskItem = {
   workflowId: string | null;
   workflowName: string | null;
   workflowUrl: string | null;
+  runUrl: string | null;
   daemonName: string | null;
   runtimeName: string | null;
   /** The platform's machine state; missing is unknown (`null`), not offline. */
@@ -92,6 +93,7 @@ export const normalizeTaskItem = (raw: JsonValue): TaskItem | null => {
     workflowId: jsonText(row.workflowId),
     workflowName: jsonText(row.workflowName),
     workflowUrl: jsonText(row.workflowUrl),
+    runUrl: jsonText(row.runUrl),
     daemonName: jsonText(row.daemonName),
     runtimeName: jsonText(row.runtimeName),
     machineOnline: row.machineOnline === true ? true : row.machineOnline === false ? false : null,
