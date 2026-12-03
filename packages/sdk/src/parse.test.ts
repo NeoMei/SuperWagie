@@ -950,6 +950,17 @@ describe('page-less extensions', () => {
     }
   });
 
+  test('background.when is optional and only allows action or always', () => {
+    const result = withContributes({ background: { entry: 'background/index.html', when: 'always' } });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.message);
+    expect(result.manifest.contributes.background).toEqual({ entry: 'background/index.html', when: 'always' });
+    expect(parseManifestJson(JSON.stringify({
+      apiVersion: 1,
+      contributes: { panel: pageless, background: { entry: 'background/index.html', when: 'sometimes' } },
+    }))).toMatchObject({ ok: false, code: 'invalid-background' });
+  });
+
   test('accepts a panel without entry that only declares tools', () => {
     const result = withContributes({ tools: [{ match: 'mcp.*', output: 'json' }] });
     expect(result).toEqual({

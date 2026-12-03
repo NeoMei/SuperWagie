@@ -477,6 +477,8 @@ const contributesSchema = z.object({
   panel: panelSchema,
   background: z.object({
     entry: z.string().trim().refine((value) => isSafeAssetPath(value) && value.toLowerCase().endsWith('.html')),
+    /** Omitted means action-only, the behavior every existing package already has. */
+    when: z.enum(['action', 'always']).optional(),
   }).optional(),
   attach: attachSchema.optional(),
   page: z.union([z.literal(true), z.object({
