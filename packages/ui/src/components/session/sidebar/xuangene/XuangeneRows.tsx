@@ -9,7 +9,7 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import {
-  XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTimeLabel,
+  XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
   type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarTask,
 } from './xuangeneSidebarModel';
 
@@ -83,15 +83,17 @@ export const XuangeneDirectoryRow: React.FC<{
 export const XuangeneTaskRow: React.FC<{
   task: XgSidebarTask;
   running: boolean;
+  /** A finished row can report a stopped task; the other buckets never do. */
+  completed?: boolean;
   clickable: boolean;
   /** A pending row can be picked up: opens the workbench on this task's handoff. */
   claimable?: boolean;
   onClaim?: () => void;
   onOpen: () => void;
   onOpenPanel: () => void;
-}> = ({ task, running, clickable, claimable, onClaim, onOpen, onOpenPanel }) => {
+}> = ({ task, running, completed, clickable, claimable, onClaim, onOpen, onOpenPanel }) => {
   const { t } = useI18n();
-  const meta = running ? t('sessions.sidebar.xuangene.runningBadge') : xuangeneTimeLabel(task.time, t);
+  const meta = xuangeneTaskMeta(task, running ? 'running' : completed ? 'completed' : 'pending', t);
   const content = <>
     <span className={cn('min-w-0 truncate text-[13px]', clickable ? 'text-foreground' : 'text-muted-foreground')}>{task.title}</span>
     {meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null}

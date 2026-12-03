@@ -177,6 +177,8 @@ const messages = {
   'tasks.copyFailed': { 'zh-CN': '复制失败', en: 'Could not copy' },
   'tasks.openFailed': { 'zh-CN': '打开失败', en: 'Could not open' },
   'tasks.takenBy': { 'zh-CN': '{name} 接手', en: 'Taken over by {name}' },
+  'tasks.attempt': { 'zh-CN': '第 {count} 轮', en: 'Round {count}' },
+  'tasks.reworkReason': { 'zh-CN': '打回原因：{reason}', en: 'Rework reason: {reason}' },
   'tasks.viewRun': { 'zh-CN': '查看运行 ↗', en: 'View run ↗' },
   'tasks.stale': { 'zh-CN': '可能已失联', en: 'Possibly disconnected' },
   'tasks.platformOnline': { 'zh-CN': '平台在线', en: 'Platform online' },

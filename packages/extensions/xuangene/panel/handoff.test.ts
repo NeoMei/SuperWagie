@@ -47,6 +47,10 @@ const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
   daemonName: null,
   runtimeName: null,
   machineOnline: null,
+  attempt: null,
+  reworkReason: null,
+  resumeSessionId: null,
+  resumeFromStatus: null,
   ...overrides,
 });
 

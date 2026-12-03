@@ -32,6 +32,11 @@ export type TaskItem = {
   runtimeName: string | null;
   /** The platform's machine state; missing is unknown (`null`), not offline. */
   machineOnline: boolean | null;
+  /** Pending only: the round this task is on, and why it came back. */
+  attempt: number | null;
+  reworkReason: string | null;
+  resumeSessionId: string | null;
+  resumeFromStatus: 'completed' | 'stopped' | null;
 };
 
 export type RoleItem = {
@@ -66,7 +71,14 @@ const rows = (value: JsonValue | undefined): JsonValue[] => (Array.isArray(value
 // the CLI JSON always sits under `payload`.
 export const taskData = (reply: JsonRow): JsonRow => jsonRow(reply.payload) ?? {};
 
-export const normalizeTaskItem = (raw: JsonValue): TaskItem | null => {
+const resumeStatus = (value: JsonValue | undefined): 'completed' | 'stopped' | null => {
+  const status = jsonText(value);
+  return status === 'completed' || status === 'stopped' ? status : null;
+};
+
+// The rework fields exist only on pending rows; the platform may send them
+// elsewhere, and the panel must not read them there.
+export const normalizeTaskItem = (raw: JsonValue, pending = false): TaskItem | null => {
   const row = jsonRow(raw);
   if (!row) return null;
   const taskId = jsonText(row.taskId)?.trim() ?? '';
@@ -97,11 +109,15 @@ export const normalizeTaskItem = (raw: JsonValue): TaskItem | null => {
     daemonName: jsonText(row.daemonName),
     runtimeName: jsonText(row.runtimeName),
     machineOnline: row.machineOnline === true ? true : row.machineOnline === false ? false : null,
+    attempt: pending ? jsonNumber(row.attempt) : null,
+    reworkReason: pending ? jsonText(row.reworkReason) : null,
+    resumeSessionId: pending ? jsonText(row.resumeSessionId) : null,
+    resumeFromStatus: pending ? resumeStatus(row.resumeFromStatus) : null,
   };
 };
 
-const list = (value: JsonValue | undefined): TaskItem[] => rows(value)
-  .map(normalizeTaskItem)
+const list = (value: JsonValue | undefined, pending = false): TaskItem[] => rows(value)
+  .map((row) => normalizeTaskItem(row, pending))
   .filter((item): item is TaskItem => item !== null);
 
 const daemonStatus = (value: JsonValue | undefined): TaskDaemonStatus => {
@@ -136,7 +152,7 @@ export const normalizeTaskList = (raw: JsonValue | undefined): TaskBuckets => {
         };
       })
       .filter((role): role is RoleItem => role !== null),
-    pending: list(value.pending),
+    pending: list(value.pending, true),
     claimed: list(value.claimed),
     running: list(value.running),
     completed: list(value.completed),

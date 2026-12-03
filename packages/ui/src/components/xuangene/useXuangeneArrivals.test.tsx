@@ -32,6 +32,7 @@ const task = (taskId: string, overrides: Partial<XgSidebarTask> = {}): XgSidebar
   sessionId: null,
   directory: '/repo/project',
   time: '2026-12-02T10:00:00Z',
+  status: null,
   ...overrides,
 });
 

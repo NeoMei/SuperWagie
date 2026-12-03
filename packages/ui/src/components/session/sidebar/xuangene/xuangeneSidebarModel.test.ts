@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 
-import { newArrivals, parseXuangeneTasks, pendingTaskIds, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneTaskClaimable, xuangeneTickPlan, type XgSidebarTask } from './xuangeneSidebarModel';
+import type { I18nContextValue } from '@/lib/i18n/react-context';
+
+import { newArrivals, parseXuangeneTasks, pendingTaskIds, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, type XgSidebarTask } from './xuangeneSidebarModel';
 
 type RawTask = {
   taskId: string;
   issueTitle?: string | null;
   issueNumber?: number | string | null;
+  status?: string | null;
   sessionId?: string | null;
   directory?: string | null;
   createdAt?: string | null;
@@ -159,10 +162,48 @@ describe('xuangeneTickPlan', () => {
   });
 });
 
+describe('xuangeneTaskMeta', () => {
+  const t: I18nContextValue['t'] = (key, params) => (params?.time ? `${key}|${params.time}` : String(key));
+  const row = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
+    taskId: 'tsk_meta',
+    title: 'Task',
+    sessionId: null,
+    directory: null,
+    time: null,
+    status: null,
+    ...overrides,
+  });
+  const daysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1_000).toISOString();
+
+  test('a finished stopped row says stopped before the time', () => {
+    expect(xuangeneTaskMeta(row({ status: 'stopped', time: daysAgo }), 'completed', t))
+      .toBe('sessions.sidebar.xuangene.stoppedAt|sessions.sidebar.xuangene.daysAgo');
+    expect(xuangeneTaskMeta(row({ status: 'stopped' }), 'completed', t))
+      .toBe('sessions.sidebar.xuangene.stoppedStatus');
+  });
+
+  test('other finished rows and the other buckets keep their own meta', () => {
+    expect(xuangeneTaskMeta(row({ status: 'completed', time: daysAgo }), 'completed', t))
+      .toBe('sessions.sidebar.xuangene.daysAgo');
+    expect(xuangeneTaskMeta(row({ status: 'stopped', time: daysAgo }), 'pending', t))
+      .toBe('sessions.sidebar.xuangene.daysAgo');
+    expect(xuangeneTaskMeta(row({ time: daysAgo }), 'running', t))
+      .toBe('sessions.sidebar.xuangene.runningBadge');
+  });
+
+  test('a completed row exposes the platform status', () => {
+    const section = parseXuangeneTasks(envelope({
+      completed: [task({ taskId: 'c1', status: 'stopped', completedAt: '2026-12-02T00:00:00Z' })],
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    expect(section.groups[2].directories[0]?.tasks[0]?.status).toBe('stopped');
+  });
+});
+
 describe('arrival diff', () => {
   // The wire helper above builds raw CLI rows; these functions work on the
   // already-parsed row the sidebar renders.
-  const arrivalTask = (taskId: string): XgSidebarTask => ({ taskId, title: taskId, sessionId: null, directory: null, time: null });
+  const arrivalTask = (taskId: string): XgSidebarTask => ({ taskId, title: taskId, sessionId: null, directory: null, time: null, status: null });
 
   test('newArrivals returns only ids the caller has not seen', () => {
     const tasks = [arrivalTask('a'), arrivalTask('b'), arrivalTask('c')];

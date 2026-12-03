@@ -81,6 +81,10 @@ describe('task list', () => {
       daemonName: null,
       runtimeName: null,
       machineOnline: null,
+      attempt: null,
+      reworkReason: null,
+      resumeSessionId: null,
+      resumeFromStatus: null,
     });
 
     expect(view.claimed).toHaveLength(1);
@@ -107,6 +111,10 @@ describe('task list', () => {
       daemonName: null,
       runtimeName: null,
       machineOnline: null,
+      attempt: null,
+      reworkReason: null,
+      resumeSessionId: null,
+      resumeFromStatus: null,
     });
 
     expect(view.running).toHaveLength(1);
@@ -132,6 +140,10 @@ describe('task list', () => {
       daemonName: null,
       runtimeName: null,
       machineOnline: null,
+      attempt: null,
+      reworkReason: null,
+      resumeSessionId: null,
+      resumeFromStatus: null,
     });
 
     expect(view.completed).toHaveLength(1);
@@ -157,6 +169,10 @@ describe('task list', () => {
       daemonName: null,
       runtimeName: null,
       machineOnline: null,
+      attempt: null,
+      reworkReason: null,
+      resumeSessionId: null,
+      resumeFromStatus: null,
     });
   });
 

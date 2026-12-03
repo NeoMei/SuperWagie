@@ -727,9 +727,14 @@ const taskRow = (
   actions: TaskAction[],
   handlers: TaskHandlers,
   link: { label: string; onClick: () => void } | null = null,
+  /** A second meta line (plain note, `.m`), e.g. why a task came back. */
+  info: string | null = null,
+  /** A tag before the title; the round a reworked task is on. */
+  leading: string | null = null,
 ): HTMLElement => {
   const row = el('div', 'it');
   const top = el('div', 't');
+  if (leading) top.append(el('span', 'tag lead', leading));
   top.append(el('b', '', taskRowTitle(task)));
   if (tags.length > 0) {
     const list = el('div', 'tags');
@@ -738,6 +743,7 @@ const taskRow = (
   }
   row.append(top);
   if (meta) row.append(el('div', 'm', meta));
+  if (info) row.append(el('div', 'm', info));
   if (note) row.append(el('div', 'w', note));
   if (failure) row.append(el('div', 'e', t('tasks.handoffFailed', { reason: failure.message })));
   const acts = el('div', 'acts');
@@ -840,6 +846,10 @@ const tasksView = (
         task.nodeName ? t('tasks.fromNode', { node: task.nodeName }) : null,
         agoText(task.createdAt, now),
       ].filter((part): part is string => part !== null).join(' · ');
+      const round = task.attempt !== null && task.attempt > 1
+        ? t('tasks.attempt', { count: task.attempt })
+        : null;
+      const reason = task.reworkReason ? t('tasks.reworkReason', { reason: task.reworkReason }) : null;
       wrap.append(taskRow(
         task,
         [],
@@ -848,6 +858,9 @@ const tasksView = (
         failures.get(task.taskId) ?? null,
         ['take'],
         handlers,
+        null,
+        reason,
+        round,
       ));
     }
   }

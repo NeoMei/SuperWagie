@@ -392,6 +392,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       return <XuangeneTaskRow
         task={row.task}
         running={row.groupId === 'running'}
+        completed={row.groupId === 'completed'}
         clickable={clickable}
         claimable={xuangeneTaskClaimable(row.groupId, row.task.directory, effectiveDirectory)}
         onClaim={() => claimXuangeneTask(row.task)}

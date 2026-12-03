@@ -48,6 +48,10 @@ const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
   daemonName: null,
   runtimeName: null,
   machineOnline: null,
+  attempt: null,
+  reworkReason: null,
+  resumeSessionId: null,
+  resumeFromStatus: null,
   ...overrides,
 });
 
@@ -112,6 +116,49 @@ describe('normalizeTaskList', () => {
   test('issueNumber 字符串和数字都读成字符串', () => {
     expect(normalizeTaskList({ pending: [{ taskId: 'a', issueNumber: 1234 }] }).pending[0]?.issueNumber).toBe('1234');
     expect(normalizeTaskList({ pending: [{ taskId: 'b', issueNumber: '1284' }] }).pending[0]?.issueNumber).toBe('1284');
+  });
+
+  test('pending 读轮次、打回原因和续跑来源', () => {
+    const view = normalizeTaskList({
+      pending: [{
+        taskId: 'tsk_rework',
+        attempt: 2,
+        reworkReason: '标题不对',
+        resumeSessionId: 'ses_prev',
+        resumeFromStatus: 'stopped',
+      }],
+    });
+    expect(view.pending[0]).toMatchObject({
+      attempt: 2,
+      reworkReason: '标题不对',
+      resumeSessionId: 'ses_prev',
+      resumeFromStatus: 'stopped',
+    });
+  });
+
+  test('非 pending 桶即使带这些键也不读', () => {
+    const row = {
+      taskId: 'tsk_other',
+      attempt: 3,
+      reworkReason: 'x',
+      resumeSessionId: 'ses_x',
+      resumeFromStatus: 'completed',
+    };
+    const view = normalizeTaskList({ claimed: [row], running: [row], completed: [row] });
+    for (const item of [...view.claimed, ...view.running, ...view.completed]) {
+      expect(item.attempt).toBeNull();
+      expect(item.reworkReason).toBeNull();
+      expect(item.resumeSessionId).toBeNull();
+      expect(item.resumeFromStatus).toBeNull();
+    }
+  });
+
+  test('未知 resumeFromStatus 与非数字 attempt 落 null', () => {
+    const view = normalizeTaskList({
+      pending: [{ taskId: 'tsk_bad', attempt: 'two', resumeFromStatus: 'failed' }],
+    });
+    expect(view.pending[0]?.attempt).toBeNull();
+    expect(view.pending[0]?.resumeFromStatus).toBeNull();
   });
 
   test('taskId 当不透明字符串：不截取、不 split、不按数字排序', () => {

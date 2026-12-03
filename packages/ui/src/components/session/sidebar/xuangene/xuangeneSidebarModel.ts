@@ -14,6 +14,8 @@ export type XgSidebarTask = {
   directory: string | null;
   /** ISO timestamp of the activity this row shows: created, claimed or completed. */
   time: string | null;
+  /** The platform's task status; `stopped` is what a finished row can say more about. */
+  status: string | null;
 };
 
 export type XgSidebarGroupId = 'pending' | 'running' | 'completed';
@@ -27,6 +29,26 @@ export const xuangeneTimeLabel = (iso: string | null, t: I18nContextValue['t']):
   if (minutes < 60) return t('sessions.sidebar.xuangene.minutesAgo', { count: minutes });
   if (minutes < 1_440) return t('sessions.sidebar.xuangene.hoursAgo', { count: Math.floor(minutes / 60) });
   return t('sessions.sidebar.xuangene.daysAgo', { count: Math.floor(minutes / 1_440) });
+};
+
+/**
+ * The right edge of a row: the live badge while running, otherwise when it last
+ * moved. Only a finished row that stopped says so; the other two buckets keep
+ * their time alone.
+ */
+export const xuangeneTaskMeta = (
+  task: XgSidebarTask,
+  groupId: XgSidebarGroupId,
+  t: I18nContextValue['t'],
+): string => {
+  if (groupId === 'running') return t('sessions.sidebar.xuangene.runningBadge');
+  const ago = xuangeneTimeLabel(task.time, t);
+  if (groupId === 'completed' && task.status === 'stopped') {
+    return ago
+      ? t('sessions.sidebar.xuangene.stoppedAt', { time: ago })
+      : t('sessions.sidebar.xuangene.stoppedStatus');
+  }
+  return ago;
 };
 
 /** The menu keeps to what cannot break a task: opening and copying. */
@@ -102,6 +124,7 @@ const taskSchema = z.object({
   taskId: z.string(),
   issueTitle: z.string().nullish(),
   issueNumber: z.union([z.number(), z.string()]).nullish(),
+  status: z.string().nullish(),
   sessionId: z.string().nullish(),
   directory: z.string().nullish(),
   createdAt: z.string().nullish(),
@@ -156,6 +179,7 @@ const toTask = (row: RawTask, groupId: XgSidebarGroupId): XgSidebarTask => {
     sessionId: text(row.sessionId),
     directory: text(row.directory),
     time,
+    status: text(row.status),
   };
 };
 
