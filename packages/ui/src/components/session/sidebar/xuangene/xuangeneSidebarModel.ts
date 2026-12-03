@@ -10,6 +10,8 @@ export const XUANGENE_GUEST_ID = 'openchamber-builtin-xuangene';
 export type XgSidebarTask = {
   taskId: string;
   title: string;
+  /** The platform's issue number, as text; a rework round matches on it. */
+  issueNumber: string | null;
   sessionId: string | null;
   directory: string | null;
   /** ISO timestamp of the activity this row shows: created, claimed or completed. */
@@ -18,8 +20,6 @@ export type XgSidebarTask = {
   status: string | null;
   /** The round this task is on; every bucket has it. */
   attempt: number | null;
-  /** Pending only: the session a return round wants to continue. */
-  resumeSessionId: string | null;
 };
 
 export type XgSidebarGroupId = 'pending' | 'running' | 'completed';
@@ -130,7 +130,6 @@ const taskSchema = z.object({
   issueNumber: z.union([z.number(), z.string()]).nullish(),
   status: z.string().nullish(),
   attempt: z.number().nullish(),
-  resumeSessionId: z.string().nullish(),
   sessionId: z.string().nullish(),
   directory: z.string().nullish(),
   createdAt: z.string().nullish(),
@@ -182,13 +181,12 @@ const toTask = (row: RawTask, groupId: XgSidebarGroupId): XgSidebarTask => {
     // indistinguishable, so the issue number leads whenever there is one; a
     // task without a title keeps the number alone.
     title: issueNumber && issueTitle ? `#${issueNumber} ${issueTitle}` : title,
+    issueNumber,
     sessionId: text(row.sessionId),
     directory: text(row.directory),
     time,
     status: text(row.status),
     attempt: row.attempt ?? null,
-    // Only a waiting task can be continued; the other buckets keep the key out.
-    resumeSessionId: groupId === 'pending' ? text(row.resumeSessionId) : null,
   };
 };
 

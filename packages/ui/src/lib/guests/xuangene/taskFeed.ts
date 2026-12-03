@@ -67,10 +67,9 @@ let snapshot: XgTasksSnapshot = { section: null, pending: 0, revision: 0 };
 let seen = new Set<string>();
 let baselined = false;
 let arrivals: XgSidebarTask[] = [];
-// A task waiting on a later round, remembered until it is seen in flight.
-let reworks = new Map<string, { attempt: number; resumeSessionId: string | null }>();
-let notices: XgResumeNotice[] = [];
+// Task ids already reported as a return round, so one round says it once.
 let noticed = new Set<string>();
+let notices: XgResumeNotice[] = [];
 let lastBody: string | null = null;
 let listeners = new Set<() => void>();
 let active = false;
@@ -116,35 +115,36 @@ const queueArrivals = (fresh: XgSidebarTask[]): void => {
 };
 
 /**
- * A waiting return round that is now in flight started again. The two snapshots
- * are the only source: the session the waiting row named means it continued,
- * any other session means that one was gone. Each task is reported once.
+ * A running return round says how it started, from this one snapshot: the
+ * previous round is a completed task with the same issue and the round before,
+ * and its session tells whether this round continued it. No memory of an
+ * earlier pending frame: the background can claim before the next poll.
  */
-const noticeResume = (pendingTasks: XgSidebarTask[], runningTasks: XgSidebarTask[]): void => {
+const noticeResume = (runningTasks: XgSidebarTask[], completedTasks: XgSidebarTask[]): void => {
   for (const task of runningTasks) {
-    const waiting = reworks.get(task.taskId);
-    if (!waiting || noticed.has(task.taskId)) continue;
+    const attempt = task.attempt;
+    if (attempt === null || attempt <= 1 || noticed.has(task.taskId)) continue;
+    if (task.issueNumber === null) continue;
+    const previous = completedTasks.find((row) => row.issueNumber === task.issueNumber
+      && row.attempt === attempt - 1
+      && row.sessionId !== null);
+    // Without the previous round there is nothing to compare; stay silent.
+    if (!previous) continue;
     noticed.add(task.taskId);
     notices.push({
       taskId: task.taskId,
-      attempt: waiting.attempt,
-      kind: task.sessionId === waiting.resumeSessionId ? 'resumed' : 'restarted',
+      attempt,
+      kind: task.sessionId === previous.sessionId ? 'resumed' : 'restarted',
     });
   }
-  const rounds = pendingTasks.filter(
-    (task): task is XgSidebarTask & { attempt: number } => task.attempt !== null && task.attempt > 1,
-  );
-  reworks = new Map(rounds.map((task) => [task.taskId, {
-    attempt: task.attempt,
-    resumeSessionId: task.resumeSessionId,
-  }]));
 };
 
 const applyTasks = (section: XgSidebarSection, body: string): void => {
   const groups = section.kind === 'groups' ? section.groups : [];
   const pendingTasks = groups.find((group) => group.id === 'pending')?.tasks ?? [];
   const runningTasks = groups.find((group) => group.id === 'running')?.directories.flatMap((directory) => directory.tasks) ?? [];
-  noticeResume(pendingTasks, runningTasks);
+  const completedTasks = groups.find((group) => group.id === 'completed')?.directories.flatMap((directory) => directory.tasks) ?? [];
+  noticeResume(runningTasks, completedTasks);
   // A task that moved straight into claimed/running before the next poll is
   // still an arrival; a handoff can also list it in both buckets for a moment.
   const fresh = newArrivals(seen, [...pendingTasks, ...runningTasks]);
@@ -212,7 +212,6 @@ const clearFeedState = (): void => {
   seen = new Set();
   baselined = false;
   arrivals = [];
-  reworks = new Map();
   notices = [];
   noticed = new Set();
   lastBody = null;

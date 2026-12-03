@@ -29,12 +29,12 @@ Object.assign(globalThis, {
 const task = (taskId: string, overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   taskId,
   title: `任务 ${taskId}`,
+  issueNumber: null,
   sessionId: null,
   directory: '/repo/project',
   time: '2026-12-02T10:00:00Z',
   status: null,
   attempt: null,
-  resumeSessionId: null,
   ...overrides,
 });
 

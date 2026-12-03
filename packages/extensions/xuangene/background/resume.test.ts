@@ -154,8 +154,9 @@ describe('createAutoResume', () => {
     await run.auto.runOnce();
     expect(run.calls.start).toHaveLength(1);
     expect(run.calls.start[0].taskId).toBe('tsk_1');
+    expect(run.calls.start[0].text).toContain('这是第 2 轮返工。');
+    expect(run.calls.start[0].text).toContain('上次打回的原因：标题不对');
     expect(run.calls.start[0].text).toContain('xuangene issue get iss_1');
-    expect(run.calls.start[0].text).not.toContain('轮返工');
     expect(run.calls.bind).toEqual([{
       taskId: 'tsk_1', sessionId: 'ses_new', directory: 'D:\\work\\t5', promptDispatched: true,
     }]);

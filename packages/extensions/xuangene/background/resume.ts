@@ -8,7 +8,7 @@
 //   reworkPrompt()        — what the resumed session is told (panel/prompt.ts)
 //   fallbackDirectory()   — what to do when the session cannot continue
 import type { JsonRow } from '../shared/json.ts';
-import { firstPrompt, reworkPrompt } from '../panel/prompt.ts';
+import { reworkPrompt } from '../panel/prompt.ts';
 import { normalizeTaskList, taskAvailability, type TaskItem } from '../panel/tasks.ts';
 
 export type ClaimOutcome =
@@ -61,7 +61,7 @@ export const autoResumeCandidate = (
     && Boolean(fallbackDirectory(task))) ?? null
 );
 
-// shortcut: retry after TTL may redeliver the first prompt, upgrade when the platform exposes a delivery id
+// shortcut: retry after TTL may redeliver the prompt, upgrade when the platform exposes a delivery id
 const bindResumed = async (
   effects: ResumeEffects,
   task: TaskItem,
@@ -110,9 +110,9 @@ export const createAutoResume = (effects: ResumeEffects): AutoResume => {
     }
     if (outcome === 'failed') return;
 
-    const first = firstPrompt(identity);
-    if (!first) return;
-    const started = await effects.startSession(task, first);
+    // A replacement session still needs the round and the reason: the resumed
+    // text already carries both, so it is the first thing the new session reads.
+    const started = await effects.startSession(task, text);
     // A session that never received its prompt looks busy forever; leave the
     // task claimed and let the platform's TTL bring it back instead of binding it.
     if (!started.sessionId || !started.sent) return;

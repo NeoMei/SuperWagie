@@ -13,16 +13,17 @@ type StatusAnswer =
   | { ok: true; result: { status: ServiceStatus } }
   | { ok: false; code: HostRequestErrorCode; message: string };
 
-type Buckets = { pending?: RawTask[]; running?: RawTask[] };
+type Buckets = { pending?: RawTask[]; running?: RawTask[]; completed?: RawTask[] };
 
 type RawTask = {
   taskId: string;
   issueTitle: string;
+  issueNumber?: number;
   directory: string;
   createdAt: string;
+  completedAt?: string;
   sessionId?: string;
   attempt?: number;
-  resumeSessionId?: string;
 };
 
 type FakeFeed = {
@@ -504,16 +505,20 @@ describe('xuangene task feed', () => {
 });
 
 describe('return-round notices', () => {
-  test('a waiting round that continues its session is reported once', async () => {
+  const previousRound = (attempt: number, sessionId = 'ses_old'): RawTask => (
+    rawTask(`prev-${attempt}`, { issueNumber: 93, attempt, sessionId, completedAt: '2026-12-03T10:00:00Z' })
+  );
+
+  test('a running round that continues the previous session is reported once', async () => {
     const fake = createFakeFeed();
     const unsubscribe = subscribe(fake);
     await flush();
 
-    fake.setTasks({ pending: [rawTask('r', { attempt: 2, resumeSessionId: 'ses_old' })] });
-    await fake.runNext();
-    expect(takeXuangeneResumeNotices()).toEqual([]);
-
-    fake.setTasks({ running: [rawTask('r', { sessionId: 'ses_old', attempt: 2 })] });
+    // One snapshot: the running round and the completed round before it.
+    fake.setTasks({
+      completed: [previousRound(1)],
+      running: [rawTask('r', { issueNumber: 93, attempt: 2, sessionId: 'ses_old' })],
+    });
     await fake.runNext();
     expect(takeXuangeneResumeNotices()).toEqual([{ taskId: 'r', attempt: 2, kind: 'resumed' }]);
 
@@ -523,17 +528,37 @@ describe('return-round notices', () => {
     unsubscribe();
   });
 
-  test('another session means the waiting one was gone', async () => {
+  test('a different session means the round moved to a new one', async () => {
     const fake = createFakeFeed();
     const unsubscribe = subscribe(fake);
     await flush();
 
-    fake.setTasks({ pending: [rawTask('r', { attempt: 3, resumeSessionId: 'ses_old' })] });
-    await fake.runNext();
-    fake.setTasks({ running: [rawTask('r', { sessionId: 'ses_new', attempt: 3 })] });
+    fake.setTasks({
+      completed: [previousRound(2)],
+      running: [rawTask('r', { issueNumber: 93, attempt: 3, sessionId: 'ses_new' })],
+    });
     await fake.runNext();
 
     expect(takeXuangeneResumeNotices()).toEqual([{ taskId: 'r', attempt: 3, kind: 'restarted' }]);
+    unsubscribe();
+  });
+
+  test('without the previous round it stays silent', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({
+      completed: [previousRound(1, 'ses_old')],
+      running: [rawTask('r', { issueNumber: 93, attempt: 3, sessionId: 'ses_new' })],
+    });
+    await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([]);
+
+    // No issue number is not enough to tell two tasks apart.
+    fake.setTasks({ completed: [previousRound(1)], running: [rawTask('x', { attempt: 2 })] });
+    await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([]);
     unsubscribe();
   });
 
@@ -542,11 +567,8 @@ describe('return-round notices', () => {
     const unsubscribe = subscribe(fake);
     await flush();
 
-    fake.setTasks({ pending: [rawTask('r', { attempt: 1 })] });
+    fake.setTasks({ completed: [previousRound(1)], running: [rawTask('r', { issueNumber: 93, attempt: 1 })] });
     await fake.runNext();
-    fake.setTasks({ running: [rawTask('r', { sessionId: 'ses_new', attempt: 1 })] });
-    await fake.runNext();
-
     expect(takeXuangeneResumeNotices()).toEqual([]);
     unsubscribe();
   });

@@ -51,12 +51,12 @@ const { XuangeneHeaderRow, XuangeneTaskRow } = await import('./XuangeneRows');
 const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   taskId: 'task-1',
   title: '修一下登录页',
+  issueNumber: null,
   sessionId: 'ses_1',
   directory: '/repo',
   time: null,
   status: null,
   attempt: null,
-  resumeSessionId: null,
   ...overrides,
 });
 

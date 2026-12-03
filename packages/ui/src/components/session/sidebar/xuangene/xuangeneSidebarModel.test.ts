@@ -16,7 +16,6 @@ type RawTask = {
   lastAgentCommentAt?: string | null;
   completedAt?: string | null;
   attempt?: number | null;
-  resumeSessionId?: string | null;
 };
 
 type RawBuckets = {
@@ -140,16 +139,16 @@ describe('parseXuangeneTasks', () => {
     expect(section.groups[0].tasks.map((entry) => entry.taskId)).toEqual(['ok']);
   });
 
-  test('the round is on every row, the resume session only on waiting ones', () => {
+  test('the round and issue number are on every row', () => {
     const section = parseXuangeneTasks(envelope({
-      pending: [task({ taskId: 'p', attempt: 2, resumeSessionId: 'ses_old' })],
-      running: [task({ taskId: 'r', attempt: 2, resumeSessionId: 'ses_old' })],
+      pending: [task({ taskId: 'p', issueNumber: 91, attempt: 2 })],
+      running: [task({ taskId: 'r', issueNumber: 91, attempt: 2 })],
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
     expect(section.groups[0].tasks[0]?.attempt).toBe(2);
-    expect(section.groups[0].tasks[0]?.resumeSessionId).toBe('ses_old');
+    expect(section.groups[0].tasks[0]?.issueNumber).toBe('91');
     expect(section.groups[1].directories[0]?.tasks[0]?.attempt).toBe(2);
-    expect(section.groups[1].directories[0]?.tasks[0]?.resumeSessionId).toBeNull();
+    expect(section.groups[1].directories[0]?.tasks[0]?.issueNumber).toBe('91');
   });
 });
 
@@ -181,12 +180,12 @@ describe('xuangeneTaskMeta', () => {
   const row = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
     taskId: 'tsk_meta',
     title: 'Task',
+    issueNumber: null,
     sessionId: null,
     directory: null,
     time: null,
     status: null,
     attempt: null,
-    resumeSessionId: null,
     ...overrides,
   });
   const daysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1_000).toISOString();
@@ -220,7 +219,7 @@ describe('arrival diff', () => {
   // The wire helper above builds raw CLI rows; these functions work on the
   // already-parsed row the sidebar renders.
   const arrivalTask = (taskId: string): XgSidebarTask => ({
-    taskId, title: taskId, sessionId: null, directory: null, time: null, status: null, attempt: null, resumeSessionId: null,
+    taskId, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, status: null, attempt: null,
   });
 
   test('newArrivals returns only ids the caller has not seen', () => {
