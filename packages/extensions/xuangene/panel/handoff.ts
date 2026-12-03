@@ -6,7 +6,7 @@ import type { StartSessionRequest, StartSessionResult } from '@openchamber/sdk';
 import { jsonNumber, jsonRow, jsonText, type JsonValue } from '../shared/json.ts';
 import type { TaskFailure } from './failures.ts';
 import type { MessageKey } from './i18n.ts';
-import { firstPrompt } from './prompt.ts';
+import { reworkPrompt } from './prompt.ts';
 import { normalizeTaskItem, taskTitle, type TaskBuckets, type TaskItem } from './tasks.ts';
 
 export type AttachmentView = { id: string | null; name: string; sizeBytes: number | null };
@@ -240,11 +240,13 @@ export const runHandoff = async (
   effects.onStep?.('creating');
   // The first prompt comes from the claim, not the row: `issue get` knows issue
   // ids, and the template must point at one that exists.
-  const text = firstPrompt({
+  const text = reworkPrompt({
     issueId: claimed.issueId,
     issueNumber: input.detail.task.issueNumber,
     issueTitle: input.detail.task.issueTitle,
     nodeName: input.detail.task.nodeName,
+    attempt: input.detail.task.attempt,
+    reworkReason: input.detail.task.reworkReason,
   });
   const started = await effects.create({ taskId, detail: input.detail, directory, model: choice.model, text });
   if (started.sessionId === null) {
@@ -343,11 +345,13 @@ export const retryInNewDirectory = async (
   const usable = await effects.directoryUsable(directory).catch(() => false);
   if (!usable) return { ok: false, error: { kind: 'directory-missing' } };
 
-  const text = firstPrompt({
+  const text = reworkPrompt({
     issueId: task.issueId,
     issueNumber: task.issueNumber,
     issueTitle: task.issueTitle,
     nodeName: task.nodeName,
+    attempt: task.attempt,
+    reworkReason: task.reworkReason,
   });
   if (!text) return { ok: false, error: { kind: 'submit-failed' } };
 

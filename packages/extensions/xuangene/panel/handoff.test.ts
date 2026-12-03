@@ -324,6 +324,24 @@ describe('runHandoff', () => {
     expect(created.text).not.toContain('tsk_01');
   });
 
+  test('人手动接返工任务：提示里带轮次与原因', async () => {
+    let created: Parameters<HandoffEffects['create']>[0] | null = null;
+    const fx = effects({
+      create: async (input) => {
+        created = input;
+        return { sessionId: 'ses_9', sent: 'sent', directory: 'D:\\work\\order center' };
+      },
+    });
+    await runHandoff({
+      taskId: 'tsk_01',
+      detail: detail({ task: item({ attempt: 2, reworkReason: '标题不对' }) }),
+      choice: choice(),
+    }, fx);
+    if (!created) throw new Error('expected create');
+    expect(created.text).toContain('这是第 2 轮返工。');
+    expect(created.text).toContain('上次打回的原因：标题不对');
+  });
+
   test('claim 没给 issueId：不带首轮，也不去猜', async () => {
     let created: Parameters<HandoffEffects['create']>[0] | null = null;
     const fx = effects({
@@ -468,6 +486,23 @@ describe('retryInNewDirectory', () => {
       promptDispatched: true,
       rebind: true,
     });
+  });
+
+  test('换目录重试返工任务：提示里也带轮次与原因', async () => {
+    let text = '';
+    const fx = retryFx({
+      startSession: async (_task, value, directory) => {
+        fx.calls.push('create');
+        text = value;
+        return { sessionId: 'ses_new', sent: true, directory };
+      },
+    });
+    await retryInNewDirectory({
+      task: item({ status: 'running', sessionId: 'ses_old', promptDispatched: false, attempt: 3, reworkReason: '缺少产出' }),
+      directory: 'D:\\new',
+    }, fx);
+    expect(text).toContain('这是第 3 轮返工。');
+    expect(text).toContain('上次打回的原因：缺少产出');
   });
 
   test('目录不可用：不建会话、不 bind', async () => {
