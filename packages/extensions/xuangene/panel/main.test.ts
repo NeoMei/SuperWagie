@@ -60,6 +60,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   const details: GuestTaskDetail[] = [];
   const requests: string[] = [];
   const opened: string[] = [];
+  let logOpens = 0;
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
   const reply = (message: GuestMessage, payload?: HostResultPayload) => {
     if (!('id' in message)) throw new Error('Cannot reply to hello');
@@ -81,6 +82,11 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       }
       if (message.type === 'open-task-detail') {
         details.push(message.payload);
+        reply(message);
+        return;
+      }
+      if (message.type === 'open-logs') {
+        logOpens += 1;
         reply(message);
         return;
       }
@@ -159,6 +165,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     details,
     requests,
     opened,
+    get logOpens() { return logOpens; },
     openTask: (taskId: string, directory: string | null) => send({
       channel: 'openchamber.sdk', v: 1, type: 'open-task', payload: { taskId, directory },
     }),
@@ -455,6 +462,8 @@ describe('服务卡', () => {
 
       expect(card.textContent).toContain('璇玑 CLI');
       expect(card.textContent).toContain(item.word);
+      expect(card.textContent.includes('任务不会被接收')).toBe(item.word === '已停止');
+      expect(card.querySelector('.warn') !== null).toBe(item.word === '已停止');
       expect(document.body.textContent).not.toContain('已连接');
 
       const head = mustFind<HTMLElement>(document, '.head');
@@ -463,6 +472,15 @@ describe('服务卡', () => {
       expect((card.textContent.match(/1\.1\.7/g) ?? []).length).toBe(item.version ? 1 : 0);
       expect(card.querySelector('.sw') !== null).toBe(item.toggle);
       expect(rowActions(card)).toEqual(item.actions);
+
+      if (item.version) {
+        const rows = card.querySelectorAll('.row.wrap');
+        const secondRow = rows[1];
+        if (!secondRow) throw new Error('Missing second row');
+        // The right edge holds only the login switch; the check lives in the sentence.
+        expect(secondRow.querySelectorAll('.acts.right button')).toHaveLength(0);
+        expect(secondRow.querySelector('.facts .link')).not.toBeNull();
+      }
 
       const children = [...mustFind<HTMLElement>(document, '.panel').children];
       const taskWrap = children.find((child) => child.querySelector('.sh'));
@@ -487,6 +505,20 @@ describe('服务卡', () => {
     const update = [...card.querySelectorAll('button')].find((button) => button.textContent === '更新到 v1.1.8');
     expect(update).toBeTruthy();
     expect(update?.disabled).toBe(false);
+  });
+
+  test('「检查」是版本句尾的文字动作，点它会重新检查', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], status: runningStatus });
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+    const before = panel.requests.filter((path) => path === '/release/check').length;
+
+    const check = mustFind<HTMLButtonElement>(card, '.link');
+    expect(check.textContent).toBe('检查');
+    expect(check.disabled).toBe(false);
+    check.click();
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.requests.filter((path) => path === '/release/check').length).toBe(before + 1);
   });
 
   test('由系统包管理器维护时更新按钮禁用，原因写在第二行而不是新起一行', async () => {
@@ -532,5 +564,18 @@ describe('服务卡', () => {
     expect(card.querySelectorAll('button')).toHaveLength(0);
     expect(card.querySelector('.divider')).toBeNull();
     expect(card.querySelector('.progress')).not.toBeNull();
+  });
+
+  test('「日志」交给宿主窗口，面板里没有内联日志', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], status: runningStatus });
+    expect(panel.document.querySelectorAll('pre')).toHaveLength(0);
+
+    const log = [...panel.document.querySelectorAll('button')].find((button) => button.textContent === '日志');
+    if (!log) throw new Error('Missing log button');
+    log.click();
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.logOpens).toBe(1);
+    expect(panel.requests).not.toContain('/logs');
   });
 });

@@ -73,6 +73,7 @@ import { providersWithVisibleModels } from '@/lib/models/visible-models';
 import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import { subscribeOpenTaskIntent, takeOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { useXuangeneTaskDetailStore } from '@/lib/guests/xuangene/taskDetailStore';
+import { useXuangeneLogDialogStore } from '@/lib/guests/xuangene/logDialogStore';
 import { registerGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
 import type { GuestBackgroundAction } from '@/lib/guests/run-action';
 import { useGuestFrameUrl } from '@/lib/guests/useGuestFrameUrl';
@@ -791,6 +792,13 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
             return { ok: false as const, code: 'UNSUPPORTED' as const, message: 'This frame cannot show the task detail.' };
           }
           useXuangeneTaskDetailStore.getState().open(detail);
+          return { ok: true as const };
+        },
+        openLogs: () => {
+          if (headless || !ownsFrame()) {
+            return { ok: false as const, code: 'UNSUPPORTED' as const, message: 'This frame cannot show the log.' };
+          }
+          useXuangeneLogDialogStore.getState().open();
           return { ok: true as const };
         },
         openPage: (pageId, intent) => {

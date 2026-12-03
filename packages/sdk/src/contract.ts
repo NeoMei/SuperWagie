@@ -763,6 +763,7 @@ export type GuestOpenProjectDialogMessage = GuestCall<'open-project-dialog'>;
 export type GuestPickDirectoryMessage = GuestCall<'pick-directory'>;
 export type GuestListModelsMessage = GuestCall<'list-models'>;
 export type GuestOpenTaskDetailMessage = GuestCall<'open-task-detail', GuestTaskDetail>;
+export type GuestOpenLogsMessage = GuestCall<'open-logs'>;
 export type GuestOpenPageMessage = GuestCall<'open-page', { pageId: string; intent?: string }>;
 export type GuestPreviewFileMessage = GuestCall<'preview-file', { path: string }>;
 type GuestOpenFileMessage = GuestCall<'open-file', { path: string }>;
@@ -832,6 +833,7 @@ export type GuestMessage =
   | GuestPickDirectoryMessage
   | GuestListModelsMessage
   | GuestOpenTaskDetailMessage
+  | GuestOpenLogsMessage
   | GuestPreviewFileMessage
   | GuestOpenFileMessage
   | GuestThumbnailFileMessage

@@ -930,6 +930,12 @@ describe('parseGuestMessage', () => {
     expect(parseHostMessage({ ...answer, payload: { models: [{ name: 'One' }], current: null } })).toBeNull();
   });
 
+  test('accepts the log request without a payload', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    expect(parseGuestMessage({ ...envelope, type: 'open-logs', id: 'log-1' })?.type).toBe('open-logs');
+    expect(parseGuestMessage({ ...envelope, type: 'open-logs' })).toBeNull();
+  });
+
   test('accepts the task detail notice and drops one without its body', () => {
     const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
     const payload = { taskId: 'tsk_1', title: 'Issue title', body: '**bold**' };

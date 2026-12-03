@@ -572,6 +572,11 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     ...envelope,
+    type: z.literal('open-logs'),
+    id: z.string().min(1),
+  }),
+  z.object({
+    ...envelope,
     type: z.literal('open-page'),
     id: z.string().min(1),
     payload: z.object({

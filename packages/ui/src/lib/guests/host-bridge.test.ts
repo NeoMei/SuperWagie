@@ -39,6 +39,7 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   pickDirectory: overrides.pickDirectory ?? (async () => ({ path: null })),
   listModels: overrides.listModels ?? (async () => ({ models: [], current: null })),
   openTaskDetail: overrides.openTaskDetail ?? (() => ({ ok: true })),
+  openLogs: overrides.openLogs ?? (() => ({ ok: true })),
   openPage: overrides.openPage ?? (() => ({ ok: true })),
   previewFile: overrides.previewFile ?? (() => ({ ok: true })),
   openFile: overrides.openFile ?? (async () => true),

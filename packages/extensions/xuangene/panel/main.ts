@@ -68,6 +68,10 @@ button{font:inherit;color:inherit}
 .btn.pri{background:var(--oc-primary);border-color:transparent;color:var(--oc-primary-fg);font-weight:600}
 .btn.danger{color:var(--oc-error-text);border-color:color-mix(in srgb,var(--oc-error-text) 32%,var(--oc-border))}
 .btn.confirm{background:var(--oc-error);border-color:transparent;color:var(--oc-bg);font-weight:600}
+.link{border:none;background:none;padding:2px 0;font-size:11.5px;color:var(--oc-muted);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.link:hover:not(:disabled){color:var(--oc-fg)}
+.link:disabled{opacity:.45;cursor:default;text-decoration:none}
+.link.warn{color:var(--oc-warning-text)}
 .sw{appearance:none;flex:none;width:31px;height:18px;margin:0;border-radius:9px;background:var(--oc-muted-surface);position:relative;cursor:pointer}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--oc-elevated);box-shadow:0 1px 2px rgb(0 0 0/.2);transition:left .15s}
 .sw:checked{background:var(--oc-success)}
@@ -77,7 +81,6 @@ button{font:inherit;color:inherit}
 .bar{height:6px;border-radius:999px;background:var(--oc-muted-surface);overflow:hidden}
 .bar span{display:block;height:100%;background:var(--oc-primary);transition:width .4s ease}
 .foot{margin:auto 0 0;padding-top:9px;border-top:1px solid var(--oc-border);font-size:10.5px;color:var(--oc-subtle)}
-.pre{white-space:pre-wrap;word-break:break-all;font-family:var(--oc-mono);font-size:11px;max-height:320px;overflow:auto;border:1px solid var(--oc-border);border-radius:8px;padding:8px;margin:0;background:var(--oc-bg)}
 .code{font-family:var(--oc-mono);font-size:11px;border:1px solid var(--oc-border);border-radius:6px;padding:4px 8px;background:var(--oc-bg);user-select:all}
 .banner{font-size:11.5px;color:var(--oc-warning-text)}
 .sh{display:flex;align-items:baseline;gap:6px;margin:11px 0 5px}
@@ -214,9 +217,6 @@ let pollTimer = 0;
 let inflight = false;
 let firstConnected = false;
 let pollingJobId: string | null = null;
-let logsText: string | null = null;
-let logsChecked = false;
-let showLogs = false;
 // Filled by the task data layer; until then the sections stay out of the panel.
 type TaskState = { list: TaskBuckets | null };
 const taskState: TaskState = { list: null };
@@ -364,7 +364,6 @@ const refresh = async (): Promise<void> => {
     render();
     schedule();
   }
-  if (status?.binary && !logsChecked) void loadLogs(false);
   if (status?.binary && Date.now() - lastTasks > TASKS_TTL_MS) void loadTasks();
   if (status?.binary && (update === null || Date.now() - lastCheck > CHECK_TTL_MS)) void checkUpdate();
 };
@@ -379,29 +378,6 @@ const checkUpdate = async (): Promise<void> => {
     update = { available: false, latest: null, checkReason: null, errorCode: 'release-check-failed' };
   }
   checking = false;
-  render();
-};
-
-const loadLogs = async (show: boolean): Promise<void> => {
-  try {
-    const result = await host.serviceRequest({ method: 'GET', path: '/logs' });
-    logsChecked = true;
-    // A 404 carries `{"ok":false,"code":"log-unavailable"}` and a body is still
-    // present: showing it as the log printed JSON to the user.
-    if (result.status >= 400) {
-      logsText = null;
-      showLogs = false;
-      if (show) toast(t('toast.noLog'), 'error');
-    } else {
-      logsText = result.body ?? '';
-      showLogs = show;
-    }
-  } catch {
-    logsChecked = true;
-    logsText = null;
-    showLogs = false;
-    if (show) toast(t('toast.noLog'), 'error');
-  }
   render();
 };
 
@@ -456,8 +432,6 @@ const runAction = async (path: string, okText: string, failText: string): Promis
     const payload = await requestJson('POST', path);
     if (payload.ok === true) {
       toast(okText, 'success');
-      // A daemon that just started writes a new log file: let the button find it.
-      if (path.startsWith('/daemon/')) logsChecked = false;
     } else {
       const code = jsonText(payload.code);
       const detail = jsonText(payload.detail);
@@ -494,9 +468,10 @@ const startInstall = async (): Promise<void> => {
   }
 };
 
-const toggleLogs = (): void => {
-  if (showLogs) { showLogs = false; render(); return; }
-  void loadLogs(true);
+const openLogs = (): void => {
+  // The window is host-owned and keeps refreshing after this panel closes; an
+  // old host drops the message, so the timeout has to surface as a toast.
+  void host.openLogs().catch(() => { toast(t('toast.logFailed'), 'error'); });
 };
 
 const stopButton = (busy: boolean): HTMLButtonElement => {
@@ -518,35 +493,25 @@ const stopButton = (busy: boolean): HTMLButtonElement => {
 
 const updateAvailable = (): boolean => update?.available === true && Boolean(update.latest);
 
-/** The update sentence that shares row 2 with the version. */
-const updateFact = (): { text: string; warn: boolean } | null => {
-  if (!update) return null;
-  if (updateAvailable()) {
-    return { text: t('upd.available', { version: versionLabel(update.latest ?? '') }), warn: true };
-  }
-  if (update.errorCode) return { text: t('upd.rowFailed'), warn: false };
-  if (update.available) return null;
-  return { text: t('upd.latest'), warn: false };
-};
-
-const checkButton = (view: StatusView): HTMLButtonElement => {
+/** "检查" / "更新到 vX" as a text action at the end of the version sentence. */
+const versionAction = (view: StatusView): HTMLButtonElement => {
   const updating = updateAvailable();
   const label = checking
     ? t('action.checking')
     : updating
       ? t('action.update', { version: versionLabel(update?.latest ?? '') })
       : t('action.check');
-  const check = button(label, updating ? 'pri' : '', () => { void (updating ? startInstall() : checkUpdate()); });
-  if (update?.errorCode) check.title = errorCopy(update.errorCode);
-  check.disabled = acting || checking || job?.state === 'running'
+  const action = el('button', `link${updating ? ' warn' : ''}`, label);
+  if (update?.errorCode) action.title = errorCopy(update.errorCode);
+  action.disabled = acting || checking || job?.state === 'running'
     || (updating && view.binary?.managedBy !== 'download');
-  return check;
+  action.addEventListener('click', () => { void (updating ? startInstall() : checkUpdate()); });
+  return action;
 };
 
-/** Check button and the login switch share row 2's right side. */
+/** The login switch owns row 2's right edge; the version check belongs to the sentence. */
 const controls = (view: StatusView): HTMLElement => {
   const acts = el('div', 'acts right');
-  acts.append(checkButton(view));
   acts.append(el('span', 'lbl', t('action.autostart')));
   const state = view.autostart.state;
   const cliOld = state === 'unsupported' && view.autostart.detail === 'cli-too-old';
@@ -568,7 +533,7 @@ const controls = (view: StatusView): HTMLElement => {
   return acts;
 };
 
-/** Row 2: when it started, which version, whether that is the latest. */
+/** Row 2: when it started, which version, whether that is the latest, and the check. */
 const factsRow = (view: StatusView, kind: PanelKind): HTMLElement => {
   const row = el('div', 'row wrap');
   const parts: string[] = [];
@@ -578,14 +543,18 @@ const factsRow = (view: StatusView, kind: PanelKind): HTMLElement => {
   }
   const version = view.binary?.installedVersion;
   if (version) parts.push(versionLabel(version));
-  const fact = updateFact();
-  if (fact) parts.push(fact.text);
-  // An update the extension cannot apply explains its disabled button on the
-  // same row: a third line here would appear only after the check returns.
+  if (updateAvailable()) parts.push(t('upd.available', { version: versionLabel(update?.latest ?? '') }));
+  else if (update?.errorCode) parts.push(t('upd.rowFailed'));
+  else if (update && !update.available) parts.push(t('upd.latest'));
+  // An update the extension cannot apply explains itself in the same sentence:
+  // a third line here would appear only after the check returns.
   if (updateAvailable() && view.binary?.managedBy !== 'download') {
     parts.push(view.binary?.managedBy === 'package' ? t('upd.packageHint') : t('upd.unknownHint'));
   }
-  if (parts.length > 0) row.append(el('span', fact?.warn ? 'facts warn' : 'facts', parts.join(' · ')));
+  const facts = el('span', updateAvailable() ? 'facts warn' : 'facts');
+  if (parts.length > 0) facts.append(document.createTextNode(`${parts.join(' · ')} · `));
+  facts.append(versionAction(view));
+  row.append(facts);
   if (view.binary) {
     row.title = t('card.using', { path: view.binary.path, managedBy: view.binary.managedBy ?? 'unknown' });
   }
@@ -636,6 +605,8 @@ const noteRow = (view: StatusView, kind: PanelKind): HTMLElement | null => {
     }
     const arch = archMismatch(view);
     if (arch) notes.push({ text: t('card.archDrift', { binary: arch.binary, host: arch.host }), tone: 'warn' });
+    // A stopped daemon accepts nothing; that is the answer to "why is nothing happening".
+    if (kind === 'stopped') notes.push({ text: t('card.stoppedHint'), tone: 'warn' });
   }
   if (notes.length === 0) return null;
   const tone = notes.some((note) => note.tone === 'error')
@@ -673,8 +644,7 @@ const cardActions = (view: StatusView, kind: PanelKind, busy: boolean): HTMLElem
     restart.disabled = busy;
     acts.append(retry, restart);
   }
-  const logs = button(showLogs ? t('action.logsHide') : t('action.logs'), '', toggleLogs);
-  logs.disabled = !logsChecked || logsText === null;
+  const logs = button(t('action.logs'), '', openLogs);
   acts.append(logs);
   return acts;
 };
@@ -1337,13 +1307,6 @@ const render = (): void => {
     if (problem) panel.append(el('div', 'error', problem));
     if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, taskHandlers));
     if (confirmingStop) panel.append(el('div', 'hint', t('card.stopWarning')));
-    // A running job hides the log button; an open log with no way to close it
-    // would be a trap, so the box waits for the job to finish.
-    if (showLogs && logsText !== null && job?.state !== 'running') {
-      const pre = el('pre', 'pre');
-      pre.textContent = logsText;
-      panel.append(pre);
-    }
   }
 
   panel.append(el('p', 'foot', t('footer')));

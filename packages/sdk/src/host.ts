@@ -199,6 +199,12 @@ export type HostClient = {
    */
   openTaskDetail: (detail: GuestTaskDetail) => Promise<void>;
   /**
+   * Show the CLI's daemon log in the host's own window. The host reads and
+   * refreshes it, so the panel can close while the window stays. A host older
+   * than this message drops it and the request times out.
+   */
+  openLogs: () => Promise<void>;
+  /**
    * Show a project file above this page: an image, a video, or an HTML page.
    * `path` is relative to the open project; absolute paths, `..` and drive
    * letters are `BAD_PATH`. The host reads the file itself and closes back to
@@ -1063,6 +1069,12 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         payload: detail,
       });
     },
+    openLogs: () => request({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: OPENCHAMBER_SDK_API_VERSION,
+      type: 'open-logs',
+      id: nextId(ids),
+    }),
     openPage: (pageId, intent) => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,

@@ -23,7 +23,6 @@ const messages = {
   'action.stopConfirm': { 'zh-CN': '确认停止？', en: 'Stop anyway?' },
   'action.start': { 'zh-CN': '启动', en: 'Start' },
   'action.logs': { 'zh-CN': '日志', en: 'Log' },
-  'action.logsHide': { 'zh-CN': '收起日志', en: 'Hide log' },
   'action.check': { 'zh-CN': '检查', en: 'Check' },
   'action.checking': { 'zh-CN': '检查中', en: 'Checking' },
   'action.retry': { 'zh-CN': '重试', en: 'Retry' },
@@ -49,6 +48,10 @@ const messages = {
   'card.stopWarning': {
     'zh-CN': '停止会中断这台机器上正在运行的任务。',
     en: 'Stopping interrupts tasks running on this machine.',
+  },
+  'card.stoppedHint': {
+    'zh-CN': '任务不会被接收，工作流会卡在这一步',
+    en: 'Tasks are not accepted; workflows stop at this step',
   },
 
   'upd.available': { 'zh-CN': '可更新到 {version}', en: 'Update available: {version}' },
@@ -104,8 +107,8 @@ const messages = {
   'toast.restartFailed': { 'zh-CN': '重启失败', en: 'Could not restart' },
   'toast.startRequested': { 'zh-CN': '已发起启动', en: 'Start requested' },
   'toast.startFailed': { 'zh-CN': '启动失败', en: 'Could not start' },
-  'toast.noLog': { 'zh-CN': '没有找到 daemon 日志', en: 'No daemon log found' },
   'toast.serviceDown': { 'zh-CN': '本地服务不可用，请稍后重试', en: 'The local service is unavailable. Try again shortly.' },
+  'toast.logFailed': { 'zh-CN': '打不开日志窗口，稍后再试', en: 'Could not open the log window. Try again shortly.' },
   'toast.withDetail': { 'zh-CN': '{message}：{detail}', en: '{message}: {detail}' },
   'toast.checkLog': { 'zh-CN': '{message}，请查看 xuangene 日志', en: '{message}. See the xuangene log' },
 
