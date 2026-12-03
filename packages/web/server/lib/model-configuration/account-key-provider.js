@@ -26,8 +26,9 @@ const PROBE_UNKNOWN = 'model_configuration_account_probe_unknown';
 const UNCONFIGURED = 'model_configuration_account_model_unconfigured';
 const READY_DELAYS_MS = [250, 500, 1_000, 2_000];
 const modelIdentifier = z.string().trim().min(1).max(256).refine((id) => !['__proto__', 'prototype', 'constructor'].includes(id));
+const isDedicatedProductProvider = (providerId) => providerId === 'superwagie';
 const inputSchema = z.object({
-  providerId: z.string().regex(/^superwagie-account-[a-z0-9-]+$/).max(120),
+  providerId: z.string().regex(/^(?:superwagie|superwagie-account-[a-z0-9-]+)$/).max(120),
   name: z.literal('SuperWagie').default('SuperWagie'),
   apiKey: z.string().min(1).max(8192),
   baseUrl: z.string(),
@@ -94,7 +95,8 @@ const readAuxiliarySettings = async (env) => {
   return parseNative(settingsSchema, { ...base, ...flattenPreferences(parsed.fields) });
 };
 const probeError = (error) => (
-  isModelNotFoundError(error) || isProviderNotFoundError(error) || isUnsupportedModelError(error)
+  isProviderRequestError(error) && error.status === 402 ? 'model_configuration_provider_http_402'
+  : isModelNotFoundError(error) || isProviderNotFoundError(error) || isUnsupportedModelError(error)
   || (isProviderRequestError(error) && error.status >= 400 && error.status < 500 && error.status !== 408)
     ? PROBE_FAILED : PROBE_UNKNOWN
 );
@@ -113,11 +115,18 @@ const readAccountProviderConfig = (providerId, directory) => {
   };
 };
 
+const isOwnedManagedConfig = (storedConfig, targetConfig) => Boolean(
+  storedConfig
+  && storedConfig.package === targetConfig.package
+  && storedConfig.settings?.baseURL === targetConfig.settings?.baseURL,
+);
+
 const writeAccountProviderConfig = (providerId, config, directory, scope, options) => {
   // Keep this final read and the owning synchronous write together. The
   // earlier credential lookup may have allowed another configuration edit.
   const current = readAccountProviderConfig(providerId, directory);
-  if (current.blocked || (current.config && !isDeepStrictEqual(current.config, config) && !isDeepStrictEqual(current.config, options.previousConfig))) return fail(CONFLICT, 409);
+  const canUpdateDedicated = isDedicatedProductProvider(providerId) && isOwnedManagedConfig(current.config, config);
+  if (current.blocked || (current.config && !isDeepStrictEqual(current.config, config) && !isDeepStrictEqual(current.config, options.previousConfig) && !canUpdateDedicated)) return fail(CONFLICT, 409);
   if (!isDeepStrictEqual(current.config, config)) return writeProviderConfig(providerId, config, directory, scope, { hasStoredAuth: true, replaceModelCatalog: true });
 };
 
@@ -195,15 +204,17 @@ export const createAccountKeyProvider = ({
     };
     const directory = await io(() => getDefaultDirectory?.());
     if (!directory) return fail(UNAVAILABLE);
-    const inspect = async () => {
+    const inspect = async ({ allowDedicatedUpdate = false } = {}) => {
       const stored = await io(() => readProviderConfig(input.providerId, directory));
       const configured = isDeepStrictEqual(stored.config, config);
       const previous = previousConfig && isDeepStrictEqual(stored.config, previousConfig);
-      if (stored.blocked || (stored.config && !configured && !previous)) return fail(CONFLICT, 409);
+      const dedicatedManaged = allowDedicatedUpdate && isDedicatedProductProvider(input.providerId) && isOwnedManagedConfig(stored.config, config);
+      if (stored.blocked || (stored.config && !configured && !previous && !dedicatedManaged)) return fail(CONFLICT, 409);
       const credential = (await io(() => readOpenCodeCredentials()))[input.providerId];
-      if (credential && (credential.type !== 'api' || credential.key !== input.apiKey)) return fail(CONFLICT, 409);
-      if (previous && !configured && !credential) return fail(CONFLICT, 409);
-      return { configured, credential: Boolean(credential) };
+      const credentialMatches = Boolean(credential && credential.type === 'api' && credential.key === input.apiKey);
+      if (credential && !credentialMatches && !(allowDedicatedUpdate && isDedicatedProductProvider(input.providerId))) return fail(CONFLICT, 409);
+      if (previous && !configured && !credential && !dedicatedManaged) return fail(CONFLICT, 409);
+      return { configured, credential: credentialMatches };
     };
     const client = async () => {
       const value = await io(() => getOpenCodeClient(directory));
@@ -290,6 +301,26 @@ export const createAccountKeyProvider = ({
     return { purpose: selected.purpose, providerId: row.providerId, modelId: row.modelId };
   };
 
+  const generateTextWithWarmup = async (native, model) => {
+    // OpenCode's /api/experimental/generate/text runs against its base-config
+    // location, which boots lazily on the first call and can return a transient
+    // ModelNotFoundError/ProviderNotFoundError before its initial config/model
+    // watcher finishes loading (~120ms). Retry locally without remote spend.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await native.experimental.generate.text({
+          prompt: 'Reply with OK.', model,
+        }, { signal: AbortSignal.timeout(30_000) });
+      } catch (error) {
+        if ((isModelNotFoundError(error) || isProviderNotFoundError(error)) && READY_DELAYS_MS[attempt] !== undefined) {
+          await wait(READY_DELAYS_MS[attempt]);
+          continue;
+        }
+        throw error;
+      }
+    }
+  };
+
   return {
     readConfiguredModels: async ({ assertCurrent }) => {
       if (!(assertCurrent instanceof Function)) return fail(INVALID, 400);
@@ -357,9 +388,7 @@ export const createAccountKeyProvider = ({
       await assertSelection();
       const model = { providerID: selected.providerId, id: selected.modelId };
       if (selected.variant) model.variant = selected.variant;
-      const result = await io(() => native.experimental.generate.text({
-        prompt: 'Reply with OK.', model,
-      }, { signal: AbortSignal.timeout(30_000) }), probeError);
+      const result = await io(() => generateTextWithWarmup(native, model), probeError);
       if (!z.string().trim().min(1).safeParse(result?.text).success) return fail(PROBE_FAILED);
       await assertSelection();
       await inspectConfigured(inspect);
@@ -372,14 +401,14 @@ export const createAccountKeyProvider = ({
     },
     configure: async (request) => {
       const { input, config, previousConfig, directory, io, inspect, client } = await context(request);
-      const initial = await inspect();
+      const initial = await inspect({ allowDedicatedUpdate: true });
       if (!initial.configured) {
         const options = { hasStoredAuth: true };
         if (previousConfig) options.previousConfig = previousConfig;
         await io(() => upsertProviderConfig(input.providerId, config, directory, 'user', options),
           (error) => error?.code === CONFLICT ? CONFLICT : UNAVAILABLE);
       }
-      const stored = await inspect();
+      const stored = await inspect({ allowDedicatedUpdate: true });
       if (!stored.configured) return fail(UNAVAILABLE);
       if (!stored.credential) {
         const native = await client();
@@ -397,7 +426,7 @@ export const createAccountKeyProvider = ({
           if (READY_DELAYS_MS[attempt] === undefined) return fail(UNAVAILABLE);
           await io(() => wait(READY_DELAYS_MS[attempt]));
         }
-        const beforeWrite = await inspect();
+        const beforeWrite = await inspect({ allowDedicatedUpdate: true });
         if (!beforeWrite.configured) return fail(CONFLICT, 409);
         if (!beforeWrite.credential) await io(() => native.integration.connect.key({ integrationID: input.providerId, key: input.apiKey }));
       }
@@ -410,9 +439,7 @@ export const createAccountKeyProvider = ({
       const before = await inspect();
       if (!before.configured || !before.credential) return fail(CONFLICT, 409);
       const native = await client();
-      const result = await io(() => native.experimental.generate.text({
-        prompt: 'Reply with OK.', model: { providerID: input.providerId, id: input.modelId },
-      }, { signal: AbortSignal.timeout(30_000) }), probeError);
+      const result = await io(() => generateTextWithWarmup(native, { providerID: input.providerId, id: input.modelId }), probeError);
       if (!z.string().trim().min(1).safeParse(result?.text).success) return fail(PROBE_FAILED);
       const after = await inspect();
       if (!after.configured || !after.credential) return fail(CONFLICT, 409);

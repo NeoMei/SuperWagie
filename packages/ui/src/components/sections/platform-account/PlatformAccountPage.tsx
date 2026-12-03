@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
+import { PlatformAccountLayout } from './PlatformAccountLayout';
 import { SettingsSection, SettingsFieldRow, SETTINGS_HELPER_CLASS, SETTINGS_SELECT_TRIGGER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useI18n } from '@/lib/i18n';
@@ -113,8 +113,6 @@ export const PlatformAccountPage: React.FC = () => {
   }, [settingsDirectory]);
   const sessionID = useSessionUIStore((store) => store.currentSessionId);
   const unsupported = runtime.isVSCode || isMobileSurfaceRuntime();
-  const contentId = React.useId();
-  const scrollRegion = React.useRef<HTMLElement>(null);
   const [state, setState] = React.useState<PlatformAccountState | null>(null);
   const [identity, setIdentity] = React.useState<PlatformIdentitySession | null>(null);
   const [profileRevision, setProfileRevision] = React.useState(0);
@@ -187,7 +185,6 @@ export const PlatformAccountPage: React.FC = () => {
   const membershipSummary = (actions: Parameters<React.ComponentProps<typeof PlatformAccountCommerce>['membershipSummary']>[0] | null) => signedIn ? <PlatformMembershipSummary account={signedIn} actions={actions} /> : null;
   const hasWallet = accountState?.productCreditWallet === true || Boolean(signedInIdentity && tab === 'wallet' && state === null);
   const visibleTab = tab === 'wallet' && !hasWallet ? 'billing' : tab;
-  React.useLayoutEffect(() => { scrollRegion.current?.scrollTo?.({ top: 0 }); }, [visibleTab]);
   const tabs: Array<{ id: typeof tab; label: string; icon: IconName }> = [
     { id: 'billing', label: t('platformAccount.billingTab'), icon: 'bank-card' },
     ...(hasWallet ? [{ id: 'wallet' as const, label: t('platformAccount.productWallet.tab'), icon: 'bank-card' as const }] : []),
@@ -232,88 +229,58 @@ export const PlatformAccountPage: React.FC = () => {
       <SelectContent>{accountState.accounts.map((account) => <SelectItem key={account.id} value={account.id}>{accountName(account)}</SelectItem>)}</SelectContent>
     </Select>
   );
-  const activeTab = tabs.find((item) => item.id === visibleTab);
-  const accountTitle = t('sessions.sidebar.footer.accountMenu.userCenter');
-  return <div className="@container/account flex h-full min-h-0 flex-col">
-    <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${signedInIdentity ? '@xl/account:flex-row' : ''}`}>
-      {signedInIdentity ? <aside aria-label={t('platformAccount.identity')} data-platform-account-sidebar className="max-h-[min(48dvh,15rem)] min-w-0 shrink-0 overflow-y-auto border-b border-border/60 bg-muted/35 @xl/account:max-h-none @xl/account:w-46 @xl/account:border-e @xl/account:border-b-0 @4xl/account:w-56">
-        <div className="flex min-h-9 items-center justify-between gap-2 ps-4 pe-12 @xl/account:min-h-14 @xl/account:px-5">
-          <span className="min-w-0 truncate typography-ui-label font-semibold" title={accountTitle}>{accountTitle}</span>
-          {accountPicker
+  return <PlatformAccountLayout tabs={tabs} visibleTab={visibleTab} setTab={setTab}
+    showSaveStatus={!!signedInIdentity && visibleTab === 'profile'}
+    sidebar={signedInIdentity ? {
+      identity: <PlatformAccountIdentity key={JSON.stringify([getRuntimeKey(), signedInIdentity.user.id])} user={signedInIdentity.user} revision={profileRevision} />,
+      account: accountPicker,
+      benefits: <PlatformAccountBenefits account={confirmedPayer} currentMembership={currentMembership} loading={busy && !signedIn} />,
+      refresh: accountPicker
             ? <Button size="icon" variant="ghost" className="size-8 shrink-0" disabled={busy} title={t('platformAccount.refreshAccount')} aria-label={t('platformAccount.refreshAccount')} onClick={refreshAccount}>
               <Icon name="refresh" className="size-4" />
             </Button>
-            : refreshAction}
-        </div>
-        <div className="grid grid-cols-2 gap-3 px-4 pb-2.5 @xl/account:grid-cols-1 @xl/account:gap-5 @xl/account:px-5 @xl/account:pb-6 @xl/account:pt-4">
-          <div className="min-w-0 space-y-1.5 @xl/account:space-y-5">
-            <PlatformAccountIdentity key={JSON.stringify([getRuntimeKey(), signedInIdentity.user.id])} user={signedInIdentity.user} revision={profileRevision} />
-            {accountPicker && <div className="min-w-0 space-y-0.5 @xl/account:space-y-1.5" data-settings-item="platform-account.account">
-              <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.account')}</p>
-              {accountPicker}
-            </div>}
-          </div>
-          <PlatformAccountBenefits account={confirmedPayer} currentMembership={currentMembership} loading={busy && !signedIn} />
-        </div>
-      </aside> : <div className="flex min-h-12 shrink-0 items-center border-b border-border/60 ps-4 pe-12 @2xl/account:ps-6">
-        <span className="min-w-0 truncate typography-ui-label font-semibold">{accountTitle}</span>
-      </div>}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {signedInIdentity && <nav aria-label={t('settings.page.platform-account.title')} className="grid shrink-0 grid-cols-3 gap-1 border-b border-border/60 px-3 py-1 @xl/account:py-1.5 @xl/account:ps-5 @xl/account:pe-12 @4xl/account:grid-flow-col @4xl/account:auto-cols-fr @4xl/account:grid-cols-none">
-          {tabs.map((item) => <Button key={item.id} type="button" variant="ghost" data-platform-account-tab={item.id} aria-controls={contentId} aria-current={visibleTab === item.id ? 'page' : undefined}
-            className={`h-auto min-h-9 min-w-0 gap-1.5 whitespace-normal px-1.5 text-center leading-tight @xl/account:min-h-10 @4xl/account:min-h-11 @4xl/account:px-2 ${visibleTab === item.id ? 'bg-interactive-selection text-interactive-selection-foreground hover:bg-interactive-selection' : 'text-muted-foreground'}`}
-            onClick={() => setTab(item.id)}>
-            <Icon name={item.icon} className="hidden size-4 shrink-0 @4xl/account:block" />
-            <span className="min-w-0 break-words">{item.label}</span>
-          </Button>)}
-        </nav>}
-        <SettingsPageLayout scrollRef={scrollRegion} outerClassName="min-h-0 min-w-0 flex-1" className="max-w-4xl px-4 py-4 @xl:px-6 @3xl:px-6 @3xl:py-5" title={signedInIdentity ? activeTab?.label : undefined}
-          showSaveStatus={!!signedInIdentity && visibleTab === 'profile'}>
-          <div id={contentId} className="min-w-0 space-y-5">
-            {!signedInIdentity && <SettingsSection title={t('platformAccount.identity')} divider={false}><SettingsFieldRow label={statusText} settingsItem="platform-account.login">{refreshAction}</SettingsFieldRow></SettingsSection>}
-            {signedInIdentity && !signedIn && visibleTab !== 'profile' && !error && <p role="status" className={SETTINGS_HELPER_CLASS}>{t(busy || state === null ? 'platformAccount.loading' : 'platformAccount.failed')}</p>}
-            {signedIn && !signedIn.accountId && visibleTab !== 'profile' && visibleTab !== 'billing' && <p role="status" className={SETTINGS_HELPER_CLASS}>{t('platformAccount.chooseAccount')}</p>}
-            {error && <p className="pb-4 text-[var(--status-error-text)]" role="alert">{t(error)}</p>}
-            {modelLockError && <p className={`pb-4 ${SETTINGS_HELPER_CLASS}`} role="alert">{t(modelLockError === 'platform_store_busy' ? 'platformAccount.modelLockBusy' : 'platformAccount.modelLockUnavailable')}</p>}
-            {!signedInIdentity && !unsupported && identity && identity.status !== 'unconfigured' && identity.status !== 'unsupported' && <SettingsSection title={t('platformAccount.authentication')} contentClassName="space-y-4">
-              <PlatformAccountAuth key={`${getRuntimeKey()}:${generation.current}`} onSignedIn={(next) => { setIdentity(next); void perform(readPlatformAccount); }} />
-            </SettingsSection>}
-            {signedInIdentity && visibleTab === 'profile' && <PlatformAccountProfile key={`${getRuntimeKey()}:${signedInIdentity.user.id}`} userId={signedInIdentity.user.id} onProfileUpdated={() => setProfileRevision((value) => value + 1)} />}
-            {signedInIdentity && visibleTab === 'profile' && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
-              <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.session', { time: new Date(signedInIdentity.expiresAt).toLocaleString(locale) })}</p>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => void signOut()}>{t('platformAccount.signOut')}</Button>
-            </div>}
-            {signedIn && (visibleTab === 'billing' || tab === 'orders' || visibleTab === 'wallet') && <>
-              {visibleTab === 'billing' && (!signedIn.accountId || unsupported) && membershipSummary(null)}
-              {!unsupported && signedIn.accountId && <PlatformAccountCommerce
-                key={`${getRuntimeKey()}:${signedIn.user.id}:${signedIn.accountId}`}
-                accountId={signedIn.accountId}
-                userId={signedIn.user.id}
-                view={tab === 'orders' ? 'orders' : visibleTab === 'wallet' ? 'wallet' : 'overview'}
-                payer={selectedAccountName ?? signedIn.accountId}
-                membershipSummary={membershipSummary}
-                hasActiveMembership={signedIn.credits.activeMembership ?? Boolean(currentMembership)}
-                currentMembership={currentMembership}
-                onAccountRefresh={() => void perform(readPlatformAccount)}
-                overviewFooter={<>
-                  <PlatformAccountUsageSummary accountId={signedIn.accountId} />
-                  <Button size="sm" variant="ghost" onClick={() => setTab('usage')}>{t('platformAccount.viewUsage')}</Button>
-                </>}
-              />}
-            </>}
-            {visibleTab === 'keys' && !unsupported && signedIn?.accountId && (
-              <PlatformAccountApiKeys key={JSON.stringify([getRuntimeKey(), signedIn.user.id, signedIn.accountId])} accountId={signedIn.accountId} onConfigured={refreshModelConfiguration} />
-            )}
-            {signedIn && visibleTab === 'usage' && <>
-              {!unsupported && signedIn.accountId && <PlatformAccountUsage
-                key={JSON.stringify([getRuntimeKey(), signedIn.user.id, signedIn.accountId])} accountId={signedIn.accountId} />}
-              {!unsupported && signedIn.accountId && <PlatformAccountUsageChart key={`activity:${JSON.stringify([getRuntimeKey(), signedIn.user.id, signedIn.accountId])}`} accountId={signedIn.accountId} />}
-              {!unsupported && (signedIn.modelService === 'available' || signedIn.modelRecoveryAvailable) && sessionID && <PlatformTaskStatus key={`${getRuntimeKey()}:${sessionID}:${signedIn.user.id}`} sessionID={sessionID} accounts={signedIn.accounts} />}
-              {!unsupported && signedIn.modelRecoveryAvailable && signedIn.accountId && <PlatformMediaHistory key={`${getRuntimeKey()}:${signedIn.user.id}:${signedIn.accountId}`} accounts={signedIn.accounts} />}
-            </>}
-          </div>
-        </SettingsPageLayout>
-      </div>
-    </div>
-  </div>;
+            : refreshAction,
+    } : undefined}>
+    {!signedInIdentity && <SettingsSection title={t('platformAccount.identity')} divider={false}><SettingsFieldRow label={statusText} settingsItem="platform-account.login">{refreshAction}</SettingsFieldRow></SettingsSection>}
+    {signedInIdentity && !signedIn && visibleTab !== 'profile' && !error && <p role="status" className={SETTINGS_HELPER_CLASS}>{t(busy || state === null ? 'platformAccount.loading' : 'platformAccount.failed')}</p>}
+    {signedIn && !signedIn.accountId && visibleTab !== 'profile' && visibleTab !== 'billing' && <p role="status" className={SETTINGS_HELPER_CLASS}>{t('platformAccount.chooseAccount')}</p>}
+    {error && <p className="pb-4 text-[var(--status-error-text)]" role="alert">{t(error)}</p>}
+    {modelLockError && <p className={`pb-4 ${SETTINGS_HELPER_CLASS}`} role="alert">{t(modelLockError === 'platform_store_busy' ? 'platformAccount.modelLockBusy' : 'platformAccount.modelLockUnavailable')}</p>}
+    {!signedInIdentity && !unsupported && identity && identity.status !== 'unconfigured' && identity.status !== 'unsupported' && <SettingsSection title={t('platformAccount.authentication')} contentClassName="space-y-4">
+      <PlatformAccountAuth key={`${getRuntimeKey()}:${generation.current}`} onSignedIn={(next) => { setIdentity(next); void perform(readPlatformAccount); }} />
+    </SettingsSection>}
+    {signedInIdentity && visibleTab === 'profile' && <PlatformAccountProfile key={`${getRuntimeKey()}:${signedInIdentity.user.id}`} userId={signedInIdentity.user.id} refreshRevision={profileRevision} />}
+    {signedInIdentity && visibleTab === 'profile' && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
+      <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.session', { time: new Date(signedInIdentity.expiresAt).toLocaleString(locale) })}</p>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => void signOut()}>{t('platformAccount.signOut')}</Button>
+    </div>}
+    {signedIn && (visibleTab === 'billing' || tab === 'orders' || visibleTab === 'wallet') && <>
+      {visibleTab === 'billing' && (!signedIn.accountId || unsupported) && membershipSummary(null)}
+      {!unsupported && signedIn.accountId && <PlatformAccountCommerce
+        key={`${getRuntimeKey()}:${signedIn.user.id}:${signedIn.accountId}`}
+        accountId={signedIn.accountId}
+        userId={signedIn.user.id}
+        view={tab === 'orders' ? 'orders' : visibleTab === 'wallet' ? 'wallet' : 'overview'}
+        payer={selectedAccountName ?? signedIn.accountId}
+        membershipSummary={membershipSummary}
+        hasActiveMembership={signedIn.credits.activeMembership ?? Boolean(currentMembership)}
+        currentMembership={currentMembership}
+        onAccountRefresh={() => void perform(readPlatformAccount)}
+        overviewFooter={<>
+          <PlatformAccountUsageSummary accountId={signedIn.accountId} />
+          <Button size="sm" variant="ghost" onClick={() => setTab('usage')}>{t('platformAccount.viewUsage')}</Button>
+        </>}
+      />}
+    </>}
+    {visibleTab === 'keys' && !unsupported && signedIn?.accountId && (
+      <PlatformAccountApiKeys key={JSON.stringify([getRuntimeKey(), signedIn.user.id, signedIn.accountId])} accountId={signedIn.accountId} onConfigured={refreshModelConfiguration} />
+    )}
+    {signedIn && visibleTab === 'usage' && <>
+      {!unsupported && signedIn.accountId && <PlatformAccountUsage
+        key={JSON.stringify([getRuntimeKey(), signedIn.user.id, signedIn.accountId])} accountId={signedIn.accountId} />}
+      {!unsupported && signedIn.accountId && <PlatformAccountUsageChart key={`activity:${JSON.stringify([getRuntimeKey(), signedIn.user.id, signedIn.accountId])}`} accountId={signedIn.accountId} />}
+      {!unsupported && (signedIn.modelService === 'available' || signedIn.modelRecoveryAvailable) && sessionID && <PlatformTaskStatus key={`${getRuntimeKey()}:${sessionID}:${signedIn.user.id}`} sessionID={sessionID} accounts={signedIn.accounts} />}
+      {!unsupported && signedIn.modelRecoveryAvailable && signedIn.accountId && <PlatformMediaHistory key={`${getRuntimeKey()}:${signedIn.user.id}:${signedIn.accountId}`} accounts={signedIn.accounts} />}
+    </>}
+  </PlatformAccountLayout>;
 };

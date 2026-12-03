@@ -1,4 +1,5 @@
 import React from 'react';
+import { AccountBenefitsSummary, AccountBalanceCard } from './AccountSummaryCards';
 import { Button } from '@/components/ui/button';
 import { SettingsSection, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
@@ -31,24 +32,9 @@ export const PlatformAccountBenefits: React.FC<{
   const showPlanStatus = Boolean(planName && !active);
   const date = expiry && (account?.productCreditWallet ? formatProductBillingDate(expiry, locale) : new Date(expiry).toLocaleDateString(locale));
 
-  return <dl data-platform-account-summary aria-busy={loading} className="min-w-0 space-y-1.5 border-s border-border/60 ps-3 @xl/account:space-y-5 @xl/account:border-s-0 @xl/account:border-t @xl/account:ps-0 @xl/account:pt-5">
-    <div className="min-w-0 space-y-1">
-      <dt className={SETTINGS_HELPER_CLASS}>{t('platformAccount.remainingPoints')}</dt>
-      <dd className="wrap-anywhere text-xl leading-none font-semibold tracking-tight tabular-nums @xl/account:text-2xl">
-        {account ? formatPlatformPoints(account.credits.available) : '—'}
-      </dd>
-    </div>
-    <div className="min-w-0 space-y-1">
-      <dt className={SETTINGS_HELPER_CLASS}>{t('platformAccount.sidebar.membership')}</dt>
-      <dd className="wrap-anywhere typography-ui-label font-medium" dir="auto">
-        {account ? planName || status : '—'}
-      </dd>
-      {(date || showPlanStatus) && <dd className={SETTINGS_HELPER_CLASS}>
-        {showPlanStatus && <span className="block">{status}</span>}
-        {date && <time dateTime={expiry}>{t('platformAccount.paidThrough', { date })}</time>}
-      </dd>}
-    </div>
-  </dl>;
+  return <AccountBenefitsSummary points={account ? formatPlatformPoints(account.credits.available) : '—'}
+    membership={account ? planName || status : '—'} status={showPlanStatus ? status : undefined}
+    expiry={expiry} date={date} loading={loading} />;
 };
 
 export const PlatformMembershipSummary: React.FC<{
@@ -95,11 +81,9 @@ export const PlatformMembershipSummary: React.FC<{
     </div>
     {showPoints && <>
     <dl className={`grid gap-3 ${availableBatches === undefined ? 'grid-cols-1' : account.productCreditWallet ? 'grid-cols-2 @xl:grid-cols-3' : 'grid-cols-2 @3xl:grid-cols-4'}`} aria-label={t('platformAccount.remainingPoints')}>
-      <div className={`oc-tile flex min-h-24 min-w-0 flex-col rounded-lg p-4 ${account.productCreditWallet && availableBatches !== undefined ? 'col-span-2 @xl:col-span-1' : ''}`}>
-        <dt className="typography-ui-label text-muted-foreground">{t('platformAccount.remainingPoints')}</dt>
-        <dd dir="auto" className="mt-1 break-words text-3xl font-semibold tracking-tight tabular-nums">{formatPlatformPoints(account.credits.available)}</dd>
-        <dd className={`mt-auto pt-2 ${SETTINGS_HELPER_CLASS}`}>{t(account.productCreditWallet ? 'platformAccount.productWallet.pointsUseOrder' : 'platformAccount.pointsUseOrder')}</dd>
-      </div>
+      <AccountBalanceCard label={t('platformAccount.remainingPoints')} value={formatPlatformPoints(account.credits.available)}
+        wide={account.productCreditWallet && availableBatches !== undefined}
+        detail={t(account.productCreditWallet ? 'platformAccount.productWallet.pointsUseOrder' : 'platformAccount.pointsUseOrder')} />
       {availableBatches !== undefined && kinds.map((kind) => {
         const relevantBatches = hasRetainedPacks && kind === 'addon' ? ownedBatches ?? [] : availableBatches;
         const batches = relevantBatches.filter((batch) => batch.kind === kind);

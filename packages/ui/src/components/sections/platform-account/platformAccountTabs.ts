@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-type PlatformAccountTab = 'profile' | 'billing' | 'wallet' | 'usage' | 'orders' | 'keys';
+export type PlatformAccountTab = 'profile' | 'billing' | 'wallet' | 'usage' | 'orders' | 'keys';
 
 export const usePlatformAccountTabStore = create<{
   tab: PlatformAccountTab;

@@ -19,7 +19,7 @@ import { prepareAttachmentDelivery } from '../opencode/attachment-delivery.js';
 import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
-import { isPlatformServiceEnabled } from '../platform-account/service-mode.js';
+import { isDeviceAccountEnabled, isPlatformServiceEnabled } from '../platform-account/service-mode.js';
 import { attachmentHint } from '../routing/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
@@ -63,8 +63,11 @@ const sessionSelectionSchema = z.object({
   agent: z.string().min(1).nullish(),
 });
 
-const isRetiredProvider = (id) => !isPlatformServiceEnabled()
-  && (id === 'unihub' || id === 'llmrouter' || id?.startsWith('superwagie-account-'));
+const isRetiredProvider = (id) => {
+  if (isPlatformServiceEnabled()) return false;
+  if (isDeviceAccountEnabled()) return id === 'unihub';
+  return id === 'superwagie' || id === 'unihub' || id === 'llmrouter' || id?.startsWith('superwagie-account-');
+};
 
 const getQueuedSendRetryDelayMs = (failures) =>
   Math.min(RETRY_BASE_DELAY_MS * 2 ** Math.max(failures - 1, 0), RETRY_MAX_DELAY_MS);

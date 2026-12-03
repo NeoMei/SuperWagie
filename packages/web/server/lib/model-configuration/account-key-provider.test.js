@@ -754,4 +754,32 @@ describe('account key native provider', () => {
     const rows = await helper.planTests({ ...input, assertCurrent });
     expect(rows.every((row) => row.status === 'skipped' && row.errorCode === 'model_configuration_account_provider_unavailable')).toBe(true);
   });
+
+  it('supports dedicated superwagie provider updates and recovers from cold-boot ModelNotFoundError during probe', async () => {
+    const { helper, client, state, assertCurrent } = await preparedFixture();
+    const dedicated = { ...input, providerId: 'superwagie', assertCurrent };
+    await helper.configure(dedicated);
+    await helper.configure({
+      ...dedicated,
+      apiKey: 'sk-rotated-superwagie-key',
+      models: [{ id: 'qwen3.7-plus', name: 'qwen3.7-plus' }],
+      modelId: 'qwen3.7-plus',
+    });
+    let attempts = 0;
+    client.experimental.generate.text = async () => {
+      attempts += 1;
+      if (attempts === 1) throw { _tag: 'ModelNotFoundError', providerID: 'superwagie', modelID: 'qwen3.7-plus', message: 'Model not found' };
+      return { text: 'OK' };
+    };
+    const verified = await helper.probe({
+      ...dedicated,
+      apiKey: 'sk-rotated-superwagie-key',
+      models: [{ id: 'qwen3.7-plus', name: 'qwen3.7-plus' }],
+      modelId: 'qwen3.7-plus',
+    });
+    expect(verified.status).toBe('verified');
+    expect(attempts).toBe(2);
+    expect(state.config?.models['qwen3.7-plus']?.name).toBe('qwen3.7-plus');
+    expect(state.credentials.superwagie?.key).toBe('sk-rotated-superwagie-key');
+  });
 });

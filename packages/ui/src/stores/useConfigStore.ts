@@ -1,4 +1,4 @@
-import { isRetiredPlatformProvider } from '@/lib/platformAccount';
+import { isRetiredPlatformProvider, usesIncludedModelAllowance } from '@/lib/platformAccount';
 import { create } from "zustand";
 import { listModelVariantIds, modelVariantNames } from "@/lib/modelVariants";
 import { AUTO_MODEL_ID, AUTO_PROVIDER_ID, isAutoModel } from '@/lib/routing/autoModel';
@@ -287,6 +287,9 @@ const resolveProviderModelSelection = ({
     allowFallback: boolean;
     fallbackPrefs: FallbackModelPrefs;
 }): ProviderModelSelection => {
+    if (usesIncludedModelAllowance()) {
+        return allowFallback ? resolveFallbackModel(providers, fallbackPrefs.hiddenModels) : null;
+    }
     const resolveVariant = (providerId: string, modelId: string, variant?: string): string | undefined => {
         if (!variant) {
             return undefined;
@@ -451,6 +454,14 @@ const resolveDefaultAgentModelSelection = ({
     }
     if (!selectedAgentName && !resolvedAgent) {
         resolvedAgent = primaryAgents.find((agent) => agent.name === "build") || primaryAgents[0] || agents[0];
+    }
+    if (usesIncludedModelAllowance()) {
+        const fallback = allowFallback ? resolveFallbackModel(providers, fallbackPrefs.hiddenModels) : null;
+        return {
+            agentName: resolvedAgent?.name ?? selectedAgentName ?? projectDefaultAgent ?? settingsDefaultAgent,
+            providerId: allowFallback ? fallback?.providerId ?? '' : undefined,
+            modelId: allowFallback ? fallback?.modelId ?? '' : undefined,
+        };
     }
     // --- Model cascade ---
     let providerId: string | undefined;
@@ -1493,6 +1504,7 @@ const resolveSelectionWithManualGuard = ({
     resolvedModelId: string | undefined;
     resolvedVariant: string | undefined;
 }) => {
+    const included = usesIncludedModelAllowance();
     const manualAgentName = currentAgentName;
     const manualModelValid = !!currentProviderId
         && !!currentModelId
@@ -1500,15 +1512,15 @@ const resolveSelectionWithManualGuard = ({
     const preserveAgent = selectionSource === "manual" || agentSelectionSource === "manual";
     // Picking an unpinned agent does not turn an automatic model into a user
     // choice. Only its explicit pin or a manual model choice protects the pair.
-    const preserveModel = selectionSource === "manual" || (agentSelectionSource === "manual"
-        && currentAgentModel?.providerID === currentProviderId && currentAgentModel.id === currentModelId);
+    const preserveModel = !included && (selectionSource === "manual" || (agentSelectionSource === "manual"
+        && currentAgentModel?.providerID === currentProviderId && currentAgentModel.id === currentModelId));
 
     return {
         agentName: preserveAgent ? (manualAgentName ?? resolvedAgentName) : resolvedAgentName,
         providerId: preserveModel && manualModelValid ? currentProviderId : resolvedProviderId,
         modelId: preserveModel && manualModelValid ? currentModelId : resolvedModelId,
         variant: preserveModel && manualModelValid ? currentVariant : resolvedVariant,
-        selectionSource: selectionSource === "manual" ? "manual" as const : "auto" as const,
+        selectionSource: !included && selectionSource === "manual" ? "manual" as const : "auto" as const,
     };
 };
 

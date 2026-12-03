@@ -1,25 +1,47 @@
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import express from 'express';
+import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDeviceAccountRuntime } from './device-runtime.js';
+import { registerDeviceAccountRoutes } from './device-routes.js';
 import { isDeviceAccountEnabled } from './service-mode.js';
 
 const owner = { type: 'client', token: 'fixture-device-owner' };
 const other = { type: 'client', token: 'fixture-device-other' };
-const env = { OPENCHAMBER_UNIHUB_API_URL: 'http://127.0.0.1:8080' };
+const env = {
+  OPENCHAMBER_UNIHUB_API_URL: 'http://127.0.0.1:8080',
+  OPENCHAMBER_UNIHUB_APP_ID: '12345678-1234-4567-89ab-123456789abc',
+};
+const loginInput = { username: 'alice', password: 'fixture-password' };
+const registrationInput = {
+  username: 'alice', password: 'Correct Horse 7!', email: 'alice@example.test',
+  displayName: 'Alice', idempotencyKey: 'registration-request-1',
+};
+const accountRequired = (authorizationId) => ({
+  status: 'account_required', authorizationId,
+  user: { id: 'actor', name: 'User', email: '' },
+  accounts: [
+    { id: 'personal', name: 'Personal', kind: 'personal' },
+    { id: 'enterprise', name: 'Enterprise', kind: 'enterprise' },
+  ],
+});
 
 describe('UniHub device runtime', () => {
-  let dataDir, clock, revoked, calls, authority, runtime, grant, session, finishToken;
+  let dataDir, clock, revoked, calls, nativeCalls, nativeHandler, authority, runtime, grant, session, finishToken;
+  const avatar = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   beforeEach(async () => {
     dataDir = await mkdtemp(path.join(os.tmpdir(), 'unihub-account-test-'));
     clock = Date.now();
     revoked = false;
     finishToken = null;
     calls = [];
+    nativeCalls = [];
     const expiresAt = new Date(clock + 900000).toISOString();
     grant = { accessToken: 'fixture-device-issued-token', expiresAt };
     session = { user: { id: 'actor', name: 'User', email: '' }, accountId: 'payer', expiresAt };
+    nativeHandler = async () => Response.json({ status: 'issued', ...grant });
     authority = async (url, init) => {
       calls.push(url.pathname);
       if (url.pathname.endsWith('/start')) return Response.json({
@@ -30,9 +52,30 @@ describe('UniHub device runtime', () => {
         if (finishToken) await finishToken;
         return Response.json(grant);
       }
+      if (url.pathname.includes('/native/')) {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, search: url.search, body, authorization: init.headers.Authorization });
+        return nativeHandler(url.pathname, body);
+      }
       expect(init.headers.Authorization).toBe('Bearer ' + grant.accessToken);
       if (revoked) return Response.json({ error: 'login_required' }, { status: 401 });
       if (url.pathname.endsWith('/logout')) { revoked = true; return new Response(null, { status: 204 }); }
+      if (url.pathname.endsWith('/profile/avatar') && init.method === 'GET') {
+        expect(init.headers.Accept).toBe('image/png,image/jpeg');
+        return new Response(avatar, { headers: { 'Content-Type': 'image/png' } });
+      }
+      if (url.pathname.endsWith('/profile/avatar') && init.method === 'PUT') {
+        const body = JSON.parse(init.body);
+        expect(body).toEqual({ contentType: 'image/png', dataBase64: avatar.toString('base64') });
+        return Response.json({ ...session.user, username: 'user', displayName: session.user.name, avatarAvailable: true, version: '2' });
+      }
+      if (url.pathname.endsWith('/profile')) {
+        if (init.method === 'PATCH') {
+          expect(JSON.parse(init.body)).toEqual({ displayName: 'Shared name' });
+          session.user.name = 'Shared name';
+        }
+        return Response.json({ ...session.user, username: 'user', displayName: session.user.name, avatarAvailable: false, version: '2' });
+      }
       return Response.json(session);
     };
     runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
@@ -56,9 +99,12 @@ describe('UniHub device runtime', () => {
     clock += 1500;
     const [first, second] = await Promise.all([runtime.poll(owner), runtime.poll(owner)]);
     expect(first).toEqual(second);
-    expect(first).toEqual({ status: 'signed-in', deviceAccount: true, user: session.user, expiresAt: session.expiresAt });
+    expect(first).toEqual({
+      status: 'signed-in', deviceAccount: true, user: session.user, expiresAt: session.expiresAt,
+      accessTier: 'paid', usageMode: 'paid',
+    });
     expect(calls.filter(route => route.endsWith('/token'))).toHaveLength(1);
-    expect(runtime.actor(owner).billingAccountId).toBe('payer');
+    expect(runtime.actor(owner)).toMatchObject({ billingAccountId: 'payer', accessTier: 'paid', usageMode: 'paid' });
     const directory = path.join(dataDir, 'credentials', 'unihub-device');
     for (const filename of await readdir(directory)) {
       expect((await readFile(path.join(directory, filename))).includes(Buffer.from(grant.accessToken))).toBe(false);
@@ -82,5 +128,450 @@ describe('UniHub device runtime', () => {
     release();
     await expect(pending).rejects.toMatchObject({ code: 'platform_login_expired' });
     expect((await runtime.identitySession(owner)).status).toBe('signed-out');
+  });
+  it('reads and edits the shared profile and avatar for only the signed-in runtime', async () => {
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: (...args) => authority(...args) });
+    await expect(runtime.profile.read(owner)).rejects.toMatchObject({ status: 401 });
+    await runtime.begin(owner, 'login');
+    clock += 1500;
+    await runtime.poll(owner);
+    expect(await runtime.profile.read(owner)).toMatchObject({ id: 'actor', username: 'user', displayName: 'User', avatarAvailable: false });
+    expect(await runtime.profile.update(owner, { displayName: 'Shared name' })).toMatchObject({ displayName: 'Shared name', email: '' });
+    await expect(runtime.profile.update(owner, { displayName: 'name', email: 'someone@example.test' })).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(await runtime.profile.updateAvatar(owner, { contentType: 'image/png', dataBase64: avatar.toString('base64') })).toMatchObject({ avatarAvailable: true });
+    expect(await runtime.profile.avatar(owner)).toEqual({ contentType: 'image/png', bytes: avatar });
+    expect((await runtime.identitySession(owner)).user.name).toBe('Shared name');
+    await expect(runtime.profile.read(other)).rejects.toMatchObject({ status: 401 });
+    await runtime.logout(owner);
+    await expect(runtime.profile.read(owner)).rejects.toMatchObject({ status: 401 });
+    await expect(runtime.profile.read({ type: 'client', token: 'broken' })).rejects.toMatchObject({ status: 401 });
+    await expect(runtime.profile.update(other, { displayName: 'Rejected' })).rejects.toMatchObject({ status: 401 });
+  });
+  it('bounds avatar downloads and rejects non-image responses', async () => {
+    await runtime.begin(owner, 'login');
+    clock += 1500;
+    await runtime.poll(owner);
+    const previous = authority;
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: (...args) => authority(...args) });
+    authority = async (url, init) => url.pathname.endsWith('/profile/avatar')
+      ? new Response('<svg></svg>', { headers: { 'Content-Type': 'image/svg+xml' } })
+      : previous(url, init);
+    await expect(runtime.profile.avatar(owner)).rejects.toMatchObject({ code: 'platform_response_invalid', status: 502 });
+    authority = async (url, init) => url.pathname.endsWith('/profile/avatar')
+      ? new Response(new Uint8Array(512 * 1024 + 1), { headers: { 'Content-Type': 'image/png' } })
+      : previous(url, init);
+    await expect(runtime.profile.avatar(owner)).rejects.toMatchObject({ code: 'platform_response_invalid', status: 502 });
+    authority = async (url, init) => url.pathname.endsWith('/profile/avatar')
+      ? new Response(null, { status: 204 }) : previous(url, init);
+    await expect(runtime.profile.avatar(owner)).rejects.toMatchObject({ code: 'platform_response_invalid', status: 502 });
+  });
+  it('does not accept a profile mutation after the device is signed out mid-request', async () => {
+    await runtime.begin(owner, 'login');
+    clock += 1500;
+    await runtime.poll(owner);
+    let release, started;
+    const writeStarted = new Promise(resolve => { started = resolve; });
+    const previous = authority;
+    const pendingResponse = new Promise(resolve => { release = resolve; });
+    authority = async (url, init) => url.pathname.endsWith('/profile') && init.method === 'PATCH'
+      ? (started(), await pendingResponse) : previous(url, init);
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: (...args) => authority(...args) });
+    const write = runtime.profile.update(owner, { displayName: 'Race' });
+    await writeStarted;
+    await runtime.logout(owner);
+    release(Response.json({ id: 'actor', username: 'user', displayName: 'Race', email: '', avatarAvailable: false, version: '2' }));
+    await expect(write).rejects.toMatchObject({ code: 'platform_session_changed', status: 409 });
+  });
+  it('forwards API keys and usage only over the authenticated device grant', async () => {
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: (...args) => authority(...args) });
+    await runtime.begin(owner, 'login');
+    clock += 1500;
+    await runtime.poll(owner);
+    const key = { id: 'key', accountId: 'payer', appId: 'fixture-app', name: 'Dev', keyPrefix: 'uh_live_prefix', status: 'active', createdAt: new Date(clock).toISOString() };
+    const previous = authority;
+    authority = async (url, init) => {
+      if (url.pathname.endsWith('/keys') && init.method === 'GET') return Response.json({ keys: [key] });
+      if (url.pathname.endsWith('/keys') && init.method === 'POST') return Response.json({ key, plaintextKey: 'once-only' });
+      if (url.pathname.endsWith('/keys/rotate-id/rotate')) return Response.json({ key, plaintextKey: 'rotated-once' });
+      if (url.pathname.endsWith('/keys/delete-id') && init.method === 'DELETE') return new Response(null, { status: 204 });
+      if (url.pathname.endsWith('/activity')) return Response.json({ summary: { calls: 1, settled: 1 }, entries: [{ requestId: 'request' }] });
+      return previous(url, init);
+    };
+    expect((await runtime.commerce(owner, 'keys', 'GET')).body.keys[0]).toEqual(key);
+    expect((await runtime.commerce(owner, 'keys', 'POST', { name: 'Dev' })).body.plaintextKey).toBe('once-only');
+    expect((await runtime.commerce(owner, 'keys/rotate-id/rotate', 'POST', {})).body.plaintextKey).toBe('rotated-once');
+    expect((await runtime.commerce(owner, 'keys/delete-id', 'DELETE', {})).status).toBe(204);
+    expect((await runtime.commerce(owner, 'activity', 'GET')).body.entries[0].requestId).toBe('request');
+    await runtime.logout(owner);
+    await expect(runtime.commerce(owner, 'keys', 'GET')).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('exposes free enterprise included access to identity and model admission', async () => {
+    session = { ...session, accessTier: 'free', usageMode: 'included' };
+    await runtime.begin(owner, 'login');
+    clock += 2000;
+
+    expect(await runtime.poll(owner)).toMatchObject({ accessTier: 'free', usageMode: 'included' });
+    expect(await runtime.identitySession(owner)).toMatchObject({ accessTier: 'free', usageMode: 'included' });
+    expect(runtime.actor(owner)).toMatchObject({ accessTier: 'free', usageMode: 'included' });
+  });
+
+  it('signs in a single-account user through native password JSON without exposing the grant', async () => {
+    const result = await runtime.passwordLogin(owner, loginInput);
+
+    expect(result).toEqual({
+      status: 'signed-in', deviceAccount: true, user: session.user, expiresAt: session.expiresAt,
+      accessTier: 'paid', usageMode: 'paid',
+    });
+    expect(result).not.toHaveProperty('accessToken');
+    expect(nativeCalls).toEqual([{
+      path: '/api/device/native/login', search: '', authorization: undefined,
+      body: { appId: env.OPENCHAMBER_UNIHUB_APP_ID, ...loginInput },
+    }]);
+    const restored = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+    expect((await restored.identitySession(owner)).status).toBe('signed-in');
+    expect((await restored.identitySession(other)).status).toBe('signed-out');
+    const directory = path.join(dataDir, 'credentials', 'unihub-device');
+    for (const filename of await readdir(directory)) {
+      expect((await readFile(path.join(directory, filename))).includes(Buffer.from(grant.accessToken))).toBe(false);
+    }
+  });
+
+  it('returns account selection without signing in and authorizes only the initiating identity', async () => {
+    nativeHandler = async (pathname) => Response.json(pathname.endsWith('/login')
+      ? accountRequired('authorization-account') : { status: 'issued', ...grant });
+
+    const challenge = await runtime.passwordLogin(owner, loginInput);
+    expect(challenge).toEqual(accountRequired('authorization-account'));
+    expect((await runtime.identitySession(owner)).status).toBe('signed-out');
+    expect(calls.filter(route => route.endsWith('/session'))).toHaveLength(0);
+    await expect(runtime.authorize(other, {
+      authorizationId: challenge.authorizationId, accountId: 'enterprise', shareProfile: true,
+    })).rejects.toMatchObject({ code: 'platform_login_expired', status: 400 });
+
+    expect(await runtime.authorize(owner, {
+      authorizationId: challenge.authorizationId, accountId: 'enterprise', shareProfile: true,
+    })).toMatchObject({ status: 'signed-in', deviceAccount: true });
+    expect(nativeCalls[1]).toMatchObject({
+      path: '/api/device/native/authorize', search: '', authorization: undefined,
+      body: {
+        appId: env.OPENCHAMBER_UNIHUB_APP_ID, authorizationId: 'authorization-account',
+        accountId: 'enterprise', shareProfile: true,
+      },
+    });
+  });
+
+  it('continues MFA into account selection and then verifies the issued session', async () => {
+    nativeHandler = async (pathname) => {
+      if (pathname.endsWith('/login')) return Response.json({
+        status: 'mfa_required', authorizationId: 'authorization-mfa', factors: ['Totp', 'BackupCode'],
+      });
+      if (pathname.endsWith('/mfa')) return Response.json(accountRequired('authorization-after-mfa'));
+      return Response.json({ status: 'issued', ...grant });
+    };
+
+    expect(await runtime.passwordLogin(owner, loginInput)).toEqual({
+      status: 'mfa_required', authorizationId: 'authorization-mfa', factors: ['Totp', 'BackupCode'],
+    });
+    expect((await runtime.identitySession(owner)).status).toBe('signed-out');
+    expect(await runtime.completeMfa(owner, {
+      authorizationId: 'authorization-mfa', factor: 'Totp', code: '123456',
+    })).toEqual(accountRequired('authorization-after-mfa'));
+    await expect(runtime.completeMfa(owner, {
+      authorizationId: 'authorization-mfa', factor: 'Totp', code: '123456',
+    })).rejects.toMatchObject({ code: 'platform_login_expired' });
+    expect(await runtime.authorize(owner, {
+      authorizationId: 'authorization-after-mfa', accountId: 'personal', shareProfile: false,
+    })).toMatchObject({ status: 'signed-in' });
+    expect(nativeCalls[1].body).toEqual({
+      appId: env.OPENCHAMBER_UNIHUB_APP_ID, authorizationId: 'authorization-mfa', factor: 'Totp', code: '123456',
+    });
+  });
+
+  it('registers through native JSON and validates registration input and responses', async () => {
+    nativeHandler = async () => Response.json({
+      registrationId: 'registration-1', status: 'CREATED', loginRequired: true,
+    });
+    expect(await runtime.register(owner, registrationInput)).toEqual({
+      registrationId: 'registration-1', status: 'CREATED', loginRequired: true,
+    });
+    expect(nativeCalls[0]).toMatchObject({
+      path: '/api/device/native/register', search: '', authorization: undefined,
+      body: { appId: env.OPENCHAMBER_UNIHUB_APP_ID, ...registrationInput },
+    });
+    expect(await runtime.register(owner, { ...registrationInput, password: undefined })).toEqual({
+      registrationId: 'registration-1', status: 'CREATED', loginRequired: true,
+    });
+    expect(nativeCalls[1].body.password).toBeUndefined();
+    expect((await runtime.identitySession(owner)).status).toBe('signed-out');
+    await expect(runtime.register(owner, { ...registrationInput, password: 'short' }))
+      .rejects.toMatchObject({ code: 'invalid_password', status: 400, passwordIssues: ['too_short'] });
+    nativeHandler = async () => Response.json({ registrationId: 'broken', status: 'CREATED', loginRequired: 'yes' });
+    await expect(runtime.register(owner, registrationInput))
+      .rejects.toMatchObject({ code: 'platform_response_invalid', status: 502 });
+  });
+
+  it('forwards native password issues and rate-limit retry metadata', async () => {
+    nativeHandler = async () => Response.json({ error: 'invalid_password', password_issues: ['too_short'] }, { status: 422 });
+    await expect(runtime.register(owner, registrationInput))
+      .rejects.toMatchObject({ code: 'invalid_password', status: 422, passwordIssues: ['too_short'] });
+    nativeHandler = async () => Response.json({ error: 'rate_limited', retry_after: 45 }, { status: 429 });
+    await expect(runtime.passwordLogin(owner, loginInput))
+      .rejects.toMatchObject({ code: 'rate_limited', status: 429, retryAfter: 45 });
+  });
+
+  it('rejects malformed native login input and issued responses without creating a session', async () => {
+    await expect(runtime.passwordLogin(owner, { ...loginInput, username: 'INVALID USER' }))
+      .rejects.toMatchObject({ code: 'invalid_request', status: 400 });
+    expect(nativeCalls).toHaveLength(0);
+    nativeHandler = async () => Response.json({ status: 'issued', accessToken: 'private-token', expiresAt: 'tomorrow' });
+    await expect(runtime.passwordLogin(owner, loginInput))
+      .rejects.toMatchObject({ code: 'platform_response_invalid', status: 502 });
+    expect((await runtime.identitySession(owner)).status).toBe('signed-out');
+  });
+
+  it('invalidates old native authorization IDs after replacement, expiry and logout', async () => {
+    nativeHandler = async (pathname, body) => Response.json(pathname.endsWith('/login')
+      ? accountRequired('authorization-' + body.username + '-' + nativeCalls.filter(call => call.path.endsWith('/login')).length)
+      : { status: 'issued', ...grant });
+    const first = await runtime.passwordLogin(owner, loginInput);
+    const replacement = await runtime.passwordLogin(owner, loginInput);
+    await expect(runtime.authorize(owner, {
+      authorizationId: first.authorizationId, accountId: 'personal', shareProfile: false,
+    })).rejects.toMatchObject({ code: 'platform_login_expired' });
+
+    clock += 300001;
+    await expect(runtime.authorize(owner, {
+      authorizationId: replacement.authorizationId, accountId: 'personal', shareProfile: false,
+    })).rejects.toMatchObject({ code: 'platform_login_expired' });
+    const afterExpiry = await runtime.passwordLogin(owner, loginInput);
+    await runtime.logout(owner);
+    await expect(runtime.authorize(owner, {
+      authorizationId: afterExpiry.authorizationId, accountId: 'personal', shareProfile: false,
+    })).rejects.toMatchObject({ code: 'platform_login_expired' });
+    expect(nativeCalls.filter(call => call.path.endsWith('/authorize'))).toHaveLength(0);
+  });
+
+  it('does not adopt an in-flight native grant after a replacement login', async () => {
+    let release, started;
+    const authorizationStarted = new Promise(resolve => { started = resolve; });
+    const pendingAuthorization = new Promise(resolve => { release = resolve; });
+    nativeHandler = async (pathname) => {
+      if (pathname.endsWith('/login')) return Response.json(accountRequired('authorization-old'));
+      started();
+      return pendingAuthorization;
+    };
+    await runtime.passwordLogin(owner, loginInput);
+    const oldLogin = runtime.authorize(owner, {
+      authorizationId: 'authorization-old', accountId: 'personal', shareProfile: false,
+    });
+    await authorizationStarted;
+
+    grant = { accessToken: 'fixture-replacement-token', expiresAt: grant.expiresAt };
+    nativeHandler = async () => Response.json({ status: 'issued', ...grant });
+    expect(await runtime.passwordLogin(owner, loginInput)).toMatchObject({ status: 'signed-in' });
+    const replacementAuth = runtime.actor(owner).authSession;
+    release(Response.json({ status: 'issued', accessToken: 'fixture-old-token', expiresAt: grant.expiresAt }));
+    await expect(oldLogin).rejects.toMatchObject({ code: 'platform_login_expired', status: 400 });
+    expect(runtime.actor(owner).authSession).toBe(replacementAuth);
+    expect(calls.filter(route => route.endsWith('/session'))).toHaveLength(1);
+    clock += 61000;
+    revoked = true;
+    await expect(runtime.refreshSession(owner)).rejects.toMatchObject({ code: 'platform_session_expired', status: 401 });
+    expect((await runtime.identitySession(owner)).status).toBe('signed-out');
+  });
+
+  it('keeps native login ownership through session verification', async () => {
+    const originalAuthority = authority;
+    let sessionStarted;
+    let releaseSession;
+    const started = new Promise(resolve => { sessionStarted = resolve; });
+    const delayed = new Promise(resolve => { releaseSession = resolve; });
+    authority = async (url, init) => {
+      if (url.pathname.endsWith('/session')) {
+        sessionStarted();
+        await delayed;
+        return Response.json(session);
+      }
+      return originalAuthority(url, init);
+    };
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+    const firstLogin = runtime.passwordLogin(owner, loginInput);
+    await started;
+    nativeHandler = async pathname => Response.json(pathname.endsWith('/login')
+      ? accountRequired('authorization-replacement') : { status: 'issued', ...grant });
+    expect(await runtime.passwordLogin(owner, loginInput)).toEqual(accountRequired('authorization-replacement'));
+    releaseSession();
+    await expect(firstLogin).rejects.toMatchObject({ code: 'platform_login_expired', status: 400 });
+    expect((await runtime.identitySession(owner)).status).toBe('signed-out');
+  });
+
+  it('maps native auth routes and returns HTTP 202 for uncertain registration', async () => {
+    nativeHandler = async (pathname) => {
+      if (pathname.endsWith('/login')) return Response.json({
+        status: 'mfa_required', authorizationId: 'route-mfa', factors: ['BackupCode'],
+      });
+      if (pathname.endsWith('/mfa')) return Response.json(accountRequired('route-account'));
+      if (pathname.endsWith('/authorize')) return Response.json({ status: 'issued', ...grant });
+      return Response.json({
+        registrationId: 'registration-unknown', status: 'UNKNOWN', loginRequired: false, retryAfter: 2,
+      }, { status: 202 });
+    };
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime, resolveIdentity: async () => owner, isRequestOriginAllowed: async () => true,
+    });
+
+    await request(app).get('/api/platform-account/auth-methods').expect(200, {
+      passwordLogin: true, registration: true, browserLogin: false,
+    });
+    await request(app).post('/api/platform-account/password-login').send(loginInput)
+      .expect(200, { status: 'mfa_required', authorizationId: 'route-mfa', factors: ['BackupCode'] });
+    await request(app).post('/api/platform-account/device/mfa').send({
+      authorizationId: 'route-mfa', factor: 'BackupCode', code: 'backup-code',
+    }).expect(200, accountRequired('route-account'));
+    await request(app).post('/api/platform-account/device/authorize').send({
+      authorizationId: 'route-account', accountId: 'personal', shareProfile: true,
+    }).expect(200).expect(response => expect(response.body).toMatchObject({ status: 'signed-in', deviceAccount: true }));
+    await request(app).post('/api/platform-account/register').send(registrationInput).expect(202, {
+      registrationId: 'registration-unknown', status: 'UNKNOWN', loginRequired: false, retryAfter: 2,
+    });
+  });
+
+  it('discovers UniHub auth methods, logs in with email or mixed-case username, and completes email-code registration with password retry', async () => {
+    const methodsPayload = {
+      signIn: {
+        methods: [
+          { identifier: 'email', password: true, verificationCode: true },
+          { identifier: 'username', password: true, verificationCode: false },
+        ],
+      },
+      signUp: { enabled: true, identifiers: ['email'], password: true, verify: true },
+      forgotPassword: { email: true, phone: false, url: env.OPENCHAMBER_UNIHUB_API_URL + '/forgot-password' },
+      passwordPolicy: {
+        minLength: 10, maxLength: 128, characterTypesMin: 2,
+        rejectSequences: true, rejectPwned: true, rejectUserInfo: true, asciiPrintableOnly: true,
+      },
+    };
+    const originalAuthority = authority;
+    let verifyAttempt = 0;
+    authority = async (url, init) => {
+      if (url.pathname === '/api/device/native/methods') {
+        expect(url.searchParams.get('appId')).toBe(env.OPENCHAMBER_UNIHUB_APP_ID);
+        return Response.json(methodsPayload);
+      }
+      if (url.pathname === '/api/device/native/code/send') {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, search: url.search, body, authorization: init.headers.Authorization });
+        return Response.json({
+          status: 'verification_required',
+          verificationId: 'verify-email-1',
+          intent: body.intent,
+          identifierType: body.identifierType,
+          identifier: body.identifier,
+          requirePassword: body.intent === 'register',
+          resendAfter: 60,
+        });
+      }
+      if (url.pathname === '/api/device/native/code/resend') {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, search: url.search, body, authorization: init.headers.Authorization });
+        return Response.json({
+          status: 'verification_required',
+          verificationId: body.verificationId,
+          intent: 'register',
+          identifierType: 'email',
+          identifier: 'alice@example.com',
+          requirePassword: true,
+          resendAfter: 60,
+        });
+      }
+      if (url.pathname === '/api/device/native/code/verify') {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, search: url.search, body, authorization: init.headers.Authorization });
+        verifyAttempt += 1;
+        if (verifyAttempt === 1) {
+          return Response.json({
+            error: 'invalid_password',
+            password_issues: ['pwned', 'sequential_character'],
+            codeVerified: true,
+          }, { status: 422 });
+        }
+        return Response.json({ status: 'issued', ...grant });
+      }
+      return originalAuthority(url, init);
+    };
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime, resolveIdentity: async () => owner, isRequestOriginAllowed: async () => true,
+    });
+
+    // 1. Auth methods expose UniHub capabilities, recovery URL, and password policy
+    const methodsRes = await request(app).get('/api/platform-account/auth-methods').expect(200);
+    expect(methodsRes.body).toEqual({
+      passwordLogin: true,
+      registration: true,
+      browserLogin: false,
+      passwordRecoveryUrl: env.OPENCHAMBER_UNIHUB_API_URL + '/forgot-password',
+      signInMethods: methodsPayload.signIn.methods,
+      signUp: methodsPayload.signUp,
+      passwordPolicy: methodsPayload.passwordPolicy,
+    });
+
+    // 2. Email password login succeeds and normalizes email to lowercase
+    await request(app).post('/api/platform-account/password-login')
+      .send({ identifierType: 'email', identifier: 'Alice@Example.com', password: 'StrongPassword9!' })
+      .expect(200)
+      .expect(res => expect(res.body).toMatchObject({ status: 'signed-in', deviceAccount: true }));
+    expect(nativeCalls[0].body).toEqual({
+      appId: env.OPENCHAMBER_UNIHUB_APP_ID,
+      identifierType: 'email',
+      identifier: 'alice@example.com',
+      password: 'StrongPassword9!',
+    });
+
+    // 3. Mixed-case username login succeeds
+    await request(app).post('/api/platform-account/password-login')
+      .send({ identifierType: 'username', identifier: 'NeoMei', password: 'StrongPassword9!' })
+      .expect(200);
+    expect(nativeCalls[1].body).toEqual({
+      appId: env.OPENCHAMBER_UNIHUB_APP_ID,
+      identifierType: 'username',
+      identifier: 'NeoMei',
+      password: 'StrongPassword9!',
+    });
+
+    // 4. Email verification-code registration + resend + password retry after codeVerified
+    await request(app).post('/api/platform-account/logout').expect(200);
+    revoked = false;
+    const sent = await request(app).post('/api/platform-account/device/code/send')
+      .send({ intent: 'register', identifierType: 'email', identifier: 'Alice@Example.com' })
+      .expect(200);
+    expect(sent.body).toMatchObject({
+      status: 'verification_required',
+      verificationId: 'verify-email-1',
+      identifier: 'alice@example.com',
+      requirePassword: true,
+    });
+
+    await request(app).post('/api/platform-account/device/code/resend')
+      .send({ verificationId: 'verify-email-1' })
+      .expect(200);
+
+    const weak = await request(app).post('/api/platform-account/device/code/verify')
+      .send({ verificationId: 'verify-email-1', code: '123456', password: 'pwned-12345' })
+      .expect(422);
+    expect(weak.body).toEqual({
+      error: 'invalid_password',
+      password_issues: ['pwned', 'sequential_character'],
+      codeVerified: true,
+    });
+
+    await request(app).post('/api/platform-account/device/code/verify')
+      .send({ verificationId: 'verify-email-1', password: 'X9$mK7!vQ2' })
+      .expect(200)
+      .expect(res => expect(res.body).toMatchObject({ status: 'signed-in', deviceAccount: true }));
   });
 });

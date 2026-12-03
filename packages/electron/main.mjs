@@ -448,7 +448,7 @@ const shutdownSshSessions = async () => {
 };
 
 const accountWindows = createAccountWindows({
-  BrowserWindow, session, configuredPortal: () => process.env.OPENCHAMBER_UNIHUB_API_URL,
+  BrowserWindow, session, dialog, configuredPortal: () => process.env.OPENCHAMBER_UNIHUB_API_URL,
 });
 
 const RENDERER_STORAGE_FLUSH_TIMEOUT_MS = 500;
@@ -5912,7 +5912,7 @@ ipcMain.handle('openchamber:invoke', async (event, command, args) => {
       accountWindows.close(parent, id.data);
       return true;
     }
-    return accountWindows.open(parent, id.data, args?.url);
+    return accountWindows.open(parent, id.data, args?.url, windowMenuShortcuts.read(parent).locale);
   }
   if (command === 'desktop_official_select' || command === 'desktop_official_revoke' || command === 'desktop_official_selection_cancel' || command === 'desktop_creation_approval') {
     return officialSelectionIpc(event, command, args);

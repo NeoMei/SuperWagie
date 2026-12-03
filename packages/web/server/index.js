@@ -51,7 +51,7 @@ import { createProductModelProxyClient } from './lib/platform-account/product-mo
 import { createPlatformAccessGate } from './lib/platform-account/access-gate.js';
 import { createDeviceAccountRuntime } from './lib/platform-account/device-runtime.js';
 import { registerDeviceAccountRoutes } from './lib/platform-account/device-routes.js';
-import { hasPlatformOwnerPolicy, isPlatformServiceEnabled, isDeviceAccountEnabled, requiresDesktopAccount } from './lib/platform-account/service-mode.js';
+import { hasPlatformOwnerPolicy, isAccountKeyModelAccessEnabled, isPlatformServiceEnabled, isDeviceAccountEnabled, requiresDesktopAccount } from './lib/platform-account/service-mode.js';
 import { registerPlatformAccountRoutes } from './lib/platform-account/routes.js';
 import { createPlatformCommerceRuntime } from './lib/platform-account/commerce.js';
 import { registerPlatformCommerceRoutes } from './lib/platform-account/commerce-routes.js';
@@ -64,6 +64,7 @@ import { createOpenCodeRequestReadiness } from './lib/opencode/request-readiness
 import { createModelConfigurationRuntime, ModelConfigurationError } from './lib/model-configuration/runtime.js';
 import { createModelBootstrapRuntime } from './lib/model-configuration/bootstrap.js';
 import { createAccountKeyProvider } from './lib/model-configuration/account-key-provider.js';
+import { createDeviceAccountKeyActivation } from './lib/model-configuration/device-account-key.js';
 import { readAccountKeyLegacyModels } from './lib/model-configuration/account-key-legacy-models.js';
 import { createUniHubBootstrapClient } from './lib/model-configuration/bootstrap-client.js';
 import { createManagedModelChecks } from './lib/platform-model/model-checks.js';
@@ -1511,8 +1512,9 @@ const messageSearchRuntime = createMessageSearchRuntime({
 // it. Started after the listener is up, stopped during graceful shutdown.
 const modelBootstrapStore = createModelBootstrapStore({ dataDir: OPENCHAMBER_DATA_DIR });
 let modelBootstrapRuntime = null;
+let deviceAccountKeyActivation = null;
 const modelConfigurationRuntime = createModelConfigurationRuntime({
-  platformServicesEnabled: isPlatformServiceEnabled,
+  platformServicesEnabled: isAccountKeyModelAccessEnabled,
   dataDir: OPENCHAMBER_DATA_DIR,
   readOpenCodeCredentials,
   useProductManagedMedia: () => Boolean(productModelProxy),
@@ -1535,8 +1537,9 @@ const knowledgeLibraryRuntime = createKnowledgeLibraryRuntime({
     }
   },
   captureAccountKeyOwner: (binding) => {
-    if (!modelBootstrapRuntime || productModelProxy) throw new ModelConfigurationError('account_key_consumer_owner_unavailable', 409);
-    return modelBootstrapRuntime.accountKey.captureConsumerOwner(binding);
+    const ownerSource = productModelProxy ? null : (deviceAccountKeyActivation ?? modelBootstrapRuntime?.accountKey);
+    if (!ownerSource) throw new ModelConfigurationError('account_key_consumer_owner_unavailable', 409);
+    return ownerSource.captureConsumerOwner(binding);
   },
   resolveBinaryPath: ({ settingsPath }) => resolveEmbeddedKnowledgeBinaryPath({ settingsPath, env: process.env }),
   onChanged: (event) => {
@@ -2012,7 +2015,7 @@ const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
   onManagedOpenCodeMessage: (message, child) => platformModelRuntime?.handleManagedOpenCodeMessage?.(message, child),
   getManagedOpenCodeEnv: async ({ port, hostname }) => ({
     ...(managedConfigRuntime ? await managedConfigRuntime.buildManagedChildEnv() : {}),
-    OPENCHAMBER_UNIHUB_MODE: isPlatformServiceEnabled() ? 'on' : 'off',
+    OPENCHAMBER_UNIHUB_MODE: isPlatformServiceEnabled() ? 'on' : isDeviceAccountEnabled() ? 'device' : 'off',
     ...modelConfigurationChildEnvironment({ serverDirectory: __dirname, dataDir: OPENCHAMBER_DATA_DIR, openCodePort: port, openCodeHostname: hostname }),
     ...await excalidrawChildEnvironment({ serverDirectory: __dirname, resourcesPath: process.resourcesPath }),
   }),
@@ -2604,6 +2607,25 @@ async function main(options = {}) {
     isManaged: () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START,
     trustedBoundary: true,
   }) : null;
+  const openCodeAccountKeyProvider = !productModelProxy && !isExternalOpenCode && !ENV_SKIP_OPENCODE_START
+    ? createAccountKeyProvider({
+      assertRuntime: () => {
+        const desktop = process.env.OPENCHAMBER_RUNTIME === 'desktop';
+        if (isExternalOpenCode || ENV_SKIP_OPENCODE_START || desktop && resolvedOpencodeBinarySource && resolvedOpencodeBinarySource !== 'bundled') {
+          throw Object.assign(new Error('model_configuration_account_runtime_required'), { code: 'model_configuration_account_runtime_required', status: 503 });
+        }
+        if (!isOpenCodeReady || isRestartingOpenCode || isShuttingDown || hasChildProcessExited(openCodeProcess)) {
+          throw Object.assign(new Error('model_configuration_account_runtime_unavailable'), { code: 'model_configuration_account_runtime_unavailable', status: 503 });
+        }
+        if (desktop && !openCodeLifecycleRuntime.isPrivateDesktopRuntime()) {
+          throw Object.assign(new Error('model_configuration_account_runtime_required'), { code: 'model_configuration_account_runtime_required', status: 503 });
+        }
+        return openCodeProcess;
+      },
+      getDefaultDirectory: () => openCodeLifecycleRuntime.getDefaultOpenCodeDirectory(),
+      writeSettings: (changes, beforeWrite) => persistSettings(changes, { beforeWrite }),
+    })
+    : undefined;
   modelBootstrapRuntime = platformServicesEnabled ? createModelBootstrapRuntime({
     dataDir: OPENCHAMBER_DATA_DIR,
     store: modelBootstrapStore,
@@ -2611,28 +2633,28 @@ async function main(options = {}) {
     platformAccount: platformAccountRuntime,
     uniHubClient: createUniHubBootstrapClient({ platformAccount: platformAccountRuntime }),
     readLegacyModels: () => readAccountKeyLegacyModels(() => knowledgeLibraryRuntime.getStatus({ includeModelConfiguration: true })),
-    accountKeyProvider: !productModelProxy && !isExternalOpenCode && !ENV_SKIP_OPENCODE_START
-      ? createAccountKeyProvider({
-        assertRuntime: () => {
-          const desktop = process.env.OPENCHAMBER_RUNTIME === 'desktop';
-          if (isExternalOpenCode || ENV_SKIP_OPENCODE_START || desktop && resolvedOpencodeBinarySource && resolvedOpencodeBinarySource !== 'bundled') {
-            throw Object.assign(new Error('model_configuration_account_runtime_required'), { code: 'model_configuration_account_runtime_required', status: 503 });
-          }
-          if (!isOpenCodeReady || isRestartingOpenCode || isShuttingDown || hasChildProcessExited(openCodeProcess)) {
-            throw Object.assign(new Error('model_configuration_account_runtime_unavailable'), { code: 'model_configuration_account_runtime_unavailable', status: 503 });
-          }
-          if (desktop && !openCodeLifecycleRuntime.isPrivateDesktopRuntime()) {
-            throw Object.assign(new Error('model_configuration_account_runtime_required'), { code: 'model_configuration_account_runtime_required', status: 503 });
-          }
-          return openCodeProcess;
-        },
-        getDefaultDirectory: () => openCodeLifecycleRuntime.getDefaultOpenCodeDirectory(),
-        writeSettings: (changes, beforeWrite) => persistSettings(changes, { beforeWrite }),
-      })
-      : undefined,
+    accountKeyProvider: openCodeAccountKeyProvider,
+  }) : null;
+  deviceAccountKeyActivation = !platformServicesEnabled && deviceAccount ? createDeviceAccountKeyActivation({
+    dataDir: OPENCHAMBER_DATA_DIR,
+    store: modelBootstrapStore,
+    modelRuntime: modelConfigurationRuntime,
+    deviceAccount,
+    provider: openCodeAccountKeyProvider,
+    readLegacyModels: () => readAccountKeyLegacyModels(() => knowledgeLibraryRuntime.getStatus({ includeModelConfiguration: true })),
+    onConfigured: async () => {
+      const state = knowledgeLibraryRuntime.status();
+      if (state.backend.state === 'running' && [state.error, state.backend.error].includes('account_key_consumer_owner_unavailable')) {
+        await knowledgeLibraryRuntime.start();
+      }
+      await conversationMemoryRuntime.start().catch(() => {
+        console.warn('[ConversationMemory] Runtime state is unavailable');
+      });
+    },
   }) : null;
   managedConfigRuntime = createManagedConfigRuntime({
     disablePlatformProviders: !platformServicesEnabled,
+    allowAccountKeyProviders: Boolean(deviceAccount),
     fsPromises,
     path,
     instanceDir,
@@ -3093,9 +3115,35 @@ async function main(options = {}) {
     });
   } else {
     if (deviceAccount) {
+      const restoreDeviceAutoKey = async (identity) => {
+        if (!deviceAccountKeyActivation) return;
+        const actor = deviceAccount.actor(identity);
+        if (actor.accessTier === 'free' || actor.usageMode === 'included') return;
+        await deviceAccountKeyActivation.restoreExisting({
+          identity,
+          owner: identity,
+          accountId: actor.billingAccountId,
+          fundingMode: 'credits',
+        });
+      };
+      const ensureDeviceAutoKey = async (identity, options = {}) => {
+        if (!deviceAccountKeyActivation) return;
+        const actor = await deviceAccount.refreshSession(identity);
+        if (actor.accessTier === 'free' || actor.usageMode === 'included') return;
+        await deviceAccountKeyActivation.ensureConfigured({
+          identity,
+          owner: identity,
+          accountId: actor.billingAccountId,
+          fundingMode: 'credits',
+        }, options);
+      };
       registerDeviceAccountRoutes(app, {
-        runtime: deviceAccount, isRequestOriginAllowed,
+        runtime: deviceAccount,
+        isRequestOriginAllowed,
         resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
+        onSessionRead: restoreDeviceAutoKey,
+        onStoreRead: (identity, storeBody) => ensureDeviceAutoKey(identity, { storeBody }),
+        onCheckoutSucceeded: (identity) => ensureDeviceAutoKey(identity, { paidConfirmed: true }),
       });
     } else {
       app.get('/api/platform-account/session', async (req, res) => {
@@ -3284,7 +3332,7 @@ async function main(options = {}) {
       store: modelBootstrapStore,
       models: () => platformModelRuntime.modelCheckConfig(),
       isAvailable: () => platformModelRuntime.enabled(),
-    }) : undefined,
+    }) : (deviceAccountKeyActivation ?? undefined),
     isRequestOriginAllowed,
     resolvePlatformIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
     resolveAuthContext: (req, res, options) => uiAuthController.resolveAuthContext(req, res, options),

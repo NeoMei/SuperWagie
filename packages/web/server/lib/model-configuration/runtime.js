@@ -114,7 +114,8 @@ const resolved = (state, purpose) => {
 };
 const isLoopback = (baseUrl) => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(baseUrl).hostname.toLowerCase());
 const credentialFingerprint = (source, apiKey) => createHash('sha256').update(JSON.stringify({ source, apiKey })).digest('hex');
-const isPlatformProvider = (id) => id === 'unihub' || id === 'llmrouter' || id.startsWith('superwagie-account-');
+const isAccountKeyProvider = (id) => id === 'superwagie' || id === 'llmrouter';
+const isPlatformProvider = (id) => id === 'superwagie' || id === 'unihub' || id === 'llmrouter' || id.startsWith('superwagie-account-');
 const isPlatformConnection = ({ providerId, protocol, baseUrl, credentialSource }) =>
   isPlatformProvider(providerId)
   || protocol === 'managed-media'
@@ -222,7 +223,7 @@ export const createModelConfigurationRuntime = ({ dataDir, enterpriseOptions, fe
             ? snapshot.status === 'available' && snapshot.credentials[credentialSource.providerId]?.type === 'api' && credentialDestinationAllowed({ ...connection, credentialSource }, snapshot.metadata)
             : Boolean(apiKey),
       };
-      if (credentialSource) publicConnection.credentialSource = credentialSource.type === 'model-bootstrap' ? { type: 'model-bootstrap', providerId: 'llmrouter' } : credentialSource;
+      if (credentialSource) publicConnection.credentialSource = credentialSource.type === 'model-bootstrap' ? { type: 'model-bootstrap', providerId: credentialSource.providerId } : credentialSource;
       return publicConnection;
     });
     return {
@@ -303,7 +304,7 @@ export const createModelConfigurationRuntime = ({ dataDir, enterpriseOptions, fe
     if (state.revision !== revision) return fail('model_configuration_revision_conflict', 409);
     const snapshot = await readCredentials();
     for (const connection of state.connections) {
-      if (connection.providerId !== 'llmrouter' || connection.protocol !== 'openai-compatible' || connection.baseUrl !== baseUrl) continue;
+      if (!isAccountKeyProvider(connection.providerId) || connection.protocol !== 'openai-compatible' || connection.baseUrl !== baseUrl) continue;
       let currentKey = connection.apiKey;
       if (connection.credentialSource) {
         try { currentKey = await referenceKey(connection, snapshot); }
@@ -350,20 +351,29 @@ export const createModelConfigurationRuntime = ({ dataDir, enterpriseOptions, fe
     const selected = parseInput(accountBindingsSchema, bindings);
     if (new Set(selected.map((binding) => binding.purpose)).size !== selected.length) return fail('model_configuration_invalid_input', 400);
     if (selected.some((binding) => MODEL_PURPOSES.find((purpose) => purpose.id === binding.purpose).status !== 'available')) return fail('model_configuration_not_connected', 501);
-    if (!(assertCurrent instanceof Function) || !apiKey || connection.providerId !== 'llmrouter' || connection.protocol !== 'openai-compatible' || connection.credentialSource?.type !== 'model-bootstrap') return fail('model_configuration_invalid_input', 400);
+    if (!(assertCurrent instanceof Function) || !apiKey || !isAccountKeyProvider(connection.providerId) || connection.protocol !== 'openai-compatible' || connection.credentialSource?.type !== 'model-bootstrap' || connection.credentialSource.providerId !== connection.providerId) return fail('model_configuration_invalid_input', 400);
     const guard = () => { guardEntry(); assertCurrent(); };
     guard();
     return mutate(revision, async (state) => {
       guard();
       const previous = state.connections.find((entry) => entry.id === connection.id);
-      if (previous && JSON.stringify(previous) !== JSON.stringify(connection)) return fail('model_configuration_account_key_conflict', 409);
+      const canUpdateManaged = previous
+        && connection.id === 'superwagie'
+        && previous.credentialSource?.type === 'model-bootstrap'
+        && isAccountKeyProvider(previous.providerId)
+        && previous.protocol === 'openai-compatible';
+      if (previous && JSON.stringify(previous) !== JSON.stringify(connection) && !canUpdateManaged) return fail('model_configuration_account_key_conflict', 409);
       const actualKey = await referenceKey(connection, await readCredentials());
       guard();
       if (actualKey !== apiKey) return fail('model_configuration_credential_changed', 409);
       const additions = selected.map((binding) => ({ ...binding, connectionId: connection.id, verification: { status: 'untested' } }))
         .filter((binding) => mode === 'replace-selected' || !state.bindings.some((existing) => existing.purpose === binding.purpose));
-      if (previous && !additions.length) return state;
-      const next = { ...state, connections: previous ? state.connections : [...state.connections, connection], bindings: [...state.bindings.filter((binding) => !additions.some((added) => added.purpose === binding.purpose)), ...additions] };
+      const connectionUnchanged = previous && JSON.stringify(previous) === JSON.stringify(connection);
+      if (connectionUnchanged && !additions.length) return state;
+      const nextConnections = previous
+        ? state.connections.map((entry) => (entry.id === connection.id ? connection : entry))
+        : [...state.connections, connection];
+      const next = { ...state, connections: nextConnections, bindings: [...state.bindings.filter((binding) => !additions.some((added) => added.purpose === binding.purpose)), ...additions] };
       await prepareChanges(state, next, additions.map((binding) => binding.purpose));
       guard();
       return next;

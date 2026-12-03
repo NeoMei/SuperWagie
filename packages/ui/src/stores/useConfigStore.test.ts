@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { Agent, Config } from '@/lib/opencode/model';
 import type { DesktopSettings } from '@/lib/desktop';
+import type { PlatformIdentitySession } from '@/lib/platformAccount';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { createRuntimeUrlAuthFixture } from '@/lib/runtime-url-auth.fixture';
 
@@ -34,6 +35,7 @@ type TestAgent = { name: string; mode?: string; hidden?: boolean; model?: { prov
 
 let storage = new Map<string, string>();
 let platformStatus: 'disabled' | 'unconfigured' = 'unconfigured';
+let platformIdentityOverride: PlatformIdentitySession | undefined;
 let liveProviderId = 'live';
 let liveProviderIdsByDirectory = new Map<string, string>();
 let liveProviderVariants: string[] | undefined;
@@ -231,7 +233,8 @@ mock.module('@/contexts/runtimeAPIRegistry', () => ({
 }));
 
 mock.module('@/lib/runtime-fetch', () => ({
-  runtimeFetch: mock(async (route: string) => Response.json(route === '/api/platform-account/session' ? { status: platformStatus } : {})),
+  runtimeFetch: mock(async (route: string) => Response.json(route === '/api/platform-account/session'
+    ? platformIdentityOverride ?? { status: platformStatus } : {})),
 }));
 
 mock.module('@/lib/persistence', () => ({
@@ -3690,6 +3693,74 @@ describe('ttsChunkedMode default', () => {
   test('defaults to disabled until the user enables it', () => {
     expect(useConfigStore.getState().ttsChunkedMode).toBe(false);
   });
+});
+
+test('included device access selects an enabled zero-cost built-in model over a remembered paid choice', async () => {
+  const { notifyPlatformAccountState, readPlatformIdentitySession } = await import('@/lib/platformAccount');
+  const previousState = useConfigStore.getState();
+  const free = provider('opencode', 'big-pickle');
+  free.models[0].enabled = false;
+  free.models.push(model('opencode', 'flint-free'));
+  try {
+    platformIdentityOverride = {
+      status: 'signed-in', deviceAccount: true, accessTier: 'free', usageMode: 'included',
+      user: { id: 'included-user', name: 'Included', email: '' }, expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    await readPlatformIdentitySession();
+    useUIStore.setState({ hiddenModels: [], lastSelectedModel: undefined });
+    useUIStore.getState().setLastSelectedModel('deepseek', 'paid-chat');
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY, directoryScoped: {}, settingsDefaultsLoaded: true,
+      settingsDefaultModel: undefined, settingsDefaultVariant: undefined, opencodeDefaultModel: undefined,
+      providers: [provider('deepseek', 'paid-chat'), free], agents: [testAgent('build')],
+    });
+
+    useConfigStore.getState().applyDefaultModelAgentSelection();
+    expect(useConfigStore.getState()).toMatchObject({
+      currentProviderId: 'opencode', currentModelId: 'flint-free', selectionSource: 'auto',
+    });
+
+    getProvidersForConfigImpl = async () => ({
+      providers: [providerInfo('deepseek'), providerInfo('opencode')],
+      models: [model('deepseek', 'paid-chat'), ...free.models],
+      default: { providerID: 'deepseek', id: 'paid-chat' },
+    });
+    useConfigStore.setState({ currentProviderId: 'deepseek', currentModelId: 'paid-chat', selectionSource: 'manual' });
+    await useConfigStore.getState().loadProviders({ directory: DIRECTORY, fresh: true });
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'opencode', currentModelId: 'flint-free' });
+  } finally {
+    platformIdentityOverride = undefined;
+    notifyPlatformAccountState({ status: 'unconfigured' }, getRuntimeKey());
+    getProvidersForConfigImpl = null;
+    useUIStore.setState({ hiddenModels: [], lastSelectedModel: undefined });
+    useConfigStore.setState(previousState);
+  }
+});
+
+test('paid device access without new entitlement fields retains the remembered model', async () => {
+  const { notifyPlatformAccountState } = await import('@/lib/platformAccount');
+  const previousState = useConfigStore.getState();
+  try {
+    notifyPlatformAccountState({
+      status: 'signed-in', deviceAccount: true,
+      user: { id: 'paid-user', name: 'Paid', email: '' }, expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    }, getRuntimeKey());
+    useUIStore.setState({ hiddenModels: [], lastSelectedModel: undefined });
+    useUIStore.getState().setLastSelectedModel('deepseek', 'paid-chat');
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY, directoryScoped: {}, settingsDefaultsLoaded: true,
+      settingsDefaultModel: undefined, settingsDefaultVariant: undefined, opencodeDefaultModel: undefined,
+      providers: [provider('opencode', 'big-pickle'), provider('deepseek', 'paid-chat')], agents: [testAgent('build')],
+    });
+
+    useConfigStore.getState().applyDefaultModelAgentSelection();
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'deepseek', currentModelId: 'paid-chat' });
+  } finally {
+    notifyPlatformAccountState({ status: 'unconfigured' }, getRuntimeKey());
+    getProvidersForConfigImpl = null;
+    useUIStore.setState({ hiddenModels: [], lastSelectedModel: undefined });
+    useConfigStore.setState(previousState);
+  }
 });
 
 test('standalone mode skips retired project and account-model defaults while retaining other defaults', async () => {

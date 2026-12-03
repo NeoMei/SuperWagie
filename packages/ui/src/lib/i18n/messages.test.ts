@@ -108,6 +108,17 @@ describe('i18n dictionaries', () => {
     }
   });
 
+  test('account, checkout and session credential copy use the product brand in every locale', () => {
+    for (const dictionary of Object.values(localeDictionaries)) {
+      for (const [key, message] of Object.entries(dictionary)) {
+        if (key.startsWith('platformAccount.') || key.startsWith('settings.page.platform-account.')
+          || key.startsWith('sessions.sidebar.footer.accountMenu.') || key === 'modelConfiguration.managedSessionCredential') {
+          expect(/unihub/i.test(message)).toBe(false);
+        }
+      }
+    }
+  });
+
   test('voice setup explains transcription configuration in both locales', () => {
     const keys = [
       'settings.voice.page.tooltip.sttLocal',

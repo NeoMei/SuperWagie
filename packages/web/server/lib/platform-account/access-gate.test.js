@@ -22,6 +22,28 @@ describe('UniHub global access gate', () => {
     expect(isBootstrapRequest(request('GET', '/api/client-auth/clients'))).toBe(false);
   });
 
+  it('allows native authorization and MFA continuations before a session exists', async () => {
+    const gate = createPlatformAccessGate({
+      resolveIdentity: async () => ({ type: 'client', token: 'fixture' }),
+      getAccountRuntime: () => ({ actor() { const error = new Error(); error.code = 'platform_session_expired'; throw error; } }),
+    });
+    for (const path of [
+      '/api/platform-account/device/authorize',
+      '/api/platform-account/device/mfa',
+      '/api/platform-account/device/code/send',
+      '/api/platform-account/device/code/resend',
+      '/api/platform-account/device/code/verify',
+    ]) {
+      expect(isBootstrapRequest(request('POST', path))).toBe(true);
+      const res = response(); let reached = false;
+      await gate.middleware(request('POST', path), res, () => { reached = true; });
+      expect(reached).toBe(true);
+      expect(res.statusCode).toBe(200);
+      expect(isBootstrapRequest(request('GET', path))).toBe(false);
+    }
+    gate.dispose();
+  });
+
   it('blocks every business API, including BYOK, before a valid actor exists', async () => {
     const gate = createPlatformAccessGate({ resolveIdentity: async () => ({ type: 'client', token: 'fixture' }), getAccountRuntime: () => ({ actor() { const error = new Error(); error.code = 'platform_session_expired'; throw error; } }) });
     for (const path of ['/api', '/API/provider', '/api/provider', '/api/session/s1/prompt', '/api/fs/raw', '/api/platform-account/commerce']) {

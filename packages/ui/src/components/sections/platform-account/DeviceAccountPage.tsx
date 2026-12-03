@@ -3,9 +3,17 @@ import QRCode from 'qrcode';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Icon } from '@/components/icon/Icon';
-import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
-import { SettingsSection, SettingsFieldRow, SettingsCheckboxRow } from '@/components/sections/shared/SettingsSection';
+import { PlatformAccountIdentity } from './PlatformAccountIdentity';
+import { PlatformAccountProfile } from './PlatformAccountProfile';
+import { PlatformAccountApiKeys } from './PlatformAccountApiKeys';
+import { DeviceAccountActivity } from './DeviceAccountActivity';
+import { PlatformAccountLayout } from './PlatformAccountLayout';
+import { AccountBalanceCard, AccountBenefitsSummary } from './AccountSummaryCards';
+import { SETTINGS_SECTION_TITLE_CLASS, SettingsSection, SettingsFieldRow, SettingsCheckboxRow } from '@/components/sections/shared/SettingsSection';
 import { useI18n, type I18nKey } from '@/lib/i18n';
+import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { useConfigStore } from '@/stores/useConfigStore';
+import { useModelConfigurationTabStore } from '../model-configuration/modelConfigurationTabs';
 import { formatPlatformQuantity, logoutPlatformAccount, PlatformAccountError, subscribePlatformAccountState } from '@/lib/platformAccount';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { usePlatformAccountTabStore } from './platformAccountTabs';
@@ -15,9 +23,13 @@ import {
   type DeviceIntent, type DeviceOffer, type DeviceQuote, type DeviceStore, type DeviceTopup,
 } from './deviceCommerce';
 
+type DeviceStoreMembership = NonNullable<DeviceStore['memberships']>[number];
+
 const tabs = [
   ['billing', 'platformAccount.billingTab', 'bank-card'],
   ['wallet', 'platformAccount.productWallet.tab', 'bank-card'],
+  ['keys', 'platformAccount.apiKeysTab', 'key'],
+  ['usage', 'platformAccount.usageTab', 'bar-chart'],
   ['orders', 'platformAccount.ordersTab', 'file-list-2'],
   ['profile', 'platformAccount.profileTab', 'user'],
 ] as const;
@@ -65,11 +77,30 @@ function QrPayment({ payment }: { payment: DeviceTopup }) {
 
 function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh: () => Promise<void>; stale: boolean }) {
   const { t, locale } = useI18n();
+  const settingsDirectory = useSettingsDirectory();
+  const refreshModelConfiguration = React.useCallback(() => {
+    useModelConfigurationTabStore.getState().requestRefresh();
+    const runtimeCurrent = captureRuntimeInstance();
+    void useConfigStore.getState().loadSessionDefaults({ fresh: true }).then(() => {
+      if (runtimeCurrent()) return useConfigStore.getState().loadProviders({ directory: settingsDirectory, source: 'platform-account:key-setup', fresh: true });
+    });
+  }, [settingsDirectory]);
+  const [profileRevision, setProfileRevision] = React.useState(0);
   const currentTab = usePlatformAccountTabStore(state => state.tab);
   const setTab = usePlatformAccountTabStore(state => state.setTab);
   const tab = tabs.find(([id]) => id === currentTab) ?? tabs[0];
   const [selection, setSelection] = React.useState<{ tierId: string; version: string; autoRenew: boolean } | null>(null);
-  const contentId = React.useId();
+  const confirmationHeading = React.useRef<HTMLHeadingElement>(null);
+  const focusOnSelection = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!focusOnSelection.current) return;
+    focusOnSelection.current = false;
+    const heading = confirmationHeading.current;
+    if (heading) {
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: 'start' });
+    }
+  }, [selection]);
   const [topupAmount, setTopupAmount] = React.useState('');
   const [seats, setSeats] = React.useState('1');
   const [savedQuote, setQuote] = React.useState<DeviceQuote | null>(null);
@@ -108,6 +139,7 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
         const { order } = await submitDeviceCheckout(intent.input);
         if (!current()) return;
         setResult(order.id); setSelection(null); setQuote(null); setTab('orders');
+        refreshModelConfiguration();
       } else {
         const next = await submitDeviceTopup(intent.input);
         if (!current()) return;
@@ -214,9 +246,15 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
   };
   const choose = (card: DeviceOffer) => {
     if (!data.catalog?.versionId) return;
+    focusOnSelection.current = true;
     setSelection({ tierId: card.tierId, version: data.catalog.versionId, autoRenew: false }); setSeats('1'); setQuote(null); setError(null); setResult(null);
   };
-  const memberLabel = active?.name ?? (data.memberships ? t('platformAccount.noMembership') : null);
+  const latest = active ?? data.memberships?.reduce<DeviceStoreMembership | undefined>(
+    (last, item) => !last || Date.parse(last.periodEnd) < Date.parse(item.periodEnd) ? item : last, undefined,
+  );
+  const membershipStatus = (m: DeviceStoreMembership) => m.current ? t('platformAccount.membershipStatusActive')
+    : m.status === 'expired' || Date.parse(m.periodEnd) <= Date.now() ? t('platformAccount.membershipExpired')
+    : t('platformAccount.order.remoteStatus', { status: m.status });
   const selectedVersion = data.catalog?.versionId;
   const total = money(price.toString());
   const upgrade = Boolean(active && offer?.productType === 'membership');
@@ -235,150 +273,158 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
     {data.providers?.length === 0 && <p>{t('platformAccount.paymentUnconfigured')}</p>}
     {!data.account.canRecharge && <p>{t('platformAccount.error.forbidden')}</p>}
   </>;
-  return <div className="@container/account flex h-full min-h-0">
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col @xl/account:flex-row">
-      <aside data-platform-account-sidebar aria-label={t('platformAccount.identity')} className="max-h-[40dvh] shrink-0 space-y-2 overflow-y-auto border-b border-border/60 bg-muted/35 p-4 pe-12 @xl/account:max-h-none @xl/account:w-48 @xl/account:space-y-4 @xl/account:border-e @xl/account:border-b-0 @xl/account:p-5">
-        <div className="flex items-center justify-between"><strong>{t('sessions.sidebar.footer.accountMenu.userCenter')}</strong>
-          <Button variant="ghost" size="icon" aria-label={t('platformAccount.refreshAccount')} onClick={() => void refresh()}><Icon name="refresh" className="size-4" /></Button></div>
-        <div className="break-words"><bdi>{data.user.name}</bdi><p className="text-muted-foreground"><bdi>{data.user.email}</bdi></p></div>
-        <div><p className="text-muted-foreground">{t('platformAccount.account')}</p><bdi>{data.account.name}</bdi></div>
-        <div>{memberLabel ?? unavailable('platformAccount.membership')}</div>
-        {data.credits ? <p>{t('platformAccount.remainingPoints')} · {credits(data.credits.availableUnits)}</p> : unavailable('platformAccount.remainingPoints')}
-      </aside>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <nav aria-label={t('settings.page.platform-account.title')} className="grid shrink-0 grid-cols-4 gap-1 border-b border-border/60 px-3 py-1 @xl/account:pe-12">
-          {tabs.map(([id, label, icon]) => <Button key={id} data-platform-account-tab={id} variant="ghost" aria-controls={contentId} aria-current={tab[0] === id ? 'page' : undefined}
-            className="h-auto min-h-10 min-w-0 gap-1 whitespace-normal px-1 aria-[current=page]:bg-interactive-selection" onClick={() => setTab(id)}>
-            <Icon name={icon} className="hidden size-4 @4xl/account:block" />{t(label)}</Button>)}
-        </nav>
-        <SettingsPageLayout outerClassName="min-h-0 min-w-0 flex-1" title={t(tab[1])} className="max-w-4xl px-4 py-4 @xl:px-6">
-          <div id={contentId} className="space-y-5">
-          {stale && <p role="alert">{t('platformAccount.commerceFailed')}</p>}
-          {error && <p role="alert">{t(error)}</p>}
-          {storageFailed && <p role="alert">{t('platformAccount.deviceStorage')}</p>}
-          {original && <SettingsSection title={t('platformAccount.originalRequest')}>
-            <p>{original.kind === 'checkout' ? t('platformAccount.purchase', { name: original.name, price: money(original.priceMinor) })
-              : t('platformAccount.productWallet.confirmTopUp', { amount: money(original.input.amountMinor) })}</p>
-            {original.kind === 'checkout' && original.billingCycle && <p>{original.input.autoRenew
-              ? renewalTerms(original.billingCycle, money(original.priceMinor)) : t('platformAccount.oneTimePurchase')}</p>}
-            <Button disabled={working || stale} onClick={() => void submit(original)}>{t('platformAccount.retryOriginal')}</Button>
-          </SettingsSection>}
-          {tab[0] === 'profile' && <SettingsSection title={t('platformAccount.identity')}>
-            <SettingsFieldRow label={t('platformAccount.profileName')}><bdi>{data.user.name}</bdi></SettingsFieldRow>
-            <SettingsFieldRow label={t('platformAccount.profileEmail')}><bdi>{data.user.email}</bdi></SettingsFieldRow>
-            <Button disabled={working} variant="outline" onClick={() => void act(async current => {
-              try { await logoutPlatformAccount(); } catch { if (current()) setError('platformAccount.signOutFailed'); }
-            })}>{t('platformAccount.signOut')}</Button>
-          </SettingsSection>}
-          {tab[0] === 'billing' && <>
-            <SettingsSection title={t('platformAccount.membership')}>
-              {data.memberships?.map(m => <p key={m.id}>{t('platformAccount.membershipItem', { name: m.name,
-                status: m.current ? t('platformAccount.membershipStatusActive') : m.status === 'expired' || Date.parse(m.periodEnd) <= Date.now()
-                  ? t('platformAccount.membershipExpired') : t('platformAccount.order.remoteStatus', { status: m.status }),
-                date: new Date(m.periodEnd).toLocaleDateString(locale) })}{data.account.kind === 'enterprise' && ' · ' + t('platformAccount.deviceSeats') + ' ' + m.seatCount}</p>)}
-              {data.memberships?.length === 0 && <p>{t('platformAccount.noMembership')}</p>}
-              {!data.memberships && unavailable('platformAccount.membership')}
-              {!data.orders && unavailable('platformAccount.ordersTab')}
-              {!data.wallet && unavailable('platformAccount.productWallet.cash')}
-              {data.credits && <SettingsFieldRow label={t('platformAccount.reserved')}>{credits(data.credits.heldUnits)}</SettingsFieldRow>}
-            </SettingsSection>
-            <SettingsSection title={t('platformAccount.offer')}>
-              {!data.account.canPurchase && <p>{t('platformAccount.memberRestricted')}</p>}
-              {!data.catalog && unavailable('platformAccount.offer')}
-              {data.catalog?.cards.length === 0 && <p>{t('platformAccount.deviceNoOffers')}</p>}
-              <div className="grid gap-2 @xl:grid-cols-2">{data.catalog?.cards.map(card =>
-                <button key={card.tierId} type="button" disabled={!canAct || !eligible(card)} aria-pressed={offer?.tierId === card.tierId} onClick={() => choose(card)}
-                  className="oc-tile oc-tile-hover min-w-0 space-y-1 rounded-lg p-3 text-start aria-pressed:bg-interactive-selection disabled:opacity-65">
-                  <strong><bdi>{card.display.name}</bdi></strong>
-                  {card.productType === 'membership' && data.account.kind === 'enterprise' && <p>{t('platformAccount.devicePerSeat')}</p>}
-                  <p>{card.productType === 'membership' && card.rule.billingCycle
-                    ? t(card.rule.billingCycle === 'monthly' ? 'platformAccount.deviceSingleMonth' : 'platformAccount.deviceSingleYear', { amount: money(card.rule.priceMinor) })
-                    : money(card.rule.priceMinor)}</p>
-                  {card.productType === 'membership' && card.rule.billingCycle && card.rule.recurringPriceMinor != null &&
-                    <p>{renewalTerms(card.rule.billingCycle, money(card.rule.recurringPriceMinor))}</p>}
-                  <p>{grant(card, 1)}</p>
-                  {packValidity(card)}
-                  {card.display.description && <p className="text-muted-foreground">{card.display.description}</p>}
-                  {card.display.benefits.length > 0 && <ul className="list-disc space-y-0.5 ps-4 text-muted-foreground">
-                    {card.display.benefits.map((benefit, index) => <li key={benefit + index}>{benefit}</li>)}
-                  </ul>}
-                </button>)}</div>
-            </SettingsSection>
-            {offer && selectedVersion && <SettingsSection title={offer.display.name}>
-              {enterpriseSeats && <SettingsFieldRow label={t('platformAccount.deviceSeats')}><Input type="number" aria-label={t('platformAccount.deviceSeats')}
-                className="max-w-28" min={1} max={100000} step={1} value={seats} disabled={working || !!original} onChange={e => setSeats(e.target.value)} /></SettingsFieldRow>}
-              {validQuantity && <SettingsFieldRow label={t('platformAccount.payAmount')}>{total}</SettingsFieldRow>}
-              {packValidity(offer)}
-              {validQuantity && offer.productType === 'membership' && <>
-                <p>{grant(offer, quantity)}</p>
-                {recurringRate && selection && <SettingsCheckboxRow checked={autoRenew} disabled={!canAct || !eligible(offer)}
-                  label={recurringRate} ariaLabel={recurringRate}
-                  onChange={checked => { setSelection({ ...selection, autoRenew: checked }); setQuote(null); setError(null); }} />}
-                <p>{t(autoRenew ? 'platformAccount.deviceRenewFromToday' : 'platformAccount.oneTimePurchase')}</p>
-              </>}
-              {data.wallet && <SettingsFieldRow label={t('platformAccount.productWallet.cash')}>{money(data.wallet.availableMinor)}</SettingsFieldRow>}
-              {shortfallControls}
-              {quote && <SettingsFieldRow label={t('platformAccount.productWallet.estimatedRefund')}>{money(quote.estimatedReturnMinor)}</SettingsFieldRow>}
-              {upgrade && !quote ? <Button disabled={!canAct || !eligible(offer)} onClick={() => void act(async current => {
-                const next = await quoteDeviceUpgrade(selectedVersion, offer.tierId, autoRenew);
-                if (!current()) return;
-                if (next.quote.oldSubscriptionId !== active?.id || BigInt(next.quote.priceMinor) !== price) {
-                  setError('platformAccount.quoteInvalidated');
-                  return;
-                }
-                setQuote(next.quote);
-              })}>{t('platformAccount.getUpgradeQuote')}</Button> :
-              <Button disabled={!validQuantity || !canAct || !eligible(offer) || shortfall > 0n || !!data.wallet?.frozenReason} onClick={() => void submit({
-                kind: 'checkout', name: offer.display.name, priceMinor: price.toString(), billingCycle: offer.rule.billingCycle,
-                input: { versionId: selectedVersion, tierId: offer.tierId, quantity, autoRenew, idempotencyKey: crypto.randomUUID(),
-                  upgrade: quote && upgrade ? { oldSubscriptionId: quote.oldSubscriptionId, estimatedReturnMinor: quote.estimatedReturnMinor } : undefined },
-              })}>{upgrade ? t('platformAccount.confirmUpgrade', { price: total }) : t('platformAccount.purchase', { name: offer.display.name, price: total })}</Button>}
-            </SettingsSection>}
-          </>}
-          {tab[0] === 'wallet' && <>
-            <SettingsSection title={t('platformAccount.productWallet.cash')}>
-              {data.wallet ? <><p className="text-xl tabular-nums">{money(data.wallet.availableMinor)}</p>
-                {arrears > 0n && <SettingsFieldRow label={t('platformAccount.deviceArrears')}>{money(data.wallet.arrearsMinor)}</SettingsFieldRow>}</> : unavailable('platformAccount.productWallet.cash')}
-            </SettingsSection>
-            {!pendingTopup && data.topups && data.providers && data.providers.length > 0 && data.account.canRecharge && data.wallet && <SettingsSection title={t('platformAccount.productWallet.topUp')}>
-              <SettingsFieldRow label={t('platformAccount.productWallet.topUpAmount')}><Input value={topupAmount} inputMode="decimal" className="max-w-36"
-                aria-label={t('platformAccount.productWallet.topUpAmount')} disabled={!canAct} onChange={e => setTopupAmount(e.target.value)} /></SettingsFieldRow>
-              <div className="flex flex-wrap gap-2">{data.providers.map(provider => <Button variant="outline" key={provider} disabled={!canAct || !rechargeMinor}
-                onClick={() => void submit({ kind: 'topup', input: { provider, amountMinor: rechargeMinor.toString(), idempotencyKey: crypto.randomUUID() } })}>
-                {t(paymentLabels[provider].name)} · {t('platformAccount.productWallet.confirmTopUp', { amount: money(rechargeMinor.toString()) })}
-              </Button>)}</div>
-            </SettingsSection>}
-            {!data.providers && unavailable('platformAccount.paymentActions')}
-            {data.providers?.length === 0 && <p>{t('platformAccount.paymentUnconfigured')}</p>}
-            {payment && <SettingsSection title={t('platformAccount.productWallet.confirmTopUp', { amount: money(payment.amountMinor) })}>
-              <QrPayment key={payment.id} payment={payment} />
-              {payment.status === 'pending' && <Button disabled={working} variant="outline" onClick={() => void readPayment(payment.id)}>{t('platformAccount.refreshPaymentStatus')}</Button>}
-              {payment.status === 'pending' && (!payment.checkoutSession || Date.parse(payment.checkoutSession.expiresAt) <= Date.now()) &&
-                <Button disabled={!canAct} onClick={() => void submit({ kind: 'topup', input: { provider: payment.provider, amountMinor: payment.amountMinor, idempotencyKey: payment.idempotencyKey } })}>{t('platformAccount.renewPaymentCode')}</Button>}
-              {payment.status === 'succeeded' && offer && <Button onClick={() => setTab('billing')}>{t('platformAccount.continueToPurchase')}</Button>}
-            </SettingsSection>}
-            {paymentReadFailed && unavailable('platformAccount.refreshPaymentStatus')}
-            <SettingsSection title={t('platformAccount.productWallet.transactions')}>
-              {data.topups?.map(p => <SettingsFieldRow key={p.id} label={money(p.amountMinor)} description={t(statusKeys[p.status])}>
-                <Button variant="outline" disabled={working} onClick={() => void readPayment(p.id)}>{t('platformAccount.checkIntent')}</Button></SettingsFieldRow>)}
-              {!data.topups && unavailable('platformAccount.productWallet.transactions')}
-              {data.topups?.length === 0 && <p>{t('platformAccount.noOrders')}</p>}
-            </SettingsSection>
-          </>}
-          {tab[0] === 'orders' && <SettingsSection title={t('platformAccount.productWallet.purchaseHistory')}>
-            {receipt && <p role="status">{t(receipt.grantStatus === 'fulfilled' ? 'platformAccount.order.fulfilled' : receipt.grantStatus === 'review' ? 'platformAccount.checkoutReview' : 'platformAccount.checkoutActivating')}</p>}
-            {data.orders?.map(order => <SettingsFieldRow key={order.id} label={order.name} description={order.orderNo + ' · ' + new Date(order.createdAt).toLocaleDateString(locale)}>
-              <span className="text-end">{money(order.paidMinor)} · {t(order.grantStatus === 'fulfilled' ? 'platformAccount.order.fulfilled' : order.grantStatus === 'review' ? 'platformAccount.shortState.review' : 'platformAccount.shortState.activating')}
-                {BigInt(order.refundedMinor) > 0n && <p>{t('platformAccount.productWallet.refundAmount', { amount: money(order.refundedMinor) })}</p>}</span>
-            </SettingsFieldRow>)}
-            {data.orders?.length === 0 && <p>{t('platformAccount.noOrders')}</p>}
-            {!data.orders && unavailable('platformAccount.ordersTab')}
-          </SettingsSection>}
-          </div>
-        </SettingsPageLayout>
+  return <PlatformAccountLayout tabs={tabs.map(([id, label, icon]) => ({ id, label: t(label), icon }))} visibleTab={tab[0]} setTab={setTab} showSaveStatus={tab[0] === 'profile'}
+    sidebar={{
+      identity: <PlatformAccountIdentity user={data.user} revision={profileRevision} />,
+      account: <p className="wrap-anywhere typography-ui-label"><bdi>{data.account.name}</bdi> <span className="text-muted-foreground">{t(data.account.kind === 'enterprise' ? 'platformAccount.team' : 'platformAccount.personal')}</span></p>,
+      benefits: <AccountBenefitsSummary points={data.credits ? credits(data.credits.availableUnits) : unavailable('platformAccount.remainingPoints')}
+        membership={latest?.name ?? (data.memberships ? t('platformAccount.noMembership') : unavailable('platformAccount.membership'))}
+        status={latest && !latest.current ? membershipStatus(latest) : undefined}
+        expiry={latest?.periodEnd} date={latest && new Date(latest.periodEnd).toLocaleDateString(locale)} />,
+      refresh: <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={t('platformAccount.refreshAccount')} onClick={() => { setProfileRevision(value => value + 1); void refresh(); }}>
+        <Icon name="refresh" className="size-4" />
+      </Button>,
+    }}>
+    {stale && <p role="alert">{t('platformAccount.commerceFailed')}</p>}
+    {error && <p role="alert">{t(error)}</p>}
+    {storageFailed && <p role="alert">{t('platformAccount.deviceStorage')}</p>}
+    {original && <SettingsSection title={t('platformAccount.originalRequest')}>
+      <p>{original.kind === 'checkout' ? t('platformAccount.purchase', { name: original.name, price: money(original.priceMinor) })
+        : t('platformAccount.productWallet.confirmTopUp', { amount: money(original.input.amountMinor) })}</p>
+      {original.kind === 'checkout' && original.billingCycle && <p>{original.input.autoRenew
+        ? renewalTerms(original.billingCycle, money(original.priceMinor)) : t('platformAccount.oneTimePurchase')}</p>}
+      <Button disabled={working || stale} onClick={() => void submit(original)}>{t('platformAccount.retryOriginal')}</Button>
+    </SettingsSection>}
+    {tab[0] === 'keys' && (
+      <PlatformAccountApiKeys
+        key={JSON.stringify([getRuntimeKey(), data.user.id, data.account.id])}
+        accountId={data.account.id}
+        onConfigured={refreshModelConfiguration}
+        onOpenBilling={() => setTab('billing')}
+      />
+    )}
+    {tab[0] === 'usage' && <DeviceAccountActivity view="usage" userId={data.user.id} accountId={data.account.id} appId={data.appId} />}
+    {tab[0] === 'profile' && <>
+      <PlatformAccountProfile userId={data.user.id} allowPasswordChange={false} refreshRevision={profileRevision} />
+      <div className="flex justify-end border-t border-border/60 pt-4">
+        <Button size="sm" disabled={working} variant="outline" onClick={() => void act(async current => {
+          try { await logoutPlatformAccount(); } catch { if (current()) setError('platformAccount.signOutFailed'); }
+        })}>{t('platformAccount.signOut')}</Button>
       </div>
-    </div>
-  </div>;
+    </>}
+    {tab[0] === 'billing' && <>
+      <SettingsSection title={t('platformAccount.membership')}>
+        {data.memberships?.map(m => <p key={m.id}>{t('platformAccount.membershipItem', { name: m.name,
+          status: membershipStatus(m),
+          date: new Date(m.periodEnd).toLocaleDateString(locale) })}{data.account.kind === 'enterprise' && ' · ' + t('platformAccount.deviceSeats') + ' ' + m.seatCount}</p>)}
+        {data.memberships?.length === 0 && <p>{t('platformAccount.noMembership')}</p>}
+        {!data.memberships && unavailable('platformAccount.membership')}
+        {!data.orders && unavailable('platformAccount.ordersTab')}
+        {!data.wallet && unavailable('platformAccount.productWallet.cash')}
+        {data.credits && <dl className="grid grid-cols-2 gap-3">
+          <AccountBalanceCard label={t('platformAccount.remainingPoints')} value={credits(data.credits.availableUnits)} />
+          <AccountBalanceCard label={t('platformAccount.reserved')} value={credits(data.credits.heldUnits)} />
+        </dl>}
+      </SettingsSection>
+      <SettingsSection title={t('platformAccount.offer')}>
+        {!data.account.canPurchase && <p>{t('platformAccount.memberRestricted')}</p>}
+        {!data.catalog && unavailable('platformAccount.offer')}
+        {data.catalog?.cards.length === 0 && <p>{t('platformAccount.deviceNoOffers')}</p>}
+        <div className="grid gap-2 @xl:grid-cols-2">{data.catalog?.cards.map(card =>
+          <button key={card.tierId} type="button" disabled={!canAct || !eligible(card)} aria-pressed={offer?.tierId === card.tierId} onClick={() => choose(card)}
+            className="oc-tile oc-tile-hover min-w-0 space-y-1 rounded-lg p-3 text-start aria-pressed:bg-interactive-selection disabled:opacity-65">
+            <strong><bdi>{card.display.name}</bdi></strong>
+            {card.productType === 'membership' && data.account.kind === 'enterprise' && <p>{t('platformAccount.devicePerSeat')}</p>}
+            <p>{card.productType === 'membership' && card.rule.billingCycle
+              ? t(card.rule.billingCycle === 'monthly' ? 'platformAccount.deviceSingleMonth' : 'platformAccount.deviceSingleYear', { amount: money(card.rule.priceMinor) })
+              : money(card.rule.priceMinor)}</p>
+            {card.productType === 'membership' && card.rule.billingCycle && card.rule.recurringPriceMinor != null &&
+              <p>{renewalTerms(card.rule.billingCycle, money(card.rule.recurringPriceMinor))}</p>}
+            <p>{grant(card, 1)}</p>
+            {packValidity(card)}
+            {card.display.description && <p className="text-muted-foreground">{card.display.description}</p>}
+            {card.display.benefits.length > 0 && <ul className="list-disc space-y-0.5 ps-4 text-muted-foreground">
+              {card.display.benefits.map((benefit, index) => <li key={benefit + index}>{benefit}</li>)}
+            </ul>}
+          </button>)}</div>
+      </SettingsSection>
+      {offer && selectedVersion && <SettingsSection title={
+        <h2 ref={confirmationHeading} tabIndex={-1} className={`${SETTINGS_SECTION_TITLE_CLASS} rounded-sm focus-visible:bg-interactive-hover`}>
+          {t('platformAccount.reviewPurchase', { name: offer.display.name })}
+        </h2>
+      }>
+        {enterpriseSeats && <SettingsFieldRow label={t('platformAccount.deviceSeats')}><Input type="number" aria-label={t('platformAccount.deviceSeats')}
+          className="max-w-28" min={1} max={100000} step={1} value={seats} disabled={working || !!original} onChange={e => setSeats(e.target.value)} /></SettingsFieldRow>}
+        <SettingsFieldRow label={t('platformAccount.account')}><bdi>{data.account.name}</bdi></SettingsFieldRow>
+        {validQuantity && <SettingsFieldRow label={t('platformAccount.payAmount')}>{total}</SettingsFieldRow>}
+        {packValidity(offer)}
+        {validQuantity && offer.productType === 'membership' && <>
+          <p>{grant(offer, quantity)}</p>
+          {recurringRate && selection && <SettingsCheckboxRow checked={autoRenew} disabled={!canAct || !eligible(offer)}
+            label={recurringRate} ariaLabel={recurringRate}
+            onChange={checked => { setSelection({ ...selection, autoRenew: checked }); setQuote(null); setError(null); }} />}
+          <p>{t(autoRenew ? 'platformAccount.deviceRenewFromToday' : 'platformAccount.oneTimePurchase')}</p>
+        </>}
+        {data.wallet && <SettingsFieldRow label={t('platformAccount.productWallet.cash')}>{money(data.wallet.availableMinor)}</SettingsFieldRow>}
+        {data.wallet?.frozenReason && <p role="status">{t('platformAccount.walletFrozen')}</p>}
+        {shortfallControls}
+        {quote && <SettingsFieldRow label={t('platformAccount.productWallet.estimatedRefund')}>{money(quote.estimatedReturnMinor)}</SettingsFieldRow>}
+        {upgrade && !quote ? <Button disabled={!canAct || !eligible(offer)} onClick={() => void act(async current => {
+          const next = await quoteDeviceUpgrade(selectedVersion, offer.tierId, autoRenew);
+          if (!current()) return;
+          if (next.quote.oldSubscriptionId !== active?.id || BigInt(next.quote.priceMinor) !== price) {
+            setError('platformAccount.quoteInvalidated');
+            return;
+          }
+          setQuote(next.quote);
+        })}>{t('platformAccount.getUpgradeQuote')}</Button> :
+        <Button disabled={!validQuantity || !canAct || !eligible(offer) || shortfall > 0n || !!data.wallet?.frozenReason} onClick={() => void submit({
+          kind: 'checkout', name: offer.display.name, priceMinor: price.toString(), billingCycle: offer.rule.billingCycle,
+          input: { versionId: selectedVersion, tierId: offer.tierId, quantity, autoRenew, idempotencyKey: crypto.randomUUID(),
+            upgrade: quote && upgrade ? { oldSubscriptionId: quote.oldSubscriptionId, estimatedReturnMinor: quote.estimatedReturnMinor } : undefined },
+        })}>{upgrade ? t('platformAccount.confirmUpgrade', { price: total }) : t('platformAccount.purchase', { name: offer.display.name, price: total })}</Button>}
+      </SettingsSection>}
+    </>}
+    {tab[0] === 'wallet' && <>
+      <SettingsSection title={t('platformAccount.productWallet.cash')}>
+        {data.wallet ? <><p className="text-xl tabular-nums">{money(data.wallet.availableMinor)}</p>
+          {arrears > 0n && <SettingsFieldRow label={t('platformAccount.deviceArrears')}>{money(data.wallet.arrearsMinor)}</SettingsFieldRow>}</> : unavailable('platformAccount.productWallet.cash')}
+      </SettingsSection>
+      {!pendingTopup && data.topups && data.providers && data.providers.length > 0 && data.account.canRecharge && data.wallet && <SettingsSection title={t('platformAccount.productWallet.topUp')}>
+        <SettingsFieldRow label={t('platformAccount.productWallet.topUpAmount')}><Input value={topupAmount} inputMode="decimal" className="max-w-36"
+          aria-label={t('platformAccount.productWallet.topUpAmount')} disabled={!canAct} onChange={e => setTopupAmount(e.target.value)} /></SettingsFieldRow>
+        <div className="flex flex-wrap gap-2">{data.providers.map(provider => <Button variant="outline" key={provider} disabled={!canAct || !rechargeMinor}
+          onClick={() => void submit({ kind: 'topup', input: { provider, amountMinor: rechargeMinor.toString(), idempotencyKey: crypto.randomUUID() } })}>
+          {t(paymentLabels[provider].name)} · {t('platformAccount.productWallet.confirmTopUp', { amount: money(rechargeMinor.toString()) })}
+        </Button>)}</div>
+      </SettingsSection>}
+      {!data.providers && unavailable('platformAccount.paymentActions')}
+      {data.providers?.length === 0 && <p>{t('platformAccount.paymentUnconfigured')}</p>}
+      {payment && <SettingsSection title={t('platformAccount.productWallet.confirmTopUp', { amount: money(payment.amountMinor) })}>
+        <QrPayment key={payment.id} payment={payment} />
+        {payment.status === 'pending' && <Button disabled={working} variant="outline" onClick={() => void readPayment(payment.id)}>{t('platformAccount.refreshPaymentStatus')}</Button>}
+        {payment.status === 'pending' && (!payment.checkoutSession || Date.parse(payment.checkoutSession.expiresAt) <= Date.now()) &&
+          <Button disabled={!canAct} onClick={() => void submit({ kind: 'topup', input: { provider: payment.provider, amountMinor: payment.amountMinor, idempotencyKey: payment.idempotencyKey } })}>{t('platformAccount.renewPaymentCode')}</Button>}
+        {payment.status === 'succeeded' && offer && <Button onClick={() => setTab('billing')}>{t('platformAccount.continueToPurchase')}</Button>}
+      </SettingsSection>}
+      {paymentReadFailed && unavailable('platformAccount.refreshPaymentStatus')}
+      <SettingsSection title={t('platformAccount.productWallet.transactions')}>
+        {data.topups?.map(p => <SettingsFieldRow key={p.id} label={money(p.amountMinor)} description={t(statusKeys[p.status])}>
+          <Button variant="outline" disabled={working} onClick={() => void readPayment(p.id)}>{t('platformAccount.checkIntent')}</Button></SettingsFieldRow>)}
+        {!data.topups && unavailable('platformAccount.productWallet.transactions')}
+        {data.topups?.length === 0 && <p>{t('platformAccount.noOrders')}</p>}
+      </SettingsSection>
+    </>}
+    {tab[0] === 'orders' && <SettingsSection title={t('platformAccount.productWallet.purchaseHistory')}>
+      {receipt && <p role="status">{t(receipt.grantStatus === 'fulfilled' ? 'platformAccount.order.fulfilled' : receipt.grantStatus === 'review' ? 'platformAccount.checkoutReview' : 'platformAccount.checkoutActivating')}</p>}
+      {data.orders?.map(order => <SettingsFieldRow key={order.id} label={order.name} description={order.orderNo + ' · ' + new Date(order.createdAt).toLocaleDateString(locale)}>
+        <span className="text-end">{money(order.paidMinor)} · {t(order.grantStatus === 'fulfilled' ? 'platformAccount.order.fulfilled' : order.grantStatus === 'review' ? 'platformAccount.shortState.review' : 'platformAccount.shortState.activating')}
+          {BigInt(order.refundedMinor) > 0n && <p>{t('platformAccount.productWallet.refundAmount', { amount: money(order.refundedMinor) })}</p>}</span>
+      </SettingsFieldRow>)}
+      {data.orders?.length === 0 && <p>{t('platformAccount.noOrders')}</p>}
+      {!data.orders && unavailable('platformAccount.ordersTab')}
+    </SettingsSection>}
+  </PlatformAccountLayout>;
 }
 
 export function DeviceAccountPage() {

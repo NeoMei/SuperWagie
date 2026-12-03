@@ -30,7 +30,7 @@ export async function readTransportOwner({ dataDir, ownership: input, enterprise
   const configuration = JSON.parse(rawConfiguration.toString('utf8'));
   const connection = configuration.connections.find((c) => c.id === record.connectionId);
   if (!connection || connection.apiKey || connection.baseUrl !== record.baseUrl || connection.credentialSource?.type !== 'model-bootstrap'
-    || connection.credentialSource.providerId !== 'llmrouter' || connection.credentialSource.ref !== record.secretRef
+    || (connection.credentialSource.providerId !== 'superwagie' && connection.credentialSource.providerId !== 'llmrouter') || connection.credentialSource.ref !== record.secretRef
     || !credentialDestinationAllowed(connection, [], env) || new URL(connection.baseUrl).protocol !== 'https:') fail();
   const apiKey = await store.getSecret(record.secretRef);
   if (!apiKey || sha(apiKey) !== record.keyFingerprint || apiKey.slice(-4) !== record.key.last4) fail();

@@ -1,0 +1,32 @@
+{
+  "name": "@openchamber/builtin-clawmessenger",
+  "version": "1.0.0",
+  "private": true,
+  "description": "虾说工作台：ClawMessenger 节点、桥接与会话管理。",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.5.0"
+    },
+    "contributes": {
+      "panel": {
+        "id": "openchamber-builtin-clawmessenger",
+        "name": "虾说工作台",
+        "icon": "panel/icon.svg",
+        "entry": "panel/index.html"
+      },
+      "service": {
+        "runtime": "host",
+        "entry": "service/main.mjs",
+        "permissions": {
+          "exec": [
+            "agentsbb",
+            "clawmessenger",
+            "opencode-clawmessenger",
+            "npx"
+          ]
+        }
+      }
+    }
+  }
+}

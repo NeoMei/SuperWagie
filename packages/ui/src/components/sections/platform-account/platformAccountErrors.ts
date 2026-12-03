@@ -8,6 +8,8 @@ export const platformAccountErrorKey = (error: PlatformAccountError | null, fall
     case 'expired_token': case 'platform_login_expired': return 'platformAccount.deviceExpired';
     case 'access_denied': return 'platformAccount.deviceDenied';
     case 'invalid_credentials': case 'invalid_password': return 'platformAccount.error.credentials';
+    case 'invalid_verification_code': return 'platformAccount.error.invalidVerificationCode';
+    case 'verification_code_expired': return 'platformAccount.error.verificationCodeExpired';
     case 'interaction_required': return 'platformAccount.error.interaction';
     case 'rate_limited': return 'platformAccount.error.rateLimited';
     case 'registration_conflict': return 'platformAccount.error.registrationConflict';
@@ -16,6 +18,7 @@ export const platformAccountErrorKey = (error: PlatformAccountError | null, fall
     case 'platform_session_expired': case 'unauthenticated': return 'platformAccount.expired';
     case 'platform_account_changed': case 'platform_session_changed': return 'platformAccount.error.accountChanged';
     case 'platform_billing_forbidden': case 'platform_account_forbidden': case 'forbidden': return 'platformAccount.error.forbidden';
+    case 'profile_consent_required': case 'profile_sharing_required': return 'platformAccount.profileConsentRequired';
     case 'platform_scope_required': return 'platformAccount.error.scope';
     case 'platform_operation_pending': case 'operation_pending': return 'platformAccount.error.operationPending';
     case 'insufficient_funds': case 'insufficient_credits': return 'platformAccount.error.insufficientFunds';

@@ -43,7 +43,7 @@ export const createAccountKeyOcrBroker = ({ resolveBinding, captureOwner, enterp
   let server; let opening; let origin; let closed = false;
   const policy = () => { if (closed || isEnterpriseMode(enterpriseOptions)) return fail('knowledge_scope_unavailable'); };
   const validateBinding = (binding) => {
-    if (!binding || binding.purpose !== 'ocr' || binding.providerId !== 'llmrouter' || binding.protocol !== 'openai-compatible'
+    if (!binding || binding.purpose !== 'ocr' || (binding.providerId !== 'superwagie' && binding.providerId !== 'llmrouter') || binding.protocol !== 'openai-compatible'
       || binding.baseUrl !== llmRouterInferenceApiUrl(env) || !binding.apiKey || !binding.connectionId || !identifier.safeParse(binding.model).success) return fail('model_configuration_account_key_conflict');
   };
   const currentBinding = async (scope) => {

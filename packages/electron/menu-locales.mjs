@@ -1,6 +1,8 @@
 export const MENU_LOCALE_DICTIONARIES = {
   en: {
     'app.name': 'SuperWagie',
+    'account.windowTitle': 'SuperWagie account',
+    'account.retryVerification': 'Return to SuperWagie and reopen the verification page to try again.',
     'splash.connectingTo': 'Connecting to {host}…',
     'about': 'About SuperWagie',
     'checkForUpdates': 'Check for Updates',
@@ -65,6 +67,8 @@ export const MENU_LOCALE_DICTIONARIES = {
   },
   'zh-CN': {
     'app.name': '犇马',
+    'account.windowTitle': '犇马账户',
+    'account.retryVerification': '请回到犇马，重新打开验证页面再试一次。',
     'splash.connectingTo': '正在连接到 {host}…',
     'about': '关于犇马',
     'checkForUpdates': '检查更新',

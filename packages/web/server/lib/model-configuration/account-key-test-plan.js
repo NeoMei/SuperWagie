@@ -4,7 +4,7 @@ import { accountChatModel, isAccountChatModel } from './account-key-models.js';
 const operations = {
   vision: ['vision', 'image-input'], embedding: ['embedding', 'embeddings', 'text-embedding'],
   rerank: ['rerank', 'reranking', 'text-rerank'], tts: ['speech', 'tts', 'text-to-speech'],
-  'image-generation': ['image-generation', 'image'], ocr: ['ocr'],
+  'image-generation': ['image-generation', 'image'], ocr: ['ocr', 'ocr-parse'],
   'stt-short': ['transcription', 'stt', 'speech-to-text', 'asr'],
   'stt-realtime': ['transcription', 'stt', 'speech-to-text', 'asr'],
 };

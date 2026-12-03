@@ -531,7 +531,7 @@ export const createAccountKeyActivation = ({ dataDir, store, modelRuntime, platf
     } finally { active.delete(ctx.activeId); }
   };
   const captureConsumerOwner = async (binding) => {
-    if (!binding?.apiKey || binding.providerId !== 'llmrouter' || binding.protocol !== 'openai-compatible') fail('account_key_consumer_owner_unavailable');
+    if (!binding?.apiKey || (binding.providerId !== 'superwagie' && binding.providerId !== 'llmrouter') || binding.protocol !== 'openai-compatible') fail('account_key_consumer_owner_unavailable');
     const ctx = consumerOwners.get(binding.connectionId) ?? credentialOwners.get(store.fingerprint(binding.apiKey));
     if (!ctx) fail('account_key_consumer_owner_unavailable');
     ctx.assertCurrent();

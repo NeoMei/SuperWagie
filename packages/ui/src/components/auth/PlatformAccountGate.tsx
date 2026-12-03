@@ -236,12 +236,12 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
           : workspace}
       </div>
       {preserveWorkspaceDuringReauth && (
-        <div className="oc-glass-backdrop fixed inset-0 z-[200] flex flex-col items-center overflow-y-auto bg-black/25 px-6 py-10 backdrop-blur-sm dark:bg-black/40" role="dialog" aria-modal="true" aria-labelledby="platform-account-expired-title">
+        <div className="oc-glass-backdrop fixed inset-0 z-[200] flex flex-col items-center overflow-y-auto bg-black/25 px-6 py-10 backdrop-blur-sm dark:bg-black/45" role="dialog" aria-modal="true" aria-labelledby="platform-account-expired-title">
           {quitButton}
-          <div className="oc-glass-popover oc-glass-floating my-auto flex w-full max-w-md shrink-0 flex-col items-center rounded-xl p-6 text-center">
-            <h1 id="platform-account-expired-title" className="text-xl font-semibold tracking-tight">{t('platformAccount.sessionExpiredOverlayTitle')}</h1>
-            <p className="mt-2 text-sm leading-relaxed text-muted-foreground text-balance">{t('platformAccount.sessionExpiredOverlayDescription')}</p>
-            <div className="mt-6 w-full max-w-sm"><PlatformAccountAuth key={getRuntimeKey()} onSignedIn={receiveAccountState} /></div>
+          <div className="oc-glass-popover oc-glass-floating my-auto flex w-full max-w-[400px] shrink-0 flex-col items-center rounded-2xl border border-border/60 px-8 py-8 text-center">
+            <h1 id="platform-account-expired-title" className="text-lg font-semibold tracking-tight">{t('platformAccount.sessionExpiredOverlayTitle')}</h1>
+            <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground text-balance">{t('platformAccount.sessionExpiredOverlayDescription')}</p>
+            <div className="mt-6 w-full"><PlatformAccountAuth key={getRuntimeKey()} onSignedIn={receiveAccountState} /></div>
           </div>
         </div>
       )}
@@ -251,20 +251,41 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
   const titleId = 'platform-account-gate-title';
   const unavailable = state?.status === 'unconfigured' || state?.status === 'unsupported';
   return (
-    <section className="app-region-drag flex h-full min-h-0 flex-col items-center overflow-y-auto bg-background px-6 py-10 text-foreground" aria-labelledby={titleId}>
+    <section
+      className="app-region-drag flex h-full min-h-0 flex-col items-center overflow-y-auto bg-background bg-[radial-gradient(ellipse_at_top,color-mix(in_srgb,var(--primary-base)_9%,transparent),transparent_58%)] px-6 py-10 text-foreground"
+      aria-labelledby={titleId}
+    >
       {quitButton}
-      <div className="app-region-no-drag my-auto flex w-full max-w-sm shrink-0 flex-col items-center text-center">
-        <SuperWagieWordmark width={140} />
-        <h1 id={titleId} className="mt-4 text-xl font-semibold tracking-tight">{t('platformAccount.loginRequired')}</h1>
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground text-balance">
-          {unavailable ? t(state.status === 'unsupported' ? 'platformAccount.unsupported' : 'platformAccount.unconfigured') : t('platformAccount.loginRequiredDescription')}
-        </p>
-        {unsupported && unsupportedActions}
-        {error && <p className="mt-5 rounded-md bg-[var(--status-error-background)] px-3 py-2 text-sm text-[var(--status-error-text)]" role="alert">{t(error)}</p>}
-        {!unavailable && state && <div className="mt-5 w-full"><PlatformAccountAuth key={getRuntimeKey()} onSignedIn={receiveAccountState} /></div>}
-        <div className="mt-3 flex items-center justify-center gap-2">
+      <div className="app-region-no-drag my-auto flex w-full max-w-[400px] shrink-0 flex-col items-center">
+        <div className="flex w-full flex-col items-center rounded-2xl border border-border/70 bg-background px-8 pb-7 pt-8 text-center shadow-[0_14px_40px_-14px_rgba(0,0,0,0.08)] dark:bg-card dark:shadow-[0_18px_48px_-14px_rgba(0,0,0,0.45)]">
+          <SuperWagieWordmark width={124} className="-my-3.5" />
+          <h1 id={titleId} className="sr-only">{t('platformAccount.loginRequired')}</h1>
+          {!unavailable && (
+            <p className="mt-1 text-xs tracking-wide text-muted-foreground/85">{t('platformAccount.brandTagline')}</p>
+          )}
+          {unavailable && (
+            <p className="mt-4 text-sm leading-relaxed text-muted-foreground text-balance">
+              {t(state.status === 'unsupported' ? 'platformAccount.unsupported' : 'platformAccount.unconfigured')}
+            </p>
+          )}
+          {unsupported && <div className="mt-4">{unsupportedActions}</div>}
+          {error && <p className="mt-5 w-full rounded-xl bg-[var(--status-error-background)] px-3.5 py-2.5 text-xs text-[var(--status-error-text)]" role="alert">{t(error)}</p>}
+          {!unavailable && state && <div className="mt-5 w-full"><PlatformAccountAuth key={getRuntimeKey()} onSignedIn={receiveAccountState} /></div>}
+          {!unavailable && (
+            <p className="mt-6 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground/65">
+              <Icon name="shield-check" className="size-3.5 shrink-0" />
+              <span>{t('platformAccount.trustFooter')}</span>
+            </p>
+          )}
+        </div>
+        <div className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground">
           {!unsupported && (error === 'platformAccount.error.authorizationUnknown' || error === 'platformAccount.error.signOut') && <Button variant="outline" size="sm" disabled={busy} onClick={() => void signInAgain()}>{t('platformAccount.signInAgain')}</Button>}
-          {!unsupported && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void refresh()}>{t('platformAccount.refresh')}</Button>}
+          {!unsupported && (
+            <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground" disabled={busy} onClick={() => void refresh()}>
+              <Icon name="refresh" className="size-3.5" />
+              <span>{t('platformAccount.refresh')}</span>
+            </Button>
+          )}
           <DesktopHostSwitcherInline className="w-auto" />
         </div>
       </div>
