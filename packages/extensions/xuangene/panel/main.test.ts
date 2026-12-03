@@ -30,7 +30,7 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean; status?: unknown; release?: unknown; job?: unknown }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -113,7 +113,9 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         const path = message.payload.path;
         requests.push(path);
         if (path === '/status') {
-          reply(message, { status: 200, body: JSON.stringify({ ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }) });
+          reply(message, { status: 200, body: JSON.stringify(options.status ?? { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }) });
+        } else if (path.startsWith('/job/')) {
+          reply(message, { status: 200, body: JSON.stringify(options.job ?? { ok: true, state: 'running', phase: 'download' }) });
         } else if (path === '/tasks') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
             daemon: { status: 'online' },
@@ -129,7 +131,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         } else if (path === '/task/bind') {
           reply(message, { status: 200, body: JSON.stringify({ ok: options.bindOk !== false }) });
         } else if (path === '/release/check') {
-          reply(message, { status: 200, body: JSON.stringify({ ok: true, update_available: false }) });
+          reply(message, { status: 200, body: JSON.stringify(options.release ?? { ok: true, update_available: false }) });
         } else if (path === '/logs') {
           reply(message, { status: 200, body: '' });
         } else {
@@ -172,6 +174,12 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
 const takeButton = (document: Document): HTMLButtonElement => {
   const found = [...document.querySelectorAll('button')].find((button) => button.textContent === '接手');
   if (!found) throw new Error('Missing take button');
+  return found;
+};
+
+const mustFind = <T extends Element>(root: ParentNode, selector: string): T => {
+  const found = root.querySelector<T>(selector);
+  if (!found) throw new Error(`Missing ${selector}`);
   return found;
 };
 
@@ -399,5 +407,130 @@ describe('handoff directory picker', () => {
 
     expect(panel.document.body.textContent).toContain('运行中的任务');
     expect(panel.document.body.textContent).not.toContain('已完成的任务');
+  });
+});
+
+const stoppedStatus = {
+  ok: true,
+  binary: { path: 'D:\\tools\\xuangene.exe', installedVersion: '1.1.7', managedBy: 'download' },
+  running: { running: false, state: 'stopped' },
+  autostart: { state: 'disabled' },
+};
+const runningStatus = {
+  ...stoppedStatus,
+  running: { running: true, state: 'running', version: '1.1.7', startedAt: '2026-12-03T19:06:00Z' },
+  autostart: { state: 'enabled' },
+};
+const notInstalledStatus = {
+  ok: true,
+  binary: null,
+  running: { running: false, state: 'stopped' },
+  autostart: { state: 'unknown' },
+};
+
+const rowActions = (card: Element): Array<string | null> => {
+  const top = card.querySelector('.row.wrap');
+  if (!top) throw new Error('Missing card row');
+  return [...top.querySelectorAll('button')].map((button) => button.textContent);
+};
+
+describe('服务卡', () => {
+  test('五种状态各只有一张卡，版本与自启在卡里，任务区在卡之后', async () => {
+    const cases = [
+      { status: runningStatus, word: '运行中', version: true, toggle: true, actions: ['重启', '停止', '日志'] },
+      { status: stoppedStatus, word: '已停止', version: true, toggle: true, actions: ['启动', '日志'] },
+      { status: notInstalledStatus, word: '未安装', version: false, toggle: false, actions: ['一键安装'] },
+      { status: { ok: false, code: 'daemon-timeout' }, word: '无响应', version: false, toggle: false, actions: ['重启', '日志'] },
+      { status: { ok: false, code: 'status-failed' }, word: '出错', version: false, toggle: false, actions: ['重试', '重启', '日志'] },
+    ];
+
+    for (const item of cases) {
+      const panel = await mountPanel({ state: 'ready', projects: [], status: item.status });
+      const document = panel.document;
+      expect(document.querySelectorAll('.svc')).toHaveLength(1);
+      expect(document.querySelectorAll('.panel > .card')).toHaveLength(1);
+      expect(document.querySelectorAll('.upd')).toHaveLength(0);
+      expect(document.querySelectorAll('.line')).toHaveLength(0);
+      const card = mustFind<HTMLElement>(document, '.svc');
+
+      expect(card.textContent).toContain('璇玑 CLI');
+      expect(card.textContent).toContain(item.word);
+      expect(document.body.textContent).not.toContain('已连接');
+
+      const head = mustFind<HTMLElement>(document, '.head');
+      expect(document.querySelector('.head .ver')).toBeNull();
+      expect(head.textContent).not.toContain('1.1.7');
+      expect((card.textContent.match(/1\.1\.7/g) ?? []).length).toBe(item.version ? 1 : 0);
+      expect(card.querySelector('.sw') !== null).toBe(item.toggle);
+      expect(rowActions(card)).toEqual(item.actions);
+
+      const children = [...mustFind<HTMLElement>(document, '.panel').children];
+      const taskWrap = children.find((child) => child.querySelector('.sh'));
+      if (item.version) {
+        if (!taskWrap) throw new Error('Missing task section');
+        expect(children.indexOf(card)).toBeLessThan(children.indexOf(taskWrap));
+      }
+    }
+  });
+
+  test('有新版时第二行标 warning、检查变更新且可点', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: runningStatus,
+      release: { ok: true, update_available: true, latest: '1.1.8' },
+    });
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+
+    expect(card.textContent).toContain('可更新到 v1.1.8');
+    expect(mustFind<HTMLElement>(card, '.facts').classList.contains('warn')).toBe(true);
+    const update = [...card.querySelectorAll('button')].find((button) => button.textContent === '更新到 v1.1.8');
+    expect(update).toBeTruthy();
+    expect(update?.disabled).toBe(false);
+  });
+
+  test('由系统包管理器维护时更新按钮禁用，原因写在第二行而不是新起一行', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...runningStatus, binary: { ...runningStatus.binary, managedBy: 'package' } },
+      release: { ok: true, update_available: true, latest: '1.1.8' },
+    });
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+
+    const update = [...card.querySelectorAll('button')].find((button) => button.textContent === '更新到 v1.1.8');
+    expect(update?.disabled).toBe(true);
+    expect(card.textContent).toContain('系统包管理器');
+    expect(card.querySelector('.hint')).toBeNull();
+  });
+
+  test('安装进行中不出现行内按钮，进度落在第三行', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, busy: { id: 'job_1', state: 'running' } },
+      job: { ok: true, state: 'running', phase: 'download', bytes: 1024, total: 2048 },
+    });
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+
+    expect(card.textContent).toContain('安装中');
+    expect(card.querySelectorAll('button')).toHaveLength(0);
+    expect(card.querySelector('.divider')).toBeNull();
+    expect(card.querySelector('.progress')).not.toBeNull();
+  });
+
+  test('更新进行中同样隐藏行内按钮，只留进度', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...runningStatus, busy: { id: 'job_2', state: 'running' } },
+      job: { ok: true, state: 'running', phase: 'download' },
+    });
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+
+    expect(card.textContent).toContain('运行中');
+    expect(card.querySelectorAll('button')).toHaveLength(0);
+    expect(card.querySelector('.divider')).toBeNull();
+    expect(card.querySelector('.progress')).not.toBeNull();
   });
 });

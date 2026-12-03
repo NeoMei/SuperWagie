@@ -42,39 +42,32 @@ button{font:inherit;color:inherit}
 .panel{display:flex;flex-direction:column;gap:9px;padding:16px;height:100%;overflow:auto}
 .head{display:flex;align-items:center;gap:7px;padding-bottom:9px;margin-bottom:1px;border-bottom:1px solid var(--oc-border)}
 .head h2{margin:0;font-size:14px;font-weight:600}
-.head .ver{margin-left:auto;font-size:11px;color:var(--oc-subtle);font-variant-numeric:tabular-nums;white-space:nowrap}
 .card{display:flex;flex-direction:column;gap:5px;padding:12px 13px;border:1px solid var(--oc-border);border-radius:9px;background:var(--oc-elevated)}
 .row{display:flex;align-items:center;gap:7px;min-width:0}
+.row.wrap{flex-wrap:wrap}
+.divider{height:1px;background:var(--oc-border);margin:1px 0}
 .dot{width:7px;height:7px;border-radius:50%;flex:none}
 .dot.ok{background:var(--oc-success);box-shadow:0 0 0 3px color-mix(in srgb,var(--oc-success) 16%,transparent)}
 .dot.off{background:var(--oc-muted);box-shadow:0 0 0 3px color-mix(in srgb,var(--oc-muted) 14%,transparent)}
 .dot.warn{background:var(--oc-warning);box-shadow:0 0 0 3px color-mix(in srgb,var(--oc-warning) 16%,transparent)}
 .dot.err{background:var(--oc-error);box-shadow:0 0 0 3px color-mix(in srgb,var(--oc-error) 15%,transparent)}
 .st{font-size:14px;font-weight:600;letter-spacing:-.01em}
-.aside{margin-left:auto;flex:none;font-size:11px;color:var(--oc-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.state{font-size:11.5px;color:var(--oc-muted)}
 .meta{font-size:11.5px;color:var(--oc-muted)}
-.path{font-family:var(--oc-mono);font-size:11px;color:var(--oc-subtle);word-break:break-all}
+.facts{font-size:11.5px;color:var(--oc-muted);min-width:0}
+.facts.warn{color:var(--oc-warning-text)}
+.lbl{font-size:11.5px;color:var(--oc-muted);white-space:nowrap}
 .warn{font-size:11.5px;color:var(--oc-warning-text)}
 .error{font-size:11.5px;color:var(--oc-error-text)}
 .hint{font-size:11.5px;color:var(--oc-muted)}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}
+.acts.right{margin:0 0 0 auto;justify-content:flex-end}
 .btn{height:27px;padding:0 9px;border:1px solid var(--oc-border);border-radius:7px;background:var(--oc-bg);font-size:11.5px;white-space:nowrap;cursor:pointer}
 .btn:hover:not(:disabled){background:var(--oc-hover)}
 .btn:disabled{opacity:.45;cursor:default}
 .btn.pri{background:var(--oc-primary);border-color:transparent;color:var(--oc-primary-fg);font-weight:600}
 .btn.danger{color:var(--oc-error-text);border-color:color-mix(in srgb,var(--oc-error-text) 32%,var(--oc-border))}
 .btn.confirm{background:var(--oc-error);border-color:transparent;color:var(--oc-bg);font-weight:600}
-.upd{display:flex;flex-direction:column;gap:4px;padding:12px 13px;border:1px solid color-mix(in srgb,var(--oc-warning) 36%,var(--oc-border));border-radius:9px;background:color-mix(in srgb,var(--oc-warning) 7%,var(--oc-elevated))}
-.upd .t{font-size:12.5px;font-weight:600;color:var(--oc-warning-text)}
-.upd .d{font-size:11px;color:var(--oc-muted)}
-.upd .r{display:flex;align-items:center;gap:8px;margin-top:3px}
-.upd .r .btn{margin-left:auto}
-.upd .row .st{color:var(--oc-warning-text)}
-.line{display:flex;align-items:center;gap:10px;padding:11px 13px;border:1px solid var(--oc-border);border-radius:9px;background:var(--oc-elevated)}
-.line .l{min-width:0}
-.line .t{font-size:12.5px;font-weight:600}
-.line .d{font-size:11px;color:var(--oc-muted)}
-.line .r{display:flex;align-items:center;gap:7px;margin-left:auto;flex:none;font-size:11.5px;color:var(--oc-muted)}
 .sw{appearance:none;flex:none;width:31px;height:18px;margin:0;border-radius:9px;background:var(--oc-muted-surface);position:relative;cursor:pointer}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--oc-elevated);box-shadow:0 1px 2px rgb(0 0 0/.2);transition:left .15s}
 .sw:checked{background:var(--oc-success)}
@@ -90,8 +83,6 @@ button{font:inherit;color:inherit}
 .sh{display:flex;align-items:baseline;gap:6px;margin:11px 0 5px}
 .sh b{font-size:11.5px;font-weight:600}
 .sh .n{font-size:10.5px;color:var(--oc-subtle)}
-.sh .r{margin-left:auto;font-size:10px;color:var(--oc-subtle)}
-.sh .r .sm{display:none}
 .grp{font-family:var(--oc-mono);font-size:10px;color:var(--oc-subtle);margin:6px 0 3px 1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .it{border:1px solid var(--oc-border);background:var(--oc-elevated);border-radius:9px;padding:8px 10px;margin-bottom:5px}
 .it .t{display:flex;align-items:center;gap:6px;min-width:0}
@@ -119,19 +110,10 @@ button{font:inherit;color:inherit}
   .panel{padding:11px;gap:8px}
   .head{padding-bottom:8px}
   .head h2{font-size:13px}
-  .head .ver{font-size:10.5px}
   .card{padding:10px 11px}
   .st{font-size:13px}
-  .aside{font-size:10.5px}
-  .aside .extra{display:none}
-  .meta,.path,.line .d{display:none}
-  .acts .btn{flex:1;min-width:0;height:25px;padding:0 8px;font-size:11px}
-  .upd{padding:10px 11px}
-  .upd .t{font-size:12px}
-  .upd .d{font-size:10.5px}
-  .upd .r .btn{width:100%;margin-left:0}
-  .line{padding:10px 11px}
-  .line .t{font-size:12px}
+  .meta{display:none}
+  .acts .btn{height:25px;padding:0 8px;font-size:11px}
   .foot{font-size:10px}
 }
 @media (max-width:429px){
@@ -140,8 +122,6 @@ button{font:inherit;color:inherit}
   .sh{margin:9px 0 4px}
   .grp{font-size:9.5px}
   .dlg{padding:11px}
-  .sh .r .lg{display:none}
-  .sh .r .sm{display:inline}
 }
 `;
 
@@ -536,167 +516,40 @@ const stopButton = (busy: boolean): HTMLButtonElement => {
   return stop;
 };
 
-const statusCard = (view: StatusView): HTMLElement => {
-  const kind = kindOf(view);
-  const card = el('div', 'card');
-  const row = el('div', 'row');
-  row.append(el('span', `dot ${KINDS[kind].tone}`), el('strong', 'st', t(KINDS[kind].key)));
+const updateAvailable = (): boolean => update?.available === true && Boolean(update.latest);
 
-  if (kind === 'running') {
-    const started = clockText(view.running.startedAt);
-    if (started) {
-      const aside = el('span', 'aside', started);
-      aside.append(el('span', 'extra', ` ${t('card.connected')}`));
-      row.append(aside);
-    }
-  } else if (view.binary?.installedVersion) {
-    row.append(el('span', 'aside', versionLabel(view.binary.installedVersion)));
+/** The update sentence that shares row 2 with the version. */
+const updateFact = (): { text: string; warn: boolean } | null => {
+  if (!update) return null;
+  if (updateAvailable()) {
+    return { text: t('upd.available', { version: versionLabel(update.latest ?? '') }), warn: true };
   }
-  card.append(row);
-
-  if (kind === 'not-installed') {
-    card.append(el('div', 'meta', t('card.noCli')));
-    if (!view.installAvailable) {
-      card.append(el('div', 'hint', view.probing ? t('card.probing') : t('card.installUnavailable')));
-    }
-    if (view.lastError) card.append(el('div', 'error', errorCopy(view.lastError.code, 'install')));
-    const acts = el('div', 'acts');
-    const install = button(t('action.install'), 'pri', () => { void startInstall(); });
-    install.disabled = !view.installAvailable || acting || Boolean(job);
-    acts.append(install);
-    card.append(acts);
-    return card;
-  }
-
-  const parts: string[] = [];
-  if (view.binary?.installedVersion) parts.push(t('card.installed', { version: versionLabel(view.binary.installedVersion) }));
-  if (view.running.version) parts.push(t('card.runningVersion', { version: versionLabel(view.running.version) }));
-  if (parts.length) card.append(el('div', 'meta', parts.join(' · ')));
-  if (view.binary) {
-    card.append(el('div', 'path', t('card.using', { path: view.binary.path, managedBy: view.binary.managedBy ?? 'unknown' })));
-  }
-
-  const versions = versionMismatch(view);
-  if (versions) {
-    card.append(el('div', 'warn', t('card.versionDrift', {
-      running: versionLabel(versions.running), disk: versionLabel(versions.disk),
-    })));
-  }
-
-  const arch = archMismatch(view);
-  if (arch) card.append(el('div', 'warn', t('card.archDrift', { binary: arch.binary, host: arch.host })));
-
-  if (kind === 'stopped') card.append(el('div', 'meta', t('card.stoppedHint')));
-  if (!view.ok) card.append(el('div', 'error', view.detail ? `${errorCopy(view.code)} ${view.detail}` : errorCopy(view.code)));
-
-  const busy = acting || job?.state === 'running';
-  const acts = el('div', 'acts');
-  if (kind === 'running') {
-    const restart = button(t('action.restart'), '', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
-    restart.disabled = busy;
-    acts.append(restart, stopButton(busy));
-  } else if (kind === 'stopped') {
-    const start = button(t('action.start'), 'pri', () => { void runAction('/daemon/start', t('toast.startRequested'), t('toast.startFailed')); });
-    start.disabled = busy;
-    acts.append(start);
-  } else {
-    const restart = button(t('action.restart'), 'pri', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
-    restart.disabled = busy;
-    acts.append(restart);
-  }
-  const logs = button(showLogs ? t('action.logsHide') : t('action.logs'), '', toggleLogs);
-  logs.disabled = !logsChecked || logsText === null;
-  acts.append(logs);
-  card.append(acts);
-  return card;
+  if (update.errorCode) return { text: t('upd.rowFailed'), warn: false };
+  if (update.available) return null;
+  return { text: t('upd.latest'), warn: false };
 };
 
-const updateCard = (view: StatusView): HTMLElement => {
-  const card = el('div', 'upd');
-  const latest = versionLabel(update?.latest ?? '');
-  card.append(el('div', 't', t('upd.available', { version: latest })));
-  const current = view.binary?.installedVersion;
-  card.append(el('div', 'd', current ? t('upd.current', { version: versionLabel(current) }) : t('upd.currentUnknown')));
-  const managed = view.binary?.managedBy ?? 'unknown';
-  const canWrite = managed === 'download';
-  const row = el('div', 'r');
-  const upgrade = button(t('action.update', { version: latest }), 'pri', () => { void startInstall(); });
-  upgrade.disabled = !canWrite || acting || job?.state === 'running';
-  row.append(upgrade);
-  card.append(row);
-  if (managed === 'package') {
-    card.append(el('div', 'hint', t('upd.packageHint')));
-  } else if (managed === 'unknown') {
-    card.append(el('div', 'hint', t('upd.unknownHint')));
-  }
-  return card;
+const checkButton = (view: StatusView): HTMLButtonElement => {
+  const updating = updateAvailable();
+  const label = checking
+    ? t('action.checking')
+    : updating
+      ? t('action.update', { version: versionLabel(update?.latest ?? '') })
+      : t('action.check');
+  const check = button(label, updating ? 'pri' : '', () => { void (updating ? startInstall() : checkUpdate()); });
+  if (update?.errorCode) check.title = errorCopy(update.errorCode);
+  check.disabled = acting || checking || job?.state === 'running'
+    || (updating && view.binary?.managedBy !== 'download');
+  return check;
 };
 
-const versionCard = (view: StatusView): HTMLElement => {
-  if (update?.available && update.latest) return updateCard(view);
-  const line = el('div', 'line');
-  const left = el('div', 'l');
-  left.append(el('div', 't', t('upd.rowTitle')));
-  const current = view.binary?.installedVersion;
-  let desc = t('upd.rowIdle');
-  if (checking) desc = t('upd.rowChecking');
-  else if (update?.errorCode) desc = t('upd.rowFailed');
-  else if (current) desc = t('upd.rowLatest', { version: versionLabel(current) });
-  left.append(el('div', 'd', desc));
-  if (update?.errorCode) left.append(el('div', 'error', errorCopy(update.errorCode)));
-  line.append(left);
-  const right = el('div', 'r');
-  const check = button(checking ? t('action.checking') : t('action.check'), '', () => { void checkUpdate(); });
-  check.disabled = acting || checking || job?.state === 'running';
-  right.append(check);
-  line.append(right);
-  return line;
-};
-
-const progressCard = (): HTMLElement => {
-  const card = el('div', 'upd');
-  const row = el('div', 'row');
-  row.append(el('span', 'dot warn'));
-  const phaseKey = PHASES.get(job?.phase ?? 'download') ?? 'phase.working';
-  const verb = t(phaseKey);
-  const latest = update?.latest ? ` ${versionLabel(update.latest)}` : '';
-  row.append(el('strong', 'st', `${verb}${latest}`));
-  card.append(row);
-  const progress = el('div', 'progress');
-  if (job?.total && job.bytes > 0) {
-    progress.append(el('div', '', t('job.downloaded', { done: formatBytes(job.bytes), total: formatBytes(job.total) })));
-    const bar = el('div', 'bar');
-    const fill = el('span');
-    fill.style.width = `${Math.min(100, Math.round((job.bytes / job.total) * 100))}%`;
-    bar.append(fill);
-    progress.append(bar);
-  } else {
-    mountSpinner(progress, { size: 'sm', label: verb });
-    if (job?.bytes) progress.append(el('div', '', t('job.downloadedPartial', { done: formatBytes(job.bytes) })));
-  }
-  card.append(progress);
-  return card;
-};
-
-const autostartRow = (view: StatusView): HTMLElement => {
-  const line = el('div', 'line');
-  const left = el('div', 'l');
-  left.append(el('div', 't', t('cfg.title')));
+/** Check button and the login switch share row 2's right side. */
+const controls = (view: StatusView): HTMLElement => {
+  const acts = el('div', 'acts right');
+  acts.append(checkButton(view));
+  acts.append(el('span', 'lbl', t('action.autostart')));
   const state = view.autostart.state;
   const cliOld = state === 'unsupported' && view.autostart.detail === 'cli-too-old';
-  const desc = cliOld
-    ? t('cfg.cliUnsupported')
-    : state === 'enabled'
-      ? t('cfg.enabled')
-      : state === 'disabled'
-        ? t('cfg.disabled')
-        : state === 'unsupported'
-          ? t('cfg.unsupported')
-          : t('cfg.unknown');
-  left.append(el('div', 'd', desc));
-  line.append(left);
-
-  const right = el('div', 'r');
   if (state === 'enabled' || state === 'disabled') {
     const box = document.createElement('input');
     box.type = 'checkbox';
@@ -708,12 +561,145 @@ const autostartRow = (view: StatusView): HTMLElement => {
       const path = box.checked ? '/autostart/enable' : '/autostart/disable';
       void runAction(path, box.checked ? t('cfg.toastOn') : t('cfg.toastOff'), t('cfg.toastFailed'));
     });
-    right.append(box);
+    acts.append(box);
   } else {
-    right.append(el('span', '', cliOld ? t('cfg.cliUnsupportedShort') : state === 'unsupported' ? t('cfg.unsupportedShort') : t('cfg.unknownShort')));
+    acts.append(el('span', 'hint', cliOld ? t('cfg.cliUnsupportedShort') : state === 'unsupported' ? t('cfg.unsupportedShort') : t('cfg.unknownShort')));
   }
-  line.append(right);
-  return line;
+  return acts;
+};
+
+/** Row 2: when it started, which version, whether that is the latest. */
+const factsRow = (view: StatusView, kind: PanelKind): HTMLElement => {
+  const row = el('div', 'row wrap');
+  const parts: string[] = [];
+  if (kind === 'running') {
+    const started = clockText(view.running.startedAt);
+    if (started) parts.push(t('card.started', { time: started }));
+  }
+  const version = view.binary?.installedVersion;
+  if (version) parts.push(versionLabel(version));
+  const fact = updateFact();
+  if (fact) parts.push(fact.text);
+  // An update the extension cannot apply explains its disabled button on the
+  // same row: a third line here would appear only after the check returns.
+  if (updateAvailable() && view.binary?.managedBy !== 'download') {
+    parts.push(view.binary?.managedBy === 'package' ? t('upd.packageHint') : t('upd.unknownHint'));
+  }
+  if (parts.length > 0) row.append(el('span', fact?.warn ? 'facts warn' : 'facts', parts.join(' · ')));
+  if (view.binary) {
+    row.title = t('card.using', { path: view.binary.path, managedBy: view.binary.managedBy ?? 'unknown' });
+  }
+  row.append(controls(view));
+  return row;
+};
+
+const jobProgress = (): HTMLElement => {
+  const wrap = el('div', 'progress');
+  const phaseKey = PHASES.get(job?.phase ?? 'download') ?? 'phase.working';
+  const verb = t(phaseKey);
+  const latest = update?.latest ? ` ${versionLabel(update.latest)}` : '';
+  wrap.append(el('div', '', `${verb}${latest}`));
+  if (job?.total && job.bytes > 0) {
+    wrap.append(el('div', '', t('job.downloaded', { done: formatBytes(job.bytes), total: formatBytes(job.total) })));
+    const bar = el('div', 'bar');
+    const fill = el('span');
+    fill.style.width = `${Math.min(100, Math.round((job.bytes / job.total) * 100))}%`;
+    bar.append(fill);
+    wrap.append(bar);
+  } else {
+    mountSpinner(wrap, { size: 'sm', label: verb });
+    if (job?.bytes) wrap.append(el('div', '', t('job.downloadedPartial', { done: formatBytes(job.bytes) })));
+  }
+  return wrap;
+};
+
+/** The one status line under the card; facts that apply together share it. */
+const noteRow = (view: StatusView, kind: PanelKind): HTMLElement | null => {
+  const notes: Array<{ text: string; tone: 'error' | 'warn' | 'hint' }> = [];
+  if (kind === 'not-installed') {
+    // The channel hint explains the disabled install button; a failed first
+    // install is a second fact, not a replacement for it.
+    if (!view.installAvailable) {
+      notes.push({ text: view.probing ? t('card.probing') : t('card.installUnavailable'), tone: 'hint' });
+    }
+    if (view.lastError) notes.push({ text: errorCopy(view.lastError.code, 'install'), tone: 'error' });
+  } else if (!view.ok) {
+    const copy = errorCopy(view.code);
+    notes.push({ text: view.detail ? `${copy} ${view.detail}` : copy, tone: 'error' });
+  } else {
+    const drift = versionMismatch(view);
+    if (drift) {
+      notes.push({
+        text: t('card.versionDrift', { running: versionLabel(drift.running), disk: versionLabel(drift.disk) }),
+        tone: 'warn',
+      });
+    }
+    const arch = archMismatch(view);
+    if (arch) notes.push({ text: t('card.archDrift', { binary: arch.binary, host: arch.host }), tone: 'warn' });
+  }
+  if (notes.length === 0) return null;
+  const tone = notes.some((note) => note.tone === 'error')
+    ? 'error'
+    : notes.some((note) => note.tone === 'warn') ? 'warn' : 'hint';
+  return el('div', tone, notes.map((note) => note.text).join(' · '));
+};
+
+const cardActions = (view: StatusView, kind: PanelKind, busy: boolean): HTMLElement => {
+  const acts = el('div', 'acts right');
+  if (kind === 'not-installed') {
+    const install = button(t('action.install'), 'pri', () => { void startInstall(); });
+    install.disabled = !view.installAvailable || acting || Boolean(job);
+    acts.append(install);
+    return acts;
+  }
+  if (kind === 'running') {
+    const restart = button(t('action.restart'), '', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
+    restart.disabled = busy;
+    acts.append(restart, stopButton(busy));
+  } else if (kind === 'stopped') {
+    const start = button(t('action.start'), 'pri', () => { void runAction('/daemon/start', t('toast.startRequested'), t('toast.startFailed')); });
+    start.disabled = busy;
+    acts.append(start);
+  } else if (kind === 'unresponsive') {
+    const restart = button(t('action.restart'), 'pri', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
+    restart.disabled = busy;
+    acts.append(restart);
+  } else {
+    // Reading the status can fail transiently (retry) or because the daemon is
+    // unhealthy (restart); the panel cannot tell which, so it offers both.
+    const retry = button(t('action.retry'), 'pri', () => { void refresh(); });
+    retry.disabled = busy;
+    const restart = button(t('action.restart'), '', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
+    restart.disabled = busy;
+    acts.append(retry, restart);
+  }
+  const logs = button(showLogs ? t('action.logsHide') : t('action.logs'), '', toggleLogs);
+  logs.disabled = !logsChecked || logsText === null;
+  acts.append(logs);
+  return acts;
+};
+
+const serviceCard = (view: StatusView): HTMLElement => {
+  const kind = kindOf(view);
+  const jobRunning = job?.state === 'running';
+  const card = el('div', 'card svc');
+
+  const top = el('div', 'row wrap');
+  top.append(el('span', `dot ${jobRunning ? 'warn' : KINDS[kind].tone}`));
+  top.append(el('strong', 'st', t('card.name')));
+  top.append(el('span', 'state', t(jobRunning && kind === 'not-installed' ? 'kind.installing' : KINDS[kind].key)));
+  if (!jobRunning) top.append(cardActions(view, kind, acting));
+  card.append(top);
+
+  if (view.binary && !jobRunning) card.append(el('div', 'divider'), factsRow(view, kind));
+
+  if (jobRunning) {
+    card.append(jobProgress());
+  } else {
+    const note = noteRow(view, kind);
+    if (note) card.append(note);
+  }
+  return card;
 };
 
 const RUNNING_TAG = {
@@ -1341,23 +1327,19 @@ const render = (): void => {
 
   const head = el('div', 'head');
   head.append(icon(), el('h2', '', t('title')));
-  const version = status?.binary?.installedVersion;
-  if (version) head.append(el('span', 'ver', versionLabel(version)));
   panel.append(head);
 
   if (loading || starting) {
     panel.append(coldStartCard());
   } else if (status) {
-    panel.append(statusCard(status));
+    panel.append(serviceCard(status));
     const problem = tasksProblem();
     if (problem) panel.append(el('div', 'error', problem));
     if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, taskHandlers));
-    if (status.binary) {
-      panel.append(job?.state === 'running' ? progressCard() : versionCard(status));
-      panel.append(autostartRow(status));
-    }
     if (confirmingStop) panel.append(el('div', 'hint', t('card.stopWarning')));
-    if (showLogs && logsText !== null) {
+    // A running job hides the log button; an open log with no way to close it
+    // would be a trap, so the box waits for the job to finish.
+    if (showLogs && logsText !== null && job?.state !== 'running') {
       const pre = el('pre', 'pre');
       pre.textContent = logsText;
       panel.append(pre);

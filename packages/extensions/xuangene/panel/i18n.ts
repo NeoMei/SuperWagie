@@ -5,6 +5,7 @@ const messages = {
 
   'kind.running': { 'zh-CN': '运行中', en: 'Running' },
   'kind.stopped': { 'zh-CN': '已停止', en: 'Stopped' },
+  'kind.installing': { 'zh-CN': '安装中', en: 'Installing' },
   'kind.notInstalled': { 'zh-CN': '未安装', en: 'Not installed' },
   'kind.unresponsive': { 'zh-CN': '无响应', en: 'Unresponsive' },
   'kind.error': { 'zh-CN': '出错', en: 'Error' },
@@ -29,15 +30,13 @@ const messages = {
   'action.update': { 'zh-CN': '更新到 {version}', en: 'Update to {version}' },
   'action.autostart': { 'zh-CN': '开机自启', en: 'Start at login' },
 
-  'card.noCli': { 'zh-CN': '这台电脑上没有璇玑 CLI', en: 'No Xuangene CLI on this machine' },
+  'card.name': { 'zh-CN': '璇玑 CLI', en: 'Xuangene CLI' },
+  'card.started': { 'zh-CN': '{time} 启动', en: 'Started {time}' },
   'card.probing': { 'zh-CN': '正在检查发布渠道…', en: 'Checking the release channel…' },
   'card.installUnavailable': {
     'zh-CN': '自动安装暂不可用（发布渠道未响应）。请按璇玑官方文档手动安装 CLI，装好后回到本面板；渠道恢复后这里会自动出现安装按钮。',
     en: 'Automatic install is unavailable: the release channel did not answer. Install the CLI manually following the Xuangene documentation, then reopen this panel. The install button returns by itself once the channel is back.',
   },
-  'card.connected': { 'zh-CN': '启动 · 已连接', en: 'started · connected' },
-  'card.installed': { 'zh-CN': '已安装 {version}', en: 'Installed {version}' },
-  'card.runningVersion': { 'zh-CN': '运行 {version}', en: 'Running {version}' },
   'card.using': { 'zh-CN': '当前使用：{path}（{managedBy}）', en: 'In use: {path} ({managedBy})' },
   'card.versionDrift': {
     'zh-CN': '运行的 {running}，磁盘上是 {disk}，重启后生效',
@@ -47,18 +46,13 @@ const messages = {
     'zh-CN': '当前 CLI 是 {binary}，犇马运行在 {host} 下',
     en: 'The CLI is {binary}; the app runs as {host}',
   },
-  'card.stoppedHint': {
-    'zh-CN': '任务不会被接收，工作流会卡在这一步',
-    en: 'Tasks are not accepted; workflows stop at this step',
-  },
   'card.stopWarning': {
     'zh-CN': '停止会中断这台机器上正在运行的任务。',
     en: 'Stopping interrupts tasks running on this machine.',
   },
 
   'upd.available': { 'zh-CN': '可更新到 {version}', en: 'Update available: {version}' },
-  'upd.current': { 'zh-CN': '当前 {version}', en: 'Current {version}' },
-  'upd.currentUnknown': { 'zh-CN': '当前版本未知', en: 'Current version unknown' },
+  'upd.latest': { 'zh-CN': '已是最新', en: 'Up to date' },
   'upd.packageHint': {
     'zh-CN': '由系统包管理器维护，请用对应的包管理器升级。',
     en: 'Managed by the system package manager. Upgrade it with that package manager.',
@@ -67,11 +61,7 @@ const messages = {
     'zh-CN': '无法判断安装来源，扩展不会覆盖它。',
     en: 'The install source is unknown; the extension will not overwrite it.',
   },
-  'upd.rowTitle': { 'zh-CN': '版本更新', en: 'Updates' },
-  'upd.rowIdle': { 'zh-CN': '检查是否有新版本', en: 'Check for a new version' },
-  'upd.rowChecking': { 'zh-CN': '正在检查…', en: 'Checking…' },
   'upd.rowFailed': { 'zh-CN': '上次检查没有通过', en: 'The last check failed' },
-  'upd.rowLatest': { 'zh-CN': '已是最新 {version}', en: 'Up to date ({version})' },
 
   'job.done': { 'zh-CN': '安装完成', en: 'Installed' },
   'job.doneNotRunning': { 'zh-CN': '安装完成，daemon 未运行', en: 'Installed, but the daemon is not running' },
@@ -95,12 +85,6 @@ const messages = {
   'job.downloaded': { 'zh-CN': '已下载 {done} / {total}', en: 'Downloaded {done} / {total}' },
   'job.downloadedPartial': { 'zh-CN': '已下载 {done}', en: 'Downloaded {done}' },
 
-  'cfg.title': { 'zh-CN': '开机自启', en: 'Start at login' },
-  'cfg.enabled': { 'zh-CN': '登录系统后自动启动璇玑 daemon', en: 'Starts the Xuangene daemon after you log in' },
-  'cfg.disabled': { 'zh-CN': '登录系统后不会自动启动', en: 'Does not start after you log in' },
-  'cfg.cliUnsupported': { 'zh-CN': '当前 CLI 不支持开机自启', en: 'This CLI cannot start at login' },
-  'cfg.unsupported': { 'zh-CN': '本机没有可用的开机自启机制', en: 'This machine has no way to start at login' },
-  'cfg.unknown': { 'zh-CN': '无法读取当前设置', en: 'Could not read the current setting' },
   'cfg.cliUnsupportedShort': { 'zh-CN': '当前 CLI 不支持', en: 'Unsupported by this CLI' },
   'cfg.unsupportedShort': { 'zh-CN': '本机不支持', en: 'Not supported here' },
   'cfg.unknownShort': { 'zh-CN': '无法读取', en: 'Unknown' },
