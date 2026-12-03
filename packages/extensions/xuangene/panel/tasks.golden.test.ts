@@ -74,6 +74,12 @@ describe('task list', () => {
       completedAt: null,
       createdAt: '2026-12-01T14:04:24Z',
       promptDispatched: false,
+      workflowId: null,
+      workflowName: null,
+      workflowUrl: null,
+      daemonName: null,
+      runtimeName: null,
+      machineOnline: null,
     });
 
     expect(view.claimed).toHaveLength(1);
@@ -93,6 +99,12 @@ describe('task list', () => {
       completedAt: null,
       createdAt: '2026-12-01T13:46:24Z',
       promptDispatched: false,
+      workflowId: null,
+      workflowName: null,
+      workflowUrl: null,
+      daemonName: null,
+      runtimeName: null,
+      machineOnline: null,
     });
 
     expect(view.running).toHaveLength(1);
@@ -111,6 +123,12 @@ describe('task list', () => {
       completedAt: null,
       createdAt: '2026-12-01T13:31:24Z',
       promptDispatched: true,
+      workflowId: null,
+      workflowName: null,
+      workflowUrl: null,
+      daemonName: null,
+      runtimeName: null,
+      machineOnline: null,
     });
 
     expect(view.completed).toHaveLength(1);
@@ -129,6 +147,12 @@ describe('task list', () => {
       completedAt: '2026-12-01T11:46:24Z',
       createdAt: '2026-12-01T11:16:24Z',
       promptDispatched: true,
+      workflowId: null,
+      workflowName: null,
+      workflowUrl: null,
+      daemonName: null,
+      runtimeName: null,
+      machineOnline: null,
     });
   });
 

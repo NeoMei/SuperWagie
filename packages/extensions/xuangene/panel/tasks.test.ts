@@ -41,11 +41,18 @@ const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
   completedAt: null,
   createdAt: null,
   promptDispatched: null,
+  workflowId: null,
+  workflowName: null,
+  workflowUrl: null,
+  daemonName: null,
+  runtimeName: null,
+  machineOnline: null,
   ...overrides,
 });
 
 const buckets = (overrides: Partial<TaskBuckets> = {}): TaskBuckets => ({
-  daemon: { id: null, name: null, status: 'online' },
+  daemon: { id: null, name: null, status: 'online', lastSeenAt: null, ownerId: null, ownerName: null },
+  roles: [],
   pending: [],
   claimed: [],
   running: [],
@@ -60,7 +67,10 @@ const failure = (code = 'session-create-failed', sessionId?: string): TaskFailur
 describe('normalizeTaskList', () => {
   test('缺字段与空桶都落 unknown / 空数组，不抛异常', () => {
     const empty = normalizeTaskList({});
-    expect(empty.daemon).toEqual({ id: null, name: null, status: 'unknown' });
+    expect(empty.daemon).toEqual({
+      id: null, name: null, status: 'unknown', lastSeenAt: null, ownerId: null, ownerName: null,
+    });
+    expect(empty.roles).toEqual([]);
     expect(empty.pending).toEqual([]);
     expect(empty.claimed).toEqual([]);
     expect(empty.running).toEqual([]);
@@ -118,6 +128,55 @@ describe('normalizeTaskList', () => {
       running: [{ taskId: 'tsk_01', directory: 'D:\\work\\订单 中心' }],
     });
     expect(view.running[0]?.directory).toBe('D:\\work\\订单 中心');
+  });
+});
+
+describe('平台字段解析', () => {
+  test('两条同名节点都保留，daemon 的 lastSeenAt / owner 也读出来', () => {
+    const view = normalizeTaskList({
+      daemon: {
+        status: 'online',
+        lastSeenAt: '2026-12-03T10:00:00Z',
+        ownerId: 'usr_1',
+        ownerName: '张三',
+      },
+      roles: [
+        { workflowId: 'wf_1', workflowName: '模块', nodeId: 'n_1', nodeName: '模块', runtimeId: 'r_1', runtimeName: '本机', workflowUrl: 'https://kf.example/1' },
+        { workflowId: 'wf_2', workflowName: '模块', nodeId: 'n_2', nodeName: '模块', runtimeId: 'r_2', runtimeName: '远端', workflowUrl: 'https://kf.example/2' },
+      ],
+    });
+    expect(view.daemon.lastSeenAt).toBe('2026-12-03T10:00:00Z');
+    expect(view.daemon.ownerId).toBe('usr_1');
+    expect(view.daemon.ownerName).toBe('张三');
+    expect(view.roles.map((role) => role.nodeId)).toEqual(['n_1', 'n_2']);
+    expect(view.roles.map((role) => role.nodeName)).toEqual(['模块', '模块']);
+    expect(view.roles.map((role) => role.workflowUrl)).toEqual(['https://kf.example/1', 'https://kf.example/2']);
+  });
+
+  test('runtimeName 缺失为 null', () => {
+    const view = normalizeTaskList({
+      roles: [{ workflowId: 'wf_1', nodeId: 'n_1' }],
+      pending: [{ taskId: 'tsk_01' }],
+    });
+    expect(view.roles[0]?.runtimeName).toBeNull();
+    expect(view.pending[0]?.runtimeName).toBeNull();
+  });
+
+  test('machineOnline 缺失为 null，false 仍是 false', () => {
+    const view = normalizeTaskList({
+      pending: [{ taskId: 'a' }, { taskId: 'b', machineOnline: false }],
+    });
+    expect(view.pending[0]?.machineOnline).toBeNull();
+    expect(view.pending[1]?.machineOnline).toBe(false);
+  });
+
+  test('workflowUrl 缺失为 null，不拼地址', () => {
+    const view = normalizeTaskList({
+      roles: [{ workflowId: 'wf_1', nodeId: 'n_1' }],
+      running: [{ taskId: 'tsk_01', workflowId: 'wf_1' }],
+    });
+    expect(view.roles[0]?.workflowUrl).toBeNull();
+    expect(view.running[0]?.workflowUrl).toBeNull();
   });
 });
 

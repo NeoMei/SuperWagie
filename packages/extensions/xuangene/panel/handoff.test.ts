@@ -40,6 +40,12 @@ const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
   completedAt: null,
   createdAt: '2026-12-01T09:00:00Z',
   promptDispatched: null,
+  workflowId: null,
+  workflowName: null,
+  workflowUrl: null,
+  daemonName: null,
+  runtimeName: null,
+  machineOnline: null,
   ...overrides,
 });
 
@@ -327,7 +333,8 @@ describe('runHandoff', () => {
 
   test('水化计划：待办的旧记录被退休，在手的才恢复', () => {
     const view: TaskBuckets = {
-      daemon: { id: null, name: null, status: 'online' },
+      daemon: { id: null, name: null, status: 'online', lastSeenAt: null, ownerId: null, ownerName: null },
+      roles: [],
       pending: [item({ taskId: 'tsk_p', sessionId: null })],
       claimed: [item({ taskId: 'tsk_c' })],
       running: [item({ taskId: 'tsk_r', status: 'running' })],

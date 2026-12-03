@@ -24,10 +24,35 @@ export type TaskItem = {
   /** RFC3339; present in all four buckets, so every row can show a time. */
   createdAt: string | null;
   promptDispatched: boolean | null;
+  workflowId: string | null;
+  workflowName: string | null;
+  workflowUrl: string | null;
+  daemonName: string | null;
+  runtimeName: string | null;
+  /** The platform's machine state; missing is unknown (`null`), not offline. */
+  machineOnline: boolean | null;
+};
+
+export type RoleItem = {
+  workflowId: string | null;
+  workflowName: string | null;
+  nodeId: string | null;
+  nodeName: string | null;
+  runtimeId: string | null;
+  runtimeName: string | null;
+  workflowUrl: string | null;
 };
 
 export type TaskBuckets = {
-  daemon: { id: string | null; name: string | null; status: TaskDaemonStatus };
+  daemon: {
+    id: string | null;
+    name: string | null;
+    status: TaskDaemonStatus;
+    lastSeenAt: string | null;
+    ownerId: string | null;
+    ownerName: string | null;
+  };
+  roles: RoleItem[];
   pending: TaskItem[];
   claimed: TaskItem[];
   running: TaskItem[];
@@ -64,6 +89,12 @@ export const normalizeTaskItem = (raw: JsonValue): TaskItem | null => {
     completedAt: jsonText(row.completedAt),
     createdAt: jsonText(row.createdAt),
     promptDispatched: row.promptDispatched === true ? true : row.promptDispatched === false ? false : null,
+    workflowId: jsonText(row.workflowId),
+    workflowName: jsonText(row.workflowName),
+    workflowUrl: jsonText(row.workflowUrl),
+    daemonName: jsonText(row.daemonName),
+    runtimeName: jsonText(row.runtimeName),
+    machineOnline: row.machineOnline === true ? true : row.machineOnline === false ? false : null,
   };
 };
 
@@ -80,7 +111,29 @@ export const normalizeTaskList = (raw: JsonValue | undefined): TaskBuckets => {
   const value = jsonRow(raw) ?? {};
   const daemon = jsonRow(value.daemon) ?? {};
   return {
-    daemon: { id: jsonText(daemon.id), name: jsonText(daemon.name), status: daemonStatus(daemon.status) },
+    daemon: {
+      id: jsonText(daemon.id),
+      name: jsonText(daemon.name),
+      status: daemonStatus(daemon.status),
+      lastSeenAt: jsonText(daemon.lastSeenAt),
+      ownerId: jsonText(daemon.ownerId),
+      ownerName: jsonText(daemon.ownerName),
+    },
+    roles: rows(value.roles)
+      .map((rawRole): RoleItem | null => {
+        const role = jsonRow(rawRole);
+        if (!role) return null;
+        return {
+          workflowId: jsonText(role.workflowId),
+          workflowName: jsonText(role.workflowName),
+          nodeId: jsonText(role.nodeId),
+          nodeName: jsonText(role.nodeName),
+          runtimeId: jsonText(role.runtimeId),
+          runtimeName: jsonText(role.runtimeName),
+          workflowUrl: jsonText(role.workflowUrl),
+        };
+      })
+      .filter((role): role is RoleItem => role !== null),
     pending: list(value.pending),
     claimed: list(value.claimed),
     running: list(value.running),
