@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, test } from 'bun:test';
 import { DEFAULT_PLATFORM_PASSWORD_POLICY, evaluatePasswordPolicy } from './passwordPolicy';
 
 describe('evaluatePasswordPolicy', () => {
-  it('evaluates length, ascii, character types, sequence/repetition, and userInfo rules live', () => {
+  test('evaluates length, ascii, character types, sequence/repetition, and userInfo rules live', () => {
     const policy = {
       ...DEFAULT_PLATFORM_PASSWORD_POLICY,
       minLength: 10,
