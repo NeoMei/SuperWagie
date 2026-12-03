@@ -106,61 +106,58 @@ function KeyRow({ item, onIssued, onRevoked }: { item: DeviceKey; onIssued: (pla
     setBusy(true); setError(null);
     const runtime = captureRuntimeInstance();
     try {
-      const issued = await operation();
+      const result = await operation();
       if (!runtime()) return;
-      if (issued) onIssued(issued.plaintextKey, issued.key.name);
+      if (result) onIssued(result.plaintextKey, item.name);
       else onRevoked();
-    } catch (cause) { if (runtime()) setError(t(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null))); }
+    } catch (cause) { if (runtime()) setError(cause instanceof PlatformAccountError ? cause.code : 'failed'); }
     finally { if (runtime()) setBusy(false); }
   };
-  return <SettingsFieldRow label={item.name} description={`${item.keyPrefix} · ${item.status} · ${new Date(item.createdAt).toLocaleDateString(locale)}`}>
-    <div className="flex flex-wrap items-center gap-2">
-      {error && <p role="alert" className="text-sm text-[var(--status-error-text)]">{error}</p>}
-      {item.status === 'active' && <>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => rotateDeviceKey(item.id))}>{t('platformAccount.rotateApiKey')}</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => revokeDeviceKey(item.id))}>{t('platformAccount.revokeApiKey')}</Button>
-      </>}
-    </div>
-  </SettingsFieldRow>;
+  return <div className="space-y-3 border-t border-border/60 pt-3">
+    <SettingsFieldRow label={item.name} description={`${item.keyPrefix} · ${item.status === 'active' ? t('platformAccount.membershipStatusActive') : t('platformAccount.membershipExpired')} · ${new Date(item.createdAt).toLocaleDateString(locale)}`}>
+      <div className="flex flex-wrap justify-end gap-2">{item.status === 'active' && <>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => rotateDeviceKey(item.id))}>{t('platformAccount.apiKeys.rotate')}</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => revokeDeviceKey(item.id))}>{t('platformAccount.revoke')}</Button>
+      </>}</div>
+    </SettingsFieldRow>
+    {error && <p role="alert" className="text-sm text-[var(--status-error-text)]">{t(platformAccountErrorKey(new PlatformAccountError(error)))}</p>}
+  </div>;
 }
 
 function Keys() {
   const { t } = useI18n();
   const [keys, setKeys] = React.useState<DeviceKey[] | null>(null);
   const [name, setName] = React.useState('');
-  const [issued, setIssued] = React.useState<{ key: string; name: string } | null>(null);
-  const [copied, setCopied] = React.useState<boolean | null>(null);
+  const [issued, setIssued] = React.useState<{ value: string; name: string } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<PlatformAccountError | null>(null);
+  const [copied, setCopied] = React.useState<boolean | null>(null);
   const refresh = React.useCallback(async () => {
-    const runtime = captureRuntimeInstance();
-    try { const next = await readDeviceKeys(); if (runtime()) { setKeys(next); setError(null); } }
-    catch (cause) { if (runtime()) { setKeys(null); setError(cause instanceof PlatformAccountError ? cause : new PlatformAccountError('platform_unavailable')); } }
+    try { setKeys((await readDeviceKeys()).keys); setError(null); }
+    catch (cause) { setKeys(null); setError(cause instanceof PlatformAccountError ? cause : new PlatformAccountError('platform_unavailable')); }
   }, []);
   React.useEffect(() => { void refresh(); }, [refresh]);
-  const issue = (key: string, label: string) => { setIssued({ key, name: label }); setCopied(null); void refresh(); };
-  const create = async () => {
-    const label = name.trim();
-    if (!label || busy) return;
+  const issue = (value: string, label: string) => { setIssued({ value, name: label }); setCopied(null); void refresh(); };
+  const create = async (event: React.FormEvent) => {
+    event.preventDefault(); if (busy || !name.trim()) return;
     setBusy(true); setError(null);
-    const runtime = captureRuntimeInstance();
-    try { const result = await createDeviceKey(label); if (runtime()) { setName(''); issue(result.plaintextKey, result.key.name); } }
-    catch (cause) { if (runtime()) setError(cause instanceof PlatformAccountError ? cause : new PlatformAccountError('platform_unavailable')); }
-    finally { if (runtime()) setBusy(false); }
+    try { const result = await createDeviceKey(name.trim()); issue(result.plaintextKey, result.key.name); setName(''); }
+    catch (cause) { setError(cause instanceof PlatformAccountError ? cause : new PlatformAccountError('platform_unavailable')); }
+    finally { setBusy(false); }
   };
   return <>
-    <SettingsSection title={t('platformAccount.createApiKey')}>
-      <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); void create(); }}>
-        <Input className="min-w-48 flex-1 border border-border/70 bg-background" value={name} disabled={busy} aria-label={t('platformAccount.apiKeyName')} placeholder={t('platformAccount.apiKeyNamePlaceholder')} onChange={e => setName(e.target.value)} />
-        <Button type="submit" disabled={busy || !name.trim()}>{t('platformAccount.createApiKey')}</Button>
+    <SettingsSection title={t('platformAccount.apiKeysTab')} contentClassName="space-y-4">
+      <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.deviceApiKeysDescription')}</p>
+      <form className="flex flex-wrap items-end gap-2" onSubmit={event => void create(event)}>
+        <label className="min-w-44 flex-1 space-y-1 text-sm">{t('platformAccount.apiKeyName')}<Input value={name} maxLength={80} required onChange={event => setName(event.target.value)} disabled={busy} /></label>
+        <Button type="submit" disabled={busy || !name.trim()}>{t('platformAccount.createKey')}</Button>
       </form>
-    </SettingsSection>
-    <SettingsSection title={t('platformAccount.apiKeysTab')}>
-      {issued && <div className="oc-tile space-y-2 rounded-lg p-3">
-        <p className="typography-ui-label font-semibold">{t('platformAccount.newApiKeyTitle')}</p>
-        <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.newApiKeyHint')}</p>
-        <div className="flex flex-wrap items-center gap-2"><code className="break-all rounded bg-muted px-2 py-1 text-xs">{issued.key}</code><Button size="sm" variant="outline" onClick={async () => {
-          try { await navigator.clipboard.writeText(issued.key); setCopied(true); }
+      {issued && <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-4">
+        <p className="text-sm font-medium">{issued.name}</p>
+        <p className="break-all font-mono text-sm" data-new-api-key>{issued.value}</p>
+        <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keyShownOnce')}</p>
+        <div className="flex items-center gap-2"><Button size="sm" onClick={async () => {
+          try { await navigator.clipboard.writeText(issued.value); setCopied(true); }
           catch { setCopied(false); }
         }}><Icon name="clipboard" className="size-4" />{t(copied === true ? 'platformAccount.copied' : 'platformAccount.copy')}</Button>{copied === false && <span role="alert">{t('platformAccount.copyFailed')}</span>}</div>
       </div>}
