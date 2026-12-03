@@ -76,12 +76,36 @@ describe('parseXuangeneTasks', () => {
     expect(section.groups[2].directories[0].tasks.map((entry) => entry.taskId)).toEqual(['new-a', 'old-a']);
   });
 
-  test('a bare title falls back to the issue number, then the task id', () => {
+  test('a bare title falls back to the task id', () => {
     const section = parseXuangeneTasks(envelope({
-      pending: [task({ taskId: 'p1', issueTitle: '', issueNumber: 66 }), task({ taskId: 'p2', issueTitle: '' })],
+      pending: [task({ taskId: 'p2', issueTitle: '' })],
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    expect(section.groups[0].tasks.map((entry) => entry.title)).toEqual(['#66', 'p2']);
+    expect(section.groups[0].tasks.map((entry) => entry.title)).toEqual(['p2']);
+  });
+
+  test('a numbered task leads with its issue number', () => {
+    const section = parseXuangeneTasks(envelope({
+      pending: [task({ taskId: 'p1', issueTitle: '模块', issueNumber: 89 })],
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    expect(section.groups[0].tasks[0]?.title).toBe('#89 模块');
+  });
+
+  test('a task without a number keeps its title', () => {
+    const section = parseXuangeneTasks(envelope({
+      pending: [task({ taskId: 'p3', issueTitle: '模块' })],
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    expect(section.groups[0].tasks[0]?.title).toBe('模块');
+  });
+
+  test('a numbered task without a title keeps the number alone', () => {
+    const section = parseXuangeneTasks(envelope({
+      pending: [task({ taskId: 'p4', issueTitle: '', issueNumber: 66 })],
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    expect(section.groups[0].tasks[0]?.title).toBe('#66');
   });
 
   test('an empty list is a message, and unbound wins over empty', () => {

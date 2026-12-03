@@ -145,9 +145,14 @@ const toTask = (row: RawTask, groupId: XgSidebarGroupId): XgSidebarTask => {
     : groupId === 'running'
       ? text(row.claimedAt) ?? text(row.lastAgentCommentAt) ?? text(row.createdAt)
       : text(row.createdAt);
+  const issueTitle = text(row.issueTitle);
+  const title = issueTitle ?? (issueNumber ? `#${issueNumber}` : row.taskId);
   return {
     taskId: row.taskId,
-    title: text(row.issueTitle) ?? (issueNumber ? `#${issueNumber}` : row.taskId),
+    // Same composition as the panel's taskRowTitle: two rows with one title are
+    // indistinguishable, so the issue number leads whenever there is one; a
+    // task without a title keeps the number alone.
+    title: issueNumber && issueTitle ? `#${issueNumber} ${issueTitle}` : title,
     sessionId: text(row.sessionId),
     directory: text(row.directory),
     time,

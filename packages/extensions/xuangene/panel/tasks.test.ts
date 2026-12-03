@@ -282,6 +282,7 @@ describe('taskTitle', () => {
 
   test('行标题带 issue 号；没有号时原样，不重复标题', () => {
     expect(taskRowTitle(item({ issueTitle: '订单导出', issueNumber: '62' }))).toBe('#62 订单导出');
+    expect(taskRowTitle(item({ issueTitle: '', issueNumber: '66' }))).toBe('#66');
     expect(taskRowTitle(item({ issueTitle: '订单导出', issueNumber: null }))).toBe('订单导出');
     expect(taskRowTitle(item({ issueTitle: '', issueNumber: null, taskId: 'tsk_01' }))).toBe('tsk_01');
   });

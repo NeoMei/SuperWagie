@@ -162,11 +162,13 @@ export const taskTitle = (task: TaskItem): string => (
 
 /**
  * A row title carries the issue number: real queues hold several tasks with the
- * same title and a reader cannot tell them apart. Same test as issueRef, but not
- * its fallback, which would repeat the title.
+ * same title and a reader cannot tell them apart. Without a title the number is
+ * the whole title, not a number in front of itself.
  */
 export const taskRowTitle = (task: TaskItem): string => (
-  task.issueNumber ? `#${task.issueNumber} ${taskTitle(task)}` : taskTitle(task)
+  task.issueNumber
+    ? `#${task.issueNumber}${task.issueTitle ? ` ${task.issueTitle}` : ''}`
+    : taskTitle(task)
 );
 
 /** What to call the task in copy: the issue number when there is one. */
