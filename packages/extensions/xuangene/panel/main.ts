@@ -15,6 +15,7 @@ import {
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
 import { agoText, identityRows, platformMeta, type IdentityRow } from './platform.ts';
+import { previewText } from './preview.ts';
 import {
   attachmentPreview, beginHandoff, canCancel, conflictKey, detailFailed, detailLoaded, failuresToClear,
   formatSize, hydratePlan, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, retryInNewDirectory, runHandoff,
@@ -1313,7 +1314,7 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
       view.detail.task.nodeName,
     ].filter((part): part is string => Boolean(part));
     if (line.length > 0) summary.append(el('div', 'k', line.join(' · ')));
-    if (view.detail.context) summary.append(el('div', 'c', view.detail.context));
+    if (view.detail.context) summary.append(el('div', 'c', previewText(view.detail.context)));
     if (canOpenTaskDetail && view.detail.context) {
       // The host renders it at full size; the panel has no Markdown of its own.
       summary.append(button(t('handoff.detailExpand'), '', () => {
