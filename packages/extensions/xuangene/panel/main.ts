@@ -9,11 +9,12 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  agoFrom, directoryCandidates, groupByDirectory, issueRef, normalizeDirectory, normalizeTaskList, promptNotDispatched, runningRows,
+  directoryCandidates, groupByDirectory, issueRef, normalizeDirectory, normalizeTaskList, promptNotDispatched, runningRows,
   shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
+import { agoText, identityRows, platformMeta, type IdentityRow } from './platform.ts';
 import {
   attachmentPreview, beginHandoff, canCancel, conflictKey, detailFailed, detailLoaded, failuresToClear,
   formatSize, hydratePlan, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, runHandoff,
@@ -90,10 +91,20 @@ button{font:inherit;color:inherit}
 .it{border:1px solid var(--oc-border);background:var(--oc-elevated);border-radius:9px;padding:8px 10px;margin-bottom:5px}
 .it .t{display:flex;align-items:center;gap:6px;min-width:0}
 .it .t b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.it .t .tag{margin-left:auto;flex:none;font-size:10px;color:var(--oc-muted);white-space:nowrap}
+.it .t .tags{margin-left:auto;flex:none;display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
+.it .t .tag{font-size:10px;color:var(--oc-muted);white-space:nowrap}
+.it .t .tag.stale{color:var(--oc-warning-text)}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
+.idle{display:flex;flex-direction:column;gap:4px;margin-top:11px}
+.idle .idh b{font-size:11.5px;font-weight:600}
+.idr{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:11.5px}
+.idr b{font-weight:600}
+.idr .sep{color:var(--oc-subtle)}
+.idr .node{color:var(--oc-muted)}
+.idr .ent{margin-left:auto}
+.idm{font-size:10.5px;color:var(--oc-muted)}
 .mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0/.45)}
 .dlg{width:100%;max-width:440px;max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:14px;border:1px solid var(--oc-border);border-radius:10px;background:var(--oc-elevated)}
 .dlg h3{margin:0;font-size:14px;font-weight:600}
@@ -692,17 +703,7 @@ const PRIMARY_ACTIONS = new Set<TaskAction>(['take', 'retry-confirm', 'retry-han
 
 type TaskHandlers = Partial<Record<TaskAction, (task: TaskItem, sessionId: string | null) => void>>;
 
-const newAgoText = (iso: string | null, now: number): string | null => {
-  const ago = agoFrom(iso, now);
-  if (!ago) return null;
-  switch (ago.kind) {
-    case 'now': return t('time.now');
-    case 'minutes': return t('time.minutes', { n: ago.value });
-    case 'hours': return t('time.hours', { n: ago.value });
-    case 'yesterday': return t('time.yesterday', { time: ago.clock });
-    case 'days': return t('time.days', { n: ago.value });
-  }
-};
+type RowTag = { text: string; tone?: 'stale' };
 
 const sectionHead = (label: string, count: number): HTMLElement => {
   const head = el('div', 'sh');
@@ -719,7 +720,7 @@ const directoryHead = (directory: string): HTMLElement => {
 
 const taskRow = (
   task: TaskItem,
-  tag: string | null,
+  tags: RowTag[],
   meta: string | null,
   note: string | null,
   failure: TaskFailure | null,
@@ -729,7 +730,11 @@ const taskRow = (
   const row = el('div', 'it');
   const top = el('div', 't');
   top.append(el('b', '', taskRowTitle(task)));
-  if (tag) top.append(el('span', 'tag', tag));
+  if (tags.length > 0) {
+    const list = el('div', 'tags');
+    for (const tag of tags) list.append(el('span', tag.tone === 'stale' ? 'tag stale' : 'tag', tag.text));
+    top.append(list);
+  }
   row.append(top);
   if (meta) row.append(el('div', 'm', meta));
   if (note) row.append(el('div', 'w', note));
@@ -759,6 +764,41 @@ const runningNote = (row: RunningRow): string | null => {
   return t('tasks.promptMissing', { ref: issueRef(row.task) });
 };
 
+const identityLine = (row: IdentityRow): HTMLElement => {
+  const line = el('div', 'idr');
+  if (row.machineName) {
+    line.append(el('span', 'node', row.machineName));
+  } else {
+    if (row.workflowName) line.append(el('b', '', row.workflowName));
+    if (row.workflowName && row.nodeName) line.append(el('span', 'sep', '/'));
+    if (row.nodeName) line.append(el('span', 'node', row.nodeName));
+  }
+  const entry = row.entry;
+  if (entry?.kind === 'open') {
+    line.append(button(t('tasks.viewWorkflow'), 'link ent', () => {
+      void host.openUrl(entry.url).catch(() => toast(t('tasks.openFailed'), 'error'));
+    }));
+  } else if (entry?.kind === 'copy') {
+    line.append(button(t('tasks.copyWorkflowId'), 'link ent', () => {
+      void host.writeClipboard(entry.id)
+        .then(() => toast(t('tasks.copiedWorkflowId'), 'success'))
+        .catch(() => toast(t('tasks.copyFailed'), 'error'));
+    }));
+  }
+  return line;
+};
+
+const idleBlock = (view: TaskBuckets, now: number): HTMLElement => {
+  const box = el('div', 'idle');
+  const head = el('div', 'idh');
+  head.append(el('b', '', t('tasks.idle')));
+  box.append(head);
+  for (const row of identityRows(view.roles, view.daemon.name)) box.append(identityLine(row));
+  const meta = platformMeta(view.daemon.status, view.daemon.lastSeenAt, now);
+  if (meta) box.append(el('div', 'idm', meta));
+  return box;
+};
+
 const tasksView = (
   view: TaskBuckets,
   failures: ReadonlyMap<string, TaskFailure>,
@@ -778,14 +818,26 @@ const tasksView = (
     wrap.append(el('div', 'banner', t(key)));
   }
   const now = Date.now();
+  const running = runningRows(view, preparing, failures);
+
+  // The banner already explains an offline list; the identity block is only for
+  // a machine the platform can actually see right now.
+  if (availability === 'online' && view.pending.length === 0 && running.length === 0) {
+    wrap.append(idleBlock(view, now));
+  }
 
   if (view.pending.length > 0) {
     wrap.append(sectionHead(t('tasks.todo'), view.pending.length));
     for (const task of view.pending) {
+      const meta = [
+        task.workflowName ? t('tasks.fromWorkflow', { workflow: task.workflowName }) : null,
+        task.nodeName ? t('tasks.fromNode', { node: task.nodeName }) : null,
+        agoText(task.createdAt, now),
+      ].filter((part): part is string => part !== null).join(' · ');
       wrap.append(taskRow(
         task,
-        newAgoText(task.createdAt, now),
-        task.nodeName ? t('tasks.fromNode', { node: task.nodeName }) : null,
+        [],
+        meta || null,
         null,
         failures.get(task.taskId) ?? null,
         ['take'],
@@ -794,7 +846,6 @@ const tasksView = (
     }
   }
 
-  const running = runningRows(view, preparing, failures);
   if (running.length > 0) {
     wrap.append(sectionHead(t('tasks.running'), running.length));
     for (const group of groupByDirectory(
@@ -805,11 +856,16 @@ const tasksView = (
       if (group.directory) wrap.append(directoryHead(group.directory));
       for (const row of group.items) {
         const marker = RUNNING_TAG[row.kind];
-        const ago = newAgoText(row.task.lastAgentCommentAt, now);
+        const ago = agoText(row.task.lastAgentCommentAt, now);
+        const tags: RowTag[] = [];
+        if (marker) tags.push({ text: t(marker) });
+        else if (ago) tags.push({ text: ago });
+        if (row.task.runtimeName) tags.push({ text: t('tasks.takenBy', { name: row.task.runtimeName }) });
+        if (row.task.status === 'stale') tags.push({ text: t('tasks.stale'), tone: 'stale' });
         // create-failed already carries its reason inside the note.
         const failure = row.kind === 'create-failed' ? null : row.failure;
         wrap.append(taskRow(
-          row.task, marker ? t(marker) : ago, marker ? ago : null, runningNote(row), failure, row.actions, handlers,
+          row.task, tags, marker ? ago : null, runningNote(row), failure, row.actions, handlers,
         ));
       }
     }
