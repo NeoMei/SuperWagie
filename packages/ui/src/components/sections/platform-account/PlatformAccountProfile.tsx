@@ -2,7 +2,8 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { Input } from '@/components/ui/input';
-import { SettingsSection, SettingsStackedField, SettingsTwoColumn, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SettingsSection, SettingsStackedField, SettingsTwoColumn, SETTINGS_HELPER_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/sections/shared/SettingsSection';
+import { AccountAvatar } from './AccountSummaryCards';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { reportSettingsSaveState } from '@/lib/persistence';
@@ -132,49 +133,135 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
   if (loading && !profile) return <SettingsSection divider={false}><p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.loading')}</p></SettingsSection>;
   if (!profile) return <SettingsSection divider={false} contentClassName="space-y-3"><p className="text-[var(--status-error-text)]" role="alert">{error ? t(error) : t('platformAccount.profileFailed')}</p><Button variant="outline" onClick={() => void refresh()}>{t('platformAccount.refresh')}</Button></SettingsSection>;
 
-  return <>
-    <SettingsSection divider={false} className="py-0" contentClassName="space-y-4">
-      <div className="grid items-start gap-4 @2xl:grid-cols-[minmax(12rem,2fr)_minmax(0,3fr)]">
-        <div className="oc-tile flex min-w-0 flex-wrap items-center gap-3 rounded-lg p-4" data-settings-item="platform-account.avatar">
-          {avatarURL
-            ? <img src={avatarURL} alt={t('platformAccount.avatar')} className="size-16 shrink-0 rounded-full object-cover" />
-            : <div aria-hidden className="oc-tile-inset flex size-16 shrink-0 items-center justify-center rounded-full"><Icon name="user" className="size-7 text-muted-foreground" /></div>}
-          <div className="min-w-0 flex-1 space-y-2">
-            <Button type="button" variant="outline" disabled={busy} aria-describedby="unihub-profile-avatar-hint" onClick={() => avatarInputRef.current?.click()}>{t('platformAccount.avatarUpload')}</Button>
-            <p id="unihub-profile-avatar-hint" className={SETTINGS_HELPER_CLASS}>{t('platformAccount.avatarHint')}</p>
-          </div>
-          <input ref={avatarInputRef} id="unihub-profile-avatar" type="file" accept="image/png,image/jpeg" aria-label={t('platformAccount.avatarUpload')} onChange={(event) => void uploadAvatar(event)} disabled={busy} hidden />
-        </div>
-        <div className="min-w-0 space-y-4">
-          <SettingsTwoColumn className={`gap-4 ${profile.username?.trim() ? '@xl:grid-cols-2' : ''}`}>
-            {profile.username?.trim() && (
-              <SettingsStackedField label={t('platformAccount.username')} info={t('platformAccount.usernameFixed')}>
-                <p id="unihub-profile-username" dir="auto" className="break-words typography-ui-label">{profile.username}</p>
-              </SettingsStackedField>
-            )}
-            <SettingsStackedField label={t('platformAccount.profileEmail')}>
-              <p id="unihub-profile-email" dir="auto" className="break-all typography-ui-label">{profile.email || '—'}</p>
-            </SettingsStackedField>
-          </SettingsTwoColumn>
-          <form onSubmit={(event) => void saveProfile(event)} className="space-y-4">
-            <SettingsStackedField label={<label htmlFor="unihub-profile-display-name">{t('platformAccount.profileName')}</label>} settingsItem="platform-account.profile">
-              <Input id="unihub-profile-display-name" value={displayName} maxLength={160} onChange={(event) => setDisplayName(Array.from(event.target.value).slice(0, 80).join(''))} disabled={busy} />
-            </SettingsStackedField>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="submit" disabled={busy || loading || displayName.trim() === profile.displayName}>{t('platformAccount.saveProfile')}</Button>
-              <Button type="button" variant="ghost" disabled={busy || loading} onClick={() => void refresh()}>{t('platformAccount.refresh')}</Button>
-            </div>
-          </form>
+  const profileHeadline = profile.displayName || profile.username || profile.email || t('platformAccount.signedIn');
+  const nameDirty = displayName.trim() !== profile.displayName;
+
+  return <div className="space-y-5">
+    {/* Unified Profile Avatar Header Card */}
+    <div
+      className="oc-tile flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/60 p-5"
+      data-settings-item="platform-account.avatar"
+    >
+      <div className="flex min-w-0 items-center gap-4">
+        <AccountAvatar name={profileHeadline} avatarURL={avatarURL} size="lg" decorative />
+        <div className="min-w-0 space-y-1">
+          <p dir="auto" className="truncate text-lg font-semibold leading-tight text-foreground">
+            {profileHeadline}
+          </p>
+          {profile.email && profile.email !== profileHeadline && (
+            <p dir="auto" className="truncate typography-meta text-muted-foreground">
+              {profile.email}
+            </p>
+          )}
+          <p id="unihub-profile-avatar-hint" className={SETTINGS_HELPER_CLASS}>
+            {t('platformAccount.avatarHint')}
+          </p>
         </div>
       </div>
+
+      <div className="shrink-0">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="gap-1.5 border border-border/70 bg-background"
+          disabled={busy}
+          aria-describedby="unihub-profile-avatar-hint"
+          onClick={() => avatarInputRef.current?.click()}
+        >
+          <Icon name="upload-2" className="size-3.5" />
+          {t('platformAccount.avatarUpload')}
+        </Button>
+        <input
+          ref={avatarInputRef}
+          id="unihub-profile-avatar"
+          type="file"
+          accept="image/png,image/jpeg"
+          aria-label={t('platformAccount.avatarUpload')}
+          onChange={(event) => void uploadAvatar(event)}
+          disabled={busy}
+          hidden
+        />
+      </div>
+    </div>
+
+    {/* Structured Account Info & Display Name Form Card */}
+    <section className="rounded-xl border border-border/60 p-5 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className={SETTINGS_SECTION_TITLE_CLASS}>{t('platformAccount.deviceProfileBasicInfo')}</h2>
+      </div>
+
+      <form onSubmit={(event) => void saveProfile(event)} className="space-y-4">
+        <SettingsStackedField
+          label={<label htmlFor="unihub-profile-display-name" className="typography-meta font-medium text-foreground">{t('platformAccount.profileName')}</label>}
+          settingsItem="platform-account.profile"
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Input
+              id="unihub-profile-display-name"
+              value={displayName}
+              maxLength={160}
+              className="h-9 max-w-md flex-1 border border-border/70 bg-background"
+              onChange={(event) => setDisplayName(Array.from(event.target.value).slice(0, 80).join(''))}
+              disabled={busy}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              className={nameDirty && !busy && !loading ? '!border-transparent !bg-[var(--primary-base,var(--primary))] font-medium !text-[var(--primary-foreground)] hover:opacity-90' : ''}
+              disabled={busy || loading || !nameDirty}
+            >
+              {t('platformAccount.saveProfile')}
+            </Button>
+          </div>
+        </SettingsStackedField>
+      </form>
+
+      <div className="grid grid-cols-1 gap-3 border-t border-border/50 pt-4 @lg:grid-cols-2">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5 typography-micro font-medium text-muted-foreground">
+            <Icon name="user" className="size-3.5 shrink-0" />
+            <span>{t('platformAccount.username')}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-muted/35 px-3 py-2">
+            <p id="unihub-profile-username" dir="auto" className="min-w-0 truncate typography-ui-label text-foreground">
+              {profile.username || '—'}
+            </p>
+            <span title={t('platformAccount.usernameFixed')} className="shrink-0 text-muted-foreground/75">
+              <Icon name="lock" className="size-3.5" />
+            </span>
+          </div>
+          <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usernameFixed')}</p>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5 typography-micro font-medium text-muted-foreground">
+            <Icon name="mail" className="size-3.5 shrink-0" />
+            <span>{t('platformAccount.profileEmail')}</span>
+          </div>
+          <div className="flex items-center rounded-lg border border-border/50 bg-muted/35 px-3 py-2">
+            <p id="unihub-profile-email" dir="auto" className="min-w-0 break-all typography-ui-label text-foreground">
+              {profile.email || '—'}
+            </p>
+          </div>
+        </div>
+      </div>
+
       {error && <p className="typography-meta text-[var(--status-error-text)]" role="alert">{t(error)}</p>}
-    </SettingsSection>
+    </section>
+
     {allowPasswordChange && <SettingsSection title={t('platformAccount.security')} className="py-4" contentClassName="space-y-4" settingsItem="platform-account.password">
       <form onSubmit={(event) => void changePassword(event)} className="max-w-[36rem] space-y-4">
-        <SettingsStackedField label={<label htmlFor="unihub-current-password">{t('platformAccount.currentPassword')}</label>}><Input id="unihub-current-password" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} disabled={busy} required /></SettingsStackedField>
+        <SettingsStackedField label={<label htmlFor="unihub-current-password">{t('platformAccount.currentPassword')}</label>}>
+          <Input id="unihub-current-password" type="password" autoComplete="current-password" className="h-9 border border-border/70 bg-background" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} disabled={busy} required />
+        </SettingsStackedField>
         <SettingsTwoColumn className="gap-4 @xl:grid-cols-2">
-          <SettingsStackedField label={<label htmlFor="unihub-new-password">{t('platformAccount.newPassword')}</label>}><Input id="unihub-new-password" type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={busy} minLength={8} maxLength={128} required /></SettingsStackedField>
-          <SettingsStackedField label={<label htmlFor="unihub-confirm-password">{t('platformAccount.confirmPassword')}</label>}><Input id="unihub-confirm-password" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} disabled={busy} minLength={8} maxLength={128} required /></SettingsStackedField>
+          <SettingsStackedField label={<label htmlFor="unihub-new-password">{t('platformAccount.newPassword')}</label>}>
+            <Input id="unihub-new-password" type="password" autoComplete="new-password" className="h-9 border border-border/70 bg-background" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={busy} minLength={8} maxLength={128} required />
+          </SettingsStackedField>
+          <SettingsStackedField label={<label htmlFor="unihub-confirm-password">{t('platformAccount.confirmPassword')}</label>}>
+            <Input id="unihub-confirm-password" type="password" autoComplete="new-password" className="h-9 border border-border/70 bg-background" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} disabled={busy} minLength={8} maxLength={128} required />
+          </SettingsStackedField>
         </SettingsTwoColumn>
         {passwordError && <p className="typography-meta text-[var(--status-error-text)]" role="alert">{t(passwordError)}</p>}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -183,5 +270,5 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
         </div>
       </form>
     </SettingsSection>}
-  </>;
+  </div>;
 };

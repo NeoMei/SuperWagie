@@ -34,7 +34,8 @@ import {
 } from '@/lib/platformAccount';
 import { DeviceAccountAuth } from './DeviceAccountAuth';
 import { platformAccountErrorKey } from './platformAccountErrors';
-import { accountMonogram, computePasswordStrength, OtpCodeInput, resolveWebmailShortcut } from './AuthUxHelpers';
+import { OtpCodeInput } from './AuthUxHelpers';
+import { accountMonogram, computePasswordStrength, resolveWebmailShortcut } from './authUxUtils';
 
 const recoverySchema = z.object({
   idempotencyKey: z.string().uuid(), username: z.string().min(1), email: z.string().optional(), displayName: z.string().optional(),

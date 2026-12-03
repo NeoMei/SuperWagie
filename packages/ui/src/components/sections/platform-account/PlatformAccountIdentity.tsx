@@ -6,7 +6,9 @@ import { useAccountPortrait } from './useAccountPortrait';
 export const PlatformAccountIdentity: React.FC<{
   user: { id: string; name: string; email: string };
   revision: number;
-}> = ({ user, revision }) => {
+  compact?: boolean;
+  footer?: React.ReactNode;
+}> = ({ user, revision, compact = false, footer }) => {
   const { t } = useI18n();
   const portrait = useAccountPortrait(user.id, revision);
   const profile = portrait?.profile;
@@ -15,5 +17,14 @@ export const PlatformAccountIdentity: React.FC<{
     : user.name || user.email || t('platformAccount.signedIn');
   const email = profile?.email || user.email;
   const username = profile?.username;
-  return <AccountIdentityCard name={name} email={email} username={username} avatarURL={portrait?.url} />;
+  return (
+    <AccountIdentityCard
+      name={name}
+      email={email}
+      username={username}
+      avatarURL={portrait?.url}
+      compact={compact}
+      footer={footer}
+    />
+  );
 };
