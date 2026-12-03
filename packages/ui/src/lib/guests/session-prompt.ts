@@ -36,9 +36,10 @@ type PromptExistingSessionDeps = {
 };
 
 /**
- * `openchamber.xuangene` is the namespace the extension writes when it creates
- * a task session. It is the only proof of ownership the host keeps, so every
- * other session is refused.
+ * The host's only admission check is this marker. Any caller can put
+ * `openchamber.xuangene` on a session it creates, and the guest channel cannot
+ * rewrite an existing session's metadata. A session without the marker — the
+ * user's own conversations included — is refused.
  */
 const ownedByExtension = (metadata: Record<string, JsonValue> | undefined): boolean => {
   const openchamber = metadata?.openchamber;

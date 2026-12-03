@@ -6355,9 +6355,11 @@ var guestPopoverClosedEventSchema = object({
 
 // packages/sdk/src/contract.ts
 var START_SESSION_SENT = ["sent", "no-model", "skipped", "failed"];
+var SESSION_PROMPT_FAILURE_CODES = ["NOT_OWNED", "NOT_FOUND", "NO_MODEL", "LOCATION_MISSING"];
 var SESSION_LIFECYCLE_PHASES = ["started", "completed", "failure"];
 var GUEST_FILE_ENTRY_KINDS = ["file", "directory", "other"];
 var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
+var sessionPromptFailureCodeSet = new Set(SESSION_PROMPT_FAILURE_CODES);
 var GUEST_WALKTHROUGH_BASE_MAX = 255;
 var GUEST_COMMIT_SHA = /^[0-9a-f]{7,64}$/i;
 var GUEST_TOAST_MAX = 500;
@@ -6438,6 +6440,7 @@ var HOST_PUSH_TYPES = new Set([
   "shells",
   "ready",
   "directory",
+  "open-task",
   "session",
   "connection",
   "settings",
@@ -6521,6 +6524,10 @@ var startSessionResultPayloadSchema = union([object({
   worktree: resultWorktree.optional(),
   linked: boolean2().optional()
 }), object({ sessionId: _null3(), sent: literal("skipped"), directory: string2(), worktree: resultWorktree.optional(), failure: _enum(["bootstrap-failed", "session-create-failed", "model-not-applied"]) })]);
+var sessionPromptResultPayloadSchema = union([
+  object({ sent: literal("sent") }),
+  object({ sent: literal("failed"), code: _enum(SESSION_PROMPT_FAILURE_CODES) })
+]);
 var promptResultPayloadSchema = object({
   sent: _enum(START_SESSION_SENT)
 });
@@ -6564,6 +6571,17 @@ var shellOutputResultPayloadSchema = object({
 var shellStopResultPayloadSchema = object({
   stopped: literal(true)
 });
+var pickDirectoryResultPayloadSchema = object({
+  path: string2().min(1).nullable()
+});
+var listModelsResultPayloadSchema = object({
+  models: array(object({
+    id: string2().min(1),
+    name: string2(),
+    providerName: string2()
+  })),
+  current: string2().min(1).nullable()
+});
 var hostResultPayloadSchema = union([
   guestStorageResultSchema,
   guestWorkspaceSnapshotSchema,
@@ -6571,6 +6589,7 @@ var hostResultPayloadSchema = union([
   shellStopResultPayloadSchema,
   startSessionResultPayloadSchema,
   requestResultPayloadSchema,
+  sessionPromptResultPayloadSchema,
   promptResultPayloadSchema,
   serviceStatusResultPayloadSchema,
   fileReadResultPayloadSchema,
@@ -6578,7 +6597,9 @@ var hostResultPayloadSchema = union([
   fileListResultPayloadSchema,
   fileStatResultPayloadSchema,
   object({ dataUrl: string2().nullable() }),
-  generateResultPayloadSchema
+  generateResultPayloadSchema,
+  pickDirectoryResultPayloadSchema,
+  listModelsResultPayloadSchema
 ]);
 var attachPayloadSchema = object({
   providerId: string2().trim().regex(ATTACH_PROVIDER_ID),
@@ -6639,7 +6660,10 @@ var readyPayloadSchema = object({
     statusControls: literal(true).optional(),
     resultCards: literal(true).optional(),
     popovers: literal(true).optional(),
-    lateGenerateResults: literal(true).optional()
+    lateGenerateResults: literal(true).optional(),
+    nativeDirectoryPicker: literal(true).optional(),
+    modelPicker: literal(true).optional(),
+    taskDetail: literal(true).optional()
   }).optional()
 });
 var hostResultSchema = object({
@@ -6723,6 +6747,14 @@ var hostMessageSchema = union([
     ...envelope,
     type: literal("directory"),
     payload: object({
+      directory: string2().nullable()
+    })
+  }),
+  object({
+    ...envelope,
+    type: literal("open-task"),
+    payload: object({
+      taskId: string2().trim().min(1).max(200),
       directory: string2().nullable()
     })
   }),
@@ -6888,6 +6920,31 @@ var guestMessageSchema = discriminatedUnion("type", [
   }),
   object({
     ...envelope,
+    type: literal("pick-directory"),
+    id: string2().min(1)
+  }),
+  object({
+    ...envelope,
+    type: literal("list-models"),
+    id: string2().min(1)
+  }),
+  object({
+    ...envelope,
+    type: literal("open-task-detail"),
+    id: string2().min(1),
+    payload: object({
+      taskId: string2().trim().min(1).max(200),
+      title: string2().max(500),
+      body: string2().max(40000)
+    })
+  }),
+  object({
+    ...envelope,
+    type: literal("open-logs"),
+    id: string2().min(1)
+  }),
+  object({
+    ...envelope,
     type: literal("open-page"),
     id: string2().min(1),
     payload: object({
@@ -6960,6 +7017,16 @@ var guestMessageSchema = discriminatedUnion("type", [
     payload: object({
       text: string2().trim().min(1).max(GUEST_COMPOSE_TEXT_MAX),
       send: boolean2().optional()
+    })
+  }),
+  object({
+    ...envelope,
+    type: literal("session-prompt"),
+    id: string2().min(1),
+    payload: object({
+      sessionId: string2().trim().min(1).max(1024),
+      text: string2().trim().min(1).max(GUEST_COMPOSE_TEXT_MAX),
+      runtimeKey: string2().trim().min(1).max(GUEST_SESSION_MODEL_MAX).optional()
     })
   }),
   object({

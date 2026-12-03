@@ -225,11 +225,12 @@ export type HostClient = {
   startSession: (request: StartSessionRequest) => Promise<StartSessionResult>;
   prompt: (request: PromptRequest) => Promise<PromptResult>;
   /**
-   * Send one text turn to an existing session this extension created (one
-   * carrying `openchamber.xuangene.*` metadata). Uses that session's own
-   * model, agent and directory; a session with no model is `NO_MODEL`, one
-   * the extension does not own is `NOT_OWNED`, a missing directory is
-   * `LOCATION_MISSING`. Requires the `prompt` capability.
+   * Send one text turn to an existing task session that carries
+   * `openchamber.xuangene.*` metadata, on the connected runtime. Uses that
+   * session's own model, agent and directory; a session with no model is
+   * `NO_MODEL`, one without the marker (or from another runtime) is
+   * `NOT_OWNED`, a missing directory is `LOCATION_MISSING`. Requires the
+   * `prompt` capability.
    */
   sessionPrompt: (request: GuestSessionPromptRequest) => Promise<GuestSessionPromptResult>;
   sessionLink: (request: AttachIssueRequest) => Promise<void>;

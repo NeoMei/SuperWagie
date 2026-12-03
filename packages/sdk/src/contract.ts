@@ -127,18 +127,16 @@ export const SESSION_PROMPT_FAILURE_CODES = ['NOT_OWNED', 'NOT_FOUND', 'NO_MODEL
 export type SessionPromptFailureCode = (typeof SESSION_PROMPT_FAILURE_CODES)[number];
 
 /**
- * Send one text turn to an existing session the guest created.
+ * Send one text turn to an existing task session.
  *
- * The host accepts only a session that carries `openchamber.xuangene.*`
- * session metadata, the namespace the extension writes when it creates the
- * session. Every other session is `NOT_OWNED`, so this capability cannot type
- * into the user's own conversations. The host runs the turn on the session's
- * own model and directory; this call never picks a model, creates a session,
- * or creates a directory. A missing directory is `LOCATION_MISSING`; it is
- * not recreated.
- *
- * `runtimeKey`, when present, must match the host's current runtime. A
- * mismatch is `NOT_OWNED` and nothing is sent.
+ * The host checks two things: the session metadata carries
+ * `openchamber.xuangene.*`, and the request is for the connected runtime —
+ * `runtimeKey` is omitted or equals the host's current one. Every other
+ * session is `NOT_OWNED`; that includes the user's own conversations, which
+ * never carry the marker. The host runs the turn on the session's own model
+ * and directory; this call never picks a model, creates a session, or creates
+ * a directory. A missing directory is `LOCATION_MISSING`; it is not
+ * recreated.
  */
 export type GuestSessionPromptRequest = {
   sessionId: string;
@@ -148,10 +146,11 @@ export type GuestSessionPromptRequest = {
 };
 
 /**
- * `failed` names the four refusals a caller can act on: a session the guest
- * does not own, one the host cannot read, one with no model recorded, or a
- * directory the engine no longer knows. Any other send error rejects as a
- * host error instead of becoming a code.
+ * `failed` names the four refusals a caller can act on: a session without the
+ * `openchamber.xuangene.*` marker (or from another runtime), one the host
+ * cannot read, one with no model recorded, or a directory the engine no longer
+ * knows. Any other send error rejects as a host error instead of becoming a
+ * code.
  */
 export type GuestSessionPromptResult =
   | { sent: 'sent' }

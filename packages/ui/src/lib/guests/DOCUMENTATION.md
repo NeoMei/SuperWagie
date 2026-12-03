@@ -47,7 +47,7 @@ The visible context panel follows its chat/session/draft, not the active project
 
 ## Continuing a task session
 
-`session-prompt.ts` owns the host checks behind the `sessionPrompt` capability. The session must carry `openchamber.xuangene.*` metadata, must have a recorded model, and must still have a directory the engine knows. Model, agent and variant always come from the session record; the app's current selection is never substituted. Unknown send errors propagate as host errors; only `NOT_OWNED`, `NOT_FOUND`, `NO_MODEL` and `LOCATION_MISSING` become `sent: 'failed'` codes the panel can name.
+`session-prompt.ts` owns the host checks behind the `sessionPrompt` capability. The session must carry `openchamber.xuangene.*` metadata, the request must be for the connected runtime, the session must have a recorded model, and its directory must still be one the engine knows. Model, agent and variant always come from the session record; the app's current selection is never substituted. Unknown send errors propagate as host errors; only `NOT_OWNED`, `NOT_FOUND`, `NO_MODEL` and `LOCATION_MISSING` become `sent: 'failed'` codes the panel can name.
 
 The delivery uses `sendMessage` with `background: true`. That skips the tab pin and the send animation for a session the user has not opened: `pinOnOpenIds` lives until the user opens that session, and a background continue must not decide then that its tab is pinned. Sending itself is unchanged.
 

@@ -201,7 +201,7 @@ A created session returns `{ sessionId, directory, sent, linked, worktree? }`. `
 
 ### Continuing an existing session
 
-`host.sessionPrompt({ sessionId, text, runtimeKey? })` sends one text turn to a session this extension created — one whose session metadata carries `openchamber.xuangene.*`, the namespace the extension writes in `startSession({ metadata })`. The host refuses every other session with `NOT_OWNED`, so this cannot type into the user's own conversations or another extension's sessions.
+`host.sessionPrompt({ sessionId, text, runtimeKey? })` sends one text turn to an existing task session. The host accepts a session only when its metadata carries `openchamber.xuangene.*` and the request is for the connected runtime (`runtimeKey` omitted or equal to the host's current one); every other session is `NOT_OWNED`, including the user's own conversations, which never carry the marker.
 
 The turn runs on the session's own model, agent and directory; the host never substitutes the app's current model and never creates a session or directory. The result is `{ sent: 'sent' }` or `{ sent: 'failed', code }`, where `code` is `NOT_OWNED`, `NOT_FOUND`, `NO_MODEL` (the session has no model recorded), or `LOCATION_MISSING` (the engine no longer knows the session's directory; it is not recreated). `text` uses the compose limit and is cut, not refused. A `runtimeKey` that does not match the connected runtime is `NOT_OWNED`. A busy session queues the turn rather than failing with `SESSION_BUSY`; other transport errors reject as host errors.
 
