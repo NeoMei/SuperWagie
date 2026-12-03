@@ -78,6 +78,13 @@ not that the agent started. A prompt delivered just before a failed bind can be
 delivered once more after the TTL recycle; without a platform delivery id that
 is the accepted cost of retrying.
 
+In a recorded live run the claim landed 3–14 seconds after the task appeared,
+usually before the UI's 30-second poll could see the pending row, which is why
+the UI explains a return round from one snapshot instead of remembering a
+pending frame. The platform also gives every round a new task id under the same
+issue, and `reworkReason` can be absent rather than empty; both are normal
+shapes, not missing data.
+
 Outside the CLI, the panel keeps only task handoff failure reasons. They live in
 the guest's device storage, keyed `fail:<taskId>`, because that store survives a
 panel reload and belongs to the panel; the extension service never reads or
