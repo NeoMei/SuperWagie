@@ -45,6 +45,23 @@ const isFreeOrManagedProvider = (providerId) => !providerId
   || providerId === 'llmrouter'
   || providerId.startsWith('superwagie-account-');
 
+const canReplacePurposeBinding = (configuration, record, purpose) => {
+  const existingBinding = configuration.bindings.find((entry) => entry.purpose === purpose);
+  const existingConnection = existingBinding
+    ? configuration.connections.find((entry) => entry.id === existingBinding.connectionId)
+    : null;
+  return !existingBinding
+    || existingBinding.connectionId === record.connectionId
+    || existingBinding.connectionId.startsWith('account-key-')
+    || existingConnection?.providerId === PRODUCT_PROVIDER_ID
+    || existingConnection?.providerId === 'unihub'
+    || existingConnection?.providerId === 'llmrouter';
+};
+
+const canReplaceNativeModel = (row) => !row?.providerId
+  || row.errorCode === 'model_configuration_account_model_unconfigured'
+  || isFreeOrManagedProvider(row.providerId);
+
 const normalizeInstanceId = (env) => {
   const raw = String(env.OPENCHAMBER_UNIHUB_INSTANCE_ID || 'default').trim().toLowerCase();
   return /^[a-z][a-z0-9_-]{0,63}$/.test(raw) ? raw : 'default';
@@ -398,17 +415,7 @@ export const createDeviceAccountKeyActivation = ({
     const appliedPurposes = new Set();
     for (const selected of record.purposeModels) {
       if (!selected.modelId || selected.errorCode) continue;
-      const existingBinding = latestConfig.bindings.find((entry) => entry.purpose === selected.purpose);
-      const existingConnection = existingBinding
-        ? latestConfig.connections.find((entry) => entry.id === existingBinding.connectionId)
-        : null;
-      const canBind = !existingBinding
-        || existingBinding.connectionId === record.connectionId
-        || existingBinding.connectionId.startsWith('account-key-')
-        || existingConnection?.providerId === PRODUCT_PROVIDER_ID
-        || existingConnection?.providerId === 'unihub'
-        || existingConnection?.providerId === 'llmrouter';
-      if (!canBind) continue;
+      if (!canReplacePurposeBinding(latestConfig, record, selected.purpose)) continue;
       try {
         latestConfig = await modelRuntime.saveAccountKeyConnection({
           revision: latestConfig.revision,
@@ -438,10 +445,7 @@ export const createDeviceAccountKeyActivation = ({
       const targetModelId = record.chatModels.some((model) => model.id === currentRow?.modelId)
         ? currentRow.modelId
         : record.modelId;
-      const shouldSelect = !currentRow?.providerId
-        || currentRow.errorCode === 'model_configuration_account_model_unconfigured'
-        || isFreeOrManagedProvider(currentRow.providerId);
-      if (shouldSelect && provider.selectConfiguredModel) {
+      if (canReplaceNativeModel(currentRow) && provider.selectConfiguredModel) {
         try {
           await provider.selectConfiguredModel(
             providerRequest(ctx, record, apiKey),
@@ -595,24 +599,32 @@ export const createDeviceAccountKeyActivation = ({
       }),
     };
 
-    // Apply any verified bindings that were not already applied during auto-configure.
+    // Apply any verified managed/unbound bindings that were not already applied during auto-configure.
+    // Respect custom third-party provider bindings configured explicitly by the user.
     let applyRevision = configuration.revision;
+    let currentNative = nativeState;
     for (let index = 0; index < plan.length && !stopped; index++) {
       if (current.tests[index].status !== 'verified' || current.tests[index].applied) continue;
       const row = plan[index];
       try {
         ctx.assertCurrent();
         if (row.account || row.native) {
+          const currentRow = currentNative?.models?.find((entry) => entry.purpose === row.purpose);
+          if (!canReplaceNativeModel(currentRow)) continue;
           if (provider.selectConfiguredModel) {
             await provider.selectConfiguredModel(request, {
               purpose: row.purpose,
               modelId: row.modelId,
-              expectedSettings: nativeState?.settings,
-              expectedNativeSelections: nativeState?.nativeSelections,
+              expectedSettings: currentNative?.settings,
+              expectedNativeSelections: currentNative?.nativeSelections,
             });
+            if (provider.readConfiguredModels) {
+              currentNative = await provider.readConfiguredModels({ assertCurrent: ctx.assertCurrent });
+            }
           }
         } else {
           const latestConfiguration = await modelRuntime.getPublicConfiguration();
+          if (!canReplacePurposeBinding(latestConfiguration, record, row.purpose)) continue;
           applyRevision = latestConfiguration.revision;
           const binding = { purpose: row.purpose, model: row.modelId, parameters: row.binding.parameters };
           const saved = await modelRuntime.saveAccountKeyConnection({
