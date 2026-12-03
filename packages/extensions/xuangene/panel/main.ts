@@ -91,7 +91,7 @@ button{font:inherit;color:inherit}
 .it{border:1px solid var(--oc-border);background:var(--oc-elevated);border-radius:9px;padding:8px 10px;margin-bottom:5px}
 .it .t{display:flex;align-items:center;gap:6px;min-width:0}
 .it .t b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.it .t .tags{margin-left:auto;flex:none;display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
+.it .t .tags{margin-left:auto;flex:0 1 auto;min-width:0;display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
 .it .t .tag{font-size:10px;color:var(--oc-muted);white-space:nowrap}
 .it .t .tag.stale{color:var(--oc-warning-text)}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
