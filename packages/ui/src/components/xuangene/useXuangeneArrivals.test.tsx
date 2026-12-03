@@ -380,7 +380,26 @@ describe('useXuangeneArrivals', () => {
 
     notices = [{ taskId: 'r2', attempt: 2, kind: 'restarted' }];
     await act(async () => { feedListener?.(); });
-    expect(messages[1]).toBe('Round 2: the earlier session is gone, opened a new one');
+    expect(messages[1]).toBe('Round 2: switched to a new session');
+  });
+
+  test('the restarted toast reads the same in Chinese', async () => {
+    await mount();
+    await act(async () => {
+      useI18nStore.getState().setLocale('zh-CN');
+      if (useI18nStore.getState().loadingLocale) await new Promise<void>((resolve) => {
+        const unsubscribe = useI18nStore.subscribe((state) => {
+          if (!state.loadingLocale) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+    });
+
+    notices = [{ taskId: 'r', attempt: 3, kind: 'restarted' }];
+    await act(async () => { feedListener?.(); });
+    expect(messages).toEqual(['第 3 轮：已换用新会话']);
   });
 
   test('an inactive extension never starts the feed', async () => {
