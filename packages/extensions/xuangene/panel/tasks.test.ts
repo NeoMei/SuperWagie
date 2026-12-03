@@ -313,6 +313,23 @@ describe('runningRows 的四种 claimed 标记', () => {
     expect(rows[0]?.actions).toEqual(['open-session']);
   });
 
+  test('运行中但首轮没送到：只能换目录重试', () => {
+    const task = item({ taskId: 'tsk_01', sessionId: 'ses_1', status: 'running', promptDispatched: false });
+    const rows = runningRows(buckets({ running: [task] }), new Set(), new Map());
+    expect(rows[0]).toMatchObject({ kind: 'prompt-missing', actions: ['retry-directory'] });
+    expect(rows[0]?.actions.includes('open-session')).toBe(false);
+  });
+
+  test('claimed 且首轮没送到：等 TTL 回待办，不给按钮', () => {
+    const task = item({ taskId: 'tsk_01', sessionId: 'ses_1', promptDispatched: false });
+    const rows = runningRows(
+      buckets({ claimed: [task] }),
+      new Set(),
+      new Map([['tsk_01', { ...failure('prompt-not-sent'), promptDispatched: false }]]),
+    );
+    expect(rows[0]).toMatchObject({ kind: 'prompt-missing', actions: [] });
+  });
+
   test('正在准备优先于 sessionId 与失败原因', () => {
     const task = item({ taskId: 'tsk_01', sessionId: 'ses_1' });
     const rows = runningRows(buckets({ claimed: [task] }), new Set(['tsk_01']), new Map([['tsk_01', failure()]]));

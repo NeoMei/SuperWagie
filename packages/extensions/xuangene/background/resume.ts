@@ -37,6 +37,8 @@ export type ResumeEffects = {
   /** The `/tasks` payload, or null when the read failed. */
   readTasks: () => Promise<JsonRow | null>;
   claim: (taskId: string) => Promise<ClaimOutcome>;
+  /** True only when the task's directory exists and is a directory. */
+  directoryUsable: (directory: string) => Promise<boolean>;
   prompt: (sessionId: string, text: string) => Promise<PromptOutcome>;
   startSession: (task: TaskItem, text: string) => Promise<{
     sessionId: string | null;
@@ -132,7 +134,17 @@ export const createAutoResume = (effects: ResumeEffects): AutoResume => {
       for (const id of [...dropped]) {
         if (!pendingIds.has(id)) dropped.delete(id);
       }
-      const task = autoResumeCandidate(view.pending, dropped);
+      // A directory that is gone would claim the task and leave it hanging;
+      // check first and leave it pending for a person to fix.
+      let task: TaskItem | null = null;
+      for (const candidate of view.pending) {
+        if (autoResumeCandidate([candidate], dropped) === null) continue;
+        const directory = fallbackDirectory(candidate);
+        if (!directory) continue;
+        if (!await effects.directoryUsable(directory).catch(() => false)) continue;
+        task = candidate;
+        break;
+      }
       if (!task) return;
 
       const claim = await effects.claim(task.taskId);

@@ -75,7 +75,7 @@ export type ModelStatus = 'default' | 'ok' | 'missing';
 
 export type HandoffChoice = {
   directory: string;
-  /** `unknown` still submits: the engine is the real check. `missing` blocks. */
+  /** `missing` blocks at once; `unknown` is verified against the service on submit. */
   directoryStatus: DirectoryStatus;
   /** `providerID/modelID`, or null to keep the host default. */
   model: string | null;
@@ -100,6 +100,8 @@ export type HandoffError =
   | { kind: 'show-failed' }
   | { kind: 'claim-failed'; code: string | null }
   | { kind: 'submit-failed' }
+  | { kind: 'directory-missing' }
+  | { kind: 'prompt-not-sent'; failure: TaskFailure }
   | { kind: 'conflict'; conflict: ConflictInfo }
   | { kind: 'create-failed'; failure: TaskFailure; released: boolean }
   | { kind: 'bind-failed'; failure: TaskFailure; sessionId: string };
@@ -160,6 +162,8 @@ export type HandoffEffects = {
   claim: (
     taskId: string,
   ) => Promise<{ ok: true; issueId: string | null } | { ok: false; conflict: ConflictInfo | null; code: string | null }>;
+  /** True only for an existing directory; a failed check is not usable. */
+  directoryUsable: (path: string) => Promise<boolean>;
   create: (input: {
     taskId: string;
     detail: HandoffDetail;
@@ -179,7 +183,7 @@ export type HandoffEffects = {
   saveFailure: (taskId: string, failure: TaskFailure) => Promise<void>;
   clearFailure: (taskId: string) => Promise<void>;
   now: () => number;
-  messages: { createFailed: string; modelNotApplied: string; bindFailed: string };
+  messages: { createFailed: string; modelNotApplied: string; bindFailed: string; promptNotSent: string };
   onStep?: (phase: 'claiming' | 'creating' | 'binding') => void;
 };
 
@@ -215,6 +219,11 @@ export const runHandoff = async (
 ): Promise<HandoffOutcome> => {
   const { taskId, choice } = input;
   const directory = choice.directory.trim();
+  // Claim has no way back: a directory the engine cannot enter would leave the
+  // task claimed with a session nobody can use. Verify before claiming; a check
+  // that fails is not a yes.
+  const usable = await effects.directoryUsable(directory).catch(() => false);
+  if (!usable) return { ok: false, error: { kind: 'directory-missing' } };
   // Claim is idempotent for this daemon: re-claiming refreshes the TTL, so
   // every attempt claims again, including retries of a task we already hold.
   effects.onStep?.('claiming');
@@ -253,15 +262,30 @@ export const runHandoff = async (
     return { ok: false, error: { kind: 'create-failed', failure, released } };
   }
 
-  effects.onStep?.('binding');
   const sessionId = started.sessionId;
   const sessionDirectory = started.directory ?? directory;
-  const promptDispatched = started.sent === 'sent';
+  // A session that never received its prompt looks busy forever. Binding it
+  // would hand the platform a task nobody can recover; leave it claimed, where
+  // the platform's TTL returns it to pending.
+  if (started.sent !== 'sent') {
+    const failure: TaskFailure = {
+      code: 'prompt-not-sent',
+      message: effects.messages.promptNotSent,
+      at: effects.now(),
+      sessionId,
+      directory: sessionDirectory,
+      promptDispatched: false,
+    };
+    await effects.saveFailure(taskId, failure);
+    return { ok: false, error: { kind: 'prompt-not-sent', failure } };
+  }
+
+  effects.onStep?.('binding');
   const bound = await effects.bind({
     taskId,
     sessionId,
     directory: sessionDirectory,
-    promptDispatched,
+    promptDispatched: true,
     rebind: false,
   });
   if (!bound) {
@@ -273,7 +297,7 @@ export const runHandoff = async (
       at: effects.now(),
       sessionId,
       directory: sessionDirectory,
-      promptDispatched,
+      promptDispatched: true,
     };
     await effects.saveFailure(taskId, failure);
     return { ok: false, error: { kind: 'bind-failed', failure, sessionId } };
@@ -290,6 +314,89 @@ export const retryBind = async (
   const bound = await effects.bind({ ...input, rebind: true });
   if (bound) await effects.clearFailure(input.taskId);
   return bound;
+};
+
+export type RetryDirectoryEffects = Pick<
+  HandoffEffects,
+  'directoryUsable' | 'bind' | 'clearFailure' | 'saveFailure' | 'now'
+> & {
+  startSession: (
+    task: TaskItem,
+    text: string,
+    directory: string,
+  ) => Promise<{ sessionId: string | null; sent: boolean; directory: string | null }>;
+  messages: Pick<HandoffEffects['messages'], 'createFailed' | 'bindFailed' | 'promptNotSent'>;
+};
+
+/**
+ * The only way out of a task already bound to a session whose first prompt
+ * never arrived: create a session in a directory that exists, deliver the
+ * prompt, then move the binding onto it. `rebind` is what makes that legal
+ * while the task is running. Nothing is bound until the prompt was sent.
+ */
+export const retryInNewDirectory = async (
+  input: { task: TaskItem; directory: string },
+  effects: RetryDirectoryEffects,
+): Promise<HandoffOutcome> => {
+  const { task } = input;
+  const directory = input.directory.trim();
+  const usable = await effects.directoryUsable(directory).catch(() => false);
+  if (!usable) return { ok: false, error: { kind: 'directory-missing' } };
+
+  const text = firstPrompt({
+    issueId: task.issueId,
+    issueNumber: task.issueNumber,
+    issueTitle: task.issueTitle,
+    nodeName: task.nodeName,
+  });
+  if (!text) return { ok: false, error: { kind: 'submit-failed' } };
+
+  const started = await effects.startSession(task, text, directory);
+  if (!started.sessionId) {
+    const failure: TaskFailure = {
+      code: 'create-failed',
+      message: effects.messages.createFailed,
+      at: effects.now(),
+    };
+    await effects.saveFailure(task.taskId, failure);
+    return { ok: false, error: { kind: 'create-failed', failure, released: false } };
+  }
+  const sessionId = started.sessionId;
+  const sessionDirectory = started.directory ?? directory;
+  if (!started.sent) {
+    const failure: TaskFailure = {
+      code: 'prompt-not-sent',
+      message: effects.messages.promptNotSent,
+      at: effects.now(),
+      sessionId,
+      directory: sessionDirectory,
+      promptDispatched: false,
+    };
+    await effects.saveFailure(task.taskId, failure);
+    return { ok: false, error: { kind: 'prompt-not-sent', failure } };
+  }
+
+  const bound = await effects.bind({
+    taskId: task.taskId,
+    sessionId,
+    directory: sessionDirectory,
+    promptDispatched: true,
+    rebind: true,
+  });
+  if (!bound) {
+    const failure: TaskFailure = {
+      code: 'bind-failed',
+      message: effects.messages.bindFailed,
+      at: effects.now(),
+      sessionId,
+      directory: sessionDirectory,
+      promptDispatched: true,
+    };
+    await effects.saveFailure(task.taskId, failure);
+    return { ok: false, error: { kind: 'bind-failed', failure, sessionId } };
+  }
+  await effects.clearFailure(task.taskId);
+  return { ok: true, sessionId, directory: sessionDirectory };
 };
 
 export type RetryBindInput = { taskId: string; sessionId: string; directory: string; promptDispatched: boolean };

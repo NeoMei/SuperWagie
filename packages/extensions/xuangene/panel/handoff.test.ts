@@ -14,6 +14,7 @@ import {
   returnToTodo,
   retryBind,
   retryConfirmInput,
+  retryInNewDirectory,
   runHandoff,
   submitBlock,
   taskStatusFrom,
@@ -81,13 +82,14 @@ const effects = (overrides: Partial<HandoffEffects> = {}): Tracked => {
   const cleared: string[] = [];
   const base: HandoffEffects = {
     claim: async () => ({ ok: true, issueId: 'iss_1' }),
+    directoryUsable: async () => true,
     create: async () => ({ sessionId: 'ses_9', sent: 'sent', directory: 'D:\\work\\order center' }),
     bind: async () => true,
     release: async () => true,
     saveFailure: async (_taskId, value) => { saved.push(value); },
     clearFailure: async (taskId) => { cleared.push(taskId); },
     now: () => 1000,
-    messages: { createFailed: '建会话失败', modelNotApplied: '模型未能生效', bindFailed: '绑定失败' },
+    messages: { createFailed: '建会话失败', modelNotApplied: '模型未能生效', bindFailed: '绑定失败', promptNotSent: '首轮说明没送到' },
     ...overrides,
   };
   return {
@@ -355,14 +357,39 @@ describe('runHandoff', () => {
     expect(fx.calls).toEqual(['claim', 'create', 'bind', 'clear']);
   });
 
-  test('首轮没发出时 promptDispatched 为 false', async () => {
-    const seen: boolean[] = [];
+  test('首轮没发出时不 bind，留给平台 TTL 回收', async () => {
     const fx = effects({
-      bind: async (input) => { seen.push(input.promptDispatched); return true; },
-      create: async () => ({ sessionId: 'ses_9', sent: 'no-model' }),
+      create: async () => ({ sessionId: 'ses_9', sent: 'no-model', directory: 'D:\\work\\order center' }),
     });
-    await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
-    expect(seen).toEqual([false]);
+    const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok && outcome.error.kind === 'prompt-not-sent') {
+      expect(outcome.error.failure).toEqual({
+        code: 'prompt-not-sent',
+        message: '首轮说明没送到',
+        at: 1000,
+        sessionId: 'ses_9',
+        directory: 'D:\\work\\order center',
+        promptDispatched: false,
+      });
+    } else {
+      throw new Error('expected prompt-not-sent');
+    }
+    expect(fx.calls).toEqual(['claim', 'create', 'save']);
+  });
+
+  test('目录不存在时不 claim', async () => {
+    const fx = effects({ directoryUsable: async () => false });
+    const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
+    expect(outcome).toEqual({ ok: false, error: { kind: 'directory-missing' } });
+    expect(fx.calls).toEqual([]);
+  });
+
+  test('目录校验本身失败也不 claim', async () => {
+    const fx = effects({ directoryUsable: async () => { throw new Error('service down'); } });
+    const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
+    expect(outcome).toEqual({ ok: false, error: { kind: 'directory-missing' } });
+    expect(fx.calls).toEqual([]);
   });
 });
 
@@ -397,5 +424,80 @@ describe('retryBind / returnToTodo / failuresToClear', () => {
     ]);
     expect(failuresToClear([item({ taskId: 'tsk_01' })], failures)).toEqual(['tsk_01']);
     expect(failuresToClear([item({ taskId: 'tsk_03' })], failures)).toEqual([]);
+  });
+});
+
+describe('retryInNewDirectory', () => {
+  const retryFx = (overrides: Partial<Parameters<typeof retryInNewDirectory>[1]> = {}) => {
+    const calls: string[] = [];
+    const base: Parameters<typeof retryInNewDirectory>[1] = {
+      directoryUsable: async () => true,
+      startSession: async (_task, _text, directory) => {
+        calls.push('create');
+        return { sessionId: 'ses_new', sent: true, directory };
+      },
+      bind: async () => { calls.push('bind'); return true; },
+      clearFailure: async () => { calls.push('clear'); },
+      saveFailure: async () => { calls.push('save'); },
+      now: () => 1000,
+      messages: { createFailed: '建会话失败', bindFailed: '绑定失败', promptNotSent: '首轮说明没送到' },
+      ...overrides,
+    };
+    return { ...base, calls };
+  };
+
+  test('有效目录：新会话 -> 发首轮 -> rebind 并标记已送达', async () => {
+    let bound: Parameters<HandoffEffects['bind']>[0] | null = null;
+    let text = '';
+    const fx = retryFx({
+      startSession: async (_task, value, directory) => {
+        fx.calls.push('create');
+        text = value;
+        return { sessionId: 'ses_new', sent: true, directory };
+      },
+      bind: async (input) => { fx.calls.push('bind'); bound = input; return true; },
+    });
+    const outcome = await retryInNewDirectory({ task: item({ status: 'running', sessionId: 'ses_old', promptDispatched: false }), directory: 'D:\\new' }, fx);
+    expect(outcome).toEqual({ ok: true, sessionId: 'ses_new', directory: 'D:\\new' });
+    expect(fx.calls).toEqual(['create', 'bind', 'clear']);
+    expect(text).toContain('xuangene issue get iss_01');
+    expect(bound).toEqual({
+      taskId: 'tsk_01',
+      sessionId: 'ses_new',
+      directory: 'D:\\new',
+      promptDispatched: true,
+      rebind: true,
+    });
+  });
+
+  test('目录不可用：不建会话、不 bind', async () => {
+    const fx = retryFx({ directoryUsable: async () => false });
+    const outcome = await retryInNewDirectory({ task: item({ status: 'running', sessionId: 'ses_old', promptDispatched: false }), directory: 'D:\\missing' }, fx);
+    expect(outcome).toEqual({ ok: false, error: { kind: 'directory-missing' } });
+    expect(fx.calls).toEqual([]);
+  });
+
+  test('新会话首轮没发出：不 bind，保留旧绑定', async () => {
+    const fx = retryFx({
+      startSession: async (_task, _text, directory) => {
+        fx.calls.push('create');
+        return { sessionId: 'ses_new', sent: false, directory };
+      },
+    });
+    const outcome = await retryInNewDirectory({ task: item({ status: 'running', sessionId: 'ses_old', promptDispatched: false }), directory: 'D:\\new' }, fx);
+    expect(outcome.ok).toBe(false);
+    expect(fx.calls).toEqual(['create', 'save']);
+  });
+
+  test('rebind 失败：留下新会话的失败记录', async () => {
+    const saved: TaskFailure[] = [];
+    const fx = retryFx({
+      bind: async () => { fx.calls.push('bind'); return false; },
+      saveFailure: async (_taskId, value) => { fx.calls.push('save'); saved.push(value); },
+    });
+    const outcome = await retryInNewDirectory({ task: item({ status: 'running', sessionId: 'ses_old', promptDispatched: false }), directory: 'D:\\new' }, fx);
+    expect(outcome.ok).toBe(false);
+    expect(saved[0]).toMatchObject({ code: 'bind-failed', sessionId: 'ses_new', directory: 'D:\\new', promptDispatched: true });
+    expect(fx.calls).toEqual(['create', 'bind', 'save']);
   });
 });

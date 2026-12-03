@@ -9,7 +9,7 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  directoryCandidates, groupByDirectory, issueRef, normalizeDirectory, normalizeTaskList, promptNotDispatched, runningRows,
+  directoryCandidates, groupByDirectory, normalizeDirectory, normalizeTaskList, runningRows,
   shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
@@ -17,9 +17,9 @@ import {
 import { agoText, identityRows, platformMeta, type IdentityRow } from './platform.ts';
 import {
   attachmentPreview, beginHandoff, canCancel, conflictKey, detailFailed, detailLoaded, failuresToClear,
-  formatSize, hydratePlan, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, runHandoff,
+  formatSize, hydratePlan, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, retryInNewDirectory, runHandoff,
   submitBlock, taskSessionRequest, taskStatusFrom,
-  type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView,
+  type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView, type RetryDirectoryEffects,
 } from './handoff.ts';
 
 const host = connectHost();
@@ -236,6 +236,11 @@ const failuresById = new Map<string, TaskFailure>();
 const failureStore = createFailureStore(host.storage);
 let handoff: HandoffView | null = null;
 let handoffChoice: HandoffChoice = { directory: '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
+/** A task whose bound session never got its first prompt; retry in a new directory. */
+let retryTarget: TaskItem | null = null;
+let retryDirectory = '';
+let retryError: string | null = null;
+let retryBusy = false;
 let projects: GuestProject[] = [];
 let projectsState: GuestLoadState = 'loading';
 /** The dialog's picker container; project snapshots rebuild only this node. */
@@ -689,6 +694,7 @@ const RUNNING_TAG = {
   'unconfirmed-session': 'tasks.unconfirmedSession',
   'unconfirmed-none': 'tasks.unconfirmedNone',
   'create-failed': 'tasks.createFailed',
+  'prompt-missing': 'tasks.promptMissingTag',
 } satisfies Record<RunningKind, MessageKey | null>;
 
 const ACTION_LABEL = {
@@ -696,10 +702,11 @@ const ACTION_LABEL = {
   'retry-confirm': 'tasks.action.retryConfirm',
   'return-todo': 'tasks.action.returnTodo',
   'retry-handoff': 'tasks.action.retryHandoff',
+  'retry-directory': 'tasks.action.retryDirectory',
   take: 'tasks.action.take',
 } satisfies Record<TaskAction, MessageKey>;
 
-const PRIMARY_ACTIONS = new Set<TaskAction>(['take', 'retry-confirm', 'retry-handoff']);
+const PRIMARY_ACTIONS = new Set<TaskAction>(['take', 'retry-confirm', 'retry-handoff', 'retry-directory']);
 
 type TaskHandlers = Partial<Record<TaskAction, (task: TaskItem, sessionId: string | null) => void>>;
 
@@ -770,10 +777,10 @@ const runningNote = (row: RunningRow): string | null => {
     return t('tasks.createFailedReason', { reason: row.failure?.message ?? t('tasks.createFailed') });
   }
   if (row.kind === 'unconfirmed-none') return t('tasks.claimedNoSession');
-  // The session exists but the first prompt never landed; there is no resend
-  // path in v1, so the copy says so instead of offering a dead button.
-  if (!promptNotDispatched(row.task)) return null;
-  return t('tasks.promptMissing', { ref: issueRef(row.task) });
+  // The first prompt never landed. A running task cannot go back to the queue,
+  // so the row offers a directory swap instead of a dead open-session button.
+  if (row.kind === 'prompt-missing') return t('tasks.promptMissing');
+  return null;
 };
 
 const identityLine = (row: IdentityRow): HTMLElement => {
@@ -924,6 +931,17 @@ const postJson = async (path: string, body: JsonRow): Promise<JsonRow> => {
   return jsonRow(parsed) ?? {};
 };
 
+/** The service owns the filesystem check: the panel has no file grant. */
+const directoryUsable = async (path: string): Promise<boolean> => {
+  if (!path.trim()) return false;
+  try {
+    const reply = await postJson('/fs/stat', { path });
+    return jsonText(reply.kind) === 'directory';
+  } catch {
+    return false;
+  }
+};
+
 const handoffEffects = {
   claim: async (taskId: string) => {
     try {
@@ -991,10 +1009,12 @@ const handoffEffects = {
     await failureStore.clear(taskId);
   },
   now: () => Date.now(),
+  directoryUsable,
   messages: {
     createFailed: t('handoff.failureCreate'),
     modelNotApplied: t('handoff.failureModel'),
     bindFailed: t('handoff.failureBind'),
+    promptNotSent: t('handoff.promptNotSent'),
   },
   onStep: (phase: 'claiming' | 'creating' | 'binding') => {
     if (!handoff) return;
@@ -1002,6 +1022,27 @@ const handoffEffects = {
     render();
   },
 } satisfies HandoffEffects;
+
+const retryEffects: RetryDirectoryEffects = {
+  directoryUsable,
+  bind: handoffEffects.bind,
+  clearFailure: handoffEffects.clearFailure,
+  saveFailure: handoffEffects.saveFailure,
+  now: handoffEffects.now,
+  startSession: async (task, text, directory) => {
+    try {
+      const started = await host.startSession(taskSessionRequest(task, text, directory, null));
+      return { sessionId: started.sessionId, sent: started.sent === 'sent', directory: started.directory ?? directory };
+    } catch {
+      return { sessionId: null, sent: false, directory };
+    }
+  },
+  messages: {
+    createFailed: t('handoff.failureCreate'),
+    bindFailed: t('handoff.failureBind'),
+    promptNotSent: t('handoff.promptNotSent'),
+  },
+};
 
 /** The picker slot: a shortcut dropdown when there is one, or why there is none. */
 const fillDirectoryPicker = (mount: HTMLElement, view: HandoffView): void => {
@@ -1127,6 +1168,49 @@ const closeHandoff = (): void => {
   refreshWithTasks();
 };
 
+const openRetry = (task: TaskItem): void => {
+  if (handoff || retryBusy) return;
+  retryTarget = task;
+  retryDirectory = task.directory ?? '';
+  retryError = null;
+  render();
+};
+
+const closeRetry = (): void => {
+  if (retryBusy) return;
+  retryTarget = null;
+  retryError = null;
+  render();
+  refreshWithTasks();
+};
+
+const submitRetry = async (): Promise<void> => {
+  const task = retryTarget;
+  if (!task || retryBusy || !retryDirectory.trim()) return;
+  retryBusy = true;
+  retryError = null;
+  render();
+  try {
+    const outcome = await retryInNewDirectory({ task, directory: retryDirectory }, retryEffects);
+    if (outcome.ok) {
+      retryTarget = null;
+      toast(t('retry.ok'), 'success');
+      refreshWithTasks();
+      return;
+    }
+    retryError = outcome.error.kind === 'directory-missing'
+      ? t('handoff.directoryMissing')
+      : outcome.error.kind === 'prompt-not-sent' || outcome.error.kind === 'bind-failed'
+        ? outcome.error.failure.message
+        : t('retry.failed');
+  } catch {
+    retryError = t('retry.failed');
+  } finally {
+    retryBusy = false;
+    render();
+  }
+};
+
 /** 404 means the task is not this machine's any more; a dialog over it would lie. */
 const taskGone = (): void => {
   toast(t('handoff.taskGone'), 'error');
@@ -1159,6 +1243,9 @@ const submitHandoff = async (): Promise<void> => {
       toast(t('handoff.taskGone'), 'error');
       refreshWithTasks();
       return;
+    }
+    if (outcome.error.kind === 'directory-missing') {
+      handoffChoice = { ...handoffChoice, directoryStatus: 'missing' };
     }
     if (handoff?.taskId === current.taskId) handoff = { ...handoff, phase: 'failed', error: outcome.error };
   } catch {
@@ -1203,6 +1290,8 @@ const handoffErrorText = (view: HandoffView): string => {
       if (error.code === 'cli-too-old') return t('handoff.cliTooOld');
       return t('handoff.claimFailed');
     case 'submit-failed': return t('handoff.submitFailed');
+    case 'directory-missing': return t('handoff.directoryMissing');
+    case 'prompt-not-sent': return error.failure.message;
     case 'conflict': return t(conflictKey(error.conflict));
     case 'create-failed':
       return joinSentences(error.failure.message, error.released ? t('handoff.createReleased') : t('handoff.createHeld'));
@@ -1348,6 +1437,53 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
   return mask;
 };
 
+const retryDirectoryDialog = (task: TaskItem): HTMLElement => {
+  const mask = el('div', 'mask');
+  const dialog = el('div', 'dlg');
+  dialog.append(el('h3', '', t('retry.title')));
+  dialog.append(el('div', 'hint', t('retry.hint')));
+  dialog.append(el('div', 'k', taskRowTitle(task)));
+
+  const directory = el('label', 'field');
+  directory.append(el('span', '', t('handoff.directory')));
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.value = retryDirectory;
+  input.placeholder = t('handoff.directoryPlaceholder');
+  input.disabled = retryBusy;
+  input.addEventListener('input', () => {
+    retryDirectory = input.value;
+    retryError = null;
+    confirm.disabled = !retryDirectory.trim() || retryBusy;
+  });
+  directory.append(input);
+  if (canPickDirectory) {
+    const browse = button(t('handoff.browse'), 'browse', () => {
+      void host.pickDirectory().then((result) => {
+        if (!result.path) return;
+        retryDirectory = result.path;
+        retryError = null;
+        render();
+      }).catch(() => {});
+    });
+    browse.disabled = retryBusy;
+    directory.append(browse);
+  }
+  if (retryError) directory.append(el('div', 'error', retryError));
+  dialog.append(directory);
+
+  const footer = el('div', 'row end');
+  const cancel = button(t('handoff.cancel'), '', closeRetry);
+  cancel.disabled = retryBusy;
+  const confirm = button(t('retry.confirm'), 'pri', () => { void submitRetry(); });
+  confirm.disabled = !retryDirectory.trim() || retryBusy;
+  footer.append(cancel, confirm);
+  dialog.append(footer);
+
+  mask.append(dialog);
+  return mask;
+};
+
 const taskHandlers = {
   'open-session': (_task: TaskItem, sessionId: string | null) => {
     if (!sessionId) return;
@@ -1360,6 +1496,7 @@ const taskHandlers = {
   'retry-handoff': (task: TaskItem) => { void openHandoff(task.taskId); },
   'retry-confirm': (task: TaskItem, sessionId: string | null) => { void retryConfirm(task, sessionId); },
   'return-todo': (task: TaskItem) => { void returnTask(task); },
+  'retry-directory': (task: TaskItem) => { openRetry(task); },
 } satisfies TaskHandlers;
 
 const render = (): void => {
@@ -1387,6 +1524,7 @@ const render = (): void => {
   root.append(panel);
   panel.scrollTop = scrolled;
   if (handoff) panel.append(handoffDialog(handoff));
+  if (retryTarget) panel.append(retryDirectoryDialog(retryTarget));
 };
 
 let readySeen = false;

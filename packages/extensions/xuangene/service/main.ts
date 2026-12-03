@@ -21,7 +21,7 @@ import {
   type JobPhaseView, type StatusView,
 } from './status.ts';
 import {
-  interpretRun, maxCharsFrom, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs,
+  interpretRun, maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs,
   type BindRequest, type TaskReply,
 } from './tasks.ts';
 
@@ -561,6 +561,13 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
       return;
     }
     json(res, 200, await taskCall(args));
+    return;
+  }
+
+  if (route === 'POST /fs/stat') {
+    const target = jsonText((await readBody(req))?.path)?.trim() ?? '';
+    if (!target) { json(res, 400, { ok: false, code: 'usage', message: 'path is required' }); return; }
+    json(res, 200, { ok: true, kind: await statDirectory(target) });
     return;
   }
 

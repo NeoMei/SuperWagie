@@ -43,8 +43,16 @@ const claim: ResumeEffects['claim'] = async (taskId): Promise<ClaimOutcome> => {
   }
 };
 
-const prompt: ResumeEffects['prompt'] = async (sessionId, text): Promise<PromptOutcome> => {
+const directoryUsable: ResumeEffects['directoryUsable'] = async (directory) => {
   try {
+    const reply = await postJson('/fs/stat', { path: directory });
+    return jsonText(reply.kind) === 'directory';
+  } catch {
+    return false;
+  }
+};
+
+const prompt: ResumeEffects['prompt'] = async (sessionId, text): Promise<PromptOutcome> => {  try {
     const result = await host.sessionPrompt({ sessionId, text });
     if (result.sent === 'sent') return 'sent';
     return result.code === 'NOT_OWNED' || result.code === 'NOT_FOUND' || result.code === 'LOCATION_MISSING'
@@ -84,7 +92,7 @@ const bind: ResumeEffects['bind'] = async (input: BindInput): Promise<BindOutcom
   }
 };
 
-const auto = createAutoResume({ readTasks, claim, prompt, startSession, bind });
+const auto = createAutoResume({ readTasks, claim, directoryUsable, prompt, startSession, bind });
 
 const POLL_MS = 30_000;
 let timer: ReturnType<typeof setInterval> | null = null;

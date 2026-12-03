@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { RunResult } from './cli.ts';
-import { interpretRun, maxCharsFrom, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs } from './tasks.ts';
+import { interpretRun, maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs } from './tasks.ts';
 import type { JsonRow } from '../shared/json.ts';
 
 const run = (overrides: Partial<RunResult> = {}): RunResult => ({
@@ -136,5 +136,22 @@ describe('task argv', () => {
   test('带会话却没有目录：本地就拒，不猜一个目录', () => {
     expect(taskBindArgs({ taskId: 'tsk_01', session: 'ses_9', directory: '  ' })).toBeNull();
     expect(taskBindArgs({ taskId: 'tsk_01', session: 'ses_9' })).toBeNull();
+  });
+});
+
+describe('statDirectory', () => {
+  const answer = (value: { isDirectory: () => boolean; isFile: () => boolean }) => async () => value;
+  const refuse = (code: string) => async () => { throw Object.assign(new Error(code), { code }); };
+
+  test('只把目录当可用，文件与其它都不可用', async () => {
+    expect(await statDirectory('D:\\ok', answer({ isDirectory: () => true, isFile: () => false }))).toBe('directory');
+    expect(await statDirectory('D:\\f', answer({ isDirectory: () => false, isFile: () => true }))).toBe('file');
+    expect(await statDirectory('D:\\o', answer({ isDirectory: () => false, isFile: () => false }))).toBe('other');
+  });
+
+  test('不存在是 missing，其它错误是 unknown', async () => {
+    expect(await statDirectory('D:\\x', refuse('ENOENT'))).toBe('missing');
+    expect(await statDirectory('D:\\x', refuse('ENOTDIR'))).toBe('missing');
+    expect(await statDirectory('D:\\x', refuse('EACCES'))).toBe('unknown');
   });
 });

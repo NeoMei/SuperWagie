@@ -76,6 +76,7 @@ const harness = (overrides: Partial<ResumeEffects> = {}) => {
   const effects: ResumeEffects = {
     readTasks: async () => { calls.reads += 1; return list; },
     claim: async (taskId) => { calls.claim.push(taskId); return { kind: 'ok', issueId: 'iss_1' }; },
+    directoryUsable: async () => true,
     prompt: async (sessionId, text) => { calls.prompt.push({ sessionId, text }); return 'sent'; },
     startSession: async (task, text) => {
       calls.start.push({ taskId: task.taskId, text });
@@ -125,6 +126,28 @@ describe('createAutoResume', () => {
     run.setList(payload([without('resumeSessionId')]));
     await run.auto.runOnce();
     expect(run.calls.claim).toEqual([]);
+  });
+
+  test('目录不存在时不 claim，任务留在待办', async () => {
+    const run = harness({ directoryUsable: async () => false });
+    await run.auto.runOnce();
+    expect(run.calls.claim).toEqual([]);
+    expect(run.calls.prompt).toEqual([]);
+  });
+
+  test('目录校验本身失败也不 claim', async () => {
+    const run = harness({ directoryUsable: async () => { throw new Error('service down'); } });
+    await run.auto.runOnce();
+    expect(run.calls.claim).toEqual([]);
+  });
+
+  test('第一条候选目录不可用时，继续看下一条', async () => {
+    const run = harness({
+      directoryUsable: async (directory) => directory === 'D:\\work\\t6',
+    });
+    run.setList(payload([rawTask(), rawTask({ taskId: 'tsk_2', directory: 'D:\\work\\t6' })]));
+    await run.auto.runOnce();
+    expect(run.calls.claim).toEqual(['tsk_2']);
   });
 
   test('daemon 不在线时一次 claim 都不发', async () => {

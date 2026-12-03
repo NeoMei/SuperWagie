@@ -163,9 +163,11 @@ const messages = {
     en: 'Could not read the task list; retrying shortly.',
   },
   'tasks.promptMissing': {
-    'zh-CN': '会话已建，但首轮说明没送到。打开会话，从 {ref} 开始',
-    en: 'The session exists but the first prompt never arrived; open it and start from {ref}.',
+    'zh-CN': '会话已建，但首轮说明没送到；换一个有效目录重试',
+    en: 'The session was created but the first prompt never arrived; retry in an existing directory.',
   },
+  'tasks.promptMissingTag': { 'zh-CN': '首轮未送达', en: 'Prompt not sent' },
+  'tasks.action.retryDirectory': { 'zh-CN': '换目录重试', en: 'Retry in another directory' },
   'tasks.openSessionFailed': {
     'zh-CN': '会话没打开，稍后再试',
     en: 'The session did not open; try again.',
@@ -207,6 +209,18 @@ const messages = {
   'handoff.directoryPlaceholder': { 'zh-CN': '输入目录路径', en: 'Type a directory path' },
   'handoff.browse': { 'zh-CN': '浏览…', en: 'Browse…' },
   'handoff.directoryMissing': { 'zh-CN': '这个目录不存在了，重新选一个', en: 'That directory is gone; pick another one' },
+  'handoff.promptNotSent': {
+    'zh-CN': '首轮说明没送到，任务稍后会自动回到待办',
+    en: 'The first prompt was not delivered; the task will return to the queue shortly.',
+  },
+  'retry.title': { 'zh-CN': '换目录重试', en: 'Retry in another directory' },
+  'retry.hint': {
+    'zh-CN': '选一个已存在的目录；会在那里新建会话并重发首轮说明。',
+    en: 'Pick an existing directory; a new session is created there and the first prompt is sent again.',
+  },
+  'retry.confirm': { 'zh-CN': '重试', en: 'Retry' },
+  'retry.ok': { 'zh-CN': '已换到新目录并重新绑定', en: 'Switched to the new directory' },
+  'retry.failed': { 'zh-CN': '换目录失败，稍后再试', en: 'Could not retry in another directory; try again.' },
   'handoff.directoryUsed': { 'zh-CN': '{path}（上次用过）', en: '{path} (used last time)' },
   'handoff.projectsEmpty': {
     'zh-CN': '这台机器还没有已注册项目，直接填路径',

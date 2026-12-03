@@ -298,9 +298,9 @@ export const shortenPath = (path: string, max = 40): string => {
   return `${head}${PATH_ELLIPSIS}${separator}${parts.slice(-2).join(separator)}`;
 };
 
-export type RunningKind = 'confirmed' | 'preparing' | 'unconfirmed-session' | 'unconfirmed-none' | 'create-failed';
+export type RunningKind = 'confirmed' | 'preparing' | 'unconfirmed-session' | 'unconfirmed-none' | 'create-failed' | 'prompt-missing';
 
-export type TaskAction = 'open-session' | 'retry-confirm' | 'return-todo' | 'retry-handoff' | 'take';
+export type TaskAction = 'open-session' | 'retry-confirm' | 'return-todo' | 'retry-handoff' | 'retry-directory' | 'take';
 
 export type RunningRow = {
   task: TaskItem;
@@ -321,16 +321,28 @@ export const runningRows = (
 ): RunningRow[] => {
   const entries: RunningRow[] = [];
   for (const task of view.running) {
+    const failure = failures.get(task.taskId) ?? null;
+    // A running task whose first prompt never landed has a session nobody can
+    // use; it cannot go back to the queue, so replacing the directory is the
+    // only way out.
+    if (promptNotDispatched(task) || failure?.code === 'prompt-not-sent') {
+      entries.push({ task, kind: 'prompt-missing', failure, actions: ['retry-directory'] });
+      continue;
+    }
     entries.push({
       task,
       kind: 'confirmed',
-      failure: failures.get(task.taskId) ?? null,
+      failure,
       actions: task.sessionId ? ['open-session'] : [],
     });
   }
   for (const task of view.claimed) {
     const failure = failures.get(task.taskId) ?? null;
-    if (preparing.has(task.taskId)) {
+    if (failure?.code === 'prompt-not-sent') {
+      // Nothing was bound, so the platform's TTL returns this to pending; there
+      // is no session worth opening until then.
+      entries.push({ task, kind: 'prompt-missing', failure, actions: [] });
+    } else if (preparing.has(task.taskId)) {
       entries.push({ task, kind: 'preparing', failure, actions: [] });
     } else if (task.sessionId || failure?.sessionId) {
       // A bind failure already has a session; retrying the bind is the only

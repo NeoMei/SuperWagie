@@ -1,8 +1,35 @@
 // Task commands. argv is built here and every CLI run is read the same way:
 // success is "stdout parsed", failure is the one-line JSON on stderr. The
 // panel never sees an exit code or a stderr string.
+import fs from 'node:fs/promises';
+
 import { jsonRow, jsonText, parseJson, type JsonValue } from '../shared/json.ts';
 import type { RunResult } from './cli.ts';
+
+export type DirectoryKind = 'directory' | 'file' | 'other' | 'missing' | 'unknown';
+
+type StatLike = { isDirectory: () => boolean; isFile: () => boolean };
+
+/**
+ * A handoff directory is checked before claim: a path the platform has already
+ * handed out, but this machine cannot enter, would leave the task running with
+ * nothing to recover it. `unknown` means the check itself failed; callers treat
+ * anything but `directory` as unusable.
+ */
+export const statDirectory = async (
+  target: string,
+  stat: (path: string) => Promise<StatLike> = fs.stat,
+): Promise<DirectoryKind> => {
+  try {
+    const entry = await stat(target);
+    if (entry.isDirectory()) return 'directory';
+    return entry.isFile() ? 'file' : 'other';
+  } catch (error) {
+    // SAFETY: fs rejects with an Error whose code is a string.
+    const code = (error as { code?: string } | null)?.code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unknown';
+  }
+};
 
 export type TaskConflict = { taskStatus: string | null };
 

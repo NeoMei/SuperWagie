@@ -30,7 +30,7 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean; status?: unknown; release?: unknown; job?: unknown }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -96,7 +96,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       }
       if (message.type === 'start-session') {
         started.push(message.payload);
-        reply(message, { sessionId: 'ses_model', sent: 'skipped' });
+        reply(message, { sessionId: 'ses_model', sent: 'sent' });
         return;
       }
       if (message.type === 'pick-directory') {
@@ -136,6 +136,8 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: { issueId: 'iss_model' } }) });
         } else if (path === '/task/bind') {
           reply(message, { status: 200, body: JSON.stringify({ ok: options.bindOk !== false }) });
+        } else if (path === '/fs/stat') {
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, kind: options.directoryKind ?? 'directory' }) });
         } else if (path === '/release/check') {
           reply(message, { status: 200, body: JSON.stringify(options.release ?? { ok: true, update_available: false }) });
         } else if (path === '/logs') {
@@ -155,7 +157,9 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     ResizeObserver: window.ResizeObserver,
   });
-  send({ channel: 'openchamber.sdk', v: 1, type: 'ready', payload: { ...context, ...(options.features ? { features: options.features } : {}) } });
+  const readyPayload = { ...context };
+  if (options.features) readyPayload.features = options.features;
+  send({ channel: 'openchamber.sdk', v: 1, type: 'ready', payload: readyPayload });
   for (let index = 0; index < 8; index++) await tick();
 
   return {
@@ -399,6 +403,15 @@ describe('handoff directory picker', () => {
 
     expect(panel.opened).toEqual([]);
     expect(panel.document.querySelector('.dlg')).not.toBeNull();
+  });
+
+  test('目录不存在时拦在 claim 之前', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], directoryKind: 'missing' });
+    await completeHandoff(panel);
+
+    expect(panel.started).toHaveLength(0);
+    expect(panel.requests).not.toContain('/task/claim');
+    expect(panel.document.querySelector('.dlg .error')?.textContent).toContain('不存在');
   });
 
   test('已完成任务只留在侧栏，面板不再渲染它', async () => {
