@@ -108,12 +108,13 @@ The remaining total comes from the authoritative account projection. Source card
 
 The main usage metrics describe credit consumption and call activity. Rare refunds and historical cash/quota totals stay in a collapsed billing disclosure on Consumption records, preserving their true units without occupying the primary metrics. A cash-only history can have zero credit consumption; it does not establish a credit conversion. Native measurements and legacy Token counters share a separate expandable detail area while retaining their coverage and units. Folding either disclosure does not change financial totals or imply that unresolved calls are settled.
 
-### Why the username is read-only
+### Why the username is read-only or omitted
 
 UniHub currently exposes safe self-service writes for the display name, avatar,
 and password. Renaming a login identifier would require a separate trusted
-identity flow and could invalidate active sessions, so the user center does not
-pretend that an editable field can change it.
+identity flow and could invalidate active sessions, so the user center keeps an
+existing login username read-only and omits the username field completely when
+the profile does not have one (such as UniHub email/phone accounts).
 
 ### Why native usage and token coverage remain separate
 

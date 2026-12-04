@@ -133,7 +133,9 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
   if (loading && !profile) return <SettingsSection divider={false}><p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.loading')}</p></SettingsSection>;
   if (!profile) return <SettingsSection divider={false} contentClassName="space-y-3"><p className="text-[var(--status-error-text)]" role="alert">{error ? t(error) : t('platformAccount.profileFailed')}</p><Button variant="outline" onClick={() => void refresh()}>{t('platformAccount.refresh')}</Button></SettingsSection>;
 
-  const profileHeadline = profile.displayName || profile.username || profile.email || t('platformAccount.signedIn');
+  const username = profile.username.trim();
+  const email = profile.email.trim();
+  const profileHeadline = profile.displayName || username || email || t('platformAccount.signedIn');
   const nameDirty = displayName.trim() !== profile.displayName;
 
   return <div className="space-y-5">
@@ -148,9 +150,9 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
           <p dir="auto" className="truncate text-lg font-semibold leading-tight text-foreground">
             {profileHeadline}
           </p>
-          {profile.email && profile.email !== profileHeadline && (
+          {email && email !== profileHeadline && (
             <p dir="auto" className="truncate typography-meta text-muted-foreground">
-              {profile.email}
+              {email}
             </p>
           )}
           <p id="unihub-profile-avatar-hint" className={SETTINGS_HELPER_CLASS}>
@@ -217,31 +219,33 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
         </SettingsStackedField>
       </form>
 
-      <div className="grid grid-cols-1 gap-3 border-t border-border/50 pt-4 @lg:grid-cols-2">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 typography-micro font-medium text-muted-foreground">
-            <Icon name="user" className="size-3.5 shrink-0" />
-            <span>{t('platformAccount.username')}</span>
+      <div className={username ? 'grid grid-cols-1 gap-3 border-t border-border/50 pt-4 @lg:grid-cols-2' : 'grid grid-cols-1 gap-3 border-t border-border/50 pt-4'}>
+        {username && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 typography-micro font-medium text-muted-foreground">
+              <Icon name="user" className="size-3.5 shrink-0" />
+              <span>{t('platformAccount.username')}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-muted/35 px-3 py-2">
+              <p id="unihub-profile-username" dir="auto" className="min-w-0 truncate typography-ui-label text-foreground">
+                {username}
+              </p>
+              <span title={t('platformAccount.usernameFixed')} className="shrink-0 text-muted-foreground/75">
+                <Icon name="lock" className="size-3.5" />
+              </span>
+            </div>
+            <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usernameFixed')}</p>
           </div>
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-muted/35 px-3 py-2">
-            <p id="unihub-profile-username" dir="auto" className="min-w-0 truncate typography-ui-label text-foreground">
-              {profile.username || '—'}
-            </p>
-            <span title={t('platformAccount.usernameFixed')} className="shrink-0 text-muted-foreground/75">
-              <Icon name="lock" className="size-3.5" />
-            </span>
-          </div>
-          <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.usernameFixed')}</p>
-        </div>
+        )}
 
-        <div className="space-y-1.5">
+        <div className={username ? 'space-y-1.5' : 'max-w-md space-y-1.5'}>
           <div className="flex items-center gap-1.5 typography-micro font-medium text-muted-foreground">
             <Icon name="mail" className="size-3.5 shrink-0" />
             <span>{t('platformAccount.profileEmail')}</span>
           </div>
           <div className="flex items-center rounded-lg border border-border/50 bg-muted/35 px-3 py-2">
             <p id="unihub-profile-email" dir="auto" className="min-w-0 break-all typography-ui-label text-foreground">
-              {profile.email || '—'}
+              {email || '—'}
             </p>
           </div>
         </div>
