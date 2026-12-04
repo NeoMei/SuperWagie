@@ -34,7 +34,7 @@ const resolveLoginUrl = async (): Promise<string> => {
   return WEB_URL;
 };
 
-export type ClawWorkspacePaneProps = {
+type ClawWorkspacePaneProps = {
   /** Whether this panel slot is the active tab in its zone. */
   visible?: boolean;
 };
@@ -68,5 +68,3 @@ export const ClawWorkspacePane = ({ visible = true }: ClawWorkspacePaneProps) =>
     </div>
   );
 };
-
-export default ClawWorkspacePane;

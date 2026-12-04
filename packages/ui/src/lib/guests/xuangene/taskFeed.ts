@@ -9,7 +9,7 @@ import {
 } from '@/lib/runtime-switch';
 import { getSessionLiveActivity } from '@/sync/session-actions';
 
-export type XgTasksSnapshot = {
+type XgTasksSnapshot = {
   /** What the sidebar renders; null while no list has been read yet. */
   section: XgSidebarSection | null;
   /** Last good pending count: a failed read must not empty the badge. */

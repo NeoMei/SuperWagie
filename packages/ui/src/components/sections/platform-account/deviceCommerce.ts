@@ -60,7 +60,7 @@ const intent = z.discriminatedUnion('kind', [
 ]);
 export type DeviceIntent = z.infer<typeof intent>;
 export type DeviceCheckoutTarget = z.infer<typeof checkoutTarget>;
-export type DeviceCheckoutInput = z.infer<typeof checkout>;
+type DeviceCheckoutInput = z.infer<typeof checkout>;
 export type DevicePaymentProvider = z.infer<typeof provider>;
 export type DeviceBillingCycle = z.infer<typeof billingCycle>;
 export type DeviceStore = z.infer<typeof store>;
