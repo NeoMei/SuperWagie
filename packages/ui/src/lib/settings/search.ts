@@ -1,4 +1,3 @@
-import { MODEL_PURPOSE_LABELS } from '@/components/sections/model-configuration/modelConfigurationView';
 import type { I18nKey, I18nParams } from '@/lib/i18n/store';
 import { formatShortcutForDisplay, getCustomizableShortcutActions } from '@/lib/shortcuts';
 import { isIsolatedSpacesPageVisible } from '@/lib/spaces/release';
@@ -49,17 +48,6 @@ interface SettingsSearchAvailabilityContext extends SettingsRuntimeContext {
 export const shortcutSearchItemId = (actionId: string): string => `shortcuts.action.${actionId}`;
 
 const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
-  { id: 'models.overview', page: 'models', titleKey: 'modelConfiguration.tab.overview', keywords: ['model status', 'connection test', 'health', '模型总览', '配置状态', '故障'] },
-  { id: 'models.quick-setup', page: 'models', titleKey: 'modelConfiguration.quickSetup.open', descriptionKey: 'modelConfiguration.quickSetup.description', keywords: ['quick setup', 'models', '快速设置', '模型发现'], isAvailable: (ctx) => !ctx.isVSCode && ctx.platformServicesEnabled === true },
-  ...Object.entries(MODEL_PURPOSE_LABELS).map(([purpose, titleKey]): SettingsSearchItem => ({
-    id: `models.${purpose}`,
-    page: 'models',
-    titleKey,
-    keywords: ['model', 'api key', purpose, '模型', '密钥'],
-    isAvailable: (ctx) => !ctx.isVSCode || purpose === 'agent' || purpose === 'auxiliary',
-  })),
-  { id: 'models.connections', page: 'models', titleKey: 'modelConfiguration.tab.connections', keywords: ['api key', 'provider', 'endpoint', 'credential', '密钥', '连接'], isAvailable: (ctx) => !ctx.isVSCode },
-  { id: 'models.coverage', page: 'models', titleKey: 'modelConfiguration.tab.coverage', keywords: ['skill', 'superppt', 'supervideo', 'component', '模型'] },
   {
     id: 'chat.activity-default',
     page: 'chat',
@@ -628,7 +616,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   },
   {
     id: 'sessions.default-model',
-    page: 'models',
+    page: 'sessions',
     titleKey: 'settings.openchamber.defaults.field.defaultModel',
     keywords: ['model', 'provider', 'new sessions', 'thinking', 'reasoning', 'variant'],
   },
@@ -642,7 +630,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   },
   {
     id: 'sessions.default-thinking',
-    page: 'models',
+    page: 'sessions',
     titleKey: 'settings.openchamber.defaults.field.defaultThinking',
     keywords: ['thinking', 'reasoning', 'variant'],
   },
@@ -696,14 +684,14 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   },
   {
     id: 'sessions.small-model',
-    page: 'models',
+    page: 'sessions',
     titleKey: 'settings.openchamber.defaults.smallModel.title',
     descriptionKey: 'settings.openchamber.defaults.smallModel.description',
     keywords: ['small model', 'utility', 'summary', 'recap', 'cheap', 'override', 'thinking', 'reasoning', 'effort', 'variant'],
   },
   {
     id: 'sessions.walkthrough-model',
-    page: 'models',
+    page: 'sessions',
     titleKey: 'settings.openchamber.defaults.walkthroughModel.title',
     descriptionKey: 'settings.openchamber.defaults.walkthroughModel.description',
     keywords: ['walkthrough', 'diff', 'review', 'changes', 'structured output', 'model', 'override'],

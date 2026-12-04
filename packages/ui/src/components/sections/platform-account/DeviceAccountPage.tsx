@@ -15,7 +15,6 @@ import { SETTINGS_HELPER_CLASS, SettingsSection } from '@/components/sections/sh
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useModelConfigurationTabStore } from '../model-configuration/modelConfigurationTabs';
 import { logoutPlatformAccount, PlatformAccountError, subscribePlatformAccountState } from '@/lib/platformAccount';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { usePlatformAccountTabStore, type PlatformAccountTab } from './platformAccountTabs';
@@ -73,7 +72,6 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
   const { t, locale } = useI18n();
   const settingsDirectory = useSettingsDirectory();
   const refreshModelConfiguration = React.useCallback(() => {
-    useModelConfigurationTabStore.getState().requestRefresh();
     const runtimeCurrent = captureRuntimeInstance();
     void useConfigStore.getState().loadSessionDefaults({ fresh: true }).then(() => {
       if (runtimeCurrent()) return useConfigStore.getState().loadProviders({ directory: settingsDirectory, source: 'platform-account:key-setup', fresh: true });

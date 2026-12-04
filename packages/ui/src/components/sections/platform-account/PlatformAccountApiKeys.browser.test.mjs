@@ -5,14 +5,13 @@ import test from 'node:test';
 import { createBrowserFixture } from '../../../../../../scripts/perf/browser-test-fixture.mjs';
 import { wait } from '../../../../../../scripts/perf/cdp.mjs';
 
-test('native credit setup requires explicit activation, respects readiness and refuses mobile account setup', { timeout: 120_000 }, async (t) => {
+test('native credit setup requires explicit activation and respects readiness', { timeout: 120_000 }, async (t) => {
   const { directory: fixture, run } = createBrowserFixture(t, 'platform-credit-keys');
   writeFileSync(path.join(fixture, 'index.html'), '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>');
   writeFileSync(path.join(fixture, 'fixture.tsx'), `
     import React from 'react'; import { createRoot } from 'react-dom/client'; import '@/index.css';
     import { I18nProvider, useI18nStore } from '@/lib/i18n';
     import { PlatformAccountApiKeys } from '@/components/sections/platform-account/PlatformAccountApiKeys';
-    import { ModelQuickSetupWizard } from '@/components/sections/model-configuration/ModelQuickSetupWizard';
     import { CSSVariableGenerator } from '@/lib/theme/cssGenerator'; import { getDefaultTheme } from '@/lib/theme/themes';
     window.writes=[]; window.reads=[]; window.ready=false; window.configured=0;
     const activation = { operationId:'fixture-credit-operation', fundingMode:'credits', pricingSource:'llmrouter_native_credit', status:'ready', stage:'test', key:{id:'fixture-public-id',last4:'FIX1',createdAt:'2026-11-08T00:00:00Z',expiresAt:null}, modelId:'fixture-chat',connectionId:'fixture-connection',providerId:'fixture-provider',test:{status:'verified',testedAt:'2026-11-08T00:01:00Z',errorCode:null},testRunId:'fixture-run',tests:[{id:'chat',purpose:'agent',modelId:'fixture-chat',status:'verified',applied:true,testedAt:'2026-11-08T00:01:00Z',errorCode:null}],errorCode:null,actions:['retest'] };
@@ -30,7 +29,7 @@ test('native credit setup requires explicit activation, respects readiness and r
     };
     const root=createRoot(document.getElementById('root'));
     window.appearance=(dark)=>{document.documentElement.classList.toggle('dark',dark);new CSSVariableGenerator().apply(getDefaultTheme(dark));useI18nStore.getState().setLocale('zh-CN');};
-    window.scene=(mobile=false)=>{window.__OPENCHAMBER_SURFACE__=mobile?'mobile':'desktop';root.render(<I18nProvider>{mobile?<ModelQuickSetupWizard open configuration={{version:1,revision:0,enterpriseMode:false,credentialSources:{status:'available',sources:[]},purposes:[],presets:[],connections:[],bindings:[]}} onClose={()=>{}} onApplied={()=>{}}/>:<main className="@container p-4" style={{maxWidth:1000,margin:'0 auto'}}><PlatformAccountApiKeys accountId="fixture-account" onConfigured={()=>{window.configured++;}}/></main>}</I18nProvider>);};
+    window.scene=()=>{window.__OPENCHAMBER_SURFACE__='desktop';root.render(<I18nProvider><main className="@container p-4" style={{maxWidth:1000,margin:'0 auto'}}><PlatformAccountApiKeys accountId="fixture-account" onConfigured={()=>{window.configured++;}}/></main></I18nProvider>);};
     window.appearance(false);window.scene();
   `);
   await run(async ({ cdp, errors, evaluate, navigate }) => {
@@ -56,10 +55,6 @@ test('native credit setup requires explicit activation, respects readiness and r
     assert.deepEqual(await evaluate('window.writes'),[{path:'/api/model-configuration/bootstrap/account-key',method:'POST',body:{accountId:'fixture-account',action:'activate',fundingMode:'credits'}}]);
     assert.equal(await evaluate('window.reads.every(read=>read.fundingMode==="credits")'),true);
     assert.equal(await evaluate('window.writes.length'),1);
-    await evaluate('window.scene(true)');await until('document.querySelector("[role=dialog]") && document.body.innerText.includes("发现模型")');
-    assert.equal(await evaluate(`${button('发现模型')}?.disabled`),true);
-    assert.equal(await evaluate('window.writes.length'),1);
-    await screenshot('native-credit-setup-mobile-zh-CN-dark-390-unsupported.png',true,390);
     assert.deepEqual(errors,[]);
   });
 });

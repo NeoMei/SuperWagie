@@ -1,13 +1,9 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import express from 'express';
-import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createModelConfigurationRuntime } from './runtime.js';
-import { registerModelConfigurationRoutes } from './routes.js';
-import { registerCommonRequestMiddleware } from '../opencode/core-routes.js';
 
 const directories = [];
 const noPolicyFile = () => { throw Object.assign(new Error('absent'), { code: 'ENOENT' }); };
@@ -226,24 +222,5 @@ describe('read-only saved connection probes', () => {
     available = false;
     await expect(runtime.testConnection(state.connections[0].id, input())).rejects.toMatchObject({ code: 'model_configuration_credential_unavailable', status: 503 });
     expect(calls).toBe(0);
-  });
-
-  it('parses the new route behind production middleware and returns only the test result', async () => {
-    const { runtime } = await fixture({ fetchImpl: async () => embeddingResponse() });
-    const state = await connect(runtime);
-    const app = express();
-    registerCommonRequestMiddleware(app, { express });
-    registerModelConfigurationRoutes(app, { runtime });
-    const route = `/api/model-configuration/connections/${state.connections[0].id}/test`;
-    const tested = await request(app).post(route).send(input());
-    expect(tested.status).toBe(200);
-    expect(tested.body).toEqual({ status: 'verified', testedAt: expect.any(String) });
-    expect(JSON.stringify(tested.body)).not.toContain('fixture-private-key');
-    const stale = await request(app).post(route).send(input(0));
-    expect(stale.status).toBe(409);
-    expect(stale.body).toEqual({ error: 'model_configuration_revision_conflict', code: 'model_configuration_revision_conflict' });
-    const malformed = await request(app).post(route).set('Content-Type', 'application/json').send('{ fixture-private-key');
-    expect(malformed.status).toBe(400);
-    expect(JSON.stringify(malformed.body)).not.toContain('fixture-private-key');
   });
 });

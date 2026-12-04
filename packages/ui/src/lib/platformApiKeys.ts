@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { requestPlatformAccount } from './platformAccount';
-import { modelPurposeIdSchema } from './modelConfiguration';
+
+const purposeIds = ['agent', 'auxiliary', 'ocr', 'vision', 'embedding', 'rerank', 'stt-short', 'stt-realtime', 'stt-file', 'tts', 'image-generation', 'image-editing', 'routing', 'multimodal-embedding', 'video-generation'] as const;
+const modelPurposeIdSchema = z.enum(purposeIds);
+export type ModelPurposeId = z.infer<typeof modelPurposeIdSchema>;
 
 const fundingModeSchema = z.enum(['credits', 'prepaid_cash']);
 export type PlatformKeyFundingMode = z.infer<typeof fundingModeSchema>;

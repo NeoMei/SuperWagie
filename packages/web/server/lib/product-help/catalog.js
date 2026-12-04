@@ -218,7 +218,7 @@ export function selectLocalProductHelp(question, context, history, content = BUN
   if (current && !wantsAction) return { kind: 'answer', articleIds: [current] };
   if (/这个页面|当前页面|this page|current page/i.test(question)) {
     const pageArticles = {
-      models: 'models-purpose', 'model-configuration': 'models-purpose', providers: 'models-first-connection',
+      providers: 'models-first-connection',
       knowledge: 'knowledge-search', library: 'knowledge-search', 'knowledge-library': 'knowledge-search',
       appearance: 'appearance-language', shortcuts: 'shortcuts', workbench: 'workbench',
       projects: 'projects-chats', sessions: 'session-history', chat: 'chat-input',
