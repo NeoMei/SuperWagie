@@ -15,6 +15,7 @@ import {
   authorizePlatformAccount,
   completePlatformAccountMfa,
   loginPlatformAccount,
+  matchesVerificationIdentifier,
   passwordLoginPlatformAccount,
   readPlatformAuthMethods,
   readPlatformLoginUsername,
@@ -532,7 +533,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
     const matchesExisting = nativeVerification
       && nativeVerification.intent === 'login'
       && nativeVerification.identifierType === targetType
-      && nativeVerification.identifier.toLowerCase() === targetIdentifier.toLowerCase();
+      && matchesVerificationIdentifier(targetType, nativeVerification.identifier, targetIdentifier);
     if (matchesExisting) {
       await resendVerification();
       return;
@@ -903,9 +904,19 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
             <button
               type="button"
               className="font-medium underline underline-offset-4"
-              onClick={() => { setMode('login'); setLoginIdentifierType('email'); setUsingOtherAccount(true); resetTransient(); }}
+              onClick={() => {
+                const targetType = nativeVerification.identifierType === 'phone' && signInMethods.some((m) => m.identifier === 'phone')
+                  ? 'phone'
+                  : 'email';
+                const targetMethod = signInMethods.find((m) => m.identifier === targetType);
+                setMode('login');
+                setLoginIdentifierType(targetType);
+                setLoginAuthMode(targetMethod?.password ? 'password' : 'code');
+                setUsingOtherAccount(true);
+                resetTransient();
+              }}
             >
-              {t('platformAccount.recovery.signInWithEmail')} →
+              {t(nativeVerification.identifierType === 'phone' ? 'platformAccount.signIn' : 'platformAccount.recovery.signInWithEmail')} →
             </button>
           )}
         </div>
@@ -969,7 +980,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
     && (showSmsMethodButton || otherSignInIdentifiers.length > 0);
   const inlineLoginChallenge = nativeVerification && nativeVerification.intent === 'login'
     && nativeVerification.identifierType === activeSignInMethod.identifier
-    && nativeVerification.identifier.toLowerCase() === username.trim().toLowerCase()
+    && matchesVerificationIdentifier(activeSignInMethod.identifier, nativeVerification.identifier, username)
     ? nativeVerification
     : null;
   const inlineWebmail = inlineLoginChallenge && inlineLoginChallenge.identifierType === 'email'
@@ -1081,7 +1092,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
               onChange={(event) => {
                 const nextValue = event.target.value;
                 setUsername(nextValue);
-                if (nativeVerification?.intent === 'login' && nativeVerification.identifier.toLowerCase() !== nextValue.trim().toLowerCase()) {
+                if (nativeVerification?.intent === 'login' && !matchesVerificationIdentifier(nativeVerification.identifierType, nativeVerification.identifier, nextValue)) {
                   setNativeVerification(null);
                   setVerificationCode('');
                   setVerificationResendAt(null);
@@ -1146,7 +1157,9 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
           {inlineLoginChallenge ? (
             <div className="flex items-center justify-between gap-2 text-xs" role="status">
               <span className="truncate text-emerald-700 dark:text-emerald-400">
-                {t('platformAccount.verificationCodeSent', { target: inlineLoginChallenge.identifier })}
+                {t('platformAccount.verificationCodeSent', {
+                  target: formatVerificationTarget(inlineLoginChallenge.identifierType, inlineLoginChallenge.identifier),
+                })}
               </span>
               {inlineWebmail && (
                 <button
@@ -1319,9 +1332,19 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
           <button
             type="button"
             className="font-medium underline underline-offset-4"
-            onClick={() => { setMode('login'); setLoginIdentifierType('email'); setUsingOtherAccount(true); resetTransient(); }}
+            onClick={() => {
+              const targetType = registerIdentifierType === 'phone' && signInMethods.some((m) => m.identifier === 'phone')
+                ? 'phone'
+                : 'email';
+              const targetMethod = signInMethods.find((m) => m.identifier === targetType);
+              setMode('login');
+              setLoginIdentifierType(targetType);
+              setLoginAuthMode(targetMethod?.password ? 'password' : 'code');
+              setUsingOtherAccount(true);
+              resetTransient();
+            }}
           >
-            {t('platformAccount.recovery.signInWithEmail')} →
+            {t(registerIdentifierType === 'phone' ? 'platformAccount.signIn' : 'platformAccount.recovery.signInWithEmail')} →
           </button>
         )}
       </div>
