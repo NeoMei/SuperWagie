@@ -915,28 +915,37 @@ const xuangeneKinds = (input: SessionSidebarRowModelArgs): string[] => buildSess
 ));
 
 describe('Xuangene sidebar group', () => {
-  test('sits between the zones and the projects, pending flat and the other groups under directories', () => {
-    const input = args([project([group([node('chat')])])]);
-    input.xuangene = xuangeneSection;
+  test('sits above In work and the projects, pending flat and the other groups under directories', () => {
+    for (const viewMode of ['projects', 'timeline'] as const) {
+      const input = args([project([group([node('chat'), node('working')])])]);
+      input.viewMode = viewMode;
+      input.workItems = [timelineItem('working')];
+      input.zoneSessionIds = new Set(['working']);
+      input.xuangene = xuangeneSection;
 
-    const rows = buildSessionSidebarRowModel(input).rows;
-    const kinds = xuangeneKinds(input);
-    const blockStart = kinds.indexOf('xuangene-header');
-    expect(kinds.slice(blockStart, blockStart + 9)).toEqual([
-      'xuangene-header',
-      'group:pending', 'xuangene-task',
-      'group:running', 'xuangene-directory', 'xuangene-task',
-      'group:completed', 'xuangene-directory', 'xuangene-task',
-    ]);
-    const headerIndex = rows.findIndex((row) => row.kind === 'xuangene-header');
-    const projectIndex = rows.findIndex((row) => row.kind === 'project-header');
-    expect(headerIndex).toBeGreaterThanOrEqual(0);
-    expect(headerIndex).toBeLessThan(projectIndex);
-    // The virtualizer takes the gaps from here: a missing branch misplaces
-    // every row below the section.
-    const beforeHeader = rows[headerIndex - 1];
-    expect(beforeHeader ? sectionSpacingAfter(beforeHeader, rows[headerIndex]) : null).toBe('pb-2');
-    expect(sectionSpacingAfter(rows[headerIndex], rows[headerIndex + 1])).toBe('pb-1.5');
+      const rows = buildSessionSidebarRowModel(input).rows;
+      const kinds = xuangeneKinds(input);
+      const blockStart = kinds.indexOf('xuangene-header');
+      expect(kinds.slice(blockStart, blockStart + 9)).toEqual([
+        'xuangene-header',
+        'group:pending', 'xuangene-task',
+        'group:running', 'xuangene-directory', 'xuangene-task',
+        'group:completed', 'xuangene-directory', 'xuangene-task',
+      ]);
+      const headerIndex = rows.findIndex((row) => row.kind === 'xuangene-header');
+      const workIndex = rows.findIndex((row) => row.kind === 'activity-header' && row.activityKey === 'work');
+      const projectIndex = rows.findIndex((row) => row.kind === 'project-header');
+      expect(headerIndex).toBeGreaterThanOrEqual(0);
+      expect(workIndex).toBe(blockStart + 9);
+      expect(headerIndex).toBeLessThan(workIndex);
+      expect(workIndex).toBeLessThan(projectIndex);
+      // The virtualizer takes the gaps from here: a missing branch misplaces
+      // every row below the section.
+      const beforeHeader = rows[headerIndex - 1];
+      expect(beforeHeader ? sectionSpacingAfter(beforeHeader, rows[headerIndex]) : null).toBe('pb-2');
+      expect(sectionSpacingAfter(rows[headerIndex], rows[headerIndex + 1])).toBe('pb-1.5');
+      expect(sectionSpacingAfter(rows[workIndex - 1], rows[workIndex])).toBe('pb-2');
+    }
   });
 
   test('the header counts only the waiting tasks', () => {
