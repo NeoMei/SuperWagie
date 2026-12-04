@@ -54,11 +54,20 @@ export const registerOpenChamberControlRoutes = (app, { controlService }) => {
     }
   });
 
-  app.post('/api/openchamber/secret/fields', express.json({ limit: '16kb' }), (req, res) => {
+  app.get('/api/openchamber/secret/fields', (req, res) => {
     try {
-      return res.json(controlService.secretFields(req.body ?? {}));
+      return res.json(controlService.secretFields(req.query ?? {}));
     } catch (error) {
       const controlError = asControlError(error, 'Could not read the secret fields');
+      return res.status(controlError.statusCode).json({ error: controlError.message });
+    }
+  });
+
+  app.post('/api/openchamber/secret/forget-saved', express.json({ limit: '4kb' }), async (req, res) => {
+    try {
+      return res.json(await controlService.forgetSavedSecret(req.body ?? {}));
+    } catch (error) {
+      const controlError = asControlError(error, 'Could not forget the saved secret');
       return res.status(controlError.statusCode).json({ error: controlError.message });
     }
   });

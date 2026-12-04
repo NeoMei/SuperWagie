@@ -127,6 +127,10 @@ const ANSWERED_NOTE = "The user answered on the page. summary is their choice in
  */
 export const RENDER_PAGE_CLOSED_IN_CHAT_NOTE = "The user did not answer on the page and wrote in the chat instead; their message follows this result. Continue from that message and don't ask the same question on a page again unless they want it.";
 
+const PAGE_SCRIPT_FAILED_NOTE = "The page's script threw before the page showed anything to answer with, so the user saw an empty page. Fix the script from the errors below and call again.";
+
+const DECLINED_NOTE = "The user declined to answer on the page. Don't choose for them and don't ask the same question again. Stop here: say in one short line that you left it, and wait for their next message.";
+
 const pageKey = (sessionId, callId) => `${sessionId}\u0000${callId}`;
 
 /**
@@ -139,7 +143,41 @@ const pageKey = (sessionId, callId) => `${sessionId}\u0000${callId}`;
  * `onWaitChange` hears when a page starts and stops waiting, so the server can
  * show the session as waiting for the user the way it does for a form.
  */
+/**
+ * Reads what the chat sends for a waiting page: the user's answer (`summary`
+ * with `data`), their decline (`declined: true`), or that the page could not
+ * be drawn (`notDrawn`: the errors the chat saw, each cut to 500 characters
+ * and at most 20 kept).
+ */
+export const readPageAnswer = (input = {}) => {
+  const sessionId = isString(input.sessionId) ? input.sessionId.trim() : '';
+  const callId = isString(input.callId) ? input.callId.trim() : '';
+  if (!sessionId || !callId) {
+    throw new OpenChamberControlError('sessionId and callId are required', 400);
+  }
+  if (Array.isArray(input.notDrawn)) {
+    const errors = input.notDrawn.filter(isString).map((error) => error.slice(0, 500)).slice(0, 20);
+    return { sessionId, callId, answer: { answered: false, reason: 'ui-not-drawn', errors } };
+  }
+  if (input.declined === true) return { sessionId, callId, answer: { answered: false, reason: 'declined' } };
+  const summary = isString(input.summary) ? input.summary.trim() : '';
+  if (!summary) {
+    throw new OpenChamberControlError('summary is required: what the user chose, in a few words', 400);
+  }
+  if (summary.length > RENDER_PAGE_MAX_SUMMARY_LENGTH) {
+    throw new OpenChamberControlError(`summary is ${summary.length} characters; the limit is ${RENDER_PAGE_MAX_SUMMARY_LENGTH}`, 400);
+  }
+  const data = input.data === undefined ? null : input.data;
+  const dataLength = JSON.stringify(data).length;
+  if (dataLength > RENDER_PAGE_MAX_ANSWER_DATA_LENGTH) {
+    throw new OpenChamberControlError(`data is ${dataLength} characters as JSON; the limit is ${RENDER_PAGE_MAX_ANSWER_DATA_LENGTH}`, 413);
+  }
+  return { sessionId, callId, answer: { answered: true, summary, data } };
+};
+
 export const createPageAnswers = ({ onWaitChange = () => {} } = {}) => {
+  // Keyed by session and call; each entry remembers which page it is for, so it can be
+  // announced as settled without an answer.
   const waiting = new Map();
 
   // A listener failure must not break the call the user is answering.
@@ -168,42 +206,40 @@ export const createPageAnswers = ({ onWaitChange = () => {} } = {}) => {
       reject(new OpenChamberControlError('The page stopped waiting before the user answered', 499));
     };
     signal?.addEventListener('abort', onAbort, { once: true });
-    waiting.set(key, (answer) => {
-      waiting.delete(key);
-      signal?.removeEventListener('abort', onAbort);
-      announce({ type: 'settled', ...identity });
-      resolve(answer);
+    waiting.set(key, {
+      identity,
+      settle: (answer) => {
+        waiting.delete(key);
+        signal?.removeEventListener('abort', onAbort);
+        announce({ type: 'settled', ...identity });
+        resolve(answer);
+      },
     });
     announce({ type: 'waiting', ...identity, title });
   });
 
   const answer = (input = {}) => {
-    const sessionId = isString(input.sessionId) ? input.sessionId.trim() : '';
-    const callId = isString(input.callId) ? input.callId.trim() : '';
-    if (!sessionId || !callId) {
-      throw new OpenChamberControlError('sessionId and callId are required', 400);
-    }
-    const summary = isString(input.summary) ? input.summary.trim() : '';
-    if (!summary) {
-      throw new OpenChamberControlError('summary is required: what the user chose, in a few words', 400);
-    }
-    if (summary.length > RENDER_PAGE_MAX_SUMMARY_LENGTH) {
-      throw new OpenChamberControlError(`summary is ${summary.length} characters; the limit is ${RENDER_PAGE_MAX_SUMMARY_LENGTH}`, 400);
-    }
-    const data = input.data === undefined ? null : input.data;
-    const dataLength = JSON.stringify(data).length;
-    if (dataLength > RENDER_PAGE_MAX_ANSWER_DATA_LENGTH) {
-      throw new OpenChamberControlError(`data is ${dataLength} characters as JSON; the limit is ${RENDER_PAGE_MAX_ANSWER_DATA_LENGTH}`, 413);
-    }
-    const resolve = waiting.get(pageKey(sessionId, callId));
-    if (!resolve) {
+    const { sessionId, callId, answer: given } = readPageAnswer(input);
+    const entry = waiting.get(pageKey(sessionId, callId));
+    if (!entry) {
       throw new OpenChamberControlError('This page is no longer waiting for an answer', 404);
     }
-    resolve({ answered: true, summary, data });
-    return { answered: true };
+    entry.settle(given);
+    return { answered: given.answered };
   };
 
-  return { wait, answer };
+  // Ends every wait of a session without an answer, as when the user wrote in the
+  // chat instead; the call itself ends through its abort signal.
+  const release = (sessionId) => {
+    const prefix = pageKey(sessionId, '');
+    for (const [key, entry] of [...waiting]) {
+      if (!key.startsWith(prefix)) continue;
+      waiting.delete(key);
+      announce({ type: 'settled', ...entry.identity });
+    }
+  };
+
+  return { wait, answer, release };
 };
 
 /**
@@ -240,6 +276,13 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers }) => async (inp
     throw new OpenChamberControlError('This connection cannot wait for an answer on a page; show the page without awaitAnswer and ask in text', 400);
   }
   const answer = await pageAnswers.wait({ sessionId, callId, title, directory, signal });
+  // This server draws html pages only, so a page that was not drawn is one whose script failed.
+  if (answer.reason === 'ui-not-drawn') {
+    return { title, answer, note: [PAGE_SCRIPT_FAILED_NOTE, ...answer.errors].join('\n') };
+  }
+  if (answer.reason === 'declined') {
+    return { title, answer, note: DECLINED_NOTE };
+  }
   return hidden
     ? { title, answer, note: `${ANSWERED_NOTE} ${hidden.note}`, images: hidden.images }
     : { title, answer, note: ANSWERED_NOTE };

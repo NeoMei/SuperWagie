@@ -6,9 +6,9 @@ import { BrowserControlError } from '../browser-control/broker.js';
 import { OpenChamberControlError } from './error.js';
 import { registerOpenChamberControlRoutes } from './routes.js';
 
-const createApp = (execute, answerPage = vi.fn(), answerSecret = vi.fn(), secretFields = vi.fn()) => {
+const createApp = (execute, answerPage = vi.fn(), answerSecret = vi.fn(), secretFields = vi.fn(), forgetSavedSecret = vi.fn()) => {
   const app = express();
-  registerOpenChamberControlRoutes(app, { controlService: { execute, answerPage, answerSecret, secretFields } });
+  registerOpenChamberControlRoutes(app, { controlService: { execute, answerPage, answerSecret, secretFields, forgetSavedSecret } });
   return app;
 };
 
@@ -104,14 +104,33 @@ describe('secret answer routes', () => {
     expect(answerSecret).toHaveBeenCalledWith(body);
   });
 
-  it('returns secret run fields for the private card', async () => {
+  it('returns secret run fields for the private card, read with the call in the query', async () => {
     const secretFields = vi.fn(() => ({ fields: ['TOKEN'], reused: [] }));
-    const body = { sessionId: 'ses_1', callId: 'call_1' };
+    const query = { sessionId: 'ses_1', callId: 'call_1' };
     const response = await request(createApp(vi.fn(), vi.fn(), vi.fn(), secretFields))
-      .post('/api/openchamber/secret/fields')
-      .send(body)
+      .get('/api/openchamber/secret/fields')
+      .query(query)
       .expect(200);
     expect(response.body).toEqual({ fields: ['TOKEN'], reused: [] });
-    expect(secretFields).toHaveBeenCalledWith(body);
+    expect(secretFields).toHaveBeenCalledWith(query);
+  });
+
+  it('forgets a saved secret for the card and reports what the store refused', async () => {
+    const forgetSavedSecret = vi.fn(() => ({ fields: ['TOKEN'], reused: [], saved: [], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: true }));
+    const body = { sessionId: 'ses_1', callId: 'call_1', env: 'TOKEN' };
+    const response = await request(createApp(vi.fn(), vi.fn(), vi.fn(), vi.fn(), forgetSavedSecret))
+      .post('/api/openchamber/secret/forget-saved')
+      .send(body)
+      .expect(200);
+    expect(response.body).toMatchObject({ fields: ['TOKEN'] });
+    expect(forgetSavedSecret).toHaveBeenCalledWith(body);
+  });
+
+  it('answers a forgotten secret that changed meanwhile with the conflict', async () => {
+    const forgetSavedSecret = vi.fn(() => { throw new OpenChamberControlError('The saved secret changed on this card, so nothing was forgotten', 409); });
+    await request(createApp(vi.fn(), vi.fn(), vi.fn(), vi.fn(), forgetSavedSecret))
+      .post('/api/openchamber/secret/forget-saved')
+      .send({ sessionId: 'ses_1', callId: 'call_1', env: 'TOKEN' })
+      .expect(409);
   });
 });

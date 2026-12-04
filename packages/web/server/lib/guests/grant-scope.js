@@ -48,6 +48,19 @@ export const guestGrantScope = (guest) => {
         custom: guest.sourceControl.instances.custom,
       };
     }
+    // A mentions search goes through the service, so the service grant covers it.
+    if (guest.mentions) scope.service.mentions = true;
+  }
+  // A link action names what the frame may turn into a link: the action, the identifier keys, the origin
+  // and the templates. A package that changes any of them has not been approved for links.
+  if (guest.links) {
+    scope.links = {
+      action: guest.links.action,
+      keys: sortedUnique(guest.links.identifier?.keys ?? []),
+      origin: guest.links.urls?.origin ?? null,
+      identifier: guest.links.urls?.identifier ?? null,
+      urls: sortedUnique(guest.links.urls?.item ?? []),
+    };
   }
   return scope;
 };
@@ -96,7 +109,14 @@ export const effectiveGrants = (granted, stored, current) => granted.filter((cap
     return Boolean(stored?.service)
       && sameList(stored.service.exec, current.service?.exec ?? [])
       && sameList(stored.service.sockets, current.service?.sockets ?? [])
-      && sameSourceControl(stored.service.sourceControl, current.service?.sourceControl);
+      && sameSourceControl(stored.service.sourceControl, current.service?.sourceControl)
+      && Boolean(stored.service.mentions) === Boolean(current.service?.mentions);
+  }
+  if (capability === 'links') {
+    const a = stored?.links;
+    const b = current.links;
+    return Boolean(a && b && a.action === b.action && a.origin === b.origin && a.identifier === b.identifier
+      && sameList(a.keys, b.keys) && sameList(a.urls, b.urls));
   }
   return true;
 });

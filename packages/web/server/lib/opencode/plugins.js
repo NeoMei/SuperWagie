@@ -422,6 +422,38 @@ function deletePluginDirFile(id, workingDirectory) {
   fs.unlinkSync(target.absolutePath);
 }
 
+// ---- The global config as far as extension plugins go ---------------------------------------------
+// A user-scope entry goes where `createPluginEntry` puts one: the config file the environment names
+// (`customPath`) when there is one, else the user's global config. Every user-level file is read, so
+// an entry any of them lists counts as present.
+
+function globalPluginListFile(layers) {
+  const targetPath = layers.paths.customPath || layers.paths.userPath;
+  return { path: targetPath, config: layers.paths.customPath ? layers.customConfig : layers.userConfig };
+}
+
+/** The plugin directories the user-level config files list, and the file a new one is written to. */
+function readGlobalPluginEntries(layers = readConfigLayers(null)) {
+  const sources = configSources(layers, null).filter((source) => source.scope === AGENT_SCOPE.USER && !source.error);
+  const targets = sources.flatMap((source) => readPluginList(source.config)
+    .map((item) => resolveLocalPluginPath(item.entry.package, source.filePath))
+    .filter((target) => target !== undefined));
+  return { path: globalPluginListFile(layers).path, targets };
+}
+
+/** Lists a plugin directory in the global config. `added` is false when a config file already lists it. */
+function addGlobalPluginEntry(directory) {
+  const spec = requireLoadablePluginSpec(validatePluginSpec(directory));
+  const layers = readConfigLayers(null);
+  const { path: targetPath, config: targetConfig } = globalPluginListFile(layers);
+  const failed = getLayerError(layers, targetPath);
+  if (failed) throw codedError(failed.message, 'CONFIG_INVALID');
+  if (readGlobalPluginEntries(layers).targets.includes(canonicalPluginPath(spec))) return { path: targetPath, added: false };
+  pluginArrayForWrite(targetConfig).push(serializePluginEntry({ spec }));
+  writeConfig(targetConfig, targetPath);
+  return { path: targetPath, added: true };
+}
+
 export {
   listPluginEntries,
   getPluginEntry,
@@ -433,5 +465,7 @@ export {
   writePluginDirFile,
   deletePluginDirFile,
   encodePluginId,
-  decodePluginId
+  decodePluginId,
+  readGlobalPluginEntries,
+  addGlobalPluginEntry
 };

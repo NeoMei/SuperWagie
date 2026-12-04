@@ -73,6 +73,8 @@ import {
   deletePluginDirFile,
   encodePluginId,
   decodePluginId,
+  readGlobalPluginEntries,
+  addGlobalPluginEntry,
 } from './plugins.js';
 import { SKILL_DIR, SKILL_SCOPE, readSkillSupportingFile, writeSkillSupportingFile, deleteSkillSupportingFile } from './shared.js';
 import { getSkillSources, discoverSkills, mergeDiscoveredSkills, createSkill, updateSkill, deleteSkill, renameSkill, isManagedSkillPath } from './skills.js';
@@ -104,6 +106,8 @@ export const createFeatureRoutesRuntime = (dependencies) => {
   const {
     clientReloadDelayMs,
     trackers,
+    // How an extension plugin reaches OpenCode on this server ('file' | 'restart' | 'none' | 'remote').
+    getOpenCodePluginDelivery = () => 'file',
   } = dependencies;
   const gitRuntimeIdentity = Object.freeze({
     id: `server_${crypto.randomUUID()}`,
@@ -764,6 +768,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       ]),
       onGuestActivated: () => extensionSourceControlProviders.reconcile(),
       surfaceViewerHeaders, trackers,
+      opencodePlugins: { delivery: getOpenCodePluginDelivery, readGlobalEntries: readGlobalPluginEntries, addGlobalEntry: addGlobalPluginEntry },
       scheduledTaskService, creationProjectService, weatherService, projectContextRuntime,
     });
     // The providers extensions served before the restart, before any request reads the list.

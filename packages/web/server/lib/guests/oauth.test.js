@@ -53,12 +53,38 @@ describe('toPublicGuestAuth', () => {
       accessToken: 'tok',
       account: 'ada',
       settings: { 'list-id': '1' },
-    })).toEqual({
+    }, { settings: [{ id: 'list-id', label: 'List' }] })).toEqual({
       connected: true,
       account: 'ada',
-      hasClient: true,
+      hasClient: false,
+      secretsSet: [],
       settings: { 'list-id': '1' },
     });
+  });
+});
+
+describe('secret settings', () => {
+  const entry = { settings: { plain: 'a', key: 'hidden', gone: 'old secret' } };
+  const integration = { settings: [{ id: 'plain', label: 'Plain' }, { id: 'key', label: 'Key', secret: true }] };
+
+  test('a secret value stays with the host; the guest learns only that it is set', () => {
+    expect(toPublicGuestAuth(entry, integration)).toMatchObject({
+      settings: { plain: 'a' },
+      secretsSet: ['key'],
+    });
+    expect(JSON.stringify(toPublicGuestAuth(entry, integration))).not.toContain('hidden');
+  });
+
+  test('a cleared secret is no longer listed as set', () => {
+    expect(toPublicGuestAuth({ settings: { plain: 'a', key: '' } }, integration)).toMatchObject({
+      settings: { plain: 'a' },
+      secretsSet: [],
+    });
+  });
+
+  test('a value stops being public when the package stops declaring it', () => {
+    expect(toPublicGuestAuth(entry, { settings: [{ id: 'plain', label: 'Plain' }] }).settings).toEqual({ plain: 'a' });
+    expect(toPublicGuestAuth(entry, undefined).settings).toEqual({});
   });
 });
 

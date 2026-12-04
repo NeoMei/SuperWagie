@@ -178,9 +178,14 @@ import { createJevClient } from './lib/routing/jev.js';
 import { createSessionWorkRuntime } from './lib/session-work/runtime.js';
 import { createSessionLineage } from './lib/session-lineage.js';
 import { createGracefulShutdownRuntime } from './lib/opencode/shutdown-runtime.js';
-import { beginGuestServiceHost, beginGuestServiceShutdown, stopAllGuestServices } from './lib/guests/service.js';
+import { beginGuestServiceHost, beginGuestServiceShutdown, onGuestServiceEnded, stopAllGuestServices } from './lib/guests/service.js';
+import { getGuestAuth, guestAuthPersistPath } from './lib/guests/auth-store.js';
+import { createGuestInstructions } from './lib/guests/instructions.js';
+import { guestMarks } from './lib/guests/marks.js';
+import { openCodePluginDelivery } from './lib/guests/opencode-plugin.js';
+import { createServiceHostApi } from './lib/guests/service-host-api.js';
 import { guestServiceRegistryDir } from './lib/guests/service-registry.js';
-import { findInstalledGuest } from './lib/guests/catalog.js';
+import { findInstalledGuest, listInstalledGuests, setGuestConfigurationNote } from './lib/guests/catalog.js';
 import { extensionsPersistPath } from './lib/guests/persist.js';
 import { createGuestSurfaceRuntime } from './lib/guests/surface.js';
 import { BROWSER_PROVIDER_IDLE_MS } from '@openchamber/sdk';
@@ -235,7 +240,7 @@ import { OpenChamberControlError } from './lib/openchamber-control/error.js';
 import { createSessionLinker } from './lib/openchamber-sessions/session-link.js';
 import { createFileOpenRequester } from './lib/openchamber-control/file-open.js';
 import { createSecretFiles } from './lib/openchamber-control/secret-request.js';
-import { createSavedSecretStore } from './lib/openchamber-control/secret-store.js';
+import { createSavedSecrets, createSavedSecretStore } from './lib/openchamber-control/secret-store.js';
 import { applyConnectAttemptTimeout } from './lib/network-defaults.js';
 import { applyOutboundProxyFromEnv } from './lib/outbound-proxy.js';
 import { applySystemCertificates } from './lib/system-ca.js';
@@ -1834,6 +1839,15 @@ const clientPairingRuntime = createClientPairingRuntime({
 const featureRoutesRuntime = createFeatureRoutesRuntime({
   clientReloadDelayMs: CLIENT_RELOAD_DELAY_MS,
   trackers: trackerRegistry,
+  // An extension plugin reaches OpenCode by being listed in a config file it reads. Which way that takes
+  // depends on whether this server starts OpenCode itself, and on whose config file that is.
+  getOpenCodePluginDelivery: () => openCodePluginDelivery({
+    external: isExternalOpenCode || ENV_SKIP_OPENCODE_START,
+    origin: ENV_CONFIGURED_OPENCODE_HOST?.origin || openCodeBaseUrl || null,
+    // The user's own environment owning OPENCODE_CONFIG is what takes the config file out of this server's
+    // hands (lib/opencode/managed-plugin-config.js); short of that the file is this server's to write.
+    ownsConfigFile: !process.env.OPENCODE_CONFIG,
+  }),
 });
 const bootstrapRuntime = createBootstrapRuntime({
   createUiAuth,
@@ -2351,10 +2365,12 @@ const openChamberControlService = createOpenChamberControlService({
     return settings?.agentRenderToolEnabled !== false;
   },
   secretFiles,
-  savedSecretStore: process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE
+  savedSecrets: process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE
     ? null
-    : createSavedSecretStore({ filePath: path.join(OPENCHAMBER_DATA_DIR, 'saved-secrets', 'credentials.json') }),
-  projectForSecretDirectory: environmentRuntime.projectForDirectory,
+    : createSavedSecrets({
+        store: createSavedSecretStore({ filePath: path.join(OPENCHAMBER_DATA_DIR, 'saved-secrets', 'credentials.json') }),
+        projectIdFor: async (directory) => (await environmentRuntime.projectForDirectory(directory))?.id ?? null,
+      }),
   isSecretToolEnabled: async () => {
       const settings = await readSettingsFromDiskMigrated().catch(() => null);
       return settings?.agentSecretToolEnabled !== false;
@@ -2500,6 +2516,48 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   getPlatformCommerceRuntime: () => platformCommerceRuntime,
   getPlatformAccountRuntime: () => platformAccountRuntime,
 });
+
+// What a guest's service may ask of the host while it runs: its marks, events to its panels, its status
+// note, its settings, and session calls for a guest approved for those. The calls arrive on the service
+// callback listener, proven by the service's token.
+const guestInstructions = createGuestInstructions({ dataDir: OPENCHAMBER_DATA_DIR });
+const announceGuestMarksChanged = () => broadcastOpenChamberUiEvent({ type: 'openchamber:guest-marks-changed', properties: {} });
+onGuestServiceEnded((guestId) => {
+  if (guestMarks.dropEnded(guestId)) announceGuestMarksChanged();
+});
+const notOnThisServer = (what) => () => {
+  throw new OpenChamberControlError(`${what} is not available on this server`, 503);
+};
+const serviceHostApi = createServiceHostApi({
+  listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(OPENCHAMBER_DATA_DIR) }),
+  control: {
+    execute: (action, input, contextDirectory, options) => openChamberControlService.execute(action, input, contextDirectory, options),
+    resolveSessionDirectory: (sessionID) => openChamberControlService.resolveSessionDirectory(sessionID),
+    // The control service here has no stop or answer calls of its own yet; a guest approved for session
+    // control gets a clear refusal rather than a failed call.
+    stopSession: notOnThisServer('Stopping a session'),
+    answerPermission: notOnThisServer('Answering a permission request'),
+    answerForm: notOnThisServer('Answering a form'),
+    dismissOpenForms: notOnThisServer('Dismissing open forms'),
+  },
+  instructions: guestInstructions,
+  readSettings: async (guest) => (await getGuestAuth(guest.id, guestAuthPersistPath(OPENCHAMBER_DATA_DIR)))?.settings ?? {},
+  emitToFrames: (guestId, topic, data) => broadcastOpenChamberUiEvent({
+    type: 'openchamber:guest-service-event',
+    properties: { guestId, topic, data },
+  }),
+  setConfigurationNote: (guestId, message) => {
+    if (setGuestConfigurationNote(guestId, message)) broadcastOpenChamberUiEvent({ type: 'openchamber:guests-changed', properties: {} });
+  },
+  marks: {
+    set: (...args) => {
+      const outcome = guestMarks.set(...args);
+      if (outcome === 'changed') announceGuestMarksChanged();
+      return outcome;
+    },
+  },
+});
+serviceHostApi.register();
 
 const gracefulShutdown = (...args) => gracefulShutdownRuntime.gracefulShutdown(...args);
 

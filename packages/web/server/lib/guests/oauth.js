@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import {
   GUEST_ACCOUNT_MAX,
   GUEST_REQUEST_TIMEOUT_MS,
+  guestToolLinkSettingIds,
   isGuestRequestPath,
   resolveIntegrationApi,
   resolveIntegrationAuth,
@@ -180,12 +181,40 @@ export const encodeBasicCredential = (username, token) => Buffer.from(`${usernam
 export const guestRedirectUri = (origin, guestId) => `${origin.replace(/\/+$/, '')}/api/guests/${guestId}/oauth/callback`;
 
 /** With `integration`, `hasClient` is false for a client entered for endpoints the package no longer names. */
-export const toPublicGuestAuth = (entry, integration) => ({
-  connected: Boolean(entry?.accessToken),
-  account: typeof entry?.account === 'string' ? entry.account : '',
-  hasClient: integration ? Boolean(usableClientCredentials(entry, integration).clientId) : Boolean(entry?.clientId),
-  settings: entry?.settings && typeof entry.settings === 'object' ? { ...entry.settings } : {},
-});
+/**
+ * What a guest may see of its stored auth. A setting the package declares secret is never returned: the
+ * guest learns whether it is set (`secretsSet`), and the host uses the value for its own requests. A stored
+ * value the package no longer declares is not public either.
+ */
+export const toPublicGuestAuth = (entry, integration) => {
+  const stored = entry?.settings && typeof entry.settings === 'object' ? entry.settings : {};
+  const declared = integration?.settings ?? [];
+  const secretIds = new Set(declared.filter((field) => field.secret).map((field) => field.id));
+  const publicIds = new Set(declared.filter((field) => !field.secret).map((field) => field.id));
+  return {
+    connected: Boolean(entry?.accessToken),
+    account: typeof entry?.account === 'string' ? entry.account : '',
+    hasClient: integration ? Boolean(usableClientCredentials(entry, integration).clientId) : Boolean(entry?.clientId),
+    settings: Object.fromEntries(Object.entries(stored).filter(([key]) => publicIds.has(key))),
+    secretsSet: Object.keys(stored).filter((key) => secretIds.has(key) && stored[key]),
+  };
+};
+
+/**
+ * The saved settings the card link templates of this guest's tools read: the non-secret settings its
+ * package declares, as `toPublicGuestAuth` publishes them.
+ * @param {object | null | undefined} entry
+ * @param {{ integration?: object, tools?: Array<{ id: string }> }} guest
+ * @returns {Record<string, string>}
+ */
+export const toolLinkSettingsOf = (entry, guest) => {
+  const visible = toPublicGuestAuth(entry, guest.integration).settings;
+  return Object.fromEntries(guestToolLinkSettingIds(guest.tools)
+    .flatMap((id) => {
+      const value = visible[id];
+      return Object.hasOwn(visible, id) && typeof value === 'string' && value !== '' ? [[id, value]] : [];
+    }));
+};
 
 const readAccountLabel = (payload, name) => {
   if (!isPlainObject(payload) || typeof name !== 'string' || name === '') {

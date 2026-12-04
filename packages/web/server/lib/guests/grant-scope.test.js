@@ -108,3 +108,42 @@ describe('the Git host role in the service grant', () => {
     expect(effectiveGrants(['service'], narrow, plain)).toEqual([]);
   });
 });
+
+describe('the links scope', () => {
+  const links = (overrides = {}) => ({
+    links: {
+      action: 'open',
+      identifier: { keys: ['OPS', 'DEMO'] },
+      urls: { origin: 'https://tasks.example.com', identifier: 'key-number', item: ['/tasks/{id}'] },
+      ...overrides,
+    },
+  });
+
+  test('covers the keys, the origin, the templates and the action, sorted', () => {
+    expect(guestGrantScope(links()).links).toEqual({
+      action: 'open', keys: ['DEMO', 'OPS'], origin: 'https://tasks.example.com', identifier: 'key-number', urls: ['/tasks/{id}'],
+    });
+    expect(guestGrantScope(links({ urls: undefined })).links).toEqual({ action: 'open', keys: ['DEMO', 'OPS'], origin: null, identifier: null, urls: [] });
+    expect(guestGrantScope({})).not.toHaveProperty('links');
+  });
+
+  test('claiming other identifiers or links, or acting differently, needs approval again', () => {
+    const approved = guestGrantScope(links());
+    expect(effectiveGrants(['links'], approved, approved)).toEqual(['links']);
+    expect(effectiveGrants(['links'], approved, guestGrantScope(links({ identifier: { keys: ['DEMO', 'OPS', 'HR'] } })))).toEqual([]);
+    expect(effectiveGrants(['links'], approved, guestGrantScope(links({ action: 'attach' })))).toEqual([]);
+    expect(effectiveGrants(['links'], approved, guestGrantScope(links({ urls: { origin: 'https://evil.example.com', identifier: 'key-number', item: ['/tasks/{id}'] } })))).toEqual([]);
+    expect(effectiveGrants(['links'], approved, guestGrantScope(links({ urls: { origin: 'https://tasks.example.com', identifier: 'key-number', item: ['/tasks/{id}', '/{segments+}/{id}'] } })))).toEqual([]);
+    expect(effectiveGrants(['links'], undefined, approved)).toEqual([]);
+    expect(effectiveGrants(['links'], approved, guestGrantScope({}))).toEqual([]);
+  });
+
+  test('a service that starts to answer mentions asks again for the service grant', () => {
+    const base = { service: { entry: 'service/main.js', runtime: 'host', permissions: { exec: ['docker'] } } };
+    expect(guestGrantScope(base)).toEqual({ service: { exec: ['docker'], sockets: [] } });
+    const stored = guestGrantScope(base);
+    expect(effectiveGrants(['service'], stored, guestGrantScope(base))).toEqual(['service']);
+    expect(guestGrantScope({ ...base, mentions: { label: 'Notes' } }).service.mentions).toBe(true);
+    expect(effectiveGrants(['service'], stored, guestGrantScope({ ...base, mentions: { label: 'Notes' } }))).toEqual([]);
+  });
+});

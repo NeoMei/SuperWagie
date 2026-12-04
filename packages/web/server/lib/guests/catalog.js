@@ -3,6 +3,9 @@ import path from 'node:path';
 
 import { hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolvePageEntry, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicService, toPublicSourceControl, toPublicIntegration, hostMeetsOpenChamberEngine, openChamberEngineMinimum } from '@openchamber/sdk';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
+import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
+import { toPublicLinks } from './links.js';
+import { hasErrorMessage } from './input-guards.js';
 
 import { listRelativeGuestScriptHrefs, resolveGuestHtmlRelativePath } from './html-tokens.js';
 import { effectiveGrants, guestGrantScope } from './grant-scope.js';
@@ -321,6 +324,22 @@ export const inspectGuestPackage = async (packageRoot, { openchamberVersion, ski
   if (parsed.manifest.contributes.sourceControl) {
     guest.sourceControl = parsed.manifest.contributes.sourceControl;
   }
+  if (parsed.manifest.contributes.marks) {
+    guest.marks = true;
+  }
+  if (parsed.manifest.contributes.mentions) {
+    guest.mentions = parsed.manifest.contributes.mentions;
+  }
+  if (parsed.manifest.contributes.links) {
+    guest.links = parsed.manifest.contributes.links;
+  }
+  // The plugin has to be a package with an entry the embedded or external OpenCode can load.
+  if (parsed.manifest.contributes.opencodePlugin) {
+    if (!await resolveOpenCodePluginFolder(fs, packageRoot, parsed.manifest.contributes.opencodePlugin)) {
+      return { ok: false, code: 'invalid-opencode-plugin' };
+    }
+    guest.opencodePlugin = parsed.manifest.contributes.opencodePlugin;
+  }
   return { ok: true, guest };
 };
 
@@ -335,13 +354,30 @@ const withSource = (guest, source, displayPath) => ({
   path: displayPath,
 });
 
+// What a service last said about needing setup, shown on the extension's card until it says otherwise.
+const configurationNotes = new Map();
+
+/** Returns whether the note changed. */
+export const setGuestConfigurationNote = (guestId, message) => {
+  const previous = configurationNotes.get(guestId) ?? null;
+  if (previous === message) return false;
+  if (message === null) configurationNotes.delete(guestId);
+  else configurationNotes.set(guestId, message);
+  return true;
+};
+
 /** Whether the package has any page the host loads: panel, background, status section, or file editor. */
 export const hasGuestFrame = (guest) => Boolean(
   guest.entry || guest.backgroundEntry || guest.statusEntry || (Array.isArray(guest.fileEditors) && guest.fileEditors.length > 0),
 );
 
-/** Catalog JSON. Drops packageRoot. Keeps attach only when true. `entry` is absent for a page-less guest. */
-export const toPublicGuest = (guest) => {
+/**
+ * Catalog JSON. Drops packageRoot. Keeps attach only when true. `entry` is absent for a page-less guest.
+ * `toolLinkSettings` is what the card link templates of this guest take from its saved settings.
+ * @param {object} guest
+ * @param {Record<string, string> | null} [toolLinkSettings]
+ */
+export const toPublicGuest = (guest, toolLinkSettings = null) => {
   const row = {
     id: guest.id,
     name: guest.name,
@@ -420,6 +456,9 @@ export const toPublicGuest = (guest) => {
   if (Array.isArray(guest.tools) && guest.tools.length > 0) {
     row.tools = guest.tools.map((tool) => ({ ...tool }));
   }
+  if (toolLinkSettings && Object.keys(toolLinkSettings).length > 0) {
+    row.toolLinkSettings = { ...toolLinkSettings };
+  }
   const granted = Array.isArray(guest.capabilityGrants) ? guest.capabilityGrants : [];
   row.capabilities = {
     requested: requestedGuestCapabilities(guest),
@@ -440,6 +479,18 @@ export const toPublicGuest = (guest) => {
   if (guest.sourceControl) {
     row.sourceControl = toPublicSourceControl(guest.sourceControl);
   }
+  if (guest.marks) row.marks = true;
+  if (guest.opencodePlugin) row.opencodePlugin = true;
+  if (guest.mentions) row.mentions = { label: guest.mentions.label };
+  if (guest.links) {
+    try {
+      row.links = toPublicLinks(guest.links);
+    } catch (error) {
+      console.warn(`[guests] links of ${guest.id} left out: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+  const configurationNote = configurationNotes.get(guest.id);
+  if (configurationNote) row.needsConfiguration = configurationNote;
   return row;
 };
 

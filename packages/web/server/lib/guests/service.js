@@ -204,6 +204,22 @@ export const setServiceSocketOverride = async (guestId, socketId, persistPath, s
   await stopGuestService(guestId);
 };
 
+const lastFailures = new Map();
+
+/**
+ * What the extension's service last printed when it stopped on its own, and when. Null once it runs again.
+ * @param {string} guestId
+ * @returns {{ at: number, output: string } | null}
+ */
+export const getServiceFailure = (guestId) => lastFailures.get(guestId) ?? null;
+
+/**
+ * @param {string} guestId
+ */
+export const forgetServiceFailure = (guestId) => {
+  lastFailures.delete(guestId);
+};
+
 /**
  * @param {string} guestId
  */
@@ -320,6 +336,7 @@ const discardRuntime = async (guestId) => {
   }
   runtimes.delete(guestId);
   runtime.status = 'stopped';
+  announceServiceEnded(guestId);
   const { child } = runtime;
   if (child.exitCode !== null || child.signalCode) {
     await runtime.released;
@@ -347,6 +364,43 @@ const discardRuntime = async (guestId) => {
 };
 
 /** Test seam: the pid of a guest's running service, or `null`. */
+/**
+ * The guest a running service's token belongs to, or null once that service has stopped or failed.
+ * A service proves who it is with this token when it calls the host back.
+ * @param {string} token
+ * @returns {string | null}
+ */
+export const guestIdOfServiceToken = (token) => {
+  for (const [guestId, runtime] of runtimes) {
+    if (runtime.status !== 'stopped' && runtime.status !== 'failed' && runtime.token === token) return guestId;
+  }
+  return null;
+};
+
+const serviceEndedListeners = new Set();
+
+/**
+ * Told when a guest's service stops, crashes, or fails a request: what it held for this run (its marks)
+ * is let go of.
+ * @param {(guestId: string) => void} listener
+ */
+export const onGuestServiceEnded = (listener) => {
+  serviceEndedListeners.add(listener);
+  return () => {
+    serviceEndedListeners.delete(listener);
+  };
+};
+
+const announceServiceEnded = (guestId) => {
+  for (const listener of serviceEndedListeners) {
+    try {
+      listener(guestId);
+    } catch (error) {
+      console.warn('[guest-service] a service-ended listener failed:', error instanceof Error ? error.message : error);
+    }
+  }
+};
+
 export const readServicePid = (guestId) => runtimes.get(guestId)?.child.pid ?? null;
 
 export const stopAllGuestServices = async () => {
@@ -506,10 +560,16 @@ const startGuestService = async ({
   };
   runtimes.set(guestId, runtime);
 
-  child.once('exit', () => {
+  child.once('exit', (code, signal) => {
     const current = runtimes.get(guestId);
     if (current === runtime) {
+      // A crash or an outside kill is worth reading about; a stop the host asked for is not.
+      if (code || signal) {
+        const detail = [output.snapshot(), signal ? `Stopped by ${signal}.` : ''].filter(Boolean).join('\n');
+        lastFailures.set(guestId, { at: Date.now(), output: detail });
+      }
       runtime.status = runtime.status === 'starting' ? 'failed' : 'stopped';
+      announceServiceEnded(guestId);
     }
   });
 
@@ -525,6 +585,7 @@ const startGuestService = async ({
   if (!ready || child.exitCode !== null || child.signalCode) {
     runtime.status = 'failed';
     const detail = output.snapshot();
+    lastFailures.set(guestId, { at: Date.now(), output: detail });
     await discardRuntime(guestId);
     throw new GuestServiceError(
       detail
@@ -534,6 +595,7 @@ const startGuestService = async ({
     );
   }
   runtime.status = 'ready';
+  lastFailures.delete(guestId);
   return runtime;
 };
 
@@ -742,6 +804,7 @@ export const openGuestServiceRequest = async ({
       throw new GuestServiceError('The request was cancelled.', 'CANCELLED');
     }
     runtime.status = 'failed';
+    announceServiceEnded(guestId);
     throw new GuestServiceError('Guest service request failed.', 'REQUEST_FAILED');
   }
   // The body is still streaming when we return; the idle window starts once
@@ -767,7 +830,10 @@ export const proxyGuestServiceRequest = async ({ responseMax = GUEST_REQUEST_RES
       throw new GuestServiceError('The request was cancelled.', 'CANCELLED');
     }
     const runtime = runtimes.get(params.guestId);
-    if (runtime) runtime.status = 'failed';
+    if (runtime) {
+      runtime.status = 'failed';
+      announceServiceEnded(params.guestId);
+    }
     throw new GuestServiceError('Guest service request failed.', 'REQUEST_FAILED');
   }
   finished();

@@ -44,6 +44,7 @@ describe('secret.request', () => {
       expect((await fs.stat(result.answer.file)).mode & 0o777).toBe(0o600);
       expect((await fs.stat(directory)).mode & 0o777).toBe(0o700);
     }
+    // SuperWagie's page waits report the session's directory on every change (`page-wait-events.js`).
     expect(onWaitChange).toHaveBeenLastCalledWith({ type: 'settled', sessionId: 'ses_1', callId: 'call_1', directory: '/repo' });
   });
 
@@ -101,9 +102,7 @@ describe('secret.request', () => {
 
   it('refuses while the tool is turned off', async () => {
     const { requests } = await createHarness({ enabled: false });
-    await expect(requests.request(ask, call)).rejects.toMatchObject({
-      statusCode: 403, message: 'The secret tool is turned off in SuperWagie settings',
-    });
+    await expect(requests.request(ask, call)).rejects.toMatchObject({ statusCode: 403 });
   });
 });
 

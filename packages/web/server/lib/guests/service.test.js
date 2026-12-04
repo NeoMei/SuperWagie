@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  forgetServiceFailure,
+  getServiceFailure,
   getServiceStatus,
   beginGuestServiceHost,
   beginGuestServiceShutdown,
@@ -331,6 +333,62 @@ describe('pause before the request reads the store', () => {
       await stopGuestService('docker');
       await expect(pending).rejects.toMatchObject({ code: 'NO_SERVICE' });
       expect(getServiceStatus('docker')).toBe('stopped');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('service failure', () => {
+  test('keeps what a service printed when it fails to start, until a clean start', async () => {
+    const { dir, persistPath, packageRoot } = await writeFixture();
+    const entry = path.join(packageRoot, 'service', 'main.js');
+    const working = await fs.readFile(entry, 'utf8');
+    const params = {
+      guestId: 'docker',
+      packageRoot,
+      service: { entry: 'service/main.js', permissions: { exec: ['docker'] } },
+      granted: ['service'],
+      persistPath,
+      method: 'GET',
+      path: '/ping',
+    };
+    try {
+      await setCapabilityGrants('docker', persistPath, ['service']);
+      await fs.writeFile(entry, "console.error('no docker socket'); process.exit(3);");
+      await expect(proxyGuestServiceRequest(params)).rejects.toThrow();
+      expect(getServiceFailure('docker')?.output).toContain('no docker socket');
+      await fs.writeFile(entry, working);
+      await proxyGuestServiceRequest(params);
+      expect(getServiceFailure('docker')).toBeNull();
+      await stopGuestService('docker');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('keeps a service killed from outside as a failure, and forgets it on request', async () => {
+    const { dir, persistPath, packageRoot } = await writeFixture();
+    try {
+      await setCapabilityGrants('docker', persistPath, ['service']);
+      await proxyGuestServiceRequest({
+        guestId: 'docker',
+        packageRoot,
+        service: { entry: 'service/main.js', permissions: { exec: ['docker'] } },
+        granted: ['service'],
+        persistPath,
+        method: 'GET',
+        path: '/ping',
+      });
+      process.kill(readServicePid('docker'), 'SIGKILL');
+      const startedAt = Date.now();
+      while (getServiceStatus('docker') === 'ready' && Date.now() - startedAt < 5_000) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(getServiceFailure('docker')?.output).toContain('Stopped by SIGKILL.');
+      forgetServiceFailure('docker');
+      expect(getServiceFailure('docker')).toBeNull();
+      await stopGuestService('docker');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

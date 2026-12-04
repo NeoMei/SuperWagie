@@ -242,8 +242,7 @@ export const createOpenChamberControlService = (dependencies) => {
     isRenderToolEnabled = async () => true,
     isSecretToolEnabled = async () => true,
     secretFiles = null,
-    savedSecretStore = null,
-    projectForSecretDirectory,
+    savedSecrets = null,
     // Hears when a page an agent shows starts and stops waiting for the
     // user's answer (render.page with awaitAnswer).
     onPageWaitChange = () => {},
@@ -382,15 +381,7 @@ export const createOpenChamberControlService = (dependencies) => {
 
   const pageAnswers = createPageAnswers({ onWaitChange: onPageWaitChange });
   const renderPage = createRenderPageAction({ isEnabled: isRenderToolEnabled, pageAnswers });
-  const secretRequests = createSecretRequests({
-    isEnabled: isSecretToolEnabled,
-    files: secretFiles,
-    savedStore: savedSecretStore,
-    projectForDirectory: projectForSecretDirectory,
-    resolveSessionDirectory: (sessionId) => resolveSessionDirectory(sessionId),
-    onWaitChange: onPageWaitChange,
-    hasUnreadChat,
-  });
+  const secretRequests = createSecretRequests({ isEnabled: isSecretToolEnabled, files: secretFiles, saved: savedSecrets, onWaitChange: onPageWaitChange, hasUnreadChat });
 
   const models = async () => {
     const settings = await readSettingsFromDiskMigrated();
@@ -964,12 +955,13 @@ export const createOpenChamberControlService = (dependencies) => {
       }
       if (action.startsWith('secret.')) {
         if (!secretRequests) throw new OpenChamberControlError('Secret input is not available on this server', 503);
-        const sessionId = asNonEmptyString(options.contextSessionId);
-        const callId = asNonEmptyString(options.contextCallId);
-        const directory = asNonEmptyString(contextDirectory);
-        if (action === 'secret.request') return await secretRequests.request(input, { sessionId, callId, directory, signal: options.signal });
-        if (action === 'secret.run') return await secretRequests.run(input, { sessionId, callId, directory, signal: options.signal, authorized: options.authorized === true });
-        if (action === 'secret.forget') return await secretRequests.forget(sessionId);
+        return await secretRequests.execute(action, input, {
+          sessionId: asNonEmptyString(options.contextSessionId),
+          callId: asNonEmptyString(options.contextCallId),
+          directory: asNonEmptyString(contextDirectory),
+          signal: options.signal,
+          authorized: options.authorized === true,
+        });
       }
       if (action === 'file.open') {
         if (!fileOpen) {
@@ -1166,7 +1158,9 @@ export const createOpenChamberControlService = (dependencies) => {
     execute,
     resolveSessionDirectory,
     answerPage: pageAnswers.answer,
+    releaseAnswerWaits: pageAnswers.release,
     answerSecret: secretRequests?.answer ?? (() => { throw new OpenChamberControlError('Secret input is not available on this server', 503); }),
     secretFields: secretRequests?.fields ?? (() => { throw new OpenChamberControlError('Secret input is not available on this server', 503); }),
+    forgetSavedSecret: secretRequests?.forgetSaved ?? (() => { throw new OpenChamberControlError('Secret input is not available on this server', 503); }),
   };
 };

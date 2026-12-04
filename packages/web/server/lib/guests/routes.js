@@ -14,6 +14,7 @@ import {
   GUEST_FILE_CONTENT_MAX,
   GUEST_FILE_PATH_MAX,
   guestFramePolicy,
+  guestToolLinkSettingIds,
   isGuestRequestPath,
   requestedGuestCapabilities,
   resolveIntegrationAuth,
@@ -36,7 +37,7 @@ import { guestUploadMaxBytes, readGuestUploadBody } from './upload.js';
 import { checkAllGuestUpdates, updateGuest, withGuestUpdate } from './updates.js';
 import { extensionsPersistPath, readExtensionStore, setCapabilityGrants } from './persist.js';
 import { guestGrantScope, sameCredentialTarget } from './grant-scope.js';
-import { dropGuestTokens, forgetGuestAuth, getGuestAuth, guestAuthPersistPath, patchGuestAuth } from './auth-store.js';
+import { dropGuestTokens, forgetGuestAuth, getGuestAuth, guestAuthPersistPath, patchGuestAuth, readGuestAuthStore } from './auth-store.js';
 import {
   disconnectHostGuest,
   startHostGuestAuthorization,
@@ -52,10 +53,18 @@ import {
   startGuestAuthorization,
   takeUsableGuestAuth,
   toPublicGuestAuth,
+  toolLinkSettingsOf,
 } from './oauth.js';
+import { enterpriseBlockedCapabilities } from './enterprise.js';
+import { hasErrorCode, hasErrorMessage, isString } from './input-guards.js';
+import { guestMarks, mayGuestShowMarks } from './marks.js';
+import { isMentionGuest, resolveGuestMention, searchGuestMentions } from './mentions.js';
+import { openCodePluginDelivery, resolveOpenCodePluginFolder } from './opencode-plugin.js';
+import { isRecord } from '../shared/guards.js';
 import { proxyGuestRequest } from './request.js';
 import {
   GuestServiceError,
+  getServiceFailure,
   getServiceStatus,
   proxyGuestServiceRequest,
   setServiceSocketOverride,
@@ -231,6 +240,7 @@ export const registerGuestRoutes = (app, {
   // After a package may have gained a role: approval, enable, install or
   // replace, update. The listener reads the catalog itself.
   onGuestActivated = async () => undefined,
+  onGuestsChanged = () => undefined,
   surfaceViewerHeaders = () => null,
   scheduledTaskService = null,
   creationProjectService = null,
@@ -238,6 +248,16 @@ export const registerGuestRoutes = (app, {
   projectContextRuntime = null,
   // The tracker registry: a host-auth guest borrows its tracker's sign-in.
   trackers = null,
+  // The global OpenCode config as far as extension plugins go: how a plugin reaches OpenCode, which file
+  // lists them, and how one is added. The caller wires the real ones; without them nothing is listed.
+  opencodePlugins = {
+    delivery: () => 'file',
+    readGlobalEntries: () => ({ path: '', targets: [] }),
+    addGlobalEntry: () => {
+      throw new Error('No global OpenCode config here.');
+    },
+  },
+  marks = guestMarks,
 }) => {
   const persistPath = extensionsPersistPath(openchamberDataDir);
   const authPath = guestAuthPersistPath(openchamberDataDir);
@@ -260,6 +280,14 @@ export const registerGuestRoutes = (app, {
       console.warn('Failed to apply an extension deactivation:', error?.message ?? error);
     }
   };
+  // The change already happened; a listener that fails must not turn it into an error answer.
+  const announce = () => {
+    try {
+      onGuestsChanged();
+    } catch (error) {
+      console.warn('Failed to announce an extension change:', error?.message ?? error);
+    }
+  };
 
   const loadGuest = async (id) => {
     if (!isGuestPanelId(id)) {
@@ -268,15 +296,148 @@ export const registerGuestRoutes = (app, {
     return findInstalledGuest(id, persistPath);
   };
 
+  // The saved settings the card link templates read. Read once for the whole list, and only when some
+  // guest's tools have link settings at all.
+  const storedLinkSettings = async (guests) => {
+    if (!guests.some((guest) => guestToolLinkSettingIds(guest.tools).length > 0)) return {};
+    try {
+      return (await readGuestAuthStore(authPath)).guests;
+    } catch (error) {
+      console.warn('Failed to read extension settings for card links:', error?.message ?? error);
+      return {};
+    }
+  };
+
+  const describeOpenCodePlugins = async (guests) => {
+    const delivery = opencodePlugins.delivery();
+    const withPlugin = guests.filter((guest) => Boolean(guest.opencodePlugin));
+    if (withPlugin.length === 0) return { delivery, globalConfigPath: null, inGlobalConfig: [] };
+    let globalEntries;
+    try {
+      globalEntries = opencodePlugins.readGlobalEntries();
+    } catch (error) {
+      console.warn('Could not read the global OpenCode config for the extension list:', error?.message ?? error);
+      return { delivery, globalConfigPath: null, inGlobalConfig: [] };
+    }
+    const { path: globalConfigPath, targets } = globalEntries;
+    const inGlobalConfig = [];
+    for (const guest of withPlugin) {
+      const directory = await resolveOpenCodePluginFolder(fs, guest.packageRoot, guest.opencodePlugin);
+      if (directory && targets.includes(directory)) inGlobalConfig.push(guest.id);
+    }
+    return { delivery, globalConfigPath, inGlobalConfig };
+  };
+
   app.get('/api/guests', async (_req, res) => {
     try {
       const guests = await listInstalledGuests({ persistPath });
+      const stored = await storedLinkSettings(guests);
       res.json({
-        guests: guests.map((guest) => toPublicGuest(withGuestUpdate(guest, persistPath))),
+        guests: guests.map((guest) => toPublicGuest(withGuestUpdate(guest, persistPath), toolLinkSettingsOf(stored[guest.id], guest))),
+        opencodePlugins: await describeOpenCodePlugins(guests),
       });
     } catch (error) {
       console.error('Failed to list guests:', error);
       res.status(500).json({ error: 'Failed to list guests' });
+    }
+  });
+
+  app.post('/api/guests/mentions/search', json16, async (req, res) => {
+    const body = isRecord(req.body) ? req.body : {};
+    const query = isString(body.query) ? body.query.slice(0, 200) : '';
+    const directory = isString(body.directory) && body.directory ? body.directory : null;
+    try {
+      const guests = await listInstalledGuests({ persistPath });
+      const abort = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) abort.abort(); });
+      const groups = await searchGuestMentions({ guests, query, directory, persistPath, signal: abort.signal });
+      if (!abort.signal.aborted) res.json({ groups });
+    } catch (error) {
+      console.error('Failed to search extension mentions:', error);
+      res.status(500).json({ error: 'Failed to search extension mentions' });
+    }
+  });
+
+  // A regular path: the `/:id` routes must not take this one for an id.
+  app.get(/^\/api\/guests\/marks$/, async (_req, res) => {
+    try {
+      const guests = await listInstalledGuests({ persistPath });
+      res.json({
+        marks: guests.filter(mayGuestShowMarks).flatMap((guest) => marks.list(guest.id).map(({ target, mark }) => ({ guestId: guest.id, target, mark }))),
+      });
+    } catch (error) {
+      console.error('Failed to list extension marks:', error);
+      res.status(500).json({ error: 'Failed to list extension marks' });
+    }
+  });
+
+  app.post('/api/guests/:id/mentions/resolve', json16, async (req, res) => {
+    const body = isRecord(req.body) ? req.body : {};
+    const id = isString(body.id) ? body.id : '';
+    if (!id) return res.status(400).json({ error: 'BAD_REQUEST' });
+    try {
+      const guest = await loadGuest(req.params.id);
+      if (!guest?.mentions || !isMentionGuest(guest)) return res.status(404).json({ error: 'NOT_FOUND' });
+      const service = guest.service;
+      if (!service) throw new TypeError("Cannot read properties of undefined (reading 'keepRunning')");
+      res.json({ text: await resolveGuestMention({ guest: { ...guest, service }, id, persistPath }) });
+    } catch (error) {
+      console.warn(`[mentions] ${req.params.id}: reading a picked row failed (${error?.code ?? 'error'})`);
+      res.status(502).json({ error: 'MENTION_FAILED' });
+    }
+  });
+
+  const pluginRefusal = (guest) => {
+    if (guest.enterpriseBlocked?.includes('opencodePlugin')) return { status: 403, body: { error: 'enterprise-mode' } };
+    const approved = requestedGuestCapabilities(guest).every((capability) => guest.capabilityGrants.includes(capability));
+    if (guest.enabled === false || !approved || !guest.capabilityGrants.includes('opencodePlugin')) {
+      return { status: 409, body: { error: 'inactive' } };
+    }
+    return null;
+  };
+
+  app.post('/api/guests/:id/opencode-plugin/global-config', async (req, res) => {
+    try {
+      const guest = await loadGuest(req.params.id);
+      if (!guest) return res.status(404).json({ error: 'not-found' });
+      if (!guest.opencodePlugin) return res.status(404).json({ error: 'no-plugin' });
+      const refused = pluginRefusal(guest);
+      if (refused) {
+        return res.status(refused.status).json(refused.body);
+      }
+      const delivery = opencodePlugins.delivery();
+      if (delivery !== 'restart' && delivery !== 'none') {
+        return res.status(409).json({ error: 'not-needed', delivery });
+      }
+      const directory = await resolveOpenCodePluginFolder(fs, guest.packageRoot, guest.opencodePlugin);
+      if (!directory) {
+        return res.status(409).json({ error: 'plugin-missing' });
+      }
+      // Read again: the catalog may have changed while the folder was resolved.
+      const current = await loadGuest(guest.id);
+      if (!current) return res.status(404).json({ error: 'not-found' });
+      if (!current.opencodePlugin) return res.status(404).json({ error: 'no-plugin' });
+      const refusedNow = pluginRefusal(current);
+      if (refusedNow) {
+        return res.status(refusedNow.status).json(refusedNow.body);
+      }
+      if (enterpriseBlockedCapabilities(current, { source: current.source, gitUrl: current.gitOrigin?.url }).includes('opencodePlugin')) {
+        return res.status(403).json({ error: 'enterprise-mode' });
+      }
+      let written;
+      try {
+        written = opencodePlugins.addGlobalEntry(directory);
+      } catch (error) {
+        if (hasErrorCode(error) && error.code === 'CONFIG_INVALID') {
+          return res.status(409).json({ error: 'config-invalid', message: hasErrorMessage(error) ? error.message : undefined });
+        }
+        throw error;
+      }
+      if (written.added) announce();
+      res.json({ path: written.path });
+    } catch (error) {
+      console.error('Failed to add an extension plugin to the global OpenCode config:', error);
+      res.status(500).json({ error: 'write-failed', message: (hasErrorMessage(error) ? error.message : undefined) ?? 'Failed to write the OpenCode config.' });
     }
   });
 
@@ -478,9 +639,24 @@ export const registerGuestRoutes = (app, {
         if (!allowed.has(key) || typeof value !== 'string') {
           continue;
         }
-        settings[key] = value.trim().slice(0, 2000);
+        const trimmed = value.trim().slice(0, 2000);
+        // The card is never shown a stored secret, so it sends an empty one back unless the user typed a
+        // new value: an empty secret keeps what is stored.
+        if (allowed.get(key)?.secret && !trimmed) continue;
+        settings[key] = trimmed;
       }
-      const stored = await patchGuestAuth(guest.id, { settings }, authPath);
+      let linkSettingsBefore = {};
+      const stored = await patchGuestAuth(guest.id, (current) => {
+        linkSettingsBefore = toolLinkSettingsOf(current, guest);
+        return {
+          // A secret never reaches the card, so the card cannot send it back: what is stored stays.
+          settings: {
+            ...Object.fromEntries(Object.entries(current?.settings ?? {}).filter(([key]) => allowed.get(key)?.secret)),
+            ...settings,
+          },
+        };
+      }, authPath);
+      if (JSON.stringify(linkSettingsBefore) !== JSON.stringify(toolLinkSettingsOf(stored, guest))) announce();
       res.json(await toGuestAuthResponse(guest.integration, stored, trackers));
     } catch (error) {
       console.error('Failed to save guest settings:', error);
@@ -870,6 +1046,19 @@ export const registerGuestRoutes = (app, {
     } catch (error) {
       console.error('Failed to read guest service status:', error);
       res.status(500).json({ error: 'Failed to read guest service status' });
+    }
+  });
+
+  app.get('/api/guests/:id/service/failure', async (req, res) => {
+    try {
+      const guest = await loadGuest(req.params.id);
+      if (!guest?.service) {
+        return res.status(404).json({ error: 'not-found' });
+      }
+      res.json({ failure: getServiceFailure(guest.id) });
+    } catch (error) {
+      console.error('Failed to read guest service failure:', error);
+      res.status(500).json({ error: 'Failed to read guest service failure' });
     }
   });
 

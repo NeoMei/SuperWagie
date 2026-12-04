@@ -1047,6 +1047,51 @@ describe('render.page', () => {
       expect(() => service.answerPage({ sessionId: 'ses_1', callId: 'call_1', summary: 'B' })).toThrow(expect.objectContaining({ statusCode: 404 }));
     });
 
+    it('ends the wait when the user declines, and tells the agent to leave it', async () => {
+      const { service } = createService();
+      const pending = service.execute('render.page', ask, '/repo', call);
+      await settle();
+
+      expect(service.answerPage({ sessionId: 'ses_1', callId: 'call_1', declined: true })).toEqual({ answered: false });
+      const result = await pending;
+
+      expect(result).toEqual({
+        title: 'Pick a layout',
+        answer: { answered: false, reason: 'declined' },
+        note: expect.stringContaining('declined to answer on the page'),
+      });
+    });
+
+    it('ends the wait when the page could not be drawn, and passes the errors on to the agent', async () => {
+      const { service } = createService();
+      const pending = service.execute('render.page', ask, '/repo', call);
+      await settle();
+
+      const errors = Array.from({ length: 25 }, (_, index) => `error ${index}`);
+      // At most 20 errors, text only.
+      expect(service.answerPage({ sessionId: 'ses_1', callId: 'call_1', notDrawn: [...errors, 42, ''] })).toEqual({ answered: false });
+      const result = await pending;
+
+      const kept = errors.slice(0, 20);
+      expect(result.answer).toEqual({ answered: false, reason: 'ui-not-drawn', errors: kept });
+      expect(result.note).toBe(["The page's script threw before the page showed anything to answer with, so the user saw an empty page. Fix the script from the errors below and call again.", ...kept].join('\n'));
+    });
+
+    it('ends the waits of a session without an answer when they are released', async () => {
+      const onPageWaitChange = vi.fn();
+      const { service } = createService({ onPageWaitChange });
+      const controller = new AbortController();
+      const pending = service.execute('render.page', ask, '/repo', { ...call, signal: controller.signal });
+      await settle();
+
+      service.releaseAnswerWaits('ses_1');
+      expect(onPageWaitChange).toHaveBeenLastCalledWith({ type: 'settled', sessionId: 'ses_1', callId: 'call_1', directory: '/repo' });
+      expect(() => service.answerPage({ sessionId: 'ses_1', callId: 'call_1', summary: 'B' })).toThrow(expect.objectContaining({ statusCode: 404 }));
+
+      controller.abort();
+      await expect(pending).rejects.toBeTruthy();
+    });
+
     it('stops waiting when the call is aborted, and the page no longer takes an answer', async () => {
       const { service } = createService();
       const controller = new AbortController();
