@@ -137,6 +137,37 @@ describe('project directory runtime', () => {
   });
 
   describe('resolveProjectDirectory', () => {
+    it('falls back to the no-project directory only when opted in and no projects exist', async () => {
+      const chats = '/data/chats';
+      const stat = async (p) => {
+        if (p !== chats) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        return { isDirectory: () => true };
+      };
+      const settings = async () => ({ lastDirectory: '/data/chats/2026-12-01/deleted-session', projects: [] });
+      const req = { get: () => null, query: {} };
+      const options = {
+        fsPromises: { stat, realpath: async (p) => p },
+        getReadSettingsFromDiskMigrated: () => settings,
+      };
+
+      expect(await createTestRuntime(options).resolveProjectDirectory(req))
+        .toEqual({ directory: null, requestedDirectory: null, error: 'Directory parameter or active project is required' });
+
+      const runtime = createTestRuntime({ ...options, noProjectDirectory: chats });
+      expect(await runtime.resolveProjectDirectory(req, { orNoProjectDirectory: true }))
+        .toEqual({ directory: chats, requestedDirectory: chats, error: null });
+      expect(await runtime.resolveProjectDirectory(req))
+        .toEqual({ directory: null, requestedDirectory: null, error: 'Directory parameter or active project is required' });
+
+      const refusedRuntime = createTestRuntime({
+        ...options,
+        noProjectDirectory: chats,
+        refuseDirectory: () => 'Directory is refused',
+      });
+      expect(await refusedRuntime.resolveProjectDirectory(req, { orNoProjectDirectory: true }))
+        .toEqual({ directory: null, requestedDirectory: null, error: 'Directory parameter or active project is required' });
+    });
+
     it('resolves symlinks in x-opencode-directory header', async () => {
       const runtime = createTestRuntime({
         fsPromises: {

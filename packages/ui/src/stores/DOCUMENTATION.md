@@ -399,6 +399,15 @@ probe keeps it, including before login. A newer directory, settings snapshot,
 or runtime switch retires the probe; a runtime switch during fallback resolution
 also prevents it from changing the directory or persistence.
 
+After a runtime switch, once the authenticated root calls
+`ensureHomeDirectoryResolved`, a remembered directory still active on that host
+runs the same availability probe: the folder remembered for that host can be
+gone by then (a deleted chat folder or recreated container), and the restore
+has already written it back to the host's settings. A confirmed missing path
+moves to `goToNoProjectDirectory`, which also clears `lastDirectory` on the
+server. The probe never runs before `ensureHomeDirectoryResolved`, preserving
+the product identity gate.
+
 Nothing about directories is carried from one host to another (the desktop
 host switcher, a mobile instance switch). Four rules hold that:
 

@@ -517,6 +517,7 @@ const projectDirectoryRuntime = createProjectDirectoryRuntime({
   sanitizeProjects,
   // A space's directory never runs on the host, whatever route carries it.
   refuseDirectory: (candidate) => spacesHost?.refuseDirectory(candidate) ?? null,
+  noProjectDirectory: OPENCHAMBER_CHATS_DIR,
 });
 
 const resolveDirectoryCandidate = (...args) => projectDirectoryRuntime.resolveDirectoryCandidate(...args);
