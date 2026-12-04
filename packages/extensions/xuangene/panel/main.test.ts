@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
 import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, GuestTaskDetail, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
+import type { RoleItem } from './tasks.ts';
 
 const T5 = 'D:\\cq\\work\\code\\testCode\\t5';
 
@@ -30,7 +31,7 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -124,7 +125,8 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           reply(message, { status: 200, body: JSON.stringify(options.job ?? { ok: true, state: 'running', phase: 'download' }) });
         } else if (path === '/tasks') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
-            daemon: { status: 'online' },
+            daemon: { status: options.daemonStatus ?? 'online', name: options.daemonName ?? null },
+            roles: options.roles ?? [],
             pending: options.pending ?? [pendingTask(null)],
             claimed: [], running: options.running ?? [], completed: options.tasks ?? [],
           } }) });
@@ -553,6 +555,105 @@ const rowActions = (card: Element): Array<string | null> => {
   if (!top) throw new Error('Missing card row');
   return [...top.querySelectorAll('button')].map((button) => button.textContent);
 };
+
+const workflowRole = (overrides: Partial<RoleItem> = {}): RoleItem => ({
+  workflowId: 'wf_1',
+  workflowName: '人机协同测试1202',
+  nodeId: 'n_1',
+  nodeName: '模块',
+  runtimeId: 'r_1',
+  runtimeName: null,
+  workflowUrl: 'https://kf.example/1',
+  ...overrides,
+});
+
+describe('关联工作流卡片', () => {
+  test('有待办任务时卡片仍渲染，排在待办之前', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], roles: [workflowRole()] });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    expect(document.querySelector('.rhead')?.textContent).toContain('关联工作流');
+    expect(document.body.textContent).not.toContain('空闲');
+    expect([...document.querySelectorAll('.rhead, .sh')].map((node) => node.className)).toEqual(['rhead', 'sh']);
+  });
+
+  test('一个工作流一行，节点是右侧 chip，没有「查看工作流」', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      roles: [
+        workflowRole(),
+        workflowRole({ nodeId: 'n_2', nodeName: '前端' }),
+        workflowRole({ workflowId: 'wf_2', workflowName: '发布流水线', nodeId: 'n_3', nodeName: '发布', workflowUrl: 'https://kf.example/2' }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    expect(document.querySelectorAll('.rw')).toHaveLength(2);
+    expect(document.querySelector('.rhead')?.textContent).toContain('2');
+    expect(document.body.textContent).toContain('人机协同测试1202');
+    expect(document.body.textContent).toContain('发布流水线');
+    expect([...document.querySelectorAll('.chip')].map((chip) => chip.textContent))
+      .toEqual(['模块', '前端', '发布']);
+    expect([...document.querySelectorAll('.rlnk')].map((link) => link.getAttribute('aria-label')))
+      .toEqual(['人机协同测试1202 — 在平台打开工作流', '发布流水线 — 在平台打开工作流']);
+    expect([...document.querySelectorAll('.nm')].map((name) => name.getAttribute('title')))
+      .toEqual(['人机协同测试1202', '发布流水线']);
+    expect(document.body.textContent).not.toContain('查看工作流');
+  });
+
+  test('没有角色时卡片说明原因，队列空另出一行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], roles: [], pending: [], running: [], tasks: [],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.body.textContent).toContain('还没有工作流关联到这台机器');
+    expect(panel.document.body.textContent).toContain('没有待办任务');
+  });
+
+  test('超过四个工作流先显示四个，「还有 1 个」点开补齐', async () => {
+    const roles = Array.from({ length: 5 }, (_, index) => workflowRole({
+      workflowId: `wf_${index + 1}`,
+      workflowName: `工作流 ${index + 1}`,
+      nodeId: `n_${index + 1}`,
+    }));
+    const panel = await mountPanel({ state: 'ready', projects: [], roles });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    expect(document.querySelectorAll('.rw')).toHaveLength(4);
+    const more = mustFind<HTMLButtonElement>(document, '.rmore');
+    expect(more.textContent).toContain('还有 1 个');
+    more.click();
+    expect(document.querySelectorAll('.rw')).toHaveLength(5);
+    expect(document.body.textContent).toContain('工作流 5');
+    expect(document.querySelector('.rmore')).toBeNull();
+  });
+
+  test('平台离线时不渲染卡片', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], roles: [workflowRole()], daemonStatus: 'offline',
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.rhead')).toBeNull();
+    expect(panel.document.body.textContent).toContain('本机任务暂时同步不上');
+  });
+
+  test('页脚带机器名与平台在线', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], roles: [workflowRole()], daemonName: 'LAPTOP-4HLIPI4D',
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const foot = mustFind<HTMLElement>(panel.document, '.rfoot');
+    expect(foot.textContent).toContain('LAPTOP-4HLIPI4D');
+    expect(foot.textContent).toContain('平台在线');
+  });
+});
 
 describe('服务卡', () => {
   test('五种状态各只有一张卡，版本与自启在卡里，任务区在卡之后', async () => {

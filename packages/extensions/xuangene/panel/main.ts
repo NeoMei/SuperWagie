@@ -14,7 +14,7 @@ import {
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
-import { agoText, identityRows, platformMeta, type IdentityRow } from './platform.ts';
+import { agoText, platformMeta, workflowRows, type WorkflowRow } from './platform.ts';
 import { previewText } from './preview.ts';
 import {
   attachmentPreview, beginHandoff, canCancel, conflictKey, detailFailed, detailLoaded, failuresToClear,
@@ -98,14 +98,21 @@ button{font:inherit;color:inherit}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
-.idle{display:flex;flex-direction:column;gap:4px;margin-top:11px}
-.idle .idh b{font-size:11.5px;font-weight:600}
-.idr{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:11.5px}
-.idr b{font-weight:600}
-.idr .sep{color:var(--oc-subtle)}
-.idr .node{color:var(--oc-muted)}
-.idr .ent{margin-left:auto}
-.idm{font-size:10.5px;color:var(--oc-muted)}
+.rhead{display:flex;align-items:baseline;gap:6px}
+.rhead b{font-size:11.5px;font-weight:600}
+.rhead .n{font-size:10.5px;color:var(--oc-subtle)}
+.rw{display:flex;align-items:center;gap:6px;min-width:0}
+.rlnk{display:flex;align-items:center;gap:3px;min-width:0;max-width:100%;border:none;background:none;padding:0;font-size:12px;font-weight:600;color:var(--oc-fg);text-align:left;cursor:pointer}
+.rlnk:hover:not(.static){text-decoration:underline;text-underline-offset:2px}
+.rlnk.static{cursor:default}
+.rlnk .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rlnk .ar{flex:none;font-size:10px;font-weight:400;color:var(--oc-muted)}
+.chips{display:flex;align-items:center;gap:4px;margin-left:auto;min-width:0;max-width:55%;flex:none;overflow:hidden}
+.chip{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--oc-muted);background:var(--oc-muted-surface);border-radius:6px;padding:1px 4px}
+.rmore{align-self:flex-start;border:none;background:none;padding:0;font-size:10.5px;color:var(--oc-muted);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.rmore:hover{color:var(--oc-fg)}
+.rempty{font-size:11px;color:var(--oc-muted)}
+.rfoot{font-size:10.5px;color:var(--oc-muted)}
 .mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0/.45)}
 .dlg{width:100%;max-width:440px;max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:14px;border:1px solid var(--oc-border);border-radius:10px;background:var(--oc-elevated)}
 .dlg h3{margin:0;font-size:14px;font-weight:600}
@@ -810,39 +817,70 @@ const runningNote = (row: RunningRow): string | null => {
   return null;
 };
 
-const identityLine = (row: IdentityRow): HTMLElement => {
-  const line = el('div', 'idr');
-  if (row.machineName) {
-    line.append(el('span', 'node', row.machineName));
-  } else {
-    if (row.workflowName) line.append(el('b', '', row.workflowName));
-    if (row.workflowName && row.nodeName) line.append(el('span', 'sep', '/'));
-    if (row.nodeName) line.append(el('span', 'node', row.nodeName));
-  }
+let rolesExpanded = false;
+const ROLES_PREVIEW = 4;
+
+const workflowRowNode = (row: WorkflowRow): HTMLElement => {
+  const line = el('div', 'rw');
+  // A role can name only its node; that name is then the row itself.
+  const label = row.workflowName ?? row.nodeNames.join(' · ');
+  const name = el('span', 'nm', label);
+  // The row truncates, so the full text is still reachable on hover.
+  name.title = label;
   const entry = row.entry;
-  if (entry?.kind === 'open') {
-    line.append(button(t('tasks.viewWorkflow'), 'link ent', () => {
-      void host.openUrl(entry.url).catch(() => toast(t('tasks.openFailed'), 'error'));
-    }));
-  } else if (entry?.kind === 'copy') {
-    line.append(button(t('tasks.copyWorkflowId'), 'link ent', () => {
-      void host.writeClipboard(entry.id)
-        .then(() => toast(t('tasks.copiedWorkflowId'), 'success'))
-        .catch(() => toast(t('tasks.copyFailed'), 'error'));
-    }));
+  if (entry) {
+    const action = t(entry.kind === 'open' ? 'tasks.openWorkflow' : 'tasks.copyWorkflowId');
+    const link = el('button', 'rlnk');
+    link.title = action;
+    // The visible name is overridden by aria-label, so it has to be repeated.
+    link.setAttribute('aria-label', `${label} — ${action}`);
+    link.append(name);
+    if (entry.kind === 'open') link.append(el('span', 'ar', '↗'));
+    link.addEventListener('click', entry.kind === 'open'
+      ? () => { void host.openUrl(entry.url).catch(() => toast(t('tasks.openFailed'), 'error')); }
+      : () => {
+        void host.writeClipboard(entry.id)
+          .then(() => toast(t('tasks.copiedWorkflowId'), 'success'))
+          .catch(() => toast(t('tasks.copyFailed'), 'error'));
+      });
+    line.append(link);
+  } else {
+    const plain = el('span', 'rlnk static');
+    plain.append(name);
+    line.append(plain);
+  }
+  const chips = row.workflowName ? row.nodeNames : [];
+  if (chips.length > 0) {
+    const box = el('div', 'chips');
+    box.title = row.nodeNames.join(' · ');
+    for (const node of chips) box.append(el('span', 'chip', node));
+    line.append(box);
   }
   return line;
 };
 
-const idleBlock = (view: TaskBuckets, now: number): HTMLElement => {
-  const box = el('div', 'idle');
-  const head = el('div', 'idh');
-  head.append(el('b', '', t('tasks.idle')));
-  box.append(head);
-  for (const row of identityRows(view.roles, view.daemon.name)) box.append(identityLine(row));
-  const meta = platformMeta(view.daemon.status, view.daemon.lastSeenAt, now);
-  if (meta) box.append(el('div', 'idm', meta));
-  return box;
+/** Who this machine is in the platform, independent of what is queued. */
+const workflowsCard = (view: TaskBuckets, now: number): HTMLElement => {
+  const card = el('div', 'card');
+  const rows = workflowRows(view.roles);
+  const head = el('div', 'rhead');
+  head.append(el('b', '', t('tasks.roles')), el('span', 'n', String(rows.length)));
+  card.append(head);
+  if (rows.length === 0) {
+    card.append(el('div', 'rempty', t('tasks.rolesEmpty')));
+  } else {
+    const shown = rolesExpanded ? rows : rows.slice(0, ROLES_PREVIEW);
+    for (const row of shown) card.append(workflowRowNode(row));
+    if (shown.length < rows.length) {
+      const more = el('button', 'rmore', t('tasks.rolesMore', { n: rows.length - shown.length }));
+      more.addEventListener('click', () => { rolesExpanded = true; render(); });
+      card.append(more);
+    }
+  }
+  const facts = [view.daemon.name, platformMeta(view.daemon.status, view.daemon.lastSeenAt, now)]
+    .filter((part): part is string => Boolean(part)).join(' · ');
+  if (facts) card.append(el('div', 'rfoot', facts));
+  return card;
 };
 
 const tasksView = (
@@ -867,10 +905,13 @@ const tasksView = (
   const now = Date.now();
   const running = runningRows(view, preparing, failures);
 
-  // The banner already explains an offline list; the identity block is only for
-  // a machine the platform can actually see right now.
-  if (availability === 'online' && view.pending.length === 0 && running.length === 0) {
-    wrap.append(idleBlock(view, now));
+  // Who this machine is does not depend on the queue: the card stays while
+  // tasks are waiting, and an empty queue is its own one-line fact below it.
+  if (availability === 'online') {
+    wrap.append(workflowsCard(view, now));
+    if (view.pending.length === 0 && running.length === 0) {
+      wrap.append(el('div', 'hint', t('tasks.emptyQueue')));
+    }
   }
 
   if (view.pending.length > 0) {
