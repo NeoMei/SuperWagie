@@ -1021,8 +1021,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         if (categoryCollapsed) continue;
         for (const section of byCategory.get(category) ?? []) appendTimelineProject(section);
       }
-      appendZone('work', args.workItems ?? []);
       appendXuangene();
+      appendZone('work', args.workItems ?? []);
       const generalProjects = byCategory.get('chat') ?? [];
       const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
       push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });
@@ -1085,8 +1085,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       if (categoryCollapsed) continue;
       for (const section of byCategory.get(category) ?? []) appendProjectSection(section);
     }
-    appendZone('work', args.workItems ?? []);
     appendXuangene();
+    appendZone('work', args.workItems ?? []);
     const generalProjects = byCategory.get('chat') ?? [];
     const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
     push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });
