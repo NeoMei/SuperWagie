@@ -62,7 +62,7 @@ button{font:inherit;color:inherit}
 .warn{font-size:11.5px;color:var(--oc-warning-text)}
 .error{font-size:11.5px;color:var(--oc-error-text)}
 .hint{font-size:11.5px;color:var(--oc-muted)}
-.qempty{margin-top:6px}
+.qempty{margin-top:10px}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}
 .acts.right{margin:0 0 0 auto;justify-content:flex-end}
 .btn{height:27px;padding:0 9px;border:1px solid var(--oc-border);border-radius:7px;background:var(--oc-bg);font-size:11.5px;white-space:nowrap;cursor:pointer}
