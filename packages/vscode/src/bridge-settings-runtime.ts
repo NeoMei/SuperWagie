@@ -23,6 +23,7 @@ import {
   type PreferenceFields,
   VSCODE_SETTINGS_SURFACE,
 } from './settings-files';
+import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
 
 const SETTINGS_KEY = 'openchamber.settings';
 const OPENCHAMBER_SHARED_SETTINGS_PATH = path.join(os.homedir(), '.config', 'openchamber', 'settings.json');
@@ -209,6 +210,18 @@ export const fetchOpenCodeSkillsFromApi = async (
 // merged view; writes split a merged document back into the two files.
 let lastInstanceText: string | undefined;
 
+const parseSettingsObjectText = (text: string): Record<string, unknown> => {
+  let parsed: unknown;
+  try {
+    parsed = parseJsonFileText(text);
+  } catch {
+    throw new Error('Invalid JSON in settings.json');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('settings.json must contain an object');
+  // SAFETY: a non-array object parsed from JSON is a string-keyed dictionary.
+  return parsed as Record<string, unknown>;
+};
+
 const readInstanceSettings = (restoreMissing = false): Record<string, unknown> => {
   let text: string;
   try {
@@ -219,16 +232,9 @@ const readInstanceSettings = (restoreMissing = false): Record<string, unknown> =
     if (!restoreMissing) throw new Error('settings.json is missing');
     text = lastInstanceText;
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error('Invalid JSON in settings.json');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('settings.json must contain an object');
+  const parsed = parseSettingsObjectText(text);
   lastInstanceText = text;
-  // SAFETY: a non-array object parsed from JSON is a string-keyed dictionary.
-  return parsed as Record<string, unknown>;
+  return parsed;
 };
 
 type PreferencesReadResult =
@@ -312,7 +318,7 @@ const readSharedSettingsFromDisk = (forWrite: boolean, hasMirror: boolean) => {
   } catch (error) {
     if (forWrite || (lastInstanceText === undefined && !hasMirror)) throw error;
     // The remembered bytes passed the object check when read or committed.
-    settings = lastInstanceText === undefined ? {} : JSON.parse(lastInstanceText);
+    settings = lastInstanceText === undefined ? {} : parseSettingsObjectText(lastInstanceText);
     stale = true;
   }
   let preferences = readPreferencesFromDisk();

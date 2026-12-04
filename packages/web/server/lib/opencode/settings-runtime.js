@@ -1,5 +1,6 @@
 import { isWindowsDirectoryOffline, readProjectPath } from '../directory-reachability/index.js';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
+import { parseJsonFileText } from '../shared/json-values.js';
 import {
   buildPreferencesFields,
   flattenPreferences,
@@ -143,7 +144,7 @@ export const createSettingsRuntime = (deps) => {
   const readJsonFile = async (filePath) => {
     try {
       const raw = await fsPromises.readFile(filePath, 'utf8');
-      const parsed = JSON.parse(raw);
+      const parsed = parseJsonFileText(raw);
       return parsed && typeof parsed === 'object' ? parsed : null;
     } catch (error) {
       if (error && typeof error === 'object' && error.code === 'ENOENT') {
@@ -599,10 +600,10 @@ export const createSettingsRuntime = (deps) => {
     }
     // A read held across another read or commit must not roll back its snapshot.
     if (previous !== lastInstanceText) return readInstanceSettingsFromDisk();
-    if (text === null) return { text, settings: JSON.parse(lastInstanceText ?? '{}') };
+    if (text === null) return { text, settings: parseJsonFileText(lastInstanceText ?? '{}') };
     let settings;
     try {
-      settings = JSON.parse(text);
+      settings = parseJsonFileText(text);
     } catch {
       throw new SettingsSnapshotError('Invalid JSON in settings.json');
     }
@@ -668,7 +669,7 @@ export const createSettingsRuntime = (deps) => {
       stale = instance.text === null && lastInstanceText !== null;
     } catch (error) {
       if (forWrite || lastInstanceText === null) throw error;
-      instance = { text: lastInstanceText, settings: JSON.parse(lastInstanceText) };
+      instance = { text: lastInstanceText, settings: parseJsonFileText(lastInstanceText) };
       stale = true;
     }
     const preferences = await readPreferenceFields();

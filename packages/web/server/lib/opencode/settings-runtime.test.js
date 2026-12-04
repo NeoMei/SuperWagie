@@ -1069,4 +1069,29 @@ describe('settings runtime: notification templates', () => {
       await cleanup();
     }
   });
+
+  it('reads and updates settings.json and preferences.json saved with a leading UTF-8 BOM', async () => {
+    const { runtime, tempRoot, settingsFilePath, cleanup } = await createRuntime({
+      mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
+    });
+    try {
+      const preferencesPath = path.join(tempRoot, 'preferences.json');
+      await fsPromises.writeFile(settingsFilePath, `\uFEFF${JSON.stringify({ customKey: 'from-bom' })}`);
+      await fsPromises.writeFile(preferencesPath, `\uFEFF${JSON.stringify({
+        version: 1,
+        fields: { fontSize: { value: 110, updatedAt: 100 } },
+      })}`);
+
+      const loaded = await runtime.readSettingsFromDiskMigrated();
+      expect(loaded.customKey).toBe('from-bom');
+      expect(loaded.fontSize).toBe(110);
+
+      await runtime.persistSettings({ customKey: 'updated' });
+      const persisted = await runtime.readSettingsFromDiskMigrated();
+      expect(persisted.customKey).toBe('updated');
+      expect(persisted.fontSize).toBe(110);
+    } finally {
+      await cleanup();
+    }
+  });
 });

@@ -19,12 +19,14 @@
 //     non-object payload) must propagate so callers never confuse a broken
 //     read with first run and mint a replacement signing/encryption keypair.
 
+import { parseJsonFileText } from '../../server/lib/shared/json-values.js';
+
 export const createSettingsAccessors = ({ fsPromises, path, dataDir, settingsFileName }) => {
   const settingsPath = path.join(dataDir, settingsFileName);
 
   const readSettingsFromDiskMigrated = async () => {
     try {
-      return JSON.parse(await fsPromises.readFile(settingsPath, 'utf8'));
+      return parseJsonFileText(await fsPromises.readFile(settingsPath, 'utf8'));
     } catch {
       return {};
     }
@@ -45,7 +47,7 @@ export const createSettingsAccessors = ({ fsPromises, path, dataDir, settingsFil
 
     let parsed;
     try {
-      parsed = JSON.parse(raw);
+      parsed = parseJsonFileText(raw);
     } catch (error) {
       throw corruptSettingsError(error);
     }
