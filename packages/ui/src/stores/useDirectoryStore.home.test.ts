@@ -85,13 +85,18 @@ mock.module('@/lib/persistence', () => ({
   },
 }));
 
+const runtimeSwitchListeners = new Set<(detail: { runtimeKey: string; previousRuntimeKey: string }) => void>();
+
 mock.module('@/lib/runtime-switch', () => ({
   captureRuntimeInstance: () => {
     const capturedKey = runtimeKey;
     return () => capturedKey === runtimeKey;
   },
   subscribeRuntimeEndpointWillChange: () => () => undefined,
-  subscribeRuntimeEndpointChanged: () => () => undefined,
+  subscribeRuntimeEndpointChanged: (listener: (detail: { runtimeKey: string; previousRuntimeKey: string }) => void) => {
+    runtimeSwitchListeners.add(listener);
+    return () => { runtimeSwitchListeners.delete(listener); };
+  },
   getRuntimeApiBaseUrl: () => 'http://127.0.0.1:9',
   getRuntimeKey: () => runtimeKey,
 }));
@@ -268,6 +273,34 @@ describe('saved directory restoration', () => {
       expect(storage.get('lastDirectory')).toBe(change === 'runtime' ? '/saved/chat' : '/new/project');
     });
   }
+
+  test('returning to a server whose remembered directory is gone moves to the chats root after auth', async () => {
+    const store = await prepare();
+    const { ensureHomeDirectoryResolved } = await import('@/stores/useDirectoryStore');
+    const probes: string[] = [];
+    probeDirectory = async (directory) => {
+      probes.push(directory);
+      return directory === '/saved/chat' ? 'missing' : 'available';
+    };
+
+    const previousRuntimeKey = runtimeKey;
+    runtimeKey = 'remote';
+    for (const listener of runtimeSwitchListeners) {
+      listener({ runtimeKey, previousRuntimeKey });
+    }
+    await settle();
+    // Preserve the identity gate: runtime switch alone must not start probes.
+    expect(probes).toEqual([]);
+
+    loggedIn = true;
+    await ensureHomeDirectoryResolved();
+    for (let step = 0; step < 4; step += 1) await settle();
+
+    expect(probes).toEqual(['/saved/chat']);
+    expect(store.getState()).toMatchObject({ currentDirectory: CHATS_ROOT, hasPersistedDirectory: false });
+    expect(storage.has('lastDirectory')).toBe(false);
+    expect(settingsUpdates.at(-1)).toEqual({ lastDirectory: '' });
+  });
 
   test('does not clear the saved directory if the runtime changes while resolving the fallback', async () => {
     const store = await prepare();

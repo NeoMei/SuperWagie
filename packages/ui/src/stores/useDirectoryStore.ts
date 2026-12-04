@@ -488,6 +488,23 @@ export const useDirectoryStore = create<DirectoryStore>()(
 
 let pendingHomeResolution: Promise<void> | null = null;
 let hasResolvedHomeForRuntime = false;
+let needsPostSwitchDirectoryProbe = false;
+
+const leaveDirectoryIfMissing = async (fallbackDirectory: string): Promise<void> => {
+  const runtimeKey = getRuntimeKey();
+  const state = useDirectoryStore.getState();
+  const directory = state.currentDirectory;
+  if (!directory || !state.hasPersistedDirectory || directory === fallbackDirectory || isVSCodeRuntime()) return;
+  const availability = await opencodeClient.getDirectoryAvailability(directory);
+  if (
+    availability !== 'missing'
+    || getRuntimeKey() !== runtimeKey
+    || useDirectoryStore.getState().currentDirectory !== directory
+  ) {
+    return;
+  }
+  await useDirectoryStore.getState().goToNoProjectDirectory();
+};
 
 // Only the newest resolution may commit: an older one can finish later with a
 // worse answer (the previous host's home after a runtime switch).
@@ -502,6 +519,10 @@ const resolveHomeDirectory = (): Promise<void> => {
       const resolvedHome = normalizeHomeCandidate(home);
       if (resolvedHome) safeStorage.setItem('homeDirectory', resolvedHome);
       useDirectoryStore.getState().synchronizeHomeDirectory(home, chatsRoot);
+      if (needsPostSwitchDirectoryProbe) {
+        needsPostSwitchDirectoryProbe = false;
+        void leaveDirectoryIfMissing(noProjectDirectory(home, chatsRoot));
+      }
     })
     .finally(() => {
       if (pendingHomeResolution === resolution) pendingHomeResolution = null;
@@ -534,6 +555,7 @@ if (typeof window !== 'undefined') {
     if (detail.runtimeKey !== detail.previousRuntimeKey) bootHomeFallbacksApply = false;
     cachedHomeDirectory = null;
     hasResolvedHomeForRuntime = false;
+    needsPostSwitchDirectoryProbe = true;
     // A lookup still in flight belongs to the previous endpoint from here on.
     homeResolveGeneration += 1;
     pendingHomeResolution = null;

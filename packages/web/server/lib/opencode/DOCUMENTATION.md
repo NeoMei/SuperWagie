@@ -814,11 +814,11 @@ Windows and macOS recover case by listing each shared parent once per pass. An e
   - `readCustomThemesFromDisk()`
 
 ## Public exports (project-directory-runtime.js)
-- `createProjectDirectoryRuntime(dependencies)`: creates runtime for request/project directory candidate normalization and validation. `dependencies.refuseDirectory(candidate)` answers the reason a resolved directory may not be used on this host, or null; `validateDirectoryPath` asks it before it looks at the disk, so a refused directory is never touched and never falls back to another one. The isolated-spaces host refuses `/spaces/...` through it while its switch is on.
+- `createProjectDirectoryRuntime(dependencies)`: creates runtime for request/project directory candidate normalization and validation. `dependencies.refuseDirectory(candidate)` answers the reason a resolved directory may not be used on this host, or null; `validateDirectoryPath` asks it before it looks at the disk, so a refused directory is never touched and never falls back to another one. The isolated-spaces host refuses `/spaces/...` through it while its switch is on. `dependencies.noProjectDirectory` is the last fallback of `resolveProjectDirectory(req, { orNoProjectDirectory: true })` when settings list no projects and `lastDirectory` is empty or gone; only agent and command config GET reads opt in so writes and filesystem routes keep returning 400.
 - Returned API:
   - `resolveDirectoryCandidate(value)`
   - `validateDirectoryPath(candidate)`
-  - `resolveProjectDirectory(req)`
+  - `resolveProjectDirectory(req, options)`
   - `resolveOptionalProjectDirectory(req)`
 
 ## Entity routes (v2 shapes)

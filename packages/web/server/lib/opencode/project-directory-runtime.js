@@ -22,6 +22,7 @@ export const createProjectDirectoryRuntime = (dependencies) => {
     // never falls back to another one. The isolated-spaces host refuses `/spaces/...` with it.
     refuseDirectory = () => null,
     isDirectoryOffline = isWindowsDirectoryOffline,
+    noProjectDirectory = null,
   } = dependencies;
   const realpathCache = createRealpathCache({
     realpath: fsPromises.realpath.bind(fsPromises),
@@ -68,7 +69,7 @@ export const createProjectDirectoryRuntime = (dependencies) => {
     }
   };
 
-  const resolveProjectDirectory = async (req) => {
+  const resolveProjectDirectory = async (req, { orNoProjectDirectory = false } = {}) => {
     const rawHeaderDirectory = typeof req.get === 'function' ? req.get('x-opencode-directory') : null;
     const headerEncoding = typeof req.get === 'function' ? req.get('x-opencode-directory-encoding') : null;
     const headerDirectory = rawHeaderDirectory ? safeDecodeMarkedURIComponent(rawHeaderDirectory, headerEncoding) : null;
@@ -110,6 +111,12 @@ export const createProjectDirectoryRuntime = (dependencies) => {
 
     const projects = sanitizeProjects(settings.projects) || [];
     if (projects.length === 0) {
+      if (orNoProjectDirectory && noProjectDirectory) {
+        const fallback = await validateDirectoryPath(noProjectDirectory);
+        if (fallback.ok) {
+          return { directory: fallback.directory, requestedDirectory: fallback.requestedDirectory, error: null };
+        }
+      }
       return { directory: null, requestedDirectory: null, error: 'Directory parameter or active project is required' };
     }
 

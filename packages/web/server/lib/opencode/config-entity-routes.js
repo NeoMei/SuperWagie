@@ -63,7 +63,7 @@ export const registerConfigEntityRoutes = (app, dependencies) => {
   // "disabled".
   app.get('/api/config/disabled-agents', async (req, res) => {
     try {
-      const { directory, error } = await resolveProjectDirectory(req);
+      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
       if (!directory) {
         return res.status(400).json({ error });
       }
@@ -77,7 +77,7 @@ export const registerConfigEntityRoutes = (app, dependencies) => {
   app.get('/api/config/agents/:name', async (req, res) => {
     try {
       const agentName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req);
+      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
       if (!directory) {
         return res.status(400).json({ error });
       }
@@ -102,7 +102,7 @@ export const registerConfigEntityRoutes = (app, dependencies) => {
   app.get('/api/config/agents/:name/config', async (req, res) => {
     try {
       const agentName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req);
+      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
       if (!directory) {
         return res.status(400).json({ error });
       }
@@ -118,7 +118,7 @@ export const registerConfigEntityRoutes = (app, dependencies) => {
   app.get('/api/config/agents/:name/permissions', async (req, res) => {
     try {
       const agentName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req);
+      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
       if (!directory) {
         return res.status(400).json({ error });
       }
@@ -288,7 +288,7 @@ export const registerConfigEntityRoutes = (app, dependencies) => {
   app.get('/api/config/commands/:name', async (req, res) => {
     try {
       const commandName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req);
+      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
       if (!directory) {
         return res.status(400).json({ error });
       }
@@ -313,7 +313,7 @@ export const registerConfigEntityRoutes = (app, dependencies) => {
   app.get('/api/config/commands/:name/config', async (req, res) => {
     try {
       const commandName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req);
+      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
       if (!directory) {
         return res.status(400).json({ error });
       }
