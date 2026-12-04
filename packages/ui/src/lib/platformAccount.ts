@@ -166,14 +166,12 @@ export const logoutPlatformAccount = async () => {
 
 const identifierTypeSchema = z.enum(['email', 'username', 'phone']);
 export type PlatformIdentifierType = z.infer<typeof identifierTypeSchema>;
-const normalizeComparablePhone = (value: string): string => {
+const stripPhoneFormatting = (value: string): { hasPlus: boolean; digits: string } => {
   const trimmed = value.trim();
   const hasPlus = trimmed.startsWith('+');
   let digits = trimmed.replace(/[\s\-()]+/g, '');
   if (hasPlus) digits = digits.slice(1);
-  if (!/^\d{7,15}$/.test(digits)) return '';
-  if (!hasPlus && /^1[3-9]\d{9}$/.test(digits)) return `86${digits}`;
-  return digits;
+  return { hasPlus, digits: /^\d{7,15}$/.test(digits) ? digits : '' };
 };
 export const matchesVerificationIdentifier = (
   identifierType: PlatformIdentifierType,
@@ -184,11 +182,13 @@ export const matchesVerificationIdentifier = (
   const inputTrimmed = rawInput.trim();
   if (!challengeTrimmed || !inputTrimmed) return false;
   if (identifierType === 'phone') {
-    const challengePhone = normalizeComparablePhone(challengeTrimmed);
-    const inputPhone = normalizeComparablePhone(inputTrimmed);
-    if (!challengePhone || !inputPhone) return false;
-    if (challengePhone === inputPhone) return true;
-    return challengePhone.length === 11 && challengePhone.startsWith('1') && challengePhone.slice(1) === inputPhone;
+    const challengePhone = stripPhoneFormatting(challengeTrimmed).digits;
+    const input = stripPhoneFormatting(inputTrimmed);
+    if (!challengePhone || !input.digits) return false;
+    if (challengePhone === input.digits) return true;
+    if (!input.hasPlus && /^1[3-9]\d{9}$/.test(input.digits) && challengePhone === `86${input.digits}`) return true;
+    if (!input.hasPlus && /^\d{10}$/.test(input.digits) && challengePhone === `1${input.digits}`) return true;
+    return false;
   }
   return challengeTrimmed.toLowerCase() === inputTrimmed.toLowerCase();
 };
