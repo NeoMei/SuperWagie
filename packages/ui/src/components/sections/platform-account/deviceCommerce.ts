@@ -11,6 +11,7 @@ const card = z.object({
   tierId: z.string(), tierRank: z.number().int(), productType: z.enum(['membership', 'credit_pack']),
   rule: z.object({
     priceMinor: z.number().int().nonnegative(), recurringPriceMinor: z.number().int().nonnegative().nullish(),
+    memberPriceMinor: z.number().int().nonnegative().nullish(),
     billingCycle: billingCycle.optional(),
     baseCredits: z.number().int().optional(), bonusCredits: z.number().int().optional(),
     packCredits: z.number().int().optional(), validDays: z.number().int().optional(), validMonths: z.number().int().positive().optional(),
@@ -99,6 +100,12 @@ export const deviceDiscountPercent = (standardMinor: number, discountedMinor: nu
   if (discountedMinor == null || standardMinor <= 0 || discountedMinor >= standardMinor) return 0;
   return Math.round(((standardMinor - discountedMinor) / standardMinor) * 100);
 };
+
+export function deviceCreditPackPriceMinor(rule: DeviceOffer['rule'], hasActiveMembership: boolean) {
+  return hasActiveMembership && rule.memberPriceMinor != null && rule.memberPriceMinor < rule.priceMinor
+    ? rule.memberPriceMinor
+    : rule.priceMinor;
+}
 
 export type FormattedDeviceCredits = {
   display: string;
