@@ -75,7 +75,7 @@ export const parseLimitResetAt = (error, now) => {
  * durable retries; limit-failover must never silently switch them to another
  * payer/provider.
  */
-export const isManagedPlatformProvider = (providerID) => (
+const isManagedPlatformProvider = (providerID) => (
   providerID === 'unihub'
   || providerID === 'superwagie'
   || (typeof providerID === 'string' && providerID.startsWith('superwagie-account-'))
