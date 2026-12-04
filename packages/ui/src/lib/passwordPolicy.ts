@@ -19,16 +19,16 @@ export const DEFAULT_PLATFORM_PASSWORD_POLICY: PlatformPasswordPolicy = {
 };
 
 export type PasswordRuleId = 'length' | 'ascii' | 'charTypes' | 'sequence' | 'userInfo' | 'pwned';
-export type PasswordRuleState = 'idle' | 'pass' | 'fail' | 'info';
+type PasswordRuleState = 'idle' | 'pass' | 'fail' | 'info';
 
-export interface EvaluatedPasswordRule {
+interface EvaluatedPasswordRule {
   id: PasswordRuleId;
   state: PasswordRuleState;
 }
 
 const KEYBOARD_ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm', '1234567890'];
 
-export const hasPasswordRepetitionOrSequence = (password: string): boolean => {
+const hasPasswordRepetitionOrSequence = (password: string): boolean => {
   if (/(.)\1\1/.test(password)) return true;
   const lower = password.toLowerCase();
   for (let i = 0; i <= lower.length - 3; i += 1) {
@@ -49,7 +49,7 @@ export const hasPasswordRepetitionOrSequence = (password: string): boolean => {
   return false;
 };
 
-export const countPasswordCharacterTypes = (password: string): number => {
+const countPasswordCharacterTypes = (password: string): number => {
   let count = 0;
   if (/[a-z]/.test(password)) count += 1;
   if (/[A-Z]/.test(password)) count += 1;
@@ -75,7 +75,7 @@ const extractUserInfoTokens = (identifier?: string): string[] => {
   return [...new Set(parts.filter((part) => part.length >= 3))];
 };
 
-export const containsPasswordUserInfo = (password: string, identifier?: string): boolean => {
+const containsPasswordUserInfo = (password: string, identifier?: string): boolean => {
   const tokens = extractUserInfoTokens(identifier);
   if (!tokens.length) return false;
   const lower = password.toLowerCase();

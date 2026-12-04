@@ -242,7 +242,7 @@ const rememberedAccountSchema = z.object({
   identifier: loginUsernameSchema,
   displayName: z.string().trim().max(80).optional(),
 });
-export type PlatformRememberedAccount = z.infer<typeof rememberedAccountSchema>;
+type PlatformRememberedAccount = z.infer<typeof rememberedAccountSchema>;
 export const readPlatformLoginUsername = (runtimeKey: string): string => {
   if (isTransientRuntimeKey(runtimeKey)) return '';
   try {

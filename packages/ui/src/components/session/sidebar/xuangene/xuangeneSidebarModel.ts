@@ -58,7 +58,7 @@ export const xuangeneTaskMeta = (
 };
 
 /** The menu keeps to what cannot break a task: opening and copying. */
-export type XuangeneTaskMenuEntry = {
+type XuangeneTaskMenuEntry = {
   id: 'open' | 'copy-session' | 'copy-task';
   disabled: boolean;
 };
@@ -70,7 +70,7 @@ export const xuangeneTaskMenuEntries = (task: XgSidebarTask): XuangeneTaskMenuEn
   return entries;
 };
 
-export type XgSidebarDirectory = { directory: string; tasks: XgSidebarTask[] };
+type XgSidebarDirectory = { directory: string; tasks: XgSidebarTask[] };
 
 export type XgSidebarGroup = {
   id: XgSidebarGroupId;
@@ -94,7 +94,7 @@ export type XgSidebarSection =
   | { kind: 'groups'; total: number; groups: XgSidebarGroup[] }
   | { kind: 'message'; total: 0; messageId: XgSidebarMessageId };
 
-export type XgServiceState = 'stopped' | 'starting' | 'ready' | 'failed' | null;
+type XgServiceState = 'stopped' | 'starting' | 'ready' | 'failed' | null;
 
 /**
  * What one poll tick may do. A runtime that is not ready gets a line, never a
@@ -323,7 +323,7 @@ export const xuangeneTaskClaimable = (
   attempt: number | null,
 ): boolean => groupId === 'pending' && (attempt === null || attempt <= 1) && Boolean(directory || effectiveDirectory);
 
-export type XgStopTarget = { taskId: string; sessionId: string; directory: string | null };
+type XgStopTarget = { taskId: string; sessionId: string; directory: string | null };
 
 /** The platform's creation time; an unreadable one sorts before every real time. */
 const createdAtMs = (task: XgSidebarTask): number => {
