@@ -1288,7 +1288,7 @@ export const useChatTimelineScroll = ({
         // frames.
         const offerEndIfLeftBehind = () => {
             const list = listRef.current;
-            if (!list) return;
+            if (!list || pinnedThroughAnimationRef.current) return;
             const state = list.getState();
             const below = state.contentLength === undefined ? null : state.contentLength - state.scroll - state.scrollLength;
             if (!isAtEndRef.current) {
