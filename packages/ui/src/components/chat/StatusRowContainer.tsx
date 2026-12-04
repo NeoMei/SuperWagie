@@ -18,8 +18,6 @@ export const StatusRowContainer: React.FC = React.memo(() => {
     const providers = useConfigStore((state) => state.providers);
     const backgroundWork = useBackgroundSessionWork();
 
-    // The shortcut lives with the status that knows whether anything can go
-    // to the background; otherwise it yields the key.
     useKeybind('background_session_work', () => {
         if (!working.canBackground) return false;
         backgroundWork();

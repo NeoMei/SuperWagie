@@ -149,12 +149,15 @@ type RowProps = {
   iconColor?: string;
   leading?: React.ReactNode;
   label: React.ReactNode;
-  detail?: string;
+  /** Text direction of the label, for a name written in another script than the row's. */
+  labelDir?: 'auto' | 'ltr';
+  detail?: React.ReactNode;
   value?: React.ReactNode;
   muted?: boolean;
   /** Turns the row into a button; the caller decides what it opens. */
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   ariaLabel?: string;
+  expanded?: boolean;
   tooltip?: React.ReactNode;
   className?: string;
 };
@@ -168,6 +171,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   iconColor,
   leading,
   label,
+  labelDir,
   detail,
   value,
   muted,
@@ -180,7 +184,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   const detailId = `${labelId}-detail`;
   const touch = React.useContext(WorkStatusTouchContext);
   const hasDetail = Boolean(detail);
-  const detailTitle = tooltip ? undefined : detail;
+  const detailTitle = tooltip ? undefined : typeof detail === 'string' ? detail : undefined;
   const leadingNode = leading ?? (icon ? (
     <Icon
       name={icon}
@@ -189,7 +193,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
     />
   ) : null);
   const labelNode = (
-    <span id={labelId} className={cn('min-w-0 flex-1 truncate', touch ? 'typography-ui-label' : 'text-[0.8125rem]', muted && 'text-muted-foreground')}>
+    <span id={labelId} dir={labelDir} className={cn('min-w-0 flex-1 truncate', labelDir && 'oc-ui-start-align', touch ? 'typography-ui-label' : 'text-[0.8125rem]', muted && 'text-muted-foreground')}>
       {label}
     </span>
   );
