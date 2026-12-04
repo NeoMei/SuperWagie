@@ -797,3 +797,29 @@ test('an authoritative credits pre-admission refusal clears pending issuance and
   expect(findButton('Cash balance')).toBeUndefined();
   expect(mutations()).toHaveLength(1);
 });
+
+test('managed mode omits legacy "Passed and connected" footer copy and flags application errors as partial', async () => {
+  const managedPanel = () => {
+    const panel = host?.querySelector('[role="region"][aria-label="Model connection tests"]');
+    if (!panel) throw new Error('Missing managed model connection tests region');
+    return panel;
+  };
+  const next = { ...modelState('managed-ok', ['verified', 'verified']), mode: 'managed' as const };
+  if (!next.activation) throw new Error('Missing activation fixture');
+  readPayload = next;
+  await render();
+  expect(managedPanel().textContent).toContain('Connection test passed');
+  expect(managedPanel().textContent).not.toContain('“Passed and connected”');
+  expect(managedPanel().textContent).not.toContain('"Passed and connected"');
+
+  const withApplyError = { ...modelState('managed-partial', ['verified', 'verified']), mode: 'managed' as const };
+  if (!withApplyError.activation) throw new Error('Missing activation fixture');
+  withApplyError.activation.tests[1].purpose = 'embedding';
+  withApplyError.activation.tests[1].applied = false;
+  withApplyError.activation.tests[1].applicationError = { status: 'failed', errorCode: 'model_configuration_embedding_rebuild_required' };
+  readPayload = withApplyError;
+  await click('Refresh');
+  expect(managedPanel().textContent).not.toContain('Connection test passed');
+  expect(managedPanel().textContent).toContain('Some features are not complete');
+  expect(managedPanel().textContent).toContain('Passed, connection incomplete');
+});

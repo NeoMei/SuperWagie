@@ -134,7 +134,7 @@ export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?
   const creditsUnavailable = state?.nativeCredits?.ready !== true;
   const tests = activation?.stage === 'test' && !awaitingRun ? activation.tests : [];
   const ready = !busy && !error && !awaitingRun && activation?.status === 'ready' && activation.test?.status === 'verified';
-  const verified = ready && tests.length > 0 && tests.every((test) => test.status === 'verified' && (managed || test.applied));
+  const verified = ready && tests.length > 0 && tests.every((test) => test.status === 'verified' && (managed ? !test.applicationError : test.applied));
   const partial = ready && !verified;
   const visibleTests = managed ? tests : tests.filter((test) => test.status !== 'queued' && (test.status !== 'skipped' || !busy && activation?.status !== 'testing'));
   const testCount = tests.length;
@@ -265,7 +265,7 @@ export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?
             })}
           </ul>}
           {!tests.length && !awaitingRun && !busy && !error && activation.test?.testedAt && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.testedAt', { time: new Date(activation.test.testedAt).toLocaleString(locale) })}</p>}
-          {activation.connectionId && activation.stage === 'test' && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.configured')}</p>}
+          {!managed && activation.connectionId && activation.stage === 'test' && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.configured')}</p>}
         </div>
         {!managed && activation.actions.length > 0 && <div className="space-y-2">
           {activation.actions.includes('retest') && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.cost')}</p>}

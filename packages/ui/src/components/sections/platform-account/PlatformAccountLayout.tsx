@@ -109,7 +109,7 @@ export function PlatformAccountLayout({
             <SettingsPageLayout
               scrollRef={scrollRegion}
               outerClassName="min-h-0 min-w-0 flex-1"
-              className="max-w-4xl px-4 py-4 @xl:px-7 @3xl:px-8 @3xl:py-6"
+              className="max-w-6xl px-4 py-4 @xl:px-7 @3xl:px-8 @3xl:py-6"
               title={activeTabLabel ? <h1 data-settings-page-heading tabIndex={-1} className="pe-10 text-xl font-semibold tracking-tight text-foreground">{activeTabLabel}</h1> : undefined}
               showSaveStatus={showSaveStatus}
             >

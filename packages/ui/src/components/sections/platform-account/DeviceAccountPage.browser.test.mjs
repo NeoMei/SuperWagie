@@ -204,27 +204,35 @@ test('device store provides WorkBuddy-style sidebar navigation, single-modal rec
         return send(created);
       }
       if (req.url === '/device/checkout' && req.method === 'POST') {
-        if (body.tierId === 'pro_monthly' || body.tierId === 'max_monthly') {
+        if (body.tierId === 'pro_monthly' || body.tierId === 'max_monthly' || body.tierId === 'ultra_monthly') {
           assert.equal(body.versionId, store.catalog.versionId);
           if (body.operation === 'quote') {
             quoteModes.push(body.autoRenew);
-            const priceMinor = body.tierId === 'max_monthly'
-              ? (body.autoRenew ? '14000' : '19900')
-              : (body.autoRenew ? '7000' : '9900');
+            const priceMinor = body.tierId === 'ultra_monthly'
+              ? (body.autoRenew ? '70000' : '99900')
+              : body.tierId === 'max_monthly'
+                ? (body.autoRenew ? '14000' : '19900')
+                : (body.autoRenew ? '7000' : '9900');
             return send({ quote: { oldSubscriptionId, estimatedReturnMinor: '500', priceMinor } });
           }
           proPurchases.push(body);
           assert.equal(body.quantity, 1);
-          const paidMinor = body.tierId === 'max_monthly'
-            ? (body.autoRenew ? '14000' : '19900')
-            : (body.autoRenew ? '7000' : '9900');
+          const paidMinor = body.tierId === 'ultra_monthly'
+            ? (body.autoRenew ? '70000' : '99900')
+            : body.tierId === 'max_monthly'
+              ? (body.autoRenew ? '14000' : '19900')
+              : (body.autoRenew ? '7000' : '9900');
           const order = {
             id: randomUUID(),
-            orderNo: body.tierId === 'max_monthly' ? 'MAX-' + (body.autoRenew ? '140' : '199') : 'PRO-' + (body.autoRenew ? '70' : '99'),
+            orderNo: body.tierId === 'ultra_monthly'
+              ? 'ULTRA-' + (body.autoRenew ? '700' : '999')
+              : body.tierId === 'max_monthly'
+                ? 'MAX-' + (body.autoRenew ? '140' : '199')
+                : 'PRO-' + (body.autoRenew ? '70' : '99'),
             status: 'fulfilled',
             paidMinor,
           };
-          store.orders.unshift({ ...order, orderType: 'subscribe', name: body.tierId === 'max_monthly' ? 'Max 月付' : 'Pro 月付', refundedMinor: '0', grantStatus: 'fulfilled', createdAt: new Date().toISOString() });
+          store.orders.unshift({ ...order, orderType: 'subscribe', name: body.tierId === 'ultra_monthly' ? 'Ultra 月付' : body.tierId === 'max_monthly' ? 'Max 月付' : 'Pro 月付', refundedMinor: '0', grantStatus: 'fulfilled', createdAt: new Date().toISOString() });
           store.wallet.availableMinor = String(Math.max(0, Number(store.wallet.availableMinor) - Number(paidMinor)));
           return send({ order });
         }
@@ -291,6 +299,8 @@ test('device store provides WorkBuddy-style sidebar navigation, single-modal rec
     // Verify clean WorkBuddy-style catalog grouping (monthly vs annual toggle + separate credit packs)
     await until("Boolean(document.querySelector('[data-device-offer=\"pro_monthly\"]') && document.querySelector('[data-device-offer=\"max_monthly\"]') && document.querySelector('[data-device-offer=\"ultra_monthly\"]'))");
     assert.equal(await evaluate("!!document.querySelector('[data-device-offer=\"pro_yearly\"]')"), false);
+    assert.equal(await evaluate("document.querySelector('[role=\"dialog\"]').getBoundingClientRect().width >= 1150"), true, 'Enlarged user center dialog should give pricing cards ample horizontal room');
+    assert.equal(await evaluate("['pro_monthly', 'max_monthly', 'ultra_monthly'].every(id => Boolean(document.querySelector(`[data-device-offer=\"${id}\"] button:not(:disabled)`)))"), true, 'Free user should be able to purchase any membership tier directly');
     await until("document.querySelector('[data-device-offer=\"pack_1000\"]')?.innerText.includes('Valid for 1 calendar month')");
     await until("document.querySelector('[data-device-offer=\"day_pack\"]')?.innerText.includes('Valid for 31 days')");
 
@@ -363,6 +373,14 @@ test('device store provides WorkBuddy-style sidebar navigation, single-modal rec
     assert.equal(await evaluate("Boolean(document.querySelector('[title=\"3,907.55892\"]'))"), true, 'Exact credit precision should remain available via tooltip');
     assert.equal(await evaluate("Boolean(document.querySelector('[role=\"progressbar\"]'))"), true, 'Active membership should render a credits progress bar');
     await capture('redesign-billing-active-1280');
+
+    // Verify Pro user can directly upgrade to Ultra (not restricted to Max only)
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-device-offer=\"ultra_monthly\"] button:not(:disabled)'))"), true, 'Pro user must be able to purchase Ultra directly');
+    await clickOfferCta('ultra_monthly');
+    await until("document.body.innerText.includes('升级到 Ultra 月付') && document.body.innerText.includes('¥999.00') && document.body.innerText.includes('¥5.00')");
+    await evaluate("[...document.querySelectorAll('[data-slot=\"dialog-close\"]')].at(-1).click()");
+    await until("!document.body.innerText.includes('升级到 Ultra 月付')");
+    quoteModes.length = 0;
 
     // Mobile 390px responsive check on Billing
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
