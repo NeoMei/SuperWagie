@@ -376,6 +376,9 @@ export const xuangeneStopTargets = (section: XgSidebarSection): XgStopTarget[] =
         best === null || createdAtMs(round) > createdAtMs(best) ? round : best
       ), null);
     if (newer !== null && !mayHaveLeftTheSession(newer.status)) continue;
+    // clientFor(undefined) would interrupt whatever instance the client
+    // defaults to; waiting for the next poll beats stopping another session.
+    if (latest.directory === null) continue;
     targets.push({ taskId: latest.taskId, sessionId, directory: latest.directory });
   }
   return targets;

@@ -424,4 +424,10 @@ describe('xuangeneStopTargets', () => {
     expect(xuangeneStopTargets(sectionOf({ completed: [stopped({ taskId: 'only', createdAt: null })] })))
       .toEqual([{ taskId: 'only', sessionId: 'ses_1', directory: '/repo' }]);
   });
+
+  test('a stopped round without its own directory is not a target', () => {
+    // Without the directory the interrupt would hit whatever instance the
+    // client defaults to, not this session's.
+    expect(xuangeneStopTargets(sectionOf({ completed: [stopped({ directory: null })] }))).toEqual([]);
+  });
 });

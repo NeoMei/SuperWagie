@@ -214,10 +214,14 @@ const applyTasks = async (
 const hasOpenSessionTask = (): boolean => {
   const section = snapshot.section;
   if (!section || section.kind !== 'groups') return false;
-  return section.groups.some((group) => (
-    group.id === 'pending' ? group.tasks : group.directories.flatMap((directory) => directory.tasks)
-  ).some((task) => task.sessionId !== null && task.status !== 'stopped'
-    && task.status !== 'failed' && task.status !== 'completed'));
+  // Only the waiting and running buckets can hold open work. A completed row
+  // with a missing status must not keep the poll at 5 seconds forever.
+  return section.groups
+    .filter((group) => group.id === 'pending' || group.id === 'running')
+    .some((group) => (
+      group.id === 'pending' ? group.tasks : group.directories.flatMap((directory) => directory.tasks)
+    ).some((task) => task.sessionId !== null && task.status !== 'stopped'
+      && task.status !== 'failed' && task.status !== 'completed'));
 };
 
 const nextDelay = (deps: FeedDeps): number => {

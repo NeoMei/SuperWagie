@@ -19,7 +19,7 @@ type RawTask = {
   taskId: string;
   issueTitle: string;
   issueNumber?: number;
-  status?: string;
+  status?: string | null;
   directory: string;
   createdAt: string;
   completedAt?: string;
@@ -675,6 +675,16 @@ describe('stopping a terminal task', () => {
     ...overrides,
   });
 
+  const delayFor = async (buckets: Buckets): Promise<number> => {
+    const fake = createFakeFeed();
+    fake.setTasks(buckets);
+    const unsubscribe = subscribe(fake);
+    await flush();
+    const delays = fake.delays();
+    unsubscribe();
+    return delays[delays.length - 1] ?? -1;
+  };
+
   test('a stopped task with an active session is interrupted with its own directory', async () => {
     const fake = createFakeFeed();
     fake.setTasks({ completed: [stoppedTask()] });
@@ -768,18 +778,13 @@ describe('stopping a terminal task', () => {
   });
 
   test('the poll is fast only while a session-carrying task is open', async () => {
-    const delayFor = async (buckets: Buckets): Promise<number> => {
-      const fake = createFakeFeed();
-      fake.setTasks(buckets);
-      const unsubscribe = subscribe(fake);
-      await flush();
-      const delays = fake.delays();
-      unsubscribe();
-      return delays[delays.length - 1] ?? -1;
-    };
     expect(await delayFor({ running: [rawTask('r1', { status: 'running', sessionId: 'ses_1' })] })).toBe(5_000);
     expect(await delayFor({ claimed: [rawTask('c1', { status: 'claimed', sessionId: 'ses_1' })] })).toBe(5_000);
     expect(await delayFor({ claimed: [rawTask('c1', { status: 'claimed' })] })).toBe(30_000);
     expect(await delayFor({ completed: [rawTask('d1', { status: 'stopped', sessionId: 'ses_1' })] })).toBe(30_000);
+  });
+
+  test('a completed row with a missing status does not keep the fast poll on', async () => {
+    expect(await delayFor({ completed: [rawTask('dn', { status: null, sessionId: 'ses_1' })] })).toBe(30_000);
   });
 });
