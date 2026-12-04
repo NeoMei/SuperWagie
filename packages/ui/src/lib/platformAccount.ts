@@ -4,7 +4,7 @@ import { captureRuntimeInstance, getRuntimeKey, isTransientRuntimeKey } from '@/
 
 const signedInSchema = z.object({
   status: z.literal('signed-in'),
-  user: z.object({ id: z.string(), name: z.string(), email: z.string() }),
+  user: z.object({ id: z.string(), name: z.string(), email: z.string(), phone: z.string().optional() }),
   accounts: z.array(z.object({ id: z.string(), kind: z.enum(['personal', 'team']), name: z.string(), role: z.string() })),
   accountId: z.string().nullable(), expiresAt: z.string(),
   deviceAccount: z.literal(true).optional(),
@@ -239,7 +239,7 @@ export const readPlatformRememberedAccount = (runtimeKey: string): PlatformRemem
 const nativeAuthorizationSchema = z.object({
   status: z.literal('account_required'),
   authorizationId: z.string().min(1).max(128),
-  user: z.object({ id: z.string().min(1), name: z.string(), email: z.string() }),
+  user: z.object({ id: z.string().min(1), name: z.string(), email: z.string(), phone: z.string().optional() }),
   accounts: z.array(z.object({ id: z.string().min(1), name: z.string().min(1), kind: z.enum(['personal', 'enterprise']) })).min(2).max(200),
 });
 const nativeMfaSchema = z.object({

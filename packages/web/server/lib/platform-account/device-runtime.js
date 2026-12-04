@@ -4,7 +4,7 @@ import { PlatformAccountError } from './runtime.js';
 import { createDeviceSessionStore } from './device-session-store.js';
 import { createDeviceProfileRuntime } from './profile.js';
 
-const user = z.object({ id: z.string().min(1), name: z.string(), email: z.string() });
+const user = z.object({ id: z.string().min(1), name: z.string(), email: z.string(), phone: z.string().optional() });
 const upstreamSession = z.object({
   user, accountId: z.string().min(1), expiresAt: z.iso.datetime({ offset: true }),
   accessTier: z.enum(['free', 'paid']).default('paid'),
@@ -90,7 +90,7 @@ const passwordLoginInput = z.object({
     return;
   }
   const raw = (hasIdentifier ? data.identifier : data.username).trim();
-  const type = data.identifierType ?? (raw.includes('@') ? 'email' : 'username');
+  const type = data.identifierType ?? (raw.includes('@') ? 'email' : loginPhone.safeParse(raw).success ? 'phone' : 'username');
   const valid = type === 'email'
     ? loginEmail.safeParse(raw).success
     : type === 'phone'
@@ -385,7 +385,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     const key = keyFor(identity);
     const parsed = parseInput(passwordLoginInput, input);
     const raw = (parsed.identifier ?? parsed.username).trim();
-    const inferredType = parsed.identifierType ?? (raw.includes('@') ? 'email' : 'username');
+    const inferredType = parsed.identifierType ?? (raw.includes('@') ? 'email' : loginPhone.safeParse(raw).success ? 'phone' : 'username');
     const upstreamBody = (parsed.identifier !== undefined || parsed.identifierType !== undefined || inferredType !== 'username')
       ? { identifierType: inferredType, identifier: inferredType === 'email' ? raw.toLowerCase() : raw, password: parsed.password }
       : { username: raw, password: parsed.password };
