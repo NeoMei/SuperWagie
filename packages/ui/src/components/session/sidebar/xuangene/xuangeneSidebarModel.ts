@@ -16,6 +16,8 @@ export type XgSidebarTask = {
   directory: string | null;
   /** ISO timestamp of the activity this row shows: created, claimed or completed. */
   time: string | null;
+  /** When the platform created the task; ordering rounds needs this, never `time`. */
+  createdAt: string | null;
   /** The platform's task status; `stopped` is what a finished row can say more about. */
   status: string | null;
   /** The round this task is on; every bucket has it. */
@@ -185,6 +187,7 @@ const toTask = (row: RawTask, groupId: XgSidebarGroupId): XgSidebarTask => {
     sessionId: text(row.sessionId),
     directory: text(row.directory),
     time,
+    createdAt: text(row.createdAt),
     status: text(row.status),
     attempt: row.attempt ?? null,
   };
@@ -319,3 +322,61 @@ export const xuangeneTaskClaimable = (
   effectiveDirectory: string | undefined,
   attempt: number | null,
 ): boolean => groupId === 'pending' && (attempt === null || attempt <= 1) && Boolean(directory || effectiveDirectory);
+
+export type XgStopTarget = { taskId: string; sessionId: string; directory: string | null };
+
+/** The platform's creation time; an unreadable one sorts before every real time. */
+const createdAtMs = (task: XgSidebarTask): number => {
+  const at = task.createdAt ? Date.parse(task.createdAt) : Number.NaN;
+  return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
+};
+
+const stoppedOrFailed = (task: XgSidebarTask): boolean => task.status === 'stopped' || task.status === 'failed';
+
+/** A later round that has not used the session yet, so the older round is stale. */
+const mayHaveLeftTheSession = (status: string | null): boolean => (
+  status === 'pending' || status === 'stopped' || status === 'failed'
+);
+
+/**
+ * Rounds the platform stopped or failed while their session may still be
+ * running, one per session. A later round with a session of its own (claimed,
+ * running, completed) means the old round already let go; a later round that
+ * is still waiting or terminal does not, so the session's work is stale.
+ *
+ * Ordering uses `createdAt`, never `attempt`: attempt resets to 1 on a new run.
+ */
+export const xuangeneStopTargets = (section: XgSidebarSection): XgStopTarget[] => {
+  if (section.kind === 'message') return [];
+  const rounds = section.groups.flatMap((group) => (
+    group.id === 'pending' ? group.tasks : group.directories.flatMap((directory) => directory.tasks)
+  ));
+  const bySession = new Map<string, XgSidebarTask[]>();
+  for (const task of rounds) {
+    if (task.sessionId === null) continue;
+    const list = bySession.get(task.sessionId);
+    if (list) list.push(task);
+    else bySession.set(task.sessionId, [task]);
+  }
+  const targets: XgStopTarget[] = [];
+  for (const [sessionId, sessionRounds] of bySession) {
+    // A single round has nothing to compare; with more, an unreadable time
+    // could hide the newer round, and killing a working session is worse than
+    // letting this stop wait for the next poll.
+    if (sessionRounds.length > 1 && sessionRounds.some((round) => !Number.isFinite(createdAtMs(round)))) continue;
+    const stopped = sessionRounds.filter(stoppedOrFailed);
+    if (stopped.length === 0) continue;
+    const latest = stopped.reduce((best, round) => (
+      createdAtMs(round) > createdAtMs(best) ? round : best
+    ));
+    const latestAt = createdAtMs(latest);
+    const newer = sessionRounds
+      .filter((round) => round !== latest && createdAtMs(round) > latestAt)
+      .reduce<XgSidebarTask | null>((best, round) => (
+        best === null || createdAtMs(round) > createdAtMs(best) ? round : best
+      ), null);
+    if (newer !== null && !mayHaveLeftTheSession(newer.status)) continue;
+    targets.push({ taskId: latest.taskId, sessionId, directory: latest.directory });
+  }
+  return targets;
+};

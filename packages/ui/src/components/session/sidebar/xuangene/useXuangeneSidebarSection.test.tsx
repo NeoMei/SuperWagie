@@ -124,6 +124,8 @@ const startFeed = async (initialBody: string, service: 'ready' | 'stopped' = 're
     isHidden: () => false,
     onVisible: () => () => {},
     runtimeChanges: () => () => {},
+    abortSession: async () => false,
+    sessionActivity: () => 'unknown',
   });
   await flush();
   return {

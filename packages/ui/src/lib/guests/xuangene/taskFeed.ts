@@ -1,11 +1,13 @@
 import {
-  XUANGENE_GUEST_ID, newArrivals, parseXuangeneTasks, xuangeneTickPlan, xuangeneVisibleSection,
+  XUANGENE_GUEST_ID, newArrivals, parseXuangeneTasks, xuangeneStopTargets, xuangeneTickPlan, xuangeneVisibleSection,
   type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
 } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
+import { opencodeClient } from '@/lib/opencode/client';
 import { loadGuestServiceStatus, proxyGuestServiceRequest } from '@/lib/guests/service';
 import {
   isSameRuntimeEndpoint, subscribeRuntimeEndpointChanged, type RuntimeEndpointChangedDetail,
 } from '@/lib/runtime-switch';
+import { getSessionLiveActivity } from '@/sync/session-actions';
 
 export type XgTasksSnapshot = {
   /** What the sidebar renders; null while no list has been read yet. */
@@ -36,9 +38,15 @@ type FeedDeps = {
   onVisible: (listener: () => void) => () => void;
   /** Calls the listener when the app switches to another runtime. */
   runtimeChanges: (listener: (detail: RuntimeEndpointChangedDetail) => void) => () => void;
+  /** Interrupts the session's current turn; false means nothing was running. */
+  abortSession: (sessionId: string, directory: string | null) => Promise<boolean>;
+  sessionActivity: (sessionId: string) => 'unknown' | 'idle' | 'active';
 };
 
 const VISIBLE_INTERVAL_MS = 30_000;
+// A platform-stopped round must stop within 5 seconds. Only a session-carrying
+// open task justifies this rate; without one the list is just being watched.
+const OPEN_WORK_INTERVAL_MS = 5_000;
 // A hidden tab keeps polling: the arrival card and the OS notification are fed
 // from here, so stopping while hidden would lose every arrival. This is the
 // opposite of status-view polling on purpose.
@@ -61,6 +69,9 @@ const defaultFeedDeps: FeedDeps = {
     return () => document.removeEventListener('visibilitychange', handler);
   },
   runtimeChanges: (listener) => subscribeRuntimeEndpointChanged(listener),
+  // The session's own directory, never the one the UI happens to show.
+  abortSession: (sessionId, directory) => opencodeClient.abortSession(sessionId, directory ?? undefined),
+  sessionActivity: (sessionId) => getSessionLiveActivity(sessionId),
 };
 
 let snapshot: XgTasksSnapshot = { section: null, pending: 0, revision: 0 };
@@ -69,6 +80,9 @@ let baselined = false;
 let arrivals: XgSidebarTask[] = [];
 // Task ids already reported as a return round, so one round says it once.
 let noticed = new Set<string>();
+// Task ids already interrupted, so one stopped round is stopped once. Keyed by
+// task, not session: the next round on the same session is a new stop.
+let stoppedTaskIds = new Set<string>();
 let notices: XgResumeNotice[] = [];
 let lastBody: string | null = null;
 let listeners = new Set<() => void>();
@@ -139,7 +153,34 @@ const noticeResume = (runningTasks: XgSidebarTask[], completedTasks: XgSidebarTa
   }
 };
 
-const applyTasks = (section: XgSidebarSection, body: string): void => {
+const stopTerminalRounds = async (
+  section: XgSidebarSection,
+  deps: FeedDeps,
+  runGeneration: number,
+): Promise<void> => {
+  for (const target of xuangeneStopTargets(section)) {
+    if (!active || runGeneration !== generation) return;
+    if (stoppedTaskIds.has(target.taskId)) continue;
+    if (deps.sessionActivity(target.sessionId) !== 'active') continue;
+    try {
+      await deps.abortSession(target.sessionId, target.directory);
+    } catch {
+      // Not recorded: the next poll asks again.
+      continue;
+    }
+    // A runtime switch during the request makes this record belong to a machine
+    // that is no longer the one being shown.
+    if (!active || runGeneration !== generation) return;
+    stoppedTaskIds.add(target.taskId);
+  }
+};
+
+const applyTasks = async (
+  section: XgSidebarSection,
+  body: string,
+  deps: FeedDeps,
+  runGeneration: number,
+): Promise<void> => {
   const groups = section.kind === 'groups' ? section.groups : [];
   const pendingTasks = groups.find((group) => group.id === 'pending')?.tasks ?? [];
   const runningTasks = groups.find((group) => group.id === 'running')?.directories.flatMap((directory) => directory.tasks) ?? [];
@@ -159,15 +200,30 @@ const applyTasks = (section: XgSidebarSection, body: string): void => {
   const pendingCount = section.kind === 'message' && section.messageId !== 'empty'
     ? snapshot.pending
     : pendingTasks.length;
-  if (body === lastBody && pendingCount === snapshot.pending) return;
-  lastBody = body;
-  // notice/arrivals read the raw section above; the sidebar gets one row per session.
-  publish(xuangeneVisibleSection(section), pendingCount);
+  if (body !== lastBody || pendingCount !== snapshot.pending) {
+    lastBody = body;
+    // notice/arrivals read the raw section above; the sidebar gets one row per session.
+    publish(xuangeneVisibleSection(section), pendingCount);
+  }
+  // The refreshed list lands first; an interrupt can outlast the poll. An
+  // unchanged body still gets here so a failed abort can retry.
+  await stopTerminalRounds(section, deps, runGeneration);
 };
 
-const nextDelay = (deps: FeedDeps): number => (
-  deps.isHidden() ? HIDDEN_INTERVAL_MS : VISIBLE_INTERVAL_MS
-);
+/** A task the platform has not finished whose session may still be working. */
+const hasOpenSessionTask = (): boolean => {
+  const section = snapshot.section;
+  if (!section || section.kind !== 'groups') return false;
+  return section.groups.some((group) => (
+    group.id === 'pending' ? group.tasks : group.directories.flatMap((directory) => directory.tasks)
+  ).some((task) => task.sessionId !== null && task.status !== 'stopped'
+    && task.status !== 'failed' && task.status !== 'completed'));
+};
+
+const nextDelay = (deps: FeedDeps): number => {
+  if (hasOpenSessionTask()) return OPEN_WORK_INTERVAL_MS;
+  return deps.isHidden() ? HIDDEN_INTERVAL_MS : VISIBLE_INTERVAL_MS;
+};
 
 const scheduleNext = (deps: FeedDeps, runGeneration: number): void => {
   if (!active || runGeneration !== generation) return;
@@ -190,7 +246,7 @@ const tick = async (deps: FeedDeps, runGeneration: number): Promise<void> => {
     if (answer.ok && answer.result.status < 400) {
       const next = parseXuangeneTasks(answer.result.body);
       // A malformed answer keeps the last good snapshot.
-      if (next) applyTasks(next, answer.result.body);
+      if (next) await applyTasks(next, answer.result.body, deps, runGeneration);
       else showFirstFailure();
     } else {
       // A failed refresh keeps the last good snapshot; with no snapshot at all,
@@ -215,6 +271,7 @@ const clearFeedState = (): void => {
   arrivals = [];
   notices = [];
   noticed = new Set();
+  stoppedTaskIds = new Set();
   lastBody = null;
   // The empty snapshot is a real update: a mounted sidebar must stop drawing
   // the previous runtime's tasks while the new read is in flight.

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { I18nContextValue } from '@/lib/i18n/react-context';
 
-import { newArrivals, parseXuangeneTasks, pendingTaskIds, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
+import { newArrivals, parseXuangeneTasks, pendingTaskIds, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneStopTargets, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
 
 type RawTask = {
   taskId: string;
@@ -286,6 +286,7 @@ describe('xuangeneTaskMeta', () => {
     sessionId: null,
     directory: null,
     time: null,
+    createdAt: null,
     status: null,
     attempt: null,
     ...overrides,
@@ -321,7 +322,7 @@ describe('arrival diff', () => {
   // The wire helper above builds raw CLI rows; these functions work on the
   // already-parsed row the sidebar renders.
   const arrivalTask = (taskId: string): XgSidebarTask => ({
-    taskId, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, status: null, attempt: null,
+    taskId, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null,
   });
 
   test('newArrivals returns only ids the caller has not seen', () => {
@@ -349,5 +350,78 @@ describe('xuangeneTaskClaimable', () => {
   test('a rework round is claimed by the background, never by a person', () => {
     expect(xuangeneTaskClaimable('pending', null, '/repo', 2)).toBe(false);
     expect(xuangeneTaskClaimable('pending', '/repo', undefined, 3)).toBe(false);
+  });
+});
+
+describe('xuangeneStopTargets', () => {
+  const sectionOf = (buckets: RawBuckets): XgSidebarSection => {
+    const section = parseXuangeneTasks(envelope({ daemon: { status: 'online' }, ...buckets }));
+    if (!section) throw new Error('expected a section');
+    return section;
+  };
+  const stopped = (overrides: Partial<RawTask> = {}): RawTask => task({
+    taskId: 't1', status: 'stopped', sessionId: 'ses_1', createdAt: '2026-12-02T01:00:00Z', ...overrides,
+  });
+  const newer = (status: string, overrides: Partial<RawTask> = {}): RawTask => task({
+    taskId: 'n1', status, sessionId: 'ses_1', createdAt: '2026-12-02T02:00:00Z', ...overrides,
+  });
+
+  test('a stopped task with no newer round is a stop target', () => {
+    const section = sectionOf({ completed: [stopped({ directory: '/repo/one' })] });
+    expect(xuangeneStopTargets(section)).toEqual([
+      { taskId: 't1', sessionId: 'ses_1', directory: '/repo/one' },
+    ]);
+  });
+
+  test('a newer round that is claimed, running or completed is left alone', () => {
+    expect(xuangeneStopTargets(sectionOf({ completed: [stopped()], claimed: [newer('claimed')] }))).toEqual([]);
+    expect(xuangeneStopTargets(sectionOf({ completed: [stopped()], running: [newer('running')] }))).toEqual([]);
+    expect(xuangeneStopTargets(sectionOf({
+      completed: [stopped(), newer('completed', { completedAt: '2026-12-02T02:05:00Z' })],
+    }))).toEqual([]);
+  });
+
+  test('a newer round that is still pending is interrupted too', () => {
+    expect(xuangeneStopTargets(sectionOf({ completed: [stopped()], pending: [newer('pending')] })))
+      .toEqual([{ taskId: 't1', sessionId: 'ses_1', directory: '/repo' }]);
+  });
+
+  test('several terminal rounds of one session yield only the newest', () => {
+    const section = sectionOf({
+      completed: [
+        stopped({ taskId: 't1', createdAt: '2026-12-02T01:00:00Z' }),
+        stopped({ taskId: 't2', status: 'failed', createdAt: '2026-12-02T02:00:00Z' }),
+        stopped({ taskId: 't3', createdAt: '2026-12-02T03:00:00Z' }),
+      ],
+    });
+    expect(xuangeneStopTargets(section)).toEqual([
+      { taskId: 't3', sessionId: 'ses_1', directory: '/repo' },
+    ]);
+  });
+
+  test('a new run with a later createdAt but attempt=1 is a newer round', () => {
+    // Ordering by attempt would read this new run as the older round and kill it.
+    const section = sectionOf({
+      completed: [stopped({ taskId: 'old', attempt: 2 })],
+      running: [newer('running', { taskId: 'new', attempt: 1 })],
+    });
+    expect(xuangeneStopTargets(section)).toEqual([]);
+  });
+
+  test('only stopped/failed rounds with a session can be targets', () => {
+    expect(xuangeneStopTargets(sectionOf({ completed: [stopped({ sessionId: null })] }))).toEqual([]);
+    const message: XgSidebarSection = { kind: 'message', total: 0, messageId: 'empty' };
+    expect(xuangeneStopTargets(message)).toEqual([]);
+  });
+
+  test('a multi-round session with an unparseable createdAt is skipped', () => {
+    const section = sectionOf({
+      completed: [stopped({ createdAt: 'not a date' })],
+      running: [newer('running')],
+    });
+    expect(xuangeneStopTargets(section)).toEqual([]);
+    // One round cannot be compared against anything, so no clock is needed.
+    expect(xuangeneStopTargets(sectionOf({ completed: [stopped({ taskId: 'only', createdAt: null })] })))
+      .toEqual([{ taskId: 'only', sessionId: 'ses_1', directory: '/repo' }]);
   });
 });
