@@ -28,6 +28,19 @@ const fileBase64 = async (file: File): Promise<string> => {
   return btoa(binary);
 };
 
+const formatMaskedPhone = (phone?: string): string => {
+  if (!phone) return '';
+  const hasPlus = phone.trim().startsWith('+');
+  const digits = phone.trim().replace(/[\s\-()+]+/g, '');
+  if (!/^\d{7,15}$/.test(digits)) return '';
+  const cn = /^86(1[3-9]\d{9})$/.exec(digits);
+  if (cn) return `${cn[1].slice(0, 3)}****${cn[1].slice(-4)}`;
+  if (!hasPlus && /^1[3-9]\d{9}$/.test(digits)) return `${digits.slice(0, 3)}****${digits.slice(-4)}`;
+  if (digits.length >= 11) return `+${digits.slice(0, 4)}****${digits.slice(-4)}`;
+  if (digits.length <= 7) return `${digits.slice(0, 2)}****${digits.slice(-2)}`;
+  return `${digits.slice(0, 3)}****${digits.slice(-4)}`;
+};
+
 export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordChange?: boolean; refreshRevision?: number }> = ({ userId, allowPasswordChange = true, refreshRevision = 0 }) => {
   const { t } = useI18n();
   const runtimeKey = getRuntimeKey();
@@ -133,7 +146,7 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
   if (loading && !profile) return <SettingsSection divider={false}><p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.loading')}</p></SettingsSection>;
   if (!profile) return <SettingsSection divider={false} contentClassName="space-y-3"><p className="text-[var(--status-error-text)]" role="alert">{error ? t(error) : t('platformAccount.profileFailed')}</p><Button variant="outline" onClick={() => void refresh()}>{t('platformAccount.refresh')}</Button></SettingsSection>;
 
-  const profileHeadline = profile.displayName || profile.username || profile.email || t('platformAccount.signedIn');
+  const profileHeadline = profile.displayName || profile.username || profile.email || formatMaskedPhone(profile.phone) || t('platformAccount.signedIn');
   const nameDirty = displayName.trim() !== profile.displayName;
 
   return <div className="space-y-5">
@@ -245,6 +258,20 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
             </p>
           </div>
         </div>
+
+        {profile.phone && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 typography-micro font-medium text-muted-foreground">
+              <Icon name="smartphone" className="size-3.5 shrink-0" />
+              <span>{t('platformAccount.profilePhone')}</span>
+            </div>
+            <div className="flex items-center rounded-lg border border-border/50 bg-muted/35 px-3 py-2">
+              <p id="unihub-profile-phone" dir="auto" className="min-w-0 break-all typography-ui-label text-foreground">
+                {formatMaskedPhone(profile.phone) || '—'}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {error && <p className="typography-meta text-[var(--status-error-text)]" role="alert">{t(error)}</p>}

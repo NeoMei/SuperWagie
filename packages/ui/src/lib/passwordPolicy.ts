@@ -65,6 +65,13 @@ const extractUserInfoTokens = (identifier?: string): string[] => {
   const at = trimmed.indexOf('@');
   const base = at > 0 ? trimmed.slice(0, at) : trimmed;
   const parts = [base, ...base.split(/[._+-]+/)];
+  if (at < 0) {
+    const digits = trimmed.replace(/[\s\-()+]+/g, '');
+    if (/^\d{7,15}$/.test(digits)) {
+      parts.push(digits);
+      if (/^861[3-9]\d{9}$/.test(digits)) parts.push(digits.slice(2));
+    }
+  }
   return [...new Set(parts.filter((part) => part.length >= 3))];
 };
 

@@ -32,5 +32,9 @@ describe('evaluatePasswordPolicy', () => {
     expect(strong.valid).toBe(true);
     expect(strong.rules.filter((r) => r.id !== 'pwned').every((r) => r.state === 'pass')).toBe(true);
     expect(strong.rules.find((r) => r.id === 'pwned')?.state).toBe('info');
+
+    const containsPhone = evaluatePasswordPolicy('My13800138000!Pass', policy, '+86 138 0013 8000');
+    expect(containsPhone.valid).toBe(false);
+    expect(containsPhone.rules.find((r) => r.id === 'userInfo')?.state).toBe('fail');
   });
 });

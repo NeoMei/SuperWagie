@@ -66,6 +66,17 @@ const passwordIssueKeys = {
   contains_user_info: 'platformAccount.passwordIssue.containsUserInfo',
   restricted_word: 'platformAccount.passwordIssue.restrictedWord',
 } satisfies Record<PlatformPasswordIssue, I18nKey>;
+const isPhoneLikeIdentifier = (value: string): boolean => {
+  const digits = value.trim().replace(/[\s\-()+]+/g, '');
+  return /^\d{7,15}$/.test(digits);
+};
+const formatVerificationTarget = (identifierType: 'email' | 'phone', identifier: string): string => {
+  if (identifierType !== 'phone') return identifier;
+  const digits = identifier.trim().replace(/[\s\-()+]+/g, '');
+  if (/^861[3-9]\d{9}$/.test(digits)) return `+86 ${digits.slice(2)}`;
+  if (/^\d{7,15}$/.test(digits) && !identifier.startsWith('+')) return `+${digits}`;
+  return identifier;
+};
 const identifierLabels = {
   email: 'platformAccount.identifier.email',
   username: 'platformAccount.identifier.username',
@@ -359,9 +370,11 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
         const saved = readPlatformLoginUsername(runtimeKey);
         const preferred = saved.includes('@') && activeMethods.some((m) => m.identifier === 'email')
           ? 'email'
-          : (saved && !saved.includes('@') && activeMethods.some((m) => m.identifier === 'username'))
-            ? 'username'
-            : activeMethods[0].identifier;
+          : (saved && isPhoneLikeIdentifier(saved) && activeMethods.some((m) => m.identifier === 'phone'))
+            ? 'phone'
+            : (saved && !saved.includes('@') && !isPhoneLikeIdentifier(saved) && activeMethods.some((m) => m.identifier === 'username'))
+              ? 'username'
+              : activeMethods[0].identifier;
         setLoginIdentifierType(preferred);
         const method = activeMethods.find((m) => m.identifier === preferred) ?? activeMethods[0];
         setLoginAuthMode(method.password ? 'password' : 'code');
@@ -764,7 +777,9 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
       <RegisterStepIndicator step={2} />
       <div className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/35 px-3.5 py-2.5 text-xs" role="status">
         <span className="min-w-0 truncate text-foreground/90">
-          {t(verificationCodeVerified ? 'platformAccount.verificationCodeVerified' : 'platformAccount.verificationCodeSent', { target: nativeVerification.identifier })}
+          {t(verificationCodeVerified ? 'platformAccount.verificationCodeVerified' : 'platformAccount.verificationCodeSent', {
+            target: formatVerificationTarget(nativeVerification.identifierType, nativeVerification.identifier),
+          })}
         </span>
         {webmail && !verificationCodeVerified ? (
           <button
@@ -919,13 +934,15 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
     : currentIdentifierType === 'phone'
       ? t('platformAccount.phonePlaceholder')
       : undefined;
-  const identifierDescription = mode === 'register'
-    ? (currentIdentifierType === 'email'
-      ? t('platformAccount.emailHint')
-      : currentIdentifierType === 'username'
-        ? t('platformAccount.usernameHint')
-        : undefined)
-    : undefined;
+  const identifierDescription = currentIdentifierType === 'phone'
+    ? t('platformAccount.phoneHint')
+    : mode === 'register'
+      ? (currentIdentifierType === 'email'
+        ? t('platformAccount.emailHint')
+        : currentIdentifierType === 'username'
+          ? t('platformAccount.usernameHint')
+          : undefined)
+      : undefined;
   const isCodeEntryStep = useRegisterCodeFlow || useLoginCodeFlow;
   const registerPasswordCheck = mode === 'register' && !isCodeEntryStep && activePasswordPolicy
     ? evaluatePasswordPolicy(password, activePasswordPolicy, username.trim())
