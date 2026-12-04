@@ -78,12 +78,7 @@ const ModelVariantSelect: React.FC<{
   );
 };
 
-interface DefaultsSettingsProps {
-  /** Render the same persisted model controls inside the purpose-oriented page. */
-  modelPurpose?: 'agent' | 'auxiliary';
-}
-
-export const DefaultsSettings: React.FC<DefaultsSettingsProps> = ({ modelPurpose }) => {
+export const DefaultsSettings: React.FC = () => {
   const { t } = useI18n();
   const setProvider = useConfigStore((state) => state.setProvider);
   const setModel = useConfigStore((state) => state.setModel);
@@ -397,9 +392,8 @@ export const DefaultsSettings: React.FC<DefaultsSettingsProps> = ({ modelPurpose
 
   return (
     <>
-      {modelPurpose !== 'auxiliary' ? <SettingsSection
+      <SettingsSection
         title={t('settings.openchamber.defaults.newSessionsTitle')}
-        settingsItem={modelPurpose === 'agent' ? 'models.agent' : undefined}
         divider={false}
       >
         <div>
@@ -423,26 +417,24 @@ export const DefaultsSettings: React.FC<DefaultsSettingsProps> = ({ modelPurpose
             />
           </SettingsFieldRow>
 
-          {!modelPurpose ? <>
-            <SettingsFieldRow
-              settingsItem="sessions.default-agent"
-              label={t('settings.openchamber.defaults.field.agent')}
-            >
-              <AgentSelector
-                agentName={defaultAgent || ''}
-                onChange={handleAgentChange}
-                filter={(agent) => isPrimaryMode(agent.mode)}
-                className={SETTINGS_CUSTOM_TRIGGER_CLASS}
-              />
-            </SettingsFieldRow>
+          <SettingsFieldRow
+            settingsItem="sessions.default-agent"
+            label={t('settings.openchamber.defaults.field.agent')}
+          >
+            <AgentSelector
+              agentName={defaultAgent || ''}
+              onChange={handleAgentChange}
+              filter={(agent) => isPrimaryMode(agent.mode)}
+              className={SETTINGS_CUSTOM_TRIGGER_CLASS}
+            />
+          </SettingsFieldRow>
 
-            {isVSCode ? null : <PermissionDefaultModeField agentName={defaultAgent} />}
-          </> : null}
+          {isVSCode ? null : <PermissionDefaultModeField agentName={defaultAgent} />}
         </div>
-      </SettingsSection> : null}
+      </SettingsSection>
 
       {/* Models the app runs on its own: summaries, titles, the changes walkthrough. */}
-      {modelPurpose !== 'agent' ? <SettingsSection title={t('settings.layout.sessions.helperModels.title')} settingsItem={modelPurpose === 'auxiliary' ? 'models.auxiliary' : undefined} contentClassName="space-y-2">
+      <SettingsSection title={t('settings.layout.sessions.helperModels.title')} contentClassName="space-y-2">
         <SettingsCheckboxRow
           settingsItem="sessions.small-model"
           checked={smallModelUseDefault}
@@ -495,10 +487,10 @@ export const DefaultsSettings: React.FC<DefaultsSettingsProps> = ({ modelPurpose
             />
           </SettingsFieldRow>
         </div>
-      </SettingsSection> : null}
+      </SettingsSection>
 
       {/* The managed OpenCode plugin does both switches; VS Code runs its own OpenCode without it. */}
-      {modelPurpose || isVSCode ? null : (
+      {isVSCode ? null : (
         <SettingsSection title={t('settings.openchamber.defaults.usageLimitsTitle')} contentClassName="space-y-1">
           <SettingsFieldRow
             settingsItem="sessions.fallback-model"
@@ -531,10 +523,10 @@ export const DefaultsSettings: React.FC<DefaultsSettingsProps> = ({ modelPurpose
         </SettingsSection>
       )}
 
-      {!modelPurpose ? <SettingsSection title={t('settings.openchamber.defaults.promptCacheTitle')}>
+      <SettingsSection title={t('settings.openchamber.defaults.promptCacheTitle')}>
         {/* VS Code has no OpenChamber server to warm chosen sessions: OpenCode's switch for all of them only. */}
         {isVSCode ? <SessionWarmingCheckbox /> : <SessionWarmingModeField />}
-      </SettingsSection> : null}
+      </SettingsSection>
     </>
   );
 };

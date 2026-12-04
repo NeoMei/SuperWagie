@@ -127,8 +127,8 @@ describe('product help answers', () => {
   });
 
   it('resolves current-page questions from an explicit fixed page id', async () => {
-    const result = await answerProductHelp({ ...INPUT, question: '这个页面怎么用？', context: { page: 'settings:models' } }, offline);
-    expect(result.sources[0].id).toBe('models-purpose');
+    const result = await answerProductHelp({ ...INPUT, question: '这个页面怎么用？', context: { page: 'settings:providers' } }, offline);
+    expect(result.sources[0].id).toBe('models-first-connection');
   });
 
   it.each(['settings:constructor', 'settings:__proto__', 'toString'])('never resolves inherited object properties as help articles: %s', async (page) => {

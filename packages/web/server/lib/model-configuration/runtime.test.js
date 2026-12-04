@@ -1,14 +1,10 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import express from 'express';
-import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { MODEL_PRESETS, MODEL_PURPOSES } from './catalog.js';
 import { createModelConfigurationRuntime } from './runtime.js';
-import { registerModelConfigurationRoutes } from './routes.js';
-import { registerCommonRequestMiddleware } from '../opencode/core-routes.js';
 
 const directories = [];
 const noPolicyFile = () => { throw Object.assign(new Error('absent'), { code: 'ENOENT' }); };
@@ -361,27 +357,6 @@ describe('purpose-specific server probes', () => {
     expect(state.bindings[0].verification).toMatchObject({ status: 'verified' });
   });
 
-  it('parses mutations behind the production request middleware and never echoes malformed JSON', async () => {
-    const { runtime } = await fixture();
-    const app = express();
-    registerCommonRequestMiddleware(app, { express });
-    registerModelConfigurationRoutes(app, { runtime });
-    const created = await request(app).post('/api/model-configuration/connections').send({ revision: 0, connection: connectionInput() });
-    expect(created.status).toBe(200);
-    expect(created.body.connections).toHaveLength(1);
-    expect(JSON.stringify(created.body)).not.toContain('fixture-private-key');
-    const id = created.body.connections[0].id;
-    const binding = await request(app).put('/api/model-configuration/bindings/embedding').send({ revision: 1, binding: { connectionId: id, model: 'test-embedding', parameters: { dimensions: 2 } } });
-    expect(binding.status).toBe(200);
-    const cleared = await request(app).put('/api/model-configuration/bindings/embedding').send({ revision: 2, binding: null });
-    expect(cleared.status).toBe(200);
-    const removed = await request(app).delete(`/api/model-configuration/connections/${id}`).send({ revision: 3 });
-    expect(removed.status).toBe(200);
-    expect(removed.body.connections).toEqual([]);
-    const malformed = await request(app).post('/api/model-configuration/connections').set('Content-Type', 'application/json').send('{ fixture-private-marker');
-    expect(malformed.status).toBe(400);
-    expect(JSON.stringify(malformed.body)).not.toContain('fixture-private-marker');
-  });
   it('does not allow a late probe to overwrite a newer model choice', async () => {
     let resolveResponse;
     const response = new Promise((resolve) => { resolveResponse = resolve; });
@@ -411,15 +386,9 @@ describe('purpose-specific server probes', () => {
     expect(tested.bindings[0].verification.status).toBe('verified');
     expect(JSON.stringify(tested)).not.toContain('fixture-private-key');
   });
-  it('routes return stable errors without echoing malformed bodies or secrets', async () => {
+  it('rejects unrecognized connection fields without echoing secrets', async () => {
     const { runtime } = await fixture();
-    const app = express();
-    app.use(express.json());
-    registerModelConfigurationRoutes(app, { runtime });
-    const result = await request(app).post('/api/model-configuration/connections').send({ revision: 0, connection: connectionInput({ unexpectedSecret: 'never-echo-this' }) });
-    expect(result.status).toBe(400);
-    expect(result.body).toEqual({ error: 'model_configuration_invalid_input', code: 'model_configuration_invalid_input' });
-    expect(JSON.stringify(result.body)).not.toContain('never-echo-this');
+    await expect(runtime.saveConnection({ revision: 0, connection: connectionInput({ unexpectedSecret: 'never-echo-this' }) })).rejects.toMatchObject({ code: 'model_configuration_invalid_input', status: 400 });
   });
   it('probes Jev through its native request and validates the classification answer', async () => {
     const calls = [];

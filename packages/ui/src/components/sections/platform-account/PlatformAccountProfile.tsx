@@ -28,6 +28,19 @@ const fileBase64 = async (file: File): Promise<string> => {
   return btoa(binary);
 };
 
+const formatMaskedPhone = (phone?: string): string => {
+  if (!phone) return '';
+  const hasPlus = phone.trim().startsWith('+');
+  const digits = phone.trim().replace(/[\s\-()+]+/g, '');
+  if (!/^\d{7,15}$/.test(digits)) return '';
+  const cn = /^86(1[3-9]\d{9})$/.exec(digits);
+  if (cn) return `${cn[1].slice(0, 3)}****${cn[1].slice(-4)}`;
+  if (!hasPlus && /^1[3-9]\d{9}$/.test(digits)) return `${digits.slice(0, 3)}****${digits.slice(-4)}`;
+  if (digits.length >= 11) return `+${digits.slice(0, 4)}****${digits.slice(-4)}`;
+  if (digits.length <= 7) return `${digits.slice(0, 2)}****${digits.slice(-2)}`;
+  return `${digits.slice(0, 3)}****${digits.slice(-4)}`;
+};
+
 export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordChange?: boolean; refreshRevision?: number }> = ({ userId, allowPasswordChange = true, refreshRevision = 0 }) => {
   const { t } = useI18n();
   const runtimeKey = getRuntimeKey();
@@ -135,7 +148,9 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
 
   const username = profile.username.trim();
   const email = profile.email.trim();
-  const profileHeadline = profile.displayName || username || email || t('platformAccount.signedIn');
+  const maskedPhone = formatMaskedPhone(profile.phone);
+  const profileHeadline = profile.displayName || username || email || maskedPhone || t('platformAccount.signedIn');
+  const hasMultipleContactFields = Boolean(username || profile.phone);
   const nameDirty = displayName.trim() !== profile.displayName;
 
   return <div className="space-y-5">
@@ -219,7 +234,7 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
         </SettingsStackedField>
       </form>
 
-      <div className={username ? 'grid grid-cols-1 gap-3 border-t border-border/50 pt-4 @lg:grid-cols-2' : 'grid grid-cols-1 gap-3 border-t border-border/50 pt-4'}>
+      <div className={hasMultipleContactFields ? 'grid grid-cols-1 gap-3 border-t border-border/50 pt-4 @lg:grid-cols-2' : 'grid grid-cols-1 gap-3 border-t border-border/50 pt-4'}>
         {username && (
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 typography-micro font-medium text-muted-foreground">
@@ -238,7 +253,7 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
           </div>
         )}
 
-        <div className={username ? 'space-y-1.5' : 'max-w-md space-y-1.5'}>
+        <div className={hasMultipleContactFields ? 'space-y-1.5' : 'max-w-md space-y-1.5'}>
           <div className="flex items-center gap-1.5 typography-micro font-medium text-muted-foreground">
             <Icon name="mail" className="size-3.5 shrink-0" />
             <span>{t('platformAccount.profileEmail')}</span>
@@ -249,6 +264,20 @@ export const PlatformAccountProfile: React.FC<{ userId: string; allowPasswordCha
             </p>
           </div>
         </div>
+
+        {profile.phone && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 typography-micro font-medium text-muted-foreground">
+              <Icon name="smartphone" className="size-3.5 shrink-0" />
+              <span>{t('platformAccount.profilePhone')}</span>
+            </div>
+            <div className="flex items-center rounded-lg border border-border/50 bg-muted/35 px-3 py-2">
+              <p id="unihub-profile-phone" dir="auto" className="min-w-0 break-all typography-ui-label text-foreground">
+                {formatMaskedPhone(profile.phone) || '—'}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {error && <p className="typography-meta text-[var(--status-error-text)]" role="alert">{t(error)}</p>}

@@ -62,11 +62,10 @@ import { readPlatformExecution } from './lib/platform-model/execution.js';
 import { registerPlatformModelRoutes } from './lib/platform-model/routes.js';
 import { createOpenCodeRequestReadiness } from './lib/opencode/request-readiness.js';
 import { createModelConfigurationRuntime, ModelConfigurationError } from './lib/model-configuration/runtime.js';
-import { createModelBootstrapRuntime } from './lib/model-configuration/bootstrap.js';
+import { createAccountKeyActivation } from './lib/model-configuration/account-key-activation.js';
 import { createAccountKeyProvider } from './lib/model-configuration/account-key-provider.js';
 import { createDeviceAccountKeyActivation } from './lib/model-configuration/device-account-key.js';
 import { readAccountKeyLegacyModels } from './lib/model-configuration/account-key-legacy-models.js';
-import { createUniHubBootstrapClient } from './lib/model-configuration/bootstrap-client.js';
 import { createManagedModelChecks } from './lib/platform-model/model-checks.js';
 import { createModelBootstrapStore } from './lib/model-configuration/bootstrap-store.js';
 import { excalidrawChildEnvironment } from './lib/builtin-skills/excalidraw-runtime.js';
@@ -1511,7 +1510,7 @@ const messageSearchRuntime = createMessageSearchRuntime({
 // a binary the runtime reports not-installed and every other feature ignores
 // it. Started after the listener is up, stopped during graceful shutdown.
 const modelBootstrapStore = createModelBootstrapStore({ dataDir: OPENCHAMBER_DATA_DIR });
-let modelBootstrapRuntime = null;
+let platformAccountKeyActivation = null;
 let deviceAccountKeyActivation = null;
 const modelConfigurationRuntime = createModelConfigurationRuntime({
   platformServicesEnabled: isAccountKeyModelAccessEnabled,
@@ -1537,7 +1536,7 @@ const knowledgeLibraryRuntime = createKnowledgeLibraryRuntime({
     }
   },
   captureAccountKeyOwner: (binding) => {
-    const ownerSource = productModelProxy ? null : (deviceAccountKeyActivation ?? modelBootstrapRuntime?.accountKey);
+    const ownerSource = productModelProxy ? null : (deviceAccountKeyActivation ?? platformAccountKeyActivation);
     if (!ownerSource) throw new ModelConfigurationError('account_key_consumer_owner_unavailable', 409);
     return ownerSource.captureConsumerOwner(binding);
   },
@@ -2626,14 +2625,13 @@ async function main(options = {}) {
       writeSettings: (changes, beforeWrite) => persistSettings(changes, { beforeWrite }),
     })
     : undefined;
-  modelBootstrapRuntime = platformServicesEnabled ? createModelBootstrapRuntime({
+  platformAccountKeyActivation = platformServicesEnabled ? createAccountKeyActivation({
     dataDir: OPENCHAMBER_DATA_DIR,
     store: modelBootstrapStore,
     modelRuntime: modelConfigurationRuntime,
     platformAccount: platformAccountRuntime,
-    uniHubClient: createUniHubBootstrapClient({ platformAccount: platformAccountRuntime }),
     readLegacyModels: () => readAccountKeyLegacyModels(() => knowledgeLibraryRuntime.getStatus({ includeModelConfiguration: true })),
-    accountKeyProvider: openCodeAccountKeyProvider,
+    provider: openCodeAccountKeyProvider,
   }) : null;
   deviceAccountKeyActivation = !platformServicesEnabled && deviceAccount ? createDeviceAccountKeyActivation({
     dataDir: OPENCHAMBER_DATA_DIR,
@@ -3325,8 +3323,7 @@ async function main(options = {}) {
     messageSearchRuntime,
     conversationMemoryRuntime,
     knowledgeLibraryRuntime,
-    modelConfigurationRuntime,
-    modelBootstrapRuntime: productModelProxy ? null : modelBootstrapRuntime,
+    accountKey: productModelProxy ? null : platformAccountKeyActivation,
     managedAccountKey: productModelProxy ? createManagedModelChecks({
       platformAccount: platformAccountRuntime,
       store: modelBootstrapStore,

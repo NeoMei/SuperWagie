@@ -1,10 +1,11 @@
 import React from 'react';
+import { useReducedMotion } from 'motion/react';
 import { RiCheckLine, RiCloseLine, RiQuestionLine } from '@remixicon/react';
 import { Button } from '@/components/ui/button';
+import { PauseClock } from '@/components/ui/pause-clock';
 import { Spinner } from '@/components/ui/spinner';
 import { SettingsSection, SettingsFieldRow, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
-import { ModelTestMotion } from '@/components/sections/model-configuration/ModelTestFeedback';
-import { MODEL_PURPOSE_LABELS, modelTestErrorKey } from '@/components/sections/model-configuration/modelConfigurationView';
+import { MODEL_PURPOSE_LABELS, modelTestErrorKey } from './platformAccountModelTests';
 import { useI18n } from '@/lib/i18n';
 import { PlatformAccountError } from '@/lib/platformAccount';
 import { readPlatformAccountKeySetup, runPlatformAccountKeySetup, type PlatformAccountKeySetupAction, type PlatformAccountKeySetupState, type PlatformKeyFundingMode } from '@/lib/platformApiKeys';
@@ -29,6 +30,25 @@ const runtimeGuidanceKey = (code: string | null | undefined) => code === 'native
   : code === 'model_configuration_account_runtime_unavailable' ? 'platformAccount.keySetup.runtimeUnavailable' : null;
 type SetupErrorKey = 'platformAccount.apiKeysDenied' | 'platformAccount.keySetup.readFailed'
   | 'platformAccount.keySetup.runtimeRequired' | 'platformAccount.keySetup.runtimeUnavailable' | 'platformAccount.keySetup.creditsUnavailable';
+
+const ModelTestMotion: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialReducedMotion = useReducedMotion();
+  const [reduceMotion, setReduceMotion] = React.useState(initialReducedMotion ?? false);
+  const [hidden, setHidden] = React.useState(false);
+  React.useEffect(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const updateMotion = () => setReduceMotion(preference.matches);
+    const updateVisibility = () => setHidden(document.hidden);
+    updateMotion(); updateVisibility();
+    preference.addEventListener('change', updateMotion);
+    document.addEventListener('visibilitychange', updateVisibility);
+    return () => {
+      preference.removeEventListener('change', updateMotion);
+      document.removeEventListener('visibilitychange', updateVisibility);
+    };
+  }, []);
+  return <PauseClock paused={reduceMotion || hidden}>{children}</PauseClock>;
+};
 
 export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?: () => void; onOpenBilling?: () => void }> = ({ accountId, onConfigured, onOpenBilling }) => {
   const { t, locale } = useI18n();

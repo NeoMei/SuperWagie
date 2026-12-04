@@ -10,6 +10,7 @@ import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { PlatformAccountError } from '@/lib/platformAccount';
 import { DeviceProviderDot, DeviceQrCode } from './DeviceQrCode';
 import {
+  deviceCreditPackPriceMinor,
   deviceDiscountPercent,
   deviceMoney,
   deviceMoneyCompact,
@@ -171,7 +172,15 @@ export function DeviceCheckoutDialog({
   const recurringUnitPrice = offer?.rule.recurringPriceMinor ?? offer?.rule.priceMinor ?? 0;
   const standardUnitPrice = offer?.rule.priceMinor ?? 0;
   const effectiveAutoRenew = Boolean(renewalCycle && autoRenew);
-  const unitPrice = effectiveAutoRenew ? recurringUnitPrice : standardUnitPrice;
+  const memberPackDiscountActive = Boolean(
+    offer?.productType === 'credit_pack'
+    && activeMembership
+    && offer.rule.memberPriceMinor != null
+    && offer.rule.memberPriceMinor < offer.rule.priceMinor,
+  );
+  const unitPrice = offer?.productType === 'credit_pack'
+    ? deviceCreditPackPriceMinor(offer.rule, Boolean(activeMembership))
+    : (effectiveAutoRenew ? recurringUnitPrice : standardUnitPrice);
   const price = offer && validQuantity ? BigInt(unitPrice) * BigInt(quantity) : 0n;
   const available = data.wallet ? BigInt(data.wallet.availableMinor) : 0n;
   const arrears = data.wallet ? BigInt(data.wallet.arrearsMinor) : 0n;
@@ -720,8 +729,22 @@ export function DeviceCheckoutDialog({
             {/* Price & Balance Breakdown */}
             <div className="rounded-xl border border-border/60 bg-muted/25 px-3.5 py-3 space-y-2">
               <div className="flex items-center justify-between gap-2 typography-meta">
-                <span className="text-muted-foreground">{t('platformAccount.price')}</span>
-                <span className="tabular-nums">{validQuantity ? exactMoney(price) : '--'}</span>
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span>{t('platformAccount.price')}</span>
+                  {memberPackDiscountActive && (
+                    <span className="rounded-md bg-[color-mix(in_srgb,var(--status-success,var(--chart-2))_14%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-success,var(--chart-2))]">
+                      {t('platformAccount.deviceMemberPriceApplied')}
+                    </span>
+                  )}
+                </span>
+                <span className="inline-flex items-baseline gap-1.5 tabular-nums">
+                  {memberPackDiscountActive && offer && (
+                    <span className="typography-micro text-muted-foreground/70 line-through">
+                      {exactMoney(BigInt(offer.rule.priceMinor) * BigInt(validQuantity ? quantity : 1))}
+                    </span>
+                  )}
+                  <span>{validQuantity ? exactMoney(price) : '--'}</span>
+                </span>
               </div>
               {available > 0n && (
                 <div className="flex items-center justify-between gap-2 typography-meta">

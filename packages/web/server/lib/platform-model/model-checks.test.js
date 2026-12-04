@@ -149,7 +149,7 @@ it('keeps reads free and checks models only after a same-origin action from the 
     await request(app).post(route).set('Origin', 'https://fixture.test').send({ ...input, accountId: 'other-account' }).expect(403);
     await request(app).post(route).set('Origin', 'https://fixture.test').send({ ...input, action: 'activate' }).expect(400);
     await request(app).post(route).set('Origin', 'https://fixture.test').send({ ...input, model: 'arbitrary' }).expect(400);
-    await request(app).post('/api/model-configuration/bootstrap/issue-key').send({}).expect(501);
+    await request(app).post('/api/model-configuration/bootstrap/issue-key').send({}).expect(404);
     const started = await request(app).post(route).set('Origin', 'https://fixture.test').send(input).expect(200);
     expect(started.body.activation.status).toBe('testing');
     await request(app).post(route).set('Origin', 'https://fixture.test').send(input).expect(409);

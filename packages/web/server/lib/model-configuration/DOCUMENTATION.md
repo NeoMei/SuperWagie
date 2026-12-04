@@ -4,7 +4,7 @@
 
 This module owns the purpose and recommendation catalog, reusable provider-family connections, write-only API keys, references to eligible OpenCode API keys, opt-in purpose bindings, protocol probes and server-side resolution. OpenCode owns Agent/auxiliary model selection and its OAuth and credentials; those native purposes are catalog entries, never duplicate bindings here. Consumer modules own feature availability, payloads and application of a resolved model. Existing consumers retain their legacy configuration until explicitly bound.
 
-Web, Electron, hosted mobile and Capacitor mobile use the authenticated active server. Electron starts this backend in process. VS Code without this backend responds with an explicit unsupported route; it retains native OpenCode model settings. No browser stores keys or a snapshot of a resolved credential.
+Web, Electron, hosted mobile and Capacitor mobile use the authenticated active server. Electron starts this backend in process. VS Code without this backend responds with an explicit unsupported route; it retains native OpenCode model settings. No browser stores keys or a snapshot of a resolved credential. Manual model-configuration and quick-setup HTTP routes have been removed; only the authenticated `GET/POST /api/model-configuration/bootstrap/account-key` route and internal server-side resolution remain active.
 
 ## Invariants
 

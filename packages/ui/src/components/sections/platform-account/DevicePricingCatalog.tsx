@@ -4,6 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { SettingsChipGroup, SETTINGS_HELPER_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
 import {
+  deviceCreditPackPriceMinor,
   deviceDiscountPercent,
   deviceMoney,
   deviceMoneyCompact,
@@ -472,12 +473,26 @@ export function DevicePricingCatalog({
             )}
           </div>
 
-          <div className={`grid grid-cols-1 gap-3 ${catalog.creditPacks.length === 1 ? '' : '@lg:grid-cols-2 @3xl:grid-cols-3'}`}>
+          <div
+            className={`grid grid-cols-1 gap-3 ${
+              catalog.creditPacks.length === 1
+                ? ''
+                : catalog.creditPacks.length === 2 || catalog.creditPacks.length === 4
+                  ? '@lg:grid-cols-2 @3xl:grid-cols-4'
+                  : '@lg:grid-cols-2 @3xl:grid-cols-3'
+            }`}
+          >
             {catalog.creditPacks.map(card => {
               const eligible = canBuyPack(card);
               const creditsCount = (card.rule.packCredits ?? 0).toLocaleString(locale);
               const validity = packValidityLabel(card);
               const singleWide = catalog.creditPacks.length === 1;
+              const hasMemberDiscount = card.rule.memberPriceMinor != null && card.rule.memberPriceMinor < card.rule.priceMinor;
+              const memberDiscountActive = Boolean(activeMembership) && hasMemberDiscount;
+              const effectivePriceMinor = deviceCreditPackPriceMinor(card.rule, Boolean(activeMembership));
+              const memberSavingsPct = hasMemberDiscount
+                ? deviceDiscountPercent(card.rule.priceMinor, card.rule.memberPriceMinor)
+                : 0;
 
               return (
                 <article
@@ -499,6 +514,11 @@ export function DevicePricingCatalog({
                           {validity}
                         </span>
                       )}
+                      {memberDiscountActive && memberSavingsPct > 0 && (
+                        <span className="rounded-md bg-[color-mix(in_srgb,var(--status-success,var(--chart-2))_14%,transparent)] px-1.5 py-0.5 typography-micro font-medium text-[var(--status-success,var(--chart-2))]">
+                          {t('platformAccount.deviceMemberPackDiscountBadge', { percent: memberSavingsPct })}
+                        </span>
+                      )}
                     </div>
                     <p className="inline-flex items-center gap-1 typography-meta font-medium text-[var(--primary-text,var(--primary))] tabular-nums">
                       <Icon name="flashlight" className="size-3.5 shrink-0" />
@@ -507,12 +527,24 @@ export function DevicePricingCatalog({
                     {card.display.description && (
                       <p className={SETTINGS_HELPER_CLASS}>{card.display.description}</p>
                     )}
+                    {hasMemberDiscount && !activeMembership && (
+                      <p className="typography-micro font-medium text-[var(--primary-text,var(--primary))] tabular-nums">
+                        {t('platformAccount.deviceMemberPackHint', { price: compactMoney(card.rule.memberPriceMinor!) })}
+                      </p>
+                    )}
                   </div>
 
                   <div className={`flex items-center gap-3 ${singleWide ? 'shrink-0' : 'justify-between border-t border-border/50 pt-3'}`}>
-                    <span className="text-xl font-bold leading-none tabular-nums" dir="auto">
-                      {compactMoney(card.rule.priceMinor)}
-                    </span>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-xl font-bold leading-none tabular-nums" dir="auto">
+                        {compactMoney(effectivePriceMinor)}
+                      </span>
+                      {memberDiscountActive && (
+                        <span className="typography-micro text-muted-foreground/70 line-through tabular-nums">
+                          {compactMoney(card.rule.priceMinor)}
+                        </span>
+                      )}
+                    </div>
                     <Button
                       type="button"
                       size="sm"

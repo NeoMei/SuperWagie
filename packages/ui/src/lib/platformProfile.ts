@@ -4,7 +4,7 @@ import { PlatformAccountError, requestPlatformAccount, notifyPlatformAccountStat
 import { captureRuntimeInstance, getRuntimeKey } from './runtime-switch';
 
 const profileSchema = z.object({
-  id: z.string(), username: z.string(), displayName: z.string(), email: z.string(), avatarAvailable: z.boolean(), version: z.string(),
+  id: z.string(), username: z.string(), displayName: z.string(), email: z.string(), phone: z.string().optional(), avatarAvailable: z.boolean(), version: z.string(),
 });
 export type PlatformProfile = z.infer<typeof profileSchema>;
 
