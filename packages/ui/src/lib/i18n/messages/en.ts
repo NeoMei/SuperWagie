@@ -92,7 +92,7 @@ const baseDict = {
   'settings.extensions.capability.instructions.detail': 'Its service can add text to the instructions of your sessions.',
   'settings.extensions.capability.instructions': 'Add to what agents read',
   'contextPanel.plugin.blockLoadFailed': 'This block failed to load.',
-  'terminalView.actions.tryAgain': 'حاول مرة أخرى',
+  'terminalView.actions.tryAgain': 'Try again',
   'chat.sharedPage.turnedOff': 'Your organization\'s policy turns shared pages off.',
   'chat.sharedPage.status.waiting': 'Waiting for your answer',
   'chat.sharedPage.status.readOnly': 'Read only',

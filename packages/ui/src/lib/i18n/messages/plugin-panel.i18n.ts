@@ -44,7 +44,7 @@ export const pluginPanelI18n = {
     'chat.chatInput.toast.guestUnavailableHere': 'This extension is not available here. Open it on SuperWagie web or desktop.',
   },
   'zh-CN': {
-    'contextPanel.plugin.linkDialog.description': 'The extension is showing the identifier or link you clicked.',
+    'contextPanel.plugin.linkDialog.description': '扩展正在显示你点击的标识符或链接。',
     'chat.workStatus.sections.extensionBadge': '扩展',
     'chat.chatInput.toast.guestHasNoPanel': '此扩展无需面板即可运行。',
     'header.mainSurface.backToChat': '返回聊天',
@@ -53,7 +53,7 @@ export const pluginPanelI18n = {
     'contextRail.surface.plugin.description': '已安装的面板',
     'contextPanel.plugin.loadFailed': '无法加载此面板。',
     'contextPanel.plugin.actionFailed': '{name}：{action}失败。',
-    'contextPanel.plugin.actionRunning': '{action}：仍在进行…',
+    'contextPanel.plugin.actionRunning': '{action}：仍在处理…',
     'contextPanel.plugin.toast.copy': '复制',
     'contextPanel.plugin.toast.copied': '已复制',
     'contextPanel.plugin.toast.ok': '确定',
