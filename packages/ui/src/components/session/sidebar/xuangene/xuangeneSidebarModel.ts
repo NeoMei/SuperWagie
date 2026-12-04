@@ -264,10 +264,12 @@ export const newArrivals = (seen: ReadonlySet<string>, tasks: XgSidebarTask[]): 
 
 /**
  * Only a waiting task can be picked up, and only when the panel has a
- * directory to open on: a pending row has none of its own.
+ * directory to open on: a pending row has none of its own. A later round is the
+ * background's, even when its directory is gone; the panel owns that repair.
  */
 export const xuangeneTaskClaimable = (
   groupId: XgSidebarGroupId,
   directory: string | null,
   effectiveDirectory: string | undefined,
-): boolean => groupId === 'pending' && Boolean(directory || effectiveDirectory);
+  attempt: number | null,
+): boolean => groupId === 'pending' && (attempt === null || attempt <= 1) && Boolean(directory || effectiveDirectory);

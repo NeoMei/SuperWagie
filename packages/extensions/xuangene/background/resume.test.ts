@@ -210,11 +210,11 @@ describe('createAutoResume', () => {
     expect(run.calls.claim).toEqual(['tsk_1', 'tsk_1']);
   });
 
-  test('claim 的其他失败也是每个列表一次', async () => {
+  test('claim 返回 failed：下一轮照常重试，不永久放弃', async () => {
     const run = harness({ claim: async (taskId) => { run.calls.claim.push(taskId); return { kind: 'failed' }; } });
     await run.auto.runOnce();
     await run.auto.runOnce();
-    expect(run.calls.claim).toEqual(['tsk_1']);
+    expect(run.calls.claim).toEqual(['tsk_1', 'tsk_1']);
   });
 
   test('第一个候选被丢掉后，下一次 tick 处理第二个', async () => {

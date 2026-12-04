@@ -182,6 +182,14 @@ const messages = {
   'tasks.attempt': { 'zh-CN': '第 {count} 轮', en: 'Round {count}' },
   'tasks.resumedRound': { 'zh-CN': '第 {count} 轮 · 已续跑', en: 'Round {count} · resumed' },
   'tasks.reworkReason': { 'zh-CN': '打回原因：{reason}', en: 'Rework reason: {reason}' },
+  'tasks.reworkNoSession': {
+    'zh-CN': '上一轮没有留下可以继续的会话',
+    en: 'The previous round left no session to continue.',
+  },
+  'tasks.reworkDirectoryGone': {
+    'zh-CN': '上一轮的工作目录不可用',
+    en: 'The work directory from the previous round is unusable.',
+  },
   'tasks.viewRun': { 'zh-CN': '查看运行 ↗', en: 'View run ↗' },
   'tasks.stale': { 'zh-CN': '可能已失联', en: 'Possibly disconnected' },
   'tasks.platformOnline': { 'zh-CN': '平台在线', en: 'Platform online' },

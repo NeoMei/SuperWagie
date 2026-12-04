@@ -30,7 +30,7 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -125,7 +125,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         } else if (path === '/tasks') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
             daemon: { status: 'online' },
-            pending: [pendingTask(null)],
+            pending: options.pending ?? [pendingTask(null)],
             claimed: [], running: options.running ?? [], completed: options.tasks ?? [],
           } }) });
         } else if (path.startsWith('/task/show')) {
@@ -443,6 +443,66 @@ describe('handoff directory picker', () => {
 
     expect(panel.document.body.textContent).toContain('第 3 轮 · 已续跑');
     expect(panel.document.body.textContent).not.toContain('已自动');
+  });
+
+  const reworkPending = (overrides: { attempt?: number | null; resumeSessionId?: string | null } = {}) => ({
+    ...pendingTask(T5),
+    issueTitle: '返工任务',
+    attempt: 2,
+    resumeSessionId: 'ses_prev',
+    reworkReason: '标题不对',
+    ...overrides,
+  });
+
+  test('返工等待后台接手：没有「接手」，只显示轮次与原因', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], pending: [reworkPending()], directoryKind: 'directory',
+    });
+    for (let index = 0; index < 12; index++) await tick();
+
+    expect(panel.document.body.textContent).toContain('第 2 轮');
+    expect(panel.document.body.textContent).toContain('打回原因：标题不对');
+    expect(panel.document.body.textContent).not.toContain('接手');
+    expect(panel.requests).toContain('/fs/stat');
+  });
+
+  test('返工目录不可用：给「换目录重试」和警告，点开接手对话框', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], pending: [reworkPending()], directoryKind: 'missing',
+    });
+    for (let index = 0; index < 12; index++) await tick();
+
+    expect(panel.document.body.textContent).not.toContain('接手');
+    expect(panel.document.body.textContent).toContain('上一轮的工作目录不可用');
+    const retry = [...panel.document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === '换目录重试');
+    if (!retry) throw new Error('Missing retry button');
+    retry.click();
+    for (let index = 0; index < 10; index++) await tick();
+    expect(panel.document.querySelector('.dlg')).not.toBeNull();
+  });
+
+  test('返工没有上一轮会话：给「接手」并说明，不探测目录', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], pending: [reworkPending({ resumeSessionId: null })],
+    });
+    for (let index = 0; index < 12; index++) await tick();
+
+    expect(panel.document.body.textContent).toContain('接手');
+    expect(panel.document.body.textContent).toContain('上一轮没有留下可以继续的会话');
+    expect(panel.requests).not.toContain('/fs/stat');
+  });
+
+  test('第一轮待办仍是「接手」，一行目录都不探', async () => {
+    for (const attempt of [1, null]) {
+      const panel = await mountPanel({
+        state: 'ready', projects: [], pending: [reworkPending({ attempt })],
+      });
+      for (let index = 0; index < 12; index++) await tick();
+
+      expect(panel.document.body.textContent).toContain('接手');
+      expect(panel.requests).not.toContain('/fs/stat');
+    }
   });
 });
 

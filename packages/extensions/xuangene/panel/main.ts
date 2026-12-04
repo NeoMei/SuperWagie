@@ -9,7 +9,7 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  directoryCandidates, groupByDirectory, normalizeDirectory, normalizeTaskList, runningRows,
+  directoryCandidates, groupByDirectory, normalizeDirectory, normalizeTaskList, pendingWork, runningRows,
   shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
@@ -253,6 +253,8 @@ let submitting = false;
 const TASKS_TTL_MS = 5_000;
 let lastTasks = 0;
 let tasksInflight = false;
+/** Pending rows already checked for a rework round: taskId → directory usable. */
+const pendingDirectories = new Map<string, boolean>();
 /** Last `/tasks` failure code, null when the last read worked. */
 let tasksCode: string | null = null;
 /** Tasks whose device-stored failure has been looked up in this panel session. */
@@ -316,6 +318,7 @@ const loadTasks = async (): Promise<void> => {
     tasksCode = null;
     const view = normalizeTaskList(taskData(payload));
     taskState.list = view;
+    await probePendingDirectories(view.pending);
     hydrateFailures(view);
     // Back in pending means somebody else's now; our old reason is stale.
     for (const taskId of failuresToClear(view.pending, failuresById)) void handoffEffects.clearFailure(taskId);
@@ -325,6 +328,27 @@ const loadTasks = async (): Promise<void> => {
     tasksInflight = false;
     render();
   }
+};
+
+/**
+ * Only a later round with its earlier session can be the background's own; ask
+ * the service about that row's directory so the row knows whether a person is
+ * still needed. Every other pending row asks nothing.
+ */
+const probePendingDirectories = async (pending: TaskItem[]): Promise<void> => {
+  const rework = pending.filter((task) => (
+    task.attempt !== null && task.attempt > 1
+    && Boolean(task.resumeSessionId) && Boolean(task.directory?.trim())
+  ));
+  const current = new Set(rework.map((task) => task.taskId));
+  for (const taskId of [...pendingDirectories.keys()]) {
+    if (!current.has(taskId)) pendingDirectories.delete(taskId);
+  }
+  await Promise.all(rework.map(async (task) => {
+    const usable = await probeDirectory(task.directory ?? '');
+    if (usable === null) pendingDirectories.delete(task.taskId);
+    else pendingDirectories.set(task.taskId, usable);
+  }));
 };
 
 /** A handoff just changed a row; do not wait out the task TTL for it. */
@@ -739,6 +763,8 @@ const taskRow = (
   info: string | null = null,
   /** A tag before the title; the round a reworked task is on. */
   leading: string | null = null,
+  /** The pending row's take action says something else on a rework round. */
+  actionLabel: MessageKey | null = null,
 ): HTMLElement => {
   const row = el('div', 'it');
   const top = el('div', 't');
@@ -758,7 +784,7 @@ const taskRow = (
   for (const action of actions) {
     const handler = handlers[action];
     if (!handler) continue;
-    acts.append(button(t(ACTION_LABEL[action]), PRIMARY_ACTIONS.has(action) ? 'pri' : '', () => handler(task, task.sessionId ?? failure?.sessionId ?? null)));
+    acts.append(button(t(action === 'take' && actionLabel ? actionLabel : ACTION_LABEL[action]), PRIMARY_ACTIONS.has(action) ? 'pri' : '', () => handler(task, task.sessionId ?? failure?.sessionId ?? null)));
   }
   if (link) {
     const node = el('button', 'link', link.label);
@@ -823,6 +849,7 @@ const tasksView = (
   view: TaskBuckets,
   failures: ReadonlyMap<string, TaskFailure>,
   preparing: ReadonlySet<string>,
+  directories: ReadonlyMap<string, boolean>,
   handlers: TaskHandlers,
 ): HTMLElement => {
   const wrap = el('div');
@@ -858,17 +885,19 @@ const tasksView = (
         ? t('tasks.attempt', { count: task.attempt })
         : null;
       const reason = task.reworkReason ? t('tasks.reworkReason', { reason: task.reworkReason }) : null;
+      const work = pendingWork(task, directories.get(task.taskId) ?? null);
       wrap.append(taskRow(
         task,
         [],
         meta || null,
-        null,
+        work.note ? t(work.note) : null,
         failures.get(task.taskId) ?? null,
-        ['take'],
+        work.actions,
         handlers,
         null,
         reason,
         round,
+        work.label,
       ));
     }
   }
@@ -933,15 +962,19 @@ const postJson = async (path: string, body: JsonRow): Promise<JsonRow> => {
 };
 
 /** The service owns the filesystem check: the panel has no file grant. */
-const directoryUsable = async (path: string): Promise<boolean> => {
+const probeDirectory = async (path: string): Promise<boolean | null> => {
   if (!path.trim()) return false;
   try {
     const reply = await postJson('/fs/stat', { path });
     return jsonText(reply.kind) === 'directory';
   } catch {
-    return false;
+    // The request failing says nothing about the directory; callers must not
+    // turn that into a repair button.
+    return null;
   }
 };
+
+const directoryUsable = async (path: string): Promise<boolean> => (await probeDirectory(path)) === true;
 
 const handoffEffects = {
   claim: async (taskId: string) => {
@@ -1517,7 +1550,7 @@ const render = (): void => {
     panel.append(serviceCard(status));
     const problem = tasksProblem();
     if (problem) panel.append(el('div', 'error', problem));
-    if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, taskHandlers));
+    if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, pendingDirectories, taskHandlers));
     if (confirmingStop) panel.append(el('div', 'hint', t('card.stopWarning')));
   }
 

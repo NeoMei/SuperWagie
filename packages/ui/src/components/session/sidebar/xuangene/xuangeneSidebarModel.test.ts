@@ -236,11 +236,16 @@ describe('arrival diff', () => {
 describe('xuangeneTaskClaimable', () => {
   test('only a waiting task that can reach a directory is claimable', () => {
     // A pending row has no directory of its own; the open project stands in.
-    expect(xuangeneTaskClaimable('pending', null, '/repo')).toBe(true);
-    expect(xuangeneTaskClaimable('pending', '/repo', undefined)).toBe(true);
+    expect(xuangeneTaskClaimable('pending', null, '/repo', null)).toBe(true);
+    expect(xuangeneTaskClaimable('pending', '/repo', undefined, 1)).toBe(true);
     // No project open and nothing to fall back to: the button would do nothing.
-    expect(xuangeneTaskClaimable('pending', null, undefined)).toBe(false);
-    expect(xuangeneTaskClaimable('running', '/repo', '/repo')).toBe(false);
-    expect(xuangeneTaskClaimable('completed', '/repo', '/repo')).toBe(false);
+    expect(xuangeneTaskClaimable('pending', null, undefined, null)).toBe(false);
+    expect(xuangeneTaskClaimable('running', '/repo', '/repo', 1)).toBe(false);
+    expect(xuangeneTaskClaimable('completed', '/repo', '/repo', 1)).toBe(false);
+  });
+
+  test('a rework round is claimed by the background, never by a person', () => {
+    expect(xuangeneTaskClaimable('pending', null, '/repo', 2)).toBe(false);
+    expect(xuangeneTaskClaimable('pending', '/repo', undefined, 3)).toBe(false);
   });
 });
