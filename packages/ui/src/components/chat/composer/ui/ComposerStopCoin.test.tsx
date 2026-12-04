@@ -6,7 +6,7 @@ import type { Root } from 'react-dom/client';
 const browser = new Window({ url: 'http://localhost/' });
 const globals = new Map<string, PropertyDescriptor | undefined>();
 for (const [name, value] of Object.entries({
-    window: browser, document: browser.document, navigator: browser.navigator,
+    window: browser, Event: browser.Event, CustomEvent: browser.CustomEvent, document: browser.document, navigator: browser.navigator,
     HTMLElement: browser.HTMLElement, Element: browser.Element, Node: browser.Node,
     localStorage: browser.localStorage, IS_REACT_ACT_ENVIRONMENT: true,
 })) {

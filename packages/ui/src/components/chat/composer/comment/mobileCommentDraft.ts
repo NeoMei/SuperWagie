@@ -77,6 +77,8 @@ export interface MobileCommentDraftController {
     subscribe(listener: () => void): () => void;
     /** The mounted composer publishes its target, including pending BTW drafts. */
     setScope(scope: MobileCommentScope | null): void;
+    /** The scope the composer last published, or null outside a chat. */
+    getScope(): MobileCommentScope | null;
     /** Capture the composer's target and open a comment for the selection. */
     open(quote: MobileCommentQuote): boolean;
     /**
@@ -154,6 +156,7 @@ export function createMobileCommentDraftController(): MobileCommentDraftControll
                 listeners.delete(listener);
             };
         },
+        getScope: () => scope,
         setScope(nextScope) {
             scope = nextScope;
             if (state.status === 'open' && (!scope || !isSameMobileCommentScope(state.scope, scope))) {

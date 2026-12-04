@@ -25,6 +25,8 @@ interface SettingsPageLayoutProps {
   headerEnd?: React.ReactNode;
   /** Show persistence feedback for instant-save settings. */
   showSaveStatus?: boolean;
+  /** The sidebar names this section: the title stays for screen readers only. */
+  namedBySidebar?: boolean;
   /**
    * Commit-on-blur for autosaving pages: fires for every focus leaving the
    * page content, so a text field does not need its own handler.
@@ -52,6 +54,7 @@ export const SettingsPageLayout: React.FC<SettingsPageLayoutProps> = ({
   description,
   headerEnd,
   showSaveStatus = false,
+  namedBySidebar = false,
   onBlurCapture,
 }) => {
   const scrollbarTopClearance = React.useContext(SettingsScrollbarTopClearanceContext);
@@ -84,7 +87,9 @@ export const SettingsPageLayout: React.FC<SettingsPageLayoutProps> = ({
           <div className="mb-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 pb-6">
             <div className="min-w-0 flex-1 basis-64 space-y-1">
               {title != null ? (
-                isPlainTitle ? (
+                namedBySidebar ? (
+                  <h1 data-settings-page-heading tabIndex={-1} className="sr-only">{title}</h1>
+                ) : isPlainTitle ? (
                   hasTitleChrome ? (
                     <div className="flex min-w-0 items-center gap-2">
                       {titleLeading}

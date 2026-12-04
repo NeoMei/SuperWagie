@@ -1,6 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 
-import { buildMessageLink, findSessionLinks, isSessionDeepLink, parseSessionLink } from './sessionLinks';
+import { bareSessionId, buildMessageLink, findSessionLinks, isSessionDeepLink, parseSessionLink } from './sessionLinks';
+
+describe('bareSessionId', () => {
+    test('reads an id alone, with whitespace around it', () => {
+        expect(bareSessionId('ses_a1-B')).toBe('ses_a1-B');
+        expect(bareSessionId('  ses_a\r\n')).toBe('ses_a');
+    });
+
+    test('refuses anything more than the id', () => {
+        for (const text of ['', 'ses_', '/ses_a', 'see ses_a', 'ses_a ses_b', '`ses_a`', `ses_${'a'.repeat(125)}`, 'lingxi://session/ses_a', 'openchamber://session/ses_a']) {
+            expect(bareSessionId(text)).toBeNull();
+        }
+    });
+});
 
 describe('buildMessageLink', () => {
     test('builds the native deep link', () => {
@@ -42,7 +55,6 @@ describe('parseSessionLink', () => {
     });
 
     test('ignores other routes and malformed IDs', () => {
-        expect(parseSessionLink('openchamber://session/ses_a', [])).toBeNull();
         expect(parseSessionLink('lingxi://connect?v=2&p=x', [])).toBeNull();
         expect(parseSessionLink('lingxi://session/ses_a/extra', [])).toBeNull();
         expect(parseSessionLink('lingxi://session/ses_a?message=bad%22', [])).toBeNull();

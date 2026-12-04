@@ -4,7 +4,7 @@ import { Window } from 'happy-dom';
 
 const browser = new Window({ url: 'http://knowledge.test' });
 const previous = new Map<string, PropertyDescriptor | undefined>();
-for (const [key, value] of Object.entries({ window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, Element: browser.Element, Node: browser.Node, Event: browser.Event, localStorage: browser.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) {
+for (const [key, value] of Object.entries({ window: browser, CustomEvent: browser.CustomEvent, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, Element: browser.Element, Node: browser.Node, Event: browser.Event, localStorage: browser.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) {
   previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
   Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
 }

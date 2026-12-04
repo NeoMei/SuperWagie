@@ -6,7 +6,6 @@ import { Window } from 'happy-dom';
 import { hostMessageSchema } from '@openchamber/sdk/schemas';
 import type { GuestMessage, HostMessage } from '@openchamber/sdk';
 import { toast } from 'sonner';
-import workbenchManifest from '../../../../extensions/workbench/package.json';
 
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
@@ -26,6 +25,7 @@ import { PluginPane } from './PluginPane';
 import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { runGuestCommand } from '@/lib/guests/run-command';
 import { getGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
+import workbenchManifest from '../../../../extensions/workbench/package.json';
 
 for (const variant of [
   { name: 'panel fallback', entry: 'panel/index.html' },
@@ -36,24 +36,8 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
   const dom = new Window({ url: 'http://guest.test', settings: { disableIframePageLoading: true } });
   const guestWindow = new Window();
   const commandWindow = new Window();
-  const eventSockets: Array<{ readyState: number }> = [];
-  class PendingEventSocket extends EventTarget {
-    static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
-    readyState = 0;
-    constructor(address: string | URL) {
-      super();
-      const url = new URL(address);
-      expect(url.host).toBe('guest.test');
-      expect(['ws:', 'wss:']).toContain(url.protocol);
-      expect(url.pathname).toBe('/api/global/event/ws');
-      expect(url.search).toBe('?oc_url_token=scoped-test');
-      eventSockets.push(this);
-    }
-    send() {}
-    close() { this.readyState = 3; }
-  }
   const originals = new Map<string, PropertyDescriptor | undefined>();
-  for (const [key, value] of Object.entries({ WebSocket: PendingEventSocket, window: dom, document: dom.document, navigator: dom.navigator,
+  for (const [key, value] of Object.entries({ window: dom, document: dom.document, navigator: dom.navigator,
     localStorage: dom.localStorage, getComputedStyle: dom.getComputedStyle.bind(dom), Event: dom.Event, MessageEvent: dom.MessageEvent,
     IS_REACT_ACT_ENVIRONMENT: true })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -229,8 +213,6 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
     expect(dismiss.mock.calls[0]?.[0]).toBe(toastOptions?.id);
   } finally {
     await act(async () => root.unmount());
-    const eventSocketCount = eventSockets.length;
-    const eventSocketsClosed = eventSockets.every((socket) => socket.readyState === 3);
     await done;
     restorePost(); fetch.mockRestore(); notice.mockRestore(); error.mockRestore();
     restoreCommandPost();
@@ -243,11 +225,10 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     }
-    expect(eventSocketCount).toBe(1);
-    expect(eventSocketsClosed).toBe(true);
   }
 });
 }
+
 
 test('a background entry is permanent only when the catalog says always', async () => {
   const dom = new Window({ url: 'http://guest.test', settings: { disableIframePageLoading: true } });

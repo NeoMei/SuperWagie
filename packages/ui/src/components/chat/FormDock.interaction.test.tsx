@@ -97,7 +97,7 @@ describe('the question dock interaction', () => {
     beforeEach(async () => {
         win = new Window({ url: 'http://localhost' });
         const globals = {
-            window: win, document: win.document, navigator: win.navigator, localStorage: win.localStorage,
+            window: win, Event: win.Event, CustomEvent: win.CustomEvent, document: win.document, navigator: win.navigator, localStorage: win.localStorage,
             customElements: win.customElements, Node: win.Node, NodeList: win.NodeList,
             Element: win.Element, HTMLElement: win.HTMLElement, SVGElement: win.SVGElement,
             MutationObserver: win.MutationObserver, ResizeObserver: win.ResizeObserver,

@@ -7,7 +7,7 @@ import type { KnowledgeLibraryStatus } from '@/lib/knowledgeLibrary';
 const browser = new Window({ url: 'http://localhost/' });
 const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
 for (const [name, value] of Object.entries({
-  window: browser, document: browser.document, navigator: browser.navigator,
+  window: browser, CustomEvent: browser.CustomEvent, document: browser.document, navigator: browser.navigator,
   HTMLElement: browser.HTMLElement, Element: browser.Element, Node: browser.Node, Event: browser.Event,
   MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver,
   localStorage: browser.localStorage, sessionStorage: browser.sessionStorage,

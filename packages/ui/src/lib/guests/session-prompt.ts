@@ -12,7 +12,7 @@ const isDataRow = (value: JsonValue | undefined): value is { [key: string]: Json
 export type SessionPromptSession = {
   id: string;
   directory: string;
-  model?: { providerID: string; id: string; variant?: string } | null;
+  model?: { providerID: string; id: string; variant?: string | null } | null;
   agent?: string | null;
   metadata?: Record<string, JsonValue>;
 };
@@ -23,7 +23,7 @@ export type SessionPromptSend = {
   providerID: string;
   modelID: string;
   agent?: string;
-  variant?: string;
+  variant?: string | null;
   runtimeKey: string;
   text: string;
 };

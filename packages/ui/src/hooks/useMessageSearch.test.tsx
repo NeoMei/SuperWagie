@@ -8,7 +8,7 @@ type Options = Parameters<typeof SearchHook>[0];
 type Pending = { url: URL; signal?: AbortSignal | null; resolve: (response: Response) => void; reject: (error: Error) => void };
 const browser = new Window({ url: 'http://localhost' });
 const originals = new Map<string, PropertyDescriptor | undefined>();
-for (const [name, value] of Object.entries({ window: browser, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) {
+for (const [name, value] of Object.entries({ window: browser, Event: browser.Event, CustomEvent: browser.CustomEvent, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) {
   originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
   Object.defineProperty(globalThis, name, { value, configurable: true });
 }

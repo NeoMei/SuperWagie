@@ -4,7 +4,7 @@ import type { IntegrationOauthConnectOutput } from '@opencode/client';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
-  window: browser, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage,
+  window: browser, CustomEvent: browser.CustomEvent, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage,
   Node: browser.Node, Element: browser.Element, HTMLElement: browser.HTMLElement,
   Event: browser.Event, MutationObserver: browser.MutationObserver,
   getComputedStyle: browser.getComputedStyle.bind(browser), IS_REACT_ACT_ENVIRONMENT: true,

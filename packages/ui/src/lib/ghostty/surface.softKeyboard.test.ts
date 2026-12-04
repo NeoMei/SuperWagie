@@ -39,6 +39,8 @@ async function createSurface(userAgent: string, sized = false) {
   });
   Object.assign(globalThis, {
     window: happyWindow,
+    Event: happyWindow.Event,
+    CustomEvent: happyWindow.CustomEvent,
     document: happyWindow.document,
     navigator: happyWindow.navigator,
     ResizeObserver: happyWindow.ResizeObserver,

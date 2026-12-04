@@ -5,13 +5,8 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useGuestsStore } from './store';
 
-/** An inline SVG the host built itself (a provider's icon path) needs no fetch. */
 const INLINE_SVG_PREFIX = 'data:image/svg+xml,';
 
-/**
- * Load with current runtime credentials, not an expiring token embedded in a
- * CSS URL. An inline `data:image/svg+xml` source is answered as it is.
- */
 export const useGuestIconSource = (src: string): string | undefined => {
   const inline = src.startsWith(INLINE_SVG_PREFIX);
   const [runtimeKey, setRuntimeKey] = React.useState(getRuntimeKey);
@@ -24,8 +19,9 @@ export const useGuestIconSource = (src: string): string | undefined => {
   }, [src]);
   const guestId = assetPath?.split('/')[3];
   const version = useGuestsStore((state) => state.guests.find((guest) => guest.id === guestId)?.version);
+  const revision = useGuestsStore((state) => state.guests.find((guest) => guest.id === guestId)?.revision);
   const relay = getActiveRelayTunnel();
-  const key = JSON.stringify([runtimeKey, assetPath, version]);
+  const key = JSON.stringify([runtimeKey, assetPath, version, revision]);
   React.useEffect(() => subscribeRuntimeEndpointChanged((detail) => setRuntimeKey(detail.runtimeKey)), []);
 
   React.useEffect(() => {

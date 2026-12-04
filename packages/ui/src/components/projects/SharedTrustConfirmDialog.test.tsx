@@ -53,6 +53,8 @@ beforeEach(() => {
   );
   Object.assign(globalThis, {
     window: testWindow,
+    Event: testWindow.Event,
+    CustomEvent: testWindow.CustomEvent,
     document: testWindow.document,
     navigator: testWindow.navigator,
     HTMLElement: testWindow.HTMLElement,

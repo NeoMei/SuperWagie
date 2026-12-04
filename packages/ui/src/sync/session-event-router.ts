@@ -12,14 +12,86 @@ import { streamPerfCount, streamPerfMark } from "@/stores/utils/streamDebug"
 import { stripSessionDiffSnapshots } from "./sanitize"
 import { shouldSkipStaleSessionEvent } from "./session-event-freshness"
 
-const pendingGlobalSessionUpdates = new Map<string, { runtimeKey: string; session: Session }>()
+/**
+ * Upstream holds back a running session's spend and recency for a moment: the global list is not
+ * republished on every patch, and readers that show it lay the held-back update over the record
+ * (lib/guests/workspace.ts). The session's next structural change, or its settling, publishes it.
+ */
+export type DeferredGlobalSessionUpdate = {
+  runtimeKey: string
+  base: Session
+  updated: number | undefined
+  cost: Session["cost"]
+  tokens: Session["tokens"]
+}
+
+type PendingGlobalSessionUpdate = { runtimeKey: string; base: Session; session: Session }
+
+const sameSpend = (left: Pick<Session, "cost" | "tokens">, right: Pick<Session, "cost" | "tokens">): boolean => (
+  left.cost === right.cost && (left.tokens === right.tokens || JSON.stringify(left.tokens ?? null) === JSON.stringify(right.tokens ?? null))
+)
+
+export const withDeferredGlobalUpdate = (current: Session, deferred: DeferredGlobalSessionUpdate | undefined): Session => {
+  if (!deferred) return current
+  const spendStillOurs = current === deferred.base || sameSpend(current, deferred.base)
+  const applySpend = spendStillOurs && !sameSpend(current, deferred)
+  const updated = deferred.updated !== undefined && deferred.updated > (current.time?.updated ?? 0) ? deferred.updated : null
+  if (!applySpend && updated === null) return current
+  const next: Session = { ...current }
+  if (applySpend) {
+    next.cost = deferred.cost
+    next.tokens = deferred.tokens
+  }
+  if (updated !== null) next.time = { ...current.time, updated }
+  return next
+}
+
+const deferredUpdateOf = (update: PendingGlobalSessionUpdate): DeferredGlobalSessionUpdate => ({
+  runtimeKey: update.runtimeKey,
+  base: update.base,
+  updated: update.session.time?.updated,
+  cost: update.session.cost,
+  tokens: update.session.tokens,
+})
+
+const pendingGlobalSessionUpdates = new Map<string, PendingGlobalSessionUpdate>()
+
+const deferredListeners = new Set<() => void>()
+let deferredSnapshot: ReadonlyMap<string, DeferredGlobalSessionUpdate> | null = new Map()
+
+const noteDeferredChange = (): void => {
+  deferredSnapshot = null
+  for (const listener of deferredListeners) listener()
+}
+
+export const readDeferredGlobalUpdates = (): ReadonlyMap<string, DeferredGlobalSessionUpdate> => {
+  if (deferredSnapshot) return deferredSnapshot
+  const runtimeKey = getRuntimeKey()
+  const next = new Map<string, DeferredGlobalSessionUpdate>()
+  for (const [sessionId, update] of pendingGlobalSessionUpdates) {
+    if (update.runtimeKey === runtimeKey) next.set(sessionId, deferredUpdateOf(update))
+  }
+  deferredSnapshot = next
+  return next
+}
+
+export const subscribeDeferredGlobalUpdates = (listener: () => void): (() => void) => {
+  deferredListeners.add(listener)
+  return () => { deferredListeners.delete(listener) }
+}
+
+const dropPendingGlobalSessionUpdate = (sessionId: string): void => {
+  if (pendingGlobalSessionUpdates.delete(sessionId)) noteDeferredChange()
+}
 
 const clearPendingGlobalSessionUpdates = (): void => {
   pendingGlobalSessionUpdates.clear()
+  noteDeferredChange()
 }
 
-const scheduleGlobalSessionUpdate = (session: Session): void => {
-  pendingGlobalSessionUpdates.set(session.id, { runtimeKey: getRuntimeKey(), session })
+const scheduleGlobalSessionUpdate = (base: Session, session: Session): void => {
+  pendingGlobalSessionUpdates.set(session.id, { runtimeKey: getRuntimeKey(), base, session })
+  noteDeferredChange()
   streamPerfCount("ui.global_sessions.event_update_deferred")
 }
 
@@ -77,15 +149,17 @@ export const applySessionEventsToGlobalSessions = (payloads: readonly SyncEvent[
     if (payload.type === "session.idle" || payload.type === "session.error") {
       const { sessionID } = payload.properties
       const update = pendingGlobalSessionUpdates.get(sessionID)
-      pendingGlobalSessionUpdates.delete(sessionID)
+      dropPendingGlobalSessionUpdate(sessionID)
       if (!update || update.runtimeKey !== runtimeKey) continue
       const currentSession = overlay.get(sessionID) ?? null
+      if (!currentSession) continue
+      const session = withDeferredGlobalUpdate(currentSession, deferredUpdateOf(update))
       if (
-        !currentSession
-        || shouldSkipStaleSessionEvent(currentSession, update.session)
-        || !isGlobalSessionRecencyOnlyUpdate(currentSession, update.session)
+        session === currentSession
+        || shouldSkipStaleSessionEvent(currentSession, session)
+        || !isGlobalSessionRecencyOnlyUpdate(currentSession, session)
       ) continue
-      appendUpsert(update.session)
+      appendUpsert(session)
       flushedRecency = true
       continue
     }
@@ -103,12 +177,14 @@ export const applySessionEventsToGlobalSessions = (payloads: readonly SyncEvent[
       // Nothing to patch: the global list has never seen this session, and a
       // partial patch cannot stand in for the record it is missing.
       if (!currentSession) continue
-      const session = stripSessionDiffSnapshots(applyPatch(currentSession, patch))
+      const pending = pendingGlobalSessionUpdates.get(sessionID)
+      const base = withDeferredGlobalUpdate(currentSession, pending?.runtimeKey === runtimeKey ? deferredUpdateOf(pending) : undefined)
+      const session = stripSessionDiffSnapshots(applyPatch(base, patch))
       if (shouldSkipStaleSessionEvent(currentSession, session)) continue
       if (isGlobalSessionRecencyOnlyUpdate(currentSession, session)) {
-        scheduleGlobalSessionUpdate(session)
+        scheduleGlobalSessionUpdate(currentSession, session)
       } else {
-        pendingGlobalSessionUpdates.delete(sessionID)
+        dropPendingGlobalSessionUpdate(sessionID)
         appendUpsert(session)
         streamPerfCount("ui.global_sessions.event_update_immediate")
       }
@@ -117,7 +193,7 @@ export const applySessionEventsToGlobalSessions = (payloads: readonly SyncEvent[
 
     if (payload.type === "session.deleted") {
       const { sessionID } = payload.properties
-      pendingGlobalSessionUpdates.delete(sessionID)
+      dropPendingGlobalSessionUpdate(sessionID)
       overlay.delete(sessionID)
       mutations.push({ type: "remove", sessionId: sessionID })
     }
@@ -132,3 +208,4 @@ export const applySessionEventsToGlobalSessions = (payloads: readonly SyncEvent[
 export const applySessionEventToGlobalSessions = (payload: SyncEvent): void => {
   applySessionEventsToGlobalSessions([payload])
 }
+

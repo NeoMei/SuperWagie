@@ -19,18 +19,27 @@ export function useOnDemandComponent<Props extends object>(
   load: () => Promise<React.ComponentType<Props>>,
   onFailure: () => void,
 ): React.ComponentType<Props> | null {
-  const [component, setComponent] = React.useState<React.ComponentType<Props> | null>(null);
+  return useOnDemandValue(needed, load, onFailure);
+}
+
+/** The same, for any value a code-split module exports, not only a component. */
+export function useOnDemandValue<T extends NonNullable<unknown>>(
+  needed: boolean,
+  load: () => Promise<T>,
+  onFailure: () => void,
+): T | null {
+  const [value, setValue] = React.useState<T | null>(null);
   const onFailureRef = React.useRef(onFailure);
   onFailureRef.current = onFailure;
 
   React.useEffect(() => {
-    if (!needed || component) {
+    if (!needed || value) {
       return;
     }
     let cancelled = false;
     importWithChunkRecovery(load).then(
       (loaded) => {
-        if (!cancelled) setComponent(() => loaded);
+        if (!cancelled) setValue(() => loaded);
       },
       (error) => {
         console.error('[on-demand] failed to load component', error);
@@ -40,7 +49,7 @@ export function useOnDemandComponent<Props extends object>(
     return () => {
       cancelled = true;
     };
-  }, [component, load, needed]);
+  }, [value, load, needed]);
 
-  return component;
+  return value;
 }

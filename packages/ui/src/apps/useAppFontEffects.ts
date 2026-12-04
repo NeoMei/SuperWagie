@@ -6,7 +6,8 @@ import { loadMonoFont, loadUiFont } from '@/lib/fontLoader';
 export function useAppFontEffects() {
   const { uiFont, monoFont, customUiFont, customMonoFont } = useFontPreferences();
 
-  React.useEffect(() => {
+  // A layout effect, so a page drawn in the same commit reads the fonts it was given.
+  React.useLayoutEffect(() => {
     if (typeof document === 'undefined') {
       return;
     }

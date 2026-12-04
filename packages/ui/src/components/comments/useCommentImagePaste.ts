@@ -8,6 +8,7 @@ import {
 } from '@/components/chat/attachmentCitations';
 import { buildImagePasteInsertion, withInlineInsertionBoundaries } from '@/components/chat/composer/text';
 import { useI18n } from '@/lib/i18n';
+import type { ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { useInputStore } from '@/sync/input-store';
 
 const clipboardImages = (data: DataTransfer): File[] => {
@@ -77,7 +78,7 @@ export const useCommentImagePaste = () => {
   }, []);
 
   /** Attaches the pasted images still cited in the final comment text. */
-  const attachCitedImages = React.useCallback(async (commentText: string): Promise<void> => {
+  const attachCitedImages = React.useCallback(async (commentText: string, _target?: ChatDraftIdentity | null): Promise<void> => {
     const cited = Array.from(pendingRef.current)
       .filter(([filename]) => commentText.includes(buildAttachmentCitationText([filename])))
       .map(([, file]) => file);
@@ -96,8 +97,21 @@ export const useCommentImagePaste = () => {
     pendingFilenamesRef.current.clear();
   }, []);
 
+  /** The images pasted so far, for a comment that moves to another composer. */
+  const snapshotPastedImages = React.useCallback((): ReadonlyMap<string, File> => new Map(pendingRef.current), []);
+
+  /** Takes over the images another composer had pasted. */
+  const adoptPastedImages = React.useCallback((images: ReadonlyMap<string, File>) => {
+    for (const [filename, file] of images) {
+      pendingRef.current.set(filename, file);
+      pendingFilenamesRef.current.add(filename);
+    }
+  }, []);
+
   return {
     takePastedImages,
+    snapshotPastedImages,
+    adoptPastedImages,
     attachCitedImages,
     discardPastedImages,
     pendingFilenames: pendingFilenamesRef.current,

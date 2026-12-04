@@ -1,9 +1,9 @@
 import {
   HostRequestError,
   type GuestStorageRequest,
+  type GuestResultCardsRequest,
   type GuestStorageResult,
   type GuestStatusControl,
-  type GuestResultCardsRequest,
   type GuestWorkspaceQuery,
   type GuestWorkspaceSnapshot,
   type GuestWorkspaceSubscription,
@@ -46,8 +46,8 @@ import {
 import type { GuestFileProxyResult, GuestFileRequest } from '@/lib/guests/files';
 import type { GuestGenerateProxyResult } from '@/lib/guests/generate';
 import type { GuestOpenCommitResult } from '@/lib/guests/open-commit';
-import type { GuestOpenWalkthroughResult } from '@/lib/guests/open-walkthrough';
 import type { GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
+import type { GuestOpenWalkthroughResult } from '@/lib/guests/open-walkthrough';
 import type { GuestRequestProxyResult } from '@/lib/guests/oauth';
 
 import { isContextPanelMode, type ContextPanelMode } from '@/lib/surfaces/modes';
@@ -67,13 +67,14 @@ type HostBridgeEffects = {
   shellsUnsubscribe: (subscriptionId: string) => void;
   shellOutput: (request: GuestShellOutputRequest) => Promise<GuestShellOutputResult>;
   shellStop: (request: { shellId: string }) => Promise<GuestShellStopResult>;
-  storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
+  microphoneOpen: (sampleRate: number) => Promise<void>;
+  microphoneClose: () => void;
   setResultCards: (request: GuestResultCardsRequest) => void;
+  storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setStatusControls: (controls: GuestStatusControl[]) => void;
   openSession: (sessionId: string) => void;
   toast: (request: ToastRequest) => void;
   openUrl: (url: string) => Promise<boolean>;
-  /** Open a context panel surface; the pane owns directory and runtime support. */
   openSurface: (mode: ContextPanelMode) => GuestOpenSurfaceResult;
   /** Open another extension's full page by its guest id. */
   openPage: (pageId: string, intent?: string) => GuestOpenSurfaceResult;
@@ -119,18 +120,13 @@ type HostBridgeEffects = {
     | { ok: true; result: { status: import('@openchamber/sdk').ServiceStatus } }
     | { ok: false; code: HostRequestErrorCode; message: string }
   >;
-  /** One handler for read, write, list, and stat; the pane checks scope and grant, the server does the rest. */
   file: (request: GuestFileRequest) => Promise<GuestFileProxyResult>;
-  /** One-off Small Model text generation; the pane checks the `model` grant, the server picks and calls the model. */
   generate: (request: GenerateRequest) => Promise<GuestGenerateProxyResult>;
-  /** Rail badge for this guest; `null` clears. */
   setBadge: (count: number | null) => void;
-  /** Show a commit of the open project in the Diff view; the pane owns directory and runtime support. */
   openCommit: (sha: string) => Promise<GuestOpenCommitResult>;
   openWalkthrough: (base: string) => Promise<GuestOpenWalkthroughResult>;
-  /** Content height the guest asked for; only the Work Status section sizes its frame from it. */
   resize: (height: number) => void;
-  /** The guest answered a host `resolve` with this id. Not a request, so no `result` goes back. */
+  answerBlock: (text: string) => Promise<void>;
   resolveResult: (id: string, payload: ResolveResultPayload) => void;
   openPopover?: (request: GuestPopoverRequest) => void;
   closePopover?: (id: string, reason: 'closed' | 'escape' | undefined) => void;
@@ -313,12 +309,12 @@ export const answerGuestMessage = async (
     case 'shells-unsubscribe': effects.shellsUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
     case 'shell-output': return okResult(message.id, await effects.shellOutput(message.payload));
     case 'shell-stop': return okResult(message.id, await effects.shellStop(message.payload));
-    case 'storage': return okResult(message.id, await effects.storage(message.payload));
+    case 'microphone-open': await effects.microphoneOpen(message.payload.sampleRate); return okResult(message.id, { opened: true });
+    case 'microphone-close': effects.microphoneClose(); return okResult(message.id);
     case 'result-cards': effects.setResultCards(message.payload); return okResult(message.id);
+    case 'storage': return okResult(message.id, await effects.storage(message.payload));
     case 'status-controls': effects.setStatusControls(message.payload.controls); return okResult(message.id);
     case 'open-session': effects.openSession(message.payload.sessionId); return okResult(message.id);
-    // No answer: the pane handles these itself. File editor traffic belongs to
-    // its file channel, not to a request/result pair.
     case 'hello':
     case 'action-result':
     case 'file-snapshot-result':
@@ -337,6 +333,11 @@ export const answerGuestMessage = async (
       const opened = await effects.openUrl(message.payload.url);
       return opened ? okResult(message.id) : errorResult(message.id, 'Could not open URL.');
     }
+    case 'block-answer':
+      return effects.answerBlock(message.payload.text).then(
+        () => okResult(message.id),
+        (error: Error) => errorResult(message.id, error.message, 'HOST_REJECTED'),
+      );
     case 'open-surface': {
       if (!isContextPanelMode(message.payload.surfaceId)) {
         return errorResult(message.id, 'Unknown surface.');

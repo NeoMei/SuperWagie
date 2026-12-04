@@ -13,6 +13,8 @@ interface MobileOverlayPanelProps {
   onClose: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  /** Whether the sheet scrolls its content; a caller that scrolls its own content turns it off. */
+  scrollContent?: boolean;
   className?: string;
   contentMaxHeightClassName?: string;
   renderHeader?: (closeButton: React.ReactNode) => React.ReactNode;
@@ -40,6 +42,7 @@ export const MobileOverlayPanel: React.FC<MobileOverlayPanelProps> = ({
   onClose,
   children,
   footer,
+  scrollContent = true,
   className,
   contentMaxHeightClassName,
   renderHeader,
@@ -186,7 +189,7 @@ export const MobileOverlayPanel: React.FC<MobileOverlayPanelProps> = ({
             </div>
           );
         })()}
-        <ScrollableOverlay
+        {scrollContent ? <ScrollableOverlay
           useScrollShadow
           disableHorizontal
           // Contain the scroll inside the panel: without this, iOS chains the
@@ -197,7 +200,11 @@ export const MobileOverlayPanel: React.FC<MobileOverlayPanelProps> = ({
           className="px-2 py-2 pwa-overlay-scroll"
         >
           {children}
-        </ScrollableOverlay>
+        </ScrollableOverlay> : (
+          <div className={cn('flex min-h-0 flex-1 flex-col px-2 pt-2', footer ? 'pb-2' : 'pb-4', contentMaxHeight)}>
+            {children}
+          </div>
+        )}
         {footer ? (
           <div className="shrink-0 border-t border-border/40 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
             {footer}

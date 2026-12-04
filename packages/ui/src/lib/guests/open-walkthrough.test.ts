@@ -1,219 +1,263 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
-import { createWebGitAPI } from '../../../../web/src/api/git';
-import type { GitAPI, SourceControlBindingRead } from '@/lib/api/types';
-import { markWorktreeBootstrapPending, clearWorktreeBootstrapState } from '@/lib/worktrees/worktreeBootstrap';
-import { captureRuntimeInstance, getRuntimeKey, getRuntimeApiBaseUrl, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import type { GitAPI, GitBranch, GitStatus } from '@/lib/api/types';
+import type { SourceControlBindingRead } from '@/lib/source-control/types';
+import { clearWorktreeBootstrapState, markWorktreeBootstrapPending } from '@/lib/worktrees/worktreeBootstrap';
 import { useGitBaseBranchStore } from '@/stores/useGitBaseBranchStore';
 import { useGitStore } from '@/stores/useGitStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
-
-import { openGuestWalkthrough, readWalkthroughRepository, supportsGuestWalkthrough, type WalkthroughRepository } from './open-walkthrough';
+import { openGuestWalkthrough, readWalkthroughRepository, type WalkthroughRepository } from './open-walkthrough';
 
 const repository: WalkthroughRepository = {
   directory: '/repo',
   autoSelected: false,
-  branch: 'topic',
-  branches: ['topic', 'main', 'remotes/origin/main', 'remotes/origin/topic', 'remotes/other/main'],
-  remoteNames: new Set(['origin', 'other']),
+  branch: 'feature',
+  branches: ['feature', 'develop', 'main', 'remotes/origin/main', 'remotes/origin/feature', 'remotes/upstream/main'],
+  remoteNames: new Set(['origin', 'upstream']),
   primaryRemote: 'origin',
 };
-const open = (base: string, overrides: Partial<Parameters<typeof openGuestWalkthrough>[0]> = {}) => openGuestWalkthrough({
-  base, directory: '/repo', supported: true, ownsScope: () => true, readRepository: async () => repository, ...overrides,
-});
-const targetAt = (directory = '/repo') => useWalkthroughStore.getState().getRequestedTarget(directory);
-const tabsAt = (directory = '/repo') => useUIStore.getState().contextPanelByDirectory[directory]?.tabs;
-const binding: SourceControlBindingRead = {
-  status: 'missing', revision: 0, binding: null,
-  repository: { repositoryId: 'walkthrough-test', configRevision: 'fixture', bare: false, remotes: [] },
+
+const reader = (answer: WalkthroughRepository | null | Error, reads: string[] = []) => async (directory: string) => {
+  reads.push(directory);
+  if (answer instanceof Error) throw answer;
+  return answer;
 };
-const sourceControl = { repositoryBinding: async () => binding };
-const gitStatus = (current: string) => ({ current, tracking: null, ahead: 0, behind: 0, files: [], isClean: true });
 
-afterEach(() => {
-  useGitBaseBranchStore.setState({ overrides: {} });
-  useGitStore.setState({ nestedRepoSelection: new Map() });
-  useWalkthroughStore.setState({ requestedTargets: {} });
-  useUIStore.setState({ contextPanelByDirectory: {} });
+const open = (base: string, readRepository: Parameters<typeof openGuestWalkthrough>[0]['readRepository'] = reader(repository)) =>
+  openGuestWalkthrough({ base, directory: '/repo', readRepository, supported: true });
+
+const chosenBase = (directory = '/repo') => useGitBaseBranchStore.getState().getOverride(directory, 'feature');
+const requested = (directory = '/repo') => useWalkthroughStore.getState().getRequestedTarget(directory);
+const walkthroughTabs = (directory: string) => (useUIStore.getState().contextPanelByDirectory[directory]?.tabs ?? [])
+  .filter((tab) => tab.mode === 'walkthrough');
+
+const status = (current: string): GitStatus => ({ current, tracking: null, ahead: 0, behind: 0, files: [], isClean: true });
+const fullStatus = (current: string): GitStatus => ({ ...status(current), diffStats: { staged: {}, working: {} } });
+const branchList = (all: string[]): GitBranch => ({ all, current: all[0] ?? '', branches: {} });
+const bindingRead: SourceControlBindingRead = {
+  status: 'missing', revision: 0, binding: null, repository: { repositoryId: 'repo', configRevision: 'config', bare: false, remotes: [] },
+};
+const sourceControl = { repositoryBinding: async () => bindingRead };
+const fakeGit = (answers: { repositories: Record<string, boolean>; status: Record<string, GitStatus | Error>; branches: Record<string, string[]> }) => ({
+  checkIsGitRepository: async (directory: string) => answers.repositories[directory] ?? false,
+  getGitStatus: async (directory: string) => {
+    const answer = answers.status[directory];
+    if (!answer || answer instanceof Error) throw answer ?? new Error('no status');
+    return answer;
+  },
+  getGitBranches: async (directory: string) => branchList(answers.branches[directory] ?? []),
+}) as GitAPI;
+
+describe('openGuestWalkthrough', () => {
+  afterEach(() => {
+    useGitBaseBranchStore.setState({ overrides: {} });
+    for (const directory of ['/repo', '/repo/sub']) useWalkthroughStore.getState().clearRequestedTarget(directory);
+    useGitStore.setState({ directories: new Map(), nestedRepoSelection: new Map(), autoNestedRepoSelections: new Set(), nestedReposByRoot: new Map() });
+  });
+
+  test('chooses the base the way the picker does and opens This branch against it', async () => {
+    expect(await open('develop')).toEqual({ ok: true });
+    expect(chosenBase()).toBe('refs/heads/develop');
+    expect(requested()).toEqual({ source: { kind: 'branch', baseRef: 'refs/heads/develop', headRef: 'feature' } });
+    expect(walkthroughTabs('/repo').some((tab) => tab.targetDirectory === null)).toBe(true);
+  });
+
+  test('qualifies a bare name the way the view does, so the view compares with exactly that ref', async () => {
+    expect(await open('main')).toEqual({ ok: true });
+    expect(chosenBase()).toBe('origin/main');
+    expect(requested()?.source).toEqual({ kind: 'branch', baseRef: 'origin/main', headRef: 'feature' });
+  });
+
+  test('a base the view would skip fails and keeps the previous choice and scope', async () => {
+    await open('develop');
+    for (const base of ['nope', 'feature', 'origin/feature', 'upstream/main']) {
+      expect(await open(base)).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+    }
+    expect(chosenBase()).toBe('refs/heads/develop');
+    expect(requested()?.source).toEqual({ kind: 'branch', baseRef: 'refs/heads/develop', headRef: 'feature' });
+  });
+
+  test('a remote ref the bound remote lacks fails even when a local branch has the same name', async () => {
+    const localOnly = reader({ ...repository, branches: ['feature', 'develop', 'main', 'remotes/origin/feature'] });
+    await open('develop', localOnly);
+    for (const base of ['origin/main', 'refs/remotes/origin/main', 'remotes/origin/main']) {
+      expect(await open(base, localOnly)).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+    }
+    expect(chosenBase()).toBe('refs/heads/develop');
+    expect(requested()?.source).toEqual({ kind: 'branch', baseRef: 'refs/heads/develop', headRef: 'feature' });
+    expect(await open('main', localOnly)).toEqual({ ok: true });
+    expect(chosenBase()).toBe('refs/heads/main');
+  });
+
+  test('without a bound remote an explicit remote ref fails instead of matching a local branch named like it', async () => {
+    const unbound = reader({ ...repository, branches: ['feature', 'origin/main'], remoteNames: new Set(), primaryRemote: null });
+    expect(await open('refs/remotes/origin/main', unbound)).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+    expect(chosenBase()).toBeNull();
+    expect(await open('origin/main', unbound)).toEqual({ ok: true });
+    expect(chosenBase()).toBe('refs/heads/origin/main');
+  });
+
+  test('an explicit remote ref resolves only to that remote ref, never to another one named like it', async () => {
+    const doubled = reader({ ...repository, branches: ['feature', 'origin/main', 'remotes/origin/main', 'remotes/origin/origin/main'] });
+    expect(await open('refs/remotes/origin/main', doubled)).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+    expect(chosenBase()).toBeNull();
+  });
+
+  test('a repository selection changed during the read keeps the user\'s choice and fails', async () => {
+    for (const autoSelected of [false, true]) {
+      useGitStore.setState({ nestedRepoSelection: new Map(), autoNestedRepoSelections: new Set() });
+      const switching = async () => {
+        useGitStore.getState().selectNestedRepo('/repo', '/repo/other');
+        return { ...repository, directory: '/repo/sub', autoSelected };
+      };
+      expect(await open('develop', switching)).toMatchObject({ ok: false, code: 'HOST_UNAVAILABLE' });
+      expect(useGitStore.getState().nestedRepoSelection.get('/repo')).toBe('/repo/other');
+      expect(chosenBase('/repo/sub')).toBeNull();
+      expect(requested('/repo/sub')).toBeUndefined();
+    }
+  });
+
+  test('a nested repository gets the base and the target, while the tab opens under the panel folder', async () => {
+    expect(await open('develop', reader({ ...repository, directory: '/repo/sub' }))).toEqual({ ok: true });
+    expect(chosenBase('/repo/sub')).toBe('refs/heads/develop');
+    expect(requested('/repo/sub')?.source).toEqual({ kind: 'branch', baseRef: 'refs/heads/develop', headRef: 'feature' });
+    expect(chosenBase()).toBeNull();
+    expect(requested()).toBeUndefined();
+    expect(walkthroughTabs('/repo').some((tab) => tab.targetDirectory === null)).toBe(true);
+    expect(useGitStore.getState().nestedRepoSelection.get('/repo')).toBeUndefined();
+  });
+
+  test('the repository the view would auto-select becomes that guess only once the call succeeds', async () => {
+    const guessed = reader({ ...repository, directory: '/repo/sub', autoSelected: true });
+    expect(await open('nope', guessed)).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+    expect(useGitStore.getState().nestedRepoSelection.get('/repo')).toBeUndefined();
+    expect(await open('develop', guessed)).toEqual({ ok: true });
+    expect(useGitStore.getState().nestedRepoSelection.get('/repo')).toBe('/repo/sub');
+    expect(useGitStore.getState().autoNestedRepoSelections.has('/repo')).toBe(true);
+  });
+
+  test('refuses before reading where it cannot open, and says why when the repository cannot answer', async () => {
+    const reads: string[] = [];
+    const read = reader(repository, reads);
+    expect(await openGuestWalkthrough({ base: 'main', directory: '/repo', readRepository: read, supported: false })).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
+    expect(await openGuestWalkthrough({ base: 'main', directory: null, readRepository: read, supported: true })).toMatchObject({ ok: false, code: 'NO_DIRECTORY' });
+    expect(await open('main', null)).toMatchObject({ ok: false, code: 'HOST_UNAVAILABLE' });
+    expect(reads).toEqual([]);
+    expect(await open('main', reader(new Error('offline')))).toMatchObject({ ok: false, code: 'HOST_UNAVAILABLE' });
+    expect(await open('main', reader(null))).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+    expect(await open('main', reader({ ...repository, branch: null }))).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+    expect(chosenBase()).toBeNull();
+    expect(requested()).toBeUndefined();
+  });
 });
 
-describe('guest walkthrough', () => {
-  test('resolves a branch in the actual repository and opens a scoped walkthrough target', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'walkthrough-refs-'));
-    const git = (...args: string[]) => execFileSync(
-      'git', ['-C', directory, '-c', `core.hooksPath=${join(directory, 'unused-hooks')}`, ...args], { encoding: 'utf8' },
-    ).trim();
-    try {
-      git('init', '-q', '-b', 'main');
-      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'fixture');
-      git('switch', '-qc', 'topic');
-      git('branch', 'release/2026');
-      git('tag', 'release-tag');
-      const gitApi: GitAPI = {
-        ...createWebGitAPI(),
-        checkIsGitRepository: async (scope) => {
-          expect(scope).toBe(directory);
-          return git('rev-parse', '--is-inside-work-tree') === 'true';
-        },
-        getGitStatus: async (scope, options) => {
-          expect(scope).toBe(directory);
-          expect(options).toEqual({ fresh: true });
-          return gitStatus(git('branch', '--show-current'));
-        },
-        getGitBranches: async (scope, options) => {
-          expect(scope).toBe(directory);
-          expect(options).toEqual({ remote: 'local' });
-          return {
-            all: git('for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n'),
-            current: git('branch', '--show-current'),
-            branches: {},
-          };
-        },
-      };
-      const readRepository = (scope: string, isCurrent: () => boolean) =>
-        readWalkthroughRepository(gitApi, sourceControl, scope, isCurrent);
-      expect(await open('release-tag', { directory, readRepository })).toMatchObject({ code: 'NOT_FOUND' });
-      expect(tabsAt(directory)).toBeUndefined();
-      expect(await open('release/2026', { directory, readRepository })).toEqual({ ok: true });
-      expect(targetAt(directory)?.source).toEqual({ kind: 'branch', baseRef: 'refs/heads/release/2026', headRef: 'topic' });
-      expect(tabsAt(directory)?.map((tab) => tab.mode)).toContain('walkthrough');
-      git('branch', '-D', 'release/2026');
-      expect(await open('release/2026', { directory, readRepository })).toMatchObject({ code: 'NOT_FOUND' });
-      git('switch', '-q', '--detach');
-      expect(await open('main', { directory, readRepository })).toMatchObject({ code: 'NOT_FOUND' });
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+describe('readWalkthroughRepository', () => {
+  afterEach(() => {
+    useGitStore.setState({ directories: new Map(), nestedRepoSelection: new Map(), autoNestedRepoSelections: new Set(), nestedReposByRoot: new Map() });
   });
 
-  test('uses the bound remote and preserves the chosen base when a request is refused', async () => {
-    expect(await open('main')).toEqual({ ok: true });
-    expect(targetAt()?.source).toEqual({ kind: 'branch', baseRef: 'origin/main', headRef: 'topic' });
-    for (const base of ['topic', 'refs/remotes/origin/topic', 'other/main', 'refs/remotes/origin/missing', 'HEAD~1']) {
-      expect(await open(base)).toMatchObject({ code: 'NOT_FOUND' });
-    }
-    const localOnly = { ...repository, branches: ['topic', 'main'] };
-    expect(await open('refs/remotes/origin/main', { readRepository: async () => localOnly })).toMatchObject({ code: 'NOT_FOUND' });
-    expect(useGitBaseBranchStore.getState().getOverride('/repo', 'topic')).toBe('origin/main');
-    expect(await open('refs/heads/main')).toEqual({ ok: true });
-    expect(targetAt()?.source).toEqual({ kind: 'branch', baseRef: 'refs/heads/main', headRef: 'topic' });
-  });
-
-  test('refuses an explicit remote ref if the picker would reinterpret its name', async () => {
-    const readRepository = async () => ({
-      ...repository, branches: [...repository.branches, 'origin/main', 'remotes/origin/origin/main'],
+  test('reads the repository the view shows: the selected nested one, else the root', async () => {
+    const git = fakeGit({
+      repositories: { '/repo': true, '/repo/sub': true },
+      status: { '/repo': status('main'), '/repo/sub': status('feature') },
+      branches: { '/repo': ['main'], '/repo/sub': ['feature', 'develop'] },
     });
-    expect(await open('refs/remotes/origin/main', { readRepository })).toMatchObject({ code: 'NOT_FOUND' });
-    expect(targetAt()).toBeUndefined();
+    expect(await readWalkthroughRepository(git, sourceControl, '/repo')).toMatchObject({ directory: '/repo', autoSelected: false, branch: 'main' });
+    useGitStore.getState().selectNestedRepo('/repo', '/repo/sub');
+    expect(await readWalkthroughRepository(git, sourceControl, '/repo'))
+      .toMatchObject({ directory: '/repo/sub', autoSelected: false, branch: 'feature', branches: ['feature', 'develop'] });
   });
 
-  test('rejects unsupported and missing hosts before reading Git', async () => {
-    let reads = 0;
-    const readRepository = async () => { reads += 1; return repository; };
-    expect(await open('main', { supported: false, readRepository })).toMatchObject({ code: 'UNSUPPORTED' });
-    expect(await open('main', { directory: null, readRepository })).toMatchObject({ code: 'NO_DIRECTORY' });
-    expect(await open('main', { readRepository: null })).toMatchObject({ code: 'HOST_UNAVAILABLE' });
-    expect(reads).toBe(0);
+  test('under a folder that is no repository it reads the repository the view would auto-select', async () => {
+    useGitStore.setState({ nestedReposByRoot: new Map([['/work', ['/work/.tools', '/work/app']]]) });
+    const git = fakeGit({ repositories: { '/work/app': true }, status: { '/work/app': status('feature') }, branches: { '/work/app': ['feature', 'main'] } });
+    expect(await readWalkthroughRepository(git, sourceControl, '/work')).toMatchObject({ directory: '/work/app', autoSelected: true, branch: 'feature' });
+    useGitStore.setState({ nestedReposByRoot: new Map([['/work', null]]) });
+    await expect(readWalkthroughRepository(git, sourceControl, '/work')).rejects.toThrow();
   });
 
-  test('recognizes the unsupported Mini Chat, VS Code, hosted-mobile and Capacitor surfaces', () => {
-    const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    const setWindow = (value: {
-      __OPENCHAMBER_SURFACE__: 'desktop' | 'mobile';
-      __VSCODE_CONFIG__?: { panelType: 'chat' };
-      Capacitor?: { isNativePlatform: () => boolean };
-    }) => {
-      Object.defineProperty(globalThis, 'window', { configurable: true, value: {
-        location: new URL('https://walkthrough.example.test/'), ...value,
-      } });
+  test('a status read already in flight without throwOnError cannot answer for the reader', async () => {
+    await readWalkthroughRepository(fakeGit({ repositories: { '/repo': true }, status: { '/repo': status('old') }, branches: { '/repo': ['old', 'main'] } }), sourceControl, '/repo');
+    let rejectOwner: (error: Error) => void = () => {};
+    let ownerAsked: () => void = () => {};
+    const ownerAsking = new Promise<void>((resolve) => { ownerAsked = resolve; });
+    let calls = 0;
+    const failing = {
+      ...fakeGit({ repositories: { '/repo': true }, status: {}, branches: { '/repo': ['new', 'main'] } }),
+      getGitStatus: () => {
+        calls += 1;
+        if (calls > 1) return Promise.reject(new Error('offline'));
+        ownerAsked();
+        return new Promise<GitStatus>((_resolve, reject) => { rejectOwner = reject; });
+      },
     };
-    try {
-      setWindow({ __OPENCHAMBER_SURFACE__: 'desktop' });
-      expect(supportsGuestWalkthrough(false)).toBe(true);
-      expect(supportsGuestWalkthrough(true)).toBe(false);
-      setWindow({ __OPENCHAMBER_SURFACE__: 'desktop', __VSCODE_CONFIG__: { panelType: 'chat' } });
-      expect(supportsGuestWalkthrough(false)).toBe(false);
-      setWindow({ __OPENCHAMBER_SURFACE__: 'mobile' });
-      expect(supportsGuestWalkthrough(false)).toBe(false);
-      setWindow({ __OPENCHAMBER_SURFACE__: 'desktop', Capacitor: { isNativePlatform: () => true } });
-      expect(supportsGuestWalkthrough(false)).toBe(false);
-    } finally {
-      if (original) Object.defineProperty(globalThis, 'window', original);
-      else Reflect.deleteProperty(globalThis, 'window');
-    }
+    const owner = useGitStore.getState().fetchStatus('/repo', failing, { silent: true });
+    await ownerAsking;
+    const settled = readWalkthroughRepository(failing, sourceControl, '/repo').then(() => 'resolved', () => 'rejected');
+    rejectOwner(new Error('offline'));
+    await owner;
+    expect(await settled).toBe('rejected');
+    expect(useGitStore.getState().directories.get('/repo')?.status?.current).toBe('old');
   });
 
-  test('refuses if fresh status and the branch list observe different checkouts', async () => {
-    const gitApi: GitAPI = {
-      ...createWebGitAPI(),
-      checkIsGitRepository: async () => true,
-      getGitStatus: async () => gitStatus('topic'),
-      getGitBranches: async () => ({ all: ['main', 'topic'], current: 'main', branches: {} }),
-    };
-    const readRepository = (scope: string, isCurrent: () => boolean) =>
-      readWalkthroughRepository(gitApi, sourceControl, scope, isCurrent);
-    expect(await open('main', { readRepository })).toMatchObject({ code: 'HOST_UNAVAILABLE' });
-    expect(tabsAt()).toBeUndefined();
+  test('a status read that fails is a failure, not the cached branch, and the cache stays', async () => {
+    await readWalkthroughRepository(fakeGit({ repositories: { '/repo': true }, status: { '/repo': status('old') }, branches: { '/repo': ['old', 'main'] } }), sourceControl, '/repo');
+    const cached = useGitStore.getState().directories.get('/repo');
+    if (cached) useGitStore.setState({ directories: new Map([['/repo', { ...cached, lastStatusFetch: 0, lastBranchesFetch: 0 }]]) });
+    const failing = fakeGit({ repositories: { '/repo': true }, status: { '/repo': new Error('offline') }, branches: { '/repo': ['new', 'main'] } });
+    await expect(readWalkthroughRepository(failing, sourceControl, '/repo')).rejects.toThrow('offline');
+    expect(useGitStore.getState().directories.get('/repo')?.status?.current).toBe('old');
   });
 
-  test('declines a pending worktree before using any Git API', async () => {
-    const gitApi: GitAPI = { ...createWebGitAPI(), checkIsGitRepository: async () => { throw new Error('unexpected Git read'); } };
-    let reads = 0;
-    const readRepository = (scope: string, isCurrent: () => boolean) =>
-      readWalkthroughRepository({
-        ...gitApi, checkIsGitRepository: async () => { reads += 1; return true; },
-      }, sourceControl, scope, isCurrent);
+  test('a worktree still being created is unavailable, never its cached branch', async () => {
+    await readWalkthroughRepository(fakeGit({ repositories: { '/repo': true }, status: { '/repo': status('old') }, branches: { '/repo': ['old', 'main'] } }), sourceControl, '/repo');
+    const reads: string[] = [];
+    const git = fakeGit({ repositories: { '/repo': true }, status: { '/repo': status('new') }, branches: { '/repo': ['new', 'main'] } });
     markWorktreeBootstrapPending('/repo');
     try {
-      expect(await open('main', { readRepository })).toMatchObject({ code: 'HOST_UNAVAILABLE' });
-      expect(reads).toBe(0);
+      await expect(readWalkthroughRepository({ ...git, getGitStatus: async (directory: string) => { reads.push(directory); return status('new'); } }, sourceControl, '/repo'))
+        .rejects.toThrow();
     } finally {
       clearWorktreeBootstrapState('/repo');
     }
+    expect(reads).toEqual([]);
+    expect(useGitStore.getState().directories.get('/repo')?.status?.current).toBe('old');
   });
 
-  test('does not open a walkthrough after the frame scope has changed', async () => {
-    let active = true;
-    const readRepository = async () => { active = false; return repository; };
-    expect(await open('main', { ownsScope: () => active, readRepository })).toMatchObject({ code: 'HOST_UNAVAILABLE' });
-    expect(targetAt()).toBeUndefined();
-    expect(tabsAt()).toBeUndefined();
-  });
-
-  test('retains changes to nested selection even if the original selection is restored', async () => {
-    useGitStore.setState({ nestedRepoSelection: new Map([['/repo', '/repo/nested']]) });
-    const readRepository = async () => {
-      useGitStore.setState({ nestedRepoSelection: new Map([['/repo', '/repo/other']]) });
-      useGitStore.setState({ nestedRepoSelection: new Map([['/repo', '/repo/nested']]) });
-      return { ...repository, directory: '/repo/nested' };
+  test('a forced read the store drops for a newer one does not leave the reader on the cached branch', async () => {
+    await readWalkthroughRepository(fakeGit({ repositories: { '/repo': true }, status: { '/repo': fullStatus('old') }, branches: { '/repo': ['old', 'main'] } }), sourceControl, '/repo');
+    let answerReader: (value: GitStatus) => void = () => {};
+    let readerAsked: () => void = () => {};
+    const readerAsking = new Promise<void>((resolve) => { readerAsked = resolve; });
+    const answers: Array<() => Promise<GitStatus>> = [
+      () => {
+        readerAsked();
+        return new Promise<GitStatus>((resolve) => { answerReader = resolve; });
+      },
+      async () => fullStatus('old'),
+      async () => fullStatus('new'),
+    ];
+    const git = {
+      ...fakeGit({ repositories: { '/repo': true }, status: {}, branches: { '/repo': ['new', 'old', 'main'] } }),
+      getGitStatus: () => (answers.shift() ?? (async () => { throw new Error('unexpected read'); }))(),
     };
-    expect(await open('main', { readRepository })).toMatchObject({ code: 'HOST_UNAVAILABLE' });
-    expect(targetAt('/repo/nested')).toBeUndefined();
+    const reading = readWalkthroughRepository(git, sourceControl, '/repo');
+    await readerAsking;
+    await useGitStore.getState().fetchStatus('/repo', git, { force: true, silent: true });
+    answerReader(fullStatus('new'));
+    expect(await reading).toMatchObject({ directory: '/repo', branch: 'new' });
+    expect(useGitStore.getState().directories.get('/repo')?.status?.current).toBe('old');
   });
 
-  test('rejects a runtime round trip even when the original runtime key returns', async () => {
-    const original = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
-    const initial = captureRuntimeInstance();
-    const readRepository = async () => {
-      switchRuntimeEndpoint({ apiBaseUrl: 'http://walkthrough-fixture.invalid', runtimeKey: 'walkthrough-fixture' });
-      switchRuntimeEndpoint(original);
-      expect(initial()).toBe(false);
-      return repository;
-    };
-    expect(await open('main', { readRepository })).toMatchObject({ code: 'HOST_UNAVAILABLE' });
-    expect(targetAt()).toBeUndefined();
+  test('a failed binding read is a failure, not a repository without remotes', async () => {
+    const git = fakeGit({ repositories: { '/unbound': true }, status: { '/unbound': status('feature') }, branches: { '/unbound': ['feature', 'main'] } });
+    const failing = { repositoryBinding: async () => { throw new Error('offline'); } };
+    await expect(readWalkthroughRepository(git, failing, '/unbound')).rejects.toThrow('offline');
   });
 
-  test('addresses the selected nested repository through the frame directory', async () => {
-    useGitStore.setState({ nestedRepoSelection: new Map([['/repo', '/repo/nested']]) });
-    expect(await open('main', { readRepository: async () => ({ ...repository, directory: '/repo/nested' }) })).toEqual({ ok: true });
-    expect(targetAt('/repo/nested')?.source.kind).toBe('branch');
-    expect(targetAt()).toBeUndefined();
-    expect(tabsAt()?.some((tab) => tab.mode === 'walkthrough')).toBe(true);
+  test('a detached HEAD has no branch to compare', async () => {
+    const git = fakeGit({ repositories: { '/repo': true }, status: { '/repo': status('HEAD') }, branches: { '/repo': ['main'] } });
+    expect(await readWalkthroughRepository(git, sourceControl, '/repo')).toMatchObject({ directory: '/repo', branch: null });
   });
 });

@@ -109,6 +109,8 @@ interface GitStore {
   // route, and absent when discovery has not run yet.
   nestedReposByRoot: Map<string, NestedRepoDiscovery>;
   nestedRepoSelection: Map<string, string>;
+  /** Roots whose nested repository the host selected on its own: kept for this run, not written to the cache. */
+  autoNestedRepoSelections: Set<string>;
   /**
    * Repositories whose selection was dropped because their probe reported
    * them as no longer a repository (corrupt or missing gitdir). Session-only
@@ -117,7 +119,7 @@ interface GitStore {
    */
   staleClearedSelections: Map<string, Set<string>>;
   ensureNestedRepos: (root: string, options?: { force?: boolean }) => Promise<void>;
-  selectNestedRepo: (root: string, repository: string) => void;
+  selectNestedRepo: (root: string, repository: string, options?: { persist?: boolean }) => void;
   clearNestedRepoSelection: (root: string) => void;
 
   /**
@@ -707,6 +709,7 @@ export const useGitStore = create<GitStore>()(
       activeDirectory: null,
       nestedReposByRoot: new Map(),
       nestedRepoSelection: seedNestedRepoSelection(initialGitRuntimeKey),
+      autoNestedRepoSelections: new Set(),
       staleClearedSelections: new Map(),
 
       resetForRuntimeSwitch: (runtimeKey) => {
@@ -729,6 +732,7 @@ export const useGitStore = create<GitStore>()(
           activeDirectory: null,
           nestedReposByRoot: new Map(),
           nestedRepoSelection: seedNestedRepoSelection(runtimeKey),
+          autoNestedRepoSelections: new Set(),
           staleClearedSelections: new Map(),
         });
       },
@@ -1404,20 +1408,25 @@ export const useGitStore = create<GitStore>()(
         }
       },
 
-      selectNestedRepo: (root, repository) => {
+      selectNestedRepo: (root, repository, options = {}) => {
         if (!root || !repository) return;
+        const { persist = true } = options;
         const next = new Map(get().nestedRepoSelection);
+        const nextAuto = new Set(get().autoNestedRepoSelections);
         // Picking the root itself (offered when it has no commits yet) is no
         // nested selection: the root resolves to itself without one, and
         // auto-select stays free to pick again if the root stops being a
         // repository.
         if (repository === root) {
           next.delete(root);
+          nextAuto.delete(root);
         } else {
           next.set(root, repository);
+          if (persist) nextAuto.delete(root);
+          else nextAuto.add(root);
         }
-        set({ nestedRepoSelection: next });
-        writeCachedNestedRepoSelection(getRuntimeKey(), Object.fromEntries(next));
+        set({ nestedRepoSelection: next, autoNestedRepoSelections: nextAuto });
+        if (persist) writeCachedNestedRepoSelection(getRuntimeKey(), Object.fromEntries([...next].filter(([key]) => !nextAuto.has(key))));
       },
 
       clearNestedRepoSelection: (root) => {
@@ -1426,7 +1435,9 @@ export const useGitStore = create<GitStore>()(
         if (cleared === undefined) return;
         const next = new Map(get().nestedRepoSelection);
         next.delete(root);
-        set({ nestedRepoSelection: next });
+        const nextAuto = new Set(get().autoNestedRepoSelections);
+        nextAuto.delete(root);
+        set({ nestedRepoSelection: next, autoNestedRepoSelections: nextAuto });
         // Remember the drop so auto-select does not re-pick the same path
         // before its probe can tell the difference. Only stale-probe
         // recovery clears, so every clear here is a failed selection.
@@ -1577,6 +1588,10 @@ export const useNestedRepos = (root: string | null) => {
     if (!root) return undefined;
     return state.nestedReposByRoot.get(root);
   });
+};
+
+export const useAutoNestedRepoSelection = (root: string | null) => {
+  return useGitStore((state) => (root ? state.autoNestedRepoSelections.has(root) : false));
 };
 
 export const useNestedRepoSelection = (root: string | null) => {

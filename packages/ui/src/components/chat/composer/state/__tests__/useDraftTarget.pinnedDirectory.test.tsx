@@ -15,6 +15,8 @@ describe('useDraftTarget with a pinned draft directory', () => {
     dom = new Window({ url: 'http://localhost/' });
     Object.assign(globalThis, {
       window: dom,
+      Event: dom.Event,
+      CustomEvent: dom.CustomEvent,
       document: dom.document,
       navigator: dom.navigator,
       localStorage: dom.localStorage,

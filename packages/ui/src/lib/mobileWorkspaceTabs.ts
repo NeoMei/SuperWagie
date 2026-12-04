@@ -9,7 +9,7 @@ const MOBILE_WORKSPACE_TABS = ['status', 'changes', 'files', 'terminal', 'notes'
 
 export type MobileWorkspaceTab = (typeof MOBILE_WORKSPACE_TABS)[number];
 
-const isMobileWorkspaceTab = (id: string): id is MobileWorkspaceTab =>
+export const isMobileWorkspaceTab = (id: string): id is MobileWorkspaceTab =>
   (MOBILE_WORKSPACE_TABS as readonly string[]).includes(id);
 
 /**
@@ -54,4 +54,32 @@ export const stripMobileWorkspaceTabs = (
   const shown = shownMobileWorkspaceTabs(order, hidden);
   if (shown.includes(active)) return shown;
   return orderMobileWorkspaceTabs(order).filter((id) => id === active || shown.includes(id));
+};
+
+import { isPluginContextPanelMode, type PluginContextPanelMode } from '@/lib/surfaces/modes';
+
+/** What a guest surface asks the phone app to open: a workspace tab, or Changes at one commit. */
+export type MobileWorkspaceRequest =
+  | { tab: Exclude<MobileWorkspaceTab, 'changes'> | PluginContextPanelMode | 'preview' }
+  | { tab: 'changes'; commit?: { directory: string } };
+
+type MobileWorkspaceOpener = (request: MobileWorkspaceRequest) => void | boolean;
+
+const isOpenable = (tab: MobileWorkspaceRequest['tab']): boolean => (
+  tab === 'changes' || isPluginContextPanelMode(tab) || tab === 'preview' || (MOBILE_WORKSPACE_TABS as readonly string[]).includes(tab)
+);
+
+let workspaceOpener: MobileWorkspaceOpener | null = null;
+
+export const connectMobileWorkspaceOpener = (opener: MobileWorkspaceOpener): (() => void) => {
+  workspaceOpener = opener;
+  return () => {
+    if (workspaceOpener === opener) workspaceOpener = null;
+  };
+};
+
+export const openMobileWorkspace = (request: MobileWorkspaceRequest): boolean => {
+  if (!workspaceOpener || !isOpenable(request.tab)) return false;
+  const handled = workspaceOpener(request);
+  return handled !== false;
 };

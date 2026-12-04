@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import type { CommentLocationRequest } from '@/lib/commentLocation';
+import { commentComparisonScope } from '@/lib/commentLocation';
 import { DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS, isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
 import { z } from 'zod';
 import { devtools, persist } from 'zustand/middleware';
@@ -54,6 +56,8 @@ export type { ContextPanelMode };
 
 // Remembered per-model efforts; the oldest entries drop once the list is full.
 const MAX_LAST_USED_EFFORTS = 512;
+/** The text the selection approval button sends when the user has not written one. */
+export const DEFAULT_SELECTION_APPROVAL_TEXT = 'Sounds good';
 
 // The docked column and the tree-only panel share one pixel width.
 export const clampContextEditorTreeWidth = (width: number): number =>
@@ -141,7 +145,7 @@ type ContextPanelTabDescriptor = {
   ownerSessionId?: string | null;
 };
 
-type ContextPanelDirectoryState = {
+export type ContextPanelDirectoryState = {
   // The right zone, kept top-level (see lib/workspace/zones.ts).
   isOpen: boolean;
   expanded: boolean;
@@ -1075,6 +1079,10 @@ interface UIStore {
   keepEarlierReplies: boolean;
   /** Ask questions inside the chat transcript instead of the dock. */
   questionsInChat: boolean;
+  /** The reply the selection approval button sends; empty means `DEFAULT_SELECTION_APPROVAL_TEXT`. */
+  selectionApprovalText: string;
+  /** A code comment's location, waiting for the diff surface that can show it. */
+  pendingCommentLocation: CommentLocationRequest | null;
   showDeletionDialog: boolean;
   autoDeleteEnabled: boolean;
   /** Global file-editor autosave. Default true for backward compatibility. */
@@ -1407,6 +1415,9 @@ interface UIStore {
   setShowLiveActivityPreview: (value: boolean) => void;
   setKeepEarlierReplies: (value: boolean) => void;
   setQuestionsInChat: (value: boolean) => void;
+  setSelectionApprovalText: (value: string) => void;
+  setPendingCommentLocation: (location: CommentLocationRequest | null) => void;
+  openCommentLocation: (request: CommentLocationRequest) => void;
   setShowDeletionDialog: (value: boolean) => void;
   setAutoDeleteEnabled: (value: boolean) => void;
   setMergedWorktreeCleanupEnabled: (value: boolean) => void;
@@ -1670,6 +1681,8 @@ export const useUIStore = create<UIStore>()(
         showLiveActivityPreview: true,
         keepEarlierReplies: false,
         questionsInChat: false,
+        selectionApprovalText: '',
+        pendingCommentLocation: null,
         showDeletionDialog: true,
         autoDeleteEnabled: false,
         autoSaveEnabled: true,
@@ -2864,6 +2877,19 @@ export const useUIStore = create<UIStore>()(
           set({ questionsInChat: value });
         },
 
+        setSelectionApprovalText: (value) => {
+          set({ selectionApprovalText: value });
+        },
+
+        setPendingCommentLocation: (location) => {
+          set({ pendingCommentLocation: location });
+        },
+
+        openCommentLocation: (request) => {
+          set({ pendingCommentLocation: request });
+          get().openContextDiff(request.directory, request.filePath, false, commentComparisonScope(request.origin));
+        },
+
         setShowDeletionDialog: (value) => {
           set({ showDeletionDialog: value });
         },
@@ -3505,6 +3531,12 @@ export const useUIStore = create<UIStore>()(
         },
         setAgentWorkflowToolEnabled: (value) => {
           set({ agentWorkflowToolEnabled: value });
+          // Turning the tool off closes its pages: a workflow left open could run nothing.
+          if (value) return;
+          for (const [directory, panel] of Object.entries(get().contextPanelByDirectory)) {
+            const workflowTabIds = panel.tabs.filter((tab) => tab.mode === 'workflows').map((tab) => tab.id);
+            if (workflowTabIds.length > 0) get().closeContextPanelTabs(directory, workflowTabIds);
+          }
         },
         setAgentToolsCodeMode: (value) => {
           set({ agentToolsCodeMode: value });
@@ -4006,6 +4038,7 @@ export const useUIStore = create<UIStore>()(
           showLiveActivityPreview: state.showLiveActivityPreview,
           keepEarlierReplies: state.keepEarlierReplies,
           questionsInChat: state.questionsInChat,
+          selectionApprovalText: state.selectionApprovalText,
           showDeletionDialog: state.showDeletionDialog,
           autoDeleteEnabled: state.autoDeleteEnabled,
           autoSaveEnabled: state.autoSaveEnabled,

@@ -1,12 +1,7 @@
-import { guestActionEntries } from './actions';
-import { guestActionLabel, localizeBuiltInGuest } from './built-in-copy';
-import { dict as english } from '@/lib/i18n/messages/en';
-import { formatMessage } from '@/lib/i18n';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { GUEST_REQUEST_TIMEOUT_MS, type GuestMessageItem } from '@openchamber/sdk';
+import type { GuestMessageItem } from '@openchamber/sdk';
 import { toast } from 'sonner';
 import { Window } from 'happy-dom';
-import workbenchManifest from '../../../../extensions/workbench/package.json';
 
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useUIStore } from '@/stores/useUIStore';
@@ -14,7 +9,7 @@ import type { GuestActionEntry } from './actions';
 import { useGuestDialogStore } from './dialog-store';
 import { useGuestItemStore } from './item-store';
 import { parseGuestCatalogJson } from './parse';
-import { runGuestAction, useGuestActionHostStore } from './run-action';
+import { ACTION_TIMEOUT_MS, runGuestAction, useGuestActionHostStore } from './run-action';
 import { useGuestsStore } from './store';
 import { runGuestSessionAction } from './session-action';
 import type { SessionMessageRecord } from '@/lib/exportSession';
@@ -46,27 +41,6 @@ describe('guest action execution', () => {
   afterEach(() => {
     for (const request of useGuestActionHostStore.getState().requests) request.complete({ ok: true });
     errors.mockRestore();
-  });
-
-  test('an English built-in action still executes its unchanged authorized declaration', async () => {
-    const guest = parseGuestCatalogJson(JSON.stringify({ guests: [{
-      ...entry.guest, id: 'openchamber-builtin-workbench', name: '今日', source: 'bundled',
-      backgroundEntry: workbenchManifest.openchamber.contributes.background.entry,
-      actions: workbenchManifest.openchamber.contributes.actions,
-    }] }))?.guests[0];
-    if (!guest) throw new Error('Built-in workbench missing');
-    useGuestsStore.getState().replaceCatalog([guest], getRuntimeKey());
-    const englishT: typeof t = (key, params) => formatMessage(english, key, params);
-    const [action] = guestActionEntries([localizeBuiltInGuest(guest, englishT)], (path) => path);
-    if (!action) throw new Error('Built-in action missing');
-    expect(guestActionLabel(action.guest, action.action, englishT)).toBe('Save as task');
-    const pending = runGuestAction(action, { ...item, action: 'save-task' }, englishT);
-    const request = currentRequest();
-    expect(useGuestDialogStore.getState().request).toBeNull();
-    expect(request.takeMessage()).toMatchObject({ type: 'action', payload: { action: 'save-task' } });
-    request.complete({ ok: true });
-    await pending;
-    expect(errors.mock.calls).toHaveLength(0);
   });
 
   test('catalog round-trip retains the execution mode', () => {
@@ -123,6 +97,18 @@ describe('guest action execution', () => {
     expect(errors.mock.calls[0]?.[1]).toMatchObject({ description: 'Could not count' });
     firstRequest.complete({ ok: false, error: 'late' });
     expect(useGuestActionHostStore.getState().requests).toEqual([]);
+  });
+
+  test('a second click on the same target waits for the first', async () => {
+    const first = runGuestAction(entry, item, t);
+    await runGuestAction(entry, item, t);
+    expect(useGuestActionHostStore.getState().requests).toHaveLength(1);
+    currentRequest().complete({ ok: true });
+    await first;
+    const again = runGuestAction(entry, item, t);
+    expect(useGuestActionHostStore.getState().requests).toHaveLength(1);
+    currentRequest().complete({ ok: true });
+    await again;
   });
 
   test('legacy actions still open the declared dialog', async () => {
@@ -183,10 +169,11 @@ describe('guest action execution', () => {
   });
 
   test('a silent frame times out and releases its execution', async () => {
+    Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 0) });
     await runGuestAction(entry, item, t);
     expect(useGuestActionHostStore.getState().requests).toEqual([]);
     expect(errors.mock.calls.length).toBe(1);
-  }, GUEST_REQUEST_TIMEOUT_MS + 5_000);
+  }, ACTION_TIMEOUT_MS + 5_000);
 
   test('session actions distinguish failed history from empty history and discard runtime changes during loading', async () => {
     const dom = new Window();

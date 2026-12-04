@@ -73,8 +73,10 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
   const headline = pickUsageHeadline(groups, currentProviderId);
   const headlineMetric = headline
     ? formatQuotaValueLabel(
-      headline.row.window.valueLabel,
+      headline.row.window,
       displayMode === 'remaining' ? headline.row.window.remainingPercent : headline.row.window.usedPercent,
+      t,
+      displayMode,
     )
     : null;
 
@@ -127,7 +129,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
             const displayPercent = displayMode === 'remaining'
               ? row.window.remainingPercent
               : row.window.usedPercent;
-            const metricLabel = formatQuotaValueLabel(row.window.valueLabel, displayPercent);
+            const metricLabel = formatQuotaValueLabel(row.window, displayPercent, t, displayMode);
             const resetLabel = formatQuotaResetLabel(
               row.window.resetAt,
               row.window.resetAfterFormatted ?? row.window.resetAtFormatted,

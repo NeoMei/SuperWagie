@@ -37,6 +37,13 @@ const COMMENT_INPUTS: Array<{ name: string; file: string; handler: string; guard
     guard: /isIMECompositionEvent\(event\)\) return;/,
   },
   {
+    // The comment attached to a marked quote in a message.
+    name: 'quote mark comment',
+    file: 'components/chat/message/ChatQuoteMarkPopover.tsx',
+    handler: 'onKeyDown={(event) => {',
+    guard: /isIMECompositionEvent\(event\)\) return;/,
+  },
+  {
     name: 'browser annotation input',
     file: 'lib/browser/annotationOverlay.ts',
     handler: 'var onCommentKeyDown = function (event) {',
@@ -71,7 +78,7 @@ describe('comment inputs ignore IME composition keystrokes', () => {
 
 describe('comment surfaces type into the guarded comment field', () => {
   for (const file of [
-    'components/chat/message/TextSelectionMenu.tsx',
+    'components/chat/message/SelectionCommentInput.tsx',
     'components/chat/composer/ui/ComposerContextChips.tsx',
   ]) {
     test(file, () => {

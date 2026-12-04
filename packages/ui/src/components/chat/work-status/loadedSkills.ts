@@ -29,6 +29,11 @@ export const selectLoadedSkills = (messages: readonly Message[], state: Pick<Sta
   return [...loaded.values()];
 };
 
+/** A path the skill tool named that points at a file: not the built-in marker and not a URL. */
+export const isSkillFilePath = (path: string | undefined): path is string => (
+  path !== undefined && path.length > 0 && path !== '<built-in>' && !path.includes('://')
+);
+
 export const sameLoadedSkills = (left: readonly LoadedSkill[], right: readonly LoadedSkill[]): boolean => (
   left.length === right.length && left.every((skill, index) => skill.id === right[index].id && skill.name === right[index].name)
 );

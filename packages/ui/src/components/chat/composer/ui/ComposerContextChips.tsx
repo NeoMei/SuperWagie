@@ -411,7 +411,10 @@ function ComposerContextChipsView({ draftTarget, colors, previewHost }: Composer
                     messageId: draft.fileLabel,
                     anchor: draft.anchor ?? legacyChatQuoteAnchor(draft.code),
                     comment: draft.text,
-                    updateComment: (text: string) => updateDraft(draftTarget, draft.id, { text }),
+                    updateComment: (text: string) => {
+                        updateDraft(draftTarget, draft.id, { text });
+                        return true;
+                    },
                     remove: () => removeDraft(draftTarget, draft.id),
                 }]
                 : []

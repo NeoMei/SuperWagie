@@ -1,4 +1,5 @@
 import { applySessionLiveToolEvents, resetSessionLiveTools } from './session-live-tool';
+import { applySessionLiveWorkEvents, resetSessionLiveWork } from './session-live-work';
 import { create } from 'zustand';
 import type { SyncEvent } from '@/lib/opencode/events';
 import type { Session, SessionStatus } from '@/lib/opencode/model';
@@ -56,6 +57,7 @@ useGlobalSessionStatusStore.subscribe(() => countSyncPerformance('globalStatusPu
  */
 export const replaceGlobalSessionStatusById = (statusById: Map<string, GlobalSessionStatusEntry>): void => {
   resetSessionLiveTools();
+  resetSessionLiveWork();
   const current = useGlobalSessionStatusStore.getState();
   const nextActiveSessionIds = new Set<string>();
   for (const [sessionId, entry] of statusById) {
@@ -94,6 +96,18 @@ const forEachAncestorId = (sessionId: string, visit: (ancestorId: string) => voi
     visit(current);
     current = resolveParentId(current);
   }
+};
+
+/** The session and every ancestor up to the nesting limit, nearest first. */
+export const collectSessionAndAncestorIds = (
+  sessionId: string,
+  resolveParentId: SessionParentResolver = resolveSessionParentId,
+): string[] => {
+  const ids = [sessionId];
+  forEachAncestorId(sessionId, (ancestorId) => {
+    ids.push(ancestorId);
+  }, resolveParentId);
+  return ids;
 };
 
 /** True when a subagent anywhere below the session is running. */
@@ -210,6 +224,7 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
   if (payloads.length === 0) return;
   const normalizedDirectory = normalizeDirectory(directory);
   applySessionLiveToolEvents(normalizedDirectory, payloads);
+  applySessionLiveWorkEvents(payloads);
   const state = useGlobalSessionStatusStore.getState();
   let statusById: Map<string, GlobalSessionStatusEntry> | null = null;
   let activeSessionIds: Set<string> | null = null;

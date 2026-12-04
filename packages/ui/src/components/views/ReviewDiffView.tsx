@@ -22,6 +22,8 @@ function comparisonFor(origin: DiffCommentOrigin | undefined, supportsRevisions:
   if (!origin) return null;
   if (origin.kind === 'commit') return { kind: 'commit', hash: origin.hash };
   if (origin.kind === 'branch') return { kind: 'branch', baseRef: origin.baseRef, headRef: origin.headRef };
+  // Uncommitted changes and a turn's changes have no comparison of their own to open.
+  if (origin.kind !== 'change-request') return null;
   const separator = origin.repository?.lastIndexOf('/') ?? -1;
   const sourceRepo = origin.repository && separator >= 0
     ? { owner: origin.repository.slice(0, separator), repo: origin.repository.slice(separator + 1) }

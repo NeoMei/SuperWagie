@@ -3,16 +3,15 @@ import { describe, expect, test } from 'bun:test';
 import {
   guestSessionTitle,
   guestWorktreeBranch,
-  modelVerdict,
   planLinkGuestSession,
   planPromptGuestSession,
   planStartGuestSession,
-  resolveSendSelection,
   runStartGuestSession,
-  startDirectory,
-  taskMetadata,
   type StartGuestSessionDeps,
 } from './start-session.ts';
+import { modelVerdict, resolveSendSelection, startDirectory, taskMetadata } from './start-session.ts';
+
+const fallback = { providerID: 'anthropic', modelID: 'claude', agentName: 'build', variant: 'low' };
 
 const request = {
   providerId: 'gitlab',
@@ -216,7 +215,6 @@ describe('planPromptGuestSession', () => {
   });
 });
 
-const fallback = { providerID: 'anthropic', modelID: 'claude', agentName: 'build', variant: 'low' };
 
 describe('model handoff', () => {
   test('explicit directory wins over the project and the open frame', () => {

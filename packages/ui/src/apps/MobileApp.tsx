@@ -73,8 +73,8 @@ import { MobileSourceBoard } from '@/components/sourceBoard/SourceBoardView';
 import { OverviewPage } from '@/components/overview/OverviewView';
 import { ScheduledTasksView, type ScheduledTasksLeaveReason } from '@/components/session/ScheduledTasksDialog';
 import { MobileWorkspaceDrawer } from './MobileWorkspaceDrawer';
-import { shownMobileWorkspaceTabs, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
-import { DedicatedMobileAppProvider, type MobileAppActions } from './mobileAppContext';
+import { connectMobileWorkspaceOpener, isMobileWorkspaceTab, shownMobileWorkspaceTabs, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
+import { DedicatedMobileAppProvider, type MobileAppActions, type MobileChangesTarget } from './mobileAppContext';
 import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
 import { initializeNativeMobileRuntime } from './initializeNativeMobileRuntime';
 import { isCapacitorMobileApp, useNativeAndroidBackButton, useNativeMobileChrome, useNativeMobileLifecycle } from './mobileNativeChrome';
@@ -171,7 +171,7 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
   const [openPlan, setOpenPlan] = React.useState<{ id: string; title: string; projectRef: ProjectRef } | null>(null);
   const [settingsInitialMobileStage, setSettingsInitialMobileStage] = React.useState<'nav' | 'page-content'>('nav');
   // When set, the Changes surface opens directly into the per-file diff for this path.
-  const [pendingChangesDiff, setPendingChangesDiff] = React.useState<{ path: string; staged: boolean } | null>(null);
+  const [pendingChangesDiff, setPendingChangesDiff] = React.useState<MobileChangesTarget | null>(null);
   const setSettingsPage = useUIStore((state) => state.setSettingsPage);
   const wideChatLayoutEnabled = useUIStore((state) => state.wideChatLayoutEnabled);
   const updateAvailable = useUpdateStore((state) => state.available);
@@ -246,12 +246,23 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
     setOpenPlan({ id: event.planId, title: event.title, projectRef });
   }), []);
 
-  const openChangesSurface = React.useCallback((diff: { path: string; staged: boolean } | null = null) => {
+  const openChangesSurface = React.useCallback((diff: MobileChangesTarget | null = null) => {
     if (diff) useUIStore.getState().setReviewDiffRequest(null);
     setPendingChangesDiff(diff);
     setWorkspaceTab('changes');
     setWorkspaceOpen(true);
   }, []);
+
+  // A guest surface opened on a phone (lib/guests/open-surface.ts) asks for a workspace tab here.
+  // SuperWagie's Changes surface takes a file diff, not a commit: a commit request opens the tab alone.
+  // SuperWagie's phone app has its own tabs only: a guest panel or the browser preview is refused here,
+  // and the surface reports that it does not open on the phone.
+  React.useEffect(() => connectMobileWorkspaceOpener((request) => {
+    if (!isMobileWorkspaceTab(request.tab)) return false;
+    setWorkspaceTab(request.tab);
+    setWorkspaceOpen(true);
+    return true;
+  }), []);
 
   const leftResize = useIpadSidebarResize('left', 'openchamber.ipad.leftSidebarWidth', IPAD_LEFT_SIDEBAR_WIDTH);
   const rightResize = useIpadSidebarResize(
@@ -309,8 +320,8 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
 
   const mobileActions = React.useMemo<MobileAppActions>(
     () => ({
-      openChanges: ({ diffPath, staged } = {}) => {
-        openChangesSurface(diffPath ? { path: diffPath, staged: staged === true } : null);
+      openChanges: ({ diffPath, staged, scope, turnId, sessionId, directory } = {}) => {
+        openChangesSurface(diffPath ? { path: diffPath, staged: staged === true, scope, turnId, sessionId, directory } : null);
       },
       openFiles: () => openFilesSurface(),
       openTerminal: () => {

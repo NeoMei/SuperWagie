@@ -1,9 +1,22 @@
 /* oxlint-disable react/only-export-components */
 import React from 'react';
 
+/**
+ * A diff the Changes surface opens on. With `scope: 'turn'` it is one turn's change of
+ * the file, not whatever the file holds now.
+ */
+export type MobileChangesTarget = {
+  path: string;
+  staged: boolean;
+  scope?: 'turn';
+  turnId?: string;
+  sessionId?: string | null;
+  directory?: string | null;
+};
+
 export type MobileAppActions = {
   /** Open the Changes surface as a modal and (optionally) navigate it to a specific diff. */
-  openChanges: (options?: { diffPath?: string | null; staged?: boolean }) => void;
+  openChanges: (options?: { diffPath?: string | null; staged?: boolean; scope?: 'turn'; turnId?: string; sessionId?: string | null; directory?: string | null }) => void;
   /** Open the Files surface as a modal. */
   openFiles: () => void;
   /** Reveal the active session terminal in the workspace drawer. */

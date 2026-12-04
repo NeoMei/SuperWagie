@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { useGuestScopeSync } from '@/hooks/useGuestScopeSync';
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useGuestDialogStore } from '@/lib/guests/dialog-store';
 import { useGuestResolveHostStore } from '@/lib/guests/run-command';
@@ -7,11 +8,13 @@ import { useGuestActionHostStore } from '@/lib/guests/run-action';
 import { useGuestsStore } from '@/lib/guests/store';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 
-// Guest surfaces load on demand: nothing here is paid for until an extension
-// contributes an action or a command and the user uses it. A background entry
-// that declares `when: "always"` is the one exception.
 const GuestAttachDialog = React.lazy(() => import('./GuestAttachDialog').then((module) => ({ default: module.GuestAttachDialog })));
 const PluginPane = React.lazy(() => import('./PluginPane').then((module) => ({ default: module.PluginPane })));
+
+const GuestScopeSync: React.FC = () => {
+  useGuestScopeSync();
+  return null;
+};
 
 /** Off-screen, inert: a frame the user never sees and the page never reaches. */
 const HiddenGuestFrame: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -38,6 +41,7 @@ export const GuestHosts: React.FC = () => {
 
   return (
     <>
+      <GuestScopeSync />
       {persistent.map((guest) => (
         <HiddenGuestFrame key={guest.id}>
           <React.Suspense fallback={null}>

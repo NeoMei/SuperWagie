@@ -198,7 +198,7 @@ type ProviderModel = Model;
  * path in this store works provider-first, so the loader regroups the catalog's
  * models under their provider and the rest of the store keeps that shape.
  */
-type ProviderWithModelList = Provider & { models: Model[] };
+export type ProviderWithModelList = Provider & { models: Model[] };
 
 type GitModelSelection = { providerId: string; modelId: string };
 type ProviderModelSelection = { providerId: string; modelId: string; variant?: string } | null;
@@ -1284,7 +1284,7 @@ const resolveSelectedAgentModel = (agents: Agent[], agentName: string | undefine
     return { agentName, model: { providerID: agent.model.providerID, id: agent.model.id, variant: agent.model.variant } };
 };
 
-interface DirectoryScopedConfig {
+export interface DirectoryScopedConfig {
     providersLoaded?: boolean;
     agentsLoaded?: boolean;
 

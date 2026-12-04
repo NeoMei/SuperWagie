@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import type { InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
 const dom = new Window({ url: 'http://localhost/' });
-Object.assign(globalThis, { window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
+Object.assign(globalThis, { window: dom, Event: dom.Event, CustomEvent: dom.CustomEvent, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
   Node: dom.Node, Element: dom.Element, HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');

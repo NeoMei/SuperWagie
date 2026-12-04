@@ -109,6 +109,7 @@ import {
   useGlobalSessionStatusStore,
 } from "./global-session-status"
 import { resetSessionLiveTools } from "./session-live-tool"
+import { resetSessionLiveWork } from "./session-live-work"
 import { applyGlobalBlockingRequestEvents, applyWaitingPageEvent, settledPageKeys, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { requestHostTurnStarts } from "./host-session-status-seed"
 import { setHostTurnStartRequester } from "./session-activity-timing"
@@ -3364,6 +3365,7 @@ export function SyncProvider(props: {
       },
       onReconnect: ({ replayReset }) => {
         if (replayReset) resetSessionLiveTools()
+        if (replayReset) resetSessionLiveWork()
         // The first connection and every one after a gap: spaces being made or whose making failed
         // are known only to the journey list, and a step announced during the gap was missed.
         if (useUIStore.getState().isolatedSpacesEnabled && !isVSCodeRuntime()) {
@@ -3388,6 +3390,7 @@ export function SyncProvider(props: {
       },
       onDisconnect: (reason) => {
         resetSessionLiveTools()
+        resetSessionLiveWork()
         if (!pipelineHasConnectedRef.current) {
           pipelineDisconnectedBeforeFirstConnectRef.current = true
         }

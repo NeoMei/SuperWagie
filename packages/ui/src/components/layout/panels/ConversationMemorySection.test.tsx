@@ -7,7 +7,7 @@ import type { ConversationMemoryEntry, ConversationMemoryStatus } from '@/lib/co
 const browser = new Window({ url: 'http://memory.test/' });
 const globals = new Map<string, PropertyDescriptor | undefined>();
 for (const [name, value] of Object.entries({
-  window: browser, document: browser.document, navigator: browser.navigator, location: browser.location,
+  window: browser, CustomEvent: browser.CustomEvent, document: browser.document, navigator: browser.navigator, location: browser.location,
   HTMLElement: browser.HTMLElement, Element: browser.Element, Node: browser.Node, Event: browser.Event, KeyboardEvent: browser.KeyboardEvent,
   HTMLInputElement: browser.HTMLInputElement, MutationObserver: browser.MutationObserver,
   ResizeObserver: browser.ResizeObserver, localStorage: browser.localStorage, sessionStorage: browser.sessionStorage,

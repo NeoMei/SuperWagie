@@ -1,3 +1,4 @@
+import { isJsonValue, type JsonValue } from '@openchamber/sdk';
 import { getRuntimeUrlResolver } from './runtime-url';
 import { runtimeFetch } from './runtime-fetch';
 import { useAuthSessionStore, waitForAuthSession } from './runtime-auth-expiry';
@@ -119,10 +120,14 @@ type SessionDraftsChangedEvent = { type: 'session-drafts-changed' } & z.infer<ty
  * removed, or approval withdrawn), so the server put the in-app browser back.
  * The setting is already written; listeners update the store and tell the user.
  */
+const guestServiceEventSchema = z.object({ guestId: z.string().min(1), topic: z.string().min(1), data: z.json() });
+
 const browserProviderResetSchema = z.object({
   guestId: z.string().min(1),
   guestName: z.string().min(1),
 });
+type GuestServiceEvent = { type: 'guest-service-event'; guestId: string; topic: string; data: JsonValue };
+
 type BrowserProviderResetEvent = { type: 'browser-provider-reset' } & z.infer<typeof browserProviderResetSchema>;
 
 /**
@@ -283,6 +288,7 @@ type OpenChamberEvent =
   | FileOpenRequestEvent
   | PlanOpenRequestEvent
   | BrowserProviderResetEvent
+  | GuestServiceEvent
   | SourceControlProvidersChangedEvent
   | LimitFailoverEvent
   | ProjectContextChangedEvent
@@ -588,6 +594,13 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
 
   if (envelope.type === 'openchamber:source-control-providers-changed') {
     for (const listener of listeners) listener({ type: 'source-control-providers-changed' });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:guest-service-event') {
+    const parsed = guestServiceEventSchema.safeParse(envelope.properties);
+    if (!parsed.success || !isJsonValue(parsed.data.data)) return;
+    for (const listener of listeners) listener({ type: 'guest-service-event', ...parsed.data });
     return;
   }
 
