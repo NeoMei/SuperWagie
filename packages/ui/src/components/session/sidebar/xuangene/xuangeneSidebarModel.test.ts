@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { I18nContextValue } from '@/lib/i18n/react-context';
 
-import { newArrivals, parseXuangeneTasks, pendingTaskIds, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, type XgSidebarTask } from './xuangeneSidebarModel';
+import { newArrivals, parseXuangeneTasks, pendingTaskIds, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
 
 type RawTask = {
   taskId: string;
@@ -149,6 +149,108 @@ describe('parseXuangeneTasks', () => {
     expect(section.groups[0].tasks[0]?.issueNumber).toBe('91');
     expect(section.groups[1].directories[0]?.tasks[0]?.attempt).toBe(2);
     expect(section.groups[1].directories[0]?.tasks[0]?.issueNumber).toBe('91');
+  });
+});
+
+describe('xuangeneVisibleSection', () => {
+  const groups = (body: string): Extract<XgSidebarSection, { kind: 'groups' }> => {
+    const section = parseXuangeneTasks(body);
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    return section;
+  };
+  const completedTasks = (section: XgSidebarSection): XgSidebarTask[] => {
+    if (section.kind !== 'groups') throw new Error('expected groups');
+    return section.groups[2]?.directories.flatMap((directory) => directory.tasks) ?? [];
+  };
+
+  test('three rounds of one session are one completed row: the newest, and total shrinks', () => {
+    const section = groups(envelope({
+      completed: [
+        task({ taskId: 'a1', issueNumber: 109, attempt: 1, sessionId: 'ses_x', completedAt: '2026-12-02T01:00:00Z' }),
+        task({ taskId: 'a2', issueNumber: 109, attempt: 2, sessionId: 'ses_x', completedAt: '2026-12-02T02:00:00Z' }),
+        task({ taskId: 'a3', issueNumber: 109, attempt: 3, sessionId: 'ses_x', completedAt: '2026-12-02T03:00:00Z' }),
+      ],
+    }));
+    const visible = xuangeneVisibleSection(section);
+    if (visible.kind !== 'groups') throw new Error('expected groups');
+    expect(visible.groups[2]?.count).toBe(1);
+    expect(completedTasks(visible).map((entry) => entry.taskId)).toEqual(['a3']);
+    expect(visible.total).toBe(1);
+  });
+
+  test('a running session hides its completed rows and keeps the running one', () => {
+    const section = groups(envelope({
+      pending: [task({ taskId: 'p1', directory: null })],
+      completed: [task({ taskId: 'done', issueNumber: 109, attempt: 1, sessionId: 'ses_x', completedAt: '2026-12-02T01:00:00Z' })],
+      running: [task({ taskId: 'now', issueNumber: 109, attempt: 2, sessionId: 'ses_x', claimedAt: '2026-12-02T02:00:00Z' })],
+    }));
+    const visible = xuangeneVisibleSection(section);
+    if (visible.kind !== 'groups') throw new Error('expected groups');
+    expect(completedTasks(visible)).toEqual([]);
+    expect(visible.groups[1]?.directories.flatMap((directory) => directory.tasks).map((entry) => entry.taskId)).toEqual(['now']);
+    expect(visible.total).toBe(2);
+  });
+
+  test('a claimed round without a session yet hides the round it answers', () => {
+    // Claim runs before bind, so the new round has no session to match on; pair
+    // it with the round it answers by issue and attempt instead.
+    const section = groups(envelope({
+      claimed: [task({ taskId: 'a2', issueNumber: 109, attempt: 2, claimedAt: '2026-12-02T02:00:00Z' })],
+      completed: [task({ taskId: 'a1', issueNumber: 109, attempt: 1, sessionId: 'ses_old', completedAt: '2026-12-02T01:00:00Z' })],
+    }));
+    const visible = xuangeneVisibleSection(section);
+    expect(completedTasks(visible)).toEqual([]);
+    if (visible.kind !== 'groups') throw new Error('expected groups');
+    expect(visible.groups[1]?.directories.flatMap((directory) => directory.tasks).map((entry) => entry.taskId)).toEqual(['a2']);
+    expect(visible.total).toBe(1);
+  });
+
+  test('a claimed round hides every older round of the session it answers', () => {
+    const section = groups(envelope({
+      claimed: [task({ taskId: 'a3', issueNumber: 109, attempt: 3, claimedAt: '2026-12-02T03:00:00Z' })],
+      completed: [
+        task({ taskId: 'a1', issueNumber: 109, attempt: 1, sessionId: 'ses_old', completedAt: '2026-12-02T01:00:00Z' }),
+        task({ taskId: 'a2', issueNumber: 109, attempt: 2, sessionId: 'ses_old', completedAt: '2026-12-02T02:00:00Z' }),
+      ],
+    }));
+    expect(completedTasks(xuangeneVisibleSection(section))).toEqual([]);
+  });
+
+  test('a claimed round leaves another issue alone', () => {
+    const section = groups(envelope({
+      claimed: [task({ taskId: 'a2', issueNumber: 109, attempt: 2, claimedAt: '2026-12-02T02:00:00Z' })],
+      completed: [task({ taskId: 'other', issueNumber: 95, attempt: 1, sessionId: 'ses_other', completedAt: '2026-12-02T01:00:00Z' })],
+    }));
+    expect(completedTasks(xuangeneVisibleSection(section)).map((entry) => entry.taskId)).toEqual(['other']);
+  });
+
+  test('one issue in two sessions stays two rows', () => {
+    const section = groups(envelope({
+      completed: [
+        task({ taskId: 'a1', issueNumber: 93, attempt: 1, sessionId: 'ses_a', completedAt: '2026-12-02T01:00:00Z' }),
+        task({ taskId: 'a4', issueNumber: 93, attempt: 4, sessionId: 'ses_b', completedAt: '2026-12-02T02:00:00Z' }),
+      ],
+    }));
+    const visible = xuangeneVisibleSection(section);
+    expect(completedTasks(visible).map((entry) => entry.taskId)).toEqual(['a4', 'a1']);
+    if (visible.kind !== 'groups') throw new Error('expected groups');
+    expect(visible.groups[2]?.count).toBe(2);
+  });
+
+  test('rows without a session each keep their own line', () => {
+    const section = groups(envelope({
+      completed: [
+        task({ taskId: 'n1', sessionId: null, completedAt: '2026-12-02T01:00:00Z' }),
+        task({ taskId: 'n2', sessionId: null, completedAt: '2026-12-02T02:00:00Z' }),
+      ],
+    }));
+    const visible = xuangeneVisibleSection(section);
+    expect(completedTasks(visible).map((entry) => entry.taskId)).toEqual(['n2', 'n1']);
+  });
+
+  test('a message section is returned unchanged', () => {
+    const section = { kind: 'message' as const, total: 0 as const, messageId: 'empty' as const };
+    expect(xuangeneVisibleSection(section)).toBe(section);
   });
 });
 

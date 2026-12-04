@@ -13,7 +13,7 @@ type StatusAnswer =
   | { ok: true; result: { status: ServiceStatus } }
   | { ok: false; code: HostRequestErrorCode; message: string };
 
-type Buckets = { pending?: RawTask[]; running?: RawTask[]; completed?: RawTask[] };
+type Buckets = { pending?: RawTask[]; claimed?: RawTask[]; running?: RawTask[]; completed?: RawTask[] };
 
 type RawTask = {
   taskId: string;
@@ -570,6 +570,71 @@ describe('return-round notices', () => {
     fake.setTasks({ completed: [previousRound(1)], running: [rawTask('r', { issueNumber: 93, attempt: 1 })] });
     await fake.runNext();
     expect(takeXuangeneResumeNotices()).toEqual([]);
+    unsubscribe();
+  });
+});
+
+describe('one sidebar row per session', () => {
+  const completedIds = (): string[] => {
+    const section = getXuangeneTasks().section;
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    return section.groups.find((group) => group.id === 'completed')
+      ?.directories.flatMap((directory) => directory.tasks.map((entry) => entry.taskId)) ?? [];
+  };
+
+  test('a running session hides its old completed row, and the notice still fires', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({
+      completed: [rawTask('a1', { issueNumber: 109, attempt: 1, sessionId: 'ses_old', completedAt: '2026-12-03T10:00:00Z' })],
+      running: [rawTask('a2', { issueNumber: 109, attempt: 2, sessionId: 'ses_old' })],
+    });
+    await fake.runNext();
+
+    // The row that proves "resumed" was filtered out of what the sidebar sees.
+    expect(completedIds()).toEqual([]);
+    expect(takeXuangeneResumeNotices()).toEqual([{ taskId: 'a2', attempt: 2, kind: 'resumed' }]);
+    unsubscribe();
+  });
+
+  test('a claimed round without a session hides the finished round it answers', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({
+      claimed: [rawTask('a2', { issueNumber: 109, attempt: 2 })],
+      completed: [rawTask('a1', { issueNumber: 109, attempt: 1, sessionId: 'ses_old', completedAt: '2026-12-03T10:00:00Z' })],
+    });
+    await fake.runNext();
+
+    expect(completedIds()).toEqual([]);
+    const section = getXuangeneTasks().section;
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    expect(section.groups.find((group) => group.id === 'running')
+      ?.directories.flatMap((directory) => directory.tasks.map((entry) => entry.taskId))).toEqual(['a2']);
+    unsubscribe();
+  });
+
+  test('a finished session publishes only its newest round', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({
+      completed: [
+        rawTask('a1', { issueNumber: 109, attempt: 1, sessionId: 'ses_old', completedAt: '2026-12-03T10:00:00Z' }),
+        rawTask('a2', { issueNumber: 109, attempt: 2, sessionId: 'ses_old', completedAt: '2026-12-03T11:00:00Z' }),
+      ],
+    });
+    await fake.runNext();
+
+    expect(completedIds()).toEqual(['a2']);
+    const section = getXuangeneTasks().section;
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    expect(section.total).toBe(1);
     unsubscribe();
   });
 });

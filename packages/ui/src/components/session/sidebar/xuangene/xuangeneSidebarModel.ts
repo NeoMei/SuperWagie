@@ -211,9 +211,54 @@ const byDirectory = (tasks: XgSidebarTask[]): XgSidebarDirectory[] => {
 const message = (messageId: XgSidebarMessageId): XgSidebarSection => ({ kind: 'message', total: 0, messageId });
 
 /**
+ * The sidebar lists sessions, not tasks. A running session hides its finished
+ * rows; a finished session keeps only its newest round. A claimed round has no
+ * session until bind, so it hides the finished round it answers instead. Rows
+ * without a session cannot be merged and each stay. A different session is a
+ * different conversation even for the same issue, so those keep a row each.
+ */
+export const xuangeneVisibleSection = (section: XgSidebarSection): XgSidebarSection => {
+  if (section.kind === 'message') return section;
+  const flatten = (id: XgSidebarGroupId): XgSidebarTask[] => (
+    section.groups.find((group) => group.id === id)?.directories.flatMap((directory) => directory.tasks) ?? []
+  );
+  const inFlight = new Set(flatten('running').flatMap((task) => (task.sessionId === null ? [] : [task.sessionId])));
+  // A just-claimed round has no session yet, so it cannot match by session.
+  // Its previous round is the completed row with the same issue one attempt
+  // earlier — the same pair the resume notice uses.
+  const answered = new Set(flatten('running').flatMap((task) => (
+    task.sessionId === null && task.issueNumber !== null && task.attempt !== null && task.attempt > 1
+      ? [`${task.issueNumber}\u0000${task.attempt - 1}`]
+      : []
+  )));
+  const roundKey = (task: XgSidebarTask): string => `${task.issueNumber}\u0000${task.attempt}`;
+  const kept: XgSidebarTask[] = [];
+  // A session already settled: kept once, or hidden because its round is in
+  // flight. Either way an older round of the same session stays hidden.
+  const settledSessions = new Set<string>();
+  for (const task of newestFirst(flatten('completed'))) {
+    if (task.sessionId !== null) {
+      if (answered.has(roundKey(task))) {
+        settledSessions.add(task.sessionId);
+        continue;
+      }
+      if (inFlight.has(task.sessionId) || settledSessions.has(task.sessionId)) continue;
+      settledSessions.add(task.sessionId);
+    }
+    kept.push(task);
+  }
+  const groups = section.groups.map((group) => (
+    group.id === 'completed' ? { ...group, count: kept.length, directories: byDirectory(kept) } : group
+  ));
+  return { kind: 'groups', total: groups.reduce((sum, group) => sum + group.count, 0), groups };
+};
+
+/**
  * `/tasks` answers `{ ok: true, payload: { daemon, pending, claimed, running,
  * completed } }`, or `{ ok: false, code }` when the CLI could not run. A
  * malformed answer is null, so the caller can keep its previous snapshot.
+ * Every task keeps a row here; `xuangeneVisibleSection` collapses sessions
+ * before the sidebar publishes them.
  */
 export const parseXuangeneTasks = (body: string | null): XgSidebarSection | null => {
   if (!body) return null;
@@ -230,8 +275,9 @@ export const parseXuangeneTasks = (body: string | null): XgSidebarSection | null
   const success = successSchema.safeParse(parsed);
   if (!success.success) return null;
   const payload = success.data.payload;
-  // A claimed task has a session but not its bind receipt yet; it is still work
-  // in flight, and rows without a session open the panel instead.
+  // A just-claimed task has no session until bind, so it is counted as work
+  // in flight but matches nothing by session yet; a stale claim can still
+  // carry the session it held before.
   const claimed = tasksOf(payload.claimed, 'running');
   const running = newestFirst([...claimed, ...tasksOf(payload.running, 'running')]);
   // The CLI can list the same task in both buckets for a moment; the running

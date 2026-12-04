@@ -1,5 +1,5 @@
 import {
-  XUANGENE_GUEST_ID, newArrivals, parseXuangeneTasks, xuangeneTickPlan,
+  XUANGENE_GUEST_ID, newArrivals, parseXuangeneTasks, xuangeneTickPlan, xuangeneVisibleSection,
   type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
 } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import { loadGuestServiceStatus, proxyGuestServiceRequest } from '@/lib/guests/service';
@@ -161,7 +161,8 @@ const applyTasks = (section: XgSidebarSection, body: string): void => {
     : pendingTasks.length;
   if (body === lastBody && pendingCount === snapshot.pending) return;
   lastBody = body;
-  publish(section, pendingCount);
+  // notice/arrivals read the raw section above; the sidebar gets one row per session.
+  publish(xuangeneVisibleSection(section), pendingCount);
 };
 
 const nextDelay = (deps: FeedDeps): number => (
