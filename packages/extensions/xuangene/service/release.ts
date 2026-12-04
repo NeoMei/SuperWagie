@@ -6,9 +6,15 @@ import type { Arch, HostOS } from './cli.ts';
 // Compiled into the signed build: changing it means shipping a new release.
 // The tag in `{base}/{tag}/{file}` keeps its leading `v`; only version compares strip it.
 //
-// This constant is the only channel. It is not read from the environment: the
-// host spawns services with a fixed env allowlist, so an env read here would be
-// dead in the real host while looking alive in tests and local scripts.
+// This constant is only for the first install on a machine with no CLI: the
+// static release manifest path. An installed CLI asks its own baked channel,
+// which no environment variable here can override.
+//
+// Accepted on 2026-12-04: with the XUANGENE_KF_RELEASE_API_BASE injection gone,
+// the baked base is the only entry. A binary baked with a wrong or retired base
+// can no longer be fixed from the panel, only by reinstalling the CLI by hand.
+// That is the price of dropping the only remote correction path (the alternative
+// was opening a hole in the trust root at runtime). Do not add the injection back.
 export const RELEASE_BASE = 'https://xuangene.quukk.com/api/kf/cli/releases';
 
 export type Artifact = { os: HostOS; arch: Arch; format: string; url: string; sha256: string };

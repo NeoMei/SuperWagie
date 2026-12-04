@@ -355,8 +355,8 @@ const messages = {
     en: 'The download failed: network or proxy unavailable.',
   },
   'err.insecure-source': {
-    'zh-CN': '发布源不是 https（回环地址除外），扩展拒绝下载。',
-    en: 'The source is not https (loopback excepted); refusing to download.',
+    'zh-CN': '发布源不是 https（回环地址除外），扩展拒绝下载。若本机已装 CLI，可用 xuangene update 升级。',
+    en: 'The source is not https (loopback excepted); refusing to download. If a CLI is installed, run xuangene update.',
   },
   'err.unknown-source': {
     'zh-CN': '检测到 xuangene，但无法判断安装来源，扩展不会覆盖它。',
@@ -367,8 +367,8 @@ const messages = {
     en: 'The release channel is unavailable. Try again later or install manually.',
   },
   'err.release-check-failed.update': {
-    'zh-CN': '检查更新失败：发布渠道不可达，或 CLI 不支持该命令。',
-    en: 'The update check failed: the channel is unreachable, or the CLI lacks the command.',
+    'zh-CN': '检查更新失败：发布渠道不可达。',
+    en: 'The release channel is unreachable.',
   },
   'err.cli-too-old': { 'zh-CN': '当前 CLI 版本过旧，请手动升级。', en: 'This CLI is too old; upgrade it manually.' },
   'err.non-release-build': {

@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { jsonRow, jsonText, parseJson } from '../shared/json.ts';
-import { RELEASE_BASE } from './release.ts';
 
 export type HostOS = 'windows' | 'macos' | 'linux';
 export type Arch = 'amd64' | 'arm64';
@@ -149,8 +148,9 @@ export const detectManagedBy = async (binary: string): Promise<ManagedBy> => {
 };
 
 // The CLI runs on a need-to-know env. Spreading process.env would leak every
-// user XUANGENE_* (tokens, ports) into a process we launched; the base is the
-// one override we actually set.
+// user XUANGENE_* (tokens, ports) into a process we launched, so nothing outside
+// this list is passed. Its release channel is the one compiled into the binary
+// and is not overrideable from here.
 const CLI_ENV_ALLOW = [
   'PATH', 'PATHEXT', 'COMSPEC', 'SystemRoot', 'SYSTEMROOT', 'WINDIR',
   'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME',
@@ -166,17 +166,12 @@ const readEnv = (source: NodeJS.ProcessEnv, key: string): string | undefined => 
   return actual ? source[actual] : undefined;
 };
 
-export const buildCliEnv = (source: NodeJS.ProcessEnv, binary: string, managedBy: ManagedBy, base: string): NodeJS.ProcessEnv => {
+export const buildCliEnv = (source: NodeJS.ProcessEnv, binary: string, managedBy: ManagedBy): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = {};
   for (const key of CLI_ENV_ALLOW) {
     const value = readEnv(source, key);
     if (value !== undefined) env[key] = value;
   }
-  // One trust root: the caller passes the effective base; the environment is not
-  // read for it. Without this the CLI falls back to the base baked into its
-  // build, so the upgrade target would be decided by whatever it was compiled
-  // with.
-  env.XUANGENE_KF_RELEASE_API_BASE = base;
   if (managedBy === 'download') {
     const dir = path.dirname(binary);
     env.PATH = env.PATH ? `${dir}${path.delimiter}${env.PATH}` : dir;
@@ -185,7 +180,7 @@ export const buildCliEnv = (source: NodeJS.ProcessEnv, binary: string, managedBy
 };
 
 export const cliEnv = (binary: string, managedBy: ManagedBy): NodeJS.ProcessEnv => (
-  buildCliEnv(process.env, binary, managedBy, RELEASE_BASE)
+  buildCliEnv(process.env, binary, managedBy)
 );
 
 export const runCli = (binary: string, args: string[], timeoutMs: number, managedBy: ManagedBy): Promise<RunResult> => (
