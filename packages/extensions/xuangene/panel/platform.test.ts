@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { identityRows, platformMeta, workflowEntry } from './platform.ts';
+import { platformMeta, workflowEntry, workflowRows } from './platform.ts';
 import type { RoleItem } from './tasks.ts';
 
 const role = (overrides: Partial<RoleItem> = {}): RoleItem => ({
@@ -48,24 +48,57 @@ describe('workflowEntry', () => {
   });
 });
 
-describe('identityRows', () => {
-  test('两条同名节点保留两行', () => {
-    const rows = identityRows(
-      [role(), role({ workflowId: 'wf_2', workflowUrl: 'https://kf.example/2' })],
-      null,
-    );
-    expect(rows).toHaveLength(2);
-    expect(rows.map((row) => row.nodeName)).toEqual(['模块', '模块']);
-    expect(rows.map((row) => row.workflowName)).toEqual(['人机协同测试1202', '人机协同测试1202']);
+describe('workflowRows', () => {
+  test('同一工作流的两个节点合成一行，节点按出现顺序去重', () => {
+    const rows = workflowRows([
+      role(),
+      role({ nodeId: 'n_2', nodeName: '前端' }),
+      role({ nodeId: 'n_3', nodeName: '模块' }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.workflowName).toBe('人机协同测试1202');
+    expect(rows[0]?.nodeNames).toEqual(['模块', '前端']);
+    expect(rows[0]?.entry).toEqual({ kind: 'open', url: 'https://kf.example/1' });
   });
 
-  test('没有角色时用 daemon 主机名兜底', () => {
-    expect(identityRows([], 'HOST-1')).toEqual([
-      { workflowName: null, nodeName: null, machineName: 'HOST-1', entry: null },
+  test('合并时能打开的条目优先于复制', () => {
+    const rows = workflowRows([
+      role({ workflowUrl: null }),
+      role({ nodeId: 'n_2', nodeName: '前端', workflowUrl: 'https://kf.example/1' }),
     ]);
+    expect(rows[0]?.entry).toEqual({ kind: 'open', url: 'https://kf.example/1' });
+  });
+
+  test('只有空白的名称当作没有', () => {
+    expect(workflowRows([role({ workflowName: '   ', nodeName: null })])).toEqual([]);
+    const rows = workflowRows([role({ workflowName: '', nodeName: '模块' })]);
+    expect(rows[0]?.workflowName).toBeNull();
+    expect(rows[0]?.nodeNames).toEqual(['模块']);
+  });
+
+  test('同名但不同工作流各占一行', () => {
+    const rows = workflowRows([role(), role({ workflowId: 'wf_2', nodeId: 'n_2', workflowUrl: 'https://kf.example/2' })]);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.workflowName)).toEqual(['人机协同测试1202', '人机协同测试1202']);
+    expect(rows.map((row) => row.key)).toEqual(['wf_1', 'wf_2']);
+  });
+
+  test('没有 workflowId 的角色各自成行，不猜合并', () => {
+    const rows = workflowRows([
+      role({ workflowId: null, nodeName: '甲' }),
+      role({ workflowId: null, nodeName: '乙' }),
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.nodeNames)).toEqual([['甲'], ['乙']]);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(2);
   });
 
   test('两项名称都没有的角色跳过', () => {
-    expect(identityRows([role({ workflowName: null, nodeName: null })], null)).toEqual([]);
+    expect(workflowRows([role({ workflowName: null, nodeName: null })])).toEqual([]);
+  });
+
+  test('无 URL 有 id 时该行动作是复制', () => {
+    const rows = workflowRows([role({ workflowUrl: null })]);
+    expect(rows[0]?.entry).toEqual({ kind: 'copy', id: 'wf_1' });
   });
 });

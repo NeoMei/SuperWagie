@@ -1,7 +1,8 @@
+import path from 'node:path';
+
 import { describe, expect, test } from 'bun:test';
 
 import { buildCliEnv, isCleanReleaseVersion, parseCliVersion, runProcess } from './cli.ts';
-import { RELEASE_BASE } from './release.ts';
 
 describe('parseCliVersion', () => {
   test('JSON 输出取 version 字段', () => {
@@ -35,26 +36,30 @@ describe('isCleanReleaseVersion', () => {
 });
 
 describe('buildCliEnv 信任边界', () => {
-  test('用户 XUANGENE_* 不进子进程；base 只来自显式参数（读子进程真实 env）', async () => {
+  test('用户 XUANGENE_* 不进子进程；渠道不由环境覆盖（读子进程真实 env）', async () => {
     const env = buildCliEnv(
       { ...process.env, XUANGENE_ADMIN_TOKEN: 'leak-me', XUANGENE_KF_RELEASE_API_BASE: 'http://127.0.0.1:8080/x' },
       '/x/xuangene',
       'unknown',
-      'https://base.test/api',
     );
     expect(env.XUANGENE_ADMIN_TOKEN).toBeUndefined();
-    // The environment is not a channel: the explicit argument wins, always.
-    expect(env.XUANGENE_KF_RELEASE_API_BASE).toBe('https://base.test/api');
+    // The CLI's own baked channel is the only one; the environment never overrides it.
+    expect(env.XUANGENE_KF_RELEASE_API_BASE).toBeUndefined();
 
     const run = await runProcess('node', ['-p', 'JSON.stringify(process.env)'], 8000, env);
     expect(run.code).toBe(0);
     expect(run.stdout).not.toContain('leak-me');
     expect(run.stdout).not.toContain('XUANGENE_ADMIN_TOKEN');
-    expect(run.stdout).toContain('XUANGENE_KF_RELEASE_API_BASE');
+    expect(run.stdout).not.toContain('XUANGENE_KF_RELEASE_API_BASE');
   });
 
-  test('生产调用点传的就是编进包的常量', () => {
-    const env = buildCliEnv({ PATH: 'C:\\bin' }, '/x/xuangene', 'unknown', RELEASE_BASE);
-    expect(env.XUANGENE_KF_RELEASE_API_BASE).toBe(RELEASE_BASE);
+  test('PATH 仍透传，XUANGENE_* 一个都不透传', () => {
+    const env = buildCliEnv(
+      { PATH: '/usr/bin', XUANGENE_ADMIN_TOKEN: 't', XUANGENE_KF_RELEASE_API_BASE: 'http://x', XUANGENE_PORT: '1' },
+      '/x/xuangene',
+      'download',
+    );
+    expect(env.PATH).toBe(`/x${path.delimiter}/usr/bin`);
+    expect(Object.keys(env).filter((key) => key.startsWith('XUANGENE_'))).toEqual([]);
   });
 });

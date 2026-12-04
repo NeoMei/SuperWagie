@@ -6,6 +6,7 @@ const messages = {
   'kind.running': { 'zh-CN': '运行中', en: 'Running' },
   'kind.stopped': { 'zh-CN': '已停止', en: 'Stopped' },
   'kind.installing': { 'zh-CN': '安装中', en: 'Installing' },
+  'kind.updating': { 'zh-CN': '升级中', en: 'Updating' },
   'kind.notInstalled': { 'zh-CN': '未安装', en: 'Not installed' },
   'kind.unresponsive': { 'zh-CN': '无响应', en: 'Unresponsive' },
   'kind.error': { 'zh-CN': '出错', en: 'Error' },
@@ -15,6 +16,7 @@ const messages = {
   'phase.extract': { 'zh-CN': '正在解压', en: 'Extracting' },
   'phase.place': { 'zh-CN': '正在替换', en: 'Replacing' },
   'phase.start': { 'zh-CN': '正在启动', en: 'Starting' },
+  'phase.update': { 'zh-CN': '正在升级', en: 'Updating' },
   'phase.working': { 'zh-CN': '正在处理', en: 'Working' },
 
   'action.install': { 'zh-CN': '一键安装', en: 'Install' },
@@ -172,8 +174,14 @@ const messages = {
     'zh-CN': '会话没打开，稍后再试',
     en: 'The session did not open; try again.',
   },
-  'tasks.idle': { 'zh-CN': '空闲', en: 'Idle' },
-  'tasks.viewWorkflow': { 'zh-CN': '查看工作流 ↗', en: 'View workflow ↗' },
+  'tasks.roles': { 'zh-CN': '关联工作流', en: 'Linked workflows' },
+  'tasks.rolesEmpty': {
+    'zh-CN': '还没有工作流关联到这台机器',
+    en: 'No workflow is linked to this machine yet',
+  },
+  'tasks.rolesMore': { 'zh-CN': '还有 {n} 个', en: '{n} more' },
+  'tasks.emptyQueue': { 'zh-CN': '没有待办任务', en: 'No tasks waiting' },
+  'tasks.openWorkflow': { 'zh-CN': '在平台打开工作流', en: 'Open the workflow on the platform' },
   'tasks.copyWorkflowId': { 'zh-CN': '复制工作流 ID', en: 'Copy workflow ID' },
   'tasks.copiedWorkflowId': { 'zh-CN': '已复制工作流 ID', en: 'Copied workflow ID' },
   'tasks.copyFailed': { 'zh-CN': '复制失败', en: 'Could not copy' },
@@ -182,6 +190,14 @@ const messages = {
   'tasks.attempt': { 'zh-CN': '第 {count} 轮', en: 'Round {count}' },
   'tasks.resumedRound': { 'zh-CN': '第 {count} 轮 · 已续跑', en: 'Round {count} · resumed' },
   'tasks.reworkReason': { 'zh-CN': '打回原因：{reason}', en: 'Rework reason: {reason}' },
+  'tasks.reworkNoSession': {
+    'zh-CN': '上一轮没有留下可以继续的会话',
+    en: 'The previous round left no session to continue.',
+  },
+  'tasks.reworkDirectoryGone': {
+    'zh-CN': '上一轮的工作目录不可用',
+    en: 'The work directory from the previous round is unusable.',
+  },
   'tasks.viewRun': { 'zh-CN': '查看运行 ↗', en: 'View run ↗' },
   'tasks.stale': { 'zh-CN': '可能已失联', en: 'Possibly disconnected' },
   'tasks.platformOnline': { 'zh-CN': '平台在线', en: 'Platform online' },
@@ -341,8 +357,8 @@ const messages = {
     en: 'The download failed: network or proxy unavailable.',
   },
   'err.insecure-source': {
-    'zh-CN': '发布源不是 https（回环地址除外），扩展拒绝下载。',
-    en: 'The source is not https (loopback excepted); refusing to download.',
+    'zh-CN': '发布源不是 https（回环地址除外），扩展拒绝下载。若本机已装 CLI，可用 xuangene update 升级。',
+    en: 'The source is not https (loopback excepted); refusing to download. If a CLI is installed, run xuangene update.',
   },
   'err.unknown-source': {
     'zh-CN': '检测到 xuangene，但无法判断安装来源，扩展不会覆盖它。',
@@ -353,10 +369,18 @@ const messages = {
     en: 'The release channel is unavailable. Try again later or install manually.',
   },
   'err.release-check-failed.update': {
-    'zh-CN': '检查更新失败：发布渠道不可达，或 CLI 不支持该命令。',
-    en: 'The update check failed: the channel is unreachable, or the CLI lacks the command.',
+    'zh-CN': '检查更新失败：发布渠道不可达。',
+    en: 'The release channel is unreachable.',
   },
   'err.cli-too-old': { 'zh-CN': '当前 CLI 版本过旧，请手动升级。', en: 'This CLI is too old; upgrade it manually.' },
+  'err.cli-update-timeout': {
+    'zh-CN': '升级超时：xuangene update 5 分钟内没有返回。',
+    en: 'The upgrade timed out: xuangene update did not return within 5 minutes.',
+  },
+  'err.cli-updated-daemon-down': {
+    'zh-CN': '升级已完成，但守护进程没有重启，请手动运行 xuangene daemon restart。',
+    en: 'The upgrade completed, but the daemon did not restart; run xuangene daemon restart.',
+  },
   'err.non-release-build': {
     'zh-CN': '当前 CLI 是非发布构建（dev），扩展不会自动覆盖，请手动安装发布版。',
     en: 'This CLI is a non-release (dev) build; the extension will not overwrite it. Install a release build manually.',
@@ -426,6 +450,8 @@ export const errorKey = (code: string | null, phase: PanelPhase = 'update'): Mes
     case 'insecure-source': return 'err.insecure-source';
     case 'unknown-source': return 'err.unknown-source';
     case 'cli-too-old': return 'err.cli-too-old';
+    case 'cli-update-timeout': return 'err.cli-update-timeout';
+    case 'cli-updated-daemon-down': return 'err.cli-updated-daemon-down';
     case 'non-release-build': return 'err.non-release-build';
     case 'job-interrupted': return 'err.job-interrupted';
     default: return null;

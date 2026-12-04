@@ -16,6 +16,8 @@ export type XgSidebarTask = {
   directory: string | null;
   /** ISO timestamp of the activity this row shows: created, claimed or completed. */
   time: string | null;
+  /** When the platform created the task; ordering rounds needs this, never `time`. */
+  createdAt: string | null;
   /** The platform's task status; `stopped` is what a finished row can say more about. */
   status: string | null;
   /** The round this task is on; every bucket has it. */
@@ -185,6 +187,7 @@ const toTask = (row: RawTask, groupId: XgSidebarGroupId): XgSidebarTask => {
     sessionId: text(row.sessionId),
     directory: text(row.directory),
     time,
+    createdAt: text(row.createdAt),
     status: text(row.status),
     attempt: row.attempt ?? null,
   };
@@ -211,9 +214,54 @@ const byDirectory = (tasks: XgSidebarTask[]): XgSidebarDirectory[] => {
 const message = (messageId: XgSidebarMessageId): XgSidebarSection => ({ kind: 'message', total: 0, messageId });
 
 /**
+ * The sidebar lists sessions, not tasks. A running session hides its finished
+ * rows; a finished session keeps only its newest round. A claimed round has no
+ * session until bind, so it hides the finished round it answers instead. Rows
+ * without a session cannot be merged and each stay. A different session is a
+ * different conversation even for the same issue, so those keep a row each.
+ */
+export const xuangeneVisibleSection = (section: XgSidebarSection): XgSidebarSection => {
+  if (section.kind === 'message') return section;
+  const flatten = (id: XgSidebarGroupId): XgSidebarTask[] => (
+    section.groups.find((group) => group.id === id)?.directories.flatMap((directory) => directory.tasks) ?? []
+  );
+  const inFlight = new Set(flatten('running').flatMap((task) => (task.sessionId === null ? [] : [task.sessionId])));
+  // A just-claimed round has no session yet, so it cannot match by session.
+  // Its previous round is the completed row with the same issue one attempt
+  // earlier — the same pair the resume notice uses.
+  const answered = new Set(flatten('running').flatMap((task) => (
+    task.sessionId === null && task.issueNumber !== null && task.attempt !== null && task.attempt > 1
+      ? [`${task.issueNumber}\u0000${task.attempt - 1}`]
+      : []
+  )));
+  const roundKey = (task: XgSidebarTask): string => `${task.issueNumber}\u0000${task.attempt}`;
+  const kept: XgSidebarTask[] = [];
+  // A session already settled: kept once, or hidden because its round is in
+  // flight. Either way an older round of the same session stays hidden.
+  const settledSessions = new Set<string>();
+  for (const task of newestFirst(flatten('completed'))) {
+    if (task.sessionId !== null) {
+      if (answered.has(roundKey(task))) {
+        settledSessions.add(task.sessionId);
+        continue;
+      }
+      if (inFlight.has(task.sessionId) || settledSessions.has(task.sessionId)) continue;
+      settledSessions.add(task.sessionId);
+    }
+    kept.push(task);
+  }
+  const groups = section.groups.map((group) => (
+    group.id === 'completed' ? { ...group, count: kept.length, directories: byDirectory(kept) } : group
+  ));
+  return { kind: 'groups', total: groups.reduce((sum, group) => sum + group.count, 0), groups };
+};
+
+/**
  * `/tasks` answers `{ ok: true, payload: { daemon, pending, claimed, running,
  * completed } }`, or `{ ok: false, code }` when the CLI could not run. A
  * malformed answer is null, so the caller can keep its previous snapshot.
+ * Every task keeps a row here; `xuangeneVisibleSection` collapses sessions
+ * before the sidebar publishes them.
  */
 export const parseXuangeneTasks = (body: string | null): XgSidebarSection | null => {
   if (!body) return null;
@@ -230,8 +278,9 @@ export const parseXuangeneTasks = (body: string | null): XgSidebarSection | null
   const success = successSchema.safeParse(parsed);
   if (!success.success) return null;
   const payload = success.data.payload;
-  // A claimed task has a session but not its bind receipt yet; it is still work
-  // in flight, and rows without a session open the panel instead.
+  // A just-claimed task has no session until bind, so it is counted as work
+  // in flight but matches nothing by session yet; a stale claim can still
+  // carry the session it held before.
   const claimed = tasksOf(payload.claimed, 'running');
   const running = newestFirst([...claimed, ...tasksOf(payload.running, 'running')]);
   // The CLI can list the same task in both buckets for a moment; the running
@@ -264,10 +313,73 @@ export const newArrivals = (seen: ReadonlySet<string>, tasks: XgSidebarTask[]): 
 
 /**
  * Only a waiting task can be picked up, and only when the panel has a
- * directory to open on: a pending row has none of its own.
+ * directory to open on: a pending row has none of its own. A later round is the
+ * background's, even when its directory is gone; the panel owns that repair.
  */
 export const xuangeneTaskClaimable = (
   groupId: XgSidebarGroupId,
   directory: string | null,
   effectiveDirectory: string | undefined,
-): boolean => groupId === 'pending' && Boolean(directory || effectiveDirectory);
+  attempt: number | null,
+): boolean => groupId === 'pending' && (attempt === null || attempt <= 1) && Boolean(directory || effectiveDirectory);
+
+export type XgStopTarget = { taskId: string; sessionId: string; directory: string | null };
+
+/** The platform's creation time; an unreadable one sorts before every real time. */
+const createdAtMs = (task: XgSidebarTask): number => {
+  const at = task.createdAt ? Date.parse(task.createdAt) : Number.NaN;
+  return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
+};
+
+const stoppedOrFailed = (task: XgSidebarTask): boolean => task.status === 'stopped' || task.status === 'failed';
+
+/** A later round that has not used the session yet, so the older round is stale. */
+const mayHaveLeftTheSession = (status: string | null): boolean => (
+  status === 'pending' || status === 'stopped' || status === 'failed'
+);
+
+/**
+ * Rounds the platform stopped or failed while their session may still be
+ * running, one per session. A later round with a session of its own (claimed,
+ * running, completed) means the old round already let go; a later round that
+ * is still waiting or terminal does not, so the session's work is stale.
+ *
+ * Ordering uses `createdAt`, never `attempt`: attempt resets to 1 on a new run.
+ */
+export const xuangeneStopTargets = (section: XgSidebarSection): XgStopTarget[] => {
+  if (section.kind === 'message') return [];
+  const rounds = section.groups.flatMap((group) => (
+    group.id === 'pending' ? group.tasks : group.directories.flatMap((directory) => directory.tasks)
+  ));
+  const bySession = new Map<string, XgSidebarTask[]>();
+  for (const task of rounds) {
+    if (task.sessionId === null) continue;
+    const list = bySession.get(task.sessionId);
+    if (list) list.push(task);
+    else bySession.set(task.sessionId, [task]);
+  }
+  const targets: XgStopTarget[] = [];
+  for (const [sessionId, sessionRounds] of bySession) {
+    // A single round has nothing to compare; with more, an unreadable time
+    // could hide the newer round, and killing a working session is worse than
+    // letting this stop wait for the next poll.
+    if (sessionRounds.length > 1 && sessionRounds.some((round) => !Number.isFinite(createdAtMs(round)))) continue;
+    const stopped = sessionRounds.filter(stoppedOrFailed);
+    if (stopped.length === 0) continue;
+    const latest = stopped.reduce((best, round) => (
+      createdAtMs(round) > createdAtMs(best) ? round : best
+    ));
+    const latestAt = createdAtMs(latest);
+    const newer = sessionRounds
+      .filter((round) => round !== latest && createdAtMs(round) > latestAt)
+      .reduce<XgSidebarTask | null>((best, round) => (
+        best === null || createdAtMs(round) > createdAtMs(best) ? round : best
+      ), null);
+    if (newer !== null && !mayHaveLeftTheSession(newer.status)) continue;
+    // clientFor(undefined) would interrupt whatever instance the client
+    // defaults to; waiting for the next poll beats stopping another session.
+    if (latest.directory === null) continue;
+    targets.push({ taskId: latest.taskId, sessionId, directory: latest.directory });
+  }
+  return targets;
+};

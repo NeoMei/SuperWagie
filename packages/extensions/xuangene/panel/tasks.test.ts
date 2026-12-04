@@ -6,6 +6,7 @@ import {
   groupByDirectory,
   issueRef,
   normalizeTaskList,
+  pendingWork,
   promptNotDispatched,
   runningRows,
   shortenPath,
@@ -483,5 +484,37 @@ describe('directoryCandidates', () => {
     expect(candidates[0].label).toBe('订单中心 — D:\\order');
     expect(candidates[1].label).toBe('D:\\t5（上次用过）');
     expect(candidates).toHaveLength(2);
+  });
+});
+
+describe('pendingWork', () => {
+  test('第一轮和缺轮次都给人「接手」，不探测目录', () => {
+    expect(pendingWork(item({ attempt: 1 }), null)).toEqual({ actions: ['take'], label: null, note: null });
+    expect(pendingWork(item(), null)).toEqual({ actions: ['take'], label: null, note: null });
+  });
+
+  test('返工没有上一轮会话：人接手并说明为什么', () => {
+    expect(pendingWork(item({ attempt: 2, directory: 'D:\\work' }), null)).toEqual({
+      actions: ['take'], label: null, note: 'tasks.reworkNoSession',
+    });
+  });
+
+  test('返工目录确定不可用：换目录重试并说明', () => {
+    expect(pendingWork(item({ attempt: 2, resumeSessionId: 'ses_prev', directory: 'D:\\work' }), false)).toEqual({
+      actions: ['take'], label: 'tasks.action.retryDirectory', note: 'tasks.reworkDirectoryGone',
+    });
+  });
+
+  test('返工没有目录也当不可用：后台同样接不了', () => {
+    expect(pendingWork(item({ attempt: 2, resumeSessionId: 'ses_prev', directory: null }), true)).toEqual({
+      actions: ['take'], label: 'tasks.action.retryDirectory', note: 'tasks.reworkDirectoryGone',
+    });
+  });
+
+  test('后台能接或还没探清：不给动作，让人等它自己跑', () => {
+    expect(pendingWork(item({ attempt: 2, resumeSessionId: 'ses_prev', directory: 'D:\\work' }), true))
+      .toEqual({ actions: [], label: null, note: null });
+    expect(pendingWork(item({ attempt: 2, resumeSessionId: 'ses_prev', directory: 'D:\\work' }), null))
+      .toEqual({ actions: [], label: null, note: null });
   });
 });

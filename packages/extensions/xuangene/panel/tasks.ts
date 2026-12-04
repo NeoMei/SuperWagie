@@ -3,7 +3,7 @@
 // pipeline states, not the server's `status`.
 import { jsonNumber, jsonRow, jsonText, type JsonValue } from '../shared/json.ts';
 import type { TaskFailure } from './failures.ts';
-import { t } from './i18n.ts';
+import { t, type MessageKey } from './i18n.ts';
 
 export type TaskDaemonStatus = 'online' | 'offline' | 'unbound' | 'detached' | 'unknown';
 
@@ -307,6 +307,32 @@ export type RunningRow = {
   kind: RunningKind;
   failure: TaskFailure | null;
   actions: TaskAction[];
+};
+
+export type PendingWork = {
+  actions: TaskAction[];
+  /** Overrides the take action's label; null keeps「接手」. */
+  label: MessageKey | null;
+  /** The `.w` warning line, when the row cannot start by itself. */
+  note: MessageKey | null;
+};
+
+/**
+ * Who starts a waiting task mirrors the background's auto-resume candidate: a
+ * later round with its earlier session and a usable directory belongs to the
+ * background, so the row offers nothing. Everything the background cannot start
+ * leaves a person one repair action and says why.
+ */
+export const pendingWork = (task: TaskItem, directoryUsable: boolean | null): PendingWork => {
+  if (task.attempt === null || task.attempt <= 1) return { actions: ['take'], label: null, note: null };
+  if (!task.resumeSessionId) return { actions: ['take'], label: null, note: 'tasks.reworkNoSession' };
+  // The background needs a directory too; without one it will never resume.
+  const usable = task.directory?.trim() ? directoryUsable : false;
+  if (usable === false) {
+    return { actions: ['take'], label: 'tasks.action.retryDirectory', note: 'tasks.reworkDirectoryGone' };
+  }
+  // true (background can start it) or null (the check failed): wait for it.
+  return { actions: [], label: null, note: null };
 };
 
 /**

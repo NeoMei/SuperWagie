@@ -85,9 +85,10 @@ const bindResumed = async (
 export type AutoResume = { runOnce: () => Promise<void> };
 
 export const createAutoResume = (effects: ResumeEffects): AutoResume => {
-  // One claim per pending listing: a task that answered gone/failed stays out
-  // until a listing no longer contains it, so a stale list cannot spam the
-  // platform. Reappearing later is a new attempt (the TTL recycle) and is tried.
+  // A `gone` task stays out until a listing no longer contains it, so a stale
+  // list cannot spam the platform. A transient claim failure is retried on the
+  // next tick: dropping it until the listing changes would leave a row the panel
+  // shows as the background's own with nobody able to start it.
   const dropped = new Set<string>();
   let running = false;
 
@@ -148,10 +149,11 @@ export const createAutoResume = (effects: ResumeEffects): AutoResume => {
       if (!task) return;
 
       const claim = await effects.claim(task.taskId);
-      if (claim.kind !== 'ok') {
+      if (claim.kind === 'gone') {
         dropped.add(task.taskId);
         return;
       }
+      if (claim.kind !== 'ok') return;
       await resume(task, claim.issueId);
     } finally {
       running = false;
