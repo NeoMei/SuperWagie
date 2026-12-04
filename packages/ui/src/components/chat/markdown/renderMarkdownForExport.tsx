@@ -8,7 +8,9 @@ import { I18nProvider } from '@/lib/i18n';
 import { normalizeMarkdownCopyContent } from './selectionMarkdown';
 
 /** Offline rendering shares the screen parser, policies and components. */
-export async function renderMarkdownForExport(text: string, options: { purpose: 'copy' | 'image'; syntaxStyle?: string | null }): Promise<HTMLElement> {
+// `prompt` asks for an image of a prompt, with UI blocks left out. Nothing here draws UI blocks, so it is
+// accepted for the shared signature and not read.
+export async function renderMarkdownForExport(text: string, options: { purpose: 'copy' | 'image'; syntaxStyle?: string | null; prompt?: boolean }): Promise<HTMLElement> {
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;inset-inline-start:-100000px;top:0;width:720px;visibility:hidden;pointer-events:none';
   if (options.syntaxStyle) host.style.cssText += `;${options.syntaxStyle}`;

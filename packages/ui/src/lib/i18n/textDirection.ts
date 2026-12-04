@@ -6,6 +6,14 @@ const RTL_LETTER = new RegExp(`^[${RTL_SCRIPTS}]`, 'u');
 const HAS_RTL_LETTER = new RegExp(`[${RTL_SCRIPTS}]`, 'u');
 const HAS_LETTER = /\p{L}/u;
 
+export const hasRightToLeftText = (text: string): boolean => HAS_RTL_LETTER.test(text);
+
+export const isolateInsertedText = (value: string, sentenceHasRightToLeft: boolean): string => (
+  HAS_LETTER.test(value) && (sentenceHasRightToLeft || HAS_RTL_LETTER.test(value))
+    ? `⁨${value}⁩`
+    : value
+);
+
 export type TextDirection = 'rtl' | 'ltr';
 
 const majorityDirection = (words: readonly string[]): TextDirection | undefined => {

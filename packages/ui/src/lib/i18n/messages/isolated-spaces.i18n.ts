@@ -1,6 +1,12 @@
 /** Isolated spaces: the create dialog, the group status line, the draft picker entry and the switch. Merged into each locale's main dictionary. */
 export const isolatedSpacesI18n = {
   en: {
+    'spaces.row.state.stopped': 'Stopped',
+    'spaces.group.state.openDockerSettings': 'Open Settings',
+    'spaces.group.state.dockerNotRunning': 'Docker isn\'t running on this computer. The space\'s files are kept.',
+    'spaces.chat.unavailable.title': 'This chat’s isolated space can’t answer now',
+    'spaces.chat.stopped.title': 'This isolated space is stopped',
+    'spaces.chat.stopped.description': 'Its files are kept. Start it to open this chat.',
     'contextPanel.browser.spaceTunnelFailedHint': '{url} runs inside the isolated space, and the connection to it could not be opened. Nothing from your own machine is shown here.',
     'contextPanel.browser.spaceAddress': 'Inside the isolated space',
     'contextPanel.browser.devServers.spaceOnlyDesktop': 'Opens in the desktop app',
@@ -352,6 +358,12 @@ export const isolatedSpacesI18n = {
     'spaces.close.stopFailed': 'Could not stop "{name}": {reason}',
   },
   'zh-CN': {
+    'spaces.row.state.stopped': '已停止',
+    'spaces.group.state.openDockerSettings': '打开设置',
+    'spaces.group.state.dockerNotRunning': '这台电脑上的 Docker 没有运行。空间的文件仍然保留。',
+    'spaces.chat.unavailable.title': '此聊天的隔离空间暂时无法响应',
+    'spaces.chat.stopped.title': '此隔离空间已停止',
+    'spaces.chat.stopped.description': '文件已保留。启动它以打开此聊天。',
     'contextPanel.browser.spaceTunnelFailedHint': '{url} 运行在隔离空间内，无法建立到它的连接。这里不会显示你自己机器上的任何内容。',
     'contextPanel.browser.spaceAddress': '在隔离空间内',
     'contextPanel.browser.devServers.spaceOnlyDesktop': '在桌面应用中打开',

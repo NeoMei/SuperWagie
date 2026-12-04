@@ -1,5 +1,11 @@
 export const leadI18n = {
   en: {
+    'chat.leadDigest.needsYouOne': '1 needs you',
+    'chat.leadDigest.needsYouMany': '{count} need you',
+    'chat.leadDigest.dismissFailed': 'Couldn\'t dismiss it',
+    'chat.leadDigest.answered': 'Answered: {answer}',
+    'chat.emptyState.leadDraftTitleWithProject': 'What will this lead take on in {project}?',
+    'chat.emptyState.leadDraftTitle': 'What will this lead take on?',
     "brief": "Brief",
     "associatedWork": "Associated work",
     "takeOver": "Take over",
@@ -23,6 +29,12 @@ export const leadI18n = {
     "sessions.sidebar.session.menu.handToLead": "Hand to a lead",
   },
   'zh-CN': {
+    'chat.leadDigest.needsYouOne': '1 项等你处理',
+    'chat.leadDigest.needsYouMany': '{count} 项等你处理',
+    'chat.leadDigest.dismissFailed': '无法忽略',
+    'chat.leadDigest.answered': '已回答：{answer}',
+    'chat.emptyState.leadDraftTitleWithProject': '这个负责人要在 {project} 中负责什么？',
+    'chat.emptyState.leadDraftTitle': '这个负责人要负责什么？',
     "brief": "工作简报",
     "associatedWork": "关联任务",
     "takeOver": "接管",

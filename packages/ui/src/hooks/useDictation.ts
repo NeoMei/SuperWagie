@@ -34,6 +34,8 @@ export interface UseDictationResult {
     subscribeLevel: (listener: DictationLevelListener) => () => void;
     duration: number;
     error: string | null;
+    /** Why the last attempt failed, for callers that word it themselves. This hook reports none. */
+    errorReason: string | null;
     startDictation: () => Promise<void>;
     confirmDictation: () => Promise<string | null>;
     cancelDictation: () => Promise<void>;
@@ -353,6 +355,7 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
         subscribeLevel: audio.subscribeLevel,
         duration,
         error,
+        errorReason: null,
         startDictation,
         confirmDictation,
         cancelDictation,

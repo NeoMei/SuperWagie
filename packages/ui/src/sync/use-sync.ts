@@ -18,6 +18,17 @@ import { stripSessionDiffSnapshots } from "./sanitize"
 import { getSessionMaterializationStatus } from "./materialization"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 
+/** Reads the message records a session has loaded in its directory's store, or null under another runtime. */
+export function useLoadedSessionMessageRecords() {
+  const { childStores, runtimeKey } = useSyncRuntime()
+
+  return useCallback(({ directory, sessionID }: { directory: string; sessionID: string }) => {
+    if (getRuntimeKey() !== runtimeKey) return null
+    const store = childStores.getChild(directory)
+    return store ? buildSessionMessageRecordsSnapshot(store.getState(), sessionID).list : null
+  }, [childStores, runtimeKey])
+}
+
 // Shared across useSync() hook instances. Chat, model controls, and sidebar can
 // all request the same session during startup; coalesce them into one HTTP load.
 const syncSessionInflightByKey = new Map<string, Promise<void>>()
