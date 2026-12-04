@@ -171,4 +171,12 @@ describe('per-surface keys', () => {
     const result = parsePreferencesDocument(JSON.stringify({ version: 1, fields: { x: { surfaces: { toaster: { value: 1 } } } } }));
     assert.equal(result.ok, false);
   });
+
+  test('parses a preferences document saved with a leading UTF-8 BOM', () => {
+    const result = parsePreferencesDocument(`\uFEFF${JSON.stringify({ version: 1, fields: { themeVariant: { value: 'dark', updatedAt: 1 } } })}`);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(flattenPreferences(result.fields).themeVariant, 'dark');
+    }
+  });
 });

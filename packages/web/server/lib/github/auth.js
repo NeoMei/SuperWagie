@@ -1,4 +1,5 @@
 import { isPlainObject, isString } from '../shared/guards.js';
+import { parseJsonFileText } from '../shared/json-values.js';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -454,7 +455,7 @@ const instanceAuthStore = () => createSourceControlAuthStore({ filePath: sourceC
 
 function readSettingsFile() {
   try {
-    if (fsSync.existsSync(SETTINGS_FILE)) return JSON.parse(fsSync.readFileSync(SETTINGS_FILE, 'utf8')) || {};
+    if (fsSync.existsSync(SETTINGS_FILE)) return parseJsonFileText(fsSync.readFileSync(SETTINGS_FILE, 'utf8')) || {};
   } catch {}
   return {};
 }

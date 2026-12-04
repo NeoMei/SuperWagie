@@ -32,6 +32,10 @@ Variants that answer differently for real inputs stay with their owner.
 - `asNonEmptyString(value)`: trims a string and returns it, or returns `null`
   when the input is not a string or is empty/whitespace after trimming. The
   `null` answer (not `''`) keeps "absent" distinguishable from "present".
+- `json-values.js` (`stripByteOrderMark(text)`, `parseJsonFileText(text)`):
+  drops a single leading UTF-8 byte order mark (`\uFEFF`) before `JSON.parse`,
+  so settings and preference files saved by editors or Windows PowerShell 5
+  with a BOM remain readable across web, CLI, Electron, and VS Code.
 
 ## Behavior matrix
 

@@ -12,6 +12,7 @@
 // Kept free of `vscode` imports so it is unit-tested directly.
 import * as path from 'path';
 import { SETTINGS_REGISTRY_FIELDS } from './settings-registry-gate';
+import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
 
 const PREFERENCES_FILE_NAME = 'preferences.json';
 const PREFERENCES_DOCUMENT_VERSION = 1;
@@ -66,7 +67,7 @@ const sameValue = (left: unknown, right: unknown): boolean => {
 export const parsePreferencesDocument = (raw: string): ParsedPreferencesDocument => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonFileText(raw);
   } catch (error) {
     return { ok: false, reason: `invalid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
