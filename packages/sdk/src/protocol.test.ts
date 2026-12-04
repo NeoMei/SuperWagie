@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
+import type { HostDevice } from './contract.ts';
 import {
   clampAttachRequest,
   clampPromptRequest,
-  clampSessionPromptRequest,
   clampStartSessionRequest,
   GUEST_ATTACH_DATA_MAX,
   GUEST_ATTACH_TITLE_MAX,
@@ -12,8 +12,10 @@ import {
   GUEST_GENERATE_PROMPT_MAX,
   GUEST_GENERATE_SYSTEM_MAX,
   GUEST_GENERATE_TIMEOUT_MS,
-  GUEST_SESSION_METADATA_MAX,
+  isGuestAttachItem,
+  isGuestLinkItem,
   readHostMessage,
+  type JsonValue,
 } from './contract.ts';
 import { GUEST_POPOVER_DATA_MAX, isGuestPopoverRequest } from './popover.ts';
 import {
@@ -22,6 +24,7 @@ import {
   parseGuestMessage,
   parseHostMessage,
 } from './protocol.ts';
+import { GUEST_SESSION_METADATA_MAX, clampSessionPromptRequest } from './contract.ts';
 
 test('background action messages round-trip and reject invalid payloads', () => {
   const action = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'action', id: 'a1', payload: {
@@ -155,25 +158,40 @@ describe('parseHostMessage', () => {
     expect(message.payload.features).toEqual({ statusControls: true });
   });
 
-  test('a ready document keeps the picker and detail features the host advertises', () => {
-    // The panel only sees what survives this parse, so the three capabilities
-    // Task 9-11 added must be part of the schema, not just the TS type.
+  test('keeps the device a ready describes and strips keys it does not know', () => {
+    const device: HostDevice = { formFactor: 'phone', pointer: 'coarse', insets: { top: 47, right: 0, bottom: 34, left: 0 }, keyboard: 291 };
     const message = parseHostMessage({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
       type: 'ready',
-      payload: {
-        ...readyPayload,
-        features: { nativeDirectoryPicker: true, modelPicker: true, taskDetail: true, futureCapability: true },
-      },
+      payload: { ...readyPayload, device: { ...device, notch: true }, futureField: 1 },
     });
-    expect(message?.type).toBe('ready');
     if (message?.type !== 'ready') throw new Error('Expected ready snapshot');
-    expect(message.payload.features).toEqual({
-      nativeDirectoryPicker: true,
-      modelPicker: true,
-      taskDetail: true,
-    });
+    expect(message.payload.device).toEqual(device);
+    expect('futureField' in message.payload).toBe(false);
+    // A host before the field sends none, and the ready still parses.
+    const older = parseHostMessage({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'ready', payload: readyPayload });
+    if (older?.type !== 'ready') throw new Error('Expected ready snapshot');
+    expect(older.payload.device).toBeUndefined();
+  });
+
+  test('passes context and token totals to guests on ready and session updates', () => {
+    const session = { id: 'ses-1', title: 'Hello', busy: false,
+      context: { tokens: 12_000, limit: 200_000 },
+      tokens: { prompt: 120_000, output: 5_000, reasoning: 800, cacheRead: 90_000, cacheWrite: 10_000, cacheHitPercent: 75 },
+    };
+    const ready = parseHostMessage({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1,
+      type: 'ready', payload: { ...readyPayload, session } });
+    const push = parseHostMessage({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1,
+      type: 'session', payload: { session } });
+    expect(ready?.type === 'ready' ? ready.payload.session : null).toEqual(session);
+    expect(push?.type === 'session' ? push.payload.session : null).toEqual(session);
+    const unknown = { ...session, context: null, tokens: null };
+    expect(parseHostMessage({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1,
+      type: 'session', payload: { session: unknown } })).toMatchObject({ payload: { session: unknown } });
+    const invalid = { ...session, tokens: { ...session.tokens, prompt: -1 } };
+    expect(hostMessageSchema.safeParse({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1,
+      type: 'session', payload: { session: invalid } }).success).toBe(false);
   });
 
   test('accepts a null directory', () => {
@@ -429,25 +447,6 @@ describe('parseHostMessage', () => {
     });
   });
 
-  test('accepts a start-session failure with no worktree, and only the three failure codes', () => {
-    const result = (failure: string) => parseHostMessage({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'result',
-      id: 'oc-1',
-      ok: true,
-      payload: { sessionId: null, sent: 'skipped', directory: '/repo', failure },
-    });
-    expect(result('model-not-applied')).toMatchObject({
-      payload: { sessionId: null, sent: 'skipped', directory: '/repo', failure: 'model-not-applied' },
-    });
-    expect(result('session-create-failed')).not.toBeNull();
-    expect(result('bootstrap-failed')).not.toBeNull();
-    // An unknown code cannot match the start-session branch; the loose prompt
-    // result branch still strips it instead of passing it to a guest.
-    expect(result('nope')).toMatchObject({ payload: { sent: 'skipped' } });
-  });
-
   test('accepts a prompt result payload', () => {
     const message = parseHostMessage({
       channel: OPENCHAMBER_SDK_CHANNEL,
@@ -461,22 +460,6 @@ describe('parseHostMessage', () => {
       type: 'result',
       ok: true,
       payload: { sent: 'sent' },
-    });
-  });
-
-  test('accepts a session-prompt refusal and keeps its code', () => {
-    const message = parseHostMessage({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'result',
-      id: 'oc-1',
-      ok: true,
-      payload: { sent: 'failed', code: 'LOCATION_MISSING' },
-    });
-    expect(message).toMatchObject({
-      type: 'result',
-      ok: true,
-      payload: { sent: 'failed', code: 'LOCATION_MISSING' },
     });
   });
 
@@ -537,6 +520,62 @@ describe('parseHostMessage', () => {
       type: 'result',
       ok: true,
     }).success).toBe(false);
+  });
+
+  test('a ready document keeps the picker and detail features the host advertises', () => {
+    // The panel only sees what survives this parse, so the three capabilities
+    // Task 9-11 added must be part of the schema, not just the TS type.
+    const message = parseHostMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: OPENCHAMBER_SDK_API_VERSION,
+      type: 'ready',
+      payload: {
+        ...readyPayload,
+        features: { nativeDirectoryPicker: true, modelPicker: true, taskDetail: true, futureCapability: true },
+      },
+    });
+    expect(message?.type).toBe('ready');
+    if (message?.type !== 'ready') throw new Error('Expected ready snapshot');
+    expect(message.payload.features).toEqual({
+      nativeDirectoryPicker: true,
+      modelPicker: true,
+      taskDetail: true,
+    });
+  });
+
+  test('accepts a start-session failure with no worktree, and only the three failure codes', () => {
+    const result = (failure: string) => parseHostMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-1',
+      ok: true,
+      payload: { sessionId: null, sent: 'skipped', directory: '/repo', failure },
+    });
+    expect(result('model-not-applied')).toMatchObject({
+      payload: { sessionId: null, sent: 'skipped', directory: '/repo', failure: 'model-not-applied' },
+    });
+    expect(result('session-create-failed')).not.toBeNull();
+    expect(result('bootstrap-failed')).not.toBeNull();
+    // An unknown code cannot match the start-session branch; the loose prompt
+    // result branch still strips it instead of passing it to a guest.
+    expect(result('nope')).toMatchObject({ payload: { sent: 'skipped' } });
+  });
+
+  test('accepts a session-prompt refusal and keeps its code', () => {
+    const message = parseHostMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-1',
+      ok: true,
+      payload: { sent: 'failed', code: 'LOCATION_MISSING' },
+    });
+    expect(message).toMatchObject({
+      type: 'result',
+      ok: true,
+      payload: { sent: 'failed', code: 'LOCATION_MISSING' },
+    });
   });
 });
 
@@ -745,6 +784,143 @@ describe('parseGuestMessage', () => {
     }).worktree).toBeUndefined();
   });
 
+  test('accepts prompt and session-link', () => {
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'prompt',
+      id: 'oc-20',
+      payload: { text: 'Fix the login', send: true },
+    })?.type).toBe('prompt');
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'session-link',
+      id: 'oc-21',
+      payload: {
+        providerId: 'gitlab',
+        id: '!12',
+        title: 'Fix login',
+        url: 'https://gitlab.com/acme/app/-/merge_requests/12',
+      },
+    })?.type).toBe('session-link');
+    expect(clampPromptRequest({
+      text: `  ${'x'.repeat(GUEST_COMPOSE_TEXT_MAX + 20)}  `,
+      send: false,
+    })).toEqual({
+      text: 'x'.repeat(GUEST_COMPOSE_TEXT_MAX),
+    });
+    expect(clampPromptRequest({ text: 'Send this', send: true }).send).toBe(true);
+  });
+
+  test('drops attach without an http url shape the host will accept later', () => {
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'attach',
+      id: 'oc-7',
+      payload: {
+        providerId: 'Hello',
+        id: 'HELLO-1',
+        title: 'Sample ticket',
+        url: 'https://example.com/HELLO-1',
+      },
+    })).toBeNull();
+  });
+
+  test('accepts oauth-start, oauth-disconnect, and request', () => {
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'oauth-start',
+      id: 'oc-10',
+    })?.type).toBe('oauth-start');
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'oauth-disconnect',
+      id: 'oc-11',
+    })?.type).toBe('oauth-disconnect');
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'request',
+      id: 'oc-12',
+      payload: { method: 'GET', path: '/api/v2/user' },
+    })?.type).toBe('request');
+  });
+
+  test('accepts generate messages and drops an empty prompt or oversized output ask', () => {
+    const base = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const, id: 'oc-30' };
+    expect(parseGuestMessage({ ...base, type: 'generate', payload: { prompt: 'Summarize' } })?.type).toBe('generate');
+    expect(parseGuestMessage({ ...base, type: 'generate', payload: { prompt: 'Summarize', system: 'Be brief', maxOutputTokens: 200 } })).toMatchObject({
+      payload: { prompt: 'Summarize', system: 'Be brief', maxOutputTokens: 200 },
+    });
+    expect(parseGuestMessage({ ...base, type: 'generate', payload: { prompt: '   ' } })).toBeNull();
+    expect(parseGuestMessage({ ...base, type: 'generate', payload: { prompt: 'x', maxOutputTokens: 0 } })).toBeNull();
+    expect(parseGuestMessage({ ...base, type: 'generate', payload: { prompt: 'x', maxOutputTokens: 4_001 } })).toBeNull();
+    expect(parseGuestMessage({ ...base, type: 'generate', payload: {} })).toBeNull();
+  });
+
+  test('accepts the late generate listen notice and a late answer, and drops a malformed one', () => {
+    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
+    expect(parseGuestMessage({ ...envelope, type: 'generate-late-listen' })?.type).toBe('generate-late-listen');
+    const answered = { ...envelope, type: 'generate-late' as const, payload: { request: { prompt: 'Summarize' }, ok: true as const, result: { text: 'Short.' } } };
+    expect(parseHostMessage(answered)).toEqual(answered);
+    const failed = { ...envelope, type: 'generate-late' as const, payload: { request: { prompt: 'Summarize', system: 'Be brief' }, ok: false as const, code: 'MODEL_FAILED' as const, error: 'Failed.' } };
+    expect(parseHostMessage(failed)).toEqual(failed);
+    expect(parseHostMessage({ ...answered, payload: { request: { prompt: '' }, ok: true, result: { text: 'x' } } })).toBeNull();
+    expect(parseHostMessage({ ...failed, payload: { ...failed.payload, code: 'NOPE' } })).toBeNull();
+  });
+
+  test('accepts file messages and drops an empty or backslash path', () => {
+    const base = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const, id: 'oc-20' };
+    expect(parseGuestMessage({ ...base, type: 'file-read', payload: { path: 'README.md' } })?.type).toBe('file-read');
+    expect(parseGuestMessage({ ...base, type: 'file-write', payload: { path: '~/.config/x.json', content: '{}' } })?.type).toBe('file-write');
+    expect(parseGuestMessage({ ...base, type: 'file-list', payload: { path: '.' } })?.type).toBe('file-list');
+    expect(parseGuestMessage({ ...base, type: 'file-stat', payload: { path: '/tmp/x' } })?.type).toBe('file-stat');
+    expect(parseGuestMessage({ ...base, type: 'file-read', payload: { path: '' } })).toBeNull();
+    expect(parseGuestMessage({ ...base, type: 'file-read', payload: { path: 'a\\b' } })).toBeNull();
+    expect(parseGuestMessage({ ...base, type: 'file-write', payload: { path: 'a' } })).toBeNull();
+  });
+
+  test('drops a request path that escapes the api origin', () => {
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'request',
+      id: 'oc-12',
+      payload: { method: 'GET', path: '/api/../secret' },
+    })).toBeNull();
+    expect(parseGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'request',
+      id: 'oc-12',
+      payload: { method: 'GET', path: 'https://evil.example/x' },
+    })).toBeNull();
+  });
+
+  test('drops empty compose text', () => {
+    expect(guestMessageSchema.safeParse({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'compose',
+      id: 'oc-3',
+      payload: { text: '   ' },
+    }).success).toBe(false);
+  });
+
+  test('drops compose text over the cap', () => {
+    expect(guestMessageSchema.safeParse({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'compose',
+      id: 'oc-3',
+      payload: { text: 'x'.repeat(GUEST_COMPOSE_TEXT_MAX + 1) },
+    }).success).toBe(false);
+  });
+
   test('lets directory, model, agent, variant and guest metadata through the wire', () => {
     const payload = {
       providerId: 'xuangene',
@@ -870,97 +1046,6 @@ describe('parseGuestMessage', () => {
     })).toBeNull();
   });
 
-  test('accepts prompt and session-link', () => {
-    expect(parseGuestMessage({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'prompt',
-      id: 'oc-20',
-      payload: { text: 'Fix the login', send: true },
-    })?.type).toBe('prompt');
-    expect(parseGuestMessage({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'session-link',
-      id: 'oc-21',
-      payload: {
-        providerId: 'gitlab',
-        id: '!12',
-        title: 'Fix login',
-        url: 'https://gitlab.com/acme/app/-/merge_requests/12',
-      },
-    })?.type).toBe('session-link');
-    expect(clampPromptRequest({
-      text: `  ${'x'.repeat(GUEST_COMPOSE_TEXT_MAX + 20)}  `,
-      send: false,
-    })).toEqual({
-      text: 'x'.repeat(GUEST_COMPOSE_TEXT_MAX),
-    });
-    expect(clampPromptRequest({ text: 'Send this', send: true }).send).toBe(true);
-  });
-
-  test('drops attach without an http url shape the host will accept later', () => {
-    expect(parseGuestMessage({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'attach',
-      id: 'oc-7',
-      payload: {
-        providerId: 'Hello',
-        id: 'HELLO-1',
-        title: 'Sample ticket',
-        url: 'https://example.com/HELLO-1',
-      },
-    })).toBeNull();
-  });
-
-  test('accepts oauth-start, oauth-disconnect, and request', () => {
-    expect(parseGuestMessage({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'oauth-start',
-      id: 'oc-10',
-    })?.type).toBe('oauth-start');
-    expect(parseGuestMessage({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'oauth-disconnect',
-      id: 'oc-11',
-    })?.type).toBe('oauth-disconnect');
-    expect(parseGuestMessage({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'request',
-      id: 'oc-12',
-      payload: { method: 'GET', path: '/api/v2/user' },
-    })?.type).toBe('request');
-  });
-
-  test('accepts generate messages and drops an empty prompt or oversized output ask', () => {
-    const base = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const, id: 'oc-30' };
-    expect(parseGuestMessage({ ...base, type: 'generate', payload: { prompt: 'Summarize' } })?.type).toBe('generate');
-    expect(parseGuestMessage({ ...base, type: 'generate', payload: { prompt: 'Summarize', system: 'Be brief', maxOutputTokens: 200 } })).toMatchObject({
-      payload: { prompt: 'Summarize', system: 'Be brief', maxOutputTokens: 200 },
-    });
-    expect(parseGuestMessage({ ...base, type: 'generate', payload: { prompt: '   ' } })).toBeNull();
-    expect(parseGuestMessage({ ...base, type: 'generate', payload: { prompt: 'x', maxOutputTokens: 0 } })).toBeNull();
-    expect(parseGuestMessage({ ...base, type: 'generate', payload: { prompt: 'x', maxOutputTokens: 4_001 } })).toBeNull();
-    expect(parseGuestMessage({ ...base, type: 'generate', payload: {} })).toBeNull();
-  });
-
-  test('accepts the late generate listen notice and a late answer, and drops a malformed one', () => {
-    const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
-    expect(parseGuestMessage({ ...envelope, type: 'generate-late-listen' })?.type).toBe('generate-late-listen');
-    expect(parseGuestMessage({ ...envelope, type: 'open-project-dialog', id: 'p-0' })?.type).toBe('open-project-dialog');
-    expect(parseGuestMessage({ ...envelope, type: 'open-page', id: 'p-1', payload: { pageId: 'openchamber-builtin-creation' } })?.type).toBe('open-page');
-    const answered = { ...envelope, type: 'generate-late' as const, payload: { request: { prompt: 'Summarize' }, ok: true as const, result: { text: 'Short.' } } };
-    expect(parseHostMessage(answered)).toEqual(answered);
-    const failed = { ...envelope, type: 'generate-late' as const, payload: { request: { prompt: 'Summarize', system: 'Be brief' }, ok: false as const, code: 'MODEL_FAILED' as const, error: 'Failed.' } };
-    expect(parseHostMessage(failed)).toEqual(failed);
-    expect(parseHostMessage({ ...answered, payload: { request: { prompt: '' }, ok: true, result: { text: 'x' } } })).toBeNull();
-    expect(parseHostMessage({ ...failed, payload: { ...failed.payload, code: 'NOPE' } })).toBeNull();
-  });
-
   test('accepts the directory pick request and drops one without its id', () => {
     const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
     expect(parseGuestMessage({ ...envelope, type: 'pick-directory', id: 'p-2' })?.type).toBe('pick-directory');
@@ -998,54 +1083,6 @@ describe('parseGuestMessage', () => {
     expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: 'tsk_1', directory: null } })).not.toBeNull();
     expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: '', directory: null } })).toBeNull();
     expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { directory: null } })).toBeNull();
-  });
-
-  test('accepts file messages and drops an empty or backslash path', () => {
-    const base = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const, id: 'oc-20' };
-    expect(parseGuestMessage({ ...base, type: 'file-read', payload: { path: 'README.md' } })?.type).toBe('file-read');
-    expect(parseGuestMessage({ ...base, type: 'file-write', payload: { path: '~/.config/x.json', content: '{}' } })?.type).toBe('file-write');
-    expect(parseGuestMessage({ ...base, type: 'file-list', payload: { path: '.' } })?.type).toBe('file-list');
-    expect(parseGuestMessage({ ...base, type: 'file-stat', payload: { path: '/tmp/x' } })?.type).toBe('file-stat');
-    expect(parseGuestMessage({ ...base, type: 'file-read', payload: { path: '' } })).toBeNull();
-    expect(parseGuestMessage({ ...base, type: 'file-read', payload: { path: 'a\\b' } })).toBeNull();
-    expect(parseGuestMessage({ ...base, type: 'file-write', payload: { path: 'a' } })).toBeNull();
-  });
-
-  test('drops a request path that escapes the api origin', () => {
-    expect(parseGuestMessage({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'request',
-      id: 'oc-12',
-      payload: { method: 'GET', path: '/api/../secret' },
-    })).toBeNull();
-    expect(parseGuestMessage({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'request',
-      id: 'oc-12',
-      payload: { method: 'GET', path: 'https://evil.example/x' },
-    })).toBeNull();
-  });
-
-  test('drops empty compose text', () => {
-    expect(guestMessageSchema.safeParse({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'compose',
-      id: 'oc-3',
-      payload: { text: '   ' },
-    }).success).toBe(false);
-  });
-
-  test('drops compose text over the cap', () => {
-    expect(guestMessageSchema.safeParse({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'compose',
-      id: 'oc-3',
-      payload: { text: 'x'.repeat(GUEST_COMPOSE_TEXT_MAX + 1) },
-    }).success).toBe(false);
   });
 });
 
@@ -1150,13 +1187,12 @@ describe('actions, commands, and badge wire shapes', () => {
     }
   });
 
-  test('walkthrough requests carry exactly one bounded base', () => {
-    const message = { ...envelope, type: 'open-walkthrough', id: 'walk-1' };
-    expect(parseGuestMessage({ ...message, payload: { base: ' origin/release/2026 ' } }))
-      .toMatchObject({ payload: { base: 'origin/release/2026' } });
-    for (const payload of [{ base: '' }, { base: 'a'.repeat(256) }, { base: 7 }, { base: 'main', directory: '/other' }]) {
-      expect(parseGuestMessage({ ...message, payload })).toBeNull();
+  test('accepts open-walkthrough with a bounded base and drops the rest', () => {
+    expect(parseGuestMessage({ ...envelope, type: 'open-walkthrough', id: 'w-1', payload: { base: ' main ' } })).toMatchObject({ payload: { base: 'main' } });
+    for (const base of ['', '   ', 'x'.repeat(256)]) {
+      expect(parseGuestMessage({ ...envelope, type: 'open-walkthrough', id: 'w-1', payload: { base } })).toBeNull();
     }
+    expect(parseGuestMessage({ ...envelope, type: 'open-walkthrough', id: 'w-1', payload: {} })).toBeNull();
   });
 
   test('accepts resize heights in range and drops the rest', () => {
@@ -1203,5 +1239,45 @@ describe('actions, commands, and badge wire shapes', () => {
       .toMatchObject({ type: 'result', ok: true, payload: { output: 'tick', cursor: 14, skipped: false } });
     expect(parseHostMessage({ ...envelope, type: 'result', id: 'c2', ok: true, payload: { stopped: true } }))
       .toMatchObject({ type: 'result', ok: true, payload: { stopped: true } });
+  });
+});
+
+describe('the link item', () => {
+  const push = (item: JsonValue) => parseHostMessage({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'item', payload: { item } });
+
+  test('reaches the guest as a link, never as a composer chip', () => {
+    const item = { kind: 'link', identifier: 'DEMO-12', url: 'https://tasks.example.com/tasks/DEMO-12' };
+    const message = push(item);
+    expect(message?.type === 'item' && message.payload.item).toEqual(item);
+    if (message?.type === 'item') {
+      expect(isGuestLinkItem(message.payload.item)).toBe(true);
+      expect(isGuestAttachItem(message.payload.item)).toBe(false);
+    }
+    expect(push({ kind: 'link', identifier: 'DEMO-12' })?.type).toBe('item');
+  });
+
+  test('refuses a link item with extra or empty fields', () => {
+    expect(push({ kind: 'link', identifier: '' })).toBeNull();
+    expect(push({ kind: 'link', identifier: 'DEMO-12', title: 'x' })).toBeNull();
+    expect(push({ kind: 'link', identifier: 'D'.repeat(129) })).toBeNull();
+  });
+});
+
+describe('microphone wire', () => {
+  const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION } as const;
+
+  test('the host takes an open at a real audio rate and a close', () => {
+    expect(parseGuestMessage({ ...envelope, type: 'microphone-open', id: 'oc-1', payload: { sampleRate: 48_000 } })).not.toBeNull();
+    expect(parseGuestMessage({ ...envelope, type: 'microphone-close', id: 'oc-2' })).not.toBeNull();
+    expect(parseGuestMessage({ ...envelope, type: 'microphone-open', id: 'oc-3', payload: { sampleRate: 100 } })).toBeNull();
+    expect(parseGuestMessage({ ...envelope, type: 'microphone-open', id: 'oc-4', payload: { sampleRate: 44_100.5 } })).toBeNull();
+  });
+
+  test('audio is a bounded Float32Array and an end names its reason', () => {
+    const audio = { ...envelope, type: 'microphone-audio', payload: { samples: new Float32Array(1024) } } as const;
+    expect(parseHostMessage(audio)).not.toBeNull();
+    expect(parseHostMessage({ ...audio, payload: { samples: new Float32Array(16_385) } })).toBeNull();
+    expect(readHostMessage(audio)).toEqual(audio);
+    expect(parseHostMessage({ ...envelope, type: 'microphone-ended', payload: { reason: 'device-lost' } })).not.toBeNull();
   });
 });

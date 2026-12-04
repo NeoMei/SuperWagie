@@ -2,6 +2,16 @@ import { z } from 'zod';
 
 import {
   BROWSER_CONTROL_ACTIONS,
+  NOTIFICATIONS_PROVIDER_METHODS,
+  type NotificationsProviderMethod,
+  QUOTA_PROVIDER_ERROR_MESSAGE_MAX,
+  QUOTA_PROVIDER_LABEL_MAX,
+  QUOTA_PROVIDER_METHODS,
+  QUOTA_PROVIDER_MODELS_MAX,
+  QUOTA_PROVIDER_NAME_MAX,
+  QUOTA_PROVIDER_WINDOWS_MAX,
+  type QuotaProviderMethod,
+  type QuotaProviderUsageData,
   SOURCE_CONTROL_OUTBOUND_BODY_MAX,
   SOURCE_CONTROL_OUTBOUND_METHODS,
   SOURCE_CONTROL_OUTBOUND_REQUEST_HEADERS,
@@ -10,33 +20,46 @@ import {
   SOURCE_CONTROL_PROVIDER_RESPONSE_MAX,
   SOURCE_CONTROL_PROVIDER_TARGET_MAX,
   type SourceControlProviderMethod,
+  TRACKER_PROVIDER_CONTAINERS_MAX,
+  TRACKER_PROVIDER_LIST_MAX,
+  TRACKER_PROVIDER_LIVE_SUMMARIES_MAX,
+  TRACKER_PROVIDER_METHODS,
+  type TrackerProviderAccountData,
+  type TrackerProviderContainersData,
+  type TrackerProviderItem,
+  type TrackerProviderItemData,
+  type TrackerProviderItemSummary,
+  type TrackerProviderListData,
+  type TrackerProviderLiveSummariesData,
+  type TrackerProviderMethod,
+  type TrackerProviderStatesData,
 } from './service-providers.ts';
+import { SESSION_EVENT_ERROR_MAX, type GuestSessionEventResult } from './session-events.ts';
+import { SOURCE_CONTROL_REVIEW_STATES } from './source-control-reviews.ts';
 
-/**
- * Host-side parse of what a browser provider answers. `data` stays whatever
- * the service produced: the host hands it to the agent as is, and only
- * `browser.capture` is read further (the image the host writes to disk).
- */
 export const browserProviderResultSchema = z.union([
   z.object({ ok: z.literal(true), data: z.object({}).passthrough() }),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(2_000) }),
 ]);
 
+export const sessionEventResultSchema = z.union([
+  z.object({ ok: z.literal(true) }).strict(),
+  z.object({ ok: z.literal(false), error: z.string().min(1).max(SESSION_EVENT_ERROR_MAX) }).strict(),
+]);
+
+type ParsedSessionEventResult = z.output<typeof sessionEventResultSchema>;
+const assertSessionEventResultParsed: (value: ParsedSessionEventResult) => GuestSessionEventResult = (value) => value;
+const assertSessionEventResultContract: (value: GuestSessionEventResult) => ParsedSessionEventResult = (value) => value;
+void assertSessionEventResultParsed; void assertSessionEventResultContract;
+
 export const browserControlActionSchema = z.enum(BROWSER_CONTROL_ACTIONS);
 
-/*
- * Host-side parse of what a source-control provider answers. Every answer is
- * checked as an envelope. Answers OpenChamber acts on (who an account is,
- * where a head lives, what a mutation targets and did) are checked deeply;
- * reads OpenChamber only hands to the UI, which parses those DTOs itself, are
- * checked for being a JSON object or array within the size cap, so the two
- * parsers never drift apart. A failed parse is a malformed answer, never an
- * empty one.
- */
 
 const text = z.string().min(1).max(1_024);
 const optionalText = z.string().max(1_024).optional();
 const positiveInteger = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const stringUserId = z.string().min(1).max(256);
+const forgeUserIdSchema = z.union([positiveInteger, stringUserId]);
 const nonNegativeInteger = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const commitSha = z.string().regex(/^[0-9a-fA-F]{40}$/).transform((sha) => sha.toLowerCase());
 
@@ -54,7 +77,7 @@ const envelopeSchema = z.union([
 ]);
 
 const forgeUserSchema = z.object({
-  id: positiveInteger,
+  id: forgeUserIdSchema,
   login: z.string().min(1).max(256),
   name: optionalText,
   email: optionalText,
@@ -76,11 +99,6 @@ const changeRequestHeadSchema = z.object({
   headOwner: text,
 });
 
-/**
- * The shape only; OpenChamber also checks that `endpoint` is https on the
- * instance origin and names `sourceProject`, and that `headSha` is the head it
- * expected.
- */
 const changeRequestSourceSchema = z.object({
   sourceProject: projectRef,
   targetProject: projectRef,
@@ -90,7 +108,6 @@ const changeRequestSourceSchema = z.object({
   endpoint: z.string().min(1).max(2_048),
 });
 
-/** Exactly the target keys OpenChamber's mutation store accepts. */
 const mutationTargetSchema = z.object({
   repositoryId: text,
   bindingRevision: nonNegativeInteger,
@@ -112,7 +129,6 @@ const mutationResolutionSchema = z.object({
   target: mutationTargetSchema,
 }).strict();
 
-/** Exactly the result keys OpenChamber's mutation store accepts. */
 const mutationResultSchema = z.object({
   project: projectRef.optional(),
   number: positiveInteger.optional(),
@@ -124,6 +140,7 @@ const mutationResultSchema = z.object({
   outcome: z.enum(['queued', 'merging']).optional(),
   stacked: z.boolean().optional(),
   ready: z.boolean().optional(),
+  draft: z.boolean().optional(),
   commented: z.boolean().optional(),
   failureStatus: z.number().int().min(400).max(599).optional(),
   failureCode: text.optional(),
@@ -163,12 +180,101 @@ const liveSummariesSchema = z.object({
   issueSummaries: z.array(liveIssueSummarySchema).max(LIVE_SUMMARIES_MAX),
 });
 
+const reviewPersonSchema = z.object({
+  login: z.string().min(1).max(256),
+  avatarUrl: z.string().max(2_048).optional(),
+});
+
+const reviewPath = z.string().min(1).max(4_096);
+
+const reviewDraftCommentSchema = z.object({
+  id: text,
+  path: reviewPath,
+  side: z.enum(['old', 'new']),
+  line: z.number().int().positive().nullable(),
+  startLine: z.number().int().positive().nullable(),
+  body: z.string().max(1_000_000),
+  author: reviewPersonSchema.nullable(),
+}).strict();
+
+const reviewThreadCommentSchema = z.object({
+  id: text,
+  body: z.string().max(1_000_000),
+  createdAt: z.string().max(64),
+  url: z.string().max(2_048),
+  author: reviewPersonSchema.nullable(),
+}).strict();
+
+const reviewThreadSchema = z.object({
+  id: text,
+  path: reviewPath,
+  side: z.enum(['old', 'new']),
+  line: z.number().int().positive().nullable(),
+  startLine: z.number().int().positive().nullable(),
+  resolved: z.boolean(),
+  outdated: z.boolean().optional(),
+  canReply: z.boolean(),
+  canResolve: z.boolean(),
+  comments: z.array(reviewThreadCommentSchema).max(1_000),
+}).strict();
+
+const reviewStateSchema = z.object({
+  connected: z.literal(true),
+  viewerIsAuthor: z.boolean(),
+  headSha: commitSha,
+  draft: z.object({
+    id: text,
+    body: z.string().max(1_000_000),
+    comments: z.array(reviewDraftCommentSchema).max(1_000),
+  }).strict().nullable(),
+  threads: z.array(reviewThreadSchema).max(1_000),
+  truncated: z.boolean(),
+}).strict();
+
 const identitySchema = z.object({ provider: text, instance: text }).passthrough();
 const projectSchema = z.object({ provider: text, instance: text, id: text, owner: text, name: text, url: text }).passthrough();
 
+const reviewerStateSchema = z.object({
+  user: z.object({ id: stringUserId, username: z.string().min(1).max(256), avatarUrl: z.string().max(2_048).optional() }).passthrough(),
+  state: z.enum(['pending', 'approved', 'changes_requested', 'commented', 'dismissed']),
+}).passthrough();
+
+const referenceUrlSchema = z.string().min(1).max(2_048).refine(
+  (value) => /^https?:\/\//i.test(value) && URL.canParse(value), { message: 'must be an http(s) URL' },
+);
+
+const referenceAuthorSchema = z.object({
+  login: z.string().min(1).max(256),
+  avatarUrl: z.string().max(2_048).optional(),
+}).passthrough();
+
+const referenceLinkSchema = z.object({
+  kind: z.enum(['issue', 'pull']),
+  number: positiveInteger,
+  url: referenceUrlSchema,
+  createdAt: z.string().max(64).nullable(),
+  title: z.string().max(4_096).optional(),
+  repo: z.string().min(1).max(1_024).optional(),
+  author: referenceAuthorSchema.optional(),
+}).passthrough();
+
+const withValidReferences = <T extends Record<string, unknown>>({ references, ...rest }: T) => {
+  const links = Array.isArray(references)
+    ? references.flatMap((entry) => {
+      const parsed = referenceLinkSchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    })
+    : [];
+  return links.length > 0 ? { ...rest, references: links } : rest;
+};
+
+const referencesCarrierSchema = jsonObject.refine(
+  (value) => JSON.stringify(value).length <= SOURCE_CONTROL_PROVIDER_RESPONSE_MAX,
+  { message: 'answer is larger than the response cap' },
+).transform(withValidReferences);
+
 const STACK_LAYERS_MAX = 50;
 
-/** Change requests stacked on one another, bottom layer first (`PullRequestStack` in the UI). */
 const changeRequestStackSchema = z.object({
   number: positiveInteger.nullable(),
   base: text,
@@ -182,18 +288,12 @@ const changeRequestStackSchema = z.object({
   }).passthrough()).max(STACK_LAYERS_MAX),
 }).passthrough();
 
-/**
- * The local branch tip as a change-based host sees it: its sha, the change id
- * its commit message carries (null when none), and the revision number it was
- * uploaded as (null when this commit is not on the host yet).
- */
 const localRevisionSchema = z.object({
   sha: commitSha,
   changeId: z.string().min(1).max(128).nullable(),
   uploadedAs: positiveInteger.nullable(),
 }).strict();
 
-/** The status OpenChamber caches per branch and shows on every badge. */
 const changeRequestStatusSchema = z.object({
   identity: identitySchema,
   fetchedAt: z.number().optional(),
@@ -220,8 +320,45 @@ const changeRequestStatusSchema = z.object({
   stack: changeRequestStackSchema.nullable().optional(),
 }).strict();
 
-/** A read OpenChamber passes on unread: a JSON object or array within the response cap. */
 const passThroughSchema = z.union([jsonObject, z.array(z.json())]).refine(
+  (value) => JSON.stringify(value).length <= SOURCE_CONTROL_PROVIDER_RESPONSE_MAX,
+  { message: 'answer is larger than the response cap' },
+);
+
+const SOURCE_CONTROL_REVIEW_LIST_MAX = 1_000;
+
+const changeRequestReviewSchema = z.object({
+  id: z.string().min(1).max(256),
+  state: z.enum(SOURCE_CONTROL_REVIEW_STATES),
+  author: z.object({
+    login: z.string().min(1).max(256),
+    avatarUrl: z.string().max(2_048).optional(),
+  }).passthrough().nullable().optional(),
+  submittedAt: z.string().max(64).nullable().optional(),
+}).passthrough();
+
+const changeRequestContextSchema = z.object({
+  reviewerStates: z.unknown().optional(),
+  reviews: z.unknown().optional(),
+}).passthrough().transform(({ reviewerStates, reviews, ...rest }) => {
+  const states = Array.isArray(reviewerStates)
+    ? reviewerStates.flatMap((entry) => {
+      const parsed = reviewerStateSchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    })
+    : [];
+  const parsedReviews = !Array.isArray(reviews) || reviews.length > SOURCE_CONTROL_REVIEW_LIST_MAX
+    ? undefined
+    : reviews.flatMap((entry) => {
+      const parsed = changeRequestReviewSchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    });
+  const context = withValidReferences(rest);
+  const withStates = states.length > 0 ? { ...context, reviewerStates: states } : context;
+  if (parsedReviews === undefined) return withStates;
+  if (parsedReviews.length > 0) return { ...withStates, reviews: parsedReviews };
+  return Array.isArray(reviews) && reviews.length === 0 ? { ...withStates, reviews: [] } : withStates;
+}).refine(
   (value) => JSON.stringify(value).length <= SOURCE_CONTROL_PROVIDER_RESPONSE_MAX,
   { message: 'answer is larger than the response cap' },
 );
@@ -229,11 +366,12 @@ const passThroughSchema = z.union([jsonObject, z.array(z.json())]).refine(
 const dataSchemas = {
   'auth.verify': verifySchema,
   'auth.probe': probeSchema,
+  'auth.status': z.object({ user: forgeUserSchema.nullable() }),
   changeRequestStatus: changeRequestStatusSchema,
   listChangeRequests: passThroughSchema,
-  changeRequestContext: passThroughSchema,
+  changeRequestContext: changeRequestContextSchema,
   listIssues: passThroughSchema,
-  getIssue: passThroughSchema,
+  getIssue: referencesCarrierSchema,
   issueComments: passThroughSchema,
   projectUpstream: passThroughSchema,
   projectBranches: passThroughSchema,
@@ -244,12 +382,12 @@ const dataSchemas = {
   liveSummaries: liveSummariesSchema,
   readChangeRequestHead: changeRequestHeadSchema,
   resolveChangeRequestSource: changeRequestSourceSchema,
+  reviewState: reviewStateSchema,
   'mutation.resolveTarget': mutationResolutionSchema,
   'mutation.perform': mutationResultSchema,
   'mutation.reconcile': reconcileSchema,
 } satisfies Record<SourceControlProviderMethod, z.ZodType>;
 
-/** What a service sends OpenChamber's outbound proxy; checked before anything reaches the forge. */
 const outboundRequestSchema = z.object({
   method: z.enum(SOURCE_CONTROL_OUTBOUND_METHODS),
   path: z.string().min(1).max(2_048).regex(/^\/(?!\/)/),
@@ -258,7 +396,6 @@ const outboundRequestSchema = z.object({
   body: z.string().max(SOURCE_CONTROL_OUTBOUND_BODY_MAX).optional(),
 }).strict();
 
-/** Wire 1 of the source-control role, as the host parses it. `data[method]` checks an `ok: true` answer's `data`. */
 export const sourceControlProviderSchemasV1 = {
   envelope: envelopeSchema,
   error: errorSchema,
@@ -272,9 +409,199 @@ export const sourceControlProviderSchemasV1 = {
   reconcile: reconcileSchema,
   liveSummaries: liveSummariesSchema,
   changeRequestStatus: changeRequestStatusSchema,
+  reviewState: reviewStateSchema,
   passThrough: passThroughSchema,
   outboundRequest: outboundRequestSchema,
   data: dataSchemas,
 };
 
 export const sourceControlProviderMethodSchema = z.enum(SOURCE_CONTROL_PROVIDER_METHODS);
+
+
+const notificationsAccountSchema = z.object({
+  account: z.object({
+    id: z.string().min(1).max(256),
+    login: z.string().min(1).max(256),
+    name: optionalText,
+  }),
+});
+
+const notificationsNotifySchema = z.object({ delivered: z.literal(true) }).strict();
+
+const notificationsDataSchemas = {
+  'auth.verify': notificationsAccountSchema,
+  'auth.probe': probeSchema,
+  notify: notificationsNotifySchema,
+} satisfies Record<NotificationsProviderMethod, z.ZodType>;
+
+export const notificationsProviderSchemasV1 = {
+  envelope: envelopeSchema,
+  error: errorSchema,
+  account: notificationsAccountSchema,
+  probe: probeSchema,
+  notify: notificationsNotifySchema,
+  outboundRequest: outboundRequestSchema,
+  data: notificationsDataSchemas,
+};
+
+export const notificationsProviderMethodSchema = z.enum(NOTIFICATIONS_PROVIDER_METHODS);
+
+
+const trackerText = z.string().min(1).max(1_024);
+const trackerTitle = z.string().max(4_096);
+const trackerUrl = z.string().min(1).max(2_048).refine((value) => /^https?:\/\//i.test(value) && URL.canParse(value), { message: 'must be an http(s) URL' });
+const trackerCategory = z.enum(['triage', 'backlog', 'todo', 'in-progress', 'done', 'canceled']);
+const trackerPriority = z.enum(['none', 'urgent', 'high', 'medium', 'low']);
+const trackerPerson = z.object({ name: z.string().max(256).nullable(), avatarUrl: z.string().max(2_048).nullable() }).strict();
+const trackerContainer = z.object({ id: trackerText, key: z.string().max(64).nullable(), name: z.string().min(1).max(256) }).strict();
+const trackerState = z.object({ id: trackerText.nullable(), name: z.string().max(256), category: trackerCategory.nullable() }).strict();
+
+const trackerItemFields = {
+  id: trackerText,
+  identifier: z.string().min(1).max(128),
+  title: trackerTitle,
+  url: trackerUrl,
+  state: trackerState.nullable(),
+  priority: trackerPriority.nullable().optional(),
+  labels: z.array(z.object({ id: trackerText, name: z.string().min(1).max(256), color: z.string().max(32).nullable() }).strict()).max(TRACKER_PROVIDER_LIST_MAX).optional(),
+  assignee: trackerPerson.nullable().optional(),
+  container: trackerContainer.nullable().optional(),
+  progress: z.object({ total: z.number().int().nonnegative(), done: z.number().int().nonnegative(), more: z.boolean() }).strict().nullable().optional(),
+  updatedAt: z.string().max(64).nullable().optional(),
+};
+
+const trackerRelatedItemSchema = z.object({ ...trackerItemFields, parent: z.null().optional() }).strict();
+const trackerItemSummarySchema = z.object({ ...trackerItemFields, parent: trackerRelatedItemSchema.nullable().optional() }).strict();
+const trackerCommentSchema = z.object({
+  id: trackerText,
+  body: z.string().max(65_536),
+  createdAt: z.string().max(64).nullable(),
+  author: trackerPerson.nullable(),
+}).strict();
+const trackerItemSchema = trackerItemSummarySchema.extend({
+  description: z.string().max(262_144).nullable().optional(),
+  comments: z.array(trackerCommentSchema).max(TRACKER_PROVIDER_LIST_MAX).optional(),
+  children: z.array(trackerRelatedItemSchema).max(TRACKER_PROVIDER_LIST_MAX).optional(),
+  childrenMore: z.boolean().optional(),
+}).strict();
+
+const trackerAccountSchema = z.object({
+  account: z.object({
+    id: z.string().min(1).max(256),
+    login: z.string().min(1).max(256).nullable(),
+    name: optionalText,
+    avatarUrl: z.string().max(2_048).optional(),
+  }).strict(),
+}).strict();
+const trackerListSchema = z.object({
+  items: z.array(trackerItemSummarySchema).max(TRACKER_PROVIDER_LIST_MAX),
+  cursor: z.string().min(1).max(2_048).nullable(),
+  hasMore: z.boolean(),
+}).strict();
+const trackerItemDataSchema = z.object({ item: trackerItemSchema.nullable() }).strict();
+const trackerStatesSchema = z.object({
+  states: z.array(z.object({ id: trackerText, name: z.string().min(1).max(256), category: trackerCategory.nullable(), position: z.number() }).strict()).max(TRACKER_PROVIDER_LIST_MAX * 2),
+}).strict();
+const trackerLiveSummariesSchema = z.object({
+  items: z.array(z.object({
+    identifier: z.string().min(1).max(128),
+    title: trackerTitle,
+    state: z.object({ name: z.string().max(256), category: trackerCategory }).strict(),
+  }).strict()).max(TRACKER_PROVIDER_LIVE_SUMMARIES_MAX),
+}).strict();
+const trackerContainersSchema = z.object({ containers: z.array(trackerContainer).max(TRACKER_PROVIDER_CONTAINERS_MAX) }).strict();
+const trackerCommentDataSchema = z.object({ comment: z.object({ id: trackerText }).strict().nullable() }).strict();
+
+type Parsed<T extends z.ZodType> = z.output<T>;
+const assertTrackerSummary: (value: Parsed<typeof trackerItemSummarySchema>) => TrackerProviderItemSummary = (value) => value;
+const assertTrackerItem: (value: Parsed<typeof trackerItemSchema>) => TrackerProviderItem = (value) => value;
+const assertTrackerAccount: (value: Parsed<typeof trackerAccountSchema>) => TrackerProviderAccountData = (value) => value;
+const assertTrackerList: (value: Parsed<typeof trackerListSchema>) => TrackerProviderListData = (value) => value;
+const assertTrackerItemData: (value: Parsed<typeof trackerItemDataSchema>) => TrackerProviderItemData = (value) => value;
+const assertTrackerStates: (value: Parsed<typeof trackerStatesSchema>) => TrackerProviderStatesData = (value) => value;
+const assertTrackerLive: (value: Parsed<typeof trackerLiveSummariesSchema>) => TrackerProviderLiveSummariesData = (value) => value;
+const assertTrackerContainers: (value: Parsed<typeof trackerContainersSchema>) => TrackerProviderContainersData = (value) => value;
+void assertTrackerSummary; void assertTrackerItem; void assertTrackerAccount; void assertTrackerList;
+void assertTrackerItemData; void assertTrackerStates; void assertTrackerLive; void assertTrackerContainers;
+
+const trackerDataSchemas = {
+  'auth.probe': probeSchema,
+  'auth.verify': trackerAccountSchema,
+  'items.list': trackerListSchema,
+  'items.get': trackerItemDataSchema,
+  'items.updateState': trackerItemDataSchema,
+  'items.liveSummaries': trackerLiveSummariesSchema,
+  'states.list': trackerStatesSchema,
+  'containers.list': trackerContainersSchema,
+  'comments.create': trackerCommentDataSchema,
+} satisfies Record<TrackerProviderMethod, z.ZodType>;
+
+export const trackerProviderSchemasV1 = {
+  envelope: envelopeSchema,
+  error: errorSchema,
+  account: trackerAccountSchema,
+  probe: probeSchema,
+  itemSummary: trackerItemSummarySchema,
+  item: trackerItemSchema,
+  list: trackerListSchema,
+  states: trackerStatesSchema,
+  liveSummaries: trackerLiveSummariesSchema,
+  containers: trackerContainersSchema,
+  comment: trackerCommentDataSchema,
+  outboundRequest: outboundRequestSchema,
+  data: trackerDataSchemas,
+};
+
+export const trackerProviderMethodSchema = z.enum(TRACKER_PROVIDER_METHODS);
+
+
+const QUOTA_RESERVED_NAMES: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+const quotaName = z.string().min(1).max(QUOTA_PROVIDER_NAME_MAX).refine((name) => !QUOTA_RESERVED_NAMES.has(name), { message: 'reserved name' });
+const quotaLabel = z.string().max(QUOTA_PROVIDER_LABEL_MAX);
+const quotaAmount = z.number().finite().nonnegative();
+const quotaWindowSchema = z.object({
+  usedPercent: quotaAmount.nullable(),
+  windowSeconds: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  resetAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  valueLabel: quotaLabel.nullable().optional(),
+  value: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('requests'), count: quotaAmount }).strict(),
+    z.object({ kind: z.literal('spend'), spent: quotaAmount, limit: z.number().finite().positive().nullable() }).strict(),
+  ]).optional(),
+  creditsUsed: quotaAmount.optional(),
+}).strict();
+const quotaWindowsSchema = z.record(quotaName, quotaWindowSchema).refine(
+  (windows) => Object.keys(windows).length <= QUOTA_PROVIDER_WINDOWS_MAX,
+  { message: `at most ${QUOTA_PROVIDER_WINDOWS_MAX} windows` },
+);
+const quotaUsageSchema = z.object({
+  windows: quotaWindowsSchema,
+  models: z.record(quotaName, z.object({ windows: quotaWindowsSchema }).strict()).refine(
+    (models) => Object.keys(models).length <= QUOTA_PROVIDER_MODELS_MAX,
+    { message: `at most ${QUOTA_PROVIDER_MODELS_MAX} models` },
+  ).optional(),
+}).strict();
+const quotaUsageDataSchema = z.object({
+  ok: z.boolean(),
+  configured: z.boolean(),
+  error: z.string().min(1).max(QUOTA_PROVIDER_ERROR_MESSAGE_MAX).optional(),
+  planLabel: quotaLabel.nullable().optional(),
+  usage: quotaUsageSchema.nullable(),
+}).strict();
+
+const assertQuotaUsageParsed: (value: Parsed<typeof quotaUsageDataSchema>) => QuotaProviderUsageData = (value) => value;
+const assertQuotaUsageContract: (value: QuotaProviderUsageData) => Parsed<typeof quotaUsageDataSchema> = (value) => value;
+void assertQuotaUsageParsed; void assertQuotaUsageContract;
+
+const quotaDataSchemas = {
+  'usage.read': quotaUsageDataSchema,
+} satisfies Record<QuotaProviderMethod, z.ZodType>;
+
+export const quotaProviderSchemasV1 = {
+  envelope: envelopeSchema,
+  error: errorSchema,
+  usage: quotaUsageDataSchema,
+  data: quotaDataSchemas,
+};
+
+export const quotaProviderMethodSchema = z.enum(QUOTA_PROVIDER_METHODS);
