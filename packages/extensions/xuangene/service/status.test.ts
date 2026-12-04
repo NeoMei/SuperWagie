@@ -31,7 +31,7 @@ describe('composeStatus', () => {
       detectManagedBy: async () => 'download',
       runCli: async (_file, args) => ({
         code: 0,
-        stdout: args[0] === 'version' ? VERSION : JSON.stringify({ ok: true, status: 'running', binary: { build: 'release' }, cli_version: '0.4.37.1', pid: 42, started_at: '2026-11-30T01:02:03Z', autostart: { state: 'enabled', method: 'run-key', detail: 'HKCU' } }),
+        stdout: args[0] === 'version' ? VERSION : JSON.stringify({ ok: true, status: 'running', binary: { build: 'release' }, cli_version: '0.4.37.1', pid: 42, started_at: '2026-11-30T01:02:03Z', running_task_count: 3, autostart: { state: 'enabled', method: 'run-key', detail: 'HKCU' } }),
         stderr: '',
         timedOut: false,
       }),
@@ -46,6 +46,7 @@ describe('composeStatus', () => {
     expect(status.running?.version).toBe('0.4.37.1');
     expect(status.running?.pid).toBe(42);
     expect(status.running?.startedAt).toBe('2026-11-30T01:02:03Z');
+    expect(status.running?.tasks).toBe(3);
     expect(status.autostart.state).toBe('enabled');
   });
 
@@ -62,6 +63,8 @@ describe('composeStatus', () => {
     expect(status.running?.running).toBe(false);
     expect(status.running?.pid).toBe(null);
     expect(status.running?.version).toBe(null);
+    // A daemon that reports no running_task_count has no task to protect.
+    expect(status.running?.tasks).toBe(0);
   });
 
   test('daemon 超时：ok:false + daemon-timeout，仍带 binary', async () => {

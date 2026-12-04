@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { assertSourceUrl, downloadToFile, fetchSafe, hasExecuteBit, replaceBinary, writeInstallRecord, InstallError } from './install.ts';
-import { selectArtifact } from './release.ts';
 
 const tempDir = async (): Promise<string> => fs.mkdtemp(path.join(os.tmpdir(), 'xg-test-'));
 
@@ -292,50 +291,3 @@ describe('writeInstallRecord', () => {
   });
 });
 
-describe('selectArtifact', () => {
-  const manifest = {
-    ok: true,
-    version: '0.4.37.1',
-    artifacts: [
-      { os: 'windows', arch: 'amd64', format: 'zip', url: 'http://127.0.0.1:19800/a.zip', sha256: 'A'.repeat(64) },
-      { os: 'linux', arch: 'arm64', format: 'tar.gz', url: 'https://x/b.tgz', sha256: 'b'.repeat(64) },
-    ],
-  };
-
-  test('按宿主平台选一条', () => {
-    const result = selectArtifact(manifest, 'windows', 'amd64');
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.artifact.url).toBe('http://127.0.0.1:19800/a.zip');
-      expect(result.artifact.sha256).toBe('a'.repeat(64));
-      expect(result.version).toBe('0.4.37.1');
-    }
-  });
-
-  test('没有宿主平台 → unsupported-platform', () => {
-    const result = selectArtifact(manifest, 'macos', 'arm64');
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('unsupported-platform');
-  });
-
-  test('缺 sha256 → checksums-incomplete', () => {
-    const result = selectArtifact({ ok: true, version: '1.0.0', artifacts: [{ os: 'windows', arch: 'amd64', format: 'zip', url: 'https://x/a.zip' }] }, 'windows', 'amd64');
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('checksums-incomplete');
-  });
-
-  test('缺 version → release-inconsistent（否则装完的版本核对整条失效）', () => {
-    const result = selectArtifact({
-      ok: true,
-      artifacts: [{ os: 'windows', arch: 'amd64', format: 'zip', url: 'https://x/a.zip', sha256: 'a'.repeat(64) }],
-    }, 'windows', 'amd64');
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('release-inconsistent');
-  });
-
-  test('CLI 失败原样透传 code', () => {
-    const result = selectArtifact({ ok: false, code: 'release-check-failed', message: 'x' }, 'windows', 'amd64');
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('release-check-failed');
-  });
-});

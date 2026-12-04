@@ -6,6 +6,7 @@ const messages = {
   'kind.running': { 'zh-CN': '运行中', en: 'Running' },
   'kind.stopped': { 'zh-CN': '已停止', en: 'Stopped' },
   'kind.installing': { 'zh-CN': '安装中', en: 'Installing' },
+  'kind.updating': { 'zh-CN': '升级中', en: 'Updating' },
   'kind.notInstalled': { 'zh-CN': '未安装', en: 'Not installed' },
   'kind.unresponsive': { 'zh-CN': '无响应', en: 'Unresponsive' },
   'kind.error': { 'zh-CN': '出错', en: 'Error' },
@@ -15,6 +16,7 @@ const messages = {
   'phase.extract': { 'zh-CN': '正在解压', en: 'Extracting' },
   'phase.place': { 'zh-CN': '正在替换', en: 'Replacing' },
   'phase.start': { 'zh-CN': '正在启动', en: 'Starting' },
+  'phase.update': { 'zh-CN': '正在升级', en: 'Updating' },
   'phase.working': { 'zh-CN': '正在处理', en: 'Working' },
 
   'action.install': { 'zh-CN': '一键安装', en: 'Install' },
@@ -371,6 +373,14 @@ const messages = {
     en: 'The release channel is unreachable.',
   },
   'err.cli-too-old': { 'zh-CN': '当前 CLI 版本过旧，请手动升级。', en: 'This CLI is too old; upgrade it manually.' },
+  'err.cli-update-timeout': {
+    'zh-CN': '升级超时：xuangene update 5 分钟内没有返回。',
+    en: 'The upgrade timed out: xuangene update did not return within 5 minutes.',
+  },
+  'err.cli-updated-daemon-down': {
+    'zh-CN': '升级已完成，但守护进程没有重启，请手动运行 xuangene daemon restart。',
+    en: 'The upgrade completed, but the daemon did not restart; run xuangene daemon restart.',
+  },
   'err.non-release-build': {
     'zh-CN': '当前 CLI 是非发布构建（dev），扩展不会自动覆盖，请手动安装发布版。',
     en: 'This CLI is a non-release (dev) build; the extension will not overwrite it. Install a release build manually.',
@@ -440,6 +450,8 @@ export const errorKey = (code: string | null, phase: PanelPhase = 'update'): Mes
     case 'insecure-source': return 'err.insecure-source';
     case 'unknown-source': return 'err.unknown-source';
     case 'cli-too-old': return 'err.cli-too-old';
+    case 'cli-update-timeout': return 'err.cli-update-timeout';
+    case 'cli-updated-daemon-down': return 'err.cli-updated-daemon-down';
     case 'non-release-build': return 'err.non-release-build';
     case 'job-interrupted': return 'err.job-interrupted';
     default: return null;

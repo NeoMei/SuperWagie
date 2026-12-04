@@ -765,19 +765,37 @@ describe('服务卡', () => {
     expect(card.querySelector('.progress')).not.toBeNull();
   });
 
-  test('更新进行中同样隐藏行内按钮，只留进度', async () => {
+  test('更新进行中：状态变「升级中」，隐藏行内按钮，只留带语义的进度', async () => {
     const panel = await mountPanel({
       state: 'ready',
       projects: [],
       status: { ...runningStatus, busy: { id: 'job_2', state: 'running' } },
-      job: { ok: true, state: 'running', phase: 'download' },
+      job: { ok: true, state: 'running', phase: 'update' },
     });
     const card = mustFind<HTMLElement>(panel.document, '.svc');
 
-    expect(card.textContent).toContain('运行中');
+    expect(card.textContent).toContain('升级中');
+    expect(card.textContent).not.toContain('运行中');
+    expect(card.textContent).toContain('正在升级');
     expect(card.querySelectorAll('button')).toHaveLength(0);
     expect(card.querySelector('.divider')).toBeNull();
-    expect(card.querySelector('.progress')).not.toBeNull();
+    const progress = mustFind<HTMLElement>(card, '.progress');
+    expect(progress.getAttribute('role')).toBe('status');
+    // The CLI reports no byte count, so the bar only shows motion.
+    expect(progress.querySelector('.bar.indet')).not.toBeNull();
+  });
+
+  test('上一次升级失败后，错误行留在卡片里，不只靠 toast', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...runningStatus, lastError: { code: 'cli-update-failed', message: 'network unreachable' } },
+    });
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+
+    const error = mustFind<HTMLElement>(card, '.error');
+    expect(error.textContent).toContain('cli-update-failed');
+    expect(error.textContent).toContain('network unreachable');
   });
 
   test('「日志」交给宿主窗口，面板里没有内联日志', async () => {

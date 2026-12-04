@@ -83,6 +83,9 @@ button{font:inherit;color:inherit}
 .progress{display:flex;flex-direction:column;gap:6px;font-size:11.5px;color:var(--oc-muted)}
 .bar{height:6px;border-radius:999px;background:var(--oc-muted-surface);overflow:hidden}
 .bar span{display:block;height:100%;background:var(--oc-primary);transition:width .4s ease}
+.bar.indet span{width:38%;animation:indet 1.4s ease-in-out infinite}
+@keyframes indet{0%{transform:translateX(-100%)}100%{transform:translateX(360%)}}
+@media (prefers-reduced-motion: reduce){.bar.indet span{animation:none}}
 .foot{margin:auto 0 0;padding-top:9px;border-top:1px solid var(--oc-border);font-size:10.5px;color:var(--oc-subtle)}
 .code{font-family:var(--oc-mono);font-size:11px;border:1px solid var(--oc-border);border-radius:6px;padding:4px 8px;background:var(--oc-bg);user-select:all}
 .banner{font-size:11.5px;color:var(--oc-warning-text)}
@@ -198,6 +201,7 @@ const PHASES = new Map<string, MessageKey>([
   ['extract', 'phase.extract'],
   ['place', 'phase.place'],
   ['start', 'phase.start'],
+  ['update', 'phase.update'],
 ]);
 
 const errorCopy = (code: string | null, phase: PanelPhase = 'update'): string => {
@@ -613,20 +617,39 @@ const factsRow = (view: StatusView, kind: PanelKind): HTMLElement => {
 
 const jobProgress = (): HTMLElement => {
   const wrap = el('div', 'progress');
+  wrap.setAttribute('role', 'status');
+  wrap.setAttribute('aria-live', 'polite');
   const phaseKey = PHASES.get(job?.phase ?? 'download') ?? 'phase.working';
   const verb = t(phaseKey);
   const latest = update?.latest ? ` ${versionLabel(update.latest)}` : '';
-  wrap.append(el('div', '', `${verb}${latest}`));
-  if (job?.total && job.bytes > 0) {
-    wrap.append(el('div', '', t('job.downloaded', { done: formatBytes(job.bytes), total: formatBytes(job.total) })));
+  const heading = el('div', 'row');
+  const total = job?.total ?? 0;
+  const bytes = job?.bytes ?? 0;
+  const known = total > 0 && bytes > 0;
+  if (!known) {
+    // Decoration only: the sentence next to it carries the phase for screen readers.
+    const spinner = el('span');
+    spinner.setAttribute('aria-hidden', 'true');
+    mountSpinner(spinner, { size: 'sm', label: verb });
+    heading.append(spinner);
+  }
+  heading.append(el('span', '', `${verb}${latest}`));
+  wrap.append(heading);
+  if (known) {
+    wrap.append(el('div', '', t('job.downloaded', { done: formatBytes(bytes), total: formatBytes(total) })));
     const bar = el('div', 'bar');
+    bar.setAttribute('aria-hidden', 'true');
     const fill = el('span');
-    fill.style.width = `${Math.min(100, Math.round((job.bytes / job.total) * 100))}%`;
+    fill.style.width = `${Math.min(100, Math.round((bytes / total) * 100))}%`;
     bar.append(fill);
     wrap.append(bar);
   } else {
-    mountSpinner(wrap, { size: 'sm', label: verb });
-    if (job?.bytes) wrap.append(el('div', '', t('job.downloadedPartial', { done: formatBytes(job.bytes) })));
+    // The CLI reports no progress, so the bar moves without claiming a percentage.
+    const bar = el('div', 'bar indet');
+    bar.setAttribute('aria-hidden', 'true');
+    bar.append(el('span'));
+    wrap.append(bar);
+    if (bytes) wrap.append(el('div', '', t('job.downloadedPartial', { done: formatBytes(bytes) })));
   }
   return wrap;
 };
@@ -656,6 +679,10 @@ const noteRow = (view: StatusView, kind: PanelKind): HTMLElement | null => {
     if (arch) notes.push({ text: t('card.archDrift', { binary: arch.binary, host: arch.host }), tone: 'warn' });
     // A stopped daemon accepts nothing; that is the answer to "why is nothing happening".
     if (kind === 'stopped') notes.push({ text: t('card.stoppedHint'), tone: 'warn' });
+    // A failed job leaves the card looking untouched once its toast is gone.
+    if (view.lastError) {
+      notes.push({ text: `${errorCopy(view.lastError.code)} ${view.lastError.message}`.trim(), tone: 'error' });
+    }
   }
   if (notes.length === 0) return null;
   const tone = notes.some((note) => note.tone === 'error')
@@ -706,7 +733,7 @@ const serviceCard = (view: StatusView): HTMLElement => {
   const top = el('div', 'row wrap');
   top.append(el('span', `dot ${jobRunning ? 'warn' : KINDS[kind].tone}`));
   top.append(el('strong', 'st', t('card.name')));
-  top.append(el('span', 'state', t(jobRunning && kind === 'not-installed' ? 'kind.installing' : KINDS[kind].key)));
+  top.append(el('span', 'state', t(jobRunning ? (kind === 'not-installed' ? 'kind.installing' : 'kind.updating') : KINDS[kind].key)));
   if (!jobRunning) top.append(cardActions(view, kind, acting));
   card.append(top);
 
