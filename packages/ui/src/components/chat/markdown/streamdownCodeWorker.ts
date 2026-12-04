@@ -73,9 +73,9 @@ export class StreamdownCodeWorker {
   }
 
   private highlightOnMainThread(key: string, code: string, language: string, isIncomplete: boolean): HighlightResult | undefined {
-    const target = highlightsNow(language);
+    const target = highlightsNow(language, code);
     if (!target || this.disposed) return undefined;
-    const result = unpackCodeTokens(code, packCodeTokens(highlightsTokens(target, code)));
+    const result = unpackCodeTokens(code, packCodeTokens(highlightsTokens(target)));
     // A streaming block grows by appended lines; rows that did not change keep
     // their identity so React skips them, as with the worker's prefix reuse.
     let base: { code: string; result: HighlightResult } | undefined;

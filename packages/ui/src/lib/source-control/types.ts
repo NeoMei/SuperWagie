@@ -7,6 +7,8 @@ export interface SourceControlIdentity {
   provider: SourceControlProvider;
   /** Stable provider installation or host identifier, such as `github.com`. */
   instance: string;
+  /** Other hosts of the same installation, such as `ssh.github.com`; a link to any of them names this instance. */
+  instanceAliases?: string[];
 }
 
 export interface SourceControlRepositoryEndpoint {

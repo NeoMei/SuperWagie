@@ -20,6 +20,20 @@ const remixPath = resolve(repoRoot, "node_modules/@remixicon/react/index.mjs")
 const outPath = resolve(repoRoot, "packages/ui/src/components/icon/sprite.ts")
 
 const customIconData = new Map([
+  // OpenCode's mark (packages/identity/mark.svg in the OpenCode repository):
+  // a 4:5 frame with the lower half of its opening filled, drawn as a 2px line
+  // to sit beside Remixicon's line glyphs.
+  [
+    "opencode",
+    `<path fill="none" stroke="currentColor" stroke-width="2" d="M6 4.5h12v15H6Z"/><path fill="currentColor" d="M9 10.5h6v6H9Z"/>`,
+  ],
+  // A lead session: a window with two eyes over a staff, kept apart from
+  // `organization-chart` and `node-tree`, and clear at 14px in the sidebar's
+  // chevron slot.
+  [
+    "lead",
+    `<rect fill="none" stroke="currentColor" stroke-width="2" x="6" y="2" width="12" height="9" rx="2.5"/><circle fill="currentColor" cx="10" cy="6.5" r="1.3"/><circle fill="currentColor" cx="14" cy="6.5" r="1.3"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M12 11v6M5 17v-3h14v3"/><circle fill="currentColor" cx="5" cy="19.5" r="2.2"/><circle fill="currentColor" cx="12" cy="19.5" r="2.2"/><circle fill="currentColor" cx="19" cy="19.5" r="2.2"/>`,
+  ],
   // Grouped calls in the transcript: one family, a sheet with another behind it, and inside it what
   // the calls did. The single call's own icon in its place read as another call.
   [

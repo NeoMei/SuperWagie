@@ -2681,4 +2681,13 @@ export const settingsDict = {
   'settings.openchamber.visual.field.persistDraftMessagesAria': 'Persist draft messages',
   'settings.openchamber.visual.field.persistDraftMessages': 'Persist draft messages',
   'chat.message.userText.showFullMessage': 'Show full message',
+  'chat.guestLink.miniChat': '{name} opens in the main window. Open this link there.',
+  'chat.guestLink.noProject': 'Open a project to see this in {name}.',
+  'chat.guestLink.otherProject': '{name} is not on for this project.',
+  'chat.message.userText.showMoreHidden': '+{count} more · Show more',
+  'settings.extensions.capability.links': 'Recognise its links in chats',
+  'settings.extensions.capability.links.attach': 'A click attaches the one you clicked to your message.',
+  'settings.extensions.capability.links.detail': 'These become clickable in chat messages:',
+  'settings.extensions.capability.links.open': 'A click opens the one you clicked in this extension.',
+  'settings.extensions.capability.links.open.phone': 'On a computer, a click opens the one you clicked in this extension. This extension does not open on the phone, so there links open as usual.',
 } as const;

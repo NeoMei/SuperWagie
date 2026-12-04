@@ -29,15 +29,18 @@ import { getFileTypeIconHref } from '@/lib/fileTypeIcons';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { glueChipPunctuation, withAttachmentChips, type InlineTextNode } from './attachmentCitationChips';
 import { prepareUserMarkdownContent, SKILL_TOKEN_PATTERN } from './userTextPartContent';
+import { isSkillFilePath } from '../../work-status/loadedSkills';
+import { resolveKnownName } from '../../composer/language/prefixTokens';
+import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
 import { extractTerminalContexts } from '@/lib/messages/terminalContext';
 import { readContextPart } from '@/lib/messages/contextParts';
 import UserContextPart from './UserContextPart';
-import { ReferenceLinkChipsContext, withReferenceLinkChips, type ReferenceLinkChips } from './referenceLinkChips';
 import { SessionMentionChipsContext, withSessionMentionChips, type SessionMentionChips } from './sessionMentionChips';
+import { ReferenceLinkChipsContext, withReferenceLinkChips, type ReferenceLinkChips } from './referenceLinkChips';
+import { withLineDirectionMarks } from './plainTextLineDirection';
 import { appOwnOrigins } from '@/lib/router/appOrigins';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
-import { withLineDirectionMarks } from './plainTextLineDirection';
-import { useChatTranscriptDirectory } from '../../chatColumnSession';
+import { useGuestLinkRules } from '@/lib/guests/links';
 
 type PartWithText = Part & { text?: string; content?: string; value?: string };
 
@@ -45,26 +48,15 @@ type UserTextPartProps = {
     part: Part;
     isMobile: boolean;
     agentMention?: AgentMentionInfo;
-    /**
-     * Message-level collapse: all parts of the user message share one expanded
-     * state owned by the message body, expanding any part expands the whole
-     * message, and the message body renders the single show more / show less
-     * control from the truncation each part reports.
-     */
     messageExpanded: boolean;
     onExpandMessage: () => void;
     partIndex: number;
     onTruncationChange: (partIndex: number, truncated: boolean) => void;
     onCollapsedLinesChange: (partIndex: number, lines: number) => void;
-    /** Names of the files attached to this message; `[name]` in the text renders as a file chip. */
     attachmentFilenames: readonly string[];
-    /** The message's file parts; a citation of one the app can show opens it on click. */
     attachmentFiles?: readonly FilePart[];
-    /** The message's popup opener, for images and inline text. */
     onShowPopup?: (content: ToolPopupContent) => void;
-    /** Sessions and messages the message mentioned; their links in the text draw as chips. */
     sessionMentionChips?: SessionMentionChips;
-    /** Linked repository and tracker items named by URLs in this message. */
     referenceLinkChips?: ReferenceLinkChips;
 };
 
@@ -93,9 +85,8 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
     sessionMentionChips = NO_SESSION_MENTIONS,
     referenceLinkChips = NO_REFERENCE_LINKS,
 }) => {
-    // Structured context (inline comments, terminal selections, annotations,
-    // PR context) renders as a dedicated block instead of raw prompt text.
     const contextPayload = React.useMemo(() => readContextPart(part), [part]);
+    const guestLinks = useGuestLinkRules();
 
     const partWithText = part as PartWithText;
     const rawText = partWithText.text;
@@ -110,7 +101,6 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
     const skills = useSkillsStore((state) => state.skills);
     const openContextFile = useUIStore((state) => state.openContextFile);
     const effectiveDirectory = useEffectiveDirectory();
-    const transcriptDirectory = useChatTranscriptDirectory();
     const { t } = useI18n();
     const normalizedRenderingMode = normalizeUserMessageRenderingMode(userMessageRenderingMode);
     const isCollapsed = collapsibleUserMessages && !messageExpanded;
@@ -134,24 +124,24 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
     ), [attachmentFilenames, isOpenableAttachment, themeVariant]);
     const openAttachment = useOpenAttachment(onShowPopup);
 
-    const openCitedAttachment = React.useCallback((chip: HTMLElement) => {
+    const openCitedAttachment = React.useCallback((chip: HTMLElement, event: React.MouseEvent | React.KeyboardEvent) => {
         const target = resolveAttachmentOpenTarget(
             findAttachmentPart(chip.getAttribute('data-attachment-open'), attachmentFiles),
             attachmentFiles,
         );
-        if (target) openAttachment(target);
+        if (target) openAttachment(target, event);
     }, [attachmentFiles, openAttachment]);
 
     const openSkill = React.useCallback((name: string) => {
         const skill = skillByName.get(name);
-        if (!skill?.path) return;
+        if (!skill) return;
+        if (!isSkillFilePath(skill.path)) {
+            openSkillSettings(skill.name);
+            return;
+        }
         openContextFile(effectiveDirectory || getDirectoryForFilePath('', skill.path) || '/', skill.path);
     }, [effectiveDirectory, openContextFile, skillByName]);
 
-    // Measured before paint, and reported to the message (which renders the
-    // show-full-message link) before paint too: measured after it, a sent
-    // message painted without the link and grew by its height a frame later,
-    // and the list placed the grown row 28px too high before settling it.
     React.useLayoutEffect(() => {
         const el = textRef.current;
         if (!el) return;
@@ -163,17 +153,8 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
         };
 
         checkTruncation();
-        // A just-sent message mounts while its turn is still settling, so the
-        // synchronous read can land before the clamp has its final geometry.
-        // One deferred re-read covers that without waiting for an observer.
         const initialFrame = window.requestAnimationFrame(checkTruncation);
 
-        // `el` is the clamped box: once line-clamp pins it to two lines its own
-        // size stops changing, so observing it alone freezes the first
-        // measurement. Markdown settles after mount (highlighting, late layout),
-        // and a message measured while still short would never regain the
-        // expand affordance. The children keep their natural height under the
-        // clamp, so they are what reports content growth.
         const resizeObserver = new ResizeObserver(checkTruncation);
         resizeObserver.observe(el);
 
@@ -184,7 +165,6 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
         };
         observeChildren();
 
-        // The renderer swaps subtrees as it settles; re-observe the new children.
         const mutationObserver = new MutationObserver(() => {
             observeChildren();
             checkTruncation();
@@ -224,14 +204,12 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
     const handleClick = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
         const target = event.target as HTMLElement | null;
 
-        // A file-name citation opens what its attachment chip opens, unless
-        // the click ends a text selection over it.
         const citationChip = target?.closest<HTMLElement>('[data-attachment-open]');
         if (citationChip) {
             event.preventDefault();
             event.stopPropagation();
             if (textRef.current && hasTextSelectionInside(textRef.current)) return;
-            openCitedAttachment(citationChip);
+            openCitedAttachment(citationChip, event);
             return;
         }
 
@@ -254,23 +232,18 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
             return;
         }
 
-        // Measure at click time instead of trusting the observed flag: whether
-        // the text is clipped right now is what decides if expanding does
-        // anything, and the flag can still be catching up on a fresh message.
         if (collapsibleUserMessages && !messageExpanded && element.scrollHeight > element.clientHeight) {
             handleExpand();
         }
     }, [collapsibleUserMessages, messageExpanded, handleExpand, openCitedAttachment, openSkill]);
 
-    // The Markdown chip is a focusable span with the button role; the plain
-    // one is a real button, which turns Enter and Space into a click itself.
     const handleKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
         if (event.key !== 'Enter' && event.key !== ' ') return;
         if (!(event.target instanceof HTMLElement) || event.target.tagName === 'BUTTON') return;
         if (!event.target.hasAttribute('data-attachment-open')) return;
         event.preventDefault();
         event.stopPropagation();
-        openCitedAttachment(event.target);
+        openCitedAttachment(event.target, event);
     }, [openCitedAttachment]);
 
     const processedMarkdownContent = React.useMemo(() => {
@@ -292,9 +265,9 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
 
         while ((match = SKILL_TOKEN_PATTERN.exec(textContent)) !== null) {
             const prefix = match[1] || '';
-            const skillName = match[2];
+            const skillName = resolveKnownName(match[2], (name) => skillByName.has(name));
             const slashIndex = match.index + prefix.length;
-            if (!skillByName.has(skillName)) continue;
+            if (!skillName) continue;
 
             if (match.index > cursor) nodes.push(textContent.slice(cursor, match.index));
             if (prefix) nodes.push(prefix);
@@ -304,7 +277,6 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
                     type="button"
                     dir="ltr"
                     className={cn(INTERACTIVE_REFERENCE_CHIP_CLASS, '[unicode-bidi:isolate]')}
-                    // Inline minimums opt out of the mobile 36px button floor.
                     style={{ minHeight: 0, minWidth: 0 }}
                     title={`$${skillName}`}
                     onClick={(event) => {
@@ -349,7 +321,6 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
         });
     }, [agentMention, openSkill, skillByName, textContent]);
 
-    // Attachment citations, mentioned sessions and linked items become chips in plain text too.
     const plainTextContent = React.useMemo(() => withLineDirectionMarks(glueChipPunctuation(
         attachmentFilenames.length === 0 && sessionMentionChips.size === 0 && referenceLinkChips.size === 0 ? plainTextNodes : plainTextNodes.flatMap((node, nodeIndex) => (
             React.isValidElement<unknown>(node)
@@ -371,7 +342,6 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
         return (
             <UserContextPart
                 payload={contextPayload}
-                directory={transcriptDirectory ?? effectiveDirectory}
                 attachmentFilenames={attachmentFilenames}
                 collapsed={isCollapsed}
                 onExpand={onExpandMessage}
@@ -400,14 +370,15 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
                 {normalizedRenderingMode === 'markdown' ? (
                     <SessionMentionChipsContext.Provider value={sessionMentionChips}>
                         <ReferenceLinkChipsContext.Provider value={referenceLinkChips}>
-                        <SimpleMarkdownRenderer
-                            singleTilde={false}
-                            content={processedMarkdownContent}
-                            className="[&_.markdown-content>*:first-child]:mt-0 [&_.markdown-content>*:last-child]:mb-0"
-                            disableLinkSafety
-                            enableFileReferences={false}
-                            literalText
-                        />
+                            <SimpleMarkdownRenderer
+                                singleTilde={false}
+                                content={processedMarkdownContent}
+                                className="[&_.markdown-content>*:first-child]:mt-0 [&_.markdown-content>*:last-child]:mb-0"
+                                disableLinkSafety
+                                enableFileReferences={false}
+                                literalText
+                                guestLinks={guestLinks}
+                            />
                         </ReferenceLinkChipsContext.Provider>
                     </SessionMentionChipsContext.Provider>
                 ) : (

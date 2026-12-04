@@ -310,7 +310,15 @@ export function appToolDisplayName(toolName: string, t: (key: I18nKey) => string
   return includeMethod && match[2] ? `${label} · ${match[2]}` : label;
 }
 
+const OPENCODE_NAMESPACE_METADATA: ToolMetadata = {
+  displayName: 'OpenCode',
+  category: 'system',
+  outputLanguage: 'json',
+  inputFields: []
+};
+
 export function getToolMetadata(toolName: string): ToolMetadata {
+  if (toolName === 'opencode') return OPENCODE_NAMESPACE_METADATA;
   // Namespaced tools (`opencode.session_rename`) are keyed by their last segment.
   return TOOL_METADATA[toolName] || TOOL_METADATA[normalizeToolName(toolName)] || {
     displayName: formatUnknownToolDisplayName(toolName),

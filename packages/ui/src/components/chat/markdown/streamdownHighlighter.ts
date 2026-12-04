@@ -17,8 +17,8 @@ export function createStreamdownHighlighter() {
   const loaders = new Map(Object.entries(bundledLanguages));
 
   return async (code: string, language: string, fullPass = false): Promise<ThemedToken[][]> => {
-    const target = await resolveHighlights(language);
-    if (target) return highlightsTokens(target, code);
+    const target = await resolveHighlights(language, code);
+    if (target) return highlightsTokens(target);
     pending ??= createHighlighterCore({
       themes: [MARKDOWN_SHIKI_THEME_DEFINITION], langs: [],
       engine: createOnigurumaEngine(import('shiki/wasm')),

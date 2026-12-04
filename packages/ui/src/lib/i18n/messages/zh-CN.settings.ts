@@ -2691,4 +2691,13 @@ export const settingsDict = {
   'settings.openchamber.visual.field.persistDraftMessagesAria': '保留草稿消息',
   'settings.openchamber.visual.field.persistDraftMessages': '保留草稿消息',
   'chat.message.userText.showFullMessage': '显示完整消息',
+  'chat.guestLink.miniChat': '{name} 在主窗口中打开。请在主窗口中打开此链接。',
+  'chat.guestLink.noProject': '请先打开一个项目，才能在 {name} 中查看。',
+  'chat.guestLink.otherProject': '{name} 未在此项目中启用。',
+  'chat.message.userText.showMoreHidden': '还有 {count} 项 · 显示更多',
+  'settings.extensions.capability.links': '在聊天中识别其链接',
+  'settings.extensions.capability.links.attach': '点击后会将所点击的项目附加到你的消息中。',
+  'settings.extensions.capability.links.detail': '聊天消息中的以下内容将可以点击：',
+  'settings.extensions.capability.links.open': '点击后会在此扩展中打开所点击的项目。',
+  'settings.extensions.capability.links.open.phone': '在电脑上，点击后会在此扩展中打开所点击的项目。此扩展不会在手机上打开，因此在手机上链接照常打开。',
 } as const;

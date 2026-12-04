@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { assistantErrorNotice } from '@/lib/messages/assistantError';
+// SuperWagie's notice names the sentence by key and keeps the detail; upstream stores one English sentence.
 import type { AssistantMessage, StructuredError, TextPart, UserMessage } from '@/lib/opencode/model';
 
 import { applyRetryOverlay } from './applyRetryOverlay';
@@ -76,11 +77,13 @@ describe('applyRetryOverlay', () => {
 
         expect(displayed[3].parts).toBe(currentAssistant.parts);
         expect(assistantErrorNotice(displayed[1].info)).toEqual({
-            text: 'Opencode failed to send message with error: ECONNRESET',
+            key: 'chat.assistantError.failed',
+            detail: 'ECONNRESET',
         });
         expect(assistantErrorNotice(displayed[3].info)).toBeNull();
         expect(assistantErrorNotice(currentAssistant.info)).toEqual({
-            text: 'Opencode failed to send message with error: ECONNRESET',
+            key: 'chat.assistantError.failed',
+            detail: 'ECONNRESET',
         });
     });
 
@@ -103,7 +106,8 @@ describe('applyRetryOverlay', () => {
         expect(assistantErrorNotice(retrying[1].info)).toBeNull();
         expect(assistantErrorNotice(busy[1].info)).toBeNull();
         expect(assistantErrorNotice(idle[1].info)).toEqual({
-            text: 'Opencode failed to send message with error: ECONNRESET',
+            key: 'chat.assistantError.failed',
+            detail: 'ECONNRESET',
         });
     });
 
@@ -150,7 +154,8 @@ describe('applyRetryOverlay', () => {
         const displayed = applyRetryOverlay(messages, { sessionId: SESSION_ID, lastIdleAt: idleAt });
 
         expect(assistantErrorNotice(displayed[1].info)).toEqual({
-            text: 'Opencode failed to send message with error: ECONNRESET',
+            key: 'chat.assistantError.failed',
+            detail: 'ECONNRESET',
         });
     });
 
@@ -166,12 +171,14 @@ describe('applyRetryOverlay', () => {
         const synthetic = applyRetryOverlay([userMessage('msg_synthetic')], activeRetry);
 
         expect(assistantErrorNotice(displayed[1].info)).toEqual({
-            text: 'Opencode failed to send a message. Retry attempt info: Retrying in 2s (attempt 2)',
+            key: 'chat.assistantError.retry',
+            detail: 'Retrying in 2s (attempt 2)',
         });
         expect(assistantErrorNotice(busy[1].info)).toBeNull();
         expect(waiting).toHaveLength(1);
         expect(assistantErrorNotice(synthetic[1].info)).toEqual({
-            text: 'Opencode failed to send a message. Retry attempt info: Retrying in 2s (attempt 2)',
+            key: 'chat.assistantError.retry',
+            detail: 'Retrying in 2s (attempt 2)',
         });
     });
 
@@ -191,10 +198,12 @@ describe('applyRetryOverlay', () => {
         const displayed = applyRetryOverlay(messages, { sessionId: SESSION_ID, lastIdleAt: 20 });
 
         expect(assistantErrorNotice(displayed[1].info)).toEqual({
-            text: 'Opencode failed to send message with error: ECONNRESET',
+            key: 'chat.assistantError.failed',
+            detail: 'ECONNRESET',
         });
         expect(assistantErrorNotice(displayed[3].info)).toEqual({
-            text: 'Opencode failed to send message with error: ECONNRESET',
+            key: 'chat.assistantError.failed',
+            detail: 'ECONNRESET',
         });
     });
 
@@ -209,7 +218,8 @@ describe('applyRetryOverlay', () => {
         const displayed = applyRetryOverlay(messages, activeRetry);
 
         expect(assistantErrorNotice(displayed[1].info)).toEqual({
-            text: 'Opencode failed to send message with error: ECONNRESET',
+            key: 'chat.assistantError.failed',
+            detail: 'ECONNRESET',
         });
 
         const fallback = applyRetryOverlay(
@@ -217,7 +227,8 @@ describe('applyRetryOverlay', () => {
             activeRetry,
         );
         expect(assistantErrorNotice(fallback[1].info)).toEqual({
-            text: 'Opencode failed to send a message. Retry attempt info: Retrying in 2s (attempt 2)',
+            key: 'chat.assistantError.retry',
+            detail: 'Retrying in 2s (attempt 2)',
         });
     });
 });

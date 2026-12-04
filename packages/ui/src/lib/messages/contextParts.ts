@@ -103,6 +103,14 @@ type TerminalContextPayload = {
     output: string;
 };
 
+type SharedPageContext = {
+    kind: 'shared-page';
+    receivedId: string | null;
+    host: string;
+    title: string;
+    opened: boolean;
+};
+
 type BrowserAnnotationContext = {
     kind: 'browser-annotation';
     pageUrl: string;
@@ -174,6 +182,8 @@ type ChangeRequestContext = {
     number: number;
     title: string;
     url: string;
+    /** Links inside the change request's body that point at another linked item. */
+    sourceLinks?: string[];
 };
 
 /** A tracker's work item. Messages from before trackers carry `linear-issue`, read as Linear's. */
@@ -229,6 +239,7 @@ export type ContextPartPayload =
     | CodeCommentContext
     | TerminalContextPayload
     | BrowserAnnotationContext
+    | SharedPageContext
     | PrCommentContext
     | PrCheckContext
     | FileQuoteContext
@@ -312,6 +323,8 @@ export function formatContextText(payload: ContextPartPayload): string {
                 endLine: payload.endLine,
                 text: payload.output,
             }]);
+        case 'shared-page':
+            return '';
         case 'browser-annotation':
             return payload.text ? `${payload.prompt}\n\n${payload.text}` : payload.prompt;
         case 'pr-comment':
@@ -457,6 +470,13 @@ const canonicalContextPayloadSchema = z.discriminatedUnion('kind', [
         output: z.string(),
     }),
     z.object({
+        kind: z.literal('shared-page'),
+        receivedId: z.string().min(1).nullable(),
+        host: z.string(),
+        title: z.string(),
+        opened: z.boolean(),
+    }),
+    z.object({
         kind: z.literal('browser-annotation'),
         pageUrl: z.string(),
         prompt: z.string(),
@@ -511,6 +531,7 @@ const canonicalContextPayloadSchema = z.discriminatedUnion('kind', [
         number: z.number().int().positive(),
         title: z.string(),
         url: z.string(),
+        sourceLinks: z.array(z.string()).optional(),
     }),
     z.object({
         kind: z.literal('tracker-item'),
@@ -732,6 +753,7 @@ export function draftFromContextPayload(
         case 'guest-pr':
         case 'session':
         case 'session-message':
+        case 'shared-page':
             return null;
     }
 }

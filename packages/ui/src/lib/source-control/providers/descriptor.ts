@@ -115,6 +115,8 @@ const descriptorSchema = z.object({
   }),
   /** Path patterns: `{owner}`, `{namespace+}` (one or more segments), `{repo}`, `{number}`, literal segments. */
   urls: z.object({
+    // A resolver page the host offers for `{owner}/{repo}#{number}`, which names an item whatever its kind.
+    resolve: z.string().max(256).optional(),
     changeRequest: urlPatternsSchema,
     issue: urlPatternsSchema,
     // A host's discussions, where it keeps them; a pattern this version cannot read leaves none.

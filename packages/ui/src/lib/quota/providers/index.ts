@@ -1,6 +1,6 @@
 import type { QuotaProviderId } from '@/types';
 
-interface QuotaProviderMeta {
+export interface QuotaProviderMeta {
   id: QuotaProviderId;
   name: string;
 }

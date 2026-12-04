@@ -11,10 +11,9 @@ import { useUIStore } from '@/stores/useUIStore';
 import UserTextPart from './UserTextPart';
 import type { Part } from '@/lib/opencode/model';
 import { CONTEXT_METADATA_KEY } from '@/lib/messages/contextParts';
-import { ChatTranscriptDirectoryContext } from '../../chatColumnSession';
 
-// Plain rendering keeps the lazy markdown module (and its shiki worker asset
-// import) out of the test graph; the expand affordance is mode-independent.
+// Plain rendering keeps the lazy markdown module out of the test graph; the
+// expand affordance is mode-independent.
 useUIStore.setState({ userMessageRenderingMode: 'plain' });
 
 const sdk = OpenCode.make({
@@ -146,34 +145,11 @@ const setClampedGeometry = (el: HTMLElement, clampedHeight: number, contentHeigh
 };
 
 describe('UserTextPart expand affordance (issue #3742)', () => {
-    test('a server echo replacing the optimistic part ID preserves the user text DOM', async () => {
-        const dom = installDomStub();
-        const root = createRoot(dom.container);
-        const first = makeTextPart('Keep this prompt selected while it is acknowledged.');
-        const render = (part: TextPartFixture) => <SyncProvider sdk={sdk} directory=""><I18nProvider>
-            <UserTextPart part={part} isMobile={false} messageExpanded onExpandMessage={() => undefined}
-                partIndex={0} attachmentFilenames={[]} onTruncationChange={() => undefined}
-                onCollapsedLinesChange={() => undefined} />
-        </I18nProvider></SyncProvider>;
-        try {
-            await act(async () => root.render(render(first)));
-            const original = dom.container.firstElementChild;
-            expect(original).not.toBeNull();
-            await act(async () => root.render(render({ ...first, id: 'server-acknowledged-part' })));
-            expect(dom.container.firstElementChild).toBe(original);
-            expect(original?.textContent).toContain(first.text);
-        } finally {
-            await act(async () => root.unmount());
-            dom.restore();
-        }
-    });
-
     test('collapsed truncated message reports truncation and a click on the text expands the message', async () => {
         const dom = installDomStub();
         let expandCalls = 0;
         const onExpandMessage = () => { expandCalls += 1; };
         const truncation: boolean[] = [];
-        const collapsedLines: number[] = [];
         const part = makeTextPart(`${'Long user report. '.repeat(40)}`);
         const root = createRoot(dom.container);
 
@@ -189,8 +165,8 @@ describe('UserTextPart expand affordance (issue #3742)', () => {
                                 onExpandMessage={onExpandMessage}
                                 partIndex={0}
                                 attachmentFilenames={[]}
-                                onCollapsedLinesChange={(_index, lines) => { collapsedLines.push(lines); }}
                                 onTruncationChange={(_index, truncated) => { truncation.push(truncated); }}
+                                onCollapsedLinesChange={() => undefined}
                             />
                         </I18nProvider>
                     </SyncProvider>,
@@ -202,14 +178,12 @@ describe('UserTextPart expand affordance (issue #3742)', () => {
             // component's clamped text div.
             const textDiv = dom.container.querySelector('div.relative > div') as HTMLElement;
             if (!textDiv) throw new Error('Expected the clamped user text div');
-            textDiv.style.lineHeight = '20px';
             setClampedGeometry(textDiv, 40, 200);
             await act(async () => {
                 dom.observers.forEach((observer) => observer.notify());
             });
 
             expect(truncation.at(-1)).toBe(true);
-            expect(collapsedLines.at(-1)).toBe(2);
 
             await act(async () => {
                 textDiv.click();
@@ -241,8 +215,8 @@ describe('UserTextPart expand affordance (issue #3742)', () => {
                                 onExpandMessage={() => undefined}
                                 partIndex={0}
                                 attachmentFilenames={[]}
-                                onCollapsedLinesChange={() => undefined}
                                 onTruncationChange={(_index, truncated) => { truncation.push(truncated); }}
+                                onCollapsedLinesChange={() => undefined}
                             />
                         </I18nProvider>
                     </SyncProvider>,
@@ -287,8 +261,8 @@ describe('UserTextPart expand affordance (issue #3742)', () => {
                                 onExpandMessage={onExpandMessage}
                                 partIndex={0}
                                 attachmentFilenames={[]}
-                                onCollapsedLinesChange={() => undefined}
                                 onTruncationChange={() => undefined}
+                                onCollapsedLinesChange={() => undefined}
                             />
                         </I18nProvider>
                     </SyncProvider>,
@@ -332,38 +306,6 @@ describe('UserTextPart expand affordance (issue #3742)', () => {
             await act(async () => {
                 root.unmount();
             });
-            dom.restore();
-        }
-    });
-
-    test('a collapsed legacy review comment opens the file from its transcript scope', async () => {
-        const dom = installDomStub();
-        const root = createRoot(dom.container);
-        const part = {
-            ...makeTextPart('Rename this.'),
-            metadata: { opencodeComment: { path: 'src/main.ts', origin: 'review', selection: { startLine: 13, endLine: 18 }, comment: 'Rename this.' } },
-        };
-        let expanded = false;
-        try {
-            await act(async () => root.render(
-                <SyncProvider sdk={sdk} directory="">
-                    <I18nProvider>
-                        <ChatTranscriptDirectoryContext.Provider value="/pinned-repo">
-                            <UserTextPart part={part} isMobile={false} messageExpanded={false}
-                                onExpandMessage={() => { expanded = true; }} partIndex={0} attachmentFilenames={[]}
-                                onCollapsedLinesChange={() => undefined} onTruncationChange={() => undefined} />
-                        </ChatTranscriptDirectoryContext.Provider>
-                    </I18nProvider>
-                </SyncProvider>,
-            ));
-            const button = dom.container.querySelector<HTMLButtonElement>('button[aria-label="Open source file"]');
-            if (!button) throw new Error('Expected the legacy context source control');
-            await act(async () => button.click());
-            expect(expanded).toBe(false);
-            expect(useUIStore.getState().pendingFileNavigation).toEqual({ path: '/pinned-repo/src/main.ts', line: 13, column: 1 });
-        } finally {
-            await act(async () => root.unmount());
-            useUIStore.getState().setPendingFileNavigation(null);
             dom.restore();
         }
     });

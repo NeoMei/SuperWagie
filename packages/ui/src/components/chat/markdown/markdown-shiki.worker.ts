@@ -36,7 +36,7 @@ self.onmessage = (event: MessageEvent<MarkdownWorkerRequest>) => {
   const request = event.data;
   if (request.type === 'init') {
     // Warm Highlights only; Shiki starts on the first language it alone knows.
-    void resolveHighlights('text');
+    void resolveHighlights('text', '');
     return;
   }
   if (request.type === 'highlight') {
@@ -104,9 +104,9 @@ const incrementalFor = (instance: Instance): ReturnType<typeof createIncremental
 
 async function highlight(request: Extract<MarkdownWorkerRequest, { type: 'highlight' }>): Promise<void> {
   try {
-    const target = await resolveHighlights(request.lang);
+    const target = await resolveHighlights(request.lang, request.code);
     if (target) {
-      post({ type: 'highlight', id: request.id, html: highlightsBlockHtml(target, request.code) });
+      post({ type: 'highlight', id: request.id, html: highlightsBlockHtml(target) });
       return;
     }
     const instance = await ensureHighlighter();
@@ -130,7 +130,7 @@ async function highlightTokens(request: Extract<MarkdownWorkerRequest, { type: '
   try {
     if (request.theme) tokenThemes.set(request.themeName, request.theme);
     const theme = tokenThemes.get(request.themeName);
-    const target = await resolveHighlights(request.lang);
+    const target = await resolveHighlights(request.lang, request.code);
     if (target && theme) {
       const { tokens } = target.highlights.codeToTokens(request.code, { lang: target.lang, theme: theme.zed });
       post({ type: 'highlightTokens', id: request.id, lines: toTokenRuns(tokens) });
@@ -154,9 +154,9 @@ async function highlightTokens(request: Extract<MarkdownWorkerRequest, { type: '
 
 async function highlightLines(request: Extract<MarkdownWorkerRequest, { type: 'highlightLines' }>): Promise<void> {
   try {
-    const target = await resolveHighlights(request.lang);
+    const target = await resolveHighlights(request.lang, request.code);
     if (target) {
-      post({ type: 'highlightLines', id: request.id, lines: highlightsLineHtml(target, request.code) });
+      post({ type: 'highlightLines', id: request.id, lines: highlightsLineHtml(target) });
       return;
     }
     const instance = await ensureHighlighter();

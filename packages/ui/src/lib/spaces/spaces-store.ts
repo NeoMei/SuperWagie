@@ -386,3 +386,15 @@ export const useSpacesJourneyRead = (): SpacesJourneyRead => {
   }, []);
   return { journey, error };
 };
+
+/** The project directory of the space `directory` lies in, from what the store knows now. */
+export const spaceProjectDirectoryIn = (state: Pick<SpacesState, 'spaces' | 'journey'>, directory: string | null | undefined): string | null => {
+  const spaceId = spaceIdOfDirectory(directory);
+  if (spaceId === null) return null;
+  return state.spaces.get(spaceId)?.projectDirectory ?? state.journey?.get(spaceId)?.projectDirectory ?? null;
+};
+
+export const spaceProjectDirectoryOf = (directory: string | null | undefined): string | null => spaceProjectDirectoryIn(useSpacesStore.getState(), directory);
+
+export const useSpaceProjectDirectory = (directory: string | null | undefined): string | null =>
+  useSpacesStore((state) => spaceProjectDirectoryIn(state, directory));

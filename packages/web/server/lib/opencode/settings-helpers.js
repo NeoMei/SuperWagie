@@ -116,6 +116,8 @@ export const createSettingsHelpers = (dependencies) => {
   const HIDDEN_MODELS_MAX = 1024;
   const RECENT_EFFORTS_MAX_KEYS = 128;
   const RECENT_EFFORTS_MAX_VARIANTS_PER_KEY = 5;
+  const LAST_USED_EFFORTS_MAX_KEYS = 512;
+  const lastUsedEffortsSchema = z.record(z.string(), z.string().trim().min(1).nullable().catch(undefined));
 
   const sanitizeShortcutOverrides = (value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -156,6 +158,25 @@ export const createSettingsHelpers = (dependencies) => {
       result[key] = variants;
       count += 1;
       if (count >= RECENT_EFFORTS_MAX_KEYS) break;
+    }
+    return count > 0 ? result : null;
+  };
+
+  // The effort the user last picked per model: a named level, or null for Default.
+  const sanitizeLastUsedEfforts = (value) => {
+    const parsed = lastUsedEffortsSchema.safeParse(value);
+    if (!parsed.success) return null;
+    const result = {};
+    const seenKeys = new Set();
+    let count = 0;
+    for (const [rawKey, effort] of Object.entries(parsed.data)) {
+      const key = rawKey.trim();
+      if (!key || seenKeys.has(key)) continue;
+      if (effort === undefined) continue;
+      seenKeys.add(key);
+      result[key] = effort;
+      count += 1;
+      if (count >= LAST_USED_EFFORTS_MAX_KEYS) break;
     }
     return count > 0 ? result : null;
   };
@@ -484,6 +505,10 @@ export const createSettingsHelpers = (dependencies) => {
     }
     if (typeof candidate.tableCellWrap === 'boolean') {
       result.tableCellWrap = candidate.tableCellWrap;
+    }
+    // What the user approves working on the selected text with, kept as written.
+    if (typeof candidate.selectionApprovalText === 'string') {
+      result.selectionApprovalText = candidate.selectionApprovalText.slice(0, 1000);
     }
     if (typeof candidate.copyMessagesAsPlainText === 'boolean') {
       result.copyMessagesAsPlainText = candidate.copyMessagesAsPlainText;
@@ -834,6 +859,9 @@ export const createSettingsHelpers = (dependencies) => {
     if (typeof candidate.showTurnChangedFiles === 'boolean') {
       result.showTurnChangedFiles = candidate.showTurnChangedFiles;
     }
+    if (typeof candidate.showLiveActivityPreview === 'boolean') {
+      result.showLiveActivityPreview = candidate.showLiveActivityPreview;
+    }
     if (typeof candidate.timeFormatPreference === 'string') {
       const mode = candidate.timeFormatPreference.trim();
       if (mode === 'auto' || mode === '12h' || mode === '24h') {
@@ -858,11 +886,17 @@ export const createSettingsHelpers = (dependencies) => {
         result.messageStreamTransport = mode;
       }
     }
+    // `grouped` is the mode that folds a turn's work into groups; `text` is the one before it, and a
+    // profile that still says `text` kept the earlier replies of a turn.
     if (typeof candidate.activityRenderMode === 'string') {
       const mode = candidate.activityRenderMode.trim();
-      if (mode === 'collapsed' || mode === 'text' || mode === 'summary') {
+      if (mode === 'collapsed' || mode === 'text' || mode === 'grouped' || mode === 'summary') {
         result.activityRenderMode = mode;
+        if (mode === 'text' && candidate.chatRenderMode !== 'sorted') result.keepEarlierReplies = true;
       }
+    }
+    if (typeof candidate.keepEarlierReplies === 'boolean') {
+      result.keepEarlierReplies = candidate.keepEarlierReplies;
     }
     if (typeof candidate.mermaidRenderingMode === 'string') {
       const mode = candidate.mermaidRenderingMode.trim();
@@ -893,6 +927,9 @@ export const createSettingsHelpers = (dependencies) => {
     }
     if (typeof candidate.fontSize === 'number' && Number.isFinite(candidate.fontSize)) {
       result.fontSize = Math.max(50, Math.min(200, Math.round(candidate.fontSize)));
+    }
+    if (typeof candidate.chatFontSize === 'number' && Number.isFinite(candidate.chatFontSize)) {
+      result.chatFontSize = Math.max(50, Math.min(200, Math.round(candidate.chatFontSize)));
     }
     if (typeof candidate.terminalFontSize === 'number' && Number.isFinite(candidate.terminalFontSize)) {
       result.terminalFontSize = Math.max(9, Math.min(52, Math.round(candidate.terminalFontSize)));
@@ -963,6 +1000,10 @@ export const createSettingsHelpers = (dependencies) => {
     const recentEfforts = sanitizeRecentEfforts(candidate.recentEfforts);
     if (recentEfforts) {
       result.recentEfforts = recentEfforts;
+    }
+    const lastUsedEfforts = sanitizeLastUsedEfforts(candidate.lastUsedEfforts);
+    if (lastUsedEfforts) {
+      result.lastUsedEfforts = lastUsedEfforts;
     }
     if (typeof candidate.diffLayoutPreference === 'string') {
       const mode = candidate.diffLayoutPreference.trim();

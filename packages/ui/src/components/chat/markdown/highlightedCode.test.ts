@@ -1,26 +1,27 @@
 import { expect, test } from 'bun:test';
-import { getHighlightedCode, highlightCode } from './highlightedCode';
-import { resolveHighlights } from './highlightsEngine';
 
-test('ANSI tool output drops colours, cursor escapes and terminal hyperlinks', async () => {
+// Plain text takes the foreground color.
+const PLAIN = '<span style="color:var(--md-foreground, var(--md-syntax-foreground))">';
+
+import { getHighlightedCode, getHighlightedLines, highlightCode, highlightLines } from './highlightedCode';
+
+test('results are ready synchronously once Highlights has loaded', async () => {
+  const lines = await highlightLines('x = 1\n# note', 'python');
+  expect(lines).toHaveLength(2);
+  expect(lines?.[1]).toBe('<span style="color:var(--md-syntax-comment)"># note</span>');
+  expect(getHighlightedLines('const a = 1;', 'typescript')?.[0]).toContain('var(--md-token-storageModifier)');
+  expect(getHighlightedCode('const a = 1;', 'typescript')?.startsWith('<pre class="highlights"')).toBe(true);
+});
+
+test('unchanged code returns the same result without tokenizing again', async () => {
+  const lines = await highlightLines('let cached = 1;', 'typescript');
+  expect(getHighlightedLines('let cached = 1;', 'typescript')).toBe(lines!);
+  expect(await highlightCode('let cached = 1;', 'typescript')).toBe(getHighlightedCode('let cached = 1;', 'typescript')!);
+});
+
+test('an unknown language and ANSI output render as escaped plain text', async () => {
   const esc = String.fromCharCode(27);
-  const bell = String.fromCharCode(7);
-  const source = `${esc}[32mok${esc}[0m ${esc}]8;;https://example.test${bell}link${esc}]8;;${esc}\\ <b>${esc}[2K`;
-  const result = await highlightCode(source, 'ansi');
-  expect(result).toContain('<code>ok link &lt;b&gt;</code>');
-  expect(result).not.toContain(esc);
-  expect(result).not.toContain('example.test');
-});
-
-test('a tool language without a lexer uses its supported relative before plain text', async () => {
-  const source = 'const greeting: string = "hello";';
-  const expected = await highlightCode(source, 'typescript');
-  expect(expected).toContain('var(--md-token-storageModifier)');
-  expect(await highlightCode(source, 'typespec')).toBe(expected);
-  expect(getHighlightedCode(source, 'typespec')).toBe(expected);
-});
-
-test('unknown tool languages stay escaped plain text while Markdown keeps its grammar fallback', async () => {
-  expect(await highlightCode('a <b>', 'no-such-language')).toContain('<code>a &lt;b&gt;</code>');
-  expect(await resolveHighlights('coffee')).toBeNull();
+  expect(await highlightLines('a <b>', 'no-such-language')).toEqual([`${PLAIN}a &lt;b&gt;</span>`]);
+  expect(await highlightLines(`${esc}[32mok${esc}[0m`, 'ansi')).toEqual([`${PLAIN}ok</span>`]);
+  expect(await highlightCode(`${esc}[32mok${esc}[0m`, 'ansi')).toContain('<code>ok</code>');
 });

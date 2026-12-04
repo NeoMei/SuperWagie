@@ -1,6 +1,7 @@
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
-import { buildRuntimeAuthHeaders } from './runtime-auth';
+import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync } from './runtime-auth';
+import { isCapacitorApp } from './platform';
 import { observeRuntimeAuthResponse } from './runtime-auth-expiry';
 import { captureRuntimeInstance } from './runtime-switch';
 import { getRuntimeUrlResolver, type RuntimeUrlQuery } from './runtime-url';
@@ -176,6 +177,13 @@ const shouldAttachRuntimeAuth = (input: string | URL | Request): boolean => {
 // safely through the browser's Headers API. Directory hints get an explicit marker
 // only when encoded, so plain ASCII paths remain compatible with routes that read
 // the header directly.
+// A phone app reaches its runtime through a proxy whose credentials travel as extra headers.
+// A redirect would carry them to whoever it points at, so such a request fails instead.
+const mobileRedirectPolicy = (input: string | URL | Request, init?: RequestInit): RequestInit | undefined =>
+  Object.keys(getRuntimeExtraHeadersSync()).length > 0 && isCapacitorApp() && shouldAttachRuntimeAuth(input)
+    ? { ...init, redirect: 'error' }
+    : init;
+
 export const isLatin1Safe = (value: string): boolean => {
   for (let i = 0; i < value.length; i += 1) {
     if (value.charCodeAt(i) > 0xFF) return false;
@@ -302,9 +310,10 @@ const prepareRuntimeFetch = async (
       : resolvedInput instanceof URL ? resolvedInput.toString()
       : String(resolvedInput);
     addRuntimeProxyHeaders(resolvedUrl, headers);
+    const networkInit = mobileRedirectPolicy(resolvedInput, { ...requestInit, headers });
     doFetch = resolvedInput instanceof Request
-      ? () => nativeFetch(new Request(resolvedInput, { ...requestInit, headers }))
-      : () => nativeFetch(resolvedInput, { ...requestInit, headers });
+      ? () => nativeFetch(new Request(resolvedInput, networkInit))
+      : () => nativeFetch(resolvedInput, networkInit);
     scopeHeaders = headers;
     url = resolvedUrl;
     method = String(
@@ -342,8 +351,17 @@ const coalesceReadKey = (method: string, url: string, hasSignal: boolean, header
   if (hasSignal) return null;
   if (method !== 'GET') return null;
   if (url.includes('/event')) return null;
+  if (url.includes('/api/config/settings')) return null;
   if (!COALESCE_READ_PATH.test(url)) return null;
   return `GET ${url}\u0000${headers.get('x-opencode-directory') ?? ''}`;
+};
+
+type RuntimeRequestObserver = (request: { method: string; url: string; status: number | null; durationMs: number }) => void;
+let runtimeRequestObserver: RuntimeRequestObserver | null = null;
+
+/** A host's listener for each request `runtimeFetch` sends, called once it settles. */
+export const setRuntimeRequestObserver = (observer: RuntimeRequestObserver | null): void => {
+  runtimeRequestObserver = observer;
 };
 
 export const runtimeFetch = async (rawInput: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
@@ -362,10 +380,19 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
   // Session-expiry classification rides on responses that already flow
   // through here; only the status is read, never the body.
   const rawFetch = doFetch;
-  doFetch = () => rawFetch().then((response) => {
-    observeRuntimeAuthResponse(url, response.status);
-    return response;
-  });
+  const observer = runtimeRequestObserver;
+  doFetch = async () => {
+    const startedAt = observer ? performance.now() : 0;
+    try {
+      const response = await rawFetch();
+      observeRuntimeAuthResponse(url, response.status);
+      observer?.({ method, url, status: response.status, durationMs: performance.now() - startedAt });
+      return response;
+    } catch (error) {
+      observer?.({ method, url, status: null, durationMs: performance.now() - startedAt });
+      throw error;
+    }
+  };
 
   // A Request always carries a (possibly default) signal; treat any Request, or
   // an explicit init.signal, as "has signal" and skip coalescing for safety.
@@ -388,6 +415,11 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
 };
 
 let runtimeFetchBridge: { fetch: typeof fetch; nativeFetch: typeof fetch } | null = null;
+
+/** Fetch as the browser itself would, past the installed bridge: for `data:` and `blob:` URLs and CDN files. */
+export const fetchBypassingRuntimeBridge = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => (
+  (runtimeFetchBridge?.nativeFetch ?? globalThis.fetch.bind(globalThis))(input, init)
+);
 
 export const installRuntimeFetchBridge = (): void => {
   if (runtimeFetchBridge || typeof window === 'undefined') return;

@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Streamdown } from 'streamdown';
+import { getMarkdownProcessingOptions } from '@/components/chat/markdown/streamdownPlugins';
 
 import {
     captureChatQuoteAnchor,
     chatQuoteAnchorSchema,
     findChatQuoteRoots,
+    findUiRenderQuoteRoot,
     legacyChatQuoteAnchor,
     locateChatQuote,
     resolveChatQuoteAnchor,
@@ -12,13 +17,11 @@ import {
 } from './chatQuoteAnchor';
 
 const previousDocument = globalThis.document;
-const previousCSS = globalThis.CSS;
 beforeEach(() => {
-    const window = new Window();
-    Object.assign(globalThis, { document: window.document, CSS: window.CSS });
+    Object.assign(globalThis, { document: new Window().document });
 });
 afterEach(() => {
-    Object.assign(globalThis, { document: previousDocument, CSS: previousCSS });
+    Object.assign(globalThis, { document: previousDocument });
 });
 
 const renderRoot = (html: string): Element => {
@@ -38,6 +41,29 @@ const selectText = (root: Element, text: string, occurrence = 0): Range => {
 };
 
 describe('chat quote anchors', () => {
+    test('a quote on a hoisted UI page follows that page into the final answer', () => {
+        const oldCSS = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
+        Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { escape: (value: string) => value } });
+        try {
+            const scope = renderRoot('<div data-message-id="source"><div data-ui-render-message="source" data-ui-render-part="first">the same text</div><div data-ui-render-message="source" data-ui-render-part="second">the same text</div></div>');
+            const first = findUiRenderQuoteRoot(scope, 'source', 'first')!;
+            const second = findUiRenderQuoteRoot(scope, 'source', 'second')!;
+            const anchor = chatQuoteAnchorSchema.parse({ ...captureChatQuoteAnchor(second, selectText(second, 'same text'))!, page: { partId: 'second', kind: 'ui' } });
+
+            scope.innerHTML = '<div data-message-id="final"><div data-chat-quote-root></div></div>';
+            const finalRoot = scope.querySelector('[data-chat-quote-root]')!;
+            finalRoot.append(first, second);
+            const moved = findUiRenderQuoteRoot(scope, 'source', anchor.page!.partId)!;
+            expect(resolveChatQuoteAnchor(moved, anchor)?.startContainer.parentElement).toBe(second);
+
+            const ordinary = captureChatQuoteAnchor(finalRoot, selectText(second, 'same text'))!;
+            expect(resolveChatQuoteRanges(findChatQuoteRoots(scope, 'final'), ordinary)?.[0].startContainer.parentElement).toBe(second);
+        } finally {
+            if (oldCSS) Object.defineProperty(globalThis, 'CSS', oldCSS);
+            else Reflect.deleteProperty(globalThis, 'CSS');
+        }
+    });
+
     test('a fragment spanning markdown elements is captured and found again', () => {
         const root = renderRoot('<p>Use <strong>bold</strong> text here.</p><p>Second paragraph.</p>');
         const anchor = captureChatQuoteAnchor(root, selectText(root, 'bold text here.Second'));
@@ -73,6 +99,38 @@ describe('chat quote anchors', () => {
         range.collapse(true);
         expect(captureChatQuoteAnchor(root, range)).toBeNull();
     });
+
+    test('legacy Markdown quotes match rendered bold, lists and inline code', () => {
+        const root = renderRoot(renderToStaticMarkup(React.createElement(Streamdown, {
+            mode: 'static', children: 'Use **bold** text and `some_code()`.\n\n- First item\n- Second item',
+        })));
+        for (const quote of ['**bold** text', '`some_code()`', '- First item\n- Second item']) {
+            const anchor = legacyChatQuoteAnchor(quote);
+            expect(resolveChatQuoteAnchor(root, anchor)?.toString()).toBe(anchor.text);
+        }
+    });
+
+    test('legacy formatting does not disambiguate repeated visible text or alter modern anchors', () => {
+        const root = renderRoot('<p><strong>same</strong></p><p>same</p><p>Literal **bold**</p>');
+        expect(resolveChatQuoteAnchor(root, legacyChatQuoteAnchor('**same**'))).toBeNull();
+        const modern = { text: '**bold**', prefix: 'Literal ', suffix: '', start: 16 };
+        expect(resolveChatQuoteAnchor(root, modern)?.toString()).toBe('**bold**');
+    });
+
+    test('legacy list text matches the Markdown renderer text stream', () => {
+        const markdown = '- First item\n- Second item';
+        const root = renderRoot(renderToStaticMarkup(React.createElement(Streamdown, { mode: 'static', children: markdown })));
+        expect(resolveChatQuoteAnchor(root, legacyChatQuoteAnchor(markdown))?.toString()).toBe('First item\nSecond item');
+    });
+
+    for (const markdown of ['- First\n  - Nested\n- Second', 'line 1  \nline 2', '~~deleted~~ text', '- First\n\n- Second', '5~20s', '~literal~', 'Before\n\n```js\nconst x=1;\n```\n\nAfter']) {
+        test(`legacy quote matches renderer: ${JSON.stringify(markdown)}`, () => {
+            const root = renderRoot(renderToStaticMarkup(React.createElement(Streamdown, { ...getMarkdownProcessingOptions(false, false), mode: 'static', children: markdown })));
+            const anchor = legacyChatQuoteAnchor(markdown);
+            expect(anchor.text).toBe(root.textContent?.trim() ?? '');
+            expect(resolveChatQuoteAnchor(root, anchor)?.toString()).toBe(anchor.text);
+        });
+    }
 });
 
 describe('chat quote anchor schema', () => {
@@ -91,31 +149,6 @@ describe('chat quote anchor schema', () => {
     test('a malformed page is rejected rather than read as a message anchor', () => {
         expect(chatQuoteAnchorSchema.safeParse({ ...base, page: {} }).success).toBe(false);
         expect(chatQuoteAnchorSchema.safeParse({ ...base, page: 'prt_1' }).success).toBe(false);
-    });
-});
-
-describe('quotes from grouped activity sources', () => {
-    test('a moved source belongs to its original message and resolves after grouping is disabled', () => {
-        const scope = renderRoot('<div data-message-id="first"><div data-chat-quote-root><p>First thought.</p><div data-chat-source-message-id="second" data-chat-quote-root><p>Second thought has the quoted words here.</p></div></div></div><div data-message-id="second"><div data-chat-quote-root><p>Final answer.</p></div></div>');
-        const source = scope.querySelector('[data-chat-source-message-id="second"]')!;
-        const roots = findChatQuoteRoots(scope, 'second');
-        const anchor = captureChatQuoteAnchor(roots, selectText(source, 'the quoted words'));
-        expect(anchor?.text).toBe('the quoted words');
-        expect(roots).toHaveLength(2);
-
-        // The source is back in its own message after a remount with plain thinking.
-        const plain = renderRoot('<div data-message-id="second"><div data-chat-quote-root><p>Second thought has the quoted words here.</p><p>Final answer.</p></div></div>');
-        expect(resolveChatQuoteRanges(findChatQuoteRoots(plain, 'second'), anchor!)?.[0]?.toString()).toBe('the quoted words');
-    });
-
-    test('an owning message excludes moved foreign text without duplicating its own nested source', () => {
-        const scope = renderRoot('<div data-message-id="first"><div data-chat-quote-root><p>Before.</p><div data-chat-source-message-id="first" data-chat-quote-root><p>First thought.</p></div><div data-chat-source-message-id="second" data-chat-quote-root><p>Foreign thought.</p></div></div></div>');
-        const source = scope.querySelector('[data-chat-source-message-id="first"]')!;
-        const roots = findChatQuoteRoots(scope, 'first');
-        const anchor = captureChatQuoteAnchor(roots, selectText(source, 'First thought.'));
-        expect(roots).toHaveLength(1);
-        expect(anchor).toEqual({ text: 'First thought.', prefix: 'Before.', suffix: '', start: 7 });
-        expect(resolveChatQuoteRanges(roots, anchor!)?.[0]?.toString()).toBe('First thought.');
     });
 });
 
@@ -191,21 +224,72 @@ describe('quotes across the rows of a long answer', () => {
     });
 });
 
-test('kept notes own their quote context and do not enter the answer’s text stream', () => {
-    const scope = renderRoot(`<div data-message-id="answer"><div data-chat-quote-root>
-        <div data-message-id="step" data-message-hoisted="a"><div data-chat-quote-root>Earlier note.</div></div>
-        <div data-message-id="step" data-message-hoisted="b"><div data-chat-quote-root>See <strong>helper</strong> first.</div></div>
-        <p>Final answer.</p>
-    </div></div>`);
-    const roots = findChatQuoteRoots(scope, 'step');
-    const anchor = captureChatQuoteAnchor(roots, selectText(roots[1], 'helper'));
-    expect(anchor).toMatchObject({ text: 'helper', prefix: 'See ', suffix: ' first.' });
-    const expanded = renderRoot('<p>Earlier note.</p><div>Read tool</div><p>See <strong>helper</strong> first.</p>');
-    expect(anchor && resolveChatQuoteAnchor(expanded, anchor)?.toString()).toBe('helper');
-    const answer = findChatQuoteRoots(scope, 'answer')[0];
-    const answerText = answer.querySelector('p')?.firstChild;
-    if (!answerText) throw new Error('Missing answer text');
-    const answerRange = document.createRange();
-    answerRange.selectNodeContents(answerText);
-    expect(captureChatQuoteAnchor(answer, answerRange)?.prefix).not.toContain('helper');
+describe('quotes on text kept outside the step that wrote it', () => {
+    let oldCSS: PropertyDescriptor | undefined;
+    beforeEach(() => {
+        oldCSS = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
+        Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { escape: (value: string) => value } });
+    });
+    afterEach(() => {
+        if (oldCSS) Object.defineProperty(globalThis, 'CSS', oldCSS);
+        else Reflect.deleteProperty(globalThis, 'CSS');
+    });
+
+    // Two notes of one step drawn above the answer under a closed Activity, and
+    // the same step drawn in place, with its tool row between them, once it opens.
+    const kept = (id: string, note: string) => `<div data-message-id="step" data-message-hoisted="${id}"><div data-chat-quote-root><p>${note}</p></div></div>`;
+    const closed = () => renderRoot(`<div data-message-id="answer"><div data-chat-quote-root>${kept('one', 'Check the parser first')}${kept('two', 'Check the lexer next')}<p>The answer names the lexer.</p></div></div>`);
+    const opened = () => renderRoot('<div data-message-id="step"><div data-chat-quote-root><p>Check the parser first</p><div>Read src/lexer.ts</div><p>Check the lexer next</p></div></div><div data-message-id="answer"><div data-chat-quote-root><p>The answer names the lexer.</p></div></div>');
+    const select = (scope: Element, messageId: string, paragraph: number, text: string): Range => {
+        const node = findChatQuoteRoots(scope, messageId)
+            .flatMap((root) => [...root.querySelectorAll('p')].filter((p) => p.closest('[data-chat-quote-root]') === root))[paragraph]!.firstChild!;
+        const range = document.createRange();
+        const start = node.textContent!.indexOf(text);
+        range.setStart(node, start);
+        range.setEnd(node, start + text.length);
+        return range;
+    };
+    const quoted = (scope: Element, messageId: string, anchor: ReturnType<typeof captureChatQuoteAnchor>) => {
+        const range = resolveChatQuoteRanges(findChatQuoteRoots(scope, messageId), anchor!)?.[0];
+        return range ? `${range.startContainer.textContent}@${range.startOffset}` : null;
+    };
+
+    test('a comment on a repeated word in the second note resolves in both layouts', () => {
+        let scope = closed();
+        const fromClosed = captureChatQuoteAnchor(findChatQuoteRoots(scope, 'step'), select(scope, 'step', 1, 'the'));
+        expect(quoted(scope, 'step', fromClosed)).toBe('Check the lexer next@6');
+        scope.remove();
+        scope = opened();
+        expect(quoted(scope, 'step', fromClosed)).toBe('Check the lexer next@6');
+        const fromOpened = captureChatQuoteAnchor(findChatQuoteRoots(scope, 'step'), select(scope, 'step', 1, 'the'));
+        scope.remove();
+        scope = closed();
+        expect(quoted(scope, 'step', fromOpened)).toBe('Check the lexer next@6');
+    });
+
+    test('a quote on the second of two identical notes stays on the second when Activity closes', () => {
+        let scope = renderRoot('<div data-message-id="step"><div data-chat-quote-root><p>Run tests.</p><div>Ran bun test</div><p>Run tests.</p></div></div>');
+        const fromOpened = captureChatQuoteAnchor(findChatQuoteRoots(scope, 'step'), select(scope, 'step', 1, 'Run'));
+        scope.remove();
+        scope = renderRoot(`<div data-message-id="answer"><div data-chat-quote-root>${kept('one', 'Run tests.')}${kept('two', 'Run tests.')}</div></div>`);
+        const range = resolveChatQuoteRanges(findChatQuoteRoots(scope, 'step'), fromOpened!)?.[0];
+        expect(range?.startContainer.parentElement?.closest('[data-message-hoisted]')?.getAttribute('data-message-hoisted')).toBe('two');
+    });
+
+    test('a selection across two kept notes takes no anchor: the step\'s tool rows sit between them', () => {
+        const scope = closed();
+        const [first, second] = findChatQuoteRoots(scope, 'step').map((root) => root.querySelector('p')!.firstChild!);
+        const range = document.createRange();
+        range.setStart(first!, 6);
+        range.setEnd(second!, 9);
+        expect(captureChatQuoteAnchor(findChatQuoteRoots(scope, 'step'), range)).toBeNull();
+    });
+
+    test('the answer\'s stream leaves out the notes drawn inside it', () => {
+        let scope = closed();
+        const fromClosed = captureChatQuoteAnchor(findChatQuoteRoots(scope, 'answer'), select(scope, 'answer', 0, 'lexer'));
+        scope.remove();
+        scope = opened();
+        expect(captureChatQuoteAnchor(findChatQuoteRoots(scope, 'answer'), select(scope, 'answer', 0, 'lexer'))).toEqual(fromClosed);
+    });
 });

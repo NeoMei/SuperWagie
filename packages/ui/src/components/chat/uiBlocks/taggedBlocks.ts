@@ -4,6 +4,22 @@ const OPEN_LINE = /^ {0,3}<openui-lang>/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 // A fence named after the library instead of its language.
 const SHORT_FENCE = /^( {0,3}(?:`{3,}|~{3,}))[ \t]*openui[ \t\r]*$/;
+const UI_PROGRAM = /root[ \t]*=[ \t]*Stack[ \t]*\(/;
+const BARE_OPENER = /^ {0,3}(?:`{3,}|~{3,})[ \t\r]*$/m;
+
+type ProgramCheck = (source: string) => boolean;
+let programCheck: ProgramCheck | null = null;
+
+/** Loads the UI-block parser in the background and keeps it, so the first real block parses at once. */
+export const loadProgramCheck = (): Promise<ProgramCheck> => programCheck
+  ? Promise.resolve(programCheck)
+  : import('./catalog').then(({ parseUiBlock }) => {
+    programCheck = (source) => parseUiBlock(source, true).kind === 'ready';
+    return programCheck;
+  });
+
+/** Whether a streaming text already looks like a bare-fenced UI program, so the parser should load ahead of it. */
+export const needsProgramCheck = (text: string): boolean => !programCheck && BARE_OPENER.test(text) && UI_PROGRAM.test(text);
 
 /**
  * Turns the ways models mislabel a UI block into an `openui-lang` fence; the

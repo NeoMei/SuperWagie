@@ -947,6 +947,7 @@ describe('settings registry gate', () => {
     favoriteModels: [{ providerID: 'anthropic', modelID: 'claude' }], hiddenModels: [{ providerID: 'openai', modelID: 'gpt' }], collapsedModelProviders: ['openai'],
     recentModels: [{ providerID: 'anthropic', modelID: 'claude' }], lastSelectedModel: 'anthropic/claude', recentAgents: ['build'], favoriteAgents: ['build'], recentEfforts: { 'anthropic/claude': ['high'] }, providerOrder: ['anthropic'],
     sessionRecapEnabled: true, sessionSuggestionEnabled: true, sessionWorkEnabled: true, sessionReviewOfferEnabled: true, sessionGoalEnabled: true, sessionGoalChecker: 'small-model', sessionGoalMaxAutoTurns: 50, sessionGoalDefaultBudgetEnabled: true, sessionGoalDefaultBudget: 5,
+    showLiveActivityPreview: true, selectionApprovalText: 'Agreed.', keepEarlierReplies: true, chatFontSize: 120, lastUsedEfforts: { 'anthropic/claude': 'high' },
     summarizeLastMessage: true, summaryThreshold: 100, summaryLength: 50, maxLastMessageLength: 200, showDeletionDialog: true,
     nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnSubtasks: true, notifyOnCompletion: true, notifyOnError: true, notifyOnQuestion: true, notifyOnTaskArrival: true,
     notificationTemplates: { completion: { title: 't', message: 'm' } }, showOpenCodeUpdateNotifications: true, reportUsage: true,
@@ -989,6 +990,62 @@ describe('settings registry gate', () => {
       return result[landedAs] === undefined;
     });
     expect(rejected).toEqual([]);
+  });
+
+  it('keeps the chat font size between 50 and 200 and drops what is not a number', () => {
+    const helpers = createTestHelpers();
+    expect(helpers.sanitizeSettingsUpdate({ chatFontSize: 117.4 })).toEqual({ chatFontSize: 117 });
+    expect(helpers.sanitizeSettingsUpdate({ chatFontSize: 20 })).toEqual({ chatFontSize: 50 });
+    expect(helpers.sanitizeSettingsUpdate({ chatFontSize: 300 })).toEqual({ chatFontSize: 200 });
+    expect(helpers.sanitizeSettingsUpdate({ chatFontSize: Number.NaN })).toEqual({});
+    expect(helpers.formatSettingsResponse({ chatFontSize: 120 })).toMatchObject({ chatFontSize: 120 });
+  });
+
+  it('round-trips lastUsedEfforts with a named level and an explicit Default', () => {
+    const helpers = createTestHelpersWithRealSanitizers();
+    const input = { 'anthropic/claude-opus-4': 'high', 'openai/gpt-5': null };
+    expect(helpers.sanitizeSettingsUpdate({ lastUsedEfforts: input })).toEqual({ lastUsedEfforts: input });
+  });
+
+  it('rejects garbage lastUsedEfforts input', () => {
+    const helpers = createTestHelpersWithRealSanitizers();
+    expect(helpers.sanitizeSettingsUpdate({ lastUsedEfforts: 'not-an-object' })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ lastUsedEfforts: [] })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ lastUsedEfforts: null })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ lastUsedEfforts: { 'anthropic/claude-opus-4': 42 } })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ lastUsedEfforts: { '': 'high' } })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ lastUsedEfforts: { 'anthropic/claude-opus-4': '' } })).toEqual({});
+  });
+
+  it('round-trips the selection approval text through save and response, an explicit clearing included', () => {
+    const helpers = createTestHelpers();
+    for (const text of ['  认可此方案 👍  ', '']) {
+      const changes = helpers.sanitizeSettingsUpdate({ selectionApprovalText: text });
+      const stored = helpers.mergePersistedSettings({ selectionApprovalText: 'previous' }, changes);
+      const response = helpers.formatSettingsResponse(JSON.parse(JSON.stringify(stored)));
+      expect(response.selectionApprovalText).toBe(text);
+    }
+    expect(helpers.sanitizeSettingsUpdate({ selectionApprovalText: 'x'.repeat(1001) }).selectionApprovalText).toHaveLength(1000);
+    const invalid = helpers.sanitizeSettingsUpdate({ selectionApprovalText: null });
+    expect(helpers.mergePersistedSettings({ selectionApprovalText: 'previous' }, invalid).selectionApprovalText).toBe('previous');
+  });
+
+  it('keeps the live activity preview flag and the earlier-replies flag as booleans only', () => {
+    const helpers = createTestHelpers();
+    expect(helpers.sanitizeSettingsUpdate({ showLiveActivityPreview: false, keepEarlierReplies: true }))
+      .toEqual({ showLiveActivityPreview: false, keepEarlierReplies: true });
+    expect(helpers.sanitizeSettingsUpdate({ showLiveActivityPreview: 'yes', keepEarlierReplies: 1 })).toEqual({});
+  });
+
+  it('accepts the grouped activity mode, and reads the text mode as keeping the earlier replies', () => {
+    const helpers = createTestHelpers();
+    expect(helpers.sanitizeSettingsUpdate({ activityRenderMode: ' grouped ' })).toEqual({ activityRenderMode: 'grouped' });
+    expect(helpers.sanitizeSettingsUpdate({ activityRenderMode: 'text', chatRenderMode: 'live' }))
+      .toEqual({ chatRenderMode: 'live', activityRenderMode: 'text', keepEarlierReplies: true });
+    expect(helpers.sanitizeSettingsUpdate({ activityRenderMode: 'text', keepEarlierReplies: false }))
+      .toEqual({ activityRenderMode: 'text', keepEarlierReplies: false });
+    expect(helpers.sanitizeSettingsUpdate({ activityRenderMode: 'text', chatRenderMode: 'sorted' }))
+      .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'text' });
   });
 
   it('drops keys the registry does not list, computed flags, and desktop-shell-owned keys', () => {
@@ -1059,6 +1116,7 @@ describe('settings registry gate', () => {
 
 it('accepts the persisted Show notes mode and rejects invalid mode names', () => {
   const helpers = createTestHelpers();
-  expect(helpers.sanitizeSettingsUpdate({ activityRenderMode: ' text ' })).toEqual({ activityRenderMode: 'text' });
+  expect(helpers.sanitizeSettingsUpdate({ activityRenderMode: ' text ' }))
+    .toEqual({ activityRenderMode: 'text', keepEarlierReplies: true });
   expect(helpers.sanitizeSettingsUpdate({ activityRenderMode: 'notes' })).toEqual({});
 });

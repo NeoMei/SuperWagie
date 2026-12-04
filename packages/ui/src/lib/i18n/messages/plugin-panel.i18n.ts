@@ -1,6 +1,7 @@
 /** Guest panel strings — merged into each locale's main dictionary. */
 export const pluginPanelI18n = {
   en: {
+    'contextPanel.plugin.linkDialog.description': 'The extension is showing the identifier or link you clicked.',
     'chat.workStatus.sections.extensionBadge': 'Extension',
     'chat.chatInput.toast.guestHasNoPanel': 'This extension runs without a panel.',
     'header.mainSurface.backToChat': 'Back to chat',
@@ -9,6 +10,7 @@ export const pluginPanelI18n = {
     'contextRail.surface.plugin.description': 'Installed panel',
     'contextPanel.plugin.loadFailed': 'This panel failed to load.',
     'contextPanel.plugin.actionFailed': '{name}: {action} failed.',
+    'contextPanel.plugin.actionRunning': '{action}: still working…',
     'contextPanel.plugin.toast.copy': 'Copy',
     'contextPanel.plugin.toast.copied': 'Copied',
     'contextPanel.plugin.toast.ok': 'OK',
@@ -42,6 +44,7 @@ export const pluginPanelI18n = {
     'chat.chatInput.toast.guestUnavailableHere': 'This extension is not available here. Open it on SuperWagie web or desktop.',
   },
   'zh-CN': {
+    'contextPanel.plugin.linkDialog.description': 'The extension is showing the identifier or link you clicked.',
     'chat.workStatus.sections.extensionBadge': '扩展',
     'chat.chatInput.toast.guestHasNoPanel': '此扩展无需面板即可运行。',
     'header.mainSurface.backToChat': '返回聊天',
@@ -50,6 +53,7 @@ export const pluginPanelI18n = {
     'contextRail.surface.plugin.description': '已安装的面板',
     'contextPanel.plugin.loadFailed': '无法加载此面板。',
     'contextPanel.plugin.actionFailed': '{name}：{action}失败。',
+    'contextPanel.plugin.actionRunning': '{action}：仍在进行…',
     'contextPanel.plugin.toast.copy': '复制',
     'contextPanel.plugin.toast.copied': '已复制',
     'contextPanel.plugin.toast.ok': '确定',

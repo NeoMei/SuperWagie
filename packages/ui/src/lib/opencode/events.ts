@@ -955,8 +955,10 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
 
     default: {
       // Exhaustiveness: only the open-ended `rpc.*` frames (addressed to a
-      // plugin's RPC endpoint, never to us) may reach here.
-      const remaining: `rpc.${string}` = event.type
+      // plugin's RPC endpoint, never to us) and the `experimental.space.*`
+      // frames (the engine's 2.4.3 space sync, which nothing here holds) may
+      // reach here.
+      const remaining: `rpc.${string}` | `experimental.space.${string}` = event.type
       void remaining
       return []
     }

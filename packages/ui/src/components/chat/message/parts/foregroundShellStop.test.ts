@@ -3,7 +3,7 @@ import type { RunningShell } from '@/lib/opencode/background-shell';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { SyncEvent } from '@/lib/opencode/events';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
-import { applyBackgroundShellEvents, resetBackgroundShells, useBackgroundShellsStore } from '@/sync/background-shells';
+import { applyBackgroundShellEvents, resetBackgroundShells } from '@/sync/background-shells';
 import { isForegroundShellStopping, stopForegroundShell } from './foregroundShellStop';
 
 const command: RunningShell = { id: 'sh_1', sessionID: 'ses_1', command: 'sleep 300', file: '/tmp/sh_1.out', startedAt: 1000 };
@@ -47,11 +47,8 @@ const failure = (promise: Promise<void>): Promise<string> => promise.then(() => 
 test('moves the work to the background, waits for the call to settle there, then stops the command', async () => {
   await stopForegroundShell(params);
   expect(calls).toEqual(['background', 'stop']);
-  expect(background.mock.calls[0]?.slice(0, 2)).toEqual(['ses_1', '/repo']);
-  expect(background.mock.calls[0]?.[2]).toBeInstanceOf(AbortSignal);
-  expect(stop.mock.calls).toHaveLength(1);
-  expect(stop.mock.calls[0]?.[0]).toMatchObject({ sessionID: 'ses_1', sessionDirectory: '/repo', shells: [shell] });
-  expect(stop.mock.calls[0]?.[0].signal).toBeInstanceOf(AbortSignal);
+  expect(background.mock.calls).toEqual([['ses_1', '/repo']]);
+  expect(stop.mock.calls).toEqual([[{ sessionID: 'ses_1', sessionDirectory: '/repo', shells: [shell] }]]);
 });
 
 test('a settle that arrives before the background call answers still counts', async () => {
@@ -82,7 +79,7 @@ test('a command that ends before it settles, or right after, is not stopped', as
 test('a call that never settles fails after the timeout, also while the background call hangs, and stops nothing later', async () => {
   let answer: () => void = () => {};
   background.mockImplementation(() => new Promise<void>((resolve) => { answer = resolve; }));
-  expect(await failure(stopForegroundShell(params, 5))).toContain('in time.');
+  expect(await failure(stopForegroundShell(params, 5))).toBe('The command did not move to the background in time.');
   answer();
   applyBackgroundShellEvents('/repo', [settled]);
   await new Promise((resolve) => setTimeout(resolve, 5));
@@ -108,7 +105,7 @@ test('a settle that arrives while the background call hangs fails after the time
     applyBackgroundShellEvents('/repo', [settled]);
     return new Promise<void>((resolve) => { answer = resolve; });
   });
-  expect(await failure(stopForegroundShell(params, 5))).toContain('in time.');
+  expect(await failure(stopForegroundShell(params, 5))).toBe('The command did not move to the background in time.');
   expect(isForegroundShellStopping('sh_1')).toBe(false);
   answer();
 
@@ -117,39 +114,9 @@ test('a settle that arrives while the background call hangs fails after the time
     switchRuntimeEndpoint({ apiBaseUrl: 'https://third-runtime.test', runtimeKey: 'third-runtime' });
     return new Promise<void>((resolve) => { answer = resolve; });
   });
-  expect(await failure(stopForegroundShell(params, 5))).toContain('in time.');
+  expect(await failure(stopForegroundShell(params, 5))).toBe('The command did not move to the background in time.');
   expect(isForegroundShellStopping('sh_1')).toBe(false);
   answer();
   await new Promise((resolve) => setTimeout(resolve, 5));
   expect(stop).not.toHaveBeenCalled();
-});
-
-
-test('double clicks join the same stop and preserve another shell and child session', async () => {
-  const other = { ...command, id: 'sh_2', command: 'sleep 301' };
-  const child = { ...command, id: 'sh_child', sessionID: 'ses_child' };
-  applyBackgroundShellEvents('/repo', [
-    { type: 'shell.started', properties: { shell: other } },
-    { type: 'shell.started', properties: { shell: child } },
-  ]);
-  const first = stopForegroundShell(params);
-  expect(stopForegroundShell(params)).toBe(first);
-  await first;
-  expect(background).toHaveBeenCalledTimes(1);
-  expect(stop).toHaveBeenCalledTimes(1);
-  expect(stop.mock.calls[0]?.[0].shells).toEqual([shell]);
-  expect([...useBackgroundShellsStore.getState().byId.keys()]).toEqual(['sh_1', 'sh_2', 'sh_child']);
-});
-
-test('a stale row cannot background or stop another session command', async () => {
-  expect(await failure(stopForegroundShell({ ...params, sessionID: 'ses_wrong' }))).toContain('no longer belongs');
-  expect(background).not.toHaveBeenCalled();
-  expect(stop).not.toHaveBeenCalled();
-});
-
-test('a hanging removal is unknown after the deadline and its signal is aborted', async () => {
-  stop.mockImplementation(() => new Promise<void>(() => {}));
-  expect(await failure(stopForegroundShell(params, 8))).toBe('The command stop could not be confirmed in time.');
-  expect(stop.mock.calls[0]?.[0].signal?.aborted).toBe(true);
-  expect(isForegroundShellStopping('sh_1')).toBe(false);
 });

@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { createRuntimeOpencodeClient } from '@/lib/opencode/client';
-import { addRuntimeProxyHeaders, buildRuntimeFetchUrl, isLatin1Safe, installRuntimeFetchBridge, runtimeFetch, sanitizeHeadersForBrowser } from './runtime-fetch';
-import { clearRuntimeAuthCredentialProvider, setRuntimeAuthCredentialProvider, setRuntimeBearerToken } from './runtime-auth';
+import { addRuntimeProxyHeaders, buildRuntimeFetchUrl, fetchBypassingRuntimeBridge, isLatin1Safe, installRuntimeFetchBridge, runtimeFetch, sanitizeHeadersForBrowser, setRuntimeRequestObserver } from './runtime-fetch';
+import { clearRuntimeAuthCredentialProvider, setRuntimeAuthCredentialProvider, setRuntimeBearerToken, setRuntimeExtraHeaders } from './runtime-auth';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from './runtime-url';
+import { serveTestHttp } from './test-http-server';
 
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from './runtime-switch';
 
@@ -681,6 +682,135 @@ describe('runtimeFetch coalescing ownership', () => {
     } finally {
       releaseHeaders(); finishCurrent(Response.json({}));
       switchRuntimeEndpoint(previous); globalThis.fetch = originalFetch; clearRuntimeAuthCredentialProvider();
+    }
+  });
+});
+
+describe('runtimeFetch additions from upstream v2.8.2', () => {
+  test('absolute runtime asset reads carry auth while external asset reads stay anonymous', async () => {
+    const previous = getRuntimeUrlResolver();
+    const runtime = await serveTestHttp((request, response) => {
+      response.end(JSON.stringify({ path: request.url, authorization: request.headers.authorization ?? null }));
+    });
+    const external = await serveTestHttp((request, response) => {
+      response.end(JSON.stringify({ path: request.url, authorization: request.headers.authorization ?? null }));
+    });
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: new URL('/instance', runtime.url).toString() });
+      setRuntimeBearerToken('synthetic-runtime-token');
+      const path = '/instance/api/fs/raw?path=diagram.mmd';
+      const owned = await runtimeFetch(new URL(path, runtime.url));
+      expect(await owned.json()).toEqual({ path, authorization: 'Bearer synthetic-runtime-token' });
+      const unowned = await runtimeFetch(new URL(path, external.url));
+      expect(await unowned.json()).toEqual({ path, authorization: null });
+    } finally {
+      clearRuntimeAuthCredentialProvider();
+      setRuntimeUrlResolver(previous);
+      runtime.close();
+      external.close();
+    }
+  });
+
+  // Upstream's test also covers the installed bridge. The bridge dispatches through the same
+  // preparation as runtimeFetch, and it is installed once per page, so the bridge test at the
+  // end of this file owns that install.
+  test('mobile runtime credentials cannot follow HTTP redirects', async () => {
+    const previous = getRuntimeUrlResolver();
+    const originalWindow = globalThis.window;
+    let targetRequests = 0;
+    const target = await serveTestHttp((_request, response) => {
+      targetRequests += 1;
+      response.end('ok');
+    });
+    const source = await serveTestHttp((_request, response) => {
+      response.writeHead(302, { Location: target.url.toString() });
+      response.end();
+    });
+    try {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+        location: { protocol: 'capacitor:', origin: 'capacitor://localhost', href: 'capacitor://localhost' },
+        fetch: originalFetch,
+      } });
+      configureRuntimeUrlResolver({ apiBaseUrl: source.url.toString() });
+      setRuntimeExtraHeaders({ 'X-Proxy-Secret': 'synthetic-only' });
+      const url = new URL('/health', source.url);
+      for (const input of [url.toString(), url, new Request(url)]) {
+        await expect(runtimeFetch(input, { redirect: 'follow' })).rejects.toThrow();
+      }
+      expect(targetRequests).toBe(0);
+      // Requests without mobile proxy credentials retain normal redirect behavior.
+      setRuntimeExtraHeaders({});
+      expect((await runtimeFetch(url)).ok).toBe(true);
+      expect(targetRequests).toBe(1);
+    } finally {
+      setRuntimeExtraHeaders({});
+      setRuntimeUrlResolver(previous);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+      source.close();
+      target.close();
+    }
+  });
+
+  test('config settings reads are not coalesced', async () => {
+    const previous = getRuntimeUrlResolver();
+    let calls = 0;
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: 'https://api.example' });
+      globalThis.fetch = (async () => {
+        calls += 1;
+        await new Promise((r) => setTimeout(r, 20));
+        return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch;
+
+      await Promise.all([
+        runtimeFetch('/api/config/settings'),
+        runtimeFetch('/api/config/settings'),
+      ]);
+      expect(calls).toBe(2);
+    } finally {
+      setRuntimeUrlResolver(previous);
+      globalThis.fetch = originalFetch;
+      clearRuntimeAuthCredentialProvider();
+    }
+  });
+
+  test('the request observer hears each request once it settles, with its status or null on failure', async () => {
+    const previous = getRuntimeUrlResolver();
+    const seen: Array<{ method: string; url: string; status: number | null; durationMs: number }> = [];
+    const server = await serveTestHttp((request, response) => {
+      if ((request.url ?? '').startsWith('/instance/api/fail')) {
+        request.socket.destroy();
+        return;
+      }
+      response.end('ok');
+    });
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: new URL('/instance', server.url).toString() });
+      setRuntimeBearerToken('synthetic-runtime-token');
+      setRuntimeRequestObserver((request) => { seen.push(request); });
+      const okUrl = new URL('/instance/api/fs/raw?path=a.txt', server.url).toString();
+      expect(await (await runtimeFetch(okUrl)).text()).toBe('ok');
+      await expect(runtimeFetch(new URL('/instance/api/fail', server.url).toString())).rejects.toThrow();
+      expect(seen.map((request) => [request.method, request.url, request.status])).toEqual([
+        ['GET', okUrl, 200],
+        ['GET', new URL('/instance/api/fail', server.url).toString(), null],
+      ]);
+      for (const request of seen) expect(request.durationMs).toBeGreaterThanOrEqual(0);
+    } finally {
+      setRuntimeRequestObserver(null);
+      clearRuntimeAuthCredentialProvider();
+      setRuntimeUrlResolver(previous);
+      server.close();
+    }
+  });
+
+  test('fetchBypassingRuntimeBridge reads a data URL as the browser itself would', async () => {
+    const server = await serveTestHttp((_request, response) => { response.end('served'); });
+    try {
+      expect(await (await fetchBypassingRuntimeBridge('data:text/plain,plain')).text()).toBe('plain');
+      expect(await (await fetchBypassingRuntimeBridge(new URL('/file.txt', server.url), { method: 'GET' })).text()).toBe('served');
+    } finally {
+      server.close();
     }
   });
 });

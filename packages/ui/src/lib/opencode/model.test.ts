@@ -27,7 +27,6 @@ describe("findCatalogModel", () => {
   })
 })
 
-
 const user = (id: string): UserMessage => ({ id, sessionID: "s", role: "user", time: { created: 1 } })
 const assistant = (id: string): AssistantMessage => ({
   id, sessionID: "s", role: "assistant", time: { created: 2, completed: 3 },

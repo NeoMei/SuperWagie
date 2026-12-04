@@ -76,10 +76,13 @@ export type TrackerAccount = {
   user?: TrackerPerson | null;
   current: boolean;
   authorizedAt?: number | null;
+  status?: 'valid' | 'invalid';
+  invalidReason?: string;
+  method?: 'oauth' | 'token';
 };
 
 export type TrackerAuthStatus =
-  | { connected: false }
+  | { connected: false; accounts?: TrackerAccount[] }
   | { connected: true; account?: TrackerAccount | null; accounts?: TrackerAccount[] };
 
 export type TrackerAuthOrigin = 'desktop' | 'web';

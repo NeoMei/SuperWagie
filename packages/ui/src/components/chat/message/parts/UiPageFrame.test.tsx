@@ -78,7 +78,7 @@ async function withPage(part: ToolPart, check: (container: HTMLElement, answers:
     const root = createRoot(container);
     try {
         await act(async () => root.render(<RuntimeAPIContext.Provider value={runtime}><I18nProvider>
-            <ThemeSystemContext.Provider value={themeContext}><SyncProvider sdk={sdk} directory="">
+            <ThemeSystemContext.Provider value={themeContext}><SyncProvider sdk={sdk} directory="/repo">
                 <ShownPage part={part} />
             </SyncProvider></ThemeSystemContext.Provider>
         </I18nProvider></RuntimeAPIContext.Provider>));

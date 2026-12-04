@@ -249,17 +249,17 @@ const cacheKeyFor = (kind: string, lang: string, code: string, themeName?: strin
 // view that asks synchronously paints highlighted in its first frame. Results
 // share the cache with worker results. The worker keeps Shiki languages.
 const highlightCodeNow = (key: string, code: string, lang: string): string | null => {
-  const target = highlightsNow(lang);
+  const target = highlightsNow(lang, code);
   if (!target) return null;
-  const entry: CachedHighlight = { type: 'highlight', html: highlightsBlockHtml(target, code) };
+  const entry: CachedHighlight = { type: 'highlight', html: highlightsBlockHtml(target) };
   resultCache.set(key, entry, entryBytes(key, entry));
   return entry.html;
 };
 
 const highlightLinesNow = (key: string, code: string, lang: string): string[] | null => {
-  const target = highlightsNow(lang);
+  const target = highlightsNow(lang, code);
   if (!target) return null;
-  const entry: CachedHighlight = { type: 'highlightLines', lines: highlightsLineHtml(target, code) };
+  const entry: CachedHighlight = { type: 'highlightLines', lines: highlightsLineHtml(target) };
   resultCache.set(key, entry, entryBytes(key, entry));
   return entry.lines;
 };

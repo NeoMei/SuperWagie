@@ -11,6 +11,7 @@ const requiredKeys = [
   'contextPanel.plugin.loadFailed',
   'chat.workStatus.sections.extensionBadge',
   'contextPanel.plugin.actionFailed',
+  'contextPanel.plugin.actionRunning',
   'contextPanel.plugin.toast.copy',
   'contextPanel.plugin.toast.copied',
   'contextPanel.plugin.toast.ok',

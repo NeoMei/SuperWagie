@@ -199,6 +199,15 @@ export function readShellCancellation(message: Message): { shellIDs: string[]; s
   return parsed.success ? { shellIDs: parsed.data[CANCELLATION_METADATA_KEY].shellIDs, stoppedAt: message.time.created } : undefined
 }
 
+/** When the newest stop note about `shellID` was written, if any message carries one. */
+export function findShellCancellation(messages: readonly Message[], shellID: string): { stoppedAt: number } | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const cancellation = readShellCancellation(messages[index])
+    if (cancellation?.shellIDs.includes(shellID)) return { stoppedAt: cancellation.stoppedAt }
+  }
+  return undefined
+}
+
 const shellOwnerSchema = z.object({ sessionID: z.string().min(1) })
 
 type ShellInfoWire = {

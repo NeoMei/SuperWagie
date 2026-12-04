@@ -69,6 +69,8 @@ const contextSummary = (payload: ContextPartPayload, t: Translate, descriptorOf:
             return `${formatChangeRequestReference(descriptorOf(payload.provider), payload.number)} ${payload.title}`;
         case 'tracker-item':
             return `${payload.identifier} ${payload.title}`;
+        case 'shared-page':
+            return payload.title || payload.host;
         case 'guest-issue':
         case 'guest-pr':
             return `${payload.id} ${payload.title}`;
@@ -103,6 +105,7 @@ const contextBody = (payload: ContextPartPayload): string => {
         case 'guest-pr':
         case 'session':
         case 'session-message':
+        case 'shared-page':
             return '';
     }
 };

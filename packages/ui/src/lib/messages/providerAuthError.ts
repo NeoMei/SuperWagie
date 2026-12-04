@@ -1,7 +1,13 @@
+export const PROVIDER_AUTH_FAILURE_MESSAGE = "Authentication failed for this provider. Please re-authenticate and retry.";
+
 type ModelErrorSummaryKey = 'chat.assistantError.modelNotConfigured' | 'chat.assistantError.modelAuthenticationFailed'
   | 'chat.assistantError.freeUsageLimited' | 'chat.assistantError.rateLimited';
 
-const isLikelyProviderAuthFailure = (value: string): boolean => {
+export const isLikelyProviderAuthFailure = (value: unknown): boolean => {
+  if (typeof value !== "string") {
+    return false;
+  }
+
   const detail = value.toLowerCase().trim();
   if (!detail) {
     return false;

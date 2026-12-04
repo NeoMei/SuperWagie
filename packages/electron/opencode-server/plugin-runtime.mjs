@@ -1,4 +1,4 @@
-// external: https://github.com/anomalyco/opencode/blob/v2.4.2/packages/cli/vite.node.config.ts
+// external: https://github.com/anomalyco/opencode/blob/v2.4.3/packages/cli/vite.node.config.ts
 import { readFileSync, statSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
@@ -66,7 +66,7 @@ const installedTypeScript = (url) => {
   return filename?.split(path.sep).includes('node_modules') ? filename : null;
 };
 
-// external: https://github.com/anomalyco/opencode/blob/v2.4.1/packages/plugin/src/source.node.ts prepareSource marks a local plugin's modules with this query
+// external: https://github.com/anomalyco/opencode/blob/v2.4.3/packages/plugin/src/source.node.ts prepareSource marks a local plugin's modules with this query
 const LOCAL_PLUGIN_PARAMETER = '__opencode_reload';
 
 const localPluginTypeScript = (url) => {
