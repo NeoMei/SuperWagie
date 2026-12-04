@@ -254,10 +254,12 @@ proceeds asynchronously, so shell startup files run while the window comes up.
 Startup callers share one probe and await its result before reading
 shell-provided server flags or importing the backend. The probe tries
 interactive login, then login-only on failure, with a five-second timeout per
-attempt. Text that shell startup files print to stdout before the environment
-is discarded, so a banner never fuses with the first variable. Failure
+attempt. The probe finishes after the shell exits and its environment
+arrives, even when a job from a startup file keeps stdout open. The app
+drains that job's output without making startup or quit wait for it. Output
+from startup banners and exit hooks stays out of the environment. Failure
 preserves the inherited process environment. Confirmed quit cancels an
-in-flight probe and waits for its process to exit.
+in-flight probe and waits for its shell to exit.
 
 Packaged builds turn on Node's on-disk V8 code cache in `entry.mjs`, under
 `<userData>/v8-compile-cache`, so later launches compile `main.mjs` and the

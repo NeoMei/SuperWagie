@@ -15,7 +15,7 @@ test('concurrent callers await one complete environment and later calls reuse it
     execute: (file, args, options) => {
       calls++;
       assert.equal(file, '/bin/zsh');
-      assert.deepEqual(args, ['-il', '-c', 'echo __OPENCHAMBER_ENV__; env -0']);
+      assert.deepEqual(args, ['-il', '-c', 'echo __OPENCHAMBER_ENV__; env -0 && echo __OPENCHAMBER_ENV_END__']);
       assert.equal(options.timeout, 5000);
       assert.equal(options.windowsHide, true);
       return new Promise(resolve => { complete = resolve; });
@@ -153,6 +153,48 @@ test('real probe timeout kills the attempt and falls back', { skip: process.plat
   const pid = Number(await readFile(shell + '.pid', 'utf8').catch(() => ''));
   assert.ok(pid, 'the timed-out probe must have started');
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
+
+test('a profile job can keep writing after the login shell has exited', { skip: process.platform === 'win32', timeout: 4_000 }, async (t) => {
+  const shell = await withShell(t, `
+if [ "$1" = "--warm" ]; then exit; fi
+(
+  n=0
+  while [ ! -e "$0.go" ] && [ "$n" -lt 100 ]; do
+    n=$((n + 1))
+    /bin/sleep 0.02
+  done
+  [ -e "$0.go" ] || exit
+  echo still-writing
+  : > "$0.done"
+) &
+export PROBE_READY=yes
+exec /bin/sh -c "$3"
+`);
+  await warmExec(shell, ['--warm']);
+  const load = createShellEnvironmentLoader({ env: { SHELL: shell }, timeoutMs: 800 });
+  assert.equal((await load())?.PROBE_READY, 'yes');
+  await writeFile(shell + '.go', '');
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await readFile(shell + '.done', 'utf8').catch(() => null) !== null) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.fail('the profile job must be able to write and finish');
+});
+
+test('an interactive profile that ignores SIGTERM reaches the fallback', { skip: process.platform === 'win32', timeout: 4_000 }, async (t) => {
+  const shell = await withShell(t, `
+if [ "$1" = "-il" ]; then
+  trap '' TERM
+  exec /bin/sleep 2
+fi
+printf 'FALLBACK=yes\\0'
+`);
+  await warmExec(shell, ['-l', '-c', 'true']);
+  const load = createShellEnvironmentLoader({ env: { SHELL: shell }, timeoutMs: 200 });
+  const started = Date.now();
+  assert.deepEqual(await load(), { FALLBACK: 'yes' });
+  assert.ok(Date.now() - started < 1_500, 'the probe should not wait for sleep to end');
 });
 
 test('real probe failure falls back without accepting partial output', { skip: process.platform === 'win32' }, async t => {
