@@ -137,6 +137,14 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         } else if (path === '/task/bind') {
           reply(message, { status: 200, body: JSON.stringify({ ok: options.bindOk !== false }) });
         } else if (path === '/fs/stat') {
+          // A failed request must stay "unknown": the panel must not turn a
+          // service hiccup into a repair button.
+          if (options.directoryKind === 'error') {
+            if ('id' in message) {
+              send({ channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id, ok: false, code: 'NOT_GRANTED', error: 'stat failed' });
+            }
+            return;
+          }
           reply(message, { status: 200, body: JSON.stringify({ ok: true, kind: options.directoryKind ?? 'directory' }) });
         } else if (path === '/release/check') {
           reply(message, { status: 200, body: JSON.stringify(options.release ?? { ok: true, update_available: false }) });
@@ -464,6 +472,22 @@ describe('handoff directory picker', () => {
     expect(panel.document.body.textContent).toContain('打回原因：标题不对');
     expect(panel.document.body.textContent).not.toContain('接手');
     expect(panel.requests).toContain('/fs/stat');
+  });
+
+  test('返工目录探测请求失败：不给任何动作，只留轮次与原因', async () => {
+    // A service hiccup is not a missing directory: a button that appears and
+    // then disappears is the flash the user reported, so "unknown" stays quiet.
+    const panel = await mountPanel({
+      state: 'ready', projects: [], pending: [reworkPending()], directoryKind: 'error',
+    });
+    for (let index = 0; index < 12; index++) await tick();
+
+    expect(panel.requests).toContain('/fs/stat');
+    expect(panel.document.body.textContent).toContain('第 2 轮');
+    expect(panel.document.body.textContent).toContain('打回原因：标题不对');
+    expect(panel.document.body.textContent).not.toContain('接手');
+    expect(panel.document.body.textContent).not.toContain('换目录重试');
+    expect(panel.document.body.textContent).not.toContain('上一轮的工作目录不可用');
   });
 
   test('返工目录不可用：给「换目录重试」和警告，点开接手对话框', async () => {
