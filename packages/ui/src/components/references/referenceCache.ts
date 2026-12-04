@@ -18,6 +18,8 @@ import * as React from 'react';
 import type { RepositoryReferencesAcrossSkip } from '@/lib/api/types';
 
 const FRESH_MS = 60_000;
+const INITIAL_RETRY_MS = 5_000;
+const MAX_RETRY_MS = 300_000;
 
 /** A folder a list over several repositories could not read, and why. */
 export type ListSkip = { directory: string; reason: RepositoryReferencesAcrossSkip };
@@ -74,7 +76,12 @@ type ListRecord<T> = CachedList<T> & {
     fetchPage: PageFetcher<T>;
 };
 
-type ValueRecord<T> = { state: CachedValue<T>; fetchedAt: number; forced: boolean };
+type ValueRecord<T> = {
+    state: CachedValue<T>;
+    fetchedAt: number;
+    forced: boolean;
+    retry?: { failures: number; resumeAt: number | null };
+};
 
 type Listener = () => void;
 
@@ -298,7 +305,11 @@ export type ValueCache<T> = {
     clear: () => void;
 };
 
-export function createValueCache<T>(limit = 40, now: () => number = Date.now): ValueCache<T> {
+export function createValueCache<T>(
+    limit = 40,
+    now: () => number = Date.now,
+    wakeAfter: (delay: number, wake: () => void) => void = (delay, wake) => { setTimeout(wake, delay); },
+): ValueCache<T> {
     const store = new KeyedStore<ValueRecord<T>>(limit);
     const inflight = new Map<string, Promise<T>>();
 
@@ -307,21 +318,45 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now): V
         return existing?.state.status === 'ready' && now() - existing.fetchedAt < FRESH_MS;
     };
 
-    /** Track `key` as asked by `request`, keeping a stale value visible meanwhile. */
-    const track = (key: string, request: Promise<Settled<T>>, forced = false): Promise<T> => {
-        if (store.get(key)?.state.status !== 'ready') {
-            store.set(key, { state: { status: 'loading' }, fetchedAt: 0, forced: false });
-        }
+    const isPaused = (key: string) => {
+        const resumeAt = store.get(key)?.retry?.resumeAt;
+        return resumeAt != null && now() < resumeAt;
+    };
+
+    const track = (
+        key: string,
+        request: Promise<Settled<T>>,
+        mode: 'single' | 'forced' | 'batch' = 'single',
+    ): Promise<T> => {
+        const existing = store.get(key);
         const promise = request.then((outcome) => {
-            inflight.delete(key);
-            if (!outcome.ok) {
-                store.set(key, { state: { status: 'error', error: outcome.message }, fetchedAt: 0, forced: false });
-                throw new Error(outcome.message);
+            // A refresh can forget this request and start another one.
+            if (inflight.get(key) === promise) {
+                inflight.delete(key);
+                if (outcome.ok) {
+                    store.set(key, { state: { status: 'ready', value: outcome.value }, fetchedAt: now(), forced: mode === 'forced' });
+                } else {
+                    const failed: ValueRecord<T> = { state: { status: 'error', error: outcome.message }, fetchedAt: 0, forced: false };
+                    if (mode === 'batch') {
+                        const failures = (existing?.retry?.failures ?? 0) + 1;
+                        const delay = Math.min(INITIAL_RETRY_MS * 2 ** (failures - 1), MAX_RETRY_MS);
+                        failed.retry = { failures, resumeAt: now() + delay };
+                        wakeAfter(delay, () => {
+                            if (store.get(key) === failed) {
+                                store.set(key, { ...failed, retry: { failures, resumeAt: null } });
+                            }
+                        });
+                    }
+                    store.set(key, failed);
+                }
             }
-            store.set(key, { state: { status: 'ready', value: outcome.value }, fetchedAt: now(), forced });
+            if (!outcome.ok) throw new Error(outcome.message);
             return outcome.value;
         });
         inflight.set(key, promise);
+        if (existing?.state.status !== 'ready') {
+            store.set(key, { state: { status: 'loading' }, fetchedAt: 0, forced: false });
+        }
         return promise;
     };
 
@@ -330,7 +365,7 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now): V
         const running = inflight.get(key);
         if (options?.force) {
             const after = running ? running.then(() => undefined, () => undefined) : Promise.resolve();
-            return track(key, settle(after.then(fetch)), true);
+            return track(key, settle(after.then(fetch)), 'forced');
         }
         if (existing?.state.status === 'ready' && isFresh(key)) {
             return Promise.resolve(existing.state.value);
@@ -339,7 +374,7 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now): V
     };
 
     const ensureMany: ValueCache<T>['ensureMany'] = (keys, fetch, batchSize) => {
-        const wanted = [...new Set(keys)].filter((key) => !isFresh(key) && !inflight.has(key));
+        const wanted = [...new Set(keys)].filter((key) => !isFresh(key) && !isPaused(key) && !inflight.has(key));
         for (let start = 0; start < wanted.length; start += batchSize) {
             const batch = wanted.slice(start, start + batchSize);
             const answer = settle(fetch(batch));
@@ -352,7 +387,7 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now): V
                     return { ok: false, message: 'Not in the answer' };
                 });
                 // Nobody awaits a batch key; its failure lives in the store.
-                track(key, one).catch(() => undefined);
+                track(key, one, 'batch').catch(() => undefined);
             }
         }
     };

@@ -184,10 +184,13 @@ test('many values are asked in batches, skipping fresh and in-flight keys', asyn
     expect(cache.read('b')).toEqual({ status: 'ready', value: null });
     expect(cache.read('c')).toEqual({ status: 'error', error: 'Not in the answer' });
 
-    // Only the failed key is asked again while the rest are fresh; all once stale.
+    // An incomplete answer gets the same pause as a failed request.
     cache.ensureMany(['a', 'b', 'c'], answer, 2);
-    clock = 60_000;
+    expect(batches).toHaveLength(2);
+    clock = 5_000;
+    cache.ensureMany(['a', 'b', 'c'], answer, 2);
     await flush();
+    clock = 60_000;
     cache.ensureMany(['a', 'b', 'c', 'd'], answer, 2);
     expect(batches.slice(2)).toEqual([['c'], ['a', 'b'], ['c', 'd']]);
     expect(cache.read('a')).toEqual({ status: 'ready', value: 'A' });
@@ -201,6 +204,63 @@ test('a failed batch fails each of its keys', async () => {
     await flush();
     expect(cache.read('a')).toEqual({ status: 'error', error: 'rate limited' });
     expect(cache.read('b')).toEqual({ status: 'error', error: 'rate limited' });
+});
+
+test('batch failures retry on notification with increasing delays until an answer arrives', async () => {
+    const wakes: { delay: number; wake: () => void }[] = [];
+    const cache = createValueCache(40, () => 0, (delay, wake) => wakes.push({ delay, wake }));
+    let calls = 0;
+    let online = false;
+    const fetchBatch = async () => {
+        calls += 1;
+        if (!online) throw new Error('offline');
+        return new Map([['pull', 'checks']]);
+    };
+    const refresh = () => cache.ensureMany(['pull'], fetchBatch, 10);
+    const stop = cache.subscribe('pull', refresh);
+    refresh();
+    const delays = [5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000];
+    for (const [index, delay] of delays.entries()) {
+        await flush();
+        refresh();
+        expect(calls).toBe(index + 1);
+        expect(wakes[0]?.delay).toBe(delay);
+        if (index === delays.length - 1) online = true;
+        wakes.shift()?.wake();
+    }
+    await flush();
+    expect(cache.read('pull')).toEqual({ status: 'ready', value: 'checks' });
+    expect(wakes).toHaveLength(0);
+    stop();
+});
+
+test('forgetting a failed status allows an immediate fetch and makes the old wake inert', async () => {
+    const wakes: (() => void)[] = [];
+    const cache = createValueCache(40, () => 0, (_delay, wake) => wakes.push(wake));
+    cache.ensureMany(['pull'], async () => { throw new Error('offline'); }, 10);
+    await flush();
+    cache.forget((key) => key === 'pull');
+    cache.ensureMany(['pull'], async () => new Map([['pull', 'checks']]), 10);
+    await flush();
+    const version = cache.version();
+    expect(wakes).toHaveLength(1);
+    wakes[0]?.();
+    expect(cache.version()).toBe(version);
+    expect(cache.read('pull')).toEqual({ status: 'ready', value: 'checks' });
+});
+
+test('a forgotten request cannot put a newly refreshed status back into retry', async () => {
+    const wakes: (() => void)[] = [];
+    const cache = createValueCache(40, () => 0, (_delay, wake) => wakes.push(wake));
+    const old = deferred<Map<string, string>>();
+    cache.ensureMany(['pull'], () => old.promise, 10);
+    cache.clear();
+    cache.ensureMany(['pull'], async () => new Map([['pull', 'checks']]), 10);
+    await flush();
+    old.reject(new Error('stale'));
+    await flush();
+    expect(cache.read('pull')).toEqual({ status: 'ready', value: 'checks' });
+    expect(wakes).toHaveLength(0);
 });
 
 test('a folder a list across repositories left out stays left out after the next page', async () => {
