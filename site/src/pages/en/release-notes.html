@@ -1,7 +1,23 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.141 · 28 November 2026</p>
+    <p class="lead">Current stable release 2.7.161 · 5 December 2026</p>
+    <h2>2.7.161 · Xuangene drawer above In progress and reliability fixes</h2>
+    <ul>
+      <li>Placed the Xuangene project drawer directly above the In progress section in both Projects and Timeline sidebar views.</li>
+      <li>Kept readers positioned at the end of a chat pinned while a side panel animates open or resizes.</li>
+      <li>Recovered Agent and Command settings reads on projectless hosts whose remembered chat folder was deleted, and fell back to the default chats folder after authentication.</li>
+      <li>Bounded new Git worktree source-branch fetches to 30 seconds before falling back to the local tracked branch.</li>
+      <li>Accepted UTF-8 BOM settings and preference files, completed desktop shell environment probes when login profile jobs hold stdout open, preserved normal window bounds when closing maximized or full-screen windows, and added exponential backoff to failed PR status fetches.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.161">View the full 2.7.161 release information</a></p>
+    <h2>2.7.160 · 4-tier credit packs, streamlined settings and profile polish</h2>
+    <ul>
+      <li>Displayed all four personal credit pack tiers in a 4-column layout with automatic member pricing at checkout.</li>
+      <li>Removed the redundant standalone Model Configuration page so account and model settings stay unified.</li>
+      <li>Omitted the empty read-only username box on the profile page for email and phone accounts without a separate username.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.160">View the full 2.7.160 release information</a></p>
     <h2>2.7.141 · Fix concurrent file saves</h2>
     <p>Fixed an issue in the file editor where an earlier save could overwrite a newer edit. Saves for the same file now write in arrival order.</p>
     <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.141">View the full 2.7.141 release information</a></p>
