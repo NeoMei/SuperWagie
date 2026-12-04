@@ -70,14 +70,41 @@ export const parseLimitResetAt = (error, now) => {
 };
 
 /**
+ * Managed UniHub / product-named billing providers (e.g. `superwagie`,
+ * `superwagie-account-*`, legacy `unihub`) own their own credit billing and
+ * durable retries; limit-failover must never silently switch them to another
+ * payer/provider.
+ */
+export const isManagedPlatformProvider = (providerID) => (
+  providerID === 'unihub'
+  || providerID === 'superwagie'
+  || (typeof providerID === 'string' && providerID.startsWith('superwagie-account-'))
+);
+
+const NON_LIMIT_BILLING_ERRORS = new Set(['insufficient_credits', 'gateway_receipt_rate_limited']);
+
+const isBillingBridgeErrorBody = (rawBody) => {
+  if (typeof rawBody !== 'string' || !rawBody.trim()) return false;
+  try {
+    const parsed = JSON.parse(rawBody);
+    const code = typeof parsed?.error === 'string' ? parsed.error : parsed?.error?.code;
+    return typeof code === 'string' && NON_LIMIT_BILLING_ERRORS.has(code);
+  } catch {
+    return false;
+  }
+};
+
+/**
  * The limit failure the plugin reported, or null when it is not one: quota
  * errors always, rate limits only when the wait is long (see LONG_WAIT_MS).
  * `resetAt` is when the account may be tried again: the body's hint, else the
  * wait OpenCode took from the provider's retry-after, else an hour.
  */
 export const classifyLimitFailure = (report, now) => {
+  if (isManagedPlatformProvider(report.providerID)) return null;
   const error = report.error;
   if (!LIMIT_ERROR_TYPES.has(error.type)) return null;
+  if (isBillingBridgeErrorBody(error.body)) return null;
   const resetAt = parseLimitResetAt(error, now);
   const proposedDelay = report.proposed.retry ? report.proposed.delay : 0;
   if (error.type === 'provider.rate-limit') {

@@ -53,8 +53,13 @@ export default {
   id: ${JSON.stringify(PLUGIN_ID)},
   setup: async (ctx) => {
     await ctx.session.hook("retry", async (event) => {
-      // UniHub owns durable retries and cannot switch to another payer/provider.
-      if (event.model.providerID === "unihub") return
+      // UniHub and product-named billing providers (SuperWagie) own credit
+      // billing and cannot silently switch to another payer/provider.
+      if (
+        event.model.providerID === "unihub"
+        || event.model.providerID === "superwagie"
+        || (typeof event.model.providerID === "string" && event.model.providerID.startsWith("superwagie-account-"))
+      ) return
       if (!LIMIT_ERROR_TYPES.has(event.error?.type)) return
       const target = callback()
       if (!target) return
