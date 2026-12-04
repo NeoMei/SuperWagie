@@ -166,6 +166,32 @@ export const logoutPlatformAccount = async () => {
 
 const identifierTypeSchema = z.enum(['email', 'username', 'phone']);
 export type PlatformIdentifierType = z.infer<typeof identifierTypeSchema>;
+const normalizeComparablePhone = (value: string): string => {
+  const trimmed = value.trim();
+  const hasPlus = trimmed.startsWith('+');
+  let digits = trimmed.replace(/[\s\-()]+/g, '');
+  if (hasPlus) digits = digits.slice(1);
+  if (!/^\d{7,15}$/.test(digits)) return '';
+  if (!hasPlus && /^1[3-9]\d{9}$/.test(digits)) return `86${digits}`;
+  return digits;
+};
+export const matchesVerificationIdentifier = (
+  identifierType: PlatformIdentifierType,
+  challengeIdentifier: string,
+  rawInput: string,
+): boolean => {
+  const challengeTrimmed = challengeIdentifier.trim();
+  const inputTrimmed = rawInput.trim();
+  if (!challengeTrimmed || !inputTrimmed) return false;
+  if (identifierType === 'phone') {
+    const challengePhone = normalizeComparablePhone(challengeTrimmed);
+    const inputPhone = normalizeComparablePhone(inputTrimmed);
+    if (!challengePhone || !inputPhone) return false;
+    if (challengePhone === inputPhone) return true;
+    return challengePhone.length === 11 && challengePhone.startsWith('1') && challengePhone.slice(1) === inputPhone;
+  }
+  return challengeTrimmed.toLowerCase() === inputTrimmed.toLowerCase();
+};
 const signInMethodSchema = z.object({
   identifier: identifierTypeSchema,
   password: z.boolean(),
