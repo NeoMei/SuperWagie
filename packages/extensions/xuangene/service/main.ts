@@ -336,15 +336,17 @@ const installTask = async (job: Job, releaseLock: () => Promise<void>): Promise<
   // No CLI: a first install still reads the static manifest and downloads here.
   job.phase = 'download';
   const platform = hostPlatform();
-  const source = await staticManifest();
-  if (!source.ok) throw new InstallError(source.code, source.message);
-  const selection = selectStaticArtifact(source.manifest, source.base, source.tag, platform.os, platform.arch);
-  if (!selection.ok) throw new InstallError(selection.code, selection.message);
-  assertSourceUrl(selection.artifact.url);
-
   const archivePath = path.join(workDir, `artifact-${job.id}`);
   let staged: string | null = null;
+  // Every refusal below leaves before the download starts, and each one must
+  // still release the machine-level lock or this host stays busy for 10 minutes.
   try {
+    const source = await staticManifest();
+    if (!source.ok) throw new InstallError(source.code, source.message);
+    const selection = selectStaticArtifact(source.manifest, source.base, source.tag, platform.os, platform.arch);
+    if (!selection.ok) throw new InstallError(selection.code, selection.message);
+    assertSourceUrl(selection.artifact.url);
+
     const digest = await downloadToFile(selection.artifact.url, archivePath, {
       progress: (phase, bytes, total) => {
         job.phase = phase;
