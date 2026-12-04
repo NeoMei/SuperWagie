@@ -275,6 +275,9 @@ previous quote. An uncertain debit retains its original renewal consent and
 retry key, including after restart. Credit packs are one-time
 purchases. A pack's validity comes from its published rule at selection and
 confirmation. `validMonths` counts calendar months and `validDays` counts days.
+When a credit pack publishes `memberPriceMinor` lower than `priceMinor`, active
+members see and pay the member price while non-members see the member price hint
+and pay `priceMinor`.
 Personal upgrades debit the full new-plan price and return the calculated
 old-plan credit to cash. A confirmed subscription or pack order can still
 be awaiting its entitlement grant. The order list shows fulfillment once the
