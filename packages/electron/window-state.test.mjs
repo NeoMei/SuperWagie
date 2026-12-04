@@ -40,6 +40,7 @@ test('persists the maximized snapshot captured before a queued settings write', 
     isDestroyed: () => false,
     isMinimized: () => isMinimized,
     getBounds: () => ({ x: -7, y: -7, width: 1612, height: 1043 }),
+    getNormalBounds: () => ({ x: 80, y: 120, width: 1139, height: 715 }),
     isMaximized: () => isMaximized,
     isFullScreen: () => false,
   };
@@ -69,8 +70,40 @@ test('persists the maximized snapshot captured before a queued settings write', 
 
   assert.deepEqual(
     settings.desktopWindowState,
-    { x: -7, y: -7, width: 1612, height: 1043, maximized: true, fullscreen: false },
+    { x: 80, y: 120, width: 1139, height: 715, maximized: true, fullscreen: false },
   );
+});
+
+test('saves normal bounds while full-screen and ignores unavailable normal bounds', async () => {
+  const fullscreenBounds = { x: 0, y: 0, width: 1600, height: 1000 };
+  let normalBounds = { x: -500, y: 100, width: 760, height: 500 };
+  const settings = {};
+  const browserWindow = {
+    id: 1,
+    isDestroyed: () => false,
+    isMinimized: () => false,
+    isMaximized: () => false,
+    isFullScreen: () => true,
+    getBounds: () => fullscreenBounds,
+    getNormalBounds: () => normalBounds,
+  };
+  const persist = () => persistMainWindowState({
+    browserWindow,
+    mainWindowId: 1,
+    quakeActive: false,
+    minWidth: 800,
+    minHeight: 520,
+    mutateSettingsRoot: async (mutate) => { mutate(settings); },
+  });
+
+  await persist();
+  assert.deepEqual(settings.desktopWindowState, {
+    x: -500, y: 100, width: 800, height: 520, maximized: false, fullscreen: true,
+  });
+  const previous = settings.desktopWindowState;
+  normalBounds = { x: 0, y: 0, width: 0, height: 0 };
+  await persist();
+  assert.equal(settings.desktopWindowState, previous);
 });
 
 test('does not persist a different window or transient Quake geometry', async () => {
