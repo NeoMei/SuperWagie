@@ -32,6 +32,12 @@ describe('errorKey', () => {
     expect(errorKey('something-new')).toBe(null);
     expect(errorKey(null)).toBe(null);
   });
+
+  test('升级失败：超时与重启失败各有文案，CLI 自己的失败码不映射', () => {
+    expect(errorKey('cli-update-timeout')).toBe('err.cli-update-timeout');
+    expect(errorKey('cli-updated-daemon-down')).toBe('err.cli-updated-daemon-down');
+    expect(errorKey('cli-update-failed')).toBe(null);
+  });
 });
 
 describe('setPanelLocale', () => {

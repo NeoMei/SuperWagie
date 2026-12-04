@@ -293,13 +293,13 @@ export function DevicePricingCatalog({
             )}
           </div>
 
-          <div className={`grid grid-cols-1 gap-3.5 ${visibleMemberships.length >= 3 ? '@lg:grid-cols-2 @3xl:grid-cols-3' : '@lg:grid-cols-2'}`}>
+          <div className={`grid grid-cols-1 gap-4 ${visibleMemberships.length >= 3 ? '@lg:grid-cols-2 @3xl:grid-cols-3' : '@lg:grid-cols-2'}`}>
             {visibleMemberships.map(card => {
               const isCurrent = activeMembership?.tierId === card.tierId;
-              const isUpgrade = Boolean(activeMembership && canBuyMembership(card));
-              const isLower = Boolean(activeMembership && !isCurrent && !isUpgrade && !isEnterprise);
-              const isRecommended = !isCurrent && recommendedTierId === card.tierId;
               const eligible = canBuyMembership(card);
+              const isUpgrade = Boolean(activeMembership && eligible);
+              const isLower = Boolean(activeMembership && !isCurrent && !isUpgrade && !isEnterprise);
+              const isRecommended = eligible && !isCurrent && recommendedTierId === card.tierId;
               const title = devicePlanTitle(card, catalog.hasCycleToggle);
               const isYearly = card.rule.billingCycle === 'yearly';
               const hasRecurringDiscount = card.rule.recurringPriceMinor != null && card.rule.recurringPriceMinor < card.rule.priceMinor;
@@ -433,13 +433,13 @@ export function DevicePricingCatalog({
                   <div className="mt-4 pt-1">
                     <Button
                       type="button"
-                      variant={isRecommended && eligible ? 'default' : isCurrent || isLower ? 'outline' : 'secondary'}
+                      variant={eligible ? 'default' : 'outline'}
                       className={`w-full font-medium ${
                         isRecommended && eligible
                           ? '!border-transparent !bg-[var(--primary-base,var(--primary))] !text-[var(--primary-foreground)] hover:opacity-90'
-                          : isCurrent || isLower
-                            ? 'border border-border/70 bg-muted/40 text-muted-foreground'
-                            : ''
+                          : eligible
+                            ? 'border-[color-mix(in_srgb,var(--primary-base,var(--primary))_35%,transparent)]'
+                            : 'border border-border/70 bg-muted/40 text-muted-foreground'
                       }`}
                       disabled={!canAct || !eligible}
                       onClick={() => onSelectOffer(card)}

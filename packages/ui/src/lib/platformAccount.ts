@@ -4,7 +4,7 @@ import { captureRuntimeInstance, getRuntimeKey, isTransientRuntimeKey } from '@/
 
 const signedInSchema = z.object({
   status: z.literal('signed-in'),
-  user: z.object({ id: z.string(), name: z.string(), email: z.string() }),
+  user: z.object({ id: z.string(), name: z.string(), email: z.string(), phone: z.string().optional() }),
   accounts: z.array(z.object({ id: z.string(), kind: z.enum(['personal', 'team']), name: z.string(), role: z.string() })),
   accountId: z.string().nullable(), expiresAt: z.string(),
   deviceAccount: z.literal(true).optional(),
@@ -166,6 +166,32 @@ export const logoutPlatformAccount = async () => {
 
 const identifierTypeSchema = z.enum(['email', 'username', 'phone']);
 export type PlatformIdentifierType = z.infer<typeof identifierTypeSchema>;
+const stripPhoneFormatting = (value: string): { hasPlus: boolean; digits: string } => {
+  const trimmed = value.trim();
+  const hasPlus = trimmed.startsWith('+');
+  let digits = trimmed.replace(/[\s\-()]+/g, '');
+  if (hasPlus) digits = digits.slice(1);
+  return { hasPlus, digits: /^\d{7,15}$/.test(digits) ? digits : '' };
+};
+export const matchesVerificationIdentifier = (
+  identifierType: PlatformIdentifierType,
+  challengeIdentifier: string,
+  rawInput: string,
+): boolean => {
+  const challengeTrimmed = challengeIdentifier.trim();
+  const inputTrimmed = rawInput.trim();
+  if (!challengeTrimmed || !inputTrimmed) return false;
+  if (identifierType === 'phone') {
+    const challengePhone = stripPhoneFormatting(challengeTrimmed).digits;
+    const input = stripPhoneFormatting(inputTrimmed);
+    if (!challengePhone || !input.digits) return false;
+    if (challengePhone === input.digits) return true;
+    if (!input.hasPlus && /^1[3-9]\d{9}$/.test(input.digits) && challengePhone === `86${input.digits}`) return true;
+    if (!input.hasPlus && /^\d{10}$/.test(input.digits) && challengePhone === `1${input.digits}`) return true;
+    return false;
+  }
+  return challengeTrimmed.toLowerCase() === inputTrimmed.toLowerCase();
+};
 const signInMethodSchema = z.object({
   identifier: identifierTypeSchema,
   password: z.boolean(),
@@ -239,7 +265,7 @@ export const readPlatformRememberedAccount = (runtimeKey: string): PlatformRemem
 const nativeAuthorizationSchema = z.object({
   status: z.literal('account_required'),
   authorizationId: z.string().min(1).max(128),
-  user: z.object({ id: z.string().min(1), name: z.string(), email: z.string() }),
+  user: z.object({ id: z.string().min(1), name: z.string(), email: z.string(), phone: z.string().optional() }),
   accounts: z.array(z.object({ id: z.string().min(1), name: z.string().min(1), kind: z.enum(['personal', 'enterprise']) })).min(2).max(200),
 });
 const nativeMfaSchema = z.object({

@@ -365,4 +365,49 @@ describe('createDeviceAccountKeyActivation', () => {
     const owner = await restarted.captureConsumerOwner(embedding);
     await owner.assertCurrent();
   });
+
+  it('preserves user-configured third-party purpose bindings during retest without triggering rebuild errors', async () => {
+    const f = await createFixture();
+    // Simulate a user who explicitly bound embedding to their own Aliyun DashScope connection.
+    const initial = await f.modelRuntime.getPublicConfiguration();
+    const customSaved = await f.modelRuntime.saveConnection({
+      revision: initial.revision,
+      connection: {
+        name: '阿里云百炼',
+        providerId: 'aliyun',
+        protocol: 'aliyun',
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        apiKey: 'sk-user-aliyun-key',
+      },
+    });
+    const customConn = customSaved.connections.find((c) => c.providerId === 'aliyun');
+    await f.modelRuntime.saveBinding('embedding', {
+      revision: customSaved.revision,
+      binding: { connectionId: customConn.id, model: 'text-embedding-v4', parameters: { dimensions: 3 } },
+    });
+
+    await f.activation.read({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+    await f.activation.activate({
+      accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits', action: 'retest',
+    });
+
+    let latest;
+    for (let i = 0; i < 40; i++) {
+      latest = await f.activation.read({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+      if (latest.activation?.status !== 'testing') break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    expect(latest.activation?.status).toBe('ready');
+    const embeddingTest = latest.activation.tests.find((row) => row.purpose === 'embedding');
+    expect(embeddingTest?.status).toBe('verified');
+    expect(embeddingTest?.applicationError).toBeUndefined();
+    expect(embeddingTest?.applied).toBe(false);
+
+    // User's third-party Aliyun embedding binding stays untouched, while unbound purposes bind to SuperWagie.
+    const embeddingBinding = await f.modelRuntime.resolveBinding('embedding');
+    const rerankBinding = await f.modelRuntime.resolveBinding('rerank');
+    expect(embeddingBinding?.providerId).toBe('aliyun');
+    expect(rerankBinding?.providerId).toBe('superwagie');
+  });
 });

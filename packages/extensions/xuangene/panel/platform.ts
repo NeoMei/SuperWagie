@@ -26,30 +26,47 @@ export const workflowEntry = (role: RoleItem): WorkflowEntry | null => {
   return null;
 };
 
-export type IdentityRow = {
+export type WorkflowRow = {
+  /** The workflow id, or a per-role key when the platform gave none. */
+  key: string;
   workflowName: string | null;
-  nodeName: string | null;
-  machineName: string | null;
+  /** Node names in appearance order, deduped. */
+  nodeNames: string[];
   entry: WorkflowEntry | null;
 };
 
 /**
- * One row per role, same-named nodes included. Only when no role has a name to
- * show does the daemon host name stand in for the identity.
+ * One row per workflow: the platform links this machine to a node inside a
+ * workflow, so several roles may share one workflow. Same-named workflows with
+ * different ids stay apart, and a role without an id is never guessed into
+ * another's row.
  */
-export const identityRows = (roles: RoleItem[], daemonName: string | null): IdentityRow[] => {
-  const rows: IdentityRow[] = [];
-  for (const role of roles) {
-    if (!role.workflowName && !role.nodeName) continue;
-    rows.push({
-      workflowName: role.workflowName,
-      nodeName: role.nodeName,
-      machineName: null,
-      entry: workflowEntry(role),
-    });
-  }
-  if (rows.length > 0) return rows;
-  return daemonName ? [{ workflowName: null, nodeName: null, machineName: daemonName, entry: null }] : [];
+export const workflowRows = (roles: RoleItem[]): WorkflowRow[] => {
+  const rows: WorkflowRow[] = [];
+  const byId = new Map<string, WorkflowRow>();
+  roles.forEach((role, index) => {
+    // The platform lets a name be blank; a whitespace name is still no name.
+    const workflowName = role.workflowName?.trim() || null;
+    const nodeName = role.nodeName?.trim() || null;
+    if (!workflowName && !nodeName) return;
+    const entry = workflowEntry(role);
+    const existing = role.workflowId ? byId.get(role.workflowId) : undefined;
+    const row = existing ?? {
+      key: role.workflowId ?? `role-${index}`,
+      workflowName,
+      nodeNames: [],
+      entry,
+    };
+    if (!existing) {
+      if (role.workflowId) byId.set(role.workflowId, row);
+      rows.push(row);
+    }
+    if (!row.workflowName && workflowName) row.workflowName = workflowName;
+    if (nodeName && !row.nodeNames.includes(nodeName)) row.nodeNames.push(nodeName);
+    // Roles of one workflow can disagree about the URL; opening beats copying.
+    if (entry && (!row.entry || (row.entry.kind === 'copy' && entry.kind === 'open'))) row.entry = entry;
+  });
+  return rows;
 };
 
 /**

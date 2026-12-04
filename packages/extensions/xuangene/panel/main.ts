@@ -9,12 +9,12 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  directoryCandidates, groupByDirectory, normalizeDirectory, normalizeTaskList, runningRows,
+  directoryCandidates, groupByDirectory, normalizeDirectory, normalizeTaskList, pendingWork, runningRows,
   shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
 } from './tasks.ts';
-import { agoText, identityRows, platformMeta, type IdentityRow } from './platform.ts';
+import { agoText, platformMeta, workflowRows, type WorkflowRow } from './platform.ts';
 import { previewText } from './preview.ts';
 import {
   attachmentPreview, beginHandoff, canCancel, conflictKey, detailFailed, detailLoaded, failuresToClear,
@@ -62,6 +62,7 @@ button{font:inherit;color:inherit}
 .warn{font-size:11.5px;color:var(--oc-warning-text)}
 .error{font-size:11.5px;color:var(--oc-error-text)}
 .hint{font-size:11.5px;color:var(--oc-muted)}
+.qempty{margin-top:10px}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}
 .acts.right{margin:0 0 0 auto;justify-content:flex-end}
 .btn{height:27px;padding:0 9px;border:1px solid var(--oc-border);border-radius:7px;background:var(--oc-bg);font-size:11.5px;white-space:nowrap;cursor:pointer}
@@ -82,6 +83,9 @@ button{font:inherit;color:inherit}
 .progress{display:flex;flex-direction:column;gap:6px;font-size:11.5px;color:var(--oc-muted)}
 .bar{height:6px;border-radius:999px;background:var(--oc-muted-surface);overflow:hidden}
 .bar span{display:block;height:100%;background:var(--oc-primary);transition:width .4s ease}
+.bar.indet span{width:38%;animation:indet 1.4s ease-in-out infinite}
+@keyframes indet{0%{transform:translateX(-100%)}100%{transform:translateX(360%)}}
+@media (prefers-reduced-motion: reduce){.bar.indet span{animation:none}}
 .foot{margin:auto 0 0;padding-top:9px;border-top:1px solid var(--oc-border);font-size:10.5px;color:var(--oc-subtle)}
 .code{font-family:var(--oc-mono);font-size:11px;border:1px solid var(--oc-border);border-radius:6px;padding:4px 8px;background:var(--oc-bg);user-select:all}
 .banner{font-size:11.5px;color:var(--oc-warning-text)}
@@ -98,14 +102,21 @@ button{font:inherit;color:inherit}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
-.idle{display:flex;flex-direction:column;gap:4px;margin-top:11px}
-.idle .idh b{font-size:11.5px;font-weight:600}
-.idr{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:11.5px}
-.idr b{font-weight:600}
-.idr .sep{color:var(--oc-subtle)}
-.idr .node{color:var(--oc-muted)}
-.idr .ent{margin-left:auto}
-.idm{font-size:10.5px;color:var(--oc-muted)}
+.rhead{display:flex;align-items:baseline;gap:6px}
+.rhead b{font-size:11.5px;font-weight:600}
+.rhead .n{font-size:10.5px;color:var(--oc-subtle)}
+.rw{display:flex;align-items:center;gap:6px;min-width:0}
+.rlnk{display:flex;align-items:center;gap:3px;min-width:0;max-width:100%;border:none;background:none;padding:0;font-size:12px;font-weight:600;color:var(--oc-fg);text-align:left;cursor:pointer}
+.rlnk:hover:not(.static){text-decoration:underline;text-underline-offset:2px}
+.rlnk.static{cursor:default}
+.rlnk .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rlnk .ar{flex:none;font-size:10px;font-weight:400;color:var(--oc-muted)}
+.chips{display:flex;align-items:center;gap:4px;margin-left:auto;min-width:0;max-width:55%;flex:none;overflow:hidden}
+.chip{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--oc-muted);background:var(--oc-muted-surface);border-radius:6px;padding:1px 4px}
+.rmore{align-self:flex-start;border:none;background:none;padding:0;font-size:10.5px;color:var(--oc-muted);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.rmore:hover{color:var(--oc-fg)}
+.rempty{font-size:11px;color:var(--oc-muted)}
+.rfoot{font-size:10.5px;color:var(--oc-muted)}
 .mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0/.45)}
 .dlg{width:100%;max-width:440px;max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:14px;border:1px solid var(--oc-border);border-radius:10px;background:var(--oc-elevated)}
 .dlg h3{margin:0;font-size:14px;font-weight:600}
@@ -190,6 +201,7 @@ const PHASES = new Map<string, MessageKey>([
   ['extract', 'phase.extract'],
   ['place', 'phase.place'],
   ['start', 'phase.start'],
+  ['update', 'phase.update'],
 ]);
 
 const errorCopy = (code: string | null, phase: PanelPhase = 'update'): string => {
@@ -253,6 +265,8 @@ let submitting = false;
 const TASKS_TTL_MS = 5_000;
 let lastTasks = 0;
 let tasksInflight = false;
+/** Pending rows already checked for a rework round: taskId → directory usable. */
+const pendingDirectories = new Map<string, boolean>();
 /** Last `/tasks` failure code, null when the last read worked. */
 let tasksCode: string | null = null;
 /** Tasks whose device-stored failure has been looked up in this panel session. */
@@ -316,6 +330,7 @@ const loadTasks = async (): Promise<void> => {
     tasksCode = null;
     const view = normalizeTaskList(taskData(payload));
     taskState.list = view;
+    await probePendingDirectories(view.pending);
     hydrateFailures(view);
     // Back in pending means somebody else's now; our old reason is stale.
     for (const taskId of failuresToClear(view.pending, failuresById)) void handoffEffects.clearFailure(taskId);
@@ -325,6 +340,27 @@ const loadTasks = async (): Promise<void> => {
     tasksInflight = false;
     render();
   }
+};
+
+/**
+ * Only a later round with its earlier session can be the background's own; ask
+ * the service about that row's directory so the row knows whether a person is
+ * still needed. Every other pending row asks nothing.
+ */
+const probePendingDirectories = async (pending: TaskItem[]): Promise<void> => {
+  const rework = pending.filter((task) => (
+    task.attempt !== null && task.attempt > 1
+    && Boolean(task.resumeSessionId) && Boolean(task.directory?.trim())
+  ));
+  const current = new Set(rework.map((task) => task.taskId));
+  for (const taskId of [...pendingDirectories.keys()]) {
+    if (!current.has(taskId)) pendingDirectories.delete(taskId);
+  }
+  await Promise.all(rework.map(async (task) => {
+    const usable = await probeDirectory(task.directory ?? '');
+    if (usable === null) pendingDirectories.delete(task.taskId);
+    else pendingDirectories.set(task.taskId, usable);
+  }));
 };
 
 /** A handoff just changed a row; do not wait out the task TTL for it. */
@@ -581,20 +617,39 @@ const factsRow = (view: StatusView, kind: PanelKind): HTMLElement => {
 
 const jobProgress = (): HTMLElement => {
   const wrap = el('div', 'progress');
+  wrap.setAttribute('role', 'status');
+  wrap.setAttribute('aria-live', 'polite');
   const phaseKey = PHASES.get(job?.phase ?? 'download') ?? 'phase.working';
   const verb = t(phaseKey);
   const latest = update?.latest ? ` ${versionLabel(update.latest)}` : '';
-  wrap.append(el('div', '', `${verb}${latest}`));
-  if (job?.total && job.bytes > 0) {
-    wrap.append(el('div', '', t('job.downloaded', { done: formatBytes(job.bytes), total: formatBytes(job.total) })));
+  const heading = el('div', 'row');
+  const total = job?.total ?? 0;
+  const bytes = job?.bytes ?? 0;
+  const known = total > 0 && bytes > 0;
+  if (!known) {
+    // Decoration only: the sentence next to it carries the phase for screen readers.
+    const spinner = el('span');
+    spinner.setAttribute('aria-hidden', 'true');
+    mountSpinner(spinner, { size: 'sm', label: verb });
+    heading.append(spinner);
+  }
+  heading.append(el('span', '', `${verb}${latest}`));
+  wrap.append(heading);
+  if (known) {
+    wrap.append(el('div', '', t('job.downloaded', { done: formatBytes(bytes), total: formatBytes(total) })));
     const bar = el('div', 'bar');
+    bar.setAttribute('aria-hidden', 'true');
     const fill = el('span');
-    fill.style.width = `${Math.min(100, Math.round((job.bytes / job.total) * 100))}%`;
+    fill.style.width = `${Math.min(100, Math.round((bytes / total) * 100))}%`;
     bar.append(fill);
     wrap.append(bar);
   } else {
-    mountSpinner(wrap, { size: 'sm', label: verb });
-    if (job?.bytes) wrap.append(el('div', '', t('job.downloadedPartial', { done: formatBytes(job.bytes) })));
+    // The CLI reports no progress, so the bar moves without claiming a percentage.
+    const bar = el('div', 'bar indet');
+    bar.setAttribute('aria-hidden', 'true');
+    bar.append(el('span'));
+    wrap.append(bar);
+    if (bytes) wrap.append(el('div', '', t('job.downloadedPartial', { done: formatBytes(bytes) })));
   }
   return wrap;
 };
@@ -624,6 +679,10 @@ const noteRow = (view: StatusView, kind: PanelKind): HTMLElement | null => {
     if (arch) notes.push({ text: t('card.archDrift', { binary: arch.binary, host: arch.host }), tone: 'warn' });
     // A stopped daemon accepts nothing; that is the answer to "why is nothing happening".
     if (kind === 'stopped') notes.push({ text: t('card.stoppedHint'), tone: 'warn' });
+    // A failed job leaves the card looking untouched once its toast is gone.
+    if (view.lastError) {
+      notes.push({ text: `${errorCopy(view.lastError.code)} ${view.lastError.message}`.trim(), tone: 'error' });
+    }
   }
   if (notes.length === 0) return null;
   const tone = notes.some((note) => note.tone === 'error')
@@ -674,7 +733,7 @@ const serviceCard = (view: StatusView): HTMLElement => {
   const top = el('div', 'row wrap');
   top.append(el('span', `dot ${jobRunning ? 'warn' : KINDS[kind].tone}`));
   top.append(el('strong', 'st', t('card.name')));
-  top.append(el('span', 'state', t(jobRunning && kind === 'not-installed' ? 'kind.installing' : KINDS[kind].key)));
+  top.append(el('span', 'state', t(jobRunning ? (kind === 'not-installed' ? 'kind.installing' : 'kind.updating') : KINDS[kind].key)));
   if (!jobRunning) top.append(cardActions(view, kind, acting));
   card.append(top);
 
@@ -739,6 +798,8 @@ const taskRow = (
   info: string | null = null,
   /** A tag before the title; the round a reworked task is on. */
   leading: string | null = null,
+  /** The pending row's take action says something else on a rework round. */
+  actionLabel: MessageKey | null = null,
 ): HTMLElement => {
   const row = el('div', 'it');
   const top = el('div', 't');
@@ -758,7 +819,7 @@ const taskRow = (
   for (const action of actions) {
     const handler = handlers[action];
     if (!handler) continue;
-    acts.append(button(t(ACTION_LABEL[action]), PRIMARY_ACTIONS.has(action) ? 'pri' : '', () => handler(task, task.sessionId ?? failure?.sessionId ?? null)));
+    acts.append(button(t(action === 'take' && actionLabel ? actionLabel : ACTION_LABEL[action]), PRIMARY_ACTIONS.has(action) ? 'pri' : '', () => handler(task, task.sessionId ?? failure?.sessionId ?? null)));
   }
   if (link) {
     const node = el('button', 'link', link.label);
@@ -784,45 +845,77 @@ const runningNote = (row: RunningRow): string | null => {
   return null;
 };
 
-const identityLine = (row: IdentityRow): HTMLElement => {
-  const line = el('div', 'idr');
-  if (row.machineName) {
-    line.append(el('span', 'node', row.machineName));
-  } else {
-    if (row.workflowName) line.append(el('b', '', row.workflowName));
-    if (row.workflowName && row.nodeName) line.append(el('span', 'sep', '/'));
-    if (row.nodeName) line.append(el('span', 'node', row.nodeName));
-  }
+let rolesExpanded = false;
+const ROLES_PREVIEW = 4;
+
+const workflowRowNode = (row: WorkflowRow): HTMLElement => {
+  const line = el('div', 'rw');
+  // A role can name only its node; that name is then the row itself.
+  const label = row.workflowName ?? row.nodeNames.join(' · ');
+  const name = el('span', 'nm', label);
+  // The row truncates, so the full text is still reachable on hover.
+  name.title = label;
   const entry = row.entry;
-  if (entry?.kind === 'open') {
-    line.append(button(t('tasks.viewWorkflow'), 'link ent', () => {
-      void host.openUrl(entry.url).catch(() => toast(t('tasks.openFailed'), 'error'));
-    }));
-  } else if (entry?.kind === 'copy') {
-    line.append(button(t('tasks.copyWorkflowId'), 'link ent', () => {
-      void host.writeClipboard(entry.id)
-        .then(() => toast(t('tasks.copiedWorkflowId'), 'success'))
-        .catch(() => toast(t('tasks.copyFailed'), 'error'));
-    }));
+  if (entry) {
+    const action = t(entry.kind === 'open' ? 'tasks.openWorkflow' : 'tasks.copyWorkflowId');
+    const link = el('button', 'rlnk');
+    link.title = action;
+    // The visible name is overridden by aria-label, so it has to be repeated.
+    link.setAttribute('aria-label', `${label} — ${action}`);
+    link.append(name);
+    if (entry.kind === 'open') link.append(el('span', 'ar', '↗'));
+    link.addEventListener('click', entry.kind === 'open'
+      ? () => { void host.openUrl(entry.url).catch(() => toast(t('tasks.openFailed'), 'error')); }
+      : () => {
+        void host.writeClipboard(entry.id)
+          .then(() => toast(t('tasks.copiedWorkflowId'), 'success'))
+          .catch(() => toast(t('tasks.copyFailed'), 'error'));
+      });
+    line.append(link);
+  } else {
+    const plain = el('span', 'rlnk static');
+    plain.append(name);
+    line.append(plain);
+  }
+  const chips = row.workflowName ? row.nodeNames : [];
+  if (chips.length > 0) {
+    const box = el('div', 'chips');
+    box.title = row.nodeNames.join(' · ');
+    for (const node of chips) box.append(el('span', 'chip', node));
+    line.append(box);
   }
   return line;
 };
 
-const idleBlock = (view: TaskBuckets, now: number): HTMLElement => {
-  const box = el('div', 'idle');
-  const head = el('div', 'idh');
-  head.append(el('b', '', t('tasks.idle')));
-  box.append(head);
-  for (const row of identityRows(view.roles, view.daemon.name)) box.append(identityLine(row));
-  const meta = platformMeta(view.daemon.status, view.daemon.lastSeenAt, now);
-  if (meta) box.append(el('div', 'idm', meta));
-  return box;
+/** Who this machine is in the platform, independent of what is queued. */
+const workflowsCard = (view: TaskBuckets, now: number): HTMLElement => {
+  const card = el('div', 'card');
+  const rows = workflowRows(view.roles);
+  const head = el('div', 'rhead');
+  head.append(el('b', '', t('tasks.roles')), el('span', 'n', String(rows.length)));
+  card.append(head);
+  if (rows.length === 0) {
+    card.append(el('div', 'rempty', t('tasks.rolesEmpty')));
+  } else {
+    const shown = rolesExpanded ? rows : rows.slice(0, ROLES_PREVIEW);
+    for (const row of shown) card.append(workflowRowNode(row));
+    if (shown.length < rows.length) {
+      const more = el('button', 'rmore', t('tasks.rolesMore', { n: rows.length - shown.length }));
+      more.addEventListener('click', () => { rolesExpanded = true; render(); });
+      card.append(more);
+    }
+  }
+  const facts = [view.daemon.name, platformMeta(view.daemon.status, view.daemon.lastSeenAt, now)]
+    .filter((part): part is string => Boolean(part)).join(' · ');
+  if (facts) card.append(el('div', 'rfoot', facts));
+  return card;
 };
 
 const tasksView = (
   view: TaskBuckets,
   failures: ReadonlyMap<string, TaskFailure>,
   preparing: ReadonlySet<string>,
+  directories: ReadonlyMap<string, boolean>,
   handlers: TaskHandlers,
 ): HTMLElement => {
   const wrap = el('div');
@@ -840,10 +933,13 @@ const tasksView = (
   const now = Date.now();
   const running = runningRows(view, preparing, failures);
 
-  // The banner already explains an offline list; the identity block is only for
-  // a machine the platform can actually see right now.
-  if (availability === 'online' && view.pending.length === 0 && running.length === 0) {
-    wrap.append(idleBlock(view, now));
+  // Who this machine is does not depend on the queue: the card stays while
+  // tasks are waiting, and an empty queue is its own one-line fact below it.
+  if (availability === 'online') {
+    wrap.append(workflowsCard(view, now));
+    if (view.pending.length === 0 && running.length === 0) {
+      wrap.append(el('div', 'hint qempty', t('tasks.emptyQueue')));
+    }
   }
 
   if (view.pending.length > 0) {
@@ -858,17 +954,19 @@ const tasksView = (
         ? t('tasks.attempt', { count: task.attempt })
         : null;
       const reason = task.reworkReason ? t('tasks.reworkReason', { reason: task.reworkReason }) : null;
+      const work = pendingWork(task, directories.get(task.taskId) ?? null);
       wrap.append(taskRow(
         task,
         [],
         meta || null,
-        null,
+        work.note ? t(work.note) : null,
         failures.get(task.taskId) ?? null,
-        ['take'],
+        work.actions,
         handlers,
         null,
         reason,
         round,
+        work.label,
       ));
     }
   }
@@ -933,15 +1031,19 @@ const postJson = async (path: string, body: JsonRow): Promise<JsonRow> => {
 };
 
 /** The service owns the filesystem check: the panel has no file grant. */
-const directoryUsable = async (path: string): Promise<boolean> => {
+const probeDirectory = async (path: string): Promise<boolean | null> => {
   if (!path.trim()) return false;
   try {
     const reply = await postJson('/fs/stat', { path });
     return jsonText(reply.kind) === 'directory';
   } catch {
-    return false;
+    // The request failing says nothing about the directory; callers must not
+    // turn that into a repair button.
+    return null;
   }
 };
+
+const directoryUsable = async (path: string): Promise<boolean> => (await probeDirectory(path)) === true;
 
 const handoffEffects = {
   claim: async (taskId: string) => {
@@ -1517,7 +1619,7 @@ const render = (): void => {
     panel.append(serviceCard(status));
     const problem = tasksProblem();
     if (problem) panel.append(el('div', 'error', problem));
-    if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, taskHandlers));
+    if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, pendingDirectories, taskHandlers));
     if (confirmingStop) panel.append(el('div', 'hint', t('card.stopWarning')));
   }
 

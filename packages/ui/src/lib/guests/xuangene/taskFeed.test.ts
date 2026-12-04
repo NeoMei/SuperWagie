@@ -13,12 +13,13 @@ type StatusAnswer =
   | { ok: true; result: { status: ServiceStatus } }
   | { ok: false; code: HostRequestErrorCode; message: string };
 
-type Buckets = { pending?: RawTask[]; running?: RawTask[]; completed?: RawTask[] };
+type Buckets = { pending?: RawTask[]; claimed?: RawTask[]; running?: RawTask[]; completed?: RawTask[] };
 
 type RawTask = {
   taskId: string;
   issueTitle: string;
   issueNumber?: number;
+  status?: string | null;
   directory: string;
   createdAt: string;
   completedAt?: string;
@@ -33,6 +34,12 @@ type FakeFeed = {
   isHidden: () => boolean;
   onVisible: (listener: () => void) => () => void;
   runtimeChanges: (listener: (detail: RuntimeEndpointChangedDetail) => void) => () => void;
+  abortSession: (sessionId: string, directory: string | null) => Promise<boolean>;
+  sessionActivity: (sessionId: string) => 'unknown' | 'idle' | 'active';
+  aborts: () => Array<{ sessionId: string; directory: string | null }>;
+  setActivity: (value: 'unknown' | 'idle' | 'active') => void;
+  setAbortFailure: (failure: boolean) => void;
+  setAbortResult: (result: boolean) => void;
   setStatus: (status: ServiceStatus) => void;
   setTasks: (buckets: Buckets) => void;
   failTasks: () => void;
@@ -89,6 +96,10 @@ const createFakeFeed = (): FakeFeed => {
   let nextTimer = 1;
   let gate: Promise<void> | null = null;
   let openGate: (() => void) | null = null;
+  let activity: 'unknown' | 'idle' | 'active' = 'active';
+  const aborts: Array<{ sessionId: string; directory: string | null }> = [];
+  let abortFailure = false;
+  let abortResult = true;
   const jobs = new Map<number, () => void>();
   const delays: number[] = [];
   const visibleListeners = new Set<() => void>();
@@ -125,6 +136,22 @@ const createFakeFeed = (): FakeFeed => {
       return () => {
         runtimeListeners.delete(listener);
       };
+    },
+    abortSession: async (sessionId, directory) => {
+      aborts.push({ sessionId, directory });
+      if (abortFailure) throw new Error('abort failed');
+      return abortResult;
+    },
+    sessionActivity: () => activity,
+    aborts: () => aborts,
+    setActivity: (value) => {
+      activity = value;
+    },
+    setAbortFailure: (failure) => {
+      abortFailure = failure;
+    },
+    setAbortResult: (result) => {
+      abortResult = result;
     },
     setStatus: (next) => {
       status = next;
@@ -571,5 +598,193 @@ describe('return-round notices', () => {
     await fake.runNext();
     expect(takeXuangeneResumeNotices()).toEqual([]);
     unsubscribe();
+  });
+});
+
+describe('one sidebar row per session', () => {
+  const completedIds = (): string[] => {
+    const section = getXuangeneTasks().section;
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    return section.groups.find((group) => group.id === 'completed')
+      ?.directories.flatMap((directory) => directory.tasks.map((entry) => entry.taskId)) ?? [];
+  };
+
+  test('a running session hides its old completed row, and the notice still fires', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({
+      completed: [rawTask('a1', { issueNumber: 109, attempt: 1, sessionId: 'ses_old', completedAt: '2026-12-03T10:00:00Z' })],
+      running: [rawTask('a2', { issueNumber: 109, attempt: 2, sessionId: 'ses_old' })],
+    });
+    await fake.runNext();
+
+    // The row that proves "resumed" was filtered out of what the sidebar sees.
+    expect(completedIds()).toEqual([]);
+    expect(takeXuangeneResumeNotices()).toEqual([{ taskId: 'a2', attempt: 2, kind: 'resumed' }]);
+    unsubscribe();
+  });
+
+  test('a claimed round without a session hides the finished round it answers', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({
+      claimed: [rawTask('a2', { issueNumber: 109, attempt: 2 })],
+      completed: [rawTask('a1', { issueNumber: 109, attempt: 1, sessionId: 'ses_old', completedAt: '2026-12-03T10:00:00Z' })],
+    });
+    await fake.runNext();
+
+    expect(completedIds()).toEqual([]);
+    const section = getXuangeneTasks().section;
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    expect(section.groups.find((group) => group.id === 'running')
+      ?.directories.flatMap((directory) => directory.tasks.map((entry) => entry.taskId))).toEqual(['a2']);
+    unsubscribe();
+  });
+
+  test('a finished session publishes only its newest round', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({
+      completed: [
+        rawTask('a1', { issueNumber: 109, attempt: 1, sessionId: 'ses_old', completedAt: '2026-12-03T10:00:00Z' }),
+        rawTask('a2', { issueNumber: 109, attempt: 2, sessionId: 'ses_old', completedAt: '2026-12-03T11:00:00Z' }),
+      ],
+    });
+    await fake.runNext();
+
+    expect(completedIds()).toEqual(['a2']);
+    const section = getXuangeneTasks().section;
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    expect(section.total).toBe(1);
+    unsubscribe();
+  });
+});
+
+describe('stopping a terminal task', () => {
+  const stoppedTask = (overrides: Partial<RawTask> = {}): RawTask => rawTask('t1', {
+    status: 'stopped',
+    sessionId: 'ses_1',
+    directory: '/repo/one',
+    completedAt: '2026-12-02T01:05:00Z',
+    ...overrides,
+  });
+
+  const delayFor = async (buckets: Buckets): Promise<number> => {
+    const fake = createFakeFeed();
+    fake.setTasks(buckets);
+    const unsubscribe = subscribe(fake);
+    await flush();
+    const delays = fake.delays();
+    unsubscribe();
+    return delays[delays.length - 1] ?? -1;
+  };
+
+  test('a stopped task with an active session is interrupted with its own directory', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ completed: [stoppedTask()] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    expect(fake.aborts()).toEqual([{ sessionId: 'ses_1', directory: '/repo/one' }]);
+    unsubscribe();
+  });
+
+  test('the same stopped task is interrupted once across polls', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ completed: [stoppedTask()] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    await fake.runNext();
+    expect(fake.aborts()).toHaveLength(1);
+    unsubscribe();
+  });
+
+  test('a second round on the same session is interrupted again', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ completed: [stoppedTask({ taskId: 't1' })] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(fake.aborts()).toHaveLength(1);
+
+    fake.setTasks({
+      completed: [stoppedTask({ taskId: 't1' }), stoppedTask({ taskId: 't2', createdAt: '2026-12-02T02:00:00Z' })],
+    });
+    await fake.runNext();
+
+    expect(fake.aborts()).toEqual([
+      { sessionId: 'ses_1', directory: '/repo/one' },
+      { sessionId: 'ses_1', directory: '/repo/one' },
+    ]);
+    unsubscribe();
+  });
+
+  test('an idle or unknown session is not touched', async () => {
+    for (const value of ['idle', 'unknown'] as const) {
+      const fake = createFakeFeed();
+      fake.setActivity(value);
+      fake.setTasks({ completed: [stoppedTask()] });
+      const unsubscribe = subscribe(fake);
+      await flush();
+      expect(fake.aborts()).toEqual([]);
+      unsubscribe();
+    }
+  });
+
+  test('a thrown abort retries next poll, and a false answer is recorded', async () => {
+    const fake = createFakeFeed();
+    fake.setAbortFailure(true);
+    fake.setTasks({ completed: [stoppedTask()] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(fake.aborts()).toHaveLength(1);
+
+    fake.setAbortFailure(false);
+    await fake.runNext();
+    expect(fake.aborts()).toHaveLength(2);
+
+    await fake.runNext();
+    expect(fake.aborts()).toHaveLength(2);
+    unsubscribe();
+
+    const answered = createFakeFeed();
+    answered.setAbortResult(false);
+    answered.setTasks({ completed: [stoppedTask({ taskId: 't2' })] });
+    const off = subscribe(answered);
+    await flush();
+    expect(answered.aborts()).toHaveLength(1);
+    await answered.runNext();
+    expect(answered.aborts()).toHaveLength(1);
+    off();
+  });
+
+  test('a runtime switch forgets which tasks were already interrupted', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ completed: [stoppedTask()] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(fake.aborts()).toHaveLength(1);
+
+    fake.fireRuntimeChange(switchingFrom('old', 'new'));
+    await flush();
+    expect(fake.aborts()).toHaveLength(2);
+    unsubscribe();
+  });
+
+  test('the poll is fast only while a session-carrying task is open', async () => {
+    expect(await delayFor({ running: [rawTask('r1', { status: 'running', sessionId: 'ses_1' })] })).toBe(5_000);
+    expect(await delayFor({ claimed: [rawTask('c1', { status: 'claimed', sessionId: 'ses_1' })] })).toBe(5_000);
+    expect(await delayFor({ claimed: [rawTask('c1', { status: 'claimed' })] })).toBe(30_000);
+    expect(await delayFor({ completed: [rawTask('d1', { status: 'stopped', sessionId: 'ses_1' })] })).toBe(30_000);
+  });
+
+  test('a completed row with a missing status does not keep the fast poll on', async () => {
+    expect(await delayFor({ completed: [rawTask('dn', { status: null, sessionId: 'ses_1' })] })).toBe(30_000);
   });
 });

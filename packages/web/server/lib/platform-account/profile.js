@@ -46,7 +46,7 @@ async function readDeviceAvatarResponse(response) {
 
 const deviceProfile = z.object({
   id: z.string().min(1), username: z.string(), displayName: z.string(),
-  email: z.string(), avatarAvailable: z.boolean(), version: z.string().min(1),
+  email: z.string(), phone: z.string().optional(), avatarAvailable: z.boolean(), version: z.string().min(1),
 });
 
 export function createDeviceProfileRuntime(request) {

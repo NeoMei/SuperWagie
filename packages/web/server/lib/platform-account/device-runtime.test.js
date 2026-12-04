@@ -574,4 +574,79 @@ describe('UniHub device runtime', () => {
       .expect(200)
       .expect(res => expect(res.body).toMatchObject({ status: 'signed-in', deviceAccount: true }));
   });
+
+  it('supports passwordless phone SMS code registration and login with phone profile field', async () => {
+    const methodsPayload = {
+      signIn: {
+        methods: [
+          { identifier: 'phone', password: false, verificationCode: true },
+          { identifier: 'email', password: true, verificationCode: true },
+        ],
+      },
+      signUp: { enabled: true, identifiers: ['phone', 'email'], password: false, verify: true },
+      forgotPassword: { email: true, phone: true, url: env.OPENCHAMBER_UNIHUB_API_URL + '/forgot-password' },
+      passwordPolicy: {
+        minLength: 8, maxLength: 256, characterTypesMin: 1,
+        rejectSequences: true, rejectPwned: true, rejectUserInfo: true, asciiPrintableOnly: true,
+      },
+    };
+    const smsSession = {
+      ...session,
+      user: { id: 'actor-sms', name: '138****8000', email: '', phone: '8613800138000' },
+    };
+    const originalAuthority = authority;
+    authority = async (url, init) => {
+      if (url.pathname === '/api/device/native/methods') return Response.json(methodsPayload);
+      if (url.pathname === '/api/device/session') return Response.json(smsSession);
+      if (url.pathname === '/api/device/native/code/send') {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, body });
+        return Response.json({
+          status: 'verification_required',
+          verificationId: 'verify-sms-1',
+          intent: body.intent,
+          identifierType: body.identifierType,
+          identifier: '8613800138000',
+          requirePassword: false,
+          resendAfter: 60,
+        });
+      }
+      if (url.pathname === '/api/device/native/code/verify') {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, body });
+        return Response.json({ status: 'issued', ...grant });
+      }
+      return originalAuthority(url, init);
+    };
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime, resolveIdentity: async () => owner, isRequestOriginAllowed: async () => true,
+    });
+
+    const methodsRes = await request(app).get('/api/platform-account/auth-methods').expect(200);
+    expect(methodsRes.body.signInMethods[0]).toEqual({ identifier: 'phone', password: false, verificationCode: true });
+    expect(methodsRes.body.signUp).toEqual({ enabled: true, identifiers: ['phone', 'email'], password: false, verify: true });
+
+    const sent = await request(app).post('/api/platform-account/device/code/send')
+      .send({ intent: 'register', identifierType: 'phone', identifier: '13800138000' })
+      .expect(200);
+    expect(sent.body).toMatchObject({
+      status: 'verification_required',
+      verificationId: 'verify-sms-1',
+      identifierType: 'phone',
+      identifier: '8613800138000',
+      requirePassword: false,
+    });
+
+    const verified = await request(app).post('/api/platform-account/device/code/verify')
+      .send({ verificationId: 'verify-sms-1', code: '654321' })
+      .expect(200);
+    expect(verified.body).toMatchObject({
+      status: 'signed-in',
+      deviceAccount: true,
+      user: { id: 'actor-sms', name: '138****8000', email: '', phone: '8613800138000' },
+    });
+  });
 });

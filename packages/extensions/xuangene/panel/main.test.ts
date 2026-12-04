@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
 import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, GuestTaskDetail, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
+import type { RoleItem } from './tasks.ts';
 
 const T5 = 'D:\\cq\\work\\code\\testCode\\t5';
 
@@ -30,7 +31,7 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -124,8 +125,9 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           reply(message, { status: 200, body: JSON.stringify(options.job ?? { ok: true, state: 'running', phase: 'download' }) });
         } else if (path === '/tasks') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
-            daemon: { status: 'online' },
-            pending: [pendingTask(null)],
+            daemon: { status: options.daemonStatus ?? 'online', name: options.daemonName ?? null },
+            roles: options.roles ?? [],
+            pending: options.pending ?? [pendingTask(null)],
             claimed: [], running: options.running ?? [], completed: options.tasks ?? [],
           } }) });
         } else if (path.startsWith('/task/show')) {
@@ -137,6 +139,14 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         } else if (path === '/task/bind') {
           reply(message, { status: 200, body: JSON.stringify({ ok: options.bindOk !== false }) });
         } else if (path === '/fs/stat') {
+          // A failed request must stay "unknown": the panel must not turn a
+          // service hiccup into a repair button.
+          if (options.directoryKind === 'error') {
+            if ('id' in message) {
+              send({ channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id, ok: false, code: 'NOT_GRANTED', error: 'stat failed' });
+            }
+            return;
+          }
           reply(message, { status: 200, body: JSON.stringify({ ok: true, kind: options.directoryKind ?? 'directory' }) });
         } else if (path === '/release/check') {
           reply(message, { status: 200, body: JSON.stringify(options.release ?? { ok: true, update_available: false }) });
@@ -444,6 +454,82 @@ describe('handoff directory picker', () => {
     expect(panel.document.body.textContent).toContain('第 3 轮 · 已续跑');
     expect(panel.document.body.textContent).not.toContain('已自动');
   });
+
+  const reworkPending = (overrides: { attempt?: number | null; resumeSessionId?: string | null } = {}) => ({
+    ...pendingTask(T5),
+    issueTitle: '返工任务',
+    attempt: 2,
+    resumeSessionId: 'ses_prev',
+    reworkReason: '标题不对',
+    ...overrides,
+  });
+
+  test('返工等待后台接手：没有「接手」，只显示轮次与原因', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], pending: [reworkPending()], directoryKind: 'directory',
+    });
+    for (let index = 0; index < 12; index++) await tick();
+
+    expect(panel.document.body.textContent).toContain('第 2 轮');
+    expect(panel.document.body.textContent).toContain('打回原因：标题不对');
+    expect(panel.document.body.textContent).not.toContain('接手');
+    expect(panel.requests).toContain('/fs/stat');
+  });
+
+  test('返工目录探测请求失败：不给任何动作，只留轮次与原因', async () => {
+    // A service hiccup is not a missing directory: a button that appears and
+    // then disappears is the flash the user reported, so "unknown" stays quiet.
+    const panel = await mountPanel({
+      state: 'ready', projects: [], pending: [reworkPending()], directoryKind: 'error',
+    });
+    for (let index = 0; index < 12; index++) await tick();
+
+    expect(panel.requests).toContain('/fs/stat');
+    expect(panel.document.body.textContent).toContain('第 2 轮');
+    expect(panel.document.body.textContent).toContain('打回原因：标题不对');
+    expect(panel.document.body.textContent).not.toContain('接手');
+    expect(panel.document.body.textContent).not.toContain('换目录重试');
+    expect(panel.document.body.textContent).not.toContain('上一轮的工作目录不可用');
+  });
+
+  test('返工目录不可用：给「换目录重试」和警告，点开接手对话框', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], pending: [reworkPending()], directoryKind: 'missing',
+    });
+    for (let index = 0; index < 12; index++) await tick();
+
+    expect(panel.document.body.textContent).not.toContain('接手');
+    expect(panel.document.body.textContent).toContain('上一轮的工作目录不可用');
+    const retry = [...panel.document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === '换目录重试');
+    if (!retry) throw new Error('Missing retry button');
+    retry.click();
+    for (let index = 0; index < 10; index++) await tick();
+    expect(panel.document.querySelector('.dlg')).not.toBeNull();
+  });
+
+  test('返工没有上一轮会话：给「接手」并说明，不探测目录', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], pending: [reworkPending({ resumeSessionId: null })],
+    });
+    for (let index = 0; index < 12; index++) await tick();
+
+    expect(panel.document.body.textContent).toContain('接手');
+    expect(panel.document.body.textContent).toContain('上一轮没有留下可以继续的会话');
+    expect(panel.requests).not.toContain('/fs/stat');
+  });
+
+  test('第一轮待办仍是「接手」，一行目录都不探', async () => {
+    for (const attempt of [1, null]) {
+      const panel = await mountPanel({
+        state: 'ready', projects: [], pending: [reworkPending({ attempt })],
+      });
+      for (let index = 0; index < 12; index++) await tick();
+
+      expect(panel.document.body.textContent).toContain('接手');
+      expect(panel.requests).not.toContain('/fs/stat');
+    }
+  });
 });
 
 const stoppedStatus = {
@@ -469,6 +555,105 @@ const rowActions = (card: Element): Array<string | null> => {
   if (!top) throw new Error('Missing card row');
   return [...top.querySelectorAll('button')].map((button) => button.textContent);
 };
+
+const workflowRole = (overrides: Partial<RoleItem> = {}): RoleItem => ({
+  workflowId: 'wf_1',
+  workflowName: '人机协同测试1202',
+  nodeId: 'n_1',
+  nodeName: '模块',
+  runtimeId: 'r_1',
+  runtimeName: null,
+  workflowUrl: 'https://kf.example/1',
+  ...overrides,
+});
+
+describe('关联工作流卡片', () => {
+  test('有待办任务时卡片仍渲染，排在待办之前', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], roles: [workflowRole()] });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    expect(document.querySelector('.rhead')?.textContent).toContain('关联工作流');
+    expect(document.body.textContent).not.toContain('空闲');
+    expect([...document.querySelectorAll('.rhead, .sh')].map((node) => node.className)).toEqual(['rhead', 'sh']);
+  });
+
+  test('一个工作流一行，节点是右侧 chip，没有「查看工作流」', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      roles: [
+        workflowRole(),
+        workflowRole({ nodeId: 'n_2', nodeName: '前端' }),
+        workflowRole({ workflowId: 'wf_2', workflowName: '发布流水线', nodeId: 'n_3', nodeName: '发布', workflowUrl: 'https://kf.example/2' }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    expect(document.querySelectorAll('.rw')).toHaveLength(2);
+    expect(document.querySelector('.rhead')?.textContent).toContain('2');
+    expect(document.body.textContent).toContain('人机协同测试1202');
+    expect(document.body.textContent).toContain('发布流水线');
+    expect([...document.querySelectorAll('.chip')].map((chip) => chip.textContent))
+      .toEqual(['模块', '前端', '发布']);
+    expect([...document.querySelectorAll('.rlnk')].map((link) => link.getAttribute('aria-label')))
+      .toEqual(['人机协同测试1202 — 在平台打开工作流', '发布流水线 — 在平台打开工作流']);
+    expect([...document.querySelectorAll('.nm')].map((name) => name.getAttribute('title')))
+      .toEqual(['人机协同测试1202', '发布流水线']);
+    expect(document.body.textContent).not.toContain('查看工作流');
+  });
+
+  test('没有角色时卡片说明原因，队列空另出一行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], roles: [], pending: [], running: [], tasks: [],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.body.textContent).toContain('还没有工作流关联到这台机器');
+    expect(panel.document.body.textContent).toContain('没有待办任务');
+  });
+
+  test('超过四个工作流先显示四个，「还有 1 个」点开补齐', async () => {
+    const roles = Array.from({ length: 5 }, (_, index) => workflowRole({
+      workflowId: `wf_${index + 1}`,
+      workflowName: `工作流 ${index + 1}`,
+      nodeId: `n_${index + 1}`,
+    }));
+    const panel = await mountPanel({ state: 'ready', projects: [], roles });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    expect(document.querySelectorAll('.rw')).toHaveLength(4);
+    const more = mustFind<HTMLButtonElement>(document, '.rmore');
+    expect(more.textContent).toContain('还有 1 个');
+    more.click();
+    expect(document.querySelectorAll('.rw')).toHaveLength(5);
+    expect(document.body.textContent).toContain('工作流 5');
+    expect(document.querySelector('.rmore')).toBeNull();
+  });
+
+  test('平台离线时不渲染卡片', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], roles: [workflowRole()], daemonStatus: 'offline',
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.rhead')).toBeNull();
+    expect(panel.document.body.textContent).toContain('本机任务暂时同步不上');
+  });
+
+  test('页脚带机器名与平台在线', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], roles: [workflowRole()], daemonName: 'LAPTOP-4HLIPI4D',
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const foot = mustFind<HTMLElement>(panel.document, '.rfoot');
+    expect(foot.textContent).toContain('LAPTOP-4HLIPI4D');
+    expect(foot.textContent).toContain('平台在线');
+  });
+});
 
 describe('服务卡', () => {
   test('五种状态各只有一张卡，版本与自启在卡里，任务区在卡之后', async () => {
@@ -580,19 +765,37 @@ describe('服务卡', () => {
     expect(card.querySelector('.progress')).not.toBeNull();
   });
 
-  test('更新进行中同样隐藏行内按钮，只留进度', async () => {
+  test('更新进行中：状态变「升级中」，隐藏行内按钮，只留带语义的进度', async () => {
     const panel = await mountPanel({
       state: 'ready',
       projects: [],
       status: { ...runningStatus, busy: { id: 'job_2', state: 'running' } },
-      job: { ok: true, state: 'running', phase: 'download' },
+      job: { ok: true, state: 'running', phase: 'update' },
     });
     const card = mustFind<HTMLElement>(panel.document, '.svc');
 
-    expect(card.textContent).toContain('运行中');
+    expect(card.textContent).toContain('升级中');
+    expect(card.textContent).not.toContain('运行中');
+    expect(card.textContent).toContain('正在升级');
     expect(card.querySelectorAll('button')).toHaveLength(0);
     expect(card.querySelector('.divider')).toBeNull();
-    expect(card.querySelector('.progress')).not.toBeNull();
+    const progress = mustFind<HTMLElement>(card, '.progress');
+    expect(progress.getAttribute('role')).toBe('status');
+    // The CLI reports no byte count, so the bar only shows motion.
+    expect(progress.querySelector('.bar.indet')).not.toBeNull();
+  });
+
+  test('上一次升级失败后，错误行留在卡片里，不只靠 toast', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...runningStatus, lastError: { code: 'cli-update-failed', message: 'network unreachable' } },
+    });
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+
+    const error = mustFind<HTMLElement>(card, '.error');
+    expect(error.textContent).toContain('cli-update-failed');
+    expect(error.textContent).toContain('network unreachable');
   });
 
   test('「日志」交给宿主窗口，面板里没有内联日志', async () => {

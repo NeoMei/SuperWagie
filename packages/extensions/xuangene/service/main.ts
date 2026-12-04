@@ -13,13 +13,14 @@ import {
 } from './cli.ts';
 import {
   InstallError, acquireInstallLock, assertSourceUrl, downloadToFile, fetchSafe, hasExecuteBit,
-  replaceBinary, swapInstalledBinary, untrustedStatus, writeInstallRecord, type DaemonControl,
+  replaceBinary, swapInstalledBinary, writeInstallRecord,
 } from './install.ts';
-import { RELEASE_BASE, selectArtifact, selectStaticArtifact, type ArtifactResult } from './release.ts';
+import { RELEASE_BASE, selectStaticArtifact } from './release.ts';
 import {
   composeStatus, isCapabilityMissing, normalizeAutostart, probeVersion, stderrTail, upgradeGate,
   type JobPhaseView, type StatusView,
 } from './status.ts';
+import { CLI_UPDATE_TIMEOUT_MS, cliUpdate } from './update.ts';
 import {
   interpretRun, maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs,
   type BindRequest, type TaskReply,
@@ -87,7 +88,7 @@ const busy = (): { id: string; kind: string; phase: string } | null => {
 
 const startJob = (kind: Job['kind'], task: (job: Job) => Promise<void>): string | null => {
   if (runningJob) return null;
-  const job: Job = { id: randomUUID(), kind, state: 'running', phase: 'download', bytes: 0, total: null, error: null };
+  const job: Job = { id: randomUUID(), kind, state: 'running', phase: kind === 'update' ? 'update' : 'download', bytes: 0, total: null, error: null };
   jobs.set(job.id, job);
   runningJob = job.id;
   lastFailure = null;
@@ -203,10 +204,10 @@ const autostartAction = async (enabled: boolean): Promise<{ ok: boolean; exitCod
 
 // ---- release metadata (read-only, never in /status)
 
-const releaseCall = async (flag: '--check' | '--manifest'): Promise<JsonValue> => {
+const releaseCall = async (): Promise<JsonValue> => {
   const binary = resolveBinary();
   if (!binary) return { ok: false, code: 'cli-not-installed', message: 'no xuangene binary to ask' };
-  const run = await runCli(binary, ['update', flag, '--output', 'json'], RELEASE_TIMEOUT_MS, await managedByOf(binary));
+  const run = await runCli(binary, ['update', '--check', '--output', 'json'], RELEASE_TIMEOUT_MS, await managedByOf(binary));
   if (run.timedOut) return { ok: false, code: 'release-check-failed', message: 'update timed out' };
   const parsed = parseJson(run.stdout);
   if (parsed !== null) return parsed;
@@ -288,10 +289,10 @@ const newerThan = (latest: string, current: string): boolean => {
 const releaseCheck = async (): Promise<JsonValue> => {
   const view = await composeStatus();
   const binary = view.binary;
-  if (!binary) return releaseCall('--check');
+  if (!binary) return releaseCall();
   const gate = upgradeGate(binary.build, binary.installedVersion);
   if (!gate.ok) return { ok: false, code: gate.code, message: gate.message };
-  const answer = await releaseCall('--check');
+  const answer = await releaseCall();
   if (!capabilityMissingReply(answer)) return answer;
   const current = binary.installedVersion?.trim().replace(/^v/, '');
   if (!current) return { ok: false, code: 'cli-too-old', message: '读不到当前 CLI 版本，请手动升级' };
@@ -306,35 +307,46 @@ const releaseCheck = async (): Promise<JsonValue> => {
 
 const installTask = async (job: Job, releaseLock: () => Promise<void>): Promise<void> => {
   const binary = resolveBinary();
-  const platform = hostPlatform();
-  let managedBy: ManagedBy = 'download';
-  let selection: ArtifactResult;
   if (binary) {
-    managedBy = await managedByOf(binary);
-    if (managedBy === 'package') throw new InstallError('package-managed', '这个 xuangene 由系统包管理器维护，扩展不能覆盖它');
-    if (managedBy === 'unknown') throw new InstallError('unknown-source', '无法判断这个 xuangene 的来源，扩展不会覆盖它');
-    const view = await composeStatus();
-    const gate = upgradeGate(view.binary?.build ?? 'unknown', view.binary?.installedVersion ?? null);
-    if (!gate.ok) throw new InstallError(gate.code, gate.message);
-    const manifest = await releaseCall('--manifest');
-    if (capabilityMissingReply(manifest)) {
-      const source = await staticManifest();
-      if (!source.ok) throw new InstallError(source.code, source.message);
-      selection = selectStaticArtifact(source.manifest, source.base, source.tag, platform.os, platform.arch);
-    } else {
-      selection = selectArtifact(manifest, platform.os, platform.arch);
+    try {
+      const managedBy = await managedByOf(binary);
+      if (managedBy === 'package') throw new InstallError('package-managed', '这个 xuangene 由系统包管理器维护，扩展不能覆盖它');
+      if (managedBy === 'unknown') throw new InstallError('unknown-source', '无法判断这个 xuangene 的来源，扩展不会覆盖它');
+      const view = await composeStatus();
+      const gate = upgradeGate(view.binary?.build ?? 'unknown', view.binary?.installedVersion ?? null);
+      if (!gate.ok) throw new InstallError(gate.code, gate.message);
+      // The CLI owns its upgrade. A restart would fail a task in flight, so it
+      // only happens when the daemon is running and idle; otherwise the panel's
+      // version-drift notice offers the restart.
+      const restart = (view.running?.running ?? false) && (view.running?.tasks ?? 0) === 0;
+      await cliUpdate({
+        runUpdate: () => runCli(binary, ['update'], CLI_UPDATE_TIMEOUT_MS, managedBy),
+        restart,
+        restartDaemon: () => runCli(binary, ['daemon', 'restart'], DAEMON_TIMEOUT_MS, managedBy),
+        onPhase: (phase) => { job.phase = phase; job.bytes = 0; job.total = null; },
+      });
+      // The binary at this path changed under us; the capability probe is stale.
+      autostartCapable.delete(binary);
+    } finally {
+      await releaseLock();
     }
-  } else {
-    const source = await staticManifest();
-    if (!source.ok) throw new InstallError(source.code, source.message);
-    selection = selectStaticArtifact(source.manifest, source.base, source.tag, platform.os, platform.arch);
+    return;
   }
-  if (!selection.ok) throw new InstallError(selection.code, selection.message);
-  assertSourceUrl(selection.artifact.url);
 
+  // No CLI: a first install still reads the static manifest and downloads here.
+  job.phase = 'download';
+  const platform = hostPlatform();
   const archivePath = path.join(workDir, `artifact-${job.id}`);
   let staged: string | null = null;
+  // Every refusal below leaves before the download starts, and each one must
+  // still release the machine-level lock or this host stays busy for 10 minutes.
   try {
+    const source = await staticManifest();
+    if (!source.ok) throw new InstallError(source.code, source.message);
+    const selection = selectStaticArtifact(source.manifest, source.base, source.tag, platform.os, platform.arch);
+    if (!selection.ok) throw new InstallError(selection.code, selection.message);
+    assertSourceUrl(selection.artifact.url);
+
     const digest = await downloadToFile(selection.artifact.url, archivePath, {
       progress: (phase, bytes, total) => {
         job.phase = phase;
@@ -366,23 +378,9 @@ const installTask = async (job: Job, releaseLock: () => Promise<void>): Promise<
       if (!hasExecuteBit(mode)) throw new InstallError('binary-not-runnable', 'the extracted binary has no execute bit after chmod');
     }
 
-    const view = await status();
-    const untrustedCode = binary ? untrustedStatus(view) : null;
-    if (untrustedCode) {
-      throw new InstallError(untrustedCode, 'status untrusted; refusing to replace an installed binary');
-    }
-    const wasRunning = view.running?.running ?? false;
-    // Only a running daemon needs the stop/start dance; a fresh install has none.
-    const daemon: DaemonControl | null = binary && wasRunning
-      ? {
-        stop: () => runCli(binary, ['daemon', 'stop'], DAEMON_TIMEOUT_MS, managedBy),
-        restart: () => runCli(binary, ['daemon', 'start'], DAEMON_TIMEOUT_MS, managedBy),
-        start: () => runCli(target, ['daemon', 'start'], DAEMON_TIMEOUT_MS, 'download'),
-      }
-      : null;
-
+    // A fresh install has no daemon to stop or restart.
     await swapInstalledBinary({
-      daemon,
+      daemon: null,
       replace: () => replaceBinary({
         staged: stagedPath,
         target,
@@ -523,7 +521,6 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
 
   if (route === 'GET /release/check') { json(res, 200, await releaseCheck()); return; }
-  if (route === 'GET /release/manifest') { json(res, 200, await releaseCall('--manifest')); return; }
 
   if (route === 'GET /tasks') { json(res, 200, await taskCall(taskListArgs())); return; }
 
