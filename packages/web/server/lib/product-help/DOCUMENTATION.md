@@ -14,7 +14,7 @@ Articles own their navigation target in `content.json`; `navigation-targets.js`
 lists the registered destination identifiers shared with the content publisher.
 `catalog.js` owns local matching and the shipped executable-operation allowlist. These sources
 contain product instructions, separate from the user's knowledge library.
-Model setup and tests follow `model-configuration` and its UI;
+Model setup and checks follow OpenCode Providers, Sessions defaults, and Platform Account API Key checks;
 knowledge entries follow `knowledge-library` and its panel; skills, extensions,
 projects and chats follow their product docs; workbench follows its owning
 extension. Appearance and shortcuts follow their current settings controls.

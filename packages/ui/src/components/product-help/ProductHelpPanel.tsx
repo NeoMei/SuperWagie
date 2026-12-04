@@ -22,10 +22,10 @@ function HelpActions({ actions, instructions }: { actions: ProductHelpAction[]; 
   const start = useProductHelpGuidanceStore(s => s.start);
   return <div className="flex flex-wrap gap-2">
     {actions.filter(action => action.kind !== 'execute').map(action => <Button key={action.id} size="sm" variant="outline" onClick={() => start(action.target, action.kind, instructions)}
-      aria-label={`${t(action.kind === 'guide' ? 'productHelp.guide' : 'productHelp.locate')} · ${t(action.kind === 'guide' && action.target === 'models' ? 'productHelp.connectionGuide' : getGuidanceLocation(action.target).titleKey)}`}>
+      aria-label={`${t(action.kind === 'guide' ? 'productHelp.guide' : 'productHelp.locate')} · ${t(getGuidanceLocation(action.target).titleKey)}`}>
       <Icon name={action.kind === 'guide' ? 'play' : 'focus-3'} className="me-1 size-4" />
       {t(action.kind === 'guide' ? 'productHelp.guide' : 'productHelp.locate')}
-      <span className="text-muted-foreground">{t(action.kind === 'guide' && action.target === 'models' ? 'productHelp.connectionGuide' : getGuidanceLocation(action.target).titleKey)}</span>
+      <span className="text-muted-foreground">{t(getGuidanceLocation(action.target).titleKey)}</span>
     </Button>)}
   </div>;
 }
@@ -53,7 +53,7 @@ export function GuidanceSteps() {
       : step.destination.kind === 'surface' ? 'productHelp.guidance.destinationUnavailable' : 'productHelp.guidance.unsupported'
     : session.reason === 'hidden' ? 'productHelp.guidance.hidden' : 'productHelp.guidance.notFound';
   const statusKey: I18nKey = session.status === 'completed'
-    ? session.target === 'models' ? 'productHelp.guidance.connectionComplete' : 'productHelp.guidance.languageComplete'
+    ? 'productHelp.guidance.languageComplete'
     : session.status === 'working' ? 'productHelp.guidance.working'
       : session.status === 'failed' ? 'productHelp.guidance.actionFailed'
         : session.status === 'locating' ? 'productHelp.guidance.locating'
@@ -66,7 +66,7 @@ export function GuidanceSteps() {
       {t(statusKey)}
     </p>
     <div className="flex flex-wrap gap-2">
-      {session.stepIndex > 0 && !(session.target === 'models' && session.stepIndex === 1) && <Button variant="outline" size="sm" onClick={back}>{t('productHelp.guidance.back')}</Button>}
+      {session.stepIndex > 0 && <Button variant="outline" size="sm" onClick={back}>{t('productHelp.guidance.back')}</Button>}
       {session.status === 'unavailable' && <Button variant="outline" size="sm" onClick={retry}>{t('productHelp.guidance.retry')}</Button>}
       <Button variant="ghost" size="sm" onClick={() => {
         stop();

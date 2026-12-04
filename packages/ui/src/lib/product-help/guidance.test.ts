@@ -42,7 +42,7 @@ describe('product help guidance', () => {
       if (!session) throw new Error('Missing location');
       expect(getGuidanceStep(session).itemId).toBe(itemId);
       store.getState().markReady(session.requestId);
-      finish(store, 'models.connection.saved');
+      finish(store, 'appearance.language.changed');
       expect(store.getState().session?.status).toBe('ready');
     }
   });
@@ -52,38 +52,32 @@ describe('product help guidance', () => {
     store.getState().start('worktrees', 'locate');
     expect(store.getState().session).toMatchObject({ status: 'unavailable', reason: 'unsupported' });
   });
-  test('selection, saved response and verified test advance the exact registered steps', () => {
+  test('opening and selecting a language advance the exact registered steps', () => {
     const { store, navigations } = setup();
-    store.getState().start('models', 'guide');
+    store.getState().start('appearance', 'guide');
     const first = store.getState().session;
     if (!first) throw new Error('Missing guide');
     store.getState().markReady(first.requestId);
     expect(store.getState().session?.stepIndex).toBe(0);
     // Seeing an anchor and an unrelated action are not task completion.
-    finish(store, 'models.connection.tested');
+    finish(store, 'appearance.language.changed');
     expect(store.getState().session?.stepIndex).toBe(0);
-    finish(store, 'models.connection.selected');
+    finish(store, 'appearance.language.opened');
     expect(store.getState().session?.stepIndex).toBe(1);
-    finish(store, 'models.connection.saved');
-    expect(store.getState().session?.stepIndex).toBe(2);
     expect(store.getState().session?.status).not.toBe('completed');
-    finish(store, 'models.connection.tested');
+    finish(store, 'appearance.language.changed');
     expect(store.getState().session?.status).toBe('completed');
-    expect(navigations).toEqual(['models/models.connection-preset']);
+    expect(navigations).toEqual(['appearance/appearance.language']);
   });
 
-  test('failed saves and tests stay on their action and can be retried', () => {
+  test('failed language changes stay on their action and can be retried', () => {
     const { store } = setup();
-    store.getState().start('models', 'guide');
-    finish(store, 'models.connection.selected');
-    store.getState().reportAction(store.getState().beginAction('models.connection.saved'), 'failed');
+    store.getState().start('appearance', 'guide');
+    finish(store, 'appearance.language.opened');
+    store.getState().reportAction(store.getState().beginAction('appearance.language.changed'), 'failed');
     expect(store.getState().session?.status).toBe('failed');
     expect(store.getState().session?.stepIndex).toBe(1);
-    finish(store, 'models.connection.saved');
-    store.getState().reportAction(store.getState().beginAction('models.connection.tested'), 'failed');
-    expect(store.getState().session?.status).toBe('failed');
-    expect(store.getState().session?.stepIndex).toBe(2);
-    finish(store, 'models.connection.tested');
+    finish(store, 'appearance.language.changed');
     expect(store.getState().session?.status).toBe('completed');
   });
 
@@ -143,9 +137,9 @@ describe('product help guidance', () => {
       if (!session) throw new Error('Missing location');
       store.getState().markReady(session.requestId);
       expect(session.mode).toBe('locate');
-      finish(store, 'models.connection.saved');
+      finish(store, 'appearance.language.changed');
       expect(store.getState().session?.status).toBe('ready');
-      if (target === 'models') expect(getGuidanceStep(session).itemId).toBe('models.overview');
+      if (target === 'models') expect(getGuidanceStep(session).itemId).toBe('settings-page.providers');
       if (target === 'theme') expect(getGuidanceStep(session).itemId).toBe('appearance.themes');
     }
   });

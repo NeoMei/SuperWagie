@@ -5,13 +5,11 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createModelBootstrapRuntime } from './bootstrap.js';
 import { createModelBootstrapStore } from './bootstrap-store.js';
 import { createModelConfigurationRuntime, ModelConfigurationError } from './runtime.js';
 import { registerModelBootstrapRoutes } from './bootstrap-routes.js';
 import { createAccountKeyStore } from './account-key-store.js';
 import { createAccountKeyActivation } from './account-key-activation.js';
-import { createUniHubBootstrapClient } from './bootstrap-client.js';
 
 const directories = [];
 const issuedKey = 'fixture-account-key-7890';
@@ -162,32 +160,15 @@ const fixture = async ({ secretStore, catalog, legacyModels = [], prepareBinding
       return { status: 'verified', testedAt: '2026-11-06T00:01:00.000Z' };
     },
   };
-  const create = ({ available = true, receiptStore } = {}) => receiptStore
-    ? createAccountKeyActivation({ dataDir, store, modelRuntime, platformAccount, provider: available ? provider : undefined, readKeyCatalog, readLegacyModels: async () => legacyModels, receiptStore, env, enterpriseOptions })
-    : createModelBootstrapRuntime({ dataDir, store, modelRuntime, platformAccount, accountKeyProvider: available ? provider : undefined, readKeyCatalog, readLegacyModels: async () => legacyModels, env, enterpriseOptions }).accountKey;
-  const createRuntime = () => createModelBootstrapRuntime({ dataDir, store, modelRuntime, platformAccount, accountKeyProvider: provider, readKeyCatalog, readLegacyModels: async () => legacyModels, env, enterpriseOptions,
-    uniHubClient: nativeDiscoveryContract ? createUniHubBootstrapClient({ platformAccount: { request: async (_identity, route, init) => platformAccount.captureCommerceSession().request(route, init) } }) : { discover: async () => ({ account_id: 'account-1', origin_product_id: 'superwagie', instance_id: 'fixture-instance', models: catalog ?? [{ id: 'chat-pro', name: 'Chat Pro', operations: ['chat'] }], ...controls.discoveryOverrides }) },
+  const create = ({ available = true, receiptStore } = {}) => createAccountKeyActivation({
+    dataDir, store, modelRuntime, platformAccount, provider: available ? provider : undefined,
+    readKeyCatalog, readLegacyModels: async () => legacyModels, receiptStore, env, enterpriseOptions,
   });
-  return { dataDir, store, modelRuntime, counts, controls, env, create, createRuntime, provider, probeCalls, changeActor: (next) => { actor = { ...actor, ...next }; } };
+  return { dataDir, store, modelRuntime, counts, controls, env, create, provider, probeCalls, changeActor: (next) => { actor = { ...actor, ...next }; } };
 };
 afterEach(async () => { await Promise.all(directories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true }))); });
 
 describe('persistent account key activation', () => {
-  it.each([undefined, 'prepaid_cash'])('keeps cash discovery independent of a credit-default profile for funding %s', async (fundingMode) => {
-    const f = await fixture({ nativeDiscoveryContract: true });
-    f.controls.nativeCredits = { ready: true };
-    f.controls.creditDefaultNoMembership = true;
-    const runtime = f.createRuntime();
-    const discovery = await runtime.discover({ ...input, source: 'session', fundingMode });
-    expect(discovery.fundingMode).toBe('prepaid_cash');
-    expect(discovery.models.map((model) => model.id)).toEqual(['chat-pro']);
-    expect(f.controls.discoveryRequests).toEqual([{ model_scope: 'llmrouter_available', funding_mode: 'prepaid_cash' }]);
-    expect(f.counts).toEqual({ discover: 1, issue: 0, configure: 0, probe: 0 });
-    expect(f.probeCalls).toEqual([]);
-    await expect(runtime.discover({ ...input, source: 'session', fundingMode: 'credits' })).rejects.toMatchObject({ code: 'subscription_required' });
-    expect(f.counts.issue).toBe(0);
-  });
-
   it.each([undefined, 'prepaid_cash'])('keeps direct cash key preparation on cash under a credit-default profile for funding %s', async (fundingMode) => {
     const f = await fixture({ nativeDiscoveryContract: true });
     f.controls.creditDefaultNoMembership = true;
@@ -219,22 +200,6 @@ describe('persistent account key activation', () => {
     await expect(f.create().prepareCredential(input)).rejects.toMatchObject({ code: 'platform_unavailable' });
     expect(f.counts).toEqual({ discover: 0, issue: 0, configure: 0, probe: 0 });
     expect(f.probeCalls).toEqual([]);
-  });
-
-  it('quick setup carries the selected funding mode through discovery, preview and apply', async () => {
-    const f = await fixture({ catalog: completeCatalog });
-    const conversion = { version: 'fixture-v1', numerator: '3', denominator: '2', rounding: 'lr-cumulative-ceil-v1' };
-    f.controls.nativeCredits = { ready: true, conversion };
-    f.controls.discoveryOverrides = { model_scope: 'llmrouter_available', pricing_source: 'llmrouter_native_credit', native_credit_conversion: conversion };
-    f.controls.issueOverrides = { pricing_source: 'llmrouter_native_credit', funding_mode: 'credits', asset: 'CREDIT/6' };
-    const runtime = f.createRuntime();
-    const discovery = await runtime.discover({ ...input, source: 'session', fundingMode: 'credits' });
-    expect(discovery.fundingMode).toBe('credits');
-    const revision = (await f.modelRuntime.getPublicConfiguration()).revision;
-    const preview = await runtime.preview({ ...input, discoveryId: discovery.discoveryId, revision, mode: 'fill-missing', purposes: ['embedding'] });
-    await runtime.apply({ ...input, discoveryId: discovery.discoveryId, operationId: preview.operationId, revision, mode: 'fill-missing' });
-    expect(f.controls.issuePayload.funding_mode).toBe('credits');
-    expect((await f.create().read({ ...input, fundingMode: 'credits' })).activation.pricingSource).toBe('llmrouter_native_credit');
   });
 
   it('issues an explicitly selected credits Key and preserves its receipt through retest', async () => {
@@ -379,15 +344,6 @@ describe('persistent account key activation', () => {
     expect(result).toMatchObject({ status: 'failed', errorCode: 'account_key_scope_unavailable', key: first.key });
     expect(f.counts).toEqual({ issue: 1, discover: 1, configure: 1, probe: 1 });
   });
-  it('refuses a quick-setup commit when the account changes during consumer preparation', async () => {
-    const f = await fixture({ catalog: [{ id: 'chat-pro', name: 'Chat Pro', operations: ['chat'] }, { id: 'embed', name: 'Embed', operations: ['embedding'], dimensions: 2 }], prepareBindingChange: async () => { f.changeActor({ billingAccountId: 'other-account', authSession: 'other-session' }); } });
-    const runtime = f.createRuntime();
-    const discovery = await runtime.discover({ source: 'session', identity: owner, owner });
-    const preview = await runtime.preview({ discoveryId: discovery.discoveryId, revision: 0, purposes: ['embedding'], identity: owner, owner });
-    const code = await runtime.apply({ discoveryId: discovery.discoveryId, operationId: preview.operationId, revision: 0, identity: owner, owner }).then(() => null, (error) => error.code);
-    expect(code).toBe('platform_session_changed');
-    expect((await f.modelRuntime.getPublicConfiguration()).connections).toEqual([]);
-  });
   it('uses the issued key catalog for the initial provider registration', async () => {
     const f = await fixture();
     f.controls.keyCatalog = [{ id: 'chat-pro', name: 'Chat Pro', operations: ['chat'] }, { id: 'new-chat', name: 'New Chat', operations: ['chat'] }, ...purposeCatalog];
@@ -398,54 +354,6 @@ describe('persistent account key activation', () => {
     expect(f.controls.scopeRequests).toBeUndefined();
   });
 
-  it('keeps the reviewed quick-setup model unavailable across retries when the key catalog removes it', async () => {
-    const f = await fixture({ catalog: [{ id: 'chat-pro', name: 'Chat Pro', operations: ['chat'] }, { id: 'embed', name: 'Embed', operations: ['embedding'], dimensions: 2 }] });
-    const runtime = f.createRuntime();
-    const discovery = await runtime.discover({ source: 'session', identity: owner, owner });
-    const preview = await runtime.preview({ discoveryId: discovery.discoveryId, revision: 0, purposes: ['embedding'], identity: owner, owner });
-    f.controls.keyCatalog = [{ id: 'chat-pro', name: 'Chat Pro', operations: ['chat'] }, { id: 'different-embed', name: 'Different', operations: ['embedding'], dimensions: 2 }];
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await expect(runtime.apply({ discoveryId: discovery.discoveryId, operationId: preview.operationId, revision: 0, identity: owner, owner })).rejects.toMatchObject({ code: 'model_configuration_bootstrap_model_unavailable' });
-    }
-    expect((await f.modelRuntime.getPublicConfiguration()).connections).toEqual([]);
-    expect(f.counts.issue).toBe(1);
-  });
-  it('reuses the durable account key for quick setup across reopen without probing or issuing another key', async () => {
-    const f = await fixture();
-    const original = (await f.create().activate({ ...input, action: 'activate' })).activation;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const discovery = await f.createRuntime().issueKey({ identity: owner, owner });
-      expect(discovery.keyLast4).toBe(original.key.last4);
-      expect(discovery.models.map((model) => model.id)).toEqual(['chat-pro']);
-      expect(JSON.stringify(discovery)).not.toContain(issuedKey);
-    }
-    expect(f.counts.issue).toBe(1);
-    expect(f.counts.configure).toBe(1);
-    expect(f.counts.probe).toBe(1);
-  });
-
-  it('keeps session discovery read-only and applies the same account key instead of a managed session', async () => {
-    const f = await fixture({ catalog: [{ id: 'chat-pro', name: 'Chat Pro', operations: ['chat'] }, { id: 'embed', name: 'Embed', operations: ['embedding'], dimensions: 2 }] });
-    const runtime = f.createRuntime();
-    const discovery = await runtime.discover({ source: 'session', identity: owner, owner });
-    const preview = await runtime.preview({ discoveryId: discovery.discoveryId, revision: 0, purposes: ['embedding'], identity: owner, owner });
-    expect(f.counts.issue).toBe(0);
-    const applied = await runtime.apply({ discoveryId: discovery.discoveryId, operationId: preview.operationId, revision: 0, identity: owner, owner });
-    expect(applied.configuration.connections[0]).toMatchObject({ providerId: 'llmrouter', protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1' });
-    expect(await f.modelRuntime.resolveBinding('embedding')).toMatchObject({ apiKey: issuedKey });
-    const captured = await runtime.accountKey.captureConsumerOwner(await f.modelRuntime.resolveBinding('embedding'));
-    await expect(captured.assertCurrent()).resolves.toBeUndefined();
-    expect(f.counts.issue).toBe(1);
-    expect(f.counts.probe).toBe(0);
-    await runtime.issueKey({ identity: owner, owner });
-    expect(f.counts.issue).toBe(1);
-    const current = await f.modelRuntime.getPublicConfiguration();
-    const connection = current.connections[0];
-    await f.modelRuntime.saveConnection({ revision: current.revision, connection: { id: connection.id, name: connection.name, providerId: connection.providerId, protocol: connection.protocol, baseUrl: connection.baseUrl, apiKey: 'fixture-foreign-connection-key' } });
-    await expect(captured.assertCurrent()).rejects.toMatchObject({ code: 'account_key_configuration_conflict' });
-    f.changeActor({ authSession: 'replacement-session' });
-    await expect(captured.assertCurrent()).rejects.toMatchObject({ code: 'platform_session_changed' });
-  });
   it('registers the full chat catalog above 32 models with one dynamically scoped key', async () => {
     const catalog = [...Array.from({ length: 105 }, (_, index) => ({ id: `chat-${index}`, name: `Chat ${index}`, operations: ['chat'] })), ...purposeCatalog];
     const f = await fixture({ catalog });

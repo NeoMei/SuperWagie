@@ -88,16 +88,16 @@ describe('i18n dictionaries', () => {
       }
     }
   });
-  test('model configuration messages are merged and translated in every locale', () => {
+  test('model purpose and check messages are merged and translated in every locale', () => {
     const keys = Object.keys(enDict).filter((key) => key.startsWith('modelConfiguration.'));
-    expect(keys.length).toBeGreaterThan(60);
+    expect(keys.length).toBeGreaterThan(20);
     for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
       const messages = new Map(Object.entries(dictionary));
       for (const key of keys) expect(messages.get(key)).toBeTruthy();
-      if (locale !== 'en') expect(dictionary['modelConfiguration.title']).not.toBe(enDict['modelConfiguration.title']);
+      if (locale !== 'en') expect(dictionary['modelConfiguration.purpose.agent']).not.toBe(enDict['modelConfiguration.purpose.agent']);
     }
-    expect(zhCnDict['modelConfiguration.title']).toBe('模型配置');
-    expect(zhCnDict['modelConfiguration.origin.international']).toBe('国外模型');
+    expect(zhCnDict['modelConfiguration.purpose.agent']).toBe('Agent 对话');
+    expect(zhCnDict['modelConfiguration.purpose.embedding']).toBe('文本 embedding');
   });
 
   test('all locales stay in key parity with english', () => {
@@ -112,7 +112,7 @@ describe('i18n dictionaries', () => {
     for (const dictionary of Object.values(localeDictionaries)) {
       for (const [key, message] of Object.entries(dictionary)) {
         if (key.startsWith('platformAccount.') || key.startsWith('settings.page.platform-account.')
-          || key.startsWith('sessions.sidebar.footer.accountMenu.') || key === 'modelConfiguration.managedSessionCredential') {
+          || key.startsWith('sessions.sidebar.footer.accountMenu.')) {
           expect(/unihub/i.test(message)).toBe(false);
         }
       }
@@ -123,7 +123,6 @@ describe('i18n dictionaries', () => {
     const keys = [
       'settings.voice.page.tooltip.sttLocal',
       'settings.voice.page.tooltip.sttServer',
-      'modelConfiguration.note.buffered-dictation',
     ] as const;
     for (const key of keys) {
       expect(enDict[key]).toContain('transcription');

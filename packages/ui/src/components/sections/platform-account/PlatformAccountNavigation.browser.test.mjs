@@ -175,17 +175,15 @@ test('user center opens outside Settings, navigation stays read-only and explici
       if (url.pathname.endsWith('/activity')) return Response.json(activity);
       if (url.pathname.endsWith('/summary')) return Response.json({ visibility: 'account', calls_total: '47', settled_calls: '46', pending_calls: '1', unknown_calls: '0', missing_usage_calls: '0', unknown_time: '0', usage: {}, usage_complete: false, usage_coverage: { legacy_token_calls: '0', native_metered_calls: '0' }, charges_by_asset: { 'CREDIT/6': '32400000' }, refunds_by_asset: {} });
       if (url.pathname.endsWith('/calls')) return Response.json({ items: [], has_more: false });
-      if (url.pathname.endsWith('/api/model-configuration')) return Response.json({ version: 1, revision: 1, enterpriseMode: false, credentialSources: { status: 'available', sources: [] }, purposes: [], presets: [], connections: [], bindings: [] });
       if (url.pathname.endsWith('/api/config/settings')) return Response.json({});
       if (url.pathname.endsWith('/fs/home')) return Response.json({ home: '/fixture' });
       if (url.pathname.endsWith('/location')) return Response.json({ directory: '/fixture', project: { directory: '/fixture' } });
       return Response.json([]);
     };
-    const [{ I18nProvider, useI18nStore }, { RuntimeAPIContext }, { createWebAPIs }, { SidebarFooter }, { SettingsView }, { useUIStore }, { CSSVariableGenerator }, { getDefaultTheme }, { ModelConfigurationPage }, { ManagedModelFundingNotice }] = await Promise.all([
+    const [{ I18nProvider, useI18nStore }, { RuntimeAPIContext }, { createWebAPIs }, { SidebarFooter }, { SettingsView }, { useUIStore }, { CSSVariableGenerator }, { getDefaultTheme }, { ManagedModelFundingNotice }] = await Promise.all([
       import('@/lib/i18n'), import('@/contexts/runtimeAPIContext'), import('@web/api/index'),
       import('@/components/session/sidebar/shell/SidebarFooter'), import('@/components/views/SettingsView'),
       import('@/stores/useUIStore'), import('@/lib/theme/cssGenerator'), import('@/lib/theme/themes'),
-      import('@/components/sections/model-configuration/ModelConfigurationPage'),
       import('@/components/chat/ManagedModelFundingNotice'),
     ]);
     useI18nStore.getState().setLocale('en');
@@ -202,8 +200,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
       const settingsOpen = useUIStore(state => state.isSettingsDialogOpen);
       return <><SidebarFooter onOpenSettings={() => useUIStore.getState().setSettingsDialogOpen(true)} onOpenShortcuts={() => {}} onOpenAbout={() => {}} onOpenUpdate={() => {}} showUpdateButton={false} />
         {entry === 'funding' ? <div data-fixture-funding-notice><ManagedModelFundingNotice /></div> : null}
-        {settingsOpen ? <div data-fixture-settings-window style={{ height: '90vh' }}><SettingsView isWindowed forceMobile={false} /></div> : null}
-        {scenario && !walletScenario && !managedScenario ? <div hidden data-fixture-mounted-model-settings><ModelConfigurationPage /></div> : null}</>;
+        {settingsOpen ? <div data-fixture-settings-window style={{ height: '90vh' }}><SettingsView isWindowed forceMobile={false} /></div> : null}</>;
     }
     const { PlatformServicesContext } = await import('@/components/auth/platformServicesContext');
     createRoot(document.getElementById('root')).render(<RuntimeAPIContext.Provider value={createWebAPIs()}><I18nProvider><PlatformServicesContext.Provider value={true}><EntryPoints /></PlatformServicesContext.Provider></I18nProvider></RuntimeAPIContext.Provider>);
@@ -545,12 +542,9 @@ test('user center opens outside Settings, navigation stays read-only and explici
       await click('[data-platform-account-tab="keys"]');
       await until(`!![...document.querySelectorAll('button')].find(button => button.textContent === 'Activate and configure' && !button.disabled)`, 'Activation button did not become ready');
       assert.deepEqual(await evaluate('window.mutations'), [], 'Opening an activation scenario must still be read-only');
-      const priorConfigurationReads = await evaluate(`window.reads.filter(path => path === '/api/model-configuration').length`);
-      assert.ok(priorConfigurationReads > 0, 'Model settings consumer must be mounted before activation');
       await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find(button => button.textContent === 'Activate and configure'); button.dataset.fixtureActivate = ''; })()`);
       await click('[data-fixture-activate]');
       await until(`document.body.innerText.includes('•••• K7m2')`, 'Issued key suffix did not render');
-      await until(`window.reads.filter(path => path === '/api/model-configuration').length > ${priorConfigurationReads}`, 'Saved configuration did not refresh the mounted model settings consumer');
       assert.equal(await evaluate(`/fixture-key-record|fixture-key-operation|UniHub|LLMRouter/.test(document.body.innerText)`), false, 'Internal key identifiers and backend services must stay hidden');
       assert.deepEqual(await evaluate('window.mutations'), [{ path: '/api/model-configuration/bootstrap/account-key', method: 'POST', body: { accountId: 'fixture-team', fundingMode: 'credits', action: 'activate' } }]);
       if (scenario === 'retry') {

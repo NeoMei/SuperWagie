@@ -100,7 +100,6 @@ const MOBILE_SETTINGS_PAGES = [
   'notifications',
   'sessions',
   'knowledge-library',
-  'models',
   'routing',
   'git',
   'magic-prompts',
