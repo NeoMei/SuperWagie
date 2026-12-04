@@ -11,6 +11,7 @@ type I18nState = {
   dictionary: I18nDictionary;
   loadingLocale: Locale | null;
   setLocale: (locale: Locale) => void;
+  applyProfileLocale: (locale: Locale) => Promise<boolean>;
 };
 
 // The English dictionary is the fallback for every locale, so it seeds the
@@ -70,6 +71,11 @@ export const useI18nStore = create<I18nState>()((set, get) => ({
         set({ dictionary: enDict, loadingLocale: null });
       }
     });
+  },
+  // A profile carries its locale; applying it is the same switch, reported as whether it took.
+  applyProfileLocale: async (locale) => {
+    get().setLocale(locale);
+    return get().locale === normalizeLocale(locale);
   },
 }));
 

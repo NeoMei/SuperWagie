@@ -1,6 +1,8 @@
 /** Isolated spaces: the create dialog, the group status line, the draft picker entry and the switch. Merged into each locale's main dictionary. */
 export const isolatedSpacesI18n = {
   en: {
+    'spaces.failure.storedKeyMissing': 'OpenChamber has no key saved for this provider. Add one in Settings → Providers, or give a key another way.',
+    'spaces.failure.hostCatalogUnreadable': 'OpenChamber couldn\'t read the providers from OpenCode on this computer. Try again in a moment.',
     'spaces.row.state.stopped': 'Stopped',
     'spaces.group.state.openDockerSettings': 'Open Settings',
     'spaces.group.state.dockerNotRunning': 'Docker isn\'t running on this computer. The space\'s files are kept.',
@@ -358,6 +360,8 @@ export const isolatedSpacesI18n = {
     'spaces.close.stopFailed': 'Could not stop "{name}": {reason}',
   },
   'zh-CN': {
+    'spaces.failure.storedKeyMissing': 'OpenChamber 中没有为该提供商保存密钥。请在 设置 → 提供商 中添加，或用其他方式提供密钥。',
+    'spaces.failure.hostCatalogUnreadable': 'OpenChamber 无法从本机的 OpenCode 读取提供商。请稍后重试。',
     'spaces.row.state.stopped': '已停止',
     'spaces.group.state.openDockerSettings': '打开设置',
     'spaces.group.state.dockerNotRunning': '这台电脑上的 Docker 没有运行。空间的文件仍然保留。',

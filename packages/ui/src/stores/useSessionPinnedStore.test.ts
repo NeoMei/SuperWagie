@@ -1,18 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 
 import type { Session } from '@/lib/opencode/model';
-import { getRuntimeKey } from '@/lib/runtime-switch';
-import { createRuntimeUrlAuthFixture } from '@/lib/runtime-url-auth.fixture';
+import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { getPinnedSessionKey, isSessionPinned } from '@/lib/sessionPins';
 import { useGlobalSessionsStore } from './useGlobalSessionsStore';
 import { setPendingPin, useSessionPinnedStore } from './useSessionPinnedStore';
-
-const runtimeUrlAuth = createRuntimeUrlAuthFixture([
-  'https://other.test',
-  'https://pins.test',
-]);
-const switchRuntimeEndpoint = runtimeUrlAuth.switchEndpoint;
-afterEach(async () => { await runtimeUrlAuth.restore(); });
 
 const session = (id: string, directory: string, pinned: boolean): Session => ({
   id, projectID: 'project', directory, title: id, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -29,8 +21,11 @@ describe('useSessionPinnedStore', () => {
   });
 
   test('reads pins from session metadata, per directory', () => {
-    useGlobalSessionsStore.getState().applySnapshot([session('a', '/repo-a', true), session('b', '/repo-b', false)], []);
+    const bulk = Array.from({ length: 250 }, (_, index) => session(`pinned-${index}`, '/repo-a', true));
+    useGlobalSessionsStore.getState().applySnapshot([...bulk, session('a', '/repo-a', true), session('b', '/repo-b', false)], []);
 
+    expect(useSessionPinnedStore.getState().ids.size).toBe(251);
+    for (const entry of bulk) expect(pinned('/repo-a', entry.id)).toBe(true);
     expect(pinned('/repo-a/', 'a')).toBe(true);
     expect(pinned('/repo-b', 'b')).toBe(false);
     expect(pinned('/repo-b', 'a')).toBe(false);

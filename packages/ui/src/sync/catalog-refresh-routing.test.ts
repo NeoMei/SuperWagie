@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import type { Project } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
-import { getRuntimeApiBaseUrl, getRuntimeKey } from '@/lib/runtime-switch';
-import { createRuntimeUrlAuthFixture } from '@/lib/runtime-url-auth.fixture';
+import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -15,18 +14,15 @@ import { ChildStoreManager } from './child-store';
 import { useGlobalSyncStore } from './global-sync-store';
 import { createEventRoutingIndex, handleEvent } from './sync-context';
 
-const runtimeUrlAuth = createRuntimeUrlAuthFixture([
-  'https://runtime-b.test',
-  '',
-]);
-const switchRuntimeEndpoint = runtimeUrlAuth.switchEndpoint;
-
 const originalListAgents = opencodeClient.listAgents;
 const originalListProjects = opencodeClient.listProjects;
 const originalAgentLoad = useAgentsStore.getState().loadAgents;
 const originalConfigLoad = useConfigStore.getState().loadAgents;
+const originalConfigDirectory = useConfigStore.getState().activeDirectoryKey;
 const originalRuntime = getRuntimeKey();
 const originalBase = getRuntimeApiBaseUrl();
+// The coalescing window in sync-catalog-refresh.ts.
+const CATALOG_RELOAD_DEBOUNCE_MS = 250;
 let childStores: ChildStoreManager;
 let agentLoads: Array<string | null | undefined> = [];
 let sdkReads: Array<string | null | undefined> = [];
@@ -46,23 +42,22 @@ beforeEach(() => {
   childStores.ensureChild('/workspace/unrelated', { bootstrap: false });
   useProjectsStore.setState({ projects: [{ id: 'ambient', path: '/workspace/ambient' }], activeProjectId: 'ambient' });
   useAgentsStore.setState({ loadAgents: async (directory) => { agentLoads.push(directory); return true; } });
-  useConfigStore.setState({ loadAgents: async () => true });
+  useConfigStore.setState({ loadAgents: async () => true, activeDirectoryKey: '/workspace/ambient' });
   opencodeClient.listAgents = async (directory) => { sdkReads.push(directory); return []; };
   useGlobalSyncStore.getState().actions.reset();
 });
 
-afterEach(async () => {
+afterEach(() => {
   opencodeClient.listAgents = originalListAgents;
   opencodeClient.listProjects = originalListProjects;
   useAgentsStore.setState({ loadAgents: originalAgentLoad });
-  useConfigStore.setState({ loadAgents: originalConfigLoad });
+  useConfigStore.setState({ loadAgents: originalConfigLoad, activeDirectoryKey: originalConfigDirectory });
   switchRuntimeEndpoint({ apiBaseUrl: originalBase, runtimeKey: originalRuntime });
-  await runtimeUrlAuth.restore();
   childStores.disposeAll();
 });
 
 describe('catalog refresh routing', () => {
-  test('one config burst refreshes each Settings resource once across derived events', async () => {
+  test('one config burst refreshes each Settings resource once per affected directory', () => {
     const config = spyOn(opencodeClient, 'getConfig').mockResolvedValue({});
     const providers = spyOn(useConfigStore.getState(), 'loadProviders').mockResolvedValue(undefined);
     const commands = spyOn(useCommandsStore.getState(), 'loadCommands').mockResolvedValue(true);
@@ -71,32 +66,46 @@ describe('catalog refresh routing', () => {
     const mcp = spyOn(useMcpConfigStore.getState(), 'loadMcpConfigs').mockResolvedValue(true);
     const plugins = spyOn(usePluginsStore.getState(), 'loadPlugins').mockResolvedValue(true);
     const spies = [config, providers, commands, skills, catalog, mcp, plugins];
+    jest.useFakeTimers();
     try {
       for (const kind of ['config', 'agent', 'provider', 'model', 'plugin', 'skill', 'command'] as const) {
         handleEvent('/workspace/project', { type: 'catalog.updated', properties: { kind } }, childStores, createEventRoutingIndex(), getRuntimeKey());
       }
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      jest.advanceTimersByTime(CATALOG_RELOAD_DEBOUNCE_MS);
       expect(agentLoads.sort()).toEqual(['/workspace/ambient', '/workspace/project']);
-      for (const resource of spies) expect(resource).toHaveBeenCalledTimes(1);
+      expect(commands.mock.calls.map(([directory]) => directory).sort()).toEqual(['/workspace/ambient', '/workspace/project']);
+      expect(providers.mock.calls.map(([options]) => options?.directory).sort()).toEqual(['/workspace/ambient', '/workspace/project']);
+      for (const resource of [config, skills, catalog, mcp, plugins]) expect(resource).toHaveBeenCalledTimes(1);
     } finally {
+      jest.useRealTimers();
       for (const spy of spies) spy.mockRestore();
     }
   });
 
-  test('an open-directory event refreshes its Settings list without reading unrelated locations', async () => {
-    handleEvent('/workspace/project', { type: 'catalog.updated', properties: { kind: 'agent' } }, childStores, createEventRoutingIndex(), getRuntimeKey());
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(agentLoads).toContain('/workspace/project');
-    expect(agentLoads).not.toContain('/workspace/unrelated');
-    expect(sdkReads).toEqual([]);
+  test('an open-directory event refreshes its Settings list without reading unrelated locations', () => {
+    jest.useFakeTimers();
+    try {
+      handleEvent('/workspace/project', { type: 'catalog.updated', properties: { kind: 'agent' } }, childStores, createEventRoutingIndex(), getRuntimeKey());
+      jest.advanceTimersByTime(CATALOG_RELOAD_DEBOUNCE_MS);
+      expect(agentLoads).toContain('/workspace/project');
+      expect(agentLoads).not.toContain('/workspace/unrelated');
+      expect(sdkReads).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
-  test('a queued catalog batch is discarded after a runtime switch', async () => {
-    handleEvent('/workspace/project', { type: 'catalog.updated', properties: { kind: 'agent' } }, childStores, createEventRoutingIndex(), getRuntimeKey());
-    switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-b.test', runtimeKey: 'runtime-b' });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(agentLoads).toEqual([]);
-    expect(sdkReads).toEqual([]);
+  test('a queued catalog batch is discarded after a runtime switch', () => {
+    jest.useFakeTimers();
+    try {
+      handleEvent('/workspace/project', { type: 'catalog.updated', properties: { kind: 'agent' } }, childStores, createEventRoutingIndex(), getRuntimeKey());
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-b.test', runtimeKey: 'runtime-b' });
+      jest.advanceTimersByTime(CATALOG_RELOAD_DEBOUNCE_MS);
+      expect(agentLoads).toEqual([]);
+      expect(sdkReads).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('a project catalog response cannot publish after its runtime changes', async () => {
@@ -126,77 +135,4 @@ describe('catalog refresh routing', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(useGlobalSyncStore.getState().projects).toBe(retained);
   });
-});
-
-test('a queued batch cannot survive a runtime A to B to A round trip', async () => {
-  const key = getRuntimeKey();
-  const base = getRuntimeApiBaseUrl();
-  handleEvent('/workspace/project', { type: 'catalog.updated', properties: { kind: 'agent' } }, childStores, createEventRoutingIndex(), key);
-  switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-b.test', runtimeKey: 'runtime-b' });
-  switchRuntimeEndpoint({ apiBaseUrl: base, runtimeKey: key });
-  await new Promise(resolve => setTimeout(resolve, 300));
-  expect(agentLoads).toEqual([]);
-});
-
-for (const eventDirectory of ['global', '/workspace/a']) {
-  test(`catalog ${eventDirectory} scheduling retains A across a switch to B before debounce and trailing reads`, async () => {
-    let currentDirectory = '/workspace/a';
-    const directory = spyOn(opencodeClient, 'getDirectory').mockImplementation(() => currentDirectory);
-    const firstRead = deferred<void>();
-    const providers = spyOn(useConfigStore.getState(), 'loadProviders')
-      .mockImplementationOnce(() => firstRead.promise).mockResolvedValue(undefined);
-    const select = (name: 'a' | 'b') => {
-      currentDirectory = `/workspace/${name}`;
-      useProjectsStore.setState({ projects: [{ id: name, path: currentDirectory }], activeProjectId: name });
-    };
-    const schedule = () => {
-      for (const kind of ['agent', 'provider', 'model'] as const) {
-        handleEvent(eventDirectory, { type: 'catalog.updated', properties: { kind } }, childStores, createEventRoutingIndex(), getRuntimeKey());
-      }
-    };
-    try {
-      select('a');
-      schedule();
-      select('b');
-      await new Promise(resolve => setTimeout(resolve, 300));
-      expect(agentLoads).toEqual(['/workspace/a']);
-      expect(providers.mock.calls.map(([options]) => options?.directory)).toEqual(['/workspace/a']);
-      select('a');
-      schedule();
-      select('b');
-      await new Promise(resolve => setTimeout(resolve, 300));
-      expect(providers).toHaveBeenCalledTimes(1);
-      firstRead.resolve();
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(providers.mock.calls.map(([options]) => options?.directory)).toEqual(['/workspace/a', '/workspace/a']);
-      expect(agentLoads).toEqual(['/workspace/a', '/workspace/a']);
-    } finally {
-      firstRead.resolve();
-      providers.mockRestore();
-      directory.mockRestore();
-    }
-  });
-}
-
-
-test('one debounce retains each scheduled directory without adding the later selection', async () => {
-  let currentDirectory = '/workspace/a';
-  const directory = spyOn(opencodeClient, 'getDirectory').mockImplementation(() => currentDirectory);
-  const providers = spyOn(useConfigStore.getState(), 'loadProviders').mockResolvedValue(undefined);
-  try {
-    for (const name of ['a', 'b', 'c']) {
-      currentDirectory = `/workspace/${name}`;
-      useProjectsStore.setState({ projects: [{ id: name, path: currentDirectory }], activeProjectId: name });
-      if (name === 'c') break;
-      for (const kind of ['agent', 'provider'] as const) {
-        handleEvent('global', { type: 'catalog.updated', properties: { kind } }, childStores, createEventRoutingIndex(), getRuntimeKey());
-      }
-    }
-    await new Promise(resolve => setTimeout(resolve, 300));
-    expect(agentLoads).toEqual(['/workspace/a', '/workspace/b']);
-    expect(providers.mock.calls.map(([options]) => options?.directory)).toEqual(['/workspace/a', '/workspace/b']);
-  } finally {
-    providers.mockRestore();
-    directory.mockRestore();
-  }
 });

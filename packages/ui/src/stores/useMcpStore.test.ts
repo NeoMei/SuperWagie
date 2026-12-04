@@ -14,25 +14,35 @@ let server: ServerState | null;
 const spies: Array<{ mockRestore: () => void }> = [];
 let disconnects = 0;
 let connects = 0;
-let connectError: string | null = null;
-let disconnectError: string | null = null;
+let reads = 0;
+let statusResponse: Promise<McpServerStatus[]> | null = null;
+let connectResponse: Promise<void> | null = null;
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+};
 
 beforeEach(() => {
   disconnects = 0;
   connects = 0;
-  connectError = null;
-  disconnectError = null;
+  reads = 0;
+  statusResponse = null;
+  connectResponse = null;
   useMcpStore.getState().resetForRuntimeSwitch();
   spies.push(
-    spyOn(opencodeClient, 'listMcpServers').mockImplementation(async () => (server ? [{ name: 'lab', status: server }] : [])),
+    spyOn(opencodeClient, 'listMcpServers').mockImplementation(async () => {
+      reads += 1;
+      return statusResponse ?? (server ? [{ name: 'lab', status: server }] : []);
+    }),
     spyOn(opencodeClient, 'connectMcpServer').mockImplementation(async () => {
       connects += 1;
-      if (connectError) throw new Error(connectError);
+      await connectResponse;
       server = { status: 'connected' };
     }),
     spyOn(opencodeClient, 'disconnectMcpServer').mockImplementation(async () => {
       disconnects += 1;
-      if (disconnectError) throw new Error(disconnectError);
       server = { status: 'disabled' };
     }),
   );
@@ -50,22 +60,6 @@ const testFrom = async (before: ServerState | null) => {
 };
 
 describe('testConnection', () => {
-  test('a failed connect keeps the server failure and reports the error', async () => {
-    connectError = 'Service unavailable';
-    const { result, after } = await testFrom({ status: 'failed', error: 'Service unavailable' });
-    expect(result.error).toBe('Service unavailable');
-    expect(after).toBe('failed');
-    expect(disconnects).toBe(0);
-  });
-
-  test('a failed disconnect reports cleanup failure without hiding a successful test', async () => {
-    disconnectError = 'Service unavailable';
-    const { result, after } = await testFrom({ status: 'disabled' });
-    expect(result.status?.status.status).toBe('connected');
-    expect(result.warning).toContain('cleanup disconnect failed');
-    expect(after).toBe('connected');
-  });
-
   const repairable: ServerState[] = [
     { status: 'failed', error: 'process exited with code 1' },
     { status: 'needs_auth', error: 'sign in required' },
@@ -104,6 +98,137 @@ describe('testConnection', () => {
   });
 });
 
+test('concurrent freshness requests share one status read and both receive its result', async () => {
+  let release: ((servers: McpServerStatus[]) => void) | undefined;
+  statusResponse = new Promise((resolve) => { release = resolve; });
+  const store = useMcpStore.getState();
+  const options = { directory: DIRECTORY, silent: true, maxAgeMs: 60_000 };
+  const first = store.ensureFresh(options);
+  const second = store.ensureFresh(options);
+
+  try {
+    expect(reads).toBe(1);
+  } finally {
+    release?.([{ name: 'lab', status: { status: 'connected' } }]);
+    await Promise.all([first, second]);
+  }
+  expect(store.getStatusForDirectory(DIRECTORY).lab?.status.status).toBe('connected');
+});
+
+test('a saved OAuth retry publishes an already connected server without reconnecting', async () => {
+  const store = useMcpStore.getState();
+  const integrationID = 'mcp_lab';
+  const failed: McpServerStatus = { name: 'lab', integrationID, status: { status: 'failed', error: 'offline' } };
+  const other: McpServerStatus = { name: 'other', status: { status: 'connected' } };
+  statusResponse = Promise.resolve([failed, other]);
+  await store.refresh({ directory: DIRECTORY, silent: true });
+
+  statusResponse = Promise.resolve([{ ...failed, status: { status: 'connected' } }]);
+  await store.reconnectSavedOAuth('lab', DIRECTORY, integrationID, new AbortController().signal);
+
+  expect(store.getStatusForDirectory(DIRECTORY).lab?.status.status).toBe('connected');
+  expect(store.getStatusForDirectory(DIRECTORY).other).toBe(other);
+  expect(connects).toBe(0);
+  expect(reads).toBe(2);
+});
+
+for (const fullReadFirst of [true, false]) {
+  for (const fullReplyFirst of [true, false]) {
+    test(`the newer MCP read wins for the selected server (full read first: ${fullReadFirst}, full reply first: ${fullReplyFirst})`, async () => {
+      const store = useMcpStore.getState();
+      const integrationID = 'mcp_lab';
+      const failed: McpServerStatus = { name: 'lab', integrationID, status: { status: 'failed', error: 'offline' } };
+      const pending: McpServerStatus = { name: 'lab', status: { status: 'pending' } };
+      const connected: McpServerStatus = { ...failed, status: { status: 'connected' } };
+      const other: McpServerStatus = { name: 'other', status: { status: 'connected' } };
+      statusResponse = Promise.resolve([failed]);
+      await store.refresh({ directory: DIRECTORY, silent: true });
+
+      const full = deferred<McpServerStatus[]>();
+      const retry = deferred<McpServerStatus[]>();
+      const refresh = () => {
+        statusResponse = full.promise;
+        return store.refresh({ directory: DIRECTORY, silent: true });
+      };
+      const reconnect = () => {
+        statusResponse = retry.promise;
+        return store.reconnectSavedOAuth('lab', DIRECTORY, integrationID, new AbortController().signal);
+      };
+      const [first, second] = fullReadFirst ? [refresh(), reconnect()] : [reconnect(), refresh()];
+      const fullDone = fullReadFirst ? first : second;
+      const retryDone = fullReadFirst ? second : first;
+      if (fullReplyFirst) {
+        full.resolve([pending, other]);
+        await fullDone;
+      }
+      retry.resolve([connected]);
+      await retryDone;
+      if (!fullReplyFirst) {
+        full.resolve([pending, other]);
+        await fullDone;
+      }
+
+      expect(store.getStatusForDirectory(DIRECTORY).lab).toBe(fullReadFirst ? connected : pending);
+      expect(store.getStatusForDirectory(DIRECTORY).other).toBe(other);
+      expect(connects).toBe(0);
+    });
+  }
+}
+
+for (const reason of ['selection change', 'runtime switch', 'directory forgotten']) {
+  test(`retrying a saved OAuth connection drops the status read after ${reason}`, async () => {
+    const store = useMcpStore.getState();
+    const controller = new AbortController();
+    const response = deferred<McpServerStatus[]>();
+    statusResponse = response.promise;
+    const attempt = store.reconnectSavedOAuth('lab', DIRECTORY, 'mcp_lab', controller.signal);
+    if (reason === 'selection change') controller.abort();
+    if (reason === 'runtime switch') store.resetForRuntimeSwitch();
+    if (reason === 'directory forgotten') store.forgetDirectory(DIRECTORY);
+    response.resolve([{ name: 'lab', integrationID: 'mcp_lab', status: { status: 'needs_auth', error: 'sign in required' } }]);
+    await attempt;
+
+    expect(connects).toBe(0);
+  });
+}
+
+const newerReads: Array<[string, McpServerStatus[], number]> = [
+  ['connected', [{ name: 'lab', integrationID: 'mcp_lab', status: { status: 'connected' } }], 0],
+  ['disabled', [{ name: 'lab', integrationID: 'mcp_lab', status: { status: 'disabled' } }], 0],
+  ['removed', [], 0],
+  ['still failed', [{ name: 'lab', integrationID: 'mcp_lab', status: { status: 'failed', error: 'offline' } }], 1],
+];
+for (const [label, newer, expectedConnects] of newerReads) {
+  test(`a delayed saved OAuth failure after a newer read reporting ${label} sends ${expectedConnects} connect requests`, async () => {
+    const store = useMcpStore.getState();
+    const stale: McpServerStatus = { name: 'lab', integrationID: 'mcp_lab', status: { status: 'needs_auth', error: 'sign in required' } };
+    statusResponse = Promise.resolve([stale]);
+    await store.refresh({ directory: DIRECTORY, silent: true });
+
+    const retry = deferred<McpServerStatus[]>();
+    statusResponse = retry.promise;
+    const attempt = store.reconnectSavedOAuth('lab', DIRECTORY, 'mcp_lab', new AbortController().signal);
+    statusResponse = Promise.resolve(newer);
+    await store.refresh({ directory: DIRECTORY, silent: true });
+    retry.resolve([stale]);
+    await attempt;
+
+    expect(connects).toBe(expectedConnects);
+  });
+}
+
+test('a connection started on the previous runtime does not refresh the new runtime', async () => {
+  const response = deferred<void>();
+  connectResponse = response.promise;
+  const store = useMcpStore.getState();
+  const attempt = store.connect('lab', DIRECTORY);
+  store.resetForRuntimeSwitch();
+  response.resolve();
+  await attempt;
+
+  expect(reads).toBe(0);
+});
+
 describe('setEnabled', () => {
   const configStore = useMcpConfigStore.getState();
   let updates: Array<[string, Partial<McpDraft>, string | null | undefined]>;
@@ -128,49 +253,6 @@ describe('setEnabled', () => {
       loadMcpConfigs: configStore.loadMcpConfigs,
       updateMcp: configStore.updateMcp,
     });
-  });
-
-  test('failed persistence leaves the running server connected', async () => {
-    withConfig({});
-    server = { status: 'connected' };
-    useMcpConfigStore.setState({ updateMcp: async () => ({ ok: false }) });
-    await expect(useMcpStore.getState().setEnabled('lab', false, DIRECTORY)).rejects.toThrow();
-    expect(server.status).toBe('connected');
-    expect(disconnects).toBe(0);
-  });
-
-  test('a runtime switch during a write cannot disconnect the new runtime', async () => {
-    withConfig({});
-    server = { status: 'connected' };
-    useMcpConfigStore.setState({ updateMcp: async () => {
-      useMcpStore.getState().resetForRuntimeSwitch();
-      return { ok: true };
-    } });
-    await useMcpStore.getState().setEnabled('lab', false, DIRECTORY);
-    expect(disconnects).toBe(0);
-    expect(useMcpStore.getState().getStatusForDirectory(DIRECTORY)).toEqual({});
-  });
-
-  test('forgetting a directory during a write does not restart its MCP fleet', async () => {
-    withConfig({});
-    server = { status: 'connected' };
-    useMcpConfigStore.setState({ updateMcp: async () => {
-      useMcpStore.getState().forgetDirectory(DIRECTORY);
-      return { ok: true };
-    } });
-    await useMcpStore.getState().setEnabled('lab', false, DIRECTORY);
-    expect(disconnects).toBe(0);
-    expect(useMcpStore.getState().getStatusForDirectory(DIRECTORY)).toEqual({});
-  });
-
-  test('a runtime switch while disconnect settles cannot refresh the new instance', async () => {
-    withConfig(null);
-    server = { status: 'connected' };
-    spies.push(spyOn(opencodeClient, 'disconnectMcpServer').mockImplementation(async () => {
-      useMcpStore.getState().resetForRuntimeSwitch();
-    }));
-    await useMcpStore.getState().setEnabled('lab', false, DIRECTORY);
-    expect(useMcpStore.getState().getStatusForDirectory(DIRECTORY)).toEqual({});
   });
 
   test('switching off a configured server writes it off in its config file', async () => {

@@ -1,4 +1,5 @@
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { readGitStatus } from './git-status/batch';
 import { z } from 'zod';
 import type {
   GitStatus,
@@ -22,6 +23,7 @@ import type {
   CreateGitWorktreePayload,
   GitWorktreeCreateResult,
   RemoveGitWorktreePayload,
+  TeardownGitWorktreePayload,
   GitWorktreeSnapshotPayload,
   GitWorktreeSnapshotResult,
   ArchiveGitWorktreePayload,
@@ -29,6 +31,7 @@ import type {
   GitWorktreeArchive,
   GitWorktreeArchiveRestoreResult,
   GitWorktreeTitleResult,
+  GitWorktreePinResult,
   GitWorktreeValidationResult,
   CreateGitCommitOptions,
   GitCommitResult,
@@ -67,15 +70,18 @@ import {
 import { normalizePath } from './pathNormalization';
 import { runtimeFetch } from './runtime-fetch';
 import { getRuntimeUrlResolver } from './runtime-url';
-import { captureRuntimeInstance, getRuntimeKey } from './runtime-switch';
+import { getRuntimeKey } from './runtime-switch';
 import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations } from './gitStatusInvalidation';
 import { notifyGitPush } from './gitPushEvents';
 import { GitPathUnavailableError, gitPathUnavailableBodySchema, gitSubmoduleStateSchema } from './api/git-path-diff';
+import { GIT_REPOSITORY_UNREADABLE, GitRepositoryUnreadableError } from './gitRepositoryUnreadable';
 
 const API_BASE = '/api/git';
+const gitFileVersionsSchema = z.object({ original: z.string(), modified: z.string() });
 const gitRangeDiffSchema = z.object({ diff: z.string() });
-const gitRangeFilesSchema = z.object({ files: z.array(z.object({ path: z.string(), status: z.string(), revision: z.string().optional() })) });
+const gitRangeFilesSchema = z.object({ files: z.array(z.object({ path: z.string(), status: z.string(), previousPath: z.string().optional(), revision: z.string().optional() })) });
 const gitRangeErrorSchema = z.object({ error: z.string() });
+const gitRepositoryUnreadableBodySchema = z.object({ error: z.string(), code: z.literal(GIT_REPOSITORY_UNREADABLE) });
 const gitCommitFilesSchema = z.object({ files: z.array(z.object({
   path: z.string(), previousPath: z.string().optional(), changeType: z.string(),
   insertions: z.number(), deletions: z.number(), isBinary: z.boolean(),
@@ -87,7 +93,6 @@ const gitLogEntrySchema = z.object({
 });
 const gitLogSchema = z.object({ all: z.array(gitLogEntrySchema), latest: gitLogEntrySchema.nullable(), total: z.number() });
 
-// Servers before #3586 send no `submodule`; that means "not known to be one".
 const gitPathDiffSchema = z.object({ diff: z.string(), submodule: gitSubmoduleStateSchema.nullable().default(null) });
 const gitPathDiffsSchema = z.object({
   diffs: z.array(z.union([
@@ -104,7 +109,12 @@ const gitFileDiffSchema = z.object({
 });
 
 async function pathDiffResponseError(response: Response, fallback: string): Promise<Error> {
-  const parsed = gitPathUnavailableBodySchema.safeParse(await response.json().catch(() => null));
+  const body: unknown = await response.json().catch(() => null);
+  const nonRepository = z.object({ code: z.literal('not_repository'), error: z.string() }).safeParse(body);
+  if (response.status === 409 && nonRepository.success) {
+    return new Error(nonRepository.data.error);
+  }
+  const parsed = gitPathUnavailableBodySchema.safeParse(body);
   if (parsed.success && (response.status === 404 || response.status === 422)) {
     return new GitPathUnavailableError(parsed.data.error, parsed.data.code);
   }
@@ -122,18 +132,6 @@ const gitStatusInFlight = new Map<string, Promise<GitStatus>>();
 const gitStatusCacheVersions = new Map<string, number>();
 const gitRepoCache = new Map<string, { value: boolean; expiresAt: number }>();
 const gitRepoInFlight = new Map<string, Promise<boolean>>();
-let isGitReadInstanceCurrent = captureRuntimeInstance();
-
-const captureGitReadInstance = (): (() => boolean) => {
-  if (!isGitReadInstanceCurrent()) {
-    gitStatusCache.clear();
-    gitStatusInFlight.clear();
-    gitRepoCache.clear();
-    gitRepoInFlight.clear();
-    isGitReadInstanceCurrent = captureRuntimeInstance();
-  }
-  return isGitReadInstanceCurrent;
-};
 const NETWORK_OPERATION_TRACKING_MAX_ENTRIES = 256;
 const NETWORK_OPERATION_ACTIVE_RETENTION_MS = 15 * 60 * 1000;
 const NETWORK_OPERATION_TERMINAL_RETENTION_MS = 60 * 60 * 1000;
@@ -224,7 +222,7 @@ const isSafeDisplayEndpoint = (value: string): boolean => {
     return (url.protocol === 'https:' || url.protocol === 'ssh:')
       && !url.username && !url.password && !url.search && !url.hash
       && Boolean(url.hostname && url.pathname && url.pathname !== '/')
-      && !/[\0-\x20\x7f\\]/.test(pathname)
+      && /^[\x20-\x5b\x5d-\x7e\u0080-\uffff]*$/.test(pathname)
       && pathname.split('/').slice(1).every((part) => part && part !== '.' && part !== '..');
   } catch {
     return false;
@@ -375,6 +373,7 @@ const operationErrorCodeSchema = z.enum([
     'STALE_BINDING',
     'STALE_CONFIG',
     'REMOTE_CHANGED',
+    'REMOTE_URL_USERINFO',
     'AUTHENTICATION_REQUIRED',
     'DESTINATION_SELECTION_REQUIRED',
     'CONTRIBUTOR_MANAGED_TRANSPORT_REQUIRED',
@@ -387,6 +386,8 @@ const operationErrorCodeSchema = z.enum([
     'RUNTIME_UNSUPPORTED',
     'GIT_LFS_CLIENT_MISSING',
     'CHECKOUT_TOO_LARGE',
+    'PATH_LENGTH_LIMIT',
+    'BRANCH_NAME_CONFLICT', 'SUBMODULE_SOURCE_LOCAL', 'LFS_SOURCE_LOCAL',
     'UNKNOWN',
   ]);
 const operationErrorSchema = <const Code extends readonly [string, ...string[]]>(codes: Code) => z.object({
@@ -787,7 +788,6 @@ const transportMatches = (
 
 subscribeGitStatusInvalidations((directory) => {
   clearGitStatusCache(getRuntimeKey(), directory);
-  // A mutation can also turn a directory into a repository (Git initialized).
   gitRepoCache.delete(getDirectoryCacheKey(getRuntimeKey(), directory));
 });
 
@@ -795,9 +795,6 @@ const invalidateGitStatusCache = (directory: string): void => {
   notifyGitStatusInvalidated(directory);
 };
 
-// Shared success path for status-affecting mutations. The payload is parsed
-// before invalidating so a failed mutation (non-ok response handled by the
-// caller, or a malformed body) cannot publish a false state change.
 const completeStatusMutation = async <T>(directory: string, response: Response): Promise<T> => {
   // SAFETY: every caller rejects non-ok responses before reaching here, and on
   // success each git route returns the body declared by that route's return
@@ -816,20 +813,19 @@ function buildUrl(
   const query: Record<string, string | number | boolean | undefined> = { ...params };
   if (directory) query.directory = directory;
 
-  // The `directory` query also sends a request about a space's directory to that space's git.
   return getRuntimeUrlResolver().api(path, query);
 }
 
-type ProjectOverviewField = 'repo' | 'status' | 'root' | 'worktrees';
+type ProjectOverviewField = 'repo' | 'root' | 'worktrees';
 
 type ProjectOverviewResponse = {
   directory: string;
   isGitRepository?: boolean;
-  status?: GitStatus | null;
   root?: string | null;
   worktrees?: GitWorktreeInfo[] | null;
   errors?: string[];
   error?: string;
+  code?: string;
 };
 
 type ProjectOverviewWaiter = {
@@ -839,82 +835,48 @@ type ProjectOverviewWaiter = {
 
 type ProjectOverviewBatch = {
   runtimeKey: string;
-  isCurrent: () => boolean;
   field: ProjectOverviewField;
   waiters: Map<string, ProjectOverviewWaiter[]>;
   timer: ReturnType<typeof setTimeout> | null;
 };
 
-// Repository checks, primary roots, worktree lists, and the sidebar's status
-// prefetch are a request per project whose answers are small, so the round
-// trips and headers dominate. Reads of one field admitted within the same short
-// window share one batched request. Each field gets its own batch so a cheap
-// read never waits on an expensive one: a repository check that shared a
-// request with a status read would answer only when the slowest status did.
-// Worktrees live on their own endpoint because that one is refused across the
-// space boundary, like `/api/git/worktrees`.
 const PROJECT_OVERVIEW_BATCH_WINDOW_MS = 15;
 const PROJECT_OVERVIEW_BATCH_MAX_DIRECTORIES = 200;
 
 const projectOverviewEndpoint = (field: ProjectOverviewField): string =>
   field === 'worktrees' ? `${API_BASE}/project-worktrees` : `${API_BASE}/projects`;
 
-// `/api/git/projects` always answers the repository check and computes `status`
-// and `root` only when asked.
 const projectOverviewBody = (field: ProjectOverviewField, directories: string[]): string =>
-  JSON.stringify(field === 'status' || field === 'root' ? { directories, fields: [field] } : { directories });
+  JSON.stringify(field === 'root' ? { directories, fields: [field] } : { directories });
 
-// Batches are keyed by field and routing context. A directory under
-// `/spaces/<id>` is answered by that space's server and a host directory by the
-// host's, and the dispatcher reads the directory from the URL query, never the
-// body, so one request cannot serve a mixed batch. Keying by space id keeps each
-// context in its own batch and `directories[0]` matching every directory the
-// request carries.
 const projectOverviewBatchKey = (field: ProjectOverviewField, directory: string): string =>
   `${field}\0${spaceIdOfDirectory(directory) ?? ''}`;
 
 const pendingProjectOverviews = new Map<string, ProjectOverviewBatch>();
 
-const retireProjectOverviewBatch = (batch: ProjectOverviewBatch): void => {
-  const error = new Error('Runtime instance changed during project repository read');
-  for (const waiters of batch.waiters.values()) {
-    for (const waiter of waiters) waiter.reject(error);
-  }
-};
-
-const flushProjectOverviews = async (batchKey: string, batch: ProjectOverviewBatch): Promise<void> => {
-  if (pendingProjectOverviews.get(batchKey) !== batch) return;
+const flushProjectOverviews = async (batchKey: string): Promise<void> => {
+  const batch = pendingProjectOverviews.get(batchKey);
   pendingProjectOverviews.delete(batchKey);
-  if (batch.timer !== null) clearTimeout(batch.timer);
-  batch.timer = null;
+  if (!batch) return;
 
-  // Deferred reads retain their instance visit through an A-to-B-to-A return.
-  if (!batch.isCurrent()) {
-    retireProjectOverviewBatch(batch);
+  if (batch.runtimeKey !== getRuntimeKey()) {
+    const error = new Error('Runtime changed before project repository batch was sent');
+    for (const waiters of batch.waiters.values()) {
+      for (const waiter of waiters) waiter.reject(error);
+    }
     return;
   }
 
   const directories = [...batch.waiters.keys()];
-  // Capture each directory's status-cache version before the request, so a
-  // mutation that lands while the batch is in flight is not overwritten by the
-  // pre-mutation status the server computed.
-  const statusVersionAtFlush = new Map<string, number>();
-  for (const directory of directories) {
-    statusVersionAtFlush.set(directory, getStatusCacheVersion(batch.runtimeKey, directory));
-  }
 
   const endpoint = projectOverviewEndpoint(batch.field);
   const byDirectory = new Map<string, ProjectOverviewResponse>();
-  // Chunk above the server's per-request cap so every directory is read instead
-  // of the overflow rejecting.
   const chunks: string[][] = [];
   for (let index = 0; index < directories.length; index += PROJECT_OVERVIEW_BATCH_MAX_DIRECTORIES) {
     chunks.push(directories.slice(index, index + PROJECT_OVERVIEW_BATCH_MAX_DIRECTORIES));
   }
   await Promise.all(chunks.map(async (chunk) => {
     try {
-      // The batch is single-context (see projectOverviewBatchKey), so the first
-      // directory's URL context matches every directory in the body.
       const response = await runtimeFetch(buildUrl(endpoint, chunk[0]), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -937,24 +899,11 @@ const flushProjectOverviews = async (batchKey: string, batch: ProjectOverviewBat
     }
   }));
 
-  if (!batch.isCurrent()) {
-    retireProjectOverviewBatch(batch);
-    return;
-  }
-
-  // Warm the caches the per-project reads use, so the store's repository check
-  // and status read that follow a batch are cache hits instead of requests.
   for (const [directory, project] of byDirectory) {
     if (typeof project.isGitRepository === 'boolean') {
       gitRepoCache.set(getDirectoryCacheKey(batch.runtimeKey, directory), {
         value: project.isGitRepository,
         expiresAt: Date.now() + GIT_REPO_CHECK_CACHE_TTL_MS,
-      });
-    }
-    if (project.status && getStatusCacheVersion(batch.runtimeKey, directory) === statusVersionAtFlush.get(directory)) {
-      gitStatusCache.set(getStatusCacheKey(batch.runtimeKey, directory, undefined), {
-        value: project.status,
-        expiresAt: Date.now() + GIT_STATUS_CACHE_TTL_MS,
       });
     }
   }
@@ -965,7 +914,9 @@ const flushProjectOverviews = async (batchKey: string, batch: ProjectOverviewBat
       if (!overview) {
         waiter.reject(new Error('Project repository read missing from batch response'));
       } else if (overview.error) {
-        waiter.reject(new Error(overview.error));
+        waiter.reject(overview.code === GIT_REPOSITORY_UNREADABLE
+          ? new GitRepositoryUnreadableError(overview.error)
+          : new Error(overview.error));
       } else if (overview.errors?.includes(batch.field)) {
         waiter.reject(new Error(`Failed to read project ${batch.field}`));
       } else {
@@ -976,16 +927,15 @@ const flushProjectOverviews = async (batchKey: string, batch: ProjectOverviewBat
 };
 
 const readProjectOverview = (directory: string, field: ProjectOverviewField): Promise<ProjectOverviewResponse> => {
-  const isCurrent = captureGitReadInstance();
   const runtimeKey = getRuntimeKey();
   const batchKey = projectOverviewBatchKey(field, directory);
   const existing = pendingProjectOverviews.get(batchKey);
-  if (existing && !existing.isCurrent()) {
-    void flushProjectOverviews(batchKey, existing);
+  if (existing && existing.runtimeKey !== runtimeKey) {
+    void flushProjectOverviews(batchKey);
   }
   let batch = pendingProjectOverviews.get(batchKey);
   if (!batch) {
-    batch = { runtimeKey, isCurrent, field, waiters: new Map(), timer: null };
+    batch = { runtimeKey, field, waiters: new Map(), timer: null };
     pendingProjectOverviews.set(batchKey, batch);
   }
   const current = batch;
@@ -995,22 +945,13 @@ const readProjectOverview = (directory: string, field: ProjectOverviewField): Pr
     current.waiters.set(directory, waiters);
     if (current.timer === null) {
       current.timer = setTimeout(() => {
-        void flushProjectOverviews(batchKey, current);
+        void flushProjectOverviews(batchKey);
       }, PROJECT_OVERVIEW_BATCH_WINDOW_MS);
     }
   });
 };
 
-/**
- * Read the full status of many project directories in one batched request and
- * keep each answer in the status cache, so the per-project `getGitStatus` reads
- * that follow are cache hits. Meant for a project list populating its badges:
- * a single directory's status keeps its own request in `getGitStatus`, so the
- * repository the user works in never waits on a slower project's status.
- * Failures are left to the per-project reads, which retry them one by one.
- */
 export async function prefetchProjectStatuses(directories: string[]): Promise<void> {
-  captureGitReadInstance();
   const runtimeKey = getRuntimeKey();
   const now = Date.now();
   const pending = directories.filter((directory) => {
@@ -1018,11 +959,10 @@ export async function prefetchProjectStatuses(directories: string[]): Promise<vo
     const cached = gitStatusCache.get(key);
     return !(cached && cached.expiresAt > now) && !gitStatusInFlight.has(key);
   });
-  await Promise.allSettled(pending.map((directory) => readProjectOverview(directory, 'status')));
+  await Promise.allSettled(pending.map((directory) => getGitStatus(directory)));
 }
 
 export async function checkIsGitRepository(directory: string): Promise<boolean> {
-  const isCurrent = captureGitReadInstance();
   const key = getDirectoryCacheKey(getRuntimeKey(), directory);
   const now = Date.now();
   const cached = gitRepoCache.get(key);
@@ -1037,7 +977,6 @@ export async function checkIsGitRepository(directory: string): Promise<boolean> 
 
   const task = (async () => {
     const overview = await readProjectOverview(directory, 'repo');
-    if (!isCurrent()) throw new Error('Runtime instance changed during project repository read');
     const isGitRepository = overview.isGitRepository === true;
     gitRepoCache.set(key, {
       value: isGitRepository,
@@ -1077,21 +1016,15 @@ export async function listGitDirectories(root: string): Promise<string[]> {
   if (!Array.isArray(data?.repositories)) {
     throw new Error('Unexpected git directories response');
   }
-  // The server joins paths with the platform separator; every other git
-  // directory key in the UI is normalized, so match that here or a Windows
-  // repository never equals its own selection or root prefix.
   return data.repositories
     .map((entry) => normalizePath(entry?.path ?? null))
     .filter((path): path is string => path !== null);
 }
 
 export async function getGitStatus(directory: string, options?: { mode?: 'light'; fresh?: boolean }): Promise<GitStatus> {
-  const isCurrent = captureGitReadInstance();
   const mode = options?.mode;
   const runtimeKey = getRuntimeKey();
   if (options?.fresh) {
-    // A forced read must cross the transport cache boundary too. Advancing the
-    // version also prevents an older in-flight response from repopulating it.
     clearGitStatusCache(runtimeKey, directory);
   }
   const key = getStatusCacheKey(runtimeKey, directory, mode);
@@ -1108,17 +1041,22 @@ export async function getGitStatus(directory: string, options?: { mode?: 'light'
 
   const task = (async () => {
     const cacheVersion = getStatusCacheVersion(runtimeKey, directory);
-    // Status keeps its own route: light reads pass `mode`, forced reads bypass
-    // the cache, and one directory never waits on another's status. A project
-    // list warms this cache through `prefetchProjectStatuses` instead.
-    const response = await runtimeFetch(buildUrl(`${API_BASE}/status`, directory, mode ? { mode } : undefined));
-    if (!response.ok) {
-      throw new Error(`Failed to get git status: ${response.statusText}`);
-    }
-    // SAFETY: `/api/git/status` is this app's own route; its body is a GitStatus.
-    const payload = await response.json() as GitStatus;
-    if (!isCurrent()) throw new Error('Runtime instance changed during Git status read');
+    const result = await readGitStatus(directory, mode, async (signal) => {
+      const response = await runtimeFetch(buildUrl(`${API_BASE}/status`, directory, mode ? { mode } : undefined), { signal });
+      if (!response.ok) {
+        const unreadable = gitRepositoryUnreadableBodySchema.safeParse(await response.json().catch(() => null));
+        if (unreadable.success) throw new GitRepositoryUnreadableError(unreadable.data.error);
+        throw new Error(`Failed to get git status: ${response.statusText}`);
+      }
+      // SAFETY: `/api/git/status` is this app's own route; its body is a GitStatus.
+      return await response.json() as GitStatus;
+    });
+    const payload = result.status;
     if (getStatusCacheVersion(runtimeKey, directory) === cacheVersion) {
+      if (result.isGitRepository !== undefined) gitRepoCache.set(getDirectoryCacheKey(runtimeKey, directory), {
+        value: result.isGitRepository,
+        expiresAt: Date.now() + GIT_REPO_CHECK_CACHE_TTL_MS,
+      });
       gitStatusCache.set(key, {
         value: payload,
         expiresAt: Date.now() + GIT_STATUS_CACHE_TTL_MS,
@@ -1142,11 +1080,6 @@ export async function resolveGitPrimaryRoot(directory: string): Promise<{ root: 
   return { root: overview.root ? overview.root : directory };
 }
 
-/**
- * Where `directory` sits inside its repository's checkout: `ai` for `<checkout>/ai`,
- * an empty string at the checkout root. Rejects when the answer is unavailable, so
- * a caller never takes a failed read for "at the root".
- */
 export async function resolveGitRepositoryPrefix(directory: string): Promise<string> {
   const response = await runtimeFetch(buildUrl(`${API_BASE}/toplevel`, directory));
   if (!response.ok) {
@@ -1154,7 +1087,6 @@ export async function resolveGitRepositoryPrefix(directory: string): Promise<str
   }
   // SAFETY: the route answers `{ root, prefix }`; a body that is not that object leaves `prefix` undefined, and anything but a string is rejected below.
   const payload = await response.json().catch(() => ({})) as { prefix?: string | null };
-  // A missing or null prefix is a failed read, not "at the root".
   if (payload.prefix === undefined || payload.prefix === null) {
     throw new Error('The server did not report the repository folder');
   }
@@ -1199,7 +1131,7 @@ export async function getGitCommitSummaries(
 }
 
 export async function getGitDiff(directory: string, options: GetGitDiffOptions): Promise<GitPathDiffResponse> {
-  const { path, staged, contextLines } = options;
+  const { path, staged, contextLines, previousPath } = options;
   if (!path) {
     throw new Error('path is required to fetch git diff');
   }
@@ -1209,6 +1141,7 @@ export async function getGitDiff(directory: string, options: GetGitDiffOptions):
       path,
       staged: staged ? 'true' : undefined,
       context: contextLines,
+      previousPath: previousPath || undefined,
     })
   );
 
@@ -1219,7 +1152,6 @@ export async function getGitDiff(directory: string, options: GetGitDiffOptions):
   return gitPathDiffSchema.parse(await response.json());
 }
 
-// The route's per-request bound; a longer list goes out in several requests.
 const GIT_DIFFS_MAX_PATHS = 1000;
 
 export async function getGitDiffs(directory: string, options: GetGitDiffsOptions): Promise<GitPathDiffBatchEntry[]> {
@@ -1232,7 +1164,7 @@ export async function getGitDiffs(directory: string, options: GetGitDiffsOptions
       body: JSON.stringify({ paths: paths.slice(start, start + GIT_DIFFS_MAX_PATHS), staged: staged === true, context: contextLines }),
     });
     if (!response.ok) {
-      throw new Error(`Failed to get git diffs: ${response.statusText}`);
+      throw await pathDiffResponseError(response, 'Failed to get git diffs');
     }
     for (const entry of gitPathDiffsSchema.parse(await response.json()).diffs) {
       entries.push('diff' in entry
@@ -1247,7 +1179,7 @@ export async function getGitRangeDiff(
   directory: string,
   options: GetGitRangeDiffOptions
 ): Promise<GitDiffResponse> {
-  const { base, head, path, contextLines, includeWorkingTree } = options;
+  const { base, head, path, contextLines, includeWorkingTree, previousPath } = options;
   if (!base || !head) {
     throw new Error('base and head are required to fetch git range diff');
   }
@@ -1259,6 +1191,7 @@ export async function getGitRangeDiff(
       path: path || undefined,
       context: contextLines,
       includeWorkingTree,
+      previousPath: previousPath || undefined,
     })
   );
 
@@ -1320,7 +1253,7 @@ export async function getBranchBase(
 }
 
 export async function getGitFileDiff(directory: string, options: GetGitFileDiffOptions): Promise<GitFileDiffResponse> {
-  const { path, staged } = options;
+  const { path, staged, previousPath } = options;
   if (!path) {
     throw new Error('path is required to fetch git file diff');
   }
@@ -1329,6 +1262,7 @@ export async function getGitFileDiff(directory: string, options: GetGitFileDiffO
     buildUrl(`${API_BASE}/file-diff`, directory, {
       path,
       staged: staged ? 'true' : undefined,
+      previousPath: previousPath || undefined,
     })
   );
 
@@ -1702,21 +1636,35 @@ export async function deleteGitWorktree(directory: string, payload: RemoveGitWor
     body: JSON.stringify(payload ?? {}),
   });
 
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || 'Failed to delete worktree');
-  }
+  if (!response.ok) await throwWorktreeTeardownAwareError(response, 'Failed to delete worktree');
 
   return response.json();
 }
 
+export async function teardownGitWorktree(directory: string, payload: TeardownGitWorktreePayload): Promise<{ success: boolean }> {
+  const response = await runtimeFetch(buildUrl(`${API_BASE}/worktrees/teardown`, directory), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) await throwWorktreeTeardownAwareError(response, 'Failed to tear down worktree');
+  return response.json();
+}
+
+const throwWorktreeTeardownAwareError = async (response: Response, fallback: string): Promise<never> => {
+  const body = z.object({ error: z.string().optional(), code: z.string().optional() }).catch({})
+    .parse(await response.json().catch(() => null));
+  const message = body.error || response.statusText || fallback;
+  throw body.code ? new GitWorktreeRequestError(body.code, message, response.status) : new Error(message);
+};
+
 const worktreeTitleResultSchema = z.object({ title: z.string(), branch: z.string() });
 
-export async function setGitWorktreeTitle(directory: string, title: string): Promise<GitWorktreeTitleResult> {
+export async function setGitWorktreeTitle(directory: string, title: string, by: 'user' | 'agent' = 'user', session?: string): Promise<GitWorktreeTitleResult> {
   const response = await runtimeFetch(buildUrl(`${API_BASE}/worktrees/title`, directory), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title }),
+    body: JSON.stringify({ title, by, session }),
   });
   const body = await response.json().catch(() => null);
   if (!response.ok) {
@@ -1725,6 +1673,24 @@ export async function setGitWorktreeTitle(directory: string, title: string): Pro
   }
   const parsed = worktreeTitleResultSchema.safeParse(body);
   if (!parsed.success) throw new Error('Malformed task title response');
+  return parsed.data;
+}
+
+const worktreePinResultSchema = z.object({ pinned: z.boolean(), branch: z.string() });
+
+export async function setGitWorktreePinned(directory: string, pinned: boolean, list: string | null = null): Promise<GitWorktreePinResult> {
+  const response = await runtimeFetch(buildUrl(`${API_BASE}/worktrees/pin`, directory), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(list ? { pinned, list } : { pinned }),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = z.object({ error: z.string() }).safeParse(body).data?.error;
+    throw new Error(message || 'Failed to pin the task');
+  }
+  const parsed = worktreePinResultSchema.safeParse(body);
+  if (!parsed.success) throw new Error('Malformed pin response');
   return parsed.data;
 }
 
@@ -1750,7 +1716,6 @@ const worktreeArchiveRequest = async <T>(path: string, directory: string, init: 
     const body = z.object({ error: z.string().optional(), code: z.string().optional() }).catch({})
       .parse(await response.json().catch(() => null));
     const message = body.error || response.statusText || fallback;
-    // The server's code tells a kept archive or a partial removal apart.
     throw body.code ? new GitWorktreeRequestError(body.code, message, response.status) : new Error(message);
   }
   return schema.parse(await response.json());
@@ -1915,11 +1880,6 @@ const handleNetworkOperationSnapshot = (
     if (operation.state !== 'planned' && operation.state !== 'running') {
       if (!tracked.value.terminalState) {
         if (shouldInvalidateForTerminalOperation(operation)) {
-          // The operation carries the runtime it was planned under, which is
-          // not necessarily the active one. Clear that runtime's own cache
-          // directly, and announce the mutation only when it belongs to the
-          // active runtime: a stale runtime's completion says nothing about
-          // the state the user is now looking at.
           clearGitStatusCache(tracked.value.runtimeKey, tracked.value.directory);
           if (tracked.value.runtimeKey === getRuntimeKey()) {
             notifyGitStatusInvalidated(tracked.value.directory);
@@ -2165,7 +2125,6 @@ export async function getGitLog(
 
 const changeIdAmendSchema = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/), changeId: z.string().regex(/^I[0-9a-f]{40}$/) });
 
-/** `GitAPI.addChangeIdToHead`: the server amends HEAD, refusing when it moved past `expectedHead`. */
 export async function addChangeIdToHead(directory: string, expectedHead: string): Promise<{ sha: string; changeId: string }> {
   const response = await runtimeFetch(buildUrl(`${API_BASE}/change-id`, directory), {
     method: 'POST',
@@ -2193,17 +2152,35 @@ export async function getCommitFiles(
   return gitCommitFilesSchema.parse(await response.json());
 }
 
+export async function getGitRangeFileVersions(
+  directory: string,
+  options: { base: string; head: string; path: string; previousPath?: string; includeWorkingTree?: boolean },
+): Promise<{ original: string; modified: string }> {
+  const { base, head, path, previousPath, includeWorkingTree } = options;
+  const response = await runtimeFetch(buildUrl(`${API_BASE}/range-file-versions`, directory, {
+    base,
+    head,
+    path,
+    previousPath,
+    includeWorkingTree: includeWorkingTree ? 'true' : undefined,
+  }));
+  if (!response.ok) throw await rangeResponseError(response, 'Failed to read file versions');
+  return gitFileVersionsSchema.parse(await response.json());
+}
+
 export async function getCommitFileDiff(
   directory: string,
   hash: string,
   filePath: string,
-  isBinary: boolean
+  isBinary: boolean,
+  previousPath?: string,
 ): Promise<CommitFileDiffResponse> {
   const response = await runtimeFetch(
     buildUrl(`${API_BASE}/commit-file-diff`, directory, {
       hash,
       path: filePath,
       binary: isBinary ? 'true' : undefined,
+      previousPath,
     })
   );
   if (!response.ok) {

@@ -1,3 +1,4 @@
+import { getUnsupportedAttachmentInputs } from '@/sync/attachment-files';
 
 interface ImageAttachmentCandidate {
     name: string;
@@ -145,20 +146,6 @@ export const assignImageAttachmentFilenames = (
     });
 };
 
-/** An editor anchor must be unique and fit in one bracket citation. */
-export function allocateAttachmentAnchor(filename: string, reserved: readonly string[]): string {
-    const name = sanitizeFilename(filename) || 'attachment';
-    const used = new Set(reserved.map(normalizeFilenameKey));
-    if (!used.has(normalizeFilenameKey(name))) return name;
-    const dot = name.lastIndexOf('.');
-    if (dot > 0) return nextUniqueFilename(name.slice(0, dot), name.slice(dot + 1), used);
-    for (let index = 2; ; index += 1) {
-        const candidate = `${name}-${index}`;
-        if (!used.has(normalizeFilenameKey(candidate))) return candidate;
-    }
-}
-
-/** Next unused `pasted-context-N.txt` name for a large text paste attachment. */
 export const nextPastedContextFilename = (existingFilenames: string[]): string => {
     const used = new Set(existingFilenames.map(normalizeFilenameKey));
 
@@ -172,7 +159,6 @@ export const nextPastedContextFilename = (existingFilenames: string[]): string =
     return `pasted-context-${Date.now()}.txt`;
 };
 
-/** The attachment carries the name its citation uses. */
 export const renameFileForAttachmentCitation = (file: File, filename: string): File => {
     if (file.name === filename) {
         return file;
@@ -188,36 +174,27 @@ export const buildAttachmentCitationText = (filenames: string[]): string => (
     filenames.map((filename) => `[${filename}]`).join(' ')
 );
 
-/**
- * Markdown links to images saved where OpenCode runs, so a model without image
- * input (or its subagent) can open them by path. A plain link: a draft that
- * starts with `!` switches the composer into shell mode, so `![name](path)`
- * cannot lead a message. Windows paths get forward slashes, which every
- * Windows tool accepts and markdown does not read as escapes; a path with
- * spaces or parentheses goes in angle brackets.
- */
-export const buildImagePathCitationText = (images: Array<{ filename: string; path: string }>): string => (
-    images.map(({ filename, path }) => {
-        const target = path.replace(/\\/g, '/');
-        return `[${filename}](${/[\s()]/.test(target) ? `<${target}>` : target})`;
-    }).join(' ')
+export const imageSaveModeForModel = (
+    savePastedImagesAsFiles: boolean,
+    inputModalities: string[] | undefined,
+): 'instead' | 'alongside' | 'attach' => {
+    if (!savePastedImagesAsFiles) return 'attach';
+    if (inputModalities && getUnsupportedAttachmentInputs([{ mimeType: 'image/png' }], inputModalities).length > 0) {
+        return 'instead';
+    }
+    return 'alongside';
+};
+
+export const findLocalFileLinks = (text: string): Array<{ start: number; end: number; name: string; path: string }> => (
+    Array.from(text.matchAll(/\[([^\]\n]+)\]\((<[^>\n]+>|[^)\s]+)\)/g), (match) => {
+        const path = match[2].startsWith('<') ? match[2].slice(1, -1) : match[2];
+        return { start: match.index ?? 0, end: (match.index ?? 0) + match[0].length, name: match[1].trim(), path };
+    }).filter((link) => /^(?:\/|[A-Za-z]:\/)/.test(link.path))
 );
 
-/** Names of the markdown links already in the text, so a new paste picks a free one. */
 export const findImagePathCitationNames = (text: string): string[] => (
     Array.from(text.matchAll(/\[([^\]\n]+)\]\(/g), (match) => match[1])
 );
-
-/** Previously saved images remain atomic, even without a binary attachment. */
-export function findLocalImagePathCitationRanges(text: string): Array<CitationRange & { filename: string }> {
-    if (!text.includes('](')) return [];
-    return Array.from(text.matchAll(/\[([^\]\n]+)\]\((?:<([^>\r\n]+)>|([^()\s]+))\)/g)).flatMap((match) => {
-        const filename = match[1];
-        const path = match[2] ?? match[3];
-        if (!/^(?:\/|[A-Za-z]:\/)/.test(path) || !/\.(?:avif|bmp|gif|hei[cf]|jpe?g|png|svg|tiff?|webp)$/i.test(filename)) return [];
-        return [{ start: match.index, end: match.index + match[0].length, filename }];
-    });
-}
 
 export const findAttachmentCitationRanges = (text: string, filenames: string[]): CitationRange[] => {
     if (!text || !text.includes('[') || filenames.length === 0) {
@@ -239,8 +216,6 @@ export const findAttachmentCitationRanges = (text: string, filenames: string[]):
             break;
         }
 
-        // Markdown links keep their normal link highlighting; attachment citations
-        // are plain bracket references like [desktop.png].
         if (text[end + 1] !== '(') {
             const name = text.slice(start + 1, end).trim();
             if (known.has(normalizeFilenameKey(name))) {

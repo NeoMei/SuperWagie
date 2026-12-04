@@ -5,15 +5,20 @@ let safeSessionStorageInstance: Storage | null = null;
 let deferredSafeStorageInstance: Storage | null = null;
 
 const deferredFlushers = new Set<() => void>();
+
+const keyListings = new WeakMap<Storage, () => string[]>();
 let deferredFlushListenersRegistered = false;
 
-type JsonStorageOptions = {
+type JsonStorageOptions<S = unknown> = {
     reviver?: (key: string, value: unknown) => unknown;
     replacer?: (key: string, value: unknown) => unknown;
+    mergeWithStored?: (pending: StorageValue<S>, stored: string | null) => StorageValue<S>;
 };
 
-export const flushDeferredStorage = (): void => {
-    for (const flush of deferredFlushers) flush();
+const mergedWithStored = <S>(storage: StateStorage, name: string, value: StorageValue<S>, options?: JsonStorageOptions<S>): StorageValue<S> => {
+    if (!options?.mergeWithStored) return value;
+    const stored = storage.getItem(name);
+    return stored instanceof Promise ? value : options.mergeWithStored(value, stored);
 };
 
 const registerDeferredFlusher = (flush: () => void) => {
@@ -21,23 +26,33 @@ const registerDeferredFlusher = (flush: () => void) => {
     if (deferredFlushListenersRegistered || typeof window === 'undefined') return;
 
     deferredFlushListenersRegistered = true;
+    const flushAll = () => {
+        for (const flushDeferredStorage of deferredFlushers) {
+            flushDeferredStorage();
+        }
+    };
+
     try {
-        window.addEventListener('pagehide', flushDeferredStorage, { capture: true });
-        window.addEventListener('beforeunload', flushDeferredStorage, { capture: true });
+        window.addEventListener('pagehide', flushAll, { capture: true });
+        window.addEventListener('beforeunload', flushAll, { capture: true });
         if (typeof document !== 'undefined') {
             document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'hidden') flushDeferredStorage();
+                if (document.visibilityState === 'hidden') flushAll();
             });
-            document.addEventListener('freeze', flushDeferredStorage);
+            document.addEventListener('freeze', flushAll);
         }
     } catch {
         // Restricted environments can reject listeners; timers still flush.
     }
 };
 
+export const flushDeferredStorage = (): void => {
+    for (const flush of deferredFlushers) flush();
+};
+
 const createDeferredJSONStorage = <S>(
     getStorage: () => StateStorage,
-    options?: JsonStorageOptions,
+    options?: JsonStorageOptions<S>,
 ): PersistStorage<S> | undefined => {
     let storage: StateStorage;
     try {
@@ -61,7 +76,7 @@ const createDeferredJSONStorage = <S>(
 
         for (const [name, value] of writes) {
             try {
-                storage.setItem(name, JSON.stringify(value, options?.replacer));
+                storage.setItem(name, JSON.stringify(mergedWithStored(storage, name, value, options), options?.replacer));
             } catch (error) {
                 console.error('Failed to persist deferred storage value', error);
                 if (!pendingWrites.has(name) && !pendingDeletes.has(name)) pendingWrites.set(name, value);
@@ -125,7 +140,7 @@ const createDeferredJSONStorage = <S>(
     };
 };
 
-export const createDeferredSafeJSONStorage = <S>(options?: JsonStorageOptions) => (
+export const createDeferredSafeJSONStorage = <S>(options?: JsonStorageOptions<S>) => (
     createDeferredJSONStorage<S>(() => getSafeStorage(), options)
 );
 
@@ -168,7 +183,7 @@ const createDeferredStorage = (storage: Storage): Storage => {
 
     registerDeferredFlusher(flush);
 
-    return {
+    const deferred = {
         getItem: (key) => {
             if (pendingWrites.has(key)) return pendingWrites.get(key) ?? null;
             if (pendingDeletes.has(key)) return null;
@@ -198,6 +213,8 @@ const createDeferredStorage = (storage: Storage): Storage => {
             return storage.length;
         },
     } as Storage;
+    keyListings.set(deferred, () => listStorageKeys(storage));
+    return deferred;
 };
 
 const getWindowStorage = (key: 'localStorage' | 'sessionStorage'): Storage | null => {
@@ -214,7 +231,7 @@ const getWindowStorage = (key: 'localStorage' | 'sessionStorage'): Storage | nul
 
 const createInMemoryStorage = (): Storage => {
     const store = new Map<string, string>();
-    return {
+    const memory = {
         getItem: (key: string) => store.get(key) ?? null,
         setItem: (key: string, value: string) => {
             store.set(key, value);
@@ -230,6 +247,20 @@ const createInMemoryStorage = (): Storage => {
             return store.size;
         },
     } as Storage;
+    keyListings.set(memory, () => Array.from(store.keys()));
+    return memory;
+};
+
+
+export const listStorageKeys = (storage: Storage): string[] => {
+    const listing = keyListings.get(storage);
+    if (listing) return listing();
+    const keys: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index);
+        if (key !== null) keys.push(key);
+    }
+    return keys;
 };
 
 const createSafeStorageAdapter = (baseStorage: Storage): Storage => {
@@ -255,7 +286,6 @@ const createSafeStorageAdapter = (baseStorage: Storage): Storage => {
             deletedKeys.delete(key);
             return;
         } catch {
-            // Hide an older durable value even when quota or storage policy blocks replacement.
             try {
                 baseStorage.removeItem(key);
             } catch {
@@ -312,7 +342,7 @@ const createSafeStorageAdapter = (baseStorage: Storage): Storage => {
         return [...keys];
     };
 
-    return {
+    const adapter = {
         getItem: safeGet,
         setItem: safeSet,
         removeItem: safeRemove,
@@ -322,6 +352,8 @@ const createSafeStorageAdapter = (baseStorage: Storage): Storage => {
             return visibleKeys().length;
         },
     } as Storage;
+    keyListings.set(adapter, visibleKeys);
+    return adapter;
 };
 
 const createSafeStorage = (): Storage => {

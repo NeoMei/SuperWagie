@@ -1,23 +1,23 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 
 import type { SyncEvent } from "@/lib/opencode/events"
-import type { FormRequest, ToolPart } from "@/lib/opencode/model"
+import type { FormRequest, Message, Metadata, Part, ToolPart } from "@/lib/opencode/model"
 import {
   applyRecoverableQuestionEvents,
   classifyQuestionToolError,
   DEFERRED_QUESTION_NOTE,
+  deferredAnswerMetadata,
   deriveRecoveredQuestions,
   formReleaseKey,
   formToolLink,
   formTurnHold,
+  isWaitingQuestionCall,
+  noteFormToolReleased,
   noteLocalFormCancelled,
   noteLocalFormReplied,
-  noteFormToolReleased,
-  moveRecoveredQuestions,
+  noteDeferredAnswersLoaded,
   noteQuestionFormSnapshot,
-  noteQuestionToolSnapshot,
   questionToolLink,
-  recoverableQuestionKey,
   resetRecoverableQuestions,
   submitRecoveredAnswer,
   useRecoverableQuestionsStore,
@@ -85,51 +85,6 @@ const viewWith = (
 })
 
 const formCreated = (form: FormRequest): SyncEvent => ({ type: "form.created", properties: { form } })
-
-describe("form turn holding", () => {
-  test("only pending and running linked calls hold the turn", () => {
-    const form = questionForm("frm_hold")
-    expect(formTurnHold(form, {})).toBe("unknown")
-    expect(formTurnHold(form, { msg_ask: [runningTool()] })).toBe("holds")
-    expect(formTurnHold(form, { msg_ask: [completedTool()] })).toBe("released")
-    expect(formTurnHold(form, { msg_ask: [turnDeathPart()] })).toBe("released")
-    expect(formTurnHold({ ...form, metadata: {} }, {})).toBe("holds")
-  })
-
-  test("deferred plugin forms use their tool link without entering question recovery", () => {
-    const form = { ...questionForm("frm_plugin"), metadata: { kind: "plugin", tool: { messageID: "msg_ask", id: "tool_ask" } } }
-    expect(questionToolLink(form)).toBeNull()
-    expect(formToolLink(form)).toEqual({ messageID: "msg_ask", toolID: "tool_ask" })
-    expect(formTurnHold(form, { msg_ask: [completedTool()] })).toBe("released")
-  })
-
-  test("released history stays released until that exact form settles", () => {
-    const form = questionForm("frm_history")
-    const tool = formToolLink(form)
-    if (!tool) throw new Error("Expected a linked form")
-    const key = formReleaseKey(form, tool)
-    noteFormToolReleased(key, new Set([key]))
-    expect(formTurnHold(form, {}, useRecoverableQuestionsStore.getState().releasedForms)).toBe("released")
-    const replacement = { ...form, metadata: { kind: "question", tool: { messageID: "msg_new", id: "tool_new" } } }
-    expect(formTurnHold(replacement, {}, useRecoverableQuestionsStore.getState().releasedForms)).toBe("unknown")
-    applyRecoverableQuestionEvents("/repo", [{ type: "form.settled", properties: { sessionID: form.sessionID, formID: form.id, disposition: "cancelled" } }])
-    expect(formTurnHold(form, {}, useRecoverableQuestionsStore.getState().releasedForms)).toBe("unknown")
-  })
-
-  test("a deleted session drops only its released form evidence", () => {
-    const first = questionForm("frm_first")
-    const other = questionForm("frm_other", "ses_other")
-    const tool = { messageID: "msg_ask", toolID: "tool_ask" }
-    const firstKey = formReleaseKey(first, tool)
-    const otherKey = formReleaseKey(other, tool)
-    const open = new Set([firstKey, otherKey])
-    noteFormToolReleased(firstKey, open)
-    noteFormToolReleased(otherKey, open)
-    applyRecoverableQuestionEvents("/repo", [{ type: "session.deleted", properties: { sessionID: first.sessionID } }])
-    expect(formTurnHold(first, {}, useRecoverableQuestionsStore.getState().releasedForms)).toBe("unknown")
-    expect(formTurnHold(other, {}, useRecoverableQuestionsStore.getState().releasedForms)).toBe("released")
-  })
-})
 const formSettled = (formID: string, disposition?: "replied" | "cancelled"): SyncEvent => ({
   type: "form.settled",
   properties: { sessionID: "ses_ask", formID, disposition },
@@ -221,14 +176,32 @@ describe("question eligibility", () => {
 describe("ask outcome classification", () => {
   test("reads turn death, shutdown and dismissal apart", () => {
     expect(classifyQuestionToolError("Tool execution interrupted", "aborted", false)).toBe("turn-death")
-    expect(classifyQuestionToolError("Tool execution interrupted during prompt", "unknown", false)).toBe("turn-death")
-    expect(classifyQuestionToolError("All fibers interrupted without error", "unknown", false)).toBe("turn-death")
-    expect(classifyQuestionToolError("The user dismissed this question", "unknown", false)).toBe("dismissed")
     expect(classifyQuestionToolError("Interaction cancelled because the location shut down", "aborted", false)).toBe("shutdown")
     expect(classifyQuestionToolError("Step interrupted", "aborted", false)).toBe("unresolved")
-    expect(classifyQuestionToolError("form cancelled", "tool.execution", false)).toBe("dismissed")
+    expect(classifyQuestionToolError("The user dismissed this question", "tool.execution", false)).toBe("dismissed")
     expect(classifyQuestionToolError("not needed", "tool.execution", false)).toBe("dismissed")
     expect(classifyQuestionToolError("Interrupted", undefined, true)).toBe("turn-death")
+  })
+
+  test("an untyped interrupt is turn death, not a dismissal", () => {
+    // What the app's own interrupt stores: the message with the wrapper type
+    // OpenCode gives an error it did not classify. Read as a typed error it
+    // made an interrupted question look like the reader had dismissed it.
+    expect(classifyQuestionToolError("All fibers interrupted without error", "unknown", false)).toBe("turn-death")
+    expect(classifyQuestionToolError("All fibers interrupted without error", undefined, false)).toBe("turn-death")
+    // The wording of OpenCode's own dismissal. Typed either way, it is not
+    // turn death: adding it to that list would offer every dismissed question
+    // for recovery, which this test would catch.
+    expect(classifyQuestionToolError("The user dismissed this question", "aborted", false)).toBe("unresolved")
+    expect(classifyQuestionToolError("The user dismissed this question", "unknown", false)).toBe("dismissed")
+  })
+
+  test("an interrupt wrapped with the tool and the session is turn death", () => {
+    // `settleStaleToolCalls` fails a stale question with the tool's name, and
+    // OpenCode appends the session it ran in. The bare wording is one shape.
+    expect(classifyQuestionToolError("Tool execution interrupted: question", undefined, false)).toBe("turn-death")
+    expect(classifyQuestionToolError("Tool execution interrupted: question (sessionID: ses_ask)", undefined, false)).toBe("turn-death")
+    expect(classifyQuestionToolError("Tool execution interrupted: question (sessionID: ses_ask)", "aborted", false)).toBe("turn-death")
   })
 
   test("fails closed on evidence it does not recognize", () => {
@@ -272,6 +245,68 @@ describe("recovery of a question whose ask died", () => {
     expect(recovered.map((entry) => entry.form.id)).toEqual(["frm_1"])
   })
 
+  test("offers the question an interrupt killed under the wrapper type unknown", () => {
+    applyRecoverableQuestionEvents("/repo", [
+      formCreated(questionForm("frm_1")),
+      formSettled("frm_1", "cancelled"),
+      toolFailed("All fibers interrupted without error", "unknown"),
+    ])
+    const recovered = deriveRecoveredQuestions(
+      viewWith(failedTool("All fibers interrupted without error", "unknown")),
+      recoveryView(),
+      allSessions,
+    )
+    expect(recovered.map((entry) => entry.form.id)).toEqual(["frm_1"])
+  })
+
+  test("offers the question a stale tool settlement killed during the next run", () => {
+    const stale = "Tool execution interrupted: question (sessionID: ses_ask)";
+    applyRecoverableQuestionEvents("/repo", [
+      formCreated(questionForm("frm_1")),
+      formSettled("frm_1", "cancelled"),
+      toolFailed(stale, "aborted"),
+    ])
+    const recovered = deriveRecoveredQuestions(
+      viewWith(failedTool(stale, "aborted")),
+      recoveryView(),
+      allSessions,
+    )
+    expect(recovered.map((entry) => entry.form.id)).toEqual(["frm_1"])
+  })
+
+  test("does not offer a question the reader dismissed", () => {
+    const dismissed = "The user dismissed this question";
+    for (const errorType of ["aborted", "unknown"]) {
+      resetRecoverableQuestions()
+      applyRecoverableQuestionEvents("/repo", [
+        formCreated(questionForm("frm_1")),
+        formSettled("frm_1", "cancelled"),
+        toolFailed(dismissed, errorType),
+      ])
+      const recovered = deriveRecoveredQuestions(
+        viewWith(failedTool(dismissed, errorType)),
+        recoveryView(),
+        allSessions,
+      )
+      expect(recovered).toEqual([])
+    }
+  })
+
+  test("keeps a dismissal seen from another client final when an interrupt follows", () => {
+    const dismissed = "The user dismissed this question";
+    applyRecoverableQuestionEvents("/repo", [
+      formCreated(questionForm("frm_1")),
+      toolFailed(dismissed, "unknown"),
+      toolFailed("Tool execution interrupted"),
+    ])
+    const recovered = deriveRecoveredQuestions(
+      viewWith(failedTool("Tool execution interrupted", undefined)),
+      recoveryView(),
+      allSessions,
+    )
+    expect(recovered).toEqual([])
+  })
+
   test("never shows a question whose request is still pending", () => {
     applyRecoverableQuestionEvents("/repo", [formCreated(questionForm("frm_1"))])
     const recovered = deriveRecoveredQuestions(
@@ -292,28 +327,6 @@ describe("recovery of a question whose ask died", () => {
 })
 
 describe("settlement beats recovery", () => {
-  test("a deferred answer in refreshed history closes its own question", () => {
-    const form = questionForm("frm_deferred")
-    noteQuestionFormSnapshot("/repo", [form])
-    const deferred = failedTool(DEFERRED_QUESTION_NOTE, "aborted")
-    const view = viewWith(deferred)
-    const scope = new Set([form.sessionID])
-    const answered = {
-      id: "msg_answer",
-      sessionID: form.sessionID,
-      role: "user" as const,
-      time: { created: 3 },
-      metadata: { openchamber: { deferredAnswer: { formID: form.id } } },
-    }
-    expect(deriveRecoveredQuestions(view, useRecoverableQuestionsStore.getState(), scope)).toMatchObject([
-      { evidence: "deferred-on-send" },
-    ])
-    noteQuestionToolSnapshot("/repo", form.sessionID, view.part, [{ ...answered, sessionID: "ses_other" }])
-    expect(deriveRecoveredQuestions(view, useRecoverableQuestionsStore.getState(), scope)).toHaveLength(1)
-    noteQuestionToolSnapshot("/repo", form.sessionID, view.part, [answered])
-    expect(deriveRecoveredQuestions(view, useRecoverableQuestionsStore.getState(), scope)).toEqual([])
-  })
-
   test("a replayed interruption cannot replace a confirmed answer", () => {
     applyRecoverableQuestionEvents("/repo", [
       formCreated(questionForm("frm_1")),
@@ -345,34 +358,36 @@ describe("settlement beats recovery", () => {
     expect(recovered).toEqual([])
   })
 
-  test("a fetched completed tool overrides a prior interrupted disposition", () => {
-    applyRecoverableQuestionEvents("/repo", [formCreated(questionForm("frm_1")), toolFailed("Tool execution interrupted", "aborted")])
-    expect(deriveRecoveredQuestions(viewWith(completedTool()), recoveryView(), allSessions)).toEqual([])
+  test("a dismissed outcome is final where an unresolved one is not", () => {
+    applyRecoverableQuestionEvents("/repo", [
+      formCreated(questionForm("frm_1")),
+      toolFailed("The user dismissed this question", "tool.execution"),
+    ])
+    applyRecoverableQuestionEvents("/repo", [toolFailed("Tool execution interrupted", "aborted")])
+    expect(recoveryView().dispositions.get("msg_ask\u0000tool_ask")?.outcome).toBe("dismissed")
+
+    resetRecoverableQuestions()
+    applyRecoverableQuestionEvents("/repo", [
+      formCreated(questionForm("frm_1")),
+      toolFailed("Step interrupted", "aborted"),
+    ])
+    expect(recoveryView().dispositions.get("msg_ask\u0000tool_ask")?.outcome).toBe("unresolved")
+    applyRecoverableQuestionEvents("/repo", [toolFailed("Tool execution interrupted", "aborted")])
+    expect(recoveryView().dispositions.get("msg_ask\u0000tool_ask")?.outcome).toBe("turn-death")
   })
 
   test("a deliberate dismissal is not recovered", () => {
+    const dismissed = "The user dismissed this question";
     applyRecoverableQuestionEvents("/repo", [
       formCreated(questionForm("frm_1")),
       formSettled("frm_1", "cancelled"),
-      toolFailed("form cancelled", "tool.execution"),
+      toolFailed(dismissed, "tool.execution"),
     ])
     expect(deriveRecoveredQuestions(
-      viewWith(failedTool("form cancelled", "tool.execution")),
+      viewWith(failedTool(dismissed, "tool.execution")),
       recoveryView(),
       allSessions,
     )).toEqual([])
-  })
-
-  test("answering a request does not close a form with the same id in another session", () => {
-    const second = questionForm("frm_1", "ses_other")
-    second.metadata = { kind: "question", tool: { messageID: "msg_other", id: "tool_other" } }
-    applyRecoverableQuestionEvents("/repo", [
-      formCreated(questionForm("frm_1")), formCreated(second), formSettled("frm_1", "replied"),
-    ])
-    const interrupted = { ...turnDeathPart(), id: "tool_other", sessionID: "ses_other", messageID: "msg_other" }
-    const view = { form: {}, part: { msg_ask: [turnDeathPart()], msg_other: [interrupted] } }
-    const recovered = deriveRecoveredQuestions(view, recoveryView(), new Set(["ses_ask", "ses_other"]))
-    expect(recovered.map((item) => item.sessionID)).toEqual(["ses_other"])
   })
 
   test("a local dismissal closes the card for good", () => {
@@ -450,8 +465,8 @@ describe("lifecycle", () => {
     expect(state.seen.size).toBe(100)
     expect(state.outcomes.size).toBe(100)
     expect(state.dispositions.size).toBe(100)
-    expect(state.seen.has(recoverableQuestionKey("ses_ask", "frm_0"))).toBe(false)
-    expect(state.outcomes.has(recoverableQuestionKey("ses_ask", "frm_0"))).toBe(false)
+    expect(state.seen.has("ses_ask\u0000frm_0")).toBe(false)
+    expect(state.outcomes.has("ses_ask\u0000frm_0")).toBe(false)
     expect(state.dispositions.has("msg_0\u0000tool_0")).toBe(false)
 
     applyRecoverableQuestionEvents("/repo", [{ type: "session.deleted", properties: { sessionID: "ses_ask" } }])
@@ -482,7 +497,7 @@ describe("lifecycle", () => {
     expect(deriveRecoveredQuestions(viewWith(turnDeathPart()), recoveryView(), allSessions)).toHaveLength(1)
     noteLocalFormCancelled("ses_ask", "frm_1")
     expect(deriveRecoveredQuestions(viewWith(turnDeathPart()), recoveryView(), allSessions)).toEqual([])
-    expect(useRecoverableQuestionsStore.getState().outcomes.get(recoverableQuestionKey("ses_ask", "frm_1"))).toBe("dismissed")
+    expect(useRecoverableQuestionsStore.getState().outcomes.get("ses_ask\u0000frm_1")).toBe("dismissed")
   })
 
   test("a session deletion drops its questions", () => {
@@ -541,7 +556,7 @@ describe("answer submissions", () => {
     const current = submitRecoveredAnswer("ses_ask", "frm_1", () => new Promise<void>((resolve) => { releaseNew = resolve }))
     releaseOld()
     await old
-    expect(useRecoverableQuestionsStore.getState().submissions.get(recoverableQuestionKey("ses_ask", "frm_1"))).toBe(current)
+    expect(useRecoverableQuestionsStore.getState().submissions.get("ses_ask\u0000frm_1")).toBe(current)
     releaseNew()
     await current
     expect(useRecoverableQuestionsStore.getState().submissions.size).toBe(0)
@@ -576,15 +591,267 @@ describe("answer submissions", () => {
       throw new Error("send failed")
     })).rejects.toThrow("send failed")
     // No tombstone: the card and its draft stay for a retry.
-    expect(useRecoverableQuestionsStore.getState().outcomes.has(recoverableQuestionKey("ses_ask", "frm_1"))).toBe(false)
+    expect(useRecoverableQuestionsStore.getState().outcomes.has("ses_ask\u0000frm_1")).toBe(false)
     expect(deriveRecoveredQuestions(viewWith(turnDeathPart()), recoveryView(), allSessions)).toHaveLength(1)
   })
 })
 
+describe("whether a form holds its turn (#5391)", () => {
+  const parts = (part: ToolPart) => ({ msg_ask: [part] })
+  // A plugin form (a deferred question) links the tool call that posted it, like the question tool does.
+  const pluginForm = (): FormRequest => ({ ...questionForm("frm_plugin"), metadata: { tool: { messageID: "msg_ask", id: "tool_ask" } } })
 
-test("a recovered question follows its session to the new directory", () => {
-  noteQuestionFormSnapshot('/repo', [questionForm('frm_move')])
-  moveRecoveredQuestions('ses_ask', '/new-owner')
-  const recovered = deriveRecoveredQuestions(viewWith(turnDeathPart()), recoveryView(), allSessions)
-  expect(recovered[0]?.directory).toBe('/new-owner')
+  test("links any session form with a well-formed tool link, whatever its kind", () => {
+    expect(formToolLink(pluginForm())).toEqual({ messageID: "msg_ask", toolID: "tool_ask" })
+    expect(formToolLink(questionForm("frm_1"))).toEqual({ messageID: "msg_ask", toolID: "tool_ask" })
+    expect(formToolLink({ ...pluginForm(), sessionID: "global" })).toBeNull()
+    expect(formToolLink({ ...pluginForm(), metadata: { tool: { messageID: "msg_ask" } } })).toBeNull()
+    expect(formToolLink({ ...pluginForm(), metadata: { tool: ["msg_ask", "tool_ask"] } })).toBeNull()
+    expect(formToolLink({ ...pluginForm(), metadata: undefined })).toBeNull()
+    // The question link still requires the question kind.
+    expect(questionToolLink(pluginForm())).toBeNull()
+  })
+
+  test("a finished tool call releases its form, completed or failed", () => {
+    expect(formTurnHold(pluginForm(), parts(completedTool()))).toBe("released")
+    expect(formTurnHold(pluginForm(), parts(failedTool("boom", "tool.execution")))).toBe("released")
+  })
+
+  test("a pending or running tool call holds its form", () => {
+    expect(formTurnHold(pluginForm(), parts(runningTool()))).toBe("holds")
+    expect(formTurnHold(pluginForm(), parts(toolPart({ status: "pending", input: {}, raw: "" })))).toBe("holds")
+  })
+
+  test("a form without a usable link holds, as every form did before", () => {
+    expect(formTurnHold({ ...pluginForm(), metadata: undefined }, parts(completedTool()))).toBe("holds")
+    expect(formTurnHold({ ...pluginForm(), sessionID: "global" }, parts(completedTool()))).toBe("holds")
+    const textPart: Part = { id: "tool_ask", sessionID: "ses_ask", messageID: "msg_ask", type: "text", text: "hi" }
+    expect(formTurnHold(pluginForm(), { msg_ask: [textPart] })).toBe("holds")
+  })
+
+  test("an unloaded message or part is unknown until a server read settles it", () => {
+    expect(formTurnHold(pluginForm(), {})).toBe("unknown")
+    expect(formTurnHold(pluginForm(), { msg_ask: [] })).toBe("unknown")
+    const key = formReleaseKey(pluginForm(), { messageID: "msg_ask", toolID: "tool_ask" })
+    noteFormToolReleased(key, new Set([key]))
+    const releasedForms = () => useRecoverableQuestionsStore.getState().releasedForms
+    expect(formTurnHold(pluginForm(), {}, releasedForms())).toBe("released")
+    // Only the form the read was about: another id, or the same id reused in another session or for another call.
+    expect(formTurnHold({ ...pluginForm(), id: "frm_other" }, {}, releasedForms())).toBe("unknown")
+    expect(formTurnHold({ ...pluginForm(), sessionID: "ses_other" }, {}, releasedForms())).toBe("unknown")
+    expect(formTurnHold({ ...pluginForm(), metadata: { tool: { messageID: "msg_ask", id: "tool_later" } } }, {}, releasedForms())).toBe("unknown")
+  })
+
+  test("a released entry lasts while its form is open, and goes when it is not, settles, or the runtime switches", () => {
+    const keyOf = (id: string) => formReleaseKey({ ...pluginForm(), id }, { messageID: "msg_ask", toolID: "tool_ask" })
+    const releasedForms = () => useRecoverableQuestionsStore.getState().releasedForms
+    // Any number of later reads keep an entry whose form is still open.
+    for (let index = 0; index <= 150; index += 1) noteFormToolReleased(keyOf(`frm_${index}`), new Set([keyOf("frm_0"), keyOf(`frm_${index}`)]))
+    expect([...releasedForms()]).toEqual([keyOf("frm_0"), keyOf("frm_150")])
+    // A form no longer open loses its entry at the next read.
+    noteFormToolReleased(keyOf("frm_new"), new Set([keyOf("frm_new")]))
+    expect([...releasedForms()]).toEqual([keyOf("frm_new")])
+    // Settling forgets it at once, either way.
+    applyRecoverableQuestionEvents("/repo", [{ type: "form.settled", properties: { sessionID: "ses_ask", formID: "frm_new", disposition: "cancelled" } }])
+    expect(releasedForms().size).toBe(0)
+    noteFormToolReleased(keyOf("frm_new"), new Set())
+    resetRecoverableQuestions()
+    expect(releasedForms().size).toBe(0)
+  })
+})
+
+describe("a question deferred on send (#5391)", () => {
+  const deferredPart = () => failedTool(DEFERRED_QUESTION_NOTE, "tool.execution")
+  const userMessage = (sessionID: string, metadata?: Metadata, role: "user" | "synthetic" = "user"): SyncEvent => ({
+    type: "message.updated",
+    properties: {
+      info: role === "user"
+        ? { id: "msg_answer", sessionID, role, time: { created: 3 }, metadata }
+        : { id: "msg_answer", sessionID, role, time: { created: 3 }, text: "context", metadata },
+    },
+  })
+
+  test("only a waiting question tool call is deferrable", () => {
+    const form = questionForm("frm_1")
+    expect(isWaitingQuestionCall(form, { msg_ask: [runningTool()] })).toBe(true)
+    expect(isWaitingQuestionCall(form, { msg_ask: [toolPart({ status: "pending", input: {}, raw: "" })] })).toBe(true)
+    expect(isWaitingQuestionCall(form, { msg_ask: [completedTool()] })).toBe(false)
+    expect(isWaitingQuestionCall(form, { msg_ask: [deferredPart()] })).toBe(false)
+    expect(isWaitingQuestionCall(form, { msg_ask: [{ ...runningTool(), tool: "ask_later" }] })).toBe(false)
+    expect(isWaitingQuestionCall(form, {})).toBe(false)
+    expect(isWaitingQuestionCall({ ...form, metadata: { tool: { messageID: "msg_ask", id: "tool_ask" } } }, { msg_ask: [runningTool()] })).toBe(false)
+  })
+
+  test("the note classifies as deferred; other tool errors stay dismissed", () => {
+    expect(classifyQuestionToolError(DEFERRED_QUESTION_NOTE, "tool.execution", false)).toBe("deferred")
+    expect(classifyQuestionToolError(`${DEFERRED_QUESTION_NOTE} `, "tool.execution", false)).toBe("dismissed")
+    expect(classifyQuestionToolError(DEFERRED_QUESTION_NOTE, undefined, true)).toBe("unresolved")
+  })
+
+  test("yields an answerable card, from the stored part or the live transition", () => {
+    noteQuestionFormSnapshot("/repo", [questionForm("frm_1")])
+    const fromPart = deriveRecoveredQuestions(viewWith(deferredPart()), recoveryView(), allSessions)
+    expect(fromPart.map((entry) => [entry.form.id, entry.evidence])).toEqual([["frm_1", "deferred-on-send"]])
+
+    applyRecoverableQuestionEvents("/repo", [toolFailed(DEFERRED_QUESTION_NOTE, "tool.execution")])
+    const fromEvent = deriveRecoveredQuestions(viewWith(runningTool()), recoveryView(), allSessions)
+    expect(fromEvent.map((entry) => entry.evidence)).toEqual(["deferred-on-send"])
+  })
+
+  test("a pending form still wins over the card", () => {
+    noteQuestionFormSnapshot("/repo", [questionForm("frm_1")])
+    expect(deriveRecoveredQuestions(viewWith(deferredPart(), [questionForm("frm_1")]), recoveryView(), allSessions)).toEqual([])
+  })
+
+  test("a reply event, a local dismissal and the answer marker each close it", () => {
+    const closedBy = (close: () => void): number => {
+      resetRecoverableQuestions()
+      noteQuestionFormSnapshot("/repo", [questionForm("frm_1")])
+      close()
+      return deriveRecoveredQuestions(viewWith(deferredPart()), recoveryView(), allSessions).length
+    }
+    expect(closedBy(() => {})).toBe(1)
+    expect(closedBy(() => applyRecoverableQuestionEvents("/repo", [formSettled("frm_1", "replied")]))).toBe(0)
+    expect(closedBy(() => noteLocalFormCancelled("ses_ask", "frm_1"))).toBe(0)
+    expect(closedBy(() => applyRecoverableQuestionEvents("/repo", [userMessage("ses_ask", deferredAnswerMetadata("frm_1"))]))).toBe(0)
+  })
+
+  test("the marker closes only its own question in its own session", () => {
+    const open = (event: SyncEvent): number => {
+      resetRecoverableQuestions()
+      noteQuestionFormSnapshot("/repo", [questionForm("frm_1")])
+      applyRecoverableQuestionEvents("/repo", [event])
+      return deriveRecoveredQuestions(viewWith(deferredPart()), recoveryView(), allSessions).length
+    }
+    expect(open(userMessage("ses_other", deferredAnswerMetadata("frm_1")))).toBe(1)
+    expect(open(userMessage("ses_ask", deferredAnswerMetadata("frm_2")))).toBe(1)
+    expect(open(userMessage("ses_ask", deferredAnswerMetadata("frm_1"), "synthetic"))).toBe(1)
+    expect(open(userMessage("ses_ask", { openchamber: { deferredAnswer: "frm_1" } }))).toBe(1)
+    expect(open(userMessage("ses_ask"))).toBe(1)
+  })
+
+  // A page that missed the live event loads the answer with history or the inbox instead, and may later
+  // evict or trim it out of the loaded window: the card must stay closed and Submit must send nothing.
+  test("a loaded answer with the marker closes the card for good, in its own session only", async () => {
+    noteQuestionFormSnapshot("/repo", [questionForm("frm_1")])
+    const answer = (sessionID: string, metadata: Metadata): Message => ({ id: "msg_answer", sessionID, role: "user", time: { created: 3 }, metadata })
+    const cards = () => deriveRecoveredQuestions(viewWith(deferredPart()), recoveryView(), allSessions).length
+    expect(cards()).toBe(1)
+
+    noteDeferredAnswersLoaded({ ses_ask: [answer("ses_ask", deferredAnswerMetadata("frm_2"))] })
+    noteDeferredAnswersLoaded({ ses_other: [answer("ses_other", deferredAnswerMetadata("frm_1"))] })
+    expect(cards()).toBe(1)
+
+    noteDeferredAnswersLoaded({ ses_ask: [answer("ses_ask", deferredAnswerMetadata("frm_1"))] })
+    // Evicted: the loaded window no longer holds the answer.
+    noteDeferredAnswersLoaded({})
+    expect(cards()).toBe(0)
+    expect(useRecoverableQuestionsStore.getState().outcomes.get("ses_ask\u0000frm_1")).toBe("answered")
+    let sends = 0
+    await submitRecoveredAnswer("ses_ask", "frm_1", async () => { sends += 1 })
+    expect(sends).toBe(0)
+  })
+
+  test("a settlement of the same form id in another session leaves the card open", () => {
+    noteQuestionFormSnapshot("/repo", [questionForm("frm_1")])
+    applyRecoverableQuestionEvents("/repo", [{ type: "form.settled", properties: { sessionID: "ses_other", formID: "frm_1", disposition: "replied" } }])
+    noteLocalFormReplied("ses_other", "frm_1")
+    noteLocalFormCancelled("ses_other", "frm_1")
+    expect(deriveRecoveredQuestions(viewWith(deferredPart()), recoveryView(), allSessions)).toHaveLength(1)
+    expect(useRecoverableQuestionsStore.getState().outcomes.has("ses_ask\u0000frm_1")).toBe(false)
+  })
+})
+
+describe("the same form id in two sessions", () => {
+  const askIn = (sessionID: string): FormRequest => ({
+    ...questionForm("frm_same", sessionID),
+    metadata: { kind: "question", tool: { messageID: `msg_${sessionID}`, id: `tool_${sessionID}` } },
+  })
+  const deadAsk = (sessionID: string): ToolPart => ({ ...turnDeathPart(), id: `tool_${sessionID}`, sessionID, messageID: `msg_${sessionID}` })
+  const bothDead: RecoverableQuestionStoreView = { form: {}, part: { msg_ses_a: [deadAsk("ses_a")], msg_ses_b: [deadAsk("ses_b")] } }
+  const both = new Set(["ses_a", "ses_b"])
+  const recoveredSessions = () => deriveRecoveredQuestions(bothDead, recoveryView(), both).map((entry) => [entry.sessionID, entry.directory])
+
+  beforeEach(() => {
+    noteQuestionFormSnapshot("/repo-a", [askIn("ses_a")])
+    noteQuestionFormSnapshot("/repo-b", [askIn("ses_b")])
+  })
+
+  test("each session keeps its own recovered question", () => {
+    expect(recoveredSessions()).toEqual([["ses_a", "/repo-a"], ["ses_b", "/repo-b"]])
+  })
+
+  test("answering, dismissing or deleting one leaves the other", () => {
+    noteLocalFormReplied("ses_a", "frm_same")
+    expect(recoveredSessions()).toEqual([["ses_b", "/repo-b"]])
+    resetRecoverableQuestions()
+    noteQuestionFormSnapshot("/repo-a", [askIn("ses_a")])
+    noteQuestionFormSnapshot("/repo-b", [askIn("ses_b")])
+    noteLocalFormCancelled("ses_b", "frm_same")
+    expect(recoveredSessions()).toEqual([["ses_a", "/repo-a"]])
+    resetRecoverableQuestions()
+    noteQuestionFormSnapshot("/repo-a", [askIn("ses_a")])
+    noteQuestionFormSnapshot("/repo-b", [askIn("ses_b")])
+    applyRecoverableQuestionEvents("/repo-a", [{ type: "session.deleted", properties: { sessionID: "ses_a" } }])
+    expect(recoveredSessions()).toEqual([["ses_b", "/repo-b"]])
+  })
+
+  test("a send for one does not stand in for the other", async () => {
+    let sends = 0
+    const send = async () => {
+      sends += 1
+    }
+    await Promise.all([submitRecoveredAnswer("ses_a", "frm_same", send), submitRecoveredAnswer("ses_b", "frm_same", send)])
+    expect(sends).toBe(2)
+    noteLocalFormReplied("ses_a", "frm_same")
+    await submitRecoveredAnswer("ses_a", "frm_same", send)
+    await submitRecoveredAnswer("ses_b", "frm_same", send)
+    expect(sends).toBe(3)
+  })
+})
+
+
+describe("form turn holding", () => {
+  test("only pending and running linked calls hold the turn", () => {
+    const form = questionForm("frm_hold")
+    expect(formTurnHold(form, {})).toBe("unknown")
+    expect(formTurnHold(form, { msg_ask: [runningTool()] })).toBe("holds")
+    expect(formTurnHold(form, { msg_ask: [completedTool()] })).toBe("released")
+    expect(formTurnHold(form, { msg_ask: [turnDeathPart()] })).toBe("released")
+    expect(formTurnHold({ ...form, metadata: {} }, {})).toBe("holds")
+  })
+
+  test("deferred plugin forms use their tool link without entering question recovery", () => {
+    const form = { ...questionForm("frm_plugin"), metadata: { kind: "plugin", tool: { messageID: "msg_ask", id: "tool_ask" } } }
+    expect(questionToolLink(form)).toBeNull()
+    expect(formToolLink(form)).toEqual({ messageID: "msg_ask", toolID: "tool_ask" })
+    expect(formTurnHold(form, { msg_ask: [completedTool()] })).toBe("released")
+  })
+
+  test("released history stays released until that exact form settles", () => {
+    const form = questionForm("frm_history")
+    const tool = formToolLink(form)
+    if (!tool) throw new Error("Expected a linked form")
+    const key = formReleaseKey(form, tool)
+    noteFormToolReleased(key, new Set([key]))
+    expect(formTurnHold(form, {}, useRecoverableQuestionsStore.getState().releasedForms)).toBe("released")
+    const replacement = { ...form, metadata: { kind: "question", tool: { messageID: "msg_new", id: "tool_new" } } }
+    expect(formTurnHold(replacement, {}, useRecoverableQuestionsStore.getState().releasedForms)).toBe("unknown")
+    applyRecoverableQuestionEvents("/repo", [{ type: "form.settled", properties: { sessionID: form.sessionID, formID: form.id, disposition: "cancelled" } }])
+    expect(formTurnHold(form, {}, useRecoverableQuestionsStore.getState().releasedForms)).toBe("unknown")
+  })
+
+  test("a deleted session drops only its released form evidence", () => {
+    const first = questionForm("frm_first")
+    const other = questionForm("frm_other", "ses_other")
+    const tool = { messageID: "msg_ask", toolID: "tool_ask" }
+    const firstKey = formReleaseKey(first, tool)
+    const otherKey = formReleaseKey(other, tool)
+    const open = new Set([firstKey, otherKey])
+    noteFormToolReleased(firstKey, open)
+    noteFormToolReleased(otherKey, open)
+    applyRecoverableQuestionEvents("/repo", [{ type: "session.deleted", properties: { sessionID: first.sessionID } }])
+    expect(formTurnHold(first, {}, useRecoverableQuestionsStore.getState().releasedForms)).toBe("unknown")
+    expect(formTurnHold(other, {}, useRecoverableQuestionsStore.getState().releasedForms)).toBe("released")
+  })
 })

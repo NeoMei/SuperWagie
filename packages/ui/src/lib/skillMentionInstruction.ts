@@ -1,8 +1,3 @@
-/**
- * Names skills in an instruction for the model. The fallback for skills that
- * cannot be attached to the prompt: the command route and names OpenCode
- * does not list.
- */
 export const buildSkillMentionInstruction = (skillNames: readonly string[]): string | null => {
   if (skillNames.length === 0) return null
   const formatted = skillNames.map((name) => `$${name}`).join(", ")

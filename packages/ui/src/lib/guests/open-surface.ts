@@ -4,7 +4,6 @@ import { isPluginContextPanelMode, type ContextPanelMode } from '@/lib/surfaces/
 import { openMobileWorkspace, type MobileWorkspaceRequest } from '@/lib/mobileWorkspaceTabs';
 import { isCapacitorApp } from '@/lib/platform';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
-
 import { productHelpPanelKey } from '@/lib/surfaces/panel-key';
 import { shownContextModes } from '@/lib/workspace/zones';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';

@@ -1,23 +1,26 @@
 import type { Session } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
-import { checkoutHoldsDirectory } from './worktreePaths';
+import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
+
+export const isWorktreeTeardownFailure = (error: Error): boolean => (
+  'code' in error && error.code === 'WORKTREE_TEARDOWN_FAILED'
+);
+
+export const deleteWithoutTeardownToast = (
+  error: Error,
+  label: string,
+  retryWithoutTeardown: () => void,
+): { action: { label: string; onClick: () => void }; duration: number } | undefined => (
+  isWorktreeTeardownFailure(error) ? { action: { label, onClick: retryWithoutTeardown }, duration: Infinity } : undefined
+);
 
 export type SessionArchiveResult = {
   archivedIds: string[];
   failedIds: string[];
 };
 
-/**
- * Archives a worktree's sessions, then removes (or archives) the worktree. The sessions go
- * first because OpenCode can change a session only while its directory exists:
- * archived after the removal, each one would have to move to the project's
- * main folder first and carry a "moved" note in its transcript. A removal that
- * fails or throws restores the sessions it archived, so no archived session
- * stays attached to a worktree still on disk; a throw is passed on after that.
- */
 export async function archiveSessionsThenRemoveWorktree(options: {
   sessionIds: string[];
-  /** Gets the sessions it archived: an archive of the worktree records them. */
   removeWorktree: (archivedIds: string[]) => Promise<boolean>;
   archiveSessions: (sessionIds: string[]) => Promise<SessionArchiveResult>;
   restoreSessions: (sessionIds: string[]) => Promise<{ failedIds: string[] }>;
@@ -46,111 +49,95 @@ export async function archiveSessionsThenRemoveWorktree(options: {
   return { removed, archive: { archivedIds: [], failedIds: [] } };
 }
 
-export type WorktreeKeepStop = 'busy' | 'unknown' | 'added' | 'unconfirmed' | 'switched' | 'destination' | 'source' | 'moveFailed' | 'removeFailed';
+export type WorktreeKeepStop = 'busy' | 'unknown' | 'added' | 'unconfirmed' | 'switched';
 
-/** Earlier completed groups remain in their projects when a later step stops. */
+const STOP_MESSAGES = {
+  busy: 'A session in the worktree is still running',
+  unknown: 'Could not read whether a session in the worktree is running',
+  added: 'A session started in the worktree while the others moved',
+  unconfirmed: 'The server had not applied a session move in time',
+  switched: 'The server changed before the worktree was removed',
+} satisfies Record<WorktreeKeepStop, string>;
+
 export class WorktreeKeepStoppedError extends Error {
-  constructor(readonly reason: WorktreeKeepStop, readonly movedIds: readonly string[] = [], options?: ErrorOptions) {
-    super(`Worktree retention stopped: ${reason}`, options);
+  readonly reason: WorktreeKeepStop;
+
+  constructor(reason: WorktreeKeepStop) {
+    super(STOP_MESSAGES[reason]);
     this.name = 'WorktreeKeepStoppedError';
+    this.reason = reason;
   }
 }
 
 export type SessionTreeInFolder = {
   root: Session;
-  /** Children move before parents. */
   descendants: Session[];
   sourceDirectory: string;
 };
 
 export const groupSessionTreesByFolder = (sessions: readonly Session[]): SessionTreeInFolder[] => {
   const byFolder = new Map<string, Session[]>();
-  const ids = new Set<string>();
   for (const session of sessions) {
     const folder = normalizePath(session.directory);
-    if (!folder || ids.has(session.id)) throw new WorktreeKeepStoppedError('source');
-    ids.add(session.id);
-    const members = byFolder.get(folder) ?? [];
-    members.push(session);
-    byFolder.set(folder, members);
+    if (!folder) continue;
+    const members = byFolder.get(folder);
+    if (members) members.push(session);
+    else byFolder.set(folder, [session]);
   }
   return [...byFolder.entries()].flatMap(([sourceDirectory, members]) => {
-    const membersById = new Map(members.map((session) => [session.id, session]));
-    const visited = new Set<string>();
-    const descendantsOf = (id: string): Session[] => members
-      .filter((session) => session.parentID === id)
-      .flatMap((child) => {
-        if (visited.has(child.id)) throw new WorktreeKeepStoppedError('source');
-        visited.add(child.id);
-        return [...descendantsOf(child.id), child];
-      });
-    const trees = members.filter((session) => !session.parentID || !membersById.has(session.parentID)).map((root) => {
-      visited.add(root.id);
-      return { root, descendants: descendantsOf(root.id), sourceDirectory };
-    });
-    if (visited.size !== members.length) throw new WorktreeKeepStoppedError('source');
-    return trees;
+    const ids = new Set(members.map((session) => session.id));
+    const childrenById = new Map<string, Session[]>();
+    for (const session of members) {
+      if (!session.parentID || !ids.has(session.parentID)) continue;
+      const siblings = childrenById.get(session.parentID);
+      if (siblings) siblings.push(session);
+      else childrenById.set(session.parentID, [session]);
+    }
+    const descendantsOf = (id: string): Session[] => (childrenById.get(id) ?? [])
+      .flatMap((child) => [child, ...descendantsOf(child.id)]);
+    return members
+      .filter((session) => !session.parentID || !ids.has(session.parentID))
+      .map((root) => ({ root, descendants: descendantsOf(root.id).reverse(), sourceDirectory }));
   });
 };
 
-/** All reads are complete authoritative snapshots. A failed read preserves the checkout. */
 export async function moveSessionsThenRemoveWorktree(options: {
   worktreePath: string;
-  readSessions: () => Promise<readonly Session[]>;
+  readSessions: () => readonly Session[];
   readActivity: (sessions: readonly Session[]) => Promise<'active' | 'idle' | 'unknown'>;
   resolveDestination: (directory: string) => Promise<string>;
   moveTree: (tree: SessionTreeInFolder & { projectDirectory: string }) => Promise<void>;
   confirmMoves: (moves: readonly (SessionTreeInFolder & { projectDirectory: string })[]) => Promise<boolean>;
-  /** Rechecks actual source/target paths immediately before removal. */
-  validatePaths: () => Promise<void>;
   removeWorktree: () => Promise<boolean>;
   isCurrent: () => boolean;
-}): Promise<{ removed: boolean; movedIds: readonly string[] }> {
-  const movedIds: string[] = [];
-  let removing = false;
+}): Promise<{ removed: boolean }> {
   const assertCurrent = () => {
     if (!options.isCurrent()) throw new WorktreeKeepStoppedError('switched');
   };
-  const assertIdle = async (sessions: readonly Session[]) => {
-    assertCurrent();
-    if (sessions.length === 0) return;
+  const sessions = options.readSessions();
+  if (sessions.length > 0) {
     const activity = await options.readActivity(sessions);
     assertCurrent();
-    if (activity !== 'idle') throw new WorktreeKeepStoppedError(activity === 'active' ? 'busy' : 'unknown');
-  };
-  try {
-    assertCurrent();
-    const sessions = await options.readSessions();
-    await assertIdle(sessions);
-    const moves: Array<SessionTreeInFolder & { projectDirectory: string }> = [];
-    for (const tree of groupSessionTreesByFolder(sessions)) {
-      assertCurrent();
-      const projectDirectory = await options.resolveDestination(tree.sourceDirectory);
-      assertCurrent();
-      if (checkoutHoldsDirectory(normalizePath(options.worktreePath) ?? options.worktreePath, normalizePath(projectDirectory) ?? projectDirectory)) {
-        throw new WorktreeKeepStoppedError('destination');
-      }
-      moves.push({ ...tree, projectDirectory });
-    }
-    for (const [index, move] of moves.entries()) {
-      await assertIdle(moves.slice(index).flatMap((tree) => [tree.root, ...tree.descendants]));
-      await options.moveTree(move);
-      assertCurrent();
-      if (!await options.confirmMoves([move])) throw new WorktreeKeepStoppedError('unconfirmed');
-      assertCurrent();
-      movedIds.push(...move.descendants.map((session) => session.id), move.root.id);
-    }
-    if (moves.length > 0 && !await options.confirmMoves(moves)) throw new WorktreeKeepStoppedError('unconfirmed');
-    assertCurrent();
-    // Even an old ID still reported at the source means native application is incomplete.
-    if ((await options.readSessions()).length > 0) throw new WorktreeKeepStoppedError('added');
-    assertCurrent();
-    await options.validatePaths();
-    assertCurrent();
-    removing = true;
-    return { removed: await options.removeWorktree(), movedIds };
-  } catch (error) {
-    const reason = !options.isCurrent() ? 'switched' : error instanceof WorktreeKeepStoppedError ? error.reason : removing ? 'removeFailed' : 'moveFailed';
-    throw new WorktreeKeepStoppedError(reason, movedIds, { cause: error });
+    if (activity === 'unknown') throw new WorktreeKeepStoppedError('unknown');
+    if (activity === 'active') throw new WorktreeKeepStoppedError('busy');
   }
+  if (sessions.some((session) => !normalizePath(session.directory))) throw new Error('A session in the worktree has no folder');
+  const worktreePath = normalizePath(options.worktreePath) ?? options.worktreePath;
+  const moves = await Promise.all(groupSessionTreesByFolder(sessions).map(async (tree) => ({
+    ...tree,
+    projectDirectory: await options.resolveDestination(tree.sourceDirectory),
+  })));
+  const doomed = moves.find((move) => checkoutHoldsDirectory(worktreePath, normalizePath(move.projectDirectory) ?? move.projectDirectory));
+  if (doomed) throw new Error(`The project folder ${doomed.projectDirectory} is inside the worktree`);
+  for (const move of moves) {
+    assertCurrent();
+    await options.moveTree(move);
+  }
+  // external: https://github.com/anomalyco/opencode/blob/v2.3.0/packages/core/src/session/move.ts OpenCode queues moves before applying them in the source folder's runner.
+  const confirmed = moves.length === 0 || await options.confirmMoves(moves);
+  assertCurrent();
+  if (!confirmed) throw new WorktreeKeepStoppedError('unconfirmed');
+  const movedIds = new Set(sessions.map((session) => session.id));
+  if (options.readSessions().some((session) => !movedIds.has(session.id))) throw new WorktreeKeepStoppedError('added');
+  return { removed: await options.removeWorktree() };
 }

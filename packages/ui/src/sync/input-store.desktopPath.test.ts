@@ -1,10 +1,12 @@
-import { afterAll, expect, mock, test } from 'bun:test';
+import { afterAll, expect, mock, spyOn, test } from 'bun:test';
 import { strToU8, zipSync } from 'fflate';
-import { z } from 'zod';
 import { attachmentBasename, attachmentWireName } from '@/lib/attachmentIdentity';
+import { z } from 'zod';
+
+let decodeHeic = async (): Promise<Blob> => new Blob(['jpeg-data'], { type: 'image/jpeg' });
 
 mock.module('heic2any', () => ({
-  default: async () => new Blob(['jpeg-data'], { type: 'image/jpeg' }),
+  default: async () => decodeHeic(),
 }));
 
 /**
@@ -22,11 +24,8 @@ class ImmediateFileReader {
   onerror: (() => void) | null = null;
   onabort: (() => void) | null = null;
   error: DOMException | null = null;
-  readAsDataURL(file: File) {
-    void file.arrayBuffer().then((bytes) => {
-      this.result = `data:${file.type};base64,${Buffer.from(bytes).toString("base64")}`;
-      this.onload?.();
-    });
+  readAsDataURL() {
+    queueMicrotask(() => { this.onload?.(); });
   }
 }
 
@@ -38,7 +37,9 @@ Object.defineProperty(globalThis, 'window', {
   configurable: true,
   writable: true,
   value: Object.assign(new EventTarget(), {
-    location: { origin, href: `${origin}/` },
+    // The OpenCode client the store imports subscribes to runtime switches.
+    addEventListener: () => {},
+    removeEventListener: () => {},
     __OPENCHAMBER_ELECTRON__: { runtime: 'electron' },
     __OPENCHAMBER_LOCAL_ORIGIN__: origin,
     __OPENCHAMBER_API_BASE_URL__: origin,
@@ -69,8 +70,83 @@ test('a desktop-dropped file carries its on-disk path while the chip label stays
   const [file] = useInputStore.getState().attachedFiles;
   expect(file?.filename).toBe('report.txt');
   expect(file?.agentPath).toBe('/Users/me/Documents/report.txt');
-  expect(file?.dataUrl).toBe('data:text/plain;base64,aGVsbG8=');
 });
+
+for (const [label, name, bytes] of [
+  ['over the inline limit', 'dump.log', 15 * 1024 * 1024],
+  ['over the OpenCode attachment limit', 'book.pdf', 25 * 1024 * 1024],
+] as const) {
+  test(`a desktop file ${label} goes as a note naming its path, never as its bytes`, async () => {
+    const { useInputStore } = await import('./input-store');
+    const store = useInputStore.getState();
+    store.clearAttachedFiles();
+
+    expect(await store.addAttachedFile(new File([new Uint8Array(bytes)], name))).toBe(true);
+
+    const [file] = useInputStore.getState().attachedFiles;
+    expect(file?.filename).toBe(name);
+    expect(file?.size).toBe(bytes);
+    expect(file?.agentPath).toBe(`/Users/me/Documents/${name}`);
+    expect(file?.dataUrl.startsWith('data:text/plain;')).toBe(true);
+    expect(await file?.file?.text()).toContain(`/Users/me/Documents/${name}`);
+  });
+}
+
+test('a desktop reference survives prompt history and stops an @-mention of its path', async () => {
+  const { useInputStore } = await import('./input-store');
+  const { createInputHistorySubmission } = await import('@/stores/useInputHistoryStore');
+  const { mapInputHistoryEntriesToValues } = await import('@/components/chat/inputHistory');
+  const { isMentionAlreadyAttached } = await import('@/components/chat/composer/attachments/inlineMentionAttachments');
+  const store = useInputStore.getState();
+  store.clearAttachedFiles();
+  await store.addAttachedFile(new File([new Uint8Array(15 * 1024 * 1024)], 'dump.log'));
+  const attachments = useInputStore.getState().attachedFiles;
+
+  const entry = { ...createInputHistorySubmission('text', attachments), submittedAt: 1 };
+  const [restored] = mapInputHistoryEntriesToValues([entry])[0].attachments;
+
+  expect(restored?.dataUrl).toBe(attachments[0]?.dataUrl);
+  expect(attachmentWireName(restored)).toBe('/Users/me/Documents/dump.log');
+  const mention = { serverPath: '/Users/me/Documents/dump.log', filename: 'dump.log' };
+  expect(isMentionAlreadyAttached(mention, attachments)).toBe(true);
+  expect(isMentionAlreadyAttached(mention, [restored])).toBe(true);
+});
+
+test('a desktop file of a type the prompt cannot carry goes as a note naming its path', async () => {
+  const { useInputStore } = await import('./input-store');
+  const store = useInputStore.getState();
+  store.clearAttachedFiles();
+
+  const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]);
+  expect(await store.addAttachedFile(new File([zip], 'book.epub'))).toBe(true);
+
+  const [file] = useInputStore.getState().attachedFiles;
+  expect(file?.agentPath).toBe('/Users/me/Documents/book.epub');
+  expect(await file?.file?.text()).toContain('/Users/me/Documents/book.epub');
+});
+
+test('a desktop reference is dropped when the draft is cleared while it is prepared', async () => {
+  const { useInputStore } = await import('./input-store');
+  const store = useInputStore.getState();
+  store.clearAttachedFiles();
+
+  const adding = store.addAttachedFile(new File([new Uint8Array(15 * 1024 * 1024)], 'dump.log'));
+  store.clearAttachedFiles();
+
+  expect(await adding).toBe(false);
+  expect(useInputStore.getState().attachedFiles).toEqual([]);
+});
+
+for (const name of ['capture.har', 'analysis.ipynb']) {
+  test(`a large ${name} is refused: a path would hand over what intake removes`, async () => {
+    const { useInputStore } = await import('./input-store');
+    const store = useInputStore.getState();
+    store.clearAttachedFiles();
+
+    await expect(store.addAttachedFile(new File([new Uint8Array(15 * 1024 * 1024)], name))).rejects.toThrow(name);
+    expect(useInputStore.getState().attachedFiles).toEqual([]);
+  });
+}
 
 for (const [wireName, basename] of [
   ['/Users/me/Documents/report.txt', 'report.txt'],
@@ -154,51 +230,66 @@ for (const extension of ['heic', 'heif']) {
   });
 }
 
-for (const [name, bytes] of [
-  ['dump.log', 15 * 1024 * 1024],
-  ['季度 报告.pdf', 25 * 1024 * 1024],
-] as const) {
-  test(`large desktop ${name} carries only its path and size note`, async () => {
-    const { useInputStore } = await import('./input-store');
-    const store = useInputStore.getState();
-    store.clearAttachedFiles();
-    expect(await store.addAttachedFile(new File([new Uint8Array(bytes)], name))).toBe(true);
+test('a HEIC the decoder cannot read still goes as a note naming its path on desktop', async () => {
+  const { useInputStore } = await import('./input-store');
+  const { opencodeClient } = await import('@/lib/opencode/client');
+  const write = spyOn(opencodeClient, 'writeOpenCodeTempFiles');
+  useInputStore.getState().clearAttachedFiles();
+  decodeHeic = async () => {
+    throw new Error('ERR_LIBHEIF format not supported');
+  };
+  try {
+    // The documented desktop fallback: a file the client cannot prepare goes
+    // as a note naming its path on the shared disk, so the agent can convert
+    // it with its own tools.
+    expect(
+      await useInputStore.getState().addAttachedFile(new File(['heic-data'], 'IMG_4015.heic', { type: 'image/heic' })),
+    ).toBe(true);
     const [file] = useInputStore.getState().attachedFiles;
-    expect(file?.source).toBe('local');
-    expect(file?.size).toBe(bytes);
-    expect(file?.filename).toBe(name);
-    expect(file?.agentPath).toBe(`/Users/me/Documents/${name}`);
-    expect(file?.serverPath).toBe(file?.agentPath);
-    expect(file?.dataUrl.startsWith('data:text/plain;')).toBe(true);
-    expect(file?.dataUrl.length).toBeLessThan(1024);
-    expect(await file?.file.text()).toContain(`/Users/me/Documents/${name}`);
-    expect(await file?.file.text()).toContain(bytes === 15728640 ? '15' : '25');
-  });
-}
+    expect(file?.mimeType).toBe('text/plain');
+    expect(file?.filename).toBe('IMG_4015.heic');
+    expect(await file?.file?.text()).toContain('/Users/me/Documents/IMG_4015.heic');
+    // The file is already on the shared disk, so nothing is copied.
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    write.mockRestore();
+    decodeHeic = async () => new Blob(['jpeg-data'], { type: 'image/jpeg' });
+  }
+});
 
-for (const name of ['capture.har', 'analysis.IPYNB']) {
-  test(`large ${name} never exposes its unsanitized original through a path`, async () => {
-    const { useInputStore } = await import('./input-store');
-    const store = useInputStore.getState();
-    store.clearAttachedFiles();
-    await expect(store.addAttachedFile(new File([new Uint8Array(15 * 1024 * 1024)], name))).rejects.toThrow(name);
-    expect(useInputStore.getState().attachedFiles).toEqual([]);
-  });
-}
+test('a document attached as is keeps its bytes for Send even with a path on disk, which a remote OpenCode cannot open', async () => {
+  const { useInputStore } = await import('./input-store');
+  const { opencodeClient } = await import('@/lib/opencode/client');
+  const write = spyOn(opencodeClient, 'writeOpenCodeTempFiles');
+  useInputStore.getState().clearAttachedFiles();
+  try {
+    expect(
+      await useInputStore.getState().addAttachedFile(new File(['docx'], 'report.docx'), undefined, undefined, { saveOnSend: 'reference' }),
+    ).toBe(true);
+    const [file] = useInputStore.getState().attachedFiles;
+    expect(file?.saveOnSend).toBe(true);
+    expect(file?.agentPath).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    write.mockRestore();
+  }
+});
 
-for (const action of ['clear', 'switch'] as const) {
-  test(`${action} during reference preparation cancels the result`, async () => {
-    const { useInputStore } = await import('./input-store');
-    const store = useInputStore.getState();
-    store.clearAttachedFiles();
-    const adding = store.addAttachedFile(new File([new Uint8Array(15 * 1024 * 1024)], 'dump.log'));
-    if (action === 'clear') store.clearAttachedFiles();
-    else store.selectAttachmentDraft({ runtimeKey: 'local', directory: '/repo', sessionId: 'switched' });
-    expect(await adding).toBe(false);
-    expect(useInputStore.getState().attachedFiles).toEqual([]);
-    store.selectAttachmentDraft(null);
-  });
-}
+test('each of two attaches running at once is told its own file', async () => {
+  const { useInputStore } = await import('./input-store');
+  const store = useInputStore.getState();
+  store.clearAttachedFiles();
+  const landed: Record<string, string | undefined> = {};
+
+  await Promise.all(['first.txt', 'second.txt'].map((name) => store.addAttachedFile(
+    new File([name], name, { type: 'text/plain' }),
+    undefined,
+    ([file]) => { landed[name] = file?.filename; },
+  )));
+
+  expect(landed).toEqual({ 'first.txt': 'first.txt', 'second.txt': 'second.txt' });
+});
+
 
 test('large reference survives history and draft selection and can be removed', async () => {
   const { useInputStore } = await import('./input-store');
@@ -288,16 +379,6 @@ test('outgoing prompt and queued assembly send bounded notes, including restored
   }
 });
 
-test('unsupported local desktop binary stays in the draft for the target runtime', async () => {
-  const { useInputStore } = await import('./input-store');
-  const store = useInputStore.getState();
-  store.clearAttachedFiles();
-  expect(await store.addAttachedFile(new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0])], 'book.epub'))).toBe(true);
-  const [file] = useInputStore.getState().attachedFiles;
-  expect(file.dataUrl).toBe('data:application/octet-stream;base64,UEsDBAAA');
-  expect(file.serverPath).toBeUndefined();
-});
-
 test('a desktop connected to a remote runtime refuses a large local file', async () => {
   const { useInputStore } = await import('./input-store');
   const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
@@ -309,57 +390,6 @@ test('a desktop connected to a remote runtime refuses a large local file', async
     expect(useInputStore.getState().attachedFiles).toEqual([]);
   } finally {
     switchRuntimeEndpoint({ apiBaseUrl: origin, runtimeKey: 'local' });
-  }
-});
-
-for (const [name, content] of [['capture.har', '{"log":{"entries":[]}}'], ['analysis.ipynb', '{"cells":[]}']] as const) {
-  test(`oversized sensitive @ source ${name} is refused before sanitization`, async () => {
-    const { prepareLocalAttachments } = await import('./input-store');
-    const file = new File([content, ' '.repeat(10 * 1024 * 1024)], name);
-    expect(await prepareLocalAttachments(file)).toBeUndefined();
-  });
-}
-
-for (const extension of ['log', 'docx']) {
-  test(`fork replay of a bounded ${extension} note keeps resend and history identity`, async () => {
-    const { useInputStore } = await import('./input-store');
-    const { isMentionAlreadyAttached } = await import('@/components/chat/composer/attachments/inlineMentionAttachments');
-    const { createInputHistorySubmission } = await import('@/stores/useInputHistoryStore');
-    const { mapInputHistoryEntriesToValues } = await import('@/components/chat/inputHistory');
-    const store = useInputStore.getState();
-    store.clearAttachedFiles();
-    const filename = extension === 'log' ? '季度 large.log' : 'large.docx';
-    await store.addAttachedFile(new File([new Uint8Array(15 * 1024 * 1024)], filename));
-    const [original] = useInputStore.getState().attachedFiles;
-    store.clearAttachedFiles();
-    store.addRestoredAttachment({ url: original.dataUrl, mimeType: original.mimeType, filename: attachmentWireName(original) });
-    const [replay] = useInputStore.getState().attachedFiles;
-    const mention = { serverPath: attachmentWireName(original), filename: original.filename };
-    expect(isMentionAlreadyAttached(mention, [replay])).toBe(true);
-    expect(replay.serverPath).toBe(original.agentPath);
-    const submission = createInputHistorySubmission('inspect', [replay]);
-    expect(submission.restorableAttachments).toHaveLength(1);
-    const [history] = mapInputHistoryEntriesToValues([{ ...submission, submittedAt: 1 }])[0].attachments;
-    expect(history.dataUrl).toBe(original.dataUrl);
-    expect(isMentionAlreadyAttached(mention, [history])).toBe(true);
-    expect(history.dataUrl.length).toBeLessThan(1024);
-  });
-}
-
-test('fork restoration does not grant note identity to ordinary inline content or sensitive originals', async () => {
-  const { useInputStore } = await import('./input-store');
-  const { createInputHistorySubmission } = await import('@/stores/useInputHistoryStore');
-  const store = useInputStore.getState();
-  for (const name of ['capture.har', 'analysis.ipynb', 'ordinary.log']) {
-    const path = `/Users/me/Documents/${name}`;
-    const text = name === 'ordinary.log' ? 'ordinary inline content' : `File on disk: ${path} (15 MB). Its content is not in this message.\n`;
-    const url = `data:text/plain;base64,${Buffer.from(text).toString('base64')}`;
-    store.clearAttachedFiles();
-    store.addRestoredAttachment({ url, mimeType: 'text/plain', filename: path });
-    const [restored] = useInputStore.getState().attachedFiles;
-    expect(restored.serverPath).toBe(url);
-    if (name !== 'ordinary.log') expect(restored.agentPath).toBeUndefined();
-    expect(createInputHistorySubmission('inspect', [restored]).restorableAttachments).toEqual([]);
   }
 });
 
@@ -383,3 +413,49 @@ test('fork restoration rejects mismatched, malformed and oversized note identiti
     expect(createInputHistorySubmission('inspect', [restored]).restorableAttachments).toEqual([]);
   }
 });
+
+for (const [name, bytes] of [
+  ['dump.log', 15 * 1024 * 1024],
+  ['季度 报告.pdf', 25 * 1024 * 1024],
+] as const) {
+  test(`large desktop ${name} carries only its path and size note`, async () => {
+    const { useInputStore } = await import('./input-store');
+    const store = useInputStore.getState();
+    store.clearAttachedFiles();
+    expect(await store.addAttachedFile(new File([new Uint8Array(bytes)], name))).toBe(true);
+    const [file] = useInputStore.getState().attachedFiles;
+    expect(file?.source).toBe('local');
+    expect(file?.size).toBe(bytes);
+    expect(file?.filename).toBe(name);
+    expect(file?.agentPath).toBe(`/Users/me/Documents/${name}`);
+    expect(file?.serverPath).toBe(file?.agentPath);
+    expect(file?.dataUrl.startsWith('data:text/plain;')).toBe(true);
+    expect(file?.dataUrl.length).toBeLessThan(1024);
+    expect(await file?.file.text()).toContain(`/Users/me/Documents/${name}`);
+    expect(await file?.file.text()).toContain(bytes === 15728640 ? '15' : '25');
+  });
+}
+
+for (const name of ['capture.har', 'analysis.IPYNB']) {
+  test(`large ${name} never exposes its unsanitized original through a path`, async () => {
+    const { useInputStore } = await import('./input-store');
+    const store = useInputStore.getState();
+    store.clearAttachedFiles();
+    await expect(store.addAttachedFile(new File([new Uint8Array(15 * 1024 * 1024)], name))).rejects.toThrow(name);
+    expect(useInputStore.getState().attachedFiles).toEqual([]);
+  });
+}
+
+for (const action of ['clear', 'switch'] as const) {
+  test(`${action} during reference preparation cancels the result`, async () => {
+    const { useInputStore } = await import('./input-store');
+    const store = useInputStore.getState();
+    store.clearAttachedFiles();
+    const adding = store.addAttachedFile(new File([new Uint8Array(15 * 1024 * 1024)], 'dump.log'));
+    if (action === 'clear') store.clearAttachedFiles();
+    else store.selectAttachmentDraft({ runtimeKey: 'local', directory: '/repo', sessionId: 'switched' });
+    expect(await adding).toBe(false);
+    expect(useInputStore.getState().attachedFiles).toEqual([]);
+    store.selectAttachmentDraft(null);
+  });
+}

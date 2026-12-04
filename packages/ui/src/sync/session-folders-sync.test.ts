@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 
-let reads = 0;
 let starts = 0;
+
+let reads = 0;
 let runtimeKey = 'runtime-a';
 let emit: (event: { type: string; updatedAt?: number }) => void = () => {};
 
@@ -49,13 +50,6 @@ describe('subscribeSessionFoldersSync', () => {
   afterAll(() => {
     unsubscribe();
     Date.now = originalNow;
-  });
-
-  test('starts server sync when the current runtime subscribes', () => {
-    expect(starts).toBe(1);
-    const stopStale = subscribeSessionFoldersSync('runtime-b');
-    expect(starts).toBe(1);
-    stopStale();
   });
 
   for (const signal of ['focus', 'pageshow', 'online', 'openchamber:system-resume']) {
@@ -107,5 +101,12 @@ describe('subscribeSessionFoldersSync', () => {
   test('still reads when the stream reconnects', () => {
     emit({ type: 'event-stream-ready' });
     expect(reads).toBe(1);
+  });
+
+  test('starts server sync when the current runtime subscribes', () => {
+    expect(starts).toBe(1);
+    const stopStale = subscribeSessionFoldersSync('runtime-b');
+    expect(starts).toBe(1);
+    stopStale();
   });
 });

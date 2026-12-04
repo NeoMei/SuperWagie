@@ -16,21 +16,28 @@ test('an instance round trip stops the remaining batch without writing to the ne
   const rows = ['a', 'b', 'c'].map(session);
   const originalFetch = globalThis.fetch;
   let writes = 0;
+  let roundTripped = false;
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
-    if (String(input).includes('/metadata')) writes += 1;
+    if (String(input).includes('/metadata')) {
+      writes += 1;
+      // The rows are shown in the global store, so upstream's shown-metadata write sends its patch without a
+      // read (session-actions.ts patchShownSessionMetadata): the round trip happens while a write is out.
+      if (!roundTripped) {
+        roundTripped = true;
+        switchRuntimeEndpoint({ apiBaseUrl: 'http://b.test', runtimeKey: 'b' });
+        switchRuntimeEndpoint({ apiBaseUrl: 'http://a.test', runtimeKey: 'a' });
+      }
+    }
     return Response.json({ metadata: {} });
   }, originalFetch);
   switchRuntimeEndpoint({ apiBaseUrl: 'http://a.test', runtimeKey: 'a' });
-  const read = spyOn(opencodeClient, 'getSession').mockImplementation(async id => {
-    switchRuntimeEndpoint({ apiBaseUrl: 'http://b.test', runtimeKey: 'b' });
-    switchRuntimeEndpoint({ apiBaseUrl: 'http://a.test', runtimeKey: 'a' });
-    return rows.find(row => row.id === id)!;
-  });
+  const read = spyOn(opencodeClient, 'getSession').mockImplementation(async id => rows.find(row => row.id === id)!);
   useGlobalSessionsStore.getState().applySnapshot(rows, [], 'ready');
   try {
     expect(await markSessionsWorkDone(['a', 'b', 'c'])).toEqual({ doneIds: [], failedIds: ['a', 'b', 'c'] });
-    expect(read.mock.calls).toHaveLength(1);
-    expect(writes).toBe(0);
+    expect(read).not.toHaveBeenCalled();
+    // Only the write that was already out reached the server; none followed the round trip.
+    expect(writes).toBe(1);
   } finally {
     read.mockRestore();
     globalThis.fetch = originalFetch;

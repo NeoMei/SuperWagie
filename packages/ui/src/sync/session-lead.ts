@@ -84,7 +84,7 @@ export async function sendLeadReply(session: Session, updatedAt: number, reply: 
       userInitiated: true,
       queuedGoal: null,
       metadata: { [LEAD_REPLY_KEY]: { updatedAt, ...reply } },
-      onPromptAdmitted: () => { admitted = true; },
+      onSent: (sent) => { if (sent.route === 'prompt') admitted = true; },
     },
   );
   if (!admitted) throw new Error('The reply was not admitted as a prompt');

@@ -8,8 +8,6 @@ export type DirectoryRecoverySource = { getState: () => State }
 type RecoveryObserver = (event: SyncEvent) => void
 const observers = new WeakMap<DirectoryRecoverySource, Set<RecoveryObserver>>()
 
-// Only in-flight reads retain events. Even a repeated busy event that produces
-// no store publication must supersede an older HTTP snapshot.
 export function recordDirectoryRecoveryEvent(source: DirectoryRecoverySource, event: SyncEvent): void {
   const listeners = observers.get(source)
   if (listeners) for (const listener of listeners) listener(event)
@@ -39,7 +37,6 @@ function removedSessionID(event: SyncEvent): string | undefined {
   if (event.type === "session.patched" && event.properties.patch.time?.archived) return event.properties.sessionID
 }
 
-/** OpenCode's active list covers the whole host; this keeps the sessions a directory's store holds. */
 export function selectHeldSessionStatuses(
   statuses: State["session_status"],
   sessions: State["session"],
@@ -53,6 +50,9 @@ export function readDirectoryStatusSnapshot(
   read: () => Promise<State["session_status"]>,
 ): Promise<State["session_status"]> {
   const before = source.getState().session_status
+  // SuperWagie: a status read that starts before a prompt is admitted can return after the prompt request
+  // has completed. The busy statuses of the prompts in flight when the read starts are kept, so an empty
+  // pre-admission answer cannot settle them; newer mutations and events win below.
   const sendingBefore = withPromptsInFlight({}, before)
   const changes = new Map<string, SessionStatus | null>()
   return withRecoveryObserver(source, (event) => {
@@ -65,8 +65,6 @@ export function readDirectoryStatusSnapshot(
   }, async () => {
     const fetched = await read()
     const current = source.getState().session_status
-    // A pre-admission read can return after the prompt request completes.
-    // Protect its status across that boundary; newer mutations/events win below.
     const snapshot = { ...sendingBefore, ...withPromptsInFlight(fetched, current) }
     for (const id of new Set([...Object.keys(before), ...Object.keys(current)])) {
       if (before[id] === current[id]) continue

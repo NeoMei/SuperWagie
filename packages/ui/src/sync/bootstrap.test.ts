@@ -94,6 +94,7 @@ describe("bootstrapDirectory", () => {
     expect(await bootstrap.sessions).toBe("failed")
     expect(await bootstrap.environment).toBe("complete")
     expect(input.store.getState().session).toBe(cached)
+    expect(input.store.getState().requestCoverage).toEqual(new Set(["cached"]))
   })
 
   test("a config failure cannot suppress status or pending-form recovery", async () => {
@@ -131,15 +132,6 @@ describe("bootstrapDirectory", () => {
     list.resolve()
     expect(await bootstrap.environment).toBe("complete")
     expect(input.store.getState().session_status).toEqual({ own: { type: "busy" } })
-  })
-
-  test("two completed directories keep independent status seeds from the same host list", async () => {
-    statuses.mockResolvedValue({ a: { type: "busy" }, b: { type: "busy" } })
-    const a = inputFor({ session: [sessionRecord("a")] })
-    const b = { ...inputFor({ session: [{ ...sessionRecord("b"), directory: "/other" }] }), directory: "/other" }
-    await Promise.all([bootstrapDirectory(a).environment, bootstrapDirectory(b).environment])
-    expect(a.store.getState().session_status).toEqual({ a: { type: "busy" } })
-    expect(b.store.getState().session_status).toEqual({ b: { type: "busy" } })
   })
 
   test("a failed session list leaves statuses unknown, since it cannot say which sessions are here", async () => {
@@ -297,5 +289,14 @@ describe("bootstrapDirectory", () => {
     await bootstrap.sessions
     expect(await bootstrap.environment).toBe("complete")
     expect(input.store.getState().form.session).toEqual([updated, added])
+  })
+
+  test("two completed directories keep independent status seeds from the same host list", async () => {
+    statuses.mockResolvedValue({ a: { type: "busy" }, b: { type: "busy" } })
+    const a = inputFor({ session: [sessionRecord("a")] })
+    const b = { ...inputFor({ session: [{ ...sessionRecord("b"), directory: "/other" }] }), directory: "/other" }
+    await Promise.all([bootstrapDirectory(a).environment, bootstrapDirectory(b).environment])
+    expect(a.store.getState().session_status).toEqual({ a: { type: "busy" } })
+    expect(b.store.getState().session_status).toEqual({ b: { type: "busy" } })
   })
 })

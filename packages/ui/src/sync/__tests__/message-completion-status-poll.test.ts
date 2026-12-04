@@ -10,7 +10,6 @@ import { create, type StoreApi } from "zustand"
 import type { SessionStatus } from "@/lib/opencode/model"
 import { INITIAL_STATE } from "../types"
 import type { DirectoryStore } from "../child-store"
-import { trackPromptInFlight } from "../prompts-in-flight"
 
 type StatusSnapshot = Record<string, SessionStatus | undefined>
 
@@ -40,6 +39,7 @@ import {
   maybePollStatusAfterMessageCompletion,
   MESSAGE_COMPLETION_STATUS_POLL_DELAY_MS,
 } from "../sync-context"
+import { trackPromptInFlight } from '../prompts-in-flight';
 
 const createStore = (status?: SessionStatus): StoreApi<DirectoryStore> => {
   const session_status: DirectoryStore["session_status"] = {}
@@ -140,6 +140,20 @@ describe("maybePollStatusAfterMessageCompletion (issue OPE-193)", () => {
     expect(store.getState().session_status?.ses_1?.type).toBe("busy")
   })
 
+  test("schedules one check for a burst of completions on the same session", async () => {
+    const store = createStore({ type: "busy" })
+
+    maybePollStatusAfterMessageCompletion("/test/project", store, "ses_1")
+    maybePollStatusAfterMessageCompletion("/test/project", store, "ses_1")
+    maybePollStatusAfterMessageCompletion("/test/project", store, "ses_1")
+    await waitForPollSettled()
+
+    // One monotonic poll plus its authoritative escalation, not three.
+    expect(statusSnapshotCalls).toEqual(["/test/project", "/test/project"])
+    expect(store.getState().session_status?.ses_1?.type).toBe("idle")
+  })
+
+
   test("a pre-admission status read cannot settle the prompt after its request completes", async () => {
     const store = createStore({ type: "busy" })
     const release = trackPromptInFlight("ses_1")
@@ -171,18 +185,4 @@ describe("maybePollStatusAfterMessageCompletion (issue OPE-193)", () => {
       finishRead?.()
     }
   })
-
-  test("schedules one check for a burst of completions on the same session", async () => {
-    const store = createStore({ type: "busy" })
-
-    maybePollStatusAfterMessageCompletion("/test/project", store, "ses_1")
-    maybePollStatusAfterMessageCompletion("/test/project", store, "ses_1")
-    maybePollStatusAfterMessageCompletion("/test/project", store, "ses_1")
-    await waitForPollSettled()
-
-    // One monotonic poll plus its authoritative escalation, not three.
-    expect(statusSnapshotCalls).toEqual(["/test/project", "/test/project"])
-    expect(store.getState().session_status?.ses_1?.type).toBe("idle")
-  })
-
 })

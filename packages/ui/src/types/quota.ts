@@ -6,10 +6,6 @@ type BuiltInQuotaProviderId =
   | 'cline-pass'
   | 'github-copilot'
   | 'github-copilot-addon'
-  // SuperWagie's desktop engine still reports these two directly; upstream
-  // v2.8.2 serves them from a built-in extension instead.
-  | 'google'
-  | 'antigravity'
   | 'kimi-for-coding'
   | 'nano-gpt'
   | 'openrouter'

@@ -1,8 +1,8 @@
 
+import { summarizeShellCommand, type ShellCommandSummary } from './shell-command-summary';
 import { z } from "zod"
 
 import type { JsonValue, Metadata, ToolInput, ToolState } from "./model"
-import { summarizeShellCommand, type ShellCommandSummary } from "./shell-command-summary"
 import { opencodeNamespaceTool } from "./opencode-namespace-tools"
 import { normalizeToolName, type ToolName } from "./tool-name"
 import { commandPreview, labelPreview } from "./toolRowPreview"
@@ -148,12 +148,6 @@ const metadataSchema = z
 type ParsedInput = z.infer<typeof inputSchema>
 
 const readInput = (input: ToolInput | undefined): ParsedInput => inputSchema.parse(input ?? {})
-
-/** The command header's action summary, independent of command output. */
-export function shellCommandSummary(input: ToolInput | undefined): ShellCommandSummary {
-  const parsed = readInput(input)
-  return summarizeShellCommand(parsed.command, parsed.description)
-}
 
 const renderPageShareObjectSchema = z.object({
   recipients: z.array(z.string()).catch([]),
@@ -842,4 +836,12 @@ export function toolDescription(
       if (opencodeNamespaceTool(toolName)) return describeOpencodeNamespaceTool(parsed)
       return text(parsed.description) ?? asPath(parsed.path ?? parsed.filePath ?? parsed.file_path)
   }
+}
+
+// ---- SuperWagie's own, kept from its committed file (step 13; no authored commit carried it) ----
+
+/** The command header's action summary, independent of command output. */
+export function shellCommandSummary(input: ToolInput | undefined): ShellCommandSummary {
+  const parsed = readInput(input)
+  return summarizeShellCommand(parsed.command, parsed.description)
 }

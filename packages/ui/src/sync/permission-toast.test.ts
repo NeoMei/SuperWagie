@@ -34,6 +34,19 @@ describe('permission needed toast', () => {
     expect(opened).toEqual([['inactive-session', '/project', 'permission-1']]);
   });
 
+  test('does not show for the viewed session or duplicate a pending toast', () => {
+    const shown: string[] = [];
+    const show: Parameters<typeof showPermissionNeededToast>[0]['show'] = (title) => { shown.push(title); };
+    const openSession: Parameters<typeof showPermissionNeededToast>[0]['openSession'] = () => {};
+    const pendingIds = new Set<string>();
+    const base = { permission, directory: '/project', pendingIds, show, openSession };
+
+    expect(showPermissionNeededToast({ ...base, isViewed: true })).toBe(false);
+    expect(showPermissionNeededToast({ ...base, isViewed: false })).toBe(true);
+    expect(showPermissionNeededToast({ ...base, isViewed: false })).toBe(false);
+    expect(shown.length).toBe(1);
+  });
+
   test('shows the app tool label only as a fallback for the agent message', () => {
     const descriptions: string[] = [];
     for (const message of [undefined, 'Allow OpenChamber in the test workspace']) {
@@ -47,18 +60,5 @@ describe('permission needed toast', () => {
       });
     }
     expect(descriptions).toEqual(['Secrets', 'Allow OpenChamber in the test workspace']);
-  });
-
-  test('does not show for the viewed session or duplicate a pending toast', () => {
-    const shown: string[] = [];
-    const show: Parameters<typeof showPermissionNeededToast>[0]['show'] = (title) => { shown.push(title); };
-    const openSession: Parameters<typeof showPermissionNeededToast>[0]['openSession'] = () => {};
-    const pendingIds = new Set<string>();
-    const base = { permission, directory: '/project', pendingIds, show, openSession };
-
-    expect(showPermissionNeededToast({ ...base, isViewed: true })).toBe(false);
-    expect(showPermissionNeededToast({ ...base, isViewed: false })).toBe(true);
-    expect(showPermissionNeededToast({ ...base, isViewed: false })).toBe(false);
-    expect(shown.length).toBe(1);
   });
 });

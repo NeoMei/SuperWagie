@@ -24,7 +24,7 @@ export type InputHistoryAttachment = {
   mimeType: string;
   size: number;
   reference: string;
-  agentPath?: string;
+  path?: string;
 };
 
 export type InputHistorySubmission = {
@@ -117,8 +117,6 @@ const rawNamespaceRecordSchema = z.record(z.string(), z.unknown());
 
 type RawNamespaceRecord = z.infer<typeof rawNamespaceRecordSchema>;
 
-const originalPathWithheld = (filename: string): boolean => /\.(har|ipynb)$/i.test(filename);
-
 const attachmentSchema = z.object({
   key: z.string().min(1),
   source: z.union([z.literal('file-url'), z.literal('vscode-file')]),
@@ -126,10 +124,7 @@ const attachmentSchema = z.object({
   mimeType: z.string().min(1),
   size: z.number().finite().nonnegative(),
   reference: z.string().min(1),
-  agentPath: z.string().optional(),
-}).transform((attachment) => {
-  if (originalPathWithheld(attachment.filename)) delete attachment.agentPath;
-  return attachment;
+  path: z.string().min(1).optional(),
 });
 
 const entrySchema = z.object({
@@ -215,8 +210,6 @@ const readDurableSnapshot = (): InputHistorySnapshot => {
   }
 };
 
-// Failed writes remain local authority, but unrelated writes from another tab
-// still participate in the next mutation. Keep bounded snapshots, not a retry log.
 let pendingWrite: { base: InputHistorySnapshot; value: InputHistorySnapshot } | null = null;
 let lastDurableSnapshot = createEmptySnapshot();
 
@@ -364,7 +357,6 @@ const writeSnapshot = (snapshot: InputHistorySnapshot): InputHistorySnapshot => 
     pendingWrite = null;
   } catch {
     pendingWrite = { base: lastDurableSnapshot, value: emptySnapshot };
-    // The in-memory copy remains the only fallback.
   }
   inMemoryStorageValue = emptySerialized;
   return emptySnapshot;
@@ -409,22 +401,14 @@ const buildAttachmentKey = (attachment: AttachedFile): string => {
     : reference.startsWith('data:')
       ? 'data'
       : reference.slice(0, 512);
-  const fields = [attachment.source, attachment.filename, attachment.mimeType, String(attachment.size), normalizedReference];
-  if (attachment.agentPath && !originalPathWithheld(attachment.filename)) fields.push(`agentPath=${JSON.stringify(attachment.agentPath)}`);
-  return fields.join('|');
+  return [attachment.source, attachment.filename, attachment.mimeType, String(attachment.size), normalizedReference].join('|');
 };
 
 const toRestorableAttachment = (attachment: AttachedFile): InputHistoryAttachment | null => {
   const reference = getAttachmentReference(attachment);
   if (!reference) return null;
-  // Only the bounded desktop note may retain inline bytes in prompt history.
-  const isFileReference = attachment.agentPath
-    && attachment.serverPath === attachment.agentPath
-    && !originalPathWithheld(attachment.filename)
-    && attachment.mimeType === 'text/plain'
-    && reference.startsWith('data:text/plain;base64,')
-    && reference.length <= 32_768;
-  if (!isFileReference && !canRestoreReference(reference)) return null;
+  const path = attachment.agentPath && attachment.serverPath === attachment.agentPath ? attachment.agentPath : undefined;
+  if (!path && !canRestoreReference(reference)) return null;
   if (attachment.source === 'vscode' && attachment.vscodeSource === 'file') {
     return {
       key: buildAttachmentKey(attachment),
@@ -435,16 +419,15 @@ const toRestorableAttachment = (attachment: AttachedFile): InputHistoryAttachmen
       reference,
     };
   }
-  const restored: InputHistoryAttachment = {
+  return {
     key: buildAttachmentKey(attachment),
     source: 'file-url',
     filename: attachment.filename,
     mimeType: attachment.mimeType,
     size: attachment.size,
     reference,
+    path,
   };
-  if (attachment.agentPath && !originalPathWithheld(attachment.filename)) restored.agentPath = attachment.agentPath;
-  return restored;
 };
 
 export const createInputHistorySubmission = (
@@ -472,7 +455,7 @@ const areAttachmentsEqual = (
       && attachment.mimeType === candidate.mimeType
       && attachment.size === candidate.size
       && attachment.reference === candidate.reference
-      && attachment.agentPath === candidate.agentPath;
+      && attachment.path === candidate.path;
   })
 );
 

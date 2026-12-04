@@ -1,3 +1,6 @@
+import type { CustomProviderLogo } from '@/lib/customProviderLogos';
+import { DEFAULT_UI_FONT_WEIGHT } from '@/lib/fontOptions';
+import type { UiFontWeight } from '@/lib/fontOptions';
 import { create } from 'zustand';
 import type { CommentLocationRequest } from '@/lib/commentLocation';
 import { commentComparisonScope } from '@/lib/commentLocation';
@@ -43,15 +46,8 @@ import {
   type MovedZoneViews,
 } from '@/lib/workspace/zones';
 import { sanitizeWorkStatusSectionOrder, type WorkStatusPanelSectionId } from '@/components/chat/work-status/sections';
-import type { ReviewDiffDestination } from '@/lib/messages/contextParts';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
-export type ReviewDiffRequest = {
-  panelDirectory: string;
-  sourceDirectory: string;
-  destination: ReviewDiffDestination;
-  isCurrentRuntime: () => boolean;
-};
 export type { ContextPanelMode };
 
 // Remembered per-model efforts; the oldest entries drop once the list is full.
@@ -109,7 +105,8 @@ function normalizeFileEditorKeymap(value: unknown): FileEditorKeymap {
   return value === 'vim' ? 'vim' : 'default';
 }
 
-type ContextPanelTab = {
+// Exported for upstream's test of lib/contextWindow (SuperWagie keeps the single-file UI store).
+export type ContextPanelTab = {
   id: string;
   mode: ContextPanelMode;
   targetPath: string | null;
@@ -782,7 +779,7 @@ type LegacyZoneSizes = { sizes: Partial<Record<ContextZone, number>>; touchedAt:
  * Builds before v26 kept zone sizes per directory; `legacySizes` collects
  * each directory's, so the migration can keep the last one the user worked in.
  */
-const sanitizeContextPanelByDirectory = (
+export const sanitizeContextPanelByDirectory = (
   value: unknown,
   legacySizes?: LegacyZoneSizes[],
 ): Record<string, ContextPanelDirectoryState> => {
@@ -908,7 +905,12 @@ const clampContextPanelRoots = (
   return next;
 };
 
-interface UIStore {
+// ---- upstream 2.8.2 settings fields, ported from its stores/ui (step 13) ----
+export type ChatWidth = 'default' | 'wider';
+export type DocumentAttachBehavior = 'ask' | 'save' | 'convert';
+const DEFAULT_DOCUMENT_ATTACH_BEHAVIOR: DocumentAttachBehavior = 'ask';
+
+export interface UIStore {
 
   theme: 'light' | 'dark' | 'system';
   /** Key of the multi-run whose overview replaces the chat area, if open. */
@@ -990,7 +992,6 @@ interface UIStore {
   pendingDiffFile: string | null;
   pendingDiffStaged: boolean;
   pendingDiffScope: PendingDiffScope | null;
-  reviewDiffRequest: ReviewDiffRequest | null;
   pendingTurnDiffFile: { file: string; sessionId: string | null; turnId?: string; panelSessionId: string | null } | null;
   pendingFileNavigation: PendingFileNavigation | null;
   pendingFileFocusPath: string | null;
@@ -1060,6 +1061,8 @@ interface UIStore {
   sessionSuggestionEnabled: boolean;
   /** The "In work" sidebar block, the Track / Done actions, and sessions going in on a sent message. */
   sessionWorkEnabled: boolean;
+  /** Days after which a session in work is marked done by itself; 0 turns it off. */
+  sessionWorkAutoDoneDays: number;
   /** Let Jev offer an AI review or a walkthrough after a turn that changed the project. */
   sessionReviewOfferEnabled: boolean;
   sessionGoalEnabled: boolean;
@@ -1103,6 +1106,32 @@ interface UIStore {
   autoDeleteAfterDays: number;
   sessionRetentionAction: SessionRetentionAction;
   sessionRetentionOnlyArchived: boolean;
+  /** Sessions in work stay when retention removes what is done. */
+  sessionRetentionIncludeInWork: boolean;
+
+// ---- upstream 2.8.2 settings fields, ported from its stores/ui (step 13) ----
+  agentActionsToolEnabled: boolean;
+  agentBrowserSharesLogins: boolean;
+  agentImageModel: string;
+  agentImageToolEnabled: boolean;
+  agentMemoryDreamingEnabled: boolean;
+  agentMemoryDreamingModel: string;
+  agentMemoryDreamingVariant: string;
+  agentTerminalToolEnabled: boolean;
+  agentUsageToolEnabled: boolean;
+  agentWorkflowAutoApprove: boolean;
+  agentWorkflowAutoApproveLeads: boolean;
+  chatWidth: ChatWidth;
+  customProviderLogos: Record<string, CustomProviderLogo>;
+  documentAttachBehavior: DocumentAttachBehavior;
+  fileEditorWrapLines: boolean;
+  keepModelOnAgentSwitch: boolean;
+  notifyOnPullRequests: boolean;
+  sessionTabsPerWorkspace: boolean;
+  terminalCloseOnExit: boolean;
+  terminalOpenOnProjectAction: boolean;
+  uiFontWeight: UiFontWeight;
+  workStatusSectionOrderExplicit: boolean;
   /** Archive a worktree's sessions and remove it once its PR is merged. Off by default. */
   mergedWorktreeCleanupEnabled: boolean;
   /** Done on a worktree in work also archives it. Off by default: Done then only takes it out of In work. */
@@ -1320,6 +1349,7 @@ interface UIStore {
   closeContextPanelTabs: (directory: string, tabIds: readonly string[]) => void;
   /** Closes the right zone. */
   closeContextPanel: (directory: string) => void;
+  toggleContextPanel: (directory: string) => void;
   closeContextZone: (directory: string, zone: ContextZone) => void;
   /** One zone is expanded at a time; expanding one collapses the others. */
   toggleContextPanelExpanded: (directory: string, zone?: ContextZone) => void;
@@ -1353,7 +1383,6 @@ interface UIStore {
   setSessionSwitcherOpen: (open: boolean) => void;
   setSessionDropdownOpen: (open: boolean) => void;
   setPendingDiffFile: (filePath: string | null, staged?: boolean, scope?: PendingDiffScope | null) => void;
-  setReviewDiffRequest: (request: ReviewDiffRequest | null) => void;
   setPendingTurnDiffFile: (request: { file: string; sessionId: string | null; turnId?: string; panelSessionId: string | null } | null) => void;
   setPendingFileNavigation: (navigation: PendingFileNavigation | null) => void;
   setPendingFileFocusPath: (path: string | null) => void;
@@ -1404,6 +1433,7 @@ interface UIStore {
   setSessionRecapEnabled: (value: boolean) => void;
   setSessionSuggestionEnabled: (value: boolean) => void;
   setSessionWorkEnabled: (value: boolean) => void;
+  setSessionWorkAutoDoneDays: (days: number) => void;
   setSessionReviewOfferEnabled: (value: boolean) => void;
   setSessionGoalEnabled: (value: boolean) => void;
   setSessionGoalChecker: (value: SessionGoalChecker) => void;
@@ -1433,6 +1463,28 @@ interface UIStore {
   setAutoDeleteAfterDays: (days: number) => void;
   setSessionRetentionAction: (value: SessionRetentionAction) => void;
   setSessionRetentionOnlyArchived: (value: boolean) => void;
+  setSessionRetentionIncludeInWork: (value: boolean) => void;
+
+// ---- upstream 2.8.2 settings fields, ported from its stores/ui (step 13) ----
+  setAgentActionsToolEnabled: (value: boolean) => void;
+  setAgentBrowserSharesLogins: (value: boolean) => void;
+  setAgentImageModel: (value: string) => void;
+  setAgentImageToolEnabled: (value: boolean) => void;
+  setAgentMemoryDreamingEnabled: (value: boolean) => void;
+  setAgentMemoryDreamingModel: (value: string) => void;
+  setAgentMemoryDreamingVariant: (value: string) => void;
+  setAgentTerminalToolEnabled: (value: boolean) => void;
+  setAgentUsageToolEnabled: (value: boolean) => void;
+  setChatWidth: (value: ChatWidth) => void;
+  setCustomProviderLogo: (providerID: string, logo: CustomProviderLogo | null) => void;
+  setDocumentAttachBehavior: (value: DocumentAttachBehavior) => void;
+  setFileEditorWrapLines: (value: boolean) => void;
+  setKeepModelOnAgentSwitch: (value: boolean) => void;
+  setNotifyOnPullRequests: (value: boolean) => void;
+  setSessionTabsPerWorkspace: (value: boolean) => void;
+  setTerminalCloseOnExit: (value: boolean) => void;
+  setTerminalOpenOnProjectAction: (value: boolean) => void;
+  setUiFontWeight: (weight: UiFontWeight) => void;
   setAutoDeleteLastRunAt: (timestamp: number | null) => void;
   setMessageLimit: (value: number) => void;
   setFontSize: (size: number) => void;
@@ -1626,7 +1678,6 @@ export const useUIStore = create<UIStore>()(
         pendingDiffFile: null,
         pendingDiffStaged: false,
         pendingDiffScope: null,
-        reviewDiffRequest: null,
         pendingTurnDiffFile: null,
         pendingFileNavigation: null,
         pendingFileFocusPath: null,
@@ -1670,6 +1721,7 @@ export const useUIStore = create<UIStore>()(
         sessionRecapEnabled: true,
         sessionSuggestionEnabled: true,
         sessionWorkEnabled: true,
+        sessionWorkAutoDoneDays: 0,
         sessionReviewOfferEnabled: false,
         sessionGoalEnabled: true,
         sessionGoalChecker: 'small-model',
@@ -1695,6 +1747,30 @@ export const useUIStore = create<UIStore>()(
         autoDeleteAfterDays: 30,
         sessionRetentionAction: 'archive',
         sessionRetentionOnlyArchived: false,
+        sessionRetentionIncludeInWork: false,
+// ---- upstream 2.8.2 settings fields, ported from its stores/ui (step 13) ----
+  agentActionsToolEnabled: false,
+  agentBrowserSharesLogins: false,
+  agentImageModel: '',
+  agentImageToolEnabled: false,
+  agentMemoryDreamingEnabled: false,
+  agentMemoryDreamingModel: '',
+  agentMemoryDreamingVariant: '',
+  agentTerminalToolEnabled: false,
+  agentUsageToolEnabled: false,
+  agentWorkflowAutoApprove: false,
+  agentWorkflowAutoApproveLeads: false,
+  chatWidth: 'default',
+  customProviderLogos: {},
+  documentAttachBehavior: DEFAULT_DOCUMENT_ATTACH_BEHAVIOR,
+  fileEditorWrapLines: true,
+  keepModelOnAgentSwitch: false,
+  notifyOnPullRequests: true,
+  sessionTabsPerWorkspace: false,
+  terminalCloseOnExit: true,
+  terminalOpenOnProjectAction: true,
+  uiFontWeight: DEFAULT_UI_FONT_WEIGHT,
+  workStatusSectionOrderExplicit: false,
         mergedWorktreeCleanupEnabled: false,
         worktreeArchiveOnDoneEnabled: false,
         autoDeleteLastRunAt: null,
@@ -1975,8 +2051,6 @@ export const useUIStore = create<UIStore>()(
             return {
               contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
               contextEditorVisible: showsFile || state.contextEditorVisible,
-              reviewDiffRequest: nextTab.mode === 'diff' && state.reviewDiffRequest?.panelDirectory === normalizedDirectory
-                ? null : state.reviewDiffRequest,
             };
           });
         },
@@ -2319,8 +2393,6 @@ export const useUIStore = create<UIStore>()(
             return {
               contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
               contextEditorTreeVisible: returnedToTree || state.contextEditorTreeVisible,
-              reviewDiffRequest: state.reviewDiffRequest?.panelDirectory === normalizedDirectory
-                && closedTabs.some((tab) => tab.mode === 'diff') ? null : state.reviewDiffRequest,
             };
           });
 
@@ -2335,6 +2407,17 @@ export const useUIStore = create<UIStore>()(
 
         closeContextPanel: (directory) => {
           get().closeContextZone(directory, 'right');
+        },
+
+        toggleContextPanel: (directory) => {
+          const state = get();
+          const panel = state.contextPanelByDirectory[directory];
+          const rightTabId = panel
+            ? resolveZoneActiveTabId(panel.tabs, state.contextSurfaceZones, 'right', getZoneView(panel, 'right').activeTabId)
+            : null;
+          if (panel?.isOpen) state.closeContextPanel(directory);
+          else if (rightTabId) state.setActiveContextPanelTab(directory, rightTabId);
+          else state.openContextSurface(directory, 'git');
         },
 
         closeContextZone: (directory, zone) => {
@@ -2591,10 +2674,6 @@ export const useUIStore = create<UIStore>()(
           set({ pendingFileNavigation: navigation });
         },
 
-        setReviewDiffRequest: (reviewDiffRequest) => {
-          set({ reviewDiffRequest });
-        },
-
         setPendingTurnDiffFile: (request) => {
           set({ pendingTurnDiffFile: request });
         },
@@ -2604,7 +2683,7 @@ export const useUIStore = create<UIStore>()(
         },
 
         navigateToDiff: (filePath, staged = false, scope = null) => {
-          set({ pendingDiffFile: filePath, pendingDiffStaged: staged, pendingDiffScope: scope, reviewDiffRequest: null });
+          set({ pendingDiffFile: filePath, pendingDiffStaged: staged, pendingDiffScope: scope });
         },
 
         consumePendingDiffFile: () => {
@@ -2833,6 +2912,11 @@ export const useUIStore = create<UIStore>()(
           set({ sessionWorkEnabled: value });
         },
 
+        setSessionWorkAutoDoneDays: (days) => {
+          const normalized = Number.isFinite(days) ? Math.max(0, Math.min(365, Math.round(days))) : 0;
+          set({ sessionWorkAutoDoneDays: normalized });
+        },
+
         setSessionReviewOfferEnabled: (value) => {
           set({ sessionReviewOfferEnabled: value });
         },
@@ -2953,6 +3037,74 @@ export const useUIStore = create<UIStore>()(
             sessionRetentionOnlyArchived: value,
             sessionRetentionAction: value ? 'delete' : state.sessionRetentionAction,
           }));
+        },
+
+        setSessionRetentionIncludeInWork: (value) => {
+          set({ sessionRetentionIncludeInWork: value });
+        },
+
+// ---- upstream 2.8.2 settings fields, ported from its stores/ui (step 13) ----
+        setAgentActionsToolEnabled: (value) => {
+          set({ agentActionsToolEnabled: value });
+        },
+        setAgentBrowserSharesLogins: (value) => {
+          set({ agentBrowserSharesLogins: value });
+        },
+        setAgentImageModel: (value) => {
+          set({ agentImageModel: value });
+        },
+        setAgentImageToolEnabled: (value) => {
+          set({ agentImageToolEnabled: value });
+        },
+        setAgentMemoryDreamingEnabled: (value) => {
+          set({ agentMemoryDreamingEnabled: value });
+        },
+        setAgentMemoryDreamingModel: (value) => {
+          set({ agentMemoryDreamingModel: value });
+        },
+        setAgentMemoryDreamingVariant: (value) => {
+          set({ agentMemoryDreamingVariant: value });
+        },
+        setAgentTerminalToolEnabled: (value) => {
+          set({ agentTerminalToolEnabled: value });
+        },
+        setAgentUsageToolEnabled: (value) => {
+          set({ agentUsageToolEnabled: value });
+        },
+        setChatWidth: (value) => {
+          set({ chatWidth: value });
+        },
+        setCustomProviderLogo: (providerID, logo) => {
+          const normalizedProviderID = providerID.trim();
+          if (!normalizedProviderID) return;
+          set((state) => {
+            const next = { ...state.customProviderLogos };
+            if (logo) next[normalizedProviderID] = logo;
+            else delete next[normalizedProviderID];
+            return { customProviderLogos: next };
+          });
+        },
+        setDocumentAttachBehavior: (value) => {
+          set({ documentAttachBehavior: value });
+        },
+        setFileEditorWrapLines: (value) => {
+          set({ fileEditorWrapLines: value });
+        },
+        setKeepModelOnAgentSwitch: (value) => {
+          set({ keepModelOnAgentSwitch: value });
+        },
+        setNotifyOnPullRequests: (value) => { set({ notifyOnPullRequests: value }); },
+        setSessionTabsPerWorkspace: (value) => {
+          set({ sessionTabsPerWorkspace: value });
+        },
+        setTerminalCloseOnExit: (value) => {
+          set({ terminalCloseOnExit: value });
+        },
+        setTerminalOpenOnProjectAction: (value) => {
+          set({ terminalOpenOnProjectAction: value });
+        },
+        setUiFontWeight: (weight) => {
+          set({ uiFontWeight: weight });
         },
 
         setAutoDeleteLastRunAt: (timestamp) => {
@@ -4031,6 +4183,7 @@ export const useUIStore = create<UIStore>()(
           sessionRecapEnabled: state.sessionRecapEnabled,
           sessionSuggestionEnabled: state.sessionSuggestionEnabled,
           sessionWorkEnabled: state.sessionWorkEnabled,
+          sessionWorkAutoDoneDays: state.sessionWorkAutoDoneDays,
           sessionReviewOfferEnabled: state.sessionReviewOfferEnabled,
           sessionGoalEnabled: state.sessionGoalEnabled,
           sessionGoalChecker: state.sessionGoalChecker,
@@ -4055,6 +4208,28 @@ export const useUIStore = create<UIStore>()(
           autoDeleteAfterDays: state.autoDeleteAfterDays,
           sessionRetentionAction: state.sessionRetentionAction,
           sessionRetentionOnlyArchived: state.sessionRetentionOnlyArchived,
+          sessionRetentionIncludeInWork: state.sessionRetentionIncludeInWork,
+// ---- upstream 2.8.2 settings fields, ported from its stores/ui (step 13) ----
+          agentActionsToolEnabled: state.agentActionsToolEnabled,
+          agentBrowserSharesLogins: state.agentBrowserSharesLogins,
+          agentImageModel: state.agentImageModel,
+          agentImageToolEnabled: state.agentImageToolEnabled,
+          agentMemoryDreamingEnabled: state.agentMemoryDreamingEnabled,
+          agentMemoryDreamingModel: state.agentMemoryDreamingModel,
+          agentMemoryDreamingVariant: state.agentMemoryDreamingVariant,
+          agentTerminalToolEnabled: state.agentTerminalToolEnabled,
+          agentUsageToolEnabled: state.agentUsageToolEnabled,
+          chatWidth: state.chatWidth,
+          customProviderLogos: state.customProviderLogos,
+          documentAttachBehavior: state.documentAttachBehavior,
+          fileEditorWrapLines: state.fileEditorWrapLines,
+          keepModelOnAgentSwitch: state.keepModelOnAgentSwitch,
+          notifyOnPullRequests: state.notifyOnPullRequests,
+          sessionTabsPerWorkspace: state.sessionTabsPerWorkspace,
+          terminalCloseOnExit: state.terminalCloseOnExit,
+          terminalOpenOnProjectAction: state.terminalOpenOnProjectAction,
+          uiFontWeight: state.uiFontWeight,
+          workStatusSectionOrderExplicit: state.workStatusSectionOrderExplicit,
           mergedWorktreeCleanupEnabled: state.mergedWorktreeCleanupEnabled,
           worktreeArchiveOnDoneEnabled: state.worktreeArchiveOnDoneEnabled,
           autoDeleteLastRunAt: state.autoDeleteLastRunAt,

@@ -1,14 +1,16 @@
 import { describe, expect, mock, test } from "bun:test"
 import {
-  OFFICE_ATTACHMENT_EXTENSIONS,
-  getOfficeAttachmentMime,
+  HeicConversionError,
   getAttachmentInputModality,
+  getUnsupportedAttachmentInputs,
   isReadOnSendMentionFilename,
   prepareAttachmentFile,
 } from "./attachment-files"
 
+let decodeHeic = async (): Promise<Blob> => new Blob(["jpeg-data"], { type: "image/jpeg" })
+
 mock.module("heic2any", () => ({
-  default: async () => new Blob(["jpeg-data"], { type: "image/jpeg" }),
+  default: async () => decodeHeic(),
 }))
 
 const prepare = (file: File) => Promise.resolve(prepareAttachmentFile(file))
@@ -23,14 +25,21 @@ describe("attachment file preparation", () => {
     expect(getAttachmentInputModality("application/octet-stream")).toBe(undefined)
   })
 
-  test("recognizes Office originals with or without browser MIME metadata", () => {
-    expect(OFFICE_ATTACHMENT_EXTENSIONS).toEqual(["docx", "pptx", "xlsx", "odt", "odp", "ods"])
-    expect(getOfficeAttachmentMime("charts/Forecast.XLSX")).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    expect(getOfficeAttachmentMime("notes.txt")).toBeUndefined()
+  test("returns only attachment inputs unsupported by the model", () => {
+    const attachments = [
+      { filename: "notes.txt", mimeType: "text/plain" },
+      { filename: "photo.jpg", mimeType: "image/jpeg" },
+      { filename: "report.pdf", mimeType: "application/pdf" },
+      { filename: "unknown.bin", mimeType: "application/octet-stream" },
+    ]
+
+    expect(getUnsupportedAttachmentInputs(attachments, ["TEXT", "pdf"])).toEqual([
+      { attachment: attachments[1], modality: "image" },
+    ])
   })
 
   test("reads documents and images named by a mention on send", () => {
-    for (const filename of ["reports/BUDGET.XLSX", "shot.png", "photo.JPG", "anim.gif", "pic.webp", "IMG_1.heic", "capture.HAR", "analysis.ipynb"]) {
+    for (const filename of ["reports/BUDGET.XLSX", "shot.png", "photo.JPG", "anim.gif", "pic.webp", "IMG_1.heic"]) {
       expect(isReadOnSendMentionFilename(filename)).toBe(true)
     }
     for (const filename of ["notes.txt", "icon.svg", "scan.pdf"]) {
@@ -124,5 +133,18 @@ describe("attachment file preparation", () => {
     expect(result?.file.name).toBe("photo.jpg")
     expect(result?.file.type).toBe("image/jpeg")
     expect(await result?.file.text()).toBe("jpeg-data")
+  })
+
+  test("refuses a HEIC the decoder cannot read instead of reporting nothing", async () => {
+    // Apple HDR gain-map photos are the case: the vendored libheif rejects them.
+    decodeHeic = async () => {
+      throw new Error("ERR_LIBHEIF format not supported")
+    }
+    try {
+      await expect(prepare(new File(["heic-data"], "IMG_4015.heic", { type: "image/heic" })))
+        .rejects.toBeInstanceOf(HeicConversionError)
+    } finally {
+      decodeHeic = async () => new Blob(["jpeg-data"], { type: "image/jpeg" })
+    }
   })
 })

@@ -90,7 +90,6 @@ mock.module('@/lib/opencode/client', () => ({
     listCommands: async () => [],
     listAgents: async () => [],
     listMcpServers: async () => [],
-    listRunningShells: async (directory: string) => ({ directory, shells: [] }),
     getVcs: async () => undefined,
     listPendingForms: async () => [],
     listPendingPermissions: async () => [],
@@ -161,13 +160,11 @@ const installHookTestDomWithStorage = () => {
       writable: true,
     })
   }
-  const transport = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] }))
   const container = document.createElement('div')
   document.body.appendChild(container)
   return {
     container,
     restore: () => {
-      transport.mockRestore()
       for (const [name, descriptor] of previous) {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor)
         else Reflect.deleteProperty(globalThis, name)
@@ -246,6 +243,7 @@ describe('SyncProvider child-session discovery pagination', () => {
       // helper paginates past the first full page, carrying the cursor page 1
       // returned. The pre-fix one-shot fetch never issued this second request.
       expect(cursorsSeenOnDiscoveryCalls).toEqual([undefined, 'cursor_page_2'])
+      // Both pages list the live parent's children only, never the whole directory.
       expect(parentsSeenOnDiscoveryCalls).toEqual(['ses_parent', 'ses_parent'])
       // Parent materialization was enqueued so the Task tool part refreshes.
       expect(materialized).toBe(true)
@@ -310,35 +308,6 @@ const withWatchdogFixture = async (run: (fixture: {
 }
 
 describe('SyncProvider sibling watchdog reads', () => {
-  test('each discovery pass reads only live parents among 1,100 historical sessions', async () => {
-    await withWatchdogFixture(async ({ advance, manager }) => {
-      const store = manager.getChild(DIRECTORY)
-      if (!store) throw new Error('Directory store was not created')
-      const parent = rootSession('ses_parent', 'live parent', 1)
-      const liveChild = { ...rootSession('ses_live_child', 'live child', 1), parentID: parent.id }
-      const grandchild = { ...rootSession('ses_grandchild', 'grandchild', 1), parentID: liveChild.id }
-      const history = Array.from({ length: 1100 }, (_, index) => ({
-        ...rootSession(`ses_history_${index}`, 'historical child', 1), parentID: 'ses_old_parent',
-      }))
-      store.setState({
-        session: [parent, liveChild, ...history],
-        limit: 1200,
-        session_status: { ses_parent: { type: 'busy' }, ses_live_child: { type: 'busy' } },
-      })
-      readActiveStatuses = async () => ({ ses_parent: { type: 'busy' }, ses_live_child: { type: 'busy' } })
-      const requestedParents: Array<string | null | undefined> = []
-      readDiscoveryPage = async (options) => {
-        requestedParents.push(options.parentID)
-        return { sessions: options.parentID === liveChild.id ? [grandchild] : [], cursor: {} }
-      }
-      await advance(5_000)
-      expect(requestedParents).toEqual(['ses_parent', 'ses_live_child'])
-      expect(store.getState().session.some((session) => session.id === grandchild.id)).toBe(true)
-      await advance(15_000)
-      expect(requestedParents).toEqual(['ses_parent', 'ses_live_child', 'ses_parent', 'ses_live_child'])
-    })
-  })
-
   for (const failure of ['null', 'rejection']) {
     test(`paces stale resync after a ${failure} status read and resets on success`, async () => {
       await withWatchdogFixture(async ({ advance, manager }) => {
@@ -491,27 +460,36 @@ describe('SyncProvider sibling watchdog reads', () => {
       }
       const failedReads = () => discoveryReads.filter((directory) => directory === DIRECTORY).length
       const healthyReads = () => discoveryReads.filter((directory) => directory === otherDirectory).length
-      // The page helper retains its three attempts, 500 then 1000 ms apart.
-      await advance(10_000)
+      // A live stream delivers every child's `session.created`: nothing is
+      // listed until a gap. Before, both directories were listed every 15 s.
+      await advance(19_000)
+      expect(failedReads()).toBe(0)
+      expect(healthyReads()).toBe(0)
+      // The fixture's stream stalls, so each stale resync is a gap that owes
+      // one discovery. The page helper retains its three attempts, 500 then
+      // 1000 ms apart.
+      await advance(4_000)
       expect(failedReads()).toBe(3)
-      await advance(25_000)
+      expect(healthyReads()).toBe(1)
+      await advance(27_000)
       expect(failedReads()).toBe(3)
       expect(healthyReads()).toBe(3)
-      expect(statusReads.filter((directory) => directory === DIRECTORY)).toHaveLength(9)
-      expect(sessionReads.filter((directory) => directory === DIRECTORY)).toHaveLength(2)
-      await advance(10_000)
+      expect(statusReads.filter((directory) => directory === DIRECTORY)).toHaveLength(11)
+      expect(sessionReads.filter((directory) => directory === DIRECTORY)).toHaveLength(3)
+      await advance(7_000)
       expect(failedReads()).toBe(6)
-      await advance(55_000)
+      // The failed directory waits out its doubled delay; the gaps after it
+      // keep the discovery owed rather than adding reads.
+      await advance(58_000)
       expect(failedReads()).toBe(6)
-      await advance(10_000)
-      expect(failedReads()).toBe(9)
+      expect(healthyReads()).toBe(7)
       failing = false
-      await advance(65_000)
+      await advance(10_000)
+      expect(failedReads()).toBe(8)
+      await advance(15_000)
+      expect(failedReads()).toBe(9)
+      await advance(15_000)
       expect(failedReads()).toBe(10)
-      await advance(15_000)
-      expect(failedReads()).toBe(11)
-      await advance(15_000)
-      expect(failedReads()).toBe(12)
     })
   })
 })

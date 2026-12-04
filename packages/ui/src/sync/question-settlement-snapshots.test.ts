@@ -28,7 +28,8 @@ const page = (state: ToolPart['state']): MessagePage => {
     items.push({ info: { id: `msg_${id}_a`, sessionID, role: 'assistant', time: { created: index * 2 + 2, completed: index * 2 + 3 }, providerID: 'p', modelID: 'm', agent: 'build' }, parts: [] })
   }
   items[1].parts = [{ id: partID, sessionID, messageID, type: 'tool', tool: 'question', callID: partID, state }]
-  return { items, cursor: {} }
+  // OpenCode answers a page newest first; upstream's loader reverses it.
+  return { items: items.slice().reverse(), cursor: {} }
 }
 const terminalStates: ToolPart['state'][] = [
   { status: 'completed', input: {}, output: 'answered', time: { start: 2, end: 3 } },

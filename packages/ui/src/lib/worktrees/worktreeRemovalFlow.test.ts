@@ -1,7 +1,30 @@
 import { describe, expect, test } from 'bun:test';
 
+import { GitWorktreeRequestError } from '@/lib/api/types';
 import type { Session } from '@/lib/opencode/model';
-import { archiveSessionsThenRemoveWorktree, groupSessionTreesByFolder, moveSessionsThenRemoveWorktree, WorktreeKeepStoppedError } from './worktreeRemovalFlow';
+
+import { archiveSessionsThenRemoveWorktree, deleteWithoutTeardownToast, groupSessionTreesByFolder, moveSessionsThenRemoveWorktree, WorktreeKeepStoppedError } from './worktreeRemovalFlow';
+
+describe('deleteWithoutTeardownToast', () => {
+  test('offers the retry only for a delete its teardown stopped, from the server or the extension host, and waits for it', () => {
+    const retries: string[] = [];
+    const fromServer = new GitWorktreeRequestError('WORKTREE_TEARDOWN_FAILED', 'Worktree teardown command failed', 500);
+    const fromBridge = Object.assign(new Error('Worktree teardown command failed'), { code: 'WORKTREE_TEARDOWN_FAILED' });
+
+    for (const error of [fromServer, fromBridge]) {
+      const options = deleteWithoutTeardownToast(error, 'Delete without teardown', () => retries.push('again'));
+      expect(options?.action.label).toBe('Delete without teardown');
+      expect(options?.duration).toBe(Infinity);
+      options?.action.onClick();
+    }
+    expect(retries).toEqual(['again', 'again']);
+
+    for (const error of [new Error('folder in use'), new GitWorktreeRequestError('WORKTREE_ARCHIVE_PARTIAL', 'partial', 500)]) {
+      expect(deleteWithoutTeardownToast(error, 'Delete without teardown', () => retries.push('never'))).toBeUndefined();
+    }
+    expect(retries).toEqual(['again', 'again']);
+  });
+});
 
 describe('archiveSessionsThenRemoveWorktree', () => {
   test('archives linked sessions while the worktree still exists, then removes it', async () => {
@@ -74,101 +97,257 @@ describe('archiveSessionsThenRemoveWorktree', () => {
   });
 });
 
-const session = (id: string, directory = '/wt', parentID?: string): Session => ({
-  id, directory, parentID, title: id, projectID: 'project', cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+const WORKTREE = '/repo-worktrees/feature';
+
+const session = (id: string, directory: string, parentID?: string): Session => ({
+  id,
+  directory,
+  parentID,
+  projectID: 'project',
+  title: id,
+  cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   time: { created: 1, updated: 1 },
 });
 
-type KeepOptions = Parameters<typeof moveSessionsThenRemoveWorktree>[0];
-const fixture = (overrides: Partial<KeepOptions> = {}) => {
-  let source = [session('parent'), session('child', '/wt', 'parent'), session('second', '/wt/sub')];
-  const moved: string[] = [];
-  let removed = false;
-  const options: KeepOptions = {
-    worktreePath: '/wt', readSessions: async () => source,
-    readActivity: async () => 'idle', resolveDestination: async () => '/project',
+type FlowOptions = Parameters<typeof moveSessionsThenRemoveWorktree>[0];
+
+// The worktree holds `sessions` until each one's tree moves out.
+const flow = (sessions: Session[], calls: string[], overrides: Partial<FlowOptions> = {}): Promise<{ removed: boolean }> => {
+  const moved = new Set<string>();
+  return moveSessionsThenRemoveWorktree({
+    worktreePath: WORKTREE,
+    readSessions: () => sessions.filter((entry) => !moved.has(entry.id)),
+    readActivity: async () => 'idle',
+    resolveDestination: async (directory: string) => (directory.endsWith('/ai') ? '/repo/ai' : '/repo'),
     moveTree: async (tree) => {
-      const ids = [...tree.descendants, tree.root].map((item) => item.id);
-      moved.push(...ids);
-      source = source.filter((item) => !ids.includes(item.id));
+      const members = [...tree.descendants, tree.root];
+      calls.push(`move:${members.map((entry) => entry.id).join(',')} ${tree.sourceDirectory} -> ${tree.projectDirectory}`);
+      for (const member of members) moved.add(member.id);
     },
-    confirmMoves: async () => true, validatePaths: async () => {},
-    removeWorktree: async () => { removed = true; return true; }, isCurrent: () => true,
+    confirmMoves: async (moves) => {
+      calls.push(`confirm:${moves.map((move) => move.root.id).join(',')}`);
+      return true;
+    },
+    removeWorktree: async () => {
+      calls.push('remove');
+      return true;
+    },
+    isCurrent: () => true,
     ...overrides,
-  };
-  return { options, moved, removed: () => removed };
+  });
 };
 
-describe('keep worktree sessions before removal', () => {
-  test('moves children before parents and every subfolder group before deleting', async () => {
-    const f = fixture();
-    const result = await moveSessionsThenRemoveWorktree(f.options);
-    expect(f.moved).toEqual(['child', 'parent', 'second']);
-    expect(result).toEqual({ removed: true, movedIds: ['child', 'parent', 'second'] });
-  });
-  test('does not lose cross-folder children or accept cycles', () => {
-    expect(groupSessionTreesByFolder([session('p'), session('c', '/wt/sub', 'p')]).map((tree) => tree.root.id)).toEqual(['p', 'c']);
-    expect(() => groupSessionTreesByFolder([session('p', '/wt', 'c'), session('c', '/wt', 'p')])).toThrow();
-  });
-  for (const activity of ['active', 'unknown'] as const) {
-    test(`keeps all sessions and checkout when status is ${activity}`, async () => {
-      const f = fixture({ readActivity: async () => activity });
-      await expect(moveSessionsThenRemoveWorktree(f.options)).rejects.toMatchObject({ reason: activity === 'active' ? 'busy' : 'unknown' });
-      expect(f.moved).toEqual([]);
-      expect(f.removed()).toBe(false);
-    });
+const stopReason = async (run: Promise<{ removed: boolean }>): Promise<string> => {
+  try {
+    await run;
+    return 'resolved';
+  } catch (error) {
+    return error instanceof WorktreeKeepStoppedError ? error.reason : String(error);
   }
-  test('keeps completed groups visible after the second group fails', async () => {
-    const f = fixture();
-    const move = f.options.moveTree;
-    f.options.moveTree = async (tree) => {
-      if (tree.root.id === 'second') throw new Error('migration failed');
-      await move(tree);
-    };
-    const error = await moveSessionsThenRemoveWorktree(f.options).catch((error: Error) => error);
-    expect(error).toBeInstanceOf(WorktreeKeepStoppedError);
-    expect(error).toMatchObject({ movedIds: ['child', 'parent'], reason: 'moveFailed' });
-    expect(f.removed()).toBe(false);
+};
+
+describe('moveSessionsThenRemoveWorktree', () => {
+  test('moves each folder\'s trees to their project, subsessions first, then removes the worktree', async () => {
+    const calls: string[] = [];
+    // Shuffled: a grandchild before its parent and the root last.
+    const result = await flow([
+      session('grandchild', WORKTREE, 'child'),
+      session('ai-session', `${WORKTREE}/ai`),
+      session('child', WORKTREE, 'root'),
+      session('root', WORKTREE),
+    ], calls);
+
+    expect(calls).toEqual([
+      `move:grandchild,child,root ${WORKTREE} -> /repo`,
+      `move:ai-session ${WORKTREE}/ai -> /repo/ai`,
+      'confirm:root,ai-session',
+      'remove',
+    ]);
+    expect(result).toEqual({ removed: true });
   });
-  test('new or missed session in final authoritative rescan blocks deletion', async () => {
-    let reads = 0;
-    const f = fixture({ readSessions: async () => ++reads === 1 ? [session('parent')] : [session('new')] });
-    await expect(moveSessionsThenRemoveWorktree(f.options)).rejects.toMatchObject({ reason: 'added' });
-    expect(f.removed()).toBe(false);
+
+  test('a subsession in another folder of the checkout moves as its own tree', () => {
+    const trees = groupSessionTreesByFolder([
+      session('root', WORKTREE),
+      session('child-in-sub', `${WORKTREE}/sub`, 'root'),
+    ]);
+
+    expect(trees.map((tree) => [tree.root.id, tree.descendants.map((entry) => entry.id), tree.sourceDirectory])).toEqual([
+      ['root', [], WORKTREE],
+      ['child-in-sub', [], `${WORKTREE}/sub`],
+    ]);
   });
-  test('a failed complete initial list cannot act as empty success', async () => {
-    const f = fixture({ readSessions: async () => { throw new Error('page 2 failed'); } });
-    await expect(moveSessionsThenRemoveWorktree(f.options)).rejects.toThrow();
-    expect(f.moved).toEqual([]);
-    expect(f.removed()).toBe(false);
+
+  test('a running session stops it before anything moves or is removed', async () => {
+    const calls: string[] = [];
+    const reason = await stopReason(flow(
+      [session('root', WORKTREE), session('child', WORKTREE, 'root')],
+      calls,
+      { readActivity: async (sessions) => (sessions.some((entry) => entry.id === 'child') ? 'active' : 'idle') },
+    ));
+
+    expect(reason).toBe('busy');
+    expect(calls).toEqual([]);
   });
-  test('queued native moves must apply before deleting', async () => {
-    const f = fixture({ confirmMoves: async () => false });
-    await expect(moveSessionsThenRemoveWorktree(f.options)).rejects.toMatchObject({ reason: 'unconfirmed' });
-    expect(f.removed()).toBe(false);
+
+  test('a status read that fails stops it as unknown, never as idle', async () => {
+    const calls: string[] = [];
+    const reason = await stopReason(flow([session('root', WORKTREE)], calls, { readActivity: async () => 'unknown' }));
+
+    expect(reason).toBe('unknown');
+    expect(calls).toEqual([]);
   });
-  test('target inside checkout is rejected before the first move', async () => {
-    const f = fixture({ resolveDestination: async () => '/wt/nested-project' });
-    await expect(moveSessionsThenRemoveWorktree(f.options)).rejects.toMatchObject({ reason: 'destination' });
-    expect(f.moved).toEqual([]);
+
+  test('a destination inside the worktree stops it before anything moves', async () => {
+    const calls: string[] = [];
+    // A project registered inside the checkout would be removed with it.
+    await expect(flow([session('root', WORKTREE), session('ai-session', `${WORKTREE}/ai`)], calls, {
+      resolveDestination: async (directory) => (directory.endsWith('/ai') ? `${WORKTREE}/ai` : '/repo'),
+    })).rejects.toThrow('inside the worktree');
+
+    expect(calls).toEqual([]);
   });
-  test('a switched instance prevents later native calls and deletion', async () => {
+
+  test('a failed tree move keeps the worktree and the trees already moved', async () => {
+    const calls: string[] = [];
+    await expect(flow([session('first', WORKTREE), session('second', `${WORKTREE}/ai`)], calls, {
+      moveTree: async (tree) => {
+        if (tree.root.id === 'second') throw new Error('Session is not idle');
+        calls.push(`move:${tree.root.id}`);
+      },
+    })).rejects.toThrow('Session is not idle');
+
+    expect(calls).toEqual(['move:first']);
+  });
+
+  test('a session that started in the worktree during the moves keeps the worktree', async () => {
+    const calls: string[] = [];
+    const late = session('late', WORKTREE);
+    const reason = await stopReason(flow([session('root', WORKTREE)], calls, {
+      readSessions: (() => {
+        let reads = 0;
+        // The first read is the set to move; by the last one a new session sits there.
+        return () => (reads++ === 0 ? [session('root', WORKTREE)] : [late]);
+      })(),
+    }));
+
+    expect(reason).toBe('added');
+    expect(calls).toEqual([`move:root ${WORKTREE} -> /repo`, 'confirm:root']);
+  });
+
+  test('a moved session the list still places in the worktree does not keep it', async () => {
+    const calls: string[] = [];
+    // The local list can lag a move the server already applied and still
+    // return the session at its old folder.
+    const result = await flow([session('root', WORKTREE)], calls, {
+      readSessions: () => [session('root', WORKTREE)],
+    });
+
+    expect(calls).toEqual([`move:root ${WORKTREE} -> /repo`, 'confirm:root', 'remove']);
+    expect(result).toEqual({ removed: true });
+  });
+
+  test('a move the server has not applied keeps the worktree', async () => {
+    const calls: string[] = [];
+    const reason = await stopReason(flow([session('root', WORKTREE)], calls, {
+      confirmMoves: async () => false,
+    }));
+
+    expect(reason).toBe('unconfirmed');
+    expect(calls).toEqual([`move:root ${WORKTREE} -> /repo`]);
+  });
+
+  test('a switch to another server during the wait for the moves says so, not that a move failed', async () => {
+    const calls: string[] = [];
     let current = true;
-    const f = fixture({ isCurrent: () => current });
-    const move = f.options.moveTree;
-    f.options.moveTree = async (tree) => { await move(tree); current = false; };
-    await expect(moveSessionsThenRemoveWorktree(f.options)).rejects.toMatchObject({ reason: 'switched' });
-    expect(f.moved).toEqual(['child', 'parent']);
-    expect(f.removed()).toBe(false);
+    const reason = await stopReason(flow([session('root', WORKTREE)], calls, {
+      isCurrent: () => current,
+      confirmMoves: async () => {
+        current = false;
+        return false;
+      },
+    }));
+
+    expect(reason).toBe('switched');
+    expect(calls).toEqual([`move:root ${WORKTREE} -> /repo`]);
   });
-  test('external disk loss at final path check leaves checkout removal uncalled', async () => {
-    const f = fixture({ validatePaths: async () => { throw new Error('volume unavailable'); } });
-    await expect(moveSessionsThenRemoveWorktree(f.options)).rejects.toMatchObject({ movedIds: ['child', 'parent', 'second'] });
-    expect(f.removed()).toBe(false);
+
+  test('a switch to another server stops it before the next move and before the removal', async () => {
+    const calls: string[] = [];
+    let current = true;
+    const reason = await stopReason(flow([session('first', WORKTREE), session('second', `${WORKTREE}/ai`)], calls, {
+      isCurrent: () => current,
+      moveTree: async (tree) => {
+        calls.push(`move:${tree.root.id}`);
+        current = false;
+      },
+    }));
+
+    expect(reason).toBe('switched');
+    expect(calls).toEqual(['move:first']);
   });
-  test('a failed final deletion keeps sessions at their confirmed destination', async () => {
-    const f = fixture({ removeWorktree: async () => false });
-    expect(await moveSessionsThenRemoveWorktree(f.options)).toEqual({ removed: false, movedIds: ['child', 'parent', 'second'] });
-    expect(f.moved).toEqual(['child', 'parent', 'second']);
+
+  test('a failed removal leaves the moved sessions in the project', async () => {
+    const calls: string[] = [];
+    const result = await flow([session('root', WORKTREE)], calls, {
+      removeWorktree: async () => {
+        calls.push('remove');
+        return false;
+      },
+    });
+
+    expect(calls).toEqual([`move:root ${WORKTREE} -> /repo`, 'confirm:root', 'remove']);
+    expect(result).toEqual({ removed: false });
+  });
+
+  test('removes a worktree with no sessions without reading statuses', async () => {
+    const calls: string[] = [];
+    let statusRead = false;
+    const result = await flow([], calls, {
+      readActivity: async () => {
+        statusRead = true;
+        return 'unknown';
+      },
+    });
+
+    expect(statusRead).toBe(false);
+    expect(calls).toEqual(['remove']);
+    expect(result).toEqual({ removed: true });
+  });
+});
+
+describe('moveSessionsThenRemoveWorktree on Windows paths', () => {
+  test('a drive worktree groups its subfolder sessions and stops for a project inside it, whatever the separator or letter case', async () => {
+    const calls: string[] = [];
+    await expect(flow([session('root', 'C:\\wt\\feature'), session('ai', 'c:\\wt\\feature\\ai')], calls, {
+      worktreePath: 'C:\\wt\\feature\\',
+      resolveDestination: async (directory) => (directory.endsWith('/ai') ? 'c:\\wt\\feature\\ai' : 'C:\\repo'),
+    })).rejects.toThrow('inside the worktree');
+    expect(calls).toEqual([]);
+
+    expect(groupSessionTreesByFolder([session('root', 'C:\\wt\\feature'), session('child', 'c:/wt/feature', 'root')])
+      .map((tree) => [tree.root.id, tree.descendants.map((entry) => entry.id), tree.sourceDirectory]))
+      .toEqual([['root', ['child'], 'C:/wt/feature']]);
+  });
+
+  test('a UNC worktree moves to a sibling share folder with the same prefix, which is not inside it', async () => {
+    const calls: string[] = [];
+    const result = await flow([session('root', '\\\\server\\share\\feature')], calls, {
+      worktreePath: '\\\\server\\share\\feature',
+      resolveDestination: async () => '\\\\server\\share\\feature2',
+    });
+
+    expect(result).toEqual({ removed: true });
+    expect(calls).toEqual(['move:root //server/share/feature -> \\\\server\\share\\feature2', 'confirm:root', 'remove']);
+  });
+
+  test('a UNC project inside the worktree stops it before anything moves', async () => {
+    const calls: string[] = [];
+    await expect(flow([session('root', '\\\\server\\share\\feature\\ai')], calls, {
+      worktreePath: '\\\\server\\share\\feature',
+      resolveDestination: async () => '\\\\server\\share\\feature\\ai',
+    })).rejects.toThrow('inside the worktree');
+    expect(calls).toEqual([]);
   });
 });

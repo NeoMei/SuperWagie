@@ -3,7 +3,7 @@ import { devtools } from 'zustand/middleware';
 import { opencodeClient } from '@/lib/opencode/client';
 import { getNormalizedParentDirectory, normalizePath } from '@/lib/pathNormalization';
 import { getDesktopHomeDirectory, isVSCodeRuntime } from '@/lib/desktop';
-import { getVSCodeBootstrapConfig } from '@/lib/vscodeBootstrap';
+import { getVSCodeBootstrapConfig, isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { getChatsRoot, resolveChatsRootDirectory } from '@/lib/chatDirectories';
@@ -25,47 +25,32 @@ interface DirectoryStore {
   goBack: () => void;
   goForward: () => void;
   goToParent: () => void;
-  /** Where the app goes once the last project is removed: see `noProjectDirectory`. */
   goToNoProjectDirectory: () => Promise<void>;
   synchronizeHomeDirectory: (path: string, chatsRoot?: string | null) => void;
-  /**
-   * Forgets a working directory that belonged to another host. The directory
-   * is unknown until the host now connected names its home, which then becomes
-   * the directory through `synchronizeHomeDirectory`.
-   */
   resetForRuntimeSwitch: () => void;
 }
 
-/**
- * No working directory yet: the host has not named its home and nothing else
- * set one (`/`, at a browser's first visit before login and after
- * `resetForRuntimeSwitch`), or no project is open and the server has not
- * named the chats root yet (empty).
- */
 export const isDirectoryUnknown = (state: Pick<DirectoryStore, 'currentDirectory' | 'isHomeReady'>): boolean =>
   !state.isHomeReady && (state.currentDirectory === '/' || state.currentDirectory === '');
 
-/**
- * The directory the app works in while no project is open: the managed chats
- * root, where a chat draft works anyway. Every OpenCode read names the app's
- * directory, and with the home there OpenCode started over the whole home
- * folder, file watcher and MCP servers included. The home stays the answer
- * only when the server cannot name the chats root, and in VS Code, which has
- * no managed chats.
- */
 const noProjectDirectory = (home: string, chatsRoot: string | null | undefined): string =>
-  (!isVSCodeRuntime() && chatsRoot) || home;
+  isVSCodeWithoutWorkspace() ? chatsRoot || '' : (!isVSCodeRuntime() && chatsRoot) || home;
 
-/** The chats root the server names; null in VS Code or when it does not answer. */
-const resolveChatsRoot = (): Promise<string | null> => (
-  isVSCodeRuntime() ? Promise.resolve(null) : resolveChatsRootDirectory().catch(() => null)
-);
+const resolveChatsRoot = async (): Promise<string | null> => {
+  if (isVSCodeRuntime() && !isVSCodeWithoutWorkspace()) return null;
+  const runtimeKey = getRuntimeKey();
+  try {
+    const root = await resolveChatsRootDirectory();
+    if (getRuntimeKey() !== runtimeKey) return null;
+    if (isVSCodeWithoutWorkspace()) await opencodeClient.createDirectory(root);
+    return root;
+  } catch {
+    return null;
+  }
+};
 
 let cachedHomeDirectory: string | null = null;
 let homeResolveGeneration = 0;
-// Whether a home may be guessed when the host does not name one. The guesses
-// (system info, the desktop shell's home, the one stored in this window) all
-// describe the host this window booted on, so a switch to another host ends it.
 let bootHomeFallbacksApply = true;
 const safeStorage = getDeferredSafeStorage();
 const persistedLastDirectory = safeStorage.getItem('lastDirectory');
@@ -177,8 +162,6 @@ const normalizeHomeCandidate = (value?: string | null) => {
   return normalized && normalized !== '/' ? normalized : null;
 };
 
-// Stores nothing: an answer can arrive after a runtime switch, and only the
-// generation-checked commit in resolveHomeDirectory may store a home.
 const initializeHomeDirectory = async () => {
   try {
     const fsHome = await opencodeClient.getFilesystemHome();
@@ -190,11 +173,6 @@ const initializeHomeDirectory = async () => {
     console.warn('Failed to obtain filesystem home directory:', filesystemError);
   }
 
-  // Everything below is a guess: system info derives a home from the stored
-  // last directory, and the fallbacks after it describe the host this window
-  // booted on. After a switch to another host only that host's own answer
-  // counts. Until it gives one (before login it answers 401) the home stays
-  // unknown, and it is resolved again once the user is authenticated there.
   if (!bootHomeFallbacksApply) {
     return '/';
   }
@@ -246,10 +224,7 @@ const initialCurrentDirectory = (() => {
   if (persisted && !isVSCodeRuntime()) {
     return resolveDirectoryPath(persisted, initialHomeDirectory);
   }
-  // No project open: no directory until the server names the chats root
-  // (noProjectDirectory). Nothing is read for an empty directory, and the app
-  // stays unmounted until then because the home is not ready either.
-  return isVSCodeRuntime() ? initialHomeDirectory : '';
+  return isVSCodeRuntime() && !isVSCodeWithoutWorkspace() ? initialHomeDirectory : '';
 })();
 
 if (initialCurrentDirectory) {
@@ -355,9 +330,6 @@ export const useDirectoryStore = create<DirectoryStore>()(
         if (parent) setDirectory(parent);
       },
 
-      // Where the app goes once the last project is removed. The removed
-      // project stops being the last directory, and nothing is stored in its
-      // place, for the same reason as in synchronizeHomeDirectory.
       goToNoProjectDirectory: async () => {
         const runtimeKey = getRuntimeKey();
         const leaving = get().currentDirectory;
@@ -365,7 +337,6 @@ export const useDirectoryStore = create<DirectoryStore>()(
           cachedHomeDirectory || get().homeDirectory || initializeHomeDirectory(),
           resolveChatsRoot(),
         ]);
-        // A directory opened while the lookup ran is the user's newer choice.
         if (getRuntimeKey() !== runtimeKey || get().currentDirectory !== leaving) return;
         const directory = noProjectDirectory(homeDir, chatsRoot);
         opencodeClient.setDirectory(directory);
@@ -394,8 +365,6 @@ export const useDirectoryStore = create<DirectoryStore>()(
         const savedLastDirectory = safeStorage.getItem('lastDirectory');
         const hasSavedLastDirectory = typeof savedLastDirectory === 'string' && savedLastDirectory.length > 0;
         const fallbackDirectory = noProjectDirectory(resolvedHome, chatsRoot);
-        // An unknown directory adopts the fallback whatever is stored: after a
-        // host switch the stored last directory is the previous host's.
         const shouldReplaceCurrent =
           isDirectoryUnknown(state) ||
           (!hasSavedLastDirectory &&
@@ -422,11 +391,7 @@ export const useDirectoryStore = create<DirectoryStore>()(
         const historyChanged = resolvedHistory.some((entry, index) => entry !== state.directoryHistory[index]);
         const currentChanged = Boolean(resolvedCurrent && resolvedCurrent !== state.currentDirectory);
 
-        // No project and no chats root: the server did not answer, as before
-        // login on a server with a UI password while the home is known from
-        // storage. It stays not ready, so the session gate resolves again after
-        // login; marked ready, the app would work in the home all session.
-        const awaitingChatsRoot = shouldReplaceCurrent && !isVSCodeRuntime() && !chatsRoot;
+        const awaitingChatsRoot = shouldReplaceCurrent && (!isVSCodeRuntime() || isVSCodeWithoutWorkspace()) && !chatsRoot;
         const updates: Partial<DirectoryStore> = {
           homeDirectory: resolvedHome,
           hasPersistedDirectory: hasSavedLastDirectory,
@@ -447,14 +412,10 @@ export const useDirectoryStore = create<DirectoryStore>()(
 
         set(() => updates as Partial<DirectoryStore>);
 
-        if ((shouldReplaceCurrent || currentChanged) && resolvedReady) {
+        if ((shouldReplaceCurrent || currentChanged) && resolvedReady && !awaitingChatsRoot) {
           const nextDirectory = shouldReplaceCurrent ? fallbackDirectory : (resolvedCurrent as string);
           opencodeClient.setDirectory(nextDirectory);
           invalidateFileSearchCache();
-          // The fallback is not the user opening a directory, so it is not
-          // stored as the last directory: the server turns a stored last
-          // directory into a project when there is none and warms it on every
-          // start, which put the home in the sidebar and started OpenCode there.
           if (!shouldReplaceCurrent) {
             safeStorage.setItem('lastDirectory', nextDirectory);
             void updateDesktopSettings({ lastDirectory: nextDirectory });
@@ -465,8 +426,6 @@ export const useDirectoryStore = create<DirectoryStore>()(
       },
 
       resetForRuntimeSwitch: () => {
-        // Nothing is stored or sent: the stored last directory is the previous
-        // host's to keep, and the new host's settings are not this path's.
         opencodeClient.setDirectory(undefined);
         invalidateFileSearchCache();
         set({
@@ -489,12 +448,8 @@ export const useDirectoryStore = create<DirectoryStore>()(
 let pendingHomeResolution: Promise<void> | null = null;
 let hasResolvedHomeForRuntime = false;
 
-// Only the newest resolution may commit: an older one can finish later with a
-// worse answer (the previous host's home after a runtime switch).
 const resolveHomeDirectory = (): Promise<void> => {
   const generation = ++homeResolveGeneration;
-  // The chats root comes along: with no project open it is the directory the
-  // app starts in, and the app stays unmounted until both are known.
   const resolution: Promise<void> = Promise.all([initializeHomeDirectory(), resolveChatsRoot()])
     .then(([home, chatsRoot]) => {
       if (generation !== homeResolveGeneration) return;
@@ -510,12 +465,6 @@ const resolveHomeDirectory = (): Promise<void> => {
   return resolution;
 };
 
-/**
- * The authenticated root calls this before the application mounts. Stored
- * paths remain startup hints until the runtime has answered once. Concurrent
- * callers share that read, and a switch invalidates it without starting a read
- * for the next runtime before its authentication completes.
- */
 export const ensureHomeDirectoryResolved = async (): Promise<void> => {
   const generation = homeResolveGeneration;
   if (pendingHomeResolution) await pendingHomeResolution;
@@ -525,17 +474,13 @@ export const ensureHomeDirectoryResolved = async (): Promise<void> => {
 };
 
 if (typeof window !== 'undefined') {
-  // Host switches happen in place (no page reload), so the next authenticated
-  // bootstrap must resolve the home directory from the new runtime instead of
-  // keeping the previous host's value cached. Do not start a network read here:
-  // importing this store is possible while the UniHub product gate is still
-  // showing its sign-in screen.
+  void resolveHomeDirectory();
+
   subscribeRuntimeEndpointChanged((detail) => {
     if (detail.runtimeKey !== detail.previousRuntimeKey) bootHomeFallbacksApply = false;
     cachedHomeDirectory = null;
     hasResolvedHomeForRuntime = false;
-    // A lookup still in flight belongs to the previous endpoint from here on.
     homeResolveGeneration += 1;
-    pendingHomeResolution = null;
+    queueMicrotask(() => void resolveHomeDirectory());
   });
 }

@@ -5,48 +5,19 @@ import {
   getRuntimeUrlResolver,
   setRuntimeUrlResolver,
 } from './runtime-url';
-import { refreshLocalRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken, setLocalRuntimeUrlAuthToken, setRuntimeBearerToken, setRuntimeExtraHeaders, setRuntimeUrlAuthToken } from './runtime-auth';
+import { setLocalRuntimeUrlAuthToken, setRuntimeBearerToken, setRuntimeExtraHeaders, setRuntimeUrlAuthToken } from './runtime-auth';
 
 describe('createRuntimeUrlResolver', () => {
-  const withWindow = async (
-    value: {
-      location: { origin: string; href: string };
-      __OPENCHAMBER_API_BASE_URL__?: string;
-      __OPENCHAMBER_LOCAL_ORIGIN__?: string;
-    },
-    expectedMints: string[],
-    callback: () => void,
-  ): Promise<void> => {
-    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    const originalFetch = globalThis.fetch;
-    const requests: string[] = [];
+  const withWindow = <T>(value: unknown, callback: () => T): T => {
+    const originalWindow = globalThis.window;
     try {
-      globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = `${init?.method ?? (input instanceof Request ? input.method : 'GET')} ${input instanceof Request ? input.url : String(input)}`;
-        requests.push(request);
-        if (request !== expectedMints[requests.length - 1]) {
-          throw new Error(`Unexpected URL-token mint request: ${request}`);
-        }
-        return new Response(null, { status: 404 });
-      }, { preconnect: () => {} });
       Object.defineProperty(globalThis, 'window', {
         configurable: true,
         value,
       });
-      callback();
+      return callback();
     } finally {
-      try {
-        // Capture the local mint before an empty runtime-token read clears it.
-        const localMint = value.__OPENCHAMBER_LOCAL_ORIGIN__
-          ? refreshLocalRuntimeUrlAuthToken(value.__OPENCHAMBER_LOCAL_ORIGIN__)
-          : Promise.resolve();
-        await Promise.allSettled([localMint, refreshRuntimeUrlAuthToken()]);
-        expect(requests).toEqual(expectedMints);
-      } finally {
-        globalThis.fetch = originalFetch;
-        if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
-        else Reflect.deleteProperty(globalThis, 'window');
-      }
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
     }
   };
 
@@ -110,29 +81,40 @@ describe('createRuntimeUrlResolver', () => {
     expect(urls.websocket('/api/terminal/ws')).toBe('ws://localhost:5173/api/terminal/ws');
   });
 
-  test('uses injected desktop API base URL for packaged WebSocket URLs', async () => {
-    await withWindow({
+  test('resolves cookie-backed terminal sockets only for the same secure origin and authority', () => {
+    withWindow({
+      location: { origin: 'https://host.example', href: 'https://host.example/app' },
+    }, () => {
+      expect(createRuntimeUrlResolver({ apiBaseUrl: 'https://host.example' }).sameOriginCookieWebSocket('/api/terminal/ws'))
+        .toBe('wss://host.example/api/terminal/ws');
+      expect(createRuntimeUrlResolver({ apiBaseUrl: 'https://other.example' }).sameOriginCookieWebSocket('/api/terminal/ws'))
+        .toBeNull();
+      expect(createRuntimeUrlResolver({ apiBaseUrl: 'http://host.example' }).sameOriginCookieWebSocket('/api/terminal/ws'))
+        .toBeNull();
+      expect(createRuntimeUrlResolver({ apiBaseUrl: 'https://host.example:444' }).sameOriginCookieWebSocket('/api/terminal/ws'))
+        .toBeNull();
+    });
+  });
+
+  test('uses injected desktop API base URL for packaged WebSocket URLs', () => {
+    withWindow({
       location: { origin: 'openchamber-ui://app', href: 'openchamber-ui://app/index.html' },
       __OPENCHAMBER_API_BASE_URL__: 'http://127.0.0.1:57123',
-    }, ['POST http://127.0.0.1:57123/auth/url-token'], () => {
+    }, () => {
       const urls = createRuntimeUrlResolver({});
 
       expect(urls.websocket('/api/global/event/ws')).toBe('ws://127.0.0.1:57123/api/global/event/ws');
     });
   });
 
-  test('routes realtime URLs through local desktop proxy when runtime headers are configured', async () => {
+  test('routes realtime URLs through local desktop proxy when runtime headers are configured', () => {
     setRuntimeExtraHeaders({ 'CF-Access-Client-Id': 'client-id' });
     try {
-      await withWindow({
+      withWindow({
         location: { origin: 'openchamber-ui://app', href: 'openchamber-ui://app/index.html' },
         __OPENCHAMBER_API_BASE_URL__: 'https://remote.example',
         __OPENCHAMBER_LOCAL_ORIGIN__: 'http://127.0.0.1:57123',
-      }, [
-        'POST http://127.0.0.1:57123/auth/url-token',
-        'POST http://127.0.0.1:57123/auth/url-token',
-        'POST https://remote.example/auth/url-token',
-      ], () => {
+      }, () => {
         const urls = createRuntimeUrlResolver({});
         const sse = new URL(urls.sse('/api/global/event'));
         const ws = new URL(urls.websocket('/api/global/event/ws'));
@@ -149,16 +131,16 @@ describe('createRuntimeUrlResolver', () => {
     }
   });
 
-  test('adds local URL auth token to desktop realtime proxy URL', async () => {
+  test('adds local URL auth token to desktop realtime proxy URL', () => {
     setRuntimeExtraHeaders({ 'CF-Access-Client-Id': 'client-id' });
     setRuntimeUrlAuthToken('remote-url-token', Date.now() + 60_000);
     setLocalRuntimeUrlAuthToken('local-url-token', Date.now() + 60_000, 'http://127.0.0.1:57123');
     try {
-      await withWindow({
+      withWindow({
         location: { origin: 'openchamber-ui://app', href: 'openchamber-ui://app/index.html' },
         __OPENCHAMBER_API_BASE_URL__: 'https://remote.example',
         __OPENCHAMBER_LOCAL_ORIGIN__: 'http://127.0.0.1:57123',
-      }, [], () => {
+      }, () => {
         const urls = createRuntimeUrlResolver({});
         const sse = new URL(urls.sse('/api/global/event'));
         const target = new URL(sse.searchParams.get('url') || '');
@@ -173,10 +155,10 @@ describe('createRuntimeUrlResolver', () => {
     }
   });
 
-  test('reads injected desktop API base URL at call time', async () => {
-    await withWindow({
+  test('reads injected desktop API base URL at call time', () => {
+    withWindow({
       location: { origin: 'openchamber-ui://app', href: 'openchamber-ui://app/index.html' },
-    }, ['POST http://127.0.0.1:57123/auth/url-token'], () => {
+    }, () => {
       const urls = createRuntimeUrlResolver({});
       (window as typeof window & { __OPENCHAMBER_API_BASE_URL__?: string }).__OPENCHAMBER_API_BASE_URL__ = 'http://127.0.0.1:57123';
 
@@ -228,6 +210,19 @@ describe('createRuntimeUrlResolver', () => {
     } finally {
       setRuntimeUrlAuthToken(null, null);
     }
+  });
+
+  test('keeps a query key a URLSearchParams names twice', () => {
+    // Two `label`s narrow a list together; `set` would keep only the last one.
+    const repeated = new URLSearchParams([['label', 'bug'], ['label', 'docs']]);
+    const urls = createRuntimeUrlResolver();
+    expect(urls.api('/api/source-control/github/issues/list', repeated)).toBe(
+      '/api/source-control/github/issues/list?label=bug&label=docs',
+    );
+    const absolute = createRuntimeUrlResolver({ apiBaseUrl: 'https://api.example' });
+    expect(absolute.api('/api/source-control/github/issues/list', repeated)).toBe(
+      'https://api.example/api/source-control/github/issues/list?label=bug&label=docs',
+    );
   });
 
   test('does not put the long-lived client token in URLs', () => {

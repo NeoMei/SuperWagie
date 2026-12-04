@@ -1,5 +1,6 @@
 export const leadI18n = {
   en: {
+    'settings.openchamber.keyboardShortcuts.action.new_lead.label': 'New lead',
     'chat.leadDigest.needsYouOne': '1 needs you',
     'chat.leadDigest.needsYouMany': '{count} need you',
     'chat.leadDigest.dismissFailed': 'Couldn\'t dismiss it',
@@ -29,6 +30,7 @@ export const leadI18n = {
     "sessions.sidebar.session.menu.handToLead": "Hand to a lead",
   },
   'zh-CN': {
+    'settings.openchamber.keyboardShortcuts.action.new_lead.label': '新建负责人',
     'chat.leadDigest.needsYouOne': '1 项等你处理',
     'chat.leadDigest.needsYouMany': '{count} 项等你处理',
     'chat.leadDigest.dismissFailed': '无法忽略',

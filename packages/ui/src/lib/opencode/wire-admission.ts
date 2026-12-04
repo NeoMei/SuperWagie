@@ -1,29 +1,38 @@
 import type { OpenCodeEvent } from "@opencode/client"
-import { spaceIdOfDirectory } from "@/lib/spaces/space-route"
+import { z } from "zod"
 
-const TURN_STATUS_EVENTS: ReadonlySet<OpenCodeEvent["type"]> = new Set([
+export const wireEventSchema = z.object({
+  id: z.string(),
+  type: z.string(),
+  location: z.object({ directory: z.string() }).partial().optional(),
+})
+
+const TURN_BOUNDARY_TYPES: ReadonlySet<OpenCodeEvent["type"]> = new Set([
   "session.execution.started",
   "session.execution.succeeded",
   "session.execution.failed",
   "session.execution.interrupted",
-  "session.retry.scheduled",
-  "session.step.started",
 ])
 
-/** One watermark per session in this runtime. Durable transcript events still backfill. */
-export function createTurnBoundaryOrder() {
+export type StaleWireEventCheck = (event: OpenCodeEvent) => boolean
+
+export function createTurnBoundaryOrder(onStale?: (type: OpenCodeEvent["type"], seq: number) => void): StaleWireEventCheck {
   const newestBySession = new Map<string, number>()
-  const isStale = (event: OpenCodeEvent, frameDirectory?: string): boolean => {
-    if (!("durable" in event) || !event.durable || !event.data || typeof event.data !== "object") return false
+  return (event) => {
+    if (!("durable" in event)) return false
     const { aggregateID, seq } = event.durable
-    if (!("sessionID" in event.data) || event.data.sessionID !== aggregateID || !Number.isSafeInteger(seq)) return false
-    const spaceId = spaceIdOfDirectory(event.location?.directory ?? frameDirectory)
-    const key = (spaceId ?? '') + ':' + aggregateID
-    const newest = newestBySession.get(key)
-    if (newest !== undefined && seq <= newest) return TURN_STATUS_EVENTS.has(event.type)
-    if (event.type === "session.deleted") newestBySession.delete(key)
-    else newestBySession.set(key, seq)
-    return false
+    if (!("sessionID" in event.data) || event.data.sessionID !== aggregateID) return false
+    if (event.type === "session.deleted") {
+      newestBySession.delete(aggregateID)
+      return false
+    }
+    const newest = newestBySession.get(aggregateID)
+    if (newest === undefined || seq > newest) {
+      newestBySession.set(aggregateID, seq)
+      return false
+    }
+    if (!TURN_BOUNDARY_TYPES.has(event.type)) return false
+    onStale?.(event.type, seq)
+    return true
   }
-  return Object.assign(isStale, { clear: () => newestBySession.clear() })
 }

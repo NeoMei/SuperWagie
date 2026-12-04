@@ -1,10 +1,18 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import type { Session } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
-import { switchRuntimeEndpoint } from "@/lib/runtime-switch"
-import { z } from 'zod'
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { isSessionUnread, isSessionTurnUnread, isSessionUnreadWithError, markSessionUnreadSeen, setSessionUnread } from "./session-unread"
+import * as metadataRoute from "./session-archive-batch"
+import {
+  getUnreadSessionIds,
+  isSessionMarkedUnread,
+  isSessionUnread,
+  isSessionUnreadWithError,
+  markSessionsUnreadSeen,
+  markSessionUnread,
+  markSessionUnreadSeen,
+  releaseKeptUnreadMarks,
+} from "./session-unread"
 
 const session = (id: string, time: Partial<Session["time"]> = {}, extra: Partial<Session> = {}): Session => ({
   id, directory: "/repo", projectID: "project", title: id, cost: 0,
@@ -29,158 +37,11 @@ describe("isSessionUnread", () => {
     expect(isSessionUnread(session("a", { idle: 10, archived: 20 }))).toBe(false)
   })
 
-  test("manual unread overlays the viewed watermark and keeps archive rules", () => {
-    const manuallyUnread = { metadata: { openchamber: { manualUnread: true } } }
-    expect(isSessionUnread(session("a", { idle: 10, viewed: 10 }, manuallyUnread))).toBe(true)
-    expect(isSessionUnread(session("a", {}, manuallyUnread))).toBe(true)
-    expect(isSessionTurnUnread(session("a", { idle: 10, viewed: 10 }, manuallyUnread))).toBe(false)
-    expect(isSessionUnread(session("child", {}, { ...manuallyUnread, parentID: "root" }))).toBe(false)
-    expect(isSessionUnread(session("archived", { archived: 10 }, manuallyUnread))).toBe(false)
-  })
-
   test("an unread failed turn carries the error mark", () => {
     expect(isSessionUnreadWithError(session("a", { idle: 10 }, { outcome: "failed" }))).toBe(true)
     expect(isSessionUnreadWithError(session("a", { idle: 10 }, { outcome: "succeeded" }))).toBe(false)
     expect(isSessionUnreadWithError(session("a", { idle: 10, viewed: 10 }, { outcome: "failed" }))).toBe(false)
   })
-})
-
-test('manual marks round-trip through metadata without moving the kernel watermark', async () => {
-  const originalFetch = globalThis.fetch
-  let server = session('manual', { idle: 10, viewed: 10 }, { metadata: { openchamber: { work: { state: 'open' } } } })
-  const read = spyOn(opencodeClient, 'getSession').mockImplementation(async () => server)
-  const view = spyOn(opencodeClient, 'viewSession').mockResolvedValue(undefined)
-  globalThis.fetch = Object.assign(async (_input: RequestInfo | URL, init?: RequestInit) => {
-    const body = z.object({ patch: z.object({ openchamber: z.record(z.string(), z.json()) }) }).parse(JSON.parse(String(init?.body)))
-    server = { ...server, metadata: { ...server.metadata, openchamber: { work: { state: 'open' }, ...body.patch.openchamber } } }
-    return Response.json({ metadata: server.metadata })
-  }, originalFetch)
-  useGlobalSessionsStore.getState().applySnapshot([server], [], 'ready')
-  try {
-    await setSessionUnread('manual', true)
-    expect(isSessionUnread(record('manual'))).toBe(true)
-    expect(record('manual')?.time.viewed).toBe(10)
-    expect(view.mock.calls).toEqual([])
-    useGlobalSessionsStore.getState().resetForRuntimeSwitch()
-    useGlobalSessionsStore.getState().applySnapshot([server], [], 'ready')
-    expect(isSessionUnread(record('manual'))).toBe(true)
-    await setSessionUnread('manual', false)
-    expect(isSessionUnread(record('manual'))).toBe(false)
-    expect(record('manual')?.time.viewed).toBe(10)
-    server = { ...server, time: { ...server.time, idle: 20 } }
-    useGlobalSessionsStore.getState().upsertSession(server)
-    expect(isSessionUnread(record('manual'))).toBe(true)
-  } finally {
-    globalThis.fetch = originalFetch
-    read.mockRestore()
-    view.mockRestore()
-    useGlobalSessionsStore.getState().resetForRuntimeSwitch()
-  }
-})
-
-test('a retired manual write cannot block fresh same-key writes or remove their queue slot', async () => {
-  const originalFetch = globalThis.fetch
-  const initial = session('manual-aba', { idle: 10, viewed: 10 })
-  let reads = 0
-  let releaseOld = () => {}
-  let releaseFresh = () => {}
-  const oldGate = new Promise<void>((resolve) => { releaseOld = resolve })
-  const freshGate = new Promise<void>((resolve) => { releaseFresh = resolve })
-  const patches: boolean[] = []
-  const read = spyOn(opencodeClient, 'getSession').mockImplementation(async () => {
-    const ordinal = ++reads
-    if (ordinal === 1) await oldGate
-    if (ordinal === 2) await freshGate
-    return initial
-  })
-  globalThis.fetch = Object.assign(async (_input: RequestInfo | URL, init?: RequestInit) => {
-    const body = z.object({ patch: z.object({ openchamber: z.object({ manualUnread: z.boolean() }) }) }).parse(JSON.parse(String(init?.body)))
-    patches.push(body.patch.openchamber.manualUnread)
-    return Response.json({ metadata: body.patch })
-  }, originalFetch)
-  const operations: Promise<void>[] = []
-  const switchTo = (key: string) => switchRuntimeEndpoint({ apiBaseUrl: `http://${key}.test`, runtimeKey: key })
-  try {
-    switchTo('unread-a')
-    useGlobalSessionsStore.getState().applySnapshot([initial], [], 'ready')
-    const old = setSessionUnread(initial.id, true).catch(() => {})
-    operations.push(old)
-    switchTo('unread-b')
-    switchTo('unread-a')
-    useGlobalSessionsStore.getState().resetForRuntimeSwitch()
-    useGlobalSessionsStore.getState().applySnapshot([initial], [], 'ready')
-    const fresh = setSessionUnread(initial.id, true)
-    operations.push(fresh)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(reads).toBe(2)
-    releaseOld()
-    await old
-    // Old cleanup must leave the fresh slot in place, so this read waits.
-    const latest = setSessionUnread(initial.id, false)
-    operations.push(latest)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(reads).toBe(2)
-    expect(patches).toEqual([])
-    releaseFresh()
-    await Promise.all([fresh, latest])
-    expect(reads).toBe(3)
-    expect(patches).toEqual([true, false])
-    expect(isSessionUnread(record(initial.id))).toBe(false)
-  } finally {
-    releaseOld()
-    releaseFresh()
-    await Promise.allSettled(operations)
-    globalThis.fetch = originalFetch
-    read.mockRestore()
-    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: 'local' })
-    useGlobalSessionsStore.getState().resetForRuntimeSwitch()
-  }
-})
-
-test('a late metadata failure from the retired instance leaves the fresh unread state intact', async () => {
-  const originalFetch = globalThis.fetch
-  const initial = session('manual-late-failure', { idle: 10, viewed: 10 })
-  const read = spyOn(opencodeClient, 'getSession').mockResolvedValue(initial)
-  let releaseOld = () => {}
-  let oldStarted = () => {}
-  const oldGate = new Promise<void>((resolve) => { releaseOld = resolve })
-  const started = new Promise<void>((resolve) => { oldStarted = resolve })
-  let patches = 0
-  globalThis.fetch = Object.assign(async (_input: RequestInfo | URL, init?: RequestInit) => {
-    patches += 1
-    if (patches === 1) {
-      oldStarted()
-      await oldGate
-      return new Response('old write failed', { status: 503 })
-    }
-    const body = z.object({ patch: z.object({ openchamber: z.object({ manualUnread: z.boolean() }) }) }).parse(JSON.parse(String(init?.body)))
-    return Response.json({ metadata: body.patch })
-  }, originalFetch)
-  let old: Promise<void> | undefined
-  try {
-    switchRuntimeEndpoint({ apiBaseUrl: 'http://unread-old.test', runtimeKey: 'unread-old' })
-    useGlobalSessionsStore.getState().applySnapshot([initial], [], 'ready')
-    useGlobalSessionsStore.getState().upsertSession({ ...initial, metadata: { openchamber: { manualUnread: true } } })
-    old = setSessionUnread(initial.id, false).catch(() => {})
-    await started
-    switchRuntimeEndpoint({ apiBaseUrl: 'http://unread-other.test', runtimeKey: 'unread-other' })
-    switchRuntimeEndpoint({ apiBaseUrl: 'http://unread-old.test', runtimeKey: 'unread-old' })
-    useGlobalSessionsStore.getState().resetForRuntimeSwitch()
-    useGlobalSessionsStore.getState().applySnapshot([initial], [], 'ready')
-    await setSessionUnread(initial.id, true)
-    expect(isSessionUnread(record(initial.id))).toBe(true)
-    releaseOld()
-    await old
-    expect(isSessionUnread(record(initial.id))).toBe(true)
-    expect(record(initial.id)?.time.viewed).toBe(10)
-  } finally {
-    releaseOld()
-    await old
-    globalThis.fetch = originalFetch
-    read.mockRestore()
-    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: 'local' })
-    useGlobalSessionsStore.getState().resetForRuntimeSwitch()
-  }
 })
 
 describe("markSessionUnreadSeen", () => {
@@ -233,5 +94,139 @@ describe("markSessionUnreadSeen", () => {
     markSessionUnreadSeen("a")
     markSessionUnreadSeen("missing")
     expect(view.mock.calls).toEqual([])
+  })
+
+  test("marking all clears every unread mark in one store update and records each view", () => {
+    view.mockResolvedValue(undefined)
+    useGlobalSessionsStore.getState().upsertSessions([
+      session("b", { idle: 30 }),
+      session("c", { idle: 40, viewed: 40 }),
+    ])
+    let updates = 0
+    const unsubscribe = useGlobalSessionsStore.subscribe(() => { updates += 1 })
+    const marked = markSessionsUnreadSeen(getUnreadSessionIds())
+    unsubscribe()
+    expect(marked.sort()).toEqual(["a", "b"])
+    expect(updates).toBe(1)
+    expect(getUnreadSessionIds()).toEqual([])
+    expect(view.mock.calls.sort()).toEqual([["a", 10, "/repo"], ["b", 30, "/repo"]])
+  })
+})
+
+const marked = (at = 50) => ({ metadata: { openchamber: { markedUnread: { at } } } })
+
+describe("sessions the user marked unread", () => {
+  let view = spyOn(opencodeClient, "viewSession")
+  let update = spyOn(metadataRoute, "requestSessionMetadataUpdate")
+
+  beforeEach(() => {
+    view = spyOn(opencodeClient, "viewSession").mockResolvedValue(undefined)
+    update = spyOn(metadataRoute, "requestSessionMetadataUpdate")
+      .mockImplementation(async (_id, patch) => ({ outcome: "updated", metadata: patch }))
+    releaseKeptUnreadMarks()
+    useGlobalSessionsStore.getState().applySnapshot([session("a", { idle: 10, viewed: 10 })], [], "ready")
+  })
+
+  afterEach(() => {
+    view.mockRestore()
+    update.mockRestore()
+    releaseKeptUnreadMarks()
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch()
+  })
+
+  test("a mark makes a read session unread, without the failed-turn mark", () => {
+    expect(isSessionUnread(session("a", { idle: 10, viewed: 10 }, marked()))).toBe(true)
+    expect(isSessionMarkedUnread(session("a", { idle: 10, viewed: 10 }, marked()))).toBe(true)
+    expect(isSessionUnreadWithError(session("a", { idle: 10, viewed: 10 }, { ...marked(), outcome: "failed" }))).toBe(false)
+    expect(isSessionUnread(session("child", {}, { ...marked(), parentID: "parent" }))).toBe(false)
+    expect(isSessionUnread(session("a", { archived: 20 }, marked()))).toBe(false)
+  })
+
+  test("marking writes the mark into the session metadata and shows it at once", async () => {
+    const saved = markSessionUnread("a")
+    expect(isSessionMarkedUnread(record("a"))).toBe(true)
+    expect(await saved).toBe(true)
+    expect(update.mock.calls.length).toBe(1)
+    const [id, patch, directory] = update.mock.calls[0]
+    expect(id).toBe("a")
+    expect(directory).toBe("/repo")
+    expect(/^\{"openchamber":\{"markedUnread":\{"at":\d+\}\}\}$/.test(JSON.stringify(patch))).toBe(true)
+    expect(isSessionUnread(record("a"))).toBe(true)
+  })
+
+  test("a failed write takes the mark back", async () => {
+    update.mockResolvedValue({ outcome: "unavailable", reason: "offline" })
+    expect(await markSessionUnread("a")).toBe(false)
+    expect(isSessionUnread(record("a"))).toBe(false)
+  })
+
+  test("looking at the session keeps the mark until the user opens another one", async () => {
+    await markSessionUnread("a")
+    markSessionUnreadSeen("a")
+    expect(isSessionMarkedUnread(record("a"))).toBe(true)
+    expect(update.mock.calls.length).toBe(1)
+
+    releaseKeptUnreadMarks()
+    markSessionUnreadSeen("a")
+    expect(isSessionUnread(record("a"))).toBe(false)
+    expect(update.mock.calls[1]?.[1]).toEqual({ openchamber: { markedUnread: null } })
+    await Promise.resolve()
+    expect(isSessionUnread(record("a"))).toBe(false)
+  })
+
+  test("Mark as read clears a mark made in this window at once", async () => {
+    await markSessionUnread("a")
+    markSessionUnreadSeen("a", { explicit: true })
+    expect(isSessionUnread(record("a"))).toBe(false)
+    // Opening it later does not bring a kept mark back.
+    markSessionUnreadSeen("a")
+    expect(update.mock.calls.length).toBe(2)
+  })
+
+  test("a mark from another device clears when the session is opened here", () => {
+    useGlobalSessionsStore.getState().upsertSession(session("a", { idle: 10, viewed: 10, updated: 2 }, marked()))
+    markSessionUnreadSeen("a")
+    expect(isSessionUnread(record("a"))).toBe(false)
+    expect(view.mock.calls).toEqual([])
+    expect(update.mock.calls.map(([id, patch]) => [id, patch])).toEqual([["a", { openchamber: { markedUnread: null } }]])
+  })
+
+  test("a late answer keeps metadata another feature wrote meanwhile", async () => {
+    let answer: (value: metadataRoute.SessionMetadataUpdateResult) => void = () => undefined
+    update.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    const saved = markSessionUnread("a")
+    // A pin lands while the mark is on its way; the answer predates it.
+    const current = record("a")
+    if (!current) throw new Error("missing session")
+    useGlobalSessionsStore.getState().upsertSession({
+      ...current,
+      metadata: { openchamber: { markedUnread: { at: 1 }, pinned: { at: 7 } } },
+    })
+    answer({ outcome: "updated", metadata: { openchamber: { markedUnread: { at: 1 } } } })
+    expect(await saved).toBe(true)
+    expect(record("a")?.metadata).toMatchObject({ openchamber: { pinned: { at: 7 } } })
+    expect(isSessionMarkedUnread(record("a"))).toBe(true)
+  })
+
+  test("a failed clear keeps the mark without sending it again on the next view", () => {
+    useGlobalSessionsStore.getState().upsertSession(session("a", { idle: 10, viewed: 10, updated: 2 }, marked()))
+    update.mockResolvedValue({ outcome: "unavailable", reason: "offline" })
+    markSessionUnreadSeen("a")
+    return new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => {
+      expect(isSessionMarkedUnread(record("a"))).toBe(true)
+      markSessionUnreadSeen("a")
+      expect(update.mock.calls.length).toBe(1)
+      markSessionUnreadSeen("a", { explicit: true })
+      expect(update.mock.calls.length).toBe(2)
+    })
+  })
+
+  test("marking all read clears marks and unseen turns together", async () => {
+    useGlobalSessionsStore.getState().upsertSessions([session("b", { idle: 30 })])
+    await markSessionUnread("a")
+    const cleared = markSessionsUnreadSeen(getUnreadSessionIds(), { explicit: true })
+    expect(cleared.sort()).toEqual(["a", "b"])
+    expect(getUnreadSessionIds()).toEqual([])
+    expect(view.mock.calls).toEqual([["b", 30, "/repo"]])
   })
 })

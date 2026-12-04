@@ -1,25 +1,35 @@
-import { isJsonValue, type JsonValue } from '@openchamber/sdk';
 import { getRuntimeUrlResolver } from './runtime-url';
+import { notificationPropertiesSchema } from './notifications/notificationShapes';
 import { runtimeFetch } from './runtime-fetch';
 import { useAuthSessionStore, waitForAuthSession } from './runtime-auth-expiry';
+import { getRuntimeExtraHeadersSync } from './runtime-auth';
+import { isCapacitorApp } from './platform';
 import { isRelayModeActive } from './relay/runtime-tunnel';
 import { subscribeRuntimeEndpointChanged } from './runtime-switch';
-import { isVSCodeRuntime } from './desktop';
+import { isDesktopShell, isVSCodeRuntime } from './desktop';
+import { buildControlStreamQuery, controlStreamSilenceLimitMs } from './controlStreamHeartbeat';
 import { canDriveBrowserPage } from './browser/hostCapability';
+import { parseBrowserControlEvent, type BrowserControlEvent } from './browser/controlEvents';
 import { messageQueueUpdatedEventSchema, type MessageQueueUpdatedEvent } from '@/stores/messageQueueStore';
-import { sessionTodosEventSchema, type SessionTodosEvent } from '@/stores/useSessionTodosStore';
+import { autoReviewUpdatedEventSchema, type AutoReviewUpdatedEvent } from '@/stores/useAutoReviewStore';
+import { prWatchUpdatedEventSchema, type PrWatchUpdatedEvent } from '@/sync/pr-watch';
+import { extensionWaitsUpdatedEventSchema, type ExtensionWaitsUpdatedEvent } from '@/sync/extension-waits';
+import { laterPagesUpdatedEventSchema, type LaterPagesUpdatedEvent } from '@/sync/later-pages';
 import { sessionWarmingSnapshotSchema, type SessionWarmingSnapshot } from '@/stores/useSessionWarmingStore';
+import { sessionTodosEventSchema, type SessionTodosEvent } from '@/stores/useSessionTodosStore';
+import { isJsonValue, type JsonValue } from '@openchamber/sdk';
 import { z } from 'zod';
 import { trackedItemRecordsSchema } from './trackedItems/model';
 import type { SyncEvent } from './opencode/events';
 import { classifyStreamPayload } from '@/sync/event-pipeline';
+import { dispatchAppearanceChangedEvent, type AppearanceChangedEvent } from './appearanceEvents';
 
 type ScheduledTaskRanEvent = {
   type: 'scheduled-task-ran';
   projectId: string;
   taskId: string;
   ranAt: number;
-  status: 'running' | 'success' | 'error';
+  status: 'running' | 'sent' | 'success' | 'error';
   sessionId?: string;
 };
 
@@ -33,45 +43,12 @@ type SessionCreatedEvent = {
   dispatchedAsCommand: boolean;
 };
 
-/**
- * The set of linked worktrees of one repository changed: created or removed by
- * this server, by an agent, or from a terminal. `directories` are the
- * directories inside that repository the server has seen requests for, so a
- * listener can map them onto its registered projects and refresh only those.
- */
 type WorktreeChangedEvent = {
   type: 'worktree-changed';
   directories: string[];
   changedAt: number;
 };
 
-/**
- * One in-app browser action requested by the agent tool. Broadcast to every
- * connected client; only the one owning a browser view answers.
- */
-type BrowserControlRequestEvent = {
-  type: 'browser-control-request';
-  requestId: string;
-  action: string;
-  parameters: Record<string, unknown>;
-  context: BrowserControlRequestContext;
-};
-
-/**
- * The session that called the browser tool and the project it works in, each
- * null when unknown (an older server, or a caller with no session).
- */
-const browserControlRequestContextSchema = z.object({
-  directory: z.string().min(1).nullable().catch(null),
-  sessionId: z.string().min(1).nullable().catch(null),
-});
-export type BrowserControlRequestContext = z.infer<typeof browserControlRequestContextSchema>;
-const UNKNOWN_BROWSER_CONTROL_CONTEXT: BrowserControlRequestContext = { directory: null, sessionId: null };
-
-/**
- * The agent asked for a file to be shown in the user's file panel. Every
- * client receives it; one showing that project opens the file.
- */
 const fileOpenRequestSchema = z.object({
   path: z.string().min(1),
   directory: z.string().min(1).nullable(),
@@ -79,11 +56,6 @@ const fileOpenRequestSchema = z.object({
 });
 type FileOpenRequestEvent = { type: 'file-open-request' } & z.infer<typeof fileOpenRequestSchema>;
 
-/**
- * The agent asked for a saved plan to be shown. `projectId` is the storage
- * owner; `directory` is where the asking session works, so the window that
- * shows that project opens the plan.
- */
 const planOpenRequestSchema = z.object({
   projectId: z.string().min(1),
   planId: z.string().min(1),
@@ -93,11 +65,6 @@ const planOpenRequestSchema = z.object({
 });
 type PlanOpenRequestEvent = { type: 'plan-open-request' } & z.infer<typeof planOpenRequestSchema>;
 
-/**
- * The agent changed what it remembers. Carries only which store moved, not the
- * entries: listeners re-read from the server, so the event cannot go stale
- * between being sent and being handled.
- */
 type AgentMemoryChangedEvent = {
   type: 'agent-memory-changed';
   scope: 'global' | 'project';
@@ -107,41 +74,31 @@ type AgentMemoryChangedEvent = {
 const projectContextChangedSchema = z.object({ projectId: z.string().min(1) });
 type ProjectContextChangedEvent = { type: 'project-context-changed' } & z.infer<typeof projectContextChangedSchema>;
 
-/** A client changed the chat folders; `updatedAt` is the stored revision, so a client already showing it skips the read. */
 const sessionFoldersChangedSchema = z.object({ updatedAt: z.number().finite() });
 type SessionFoldersChangedEvent = { type: 'session-folders-changed' } & z.infer<typeof sessionFoldersChangedSchema>;
 
-/** A client saved, sent or discarded a session draft; every client reads the drafts again. */
 const sessionDraftsChangedSchema = z.object({ updatedAt: z.number().finite() });
 type SessionDraftsChangedEvent = { type: 'session-drafts-changed' } & z.infer<typeof sessionDraftsChangedSchema>;
-
-/**
- * The extension chosen as browser provider can no longer serve (paused,
- * removed, or approval withdrawn), so the server put the in-app browser back.
- * The setting is already written; listeners update the store and tell the user.
- */
-const guestServiceEventSchema = z.object({ guestId: z.string().min(1), topic: z.string().min(1), data: z.json() });
 
 const browserProviderResetSchema = z.object({
   guestId: z.string().min(1),
   guestName: z.string().min(1),
 });
-type GuestServiceEvent = { type: 'guest-service-event'; guestId: string; topic: string; data: JsonValue };
-
 type BrowserProviderResetEvent = { type: 'browser-provider-reset' } & z.infer<typeof browserProviderResetSchema>;
 
-/**
- * The set of source-control providers the server serves changed: an extension
- * that acts as a Git host was approved, enabled, updated, paused or removed.
- * Carries nothing; listeners re-read the provider list from the server, so the
- * event cannot go stale between being sent and being handled.
- */
 type SourceControlProvidersChangedEvent = { type: 'source-control-providers-changed' };
 
-/**
- * A usage limit stopped a session and the server moved on: the provider to
- * its next account (for every session), or this session to the fallback model.
- */
+type TrackerProvidersChangedEvent = { type: 'tracker-providers-changed' };
+
+type QuotaProvidersChangedEvent = { type: 'quota-providers-changed' };
+type QuotaCredentialsChangedEvent = { type: 'quota-credentials-changed' };
+
+type GuestsChangedEvent = { type: 'guests-changed' };
+
+type GuestMarksChangedEvent = { type: 'guest-marks-changed' };
+
+type GuestServiceEvent = { type: 'guest-service-event'; guestId: string; topic: string; data: JsonValue };
+
 const limitFailoverSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('account'),
@@ -161,11 +118,9 @@ const limitFailoverSchema = z.discriminatedUnion('kind', [
 ]);
 type LimitFailoverEvent = { type: 'limit-failover'; failover: z.infer<typeof limitFailoverSchema> };
 
-/** Jev routing events; each carries what the routing store needs and nothing the UI must re-derive. */
 const routingUpdatedSchema = z.object({
   available: z.boolean(),
   autoReady: z.boolean(),
-  // Absent from servers before the classifier pick, where Jev always answered.
   jevAvailable: z.boolean().default(true),
   tokenPresent: z.boolean(),
   jevSource: z.enum(['typesafe', 'zen-free']),
@@ -187,7 +142,6 @@ const routingDecisionSchema = z.object({
 const routingPermissionHeldSchema = z.object({
   permissionId: z.string().min(1),
   sessionId: z.string().min(1),
-  // Where the request lives, so the held request can be announced from its directory's store.
   directory: z.string().nullable().default(null),
   score: z.number(),
   kind: z.string().nullable(),
@@ -205,20 +159,9 @@ type RoutingDecisionEvent = { type: 'routing-decision'; decision: z.infer<typeof
 type RoutingPermissionHeldEvent = { type: 'routing-permission-held' } & z.infer<typeof routingPermissionHeldSchema>;
 type RoutingSafetySkippedEvent = { type: 'routing-safety-skipped' } & z.infer<typeof routingSafetySkippedSchema>;
 
-/**
- * A permission mode change, or a request the server's auto-answer left for the
- * user. The main event stream carries both as well; a window whose main stream
- * runs over SSE hears them only here.
- */
 export type PermissionPolicySyncEvent = Extract<SyncEvent, { type: 'openchamber.permission-auto-accept' | 'openchamber.permission-left-for-user' }>;
 type PermissionPolicyEvent = { type: 'permission-policy'; event: PermissionPolicySyncEvent };
 
-/**
- * OpenChamber's own session announcements the sync layer applies: a page
- * waiting for an answer, a pending recap, a workflow run, an archive. The main
- * event stream carries them only over the WebSocket; over SSE it is OpenCode's
- * own stream, so this stream is where every transport hears them.
- */
 const CONTROL_STREAM_SYNC_TYPES = new Set([
   'openchamber:page-waiting',
   'openchamber:page-settled',
@@ -239,59 +182,58 @@ const isControlStreamSyncEvent = (event: SyncEvent): event is ControlStreamSyncE
   || event.type === 'openchamber.workflow-run' || event.type === 'openchamber.workflow-run-removed'
 );
 
-/** Followed pull requests, merge requests or issues whose state the server saw move. */
+const sharePageChangedSchema = z.object({ sessionId: z.string().min(1), callId: z.string().min(1) });
+type SharePageChangedEvent = { type: 'share-page-changed' } & z.infer<typeof sharePageChangedSchema>;
+
+const receivedPageChangedSchema = z.object({ receivedId: z.string().min(1) });
+type ReceivedPageChangedEvent = { type: 'received-page-changed' } & z.infer<typeof receivedPageChangedSchema>;
+
 type TrackedItemsChangedEvent = { type: 'tracked-items-changed'; records: z.infer<typeof trackedItemRecordsSchema> };
 
 const eventStreamReadySchema = z.object({ connectionId: z.string().min(1).optional() });
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
-// The host follows one isolated space's queue or permission modes again.
 const spaceStreamConnectedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
 
-const notificationPropertiesSchema = z.object({
-  title: z.string().optional(),
-  body: z.string().optional(),
-  tag: z.string().optional(),
-  kind: z.string().optional(),
-  sessionId: z.string().optional(),
-  directory: z.string().optional(),
-  requireHidden: z.boolean().optional(),
-  showWhenFocused: z.boolean().optional(),
-});
-
 type OpenChamberEvent =
-  | { type: 'notification-withdrawn'; tag: string }
+  | AppearanceChangedEvent
   | { type: 'terminal-sessions-changed' }
   | { type: 'notification'; payload: z.infer<typeof notificationPropertiesSchema> }
-  /** `connectionId` names this connection on the server; absent from servers before tracked items. */
   | { type: 'event-stream-ready'; connectionId: string | null }
   | TrackedItemsChangedEvent
-  /** An agent turn finished in `directory`; its branches may have a new pull request. */
   | { type: 'source-control-activity'; directory: string }
   | RoutingUpdatedEvent
   | RoutingDecisionEvent
   | RoutingPermissionHeldEvent
   | RoutingSafetySkippedEvent
   | MessageQueueUpdatedEvent
+  | AutoReviewUpdatedEvent
+  | PrWatchUpdatedEvent
+  | ExtensionWaitsUpdatedEvent
+  | LaterPagesUpdatedEvent
   | PermissionPolicyEvent
   | ControlStreamSyncEnvelope
-  /** Which sessions the server keeps warm, as a full snapshot. */
   | { type: 'session-warming'; snapshot: SessionWarmingSnapshot }
   | { type: 'session-todos'; event: SessionTodosEvent }
-  /** The host follows this space's queue again; what changed in a gap is read from the space. */
   | { type: 'space-queue-stream'; spaceId: string }
-  /** The host follows this space's permission modes again; what changed in a gap is read from the space. */
   | { type: 'space-permission-stream'; spaceId: string }
   | ScheduledTaskRanEvent
   | SessionCreatedEvent
   | WorktreeChangedEvent
-  | BrowserControlRequestEvent
+  | BrowserControlEvent
   | FileOpenRequestEvent
   | PlanOpenRequestEvent
   | BrowserProviderResetEvent
-  | GuestServiceEvent
   | SourceControlProvidersChangedEvent
+  | TrackerProvidersChangedEvent
+  | QuotaProvidersChangedEvent
+  | QuotaCredentialsChangedEvent
+  | GuestsChangedEvent
+  | GuestMarksChangedEvent
+  | GuestServiceEvent
   | LimitFailoverEvent
   | ProjectContextChangedEvent
+  | SharePageChangedEvent
+  | ReceivedPageChangedEvent
   | SessionFoldersChangedEvent
   | SessionDraftsChangedEvent
   | AgentMemoryChangedEvent;
@@ -303,16 +245,16 @@ const worktreeChangedPropertiesSchema = z.object({
 });
 
 let eventSource: EventSource | null = null;
-let relayAbortController: AbortController | null = null;
+let streamAbortController: AbortController | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let authSessionWait: AbortController | null = null;
 let heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempt = 0;
 let runtimeChangeUnsubscribe: (() => void) | null = null;
 const listeners = new Set<Listener>();
+let readyEvent: Extract<OpenChamberEvent, { type: 'event-stream-ready' }> | null = null;
 
 const MAX_RECONNECT_DELAY_MS = 30_000;
-const HEARTBEAT_TIMEOUT_MS = 45_000;
 
 const clearHeartbeatTimer = () => {
   if (!heartbeatTimer) {
@@ -331,8 +273,6 @@ const scheduleReconnect = () => {
   if (reconnectTimer || authSessionWait || listeners.size === 0) {
     return;
   }
-  // An expired session answers every attempt with 401; wait for the login
-  // instead and reconnect right after it.
   if (useAuthSessionStore.getState().state !== 'ok') {
     const wait = new AbortController();
     authSessionWait = wait;
@@ -353,23 +293,25 @@ const scheduleReconnect = () => {
 };
 
 const cleanupSource = () => {
+  readyEvent = null;
   clearHeartbeatTimer();
-  relayAbortController?.abort();
-  relayAbortController = null;
+  streamAbortController?.abort();
+  streamAbortController = null;
   if (eventSource) {
     eventSource.close();
   }
   eventSource = null;
 };
 
-const connectRelay = (canControlBrowser: boolean) => {
+const connectFetchStream = (canControlBrowser: boolean) => {
   const controller = new AbortController();
-  relayAbortController = controller;
+  streamAbortController = controller;
   void (async () => {
     try {
       const response = await runtimeFetch('/api/openchamber/events', {
-        query: canControlBrowser ? { browser: '1' } : undefined,
+        query: buildControlStreamQuery(canControlBrowser),
         headers: { Accept: 'text/event-stream' },
+        credentials: 'include',
         signal: controller.signal,
       });
       if (controller.signal.aborted) {
@@ -414,7 +356,7 @@ const connectRelay = (canControlBrowser: boolean) => {
     } catch {
       // A failed or ended stream follows the same reconnect path as EventSource.
     }
-    if (relayAbortController !== controller) return;
+    if (streamAbortController !== controller) return;
     cleanupSource();
     scheduleReconnect();
   })();
@@ -428,7 +370,7 @@ const resetHeartbeatTimer = () => {
   heartbeatTimer = setTimeout(() => {
     cleanupSource();
     scheduleReconnect();
-  }, HEARTBEAT_TIMEOUT_MS);
+  }, controlStreamSilenceLimitMs());
 };
 
 const parseEnvelope = (raw: string): { type: string; properties: unknown } | null => {
@@ -456,12 +398,18 @@ const getEventProperties = (properties: unknown): Record<string, unknown> | null
   return properties as Record<string, unknown>;
 };
 
+const guestServiceEventSchema = z.object({ guestId: z.string().min(1), topic: z.string().min(1), data: z.json() });
+
+const signalEvents = new Map<string, OpenChamberEvent>([
+  ['openchamber:source-control-providers-changed', { type: 'source-control-providers-changed' }],
+  ['openchamber:tracker-providers-changed', { type: 'tracker-providers-changed' }],
+  ['openchamber:quota-providers-changed', { type: 'quota-providers-changed' }],
+  ['openchamber:quota-credentials-changed', { type: 'quota-credentials-changed' }],
+  ['openchamber:guests-changed', { type: 'guests-changed' }],
+  ['openchamber:guest-marks-changed', { type: 'guest-marks-changed' }],
+]);
+
 const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) => {
-  if (envelope.type === 'openchamber:notification-withdrawn') {
-    const parsed = z.object({ tag: z.string().min(1).max(200) }).safeParse(envelope.properties);
-    if (parsed.success) for (const listener of listeners) listener({ type: 'notification-withdrawn', tag: parsed.data.tag });
-    return;
-  }
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
     for (const listener of listeners) listener({ type: 'terminal-sessions-changed' });
     return;
@@ -478,7 +426,9 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     reconnectAttempt = 0;
     const ready = eventStreamReadySchema.safeParse(envelope.properties);
     const connectionId = ready.success ? ready.data.connectionId ?? null : null;
-    for (const listener of listeners) listener({ type: 'event-stream-ready', connectionId });
+    const event = { type: 'event-stream-ready', connectionId } as const;
+    readyEvent = event;
+    for (const listener of listeners) listener(event);
     return;
   }
 
@@ -496,6 +446,38 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
 
   if (envelope.type === 'openchamber:message-queue.updated') {
     const parsed = messageQueueUpdatedEventSchema.safeParse(envelope);
+    if (parsed.success) {
+      for (const listener of listeners) listener(parsed.data);
+    }
+    return;
+  }
+
+  if (envelope.type === 'openchamber:pr-watch.updated') {
+    const parsed = prWatchUpdatedEventSchema.safeParse(envelope);
+    if (parsed.success) {
+      for (const listener of listeners) listener(parsed.data);
+    }
+    return;
+  }
+
+  if (envelope.type === 'openchamber:extension-waits.updated') {
+    const parsed = extensionWaitsUpdatedEventSchema.safeParse(envelope);
+    if (parsed.success) {
+      for (const listener of listeners) listener(parsed.data);
+    }
+    return;
+  }
+
+  if (envelope.type === 'openchamber:render-later.updated') {
+    const parsed = laterPagesUpdatedEventSchema.safeParse(envelope);
+    if (parsed.success) {
+      for (const listener of listeners) listener(parsed.data);
+    }
+    return;
+  }
+
+  if (envelope.type === 'openchamber:auto-review.updated') {
+    const parsed = autoReviewUpdatedEventSchema.safeParse(envelope);
     if (parsed.success) {
       for (const listener of listeners) listener(parsed.data);
     }
@@ -522,15 +504,15 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  if (envelope.type === 'openchamber:session-todos') {
-    const parsed = sessionTodosEventSchema.safeParse(envelope.properties);
-    if (parsed.success) for (const listener of listeners) listener({ type: 'session-todos', event: parsed.data });
-    return;
-  }
-
   if (envelope.type === 'openchamber:session-warming') {
     const parsed = sessionWarmingSnapshotSchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'session-warming', snapshot: parsed.data });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:session-todos') {
+    const parsed = sessionTodosEventSchema.safeParse(envelope.properties);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'session-todos', event: parsed.data });
     return;
   }
 
@@ -592,8 +574,9 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  if (envelope.type === 'openchamber:source-control-providers-changed') {
-    for (const listener of listeners) listener({ type: 'source-control-providers-changed' });
+  const signal = signalEvents.get(envelope.type);
+  if (signal) {
+    for (const listener of listeners) listener(signal);
     return;
   }
 
@@ -604,6 +587,8 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
+  if (dispatchAppearanceChangedEvent(envelope, listeners)) return;
+
   if (envelope.type === 'openchamber:limit-failover') {
     const parsed = limitFailoverSchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'limit-failover', failover: parsed.data });
@@ -613,6 +598,18 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   if (envelope.type === 'openchamber:project-context-changed') {
     const parsed = projectContextChangedSchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'project-context-changed', ...parsed.data });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:share-page') {
+    const parsed = sharePageChangedSchema.safeParse(envelope.properties);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'share-page-changed', ...parsed.data });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:received-page') {
+    const parsed = receivedPageChangedSchema.safeParse(envelope.properties);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'received-page-changed', ...parsed.data });
     return;
   }
 
@@ -681,27 +678,9 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  if (envelope.type === 'openchamber:browser-control-request') {
-    const properties = getEventProperties(envelope.properties);
-    const requestId = typeof properties?.requestId === 'string' ? properties.requestId : '';
-    const action = typeof properties?.action === 'string' ? properties.action : '';
-    if (!requestId || !action) {
-      return;
-    }
-
-    const rawParameters = properties?.parameters;
-    const nextEvent: BrowserControlRequestEvent = {
-      type: 'browser-control-request',
-      requestId,
-      action,
-      parameters: rawParameters && typeof rawParameters === 'object' && !Array.isArray(rawParameters)
-        ? rawParameters as Record<string, unknown>
-        : {},
-      context: browserControlRequestContextSchema.safeParse(properties?.context).data ?? UNKNOWN_BROWSER_CONTROL_CONTEXT,
-    };
-    for (const listener of listeners) {
-      listener(nextEvent);
-    }
+  const browserControlEvent = parseBrowserControlEvent(envelope);
+  if (browserControlEvent) {
+    for (const listener of listeners) listener(browserControlEvent);
     return;
   }
 
@@ -714,7 +693,7 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   const taskId = typeof properties?.taskId === 'string' ? properties.taskId : '';
   const ranAt = typeof properties?.ranAt === 'number' ? properties.ranAt : Date.now();
   const rawStatus = properties?.status;
-  const status = rawStatus === 'running' || rawStatus === 'error' ? rawStatus : 'success';
+  const status = rawStatus === 'running' || rawStatus === 'sent' || rawStatus === 'error' ? rawStatus : 'success';
   if (!projectId || !taskId) {
     return;
   }
@@ -738,25 +717,21 @@ const connect = () => {
   if (typeof window === 'undefined' || listeners.size === 0) {
     return;
   }
-  if (relayAbortController || (eventSource && eventSource.readyState !== EventSource.CLOSED)) {
+  if (streamAbortController || (eventSource && eventSource.readyState !== EventSource.CLOSED)) {
     return;
   }
 
   cleanupSource();
 
-  // Tell the server what this client can do while the connection lasts. Only a
-  // Chromium host can drive a page; a browser tab can display one but not be
-  // driven, and the agent tool needs to know which it is talking to without a
-  // setting anyone has to remember to change.
   const canControlBrowser = canDriveBrowserPage();
-  if (isRelayModeActive()) {
-    connectRelay(canControlBrowser);
+  if (isDesktopShell() || isRelayModeActive() || (Object.keys(getRuntimeExtraHeadersSync()).length > 0 && isCapacitorApp())) {
+    connectFetchStream(canControlBrowser);
     return;
   }
   if (typeof EventSource !== 'function') return;
   const source = new EventSource(getRuntimeUrlResolver().sse(
     '/api/openchamber/events',
-    canControlBrowser ? { browser: '1' } : undefined,
+    buildControlStreamQuery(canControlBrowser),
   ));
   source.onopen = () => {
     if (eventSource !== source) return;
@@ -797,13 +772,17 @@ const cleanupRuntimeChangeSubscription = () => {
 };
 
 export const subscribeOpenchamberEvents = (listener: Listener): (() => void) => {
-  // VS Code runs OpenCode through its bridge, not the OpenChamber server that
-  // owns this stream. Opening it here retries against vscode-webview:// forever.
   if (isVSCodeRuntime()) return () => undefined;
 
   listeners.add(listener);
   ensureRuntimeChangeSubscription();
   connect();
+  if (readyEvent) {
+    const event = readyEvent;
+    queueMicrotask(() => {
+      if (readyEvent === event && listeners.has(listener)) listener(event);
+    });
+  }
 
   return () => {
     listeners.delete(listener);

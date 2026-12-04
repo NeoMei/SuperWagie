@@ -1,44 +1,55 @@
 import { describe, expect, test } from 'bun:test';
-import type { Session, UserMessage } from '@/lib/opencode/model';
-import { LEAD_REPLY_KEY, leadDigest, leadReplyReceipts, leadReplyText, leadTargets } from './sessionLead';
 
-const session = (id: string, directory: string, extras: Partial<Session> = {}): Session => ({
-  id, directory, title: id, projectID: 'project', cost: 0,
+import type { Metadata, Session } from '@/lib/opencode/model';
+import { getLeadDigest, isLeadSession, leadReplySchema, leadReplyText, withDismissedSuggestions } from './sessionLead';
+
+type Digest = { needsYou: string[]; now: string[]; news: string[]; suggestions: string[]; updatedAt: number };
+
+const lead = (digest: Digest, dismissed: string[]): Metadata => ({ openchamber: { lead: { at: 1, digest, dismissed } } });
+
+const session = (metadata: Metadata): Session => ({
+  id: 'ses_1', projectID: 'project', directory: '/repo', title: 'Lead', cost: 0,
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-  time: { created: 1, updated: 1 }, ...extras,
+  time: { created: 1, updated: 1 },
+  metadata,
 });
 
-describe('Lead UI contract', () => {
-  test('ignores inherited marks and excludes peers in other locations or archives', () => {
-    const metadata = { openchamber: { lead: { at: 1, digest: { updatedAt: 2, needsYou: ['Proceed?'] } } } };
-    const lead = session('ses_lead', '/repo', { metadata });
-    const child = session('ses_child', '/repo', { parentID: lead.id, metadata });
-    const elsewhere = session('ses_other', '/elsewhere', { metadata });
-    const archived = session('ses_archived', '/repo', { metadata, time: { created: 1, updated: 1, archived: 2 } });
-    expect(leadDigest(child)).toBeNull();
-    expect(leadDigest(lead)?.needsYou).toEqual([{ question: 'Proceed?', options: [] }]);
-    expect(leadTargets([lead, child, elsewhere, archived], session('ses_job', '/repo'))).toEqual([lead]);
-  });
-
-  test('uses only the submitted items from the current digest revision', () => {
-    const metadata = { [LEAD_REPLY_KEY]: {
-      updatedAt: 5,
-      answers: [{ question: 'Proceed?', answer: 'Yes' }],
-      suggestions: [{ item: 'Update docs', accepted: false }],
-    } };
-    const messages: UserMessage[] = [{ id: 'msg_reply', sessionID: 'ses_lead', role: 'user', time: { created: 6 }, metadata }];
-    expect([...leadReplyReceipts(messages, 5)]).toEqual(['question:Proceed?', 'suggestion:Update docs']);
-    expect(leadReplyReceipts(messages, 6).size).toBe(0);
-  });
-
-  test('keeps answers and both suggestion decisions together in one prompt', () => {
-    const text = leadReplyText({
-      answers: [{ question: 'Proceed?', answer: 'Wait for approval' }],
-      suggestions: [{ item: 'Update the guide', accepted: true }, { item: 'Reformat it', accepted: false }],
+describe('lead digest', () => {
+  test('reads a digest written before questions had answers, and hides what the user dismissed', () => {
+    const metadata = lead({ needsYou: ['Keep the old relay?'], now: [], news: [], suggestions: ['Speed up CI', 'Drop v1'], updatedAt: 5 }, ['drop  V1']);
+    expect(getLeadDigest(session(metadata))).toMatchObject({
+      needsYou: [{ question: 'Keep the old relay?', options: [] }],
+      suggestions: ['Speed up CI'],
     });
-    expect(text).toContain('Proceed?');
-    expect(text).toContain('Wait for approval');
-    expect(text).toContain('Accepted:\n- Update the guide');
-    expect(text).toContain('Declined:\n- Reformat it');
+  });
+
+  test('a child that copied its parent\'s lead mark is no lead and shows no digest', () => {
+    const metadata = lead({ needsYou: [], now: ['x'], news: [], suggestions: [], updatedAt: 5 }, []);
+    expect(isLeadSession(session(metadata))).toBe(true);
+    expect(isLeadSession({ ...session(metadata), parentID: 'ses_lead' })).toBe(false);
+    expect(getLeadDigest({ ...session(metadata), parentID: 'ses_lead' })).toBeNull();
+  });
+
+  test('records a dismissal once, keeps the digest, and leaves a session that is no lead alone', () => {
+    const digest = { needsYou: [], now: ['x'], news: [], suggestions: ['Drop v1'], updatedAt: 5 };
+    expect(withDismissedSuggestions(lead(digest, ['Drop v1', 'Old']), ['drop v1', 'Speed up CI'])).toEqual(lead(digest, ['Old', 'drop v1', 'Speed up CI']));
+    expect(withDismissedSuggestions({ openchamber: {} }, ['x'])).toEqual({ openchamber: {} });
+  });
+});
+
+describe('lead reply', () => {
+  test('reads a single answer sent before replies were batched', () => {
+    expect(leadReplySchema.parse({ question: 'Which license?', answer: 'MIT' })).toEqual({ answers: [{ question: 'Which license?', answer: 'MIT' }], suggestions: [] });
+  });
+
+  test('tells the lead accepted suggestions join its queue behind the work in progress, and leaves out empty sections', () => {
+    const text = leadReplyText({ answers: [], suggestions: [{ item: 'Speed up CI', accepted: true }, { item: 'Drop v1', accepted: false }] });
+    expect(text).not.toContain('Answers to your questions');
+    expect(text).toContain('join your queue');
+    expect(text).toContain('keep the work in progress going first.\n- Speed up CI');
+    expect(text).toContain('do not offer them again.\n- Drop v1');
+    expect(leadReplyText({ answers: [{ question: 'Which license?', answer: 'MIT' }], suggestions: [] })).toBe(
+      'The user replied to your digest.\n\nAnswers to your questions:\n- Question: Which license?\n  Answer: MIT',
+    );
   });
 });

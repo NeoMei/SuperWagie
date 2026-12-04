@@ -2,6 +2,7 @@ import { isDesktopShell } from '@/lib/desktop';
 import { isMacOS } from '@/lib/utils';
 import {
   getShortcutConflict,
+  heldSequenceChord,
   isValidShortcutCombo,
   isMenuAcceleratorCombo,
   normalizeCombo,
@@ -19,8 +20,6 @@ export type ShortcutAction = (typeof SHORTCUT_SCHEMA)[number];
 export type ShortcutActionId = ShortcutAction['id'];
 export type ShortcutCategory = ShortcutAction['category'];
 export type CustomizableShortcutAction = Extract<ShortcutAction, { customizable: true }>;
-/** 'contextual-prefix' is kept in the union for the recording dialog's
-    messaging even though no default layout produces it any more. */
 export type ShortcutBindingConflictKind = ShortcutConflict | 'contextual-prefix';
 export type ShortcutBindingConflict = {
   action: ShortcutAction;
@@ -127,6 +126,30 @@ export function getEffectiveShortcutPrefix(
   return action.defaultBinding;
 }
 
+export function getEffectiveShortcutBinding(
+  action: ShortcutAction,
+  overrides?: Record<string, ShortcutCombo>,
+): ShortcutCombo {
+  return 'prefixStyle' in action && action.prefixStyle
+    ? getEffectiveShortcutPrefix(action.id, overrides)
+    : getEffectiveShortcutCombo(action.id, overrides);
+}
+
+export function shortcutMatchesRecordedCombo(
+  action: ShortcutAction,
+  recorded: ShortcutCombo,
+  overrides?: Record<string, ShortcutCombo>,
+): boolean {
+  const binding = normalizeCombo(getEffectiveShortcutBinding(action, overrides));
+  if (binding === recorded) return true;
+  const [leader, secondChord] = binding.split(' ');
+  if (secondChord) return recorded === `${leader} ${heldSequenceChord(leader, secondChord)}`;
+  if (!('prefixStyle' in action && action.prefixStyle)) return false;
+  const digitChord = /^(.+)\+(\d)$/.exec(recorded);
+  if (digitChord?.[1] !== binding) return false;
+  return action.id !== 'switch_session_tab' || digitChord[2] !== '0';
+}
+
 export function getShortcutBindingConflicts(
   actionId: ShortcutActionId,
   combo: ShortcutCombo,
@@ -137,9 +160,7 @@ export function getShortcutBindingConflicts(
   if (!action) return conflicts;
   for (const candidate of SHORTCUT_SCHEMA) {
     if (candidate.id === actionId || !isShortcutAvailable(candidate)) continue;
-    const candidateCombo = ('prefixStyle' in candidate && candidate.prefixStyle)
-      ? getEffectiveShortcutPrefix(candidate.id, overrides)
-      : getEffectiveShortcutCombo(candidate.id, overrides);
+    const candidateCombo = getEffectiveShortcutBinding(candidate, overrides);
     const nativeConflict = isDesktopShell() && ('nativeMenu' in action || 'nativeMenu' in candidate);
     const platform = nativeShortcutPlatform();
     const kind = getShortcutConflict(

@@ -2,8 +2,6 @@ import type React from 'react';
 import { isDesktopShell } from '@/lib/desktop';
 import { isMacOS, isWindows } from '@/lib/utils';
 
-// `mod` is Command on macOS and Control elsewhere. `super` is the Windows /
-// Super key on Windows and Linux; macOS has no such key of its own.
 type ShortcutModifier = 'mod' | 'shift' | 'alt' | 'ctrl' | 'super';
 type ShortcutDisplayPlatform = 'macos' | 'windows' | 'other';
 type ShortcutKey = string;
@@ -68,8 +66,8 @@ const KEY_LABEL_MAP: Record<string, string> = {
   escape: 'Esc',
   tab: 'Tab',
   space: 'Space',
-  backspace: 'Backspace',
-  delete: 'Delete',
+  backspace: '⌫',
+  delete: '⌦',
   arrowup: '↑',
   arrowdown: '↓',
   arrowleft: '←',
@@ -229,10 +227,7 @@ function formatChordForDisplay(
     .filter((modifier) => parsed.modifiers.has(modifier))
     .map((modifier) => modifierLabels[modifier]);
   if (parsed.key) {
-    const key = parsed.key.toLowerCase();
-    if (platform === 'macos' && key === 'backspace') parts.push('⌫');
-    else if (platform === 'macos' && key === 'delete') parts.push('⌦');
-    else parts.push(KEY_LABEL_MAP[key] || parsed.key.toUpperCase());
+    parts.push(KEY_LABEL_MAP[parsed.key.toLowerCase()] || parsed.key.toUpperCase());
   }
   return parts.join(' + ');
 }
@@ -270,8 +265,6 @@ export function isRiskyBrowserShortcut(combo: ShortcutCombo): boolean {
   if (isUnassignedShortcut(combo)) return false;
   const parsed = parseShortcut(combo);
   if (!parsed) return false;
-  // Every chord counts: a second chord like "mod+w" is just as capable of
-  // closing the tab as a first one, and mod+shift+w closes a window.
   return parsed.chords.some((chord) => {
     if (!chord.modifiers.has('mod')) return false;
     if (chord.modifiers.has('alt')) return false;
@@ -301,14 +294,6 @@ function keyFromEventCode(code: string): string | null {
   return CODE_KEY_MAP.get(code) ?? null;
 }
 
-/**
- * The character a physical key press should match against bindings. `key`
- * carries the layout-produced character: Option on macOS substitutes symbols
- * ("¡" for ⌥1) and non-Latin layouts substitute their own alphabet ("л" for
- * K). Both keep the physical key in `code`, so those two cases fall back to
- * it; Latin layouts that MOVE keys (Dvorak, AZERTY) keep their `key`-based
- * meaning untouched.
- */
 export function resolveShortcutEventKey(
   event: Pick<KeyboardEvent, 'key' | 'code' | 'altKey'>,
 ): string {
@@ -318,7 +303,6 @@ export function resolveShortcutEventKey(
   return raw;
 }
 
-/** The digit a press addresses, layout- and Option-proof via `code`. */
 export function resolveShortcutEventDigit(
   event: Pick<KeyboardEvent, 'key' | 'code'>,
 ): string | null {
@@ -351,11 +335,9 @@ export function eventMatchesShortcut(
 
   if (expectedMod && !modMatches) return false;
   if (isMac) {
-    // Meta is Command, the `mod` key; there is no separate Super key.
     if (expectedSuper) return false;
     if (!expectedMod && event.metaKey) return false;
   } else if (expectedSuper !== event.metaKey) {
-    // Elsewhere Meta is the Windows / Super key.
     return false;
   }
   if (expectedShift !== event.shiftKey) return false;
@@ -370,18 +352,18 @@ export function eventMatchesShortcut(
   return keyToShortcutToken(resolveShortcutEventKey(event)) === keyToShortcutToken(chord.key);
 }
 
-/**
- * The second chord of a sequence pressed with the leader's modifiers still
- * held: Ctrl+K then Ctrl+B for `mod+k b`.
- */
+export function heldSequenceChord(leader: ShortcutCombo, chord: ShortcutCombo): ShortcutCombo | undefined {
+  const modifiers = parseShortcut(leader)?.chords[0]?.modifiers;
+  return modifiers && normalizeCombo([...modifiers, chord].join('+'));
+}
+
 export function eventMatchesHeldSequenceKey(
   event: KeyboardEvent | React.KeyboardEvent,
   leader: ShortcutCombo,
   chord: ShortcutCombo,
 ): boolean {
-  const modifiers = parseShortcut(leader)?.chords[0]?.modifiers;
-  if (!modifiers) return false;
-  return eventMatchesShortcut(event, [...modifiers, chord].join('+'));
+  const held = heldSequenceChord(leader, chord);
+  return held !== undefined && eventMatchesShortcut(event, held);
 }
 
 export function isShortcutPrefixHeld(prefixCombo: ShortcutCombo, heldKeys: ReadonlySet<string>): boolean {

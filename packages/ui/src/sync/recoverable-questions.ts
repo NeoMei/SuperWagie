@@ -1,15 +1,16 @@
 import { create } from "zustand"
 import { z } from "zod"
 import type { SyncEvent } from "@/lib/opencode/events"
-import type { FormRequest, Message, Part, ToolPart } from "@/lib/opencode/model"
+import type { FormRequest, Message, Metadata, Part, ToolPart } from "@/lib/opencode/model"
+import { getRuntimeKey } from "@/lib/runtime-switch"
 
 type QuestionToolLink = { messageID: string; toolID: string }
-export type QuestionAskOutcome = "answered" | "dismissed" | "turn-death" | "shutdown" | "deferred" | "pending" | "unresolved"
+export type QuestionAskOutcome = "answered" | "dismissed" | "deferred" | "turn-death" | "shutdown" | "pending" | "unresolved"
 type ClosedOutcome = "answered" | "dismissed"
 
-export const DEFERRED_QUESTION_NOTE = "The user sent a message and left this question unanswered. Continue with that message. Leave the decision from this question open until the user's answer arrives. If the answer is required to continue, explain what is waiting."
+export const DEFERRED_QUESTION_NOTE = "The user has not answered this question. They sent a message instead; it follows this result. Do not choose an answer for them, and do not do anything this question was meant to decide. Do not ask the same question again now; an answer may arrive later as a separate message. Continue with what the message asks. If you cannot continue without the answer, say so and stop."
 
-const deferredAnswerSchema = z.object({ openchamber: z.object({ deferredAnswer: z.object({ formID: z.string().min(1) }) }) })
+export const DEFERRED_ANSWER_LEAD_IN = "Answer to your earlier question:"
 
 export type RecoveredQuestion = {
   form: FormRequest
@@ -31,8 +32,6 @@ type RecoverableQuestionsState = {
   outcomes: ReadonlyMap<string, ClosedOutcome>
   dispositions: ReadonlyMap<string, { sessionID: string; outcome: QuestionAskOutcome }>
   submissions: ReadonlyMap<string, Promise<void>>
-  // A read proved these open forms belong to an ended call. Settlement or
-  // removal of the form retires the evidence.
   releasedForms: ReadonlySet<string>
 }
 
@@ -46,33 +45,23 @@ export const resetRecoverableQuestions = (): void => {
 }
 
 const toolKey = (tool: QuestionToolLink): string => `${tool.messageID}\u0000${tool.toolID}`
+const questionKey = (sessionID: string, formID: string): string => `${sessionID}\u0000${formID}`
 
-export const recoverableQuestionKey = (sessionID: string, formID: string): string => `${sessionID}\u0000${formID}`
-
-const questionToolSchema = z.object({ messageID: z.string().min(1), id: z.string().min(1) })
-
-/** A session form can be linked by the question tool or by a deferred plugin. */
 export function formToolLink(form: FormRequest): QuestionToolLink | null {
   if (form.sessionID === "global") return null
-  const parsed = questionToolSchema.safeParse(form.metadata?.tool)
-  return parsed.success ? { messageID: parsed.data.messageID, toolID: parsed.data.id } : null
+  const tool = form.metadata?.tool
+  if (!tool || typeof tool !== "object" || Array.isArray(tool)) return null
+  const { messageID, id } = tool
+  if (typeof messageID !== "string" || !messageID || typeof id !== "string" || !id) return null
+  return { messageID, toolID: id }
 }
 
 export function questionToolLink(form: FormRequest): QuestionToolLink | null {
   return form.metadata?.kind === "question" ? formToolLink(form) : null
 }
 
-export function isWaitingQuestionCall(form: FormRequest, parts: RecoverableQuestionStoreView["part"]): boolean {
-  const tool = questionToolLink(form)
-  if (!tool) return false
-  const part = parts[tool.messageID]?.find((candidate) => candidate.id === tool.toolID)
-  return part?.type === "tool" && part.tool === "question"
-    && (part.state.status === "pending" || part.state.status === "running")
-}
-
 export type FormTurnHold = "holds" | "released" | "unknown"
 
-/** Unloaded linked calls stay unknown until a successful read establishes their state. */
 export function formTurnHold(
   form: FormRequest,
   parts: Readonly<Record<string, readonly Part[] | undefined>>,
@@ -87,7 +76,14 @@ export function formTurnHold(
   return part.state.status === "completed" || part.state.status === "error" ? "released" : "holds"
 }
 
-// The same form ID can be reused after settlement; its tool link is part of its identity.
+export function isWaitingQuestionCall(form: FormRequest, parts: Readonly<Record<string, readonly Part[] | undefined>>): boolean {
+  const tool = questionToolLink(form)
+  if (!tool) return false
+  const part = parts[tool.messageID]?.find((candidate) => candidate.id === tool.toolID)
+  return part?.type === "tool" && part.tool === "question"
+    && (part.state.status === "pending" || part.state.status === "running")
+}
+
 export const formReleaseKey = (form: FormRequest, tool: QuestionToolLink): string =>
   `${form.sessionID}\u0000${form.id}\u0000${toolKey(tool)}`
 
@@ -107,13 +103,15 @@ function forgetReleasedForm(sessionID: string, formID: string): void {
   })
 }
 
-// Unknown wording fails closed. Shutdown keeps OpenCode's turn resumable.
+const QUESTION_DISMISSED_ERROR = "The user dismissed this question"
+
 export function classifyQuestionToolError(error: string, errorType: string | undefined, local: boolean): QuestionAskOutcome {
   if (local) return error === "Interrupted" ? "turn-death" : "unresolved"
   if (error === DEFERRED_QUESTION_NOTE) return "deferred"
-  if (error === "The user dismissed this question") return "dismissed"
+  if (errorType === "unknown" && error === QUESTION_DISMISSED_ERROR) return "dismissed"
   if (errorType !== undefined && errorType !== "aborted" && errorType !== "unknown") return "dismissed"
-  if (error === "All fibers interrupted without error" || error.startsWith("Tool execution interrupted")) return "turn-death"
+  if (error.startsWith("Tool execution interrupted")) return "turn-death"
+  if (error === "All fibers interrupted without error") return "turn-death"
   if (error === "Interaction cancelled because the location shut down") return "shutdown"
   return "unresolved"
 }
@@ -143,7 +141,7 @@ export function deriveRecoveredQuestions(
     if (state.form[seen.sessionID]?.some((form) => form.id === seen.form.id)) continue
     const candidate = state.part[seen.tool.messageID]?.find((part) => part.id === seen.tool.toolID)
     const part = candidate?.type === "tool" ? candidate : undefined
-    // A later server event can revoke a locally manufactured interruption.
+    // SuperWagie: a later server event can revoke a locally manufactured interruption.
     const observed = partAskOutcome(part)
     const disposition = recovery.dispositions.get(toolKey(seen.tool))?.outcome
     const outcome = observed === "answered" || observed === "dismissed" || observed === "shutdown"
@@ -154,49 +152,19 @@ export function deriveRecoveredQuestions(
       directory: seen.directory,
       sessionID: seen.sessionID,
       toolMessageID: seen.tool.messageID,
-      evidence: outcome === "deferred" ? "deferred-on-send"
+      evidence: outcome === "deferred"
+        ? "deferred-on-send"
         : part?.state.status === "error" && part.state.errorSource === "local" ? "local-interrupt-mark" : "tool-interrupted",
     })
   }
   return recovered
 }
 
-function noteDeferredAnswerMessage(message: Message): void {
-  if (message.role !== "user" || !message.metadata) return
-  const answer = deferredAnswerSchema.safeParse(message.metadata)
-  if (!answer.success) return
-  const id = answer.data.openchamber.deferredAnswer.formID
-  noteLocalFormReplied(message.sessionID, id)
-}
-
-/** Retain terminal authority from a committed transcript before history is trimmed. */
-export function noteQuestionToolSnapshot(
-  directory: string,
-  sessionID: string,
-  parts: RecoverableQuestionStoreView["part"],
-  messages: readonly Message[] = [],
-): void {
-  const recovery = useRecoverableQuestionsStore.getState()
-  let needsDeferredAnswerScan = false
-  for (const seen of recovery.seen.values()) {
-    if (seen.directory !== directory || seen.sessionID !== sessionID) continue
-    const candidate = parts[seen.tool.messageID]?.find((part) => part.id === seen.tool.toolID)
-    const outcome = partAskOutcome(candidate?.type === "tool" ? candidate : undefined)
-    if (outcome === "deferred" || recovery.dispositions.get(toolKey(seen.tool))?.outcome === "deferred") {
-      needsDeferredAnswerScan ||= !recovery.outcomes.has(recoverableQuestionKey(seen.sessionID, seen.form.id))
-    }
-    if (outcome === "answered" || outcome === "dismissed" || outcome === "shutdown" || outcome === "deferred") {
-      recordDisposition(sessionID, seen.tool, outcome)
-    }
-  }
-  if (needsDeferredAnswerScan) for (const message of messages) noteDeferredAnswerMessage(message)
-}
-
 function noteQuestionFormSeen(form: FormRequest, directory: string): void {
   const tool = questionToolLink(form)
   if (!tool) return
   useRecoverableQuestionsStore.setState((state) => {
-    const key = recoverableQuestionKey(form.sessionID, form.id)
+    const key = questionKey(form.sessionID, form.id)
     if (state.seen.has(key)) return state
     const seen = new Map(state.seen).set(key, { form, directory, sessionID: form.sessionID, tool })
     const outcomes = new Map(state.outcomes)
@@ -213,43 +181,102 @@ function noteQuestionFormSeen(form: FormRequest, directory: string): void {
   })
 }
 
-// Absence from a partial or failed snapshot is never settlement evidence.
 export function noteQuestionFormSnapshot(directory: string, forms: readonly FormRequest[]): void {
   for (const form of forms) noteQuestionFormSeen(form, directory)
 }
 
-export function noteDeferredQuestion(form: FormRequest, directory: string): void {
-  const tool = questionToolLink(form)
-  if (!tool) return
-  noteQuestionFormSeen(form, directory)
-  recordDisposition(form.sessionID, tool, "deferred")
-}
-
-export function moveRecoveredQuestions(sessionID: string, directory: string): void {
-  useRecoverableQuestionsStore.setState((state) => {
-    let seen: Map<string, SeenQuestion> | undefined
-    for (const [id, question] of state.seen) {
-      if (question.sessionID !== sessionID || question.directory === directory) continue
-      seen ??= new Map(state.seen)
-      seen.set(id, { ...question, directory })
+/**
+ * SuperWagie's own, kept when the sync layer took upstream 2.8.2 (step 13). A page that shows a question
+ * call's terminal state settles the question here, so trimming or evicting the history that proved it cannot
+ * bring the question back as recoverable.
+ */
+export function noteQuestionToolSnapshot(
+  directory: string,
+  sessionID: string,
+  parts: RecoverableQuestionStoreView["part"],
+  messages: readonly Message[] = [],
+): void {
+  const recovery = useRecoverableQuestionsStore.getState()
+  let needsDeferredAnswerScan = false
+  for (const seen of recovery.seen.values()) {
+    if (seen.directory !== directory || seen.sessionID !== sessionID) continue
+    const candidate = parts[seen.tool.messageID]?.find((part) => part.id === seen.tool.toolID)
+    const outcome = partAskOutcome(candidate?.type === "tool" ? candidate : undefined)
+    if (outcome === "deferred" || recovery.dispositions.get(toolKey(seen.tool))?.outcome === "deferred") {
+      needsDeferredAnswerScan ||= !recovery.outcomes.has(questionKey(seen.sessionID, seen.form.id))
     }
-    return seen ? { seen } : state
-  })
+    if (outcome === "answered" || outcome === "dismissed" || outcome === "shutdown" || outcome === "deferred") {
+      recordDisposition(sessionID, seen.tool, outcome)
+    }
+  }
+  if (needsDeferredAnswerScan) noteDeferredAnswersLoaded({ [sessionID]: messages })
 }
 
 function closeQuestion(sessionID: string, formID: string, outcome: ClosedOutcome): void {
-  const key = recoverableQuestionKey(sessionID, formID)
   useRecoverableQuestionsStore.setState((state) => {
+    const key = questionKey(sessionID, formID)
     if (!state.seen.has(key) || state.outcomes.has(key)) return state
     return { outcomes: new Map(state.outcomes).set(key, outcome) }
   })
 }
 
-export const noteLocalFormReplied = (sessionID: string, formID: string): void => closeQuestion(sessionID, formID, "answered")
-export const noteLocalFormCancelled = (sessionID: string, formID: string): void => closeQuestion(sessionID, formID, "dismissed")
+let liveFormRemovalClock = 0
+const liveFormRemovals = new Map<string, number>()
+const liveFormReadStarts: number[] = []
+
+const liveFormKey = (runtimeKey: string, sessionID: string, formID: string): string =>
+  `${runtimeKey}\u0000${sessionID}\u0000${formID}`
+
+function noteLiveFormRemoved(sessionID: string, formID: string): void {
+  if (liveFormReadStarts.length === 0) return
+  liveFormRemovals.set(liveFormKey(getRuntimeKey(), sessionID, formID), ++liveFormRemovalClock)
+}
+
+export function noteLocalFormReplied(sessionID: string, formID: string): void {
+  noteLiveFormRemoved(sessionID, formID)
+  closeQuestion(sessionID, formID, "answered")
+}
+
+export function noteLocalFormCancelled(sessionID: string, formID: string, message?: string): void {
+  noteLiveFormRemoved(sessionID, formID)
+  if (message === undefined) closeQuestion(sessionID, formID, "dismissed")
+}
+
+export async function readLiveForms<T>(read: () => Promise<FormRequest[]>, apply: (forms: FormRequest[]) => T): Promise<T> {
+  const startedAt = liveFormRemovalClock
+  liveFormReadStarts.push(startedAt)
+  try {
+    const forms = await read()
+    const runtimeKey = getRuntimeKey()
+    return apply(forms.filter((form) => !liveFormRemovals.has(liveFormKey(runtimeKey, form.sessionID, form.id))))
+  } finally {
+    liveFormReadStarts.splice(liveFormReadStarts.indexOf(startedAt), 1)
+    const oldestRead = liveFormReadStarts.length > 0 ? Math.min(...liveFormReadStarts) : Infinity
+    for (const [key, removedAt] of liveFormRemovals) if (removedAt <= oldestRead) liveFormRemovals.delete(key)
+  }
+}
+
+export const deferredAnswerMetadata = (formID: string): Metadata => ({ openchamber: { deferredAnswer: { formID } } })
+
+const deferredAnswerSchema = z.object({ openchamber: z.object({ deferredAnswer: z.object({ formID: z.string().min(1) }) }) })
+
+const deferredAnswerFormID = (message: Message): string | undefined =>
+  message.role === "user" ? deferredAnswerSchema.safeParse(message.metadata ?? {}).data?.openchamber.deferredAnswer.formID : undefined
+
+export function noteDeferredAnswersLoaded(messages: Readonly<Record<string, readonly Message[] | undefined>>): void {
+  const { seen, outcomes } = useRecoverableQuestionsStore.getState()
+  const sessions = new Set<string>()
+  for (const [key, entry] of seen) if (!outcomes.has(key)) sessions.add(entry.sessionID)
+  for (const sessionID of sessions) {
+    for (const message of messages[sessionID] ?? []) {
+      const formID = deferredAnswerFormID(message)
+      if (formID) noteLocalFormReplied(sessionID, formID)
+    }
+  }
+}
 
 export function submitRecoveredAnswer(sessionID: string, formID: string, send: () => Promise<void>): Promise<void> {
-  const key = recoverableQuestionKey(sessionID, formID)
+  const key = questionKey(sessionID, formID)
   const state = useRecoverableQuestionsStore.getState()
   if (state.outcomes.has(key)) return Promise.resolve()
   const existing = state.submissions.get(key)
@@ -290,10 +317,10 @@ function dropSession(sessionID: string): void {
     }
     const dispositions = new Map(state.dispositions)
     for (const [key, entry] of dispositions) if (entry.sessionID === sessionID) dispositions.delete(key)
+    // SuperWagie: the session's released form evidence goes with it.
     const prefix = `${sessionID}\u0000`
     const releasedForms = new Set([...state.releasedForms].filter((key) => !key.startsWith(prefix)))
-    const submissions = new Map([...state.submissions].filter(([key]) => !key.startsWith(prefix)))
-    return { seen, outcomes, dispositions, releasedForms, submissions }
+    return { seen, outcomes, dispositions, releasedForms }
   })
 }
 
@@ -305,12 +332,14 @@ export function applyRecoverableQuestionEvents(directory: string, events: readon
         break
       case "form.settled":
         forgetReleasedForm(event.properties.sessionID, event.properties.formID)
-        // Turn death cancels its form too; only a reply is conclusive here.
         if (event.properties.disposition === "replied") noteLocalFormReplied(event.properties.sessionID, event.properties.formID)
         break
-      case "message.updated":
-        noteDeferredAnswerMessage(event.properties.info)
+      case "message.updated": {
+        const { info } = event.properties
+        const formID = deferredAnswerFormID(info)
+        if (formID) noteLocalFormReplied(info.sessionID, formID)
         break
+      }
       case "message.tool.transition": {
         const { sessionID, messageID, partID, transition } = event.properties
         const tool = { messageID, toolID: partID }

@@ -6,7 +6,37 @@ type OpenCodeAttachmentMimeType =
   | "application/pdf"
   | "text/plain"
 
-type AttachmentInputModality = "text" | "image" | "pdf" | "audio" | "video"
+export type AttachmentInputModality = "text" | "image" | "pdf" | "audio" | "video"
+
+export const PATH_NOTE_MEDIA_TYPE = "text/plain;x-openchamber=path-note"
+
+export const isPathNoteDataUrl = (url: string): boolean => url.startsWith(`data:${PATH_NOTE_MEDIA_TYPE};`)
+
+const REFERENCE_NOTE_OPENING = "File on disk: "
+const SAVED_NOTE_OPENING = "File saved on disk: "
+const PLAIN_TEXT_BASE64 = "data:text/plain;base64,"
+
+export const fileReferenceNoteText = (path: string, size: string): string => (
+  `${REFERENCE_NOTE_OPENING}${path} (${size}). Its content is not in this message. Read what you need from it with your tools.\n`
+)
+
+export const savedFileNoteText = (filename: string, path: string, detail: string): string => {
+  const target = path.replace(/\\/g, "/")
+  return `${SAVED_NOTE_OPENING}[${filename}](${/[\s()]/.test(target) ? `<${target}>` : target})\n${detail}\n`
+}
+
+export const withRestoredPathNoteMarker = (url: string): string => {
+  if (!url.startsWith(PLAIN_TEXT_BASE64)) return url
+  const payload = url.slice(PLAIN_TEXT_BASE64.length)
+  let opening: string
+  try {
+    opening = atob(payload.slice(0, 28))
+  } catch {
+    return url
+  }
+  if (!opening.startsWith(REFERENCE_NOTE_OPENING) && !opening.startsWith(SAVED_NOTE_OPENING)) return url
+  return `data:${PATH_NOTE_MEDIA_TYPE};base64,${payload}`
+}
 
 export const getAttachmentInputModality = (mimeType: string): AttachmentInputModality | undefined => {
   const normalizedMimeType = mimeType.toLowerCase().split(";", 1)[0]?.trim() ?? ""
@@ -16,6 +46,21 @@ export const getAttachmentInputModality = (mimeType: string): AttachmentInputMod
   if (normalizedMimeType === "application/pdf") return "pdf"
   if (normalizedMimeType.startsWith("text/")) return "text"
   return undefined
+}
+
+export const getUnsupportedAttachmentInputs = <T extends { mimeType: string }>(
+  attachments: T[],
+  supportedInputModalities: string[],
+): Array<{ attachment: T; modality: AttachmentInputModality }> => {
+  const supportedModalities = new Set(supportedInputModalities.map((modality) => modality.toLowerCase()))
+  const unsupportedInputs: Array<{ attachment: T; modality: AttachmentInputModality }> = []
+  for (const attachment of attachments) {
+    const modality = getAttachmentInputModality(attachment.mimeType)
+    if (modality && !supportedModalities.has(modality)) {
+      unsupportedInputs.push({ attachment, modality })
+    }
+  }
+  return unsupportedInputs
 }
 
 const SUPPORTED_BINARY_MIMES = new Map<string, OpenCodeAttachmentMimeType>([
@@ -44,15 +89,7 @@ const TEXT_MIMES = new Set([
   "image/svg+xml",
 ])
 const ATTACHMENT_SAMPLE_BYTES = 4096
-const OFFICE_MIMES = new Map([
-  ["docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
-  ["pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
-  ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
-  ["odt", "application/vnd.oasis.opendocument.text"],
-  ["odp", "application/vnd.oasis.opendocument.presentation"],
-  ["ods", "application/vnd.oasis.opendocument.spreadsheet"],
-])
-export const OFFICE_ATTACHMENT_EXTENSIONS = [...OFFICE_MIMES.keys()]
+const DOCUMENT_EXTENSIONS = new Set(["docx", "pptx", "xlsx", "odt", "odp", "ods"])
 const IMAGE_MENTION_EXTENSIONS = new Set(["gif", "heic", "heif", "jpeg", "jpg", "png", "webp"])
 const REDACTED = "[REDACTED]"
 const OMITTED = "[OMITTED BY OPENCHAMBER]"
@@ -68,23 +105,11 @@ const extensionOf = (name: string): string => {
   return index === -1 ? "" : name.slice(index + 1).toLowerCase()
 }
 
-export const getOfficeAttachmentMime = (name: string): string | undefined => OFFICE_MIMES.get(extensionOf(name))
+export const isDocumentAttachmentFilename = (name: string): boolean => DOCUMENT_EXTENSIONS.has(extensionOf(name))
 
-export type OfficeAttachmentMode = "extract" | "original"
-
-/**
- * An `@` mention of these files is read and attached by the client, like a
- * picked file. Anything else reaches OpenCode as a path it reads itself; an
- * image sent that way has no preview in the message. HAR and notebooks must
- * pass through sanitization. A PDF stays a path, so a model without PDF input
- * can still extract its text with tools.
- */
 export const isReadOnSendMentionFilename = (name: string): boolean => {
   const extension = extensionOf(name)
-  return OFFICE_MIMES.has(extension)
-    || IMAGE_MENTION_EXTENSIONS.has(extension)
-    || extension === "har"
-    || extension === "ipynb"
+  return DOCUMENT_EXTENSIONS.has(extension) || IMAGE_MENTION_EXTENSIONS.has(extension)
 }
 
 const declaredMimeOf = (file: File): string => file.type.split(";", 1)[0]?.trim().toLowerCase() ?? ""
@@ -223,17 +248,24 @@ const prepareStructuredText = async (file: File, extension: string): Promise<Fil
   return new File([text], file.name, { type: "text/plain" })
 }
 
-const convertHeicToJpeg = async (file: File): Promise<File | undefined> => {
+export class HeicConversionError extends Error {
+  constructor(file: File) {
+    super(`Could not convert ${file.name} from HEIC to JPEG`)
+    this.name = "HeicConversionError"
+  }
+}
+
+const convertHeicToJpeg = async (file: File): Promise<File> => {
   try {
     const heic2any = (await import("heic2any")).default
     const converted = await heic2any({ blob: file, toType: "image/jpeg", quality: 0.9 })
     const blob = Array.isArray(converted) ? converted[0] : converted
-    if (!blob) return
+    if (!blob) throw new Error("the decoder returned no image")
     const filename = file.name.replace(/\.(heic|heif)$/i, ".jpg")
     return new File([blob], filename, { type: "image/jpeg" })
   } catch (error) {
     console.warn("Failed to convert HEIC attachment to JPEG", error)
-    return
+    throw new HeicConversionError(file)
   }
 }
 
@@ -243,9 +275,7 @@ export const prepareAttachmentFile = (
   const extension = extensionOf(file.name)
   const type = declaredMimeOf(file)
   if (type === "image/heic" || type === "image/heif" || extension === "heic" || extension === "heif") {
-    return convertHeicToJpeg(file).then((converted) => converted
-      ? { file: converted, mimeType: "image/jpeg" }
-      : undefined)
+    return convertHeicToJpeg(file).then((converted) => ({ file: converted, mimeType: "image/jpeg" }))
   }
   if (extension === "har" || extension === "ipynb") {
     return prepareStructuredText(file, extension).then((prepared) => prepared
@@ -261,19 +291,11 @@ export const prepareAttachmentFile = (
 export const prepareAttachmentFiles = (
   file: File,
   reservedFilenames: Iterable<string> = [],
-  officeMode: OfficeAttachmentMode = "extract",
 ): PreparedAttachmentFile[] | Promise<PreparedAttachmentFile[] | undefined> | undefined => {
-  const officeMime = getOfficeAttachmentMime(file.name)
-  if (officeMime && officeMode === "original") return [{ file, mimeType: officeMime }]
-  if (!officeMime) {
-    const extension = extensionOf(file.name)
-    // Redacted inputs must never fall back to their raw bytes.
-    const held = extension === "har" || extension === "ipynb"
-      ? undefined
-      : [{ file, mimeType: declaredMimeOf(file) || "application/octet-stream" }]
+  if (!isDocumentAttachmentFilename(file.name)) {
     const prepared = prepareAttachmentFile(file)
-    if (prepared instanceof Promise) return prepared.then((output) => output ? [output] : held)
-    return prepared ? [prepared] : held
+    if (prepared instanceof Promise) return prepared.then((output) => output ? [output] : undefined)
+    return prepared ? [prepared] : undefined
   }
 
   return import("./document-attachments").then(async ({ extractDocumentAttachments }) => {
@@ -281,7 +303,12 @@ export const prepareAttachmentFiles = (
     if (!extracted) return
     const prepared: PreparedAttachmentFile[] = [{ file: extracted.textFile, mimeType: "text/plain" }]
     for (const image of extracted.images) {
-      const output = await prepareAttachmentFile(image)
+      let output: PreparedAttachmentFile | undefined
+      try {
+        output = await prepareAttachmentFile(image)
+      } catch (error) {
+        if (!(error instanceof HeicConversionError)) throw error
+      }
       if (!output || !output.mimeType.startsWith("image/")) return
       prepared.push(output)
     }

@@ -13,7 +13,7 @@ import { folderTrust } from "@/lib/opencodeTrust";
 import { isSameProjectConfigError, readProjectConfigError, type ProjectConfigError } from "@/lib/opencode/configError";
 import { scopeMatches, subscribeToConfigChanges } from "@/lib/configSync";
 import type { ModelMetadata } from "@/types";
-import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
+import { createDeferredSafeJSONStorage, getSafeStorage } from "./utils/safeStorage";
 import { filterVisibleAgents, isAgentHidden } from "./useAgentsStore";
 import { isPrimaryMode } from "@/components/chat/mobileControlsUtils";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -66,6 +66,10 @@ interface OpenChamberDefaults {
     sttModel?: string;
     sttLocalModel?: string;
     sttLanguage?: string;
+    dictationAutoSend?: boolean;
+    sttEndpointPath?: string;
+    sttKeyProvider?: string;
+    sttCorrectTranscript?: boolean;
 }
 
 // Directory activation re-reads the OpenChamber defaults, which are global,
@@ -154,6 +158,10 @@ const toOpenChamberDefaults = (data: DesktopSettings): OpenChamberDefaults => {
         sttModel: data.sttModel,
         sttLocalModel: data.sttLocalModel,
         sttLanguage: data.sttLanguage,
+        dictationAutoSend: data.dictationAutoSend,
+        sttEndpointPath: data.sttEndpointPath,
+        sttKeyProvider: data.sttKeyProvider,
+        sttCorrectTranscript: data.sttCorrectTranscript,
     };
 };
 
@@ -858,7 +866,7 @@ const toDirectoryKey = (directory: string | null | undefined): string => {
     return trimmed.length > 0 ? trimmed : DIRECTORY_KEY_GLOBAL;
 };
 
-const fromDirectoryKey = (key: string): string | null => (key === DIRECTORY_KEY_GLOBAL ? null : key);
+export const fromDirectoryKey = (key: string): string | null => (key === DIRECTORY_KEY_GLOBAL ? null : key);
 
 const resolveInitialDirectoryKey = (): string => {
     if (typeof window === 'undefined') {
@@ -1062,6 +1070,8 @@ const CONFIG_REFRESH_TTL_MS = 30_000;
 // the directory fresh again, so marks carry a revision and loads capture one.
 const ALL_DIRECTORIES = '*';
 let _catalogRevision = 0;
+// Bumped by invalidateConfigCatalogsForReload: a catalog load that began under an earlier epoch is dropped.
+let _catalogLoadEpoch = 0;
 const _providersStaleAt = new Map<string, number>();
 const _agentsStaleAt = new Map<string, number>();
 
@@ -1597,6 +1607,12 @@ interface ConfigStore {
     sttModel: string;
     sttLocalModel: string;
     sttLanguage: string;
+    dictationAutoSend: boolean;
+    sttEndpointPath: string;
+    sttKeyProvider: string | undefined;
+    sttCorrectTranscript: boolean;
+    /** Bumped when catalogs are reloaded after an OpenCode restart; pages reload their lists then. */
+    catalogReloadRevision: number;
     showMessageTTSButtons: boolean;
     autoReadAloudEnabled: boolean;
     ttsInputMode: 'sanitized' | 'raw' | 'summarized';
@@ -1631,6 +1647,10 @@ interface ConfigStore {
     setSttModel: (model: string) => void;
     setSttLocalModel: (model: string) => void;
     setSttLanguage: (lang: string) => void;
+    setDictationAutoSend: (enabled: boolean) => void;
+    setSttEndpointPath: (path: string) => void;
+    setSttKeyProvider: (providerId: string) => void;
+    setSttCorrectTranscript: (enabled: boolean) => void;
     setShowMessageTTSButtons: (show: boolean) => void;
     setAutoReadAloudEnabled: (enabled: boolean) => void;
     setTtsInputMode: (mode: 'sanitized' | 'raw' | 'summarized') => void;
@@ -1718,6 +1738,26 @@ export const invalidateConfigAgentsLoad = (directory?: string | null): void => {
     _agentsLoadGeneration.set(inFlightKey, (_agentsLoadGeneration.get(inFlightKey) ?? 0) + 1);
     _inFlightAgents.delete(inFlightKey);
     opencodeClient.invalidateAgentList(fromDirectoryKey(directoryKey));
+};
+
+/**
+ * After OpenCode restarted, a kind's catalogs are read again for every directory, and a load that
+ * began before it is dropped instead of writing what the old process answered.
+ */
+export const invalidateConfigCatalogsForReload = (kinds: readonly ('provider' | 'agent')[]): void => {
+    _catalogLoadEpoch += 1;
+    if (kinds.includes('provider')) {
+        markConfigCatalogStale('provider', null);
+        _inFlightProviders.clear();
+        opencodeClient.clearProviderCatalogRequests();
+    }
+    if (kinds.includes('agent')) {
+        markConfigCatalogStale('agent', null);
+        _agentsLoadGeneration.clear();
+        _inFlightAgents.clear();
+        opencodeClient.clearAgentListRequests();
+    }
+    useConfigStore.setState((state) => ({ catalogReloadRevision: state.catalogReloadRevision + 1 }));
 };
 
 /**
@@ -2028,6 +2068,11 @@ export const useConfigStore = create<ConfigStore>()(
                     }
                     return '';
                 })(),
+                dictationAutoSend: getSafeStorage().getItem('dictationAutoSend') === 'true',
+                sttEndpointPath: getSafeStorage().getItem('sttEndpointPath') ?? '',
+                sttKeyProvider: getSafeStorage().getItem('sttKeyProvider') ?? undefined,
+                sttCorrectTranscript: globalThis.localStorage?.getItem('sttCorrectTranscript') === 'true',
+                catalogReloadRevision: 0,
                 // Show TTS buttons on messages - disabled by default until user enables it
                 showMessageTTSButtons: (() => {
                     if (typeof window !== 'undefined') {
@@ -2312,8 +2357,14 @@ export const useConfigStore = create<ConfigStore>()(
                         return existing;
                     }
 
+                    const catalogEpoch = _catalogLoadEpoch;
+                    const isCurrentProviderLoad = () => (
+                        isConfigRuntimeContextCurrent(runtimeContext)
+                        && _catalogLoadEpoch === catalogEpoch
+                    );
+
                     const promise: Promise<void> = (async () => {
-                    if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
+                    if (isCurrentProviderLoad()) return;
                     const loadRevision = _catalogRevision;
                     const loaderStarted = typeof performance !== 'undefined' ? performance.now() : Date.now();
                     markStartupTrace('loadProviders:start', { directoryKey, source, requestedDirectory, effectiveDirectory });
@@ -2337,7 +2388,7 @@ export const useConfigStore = create<ConfigStore>()(
                                 () => opencodeClient.getProvidersForConfig(fromDirectoryKey(directoryKey), { fresh: options?.fresh }),
                                 { directoryKey, source, requestedDirectory, effectiveDirectory, attempt: attempt + 1 },
                             );
-                            if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
+                            if (isCurrentProviderLoad()) return;
                             const providers = Array.isArray(apiResult?.providers) ? apiResult.providers : [];
                             const catalogModels = Array.isArray(apiResult?.models) ? apiResult.models : [];
                             // v2 has no `default` map any more: the server resolves one
@@ -2364,13 +2415,13 @@ export const useConfigStore = create<ConfigStore>()(
                                     models: modelsByProvider.get(provider.id) ?? [],
                                 }));
 
-                            if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
+                            if (isCurrentProviderLoad()) return;
                             if (holdFirstLoadAgainstCache(_providersShownFromCache, inFlightKey, countCatalogModels(processedProviders))) {
                                 // The cached catalog stays on screen; this answer is likely a
                                 // location still starting. The re-read is applied as it is.
                                 markStartupTrace('loadProviders:heldAgainstCache', { directoryKey, source, providers: processedProviders.length });
                                 setTimeout(() => {
-                                    if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
+                                    if (isCurrentProviderLoad()) return;
                                     void get().loadProviders({ directory: fromDirectoryKey(directoryKey), source: CATALOG_CACHE_RECHECK_SOURCE, fresh: true });
                                 }, CATALOG_CACHE_RECHECK_MS);
                                 return;
@@ -2382,7 +2433,7 @@ export const useConfigStore = create<ConfigStore>()(
                                 : processedProviders;
                             const nextDefaults = isSameDefaults(previousDefaults, defaults) ? previousDefaults : defaults;
                             set((state) => {
-                                if (!isConfigRuntimeContextCurrent(runtimeContext)) return state;
+                                if (isCurrentProviderLoad()) return state;
                                 const baseSnapshot: DirectoryScopedConfig = state.directoryScoped[directoryKey] ?? {
                                     providers: [],
                                     agents: [],
@@ -2498,7 +2549,7 @@ export const useConfigStore = create<ConfigStore>()(
                                 return nextState;
                             });
 
-                            if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
+                            if (isCurrentProviderLoad()) return;
                             const loaderEnded = typeof performance !== 'undefined' ? performance.now() : Date.now();
                             markStartupTrace('loadProviders:end', {
                                 directoryKey,
@@ -2526,11 +2577,11 @@ export const useConfigStore = create<ConfigStore>()(
                             });
                             const waitMs = 200 * (attempt + 1);
                             await new Promise((resolve) => setTimeout(resolve, waitMs));
-                            if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
+                            if (isCurrentProviderLoad()) return;
                         }
                     }
 
-                    if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
+                    if (isCurrentProviderLoad()) return;
                     console.error("Failed to load providers:", lastError);
                     markStartupTrace('loadProviders:error', {
                         directoryKey,
@@ -2540,9 +2591,9 @@ export const useConfigStore = create<ConfigStore>()(
                         error: lastError instanceof Error ? lastError.message : String(lastError),
                     });
 
-                    if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
+                    if (isCurrentProviderLoad()) return;
                     set((state) => {
-                        if (!isConfigRuntimeContextCurrent(runtimeContext)) return state;
+                        if (isCurrentProviderLoad()) return state;
                         const baseSnapshot: DirectoryScopedConfig = state.directoryScoped[directoryKey] ?? {
                             providers: [],
                             agents: [],
@@ -2609,7 +2660,7 @@ export const useConfigStore = create<ConfigStore>()(
                     // server that was still starting this directory.
                     if (source !== PROVIDERS_RETRY_SOURCE && !get().directoryScoped[directoryKey]?.providersLoaded) {
                         setTimeout(() => {
-                            if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
+                            if (isCurrentProviderLoad()) return;
                             const state = get();
                             if (state.activeDirectoryKey !== directoryKey || state.directoryScoped[directoryKey]?.providersLoaded) return;
                             void state.loadProviders({ directory: fromDirectoryKey(directoryKey), source: PROVIDERS_RETRY_SOURCE });
@@ -2896,6 +2947,10 @@ export const useConfigStore = create<ConfigStore>()(
                             sttModel: defaults.sttModel ?? state.sttModel,
                             sttLocalModel: defaults.sttLocalModel ?? state.sttLocalModel,
                             sttLanguage: defaults.sttLanguage ?? state.sttLanguage,
+                            dictationAutoSend: defaults.dictationAutoSend ?? state.dictationAutoSend,
+                            sttEndpointPath: defaults.sttEndpointPath ?? state.sttEndpointPath,
+                            sttKeyProvider: defaults.sttKeyProvider ?? state.sttKeyProvider,
+                            sttCorrectTranscript: defaults.sttCorrectTranscript ?? state.sttCorrectTranscript,
                         };
                         if (!useSessionUIStore.getState().currentSessionId && state.selectionSource === 'auto' && state.agentSelectionSource === 'auto' && next.settingsDefaultAgent) {
                             next.currentAgentName = next.settingsDefaultAgent;
@@ -2927,6 +2982,7 @@ export const useConfigStore = create<ConfigStore>()(
                     const directoryKey = toDirectoryKey(configDirectory);
                     const inFlightKey = getConfigLoadKey(runtimeContext, directoryKey);
                     const source = options?.source ?? 'unknown';
+                    const entryCatalogEpoch = _catalogLoadEpoch;
                     markStartupTrace('loadAgents:called', { directoryKey, source, requestedDirectory, effectiveDirectory });
 
                     // Dedup: if a load is already in-flight for this directory, reuse it.
@@ -2939,20 +2995,21 @@ export const useConfigStore = create<ConfigStore>()(
                     }
                     if (existing) {
                         markStartupTrace('loadAgents:deduped', { directoryKey, source, requestedDirectory, effectiveDirectory });
-                        // Invalidation drops the in-flight entry, so a joined
-                        // read always belongs to the current generation.
                         const joinedGeneration = _agentsLoadGeneration.get(inFlightKey) ?? 0;
                         const loaded = await existing;
-                        if (isConfigRuntimeContextCurrent(runtimeContext)
-                            && (_agentsLoadGeneration.get(inFlightKey) ?? 0) !== joinedGeneration) {
+                        if (!isConfigRuntimeContextCurrent(runtimeContext)) return false;
+                        if (_catalogLoadEpoch !== entryCatalogEpoch
+                            || (_agentsLoadGeneration.get(inFlightKey) ?? 0) !== joinedGeneration) {
                             return get().loadAgents({ directory: configDirectory, source });
                         }
                         return loaded;
                     }
 
+                    const catalogEpoch = _catalogLoadEpoch;
                     const loadGeneration = _agentsLoadGeneration.get(inFlightKey) ?? 0;
                     const isCurrentAgentLoad = () => (
                         isConfigRuntimeContextCurrent(runtimeContext)
+                        && _catalogLoadEpoch === catalogEpoch
                         && (_agentsLoadGeneration.get(inFlightKey) ?? 0) === loadGeneration
                     );
                     const promise = (async (): Promise<boolean> => {
@@ -2993,7 +3050,7 @@ export const useConfigStore = create<ConfigStore>()(
                                 // Same as providers: the cached agents stay until the re-read.
                                 markStartupTrace('loadAgents:heldAgainstCache', { directoryKey, source, agents: safeAgents.length });
                                 setTimeout(() => {
-                                    if (!isConfigRuntimeContextCurrent(runtimeContext)) return;
+                                    if (isCurrentAgentLoad()) return;
                                     void get().loadAgents({ directory: configDirectoryPath, source: CATALOG_CACHE_RECHECK_SOURCE, fresh: true });
                                 }, CATALOG_CACHE_RECHECK_MS);
                                 return true;
@@ -4165,6 +4222,30 @@ export const useConfigStore = create<ConfigStore>()(
                     updateDesktopSettings({ sttLanguage: lang }).catch(() => {});
                 },
 
+                setDictationAutoSend: (enabled: boolean) => {
+                    set({ dictationAutoSend: enabled });
+                    getSafeStorage().setItem('dictationAutoSend', String(enabled));
+                    updateDesktopSettings({ dictationAutoSend: enabled }).catch(() => {});
+                },
+
+                setSttEndpointPath: (path: string) => {
+                    set({ sttEndpointPath: path });
+                    getSafeStorage().setItem('sttEndpointPath', path);
+                    updateDesktopSettings({ sttEndpointPath: path }).catch(() => {});
+                },
+
+                setSttKeyProvider: (providerId: string) => {
+                    set({ sttKeyProvider: providerId });
+                    getSafeStorage().setItem('sttKeyProvider', providerId);
+                    updateDesktopSettings({ sttKeyProvider: providerId }).catch(() => {});
+                },
+
+                setSttCorrectTranscript: (enabled: boolean) => {
+                    set({ sttCorrectTranscript: enabled });
+                    globalThis.localStorage?.setItem('sttCorrectTranscript', String(enabled));
+                    updateDesktopSettings({ sttCorrectTranscript: enabled }).catch(() => {});
+                },
+
                 setShowMessageTTSButtons: (show: boolean) => {
                     set({ showMessageTTSButtons: show });
                     if (typeof window !== 'undefined') {
@@ -4592,6 +4673,7 @@ export const useConfigStore = create<ConfigStore>()(
                     settingsZenModel: state.settingsZenModel,
                     settingsMessageStreamTransport: state.settingsMessageStreamTransport,
                     dictationEnabled: state.dictationEnabled,
+                    dictationAutoSend: state.dictationAutoSend,
                     speechRate: state.speechRate,
                     speechPitch: state.speechPitch,
                     speechVolume: state.speechVolume,

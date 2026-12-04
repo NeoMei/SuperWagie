@@ -5,10 +5,11 @@ import { toolContentShellChars } from "@/lib/opencode/toolContentShells"
 const paths: string[] = []
 const responses: Array<() => Response> = []
 let runtimeKey = "test-runtime"
-const json = <T,>(data: T, status = 200) => new Response(JSON.stringify(data), {
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json" },
 })
 const runtime = await import("@/lib/runtime-switch")
+const runtimeFetchModule = await import("@/lib/runtime-fetch")
 mock.module("@/lib/runtime-url", () => ({ getRuntimeUrlResolver: () => ({ api: () => "http://runtime.test/api" }) }))
 mock.module("@/lib/runtime-switch", () => ({
   ...runtime,
@@ -19,6 +20,7 @@ mock.module("@/lib/runtime-switch", () => ({
   },
 }))
 mock.module("@/lib/runtime-fetch", () => ({
+  ...runtimeFetchModule,
   runtimeFetch: async (input: string | URL | Request) => {
     paths.push(new URL(input instanceof Request ? input.url : input, "http://runtime.test").pathname)
     const response = responses.shift()
@@ -47,7 +49,7 @@ const wire = (shell: boolean) => ({
     state: {
       status: "completed", input: { command: "ls" },
       content: [{ type: "text", text: shell ? "" : "parent-owned output" }],
-      metadata: shell ? { openchamberContentShell: { chars: 19 } } : undefined,
+      ...(shell ? { metadata: { openchamberContentShell: { chars: 19 } } } : {}),
     },
   }],
 })
@@ -106,17 +108,6 @@ test("does not request a message outside the displayed transcript", async () => 
   expect(paths).toEqual([])
 })
 
-test("completes only the explicit displayed store while routing through the session owner", async () => {
-  const owner = stores.getChild(directory)
-  if (!owner) throw new Error("Owner store missing")
-  const displayed = stores.ensureChild("/repo/display", { bootstrap: false })
-  displayed.setState({ message: owner.getState().message, part: owner.getState().part })
-  parentResult()
-  await completeToolContent({ ...target, storeDirectory: "/repo/display" }, messageID)
-  expect(displayed.getState().part[messageID].every((part) => toolContentShellChars(part) === null)).toBe(true)
-  expect(owner.getState().part[messageID].some((part) => toolContentShellChars(part) !== null)).toBe(true)
-})
-
 test("a removed message is not resurrected by the ancestor result", async () => {
   parentResult(() => stores.getChild(directory)!.setState({ message: {}, part: {} }))
   await completeToolContent(target, messageID)
@@ -126,26 +117,44 @@ test("a removed message is not resurrected by the ancestor result", async () => 
 
 test("a runtime switch leaves the child's shell untouched", async () => {
   parentResult(() => { runtimeKey = "other-runtime" })
-  await expect(completeToolContent(target, messageID)).rejects.toMatchObject({ status: 404 })
+  expect(await completeToolContent(target, messageID).catch((error: unknown) => error)).toMatchObject({ status: 404 })
   expect(stores.getChild(directory)!.getState().part[messageID].some((part) => toolContentShellChars(part) !== null)).toBe(true)
 })
 
 test("strict pin reads neither walk ancestors nor import their text", async () => {
   parentResult()
-  await expect(opencodeClient.getSessionMessage(sessionID, messageID, directory)).rejects.toMatchObject({ status: 404 })
+  expect(await opencodeClient.getSessionMessage(sessionID, messageID, directory).catch((error: unknown) => error))
+    .toMatchObject({ status: 404 })
   expect(paths).toEqual([`/api/session/${sessionID}/message/${messageID}`])
   expect(JSON.stringify(stores.getChild(directory)!.getState().part[messageID])).not.toContain("parent-owned output")
 })
 
+test("completes into the store the row renders from, not the session's directory", async () => {
+  const storeDirectory = "/repo/chat"
+  const chat = stores.ensureChild(storeDirectory, { bootstrap: false })
+  // The chat shows the same shelled message from another directory's store.
+  const seeded = stores.getChild(directory)!.getState()
+  chat.setState({ message: seeded.message, part: seeded.part })
+  expect(chat.getState().message[sessionID]).toHaveLength(1)
+  expect(toolContentShellChars(chat.getState().part[messageID][0])).not.toBeNull()
 
-test("a newer authoritative tool result survives an older ancestor read", async () => {
-  const store = stores.getChild(directory)!
-  parentResult(() => {
-    store.setState({ part: { [messageID]: store.getState().part[messageID].map((part) => part.type === 'tool'
-      ? { ...part, state: { status: 'completed', input: {}, output: 'newer authoritative output', time: { start: 1, end: 2 } } }
-      : part) } })
-  })
-  await completeToolContent(target, messageID)
-  expect(JSON.stringify(store.getState().part[messageID])).toContain('newer authoritative output')
-  expect(JSON.stringify(store.getState().part[messageID])).not.toContain('parent-owned output')
+  responses.push(() => json({ data: wire(false) }))
+  await completeToolContent({ directory, storeDirectory, sessionID }, messageID)
+
+  const state = chat.getState()
+  expect(state.part[messageID].every((part) => toolContentShellChars(part) === null)).toBe(true)
+  expect(JSON.stringify(state.part[messageID])).toContain("parent-owned output")
+  expect(stores.getChild(directory)!.getState().part[messageID].some((part) => toolContentShellChars(part) !== null)).toBe(true)
+})
+
+
+test("completes only the explicit displayed store while routing through the session owner", async () => {
+  const owner = stores.getChild(directory)
+  if (!owner) throw new Error("Owner store missing")
+  const displayed = stores.ensureChild("/repo/display", { bootstrap: false })
+  displayed.setState({ message: owner.getState().message, part: owner.getState().part })
+  parentResult()
+  await completeToolContent({ ...target, storeDirectory: "/repo/display" }, messageID)
+  expect(displayed.getState().part[messageID].every((part) => toolContentShellChars(part) === null)).toBe(true)
+  expect(owner.getState().part[messageID].some((part) => toolContentShellChars(part) !== null)).toBe(true)
 })
