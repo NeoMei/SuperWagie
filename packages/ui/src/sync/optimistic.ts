@@ -10,6 +10,9 @@ export type OptimisticItem = {
   parts: Part[]
 }
 
+export const isPendingInboxMessage = (message: Message): boolean =>
+  (message.role === "user" || message.role === "synthetic") && message.pending === true
+
 export type MessagePage = {
   session: Message[]
   part: { id: string; part: Part[] }[]

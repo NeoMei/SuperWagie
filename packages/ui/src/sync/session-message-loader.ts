@@ -152,7 +152,7 @@ const NO_OPENCODE_STARTUP: OpenCodeStartupSignal = {
 }
 
 const isConstrainedRuntime = () => isVSCodeRuntime() || isMobileSurfaceRuntime()
-const getInitialPageSize = () => isConstrainedRuntime()
+export const getInitialPageSize = () => isConstrainedRuntime()
   ? CONSTRAINED_INITIAL_MESSAGE_PAGE_SIZE
   : INITIAL_MESSAGE_PAGE_SIZE
 const getInitialWindowMaxRecords = () => isConstrainedRuntime()

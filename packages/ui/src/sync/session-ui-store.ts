@@ -578,6 +578,7 @@ export type NewSessionDraftState = {
    * from the sidebar carries the id it was saved under.
    */
   workDraftId?: string
+  lead?: boolean
 }
 
 export type SessionUIState = {
