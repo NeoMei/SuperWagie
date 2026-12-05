@@ -31,6 +31,7 @@ import {
   rescanKnowledgeLibrary,
   searchKnowledgeLibrary,
   setKnowledgeLibraryWatching,
+  setKnowledgeLibraryWikiEnabled,
   type KnowledgeLibraryDocument,
   type KnowledgeLibraryImage,
   type KnowledgeLibraryLibrary,
@@ -694,9 +695,20 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
       ) : tab === 'gallery' ? (
         <GalleryView active={tab === 'gallery'} onOpen={openDocument} />
       ) : tab === 'wiki' ? (
-        <WikiView active={tab === 'wiki'} focusSlug={wikiFocus} onFocusConsumed={consumeWikiFocus} />
+        <WikiView
+          active={tab === 'wiki'}
+          focusSlug={wikiFocus}
+          onFocusConsumed={consumeWikiFocus}
+          canEnable={Boolean(status?.enabled && status?.provisioned && status?.backend.state === 'running' && status?.wiki?.supported !== false)}
+          onEnabled={() => void refresh()}
+        />
       ) : (
-        <GraphView active={tab === 'graph'} onOpenPage={openWikiPage} />
+        <GraphView
+          active={tab === 'graph'}
+          onOpenPage={openWikiPage}
+          canEnable={Boolean(status?.enabled && status?.provisioned && status?.backend.state === 'running' && status?.wiki?.supported !== false)}
+          onEnabled={() => void refresh()}
+        />
       )}
     </div>
     </PauseClock>
@@ -984,10 +996,18 @@ const WikiMarkdown: React.FC<{ content: string }> = ({ content }) => {
   );
 };
 
-const WikiView: React.FC<{ active: boolean; focusSlug?: string | null; onFocusConsumed?: () => void }> = ({
+const WikiView: React.FC<{
+  active: boolean;
+  focusSlug?: string | null;
+  onFocusConsumed?: () => void;
+  canEnable?: boolean;
+  onEnabled?: () => void;
+}> = ({
   active,
   focusSlug,
   onFocusConsumed,
+  canEnable = false,
+  onEnabled,
 }) => {
   const { t } = useI18n();
   const [wiki, setWiki] = React.useState<KnowledgeLibraryWikiPages | null>(null);
@@ -995,6 +1015,9 @@ const WikiView: React.FC<{ active: boolean; focusSlug?: string | null; onFocusCo
   const [folder, setFolder] = React.useState('');
   const [query, setQuery] = React.useState('');
   const [selected, setSelected] = React.useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = React.useState(0);
+  const [enabling, setEnabling] = React.useState(false);
+  const [enableError, setEnableError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (!active) return;
@@ -1011,7 +1034,23 @@ const WikiView: React.FC<{ active: boolean; focusSlug?: string | null; onFocusCo
         if (!controller.signal.aborted) setWiki({ enabled: false, pages: [], total: 0 });
       });
     return () => controller.abort();
-  }, [active]);
+  }, [active, reloadNonce]);
+
+  const handleEnableWiki = React.useCallback(() => {
+    setEnabling(true);
+    setEnableError(null);
+    void setKnowledgeLibraryWikiEnabled(true)
+      .then(() => {
+        onEnabled?.();
+        setReloadNonce((n) => n + 1);
+      })
+      .catch((error) => {
+        setEnableError(error instanceof KnowledgeLibraryError ? error.code : 'request_failed');
+      })
+      .finally(() => {
+        setEnabling(false);
+      });
+  }, [onEnabled]);
 
   // A graph click hands us a page slug: open it after the reset above.
   React.useEffect(() => {
@@ -1024,7 +1063,21 @@ const WikiView: React.FC<{ active: boolean; focusSlug?: string | null; onFocusCo
     return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>;
   }
   if (!wiki.enabled) {
-    return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.wiki.disabled')}</p>;
+    return (
+      <div className="space-y-2 px-2 py-2">
+        <p className="typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.wiki.disabled')}</p>
+        {canEnable ? (
+          <Button type="button" variant="outline" size="xs" disabled={enabling} onClick={handleEnableWiki}>
+            {enabling ? t('knowledgeLibrary.panel.wiki.enabling') : t('knowledgeLibrary.panel.wiki.enable')}
+          </Button>
+        ) : null}
+        {enableError ? (
+          <p className="typography-meta text-[var(--status-error-text)]" role="alert">
+            {t('knowledgeLibrary.panel.wiki.enableFailed', { code: enableError })}
+          </p>
+        ) : null}
+      </div>
+    );
   }
   if (wiki.pages.length === 0) {
     return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.wiki.empty')}</p>;
@@ -1617,10 +1670,18 @@ const GraphCanvas: React.FC<{
   );
 };
 
-const GraphView: React.FC<{ active: boolean; onOpenPage?: (slug: string) => void }> = ({ active, onOpenPage }) => {
+const GraphView: React.FC<{
+  active: boolean;
+  onOpenPage?: (slug: string) => void;
+  canEnable?: boolean;
+  onEnabled?: () => void;
+}> = ({ active, onOpenPage, canEnable = false, onEnabled }) => {
   const { t } = useI18n();
   const [graph, setGraph] = React.useState<KnowledgeLibraryWikiGraph | null>(null);
   const [expanded, setExpanded] = React.useState(false);
+  const [reloadNonce, setReloadNonce] = React.useState(0);
+  const [enabling, setEnabling] = React.useState(false);
+  const [enableError, setEnableError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (!active) return;
@@ -1634,13 +1695,43 @@ const GraphView: React.FC<{ active: boolean; onOpenPage?: (slug: string) => void
         if (!controller.signal.aborted) setGraph({ enabled: false, nodes: [], edges: [] });
       });
     return () => controller.abort();
-  }, [active]);
+  }, [active, reloadNonce]);
+
+  const handleEnableWiki = React.useCallback(() => {
+    setEnabling(true);
+    setEnableError(null);
+    void setKnowledgeLibraryWikiEnabled(true)
+      .then(() => {
+        onEnabled?.();
+        setReloadNonce((n) => n + 1);
+      })
+      .catch((error) => {
+        setEnableError(error instanceof KnowledgeLibraryError ? error.code : 'request_failed');
+      })
+      .finally(() => {
+        setEnabling(false);
+      });
+  }, [onEnabled]);
 
   if (!graph) {
     return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>;
   }
   if (!graph.enabled) {
-    return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.graph.disabled')}</p>;
+    return (
+      <div className="space-y-2 px-2 py-2">
+        <p className="typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.graph.disabled')}</p>
+        {canEnable ? (
+          <Button type="button" variant="outline" size="xs" disabled={enabling} onClick={handleEnableWiki}>
+            {enabling ? t('knowledgeLibrary.panel.wiki.enabling') : t('knowledgeLibrary.panel.wiki.enable')}
+          </Button>
+        ) : null}
+        {enableError ? (
+          <p className="typography-meta text-[var(--status-error-text)]" role="alert">
+            {t('knowledgeLibrary.panel.wiki.enableFailed', { code: enableError })}
+          </p>
+        ) : null}
+      </div>
+    );
   }
   if (graph.nodes.length === 0) {
     return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.graph.empty')}</p>;

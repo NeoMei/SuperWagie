@@ -850,3 +850,30 @@ describe('shared memory backend demand', () => {
     expect(backend.calls.filter((call) => call.method === 'DELETE')).toEqual([{ method: 'DELETE', url: '/api/v1/knowledge/k1' }]);
   });
 });
+
+describe('wiki enablement defaults and toggle', () => {
+  it('enables wiki and wires the synthesis model once when upgrading from an older defaults version', async () => {
+    const f = await setupConfiguredBackend({ provisioned: true });
+    f.settings.embeddedKnowledgeDefaultsVersion = DEFAULTS_VERSION - 1;
+    await f.runtime.start();
+    expect(f.settings.embeddedKnowledgeDefaultsVersion).toBe(DEFAULTS_VERSION);
+    expect((await f.runtime.getStatus()).wiki).toEqual({
+      supported: true,
+      enabled: true,
+      synthesisModelConfigured: true,
+    });
+  });
+
+  it('toggles wiki on and off via setWikiEnabled while preserving chunking config and reporting status', async () => {
+    const f = await setupConfiguredBackend({ provisioned: true });
+    await f.runtime.start();
+
+    const disabled = await f.runtime.setWikiEnabled(false);
+    expect(disabled).toMatchObject({ supported: true, enabled: false });
+    expect((await f.runtime.getStatus()).wiki).toMatchObject({ supported: true, enabled: false });
+
+    const enabled = await f.runtime.setWikiEnabled(true);
+    expect(enabled).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
+    expect((await f.runtime.getStatus()).wiki).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
+  });
+});

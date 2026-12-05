@@ -18,13 +18,27 @@ const modelSchema = z.looseObject({
     embedding_parameters: z.looseObject({ dimension: z.number().optional() }).optional(),
   }).optional(),
 });
+const wikiConfigSchema = z.looseObject({ synthesis_model_id: z.string().optional() });
+const indexingStrategySchema = z.looseObject({
+  vector_enabled: z.boolean().optional(),
+  keyword_enabled: z.boolean().optional(),
+  wiki_enabled: z.boolean().optional(),
+  graph_enabled: z.boolean().optional(),
+});
 const baseSchema = z.looseObject({
   id: z.string(),
   name: z.string(),
+  description: z.string().optional(),
   embedding_model_id: z.string().optional(),
-  vlm_config: z.looseObject({ model_id: z.string().optional() }).optional(),
+  vlm_config: z.looseObject({ enabled: z.boolean().optional(), model_id: z.string().optional() }).optional(),
+  wiki_config: wikiConfigSchema.nullable().optional(),
+  indexing_strategy: indexingStrategySchema.optional(),
   chunking_config: chunkingSchema.optional(),
-  config: z.looseObject({ chunking_config: chunkingSchema.optional() }).optional(),
+  config: z.looseObject({
+    chunking_config: chunkingSchema.optional(),
+    wiki_config: wikiConfigSchema.nullable().optional(),
+    indexing_strategy: indexingStrategySchema.optional(),
+  }).optional(),
 });
 
 export const knowledgeBindingProtocols = (purpose, managed = false, accountKeyOcr = false) => {
@@ -206,10 +220,33 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
         context.models.push(created);
         modelId = created.id;
       }
-      if (purpose === 'vision' && (!context.base.vlm_config?.enabled || context.base.vlm_config.model_id !== modelId)) {
-        const vlmConfig = { ...context.base.vlm_config, enabled: true, model_id: modelId };
-        await context.client.updateKnowledgeBase(context.base.id, { name: context.base.name, vlm_config: vlmConfig });
-        context.base.vlm_config = vlmConfig;
+      if (purpose === 'vision') {
+        const previousVlmId = context.base.vlm_config?.model_id;
+        const needsVlmUpdate = !context.base.vlm_config?.enabled || previousVlmId !== modelId;
+        const currentWikiConfig = context.base.config?.wiki_config ?? context.base.wiki_config ?? null;
+        const currentStrategy = context.base.config?.indexing_strategy ?? context.base.indexing_strategy ?? null;
+        const currentSynthesisId = currentWikiConfig?.synthesis_model_id || '';
+        const synthesisExists = Boolean(currentSynthesisId && context.models.some((entry) => entry.id === currentSynthesisId));
+        const needsWikiSynthesisUpdate = currentStrategy?.wiki_enabled === true
+          && currentSynthesisId !== modelId
+          && (!currentSynthesisId || !synthesisExists || currentSynthesisId === previousVlmId);
+        if (needsVlmUpdate || needsWikiSynthesisUpdate) {
+          const patch = { name: context.base.name };
+          if (context.base.description !== undefined) patch.description = context.base.description;
+          if (needsVlmUpdate) {
+            const vlmConfig = { ...context.base.vlm_config, enabled: true, model_id: modelId };
+            patch.vlm_config = vlmConfig;
+            context.base.vlm_config = vlmConfig;
+          }
+          if (needsWikiSynthesisUpdate) {
+            const chunking = context.base.config?.chunking_config ?? context.base.chunking_config ?? {};
+            const wikiConfig = { ...(currentWikiConfig ?? {}), synthesis_model_id: modelId };
+            patch.config = { ...context.base.config, chunking_config: chunking, wiki_config: wikiConfig };
+            context.base.config = patch.config;
+            context.base.wiki_config = wikiConfig;
+          }
+          await context.client.updateKnowledgeBase(context.base.id, patch);
+        }
       }
     }
     appliedIdentity = identity;

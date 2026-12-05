@@ -91,6 +91,11 @@ const statusSchema = z.object({
     logPath: z.string().nullable().optional(),
   }),
   error: z.string().nullable().optional(),
+  wiki: z.object({
+    supported: z.boolean(),
+    enabled: z.boolean().nullable(),
+    synthesisModelConfigured: z.boolean().optional(),
+  }).optional(),
   stats: statsSchema.optional(),
   indexing: z.object({
     queued: z.number(),
@@ -378,6 +383,26 @@ const wikiGraphSchema = z.object({
 });
 
 export type KnowledgeLibraryWikiGraph = z.infer<typeof wikiGraphSchema>;
+
+const wikiToggleSchema = z.object({
+  supported: z.boolean().optional(),
+  enabled: z.boolean(),
+  synthesisModelConfigured: z.boolean().optional(),
+});
+
+type KnowledgeLibraryWikiState = z.infer<typeof wikiToggleSchema>;
+
+export const setKnowledgeLibraryWikiEnabled = async (enabled: boolean): Promise<KnowledgeLibraryWikiState> => {
+  const response = await runtimeFetch('/api/knowledge-library/wiki', {
+    method: 'PATCH',
+    headers: { ...scopeHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const parsed = wikiToggleSchema.safeParse(await response.json());
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  return parsed.data;
+};
 
 export const readKnowledgeWikiGraph = (signal?: AbortSignal): Promise<KnowledgeLibraryWikiGraph> =>
   getJson('/api/knowledge-library/wiki/graph', wikiGraphSchema, signal);

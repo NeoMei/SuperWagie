@@ -75,6 +75,12 @@ describe('KnowledgeLibrarySettings', () => {
         current = { ...current, ...options.afterSave };
         return Response.json(current);
       }
+      if (path.endsWith('/api/knowledge-library/wiki') && (input instanceof Request ? input.method : init?.method) === 'PATCH') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        const nextWiki = { supported: true, enabled: Boolean(body.enabled), synthesisModelConfigured: true };
+        current = { ...current, wiki: nextWiki };
+        return Response.json(nextWiki);
+      }
       throw new Error(`Unexpected request: ${path}`);
     });
     await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><I18nProvider><KnowledgeLibrarySettings /></I18nProvider></RuntimeAPIContext.Provider>));
@@ -105,5 +111,31 @@ describe('KnowledgeLibrarySettings', () => {
     expect(toggle()?.getAttribute('aria-pressed')).toBe('true');
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
     expect(toggle()?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  test('toggles Wiki enablement from settings when running and provisioned', async () => {
+    await renderStatus({
+      enabled: true,
+      provisioned: true,
+      backend: { state: 'running', port: 17808, logPath: '/data/embedded-knowledge/app.log' },
+      wiki: { supported: true, enabled: false, synthesisModelConfigured: true },
+    });
+    const wikiToggle = () => host.querySelector<HTMLElement>('[data-settings-item="knowledge-library.wiki"]');
+    expect(wikiToggle()?.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => wikiToggle()?.click());
+    await act(async () => { await Promise.resolve(); });
+    expect(wikiToggle()?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  test('disables the Wiki switch when Wiki is unsupported in managed mode', async () => {
+    await renderStatus({
+      enabled: true,
+      provisioned: true,
+      backend: { state: 'running', port: 17808, logPath: '/data/embedded-knowledge/app.log' },
+      wiki: { supported: false, enabled: false, synthesisModelConfigured: false },
+    });
+    const wikiToggle = host.querySelector<HTMLElement>('[data-settings-item="knowledge-library.wiki"]');
+    expect(wikiToggle?.getAttribute('aria-disabled')).toBe('true');
+    expect(host.textContent).toContain('Wiki is unavailable in managed TXT indexing mode.');
   });
 });

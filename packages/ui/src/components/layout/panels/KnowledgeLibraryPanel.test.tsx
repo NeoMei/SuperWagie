@@ -32,13 +32,22 @@ test('visible library shows indexing and requests paid PDF OCR only after confir
   let searches = 0; let pendingSearch = false;
   const approvalId = 'c91bb3a5-b409-4406-9c98-65016c64e1a6';
   const ocrActions: Array<{ action: string; approvalId?: string }> = [];
-  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    let wikiEnabled = false;
+    const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     requests += 1;
     const path = new URL(input instanceof Request ? input.url : String(input), dom.location.href).pathname;
     if (path.endsWith('/search')) { searches += 1; return pendingSearch ? Response.json({ error: 'knowledge_work_outcome_pending' }, { status: 503 }) : Response.json({ query: 'needle', documents: [], passages: [] }); }
     if (path.endsWith('/status')) return Response.json({
       supported: true, enabled: true, provisioned: true, backend: { state: 'running', port: 8877 },
+      wiki: { supported: true, enabled: wikiEnabled, synthesisModelConfigured: true },
     });
+    if (path.endsWith('/wiki') && (input instanceof Request ? input.method : init?.method) === 'PATCH') {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      wikiEnabled = Boolean(body.enabled);
+      return Response.json({ supported: true, enabled: wikiEnabled, synthesisModelConfigured: true });
+    }
+    if (path.endsWith('/wiki/pages')) return Response.json({ enabled: wikiEnabled, pages: [], total: 0 });
+    if (path.endsWith('/wiki/folders')) return Response.json({ enabled: wikiEnabled, folders: [] });
     if (path.endsWith('/libraries')) return Response.json({ libraries: [
       { id: 'library', root: '/library', name: 'Library', slug: 'library' },
     ] });
@@ -156,6 +165,19 @@ test('visible library shows indexing and requests paid PDF OCR only after confir
     await advance(5_000);
     expect(ocrActions).toEqual([{ action: 'preview' }, { action: 'confirm', approvalId }, { action: 'resume' }]);
     expect(host.textContent).toContain('资料库已收到 OCR 结果');
+
+    // Switching to Wiki when disabled offers a direct Enable Wiki button.
+    const wikiTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((button) => button.textContent?.includes('Wiki'));
+    expect(wikiTab).toBeDefined();
+    await act(async () => wikiTab?.click());
+    await act(async () => { await Promise.resolve(); });
+    expect(host.textContent).toContain('资料库还没有启用 Wiki。');
+    const enableWikiButton = [...host.querySelectorAll('button')].find((button) => button.textContent === '启用 Wiki');
+    expect(enableWikiButton).toBeDefined();
+    await act(async () => enableWikiButton?.click());
+    await act(async () => { await Promise.resolve(); });
+    expect(wikiEnabled).toBe(true);
+    expect(host.textContent).toContain('还没有 Wiki 页面。');
 
   } finally {
     await act(async () => root.unmount());

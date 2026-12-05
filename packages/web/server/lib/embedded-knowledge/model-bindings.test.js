@@ -115,6 +115,36 @@ describe('knowledge model binding consumption', () => {
     expect(base.config.chunking_config.parser_engine_rules[0].engine).toBe('paddleocr_vl_cloud');
   });
 
+  it('wires wiki synthesis_model_id to the synced vision model when Wiki is enabled without one', async () => {
+    let base = {
+      id: 'kb-1',
+      name: 'Library',
+      vlm_config: { enabled: false, model_id: '' },
+      chunking_config: { chunk_size: 512, parser_engine_rules: [{ file_types: ['docx'], engine: 'anydoc' }] },
+      indexing_strategy: { vector_enabled: true, keyword_enabled: true, wiki_enabled: true, graph_enabled: false },
+      wiki_config: { synthesis_model_id: '' },
+    };
+    const client = {
+      login: async () => ({ token: 'local-account' }),
+      listModels: async () => [],
+      getKnowledgeBase: async () => base,
+      createModel: async (model) => ({ ...model, id: 'new-vision' }),
+      updateKnowledgeBase: async (_id, patch) => { base = { ...base, ...patch }; },
+    };
+    const runtime = createKnowledgeModelBindings({
+      createClient: () => client,
+      getState: () => ({ email: 'local@example.invalid', password: 'local-password', knowledgeBaseId: 'kb-1' }),
+      readDocuments: async () => ({}),
+      resolveModelBinding: async (purpose) => purpose === 'vision'
+        ? { purpose, revision: 1, protocol: 'openai-compatible', baseUrl: 'https://provider.example/v1', model: 'vision-model', apiKey: 'fixture-key', parameters: {} }
+        : null,
+    });
+    await runtime.syncModelBindings();
+    expect(base.vlm_config).toEqual({ enabled: true, model_id: 'new-vision' });
+    expect(base.config.wiki_config).toEqual({ synthesis_model_id: 'new-vision' });
+    expect(base.config.chunking_config).toEqual({ chunk_size: 512, parser_engine_rules: [{ file_types: ['docx'], engine: 'anydoc' }] });
+  });
+
   it('refuses replacing an indexed embedding model before saving or calling update', async () => {
     const { runtime, changes, binding } = setup({ documents: { a: { knowledgeId: 'document-1', state: 'ready' } } });
     await expect(runtime.prepareModelBindingChange('embedding', { ...binding, model: 'new-embedding' })).rejects.toMatchObject({ code: 'model_configuration_embedding_rebuild_required' });
