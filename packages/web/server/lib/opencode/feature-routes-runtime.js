@@ -827,6 +827,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
     registerModelBootstrapRoutes(app, {
       accountKey, managedAccountKey,
       resolveIdentity: resolvePlatformIdentity, resolveOwner: resolveAuthContext, isRequestOriginAllowed,
+      onAccountKeyUpdated: () => knowledgeLibraryRuntime?.notifyStatusChanged?.(),
     });
     registerSessionTodosRoutes(app, { sessionTodosRuntime });
     registerSessionWarmingRoutes(app, {

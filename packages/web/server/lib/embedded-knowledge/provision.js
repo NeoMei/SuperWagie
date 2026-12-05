@@ -18,14 +18,19 @@
  */
 
 import crypto from 'node:crypto';
+import { z } from 'zod';
 
 import { readLocalDefaults } from './local-defaults.js';
+
+const recordObjectSchema = z.looseObject({});
+const booleanSchema = z.boolean();
 
 export const KNOWLEDGE_BASE_NAME = 'SuperWagie 资料库';
 
 // Bumped when the defaults applied to an already-provisioned backend change.
 // The version lets an existing install pick up new defaults once.
-export const DEFAULTS_VERSION = 7;
+export const DEFAULTS_VERSION = 8;
+const WIKI_DEFAULT_VERSION = 8;
 
 const DASHSCOPE_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
 const DEEPSEEK_BASE_URL = 'https://api.deepseek.com/v1';
@@ -75,11 +80,11 @@ const ensureModel = async (client, { name, type, displayName, parameters, descri
 
 const ensureKnowledgeBase = async (client, embeddingModelId) => {
   const existing = asArray(await client.listKnowledgeBases()).find((kb) => kb?.name === KNOWLEDGE_BASE_NAME);
-  if (existing?.id) return existing.id;
+  if (existing?.id) return { id: existing.id, existing };
 
   const created = await client.createKnowledgeBase({ name: KNOWLEDGE_BASE_NAME, embeddingModelId });
   if (!created?.id) throw new ProvisionError('provision_kb_failed', 'The backend did not create the knowledge base');
-  return created.id;
+  return { id: created.id, existing: null };
 };
 
 /**
@@ -90,7 +95,10 @@ const ensureKnowledgeBase = async (client, embeddingModelId) => {
  *   simple engine cannot read them and docreader is not part of the desktop app.
  * - The vision model describes images, and chunking follows the local setup.
  */
-const applyKnowledgeBaseDefaults = async (client, { knowledgeBaseId, defaults, visionModelId }) => {
+const applyKnowledgeBaseDefaults = async (
+  client,
+  { knowledgeBaseId, existingKb, defaultsVersion, defaults, visionModelId, synthesisModelId },
+) => {
   let engines = [];
   try {
     engines = asArray(await client.listParserEngines());
@@ -108,6 +116,13 @@ const applyKnowledgeBaseDefaults = async (client, { knowledgeBaseId, defaults, v
 
   const chunking = defaults?.knowledgeBase?.chunking ?? { chunk_size: 0, chunk_overlap: 0, separators: null };
   const imageProcessing = defaults?.knowledgeBase?.imageProcessing;
+  const existingWikiFlag = booleanSchema.safeParse(existingKb?.indexing_strategy?.wiki_enabled);
+  const preserveExistingWiki = (defaultsVersion ?? 0) >= WIKI_DEFAULT_VERSION && existingWikiFlag.success;
+  const wikiEnabled = preserveExistingWiki ? existingWikiFlag.data : true;
+  const existingGraphFlag = booleanSchema.safeParse(existingKb?.indexing_strategy?.graph_enabled);
+  const graphEnabled = existingGraphFlag.success ? existingGraphFlag.data : false;
+  const existingWikiRecord = recordObjectSchema.safeParse(existingKb?.wiki_config);
+  const existingWikiConfig = existingWikiRecord.success ? existingWikiRecord.data : null;
   const config = {
     chunking_config: {
       chunk_size: chunking.chunk_size ?? 0,
@@ -115,14 +130,21 @@ const applyKnowledgeBaseDefaults = async (client, { knowledgeBaseId, defaults, v
       separators: chunking.separators ?? null,
       parser_engine_rules: rules,
     },
-    indexing_strategy: { vector_enabled: true, keyword_enabled: true, wiki_enabled: false, graph_enabled: false },
+    indexing_strategy: { vector_enabled: true, keyword_enabled: true, wiki_enabled: wikiEnabled, graph_enabled: graphEnabled },
   };
+  if (synthesisModelId) {
+    config.wiki_config = existingWikiConfig
+      ? { ...existingWikiConfig, synthesis_model_id: synthesisModelId }
+      : { synthesis_model_id: synthesisModelId };
+  } else if (existingWikiConfig) {
+    config.wiki_config = existingWikiConfig;
+  }
   if (visionModelId && imageProcessing) {
     config.image_processing_config = { model_id: visionModelId };
     if (imageProcessing.image_actions) config.image_processing_config.image_actions = imageProcessing.image_actions;
   }
 
-  const payload = { name: KNOWLEDGE_BASE_NAME, description: '', config };
+  const payload = { name: KNOWLEDGE_BASE_NAME, description: existingKb?.description ?? '', config };
   if (visionModelId) {
     payload.vlm_config = { enabled: true, model_id: visionModelId, description_language: 'zh' };
   }
@@ -272,23 +294,35 @@ export async function provisionKnowledgeBackend({
 
   // Import the remaining local models (chat models and image embedding) so the
   // backend mirrors the other installation, not only the search pipeline.
+  let importedChatModelId = null;
   for (const model of defaults?.importableModels ?? []) {
     // Extra models are a convenience, never a reason to fail provisioning.
-    await ensureModel(client, {
+    const modelId = await ensureModel(client, {
       name: model.name,
       type: model.type,
       displayName: model.displayName,
       description: 'Imported from the local knowledge installation',
       parameters: model.parameters,
     }).catch(() => null);
+    if (!importedChatModelId && model.type === 'KnowledgeQA' && modelId) {
+      importedChatModelId = modelId;
+    }
   }
 
-  const knowledgeBaseId = await ensureKnowledgeBase(client, embeddingModelId);
+  const { id: knowledgeBaseId, existing: existingKb } = await ensureKnowledgeBase(client, embeddingModelId);
+  const synthesisModelId = visionModelId ?? importedChatModelId ?? null;
 
   if (parserConfiguration || defaults?.parser) {
     await client.updateTenantParserConfig({ ...defaults?.parser, ...parserConfiguration });
   }
-  await applyKnowledgeBaseDefaults(client, { knowledgeBaseId, defaults, visionModelId });
+  await applyKnowledgeBaseDefaults(client, {
+    knowledgeBaseId,
+    existingKb,
+    defaultsVersion: state.defaultsVersion,
+    defaults,
+    visionModelId,
+    synthesisModelId,
+  });
 
   let apiKey = state.apiKey;
   if (!apiKey) {

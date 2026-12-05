@@ -1,6 +1,11 @@
+import React from 'react';
+import { create } from 'zustand';
 import { z } from 'zod';
 
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import type { ContextPanelMode } from '@/lib/surfaces/modes';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 const scopeHeaders = () => ({ 'X-OpenCode-Directory': encodeURIComponent(useDirectoryStore.getState().currentDirectory) });
 
@@ -84,6 +89,7 @@ const statusSchema = z.object({
   supported: z.boolean(),
   enabled: z.boolean(),
   provisioned: z.boolean(),
+  keyConnected: z.boolean().optional(),
   backend: z.object({
     state: backendStateSchema,
     port: z.number(),
@@ -91,6 +97,11 @@ const statusSchema = z.object({
     logPath: z.string().nullable().optional(),
   }),
   error: z.string().nullable().optional(),
+  wiki: z.object({
+    supported: z.boolean(),
+    enabled: z.boolean().nullable(),
+    synthesisModelConfigured: z.boolean().optional(),
+  }).optional(),
   stats: statsSchema.optional(),
   indexing: z.object({
     queued: z.number(),
@@ -130,11 +141,22 @@ const errorCodeOf = async (response: Response): Promise<string> => {
   return `http_${response.status}`;
 };
 
+type LibraryAvailabilityState = {
+  available: boolean;
+  setFromStatus: (status: KnowledgeLibraryStatus) => void;
+};
+
+const useKnowledgeLibraryAvailabilityStore = create<LibraryAvailabilityState>((set) => ({
+  available: false,
+  setFromStatus: (status) => set({ available: Boolean(status.supported && (status.keyConnected ?? status.provisioned)) }),
+}));
+
 const readStatus = (response: Response): Promise<KnowledgeLibraryStatus> => {
   if (!response.ok) throw new KnowledgeLibraryError(`http_${response.status}`);
   return Promise.resolve(response.json()).then((body) => {
     const parsed = statusSchema.safeParse(body);
     if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+    useKnowledgeLibraryAvailabilityStore.getState().setFromStatus(parsed.data);
     return parsed.data;
   });
 };
@@ -143,6 +165,31 @@ export const readKnowledgeLibraryStatus = async (signal?: AbortSignal): Promise<
   const response = await runtimeFetch('/api/knowledge-library/status', { signal });
   return readStatus(response);
 };
+
+export const useKnowledgeLibrarySurfaceShown = (tabs: readonly { mode: ContextPanelMode }[]): boolean => {
+  const available = useKnowledgeLibraryAvailabilityStore((state) => state.available);
+  React.useEffect(() => {
+    if (isVSCodeRuntime()) return;
+    const controller = new AbortController();
+    const refresh = () => {
+      void readKnowledgeLibraryStatus(controller.signal).catch(() => {});
+    };
+    refresh();
+    const unsubscribe = subscribeOpenchamberEvents((event) => {
+      if (event.type === 'knowledge-library-changed' || event.type === 'event-stream-ready') {
+        refresh();
+      }
+    });
+    return () => {
+      controller.abort();
+      unsubscribe();
+    };
+  }, []);
+  return !isVSCodeRuntime() && (available || tabs.some((tab) => tab.mode === 'library'));
+};
+
+export const isKnowledgeLibrarySurfaceShown = (tabs: readonly { mode: ContextPanelMode }[]): boolean =>
+  !isVSCodeRuntime() && (useKnowledgeLibraryAvailabilityStore.getState().available || tabs.some((tab) => tab.mode === 'library'));
 
 const post = async (path: string, body?: { modelApiKey: string }): Promise<void> => {
   const init: RequestInit = { method: 'POST', headers: scopeHeaders() };
@@ -378,6 +425,26 @@ const wikiGraphSchema = z.object({
 });
 
 export type KnowledgeLibraryWikiGraph = z.infer<typeof wikiGraphSchema>;
+
+const wikiToggleSchema = z.object({
+  supported: z.boolean().optional(),
+  enabled: z.boolean(),
+  synthesisModelConfigured: z.boolean().optional(),
+});
+
+type KnowledgeLibraryWikiState = z.infer<typeof wikiToggleSchema>;
+
+export const setKnowledgeLibraryWikiEnabled = async (enabled: boolean): Promise<KnowledgeLibraryWikiState> => {
+  const response = await runtimeFetch('/api/knowledge-library/wiki', {
+    method: 'PATCH',
+    headers: { ...scopeHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const parsed = wikiToggleSchema.safeParse(await response.json());
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  return parsed.data;
+};
 
 export const readKnowledgeWikiGraph = (signal?: AbortSignal): Promise<KnowledgeLibraryWikiGraph> =>
   getJson('/api/knowledge-library/wiki/graph', wikiGraphSchema, signal);

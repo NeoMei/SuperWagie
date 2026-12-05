@@ -1729,7 +1729,7 @@ export const useUIStore = create<UIStore>()(
         agentScheduleToolEnabled: true,
         agentWebToolEnabled: true,
         messageSearchEnabled: false,
-        knowledgeLibraryEnabled: true,
+        knowledgeLibraryEnabled: false,
         agentLibraryToolEnabled: true,
         messageSearchReasoningEnabled: false,
         browserProvider: 'builtin',

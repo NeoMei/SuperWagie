@@ -19,7 +19,7 @@ import fs from 'node:fs';
 
 import { createEmbeddedKnowledgeClient, EmbeddedKnowledgeError } from '../embedded-knowledge/client.js';
 import { createEmbeddedKnowledgeSupervisor } from '../embedded-knowledge/supervisor.js';
-import { DEFAULTS_VERSION, ProvisionError, provisionKnowledgeBackend } from '../embedded-knowledge/provision.js';
+import { DEFAULTS_VERSION, KNOWLEDGE_BASE_NAME, ProvisionError, provisionKnowledgeBackend } from '../embedded-knowledge/provision.js';
 import { readLocalDefaults } from '../embedded-knowledge/local-defaults.js';
 import { createKnowledgeModelBindings, knowledgeBindingProtocols, knowledgeModelParameters, knowledgeParserConfiguration } from '../embedded-knowledge/model-bindings.js';
 import { createAccountKeyOcrBroker } from '../embedded-knowledge/account-key-ocr.js';
@@ -109,6 +109,7 @@ export function createKnowledgeLibraryRuntime({
 
   let settings = {};
   let enabled = false;
+  let keyConnected = false;
   let memoryDemand = false;
   let supported = false;
   let provisionError = null;
@@ -135,6 +136,7 @@ export function createKnowledgeLibraryRuntime({
   let managedContext = null;
   let managedCallback = null;
   let managedLane = false;
+  let wikiState = null;
   let productOcrReader = null;
   const productOcrAvailable = () => productOcrEnabled() && !isEnterpriseMode() && !managedLane && enabled && supervisor?.getState() === 'running' && supervisor.ownsProcess() && provisioned();
   const previews = new Map();
@@ -155,6 +157,24 @@ export function createKnowledgeLibraryRuntime({
   const knowledgeBaseId = () => settings.embeddedKnowledgeBaseId ?? null;
   const provisioned = () => Boolean(settings.embeddedKnowledgeApiKey && settings.embeddedKnowledgeBaseId);
   const isManaged = (entry) => entry?.managedBy === MANAGED_BY;
+  const hasUserLibraries = async () => (await store.readLibraries().catch(() => [])).some((entry) => !isManaged(entry));
+  const resolveEffectiveEnabled = async () => {
+    const explicit = z.boolean().safeParse(settings.knowledgeLibraryEnabled);
+    if (explicit.success) return explicit.data;
+    return hasUserLibraries();
+  };
+  const resolveKeyConnected = async () => {
+    if (provisioned()) return true;
+    if (readLocalDefaults()?.models?.embedding) return true;
+    try {
+      const binding = await resolveModelBinding('embedding', {
+        supportedProtocols: knowledgeBindingProtocols('embedding', Boolean(managedWork)),
+      });
+      return Boolean(binding);
+    } catch {
+      return false;
+    }
+  };
   const assertNativeStorage = async () => {
     if (settings.embeddedKnowledgeManaged === true
       || (await store.readLibraries()).some((entry) => entry.managedBilling)
@@ -199,6 +219,7 @@ export function createKnowledgeLibraryRuntime({
     supported,
     enabled,
     provisioned: provisioned(),
+    keyConnected,
     backend: {
       state: supervisor?.getState() ?? (supported ? 'stopped' : 'not-installed'),
       port: Number(settings.embeddedKnowledgePort) || defaultPort,
@@ -206,6 +227,9 @@ export function createKnowledgeLibraryRuntime({
       logPath: path.join(backendDir, 'app.log'),
     },
     error: provisionError,
+    wiki: managedLane
+      ? { supported: false, enabled: false, synthesisModelConfigured: false }
+      : (wikiState ?? { supported: true, enabled: null, synthesisModelConfigured: false }),
     stats: {
       libraries: librariesRef.length,
       files: librariesRef.reduce((total, library) => total + (library.stats?.files ?? 0), 0),
@@ -397,7 +421,7 @@ export function createKnowledgeLibraryRuntime({
     const operation = consumerQueue.then(async () => {
       if (!started) {
         await loadSettings();
-        enabled = settings.knowledgeLibraryEnabled !== false;
+        enabled = await resolveEffectiveEnabled();
       }
       if (!enabled && !allowMemory) throw new ProvisionError('knowledge_library_disabled', 'The document library is disabled');
       return consume();
@@ -488,9 +512,10 @@ export function createKnowledgeLibraryRuntime({
 
   const startRuntime = async () => {
     await loadSettings();
-    enabled = settings.knowledgeLibraryEnabled !== false;
+    enabled = await resolveEffectiveEnabled();
     const binaryPath = resolveBinaryPath?.({ settingsPath: settings.embeddedKnowledgeBinaryPath ?? null }) ?? null;
     supported = Boolean(binaryPath);
+    keyConnected = await resolveKeyConnected();
 
     if ((!enabled && !memoryDemand) || !supported) {
       await stop();
@@ -575,6 +600,7 @@ export function createKnowledgeLibraryRuntime({
         if (error?.code === 'account_key_consumer_owner_unavailable') provisionError = error.code;
         log.warn?.('[KnowledgeLibrary] automatic provisioning skipped', error?.message ?? error);
       });
+      keyConnected = await resolveKeyConnected();
     }
 
     if (!provisioned()) {
@@ -584,6 +610,19 @@ export function createKnowledgeLibraryRuntime({
 
     client = createBackendClient();
     await syncConfiguredModels();
+    if ((settings.embeddedKnowledgeDefaultsVersion ?? 0) < DEFAULTS_VERSION
+      && settings.embeddedKnowledgeLocalEmail && settings.embeddedKnowledgeLocalPassword) {
+      await applyWikiStateUpdate(true)
+        .then(async () => {
+          await saveSettings({ embeddedKnowledgeDefaultsVersion: DEFAULTS_VERSION });
+          settings.embeddedKnowledgeDefaultsVersion = DEFAULTS_VERSION;
+        })
+        .catch((error) => {
+          log.warn?.('[KnowledgeLibrary] automatic wiki default migration skipped', error?.message ?? error);
+        });
+    } else if (settings.embeddedKnowledgeLocalEmail && settings.embeddedKnowledgeLocalPassword) {
+      await readNativeWikiState();
+    }
     initializationComplete = true;
     if (enabled) await startDocumentActivity();
     notify({ type: 'status' });
@@ -613,6 +652,7 @@ export function createKnowledgeLibraryRuntime({
     started = false;
     initializationComplete = false;
     startError = null;
+    wikiState = null;
     modelBindings.reset();
     stopDocumentActivity();
     client = null;
@@ -1337,12 +1377,113 @@ export function createKnowledgeLibraryRuntime({
     };
   };
 
+  const pickWikiSynthesisModelId = (base, models) => {
+    const list = Array.isArray(models) ? models : [];
+    const exists = (id) => Boolean(id && list.some((entry) => entry?.id === id));
+    const currentSynthesisId = base?.config?.wiki_config?.synthesis_model_id ?? base?.wiki_config?.synthesis_model_id ?? '';
+    if (exists(currentSynthesisId)) return currentSynthesisId;
+    const vlmId = base?.vlm_config?.enabled === false ? '' : (base?.vlm_config?.model_id ?? '');
+    if (exists(vlmId)) return vlmId;
+    const chatModel = list.find((entry) => entry?.type === 'KnowledgeQA' && entry?.id);
+    if (chatModel) return chatModel.id;
+    const visionModel = list.find((entry) => entry?.type === 'VLLM' && entry?.id);
+    if (visionModel) return visionModel.id;
+    return null;
+  };
+
+  const loginNativeAdmin = async () => {
+    const kbId = knowledgeBaseId();
+    if (!kbId || !settings.embeddedKnowledgeLocalEmail || !settings.embeddedKnowledgeLocalPassword) {
+      throw new ProvisionError('not_provisioned', 'The knowledge backend is not provisioned');
+    }
+    const session = await createBackendClient().login(
+      settings.embeddedKnowledgeLocalEmail,
+      settings.embeddedKnowledgeLocalPassword,
+    );
+    return { kbId, admin: createBackendClient({ sessionToken: session.token }) };
+  };
+
+  const readNativeWikiState = async () => {
+    if (managedLane) return { supported: false, enabled: false, synthesisModelConfigured: false };
+    if (supervisor?.getState() !== 'running' || !provisioned()) return null;
+    try {
+      const { kbId, admin } = await loginNativeAdmin();
+      const [base, models] = await Promise.all([
+        admin.getKnowledgeBase(kbId),
+        admin.listModels().catch(() => []),
+      ]);
+      const strategy = base?.config?.indexing_strategy ?? base?.indexing_strategy;
+      const wikiConfig = base?.config?.wiki_config ?? base?.wiki_config;
+      const parsedWikiFlag = z.boolean().safeParse(strategy?.wiki_enabled);
+      const wikiEnabled = parsedWikiFlag.success ? parsedWikiFlag.data : null;
+      const configuredId = wikiConfig?.synthesis_model_id || base?.summary_model_id || '';
+      const hasModel = Boolean(configuredId && (!Array.isArray(models) || models.length === 0 || models.some((m) => m?.id === configuredId)));
+      wikiState = { supported: true, enabled: wikiEnabled, synthesisModelConfigured: hasModel };
+      return wikiState;
+    } catch {
+      return wikiState;
+    }
+  };
+
+  const applyWikiStateUpdate = async (nextEnabled) => {
+    const { kbId, admin } = await loginNativeAdmin();
+    const [base, models] = await Promise.all([
+      admin.getKnowledgeBase(kbId),
+      admin.listModels().catch(() => []),
+    ]);
+    const existingChunking = base?.config?.chunking_config ?? base?.chunking_config ?? {};
+    const existingStrategy = base?.config?.indexing_strategy ?? base?.indexing_strategy ?? {};
+    const parsedWikiConfig = z.looseObject({}).safeParse(base?.config?.wiki_config ?? base?.wiki_config);
+    const existingWikiConfig = parsedWikiConfig.success ? parsedWikiConfig.data : null;
+    const synthesisModelId = nextEnabled
+      ? pickWikiSynthesisModelId(base, models)
+      : (existingWikiConfig?.synthesis_model_id || base?.summary_model_id || null);
+    const config = {
+      chunking_config: existingChunking,
+      indexing_strategy: {
+        vector_enabled: existingStrategy.vector_enabled ?? true,
+        keyword_enabled: existingStrategy.keyword_enabled ?? true,
+        graph_enabled: existingStrategy.graph_enabled ?? false,
+        wiki_enabled: nextEnabled,
+      },
+    };
+    if (nextEnabled && synthesisModelId) {
+      config.wiki_config = existingWikiConfig
+        ? { ...existingWikiConfig, synthesis_model_id: synthesisModelId }
+        : { synthesis_model_id: synthesisModelId };
+    } else if (existingWikiConfig) {
+      config.wiki_config = existingWikiConfig;
+    }
+    await admin.updateKnowledgeBase(kbId, {
+      name: base?.name || KNOWLEDGE_BASE_NAME,
+      description: base?.description ?? '',
+      config,
+    });
+    wikiState = { supported: true, enabled: nextEnabled, synthesisModelConfigured: Boolean(synthesisModelId) };
+    return wikiState;
+  };
+
+  const setWikiEnabled = (nextEnabled) => consumeBackend(async () => {
+    const target = z.boolean().parse(nextEnabled);
+    if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not support Wiki');
+    if (!provisioned()) throw new ProvisionError('not_provisioned', 'The knowledge backend is not provisioned');
+    if (!client || supervisor?.getState() !== 'running') return { error: 'backend_unavailable' };
+    await assertUnmanagedModels();
+    await syncConfiguredModels();
+    const next = await applyWikiStateUpdate(target);
+    notify({ type: 'status' });
+    return next;
+  });
+
   const listWikiPages = async ({ page = 1, pageSize = 200 } = {}) => {
     if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not provide Wiki or gallery content');
     if (!enabled || !client) return { error: 'backend_unavailable' };
     try {
       const payload = await client.wikiPages({ knowledgeBaseId: knowledgeBaseId(), page, pageSize });
       const rows = Array.isArray(payload?.pages) ? payload.pages : [];
+      if (wikiState?.enabled !== true) {
+        wikiState = { supported: true, enabled: true, synthesisModelConfigured: wikiState?.synthesisModelConfigured ?? false };
+      }
       return {
         enabled: true,
         total: Number(payload?.total ?? rows.length),
@@ -1360,7 +1501,12 @@ export function createKnowledgeLibraryRuntime({
       };
     } catch (error) {
       // A disabled wiki answers 400; that is an empty state, not a failure.
-      if (error?.status === 400) return { enabled: false, pages: [], total: 0 };
+      if (error?.status === 400) {
+        if (wikiState?.enabled !== false) {
+          wikiState = { supported: true, enabled: false, synthesisModelConfigured: wikiState?.synthesisModelConfigured ?? false };
+        }
+        return { enabled: false, pages: [], total: 0 };
+      }
       throw error;
     }
   };
@@ -1789,12 +1935,24 @@ export function createKnowledgeLibraryRuntime({
     },
     status,
     getStatus: async ({ includeModelConfiguration = false } = {}) => {
+      if (!started) {
+        await loadSettings();
+        enabled = await resolveEffectiveEnabled();
+        if (resolveBinaryPath) supported = Boolean(resolveBinaryPath({ settingsPath: settings.embeddedKnowledgeBinaryPath ?? null }));
+      }
+      keyConnected = await resolveKeyConnected();
+      if (!managedLane && supervisor?.getState() === 'running' && provisioned() && wikiState?.enabled == null
+        && settings.embeddedKnowledgeLocalEmail && settings.embeddedKnowledgeLocalPassword) {
+        await readNativeWikiState();
+      }
       const result = { ...status(), indexing: await ingestStats() };
       if (includeModelConfiguration) result.modelConfiguration = supervisor?.getState() === 'running' && provisioned()
         ? await (managedLane ? readManagedModelConfiguration() : modelBindings.readModelConfiguration())
         : { status: 'unavailable', reason: 'backend_unavailable' };
       return result;
     },
+    hasUserLibraries,
+    notifyStatusChanged: () => notify({ type: 'status' }),
     previewLibrary,
     addLibrary: (root, execution) => consumeBackend(() => addLibrary(root, execution)),
     configureManaged: (work, context) => { managedWork = work; managedContext = context; },
@@ -1814,6 +1972,7 @@ export function createKnowledgeLibraryRuntime({
     listWikiFolders,
     readWikiPage,
     readWikiGraph,
+    setWikiEnabled,
     cleanMissing: () => consumeBackend(cleanMissing),
     readContent: (id, options) => consumeBackend(() => readContent(id, options)),
     findDocument: (input) => consumeBackend(() => findDocument(input)),

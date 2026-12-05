@@ -79,6 +79,13 @@ describe('getVisibleContextRailSurfaces', () => {
     expect(getVisibleContextRailSurfaces({ ...baseOptions, workflowsShown: true, isVSCode: true }).some((s) => s.id === 'workflows')).toBe(false);
   });
 
+  test('hides Knowledge library until a model key is connected unless its tab is already open', () => {
+    expect(getVisibleContextRailSurfaces({ ...baseOptions, libraryShown: false }).some((s) => s.id === 'library')).toBe(false);
+    expect(getVisibleContextRailSurfaces({ ...baseOptions, libraryShown: true }).some((s) => s.id === 'library')).toBe(true);
+    expect(getVisibleContextRailSurfaces({ ...baseOptions, libraryShown: true, isVSCode: true }).some((s) => s.id === 'library')).toBe(false);
+    expect(getVisibleContextRailSurfaces({ ...baseOptions, libraryShown: false, tabs: [{ mode: 'library' }] }).some((s) => s.id === 'library')).toBe(true);
+  });
+
   test('appends installed guest panels except on VS Code', () => {
     const hello = {
       id: 'plugin:hello' as const,

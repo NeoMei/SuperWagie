@@ -239,6 +239,14 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
     res.json(result);
   }));
 
+  app.patch('/api/knowledge-library/wiki', json, guarded(async (req, res) => {
+    const parsed = updateLibrarySchema.safeParse(req.body);
+    if (!parsed.success) return sendError(res, 'enabled_required');
+    const result = await runtime.setWikiEnabled(parsed.data.enabled);
+    if (result?.error) return sendError(res, result.error);
+    res.json(result);
+  }));
+
   app.get('/api/knowledge-library/documents/:id/content', guarded(async (req, res) => {
     const result = await runtime.readContent(req.params.id, { execution: req.knowledgeExecution });
     if (result?.error) return sendError(res, result.error);

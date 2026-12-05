@@ -43,6 +43,10 @@ const createRuntime = (overrides = {}) => {
       calls.push(['readWikiGraph']);
       return { enabled: false, nodes: [], edges: [] };
     },
+    setWikiEnabled: async (enabled) => {
+      calls.push(['setWikiEnabled', enabled]);
+      return { supported: true, enabled, synthesisModelConfigured: true };
+    },
     retryFailed: async () => {
       calls.push(['retryFailed']);
       return { queued: 2 };
@@ -195,6 +199,14 @@ describe('knowledge library routes', () => {
     expect(pages.body).toEqual({ enabled: false, pages: [], total: 0 });
     const graph = await request(appWith(runtime)).get('/api/knowledge-library/wiki/graph').expect(200);
     expect(graph.body).toEqual({ enabled: false, nodes: [], edges: [] });
+  });
+
+  it('toggles wiki enablement and validates the boolean payload', async () => {
+    const runtime = createRuntime();
+    await request(appWith(runtime)).patch('/api/knowledge-library/wiki').send({}).expect(400, { error: 'enabled_required' });
+    const response = await request(appWith(runtime)).patch('/api/knowledge-library/wiki').send({ enabled: true }).expect(200);
+    expect(response.body).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
+    expect(runtime.calls).toContainEqual(['setWikiEnabled', true]);
   });
 
   it('maps a document without an index to 409', async () => {

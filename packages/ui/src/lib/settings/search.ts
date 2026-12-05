@@ -564,6 +564,13 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => ctx.isDesktop,
   },
   {
+    id: 'knowledge-library.wiki',
+    page: 'knowledge-library',
+    titleKey: 'knowledgeLibrary.wiki.label',
+    keywords: ['knowledge', 'library', 'wiki', 'graph', 'synthesis', 'knowledge base'],
+    isAvailable: (ctx) => ctx.isDesktop,
+  },
+  {
     id: 'knowledge-library.key',
     page: 'knowledge-library',
     titleKey: 'knowledgeLibrary.key.title',

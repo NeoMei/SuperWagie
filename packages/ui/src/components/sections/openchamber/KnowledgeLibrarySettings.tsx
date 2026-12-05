@@ -23,6 +23,7 @@ import {
   readKnowledgeLibraryStatus,
   rebuildKnowledgeLibraryIndex,
   reconnectKnowledgeLibrary,
+  setKnowledgeLibraryWikiEnabled,
   type KnowledgeLibraryStatus,
 } from '@/lib/knowledgeLibrary';
 import { updateDesktopSettings } from '@/lib/persistence';
@@ -33,7 +34,7 @@ import { useUIStore } from '@/stores/useUIStore';
 const STATUS_POLL_MS = 2_000;
 
 type StatusView = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; status: KnowledgeLibraryStatus };
-type Action = 'retry' | 'provision' | 'rebuild' | 'settings';
+type Action = 'retry' | 'provision' | 'rebuild' | 'settings' | 'wiki';
 
 /** Server-owned learning is shared; backend installation controls remain on desktop. */
 export const KnowledgeLibrarySettings: React.FC = () => {
@@ -68,7 +69,9 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
   const [busy, setBusy] = React.useState<Action | null>(null);
   const [failure, setFailure] = React.useState<{ action: Action; code: string } | null>(null);
   const [pendingEnabled, setPendingEnabled] = React.useState<boolean | null>(null);
+  const [pendingWikiEnabled, setPendingWikiEnabled] = React.useState<boolean | null>(null);
   const enabledIntent = React.useRef(0);
+  const wikiIntent = React.useRef(0);
 
   const load = React.useCallback((signal?: AbortSignal) => (
     readKnowledgeLibraryStatus(signal).then(
@@ -131,11 +134,36 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
     });
   }, [load, setEnabled]);
 
+  const changeWikiEnabled = React.useCallback((next: boolean) => {
+    const intent = ++wikiIntent.current;
+    setPendingWikiEnabled(next);
+    setFailure(null);
+    void setKnowledgeLibraryWikiEnabled(next).then(async () => {
+      if (wikiIntent.current !== intent) return;
+      await load();
+      if (wikiIntent.current === intent) setPendingWikiEnabled(null);
+    }).catch((error) => {
+      if (wikiIntent.current !== intent) return;
+      setPendingWikiEnabled(null);
+      setFailure({ action: 'wiki', code: error instanceof KnowledgeLibraryError ? error.code : 'request_failed' });
+    });
+  }, [load]);
+
   const status = view.kind === 'ready' ? view.status : null;
   const enabled = pendingEnabled ?? status?.enabled ?? storedEnabled;
   const supported = status?.supported !== false;
   const running = status?.backend.state === 'running';
   const provisioned = status?.provisioned === true;
+  const wikiSupported = status?.wiki?.supported !== false;
+  const wikiEnabled = pendingWikiEnabled ?? (status?.wiki?.enabled === true);
+  const canToggleWiki = Boolean(
+    supported && enabled && running && provisioned && wikiSupported && pendingEnabled === null && pendingWikiEnabled === null && busy === null,
+  );
+  const wikiDescription = !wikiSupported
+    ? t('knowledgeLibrary.wiki.unsupported')
+    : wikiEnabled && status?.wiki?.synthesisModelConfigured === false
+      ? t('knowledgeLibrary.wiki.noModel')
+      : undefined;
   const showKeyForm = Boolean(status?.supported && running && !provisioned);
 
   let statusText: string;
@@ -161,6 +189,7 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
   }
   else if (failure?.action === 'rebuild') failureText = t('knowledgeLibrary.index.failed', { code: failure.code });
   else if (failure?.action === 'settings') failureText = t('knowledgeLibrary.status.saveFailed', { code: failure.code });
+  else if (failure?.action === 'wiki') failureText = t('knowledgeLibrary.wiki.failed', { code: failure.code });
   else if (failure) failureText = t('knowledgeLibrary.status.failed', { code: failure.code });
 
   if (!failureText && status?.backend.error) {
@@ -255,6 +284,17 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
           </div>
         </SettingsControlGroup>
       ) : null}
+
+      <SettingsCheckboxRow
+        settingsItem="knowledge-library.wiki"
+        checked={wikiEnabled}
+        onChange={changeWikiEnabled}
+        disabled={!canToggleWiki}
+        label={t('knowledgeLibrary.wiki.label')}
+        description={wikiDescription}
+        ariaLabel={t('knowledgeLibrary.wiki.label')}
+        info={t('knowledgeLibrary.wiki.info')}
+      />
 
       <SettingsFieldRow
         settingsItem="knowledge-library.rebuild"

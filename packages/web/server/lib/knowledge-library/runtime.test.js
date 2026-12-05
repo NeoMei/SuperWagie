@@ -850,3 +850,58 @@ describe('shared memory backend demand', () => {
     expect(backend.calls.filter((call) => call.method === 'DELETE')).toEqual([{ method: 'DELETE', url: '/api/v1/knowledge/k1' }]);
   });
 });
+
+describe('wiki enablement defaults and toggle', () => {
+  it('enables wiki and wires the synthesis model once when upgrading from an older defaults version', async () => {
+    const f = await setupConfiguredBackend({ provisioned: true });
+    f.settings.embeddedKnowledgeDefaultsVersion = DEFAULTS_VERSION - 1;
+    await f.runtime.start();
+    expect(f.settings.embeddedKnowledgeDefaultsVersion).toBe(DEFAULTS_VERSION);
+    expect((await f.runtime.getStatus()).wiki).toEqual({
+      supported: true,
+      enabled: true,
+      synthesisModelConfigured: true,
+    });
+  });
+
+  it('toggles wiki on and off via setWikiEnabled while preserving chunking config and reporting status', async () => {
+    const f = await setupConfiguredBackend({ provisioned: true });
+    await f.runtime.start();
+
+    const disabled = await f.runtime.setWikiEnabled(false);
+    expect(disabled).toMatchObject({ supported: true, enabled: false });
+    expect((await f.runtime.getStatus()).wiki).toMatchObject({ supported: true, enabled: false });
+
+    const enabled = await f.runtime.setWikiEnabled(true);
+    expect(enabled).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
+    expect((await f.runtime.getStatus()).wiki).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
+  });
+
+  it('defaults fresh installations to disabled and tracks keyConnected from embedding bindings while keeping existing library users enabled', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-default-off-'));
+    cleanups.push(() => fs.rm(dataDir, { recursive: true, force: true }));
+    vi.stubEnv('OPENCHAMBER_EMBEDDED_KNOWLEDGE_IMPORT_DB', path.join(dataDir, 'absent-import.db'));
+    let embeddingBound = false;
+    const runtime = createKnowledgeLibraryRuntime({
+      dataDir,
+      readSettings: async () => ({}),
+      resolveBinaryPath: () => '/fixture/embedded-knowledge',
+      resolveModelBinding: async (purpose) => purpose === 'embedding' && embeddingBound
+        ? { purpose, protocol: 'openai-compatible', providerId: 'llmrouter', baseUrl: 'https://llmrouter.example/v1', model: 'text-embedding-v4', apiKey: 'fixture-key', parameters: {} }
+        : null,
+    });
+    cleanups.push(() => runtime.stop());
+
+    const initial = await runtime.getStatus();
+    expect(initial).toMatchObject({ supported: true, enabled: false, keyConnected: false });
+
+    embeddingBound = true;
+    const connected = await runtime.getStatus();
+    expect(connected).toMatchObject({ supported: true, enabled: false, keyConnected: true });
+
+    const store = createKnowledgeLibraryStore({ dataDir });
+    await store.writeLibraries([{ id: 'existing-lib', root: '/tmp/existing', name: 'Existing', slug: 'existing', enabled: true }]);
+    const legacyUser = await runtime.getStatus();
+    expect(legacyUser).toMatchObject({ supported: true, enabled: true, keyConnected: true });
+  });
+});
