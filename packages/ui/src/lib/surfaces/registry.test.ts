@@ -83,6 +83,7 @@ describe('getVisibleContextRailSurfaces', () => {
     expect(getVisibleContextRailSurfaces({ ...baseOptions, libraryShown: false }).some((s) => s.id === 'library')).toBe(false);
     expect(getVisibleContextRailSurfaces({ ...baseOptions, libraryShown: true }).some((s) => s.id === 'library')).toBe(true);
     expect(getVisibleContextRailSurfaces({ ...baseOptions, libraryShown: true, isVSCode: true }).some((s) => s.id === 'library')).toBe(false);
+    expect(getVisibleContextRailSurfaces({ ...baseOptions, libraryShown: true, isVSCode: true, tabs: [{ mode: 'library' }] }).some((s) => s.id === 'library')).toBe(false);
     expect(getVisibleContextRailSurfaces({ ...baseOptions, libraryShown: false, tabs: [{ mode: 'library' }] }).some((s) => s.id === 'library')).toBe(true);
   });
 

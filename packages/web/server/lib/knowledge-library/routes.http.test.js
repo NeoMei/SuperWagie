@@ -4,6 +4,7 @@ import express from 'express';
 import request from 'supertest';
 
 import { registerKnowledgeLibraryRoutes } from './routes.js';
+import { EmbeddedKnowledgeError } from '../embedded-knowledge/client.js';
 import { ProvisionError } from '../embedded-knowledge/provision.js';
 
 const createRuntime = (overrides = {}) => {
@@ -39,6 +40,10 @@ const createRuntime = (overrides = {}) => {
       calls.push(['listWikiPages']);
       return { enabled: false, pages: [], total: 0 };
     },
+    listWikiFolders: async (options) => {
+      calls.push(['listWikiFolders', options]);
+      return { enabled: true, folders: [] };
+    },
     readWikiGraph: async () => {
       calls.push(['readWikiGraph']);
       return { enabled: false, nodes: [], edges: [] };
@@ -46,6 +51,10 @@ const createRuntime = (overrides = {}) => {
     setWikiEnabled: async (enabled) => {
       calls.push(['setWikiEnabled', enabled]);
       return { supported: true, enabled, synthesisModelConfigured: true };
+    },
+    backfillWiki: async (options) => {
+      calls.push(['backfillWiki', options]);
+      return { queued: 3 };
     },
     retryFailed: async () => {
       calls.push(['retryFailed']);
@@ -209,6 +218,17 @@ describe('knowledge library routes', () => {
     expect(runtime.calls).toContainEqual(['setWikiEnabled', true]);
   });
 
+  it('queues on-demand wiki backfill for all documents or a single library', async () => {
+    const runtime = createRuntime();
+    await request(appWith(runtime)).post('/api/knowledge-library/wiki/backfill').send({}).expect(200, { queued: 3 });
+    await request(appWith(runtime)).post('/api/knowledge-library/wiki/backfill').send({ libraryId: 'l1' }).expect(200, { queued: 3 });
+    expect(runtime.calls).toContainEqual(['backfillWiki', {}]);
+    expect(runtime.calls).toContainEqual(['backfillWiki', { libraryId: 'l1' }]);
+
+    const disabled = createRuntime({ backfillWiki: async () => ({ error: 'wiki_disabled' }) });
+    await request(appWith(disabled)).post('/api/knowledge-library/wiki/backfill').send({}).expect(409, { error: 'wiki_disabled' });
+  });
+
   it('maps a document without an index to 409', async () => {
     await request(appWith(createRuntime())).get('/api/knowledge-library/documents/missing/content').expect(409, { error: 'not_indexed' });
   });
@@ -227,6 +247,23 @@ describe('knowledge library routes', () => {
 
   it('validates the provisioning payload', async () => {
     await request(appWith(createRuntime())).post('/api/knowledge-library/provision').send({}).expect(400, { error: 'model_key_required' });
+  });
+
+  it('maps EmbeddedKnowledgeError status codes and forwards parentId to wiki folders', async () => {
+    const runtime = createRuntime();
+    await request(appWith(runtime)).get('/api/knowledge-library/wiki/folders?parentId=f-1').expect(200);
+    expect(runtime.calls).toContainEqual(['listWikiFolders', { parentId: 'f-1' }]);
+
+    await request(appWith(createRuntime({ listWikiPages: async () => { throw new EmbeddedKnowledgeError('not_found', 'missing'); } })))
+      .get('/api/knowledge-library/wiki/pages').expect(404, { error: 'not_found' });
+    await request(appWith(createRuntime({ listWikiPages: async () => { throw new EmbeddedKnowledgeError('bad_request', 'invalid'); } })))
+      .get('/api/knowledge-library/wiki/pages').expect(400, { error: 'bad_request' });
+    await request(appWith(createRuntime({ listWikiPages: async () => { throw new EmbeddedKnowledgeError('unauthorized', 'expired'); } })))
+      .get('/api/knowledge-library/wiki/pages').expect(502, { error: 'backend_unauthorized' });
+    await request(appWith(createRuntime({ listWikiPages: async () => { throw new EmbeddedKnowledgeError('timeout', 'slow'); } })))
+      .get('/api/knowledge-library/wiki/pages').expect(503, { error: 'backend_unavailable' });
+    await request(appWith(createRuntime({ backfillWiki: async () => ({ error: 'wiki_synthesis_model_missing' }) })))
+      .post('/api/knowledge-library/wiki/backfill').send({}).expect(409, { error: 'wiki_synthesis_model_missing' });
   });
 });
 

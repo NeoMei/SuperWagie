@@ -3,7 +3,7 @@
 const ANYDOC_SOURCE_POLICY = Object.freeze({
   version: '0.2.4',
   sourceSha256: 'cf0d78e4cfe3654eb3ea04422ec5a94352000ee56e97902125e68e51f7527062',
-  patchedTreeSha256: 'a9641c5da12abbc3f492e75f6140d7e2c57a78edd012110c57ed6836cb221cde',
+  patchedTreeSha256: 'add3b7bf71d10e41e22715e32fe25183043c68eb133dbf1c1b565be0838210db',
 });
 
 function matchesAnyDocSourcePolicy(value) {

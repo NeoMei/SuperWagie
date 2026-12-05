@@ -10,7 +10,7 @@ import { resolveGitBashExecutable } from '../../../scripts/lib/git-bash-executab
 
 const helperUrl = new URL('./embedded-knowledge-windows.mjs', import.meta.url);
 const upstreamFixture = new URL('./test-fixtures/embedded-knowledge/', import.meta.url);
-const pinnedCommit = '65c0786b6d01647d4329c053515a10ecba5f1fdc';
+const pinnedCommit = '82a232c9451cf50054a2ee417b55da02432266bb';
 const files = ['scripts/build-anydoc-lib.sh', 'third_party/anydoc-go/anydoc.go'];
 
 test('patch regression runs from an offline checkout without an upstream cache', (t) => {
@@ -107,8 +107,8 @@ test('unknown source edits are refused without partially applying the patch', as
 test('unknown commits and edits after applying are refused', async (t) => {
   const { applyWindowsKnowledgePatch } = await implementation();
   const root = fixture(t);
-  assert.throws(() => applyWindowsKnowledgePatch(root, '0'.repeat(40), 'win32'), /requires.*65c0786/);
-  assert.throws(() => applyWindowsKnowledgePatch(root, 'f5adb9eac166e7d3da7dceed7aa50049d4c4db1f', 'win32'), /requires.*65c0786/);
+  assert.throws(() => applyWindowsKnowledgePatch(root, '0'.repeat(40), 'win32'), /requires.*82a232c/);
+  assert.throws(() => applyWindowsKnowledgePatch(root, 'f5adb9eac166e7d3da7dceed7aa50049d4c4db1f', 'win32'), /requires.*82a232c/);
   applyWindowsKnowledgePatch(root, pinnedCommit, 'win32');
   fs.appendFileSync(path.join(root, files[0]), '\n# user edit\n');
   assert.throws(() => applyWindowsKnowledgePatch(root, pinnedCommit, 'win32'), /source mismatch/);
@@ -142,7 +142,7 @@ test('patched shell stages the GNU archive beside a stale MSVC archive', async (
   applyWindowsKnowledgePatch(root, pinnedCommit, 'win32');
   const crate = path.join(root, 'third_party/anydoc-go');
   fs.mkdirSync(path.join(crate, 'patched-anydoc'));
-  fs.writeFileSync(path.join(crate, 'patched-anydoc/.weknora-patched'), '0.2.4\n');
+  fs.writeFileSync(path.join(crate, 'patched-anydoc/.weknora-patched'), '0.2.4-zip9-v1\n');
   fs.writeFileSync(path.join(crate, 'patched-anydoc/Cargo.toml'), '# fixture\n');
   fs.writeFileSync(path.join(crate, 'Cargo.toml'), 'anydoc = "=0.2.4"\n');
   fs.writeFileSync(path.join(crate, 'version.go'), 'const Version = "0.2.4"\n');

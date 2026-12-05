@@ -6,11 +6,11 @@ commit `f5adb9eac166e7d3da7dceed7aa50049d4c4db1f`:
 
 | File | Original Git blob SHA-1 |
 | --- | --- |
-| `scripts/build-anydoc-lib.sh` | `d59aeeb48ab44dda37b2d9348286685192822df4` |
+| `scripts/build-anydoc-lib.sh` | `9fe34d86124bc77c4e7e8ed9511deaedf39784ff` |
 | `third_party/anydoc-go/anydoc.go` | `646ed6a979e623f97ffaa8e5df19425d2731b75b` |
 
 Both files have identical full Git blob identities at the current worker pin
-`65c0786b6d01647d4329c053515a10ecba5f1fdc`. The fixtures retain their original
+`82a232c9451cf50054a2ee417b55da02432266bb`. The fixtures retain their original
 source provenance.
 
 The Windows patch tests copy these files into temporary repositories and apply

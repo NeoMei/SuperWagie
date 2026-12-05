@@ -57,7 +57,22 @@ function verifiedPatchedFiles(archivePath) {
   const importLine = /^use render::markdown::document_to_markdown;$/gm;
   if (!original || [...original.matchAll(importLine)].length !== 1) throw new Error('AnyDoc re-export patch no longer matches the reviewed source');
   files.set('src/lib.rs', Buffer.from(original.replace(importLine, 'pub use render::markdown::document_to_markdown;')));
-  files.set('.weknora-patched', Buffer.from(`${version}\n`));
+  const cargoToml = files.get('Cargo.toml')?.toString('utf8');
+  if (!cargoToml) throw new Error('AnyDoc archive is missing Cargo.toml');
+  let inZip = false;
+  let zipPatched = 0;
+  const patchedCargo = cargoToml.split('\n').map((line) => {
+    if (line.startsWith('[')) inZip = line === '[dependencies.zip]';
+    if (inZip && line.startsWith('version = ')) {
+      if (line !== 'version = "8.6.0"') throw new Error('AnyDoc zip dependency no longer matches the reviewed 8.6.0 pin');
+      zipPatched += 1;
+      return 'version = "9"';
+    }
+    return line;
+  }).join('\n');
+  if (zipPatched !== 1) throw new Error('AnyDoc zip dependency patch no longer matches the reviewed source');
+  files.set('Cargo.toml', Buffer.from(patchedCargo));
+  files.set('.weknora-patched', Buffer.from(`${version}-zip9-v1\n`));
   return files;
 }
 

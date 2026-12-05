@@ -20,6 +20,7 @@ const productOcrCommand = z.discriminatedUnion('action', [
   z.object({ action: z.literal('resume') }).strict(),
 ]);
 const updateLibrarySchema = z.object({ enabled: z.boolean() });
+const backfillWikiSchema = z.object({ libraryId: z.string().trim().min(1).optional() }).optional();
 const searchSchema = z.object({
   query: z.string().trim().min(1),
   libraryId: z.string().trim().min(1).optional(),
@@ -35,8 +36,11 @@ const STATUS_BY_ERROR = {
   path_not_directory: 400,
   path_unreadable: 400,
   not_indexed: 409,
+  wiki_disabled: 409,
+  wiki_synthesis_model_missing: 409,
   not_provisioned: 503,
   backend_unavailable: 503,
+  backend_unauthorized: 502,
 };
 
 const CONTENT_TYPES = {
@@ -77,6 +81,13 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
       if (error?.code === 'product_membership_expired') return res.status(403).json({ error: error.code });
       if (error?.code === 'platform_model_credits_required') return res.status(402).json({ error: error.code });
       if (error?.code === 'invalid_ocr_document') return res.status(400).json({ error: error.code });
+      if (error?.name === 'EmbeddedKnowledgeError') {
+        if (error.code === 'not_found') return res.status(404).json({ error: 'not_found' });
+        if (error.code === 'bad_request') return res.status(400).json({ error: 'bad_request' });
+        if (error.code === 'unauthorized') return res.status(502).json({ error: 'backend_unauthorized' });
+        if (error.code === 'timeout' || error.code === 'unavailable') return res.status(503).json({ error: 'backend_unavailable' });
+        return res.status(502).json({ error: 'backend_error' });
+      }
       if (/^knowledge_work_/.test(error?.code ?? '')) return res.status(error.status >= 400 && error.status < 600 ? error.status : 503).json({ error: error.code });
       res.status(500).json({ error: 'internal_error' });
     }
@@ -192,12 +203,24 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
     res.json(result);
   }));
 
+  const pipeStream = (res, stream) => {
+    const cleanup = () => {
+      if (!stream.destroyed) stream.destroy();
+    };
+    res.on('close', cleanup);
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(502).json({ error: 'stream_failed' });
+      else if (!res.writableEnded) res.end();
+    });
+    stream.pipe(res);
+  };
+
   app.get('/api/knowledge-library/images/content', guarded(async (req, res) => {
     const result = await runtime.readImage(String(req.query.url ?? ''));
     if (result?.error) return sendError(res, result.error);
     res.setHeader('Content-Type', result.contentType ?? 'application/octet-stream');
     res.setHeader('Cache-Control', 'private, max-age=60');
-    result.stream.pipe(res);
+    pipeStream(res, result.stream);
   }));
 
   app.get('/api/knowledge-library/wiki/pages', guarded(async (req, res) => {
@@ -219,16 +242,9 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
     res.json(result);
   }));
 
-  app.get('/api/knowledge-library/wiki/folders', guarded(async (_req, res) => {
-    const result = await runtime.listWikiFolders();
-    if (result?.error) return sendError(res, result.error);
-    res.json(result);
-  }));
-
-  app.get('/api/knowledge-library/wiki/page', guarded(async (req, res) => {
-    const slug = String(req.query.slug ?? '').trim();
-    if (!slug) return sendError(res, 'not_found');
-    const result = await runtime.readWikiPage(slug);
+  app.get('/api/knowledge-library/wiki/folders', guarded(async (req, res) => {
+    const parentId = z.string().trim().optional().safeParse(req.query.parentId).data;
+    const result = await runtime.listWikiFolders({ parentId });
     if (result?.error) return sendError(res, result.error);
     res.json(result);
   }));
@@ -247,6 +263,14 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
     res.json(result);
   }));
 
+  app.post('/api/knowledge-library/wiki/backfill', json, guarded(async (req, res) => {
+    const parsed = backfillWikiSchema.safeParse(req.body);
+    if (!parsed.success) return sendError(res, 'invalid_request');
+    const result = await runtime.backfillWiki(parsed.data ?? {});
+    if (result?.error) return sendError(res, result.error);
+    res.json(result);
+  }));
+
   app.get('/api/knowledge-library/documents/:id/content', guarded(async (req, res) => {
     const result = await runtime.readContent(req.params.id, { execution: req.knowledgeExecution });
     if (result?.error) return sendError(res, result.error);
@@ -259,7 +283,7 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
     const extension = path.extname(result.fileName ?? '').slice(1).toLowerCase();
     res.setHeader('Content-Type', result.contentType ?? CONTENT_TYPES[extension] ?? 'application/octet-stream');
     res.setHeader('Content-Disposition', `inline; filename*=utf-8''${encodeURIComponent(result.fileName ?? 'file')}`);
-    result.stream.pipe(res);
+    pipeStream(res, result.stream);
   }));
 
   app.post('/api/knowledge-library/provision', json, guarded(async (req, res) => {

@@ -42,6 +42,22 @@ describe('walkLibrary', () => {
     expect(files[0]).toMatchObject({ absPath: path.join(root, 'a.md'), size: 1 });
     expect(typeof files[0].mtimeMs).toBe('number');
   });
+
+  it('skips unreadable subdirectories instead of failing the whole library walk', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-scan-eacces-'));
+    const blocked = path.join(root, 'blocked');
+    await fs.mkdir(blocked);
+    await fs.writeFile(path.join(root, 'ok.md'), 'readable');
+    await fs.writeFile(path.join(blocked, 'secret.md'), 'unreadable');
+    await fs.chmod(blocked, 0o000);
+    try {
+      const files = await walkLibrary(root);
+      expect(files.map((file) => file.relPath)).toEqual(['ok.md']);
+    } finally {
+      await fs.chmod(blocked, 0o755);
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('summarizeLibrary', () => {

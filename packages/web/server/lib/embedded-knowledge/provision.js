@@ -33,6 +33,7 @@ export const DEFAULTS_VERSION = 8;
 const WIKI_DEFAULT_VERSION = 8;
 
 const DASHSCOPE_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+const DASHSCOPE_RERANK_URL = 'https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank';
 const DEEPSEEK_BASE_URL = 'https://api.deepseek.com/v1';
 const EMBEDDING_MODEL = { name: 'text-embedding-v4', type: 'Embedding', dimension: 1024 };
 const RERANK_MODEL = { name: 'qwen3-rerank', type: 'Rerank' };
@@ -212,7 +213,7 @@ export async function provisionKnowledgeBackend({
     parameters: local.embedding?.parameters ?? {
       base_url: DASHSCOPE_BASE_URL,
       api_key: modelApiKey,
-      embedding_parameters: { dimension: EMBEDDING_MODEL.dimension },
+      embedding_parameters: { dimension: EMBEDDING_MODEL.dimension, supports_dimension_override: true },
     },
   };
   if (local.embedding) {
@@ -224,7 +225,7 @@ export async function provisionKnowledgeBackend({
   const rerankSpec = {
     ...RERANK_MODEL,
     description: 'SuperWagie rerank',
-    parameters: local.rerank?.parameters ?? { base_url: DASHSCOPE_BASE_URL, api_key: modelApiKey },
+    parameters: local.rerank?.parameters ?? { base_url: DASHSCOPE_RERANK_URL, api_key: modelApiKey },
   };
   if (local.rerank) {
     rerankSpec.name = local.rerank.name;
@@ -240,7 +241,19 @@ export async function provisionKnowledgeBackend({
     .find((model) => String(model?.parameters?.base_url ?? '').includes('dashscope.aliyuncs.com'))
     ?.parameters?.api_key;
 
-  const visionModelId = deepSeekApiKey
+  const visionModelId = modelBindings.vision
+    ? await ensureModel(client, {
+        ...VISION_MODEL,
+        name: modelBindings.vision.name,
+        displayName: modelBindings.vision.displayName,
+        description: 'SuperWagie image understanding',
+        type: VISION_MODEL.type,
+        parameters: {
+          ...modelBindings.vision.parameters,
+          extra_config: { ...(modelBindings.vision.parameters.extra_config ?? {}), thinking_control: 'none' },
+        },
+      })
+    : deepSeekApiKey
     ? await ensureModel(client, {
         ...VISION_MODEL,
         name: 'deepseek-flash',
@@ -251,7 +264,7 @@ export async function provisionKnowledgeBackend({
           api_key: deepSeekApiKey,
           provider: 'deepseek',
           supports_vision: true,
-          extra_config: { thinking_control: 'off' },
+          extra_config: { thinking_control: 'none' },
         },
       })
     : dashscopeKey
@@ -264,7 +277,7 @@ export async function provisionKnowledgeBackend({
           api_key: dashscopeKey,
           provider: 'aliyun',
           supports_vision: true,
-          extra_config: { thinking_control: 'off' },
+          extra_config: { thinking_control: 'none' },
         },
       })
     : local.vision
@@ -277,7 +290,7 @@ export async function provisionKnowledgeBackend({
           type: VISION_MODEL.type,
           parameters: {
             ...local.vision.parameters,
-            extra_config: { ...(local.vision.parameters.extra_config ?? {}), thinking_control: 'off' },
+            extra_config: { ...(local.vision.parameters.extra_config ?? {}), thinking_control: 'none' },
           },
         })
       : null;

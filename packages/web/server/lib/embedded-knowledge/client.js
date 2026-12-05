@@ -219,19 +219,18 @@ export function createEmbeddedKnowledgeClient({
       );
     },
 
-    async wikiFolders({ knowledgeBaseId } = {}) {
-      return request(`/api/v1/knowledgebase/${encodeURIComponent(knowledgeBaseId)}/wiki/folders`);
+    async wikiFolders({ knowledgeBaseId, parentId } = {}) {
+      const query = parentId ? `?parent_id=${encodeURIComponent(parentId)}` : '';
+      return request(`/api/v1/knowledgebase/${encodeURIComponent(knowledgeBaseId)}/wiki/folders${query}`);
     },
 
     async wikiPage({ knowledgeBaseId, slug }) {
-      const pathSegments = String(slug).split('/').map(encodeURIComponent).join('/');
-      return request(
-        `/api/v1/knowledgebase/${encodeURIComponent(knowledgeBaseId)}/wiki/pages/${pathSegments}`,
-      );
-    },
-
-    async wikiPage({ knowledgeBaseId, slug }) {
-      const pathSegments = String(slug).split('/').map(encodeURIComponent).join('/');
+      const raw = String(slug ?? '').trim();
+      const segments = raw.split('/');
+      if (!raw || raw.includes('\\') || raw.includes('\0') || segments.some((segment) => !segment || segment === '.' || segment === '..')) {
+        throw new EmbeddedKnowledgeError('bad_request', 'Invalid wiki page slug', { status: 400 });
+      }
+      const pathSegments = segments.map(encodeURIComponent).join('/');
       return unwrap(
         await request(
           `/api/v1/knowledgebase/${encodeURIComponent(knowledgeBaseId)}/wiki/pages/${pathSegments}`,
@@ -370,8 +369,18 @@ export function createEmbeddedKnowledgeClient({
       return Array.isArray(payload?.data) ? payload.data : [];
     },
 
-    async listChunks(knowledgeId) {
-      return unwrap(await request(`/api/v1/chunks/${encodeURIComponent(knowledgeId)}`));
+    async listChunks(knowledgeId, { pageSize = 100, maxPages = 50 } = {}) {
+      const all = [];
+      for (let page = 1; page <= maxPages; page += 1) {
+        const payload = await request(
+          `/api/v1/chunks/${encodeURIComponent(knowledgeId)}?page=${page}&page_size=${pageSize}`,
+        );
+        const rows = Array.isArray(unwrap(payload)) ? unwrap(payload) : [];
+        all.push(...rows);
+        const total = Number(payload?.total);
+        if (rows.length < pageSize || (Number.isFinite(total) && all.length >= total)) break;
+      }
+      return all;
     },
 
     async deleteKnowledge(id) {

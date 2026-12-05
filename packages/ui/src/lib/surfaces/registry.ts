@@ -289,8 +289,8 @@ export const getVisibleContextRailSurfaces = (options: VisibleRailSurfacesOption
     if (surface.id === 'workflows' && (options.isVSCode || !options.workflowsShown)) {
       return false;
     }
-    if (surface.id === 'library' && (options.isVSCode || options.libraryShown === false)
-      && !options.tabs.some((tab) => tab.mode === 'library')) {
+    if (surface.id === 'library' && (options.isVSCode
+      || (options.libraryShown === false && !options.tabs.some((tab) => tab.mode === 'library')))) {
       return false;
     }
     if (surface.id === 'pr' && !options.sourceControlConnected

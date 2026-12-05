@@ -138,4 +138,17 @@ describe('KnowledgeLibrarySettings', () => {
     expect(wikiToggle?.getAttribute('aria-disabled')).toBe('true');
     expect(host.textContent).toContain('Wiki is unavailable in managed TXT indexing mode.');
   });
+
+  test('surfaces top-level status.error and disables rebuild while library is off', async () => {
+    await renderStatus({
+      enabled: false,
+      provisioned: true,
+      backend: { state: 'running', port: 17808, logPath: '/data/embedded-knowledge/app.log' },
+      error: 'model_configuration_knowledge_restart_required',
+    });
+    expect(host.textContent).toContain('model_configuration_knowledge_restart_required');
+    const rebuildRow = host.querySelector('[data-settings-item="knowledge-library.rebuild"]');
+    const rebuildBtn = rebuildRow?.querySelector('button');
+    expect(rebuildBtn?.disabled).toBe(true);
+  });
 });

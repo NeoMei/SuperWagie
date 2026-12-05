@@ -75,6 +75,7 @@ export function createSearch({ client, store, getKnowledgeBaseId, maxDocuments =
       const activeManagedIds = managedDocumentIds ? new Set(managedDocumentIds) : null;
       const inScope = (document) => {
         const library = byLibraryId.get(document.libraryId);
+        if (library?.enabled === false) return false;
         const managed = library?.managedBy === 'conversation-memory' || document.managedBy === 'conversation-memory';
         if (managed && (!projectId || (library?.projectId ?? document.projectId) !== projectId)) return false;
         if (managed && activeManagedIds && !activeManagedIds.has(document.id)) return false;
@@ -108,7 +109,9 @@ export function createSearch({ client, store, getKnowledgeBaseId, maxDocuments =
           knowledgeBaseId: getKnowledgeBaseId(),
           queryText: trimmed,
           matchCount: limit,
-          knowledgeIds: libraryId || projectId || documentIds || managedDocumentIds || managedOnly || libraries.some((library) => library.managedBy === 'conversation-memory') || documents.some((document) => document.managedBy === 'conversation-memory')
+          knowledgeIds: libraryId || projectId || documentIds || managedDocumentIds || managedOnly
+            || libraries.some((library) => library.managedBy === 'conversation-memory' || library.enabled === false)
+            || documents.some((document) => document.managedBy === 'conversation-memory')
             ? scoped.map((document) => document.knowledgeId) : undefined,
         });
       } catch {
