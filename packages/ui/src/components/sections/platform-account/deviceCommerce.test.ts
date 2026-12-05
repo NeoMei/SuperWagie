@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  deviceCreditPackEyebrow,
   deviceCreditPackPriceMinor,
+  deviceCreditPackSummary,
   deviceDiscountPercent,
   partitionDeviceCatalog,
   type DeviceOffer,
@@ -69,5 +71,25 @@ describe('partitionDeviceCatalog credit packs', () => {
       'pack_5000',
       'pack_10000',
     ]);
+  });
+});
+
+describe('deviceCreditPackSummary & deviceCreditPackEyebrow', () => {
+  test('strips redundant validity and discount phrases already rendered as structured card elements', () => {
+    const ordered = partitionDeviceCatalog(fourPacks).creditPacks;
+    expect(ordered.map(deviceCreditPackSummary)).toEqual(['灵活补充', '日常加量', '高频使用', '重度使用']);
+    expect(ordered.map(deviceCreditPackEyebrow)).toEqual(['灵活补充', '日常加量', '高频使用', '重度使用']);
+  });
+
+  test('preserves custom non-generic pack names and descriptions', () => {
+    const customPack: DeviceOffer = {
+      tierId: 'day_pack',
+      tierRank: 95,
+      productType: 'credit_pack',
+      rule: { priceMinor: 3000, packCredits: 600, validDays: 31, packEligibility: 'any_user' },
+      display: { name: 'Day pack', description: 'Short term pack', benefits: [] },
+    };
+    expect(deviceCreditPackSummary(customPack)).toBe('Short term pack');
+    expect(deviceCreditPackEyebrow(customPack)).toBe('Day pack');
   });
 });

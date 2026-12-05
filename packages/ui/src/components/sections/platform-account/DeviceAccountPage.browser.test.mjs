@@ -65,6 +65,29 @@ test('device store provides WorkBuddy-style sidebar navigation, single-modal rec
     display: { name: 'Day pack', description: 'Short term pack', benefits: [] },
   };
 
+  const fourPersonalPacks = [
+    {
+      tierId: 'pack_200', tierRank: 80, productType: 'credit_pack',
+      rule: { priceMinor: 1000, packCredits: 200, validMonths: 1, packEligibility: 'any_user' },
+      display: { name: '加量积分包 200', description: '灵活补充，有效期 1 个月', benefits: ['到账即可使用'] },
+    },
+    {
+      tierId: 'pack_1000', tierRank: 90, productType: 'credit_pack',
+      rule: { priceMinor: 5000, packCredits: 1000, validMonths: 1, packEligibility: 'any_user' },
+      display: { name: '加量积分包 1,000', description: '日常加量，有效期 1 个月', benefits: ['到账即可使用'] },
+    },
+    {
+      tierId: 'pack_5000', tierRank: 100, productType: 'credit_pack',
+      rule: { priceMinor: 25000, memberPriceMinor: 22000, packCredits: 5000, validMonths: 1, packEligibility: 'any_user' },
+      display: { name: '加量积分包 5,000', description: '高频使用，会员享 8.8 折，有效期 1 个月', benefits: ['到账即可使用'] },
+    },
+    {
+      tierId: 'pack_10000', tierRank: 110, productType: 'credit_pack',
+      rule: { priceMinor: 50000, memberPriceMinor: 42000, packCredits: 10000, validMonths: 1, packEligibility: 'any_user' },
+      display: { name: '加量积分包 10,000', description: '重度使用，会员享 8.4 折，有效期 1 个月', benefits: ['到账即可使用'] },
+    },
+  ];
+
   const personalCatalog = {
     versionId: randomUUID(),
     cards: [
@@ -73,6 +96,14 @@ test('device store provides WorkBuddy-style sidebar navigation, single-modal rec
       ...makePlan('Ultra', 60, 999, 700, 8400, 6720, 20000, 30000, '高并发配额支持'),
       pack,
       dayPack,
+    ],
+  };
+
+  const personalFourPackCatalog = {
+    versionId: personalCatalog.versionId,
+    cards: [
+      ...personalCatalog.cards.filter(c => c.productType === 'membership'),
+      ...fourPersonalPacks,
     ],
   };
 
@@ -304,13 +335,27 @@ test('device store provides WorkBuddy-style sidebar navigation, single-modal rec
     await until("document.querySelector('[data-device-offer=\"pack_1000\"]')?.innerText.includes('Valid for 1 calendar month')");
     await until("document.querySelector('[data-device-offer=\"day_pack\"]')?.innerText.includes('Valid for 31 days')");
 
-    // Switch to zh-CN and verify clean account badge (no redundant "个人账户 个人") & monthly/annual catalog
+    // Switch to zh-CN with the 4-tier personal credit packs and verify clean alignment & badges
     store.credits = { availableUnits: '0', heldUnits: '0' };
+    store.catalog = personalFourPackCatalog;
     await click('button[aria-label="Refresh account"]');
     await evaluate("window.setLocale('zh-CN')");
-    await until("document.body.innerText.includes('订阅会员') && document.body.innerText.includes('购买加量包')");
+    await until("document.body.innerText.includes('订阅会员') && document.body.innerText.includes('购买加量包') && Boolean(document.querySelector('[data-device-offer=\"pack_10000\"]'))");
     assert.equal(await evaluate("document.querySelector('[data-platform-account-sidebar]')?.innerText.includes('个人账户 个人')"), false, 'Personal account badge should not repeat 个人');
+    assert.equal(await evaluate(`(() => {
+      const ids = ['pack_200', 'pack_1000', 'pack_5000', 'pack_10000'];
+      const cards = ids.map(id => document.querySelector(\`[data-device-offer="\${id}"]\`));
+      if (cards.some(c => !c)) return false;
+      const rects = cards.map(c => c.getBoundingClientRect());
+      const btnRects = cards.map(c => c.querySelector('button').getBoundingClientRect());
+      const sameRow = rects.every(r => Math.abs(r.top - rects[0].top) < 2 && Math.abs(r.height - rects[0].height) < 2);
+      const buttonsAligned = btnRects.every(r => Math.abs(r.top - btnRects[0].top) < 2 && Math.abs(r.bottom - btnRects[0].bottom) < 2);
+      const noOverflow = cards.every(c => c.scrollWidth <= c.clientWidth + 1);
+      return sameRow && buttonsAligned && noOverflow;
+    })()`), true, 'All four credit pack cards and their CTAs must align horizontally without overflow for free users');
     await capture('redesign-billing-monthly-1280');
+    await evaluate("document.querySelector('[data-device-offer=\"pack_10000\"]')?.scrollIntoView({ block: 'end' })");
+    await capture('redesign-credit-packs-free-1280');
 
     await button('按年');
     await until("!!document.querySelector('[data-device-offer=\"pro_yearly\"]') && document.body.innerText.includes('¥56')");
@@ -372,7 +417,22 @@ test('device store provides WorkBuddy-style sidebar navigation, single-modal rec
     assert.equal(await evaluate("document.body.innerText.includes('3907.55892') || document.body.innerText.includes('3,907.56')"), false, 'Fractional decimals must not clutter the credits display');
     assert.equal(await evaluate("Boolean(document.querySelector('[title=\"3,907.55892\"]'))"), true, 'Exact credit precision should remain available via tooltip');
     assert.equal(await evaluate("Boolean(document.querySelector('[role=\"progressbar\"]'))"), true, 'Active membership should render a credits progress bar');
+    assert.equal(await evaluate(`(() => {
+      const ids = ['pack_200', 'pack_1000', 'pack_5000', 'pack_10000'];
+      const cards = ids.map(id => document.querySelector(\`[data-device-offer="\${id}"]\`));
+      if (cards.some(c => !c)) return false;
+      const rects = cards.map(c => c.getBoundingClientRect());
+      const btnRects = cards.map(c => c.querySelector('button').getBoundingClientRect());
+      const sameRow = rects.every(r => Math.abs(r.top - rects[0].top) < 2 && Math.abs(r.height - rects[0].height) < 2);
+      const buttonsAligned = btnRects.every(r => Math.abs(r.top - btnRects[0].top) < 2 && Math.abs(r.bottom - btnRects[0].bottom) < 2);
+      const noOverflow = cards.every(c => c.scrollWidth <= c.clientWidth + 1);
+      const memberDiscountVisible = cards[2].innerText.includes('¥220') && cards[2].innerText.includes('会员省 12%') && cards[3].innerText.includes('¥420') && cards[3].innerText.includes('会员省 16%');
+      const noRedundantCopy = cards[0].innerText.includes('灵活补充') && cards[2].innerText.includes('高频使用') && cards.every(c => !c.innerText.includes('有效期 1 个月') && !c.innerText.includes('会员享 '));
+      return sameRow && buttonsAligned && noOverflow && memberDiscountVisible && noRedundantCopy;
+    })()`), true, 'All four credit pack cards and their CTAs must align cleanly with member pricing badges');
     await capture('redesign-billing-active-1280');
+    await evaluate("document.querySelector('[data-device-offer=\"pack_10000\"]')?.scrollIntoView({ block: 'end' })");
+    await capture('redesign-credit-packs-member-1280');
 
     // Verify Pro user can directly upgrade to Ultra (not restricted to Max only)
     assert.equal(await evaluate("Boolean(document.querySelector('[data-device-offer=\"ultra_monthly\"] button:not(:disabled)'))"), true, 'Pro user must be able to purchase Ultra directly');

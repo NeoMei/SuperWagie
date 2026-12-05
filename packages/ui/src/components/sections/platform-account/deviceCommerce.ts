@@ -107,6 +107,26 @@ export function deviceCreditPackPriceMinor(rule: DeviceOffer['rule'], hasActiveM
     : rule.priceMinor;
 }
 
+export function deviceCreditPackSummary(card: DeviceOffer): string {
+  let text = card.display.description.trim();
+  if (!text) return '';
+  if (card.rule.validMonths != null || card.rule.validDays != null) {
+    text = text.replace(/(?:^|[，,；;·\s]+)有效期\s*\d+\s*个?(?:日历)?[月天]/gu, '');
+  }
+  if (card.rule.memberPriceMinor != null && card.rule.memberPriceMinor < card.rule.priceMinor) {
+    text = text.replace(/(?:^|[，,；;·\s]+)会员享\s*[\d.]+\s*折/gu, '');
+  }
+  return text.replace(/^[，,；;·\s]+|[，,；;·\s]+$/gu, '').trim();
+}
+
+export function deviceCreditPackEyebrow(card: DeviceOffer): string {
+  const name = card.display.name.trim();
+  const summary = deviceCreditPackSummary(card);
+  const isGenericCreditTitle = card.rule.packCredits != null && /^(?:加量)?积分包\s*[\d,]+$/u.test(name);
+  if (isGenericCreditTitle && summary) return summary;
+  return name || summary;
+}
+
 export type FormattedDeviceCredits = {
   display: string;
   exact: string;
