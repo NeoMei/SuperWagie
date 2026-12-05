@@ -39,6 +39,7 @@ const metadataSchema = z.object({
     sessionID: optionalText,
     sessionId: optionalText,
     exit: z.number().optional().catch(undefined),
+    interrupted: z.boolean().optional().catch(undefined),
 });
 const inputSchema = z.object({
     path: optionalText,
@@ -143,9 +144,11 @@ export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): Li
             seenCalls.add(callKey);
             const state = part.state;
             if (state.status !== 'completed' && state.status !== 'error') continue;
-            if (state.status === 'error') summary.failed++;
             const tool = part.tool;
             const metadata = metadataSchema.safeParse(state.metadata).data;
+            if (state.status === 'error' && !(isShellTool(tool) && metadata?.interrupted === true)) {
+                summary.failed++;
+            }
             if (isShellTool(tool) && (state.status === 'completed' || metadata?.exit !== undefined)) {
                 summary.commands++;
             }

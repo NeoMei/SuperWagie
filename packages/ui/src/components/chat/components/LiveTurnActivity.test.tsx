@@ -702,5 +702,17 @@ describe('live Activity with the real message body', () => {
         const readOnlyDetails = readOnlyHeader?.querySelector<HTMLElement>('span[title]');
         expect(readOnlyDetails?.textContent).toContain('Explored codebase');
         expect(readOnlyDetails?.className).not.toContain('hidden');
+
+        const stoppedTool: Part = {
+            type: 'tool', tool: 'shell', id: 'stopped-cmd', callID: 'stopped-cmd', sessionID: 'session', messageID: 'progress',
+            state: { status: 'error', input: { command: 'bun test' }, error: 'Stopped by user', metadata: { interrupted: true }, time: { start: 1, end: 2 } },
+        };
+        const recordWithStoppedShell = turn([
+            assistant('progress', [readPart, stoppedTool], 'tool-calls'),
+            assistant('final', [text('answer', 'Stopped cleanly')], 'stop'),
+        ]);
+        await act(async () => root.render(<Harness record={recordWithStoppedShell} />));
+        const stoppedHeader = container.querySelector<HTMLButtonElement>('[data-live-turn-activity] button');
+        expect(stoppedHeader?.textContent).not.toContain('failed');
     });
 });
