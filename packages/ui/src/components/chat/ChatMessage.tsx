@@ -47,7 +47,14 @@ import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useChatColumnActions } from './chatColumnSession';
 import { MessageSelectionContext } from './message/useTranscriptMessageSelection';
+import { PinnedContextMessageIdsContext } from './message/pinnedContextMessages';
 import { Icon } from '@/components/icon/Icon';
+
+const subscribeNowhere = () => () => {};
+const returnFalse = () => false;
+const EMPTY_PROVIDERS: ReturnType<typeof useConfigStore.getState>['providers'] = [];
+const readEmptyProviders = () => EMPTY_PROVIDERS;
+const readStoreProviders = () => useConfigStore.getState().providers;
 
 const ToolOutputDialog = lazyWithChunkRecovery(() => import('./message/ToolOutputDialog'));
 
@@ -146,7 +153,15 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         streamPerfCount('ui.chat_message.render.streaming');
     }
 
-    const providers = useConfigStore((state) => state.providers);
+    const messageRole = React.useMemo(() => deriveMessageRole(message.info), [message.info]);
+    const isUser = messageRole.isUser;
+    // User messages never resolve provider/model display names or variants;
+    // avoid registering a config-store listener per mounted user row.
+    const providers = React.useSyncExternalStore(
+        isUser ? subscribeNowhere : useConfigStore.subscribe,
+        isUser ? readEmptyProviders : readStoreProviders,
+        isUser ? readEmptyProviders : readStoreProviders,
+    );
     const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
 
     const [copiedCode, setCopiedCode] = React.useState<string | null>(null);
@@ -163,10 +178,6 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         setExpandedTools(readExpandedToolsCache(message.info.id));
     }, [message.info.id]);
 
-
-
-    const messageRole = React.useMemo(() => deriveMessageRole(message.info), [message.info]);
-    const isUser = messageRole.isUser;
     const chatSurfaceMode = useChatSurfaceMode();
 
     const sessionId = message.info.sessionID;
@@ -278,10 +289,20 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         return typeof timeInfo?.created === 'number' ? timeInfo.created : null;
     }, [message.info.time]);
     const { focusInput: focusColumnInput } = useChatColumnActions();
-    const isPinnedIntoContext = useGlobalSessionsStore((state) => {
-        const session = state.entityById.get(sessionId);
+    const pinnedContext = React.useContext(PinnedContextMessageIdsContext);
+    const hasScopedPinnedContext = pinnedContext !== null && pinnedContext.sessionId === sessionId;
+    const readFallbackPinned = React.useCallback(() => {
+        const session = useGlobalSessionsStore.getState().entityById.get(sessionId);
         return getContextObligatoryMessages(session).some((entry) => entry.id === message.info.id);
-    });
+    }, [sessionId, message.info.id]);
+    const fallbackPinnedIntoContext = React.useSyncExternalStore(
+        hasScopedPinnedContext ? subscribeNowhere : useGlobalSessionsStore.subscribe,
+        hasScopedPinnedContext ? returnFalse : readFallbackPinned,
+        hasScopedPinnedContext ? returnFalse : readFallbackPinned,
+    );
+    const isPinnedIntoContext = hasScopedPinnedContext
+        ? pinnedContext.ids.has(message.info.id)
+        : fallbackPinnedIntoContext;
     const [pinPending, setPinPending] = React.useState(false);
     const handleToggleContextPin = React.useCallback(async () => {
         if (!sessionId || !messageCreatedAt || pinPending) return;
@@ -397,17 +418,18 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         setHasStartedStreamingHeader(false);
     }, [message.info.id]);
 
+    const isCurrentlyStreamingHeader = streamPhase === 'streaming' || streamPhase === 'cooldown';
+
     React.useEffect(() => {
         const headerMessageId = assistantHeaderMessageId ?? turnGroupingContext?.headerMessageId;
         if (isUser || !headerMessageId || headerMessageId !== message.info.id) {
             return;
         }
 
-        const isCurrentlyStreaming = streamPhase === 'streaming' || streamPhase === 'cooldown';
-        if (isCurrentlyStreaming) {
+        if (isCurrentlyStreamingHeader && !hasStartedStreamingHeader) {
             setHasStartedStreamingHeader(true);
         }
-    }, [assistantHeaderMessageId, isUser, message.info.id, streamPhase, turnGroupingContext?.headerMessageId]);
+    }, [assistantHeaderMessageId, hasStartedStreamingHeader, isCurrentlyStreamingHeader, isUser, message.info.id, turnGroupingContext?.headerMessageId]);
 
     const shouldShowHeader = React.useMemo(() => {
         if (isUser) return true;

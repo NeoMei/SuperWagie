@@ -15,6 +15,7 @@ import { TurnFold, TurnPagesRow } from './components/LiveTurnActivity';
 import { useTurnFoldContexts } from './components/useTurnFold';
 import { LiveFinalActivityContext, LiveTurnHoistedPagesContext, ShownPartStreamPhaseContext } from './components/liveActivityContext';
 import { MessageSliceContext } from './message/messageSliceContext';
+import { EMPTY_PINNED_MESSAGE_IDS, PinnedContextMessageIdsContext, type PinnedContextMessageIdsValue } from './message/pinnedContextMessages';
 import { MESSAGE_SELECTION_BAR_HEIGHT, MessageSelectionContext, useTranscriptMessageSelection } from './message/useTranscriptMessageSelection';
 import { useChatSurfaceMode } from './useChatSurfaceMode';
 import { PendingWorkflowApprovals } from './workflows/PendingWorkflowApprovals';
@@ -36,6 +37,7 @@ import { hasPendingUserSendAnimation, consumePendingUserSendAnimation } from '@/
 import { streamPerfCount, streamPerfMark, streamPerfMeasure } from '@/stores/utils/streamDebug';
 import type { StreamPhase } from './message/types';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { useSessionPartsForMessages } from '@/sync/sync-context';
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import { resolveTimelineIsAtEnd } from './lib/scroll/timelineScrollAnchoring';
@@ -438,17 +440,56 @@ const useTurnMessageRenderer = ({
 };
 
 type TurnRowProps = Omit<TurnRendererInput, 'turn' | 'isLastTurn' | 'nextEntryFirstMessage'> & {
-    row: Exclude<RenderRow, { kind: 'ungrouped' }>;
+    row: Exclude<RenderRow, { kind: 'ungrouped' | 'turn-head' }>;
     entry: TurnEntry;
-    turnExpansion: Map<string, boolean>;
+    isActivityExpanded: boolean;
     onToggleTurnActivity: ToggleTurnActivity;
 };
+
+type TurnHeadRowProps = {
+    row: Extract<RenderRow, { kind: 'turn-head' }>;
+    entry: TurnEntry;
+    scrollToBottom?: () => void;
+    shouldAnimateUserMessage: (message: ChatMessageEntry) => boolean;
+    onUserAnimationConsumed: (messageId: string) => void;
+    reviewTransferDirection?: ReviewTransferDirection | null;
+};
+
+/** Renders a turn's prompt row without paying for activity grouping or fold contexts. */
+const TurnHeadRow = React.memo(({
+    row,
+    entry,
+    scrollToBottom,
+    shouldAnimateUserMessage,
+    onUserAnimationConsumed,
+    reviewTransferDirection,
+}: TurnHeadRowProps) => {
+    const { turn } = entry;
+    const renderMessage = React.useCallback((message: ChatMessageEntry) => (
+        <MessageRow
+            key={message.info.id}
+            message={message}
+            reviewTransferDirection={reviewTransferDirection}
+            animateUserOnMount={shouldAnimateUserMessage(message)}
+            onUserAnimationConsumed={onUserAnimationConsumed}
+            scrollToBottom={scrollToBottom}
+        />
+    ), [
+        onUserAnimationConsumed,
+        reviewTransferDirection,
+        scrollToBottom,
+        shouldAnimateUserMessage,
+    ]);
+    return <TurnItem turn={turn} gapBelow={row.gapBelow} renderMessage={renderMessage} />;
+});
+
+TurnHeadRow.displayName = 'TurnHeadRow';
 
 /** One list row of a turn (see `timelineRows.ts` for how a turn splits into rows). */
 const TurnRow = React.memo(({
     row,
     entry,
-    turnExpansion,
+    isActivityExpanded,
     onToggleTurnActivity,
     ...rendererInput
 }: TurnRowProps) => {
@@ -460,16 +501,11 @@ const TurnRow = React.memo(({
         isLastTurn: entry.isLastTurn,
         nextEntryFirstMessage: entry.nextEntryFirstMessage,
     });
-    const isActivityExpanded = turnExpansion.get(turn.turnId) === true;
     const hasLaterAssistant = entry.hasLaterAssistant === true;
     const foldContexts = useTurnFoldContexts(turn, hasLaterAssistant, isActivityExpanded, row.finalMessageId, row.keepText);
     const handleToggleActivity = React.useCallback(() => {
         onToggleTurnActivity(turn.turnId);
     }, [onToggleTurnActivity, turn.turnId]);
-
-    if (row.kind === 'turn-head') {
-        return <TurnItem turn={turn} gapBelow={row.gapBelow} renderMessage={renderMessage} />;
-    }
 
     let content: React.ReactNode = null;
     if (row.kind === 'turn-fold') {
@@ -565,26 +601,53 @@ const turnContainsMessageId = (turn: TurnRecord, messageId: string | null | unde
 };
 
 /**
- * The live tail's entry with the part store's newest parts, for the rows of
- * the tail. `LiveTailSource` computes it once per publish; only the rows of
- * the tail read it, so a streamed part re-renders those and nothing else.
+ * The live tail's entry and live streaming state, for the rows of the tail.
+ * `LiveTailSource` computes it once per publish; only the rows of the tail read
+ * it via `useSyncExternalStore`, so a streamed part or step handoff re-renders
+ * those rows and leaves `TimelineList` and historical rows untouched.
  */
+type LiveTailSnapshot = {
+    entry: RenderEntry | null;
+    sessionIsWorking: boolean;
+    activeStreamingMessageId: string | null;
+    activeStreamingPhase: StreamPhase | null;
+};
+
+const EMPTY_LIVE_TAIL_SNAPSHOT: LiveTailSnapshot = {
+    entry: null,
+    sessionIsWorking: false,
+    activeStreamingMessageId: null,
+    activeStreamingPhase: null,
+};
+
 type LiveTailStore = {
-    get: () => RenderEntry | null;
-    set: (entry: RenderEntry | null) => void;
+    get: () => LiveTailSnapshot;
+    set: (next: LiveTailSnapshot) => void;
     notify: () => void;
     subscribe: (listener: () => void) => () => void;
 };
 
 const createLiveTailStore = (): LiveTailStore => {
-    let current: RenderEntry | null = null;
+    let current: LiveTailSnapshot = EMPTY_LIVE_TAIL_SNAPSHOT;
+    let dirty = false;
     const listeners = new Set<() => void>();
     return {
         get: () => current,
-        set: (entry) => {
-            current = entry;
+        set: (next) => {
+            if (
+                current.entry === next.entry
+                && current.sessionIsWorking === next.sessionIsWorking
+                && current.activeStreamingMessageId === next.activeStreamingMessageId
+                && current.activeStreamingPhase === next.activeStreamingPhase
+            ) {
+                return;
+            }
+            current = next;
+            dirty = true;
         },
         notify: () => {
+            if (!dirty) return;
+            dirty = false;
             for (const listener of listeners) listener();
         },
         subscribe: (listener) => {
@@ -596,12 +659,79 @@ const createLiveTailStore = (): LiveTailStore => {
     };
 };
 
+type TurnExpansionStore = {
+    isExpanded: (turnId: string) => boolean;
+    set: (next: Map<string, boolean>) => void;
+    notify: () => void;
+    subscribe: (listener: () => void) => () => void;
+};
+
+const createTurnExpansionStore = (initial: Map<string, boolean>): TurnExpansionStore => {
+    let current = initial;
+    let dirty = false;
+    const listeners = new Set<() => void>();
+    return {
+        isExpanded: (turnId) => current.get(turnId) === true,
+        set: (next) => {
+            if (current === next) return;
+            current = next;
+            dirty = true;
+        },
+        notify: () => {
+            if (!dirty) return;
+            dirty = false;
+            for (const listener of listeners) listener();
+        },
+        subscribe: (listener) => {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+    };
+};
+
+type ApprovalFooterData = {
+    sessionId: string;
+    messages: readonly ChatMessageEntry[];
+    liveMessageIds: readonly string[];
+    directory?: string;
+};
+
+const ApprovalFooterContext = React.createContext<ApprovalFooterData | null>(null);
+
+const TimelineApprovalFooter = React.memo(() => {
+    const data = React.useContext(ApprovalFooterContext);
+    if (!data) return null;
+    return (
+        <PendingWorkflowApprovals
+            sessionId={data.sessionId}
+            messages={data.messages}
+            liveMessageIds={data.liveMessageIds}
+            directory={data.directory}
+        />
+    );
+});
+
+TimelineApprovalFooter.displayName = 'TimelineApprovalFooter';
+
 const LiveTailSource: React.FC<{
     entry: RenderEntry | undefined;
     directory?: string;
     showTurnChangedFiles: boolean;
+    sessionIsWorking: boolean;
+    activeStreamingMessageId: string | null;
+    activeStreamingPhase: StreamPhase | null;
     store: LiveTailStore;
-}> = ({ entry, directory, showTurnChangedFiles, store }) => {
+}> = ({
+    entry,
+    directory,
+    showTurnChangedFiles,
+    sessionIsWorking,
+    activeStreamingMessageId,
+    activeStreamingPhase,
+    store,
+}) => {
     // Overlay live parts on every message of the tail, not only the one
     // currently streaming: a finished step message's base record can lag the
     // part store, and rendering it from that stale snapshot briefly unmounts
@@ -619,33 +749,36 @@ const LiveTailSource: React.FC<{
     }) : null), [entry, livePartsByMessageId, showTurnChangedFiles]);
     // Set while rendering, before the rows of this pass read it; the rows a
     // publish alone changes hear it after the commit.
-    store.set(liveEntry);
+    store.set({
+        entry: liveEntry,
+        sessionIsWorking,
+        activeStreamingMessageId,
+        activeStreamingPhase,
+    });
     React.useLayoutEffect(() => {
         store.notify();
-    }, [liveEntry, store]);
+    }, [liveEntry, sessionIsWorking, activeStreamingMessageId, activeStreamingPhase, store]);
     return null;
 };
 
 type TimelineRowContextValue = {
     scrollToBottom?: () => void;
-    turnExpansion: Map<string, boolean>;
+    turnExpansionStore: TurnExpansionStore;
     onToggleTurnActivity: ToggleTurnActivity;
     shouldAnimateUserMessage: (message: ChatMessageEntry) => boolean;
     onUserAnimationConsumed: (messageId: string) => void;
     reviewTransferDirection?: ReviewTransferDirection | null;
-    // The rows of the live tail read its live entry; every other row renders
+    // The rows of the live tail read its live snapshot; every other row renders
     // its entry as it is.
     streamingTailKey: string | null;
     liveTail: LiveTailStore;
-    sessionIsWorking: boolean;
-    activeStreamingMessageId: string | null;
-    activeStreamingPhase: StreamPhase | null;
 };
 
 const TimelineRowContext = React.createContext<TimelineRowContextValue | null>(null);
 
 const subscribeNowhere = () => () => {};
 const readNothing = () => null;
+const readFalse = () => false;
 
 // Every row renders through this one component, live tail or history, so a
 // row keeps its React tree when it moves between the two. The live tail
@@ -656,20 +789,32 @@ const readNothing = () => null;
 // re-measure.
 const TimelineRow = React.memo(({ row }: { row: RenderRow }) => {
     const context = React.useContext(TimelineRowContext);
-    const live = context?.streamingTailKey === row.entry.key;
+    // `turn-head` renders only the user prompt and pre-step notices; live part
+    // overlays only touch assistant messages, so prompts never need live tail
+    // notifications.
+    const live = row.kind !== 'turn-head' && context?.streamingTailKey === row.entry.key;
     const liveTail = context?.liveTail;
-    const liveEntry = React.useSyncExternalStore(
+    const liveSnapshot = React.useSyncExternalStore(
         live && liveTail ? liveTail.subscribe : subscribeNowhere,
-        live && liveTail ? () => {
-            const entry = liveTail.get();
-            return entry?.key === row.entry.key ? entry : null;
-        } : readNothing,
+        live && liveTail ? liveTail.get : readNothing,
+        readNothing,
+    );
+    const turnId = row.kind !== 'ungrouped' && row.kind !== 'turn-head'
+        ? row.entry.turn.turnId
+        : null;
+    const turnExpansionStore = context?.turnExpansionStore;
+    const isActivityExpanded = React.useSyncExternalStore(
+        turnId && turnExpansionStore ? turnExpansionStore.subscribe : subscribeNowhere,
+        turnId && turnExpansionStore ? () => turnExpansionStore.isExpanded(turnId) : readFalse,
+        readFalse,
     );
     if (!context) return null;
 
+    const liveEntry = liveSnapshot?.entry?.key === row.entry.key ? liveSnapshot.entry : null;
     const entry = liveEntry ?? row.entry;
-    const activeStreamingMessageId = live ? context.activeStreamingMessageId : null;
-    const activeStreamingPhase = live ? context.activeStreamingPhase : null;
+    const sessionIsWorking = live ? (liveSnapshot?.sessionIsWorking ?? false) : false;
+    const activeStreamingMessageId = live ? (liveSnapshot?.activeStreamingMessageId ?? null) : null;
+    const activeStreamingPhase = live ? (liveSnapshot?.activeStreamingPhase ?? null) : null;
     if (row.kind === 'ungrouped' || entry.kind === 'ungrouped') {
         if (entry.kind !== 'ungrouped') return null;
         return (
@@ -687,13 +832,25 @@ const TimelineRow = React.memo(({ row }: { row: RenderRow }) => {
         );
     }
     streamPerfCount('ui.message_list_entry.render');
+    if (row.kind === 'turn-head') {
+        return (
+            <TurnHeadRow
+                row={row}
+                entry={entry}
+                scrollToBottom={context.scrollToBottom}
+                shouldAnimateUserMessage={context.shouldAnimateUserMessage}
+                onUserAnimationConsumed={context.onUserAnimationConsumed}
+                reviewTransferDirection={context.reviewTransferDirection}
+            />
+        );
+    }
     return (
         <TurnRow
             row={row}
             entry={entry}
             scrollToBottom={context.scrollToBottom}
-            sessionIsWorking={live && context.sessionIsWorking}
-            turnExpansion={context.turnExpansion}
+            sessionIsWorking={sessionIsWorking}
+            isActivityExpanded={isActivityExpanded}
             onToggleTurnActivity={context.onToggleTurnActivity}
             shouldAnimateUserMessage={context.shouldAnimateUserMessage}
             onUserAnimationConsumed={context.onUserAnimationConsumed}
@@ -953,7 +1110,24 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     const reviewTransferDirection = useGlobalSessionsStore((state) => {
         return state.reviewTransferBySessionId.get(sessionKey) ?? null;
     });
+    const pinnedContextSignature = useGlobalSessionsStore((state) => {
+        const session = state.entityById.get(sessionKey);
+        const entries = getContextObligatoryMessages(session);
+        return entries.length === 0 ? '' : entries.map((entry) => entry.id).join('\0');
+    });
+    const pinnedContextValue = React.useMemo<PinnedContextMessageIdsValue>(
+        () => ({
+            sessionId: sessionKey,
+            ids: pinnedContextSignature ? new Set(pinnedContextSignature.split('\0')) : EMPTY_PINNED_MESSAGE_IDS,
+        }),
+        [pinnedContextSignature, sessionKey],
+    );
     const [turnExpansion, setTurnExpansion] = React.useState<Map<string, boolean>>(() => readTurnExpansionCache(activityRenderMode));
+    const [turnExpansionStore] = React.useState(() => createTurnExpansionStore(turnExpansion));
+    turnExpansionStore.set(turnExpansion);
+    React.useLayoutEffect(() => {
+        turnExpansionStore.notify();
+    }, [turnExpansion, turnExpansionStore]);
     const userAnimationRef = React.useRef<{
         sessionKey: string | undefined;
         previousOrder: string[];
@@ -1023,7 +1197,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         [resolveScrollContainer]);
     const [liveTail] = React.useState(createLiveTailStore);
     const readLiveMessages = React.useCallback(() => {
-        const live = liveTail.get();
+        const live = liveTail.get().entry;
         if (!live) return EMPTY_LIVE_MESSAGES;
         return live.kind === 'turn' ? live.turn.assistantMessages : [live.message];
     }, [liveTail]);
@@ -1092,13 +1266,21 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
             ? trailingStreamingEntry.turn.assistantMessageIds
             : [trailingStreamingEntry.message.info.id];
     }, [trailingStreamingEntry]);
+    const approvalFooterData = React.useMemo<ApprovalFooterData>(() => ({
+        sessionId: sessionKey,
+        messages: baseDisplayMessages,
+        liveMessageIds: approvalLiveMessageIds,
+        directory,
+    }), [approvalLiveMessageIds, baseDisplayMessages, directory, sessionKey]);
+    // Keep the footer element identity stable across streaming step arrivals so
+    // `TimelineList` and `LegendList` do not re-render their footer wrapper on
+    // every message update.
     const footerWithApprovals = React.useMemo(() => (
         <>
-            <PendingWorkflowApprovals sessionId={sessionKey} messages={baseDisplayMessages}
-                liveMessageIds={approvalLiveMessageIds} directory={directory} />
+            <TimelineApprovalFooter />
             {listFooter}
         </>
-    ), [approvalLiveMessageIds, baseDisplayMessages, directory, listFooter, sessionKey]);
+    ), [listFooter]);
 
     if (trailingStreamingEntry) {
         streamPerfCount('ui.message_list.render.streaming');
@@ -1573,28 +1755,22 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
 
     const rowContext = React.useMemo(() => ({
         scrollToBottom: stableScrollToBottom,
-        turnExpansion,
+        turnExpansionStore,
         onToggleTurnActivity: toggleTurnActivity,
         shouldAnimateUserMessage,
         onUserAnimationConsumed,
         reviewTransferDirection,
         streamingTailKey: trailingStreamingEntry?.key ?? null,
         liveTail,
-        sessionIsWorking,
-        activeStreamingMessageId,
-        activeStreamingPhase,
     }), [
-        activeStreamingMessageId,
-        activeStreamingPhase,
         liveTail,
         onUserAnimationConsumed,
         reviewTransferDirection,
-        sessionIsWorking,
         shouldAnimateUserMessage,
         stableScrollToBottom,
         toggleTurnActivity,
         trailingStreamingEntry?.key,
-        turnExpansion,
+        turnExpansionStore,
     ]);
 
     return (
@@ -1603,10 +1779,19 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         // list's point of view, so fade-in is disabled for them — content
         // arriving inside the streaming tail keeps its own animations.
         <ChatTranscriptDirectoryContext.Provider value={directory ?? null}>
+        <PinnedContextMessageIdsContext.Provider value={pinnedContextValue}>
+        <ApprovalFooterContext.Provider value={approvalFooterData}>
         <MessageSelectionContext.Provider value={messageSelection.context}>
         <FadeInDisabledProvider disabled>
-            <LiveTailSource entry={trailingStreamingEntry} directory={directory}
-                showTurnChangedFiles={showTurnChangedFiles} store={liveTail} />
+            <LiveTailSource
+                entry={trailingStreamingEntry}
+                directory={directory}
+                showTurnChangedFiles={showTurnChangedFiles}
+                sessionIsWorking={sessionIsWorking}
+                activeStreamingMessageId={activeStreamingMessageId}
+                activeStreamingPhase={activeStreamingPhase}
+                store={liveTail}
+            />
             <TimelineList
                     key={sessionKey}
                     rows={rows}
@@ -1627,6 +1812,8 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
             {messageSelection.toolbar}
         </FadeInDisabledProvider>
         </MessageSelectionContext.Provider>
+        </ApprovalFooterContext.Provider>
+        </PinnedContextMessageIdsContext.Provider>
         </ChatTranscriptDirectoryContext.Provider>
     );
 });
