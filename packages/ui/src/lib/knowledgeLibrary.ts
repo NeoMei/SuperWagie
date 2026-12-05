@@ -151,14 +151,13 @@ const useKnowledgeLibraryAvailabilityStore = create<LibraryAvailabilityState>((s
   setFromStatus: (status) => set({ available: Boolean(status.supported && (status.keyConnected ?? status.provisioned)) }),
 }));
 
-const readStatus = (response: Response): Promise<KnowledgeLibraryStatus> => {
-  if (!response.ok) throw new KnowledgeLibraryError(`http_${response.status}`);
-  return Promise.resolve(response.json()).then((body) => {
-    const parsed = statusSchema.safeParse(body);
-    if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
-    useKnowledgeLibraryAvailabilityStore.getState().setFromStatus(parsed.data);
-    return parsed.data;
-  });
+const readStatus = async (response: Response): Promise<KnowledgeLibraryStatus> => {
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const body = await response.json();
+  const parsed = statusSchema.safeParse(body);
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  useKnowledgeLibraryAvailabilityStore.getState().setFromStatus(parsed.data);
+  return parsed.data;
 };
 
 export const readKnowledgeLibraryStatus = async (signal?: AbortSignal): Promise<KnowledgeLibraryStatus> => {
@@ -171,17 +170,28 @@ export const useKnowledgeLibrarySurfaceShown = (tabs: readonly { mode: ContextPa
   React.useEffect(() => {
     if (isVSCodeRuntime()) return;
     const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
       void readKnowledgeLibraryStatus(controller.signal).catch(() => {});
     };
+    const scheduleRefresh = () => {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        refresh();
+      }, 1_200);
+    };
     refresh();
     const unsubscribe = subscribeOpenchamberEvents((event) => {
-      if (event.type === 'knowledge-library-changed' || event.type === 'event-stream-ready') {
+      if (event.type === 'event-stream-ready') {
         refresh();
+      } else if (event.type === 'knowledge-library-changed') {
+        scheduleRefresh();
       }
     });
     return () => {
       controller.abort();
+      if (timer !== undefined) clearTimeout(timer);
       unsubscribe();
     };
   }, []);
@@ -211,7 +221,7 @@ export const rebuildKnowledgeLibraryIndex = (): Promise<void> => post('/api/know
 
 const getJson = async <T,>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> => {
   const response = await runtimeFetch(path, { signal, headers: scopeHeaders() });
-  if (!response.ok) throw new KnowledgeLibraryError(`http_${response.status}`);
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
   const parsed = schema.safeParse(await response.json());
   if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
   return parsed.data;
@@ -336,6 +346,31 @@ export const setKnowledgeLibraryWatching = async (id: string, enabled: boolean):
 export const rescanKnowledgeLibrary = (id: string): Promise<void> =>
   post(`/api/knowledge-library/libraries/${encodeURIComponent(id)}/rescan`);
 
+export const retryKnowledgeDocument = (id: string): Promise<void> =>
+  post(`/api/knowledge-library/documents/${encodeURIComponent(id)}/retry`);
+
+export const retryFailedKnowledgeDocuments = async (): Promise<{ queued: number }> => {
+  const response = await runtimeFetch('/api/knowledge-library/documents/retry-failed', {
+    method: 'POST',
+    headers: scopeHeaders(),
+  });
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const parsed = z.object({ queued: z.number().int().nonnegative() }).safeParse(await response.json());
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  return parsed.data;
+};
+
+export const cleanMissingKnowledgeDocuments = async (): Promise<{ removed: number }> => {
+  const response = await runtimeFetch('/api/knowledge-library/clean-missing', {
+    method: 'POST',
+    headers: scopeHeaders(),
+  });
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const parsed = z.object({ removed: z.number().int().nonnegative() }).safeParse(await response.json());
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  return parsed.data;
+};
+
 
 // ── wiki and gallery ────────────────────────────────────────────────────────
 
@@ -354,10 +389,13 @@ const imageSchema = z.object({
 const imagesSchema = z.object({ images: z.array(imageSchema), total: z.number() });
 
 export type KnowledgeLibraryImage = z.infer<typeof imageSchema>;
+type KnowledgeLibraryImagePage = z.infer<typeof imagesSchema>;
 
-export const listKnowledgeImages = async (signal?: AbortSignal): Promise<KnowledgeLibraryImage[]> => {
-  const body = await getJson('/api/knowledge-library/images?pageSize=24', imagesSchema, signal);
-  return body.images;
+export const listKnowledgeImagesPage = async (
+  { page = 1, pageSize = 24, signal }: { page?: number; pageSize?: number; signal?: AbortSignal } = {},
+): Promise<KnowledgeLibraryImagePage> => {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  return getJson(`/api/knowledge-library/images?${params.toString()}`, imagesSchema, signal);
 };
 
 /** Image bytes need the server's tenant session, so they travel as a blob URL. */
@@ -366,7 +404,7 @@ export const loadKnowledgeImage = async (url: string, signal?: AbortSignal): Pro
     `/api/knowledge-library/images/content?url=${encodeURIComponent(url)}`,
     { signal },
   );
-  if (!response.ok) throw new KnowledgeLibraryError(`http_${response.status}`);
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
   return URL.createObjectURL(await response.blob());
 };
 
@@ -388,10 +426,14 @@ const wikiPagesSchema = z.object({
   total: z.number(),
 });
 
+export type KnowledgeLibraryWikiPage = z.infer<typeof wikiPageSchema>;
 export type KnowledgeLibraryWikiPages = z.infer<typeof wikiPagesSchema>;
 
 export const readKnowledgeWikiPages = (signal?: AbortSignal): Promise<KnowledgeLibraryWikiPages> =>
   getJson('/api/knowledge-library/wiki/pages?pageSize=2000', wikiPagesSchema, signal);
+
+export const readKnowledgeWikiPage = (slug: string, signal?: AbortSignal): Promise<KnowledgeLibraryWikiPage> =>
+  getJson(`/api/knowledge-library/wiki/page?slug=${encodeURIComponent(slug)}`, wikiPageSchema, signal);
 
 const wikiFolderSchema = z.object({
   id: z.string(),
@@ -399,6 +441,7 @@ const wikiFolderSchema = z.object({
   path: z.string(),
   parentId: z.string(),
   pageCount: z.number(),
+  hasChildren: z.boolean().optional(),
 });
 
 const wikiFoldersSchema = z.object({

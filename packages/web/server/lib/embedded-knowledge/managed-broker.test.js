@@ -128,4 +128,14 @@ describe('managed knowledge capability broker', () => {
     unblock({ sessionID: 'session', taskID: 'task', actorID: 'actor', accountID: 'payer', model: 'model' });
     await expect(opening).rejects.toMatchObject({ code: 'knowledge_scope_unavailable' });
   });
+
+  it('accepts aliyun compatible-mode embedding path for managed embedding requests', async () => {
+    const f = await fixture();
+    const { bindings } = await f.activate();
+    const b = bindings.embedding;
+    const response = await jsonCall(b, '/compatible-mode/v1/embeddings', { model: b.model, input: ['hello'] }, { key: 'compat-1' });
+    expect(response.status).toBe(200);
+    expect(f.dispatched).toHaveLength(1);
+    expect(f.dispatched[0].path).toBe('/v1/embeddings');
+  });
 });

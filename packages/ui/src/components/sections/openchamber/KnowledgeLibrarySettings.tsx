@@ -27,6 +27,7 @@ import {
   type KnowledgeLibraryStatus,
 } from '@/lib/knowledgeLibrary';
 import { updateDesktopSettings } from '@/lib/persistence';
+import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { useUIStore } from '@/stores/useUIStore';
 
 // The backend is a child process: starting, retrying and first-run
@@ -70,6 +71,7 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
   const [failure, setFailure] = React.useState<{ action: Action; code: string } | null>(null);
   const [pendingEnabled, setPendingEnabled] = React.useState<boolean | null>(null);
   const [pendingWikiEnabled, setPendingWikiEnabled] = React.useState<boolean | null>(null);
+  const [pollNonce, setPollNonce] = React.useState(0);
   const enabledIntent = React.useRef(0);
   const wikiIntent = React.useRef(0);
 
@@ -85,25 +87,41 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
   React.useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let sseTimer: ReturnType<typeof setTimeout> | undefined;
     const poll = () => {
       void load(controller.signal).then((status) => {
         if (controller.signal.aborted || !status) return;
-        if (status.backend.state === 'starting') timer = setTimeout(poll, STATUS_POLL_MS);
+        if (status.backend.state === 'starting') {
+          clearTimeout(timer);
+          timer = setTimeout(poll, STATUS_POLL_MS);
+        }
       });
     };
     poll();
+    const unsubscribe = subscribeOpenchamberEvents((event) => {
+      if (event.type === 'knowledge-library-changed' || event.type === 'event-stream-ready') {
+        if (sseTimer !== undefined) return;
+        sseTimer = setTimeout(() => {
+          sseTimer = undefined;
+          poll();
+        }, 600);
+      }
+    });
     return () => {
       controller.abort();
       clearTimeout(timer);
+      clearTimeout(sseTimer);
+      unsubscribe();
     };
-  }, [storedEnabled, load]);
+  }, [pollNonce, load]);
 
   const run = React.useCallback(async (action: Action, work: () => Promise<void>) => {
     setBusy(action);
     setFailure(null);
     try {
       await work();
-      await load();
+      const status = await load();
+      if (status?.backend.state === 'starting') setPollNonce((n) => n + 1);
     } catch (error) {
       setFailure({ action, code: error instanceof KnowledgeLibraryError ? error.code : 'request_failed' });
     } finally {
@@ -114,22 +132,24 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
   const changeEnabled = React.useCallback((next: boolean) => {
     const intent = ++enabledIntent.current;
     setPendingEnabled(next);
-    setEnabled(next);
     setFailure(null);
     void updateDesktopSettings({ knowledgeLibraryEnabled: next }).then(async (result) => {
       if (enabledIntent.current !== intent) return;
       if (!result.ok) {
         setPendingEnabled(null);
-        setEnabled(!next);
         setFailure({ action: 'settings', code: 'settings_unavailable' });
         return;
       }
-      await load();
-      if (enabledIntent.current === intent) setPendingEnabled(null);
+      setEnabled(next);
+      const status = await load();
+      if (enabledIntent.current !== intent) return;
+      setPendingEnabled(null);
+      if (!status || status.backend.state === 'starting' || status.enabled !== next) {
+        setPollNonce((n) => n + 1);
+      }
     }).catch(() => {
       if (enabledIntent.current !== intent) return;
       setPendingEnabled(null);
-      setEnabled(!next);
       setFailure({ action: 'settings', code: 'settings_unavailable' });
     });
   }, [load, setEnabled]);
@@ -192,8 +212,9 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
   else if (failure?.action === 'wiki') failureText = t('knowledgeLibrary.wiki.failed', { code: failure.code });
   else if (failure) failureText = t('knowledgeLibrary.status.failed', { code: failure.code });
 
-  if (!failureText && status?.backend.error) {
-    failureText = t('knowledgeLibrary.status.failed', { code: status.backend.error });
+  const statusError = status?.backend.error || status?.error;
+  if (!failureText && statusError) {
+    failureText = t('knowledgeLibrary.status.failed', { code: statusError });
   }
 
   return (
@@ -306,7 +327,7 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
           variant="outline"
           size="xs"
           className="!font-normal"
-          disabled={!provisioned || !running || busy !== null}
+          disabled={!enabled || !provisioned || !running || pendingEnabled !== null || busy !== null}
           onClick={() => void run('rebuild', rebuildKnowledgeLibraryIndex)}
         >
           {busy === 'rebuild' ? t('knowledgeLibrary.actions.working') : t('knowledgeLibrary.actions.rebuild')}

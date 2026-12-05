@@ -37,7 +37,7 @@ const startFakeBackend = async ({ images = [] } = {}) => {
       return respond(res, 200, { data: { id: 'k1', parse_status: 'completed', pending_subtasks_count: 0 } });
     }
     if (req.url === '/api/v1/knowledge/k1' && req.method === 'DELETE') return respond(res, 200, { success: true });
-    if (req.url === '/api/v1/chunks/k1') {
+    if (req.url.startsWith('/api/v1/chunks/k1')) {
       return respond(res, 200, { data: [{ seq_id: 2, content: 'beta' }, { seq_id: 1, content: 'alpha' }] });
     }
     if (req.url === '/api/v1/knowledge-bases/kb1/hybrid-search') {
@@ -918,10 +918,16 @@ describe('wiki enablement defaults and toggle', () => {
     await vi.waitFor(() => expect(f.reparses).toEqual(['k-a']));
 
     await expect(f.runtime.backfillWiki()).resolves.toEqual({ queued: 2 });
-    await vi.waitFor(() => expect(f.reparses).toEqual(['k-a', 'k-a', 'k-b']));
+    await vi.waitFor(() => {
+      expect(f.reparses).toHaveLength(3);
+      expect([...f.reparses.slice(1)].sort()).toEqual(['k-a', 'k-b']);
+    });
 
     await expect(f.runtime.rebuild()).resolves.toEqual({ ok: true });
-    await vi.waitFor(() => expect(f.reparses).toEqual(['k-a', 'k-a', 'k-b', 'k-a', 'k-b']));
+    await vi.waitFor(() => {
+      expect(f.reparses).toHaveLength(5);
+      expect([...f.reparses.slice(3)].sort()).toEqual(['k-a', 'k-b']);
+    });
   });
 
   it('defaults fresh installations to disabled and tracks keyConnected from embedding bindings while keeping existing library users enabled', async () => {

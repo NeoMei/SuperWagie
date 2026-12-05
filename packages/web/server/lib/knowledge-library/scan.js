@@ -124,7 +124,13 @@ export async function walkLibrary(root, { fsPromises = fsp } = {}) {
   const files = [];
 
   const walk = async (directory, prefix) => {
-    const entries = await fsPromises.readdir(directory, { withFileTypes: true });
+    let entries;
+    try {
+      entries = await fsPromises.readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (prefix && ['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR'].includes(error?.code)) return;
+      throw error;
+    }
     entries.sort((left, right) => left.name.localeCompare(right.name));
 
     for (const entry of entries) {
@@ -139,7 +145,13 @@ export async function walkLibrary(root, { fsPromises = fsp } = {}) {
       }
       if (!entry.isFile()) continue;
 
-      const stat = await fsPromises.lstat(absPath);
+      let stat;
+      try {
+        stat = await fsPromises.lstat(absPath);
+      } catch (error) {
+        if (['EACCES', 'EPERM', 'ENOENT'].includes(error?.code)) continue;
+        throw error;
+      }
       files.push({ relPath, absPath, size: stat.size, mtimeMs: stat.mtimeMs });
     }
   };

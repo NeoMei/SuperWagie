@@ -328,4 +328,29 @@ describe('account text-embedding-v4 batch compatibility', () => {
       extra_config: { thinking_control: 'none' },
     });
   });
+
+  it('sets supports_dimension_override when embedding dimensions are configured and reads redacted credential status', async () => {
+    const binding = { providerId: 'custom', protocol: 'openai-compatible', model: 'text-embedding-v4', baseUrl: 'https://provider.example/v1', apiKey: 'key', parameters: { dimensions: 512 } };
+    expect(knowledgeModelParameters('embedding', binding).embedding_parameters).toEqual({
+      dimension: 512,
+      supports_dimension_override: true,
+    });
+    const runtime = createKnowledgeModelBindings({
+      createClient: () => ({
+        login: async () => ({ token: 'session' }),
+        listModels: async () => [{
+          id: 'e1', name: 'text-embedding-v4', type: 'Embedding',
+          parameters: { base_url: 'https://provider.example/v1', embedding_parameters: { dimension: 512 } },
+          credentials: { api_key: { configured: true } },
+        }],
+        getKnowledgeBase: async () => ({ id: 'kb-1', name: 'Library', embedding_model_id: 'e1' }),
+        getTenantParserConfig: async () => ({}),
+      }),
+      getState: () => ({ email: 'local@example.invalid', password: 'pw', knowledgeBaseId: 'kb-1' }),
+      readDocuments: async () => ({}),
+      resolveModelBinding: async () => null,
+    });
+    const config = await runtime.readModelConfiguration();
+    expect(config.models[0]).toMatchObject({ purpose: 'embedding', hasKey: true, dimensions: 512 });
+  });
 });

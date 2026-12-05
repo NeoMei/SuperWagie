@@ -15,13 +15,15 @@ import { useI18n, type I18nKey } from '@/lib/i18n';
 import {
   addKnowledgeLibrary,
   backfillKnowledgeLibraryWiki,
+  cleanMissingKnowledgeDocuments,
   KnowledgeLibraryError,
   listKnowledgeDocuments,
-  listKnowledgeImages,
+  listKnowledgeImagesPage,
   listKnowledgeLibraries,
   loadKnowledgeImage,
   readKnowledgeWikiFolders,
   readKnowledgeWikiGraph,
+  readKnowledgeWikiPage,
   readKnowledgeWikiPages,
   previewKnowledgeLibrary,
   readKnowledgeLibraryStatus,
@@ -30,6 +32,8 @@ import {
   removeKnowledgeLibrary,
   requestProductOcr,
   rescanKnowledgeLibrary,
+  retryFailedKnowledgeDocuments,
+  retryKnowledgeDocument,
   searchKnowledgeLibrary,
   setKnowledgeLibraryWatching,
   setKnowledgeLibraryWikiEnabled,
@@ -38,6 +42,7 @@ import {
   type KnowledgeLibraryLibrary,
   type KnowledgeLibraryWikiFolders,
   type KnowledgeLibraryWikiGraph,
+  type KnowledgeLibraryWikiPage,
   type KnowledgeLibraryWikiPages,
   type KnowledgeLibrarySearchResult,
   type KnowledgeLibraryStatus,
@@ -92,10 +97,10 @@ const stateKeyOf = (state: KnowledgeLibraryDocument['state']): I18nKey => {
 const statusDotClass = (
   status: KnowledgeLibraryStatus | null,
   supported: boolean,
+  libraryEnabled: boolean,
   provisioned: boolean,
 ): string => {
-  if (!status) return 'bg-[var(--muted-foreground)]';
-  if (!supported) return 'bg-[var(--muted-foreground)]';
+  if (!status || !supported || !libraryEnabled) return 'bg-[var(--muted-foreground)]';
   if (status.backend.state === 'running') return provisioned ? 'bg-[var(--success)]' : 'bg-[var(--warning)]';
   if (status.backend.state === 'starting') return 'bg-[var(--warning)]';
   if (status.backend.state === 'unavailable' || status.backend.state === 'port-conflict') return 'bg-[var(--destructive)]';
@@ -111,6 +116,8 @@ const errorKeyOf = (code: string): I18nKey =>
     ? 'knowledgeLibrary.panel.ocr.invalidPdf'
     : code === 'knowledge_work_outcome_pending'
     ? 'knowledgeLibrary.panel.error.searchPending'
+    : code === 'wiki_synthesis_model_missing'
+    ? 'knowledgeLibrary.panel.error.wikiSynthesisModelMissing'
     : code === 'not_provisioned' || code.startsWith('provision_')
     ? 'knowledgeLibrary.panel.error.notProvisioned'
     : code === 'path_unreadable' || code === 'http_403'
@@ -168,7 +175,11 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   const [error, setError] = React.useState<string | null>(null);
   const [ocrStatus, setOcrStatus] = React.useState<{ documentId: string; state: 'pending' | 'processing' | 'failed' } | null>(null);
   const [query, setQuery] = React.useState('');
+  const [submittedQuery, setSubmittedQuery] = React.useState('');
+  const [searchLoading, setSearchLoading] = React.useState(false);
   const searchAbort = React.useRef<AbortController | null>(null);
+  const refreshSeq = React.useRef(0);
+  const actionInFlight = React.useRef(false);
   React.useEffect(() => { if (!visible) searchAbort.current?.abort(); return () => searchAbort.current?.abort(); }, [visible]);
   const [results, setResults] = React.useState<KnowledgeLibrarySearchResult | null>(null);
   const [searchFailed, setSearchFailed] = React.useState(false);
@@ -184,13 +195,17 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   const consumeWikiFocus = React.useCallback(() => setWikiFocus(null), []);
 
   const refresh = React.useCallback(async (signal?: AbortSignal) => {
+    const seq = ++refreshSeq.current;
     const nextStatus = await readKnowledgeLibraryStatus(signal);
-    if (signal?.aborted) return null;
+    if (signal?.aborted || refreshSeq.current !== seq) return null;
     setStatus(nextStatus);
     setKnowledgeLibraryEnabled(nextStatus.enabled);
     if (!nextStatus.enabled) {
       setLibraries([]);
       setDocuments([]);
+      setQuery('');
+      setSubmittedQuery('');
+      setSearchLoading(false);
       setResults(null);
       setSearchFailed(false);
       return nextStatus;
@@ -199,7 +214,7 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
       listKnowledgeLibraries(signal),
       listKnowledgeDocuments({ signal }),
     ]);
-    if (signal?.aborted) return null;
+    if (signal?.aborted || refreshSeq.current !== seq) return null;
     setLibraries(nextLibraries);
     setDocuments(nextDocuments);
     return nextStatus;
@@ -208,32 +223,42 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   const toggleLibraryEnabled = React.useCallback((next: boolean) => {
     const intent = ++enabledIntent.current;
     setPendingEnabled(next);
-    setKnowledgeLibraryEnabled(next);
     setError(null);
     void updateDesktopSettings({ knowledgeLibraryEnabled: next }).then(async (result) => {
       if (enabledIntent.current !== intent) return;
       if (!result.ok) {
         setPendingEnabled(null);
-        setKnowledgeLibraryEnabled(!next);
         setError('settings_unavailable');
         return;
+      }
+      setKnowledgeLibraryEnabled(next);
+      if (!next) {
+        searchAbort.current?.abort();
+        setQuery('');
+        setSubmittedQuery('');
+        setSearchLoading(false);
+        setResults(null);
+        setSearchFailed(false);
       }
       await refresh().catch(() => {});
       if (enabledIntent.current === intent) setPendingEnabled(null);
     }).catch(() => {
       if (enabledIntent.current !== intent) return;
       setPendingEnabled(null);
-      setKnowledgeLibraryEnabled(!next);
       setError('settings_unavailable');
     });
   }, [refresh, setKnowledgeLibraryEnabled]);
 
-  const reload = React.useCallback(() => {
+  const reload = React.useCallback((signal?: AbortSignal) => {
     setError(null);
-    return refresh().catch((error) => {
-      setError(error instanceof KnowledgeLibraryError ? error.code : 'request_failed');
+    return refresh(signal).catch((refreshError) => {
+      if (!signal?.aborted) {
+        setError(refreshError instanceof KnowledgeLibraryError ? refreshError.code : 'request_failed');
+      }
       return null;
-    }).finally(() => setLoading(false));
+    }).finally(() => {
+      if (!signal?.aborted) setLoading(false);
+    });
   }, [refresh]);
 
   // Provisioning happens in the settings dialog while this panel stays mounted
@@ -241,11 +266,15 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   // when it becomes visible and keep a slow poll running while it is open.
   React.useEffect(() => {
     if (!visible) return;
-    void reload();
+    const controller = new AbortController();
+    void reload(controller.signal);
     const timer = setInterval(() => {
-      void refresh().catch(() => {});
+      void refresh(controller.signal).catch(() => {});
     }, 5_000);
-    return () => clearInterval(timer);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
   }, [visible, refresh, reload]);
 
   React.useEffect(() => {
@@ -271,26 +300,50 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   }, [visible, ocrStatus, refresh]);
 
   // While the backend is starting or something is queued, read again; a settled
-  // library is read once.
+  // library is read once. Keep existing user-visible error messages intact.
   React.useEffect(() => {
     if (!visible) return;
     const progressing = status?.backend.state === 'starting'
       || documents.some((document) => ACTIVE_STATES.has(document.state));
     if (!progressing) return;
-    const timer = setTimeout(() => void reload(), PROGRESS_POLL_MS);
-    return () => clearTimeout(timer);
-  }, [visible, status?.backend.state, documents, reload]);
+    const controller = new AbortController();
+    const timer = setTimeout(() => void refresh(controller.signal).catch(() => {}), PROGRESS_POLL_MS);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [visible, status?.backend.state, documents, refresh]);
 
   const submitSearch = React.useCallback(() => {
     const trimmed = query.trim();
     searchAbort.current?.abort();
-    if (!visible || !trimmed) { setResults(null); setSearchFailed(false); return; }
+    if (!visible || !trimmed) {
+      setSubmittedQuery('');
+      setSearchLoading(false);
+      setResults(null);
+      setSearchFailed(false);
+      return;
+    }
     const controller = new AbortController();
     searchAbort.current = controller;
+    setSubmittedQuery(trimmed);
+    setSearchLoading(true);
+    setSearchFailed(false);
     void searchKnowledgeLibrary({ query: trimmed, signal: controller.signal, intentId: crypto.randomUUID() })
-      .then((next) => { if (!controller.signal.aborted) { setResults(next); setSearchFailed(false); setError(null); } })
+      .then((next) => {
+        if (!controller.signal.aborted) {
+          setResults(next);
+          setSearchFailed(false);
+          setSearchLoading(false);
+          setError(null);
+        }
+      })
       .catch((searchError) => {
-        if (!controller.signal.aborted) { setSearchFailed(true); setError(searchError instanceof KnowledgeLibraryError ? searchError.code : 'request_failed'); }
+        if (!controller.signal.aborted) {
+          setSearchFailed(true);
+          setSearchLoading(false);
+          setError(searchError instanceof KnowledgeLibraryError ? searchError.code : 'request_failed');
+        }
       });
   }, [visible, query]);
 
@@ -344,20 +397,26 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   }, [confirm, locale, t]);
 
   const addFolder = React.useCallback(async () => {
-    const picked = await requestDirectoryAccess('');
-    const path = picked.success ? picked.path : undefined;
-    if (!path) return;
-    let previewId: string | undefined;
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
     try {
-      const preview = await previewKnowledgeLibrary(path);
-      previewId = preview.previewId;
-      const accepted = await confirmPreview(preview);
-      if (!accepted) return;
-    } catch (previewError) {
-      setError(previewError instanceof KnowledgeLibraryError ? previewError.code : 'request_failed');
-      return;
+      const picked = await requestDirectoryAccess('');
+      const path = picked.success ? picked.path : undefined;
+      if (!path) return;
+      let previewId: string | undefined;
+      try {
+        const preview = await previewKnowledgeLibrary(path);
+        previewId = preview.previewId;
+        const accepted = await confirmPreview(preview);
+        if (!accepted) return;
+      } catch (previewError) {
+        setError(previewError instanceof KnowledgeLibraryError ? previewError.code : 'request_failed');
+        return;
+      }
+      await run(async () => { await addKnowledgeLibrary(path, previewId); });
+    } finally {
+      actionInFlight.current = false;
     }
-    await run(async () => { await addKnowledgeLibrary(path, previewId); });
   }, [confirmPreview, run]);
 
   const openDocument = React.useCallback((path: string) => {
@@ -382,20 +441,26 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   }, [editor]);
 
   const rescanLibrary = React.useCallback(async (id: string) => {
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
     try {
-    const library = libraries.find((entry) => entry.id === id);
-    const preview = library ? await previewKnowledgeLibrary(library.root) : null;
-    const accepted = preview?.previewId ? await confirmPreview(preview) : await confirm({
-      title: t('knowledgeLibrary.panel.rescanConfirm.title'),
-      message: t('knowledgeLibrary.panel.rescanConfirm.body'),
-      action: t('knowledgeLibrary.panel.rescanConfirm.confirm'),
-    });
-    if (!accepted) return;
-    await run(async () => {
-      if (library && preview?.previewId) await addKnowledgeLibrary(library.root, preview.previewId);
-      else await rescanKnowledgeLibrary(id);
-    });
-    } catch (cause) { setError(cause instanceof KnowledgeLibraryError ? cause.code : 'request_failed'); }
+      const library = libraries.find((entry) => entry.id === id);
+      const preview = library ? await previewKnowledgeLibrary(library.root) : null;
+      const accepted = preview?.previewId ? await confirmPreview(preview) : await confirm({
+        title: t('knowledgeLibrary.panel.rescanConfirm.title'),
+        message: t('knowledgeLibrary.panel.rescanConfirm.body'),
+        action: t('knowledgeLibrary.panel.rescanConfirm.confirm'),
+      });
+      if (!accepted) return;
+      await run(async () => {
+        if (library && preview?.previewId) await addKnowledgeLibrary(library.root, preview.previewId);
+        else await rescanKnowledgeLibrary(id);
+      });
+    } catch (cause) {
+      setError(cause instanceof KnowledgeLibraryError ? cause.code : 'request_failed');
+    } finally {
+      actionInFlight.current = false;
+    }
   }, [confirm, confirmPreview, libraries, run, t]);
 
   const scanDocument = React.useCallback(async (document: KnowledgeLibraryDocument) => {
@@ -447,7 +512,13 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
     return map;
   }, [documents]);
 
+  const enabledLibraryIds = React.useMemo(
+    () => new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id)),
+    [libraries],
+  );
+
   const backfillLibraries = React.useMemo(() => libraries
+    .filter((library) => library.enabled !== false)
     .map((library) => ({
       id: library.id,
       name: library.name,
@@ -456,8 +527,10 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
     .filter((entry) => entry.count > 0), [byLibrary, libraries]);
 
   const backfillCandidateCount = React.useMemo(
-    () => documents.filter((document) => document.state === 'ready' || document.state === 'failed').length,
-    [documents],
+    () => documents.filter(
+      (document) => enabledLibraryIds.has(document.libraryId) && (document.state === 'ready' || document.state === 'failed'),
+    ).length,
+    [documents, enabledLibraryIds],
   );
 
   const backfillWiki = React.useCallback(async (target?: { id: string; name: string; count: number }) => {
@@ -482,7 +555,7 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   const provisioned = status?.provisioned === true;
   const unavailable = status !== null && (!libraryEnabled || status.backend.state !== 'running');
   const canManageLibraries = Boolean(supported && keyConnected && libraryEnabled && !unavailable && provisioned);
-  const searching = query.trim().length > 0;
+  const searching = submittedQuery.length > 0;
   const readyCount = documents.filter((document) => document.state === 'ready').length;
   const activeCount = documents.filter((document) => ACTIVE_STATES.has(document.state)).length;
   const indexing = activeCount > 0 || status?.backend.state === 'starting';
@@ -500,9 +573,11 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   else if (activeCount > 0) statusLine = t('knowledgeLibrary.panel.status.runningIndexing', { count: activeCount });
   else statusLine = t('knowledgeLibrary.panel.status.runningReady', { ready: readyCount, total: documents.length });
 
+  const statusError = status?.backend.error || status?.error;
   const errorText = error ? t(errorKeyOf(error), { code: error })
-    : status?.backend.error ? t('knowledgeLibrary.status.failed', { code: status.backend.error }) : null;
+    : statusError ? t('knowledgeLibrary.status.failed', { code: statusError }) : null;
   const failedCount = documents.filter((document) => document.state === 'failed').length;
+  const missingCount = documents.filter((document) => document.state === 'missing').length;
   const statsLine = libraryEnabled && status?.stats
     ? t('knowledgeLibrary.panel.stats', {
         libraries: status.stats.libraries,
@@ -515,7 +590,7 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   return (
     <PauseClock paused={!visible}>
     <div className="flex h-full min-h-0 flex-col">
-      {ocrStatus && <p role="status" className="mx-3 mt-2 typography-meta text-muted-foreground">
+      {tab === 'documents' && ocrStatus && <p role="status" className="mx-3 mt-2 typography-meta text-muted-foreground">
         {t(ocrStatus.state === 'pending' ? 'knowledgeLibrary.panel.ocr.pending' : ocrStatus.state === 'failed' ? 'knowledgeLibrary.panel.ocr.failed' : 'knowledgeLibrary.panel.ocr.processing')}
       </p>}
       <div
@@ -581,7 +656,17 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
           <Input
             inputSize="compact"
             value={query}
-            onChange={(event) => { searchAbort.current?.abort(); setQuery(event.target.value); }}
+            onChange={(event) => {
+              const nextValue = event.target.value;
+              searchAbort.current?.abort();
+              setQuery(nextValue);
+              if (!nextValue.trim()) {
+                setSubmittedQuery('');
+                setSearchLoading(false);
+                setResults(null);
+                setSearchFailed(false);
+              }
+            }}
             onKeyDown={(event) => { if (event.key === 'Enter' && !event.repeat && !event.nativeEvent.isComposing) { event.preventDefault(); submitSearch(); } }}
             placeholder={t('knowledgeLibrary.panel.searchPlaceholder')}
             aria-label={t('knowledgeLibrary.panel.searchPlaceholder')}
@@ -606,7 +691,7 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
         {indexing ? (
           <Spinner className="size-3" aria-hidden />
         ) : (
-          <span className={cn('size-1.5 shrink-0 rounded-full', statusDotClass(status, supported, provisioned))} aria-hidden />
+          <span className={cn('size-1.5 shrink-0 rounded-full', statusDotClass(status, supported, libraryEnabled, provisioned))} aria-hidden />
         )}
         <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground" aria-live="polite">
           {statusLine}
@@ -640,7 +725,33 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
       </div>
 
       {statsLine ? (
-        <p className="px-2 pb-2 typography-meta text-muted-foreground">{statsLine}</p>
+        <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
+          <p className="typography-meta text-muted-foreground">{statsLine}</p>
+          {tab === 'documents' && canManageLibraries && failedCount > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="!font-normal"
+              disabled={busy}
+              onClick={() => void run(async () => { await retryFailedKnowledgeDocuments(); })}
+            >
+              {t('knowledgeLibrary.panel.actions.retryFailed', { count: failedCount })}
+            </Button>
+          ) : null}
+          {tab === 'documents' && canManageLibraries && missingCount > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="!font-normal"
+              disabled={busy}
+              onClick={() => void run(async () => { await cleanMissingKnowledgeDocuments(); })}
+            >
+              {t('knowledgeLibrary.panel.actions.cleanMissing', { count: missingCount })}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
 
       {errorText ? (
@@ -668,8 +779,21 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
       <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-2">
         {loading ? (
           <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>
+        ) : !status ? (
+          <div className="flex flex-col items-start gap-2 px-2 py-3">
+            <p className="typography-meta text-muted-foreground">{t('knowledgeLibrary.status.error')}</p>
+            <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => void reload()}>
+              {t('knowledgeLibrary.panel.banner.retry')}
+            </Button>
+          </div>
         ) : searching ? (
-          <SearchResults results={results} failed={searchFailed} pending={error === 'knowledge_work_outcome_pending'} onOpen={openDocument} />
+          <SearchResults
+            results={results}
+            loading={searchLoading}
+            failed={searchFailed}
+            pending={error === 'knowledge_work_outcome_pending'}
+            onOpen={openDocument}
+          />
         ) : libraries.length === 0 ? (
           <div className="flex flex-col items-start gap-2 px-2 py-3">
             <p className="typography-ui-label">{t('knowledgeLibrary.panel.empty.title')}</p>
@@ -716,7 +840,7 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
                     size="icon"
                     aria-label={t('knowledgeLibrary.panel.actions.rescan')}
                     title={t('knowledgeLibrary.panel.actions.rescan')}
-                    disabled={busy || !canManageLibraries}
+                    disabled={busy || !canManageLibraries || library.enabled === false}
                     onClick={() => void rescanLibrary(library.id)}
                   >
                     <Icon name="refresh" className="size-3.5" />
@@ -759,7 +883,7 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
 
                 {!isCollapsed ? (
                   libraryDocuments.length === 0 ? (
-                    <p className="px-6 py-1 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>
+                    <p className="px-6 py-1 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.emptyFolder')}</p>
                   ) : (
                     libraryDocuments.map((document) => (
                       <div
@@ -780,6 +904,17 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
                             </span>
                           ) : null}
                         </button>
+                        {document.state === 'failed' && canManageLibraries ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => void run(() => retryKnowledgeDocument(document.id))}
+                          >
+                            {t('knowledgeLibrary.panel.actions.retryDocument')}
+                          </Button>
+                        ) : null}
                         {document.productOcr && <Button type="button" size="xs" variant="ghost" disabled={busy}
                           title={t('knowledgeLibrary.panel.ocr.title')} onClick={() => void scanDocument(document)}>
                           {t(ocrStatus?.documentId === document.id && ocrStatus.state === 'pending' ? 'knowledgeLibrary.panel.ocr.check' : 'knowledgeLibrary.panel.ocr.button')}
@@ -788,8 +923,9 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
                           type="button"
                           aria-label={t('knowledgeLibrary.panel.document.remove')}
                           title={t('knowledgeLibrary.panel.document.remove')}
+                          disabled={busy || !canManageLibraries}
                           onClick={() => void removeDocument(document)}
-                          className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-[var(--destructive)] focus-visible:opacity-100 group-hover:opacity-100"
+                          className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-[var(--destructive)] focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-40 group-hover:opacity-100"
                         >
                           <Icon name="delete-bin" className="size-3.5" />
                         </button>
@@ -809,6 +945,8 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
           active={tab === 'wiki'}
           focusSlug={wikiFocus}
           onFocusConsumed={consumeWikiFocus}
+          backendState={status?.backend.state}
+          wikiEnabledFlag={status?.wiki?.enabled}
           canEnable={Boolean(status?.enabled && status?.provisioned && status?.backend.state === 'running' && status?.wiki?.supported !== false)}
           onEnabled={() => void refresh()}
           canBackfill={Boolean(canManageLibraries && status?.wiki?.supported !== false && backfillCandidateCount > 0)}
@@ -822,6 +960,9 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
       ) : (
         <GraphView
           active={tab === 'graph'}
+          visible={visible}
+          backendState={status?.backend.state}
+          wikiEnabledFlag={status?.wiki?.enabled}
           onOpenPage={openWikiPage}
           canEnable={Boolean(status?.enabled && status?.provisioned && status?.backend.state === 'running' && status?.wiki?.supported !== false)}
           onEnabled={() => void refresh()}
@@ -841,15 +982,16 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
 
 const SearchResults: React.FC<{
   results: KnowledgeLibrarySearchResult | null;
+  loading: boolean;
   failed: boolean;
   pending: boolean;
   onOpen: (path: string) => void;
-}> = ({ results, failed, pending, onOpen }) => {
+}> = ({ results, loading, failed, pending, onOpen }) => {
   const { t } = useI18n();
   const degraded = results?.availability?.state === 'degraded';
   const hasResults = Boolean(results && (results.documents.length > 0 || results.passages.length > 0));
   if (pending && !hasResults) return null;
-  if (!results && !failed) {
+  if (loading && !hasResults && !failed) {
     return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>;
   }
   if (!hasResults && !failed && !degraded) {
@@ -910,13 +1052,16 @@ const GalleryView: React.FC<{
 }> = ({ active, onOpen }) => {
   const { t } = useI18n();
   const [gallery, setGallery] = React.useState<
-    { status: 'loading' } | { status: 'ready'; images: KnowledgeLibraryImage[] } | { status: 'failed' }
+    { status: 'loading' }
+    | { status: 'ready'; images: KnowledgeLibraryImage[]; total: number; page: number; loadingMore: boolean }
+    | { status: 'failed' }
   >({ status: 'loading' });
   const [selected, setSelected] = React.useState<KnowledgeLibraryImage | null>(null);
   const gridRef = React.useRef<HTMLDivElement>(null);
   const backRef = React.useRef<HTMLButtonElement>(null);
   const returnTarget = React.useRef<HTMLButtonElement | null>(null);
   const gridScroll = React.useRef(0);
+  const loadMoreAbort = React.useRef<AbortController | null>(null);
 
   React.useLayoutEffect(() => {
     if (selected) {
@@ -931,15 +1076,44 @@ const GalleryView: React.FC<{
     if (!active) return;
     const controller = new AbortController();
     setGallery({ status: 'loading' });
-    listKnowledgeImages(controller.signal)
+    listKnowledgeImagesPage({ page: 1, pageSize: 24, signal: controller.signal })
       .then((next) => {
-        if (!controller.signal.aborted) setGallery({ status: 'ready', images: next });
+        if (!controller.signal.aborted) {
+          setGallery({ status: 'ready', images: next.images, total: next.total, page: 1, loadingMore: false });
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) setGallery({ status: 'failed' });
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      loadMoreAbort.current?.abort();
+    };
   }, [active]);
+
+  const loadMore = React.useCallback(() => {
+    if (gallery.status !== 'ready' || gallery.loadingMore || gallery.images.length >= gallery.total) return;
+    const nextPage = gallery.page + 1;
+    loadMoreAbort.current?.abort();
+    const controller = new AbortController();
+    loadMoreAbort.current = controller;
+    setGallery((current) => current.status === 'ready' ? { ...current, loadingMore: true } : current);
+    listKnowledgeImagesPage({ page: nextPage, pageSize: 24, signal: controller.signal })
+      .then((next) => {
+        if (controller.signal.aborted) return;
+        setGallery((current) => {
+          if (current.status !== 'ready') return current;
+          const seen = new Set(current.images.map((item) => item.id));
+          const merged = [...current.images, ...next.images.filter((item) => !seen.has(item.id))];
+          return { status: 'ready', images: merged, total: Math.max(next.total, merged.length), page: nextPage, loadingMore: false };
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setGallery((current) => current.status === 'ready' ? { ...current, loadingMore: false } : current);
+        }
+      });
+  }, [gallery]);
 
   if (gallery.status === 'loading') {
     return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>;
@@ -963,6 +1137,15 @@ const GalleryView: React.FC<{
             }} />
           ))}
         </div>
+        {gallery.images.length < gallery.total ? (
+          <div className="mt-2 flex justify-center">
+            <Button type="button" variant="outline" size="xs" disabled={gallery.loadingMore} onClick={loadMore}>
+              {gallery.loadingMore
+                ? t('knowledgeLibrary.panel.loading')
+                : t('knowledgeLibrary.panel.gallery.loadMore', { loaded: gallery.images.length, total: gallery.total })}
+            </Button>
+          </div>
+        ) : null}
       </div>
       {selected ? (
         <section aria-label={t('knowledgeLibrary.panel.gallery.preview')} className="flex min-h-0 flex-1 flex-col">
@@ -1169,6 +1352,8 @@ const WikiView: React.FC<{
   active: boolean;
   focusSlug?: string | null;
   onFocusConsumed?: () => void;
+  backendState?: KnowledgeLibraryStatus['backend']['state'];
+  wikiEnabledFlag?: boolean | null;
   canEnable?: boolean;
   onEnabled?: () => void;
   canBackfill?: boolean;
@@ -1182,6 +1367,8 @@ const WikiView: React.FC<{
   active,
   focusSlug,
   onFocusConsumed,
+  backendState,
+  wikiEnabledFlag,
   canEnable = false,
   onEnabled,
   canBackfill = false,
@@ -1194,14 +1381,22 @@ const WikiView: React.FC<{
 }) => {
   const { t } = useI18n();
   const [wiki, setWiki] = React.useState<KnowledgeLibraryWikiPages | null>(null);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
   const [folders, setFolders] = React.useState<KnowledgeLibraryWikiFolders | null>(null);
   const [folder, setFolder] = React.useState('');
   const [query, setQuery] = React.useState('');
   const [selected, setSelected] = React.useState<string | null>(null);
+  const [fetchedPage, setFetchedPage] = React.useState<{
+    slug: string;
+    status: 'loading' | 'ready' | 'error';
+    page?: KnowledgeLibraryWikiPage;
+    error?: string;
+  } | null>(null);
   const [reloadNonce, setReloadNonce] = React.useState(0);
   const [enabling, setEnabling] = React.useState(false);
   const [enableError, setEnableError] = React.useState<string | null>(null);
   const previousReadyCount = React.useRef(readyCount);
+  const hasLoaded = React.useRef(false);
 
   React.useEffect(() => {
     if (active && readyCount > previousReadyCount.current) {
@@ -1213,19 +1408,28 @@ const WikiView: React.FC<{
   React.useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    setWiki(null);
-    setSelected(null);
-    Promise.all([readKnowledgeWikiPages(controller.signal), readKnowledgeWikiFolders(controller.signal)])
+    if (!hasLoaded.current) {
+      setWiki(null);
+    }
+    setLoadError(null);
+    const pagesPromise = readKnowledgeWikiPages(controller.signal);
+    const foldersPromise = readKnowledgeWikiFolders(controller.signal).catch(() => null);
+    Promise.all([pagesPromise, foldersPromise])
       .then(([pages, folderList]) => {
         if (controller.signal.aborted) return;
+        hasLoaded.current = true;
         setWiki(pages);
-        setFolders(folderList);
+        if (folderList) {
+          setFolders(folderList);
+          setFolder((current) => (current && !folderList.folders.some((entry) => entry.id === current) ? '' : current));
+        }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setWiki({ enabled: false, pages: [], total: 0 });
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        setLoadError(cause instanceof KnowledgeLibraryError ? cause.code : 'request_failed');
       });
     return () => controller.abort();
-  }, [active, reloadNonce]);
+  }, [active, reloadNonce, backendState, wikiEnabledFlag]);
 
   const handleEnableWiki = React.useCallback(() => {
     setEnabling(true);
@@ -1243,13 +1447,51 @@ const WikiView: React.FC<{
       });
   }, [onEnabled]);
 
-  // A graph click hands us a page slug: open it after the reset above.
+  // A graph click hands us a page slug: open it without wiping the loaded list.
   React.useEffect(() => {
     if (!active || !focusSlug) return;
     setSelected(focusSlug);
     onFocusConsumed?.();
   }, [active, focusSlug, onFocusConsumed]);
 
+  const listedPage = selected && wiki ? wiki.pages.find((entry) => entry.slug === selected) ?? null : null;
+  const needsPageFetch = Boolean(active && selected && wiki?.enabled && (!listedPage || !listedPage.content));
+
+  React.useEffect(() => {
+    if (!needsPageFetch || !selected) {
+      setFetchedPage(null);
+      return;
+    }
+    const controller = new AbortController();
+    setFetchedPage({ slug: selected, status: 'loading' });
+    readKnowledgeWikiPage(selected, controller.signal)
+      .then((page) => {
+        if (!controller.signal.aborted) setFetchedPage({ slug: selected, status: 'ready', page });
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) {
+          setFetchedPage({
+            slug: selected,
+            status: 'error',
+            error: cause instanceof KnowledgeLibraryError ? cause.code : 'request_failed',
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [needsPageFetch, selected]);
+
+  if (!wiki && loadError) {
+    return (
+      <div className="space-y-2 px-2 py-2">
+        <p className="typography-meta text-muted-foreground" role="alert">
+          {t('knowledgeLibrary.panel.wiki.loadError', { code: loadError })}
+        </p>
+        <Button type="button" variant="outline" size="xs" onClick={() => setReloadNonce((n) => n + 1)}>
+          {t('knowledgeLibrary.panel.banner.retry')}
+        </Button>
+      </div>
+    );
+  }
   if (!wiki) {
     return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>;
   }
@@ -1270,21 +1512,33 @@ const WikiView: React.FC<{
       </div>
     );
   }
-  if (wiki.pages.length === 0) {
+
+  const page = listedPage?.content
+    ? listedPage
+    : (fetchedPage?.slug === selected && fetchedPage.status === 'ready' ? fetchedPage.page ?? listedPage : listedPage);
+
+  if (selected && !page && fetchedPage?.slug === selected) {
     return (
-      <WikiBackfillPrompt
-        emptyMessage={t('knowledgeLibrary.panel.wiki.empty')}
-        canBackfill={canBackfill}
-        backfillCount={backfillCount}
-        backfillLibraries={backfillLibraries}
-        backfillBusy={backfillBusy}
-        indexing={indexing}
-        onBackfill={onBackfill}
-      />
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex items-center gap-1 ps-2 pe-3 pb-1">
+          <Button type="button" variant="ghost" size="icon" aria-label={t('knowledgeLibrary.panel.wiki.back')} onClick={() => setSelected(null)}>
+            <Icon name="arrow-left" className="size-3.5" />
+          </Button>
+          <span className="min-w-0 flex-1 truncate typography-ui-label">{selected}</span>
+        </div>
+        <div className="px-2 py-2">
+          {fetchedPage.status === 'loading' ? (
+            <p className="typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>
+          ) : (
+            <p className="typography-meta text-muted-foreground" role="alert">
+              {t('knowledgeLibrary.panel.wiki.pageError', { code: fetchedPage.error ?? 'not_found' })}
+            </p>
+          )}
+        </div>
+      </div>
     );
   }
 
-  const page = selected ? wiki.pages.find((entry) => entry.slug === selected) : null;
   if (page) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -1299,6 +1553,20 @@ const WikiView: React.FC<{
           <WikiMarkdown content={page.content || page.summary || ''} />
         </div>
       </div>
+    );
+  }
+
+  if (wiki.pages.length === 0) {
+    return (
+      <WikiBackfillPrompt
+        emptyMessage={t('knowledgeLibrary.panel.wiki.empty')}
+        canBackfill={canBackfill}
+        backfillCount={backfillCount}
+        backfillLibraries={backfillLibraries}
+        backfillBusy={backfillBusy}
+        indexing={indexing}
+        onBackfill={onBackfill}
+      />
     );
   }
 
@@ -1420,18 +1688,20 @@ const driftSeed = (slug: string) => {
 
 const GraphCanvas: React.FC<{
   graph: KnowledgeLibraryWikiGraph;
+  active?: boolean;
   maxNodes?: number;
   onOpenPage?: (slug: string) => void;
-}> = ({ graph, maxNodes, onOpenPage }) => {
+}> = ({ graph, active = true, maxNodes, onOpenPage }) => {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = React.useState({ width: 320, height: 360 });
   const [hovered, setHovered] = React.useState<string | null>(null);
-  const [palette] = React.useState<GraphPalette>(() => readPalette());
+  const [palette, setPalette] = React.useState<GraphPalette>(() => readPalette());
   const viewport = React.useRef({ scale: 0.4, x: 0, y: 0 });
+  const userTransformed = React.useRef(false);
   const drag = React.useRef<
     | { kind: 'pan'; startX: number; startY: number; viewX: number; viewY: number }
-    | { kind: 'node'; slug: string; node: ForceNode }
+    | { kind: 'node'; slug: string; node: ForceNode; wasPinned: boolean; startX: number; startY: number; moved: boolean }
     | null
   >(null);
   const drawRef = React.useRef<() => void>(() => {});
@@ -1443,6 +1713,15 @@ const GraphCanvas: React.FC<{
     () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     [],
   );
+
+  // Refresh canvas palette whenever theme classes/attributes change on <html>.
+  React.useEffect(() => {
+    const Observer = globalThis.MutationObserver;
+    if (!Observer) return;
+    const observer = new Observer(() => setPalette(readPalette()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+    return () => observer.disconnect();
+  }, []);
 
   // A slow per-node sway keeps the settled field alive while staying close to
   // the force layout: amplitude is a couple of screen pixels, period ~12s.
@@ -1490,16 +1769,18 @@ const GraphCanvas: React.FC<{
     const bySlug = new Map(inputs.map((node) => [node.slug, node]));
     const nodes: ForceNode[] = [];
     for (const [slug, placement] of built.placements) {
+      const stationary = Boolean(placement.stationary);
       nodes.push({
         slug,
         // Start slightly scattered around each community centre so the layout
-        // settles into place instead of appearing fully formed.
-        x: placement.x + (Math.random() - 0.5) * 90,
-        y: placement.y + (Math.random() - 0.5) * 90,
+        // settles into place instead of appearing fully formed; keep stationary
+        // shelf nodes aligned on their grid.
+        x: stationary ? placement.x : placement.x + (Math.random() - 0.5) * 90,
+        y: stationary ? placement.y : placement.y + (Math.random() - 0.5) * 90,
         vx: 0,
         vy: 0,
         linkCount: bySlug.get(slug)?.link_count ?? 0,
-        pinned: Boolean(placement.stationary),
+        pinned: stationary,
       });
     }
     const adjacency = new Map<string, Set<string>>();
@@ -1525,6 +1806,10 @@ const GraphCanvas: React.FC<{
   }, []);
 
   React.useEffect(() => {
+    userTransformed.current = false;
+  }, [layout]);
+
+  const fitViewport = React.useCallback(() => {
     if (!layout.nodes.length) return;
     const bounds = layout.nodes.reduce(
       (acc, node) => ({
@@ -1548,7 +1833,12 @@ const GraphCanvas: React.FC<{
   }, [layout, size.width, size.height]);
 
   React.useEffect(() => {
-    if (!layout.nodes.length) return;
+    if (userTransformed.current) return;
+    fitViewport();
+  }, [fitViewport]);
+
+  React.useEffect(() => {
+    if (!active || !layout.nodes.length) return;
     let frame = 0;
     const total = 110;
     let raf = requestAnimationFrame(function tick() {
@@ -1558,7 +1848,7 @@ const GraphCanvas: React.FC<{
       if (frame < total) raf = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(raf);
-  }, [layout]);
+  }, [active, layout]);
 
   const draw = React.useCallback(() => {
     const canvas = canvasRef.current;
@@ -1617,17 +1907,27 @@ const GraphCanvas: React.FC<{
     }
     context.globalAlpha = 1;
 
-    // Labels: only where they fit. Hovered/neighbors always get one.
+    // Labels: only where they fit. Hovered/neighbors always come first so they
+    // are never clipped behind the 60-label cap.
     const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
     labelHits.current = [];
     const ranked = [...layout.nodes].sort((left, right) => right.linkCount - left.linkCount);
-    const candidates = ranked.filter(
-      (node, index) =>
-        index < 6 || scale >= 0.5 || node.slug === hovered || Boolean(hoveredNeighbors?.has(node.slug)),
-    );
+    const priorityNodes: ForceNode[] = [];
+    const otherNodes: ForceNode[] = [];
+    for (let index = 0; index < ranked.length; index += 1) {
+      const node = ranked[index];
+      const isFocus = node.slug === hovered || Boolean(hoveredNeighbors?.has(node.slug));
+      if (isFocus) {
+        if (node.slug === hovered) priorityNodes.unshift(node);
+        else priorityNodes.push(node);
+      } else if (index < 6 || scale >= 0.5) {
+        otherNodes.push(node);
+      }
+    }
+    const candidates = [...priorityNodes, ...otherNodes.slice(0, Math.max(0, 60 - priorityNodes.length))];
     context.textAlign = 'center';
     context.textBaseline = 'top';
-    for (const node of candidates.slice(0, 60)) {
+    for (const node of candidates) {
       const point = screenPoint(node, time);
       const weight = hovered ? emphasisOf(node.slug) : 0;
       const radius = radiusOf(node) * (node.slug === hovered ? 1 + 0.4 * weight : 1 + 0.16 * weight);
@@ -1696,9 +1996,9 @@ const GraphCanvas: React.FC<{
     return () => cancelAnimationFrame(raf);
   }, [hovered, layout]);
 
-  // Redraw a few times a second so the drift is visible; pause when hidden.
+  // Redraw a few times a second so the drift is visible; pause when hidden or inactive.
   React.useEffect(() => {
-    if (reduceMotion) return;
+    if (reduceMotion || !active) return;
     let raf = 0;
     let last = 0;
     const loop = (now: number) => {
@@ -1710,7 +2010,7 @@ const GraphCanvas: React.FC<{
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [reduceMotion]);
+  }, [active, reduceMotion]);
 
   const hitTest = (clientX: number, clientY: number) => {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -1756,6 +2056,7 @@ const GraphCanvas: React.FC<{
     };
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      userTransformed.current = true;
       zoomAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.12 : 0.89);
     };
     element.addEventListener('wheel', onWheel, { passive: false });
@@ -1769,11 +2070,19 @@ const GraphCanvas: React.FC<{
         style={{ width: size.width, height: size.height }}
         className="block cursor-grab active:cursor-grabbing"
         onPointerDown={(event) => {
+          if (event.button !== 0) return;
           const node = hitTest(event.clientX, event.clientY);
           press.current = { x: event.clientX, y: event.clientY };
           if (node) {
-            node.pinned = true;
-            drag.current = { kind: 'node', slug: node.slug, node };
+            drag.current = {
+              kind: 'node',
+              slug: node.slug,
+              node,
+              wasPinned: node.pinned,
+              startX: event.clientX,
+              startY: event.clientY,
+              moved: false,
+            };
           } else {
             drag.current = {
               kind: 'pan',
@@ -1795,6 +2104,7 @@ const GraphCanvas: React.FC<{
             return;
           }
           if (pointer.kind === 'pan') {
+            userTransformed.current = true;
             viewport.current = {
               ...viewport.current,
               x: pointer.viewX + (event.clientX - pointer.startX),
@@ -1803,57 +2113,50 @@ const GraphCanvas: React.FC<{
             draw();
             return;
           }
+          if (!pointer.moved && Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) <= 4) {
+            return;
+          }
+          pointer.moved = true;
+          pointer.node.pinned = true;
           const rect = canvasRef.current?.getBoundingClientRect();
           if (!rect) return;
           const { scale, x, y } = viewport.current;
           pointer.node.x = (event.clientX - rect.left - x) / scale;
           pointer.node.y = (event.clientY - rect.top - y) / scale;
-          // Reheat around the dragged node so neighbours ease out of the way.
-          stepGraphLayout(layout.nodes, layout.edges, new Map(), 0.35);
+          // Reheat around the dragged node while keeping placements intact.
+          stepGraphLayout(layout.nodes, layout.edges, layout.placements, 0.35);
           pointer.node.x = (event.clientX - rect.left - x) / scale;
           pointer.node.y = (event.clientY - rect.top - y) / scale;
           draw();
         }}
         onPointerUp={(event) => {
-          if (drag.current?.kind === 'node') drag.current.node.pinned = false;
+          if (drag.current?.kind === 'node') drag.current.node.pinned = drag.current.wasPinned;
           drag.current = null;
           const pressed = press.current;
           press.current = null;
           // A press that did not move is a click: open whatever node is under
           // the pointer, as Obsidian does.
-          if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < 10) {
+          if (event.button === 0 && pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < 10) {
             const target = hitTest(event.clientX, event.clientY);
             if (target) onOpenPage?.(target.slug);
           }
         }}
         onPointerLeave={() => {
-          if (drag.current?.kind === 'node') drag.current.node.pinned = false;
+          if (drag.current?.kind === 'node') drag.current.node.pinned = drag.current.wasPinned;
+          drag.current = null;
+          press.current = null;
+          setHovered(null);
+        }}
+        onPointerCancel={() => {
+          if (drag.current?.kind === 'node') drag.current.node.pinned = drag.current.wasPinned;
           drag.current = null;
           press.current = null;
           setHovered(null);
         }}
         onDoubleClick={() => {
           // Double-click fits the graph, as in Obsidian.
-          if (!layout.nodes.length) return;
-          const bounds = layout.nodes.reduce(
-            (acc, node) => ({
-              left: Math.min(acc.left, node.x),
-              right: Math.max(acc.right, node.x),
-              top: Math.min(acc.top, node.y),
-              bottom: Math.max(acc.bottom, node.y),
-            }),
-            { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity },
-          );
-          const fit = Math.min(
-            (size.width - 60) / Math.max(100, bounds.right - bounds.left),
-            (size.height - 80) / Math.max(100, bounds.bottom - bounds.top),
-          );
-          const scale = Math.max(0.12, Math.min(0.9, fit));
-          viewport.current = {
-            scale,
-            x: size.width / 2 - ((bounds.left + bounds.right) / 2) * scale,
-            y: size.height / 2 - ((bounds.top + bounds.bottom) / 2) * scale,
-          };
+          userTransformed.current = false;
+          fitViewport();
           draw();
         }}
       />
@@ -1873,6 +2176,9 @@ const GraphCanvas: React.FC<{
 
 const GraphView: React.FC<{
   active: boolean;
+  visible?: boolean;
+  backendState?: KnowledgeLibraryStatus['backend']['state'];
+  wikiEnabledFlag?: boolean | null;
   onOpenPage?: (slug: string) => void;
   canEnable?: boolean;
   onEnabled?: () => void;
@@ -1885,6 +2191,9 @@ const GraphView: React.FC<{
   onBackfill?: (target?: BackfillLibraryOption) => Promise<void>;
 }> = ({
   active,
+  visible = true,
+  backendState,
+  wikiEnabledFlag,
   onOpenPage,
   canEnable = false,
   onEnabled,
@@ -1898,11 +2207,26 @@ const GraphView: React.FC<{
 }) => {
   const { t } = useI18n();
   const [graph, setGraph] = React.useState<KnowledgeLibraryWikiGraph | null>(null);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
   const [expanded, setExpanded] = React.useState(false);
   const [reloadNonce, setReloadNonce] = React.useState(0);
   const [enabling, setEnabling] = React.useState(false);
   const [enableError, setEnableError] = React.useState<string | null>(null);
   const previousReadyCount = React.useRef(readyCount);
+  const hasLoaded = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!visible && expanded) setExpanded(false);
+  }, [visible, expanded]);
+
+  React.useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [expanded]);
 
   React.useEffect(() => {
     if (active && readyCount > previousReadyCount.current) {
@@ -1914,16 +2238,24 @@ const GraphView: React.FC<{
   React.useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    setGraph(null);
+    if (!hasLoaded.current) {
+      setGraph(null);
+    }
+    setLoadError(null);
     readKnowledgeWikiGraph(controller.signal)
       .then((next) => {
-        if (!controller.signal.aborted) setGraph(next);
+        if (!controller.signal.aborted) {
+          hasLoaded.current = true;
+          setGraph(next);
+        }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setGraph({ enabled: false, nodes: [], edges: [] });
+      .catch((cause) => {
+        if (!controller.signal.aborted) {
+          setLoadError(cause instanceof KnowledgeLibraryError ? cause.code : 'request_failed');
+        }
       });
     return () => controller.abort();
-  }, [active, reloadNonce]);
+  }, [active, reloadNonce, backendState, wikiEnabledFlag]);
 
   const handleEnableWiki = React.useCallback(() => {
     setEnabling(true);
@@ -1941,6 +2273,18 @@ const GraphView: React.FC<{
       });
   }, [onEnabled]);
 
+  if (!graph && loadError) {
+    return (
+      <div className="space-y-2 px-2 py-2">
+        <p className="typography-meta text-muted-foreground" role="alert">
+          {t('knowledgeLibrary.panel.graph.loadError', { code: loadError })}
+        </p>
+        <Button type="button" variant="outline" size="xs" onClick={() => setReloadNonce((n) => n + 1)}>
+          {t('knowledgeLibrary.panel.banner.retry')}
+        </Button>
+      </div>
+    );
+  }
   if (!graph) {
     return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>;
   }
@@ -1994,11 +2338,16 @@ const GraphView: React.FC<{
         </Button>
       </div>
       <div className="min-h-0 flex-1">
-        <GraphCanvas graph={graph} maxNodes={160} onOpenPage={onOpenPage} />
+        <GraphCanvas graph={graph} active={visible && !expanded} maxNodes={160} onOpenPage={onOpenPage} />
       </div>
       {expanded
         ? createPortal(
-            <div className="fixed inset-0 z-[120] flex flex-col bg-[var(--background)] p-3">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('knowledgeLibrary.panel.tabs.graph')}
+              className="fixed inset-0 z-[120] flex flex-col bg-[var(--background)] p-3"
+            >
               <div className="mb-2 flex items-center gap-2">
                 <span className="typography-ui-label">{t('knowledgeLibrary.panel.tabs.graph')}</span>
                 <span className="typography-meta text-muted-foreground">
@@ -2018,6 +2367,7 @@ const GraphView: React.FC<{
               <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-[var(--border)]">
                 <GraphCanvas
                   graph={graph}
+                  active={visible && expanded}
                   onOpenPage={(slug) => {
                     setExpanded(false);
                     onOpenPage?.(slug);

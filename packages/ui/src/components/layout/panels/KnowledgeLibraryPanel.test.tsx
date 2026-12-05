@@ -399,3 +399,130 @@ test('offers confirmed on-demand Wiki backfill from empty Wiki and Graph tabs', 
     }
   }
 });
+
+test('keeps folder tree while typing, shows empty folder and recovery actions, and distinguishes Wiki load errors from disabled state', async () => {
+  const dom = new Window({ url: 'http://library-ux.test' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [name, value] of Object.entries({
+    window: dom, document: dom.document, navigator: dom.navigator, location: dom.location,
+    localStorage: dom.localStorage, Element: dom.Element, HTMLElement: dom.HTMLElement,
+    HTMLInputElement: dom.HTMLInputElement, Node: dom.Node, Event: dom.Event, KeyboardEvent: dom.KeyboardEvent,
+    MutationObserver: dom.MutationObserver, getComputedStyle: dom.getComputedStyle.bind(dom),
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+
+  const { createRoot } = await import('react-dom/client');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
+  const { KnowledgeLibraryPanel } = await import('./KnowledgeLibraryPanel');
+  const previousLocale = useI18nStore.getState().locale;
+  useI18nStore.getState().setLocale('zh-CN');
+
+  let retryFailedCalls = 0;
+  let cleanMissingCalls = 0;
+  let wikiFails = true;
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : String(input), dom.location.href).pathname;
+    const method = input instanceof Request ? input.method : (init?.method ?? 'GET');
+    if (path.endsWith('/api/knowledge-library/status')) {
+      return Response.json({
+        supported: true, enabled: true, provisioned: true, keyConnected: true,
+        backend: { state: 'running', port: 8877 },
+        error: 'model_sync_failed',
+        stats: { libraries: 2, files: 2, indexable: 2, skipped: 0 },
+        wiki: { supported: true, enabled: true, synthesisModelConfigured: true },
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/libraries')) {
+      return Response.json({
+        libraries: [
+          { id: 'lib-empty', root: '/empty', name: 'EmptyDir', slug: 'empty', enabled: true },
+          { id: 'lib-docs', root: '/docs', name: 'DocsDir', slug: 'docs', enabled: true },
+        ],
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/documents')) {
+      return Response.json({
+        total: 2,
+        documents: [
+          { id: 'd1', libraryId: 'lib-docs', relPath: 'bad.pdf', absPath: '/docs/bad.pdf', size: 100, state: 'failed' },
+          { id: 'd2', libraryId: 'lib-docs', relPath: 'gone.md', absPath: '/docs/gone.md', size: 10, state: 'missing' },
+        ],
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/documents/retry-failed') && method === 'POST') {
+      retryFailedCalls += 1;
+      return Response.json({ queued: 1 });
+    }
+    if (path.endsWith('/api/knowledge-library/clean-missing') && method === 'POST') {
+      cleanMissingCalls += 1;
+      return Response.json({ removed: 1 });
+    }
+    if (path.endsWith('/api/knowledge-library/wiki/pages')) {
+      if (wikiFails) return Response.json({ error: 'backend_unavailable' }, { status: 503 });
+      return Response.json({ enabled: true, pages: [{ slug: 'p1', title: 'Page 1', pageType: 'summary', content: 'Hello', updatedAt: '' }], total: 1 });
+    }
+    if (path.endsWith('/api/knowledge-library/wiki/folders')) {
+      return Response.json({ error: 'backend_unavailable' }, { status: 503 });
+    }
+    throw new Error(`Unexpected request: ${method} ${path}`);
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <RuntimeAPIContext.Provider value={createWebAPIs()}>
+        <I18nProvider><KnowledgeLibraryPanel visible /></I18nProvider>
+      </RuntimeAPIContext.Provider>,
+    ));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(host.textContent).toContain('model_sync_failed');
+    expect(host.textContent).toContain('此目录暂无可索引文档。');
+
+    const search = host.querySelector('input');
+    const setValue = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set;
+    if (!search || !setValue) throw new Error('Search input missing');
+    await act(async () => { setValue.call(search, 'draft'); search.dispatchEvent(new Event('input', { bubbles: true })); });
+    expect(host.textContent).toContain('DocsDir');
+    expect(host.textContent).not.toContain('加载中…');
+
+    const retryBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === '重试失败（1）');
+    const cleanBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === '清理缺失（1）');
+    expect(retryBtn).toBeDefined();
+    expect(cleanBtn).toBeDefined();
+    await act(async () => retryBtn?.click());
+    await act(async () => cleanBtn?.click());
+    expect(retryFailedCalls).toBe(1);
+    expect(cleanMissingCalls).toBe(1);
+
+    const wikiTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.includes('Wiki'));
+    await act(async () => wikiTab?.click());
+    await act(async () => { await Promise.resolve(); });
+    expect(host.textContent).toContain('Wiki 加载失败（backend_unavailable）');
+    expect(host.textContent).not.toContain('资料库还没有启用 Wiki。');
+
+    wikiFails = false;
+    const retryWiki = [...host.querySelectorAll('button')].find((b) => b.textContent === '重试');
+    expect(retryWiki).toBeDefined();
+    await act(async () => retryWiki?.click());
+    await act(async () => { await Promise.resolve(); });
+    expect(host.textContent).toContain('Page 1');
+  } finally {
+    await act(async () => root.unmount());
+    fetch.mockRestore();
+    useI18nStore.getState().setLocale(previousLocale);
+    await dom.happyDOM.close();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

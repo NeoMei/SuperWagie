@@ -59,6 +59,7 @@ export function createIngestQueue({
   onDocumentChange = () => {},
   fsPromises = fsp,
   concurrency = 2,
+  maxInFlight = Math.max(concurrency * 3, 6),
   now = () => Date.now(),
   maxParseMs = 15 * 60 * 1000,
   autoPollUploads = true,
@@ -101,6 +102,10 @@ export function createIngestQueue({
         await commit(documents, document);
         return 'requeued';
       }
+      const transient = ['timeout', 'unavailable', 'backend_error', 'unauthorized'].includes(error?.code);
+      if (transient && (!document.uploadedAt || now() - document.uploadedAt <= maxParseMs)) {
+        return 'parsing';
+      }
       await markFailed(documents, document, error);
       return 'failed';
     }
@@ -125,15 +130,28 @@ export function createIngestQueue({
       return 'failed';
     }
 
-    document.parseStatus = 'processing';
+    if (knowledge?.parse_status === 'cancelled' || knowledge?.parse_status === 'deleting') {
+      document.state = 'failed';
+      document.parseStatus = knowledge.parse_status;
+      document.lastError = { code: `parse_${knowledge.parse_status}` };
+      await commit(documents, document);
+      return 'failed';
+    }
+
+    const observedStatus = z.string().min(1).safeParse(knowledge?.parse_status);
+    const nextParseStatus = observedStatus.success ? observedStatus.data : 'processing';
     if (document.uploadedAt && now() - document.uploadedAt > maxParseMs) {
+      document.parseStatus = nextParseStatus;
       document.state = 'failed';
       document.lastError = { code: 'parse_timeout' };
       await commit(documents, document);
       return 'failed';
     }
 
-    await commit(documents, document);
+    if (document.parseStatus !== nextParseStatus) {
+      document.parseStatus = nextParseStatus;
+      await commit(documents, document);
+    }
     return 'parsing';
   };
 
@@ -149,6 +167,9 @@ export function createIngestQueue({
     if (!library) {
       await markFailed(documents, document, { code: 'library_missing', message: 'The library is no longer registered' });
       return 'failed';
+    }
+    if (library.enabled === false) {
+      return 'paused';
     }
 
     let sha256;
@@ -231,10 +252,22 @@ export function createIngestQueue({
   const runPass = async () => {
     const documents = await store.readDocuments();
     const libraries = (await getLibraries()) ?? [];
+    const byLibraryId = new Map(libraries.map((library) => [library.id, library]));
     const result = { registered: 0, completed: 0, failed: 0, skipped: 0 };
 
-    const registrable = Object.values(documents).filter((document) => document.state === 'queued');
     const polling = Object.values(documents).filter((document) => document.state === 'parsing');
+    for (const document of polling) {
+      const outcome = await poll(documents, document);
+      if (outcome === 'ready') result.completed += 1;
+      if (outcome === 'failed') result.failed += 1;
+      if (outcome === 'requeued') result.registered += 1;
+    }
+
+    const activeParsing = Object.values(documents).filter((document) => document.state === 'parsing').length;
+    const availableSlots = Math.max(0, maxInFlight - activeParsing);
+    const registrable = Object.values(documents)
+      .filter((document) => document.state === 'queued' && byLibraryId.get(document.libraryId)?.enabled !== false)
+      .slice(0, availableSlots);
 
     for (let index = 0; index < registrable.length; index += concurrency) {
       const batch = registrable.slice(index, index + concurrency);
@@ -245,13 +278,6 @@ export function createIngestQueue({
         if (outcome === 'ready') result.completed += 1;
         if (outcome === 'parsing' || outcome === 'unchanged') result.registered += 1;
       }
-    }
-
-    for (const document of polling) {
-      const outcome = await poll(documents, document);
-      if (outcome === 'ready') result.completed += 1;
-      if (outcome === 'failed') result.failed += 1;
-      if (outcome === 'requeued') result.registered += 1;
     }
 
     return result;

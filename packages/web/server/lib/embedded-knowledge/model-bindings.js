@@ -13,6 +13,9 @@ const modelSchema = z.looseObject({
   id: z.string(),
   name: z.string(),
   type: z.string(),
+  credentials: z.looseObject({
+    api_key: z.looseObject({ configured: z.boolean().optional() }).optional(),
+  }).optional(),
   parameters: z.looseObject({
     base_url: z.string().optional(),
     embedding_parameters: z.looseObject({ dimension: z.number().optional() }).optional(),
@@ -89,7 +92,11 @@ export function knowledgeModelParameters(purpose, binding, existing = {}) {
     }
   }
   if (purpose === 'embedding' && binding.parameters.dimensions !== undefined) {
-    parameters.embedding_parameters = { ...existing.embedding_parameters, dimension: binding.parameters.dimensions };
+    parameters.embedding_parameters = {
+      ...existing.embedding_parameters,
+      dimension: binding.parameters.dimensions,
+      supports_dimension_override: true,
+    };
   }
   if (purpose === 'embedding' && isAccountGateway && binding.model === 'text-embedding-v4') {
     const bound = existing.spec?.compat?.max_batch_size;
@@ -106,6 +113,7 @@ export function knowledgeModelParameters(purpose, binding, existing = {}) {
 export function createKnowledgeModelBindings({ createClient, getState, readDocuments, resolveModelBinding, resolveManagedBinding, resolveAccountKeyOcr }) {
   let appliedIdentity = null;
   let synchronizePromise = null;
+  let resetGeneration = 0;
 
   const materialize = async (binding) => {
     if (binding?.purpose === 'ocr' && binding.protocol === 'openai-compatible') {
@@ -150,7 +158,7 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
   const currentModel = ({ models, base }, purpose) => {
     const id = purpose === 'embedding' ? base.embedding_model_id : purpose === 'vision' ? base.vlm_config?.model_id : null;
     if (purpose === 'embedding') return models.find((model) => model.id === id) ?? null;
-    return models.find((model) => id ? model.id === id : model.type === TYPES[purpose]) ?? null;
+    return (id ? models.find((model) => model.id === id) : null) ?? models.find((model) => model.type === TYPES[purpose]) ?? null;
   };
 
   const validateEmbedding = async (binding, context) => {
@@ -194,10 +202,11 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
   };
 
   const synchronize = async () => {
+    const generation = resetGeneration;
     const bindings = await Promise.all(PURPOSES.map(async (purpose) => materialize(await resolveModelBinding(purpose, { supportedProtocols: knowledgeBindingProtocols(purpose, Boolean(resolveManagedBinding), Boolean(resolveAccountKeyOcr)) }))));
     const selected = bindings.filter(Boolean);
     if (selected.length === 0) return;
-    const identity = createHash('sha256').update(JSON.stringify(selected.map(({ purpose, protocol, baseUrl, model, apiKey, parameters }) => ({ purpose, protocol, baseUrl, model, apiKey, parameters })))).digest('hex');
+    const identity = createHash('sha256').update(JSON.stringify(selected.map(({ purpose, providerId, protocol, baseUrl, model, apiKey, parameters }) => ({ purpose, providerId, protocol, baseUrl, model, apiKey, parameters })))).digest('hex');
     if (identity === appliedIdentity) return;
     const context = await inspect();
     for (let index = 0; index < PURPOSES.length; index += 1) {
@@ -216,7 +225,9 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
           ...rule, file_types: rule.file_types.filter((type) => !OCR_TYPES.includes(type.toLowerCase())),
         })).filter((rule) => rule.file_types.length > 0);
         const config = { ...context.base.config, chunking_config: { ...chunking, parser_engine_rules: [{ file_types: OCR_TYPES, engine: 'paddleocr_vl_cloud' }, ...rules] } };
-        await context.client.updateKnowledgeBase(context.base.id, { name: context.base.name, config });
+        const patch = { name: context.base.name, config };
+        if (context.base.description !== undefined) patch.description = context.base.description;
+        await context.client.updateKnowledgeBase(context.base.id, patch);
         context.base.config = config;
         continue;
       }
@@ -266,7 +277,7 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
         }
       }
     }
-    appliedIdentity = identity;
+    if (generation === resetGeneration) appliedIdentity = identity;
   };
 
   const publicBaseUrl = (value) => {
@@ -294,7 +305,7 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
       const configuration = {
         purpose, modelId: model.id, model: model.name,
         baseUrl: publicBaseUrl(model.parameters?.base_url),
-        hasKey: Boolean(model.parameters?.api_key),
+        hasKey: Boolean(model.parameters?.api_key || model.credentials?.api_key?.configured),
       };
       if (purpose === 'embedding' && dimensions !== undefined) configuration.dimensions = dimensions;
       models.push(configuration);
@@ -318,5 +329,5 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
     return synchronizePromise;
   };
 
-  return { prepareModelBindingChange, syncModelBindings, readModelConfiguration, reset: () => { appliedIdentity = null; } };
+  return { prepareModelBindingChange, syncModelBindings, readModelConfiguration, reset: () => { resetGeneration += 1; appliedIdentity = null; } };
 }

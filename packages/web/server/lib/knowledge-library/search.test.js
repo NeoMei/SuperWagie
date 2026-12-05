@@ -226,4 +226,31 @@ describe('merged search', () => {
     const result = await search.search({ query: 'x', libraryId: 'l1' });
     expect(result.passages.map((entry) => entry.documentId)).toEqual(['d1']);
   });
+
+  it('excludes disabled libraries from both local lookup and semantic scope', async () => {
+    const calls = [];
+    const search = createSearch({
+      client: {
+        hybridSearch: async (input) => {
+          calls.push(input);
+          return [hit({ knowledge_id: 'k1' }), hit({ knowledge_id: 'k2' })];
+        },
+      },
+      store: {
+        ...createStore({
+          d1: document({ id: 'd1', libraryId: 'l1', knowledgeId: 'k1', relPath: '收益法-enabled.md' }),
+          d2: document({ id: 'd2', libraryId: 'l2', knowledgeId: 'k2', relPath: '收益法-disabled.md' }),
+        }),
+        readLibraries: async () => [
+          { id: 'l1', enabled: true },
+          { id: 'l2', enabled: false },
+        ],
+      },
+      getKnowledgeBaseId: () => 'kb1',
+    });
+    const result = await search.search({ query: '收益法' });
+    expect(calls[0].knowledgeIds).toEqual(['k1']);
+    expect(result.documents.map((entry) => entry.documentId)).toEqual(['d1']);
+    expect(result.passages.map((entry) => entry.documentId)).toEqual(['d1']);
+  });
 });

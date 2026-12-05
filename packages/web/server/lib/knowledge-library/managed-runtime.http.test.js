@@ -379,7 +379,7 @@ it('changed bytes require a fresh confirmation, preserve document identity and a
   const journal = await fs.readFile(path.join(f.dataDir, 'knowledge-managed-work', 'completion-journal-v1'), 'utf8'); expect(journal).toContain('index_revision\\\":2');
 });
 it('lost ingest response recovers without resending and cross-project reads fail before paid work', async () => {
-  const f = await setup(); f.loseReply(); expect((await f.importFile()).status).toBe(500); expect(f.sends).toHaveLength(1);
+  const f = await setup(); f.loseReply(); expect((await f.importFile()).status).toBe(503); expect(f.sends).toHaveLength(1);
   const recovered = await request(f.app).get('/api/knowledge-library/documents'); expect(recovered.body.documents[0].state).toBe('ready'); expect(f.sends).toHaveLength(1);
   const forged = await request(f.app).post('/api/knowledge-library/search').set('x-opencode-directory', '/injected').set('idempotency-key', 'forged').send({ query: 'needle' }); expect(forged.status).toBe(403); expect(f.sends).toHaveLength(1);
   f.changeActor({ billingAccountId: 'other', authSession: 'new' }); expect((await request(f.app).get('/api/knowledge-library/documents')).body.documents).toEqual([]);
@@ -389,7 +389,7 @@ it('a fresh UI intent recovers unresolved search across restart without dispatch
   const f = await setup(); expect((await f.importFile()).status).toBe(201);
   f.loseSearch(true);
   const search = (query, intent) => request(f.app).post('/api/knowledge-library/search').set('idempotency-key', intent).send({ query });
-  expect((await search('needle', 'first-ui-intent')).status).toBe(500);
+  expect((await search('needle', 'first-ui-intent')).status).toBe(503);
   expect(f.sends).toHaveLength(3); const preflights = f.preflights.length;
   await fs.writeFile(path.join(f.dataDir, 'embedded-knowledge', 'embedded-knowledge.db'), 'synthetic owned storage');
   await f.restart(); f.loseSearch(false);
@@ -446,7 +446,7 @@ it('rejects a rerank candidate changed from the literal worker chunk before rera
   expect(result.status).toBeGreaterThanOrEqual(400); expect(f.sends.map((send) => send.operation)).toEqual(['embedding', 'embedding']);
 });
 it('concurrent normal polling, content read and import recovery keep one monotone completion', async () => {
-  const f = await setup(); f.loseReply(); expect((await f.importFile()).status).toBe(500);
+  const f = await setup(); f.loseReply(); expect((await f.importFile()).status).toBe(503);
   const ledger = JSON.parse(await fs.readFile(path.join(f.dataDir, 'knowledge-library/documents.json'), 'utf8'));
   const id = Object.keys(ledger.documents)[0]; const reached = deferred(); const release = deferred(); let first = true;
   f.beforeStatus(async () => { if (first) { first = false; reached.resolve(); await release.promise; } });
