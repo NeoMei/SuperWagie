@@ -29,6 +29,10 @@ export const useActivityRowGlide = (
     const previousRef = React.useRef<{ anchor: Element; top: number; hiddenRows: number } | null>(null);
 
     React.useLayoutEffect(() => {
+        if (!active || prefersReducedMotion()) {
+            previousRef.current = null;
+            return;
+        }
         const rows = rowsRef.current;
         const anchor = rows?.lastElementChild;
         if (!rows || !anchor) {
@@ -39,7 +43,7 @@ export const useActivityRowGlide = (
         const top = anchor.getBoundingClientRect().top - rows.getBoundingClientRect().top;
         const previous = previousRef.current;
         previousRef.current = { anchor, top, hiddenRows };
-        if (!active || !previous || hiddenRows <= previous.hiddenRows || prefersReducedMotion()) return;
+        if (!previous || hiddenRows <= previous.hiddenRows) return;
         // The row the eye follows moved up: the anchor if it is still there,
         // else nothing reliable to measure against.
         if (!previous.anchor.isConnected) return;
