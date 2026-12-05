@@ -257,6 +257,27 @@ describe('ReasoningTimelineBlock', () => {
     // Stripping all 560,000 characters took seconds.
     expect(performance.now() - started).toBeLessThan(500);
   });
+
+  test('cuts Chinese reasoning summaries at a natural sentence boundary and caps visual width', () => {
+    const multiSentence = '先检查左侧栏的数据流和排序逻辑。接着补充对应的单元测试并验证桌面端表现。';
+    const sentenceMarkup = renderToStaticMarkup(
+      <TestProviders>
+        <ReasoningTimelineBlock text={multiSentence} blockId="reasoning-cjk-sentence" />
+      </TestProviders>,
+    );
+    const sentenceTitle = /title="([^"]*)"/.exec(sentenceMarkup)?.[1] ?? '';
+    expect(sentenceTitle).toBe('先检查左侧栏的数据流和排序逻辑。…');
+
+    const unpunctuated = '一二三四五六七八九十'.repeat(6);
+    const cappedMarkup = renderToStaticMarkup(
+      <TestProviders>
+        <ReasoningTimelineBlock text={unpunctuated} blockId="reasoning-cjk-cap" />
+      </TestProviders>,
+    );
+    const cappedTitle = /title="([^"]*)"/.exec(cappedMarkup)?.[1] ?? '';
+    expect(cappedTitle.endsWith('…')).toBe(true);
+    expect(cappedTitle.length).toBeLessThanOrEqual(41);
+  });
 });
 
 // Regression tests for issue #2020: a persisted reasoning part must not be

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 import {
@@ -94,6 +95,10 @@ export function TurnFold({ turn, hasLaterAssistant, expanded, finalMessageId, ke
     const fileLabel = summary && summary.files > 0
         ? t(summary.files === 1 ? 'chat.liveActivity.changedFile' : 'chat.liveActivity.changedFiles', { count: summary.files })
         : null;
+    const failedLabel = summary && summary.failed > 0
+        ? t(summary.failed === 1 ? 'chat.liveActivity.failedItem' : 'chat.liveActivity.failedItems', { count: summary.failed })
+        : null;
+    const hasPrimaryLabel = Boolean(fileLabel || failedLabel);
     const details = summary ? [
         summary.explored ? t('chat.liveActivity.explored') : null,
         summary.commands > 0 ? t(summary.commands === 1 ? 'chat.liveActivity.ranCommand' : 'chat.liveActivity.ranCommands', { count: summary.commands }) : null,
@@ -113,7 +118,22 @@ export function TurnFold({ turn, hasLaterAssistant, expanded, finalMessageId, ke
                     ) : null}
                 </span>
             ) : null}
-            {details ? <span className="hidden min-w-0 flex-1 truncate text-start typography-meta @min-[560px]:inline" title={details}>{fileLabel ? '· ' : ''}{details}</span> : null}
+            {failedLabel ? (
+                <span className="shrink-0 typography-meta text-[var(--status-error)]">
+                    {fileLabel ? '· ' : ''}{failedLabel}
+                </span>
+            ) : null}
+            {details ? (
+                <span
+                    className={cn(
+                        'min-w-0 flex-1 truncate text-start typography-meta',
+                        hasPrimaryLabel ? 'hidden @min-[560px]:inline' : 'inline',
+                    )}
+                    title={details}
+                >
+                    {hasPrimaryLabel ? '· ' : ''}{details}
+                </span>
+            ) : null}
             {!settled && hiddenRows > 0 ? (
                 <span className="shrink-0 typography-meta">{t('chat.liveActivity.moreRows', { count: hiddenRows })}</span>
             ) : null}

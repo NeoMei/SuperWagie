@@ -2,10 +2,12 @@ import React from 'react';
 import { useI18n } from '@/lib/i18n';
 import { appToolDisplayName } from '@/lib/toolHelpers';
 import type { ToolPart as ToolPartData } from '@/lib/opencode/model';
+import type { IconName } from '@/components/icon/icons';
 import {
     executeNamespace, isExecuteTool, isExplorationTool, isFileChangeTool, isNavigationTool,
     isShellTool, isSkillTool, isWebTool, normalizeToolName, shellCommandSummary,
 } from '@/lib/opencode/tools';
+import type { ActivityPhase } from '../../lib/turns/activityGroups';
 import { useUIStore } from '@/stores/useUIStore';
 import type { ToolPopupContent } from '../types';
 import { ReasoningTimelineBlock } from './ReasoningPart';
@@ -65,8 +67,21 @@ const describeActivity = (tools: readonly ToolPartData[], t: ReturnType<typeof u
     return labels.join(' · ');
 };
 
+const phaseIcon = (phase: ActivityPhase | undefined, tools: readonly ToolPartData[]): IconName => {
+    if (phase === 'edit') return 'file-edit';
+    if (phase === 'explore') return 'file-search';
+    if (phase === 'run') return 'terminal-box';
+    if (phase === 'other') return 'tools';
+    if (tools.length === 0 || tools.every((part) => isShellTool(part.tool))) return 'terminal-box';
+    if (tools.some((part) => isFileChangeTool(part.tool))) return 'file-edit';
+    if (tools.every((part) => isExplorationTool(part.tool) || isWebTool(part.tool))) return 'file-search';
+    if (tools.some((part) => isShellTool(part.tool))) return 'terminal-box';
+    return 'tools';
+};
+
 type CommandActivityGroupProps = {
     id: string;
+    phase?: ActivityPhase;
     parts: readonly ToolPartData[];
     isExpanded: boolean;
     onToggle: (id: string) => void;
@@ -93,7 +108,7 @@ const ToolActivity = ({ part, isMobile, alwaysShowActions, onShowPopup }: {
 
 /** Commands borrow the upstream thinking disclosure; their native state stays with each call. */
 export const CommandActivityGroup: React.FC<CommandActivityGroupProps> = ({
-    id, parts: tools, isExpanded, onToggle, isMobile, alwaysShowActions, onShowPopup, animateTailText,
+    id, phase, parts: tools, isExpanded, onToggle, isMobile, alwaysShowActions, onShowPopup, animateTailText,
 }) => {
     const { t } = useI18n();
     const expandWhileStreaming = useUIStore((state) => state.expandReasoningWhileStreaming);
@@ -147,7 +162,7 @@ export const CommandActivityGroup: React.FC<CommandActivityGroupProps> = ({
         keepContentMounted
         onExpandedChange={(expanded) => { if (expanded !== isExpanded) onToggle(id); }}
         presentation={{
-            kind: 'command', icon: 'terminal-box', fullTitle: activityLabel,
+            kind: 'command', icon: phaseIcon(phase, tools), fullTitle: activityLabel,
             title: failed ? <>{title} · <span className="text-[var(--status-error)]">{t('chat.toolPart.status.failed')}</span></> : title,
             completedSummary: mixed ? undefined : completedSummary,
             expandLabel: t(mixed ? 'chat.commandTrace.expandActivity' : 'chat.commandTrace.expandAria'),

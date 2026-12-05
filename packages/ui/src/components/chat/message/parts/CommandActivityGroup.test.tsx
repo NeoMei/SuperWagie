@@ -308,3 +308,21 @@ test('failed singleton output stays behind the fold and external reopen can be r
         expect(header('failure').getAttribute('aria-expanded')).toBe('true');
     });
 });
+
+test('uses phase-appropriate icons for exploration, file-edit, and command groups', async () => {
+    await withCommands(async ({ render, header }) => {
+        const iconHref = (id: string) => header(id).querySelector('svg use')?.getAttribute('href') ?? '';
+        const makePart = (id: string, tool: string): ToolPartData => ({
+            ...command(id, 'completed'), tool,
+            state: { status: 'completed', input: { filePath: '/synthetic/command-group/example.ts' }, output: 'ok', metadata: {}, time: { start: 1, end: 2 } },
+        });
+        await render([makePart('read-a', 'read'), makePart('grep-b', 'grep')]);
+        expect(iconHref('read-a')).toContain('file-search');
+
+        await render([makePart('read-c', 'read'), makePart('edit-d', 'edit')]);
+        expect(iconHref('read-c')).toContain('file-edit');
+
+        await render([command('run-e', 'completed'), command('run-f', 'completed')]);
+        expect(iconHref('run-e')).toContain('terminal-box');
+    });
+});

@@ -39,6 +39,7 @@ const metadataSchema = z.object({
     sessionID: optionalText,
     sessionId: optionalText,
     exit: z.number().optional().catch(undefined),
+    interrupted: z.boolean().optional().catch(undefined),
 });
 const inputSchema = z.object({
     path: optionalText,
@@ -65,6 +66,7 @@ export interface LiveActivitySummary {
     commands: number;
     researched: boolean;
     subagents: number;
+    failed: number;
 }
 
 function countPatch(patch: string | undefined): { additions: number; deletions: number } | undefined {
@@ -111,7 +113,7 @@ interface FileChangeRecord {
 export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): LiveActivitySummary {
     const summary: LiveActivitySummary = {
         files: 0, changedFiles: [], additions: 0, deletions: 0, hasCompleteDiff: true,
-        explored: false, commands: 0, researched: false, subagents: 0,
+        explored: false, commands: 0, researched: false, subagents: 0, failed: 0,
     };
     // Keyed by comparable absolute path; insertion order is first-touch order.
     const changedFiles = new Map<string, FileChangeRecord>();
@@ -144,6 +146,9 @@ export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): Li
             if (state.status !== 'completed' && state.status !== 'error') continue;
             const tool = part.tool;
             const metadata = metadataSchema.safeParse(state.metadata).data;
+            if (state.status === 'error' && !(isShellTool(tool) && metadata?.interrupted === true)) {
+                summary.failed++;
+            }
             if (isShellTool(tool) && (state.status === 'completed' || metadata?.exit !== undefined)) {
                 summary.commands++;
             }

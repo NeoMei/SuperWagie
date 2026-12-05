@@ -675,4 +675,44 @@ describe('live Activity with the real message body', () => {
         expect(container.textContent).toContain('file-4.ts');
         expect(container.querySelectorAll('button[aria-label^="Open src/file-"]')).toHaveLength(0);
     });
+
+    test('surfaces failed tool count in the settled fold header and keeps read-only details visible on narrow containers', async () => {
+        const failedTool: Part = {
+            type: 'tool', tool: 'shell', id: 'failed-cmd', callID: 'failed-cmd', sessionID: 'session', messageID: 'progress',
+            state: { status: 'error', input: { command: 'bun test' }, error: 'exit 1', metadata: { exit: 1 }, time: { start: 1, end: 2 } },
+        };
+        const recordWithFailure = turn([
+            assistant('progress', [readPart, failedTool], 'tool-calls'),
+            assistant('final', [text('answer', 'Recovered')], 'stop'),
+        ]);
+        await act(async () => root.render(<Harness record={recordWithFailure} />));
+        const foldHeader = container.querySelector<HTMLButtonElement>('[data-live-turn-activity] button');
+        expect(foldHeader?.textContent).toContain('1 failed');
+        const detailsWithPrimary = foldHeader?.querySelector<HTMLElement>('span[title]');
+        expect(detailsWithPrimary?.className).toContain('hidden');
+        expect(detailsWithPrimary?.className).toContain('@min-[560px]:inline');
+
+        const readOnlyRecord = turn([
+            assistant('progress', [readPart], 'tool-calls'),
+            assistant('final', [text('answer', 'Summary')], 'stop'),
+        ]);
+        await act(async () => root.render(<Harness record={readOnlyRecord} />));
+        const readOnlyHeader = container.querySelector<HTMLButtonElement>('[data-live-turn-activity] button');
+        expect(readOnlyHeader?.textContent).not.toContain('failed');
+        const readOnlyDetails = readOnlyHeader?.querySelector<HTMLElement>('span[title]');
+        expect(readOnlyDetails?.textContent).toContain('Explored codebase');
+        expect(readOnlyDetails?.className).not.toContain('hidden');
+
+        const stoppedTool: Part = {
+            type: 'tool', tool: 'shell', id: 'stopped-cmd', callID: 'stopped-cmd', sessionID: 'session', messageID: 'progress',
+            state: { status: 'error', input: { command: 'bun test' }, error: 'Stopped by user', metadata: { interrupted: true }, time: { start: 1, end: 2 } },
+        };
+        const recordWithStoppedShell = turn([
+            assistant('progress', [readPart, stoppedTool], 'tool-calls'),
+            assistant('final', [text('answer', 'Stopped cleanly')], 'stop'),
+        ]);
+        await act(async () => root.render(<Harness record={recordWithStoppedShell} />));
+        const stoppedHeader = container.querySelector<HTMLButtonElement>('[data-live-turn-activity] button');
+        expect(stoppedHeader?.textContent).not.toContain('failed');
+    });
 });
