@@ -47,6 +47,10 @@ const createRuntime = (overrides = {}) => {
       calls.push(['setWikiEnabled', enabled]);
       return { supported: true, enabled, synthesisModelConfigured: true };
     },
+    backfillWiki: async (options) => {
+      calls.push(['backfillWiki', options]);
+      return { queued: 3 };
+    },
     retryFailed: async () => {
       calls.push(['retryFailed']);
       return { queued: 2 };
@@ -207,6 +211,17 @@ describe('knowledge library routes', () => {
     const response = await request(appWith(runtime)).patch('/api/knowledge-library/wiki').send({ enabled: true }).expect(200);
     expect(response.body).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
     expect(runtime.calls).toContainEqual(['setWikiEnabled', true]);
+  });
+
+  it('queues on-demand wiki backfill for all documents or a single library', async () => {
+    const runtime = createRuntime();
+    await request(appWith(runtime)).post('/api/knowledge-library/wiki/backfill').send({}).expect(200, { queued: 3 });
+    await request(appWith(runtime)).post('/api/knowledge-library/wiki/backfill').send({ libraryId: 'l1' }).expect(200, { queued: 3 });
+    expect(runtime.calls).toContainEqual(['backfillWiki', {}]);
+    expect(runtime.calls).toContainEqual(['backfillWiki', { libraryId: 'l1' }]);
+
+    const disabled = createRuntime({ backfillWiki: async () => ({ error: 'wiki_disabled' }) });
+    await request(appWith(disabled)).post('/api/knowledge-library/wiki/backfill').send({}).expect(409, { error: 'wiki_disabled' });
   });
 
   it('maps a document without an index to 409', async () => {

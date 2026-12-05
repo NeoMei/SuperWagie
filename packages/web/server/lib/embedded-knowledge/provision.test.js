@@ -188,6 +188,7 @@ describe('provisioning', () => {
       base_url: 'https://api.deepseek.com/v1',
       api_key: 'sk-deepseek',
       provider: 'deepseek',
+      extra_config: { thinking_control: 'none' },
     });
 
     const kbCall = calls.find((call) => call.url === '/api/v1/knowledge-bases/kb-1' && call.method === 'PUT');

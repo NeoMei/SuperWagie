@@ -286,3 +286,116 @@ test('gates folders and scanning behind the in-panel enable switch until turned 
     }
   }
 });
+
+test('offers confirmed on-demand Wiki backfill from empty Wiki and Graph tabs', async () => {
+  const dom = new Window({ url: 'http://library-backfill.test' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [name, value] of Object.entries({
+    window: dom, document: dom.document, navigator: dom.navigator, location: dom.location,
+    localStorage: dom.localStorage, Element: dom.Element, HTMLElement: dom.HTMLElement,
+    HTMLInputElement: dom.HTMLInputElement, Node: dom.Node, Event: dom.Event, KeyboardEvent: dom.KeyboardEvent,
+    MutationObserver: dom.MutationObserver, getComputedStyle: dom.getComputedStyle.bind(dom),
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+
+  const { createRoot } = await import('react-dom/client');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
+  const { KnowledgeLibraryPanel } = await import('./KnowledgeLibraryPanel');
+  const previousLocale = useI18nStore.getState().locale;
+  useI18nStore.getState().setLocale('zh-CN');
+
+  const backfills: Array<{ libraryId?: string }> = [];
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : String(input), dom.location.href).pathname;
+    const method = input instanceof Request ? input.method : (init?.method ?? 'GET');
+    if (path.endsWith('/api/knowledge-library/status')) {
+      return Response.json({
+        supported: true, enabled: true, provisioned: true, keyConnected: true,
+        backend: { state: 'running', port: 8877 },
+        wiki: { supported: true, enabled: true, synthesisModelConfigured: true },
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/libraries')) {
+      return Response.json({
+        libraries: [
+          { id: 'lib-docs', root: '/docs', name: 'Documents', slug: 'docs' },
+          { id: 'lib-obs', root: '/obs', name: 'Obsidian', slug: 'obs' },
+        ],
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/documents')) {
+      return Response.json({
+        total: 2,
+        documents: [
+          { id: 'd1', libraryId: 'lib-docs', relPath: 'a.md', absPath: '/docs/a.md', size: 12, state: 'ready' },
+          { id: 'd2', libraryId: 'lib-obs', relPath: 'b.md', absPath: '/obs/b.md', size: 12, state: 'ready' },
+        ],
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/wiki/pages')) return Response.json({ enabled: true, pages: [], total: 0 });
+    if (path.endsWith('/api/knowledge-library/wiki/folders')) return Response.json({ enabled: true, folders: [] });
+    if (path.endsWith('/api/knowledge-library/wiki/graph')) return Response.json({ enabled: true, nodes: [], edges: [] });
+    if (path.endsWith('/api/knowledge-library/wiki/backfill') && method === 'POST') {
+      backfills.push(JSON.parse(String(init?.body ?? '{}')));
+      return Response.json({ queued: 1 });
+    }
+    throw new Error(`Unexpected request: ${method} ${path}`);
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <RuntimeAPIContext.Provider value={createWebAPIs()}>
+        <I18nProvider><KnowledgeLibraryPanel visible /></I18nProvider>
+      </RuntimeAPIContext.Provider>,
+    ));
+    await act(async () => { await Promise.resolve(); });
+
+    const wikiTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((button) => button.textContent?.includes('Wiki'));
+    await act(async () => wikiTab?.click());
+    await act(async () => { await Promise.resolve(); });
+
+    expect(host.textContent).toContain('为已有文档生成 Wiki（2）');
+    const folderButton = [...host.querySelectorAll('button')].find((button) => button.textContent === '仅 Documents（1）');
+    expect(folderButton).toBeDefined();
+    await act(async () => folderButton?.click());
+    expect(backfills).toEqual([]);
+
+    const dialog = document.querySelector('[role=dialog]');
+    expect(dialog?.textContent).toContain('Documents');
+    const confirmButton = [...(dialog?.querySelectorAll('button') ?? [])].find((button) => button.textContent === '开始生成');
+    expect(confirmButton).toBeDefined();
+    await act(async () => confirmButton?.click());
+    await act(async () => { await Promise.resolve(); });
+    expect(backfills).toEqual([{ libraryId: 'lib-docs' }]);
+
+    const graphTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((button) => button.textContent?.includes('图谱'));
+    await act(async () => graphTab?.click());
+    await act(async () => { await Promise.resolve(); });
+    const allButton = [...host.querySelectorAll('button')].find((button) => button.textContent === '为已有文档生成 Wiki（2）');
+    expect(allButton).toBeDefined();
+    await act(async () => allButton?.click());
+    const graphDialog = document.querySelector('[role=dialog]');
+    const confirmAll = [...(graphDialog?.querySelectorAll('button') ?? [])].find((button) => button.textContent === '开始生成');
+    await act(async () => confirmAll?.click());
+    await act(async () => { await Promise.resolve(); });
+    expect(backfills).toEqual([{ libraryId: 'lib-docs' }, {}]);
+  } finally {
+    await act(async () => root.unmount());
+    fetch.mockRestore();
+    useI18nStore.getState().setLocale(previousLocale);
+    await dom.happyDOM.close();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

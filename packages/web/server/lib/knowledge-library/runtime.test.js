@@ -150,6 +150,7 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
   let baseCreated = provisioned;
   const spawns = [];
   const updates = [];
+  const reparses = [];
   const parser = {};
   let child = null;
   let kills = 0;
@@ -219,6 +220,15 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
     }
     if (route === '/api/v1/tenants/5/api-keys') return json({ data: { id: 'key1', token: 'fixture-runtime-token' } });
     if (route === '/api/v1/knowledge-bases/kb1/knowledge') return json({ data: [], total: 0 });
+    const reparseMatch = /^\/api\/v1\/knowledge\/([^/]+)\/reparse$/.exec(route);
+    if (reparseMatch && options.method === 'POST') {
+      reparses.push(decodeURIComponent(reparseMatch[1]));
+      return json({ success: true });
+    }
+    const knowledgeMatch = /^\/api\/v1\/knowledge\/([^/]+)$/.exec(route);
+    if (knowledgeMatch && (options.method ?? 'GET') === 'GET') {
+      return json({ data: { id: decodeURIComponent(knowledgeMatch[1]), parse_status: 'completed', pending_subtasks_count: 0 } });
+    }
     if (route === '/api/v1/knowledge-bases/kb1/hybrid-search') {
       searchEntered?.();
       if (searchBarrier) await searchBarrier;
@@ -274,7 +284,7 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
     return modelConfiguration.saveBinding(purpose, { revision: configuration.revision, binding: { connectionId: connection.id, model, parameters: {} } });
   };
   return {
-    runtime, modelConfiguration, enterpriseEnv, models, spawns, updates, store, dictionaryPath, parser, settings,
+    runtime, modelConfiguration, enterpriseEnv, models, spawns, updates, reparses, store, dictionaryPath, parser, settings,
     settingsReads: () => settingsReads,
     connectOcr: () => connectPurpose('ocr', 'https://llmrouter.quukk.com/v1', 'fixture-account-key', 'PaddleOCR-VL-1.6'),
     connectVision: (baseUrl = 'https://api.deepseek.com/v1', apiKey = 'fixture-vision-key') => connectPurpose('vision', baseUrl, apiKey, 'deepseek-flash'),
@@ -875,6 +885,43 @@ describe('wiki enablement defaults and toggle', () => {
     const enabled = await f.runtime.setWikiEnabled(true);
     expect(enabled).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
     expect((await f.runtime.getStatus()).wiki).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
+  });
+
+  it('reparses unchanged documents on demand via backfillWiki (all or single library) and rebuild', async () => {
+    const f = await setupConfiguredBackend({ provisioned: true });
+    const rootA = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-a-'));
+    const rootB = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-b-'));
+    cleanups.push(() => fs.rm(rootA, { recursive: true, force: true }));
+    cleanups.push(() => fs.rm(rootB, { recursive: true, force: true }));
+    const fileA = path.join(rootA, 'a.md');
+    const fileB = path.join(rootB, 'b.md');
+    await fs.writeFile(fileA, 'alpha');
+    await fs.writeFile(fileB, 'beta');
+    const statA = await fs.stat(fileA);
+    const statB = await fs.stat(fileB);
+    await f.store.writeLibraries([
+      { id: 'lib-a', root: rootA, name: 'A', slug: 'a', enabled: true },
+      { id: 'lib-b', root: rootB, name: 'B', slug: 'b', enabled: true },
+    ]);
+    const sha = (text) => createHash('sha256').update(text).digest('hex');
+    await f.store.writeDocuments({
+      'doc-a': { id: 'doc-a', libraryId: 'lib-a', relPath: 'a.md', absPath: fileA, size: statA.size, mtimeMs: statA.mtimeMs, state: 'ready', knowledgeId: 'k-a', sha256: sha('alpha') },
+      'doc-b': { id: 'doc-b', libraryId: 'lib-b', relPath: 'b.md', absPath: fileB, size: statB.size, mtimeMs: statB.mtimeMs, state: 'ready', knowledgeId: 'k-b', sha256: sha('beta') },
+    });
+    await f.runtime.start();
+
+    await f.runtime.setWikiEnabled(false);
+    await expect(f.runtime.backfillWiki()).resolves.toEqual({ error: 'wiki_disabled' });
+
+    await f.runtime.setWikiEnabled(true);
+    await expect(f.runtime.backfillWiki({ libraryId: 'lib-a' })).resolves.toEqual({ queued: 1 });
+    await vi.waitFor(() => expect(f.reparses).toEqual(['k-a']));
+
+    await expect(f.runtime.backfillWiki()).resolves.toEqual({ queued: 2 });
+    await vi.waitFor(() => expect(f.reparses).toEqual(['k-a', 'k-a', 'k-b']));
+
+    await expect(f.runtime.rebuild()).resolves.toEqual({ ok: true });
+    await vi.waitFor(() => expect(f.reparses).toEqual(['k-a', 'k-a', 'k-b', 'k-a', 'k-b']));
   });
 
   it('defaults fresh installations to disabled and tracks keyConnected from embedding bindings while keeping existing library users enabled', async () => {

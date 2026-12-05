@@ -251,7 +251,7 @@ export async function provisionKnowledgeBackend({
           api_key: deepSeekApiKey,
           provider: 'deepseek',
           supports_vision: true,
-          extra_config: { thinking_control: 'off' },
+          extra_config: { thinking_control: 'none' },
         },
       })
     : dashscopeKey
@@ -264,7 +264,7 @@ export async function provisionKnowledgeBackend({
           api_key: dashscopeKey,
           provider: 'aliyun',
           supports_vision: true,
-          extra_config: { thinking_control: 'off' },
+          extra_config: { thinking_control: 'none' },
         },
       })
     : local.vision
@@ -277,7 +277,7 @@ export async function provisionKnowledgeBackend({
           type: VISION_MODEL.type,
           parameters: {
             ...local.vision.parameters,
-            extra_config: { ...(local.vision.parameters.extra_config ?? {}), thinking_control: 'off' },
+            extra_config: { ...(local.vision.parameters.extra_config ?? {}), thinking_control: 'none' },
           },
         })
       : null;

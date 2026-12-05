@@ -446,5 +446,17 @@ export const setKnowledgeLibraryWikiEnabled = async (enabled: boolean): Promise<
   return parsed.data;
 };
 
+export const backfillKnowledgeLibraryWiki = async (libraryId?: string): Promise<{ queued: number }> => {
+  const response = await runtimeFetch('/api/knowledge-library/wiki/backfill', {
+    method: 'POST',
+    headers: { ...scopeHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(libraryId ? { libraryId } : {}),
+  });
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const parsed = z.object({ queued: z.number().int().nonnegative() }).safeParse(await response.json());
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  return parsed.data;
+};
+
 export const readKnowledgeWikiGraph = (signal?: AbortSignal): Promise<KnowledgeLibraryWikiGraph> =>
   getJson('/api/knowledge-library/wiki/graph', wikiGraphSchema, signal);

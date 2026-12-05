@@ -1463,6 +1463,37 @@ export function createKnowledgeLibraryRuntime({
     return wikiState;
   };
 
+  const backfillWiki = ({ libraryId } = {}) => consumeBackend(async () => {
+    const targetLibraryId = z.string().trim().min(1).optional().parse(libraryId);
+    if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not support Wiki');
+    if (!provisioned()) throw new ProvisionError('not_provisioned', 'The knowledge backend is not provisioned');
+    if (!client || supervisor?.getState() !== 'running') return { error: 'backend_unavailable' };
+    await assertUnmanagedModels();
+    await syncConfiguredModels();
+    const currentWiki = await readNativeWikiState();
+    if (currentWiki?.enabled === false) return { error: 'wiki_disabled' };
+    const documents = await store.readDocuments();
+    let queued = 0;
+    for (const document of Object.values(documents)) {
+      if (isManaged(document) || document.managedBilling) continue;
+      if (targetLibraryId && document.libraryId !== targetLibraryId) continue;
+      if (document.state === 'ready' || document.state === 'failed') {
+        document.sha256 = null;
+        document.parseStatus = undefined;
+        document.lastError = undefined;
+        document.attempts = 0;
+        document.state = 'queued';
+        queued += 1;
+      }
+    }
+    if (queued > 0) {
+      await store.writeDocuments(documents);
+      startIngestLoop();
+      notify({ type: 'documents' });
+    }
+    return { queued };
+  });
+
   const setWikiEnabled = (nextEnabled) => consumeBackend(async () => {
     const target = z.boolean().parse(nextEnabled);
     if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not support Wiki');
@@ -1838,7 +1869,13 @@ export function createKnowledgeLibraryRuntime({
     const documents = await store.readDocuments();
     for (const document of Object.values(documents)) {
       if (isManaged(document) || document.managedBilling) continue;
-      if (document.state === 'ready' || document.state === 'failed') document.state = 'queued';
+      if (document.state === 'ready' || document.state === 'failed') {
+        document.sha256 = null;
+        document.parseStatus = undefined;
+        document.lastError = undefined;
+        document.attempts = 0;
+        document.state = 'queued';
+      }
     }
     await store.writeDocuments(documents);
     await rescan();
@@ -1973,6 +2010,7 @@ export function createKnowledgeLibraryRuntime({
     readWikiPage,
     readWikiGraph,
     setWikiEnabled,
+    backfillWiki,
     cleanMissing: () => consumeBackend(cleanMissing),
     readContent: (id, options) => consumeBackend(() => readContent(id, options)),
     findDocument: (input) => consumeBackend(() => findDocument(input)),

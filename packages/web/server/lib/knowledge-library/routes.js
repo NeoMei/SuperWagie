@@ -20,6 +20,7 @@ const productOcrCommand = z.discriminatedUnion('action', [
   z.object({ action: z.literal('resume') }).strict(),
 ]);
 const updateLibrarySchema = z.object({ enabled: z.boolean() });
+const backfillWikiSchema = z.object({ libraryId: z.string().trim().min(1).optional() }).optional();
 const searchSchema = z.object({
   query: z.string().trim().min(1),
   libraryId: z.string().trim().min(1).optional(),
@@ -35,6 +36,7 @@ const STATUS_BY_ERROR = {
   path_not_directory: 400,
   path_unreadable: 400,
   not_indexed: 409,
+  wiki_disabled: 409,
   not_provisioned: 503,
   backend_unavailable: 503,
 };
@@ -243,6 +245,14 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
     const parsed = updateLibrarySchema.safeParse(req.body);
     if (!parsed.success) return sendError(res, 'enabled_required');
     const result = await runtime.setWikiEnabled(parsed.data.enabled);
+    if (result?.error) return sendError(res, result.error);
+    res.json(result);
+  }));
+
+  app.post('/api/knowledge-library/wiki/backfill', json, guarded(async (req, res) => {
+    const parsed = backfillWikiSchema.safeParse(req.body);
+    if (!parsed.success) return sendError(res, 'invalid_request');
+    const result = await runtime.backfillWiki(parsed.data ?? {});
     if (result?.error) return sendError(res, result.error);
     res.json(result);
   }));

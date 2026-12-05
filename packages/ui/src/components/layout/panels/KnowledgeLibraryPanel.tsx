@@ -14,6 +14,7 @@ import { isDesktopLocalOriginActive, openDesktopPath, requestDirectoryAccess } f
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import {
   addKnowledgeLibrary,
+  backfillKnowledgeLibraryWiki,
   KnowledgeLibraryError,
   listKnowledgeDocuments,
   listKnowledgeImages,
@@ -446,6 +447,35 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
     return map;
   }, [documents]);
 
+  const backfillLibraries = React.useMemo(() => libraries
+    .map((library) => ({
+      id: library.id,
+      name: library.name,
+      count: (byLibrary.get(library.id) ?? []).filter((doc) => doc.state === 'ready' || doc.state === 'failed').length,
+    }))
+    .filter((entry) => entry.count > 0), [byLibrary, libraries]);
+
+  const backfillCandidateCount = React.useMemo(
+    () => documents.filter((document) => document.state === 'ready' || document.state === 'failed').length,
+    [documents],
+  );
+
+  const backfillWiki = React.useCallback(async (target?: { id: string; name: string; count: number }) => {
+    const count = target ? target.count : backfillCandidateCount;
+    if (count <= 0) return;
+    const accepted = await confirm({
+      title: t('knowledgeLibrary.panel.wiki.backfillConfirm.title'),
+      message: target
+        ? t('knowledgeLibrary.panel.wiki.backfillConfirm.folderBody', { name: target.name, count })
+        : t('knowledgeLibrary.panel.wiki.backfillConfirm.body', { count }),
+      action: t('knowledgeLibrary.panel.wiki.backfillConfirm.confirm'),
+    });
+    if (!accepted) return;
+    await run(async () => {
+      await backfillKnowledgeLibraryWiki(target?.id);
+    });
+  }, [backfillCandidateCount, confirm, run, t]);
+
   const supported = status?.supported !== false;
   const keyConnected = status === null ? true : (status.keyConnected ?? status.provisioned);
   const libraryEnabled = pendingEnabled ?? (status?.enabled === true);
@@ -781,6 +811,13 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
           onFocusConsumed={consumeWikiFocus}
           canEnable={Boolean(status?.enabled && status?.provisioned && status?.backend.state === 'running' && status?.wiki?.supported !== false)}
           onEnabled={() => void refresh()}
+          canBackfill={Boolean(canManageLibraries && status?.wiki?.supported !== false && backfillCandidateCount > 0)}
+          backfillCount={backfillCandidateCount}
+          backfillLibraries={backfillLibraries}
+          backfillBusy={busy}
+          indexing={indexing}
+          readyCount={readyCount}
+          onBackfill={backfillWiki}
         />
       ) : (
         <GraphView
@@ -788,6 +825,13 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
           onOpenPage={openWikiPage}
           canEnable={Boolean(status?.enabled && status?.provisioned && status?.backend.state === 'running' && status?.wiki?.supported !== false)}
           onEnabled={() => void refresh()}
+          canBackfill={Boolean(canManageLibraries && status?.wiki?.supported !== false && backfillCandidateCount > 0)}
+          backfillCount={backfillCandidateCount}
+          backfillLibraries={backfillLibraries}
+          backfillBusy={busy}
+          indexing={indexing}
+          readyCount={readyCount}
+          onBackfill={backfillWiki}
         />
       )}
     </div>
@@ -1076,18 +1120,77 @@ const WikiMarkdown: React.FC<{ content: string }> = ({ content }) => {
   );
 };
 
+type BackfillLibraryOption = { id: string; name: string; count: number };
+
+const WikiBackfillPrompt: React.FC<{
+  emptyMessage: string;
+  canBackfill: boolean;
+  backfillCount: number;
+  backfillLibraries: readonly BackfillLibraryOption[];
+  backfillBusy: boolean;
+  indexing: boolean;
+  onBackfill?: (target?: BackfillLibraryOption) => Promise<void>;
+}> = ({ emptyMessage, canBackfill, backfillCount, backfillLibraries, backfillBusy, indexing, onBackfill }) => {
+  const { t } = useI18n();
+  return (
+    <div className="space-y-2 px-2 py-2">
+      <p className="typography-meta text-muted-foreground">{emptyMessage}</p>
+      {indexing ? (
+        <p className="typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.wiki.backfillIndexing')}</p>
+      ) : canBackfill && backfillCount > 0 && onBackfill ? (
+        <>
+          <p className="typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.wiki.backfillHint')}</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button type="button" variant="outline" size="xs" disabled={backfillBusy} onClick={() => void onBackfill()}>
+              {t('knowledgeLibrary.panel.wiki.backfillAction', { count: backfillCount })}
+            </Button>
+            {backfillLibraries.length > 1
+              ? backfillLibraries.map((entry) => (
+                  <Button
+                    key={entry.id}
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={backfillBusy}
+                    onClick={() => void onBackfill(entry)}
+                  >
+                    {t('knowledgeLibrary.panel.wiki.backfillFolderAction', { name: entry.name, count: entry.count })}
+                  </Button>
+                ))
+              : null}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+};
+
 const WikiView: React.FC<{
   active: boolean;
   focusSlug?: string | null;
   onFocusConsumed?: () => void;
   canEnable?: boolean;
   onEnabled?: () => void;
+  canBackfill?: boolean;
+  backfillCount?: number;
+  backfillLibraries?: readonly BackfillLibraryOption[];
+  backfillBusy?: boolean;
+  indexing?: boolean;
+  readyCount?: number;
+  onBackfill?: (target?: BackfillLibraryOption) => Promise<void>;
 }> = ({
   active,
   focusSlug,
   onFocusConsumed,
   canEnable = false,
   onEnabled,
+  canBackfill = false,
+  backfillCount = 0,
+  backfillLibraries = [],
+  backfillBusy = false,
+  indexing = false,
+  readyCount = 0,
+  onBackfill,
 }) => {
   const { t } = useI18n();
   const [wiki, setWiki] = React.useState<KnowledgeLibraryWikiPages | null>(null);
@@ -1098,6 +1201,14 @@ const WikiView: React.FC<{
   const [reloadNonce, setReloadNonce] = React.useState(0);
   const [enabling, setEnabling] = React.useState(false);
   const [enableError, setEnableError] = React.useState<string | null>(null);
+  const previousReadyCount = React.useRef(readyCount);
+
+  React.useEffect(() => {
+    if (active && readyCount > previousReadyCount.current) {
+      setReloadNonce((n) => n + 1);
+    }
+    previousReadyCount.current = readyCount;
+  }, [active, readyCount]);
 
   React.useEffect(() => {
     if (!active) return;
@@ -1160,7 +1271,17 @@ const WikiView: React.FC<{
     );
   }
   if (wiki.pages.length === 0) {
-    return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.wiki.empty')}</p>;
+    return (
+      <WikiBackfillPrompt
+        emptyMessage={t('knowledgeLibrary.panel.wiki.empty')}
+        canBackfill={canBackfill}
+        backfillCount={backfillCount}
+        backfillLibraries={backfillLibraries}
+        backfillBusy={backfillBusy}
+        indexing={indexing}
+        onBackfill={onBackfill}
+      />
+    );
   }
 
   const page = selected ? wiki.pages.find((entry) => entry.slug === selected) : null;
@@ -1755,13 +1876,40 @@ const GraphView: React.FC<{
   onOpenPage?: (slug: string) => void;
   canEnable?: boolean;
   onEnabled?: () => void;
-}> = ({ active, onOpenPage, canEnable = false, onEnabled }) => {
+  canBackfill?: boolean;
+  backfillCount?: number;
+  backfillLibraries?: readonly BackfillLibraryOption[];
+  backfillBusy?: boolean;
+  indexing?: boolean;
+  readyCount?: number;
+  onBackfill?: (target?: BackfillLibraryOption) => Promise<void>;
+}> = ({
+  active,
+  onOpenPage,
+  canEnable = false,
+  onEnabled,
+  canBackfill = false,
+  backfillCount = 0,
+  backfillLibraries = [],
+  backfillBusy = false,
+  indexing = false,
+  readyCount = 0,
+  onBackfill,
+}) => {
   const { t } = useI18n();
   const [graph, setGraph] = React.useState<KnowledgeLibraryWikiGraph | null>(null);
   const [expanded, setExpanded] = React.useState(false);
   const [reloadNonce, setReloadNonce] = React.useState(0);
   const [enabling, setEnabling] = React.useState(false);
   const [enableError, setEnableError] = React.useState<string | null>(null);
+  const previousReadyCount = React.useRef(readyCount);
+
+  React.useEffect(() => {
+    if (active && readyCount > previousReadyCount.current) {
+      setReloadNonce((n) => n + 1);
+    }
+    previousReadyCount.current = readyCount;
+  }, [active, readyCount]);
 
   React.useEffect(() => {
     if (!active) return;
@@ -1814,7 +1962,17 @@ const GraphView: React.FC<{
     );
   }
   if (graph.nodes.length === 0) {
-    return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.graph.empty')}</p>;
+    return (
+      <WikiBackfillPrompt
+        emptyMessage={t('knowledgeLibrary.panel.graph.empty')}
+        canBackfill={canBackfill}
+        backfillCount={backfillCount}
+        backfillLibraries={backfillLibraries}
+        backfillBusy={backfillBusy}
+        indexing={indexing}
+        onBackfill={onBackfill}
+      />
+    );
   }
 
   return (

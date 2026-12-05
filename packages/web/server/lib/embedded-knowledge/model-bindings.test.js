@@ -303,4 +303,29 @@ describe('account text-embedding-v4 batch compatibility', () => {
     expect(knowledgeModelParameters('embedding', { ...binding, providerId: 'custom' }).spec).toBeUndefined();
     expect(knowledgeModelParameters('embedding', { ...binding, model: 'other' }).spec).toBeUndefined();
   });
+
+  it('uses generic provider with thinking_control none for account-gateway vision models and repairs legacy off values', () => {
+    const binding = {
+      providerId: 'superwagie',
+      protocol: 'openai-compatible',
+      model: 'qwen3-vl-plus',
+      baseUrl: 'https://llmrouter.quukk.com/v1',
+      apiKey: 'key',
+      parameters: {},
+    };
+    expect(knowledgeModelParameters('vision', binding, {
+      provider: 'openai',
+      extra_config: { thinking_control: 'off', custom: 'kept' },
+    })).toMatchObject({
+      provider: 'generic',
+      supports_vision: true,
+      extra_config: { thinking_control: 'none', custom: 'kept' },
+    });
+    expect(knowledgeModelParameters('vision', { ...binding, providerId: 'custom' }, {
+      extra_config: { thinking_control: 'off' },
+    })).toMatchObject({
+      provider: 'openai',
+      extra_config: { thinking_control: 'none' },
+    });
+  });
 });
