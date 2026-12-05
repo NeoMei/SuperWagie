@@ -1623,6 +1623,7 @@ const AssistantMessageBody = React.memo(({
                     <FadeInOnReveal key={`tool-${part.id}`}>
                         <CommandActivityGroup
                             id={part.id}
+                            phase={activityGroup?.phase}
                             parts={groupedParts}
                             isExpanded={expandedTools.has(part.id)}
                             onToggle={onToggleTool}

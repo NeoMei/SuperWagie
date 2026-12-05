@@ -17,6 +17,7 @@ import { commitStreamedText } from '../../lib/streamTextCommit';
 import type { StreamPhase } from '../types';
 import { useReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
+import { charVisualUnits, textVisualUnits } from '@/components/chat/lib/textVisualWidth';
 
 const TOOL_ROW_TEXT_CLASS = '!text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
 // A row's name is its label: muted, regular weight, icon included. Thinking
@@ -41,8 +42,11 @@ const cleanReasoningText = (text: string, isStreaming: boolean): string => {
         .trim();
 };
 
-const SUMMARY_MAX_CHARS = 80;
+const SUMMARY_MAX_UNITS = 80;
+const SUMMARY_MIN_SENTENCE_UNITS = 12;
 const SUMMARY_SOURCE_CHARS = 4000;
+const CJK_SENTENCE_ENDERS = new Set(['。', '！', '？', '；']);
+const CJK_CLAUSE_BREAKS = new Set(['。', '！', '？', '；', '，', '、']);
 const EXPANDED_CONTENT_UNMOUNT_DELAY_MS = 200;
 const EXPANDED_CONTENT_TRANSITION = { duration: 0.2, ease: 'easeOut' as const };
 
@@ -81,17 +85,56 @@ const getReasoningSummary = (text: string): string => {
     // a long trace full of them took hundreds of milliseconds.
     const cutShort = text.length > SUMMARY_SOURCE_CHARS;
     const source = cutShort ? text.slice(0, SUMMARY_SOURCE_CHARS) : text;
-    // Strip markdown, then collapse all whitespace runs into single spaces.
-    const flat = stripMarkdown(source).replace(/\s+/g, ' ').trim();
+    // Strip markdown while preserving line breaks so the preview stops cleanly
+    // at the first paragraph or CJK sentence instead of cutting mid-phrase.
+    const lines = stripMarkdown(source)
+        .split(/\r?\n/)
+        .map((line) => line.replace(/[^\S\r\n]+/g, ' ').trim())
+        .filter(Boolean);
+    const firstLine = lines[0] ?? '';
+    if (!firstLine) {
+        return '';
+    }
+    const hasMoreLines = lines.length > 1;
 
-    if (flat.length <= SUMMARY_MAX_CHARS) {
-        return cutShort && flat ? `${flat}…` : flat;
+    // Prefer an early CJK sentence boundary within the visual-width budget.
+    let units = 0;
+    let limitIndex = firstLine.length;
+    for (let index = 0; index < firstLine.length; index += 1) {
+        const ch = firstLine[index];
+        units += charVisualUnits(firstLine.charCodeAt(index));
+        if (units > SUMMARY_MAX_UNITS) {
+            limitIndex = index;
+            break;
+        }
+        if (CJK_SENTENCE_ENDERS.has(ch) && units >= SUMMARY_MIN_SENTENCE_UNITS) {
+            const hasMoreOnLine = firstLine.slice(index + 1).trim().length > 0;
+            if (hasMoreOnLine || hasMoreLines || cutShort) {
+                return `${firstLine.slice(0, index + 1)}…`;
+            }
+            return firstLine.slice(0, index + 1);
+        }
     }
 
-    // Cut at a word boundary before the limit, then append ellipsis.
-    const cut = flat.lastIndexOf(' ', SUMMARY_MAX_CHARS);
-    const end = cut > 0 ? cut : SUMMARY_MAX_CHARS;
-    return `${flat.substring(0, end).trimEnd()}…`;
+    if (limitIndex === firstLine.length) {
+        return cutShort || hasMoreLines ? `${firstLine}…` : firstLine;
+    }
+
+    const prefix = firstLine.slice(0, limitIndex);
+    let breakAt = -1;
+    for (let index = prefix.length - 1; index >= 0; index -= 1) {
+        const ch = prefix[index];
+        if (CJK_CLAUSE_BREAKS.has(ch) && textVisualUnits(prefix.slice(0, index + 1)) >= SUMMARY_MIN_SENTENCE_UNITS) {
+            breakAt = index + 1;
+            break;
+        }
+        if (ch === ' ' && index > 0) {
+            breakAt = index;
+            break;
+        }
+    }
+    const end = breakAt > 0 ? breakAt : limitIndex;
+    return `${firstLine.substring(0, end).trimEnd()}…`;
 };
 
 type ReasoningTimelineBlockProps = {

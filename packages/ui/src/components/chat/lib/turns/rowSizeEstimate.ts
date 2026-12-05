@@ -5,6 +5,7 @@ import { getShownPages, type ShownPart } from './liveActivity';
 import type { TimelineRow } from './timelineRows';
 import type { ChatMessageEntry } from './types';
 import { getActivityGroups, isActivityGroupContinuation, type ActivityGroups } from './activityGroups';
+import { textVisualUnits } from '../textVisualWidth';
 
 /**
  * The height a transcript row will have before it is measured, from what it
@@ -71,7 +72,7 @@ const toolHeight = (part: Part & { type: 'tool' }, metrics: RowSizeMetrics): num
 
 const textLines = (text: string, charsPerLine: number): number => {
     let lines = 0;
-    for (const line of text.split('\n')) lines += Math.max(1, Math.ceil(line.length / charsPerLine));
+    for (const line of text.split('\n')) lines += Math.max(1, Math.ceil(textVisualUnits(line) / charsPerLine));
     return lines;
 };
 

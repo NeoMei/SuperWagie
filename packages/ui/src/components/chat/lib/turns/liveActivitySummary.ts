@@ -65,6 +65,7 @@ export interface LiveActivitySummary {
     commands: number;
     researched: boolean;
     subagents: number;
+    failed: number;
 }
 
 function countPatch(patch: string | undefined): { additions: number; deletions: number } | undefined {
@@ -111,7 +112,7 @@ interface FileChangeRecord {
 export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): LiveActivitySummary {
     const summary: LiveActivitySummary = {
         files: 0, changedFiles: [], additions: 0, deletions: 0, hasCompleteDiff: true,
-        explored: false, commands: 0, researched: false, subagents: 0,
+        explored: false, commands: 0, researched: false, subagents: 0, failed: 0,
     };
     // Keyed by comparable absolute path; insertion order is first-touch order.
     const changedFiles = new Map<string, FileChangeRecord>();
@@ -142,6 +143,7 @@ export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): Li
             seenCalls.add(callKey);
             const state = part.state;
             if (state.status !== 'completed' && state.status !== 'error') continue;
+            if (state.status === 'error') summary.failed++;
             const tool = part.tool;
             const metadata = metadataSchema.safeParse(state.metadata).data;
             if (isShellTool(tool) && (state.status === 'completed' || metadata?.exit !== undefined)) {

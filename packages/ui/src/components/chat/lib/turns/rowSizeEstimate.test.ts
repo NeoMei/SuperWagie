@@ -103,3 +103,11 @@ test('reasoning drawn as text when thinking blocks do not fold', () => {
     expect(folded).toBe(2 * metrics.lineHeight);
     expect(open).toBeGreaterThan(400);
 });
+
+test('estimates CJK text at roughly twice the width of equal-length ASCII text', () => {
+    const asciiRow = messageRow(rowsOf([assistant('a', [tool('t', 'shell')]), assistant('b', [text('x', 'a'.repeat(400))])], 'b'), 'b');
+    const cjkRow = messageRow(rowsOf([assistant('a', [tool('t', 'shell')]), assistant('b', [text('x', '中'.repeat(400))])], 'b'), 'b');
+    const asciiHeight = estimateTimelineRowSize(asciiRow, metrics)!;
+    const cjkHeight = estimateTimelineRowSize(cjkRow, metrics)!;
+    expect(cjkHeight).toBeGreaterThan(asciiHeight * 1.6);
+});

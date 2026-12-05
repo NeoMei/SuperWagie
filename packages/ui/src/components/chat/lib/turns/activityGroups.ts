@@ -6,7 +6,7 @@ import { isExplorationTool, isFileChangeTool, isQuestionTool, isShellTool, isSho
 import type { ChatMessageEntry } from './types';
 import { isToolRowShown } from './toolRowVisibility';
 
-type ActivityPhase = 'explore' | 'edit' | 'run' | 'other';
+export type ActivityPhase = 'explore' | 'edit' | 'run' | 'other';
 type Member = { message: ChatMessageEntry; part: ToolPart };
 type Run = { phase: ActivityPhase; members: Member[] };
 type ActivityGroup = { kind: 'command'; phase?: ActivityPhase; id: string; members: readonly Member[] };
