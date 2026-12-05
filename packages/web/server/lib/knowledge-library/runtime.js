@@ -109,6 +109,7 @@ export function createKnowledgeLibraryRuntime({
 
   let settings = {};
   let enabled = false;
+  let keyConnected = false;
   let memoryDemand = false;
   let supported = false;
   let provisionError = null;
@@ -156,6 +157,24 @@ export function createKnowledgeLibraryRuntime({
   const knowledgeBaseId = () => settings.embeddedKnowledgeBaseId ?? null;
   const provisioned = () => Boolean(settings.embeddedKnowledgeApiKey && settings.embeddedKnowledgeBaseId);
   const isManaged = (entry) => entry?.managedBy === MANAGED_BY;
+  const hasUserLibraries = async () => (await store.readLibraries().catch(() => [])).some((entry) => !isManaged(entry));
+  const resolveEffectiveEnabled = async () => {
+    const explicit = z.boolean().safeParse(settings.knowledgeLibraryEnabled);
+    if (explicit.success) return explicit.data;
+    return hasUserLibraries();
+  };
+  const resolveKeyConnected = async () => {
+    if (provisioned()) return true;
+    if (readLocalDefaults()?.models?.embedding) return true;
+    try {
+      const binding = await resolveModelBinding('embedding', {
+        supportedProtocols: knowledgeBindingProtocols('embedding', Boolean(managedWork)),
+      });
+      return Boolean(binding);
+    } catch {
+      return false;
+    }
+  };
   const assertNativeStorage = async () => {
     if (settings.embeddedKnowledgeManaged === true
       || (await store.readLibraries()).some((entry) => entry.managedBilling)
@@ -200,6 +219,7 @@ export function createKnowledgeLibraryRuntime({
     supported,
     enabled,
     provisioned: provisioned(),
+    keyConnected,
     backend: {
       state: supervisor?.getState() ?? (supported ? 'stopped' : 'not-installed'),
       port: Number(settings.embeddedKnowledgePort) || defaultPort,
@@ -401,7 +421,7 @@ export function createKnowledgeLibraryRuntime({
     const operation = consumerQueue.then(async () => {
       if (!started) {
         await loadSettings();
-        enabled = settings.knowledgeLibraryEnabled !== false;
+        enabled = await resolveEffectiveEnabled();
       }
       if (!enabled && !allowMemory) throw new ProvisionError('knowledge_library_disabled', 'The document library is disabled');
       return consume();
@@ -492,9 +512,10 @@ export function createKnowledgeLibraryRuntime({
 
   const startRuntime = async () => {
     await loadSettings();
-    enabled = settings.knowledgeLibraryEnabled !== false;
+    enabled = await resolveEffectiveEnabled();
     const binaryPath = resolveBinaryPath?.({ settingsPath: settings.embeddedKnowledgeBinaryPath ?? null }) ?? null;
     supported = Boolean(binaryPath);
+    keyConnected = await resolveKeyConnected();
 
     if ((!enabled && !memoryDemand) || !supported) {
       await stop();
@@ -579,6 +600,7 @@ export function createKnowledgeLibraryRuntime({
         if (error?.code === 'account_key_consumer_owner_unavailable') provisionError = error.code;
         log.warn?.('[KnowledgeLibrary] automatic provisioning skipped', error?.message ?? error);
       });
+      keyConnected = await resolveKeyConnected();
     }
 
     if (!provisioned()) {
@@ -1913,6 +1935,12 @@ export function createKnowledgeLibraryRuntime({
     },
     status,
     getStatus: async ({ includeModelConfiguration = false } = {}) => {
+      if (!started) {
+        await loadSettings();
+        enabled = await resolveEffectiveEnabled();
+        if (resolveBinaryPath) supported = Boolean(resolveBinaryPath({ settingsPath: settings.embeddedKnowledgeBinaryPath ?? null }));
+      }
+      keyConnected = await resolveKeyConnected();
       if (!managedLane && supervisor?.getState() === 'running' && provisioned() && wikiState?.enabled == null
         && settings.embeddedKnowledgeLocalEmail && settings.embeddedKnowledgeLocalPassword) {
         await readNativeWikiState();
@@ -1923,6 +1951,8 @@ export function createKnowledgeLibraryRuntime({
         : { status: 'unavailable', reason: 'backend_unavailable' };
       return result;
     },
+    hasUserLibraries,
+    notifyStatusChanged: () => notify({ type: 'status' }),
     previewLibrary,
     addLibrary: (root, execution) => consumeBackend(() => addLibrary(root, execution)),
     configureManaged: (work, context) => { managedWork = work; managedContext = context; },

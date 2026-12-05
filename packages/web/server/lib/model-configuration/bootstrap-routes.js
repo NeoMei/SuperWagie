@@ -19,7 +19,7 @@ const body = (schema, value) => {
 };
 
 /** Installed behind UI auth, before the generic OpenCode proxy. */
-export const registerModelBootstrapRoutes = (app, { accountKey, bootstrapRuntime, managedAccountKey, resolveIdentity, resolveOwner, isRequestOriginAllowed = () => false } = {}) => {
+export const registerModelBootstrapRoutes = (app, { accountKey, bootstrapRuntime, managedAccountKey, resolveIdentity, resolveOwner, isRequestOriginAllowed = () => false, onAccountKeyUpdated = () => {} } = {}) => {
   const parseBody = express.json({ limit: '64kb' });
   app.use('/api/model-configuration/bootstrap/account-key', (request, response, next) => parseBody(request, response, (error) => {
     if (error) return response.status(error.type === 'entity.too.large' ? 413 : 400).json({ error: 'model_configuration_invalid_input', code: 'model_configuration_invalid_input' });
@@ -51,6 +51,8 @@ export const registerModelBootstrapRoutes = (app, { accountKey, bootstrapRuntime
     response.set('Referrer-Policy', 'no-referrer');
     if (!accountKeyService) return unsupported();
     if (managedAccountKey && !await isRequestOriginAllowed(request)) throw new ModelConfigurationError('platform_origin_forbidden', 403);
-    return accountKeyService.activate({ ...body(accountKeyInput.extend({ action: z.enum(['activate', 'resume', 'retest']) }), request.body), identity: await requiredIdentity(request, response), owner: await requiredOwner(request, response) });
+    const result = await accountKeyService.activate({ ...body(accountKeyInput.extend({ action: z.enum(['activate', 'resume', 'retest']) }), request.body), identity: await requiredIdentity(request, response), owner: await requiredOwner(request, response) });
+    onAccountKeyUpdated();
+    return result;
   }));
 };

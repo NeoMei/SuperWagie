@@ -38,7 +38,7 @@ test('visible library shows indexing and requests paid PDF OCR only after confir
     const path = new URL(input instanceof Request ? input.url : String(input), dom.location.href).pathname;
     if (path.endsWith('/search')) { searches += 1; return pendingSearch ? Response.json({ error: 'knowledge_work_outcome_pending' }, { status: 503 }) : Response.json({ query: 'needle', documents: [], passages: [] }); }
     if (path.endsWith('/status')) return Response.json({
-      supported: true, enabled: true, provisioned: true, backend: { state: 'running', port: 8877 },
+      supported: true, enabled: true, provisioned: true, keyConnected: true, backend: { state: 'running', port: 8877 },
       wiki: { supported: true, enabled: wikiEnabled, synthesisModelConfigured: true },
     });
     if (path.endsWith('/wiki') && (input instanceof Request ? input.method : init?.method) === 'PATCH') {
@@ -186,6 +186,98 @@ test('visible library shows indexing and requests paid PDF OCR only after confir
     jest.useRealTimers();
     fetch.mockRestore();
     setRuntimeUrlResolver(previousResolver);
+    useI18nStore.getState().setLocale(previousLocale);
+    await dom.happyDOM.close();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
+test('gates folders and scanning behind the in-panel enable switch until turned on', async () => {
+  const dom = new Window({ url: 'http://library-gate.test' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [name, value] of Object.entries({
+    window: dom, document: dom.document, navigator: dom.navigator, location: dom.location,
+    localStorage: dom.localStorage, Element: dom.Element, HTMLElement: dom.HTMLElement,
+    HTMLInputElement: dom.HTMLInputElement, Node: dom.Node, Event: dom.Event, KeyboardEvent: dom.KeyboardEvent,
+    MutationObserver: dom.MutationObserver, getComputedStyle: dom.getComputedStyle.bind(dom),
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+
+  const { createRoot } = await import('react-dom/client');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
+  const { invalidateSettingsCache } = await import('@/lib/persistence');
+  const { KnowledgeLibraryPanel } = await import('./KnowledgeLibraryPanel');
+  invalidateSettingsCache();
+  const previousLocale = useI18nStore.getState().locale;
+  useI18nStore.getState().setLocale('zh-CN');
+
+  let libraryEnabled = false;
+  let libraryListCalls = 0;
+  let savedSettings: { knowledgeLibraryEnabled?: boolean } | null = null;
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : String(input), dom.location.href).pathname;
+    const method = input instanceof Request ? input.method : (init?.method ?? 'GET');
+    if (path.endsWith('/api/knowledge-library/status')) {
+      return Response.json({
+        supported: true,
+        enabled: libraryEnabled,
+        provisioned: libraryEnabled,
+        keyConnected: true,
+        backend: { state: libraryEnabled ? 'running' : 'stopped', port: 8877 },
+      });
+    }
+    if (path.endsWith('/api/config/settings') && method === 'PUT') {
+      savedSettings = JSON.parse(String(init?.body ?? '{}'));
+      libraryEnabled = savedSettings?.knowledgeLibraryEnabled === true;
+      return Response.json({ knowledgeLibraryEnabled: libraryEnabled });
+    }
+    if (path.endsWith('/api/knowledge-library/libraries')) {
+      libraryListCalls += 1;
+      return Response.json({ libraries: [] });
+    }
+    if (path.endsWith('/api/knowledge-library/documents')) {
+      return Response.json({ total: 0, documents: [] });
+    }
+    throw new Error(`Unexpected request: ${method} ${path}`);
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <RuntimeAPIContext.Provider value={createWebAPIs()}>
+        <I18nProvider><KnowledgeLibraryPanel visible /></I18nProvider>
+      </RuntimeAPIContext.Provider>,
+    ));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(libraryListCalls).toBe(0);
+    expect(host.querySelector('input')).toBeNull();
+    expect(host.textContent).toContain('资料库功能未开启');
+
+    const toggle = host.querySelector<HTMLElement>('[role="switch"]');
+    expect(toggle?.getAttribute('aria-checked')).toBe('false');
+    await act(async () => toggle?.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+
+    expect(savedSettings).toEqual({ knowledgeLibraryEnabled: true });
+    expect(toggle?.getAttribute('aria-checked')).toBe('true');
+    expect(libraryListCalls).toBeGreaterThan(0);
+    expect(host.querySelector('input')).not.toBeNull();
+    expect(host.textContent).toContain('添加目录');
+  } finally {
+    await act(async () => root.unmount());
+    fetch.mockRestore();
     useI18nStore.getState().setLocale(previousLocale);
     await dom.happyDOM.close();
     for (const [name, descriptor] of originals) {

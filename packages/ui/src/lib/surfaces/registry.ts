@@ -244,6 +244,8 @@ type VisibleRailSurfacesOptions = {
   sourceControlConnected: boolean;
   /** Workflows rail visibility follows active workflow state. */
   workflowsShown: boolean;
+  /** Knowledge Library rail stays hidden until an embedding/account key is connected. */
+  libraryShown?: boolean;
   /** Installed guest panels. Empty on VS Code and when the catalog has not
       loaded or failed. */
   extras?: readonly ContextSurfaceDescriptor[];
@@ -285,6 +287,10 @@ export const getVisibleContextRailSurfaces = (options: VisibleRailSurfacesOption
       return false;
     }
     if (surface.id === 'workflows' && (options.isVSCode || !options.workflowsShown)) {
+      return false;
+    }
+    if (surface.id === 'library' && (options.isVSCode || options.libraryShown === false)
+      && !options.tabs.some((tab) => tab.mode === 'library')) {
       return false;
     }
     if (surface.id === 'pr' && !options.sourceControlConnected

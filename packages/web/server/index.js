@@ -1591,7 +1591,9 @@ const conversationMemoryRuntime = createConversationMemoryRuntime({
     if (!isDesktopRuntime()) return undefined;
     const settings = await readSettingsFromDiskStrict().catch(() => null);
     if (!settings) return null;
-    return settings.knowledgeLibraryEnabled !== false;
+    if (settings.knowledgeLibraryEnabled === true) return true;
+    if (settings.knowledgeLibraryEnabled === false) return false;
+    return knowledgeLibraryRuntime.hasUserLibraries();
   },
 });
 
@@ -2646,6 +2648,7 @@ async function main(options = {}) {
       if (state.backend.state === 'running' && [state.error, state.backend.error].includes('account_key_consumer_owner_unavailable')) {
         await knowledgeLibraryRuntime.start();
       }
+      knowledgeLibraryRuntime.notifyStatusChanged();
       await conversationMemoryRuntime.start().catch(() => {
         console.warn('[ConversationMemory] Runtime state is unavailable');
       });
