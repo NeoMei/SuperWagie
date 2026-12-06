@@ -12,6 +12,7 @@ import {
   XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
   type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarTask,
 } from './xuangeneSidebarModel';
+import { XuangeneMark } from './XuangeneMark';
 
 /** A worktree header without a folder: the section opens like the zones do. */
 export const XuangeneHeaderRow: React.FC<{ pending: number; collapsed: boolean; onToggle: () => void }> = ({
@@ -26,6 +27,7 @@ export const XuangeneHeaderRow: React.FC<{ pending: number; collapsed: boolean; 
       className="flex w-full items-center gap-1.5 rounded-md py-1 pe-3.5 ps-4 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
     >
       <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <XuangeneMark className="h-4 w-4 shrink-0 text-muted-foreground/80" />
       <span className="typography-ui-header font-semibold text-foreground">{t('sessions.sidebar.xuangene.title')}</span>
       {pending > 0 ? <span className="text-[11px] text-muted-foreground">({pending})</span> : null}
     </button>
