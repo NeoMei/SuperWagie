@@ -1,7 +1,14 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.7.162 · 2026年12月5日</p>
+    <p class="lead">当前正式版本 2.7.163 · 2026年12月6日</p>
+    <h2>2.7.163 · 资料库 Wiki 与图谱修复、按需回填与 WeKnora Lite v0.9.1 升级</h2>
+    <ul>
+      <li>修复内置资料库 Wiki 合成模型参数与未归属图片任务阻塞后处理导致的 Wiki 页面和知识图谱空白问题，并在 Wiki 与图谱视图新增按需回填按钮，支持手动为既有文档补建 Wiki 与图谱节点。</li>
+      <li>升级内置资料库内核至 WeKnora Lite v0.9.1 并更新 <code>anydoc</code> 文档解析安全补丁；新增既有本地 SQLite 资料库无损自动迁移兼容，旧库升级后无需手动重建。</li>
+      <li>修复云端 PaddleOCR 地址透传、多模态视觉理解图片规格归一化（自动转换 WebP/BMP/TIFF 并约束尺寸）、图谱画布交互筛选、设置保存与错误反馈等全链路问题。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.163">查看 2.7.163 的完整发布信息</a></p>
     <h2>2.7.162 · 积分包卡片精简、资料库默认 Wiki 与聊天流式性能优化</h2>
     <ul>
       <li>精简重构账号中心 4 档个人加量积分包卡片排版，对齐眉标、积分额度、有效期、价格与全宽购买按钮，自动去除重复的有效期与折扣文案。</li>
