@@ -549,7 +549,9 @@ const settingsRuntime = createSettingsRuntime({
   onMessageSearchEnabledChanged: (enabled) => messageSearchRuntime.setEnabled(enabled),
   onMessageSearchReasoningChanged: (enabled) => messageSearchRuntime.setReasoningEnabled(enabled),
   onKnowledgeLibraryEnabledChanged: (enabled, wasEnabled) => {
-    void knowledgeLibraryRuntime.start();
+    void knowledgeLibraryRuntime.start().catch((error) => {
+      console.warn(`[knowledge-library] failed to apply enabled setting: ${error?.code ?? error?.message ?? error}`);
+    });
     if (isDesktopRuntime()) return conversationMemoryRuntime.followKnowledgeLibraryEnabled(enabled === true, wasEnabled !== false);
     return undefined;
   },
@@ -3130,7 +3132,7 @@ async function main(options = {}) {
       };
       const ensureDeviceAutoKey = async (identity, options = {}) => {
         if (!deviceAccountKeyActivation) return;
-        const actor = await deviceAccount.refreshSession(identity);
+        const actor = await deviceAccount.refreshSession(identity, { force: Boolean(options.paidConfirmed) });
         if (actor.accessTier === 'free' || actor.usageMode === 'included') return;
         await deviceAccountKeyActivation.ensureConfigured({
           identity,

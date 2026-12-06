@@ -31,7 +31,6 @@ export const persistMainWindowState = async ({
   if (!windowState) return;
 
   await mutateSettingsRoot((root) => {
-    if (browserWindow.isDestroyed()) return root;
     root.desktopWindowState = windowState;
   });
 };

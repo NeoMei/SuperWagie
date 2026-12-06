@@ -115,6 +115,22 @@ describe('ingest queue (reference mode)', () => {
     expect(store.document('d1')).toMatchObject({ state: 'ready', knowledgeId: 'k1' });
   });
 
+  it('reparses a previously failed document even when file bytes are unchanged', async () => {
+    const { store, client, queue } = await setup({ content: 'same-bytes' });
+    const documents = store.all();
+    documents.d1.knowledgeId = 'k-failed';
+    documents.d1.sha256 = sha256('same-bytes');
+    documents.d1.parseStatus = 'failed';
+    documents.d1.lastError = 'parse_failed';
+    documents.d1.state = 'queued';
+    await store.writeDocuments(documents);
+
+    await queue.processOnce();
+
+    expect(client.reparses).toEqual(['k-failed']);
+    expect(store.document('d1')).toMatchObject({ state: 'ready', parseStatus: 'completed' });
+  });
+
   it('registers again when the backend no longer has the record', async () => {
     const { absPath, store, client, queue } = await setup();
     await queue.processOnce();

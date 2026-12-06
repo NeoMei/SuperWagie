@@ -28,6 +28,7 @@ import {
 } from '@/lib/knowledgeLibrary';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useUIStore } from '@/stores/useUIStore';
 
 // The backend is a child process: starting, retrying and first-run
@@ -40,6 +41,10 @@ type Action = 'retry' | 'provision' | 'rebuild' | 'settings' | 'wiki';
 /** Server-owned learning is shared; backend installation controls remain on desktop. */
 export const KnowledgeLibrarySettings: React.FC = () => {
   const { runtime } = useRuntimeAPIs();
+  const [runtimeEpoch, setRuntimeEpoch] = React.useState(0);
+  React.useEffect(() => subscribeRuntimeEndpointChanged(() => {
+    setRuntimeEpoch((epoch) => epoch + 1);
+  }), []);
   const directory = useSettingsDirectory();
   const sessionId = useSessionUIStore((state) => state.currentSessionId);
   const sessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
@@ -53,7 +58,7 @@ export const KnowledgeLibrarySettings: React.FC = () => {
   ));
   if (runtime.isVSCode) return null;
   return <>
-    {runtime.isDesktop ? <KnowledgeLibraryBackendSettings /> : null}
+    {runtime.isDesktop ? <KnowledgeLibraryBackendSettings key={runtimeEpoch} /> : null}
     <ConversationMemorySection settings directory={directory} sessionId={sameProject ? sessionId : null}
       captureDirectory={sameProject ? sessionDirectory : null} divider={runtime.isDesktop} />
   </>;
@@ -228,7 +233,7 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
         settingsItem="knowledge-library.enabled"
         checked={enabled}
         onChange={changeEnabled}
-        disabled={!supported}
+        disabled={!supported || pendingEnabled !== null}
         label={t('knowledgeLibrary.enabled.label')}
         ariaLabel={t('knowledgeLibrary.enabled.label')}
         info={t('knowledgeLibrary.enabled.info')}

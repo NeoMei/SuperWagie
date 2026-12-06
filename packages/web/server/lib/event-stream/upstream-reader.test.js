@@ -442,4 +442,26 @@ describe('createUpstreamSseReader', () => {
     // this configuration.
     expect(recordedDelays).toEqual([0, 0, 0]);
   });
+
+  it('handles CRLF event delimiters split across chunk boundaries', async () => {
+    const events = [];
+    let reader;
+    reader = createUpstreamSseReader({
+      buildUrl: () => 'http://127.0.0.1:4096/api/event',
+      reconnectDelayMs: 0,
+      fetchImpl: async (_url, options) => createSseResponse({
+        signal: options.signal,
+        blocks: [
+          'data: {"id":"evt-1","type":"server.connected","properties":{}}\r\n\r',
+          '\ndata: {"id":"evt-2","type":"session.updated","properties":{}}\r\n\r\n',
+        ],
+      }),
+      onEvent(event) {
+        events.push(event.eventId);
+        if (event.eventId === 'evt-2') reader.stop();
+      },
+    });
+    await reader.start();
+    expect(events).toEqual(['evt-1', 'evt-2']);
+  });
 });

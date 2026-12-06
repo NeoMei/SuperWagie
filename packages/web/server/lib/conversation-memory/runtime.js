@@ -129,8 +129,10 @@ export const createConversationMemoryRuntime = ({
   const canProcess = () => initialized && enabled && !stopped && !isBlocked();
   const withdrawal = organizer && memoryBackend ? createHyWithdrawal({ store, backend: memoryBackend }) : null;
   const recovery = organizer ? createHyRecovery({ store, now, removeLegacy: knowledgeLibrary.removeLegacyManagedDocument }) : null;
-  const scheduleCleanup = () => {
-    if (!withdrawal || stopped || cleanupTimer || cleanupAttempts >= 3) return;
+  const scheduleCleanup = ({ reset = false } = {}) => {
+    if (!withdrawal || stopped || cleanupTimer) return;
+    if (reset && cleanupAttempts >= 3) cleanupAttempts = 0;
+    if (cleanupAttempts >= 3) return;
     cleanupTimer = setTimeout(async () => {
       cleanupTimer = null; cleanupAttempts++;
       try {
@@ -214,13 +216,14 @@ export const createConversationMemoryRuntime = ({
         }
         eraseUnusedSources(state);
       });
+      cleanupAttempts = 0;
       return true;
     } catch (error) {
       await store.update((state) => {
         const current = state.entries.find((item) => item.id === entry.id);
         if (current) { current.cleanupPending = true; current.error = failureCode(error, 'cleanup_failed'); current.indexState = 'failed'; }
       });
-      scheduleCleanup();
+      scheduleCleanup({ reset: true });
       return false;
     }
   };
@@ -538,7 +541,8 @@ export const createConversationMemoryRuntime = ({
         else await methodologies.process(synthesis);
       }
       for (const entry of (await store.read()).entries.filter((item) => item.cleanupPending && item.indexState !== 'failed')) await cleanup(entry);
-      await withdrawal?.retryPending();
+      const retried = await withdrawal?.retryPending();
+      if (retried && !retried.some((outcome) => outcome.cleanupPending)) cleanupAttempts = 0;
       await recovery?.retireLegacy();
     })().catch((error) => reportDurableError(error, 'memory_processing_failed')).then(async () => {
       const state = await store.read();

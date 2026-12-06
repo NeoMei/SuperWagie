@@ -343,23 +343,40 @@ export const createScheduledTasksRuntime = (deps) => {
     }
   };
 
-  const clearProjectTimers = (projectID) => {
+  const clearProjectTimers = (projectID, retainEnabledTaskIDs = null) => {
     const tasks = tasksByProject.get(projectID);
-    if (!tasks) {
-      return;
+    if (tasks) {
+      for (const task of tasks.values()) {
+        const taskKey = buildTaskKey(projectID, task.id);
+        clearTimerForKey(taskKey);
+        if (!retainEnabledTaskIDs || !retainEnabledTaskIDs.has(task.id)) {
+          queuedTaskKeys.delete(taskKey);
+        }
+      }
     }
-    for (const task of tasks.values()) {
-      clearTimerForKey(buildTaskKey(projectID, task.id));
-      queuedTaskKeys.delete(buildTaskKey(projectID, task.id));
+    for (let index = queue.length - 1; index >= 0; index -= 1) {
+      const item = queue[index];
+      if (item.projectID !== projectID) {
+        continue;
+      }
+      if (retainEnabledTaskIDs && retainEnabledTaskIDs.has(item.taskID)) {
+        continue;
+      }
+      queue.splice(index, 1);
+      queuedTaskKeys.delete(buildTaskKey(item.projectID, item.taskID));
     }
   };
 
   const setProjectTasks = (projectID, tasks) => {
-    clearProjectTimers(projectID);
     const taskMap = new Map();
+    const enabledTaskIDs = new Set();
     for (const task of tasks) {
       taskMap.set(task.id, task);
+      if (task?.enabled) {
+        enabledTaskIDs.add(task.id);
+      }
     }
+    clearProjectTimers(projectID, enabledTaskIDs);
     tasksByProject.set(projectID, taskMap);
   };
 
@@ -1040,6 +1057,7 @@ export const createScheduledTasksRuntime = (deps) => {
 
       try {
         const runPromise = runTaskWithWatchdog(projectID, task, reason, recordCreatedSession);
+        runPromise.catch(() => {});
         let timeoutID;
         const timeoutPromise = new Promise((_, reject) => {
           timeoutID = setTimeout(() => {
@@ -1095,7 +1113,10 @@ export const createScheduledTasksRuntime = (deps) => {
         }
       }
 
-      const nextRunAt = computeNextRunAt(latestTask, finishedAt);
+      const nextFromMs = Number.isFinite(scheduledFor)
+        ? Math.max(finishedAt, scheduledFor + 1)
+        : finishedAt;
+      const nextRunAt = computeNextRunAt(latestTask, nextFromMs);
 
       const statePatch = {
         lastStatus: status,
@@ -1116,7 +1137,7 @@ export const createScheduledTasksRuntime = (deps) => {
               projectID,
               taskID,
               stateResult.task.state?.nextRunAt,
-              finishedAt,
+              nextFromMs,
             );
           }
         }
@@ -1152,7 +1173,7 @@ export const createScheduledTasksRuntime = (deps) => {
             updateInMemoryTask(projectID, retry.task);
             stateResult = retry;
             if (retry.task.enabled) {
-              scheduleFutureRun(projectID, taskID, retry.task.state?.nextRunAt, finishedAt);
+              scheduleFutureRun(projectID, taskID, retry.task.state?.nextRunAt, nextFromMs);
             }
           }
         } catch (retryError) {
@@ -1163,7 +1184,7 @@ export const createScheduledTasksRuntime = (deps) => {
             error: safeErrorMessage(retryError),
           });
           stateResult = { task: recoveredTask };
-          rearmFromTaskOrCompute(projectID, taskID, recoveredTask, finishedAt);
+          rearmFromTaskOrCompute(projectID, taskID, recoveredTask, nextFromMs);
         }
 
         // The session already ran — surface persist failure without treating a

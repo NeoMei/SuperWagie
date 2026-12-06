@@ -110,7 +110,19 @@ export default {
         const item = {};
         for (const key of ['role', 'name', 'tool_call_id', 'refusal']) if (typeof message?.[key] === 'string') item[key] = message[key];
         if (typeof message?.content === 'string') item.content = message.content;
-        else if (Array.isArray(message?.content)) item.content = message.content.filter((part) => part?.type === 'text' && typeof part.text === 'string').map((part) => ({ type: 'text', text: part.text }));
+        else if (Array.isArray(message?.content)) item.content = message.content.flatMap((part) => {
+          if (part?.type === 'text' && typeof part.text === 'string') return [{ type: 'text', text: part.text }];
+          if (part?.type === 'image_url' && typeof part.image_url?.url === 'string') {
+            return [{
+              type: 'image_url',
+              image_url: {
+                url: part.image_url.url,
+                ...(typeof part.image_url.detail === 'string' ? { detail: part.image_url.detail } : {}),
+              },
+            }];
+          }
+          return [];
+        });
         if (Array.isArray(message?.tool_calls)) item.tool_calls = message.tool_calls.map((call) => ({
           ...(typeof call?.id === 'string' ? { id: call.id } : {}),
           type: 'function',

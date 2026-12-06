@@ -171,9 +171,20 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
   const sessionFor = (key) => {
     let session = sessions.get(key);
     if (!session) {
-      const saved = store.read(key);
+      let saved;
+      try {
+        saved = store.read(key);
+      } catch {
+        forget(key);
+        return null;
+      }
       if (!saved) return null;
-      session = { grant: credential.parse(saved) };
+      const parsed = credential.safeParse(saved);
+      if (!parsed.success) {
+        forget(key);
+        return null;
+      }
+      session = { grant: parsed.data };
       sessions.set(key, session);
     }
     if (Date.parse(session.grant.expiresAt) <= now()) {
@@ -486,11 +497,11 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       accessTier: session.verified.accessTier, usageMode: session.verified.usageMode,
     };
   }
-  async function refreshSession(identity) {
+  async function refreshSession(identity, { force = false } = {}) {
     const key = keyFor(identity);
     const session = sessionFor(key);
     if (!session) throw denied('platform_session_expired', 401);
-    if (!session.verified || session.checked + freshness <= now()) await verify(key, session);
+    if (force || !session.verified || session.checked + freshness <= now()) await verify(key, session);
     return actor(identity);
   }
 

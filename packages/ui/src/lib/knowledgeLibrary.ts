@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import type { ContextPanelMode } from '@/lib/surfaces/modes';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 const scopeHeaders = () => ({ 'X-OpenCode-Directory': encodeURIComponent(useDirectoryStore.getState().currentDirectory) });
@@ -144,35 +145,43 @@ const errorCodeOf = async (response: Response): Promise<string> => {
 type LibraryAvailabilityState = {
   available: boolean;
   setFromStatus: (status: KnowledgeLibraryStatus) => void;
+  reset: () => void;
 };
 
 const useKnowledgeLibraryAvailabilityStore = create<LibraryAvailabilityState>((set) => ({
   available: false,
   setFromStatus: (status) => set({ available: Boolean(status.supported && (status.keyConnected ?? status.provisioned)) }),
+  reset: () => set({ available: false }),
 }));
 
-const readStatus = async (response: Response): Promise<KnowledgeLibraryStatus> => {
+const readStatus = async (response: Response, runtimeCurrent: () => boolean): Promise<KnowledgeLibraryStatus> => {
   if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
   const body = await response.json();
   const parsed = statusSchema.safeParse(body);
   if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
-  useKnowledgeLibraryAvailabilityStore.getState().setFromStatus(parsed.data);
+  if (runtimeCurrent()) useKnowledgeLibraryAvailabilityStore.getState().setFromStatus(parsed.data);
   return parsed.data;
 };
 
 export const readKnowledgeLibraryStatus = async (signal?: AbortSignal): Promise<KnowledgeLibraryStatus> => {
+  const runtimeCurrent = captureRuntimeInstance();
   const response = await runtimeFetch('/api/knowledge-library/status', { signal });
-  return readStatus(response);
+  return readStatus(response, runtimeCurrent);
 };
 
 export const useKnowledgeLibrarySurfaceShown = (tabs: readonly { mode: ContextPanelMode }[]): boolean => {
   const available = useKnowledgeLibraryAvailabilityStore((state) => state.available);
   React.useEffect(() => {
     if (isVSCodeRuntime()) return;
-    const controller = new AbortController();
+    let controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
-      void readKnowledgeLibraryStatus(controller.signal).catch(() => {});
+      const runtimeCurrent = captureRuntimeInstance();
+      void readKnowledgeLibraryStatus(controller.signal).catch(() => {
+        if (!controller.signal.aborted && runtimeCurrent()) {
+          useKnowledgeLibraryAvailabilityStore.getState().reset();
+        }
+      });
     };
     const scheduleRefresh = () => {
       if (timer !== undefined) return;
@@ -189,10 +198,18 @@ export const useKnowledgeLibrarySurfaceShown = (tabs: readonly { mode: ContextPa
         scheduleRefresh();
       }
     });
+    const offEndpoint = subscribeRuntimeEndpointChanged(() => {
+      controller.abort();
+      if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+      controller = new AbortController();
+      useKnowledgeLibraryAvailabilityStore.getState().reset();
+      refresh();
+    });
     return () => {
       controller.abort();
       if (timer !== undefined) clearTimeout(timer);
       unsubscribe();
+      offEndpoint();
     };
   }, []);
   return !isVSCodeRuntime() && (available || tabs.some((tab) => tab.mode === 'library'));

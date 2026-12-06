@@ -82,16 +82,23 @@ const getRateLimitConfig = (key) => {
   };
 };
 
-const acquireRateLimitLock = async (key) => {
+const withRateLimitLock = async (key, operation) => {
   const prev = rateLimitLocks.get(key) || Promise.resolve();
-  const curr = prev.then(() => rateLimitLocks.delete(key));
-  rateLimitLocks.set(key, curr);
-  await curr;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const tail = prev.then(() => gate);
+  rateLimitLocks.set(key, tail);
+  await prev;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (rateLimitLocks.get(key) === tail) rateLimitLocks.delete(key);
+  }
 };
 
-const checkRateLimit = async (req) => {
+const checkRateLimit = (req) => {
   const key = getRateLimitKey(req);
-  await acquireRateLimitLock(key);
 
   const now = Date.now();
   const { maxAttempts } = getRateLimitConfig(key);
@@ -164,9 +171,8 @@ const checkRateLimit = async (req) => {
   };
 };
 
-const recordFailedAttempt = async (req) => {
+const recordFailedAttempt = (req) => {
   const key = getRateLimitKey(req);
-  await acquireRateLimitLock(key);
 
   const now = Date.now();
   const { maxAttempts } = getRateLimitConfig(key);
@@ -188,9 +194,8 @@ const recordFailedAttempt = async (req) => {
   }
 };
 
-const clearRateLimit = async (req) => {
+const clearRateLimit = (req) => {
   const key = getRateLimitKey(req);
-  await acquireRateLimitLock(key);
 
   try {
     loginRateLimiter.delete(key);
@@ -978,19 +983,25 @@ export const createUiAuth = ({
   };
 
   const handleSessionCreate = async (req, res) => {
-    if (!(await admitLoginAttempt(req, res))) {
+    const authenticated = await withRateLimitLock(getRateLimitKey(req), async () => {
+      if (!(await admitLoginAttempt(req, res))) {
+        return false;
+      }
+
+      const candidate = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!verifyPassword(candidate)) {
+        recordFailedAttempt(req);
+        clearSessionCookie(req, res);
+        res.status(401).json({ error: 'Invalid credentials' });
+        return false;
+      }
+
+      clearRateLimit(req);
+      return true;
+    });
+    if (!authenticated) {
       return;
     }
-
-    const candidate = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!verifyPassword(candidate)) {
-      await recordFailedAttempt(req);
-      clearSessionCookie(req, res);
-      res.status(401).json({ error: 'Invalid credentials' });
-      return;
-    }
-
-    await clearRateLimit(req);
 
     const trustDevice = isTrustedDeviceRequest(req.body?.trustDevice);
     const clientTokenTtlMs = resolveClientTokenTtlMs(trustDevice, req.body?.clientKind);
@@ -1058,20 +1069,26 @@ export const createUiAuth = ({
   };
 
   const handlePasskeyAuthenticationVerify = async (req, res) => {
-    if (!(await admitLoginAttempt(req, res))) {
-      return;
-    }
+    const authenticated = await withRateLimitLock(getRateLimitKey(req), async () => {
+      if (!(await admitLoginAttempt(req, res))) {
+        return false;
+      }
 
-    // Only a rejected assertion counts against the attempt budget, not a
-    // failure after the passkey was accepted.
-    try {
-      await passkeyController.finishAuthentication(req.body);
-    } catch (error) {
-      await recordFailedAttempt(req);
-      respondPasskeyError(res, error);
+      // Only a rejected assertion counts against the attempt budget, not a
+      // failure after the passkey was accepted.
+      try {
+        await passkeyController.finishAuthentication(req.body);
+      } catch (error) {
+        recordFailedAttempt(req);
+        respondPasskeyError(res, error);
+        return false;
+      }
+      clearRateLimit(req);
+      return true;
+    });
+    if (!authenticated) {
       return;
     }
-    await clearRateLimit(req);
 
     try {
       const trustDevice = isTrustedDeviceRequest(req.body?.trustDevice);

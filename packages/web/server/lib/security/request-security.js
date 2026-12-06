@@ -175,15 +175,27 @@ export const createRequestSecurityRuntime = (deps) => {
     }
   };
 
+  const isTrustedProxyRequest = (req) => {
+    const remoteAddress = String(req.socket?.remoteAddress ?? '').trim().toLowerCase();
+    if (!remoteAddress) return true;
+    const normalized = remoteAddress.replace(/^::ffff:/, '');
+    return normalized === '127.0.0.1'
+      || normalized === '::1'
+      || normalized.startsWith('10.')
+      || normalized.startsWith('192.168.')
+      || /^172\.(1[6-9]|2\d|3[01])\./.test(normalized);
+  };
+
   const getRequestOriginCandidates = async (req) => {
     const origins = new Set();
     const hosts = new Set();
-    const forwardedProto = typeof req.headers['x-forwarded-proto'] === 'string'
+    const trustForwarded = isTrustedProxyRequest(req);
+    const forwardedProto = trustForwarded && typeof req.headers['x-forwarded-proto'] === 'string'
       ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
       : '';
     const protocol = forwardedProto || (req.socket?.encrypted ? 'https' : 'http');
 
-    const forwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
+    const forwardedHost = trustForwarded && typeof req.headers['x-forwarded-host'] === 'string'
       ? req.headers['x-forwarded-host'].split(',')[0].trim()
       : '';
     const host = forwardedHost || (typeof req.headers.host === 'string' ? req.headers.host.trim() : '');
@@ -191,9 +203,17 @@ export const createRequestSecurityRuntime = (deps) => {
     if (host) {
       hosts.add(host.toLowerCase());
       origins.add(`${protocol}://${host}`);
-      const [hostname, port] = host.split(':');
-      const normalizedHost = typeof hostname === 'string' ? hostname.toLowerCase() : '';
-      const portSuffix = typeof port === 'string' && port.length > 0 ? `:${port}` : '';
+      let normalizedHost = '';
+      let portSuffix = '';
+      try {
+        const parsedHost = new URL(`${protocol}://${host}`);
+        normalizedHost = parsedHost.hostname.toLowerCase();
+        portSuffix = parsedHost.port ? `:${parsedHost.port}` : '';
+      } catch {
+        const [hostname, port] = host.split(':');
+        normalizedHost = (hostname || '').toLowerCase();
+        portSuffix = port ? `:${port}` : '';
+      }
       if (normalizedHost === 'localhost') {
         origins.add(`${protocol}://127.0.0.1${portSuffix}`);
         origins.add(`${protocol}://[::1]${portSuffix}`);
@@ -233,7 +253,7 @@ export const createRequestSecurityRuntime = (deps) => {
       return false;
     }
 
-    const forwardedHostHeader = req.headers['x-forwarded-host'];
+    const forwardedHostHeader = isTrustedProxyRequest(req) ? req.headers['x-forwarded-host'] : '';
     const forwardedHost = (Array.isArray(forwardedHostHeader) ? forwardedHostHeader[0] : forwardedHostHeader || '')
       .split(',')[0].trim().toLowerCase();
     const hostHeader = req.headers.host;

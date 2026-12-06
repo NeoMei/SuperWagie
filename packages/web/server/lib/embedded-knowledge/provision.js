@@ -115,7 +115,7 @@ const applyKnowledgeBaseDefaults = async (
     engine: 'anydoc',
   });
 
-  const chunking = defaults?.knowledgeBase?.chunking ?? { chunk_size: 0, chunk_overlap: 0, separators: null };
+  const chunking = defaults?.knowledgeBase?.chunking ?? existingKb?.chunking_config ?? { chunk_size: 0, chunk_overlap: 0, separators: null };
   const imageProcessing = defaults?.knowledgeBase?.imageProcessing;
   const existingWikiFlag = booleanSchema.safeParse(existingKb?.indexing_strategy?.wiki_enabled);
   const preserveExistingWiki = (defaultsVersion ?? 0) >= WIKI_DEFAULT_VERSION && existingWikiFlag.success;

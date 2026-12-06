@@ -73,25 +73,48 @@ const toggle = async (entry: { task: Task; scope: 'global' | 'project' }): Promi
     state: undo ? 'planned' : 'completed',
     done: undo ? '' : todayISO(),
   });
-  if (!result.ok) return;
+  if (!result.ok) {
+    if (result.reason === 'conflict') await refresh();
+    return;
+  }
   await refresh();
 };
 
+let refreshSeq = 0;
 const refresh = async (): Promise<void> => {
-  global = await loadTasks(host, 'global').catch(() => null);
-  project = await loadTasks(host, 'project').catch(() => null);
+  const seq = ++refreshSeq;
+  const [nextGlobal, nextProject] = await Promise.all([
+    loadTasks(host, 'global').catch(() => null),
+    loadTasks(host, 'project').catch(() => null),
+  ]);
+  if (seq !== refreshSeq) return;
+  global = nextGlobal;
+  project = nextProject;
   render();
 };
 
 let readySeen = false;
+let lastDirectory: string | null = null;
 let lastSession: HostReadyContext['session'] = null;
 host.onReady((ready: HostReadyContext) => {
   applyHostReady(ready, document.documentElement);
   setWorkbenchLocale(ready.locale);
   document.title = t('today');
-  if (readySeen) { render(); return; }
+  const directoryChanged = ready.directory !== lastDirectory;
+  lastDirectory = ready.directory;
+  if (readySeen) {
+    if (directoryChanged) void refresh();
+    else render();
+    return;
+  }
   readySeen = true;
   lastSession = ready.session;
+  void refresh();
+});
+
+host.onDirectory((directory) => {
+  if (directory === lastDirectory) return;
+  lastDirectory = directory;
   void refresh();
 });
 

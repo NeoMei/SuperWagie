@@ -247,3 +247,12 @@ test('removing or rebinding a project and disabling an official extension revoke
   f.setSource('bundled'); f.settings.projects.shift();
   await f.api.get(`/api/mobile-official/${selected.id}/content`).set('test-identity', 'phone').expect(403);
 });
+
+test('a removed project snapshot does not block listing other projects and can still be revoked', async () => {
+  const f = await fixture();
+  const stale = await f.publish();
+  f.settings.projects.shift();
+  const list = await f.api.get('/api/mobile-official/projects').set('test-identity', 'phone').expect(200);
+  expect(list.body).toEqual({ projects: [] });
+  await expect(f.native.revoke({ authentication: { kind: 'bearer', token: 'desktop' }, id: stale.id, isCurrent: () => true })).resolves.toEqual({ revoked: true });
+});

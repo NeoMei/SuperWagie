@@ -501,4 +501,59 @@ describe('scheduled-tasks runtime chats scope', () => {
       await cleanup();
     }
   });
+
+  it('does not emit unhandledRejection when a timed-out task later rejects', async () => {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    let rejectPrompt;
+    try {
+      const task = {
+        id: 'task-timeout',
+        name: 'Timeout Task',
+        enabled: true,
+        schedule: { kind: 'daily', times: ['23:59'], timezone: 'UTC' },
+        execution: { prompt: 'slow prompt' },
+        state: {},
+      };
+      vi.stubGlobal('fetch', vi.fn(async (url) => {
+        const target = String(url);
+        if (target.endsWith('/session')) {
+          return new Response(JSON.stringify({ data: { id: 'ses_timeout' } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Promise((_, reject) => {
+          rejectPrompt = reject;
+        });
+      }));
+      const runtime = createScheduledTasksRuntime({
+        projectConfigRuntime: {
+          listScheduledTasks: async () => [task],
+          reconcileLoopTasks: async () => [task],
+          updateScheduledTaskState: async () => ({ task, updated: true }),
+          updateScheduledTaskStateIf: async () => ({ task, updated: true }),
+        },
+        listProjects: async () => [{ id: 'proj', path: '/repo' }],
+        buildOpenCodeUrl: (pathname) => `http://127.0.0.1:1${pathname}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        waitForOpenCodeReady: async () => {},
+        maxRunDurationMs: 20,
+        logger: { info: () => {}, warn: () => {}, error: () => {} },
+      });
+
+      await runtime.start();
+      const result = await runtime.runNow('proj', 'task-timeout');
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain('timed out');
+      rejectPrompt?.(new Error('late downstream failure'));
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      runtime.stop();
+
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });

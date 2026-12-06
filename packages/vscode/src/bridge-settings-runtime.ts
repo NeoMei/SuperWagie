@@ -388,6 +388,14 @@ let eagerMigrationAttempted = false;
 // On first read per process, if globalState has keys that are missing on
 // disk, copy them to disk so other clients see them immediately — without
 // waiting for the user to save again.
+let persistSettingsLock: Promise<void> = Promise.resolve();
+
+const withPersistSettingsLock = <T>(operation: () => Promise<T>): Promise<T> => {
+  const result = persistSettingsLock.then(operation, operation);
+  persistSettingsLock = result.then(() => undefined, () => undefined);
+  return result;
+};
+
 const readPersistedSettings = (ctx?: BridgeContext, forWrite = false): Record<string, unknown> => {
   const fromGlobalState = stripDerived(
     ctx?.context?.globalState.get<Record<string, unknown>>(SETTINGS_KEY) || {},
@@ -405,7 +413,15 @@ const readPersistedSettings = (ctx?: BridgeContext, forWrite = false): Record<st
     }
     if (Object.keys(missingFromDisk).length > 0) {
       // Fire-and-forget; readers already have an in-memory merged view.
-      void writeSharedSettingsToDisk({ ...fromDisk, ...missingFromDisk }).catch((error: unknown) => {
+      void withPersistSettingsLock(async () => {
+        const latest = stripDerived(readSharedSettingsFromDisk(true, true).settings);
+        const stillMissing = Object.fromEntries(
+          Object.entries(missingFromDisk).filter(([key]) => !(key in latest)),
+        );
+        if (Object.keys(stillMissing).length > 0) {
+          await writeSharedSettingsToDisk({ ...latest, ...stillMissing });
+        }
+      }).catch((error: unknown) => {
         console.warn('[OpenChamber] Failed to migrate settings from globalState:', error instanceof Error ? error.message : String(error));
       });
     }
@@ -435,7 +451,8 @@ export const readSettings = (ctx?: BridgeContext): Record<string, unknown> => {
   return { ...visible, ...webviewFields(visible) };
 };
 
-export const persistSettings = async (changes: Record<string, unknown>, ctx?: BridgeContext): Promise<Record<string, unknown>> => {
+export const persistSettings = (changes: Record<string, unknown>, ctx?: BridgeContext): Promise<Record<string, unknown>> =>
+  withPersistSettingsLock(async () => {
   const persistedCurrent = readPersistedSettings(ctx, true);
   // Only keys the settings registry knows as stored shared fields reach disk.
   const restChanges = filterPersistableSettingsChanges(stripDerived({ ...(changes || {}) }));
@@ -500,4 +517,4 @@ export const persistSettings = async (changes: Record<string, unknown>, ctx?: Br
 
   const visible = withoutSecretSettings(persistable);
   return { ...visible, ...webviewFields(visible) };
-};
+});

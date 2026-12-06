@@ -185,7 +185,7 @@ export function createIngestQueue({
       return 'failed';
     }
 
-    if (document.knowledgeId && document.sha256 === sha256) {
+    if (document.knowledgeId && document.sha256 === sha256 && document.parseStatus === 'completed') {
       document.state = 'ready';
       document.lastError = undefined;
       await commit(documents, document);

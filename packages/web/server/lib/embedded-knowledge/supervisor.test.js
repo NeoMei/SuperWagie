@@ -299,6 +299,82 @@ describe('embedded knowledge supervisor', () => {
     await other.stop();
   });
 
+  it('backs off and caps automatic crash recovery after repeated unexpected exits', async () => {
+    const timers = [];
+    const delays = [];
+    let spawnCount = 0;
+    const children = [];
+    const { supervisor } = await makeSupervisor({
+      backoffMs: [0, 750],
+      healthIntervalMs: 60_000,
+      schedule: (callback, delay) => {
+        const token = { callback, delay, cancelled: false };
+        timers.push(token);
+        return token;
+      },
+      cancelSchedule: (token) => {
+        if (token) token.cancelled = true;
+      },
+      fetchImpl: async () => {
+        if (!children.some((proc) => proc.exitCode === null)) {
+          return new Response('{}', { status: 503 });
+        }
+        return new Response('{"status":"ok"}', { status: 200 });
+      },
+      spawnImpl: () => {
+        spawnCount += 1;
+        const proc = new EventEmitter();
+        proc.pid = 50_000 + spawnCount;
+        proc.exitCode = null;
+        proc.signalCode = null;
+        proc.stderr = new EventEmitter();
+        proc.kill = () => {
+          proc.exitCode = 0;
+          proc.emit('exit', 0, null);
+        };
+        children.push(proc);
+        return proc;
+      },
+    });
+
+    expect(await supervisor.start()).toBe('running');
+    expect(spawnCount).toBe(1);
+
+    // Crash 1 -> schedules recovery with floor of 500ms
+    const crash = (proc) => {
+      proc.exitCode = 1;
+      proc.emit('exit', 1, null);
+    };
+    const nextRecovery = () => timers.find((entry) => !entry.cancelled && entry.delay !== 60_000);
+
+    crash(children[0]);
+    expect(supervisor.getState()).toBe('unavailable');
+    const firstRecovery = nextRecovery();
+    expect(firstRecovery).toBeDefined();
+    delays.push(firstRecovery.delay);
+    firstRecovery.cancelled = true;
+    firstRecovery.callback();
+    await expect.poll(() => spawnCount).toBe(2);
+    await expect.poll(() => supervisor.getState()).toBe('running');
+
+    // Crash 2 -> schedules recovery with backoffMs[1] = 750ms
+    crash(children[1]);
+    expect(supervisor.getState()).toBe('unavailable');
+    const secondRecovery = nextRecovery();
+    expect(secondRecovery).toBeDefined();
+    delays.push(secondRecovery.delay);
+    secondRecovery.cancelled = true;
+    secondRecovery.callback();
+    await expect.poll(() => spawnCount).toBe(3);
+    await expect.poll(() => supervisor.getState()).toBe('running');
+
+    // Crash 3 -> exhausted backoffMs.length (2), stays unavailable with no new recovery timer
+    crash(children[2]);
+    expect(supervisor.getState()).toBe('unavailable');
+    expect(nextRecovery()).toBeUndefined();
+    expect(delays).toEqual([500, 750]);
+  });
+
   it('reports a port conflict instead of retrying forever', async () => {
     const http = await import('node:http');
     const { port } = await makeSupervisor();

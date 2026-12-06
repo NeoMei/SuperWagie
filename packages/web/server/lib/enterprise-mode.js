@@ -327,7 +327,7 @@ const routeSegments = (requestPath) => {
     } catch {
       return null;
     }
-    if (segment === '.' || segment === '..') return null;
+    if (segment === '.' || segment === '..' || /[/\\\0]/.test(segment)) return null;
     segments.push(segment);
   }
   return segments;

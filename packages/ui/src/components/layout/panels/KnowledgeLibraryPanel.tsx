@@ -11,6 +11,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { isDesktopLocalOriginActive, openDesktopPath, requestDirectoryAccess } from '@/lib/desktop';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import {
   addKnowledgeLibrary,
@@ -158,6 +159,14 @@ const folderOf = (relPath: string): string => {
  * open the original file; gallery tiles open a preview with a source action.
  */
 export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible = true }) => {
+  const [runtimeEpoch, setRuntimeEpoch] = React.useState(0);
+  React.useEffect(() => subscribeRuntimeEndpointChanged(() => {
+    setRuntimeEpoch((epoch) => epoch + 1);
+  }), []);
+  return <KnowledgeLibraryPanelBody key={runtimeEpoch} visible={visible} />;
+};
+
+const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = true }) => {
   const { t, locale } = useI18n();
   const { editor, runtime } = useRuntimeAPIs();
   const { confirm, dialog: confirmDialog } = useConfirmDialog();
@@ -560,7 +569,7 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
   const activeCount = documents.filter((document) => ACTIVE_STATES.has(document.state)).length;
   const indexing = activeCount > 0 || status?.backend.state === 'starting';
   const showRetry = supported && status !== null && libraryEnabled && status.backend.state !== 'running';
-  const showOpenSettings = status !== null && (!keyConnected || (libraryEnabled && status.backend.state === 'running' && !provisioned));
+  const showOpenSettings = supported && status !== null && (!keyConnected || (libraryEnabled && status.backend.state === 'running' && !provisioned));
 
   let statusLine: string;
   if (loading) statusLine = t('knowledgeLibrary.panel.loading');
@@ -627,7 +636,7 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
             aria-checked={libraryEnabled}
             aria-busy={pendingEnabled !== null || undefined}
             aria-label={t('knowledgeLibrary.enabled.label')}
-            disabled={!keyConnected || pendingEnabled !== null || busy}
+            disabled={(!keyConnected && !libraryEnabled) || pendingEnabled !== null || busy}
             onClick={() => toggleLibraryEnabled(!libraryEnabled)}
             className={cn(
               'inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50',
@@ -765,6 +774,10 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
         <React.Suspense fallback={<p className="px-2 py-2 typography-meta text-muted-foreground">{t('conversationMemory.loading')}</p>}>
           <ConversationMemoryPanelSection visible={visible} />
         </React.Suspense>
+      ) : !loading && status !== null && !supported ? (
+        <div className="flex flex-col items-start gap-2 px-3 py-4">
+          <p className="typography-meta text-muted-foreground">{t('knowledgeLibrary.status.notInstalled')}</p>
+        </div>
       ) : !loading && status !== null && !keyConnected ? (
         <div className="flex flex-col items-start gap-2 px-3 py-4">
           <p className="typography-ui-label">{t('knowledgeLibrary.panel.keyRequired.title')}</p>
@@ -939,7 +952,7 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
         )}
       </div>
       ) : tab === 'gallery' ? (
-        <GalleryView active={tab === 'gallery'} onOpen={openDocument} />
+        <GalleryView active={tab === 'gallery'} backendState={status?.backend.state} readyCount={readyCount} onOpen={openDocument} />
       ) : tab === 'wiki' ? (
         <WikiView
           active={tab === 'wiki'}
@@ -1048,20 +1061,24 @@ const SearchResults: React.FC<{
  */
 const GalleryView: React.FC<{
   active: boolean;
+  backendState?: KnowledgeLibraryStatus['backend']['state'];
+  readyCount?: number;
   onOpen: (path: string) => void;
-}> = ({ active, onOpen }) => {
+}> = ({ active, backendState, readyCount = 0, onOpen }) => {
   const { t } = useI18n();
   const [gallery, setGallery] = React.useState<
     { status: 'loading' }
     | { status: 'ready'; images: KnowledgeLibraryImage[]; total: number; page: number; loadingMore: boolean }
     | { status: 'failed' }
   >({ status: 'loading' });
+  const [reloadNonce, setReloadNonce] = React.useState(0);
   const [selected, setSelected] = React.useState<KnowledgeLibraryImage | null>(null);
   const gridRef = React.useRef<HTMLDivElement>(null);
   const backRef = React.useRef<HTMLButtonElement>(null);
   const returnTarget = React.useRef<HTMLButtonElement | null>(null);
   const gridScroll = React.useRef(0);
   const loadMoreAbort = React.useRef<AbortController | null>(null);
+  const previousReadyCount = React.useRef(readyCount);
 
   React.useLayoutEffect(() => {
     if (selected) {
@@ -1073,9 +1090,16 @@ const GalleryView: React.FC<{
   }, [selected]);
 
   React.useEffect(() => {
+    if (active && readyCount > previousReadyCount.current) {
+      setReloadNonce((n) => n + 1);
+    }
+    previousReadyCount.current = readyCount;
+  }, [active, readyCount]);
+
+  React.useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    setGallery({ status: 'loading' });
+    setGallery((current) => current.status === 'ready' ? current : { status: 'loading' });
     listKnowledgeImagesPage({ page: 1, pageSize: 24, signal: controller.signal })
       .then((next) => {
         if (!controller.signal.aborted) {
@@ -1089,7 +1113,7 @@ const GalleryView: React.FC<{
       controller.abort();
       loadMoreAbort.current?.abort();
     };
-  }, [active]);
+  }, [active, backendState, reloadNonce]);
 
   const loadMore = React.useCallback(() => {
     if (gallery.status !== 'ready' || gallery.loadingMore || gallery.images.length >= gallery.total) return;
@@ -1119,7 +1143,14 @@ const GalleryView: React.FC<{
     return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>;
   }
   if (gallery.status === 'failed') {
-    return <p className="px-2 py-2 typography-meta text-muted-foreground" role="alert">{t('knowledgeLibrary.panel.gallery.loadError')}</p>;
+    return (
+      <div className="space-y-2 px-2 py-2">
+        <p className="typography-meta text-muted-foreground" role="alert">{t('knowledgeLibrary.panel.gallery.loadError')}</p>
+        <Button type="button" variant="outline" size="xs" onClick={() => setReloadNonce((n) => n + 1)}>
+          {t('knowledgeLibrary.panel.banner.retry')}
+        </Button>
+      </div>
+    );
   }
   if (gallery.images.length === 0) {
     return <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.gallery.empty')}</p>;
@@ -1480,7 +1511,7 @@ const WikiView: React.FC<{
     return () => controller.abort();
   }, [needsPageFetch, selected]);
 
-  if (!wiki && loadError) {
+  if (loadError) {
     return (
       <div className="space-y-2 px-2 py-2">
         <p className="typography-meta text-muted-foreground" role="alert">
@@ -1515,7 +1546,7 @@ const WikiView: React.FC<{
 
   const page = listedPage?.content
     ? listedPage
-    : (fetchedPage?.slug === selected && fetchedPage.status === 'ready' ? fetchedPage.page ?? listedPage : listedPage);
+    : (fetchedPage?.slug === selected && fetchedPage.status === 'ready' ? fetchedPage.page ?? listedPage : (needsPageFetch ? null : listedPage));
 
   if (selected && !page && fetchedPage?.slug === selected) {
     return (
@@ -1524,7 +1555,7 @@ const WikiView: React.FC<{
           <Button type="button" variant="ghost" size="icon" aria-label={t('knowledgeLibrary.panel.wiki.back')} onClick={() => setSelected(null)}>
             <Icon name="arrow-left" className="size-3.5" />
           </Button>
-          <span className="min-w-0 flex-1 truncate typography-ui-label">{selected}</span>
+          <span className="min-w-0 flex-1 truncate typography-ui-label">{listedPage?.title ?? selected}</span>
         </div>
         <div className="px-2 py-2">
           {fetchedPage.status === 'loading' ? (
@@ -2273,7 +2304,7 @@ const GraphView: React.FC<{
       });
   }, [onEnabled]);
 
-  if (!graph && loadError) {
+  if (loadError) {
     return (
       <div className="space-y-2 px-2 py-2">
         <p className="typography-meta text-muted-foreground" role="alert">

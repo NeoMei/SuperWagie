@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -648,5 +648,44 @@ describe('UniHub device runtime', () => {
       deviceAccount: true,
       user: { id: 'actor-sms', name: '138****8000', email: '', phone: '8613800138000' },
     });
+  });
+
+  it('recovers cleanly when the persisted device session file is corrupted', async () => {
+    await runtime.begin(owner, 'register');
+    clock += 1500;
+    const poll = await runtime.poll(owner);
+    expect(poll.status).toBe('signed-in');
+
+    const sessionDir = path.join(dataDir, 'credentials', 'unihub-device');
+    const files = (await readdir(sessionDir)).filter((file) => file.endsWith('.enc'));
+    expect(files.length).toBeGreaterThan(0);
+    await writeFile(path.join(sessionDir, files[0]), 'corrupted-ciphertext');
+
+    const freshRuntime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+    expect(await freshRuntime.identitySession(owner)).toEqual({ status: 'signed-out', deviceAccount: true });
+    expect(await freshRuntime.logout(owner)).toEqual({ status: 'signed-out', deviceAccount: true });
+    expect((await readdir(sessionDir)).filter((file) => file.endsWith('.enc'))).toEqual([]);
+  });
+
+  it('forces a fresh session verification when refreshSession is called with force: true', async () => {
+    let tier = 'free';
+    const originalAuthority = authority;
+    authority = async (url, init) => {
+      if (url.pathname === '/api/device/session') {
+        return Response.json({ ...session, accessTier: tier, usageMode: tier === 'paid' ? 'paid' : 'included' });
+      }
+      return originalAuthority(url, init);
+    };
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+    await runtime.begin(owner, 'register');
+    clock += 1500;
+    await runtime.poll(owner);
+
+    expect((await runtime.refreshSession(owner)).accessTier).toBe('free');
+    tier = 'paid';
+    // Cached within 60s window without force
+    expect((await runtime.refreshSession(owner)).accessTier).toBe('free');
+    // Forced refresh immediately picks up paid tier
+    expect((await runtime.refreshSession(owner, { force: true })).accessTier).toBe('paid');
   });
 });
