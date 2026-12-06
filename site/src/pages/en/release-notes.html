@@ -1,7 +1,14 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.163 · 6 December 2026</p>
+    <p class="lead">Current stable release 2.7.164 · 6 December 2026</p>
+    <h2>2.7.164 · Account checkout &amp; vision fixes, Knowledge Library reliability &amp; desktop security hardening</h2>
+    <ul>
+      <li>Fixed QR payment polling interruption, stale verification cache after payment confirmation, checkout success modal closing during model refresh, corrupted local credentials causing persistent 502 errors, and interrupted top-up recovery losing its idempotency key; preserved image parts for managed vision models.</li>
+      <li>Fixed Knowledge Library DeepSeek allowlisting, settings reload and concurrent start/stop races, skipping previously failed documents with identical hashes, streaming download timeouts, and unbounded crash-recovery restarts; added root-containment checks and sandbox headers on file/image endpoints plus endpoint-switch isolation and Wiki/Graph error handling.</li>
+      <li>Fixed manual scroll-up re-pinning, message queue and scheduled-task concurrency/timeout bugs, split-CRLF SSE framing, and built-in extension polling/directory sync; hardened desktop external navigation, webview sandboxing, macOS self-update scripting, window bounds persistence, enterprise-mode route validation, filesystem symlink boundaries, and login rate-limit locking.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.164">View the full 2.7.164 release information</a></p>
     <h2>2.7.163 · Knowledge Library Wiki &amp; Graph fixes, on-demand backfill &amp; WeKnora Lite v0.9.1</h2>
     <ul>
       <li>Fixed Knowledge Library Wiki synthesis model parameters and unowned image tasks blocking post-processing that left Wiki pages and the Knowledge Graph empty, and added an explicit on-demand backfill button in the Wiki and Graph views for existing documents.</li>
