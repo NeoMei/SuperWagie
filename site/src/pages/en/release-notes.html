@@ -1,7 +1,14 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.162 · 5 December 2026</p>
+    <p class="lead">Current stable release 2.7.163 · 6 December 2026</p>
+    <h2>2.7.163 · Knowledge Library Wiki &amp; Graph fixes, on-demand backfill &amp; WeKnora Lite v0.9.1</h2>
+    <ul>
+      <li>Fixed Knowledge Library Wiki synthesis model parameters and unowned image tasks blocking post-processing that left Wiki pages and the Knowledge Graph empty, and added an explicit on-demand backfill button in the Wiki and Graph views for existing documents.</li>
+      <li>Upgraded the bundled Knowledge Library engine to WeKnora Lite v0.9.1 with the <code>anydoc</code> security patch and automatic, lossless SQLite migration reconciliation for existing local libraries.</li>
+      <li>Fixed cloud PaddleOCR base URL propagation, VLM image format and size normalization (converting WebP/BMP/TIFF and bounding dimensions), graph canvas filtering, settings persistence, and runtime error feedback.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.163">View the full 2.7.163 release information</a></p>
     <h2>2.7.162 · Streamlined credit pack cards, default Wiki & chat streaming perf</h2>
     <ul>
       <li>Redesigned the 4-tier personal credit pack cards in the User Center with aligned headers, prominent credit totals, compact validity rows, clear member pricing, and full-width purchase actions while stripping redundant copy.</li>
