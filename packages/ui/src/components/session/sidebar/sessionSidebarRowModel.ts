@@ -823,8 +823,9 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     else if (entries.length > initialLimit) push({ kind: 'show-control', key: `${containerKey}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey, currentCount: visibleEntries.length, increment, flat: true });
   };
 
-  // Pinned and then In work sit under Chats and above the projects. A tree
-  // is listed for its matching subsession too; the ancestors around it are
+  // Pinned and then In work sit under Chats and above the projects. Xuangene
+  // sits above In work, directly under the last work category. A tree is
+  // listed for its matching subsession too; the ancestors around it are
   // context, so only real matches count.
   const appendZone = (activityKey: 'pinned' | 'work', items: readonly SessionSidebarActivityItem[]): void => {
     if (items.length === 0) return;
@@ -1021,8 +1022,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         if (categoryCollapsed) continue;
         for (const section of byCategory.get(category) ?? []) appendTimelineProject(section);
       }
-      appendZone('work', args.workItems ?? []);
       appendXuangene();
+      appendZone('work', args.workItems ?? []);
       const generalProjects = byCategory.get('chat') ?? [];
       const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
       push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });
@@ -1085,8 +1086,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       if (categoryCollapsed) continue;
       for (const section of byCategory.get(category) ?? []) appendProjectSection(section);
     }
-    appendZone('work', args.workItems ?? []);
     appendXuangene();
+    appendZone('work', args.workItems ?? []);
     const generalProjects = byCategory.get('chat') ?? [];
     const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
     push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });

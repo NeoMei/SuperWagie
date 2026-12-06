@@ -915,7 +915,7 @@ const xuangeneKinds = (input: SessionSidebarRowModelArgs): string[] => buildSess
 ));
 
 describe('Xuangene sidebar group', () => {
-  test('sits between the zones and the projects, pending flat and the other groups under directories', () => {
+  test('sits above the In work zone and the projects, pending flat and the other groups under directories', () => {
     const input = args([project([group([node('chat')])])]);
     input.xuangene = xuangeneSection;
 
@@ -937,6 +937,35 @@ describe('Xuangene sidebar group', () => {
     const beforeHeader = rows[headerIndex - 1];
     expect(beforeHeader ? sectionSpacingAfter(beforeHeader, rows[headerIndex]) : null).toBe('pb-2');
     expect(sectionSpacingAfter(rows[headerIndex], rows[headerIndex + 1])).toBe('pb-1.5');
+  });
+
+  test('sits above the In work zone and the projects in the grouped view', () => {
+    const input = args([project([group([node('chat')])])]);
+    input.xuangene = xuangeneSection;
+    input.workItems = [timelineItem('working')];
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const xuangeneIndex = rows.findIndex((row) => row.kind === 'xuangene-header');
+    const workIndex = rows.findIndex((row) => row.kind === 'activity-header' && row.activityKey === 'work');
+    const projectsIndex = rows.findIndex((row) => row.kind === 'category-header' && row.category === 'projects');
+    expect(xuangeneIndex).toBeGreaterThanOrEqual(0);
+    expect(workIndex).toBeGreaterThan(xuangeneIndex);
+    expect(projectsIndex).toBeGreaterThan(workIndex);
+  });
+
+  test('sits above the In work zone and the projects in the timeline project view', () => {
+    const input = args([project([group([node('chat')])])]);
+    input.viewMode = 'timeline';
+    input.xuangene = xuangeneSection;
+    input.workItems = [timelineItem('working')];
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const xuangeneIndex = rows.findIndex((row) => row.kind === 'xuangene-header');
+    const workIndex = rows.findIndex((row) => row.kind === 'activity-header' && row.activityKey === 'work');
+    const projectsIndex = rows.findIndex((row) => row.kind === 'category-header' && row.category === 'projects');
+    expect(xuangeneIndex).toBeGreaterThanOrEqual(0);
+    expect(workIndex).toBeGreaterThan(xuangeneIndex);
+    expect(projectsIndex).toBeGreaterThan(workIndex);
   });
 
   test('the header counts only the waiting tasks', () => {
