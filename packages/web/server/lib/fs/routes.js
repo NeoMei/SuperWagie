@@ -918,6 +918,11 @@ export const registerFsRoutes = (app, dependencies) => {
           return res.status(400).json({ error: resolved.error });
         }
         resolvedPath = resolved.resolved;
+        const canonicalBase = await canonicalDirectoryPath(resolved.base, fsPromises, path);
+        const canonicalParent = await canonicalDirectoryPath(path.dirname(resolvedPath), fsPromises, path);
+        if (!isPathWithinRoot(canonicalParent, canonicalBase, path, os)) {
+          return res.status(403).json({ error: 'Access denied' });
+        }
       }
 
       await fsPromises.mkdir(resolvedPath, { recursive: true });
@@ -1829,6 +1834,12 @@ export const registerFsRoutes = (app, dependencies) => {
         return res.status(400).json({ error: resolved.error });
       }
 
+      const canonicalBase = await canonicalDirectoryPath(resolved.base, fsPromises, path);
+      const canonicalParent = await canonicalDirectoryPath(path.dirname(resolved.resolved), fsPromises, path);
+      if (!isPathWithinRoot(canonicalParent, canonicalBase, path, os)) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+
       await fsPromises.rm(resolved.resolved, { recursive: true, force: true });
       return res.json({ success: true, path: resolved.resolved });
     } catch (error) {
@@ -1888,6 +1899,18 @@ export const registerFsRoutes = (app, dependencies) => {
         return res.status(400).json({ error: 'Source and destination must share the same workspace root' });
       }
 
+      const canonicalBase = await canonicalDirectoryPath(resolvedOld.base, fsPromises, path);
+      const [canonicalOldParent, canonicalNewParent] = await Promise.all([
+        canonicalDirectoryPath(path.dirname(resolvedOld.resolved), fsPromises, path),
+        canonicalDirectoryPath(path.dirname(resolvedNew.resolved), fsPromises, path),
+      ]);
+      if (
+        !isPathWithinRoot(canonicalOldParent, canonicalBase, path, os)
+        || !isPathWithinRoot(canonicalNewParent, canonicalBase, path, os)
+      ) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+
       if (
         resolvedOld.resolved !== resolvedNew.resolved
         && isPathWithinRoot(resolvedNew.resolved, resolvedOld.resolved, path, os)
@@ -1942,14 +1965,15 @@ export const registerFsRoutes = (app, dependencies) => {
         }
       } else if (platform === 'win32') {
         const stat = await fsPromises.stat(resolved);
-        const escapedPath = resolved.replace(/'/g, "''");
         // A folder opens through its default handler, so a replacement file
         // manager gets it; only Explorer can select a file inside its folder.
+        // Pass the path via environment variable to avoid PowerShell quoting/curly-quote issues.
         const command = stat.isDirectory()
-          ? `Start-Process -FilePath '${escapedPath}'`
-          : `Start-Process -FilePath explorer.exe -ArgumentList '/select,${escapedPath}'`;
+          ? 'Start-Process -FilePath $env:OC_REVEAL_PATH'
+          : 'Start-Process -FilePath explorer.exe -ArgumentList ("/select," + $env:OC_REVEAL_PATH)';
         await new Promise((resolve, reject) => {
           const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+            env: { ...process.env, OC_REVEAL_PATH: resolved },
             windowsHide: true,
             stdio: 'ignore',
           });

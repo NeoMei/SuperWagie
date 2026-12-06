@@ -15,7 +15,7 @@ import { SETTINGS_HELPER_CLASS, SettingsSection } from '@/components/sections/sh
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { logoutPlatformAccount, PlatformAccountError, subscribePlatformAccountState } from '@/lib/platformAccount';
+import { logoutPlatformAccount, PlatformAccountError, readPlatformIdentitySession, subscribePlatformAccountState } from '@/lib/platformAccount';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { usePlatformAccountTabStore, type PlatformAccountTab } from './platformAccountTabs';
 import {
@@ -73,9 +73,14 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
   const settingsDirectory = useSettingsDirectory();
   const refreshModelConfiguration = React.useCallback(() => {
     const runtimeCurrent = captureRuntimeInstance();
-    void useConfigStore.getState().loadSessionDefaults({ fresh: true }).then(() => {
-      if (runtimeCurrent()) return useConfigStore.getState().loadProviders({ directory: settingsDirectory, source: 'platform-account:key-setup', fresh: true });
-    });
+    void readPlatformIdentitySession()
+      .catch(() => {})
+      .then(() => {
+        if (!runtimeCurrent()) return;
+        return useConfigStore.getState().loadSessionDefaults({ fresh: true }).then(() => {
+          if (runtimeCurrent()) return useConfigStore.getState().loadProviders({ directory: settingsDirectory, source: 'platform-account:key-setup', fresh: true });
+        });
+      });
   }, [settingsDirectory]);
 
   const [profileRevision, setProfileRevision] = React.useState(0);
@@ -182,14 +187,21 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
     let payment: DeviceTopup | null = null;
     if (intent.topupId) {
       payment = await readDeviceTopup(intent.topupId);
+    } else {
+      payment = await submitDeviceTopup(intent.input);
       if (!current()) return;
-      if (payment.status !== 'pending' && payment.status !== 'succeeded') {
-        localStorage.removeItem(storageKey);
-        setOriginal(null);
-        await refresh();
-        setError('platformAccount.order.failed');
-        return;
-      }
+      const updated: DeviceIntent = { ...intent, topupId: payment.id };
+      try { localStorage.setItem(storageKey, JSON.stringify(updated)); }
+      catch { setStorageFailed(true); }
+      setOriginal(updated);
+    }
+    if (!current()) return;
+    if (payment.status !== 'pending' && payment.status !== 'succeeded') {
+      localStorage.removeItem(storageKey);
+      setOriginal(null);
+      await refresh();
+      setError('platformAccount.order.failed');
+      return;
     }
     setResumeTopup(payment);
     setResumeTarget(intent.pendingCheckout);

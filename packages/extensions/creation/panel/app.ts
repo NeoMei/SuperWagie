@@ -900,6 +900,18 @@ const sendConfirm = async (message: string | null, decisionId: string | null): P
       const answer = readApprovalAnswer(response.body, inspection.kind);
       approvalReceipt = answer.receipt;
       approvalAvailability = answer.availability;
+      if (response.status >= 400 || !answer.receipt) {
+        approvalReceipt = null;
+        const noticeText = answer.availability === 'original-session'
+          ? () => t('receipt.originalSession')
+          : answer.availability === 'blocked'
+            ? () => t('receipt.stale')
+            : answer.availability === 'unavailable'
+              ? () => t('receipt.unavailable')
+              : () => failText(t('reason.rejected'));
+        hostNotice.show(noticeText, 'error');
+        return;
+      }
       state.sentDecision = decisionId;
       return;
     }

@@ -10,7 +10,7 @@ type I18nState = {
   locale: Locale;
   dictionary: I18nDictionary;
   loadingLocale: Locale | null;
-  setLocale: (locale: Locale) => void;
+  setLocale: (locale: Locale, options?: { persist?: boolean }) => void;
 };
 
 // The English dictionary is the fallback for every locale, so it seeds the
@@ -39,7 +39,7 @@ export const useI18nStore = create<I18nState>()((set, get) => ({
   locale: DEFAULT_LOCALE,
   dictionary: enDict,
   loadingLocale: null,
-  setLocale: (requestedLocale) => {
+  setLocale: (requestedLocale, options) => {
     const locale = normalizeLocale(requestedLocale);
     const current = get();
     const cached = dictionaries.get(locale);
@@ -47,7 +47,9 @@ export const useI18nStore = create<I18nState>()((set, get) => ({
       return;
     }
 
-    writeStoredLocale(locale);
+    if (options?.persist !== false) {
+      writeStoredLocale(locale);
+    }
 
     set({
       locale,
@@ -74,7 +76,7 @@ export const useI18nStore = create<I18nState>()((set, get) => ({
 }));
 
 export function initializeLocale(): void {
-  useI18nStore.getState().setLocale(detectInitialLocale());
+  useI18nStore.getState().setLocale(detectInitialLocale(), { persist: false });
 }
 
 export function formatMessage(dictionary: I18nDictionary, key: I18nKey, params?: I18nParams): string {

@@ -68,7 +68,7 @@ export function createEmbeddedKnowledgeClient({
     return {};
   };
 
-  const request = async (path, { method = 'GET', body, form, raw = false, redirect = 'follow', managedProof, signedBody, requestTimeoutMs = timeoutMs } = {}) => {
+  const request = async (path, { method = 'GET', body, form, raw = false, stream = false, redirect = 'follow', managedProof, signedBody, requestTimeoutMs = timeoutMs } = {}) => {
     const headers = { ...authHeaders() };
     if (managedProof) headers['X-WeKnora-Managed-Proof'] = managedProof;
     let payload;
@@ -83,6 +83,8 @@ export function createEmbeddedKnowledgeClient({
       payload = JSON.stringify(body);
     }
 
+    const controller = stream ? new AbortController() : null;
+    const headerTimer = controller ? setTimeout(() => controller.abort(new DOMException('Timeout', 'TimeoutError')), requestTimeoutMs) : null;
     let response;
     try {
       response = await fetchImpl(`${baseUrl}${path}`, {
@@ -90,17 +92,22 @@ export function createEmbeddedKnowledgeClient({
         redirect,
         headers,
         body: payload,
-        signal: AbortSignal.timeout(requestTimeoutMs),
+        signal: controller ? controller.signal : AbortSignal.timeout(requestTimeoutMs),
       });
     } catch (error) {
+      if (headerTimer) clearTimeout(headerTimer);
       if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
         throw new EmbeddedKnowledgeError('timeout', 'The knowledge backend did not answer in time', { cause: error });
       }
       throw new EmbeddedKnowledgeError('unavailable', 'The knowledge backend is unreachable', { cause: error });
     }
+    if (headerTimer) clearTimeout(headerTimer);
 
     if (raw) {
-      if (!response.ok) throw mapStatus(response.status);
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw mapStatus(response.status);
+      }
       return response;
     }
 
@@ -248,7 +255,7 @@ export function createEmbeddedKnowledgeClient({
       const query = new URLSearchParams({ file_path: filePath });
       return request(
         `/api/v1/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/files?${query.toString()}`,
-        { raw: true },
+        { raw: true, stream: true },
       );
     },
 
@@ -388,7 +395,7 @@ export function createEmbeddedKnowledgeClient({
     },
 
     async previewKnowledge(id) {
-      return request(`/api/v1/knowledge/${encodeURIComponent(id)}/preview`, { raw: true });
+      return request(`/api/v1/knowledge/${encodeURIComponent(id)}/preview`, { raw: true, stream: true });
     },
   };
 }

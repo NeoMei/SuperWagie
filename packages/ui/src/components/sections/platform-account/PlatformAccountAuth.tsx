@@ -379,14 +379,20 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
         setLoginIdentifierType(preferred);
         const method = activeMethods.find((m) => m.identifier === preferred) ?? activeMethods[0];
         setLoginAuthMode(method.password ? 'password' : 'code');
-        if (preferred === 'email' && saved && !saved.includes('@')) {
+        const savedMatchesPreferred = (preferred === 'email' && saved.includes('@'))
+          || (preferred === 'phone' && isPhoneLikeIdentifier(saved))
+          || (preferred === 'username' && !saved.includes('@') && !isPhoneLikeIdentifier(saved));
+        if (saved && !savedMatchesPreferred) {
           setUsername((prev) => (prev === saved ? '' : prev));
         }
       }
       if (value.signUp?.identifiers.length) {
         setRegisterIdentifierType(value.signUp.identifiers[0]);
       }
-      if (!didInitialFocus.current && savedLoginIdentifier && !pending) {
+      const initialSaved = readPlatformRememberedAccount(runtimeKey)?.identifier ?? readPlatformLoginUsername(runtimeKey);
+      const initialRecovery = readRecovery(runtimeKey);
+      const hasInitialPending = initialRecovery.status === 'ready' && Boolean(initialRecovery.pending);
+      if (!didInitialFocus.current && initialSaved && !hasInitialPending) {
         didInitialFocus.current = true;
         queueMicrotask(() => passwordInputRef.current?.focus());
       }

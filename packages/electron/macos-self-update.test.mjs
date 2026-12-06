@@ -265,3 +265,36 @@ test('the swap script puts the old bundle back when copying the new one fails', 
     assert.match(await readFile(logPath, 'utf8'), /restoring/);
   });
 });
+
+test('the swap script safely quotes paths containing shell metacharacters', async () => {
+  await withTemp(async (dir) => {
+    const marker = path.join(dir, 'pwned');
+    const trickyDir = path.join(dir, `user$HOME$(touch ${marker})`);
+    const appPath = path.join(trickyDir, 'SuperWagie.app');
+    const stagedAppPath = path.join(trickyDir, 'staged.app');
+    const backupPath = path.join(trickyDir, 'backup.app');
+    const logPath = path.join(trickyDir, 'swap.log');
+    const scriptPath = path.join(dir, 'swap-quoted.sh');
+
+    await mkdir(appPath, { recursive: true });
+    await mkdir(stagedAppPath, { recursive: true });
+    await writeFile(path.join(appPath, 'v.txt'), 'old');
+    await writeFile(path.join(stagedAppPath, 'v.txt'), 'new');
+
+    const script = buildSwapScript({
+      appPath,
+      stagedAppPath,
+      backupPath,
+      pid: 999999,
+      logPath,
+      openCommand: '/usr/bin/true',
+      copyCommand: await copyCommandForTest(dir),
+    });
+    await writeFile(scriptPath, script);
+
+    const run = spawnSync('/bin/sh', [scriptPath], { encoding: 'utf8' });
+    assert.equal(run.status, 0, await readFile(logPath, 'utf8').catch(() => run.stderr));
+    assert.equal(await readFile(path.join(appPath, 'v.txt'), 'utf8'), 'new');
+    await assert.rejects(() => readFile(marker));
+  });
+});

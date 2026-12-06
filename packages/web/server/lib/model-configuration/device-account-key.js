@@ -789,7 +789,7 @@ export const createDeviceAccountKeyActivation = ({
     const action = parse(z.enum(['activate', 'resume', 'retest']), input.action, 'model_configuration_invalid_input');
     ctx.assertCurrent();
     if (!provider) fail('model_configuration_account_runtime_unavailable', 503);
-    await deviceAccount.refreshSession(input.identity);
+    await deviceAccount.refreshSession(input.identity, { force: true });
     ctx.assertCurrent();
     ctx = context(input);
 

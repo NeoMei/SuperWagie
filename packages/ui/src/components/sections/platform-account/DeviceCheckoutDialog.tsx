@@ -301,6 +301,9 @@ export function DeviceCheckoutDialog({
     }
   }, [open, stage, pendingTarget, completedOrder, error, payment?.status, executeCheckout]);
 
+  const openRef = React.useRef(open);
+  openRef.current = open;
+
   // Poll the active QR payment right inside the modal (no tab jump!).
   const paymentId = payment?.id;
   const paymentPending = payment?.status === 'pending';
@@ -321,11 +324,11 @@ export function DeviceCheckoutDialog({
       reading = true;
       try {
         const next = await readDeviceTopup(paymentId, controller.signal);
-        if (controller.signal.aborted || !mounted.current || !runtime()) return;
+        if (controller.signal.aborted || !mounted.current || !runtime() || !openRef.current) return;
         setPayment(next);
         if (next.status === 'succeeded') {
           await onRefreshStore();
-          if (controller.signal.aborted || !mounted.current || !runtime()) return;
+          if (!mounted.current || !runtime() || !openRef.current) return;
           if (pendingTarget) {
             void executeCheckout(pendingTarget, true);
           } else {
@@ -337,7 +340,7 @@ export function DeviceCheckoutDialog({
         if (next.status !== 'pending') {
           persistIntent(null);
           await onRefreshStore();
-          if (!controller.signal.aborted && mounted.current && runtime()) {
+          if (mounted.current && runtime() && openRef.current) {
             setError('platformAccount.order.failed');
             setStage('configure');
           }
@@ -417,6 +420,7 @@ export function DeviceCheckoutDialog({
       setBusy(false);
       return;
     }
+    let handedOff = false;
     try {
       const next = await submitDeviceTopup(topupIntent.input);
       if (!mounted.current || !runtime()) return;
@@ -427,7 +431,7 @@ export function DeviceCheckoutDialog({
       if (next.status === 'succeeded') {
         await onRefreshStore();
         if (!mounted.current || !runtime()) return;
-        setBusy(false);
+        handedOff = true;
         void executeCheckout(target, true);
         return;
       }
@@ -442,7 +446,7 @@ export function DeviceCheckoutDialog({
       }
       setError(key);
     } finally {
-      if (mounted.current && runtime()) setBusy(false);
+      if (!handedOff && mounted.current && runtime()) setBusy(false);
     }
   };
 
@@ -452,6 +456,7 @@ export function DeviceCheckoutDialog({
     setPaymentReadFailed(false);
     setError(null);
     const runtime = captureRuntimeInstance();
+    let handedOff = false;
     try {
       const next = await readDeviceTopup(payment.id);
       if (!mounted.current || !runtime()) return;
@@ -459,8 +464,8 @@ export function DeviceCheckoutDialog({
       if (next.status === 'succeeded') {
         await onRefreshStore();
         if (!mounted.current || !runtime()) return;
-        setBusy(false);
         if (pendingTarget) {
+          handedOff = true;
           void executeCheckout(pendingTarget, true);
         } else {
           persistIntent(null);
@@ -479,7 +484,7 @@ export function DeviceCheckoutDialog({
     } catch {
       if (mounted.current && runtime()) setPaymentReadFailed(true);
     } finally {
-      if (mounted.current && runtime()) setBusy(false);
+      if (!handedOff && mounted.current && runtime()) setBusy(false);
     }
   };
 

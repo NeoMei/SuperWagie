@@ -205,6 +205,8 @@ export const validateStagedApp = async ({ stagedAppPath, expectedVersion, expect
  * and reopens the app. A failed swap restores the backup, so a broken update
  * never leaves the machine without a working app.
  */
+const shQuote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
+
 export const buildSwapScript = ({
   appPath,
   stagedAppPath,
@@ -213,15 +215,20 @@ export const buildSwapScript = ({
   logPath,
   openCommand = '/usr/bin/open',
   copyCommand = '/usr/bin/ditto',
-}) => `#!/bin/sh
+}) => {
+  const numericPid = Number(pid);
+  if (!Number.isInteger(numericPid) || numericPid <= 0) {
+    throw new Error('macOS update swap requires a positive integer pid');
+  }
+  return `#!/bin/sh
 set -u
-app=${JSON.stringify(appPath)}
-staged=${JSON.stringify(stagedAppPath)}
-backup=${JSON.stringify(backupPath)}
-log=${JSON.stringify(logPath)}
-open=${JSON.stringify(openCommand)}
-copy=${JSON.stringify(copyCommand)}
-pid=${Number(pid)}
+app=${shQuote(appPath)}
+staged=${shQuote(stagedAppPath)}
+backup=${shQuote(backupPath)}
+log=${shQuote(logPath)}
+open=${shQuote(openCommand)}
+copy=${shQuote(copyCommand)}
+pid=${numericPid}
 {
   echo "[$(date)] waiting for pid $pid"
   while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
@@ -232,6 +239,7 @@ pid=${Number(pid)}
   rm -rf "$backup"
   if ! mv "$app" "$backup"; then
     echo "could not move the current app aside"
+    "$open" "$app" || true
     exit 1
   fi
   if "$copy" "$staged" "$app"; then
@@ -250,6 +258,7 @@ pid=${Number(pid)}
   fi
 } >> "$log" 2>&1
 `;
+};
 
 export const launchSwap = async ({ scriptPath, shebang = '/bin/sh' }) => {
   await fsp.chmod(scriptPath, 0o755);

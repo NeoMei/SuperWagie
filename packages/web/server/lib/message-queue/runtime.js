@@ -408,7 +408,10 @@ export function createMessageQueueRuntime({
     if (!loadPromise) {
       loadPromise = readFile()
         .then((stored) => {
-          for (const [sessionId, entry] of Object.entries(stored.sessions)) queues.set(sessionId, entry);
+          for (const [sessionId, entry] of Object.entries(stored.sessions)) {
+            queues.set(sessionId, entry);
+            directories.set(sessionId, entry.directory);
+          }
           revision = Math.max(revision, stored.revision);
         })
         .catch((error) => {
@@ -860,7 +863,16 @@ export function createMessageQueueRuntime({
   async function tick(sessionId) {
     if (stopped) return;
     const queue = queues.get(sessionId);
-    if (!queue || queue.items.length === 0 || sending.has(sessionId) || isHeld(sessionId)) return;
+    if (!queue || queue.items.length === 0 || sending.has(sessionId)) return;
+
+    const holdExpiresAt = holds.get(sessionId);
+    if (holdExpiresAt !== undefined) {
+      if (holdExpiresAt > now()) {
+        armDispatch(sessionId, holdExpiresAt - now());
+        return;
+      }
+      holds.delete(sessionId);
+    }
 
     const abortHoldUntil = (abortedAt.get(sessionId) ?? 0) + abortHoldMs;
     if (abortHoldUntil > now()) {
@@ -1012,17 +1024,32 @@ export function createMessageQueueRuntime({
     if (!existing && queues.size - evictableSessions.length >= MAX_SESSIONS) throw httpError('message queue is full', 409);
     setQueueItems(sessionId, directory, items);
     directories.set(sessionId, directory);
-    for (const [staleId] of evictableSessions) {
-      setQueueItems(staleId, directories.get(staleId), []);
+    for (const [staleId, staleQueue] of evictableSessions) {
+      const staleDirectory = staleQueue.directory ?? directories.get(staleId);
+      setQueueItems(staleId, staleDirectory, []);
       clearTimer(staleId);
+      failures.delete(staleId);
+      abortedAt.delete(staleId);
+      holds.delete(staleId);
+    }
+    const result = commit(sessionId);
+    for (const [staleId] of evictableSessions) {
       broadcast(staleId);
       directories.delete(staleId);
     }
-    const result = commit(sessionId);
     // The session may already be idle (queued from a busy-looking composer
     // right as the turn ended); the tick verifies before sending.
     armDispatch(sessionId);
     return { ...result, itemId: item.id };
+  };
+
+  const rearmIfHeadChanged = (sessionId, previousHeadId) => {
+    const nextQueue = queues.get(sessionId);
+    const nextHeadId = nextQueue?.items[0]?.id ?? null;
+    if (nextHeadId === previousHeadId) return;
+    const failure = failures.get(sessionId);
+    if (failure && failure.itemId === previousHeadId) failures.delete(sessionId);
+    if (nextHeadId) armDispatch(sessionId);
   };
 
   const remove = async (sessionIdInput, itemId) => {
@@ -1033,8 +1060,11 @@ export function createMessageQueueRuntime({
     if (!queue || !queue.items.some((item) => item.id === itemId)) {
       return { revision, session: sessionSnapshot(sessionId) };
     }
+    const previousHeadId = queue.items[0]?.id ?? null;
     setQueueItems(sessionId, queue.directory, queue.items.filter((item) => item.id !== itemId));
-    return commit(sessionId);
+    const result = commit(sessionId);
+    rearmIfHeadChanged(sessionId, previousHeadId);
+    return result;
   };
 
   /** Removes the item and hands its full payload (attachments included) back. */
@@ -1047,8 +1077,11 @@ export function createMessageQueueRuntime({
     if (!queue || !item) throw httpError('queued message not found', 404);
     if (item.scheduledTask) throw httpError('scheduled messages cannot be taken', 409);
     if (item.delivery?.promptStarted) throw httpError('queued prompt delivery is unconfirmed', 409);
+    const previousHeadId = queue.items[0]?.id ?? null;
     setQueueItems(sessionId, queue.directory, queue.items.filter((entry) => entry.id !== itemId));
-    return { ...commit(sessionId), item: toTakenItem(item) };
+    const result = { ...commit(sessionId), item: toTakenItem(item) };
+    rearmIfHeadChanged(sessionId, previousHeadId);
+    return result;
   };
 
   /** Removes every item not currently being sent and hands them back in order. */
@@ -1061,8 +1094,11 @@ export function createMessageQueueRuntime({
     const isTakeable = (item) => item.id !== sendingId && !item.scheduledTask && !item.delivery?.promptStarted;
     const items = queue.items.filter(isTakeable);
     if (items.length === 0) return { revision, session: sessionSnapshot(sessionId), items: [] };
+    const previousHeadId = queue.items[0]?.id ?? null;
     setQueueItems(sessionId, queue.directory, queue.items.filter((item) => !isTakeable(item)));
-    return { ...commit(sessionId), items: items.map(toTakenItem) };
+    const result = { ...commit(sessionId), items: items.map(toTakenItem) };
+    rearmIfHeadChanged(sessionId, previousHeadId);
+    return result;
   };
 
   const reorder = async (sessionIdInput, itemIds) => {
@@ -1077,8 +1113,11 @@ export function createMessageQueueRuntime({
     if (itemIds.length !== byId.size || new Set(itemIds).size !== itemIds.length || itemIds.some((id) => !byId.has(id))) {
       throw new TypeError('itemIds must list every queued message exactly once');
     }
+    const previousHeadId = queue.items[0]?.id ?? null;
     queues.set(sessionId, { directory: queue.directory, items: itemIds.map((id) => byId.get(id)) });
-    return commit(sessionId);
+    const result = commit(sessionId);
+    rearmIfHeadChanged(sessionId, previousHeadId);
+    return result;
   };
 
   const clear = async (sessionIdInput) => {
@@ -1100,7 +1139,7 @@ export function createMessageQueueRuntime({
     if (held) {
       const ttl = Math.min(asCount(ttlMs) || HOLD_DEFAULT_TTL_MS, HOLD_MAX_TTL_MS);
       holds.set(sessionId, now() + ttl);
-      clearTimer(sessionId);
+      armDispatch(sessionId, ttl);
       return { held: true, expiresAt: holds.get(sessionId) };
     }
     holds.delete(sessionId);
@@ -1117,9 +1156,12 @@ export function createMessageQueueRuntime({
     const deletedSessionId = extractDeletedSessionId(payload);
     if (deletedSessionId) {
       if (!queues.has(deletedSessionId)) return;
-      setQueueItems(deletedSessionId, directories.get(deletedSessionId), []);
+      const deletedDirectory = queues.get(deletedSessionId)?.directory ?? directories.get(deletedSessionId);
+      setQueueItems(deletedSessionId, deletedDirectory, []);
       clearTimer(deletedSessionId);
       failures.delete(deletedSessionId);
+      abortedAt.delete(deletedSessionId);
+      holds.delete(deletedSessionId);
       commit(deletedSessionId);
       directories.delete(deletedSessionId);
       return;

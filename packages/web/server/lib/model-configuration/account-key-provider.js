@@ -11,6 +11,7 @@ import { parseModelSelection, readSectionEntry, toProviderEntity } from '../open
 import { upsertProviderConfig as writeProviderConfig, validateCustomProviderConfig } from '../opencode/providers.js';
 import { readConfigLayers } from '../opencode/shared.js';
 import { flattenPreferences, parsePreferencesDocument } from '../opencode/settings-files.js';
+import { parseJsonFileText } from '../shared/json-values.js';
 import { getSmallModelClient } from '../small-model/client.js';
 import { llmRouterInferenceApiUrl } from './bootstrap-endpoints.js';
 import { accountModelSchema, accountProviderModels } from './account-key-models.js';
@@ -88,7 +89,12 @@ const readAuxiliarySettings = async (env) => {
   };
   const settings = await read('settings.json');
   const preferences = await read('preferences.json');
-  const base = settings === null ? {} : parseNative(settingsSchema, JSON.parse(settings));
+  let parsedSettings = {};
+  if (settings !== null) {
+    try { parsedSettings = parseJsonFileText(settings); }
+    catch { return fail(UNAVAILABLE); }
+  }
+  const base = parseNative(settingsSchema, parsedSettings);
   if (preferences === null) return base;
   const parsed = parsePreferencesDocument(preferences);
   if (!parsed.ok) return fail(UNAVAILABLE);

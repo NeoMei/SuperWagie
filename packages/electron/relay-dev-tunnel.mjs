@@ -25,6 +25,7 @@ const messageData = (event) => {
 
 export const createRelayDevTunnelBridge = ({ createMessageChannel, logger = console, onClosed = null } = {}) => {
   const tunnels = new Map();
+  const pendingOpens = new Map();
 
   const closeTunnel = (key) => {
     const tunnel = tunnels.get(key);
@@ -48,64 +49,81 @@ export const createRelayDevTunnelBridge = ({ createMessageChannel, logger = cons
       const key = `${webContents.id}|${targetKey}|${spaceId ?? ''}|${port}`;
       const existing = tunnels.get(key);
       if (existing) return { localPort: existing.localPort, reused: true };
+      const pending = pendingOpens.get(key);
+      if (pending) {
+        const result = await pending;
+        return { localPort: result.localPort, reused: true };
+      }
 
-      const connections = new Map();
-      const server = net.createServer((socket) => {
-        socket.setNoDelay(true);
-        socket.pause();
-        const connectionId = randomUUID();
-        const { port1, port2 } = createMessageChannel();
-        let closed = false;
-        const readyTimer = setTimeout(() => close(), CONNECTION_READY_TIMEOUT_MS);
+      const openPromise = (async () => {
+        const connections = new Map();
+        const server = net.createServer((socket) => {
+          socket.setNoDelay(true);
+          socket.pause();
+          const connectionId = randomUUID();
+          const { port1, port2 } = createMessageChannel();
+          let closed = false;
+          const readyTimer = setTimeout(() => close(), CONNECTION_READY_TIMEOUT_MS);
 
-        const close = () => {
-          if (closed) return;
-          closed = true;
-          clearTimeout(readyTimer);
-          connections.delete(connectionId);
-          try { port1.postMessage({ type: 'close' }); } catch { /* already closed */ }
-          try { socket.destroy(); } catch { /* already closed */ }
-          try { port1.close(); } catch { /* already closed */ }
-        };
-        connections.set(connectionId, { close });
-
-        port1.on('message', (event) => {
-          const message = messageData(event);
-          if (!message) return;
-          if (message.type === 'ready') {
+          const close = () => {
+            if (closed) return;
+            closed = true;
             clearTimeout(readyTimer);
-            socket.resume();
-            return;
-          }
-          if (message.type === 'data' && message.data) {
-            socket.write(Buffer.from(message.data));
-            return;
-          }
-          if (message.type === 'close') close();
-        });
-        port1.on('close', close);
-        port1.start?.();
+            connections.delete(connectionId);
+            try { port1.postMessage({ type: 'close' }); } catch { /* already closed */ }
+            try { socket.destroy(); } catch { /* already closed */ }
+            try { port1.close(); } catch { /* already closed */ }
+          };
+          connections.set(connectionId, { close });
 
-        socket.on('data', (chunk) => {
-          if (closed) return;
-          port1.postMessage({ type: 'data', data: Uint8Array.from(chunk) });
-        });
-        socket.on('error', close);
-        socket.on('close', close);
+          port1.on('message', (event) => {
+            const message = messageData(event);
+            if (!message) return;
+            if (message.type === 'ready') {
+              clearTimeout(readyTimer);
+              socket.resume();
+              return;
+            }
+            if (message.type === 'data' && message.data) {
+              socket.write(Buffer.from(message.data));
+              return;
+            }
+            if (message.type === 'close') close();
+          });
+          port1.on('close', close);
+          port1.start?.();
 
-        try {
-          webContents.postMessage('openchamber:relay-dev-tunnel-connect', { connectionId, remotePort: port, spaceId }, [port2]);
-        } catch (error) {
-          logger.warn?.(`[dev-tunnel] failed to hand relay connection to renderer: ${error?.message || error}`);
-          close();
+          socket.on('data', (chunk) => {
+            if (closed) return;
+            port1.postMessage({ type: 'data', data: Uint8Array.from(chunk) });
+          });
+          socket.on('error', close);
+          socket.on('close', close);
+
+          try {
+            webContents.postMessage('openchamber:relay-dev-tunnel-connect', { connectionId, remotePort: port, spaceId }, [port2]);
+          } catch (error) {
+            logger.warn?.(`[dev-tunnel] failed to hand relay connection to renderer: ${error?.message || error}`);
+            close();
+          }
+        });
+
+        const localPort = await listen(server);
+        if (webContents.isDestroyed?.()) {
+          try { server.close(); } catch { /* already closed */ }
+          throw new Error('The desktop window is unavailable');
         }
-      });
-
-      const localPort = await listen(server);
-      server.on('error', (error) => logger.warn?.(`[dev-tunnel] relay listener failed: ${error?.message || error}`));
-      tunnels.set(key, { server, connections, localPort, spaceId });
-      webContents.once?.('destroyed', () => closeTunnel(key));
-      return { localPort, reused: false };
+        server.on('error', (error) => logger.warn?.(`[dev-tunnel] relay listener failed: ${error?.message || error}`));
+        tunnels.set(key, { server, connections, localPort, spaceId });
+        webContents.once?.('destroyed', () => closeTunnel(key));
+        return { localPort, reused: false };
+      })();
+      pendingOpens.set(key, openPromise);
+      try {
+        return await openPromise;
+      } finally {
+        if (pendingOpens.get(key) === openPromise) pendingOpens.delete(key);
+      }
     },
 
     closeAll() {

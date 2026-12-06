@@ -83,6 +83,7 @@ export function createUpstreamSseReader({
   let running = null;
   let stopped = false;
   let activeController = null;
+  let wakeReconnect = null;
   let lastEventId = typeof initialLastEventId === 'string' ? initialLastEventId : '';
   let stopListenerAttached = false;
   let consecutiveReconnectFailures = 0;
@@ -107,9 +108,26 @@ export function createUpstreamSseReader({
   function stop() {
     stopped = true;
     detachStopListener();
+    if (wakeReconnect) {
+      const wake = wakeReconnect;
+      wakeReconnect = null;
+      wake();
+    }
     if (activeController && !activeController.signal.aborted) {
       activeController.abort();
     }
+  }
+
+  function waitBeforeReconnect(ms) {
+    if (stopped || signal?.aborted) return Promise.resolve();
+    const delayController = new AbortController();
+    const onExternalAbort = () => delayController.abort();
+    signal?.addEventListener('abort', onExternalAbort, { once: true });
+    wakeReconnect = () => delayController.abort();
+    return waitForReconnectDelay(ms, delayController.signal, setTimeoutImpl).finally(() => {
+      signal?.removeEventListener('abort', onExternalAbort);
+      if (wakeReconnect) wakeReconnect = null;
+    });
   }
 
   const start = () => {
@@ -159,12 +177,14 @@ export function createUpstreamSseReader({
             headers['Last-Event-ID'] = lastEventId;
           }
 
+          resetStallTimer();
           const response = await fetchImpl(url.toString(), {
             headers,
             signal: controller.signal,
           });
 
           if (!response?.ok || !response.body) {
+            clearStallTimer();
             consecutiveReconnectFailures += 1;
             onError?.({
               type: 'upstream_unavailable',
@@ -172,7 +192,7 @@ export function createUpstreamSseReader({
               response,
             });
             await cancelResponseBody(response);
-            await waitForReconnectDelay(nextReconnectDelay(), signal, setTimeoutImpl);
+            await waitBeforeReconnect(nextReconnectDelay());
             continue;
           }
 
@@ -192,7 +212,7 @@ export function createUpstreamSseReader({
             }
 
             resetStallTimer();
-            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+            buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
 
             let separatorIndex = buffer.indexOf('\n\n');
             while (separatorIndex !== -1 && !stopped && !signal?.aborted) {
@@ -215,6 +235,7 @@ export function createUpstreamSseReader({
             }
           }
 
+          buffer = (buffer + decoder.decode()).replace(/\r\n/g, '\n');
           if (!stopped && !signal?.aborted && buffer.trim().length > 0) {
             const block = buffer.trim();
             const envelope = parseBlock(block);
@@ -249,7 +270,7 @@ export function createUpstreamSseReader({
         }
 
         if (!stopped && !signal?.aborted) {
-          await waitForReconnectDelay(nextReconnectDelay(), signal, setTimeoutImpl);
+          await waitBeforeReconnect(nextReconnectDelay());
         }
       }
     })().finally(() => {

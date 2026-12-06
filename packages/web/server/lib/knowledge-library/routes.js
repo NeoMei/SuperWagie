@@ -31,6 +31,7 @@ const provisionSchema = z.object({ modelApiKey: z.string().trim().min(1) });
 const STATUS_BY_ERROR = {
   not_found: 404,
   already_added: 409,
+  invalid_request: 400,
   path_not_absolute: 400,
   path_missing: 400,
   path_not_directory: 400,
@@ -218,7 +219,10 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
   app.get('/api/knowledge-library/images/content', guarded(async (req, res) => {
     const result = await runtime.readImage(String(req.query.url ?? ''));
     if (result?.error) return sendError(res, result.error);
+    if (!result.stream) return sendError(res, 'backend_unavailable');
     res.setHeader('Content-Type', result.contentType ?? 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'private, max-age=60');
     pipeStream(res, result.stream);
   }));
@@ -280,8 +284,11 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
   app.get('/api/knowledge-library/documents/:id/file', guarded(async (req, res) => {
     const result = await runtime.getFile(req.params.id, { execution: req.knowledgeExecution });
     if (result?.error) return sendError(res, result.error);
+    if (!result.stream) return sendError(res, 'backend_unavailable');
     const extension = path.extname(result.fileName ?? '').slice(1).toLowerCase();
     res.setHeader('Content-Type', result.contentType ?? CONTENT_TYPES[extension] ?? 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Content-Disposition', `inline; filename*=utf-8''${encodeURIComponent(result.fileName ?? 'file')}`);
     pipeStream(res, result.stream);
   }));

@@ -48,6 +48,7 @@ import { Icon } from "@/components/icon/Icon";
 import type { IconName } from "@/components/icon/icons";
 import { GuestIcon } from './GuestRailIcon';
 import { useGuestsStore } from '@/lib/guests/store';
+import { localizeBuiltInGuest } from '@/lib/guests/built-in-copy';
 import { FALLBACK_GUEST_ICON } from '@/lib/guests/icon';
 import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
 import { productHelpPanelKey } from '@/lib/surfaces/panel-key';
@@ -135,6 +136,7 @@ const getModeLabel = (
   if (mode === 'diff') return t('contextPanel.mode.diff');
   if (mode === 'walkthrough') return t('contextPanel.mode.walkthrough');
   if (mode === 'browser') return t('contextPanel.mode.browser');
+  if (mode === 'workflows') return t('contextPanel.mode.workflows');
   if (mode === 'git') return t('layout.rightSidebar.git');
   if (mode === 'pr') return t('contextPanel.mode.pr');
   if (mode === 'notes') return t('contextRail.surface.notes');
@@ -143,7 +145,7 @@ const getModeLabel = (
   if (mode === 'terminal') return t('layout.mainTab.terminal');
   if (isPluginContextPanelMode(mode)) {
     const guest = useGuestsStore.getState().guests.find((entry) => entry.id === pluginIdFromMode(mode));
-    return guest?.name ?? t('contextRail.surface.plugin');
+    return guest ? localizeBuiltInGuest(guest, t).name : t('contextRail.surface.plugin');
   }
   return t('contextPanel.mode.context');
 };
@@ -301,6 +303,10 @@ const getTabIcon = (
     return icon
       ? <img src={icon} alt="" aria-hidden="true" className="h-3.5 w-3.5 rounded-[3px] object-contain" />
       : <Icon name="global" className="h-3.5 w-3.5" />;
+  }
+
+  if (tab.mode === 'workflows') {
+    return <Icon name="flow-chart" className="h-3.5 w-3.5" />;
   }
 
   return undefined;
@@ -805,6 +811,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   }, [activeTab, tabs]);
   // The branch tab is named after the branch checked out here.
   const trackerBranch = useGitStatus(activeTab?.mode === 'pr' && directoryKey ? directoryKey : null)?.current ?? null;
+  const guests = useGuestsStore((state) => state.guests);
 
   const tabItems = React.useMemo(() => {
     const fileFolders = getDisambiguatingFolders(activeModeTabs
@@ -826,7 +833,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
         preview: tab.preview,
       };
     });
-  }, [activeModeTabs, effectiveDirectory, faviconByOrigin, sessionTitleById, t, tabT, trackerBranch]);
+  }, [activeModeTabs, effectiveDirectory, faviconByOrigin, guests, sessionTitleById, t, tabT, trackerBranch]);
 
   const activeNonChatContent = activeTab?.mode === 'context'
         ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent /></ContextPanelHeaderSlotProvider>
