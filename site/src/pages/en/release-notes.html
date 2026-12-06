@@ -1,7 +1,12 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.164 · 6 December 2026</p>
+    <p class="lead">Current stable release 2.7.165 · 7 December 2026</p>
+    <h2>2.7.165 · Hide Xuangene sidebar drawer when uninstalled</h2>
+    <ul>
+      <li>Hid the left-sidebar Xuangene drawer when the Xuangene CLI is not installed on the machine instead of showing unreachable or stopped runtime notices; the drawer stays hidden during cold-start service boot until installation is confirmed, appears automatically once installed, and hides automatically if uninstalled.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.165">View the full 2.7.165 release information</a></p>
     <h2>2.7.164 · Account checkout &amp; vision fixes, Knowledge Library reliability &amp; desktop security hardening</h2>
     <ul>
       <li>Fixed QR payment polling interruption, stale verification cache after payment confirmation, checkout success modal closing during model refresh, corrupted local credentials causing persistent 502 errors, and interrupted top-up recovery losing its idempotency key; preserved image parts for managed vision models.</li>
