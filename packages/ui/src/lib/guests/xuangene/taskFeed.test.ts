@@ -45,6 +45,7 @@ type FakeFeed = {
   failTasks: () => void;
   garbageTasks: () => void;
   failCli: () => void;
+  cliNotInstalled: () => void;
   setHidden: (hidden: boolean) => void;
   holdTasks: () => void;
   releaseTasks: () => void;
@@ -90,7 +91,7 @@ const sameEndpoint = (key: string): RuntimeEndpointChangedDetail => ({
 const createFakeFeed = (): FakeFeed => {
   let status: ServiceStatus = 'ready';
   let tasksBody = envelope({});
-  let answer: 'ok' | 'failed' | 'garbage' | 'cli' = 'ok';
+  let answer: 'ok' | 'failed' | 'garbage' | 'cli' | 'not-installed' = 'ok';
   let hidden = false;
   let reads = 0;
   let nextTimer = 1;
@@ -112,6 +113,9 @@ const createFakeFeed = (): FakeFeed => {
       const held = gate;
       if (held) await held;
       if (answer === 'failed') return { ok: false, code: 'HOST_REJECTED', message: 'failed' };
+      if (answer === 'not-installed') {
+        return { ok: true, result: { status: 200, body: JSON.stringify({ ok: false, code: 'cli-not-installed', message: 'no xuangene binary to run task commands' }) } };
+      }
       if (answer === 'cli') return { ok: true, result: { status: 200, body: JSON.stringify({ ok: false, code: 'cli-failed' }) } };
       return { ok: true, result: { status: 200, body: answer === 'garbage' ? 'not json' : tasksBody } };
     },
@@ -168,6 +172,9 @@ const createFakeFeed = (): FakeFeed => {
     },
     failCli: () => {
       answer = 'cli';
+    },
+    cliNotInstalled: () => {
+      answer = 'not-installed';
     },
     setHidden: (next) => {
       hidden = next;
@@ -266,19 +273,96 @@ describe('xuangene task feed', () => {
     unsubscribe();
   });
 
-  test('a not-ready service never requests /tasks', async () => {
+  test('a not-ready service never requests /tasks and stays hidden until CLI installation is confirmed', async () => {
     const fake = createFakeFeed();
     fake.setStatus('stopped');
     const unsubscribe = subscribe(fake);
     await flush();
 
     expect(fake.taskReads()).toBe(0);
-    expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'stopped' });
+    expect(getXuangeneTasks().section).toBe(null);
 
     fake.setStatus('failed');
     await fake.runNext();
     expect(fake.taskReads()).toBe(0);
+    expect(getXuangeneTasks().section).toBe(null);
+
+    fake.setStatus('ready');
+    await fake.runNext();
+    expect(fake.taskReads()).toBe(1);
+    expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'empty' });
+
+    fake.setStatus('stopped');
+    await fake.runNext();
+    expect(fake.taskReads()).toBe(1);
+    expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'stopped' });
+
+    fake.setStatus('failed');
+    await fake.runNext();
+    expect(fake.taskReads()).toBe(1);
     expect(getXuangeneTasks().section).toEqual({ kind: 'message', total: 0, messageId: 'failed' });
+    unsubscribe();
+  });
+
+  test('hides the section when the Xuangene CLI is not installed', async () => {
+    const fake = createFakeFeed();
+    fake.cliNotInstalled();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    expect(fake.taskReads()).toBe(1);
+    expect(getXuangeneTasks().section).toBe(null);
+    expect(getXuangeneTasks().pending).toBe(0);
+
+    // Subsequent service stops or transport blips must not resurrect the drawer.
+    fake.setStatus('stopped');
+    await fake.runNext();
+    expect(getXuangeneTasks().section).toBe(null);
+
+    fake.setStatus('ready');
+    fake.failTasks();
+    await fake.runNext();
+    expect(getXuangeneTasks().section).toBe(null);
+    unsubscribe();
+  });
+
+  test('clears the section when the CLI is uninstalled and re-baselines if installed later', async () => {
+    const fake = createFakeFeed();
+    fake.setTasks({ pending: [rawTask('a'), rawTask('b')] });
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
+    expect(getXuangeneTasks().pending).toBe(2);
+
+    fake.cliNotInstalled();
+    await fake.runNext();
+    expect(getXuangeneTasks().section).toBe(null);
+    expect(getXuangeneTasks().pending).toBe(0);
+
+    // Installing later restores the drawer with a fresh baseline (no arrival replay).
+    fake.setTasks({ pending: [rawTask('a'), rawTask('c')] });
+    await fake.runNext();
+    expect(getXuangeneTasks().section?.kind).toBe('groups');
+    expect(getXuangeneTasks().pending).toBe(2);
+    expect(takeXuangeneArrivals()).toEqual([]);
+    unsubscribe();
+  });
+
+  test('retries briefly while the service boots before settling to 30 seconds', async () => {
+    const fake = createFakeFeed();
+    fake.setStatus('stopped');
+    const unsubscribe = subscribe(fake);
+    await flush();
+    expect(fake.delays()).toEqual([2_000]);
+
+    for (let index = 0; index < 4; index += 1) {
+      await fake.runNext();
+    }
+    expect(fake.delays()).toEqual([2_000, 2_000, 2_000, 2_000, 2_000]);
+
+    await fake.runNext();
+    expect(fake.delays()).toEqual([2_000, 2_000, 2_000, 2_000, 2_000, 30_000]);
+    expect(getXuangeneTasks().section).toBe(null);
     unsubscribe();
   });
 

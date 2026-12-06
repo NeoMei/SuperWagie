@@ -119,7 +119,9 @@ describe('parseXuangeneTasks', () => {
     expect(unbound).toEqual({ kind: 'message', total: 0, messageId: 'unbound' });
   });
 
-  test('a CLI failure is unbound when the daemon is missing, unreachable otherwise', () => {
+  test('a CLI failure is not-installed when the binary is absent, unbound when the daemon is missing, unreachable otherwise', () => {
+    expect(parseXuangeneTasks(JSON.stringify({ ok: false, code: 'cli-not-installed' })))
+      .toEqual({ kind: 'not-installed' });
     expect(parseXuangeneTasks(JSON.stringify({ ok: false, code: 'daemon-unavailable' })))
       .toEqual({ kind: 'message', total: 0, messageId: 'unbound' });
     expect(parseXuangeneTasks(JSON.stringify({ ok: false, code: 'cli-too-old' })))
@@ -356,7 +358,7 @@ describe('xuangeneTaskClaimable', () => {
 describe('xuangeneStopTargets', () => {
   const sectionOf = (buckets: RawBuckets): XgSidebarSection => {
     const section = parseXuangeneTasks(envelope({ daemon: { status: 'online' }, ...buckets }));
-    if (!section) throw new Error('expected a section');
+    if (!section || section.kind === 'not-installed') throw new Error('expected a section');
     return section;
   };
   const stopped = (overrides: Partial<RawTask> = {}): RawTask => task({
