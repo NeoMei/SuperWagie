@@ -172,13 +172,16 @@ const daemonAction = async (args: string[]): Promise<{ ok: boolean; exitCode: nu
   // code plus stderr. There is no JSON code to pass through.
   if (run.timedOut || run.code !== 0) {
     const failure: Failure = run.timedOut
-      ? { code: 'daemon-timeout', message: 'daemon 3 秒内没有返回' }
+      ? { code: 'daemon-timeout', message: `daemon ${DAEMON_TIMEOUT_MS / 1000} 秒内没有返回` }
       : { code: 'daemon-error', message: 'daemon 命令失败' };
     const detail = stderrTail(run.stderr);
     if (detail) failure.detail = detail;
     lastFailure = failure;
     return { ok: false, exitCode: run.code, code: failure.code, detail: failure.detail };
   }
+  // A daemon command that worked is the fix for whatever failed before; the
+  // panel would otherwise keep the old red line beside "running".
+  lastFailure = null;
   return { ok: true, exitCode: 0, status: await status() };
 };
 
