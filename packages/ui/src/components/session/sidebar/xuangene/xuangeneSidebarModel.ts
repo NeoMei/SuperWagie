@@ -94,6 +94,10 @@ export type XgSidebarSection =
   | { kind: 'groups'; total: number; groups: XgSidebarGroup[] }
   | { kind: 'message'; total: 0; messageId: XgSidebarMessageId };
 
+type XgParsedTasks =
+  | XgSidebarSection
+  | { kind: 'not-installed' };
+
 type XgServiceState = 'stopped' | 'starting' | 'ready' | 'failed' | null;
 
 /**
@@ -259,11 +263,13 @@ export const xuangeneVisibleSection = (section: XgSidebarSection): XgSidebarSect
 /**
  * `/tasks` answers `{ ok: true, payload: { daemon, pending, claimed, running,
  * completed } }`, or `{ ok: false, code }` when the CLI could not run. A
- * malformed answer is null, so the caller can keep its previous snapshot.
+ * missing CLI (`cli-not-installed`) returns `{ kind: 'not-installed' }` so the
+ * feed hides the sidebar drawer instead of showing an error line. A malformed
+ * answer is null, so the caller can keep its previous snapshot.
  * Every task keeps a row here; `xuangeneVisibleSection` collapses sessions
  * before the sidebar publishes them.
  */
-export const parseXuangeneTasks = (body: string | null): XgSidebarSection | null => {
+export const parseXuangeneTasks = (body: string | null): XgParsedTasks | null => {
   if (!body) return null;
   let parsed: unknown;
   try {
@@ -273,6 +279,7 @@ export const parseXuangeneTasks = (body: string | null): XgSidebarSection | null
   }
   const failure = failureSchema.safeParse(parsed);
   if (failure.success) {
+    if (failure.data.code === 'cli-not-installed') return { kind: 'not-installed' };
     return message(failure.data.code === 'daemon-unavailable' ? 'unbound' : 'unreachable');
   }
   const success = successSchema.safeParse(parsed);

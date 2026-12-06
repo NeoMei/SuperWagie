@@ -101,6 +101,7 @@ const flush = async (): Promise<void> => {
 
 type FeedHandles = {
   setBody: (next: string) => void;
+  setService: (next: 'ready' | 'stopped') => void;
   readAgain: () => Promise<void>;
   stop: () => void;
 };
@@ -111,9 +112,10 @@ type FeedHandles = {
  */
 const startFeed = async (initialBody: string, service: 'ready' | 'stopped' = 'ready'): Promise<FeedHandles> => {
   let current = initialBody;
+  let currentService: 'ready' | 'stopped' = service;
   let nextTick: (() => void) | null = null;
   const stop = subscribeXuangeneTasks(() => {}, {
-    readStatus: async () => ({ ok: true, result: { status: service } }),
+    readStatus: async () => ({ ok: true, result: { status: currentService } }),
     readTasks: async () => ({ ok: true, result: { status: 200, body: current } }),
     schedule: (callback) => {
       nextTick = callback;
@@ -131,6 +133,9 @@ const startFeed = async (initialBody: string, service: 'ready' | 'stopped' = 're
   return {
     setBody: (next) => {
       current = next;
+    },
+    setService: (next) => {
+      currentService = next;
     },
     readAgain: async () => {
       const run = nextTick;
@@ -263,11 +268,35 @@ describe('useXuangeneSidebarSection', () => {
     expect(statusCalls).toBe(settled);
   });
 
-  test('a stopped service line is passed through unchanged', async () => {
+  test('returns null when the Xuangene CLI is not installed or not yet confirmed', async () => {
     installGuest();
-    const feed = await startFeed(body('a'), 'stopped');
+    const coldFeed = await startFeed(body('a'), 'stopped');
     const probe = await mountProbe();
     try {
+      expect(probe.seen()).toBe(null);
+
+      coldFeed.setService('ready');
+      coldFeed.setBody(JSON.stringify({ ok: false, code: 'cli-not-installed', message: 'no xuangene binary' }));
+      await act(async () => {
+        await coldFeed.readAgain();
+      });
+      expect(probe.seen()).toBe(null);
+    } finally {
+      await probe.close();
+      coldFeed.stop();
+    }
+  });
+
+  test('a stopped service line is passed through unchanged after CLI installation is confirmed', async () => {
+    installGuest();
+    const feed = await startFeed(body('a'), 'ready');
+    const probe = await mountProbe();
+    try {
+      expect(probe.seen()?.kind).toBe('groups');
+      feed.setService('stopped');
+      await act(async () => {
+        await feed.readAgain();
+      });
       expect(probe.seen()).toEqual({ kind: 'message', total: 0, messageId: 'stopped' });
     } finally {
       await probe.close();
