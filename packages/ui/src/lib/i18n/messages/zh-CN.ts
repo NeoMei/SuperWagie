@@ -385,6 +385,7 @@ const baseDict = {
   'chat.chatInput.prCheckContextRemove': '移除 PR 检查上下文',
   'common.loading': '加载中...',
   'common.unavailable': '不可用',
+  'common.undo': '撤销',
   'common.language.english': '英语',
   'common.language.simplifiedChinese': '简体中文',
   'common.revealPath.finder': '在 Finder 中显示',

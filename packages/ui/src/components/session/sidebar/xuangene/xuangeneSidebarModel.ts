@@ -59,15 +59,18 @@ export const xuangeneTaskMeta = (
 
 /** The menu keeps to what cannot break a task: opening and copying. */
 type XuangeneTaskMenuEntry = {
-  id: 'open' | 'open-folder' | 'copy-session' | 'copy-task';
+  id: 'open' | 'open-folder' | 'copy-session' | 'copy-task' | 'delete';
   disabled: boolean;
 };
 
-export const xuangeneTaskMenuEntries = (task: XgSidebarTask): XuangeneTaskMenuEntry[] => {
+export const xuangeneTaskMenuEntries = (task: XgSidebarTask, groupId: XgSidebarGroupId): XuangeneTaskMenuEntry[] => {
   const entries: XuangeneTaskMenuEntry[] = [{ id: 'open', disabled: task.sessionId === null }];
   if (task.directory !== null) entries.push({ id: 'open-folder', disabled: false });
   if (task.sessionId !== null) entries.push({ id: 'copy-session', disabled: false });
   entries.push({ id: 'copy-task', disabled: false });
+  // Only a finished task is safe to hide: a running one is still on the
+  // platform and a pending one is a queue slot.
+  if (groupId === 'completed') entries.push({ id: 'delete', disabled: false });
   return entries;
 };
 
@@ -258,6 +261,26 @@ export const xuangeneVisibleSection = (section: XgSidebarSection): XgSidebarSect
   const groups = section.groups.map((group) => (
     group.id === 'completed' ? { ...group, count: kept.length, directories: byDirectory(kept) } : group
   ));
+  return { kind: 'groups', total: groups.reduce((sum, group) => sum + group.count, 0), groups };
+};
+
+/** Drop locally deleted tasks; a directory left with none disappears with them. */
+export const withoutDismissedTasks = (
+  section: XgSidebarSection,
+  dismissed: ReadonlySet<string>,
+): XgSidebarSection => {
+  if (section.kind !== 'groups' || dismissed.size === 0) return section;
+  const groups = section.groups.map((group) => {
+    const tasks = group.tasks.filter((task) => !dismissed.has(task.taskId));
+    const directories = group.directories
+      .map((directory) => ({
+        ...directory,
+        tasks: directory.tasks.filter((task) => !dismissed.has(task.taskId)),
+      }))
+      .filter((directory) => directory.tasks.length > 0);
+    const count = tasks.length + directories.reduce((sum, directory) => sum + directory.tasks.length, 0);
+    return { ...group, count, tasks, directories };
+  });
   return { kind: 'groups', total: groups.reduce((sum, group) => sum + group.count, 0), groups };
 };
 

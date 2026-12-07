@@ -63,7 +63,7 @@ const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
 
 describe('xuangeneTaskMenuEntries', () => {
   test('a task without a session keeps open disabled and offers no session copy', () => {
-    expect(xuangeneTaskMenuEntries(task({ sessionId: null }))).toEqual([
+    expect(xuangeneTaskMenuEntries(task({ sessionId: null }), 'running')).toEqual([
       { id: 'open', disabled: true },
       { id: 'open-folder', disabled: false },
       { id: 'copy-task', disabled: false },
@@ -71,7 +71,7 @@ describe('xuangeneTaskMenuEntries', () => {
   });
 
   test('a task with a session can open it and copy its id', () => {
-    expect(xuangeneTaskMenuEntries(task())).toEqual([
+    expect(xuangeneTaskMenuEntries(task(), 'running')).toEqual([
       { id: 'open', disabled: false },
       { id: 'open-folder', disabled: false },
       { id: 'copy-session', disabled: false },
@@ -80,7 +80,7 @@ describe('xuangeneTaskMenuEntries', () => {
   });
 
   test('a task without a directory offers no open-folder entry', () => {
-    expect(xuangeneTaskMenuEntries(task({ directory: null }))).toEqual([
+    expect(xuangeneTaskMenuEntries(task({ directory: null }), 'running')).toEqual([
       { id: 'open', disabled: false },
       { id: 'copy-session', disabled: false },
       { id: 'copy-task', disabled: false },
@@ -88,10 +88,16 @@ describe('xuangeneTaskMenuEntries', () => {
   });
 
   test('a task with neither a session nor a directory only offers the task copy', () => {
-    expect(xuangeneTaskMenuEntries(task({ sessionId: null, directory: null }))).toEqual([
+    expect(xuangeneTaskMenuEntries(task({ sessionId: null, directory: null }), 'running')).toEqual([
       { id: 'open', disabled: true },
       { id: 'copy-task', disabled: false },
     ]);
+  });
+
+  test('only a finished task offers delete', () => {
+    expect(xuangeneTaskMenuEntries(task(), 'completed').map((entry) => entry.id)).toContain('delete');
+    expect(xuangeneTaskMenuEntries(task(), 'running').map((entry) => entry.id)).not.toContain('delete');
+    expect(xuangeneTaskMenuEntries(task(), 'pending').map((entry) => entry.id)).not.toContain('delete');
   });
 });
 
@@ -195,6 +201,26 @@ describe('XuangeneRows', () => {
     if (!openFolder) throw new Error('expected the open-folder entry');
     await act(async () => { openFolder.click(); });
     expect(opened).toEqual(['folder']);
+  });
+
+  test('the menu deletes a finished task through onDelete', async () => {
+    const calls: string[] = [];
+    await render(<XuangeneTaskRow
+      task={task()}
+      running={false}
+      completed
+      clickable
+      onOpen={() => {}}
+      onDelete={() => calls.push('delete')}
+      onOpenPanel={() => {}}
+    />);
+    const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
+
+    const del = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent === 'Delete');
+    if (!del) throw new Error('expected the delete entry');
+    await act(async () => { del.click(); });
+    expect(calls).toEqual(['delete']);
   });
 
   test('a left click still opens the session, and a finished row ignores it', async () => {
