@@ -61,6 +61,7 @@ import { resolveEffectiveDirectory, useEffectiveDirectory } from '@/hooks/useEff
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { setOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { XuangeneDirectoryRow, XuangeneGroupRow, XuangeneHeaderRow, XuangeneMessageRow, XuangeneTaskRow } from '../xuangene/XuangeneRows';
+import { dismissXuangeneTask, restoreXuangeneTask } from '../xuangene/xuangeneDismissedTasks';
 import { xuangeneGroupKey, xuangeneTaskClaimable, type XgSidebarTask } from '../xuangene/xuangeneSidebarModel';
 
 const ProjectStatusContent = ({ directory, children }: { directory?: string | null; children: React.ReactNode }) => {
@@ -389,6 +390,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       // A finished task without a session has nothing to open; the row is not
       // drawn as a link.
       const clickable = row.groupId !== 'completed' || row.task.sessionId !== null;
+      const taskDirectory = row.task.directory;
       return <XuangeneTaskRow
         task={row.task}
         running={row.groupId === 'running'}
@@ -397,6 +399,13 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         claimable={xuangeneTaskClaimable(row.groupId, row.task.directory, effectiveDirectory, row.task.attempt)}
         onClaim={() => claimXuangeneTask(row.task)}
         onOpen={() => openXuangeneTask(row.task)}
+        onOpenFolder={taskDirectory && files.revealPath ? () => openProjectFolder(taskDirectory) : undefined}
+        onDelete={row.groupId === 'completed' ? () => {
+          dismissXuangeneTask(row.task.taskId);
+          toast.success(t('sessions.sidebar.xuangene.taskMenu.deleted'), {
+            action: { label: t('common.undo'), onClick: () => restoreXuangeneTask(row.task.taskId) },
+          });
+        } : undefined}
         onOpenPanel={() => openXuangenePanel(row.task.directory)}
       />;
     }

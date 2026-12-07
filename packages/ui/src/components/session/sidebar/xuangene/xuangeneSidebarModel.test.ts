@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { I18nContextValue } from '@/lib/i18n/react-context';
 
-import { newArrivals, parseXuangeneTasks, pendingTaskIds, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneStopTargets, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
+import { newArrivals, parseXuangeneTasks, pendingTaskIds, withoutDismissedTasks, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneStopTargets, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
 
 type RawTask = {
   taskId: string;
@@ -431,5 +431,40 @@ describe('xuangeneStopTargets', () => {
     // Without the directory the interrupt would hit whatever instance the
     // client defaults to, not this session's.
     expect(xuangeneStopTargets(sectionOf({ completed: [stopped({ directory: null })] }))).toEqual([]);
+  });
+});
+
+describe('withoutDismissedTasks', () => {
+  const sectionOf = (): XgSidebarSection => {
+    const section = parseXuangeneTasks(envelope({
+      daemon: { status: 'online' },
+      pending: [task({ taskId: 'p1', directory: null })],
+      running: [task({ taskId: 'r1', claimedAt: '2026-12-02T01:00:00Z', directory: '/a' })],
+      completed: [
+        task({ taskId: 'c1', directory: '/a', completedAt: '2026-12-02T03:00:00Z' }),
+        task({ taskId: 'c2', directory: '/a', completedAt: '2026-12-02T02:00:00Z' }),
+        task({ taskId: 'c3', directory: '/b', completedAt: '2026-12-02T01:00:00Z' }),
+      ],
+    }));
+    if (!section || section.kind === 'not-installed') throw new Error('expected a section');
+    return section;
+  };
+
+  test('drops hidden tasks, their empty directories, and recomputes counts', () => {
+    const result = withoutDismissedTasks(sectionOf(), new Set(['p1', 'c1', 'c2']));
+    if (result.kind !== 'groups') throw new Error('expected groups');
+    expect(result.total).toBe(2);
+    expect(result.groups.map((group) => [group.id, group.count])).toEqual([
+      ['pending', 0], ['running', 1], ['completed', 1],
+    ]);
+    expect(result.groups[0].tasks).toEqual([]);
+    // '/a' only held the two dropped completed rows.
+    expect(result.groups[2].directories.map((directory) => directory.directory)).toEqual(['/b']);
+    expect(result.groups[2].directories[0].tasks.map((entry) => entry.taskId)).toEqual(['c3']);
+  });
+
+  test('a message section is returned as-is', () => {
+    const message: XgSidebarSection = { kind: 'message', total: 0, messageId: 'empty' };
+    expect(withoutDismissedTasks(message, new Set(['x']))).toBe(message);
   });
 });

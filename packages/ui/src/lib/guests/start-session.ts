@@ -33,6 +33,7 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import type { WorktreeMetadata } from '@/types/worktree';
 import { useConfigStore } from '@/stores/useConfigStore';
+import type { PermissionMode } from '@/stores/utils/permissionAutoAccept';
 import { useUIStore } from '@/stores/useUIStore';
 import * as sessionActions from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -140,6 +141,18 @@ export const taskMetadata = (metadata: GuestSessionMetadata | undefined): Metada
   }
   return kept;
 };
+
+/**
+ * A task dispatched from the Xuangene panel runs while the user is elsewhere, so
+ * its session starts on "accept everything" instead of waiting on a prompt
+ * nobody is watching. Every other guest keeps the server's default.
+ *
+ * The host rewrites the panel's providerId to the installed guest id, so the
+ * bare `xuangene` never arrives here; matching it would hand any extension that
+ * registers that id the widest permission by default.
+ */
+export const guestSessionPermissionMode = (providerId: string): PermissionMode | null =>
+  providerId === 'openchamber-builtin-xuangene' ? 'auto' : null;
 
 export const planStartGuestSession = (
   request: StartSessionRequest,
@@ -505,6 +518,16 @@ export const startGuestSession = async (args: {
     if (verdict === 'rolled-back') {
       failure = 'model-not-applied';
       return null;
+    }
+    // Before the first prompt: a handoff sends the task text right after this
+    // returns, and a permission request that arrives before the policy write
+    // would wait for the user.
+    const permissionMode = guestSessionPermissionMode(args.request.providerId);
+    if (permissionMode) {
+      const { usePermissionStore } = await import('@/stores/permissionStore');
+      await usePermissionStore.getState()
+        .setSessionMode(session.id, permissionMode)
+        .catch((error) => console.warn('Failed to apply the dispatched-task permission mode:', error));
     }
     createdDirectory = session.directory ?? directory;
     if (creationSkill) {

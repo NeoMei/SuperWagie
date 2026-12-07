@@ -951,6 +951,7 @@ describe('Xuangene sidebar group', () => {
     expect(xuangeneIndex).toBeGreaterThanOrEqual(0);
     expect(workIndex).toBeGreaterThan(xuangeneIndex);
     expect(projectsIndex).toBeGreaterThan(workIndex);
+    expect(sectionSpacingAfter(rows[workIndex - 1], rows[workIndex])).toBe('pb-2');
   });
 
   test('sits above the In work zone and the projects in the timeline project view', () => {

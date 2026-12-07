@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  guestSessionPermissionMode,
   guestSessionTitle,
   guestWorktreeBranch,
   modelVerdict,
@@ -309,5 +310,24 @@ describe('task metadata', () => {
     }));
     expect(value).toBeUndefined();
     expect(warnings).toBeGreaterThan(0);
+  });
+});
+
+describe('guestSessionPermissionMode', () => {
+  test('a dispatched Xuangene task runs on accept-everything', () => {
+    // The host rewrites the panel's providerId to the installed guest id.
+    expect(guestSessionPermissionMode('openchamber-builtin-xuangene')).toBe('auto');
+  });
+
+  test('the bare panel id never arrives and must not match', () => {
+    // withOwnProviderId replaces it before startGuestSession sees the request,
+    // so matching it would only hand a third-party guest the widest permission.
+    expect(guestSessionPermissionMode('xuangene')).toBeNull();
+  });
+
+  test('every other guest keeps the server default', () => {
+    expect(guestSessionPermissionMode('gitlab')).toBeNull();
+    expect(guestSessionPermissionMode('board')).toBeNull();
+    expect(guestSessionPermissionMode('creation')).toBeNull();
   });
 });

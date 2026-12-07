@@ -393,6 +393,7 @@ const baseDict = {
   'chat.chatInput.prCheckContextRemove': 'Remove PR checks context',
   'common.loading': 'Loading...',
   'common.unavailable': 'Unavailable',
+  'common.undo': 'Undo',
   'common.language.english': 'English',
   'common.language.simplifiedChinese': 'Chinese (Simplified)',
   'common.revealPath.finder': 'Reveal in Finder',
