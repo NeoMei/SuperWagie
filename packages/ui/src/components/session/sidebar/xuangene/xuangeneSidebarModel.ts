@@ -59,12 +59,13 @@ export const xuangeneTaskMeta = (
 
 /** The menu keeps to what cannot break a task: opening and copying. */
 type XuangeneTaskMenuEntry = {
-  id: 'open' | 'copy-session' | 'copy-task';
+  id: 'open' | 'open-folder' | 'copy-session' | 'copy-task';
   disabled: boolean;
 };
 
 export const xuangeneTaskMenuEntries = (task: XgSidebarTask): XuangeneTaskMenuEntry[] => {
   const entries: XuangeneTaskMenuEntry[] = [{ id: 'open', disabled: task.sessionId === null }];
+  if (task.directory !== null) entries.push({ id: 'open-folder', disabled: false });
   if (task.sessionId !== null) entries.push({ id: 'copy-session', disabled: false });
   entries.push({ id: 'copy-task', disabled: false });
   return entries;

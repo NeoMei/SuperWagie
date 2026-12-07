@@ -389,6 +389,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       // A finished task without a session has nothing to open; the row is not
       // drawn as a link.
       const clickable = row.groupId !== 'completed' || row.task.sessionId !== null;
+      const taskDirectory = row.task.directory;
       return <XuangeneTaskRow
         task={row.task}
         running={row.groupId === 'running'}
@@ -397,6 +398,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         claimable={xuangeneTaskClaimable(row.groupId, row.task.directory, effectiveDirectory, row.task.attempt)}
         onClaim={() => claimXuangeneTask(row.task)}
         onOpen={() => openXuangeneTask(row.task)}
+        onOpenFolder={taskDirectory && files.revealPath ? () => openProjectFolder(taskDirectory) : undefined}
         onOpenPanel={() => openXuangenePanel(row.task.directory)}
       />;
     }

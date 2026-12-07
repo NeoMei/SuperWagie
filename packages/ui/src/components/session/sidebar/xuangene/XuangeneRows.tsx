@@ -7,7 +7,7 @@ import {
 } from '@/components/ui/context-menu';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
+import { cn, getRevealLabelKey } from '@/lib/utils';
 import {
   XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
   type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarTask,
@@ -92,8 +92,9 @@ export const XuangeneTaskRow: React.FC<{
   claimable?: boolean;
   onClaim?: () => void;
   onOpen: () => void;
+  onOpenFolder?: () => void;
   onOpenPanel: () => void;
-}> = ({ task, running, completed, clickable, claimable, onClaim, onOpen, onOpenPanel }) => {
+}> = ({ task, running, completed, clickable, claimable, onClaim, onOpen, onOpenFolder, onOpenPanel }) => {
   const { t } = useI18n();
   const meta = xuangeneTaskMeta(task, running ? 'running' : completed ? 'completed' : 'pending', t);
   const content = <>
@@ -123,6 +124,11 @@ export const XuangeneTaskRow: React.FC<{
           return <ContextMenuItem key={entry.id} disabled={entry.disabled} onClick={onOpen}>
             {t('sessions.sidebar.xuangene.taskMenu.openSession')}
           </ContextMenuItem>;
+        }
+        if (entry.id === 'open-folder') {
+          return onOpenFolder
+            ? <ContextMenuItem key={entry.id} onClick={onOpenFolder}>{t(getRevealLabelKey())}</ContextMenuItem>
+            : null;
         }
         if (entry.id === 'copy-session') {
           return <ContextMenuItem key={entry.id} onClick={() => {

@@ -65,6 +65,7 @@ describe('xuangeneTaskMenuEntries', () => {
   test('a task without a session keeps open disabled and offers no session copy', () => {
     expect(xuangeneTaskMenuEntries(task({ sessionId: null }))).toEqual([
       { id: 'open', disabled: true },
+      { id: 'open-folder', disabled: false },
       { id: 'copy-task', disabled: false },
     ]);
   });
@@ -72,7 +73,23 @@ describe('xuangeneTaskMenuEntries', () => {
   test('a task with a session can open it and copy its id', () => {
     expect(xuangeneTaskMenuEntries(task())).toEqual([
       { id: 'open', disabled: false },
+      { id: 'open-folder', disabled: false },
       { id: 'copy-session', disabled: false },
+      { id: 'copy-task', disabled: false },
+    ]);
+  });
+
+  test('a task without a directory offers no open-folder entry', () => {
+    expect(xuangeneTaskMenuEntries(task({ directory: null }))).toEqual([
+      { id: 'open', disabled: false },
+      { id: 'copy-session', disabled: false },
+      { id: 'copy-task', disabled: false },
+    ]);
+  });
+
+  test('a task with neither a session nor a directory only offers the task copy', () => {
+    expect(xuangeneTaskMenuEntries(task({ sessionId: null, directory: null }))).toEqual([
+      { id: 'open', disabled: true },
       { id: 'copy-task', disabled: false },
     ]);
   });
@@ -158,6 +175,26 @@ describe('XuangeneRows', () => {
     expect(labels).not.toContain('rename');
     expect(labels).not.toContain('archive');
     expect(labels).not.toContain('delete');
+  });
+
+  test('the menu opens the task folder when a handler is supplied', async () => {
+    const opened: string[] = [];
+    await render(<XuangeneTaskRow
+      task={task()}
+      running={false}
+      clickable
+      onOpen={() => {}}
+      onOpenFolder={() => opened.push('folder')}
+      onOpenPanel={() => {}}
+    />);
+    const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
+
+    const revealLabels = ['Reveal in Finder', 'Open in File Explorer', 'Open in File Manager'];
+    const openFolder = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => revealLabels.includes(item.textContent ?? ''));
+    if (!openFolder) throw new Error('expected the open-folder entry');
+    await act(async () => { openFolder.click(); });
+    expect(opened).toEqual(['folder']);
   });
 
   test('a left click still opens the session, and a finished row ignores it', async () => {
