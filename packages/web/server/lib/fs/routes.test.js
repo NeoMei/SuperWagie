@@ -1319,6 +1319,71 @@ describe('fs reveal', () => {
   });
 });
 
+describe('fs reveal on Windows', () => {
+  const childExiting = (code) => {
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('exit', code, null));
+    return child;
+  };
+  const registerWindowsReveal = ({ isDirectory, spawn }) => registerReveal({
+    fsPromises: {
+      access: vi.fn(async () => undefined),
+      stat: vi.fn(async () => ({ isDirectory: () => isDirectory })),
+    },
+    spawn,
+    platform: 'win32',
+  });
+  const decodeScript = (args) => Buffer.from(args[args.length - 1], 'base64').toString('utf16le');
+
+  it('opens a folder with an encoded script that pulls the window forward', async () => {
+    const spawn = vi.fn(() => childExiting(0));
+    const handler = registerWindowsReveal({ isDirectory: true, spawn });
+
+    const res = await callReveal(handler, { path: '/repo' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ success: true, path: '/repo' });
+    expect(spawn).toHaveBeenCalledTimes(1);
+    const [command, args, options] = spawn.mock.calls[0];
+    expect(command).toBe('powershell.exe');
+    expect(args).toContain('-EncodedCommand');
+    expect(args).not.toContain('-Command');
+    const script = decodeScript(args);
+    expect(script).toContain('Start-Process -FilePath $env:OC_REVEAL_PATH');
+    expect(script).toContain('AttachThreadInput');
+    expect(script).toContain('SetForegroundWindow');
+    expect(script).toContain('SwitchToThisWindow');
+    // A hidden tab window cannot take the foreground, so the script falls back
+    // to opening a new Explorer window, which is always visible.
+    expect(script).toContain('/n,');
+    expect(options.env.OC_REVEAL_PATH).toBe('/repo');
+  });
+
+  it('reports a failed Windows launch as a controlled error', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const handler = registerWindowsReveal({ isDirectory: true, spawn: vi.fn(() => childExiting(1)) });
+
+    const res = await callReveal(handler, { path: '/repo' });
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: 'Explorer launch failed with code 1' });
+    expect(error).toHaveBeenCalledWith('Failed to reveal path:', expect.any(Error));
+    error.mockRestore();
+  });
+
+  it('keeps the /select, form for a file', async () => {
+    const spawn = vi.fn(() => childExiting(0));
+    const handler = registerWindowsReveal({ isDirectory: false, spawn });
+
+    const res = await callReveal(handler, { path: '/repo/file.txt' });
+
+    expect(res.statusCode).toBe(200);
+    const args = spawn.mock.calls[0][1];
+    expect(args).toContain('-EncodedCommand');
+    expect(decodeScript(args)).toContain('/select,');
+  });
+});
+
 describe('fs exec git-read cache', () => {
   beforeEach(() => {
     delete process.env.OPENCHAMBER_GIT_READ_CACHE_TTL_MS;

@@ -25,6 +25,64 @@ const parseMkdirRequest = (request) => {
 const EXEC_JOB_TTL_MS = 30 * 60 * 1000;
 const OUTSIDE_FILE_GRANT_TTL_MS = 10 * 60 * 1000;
 
+// Windows opens a folder through its default handler, and a new window opened
+// by a background process never gets the foreground: Windows blocks
+// SetForegroundWindow from a process that is not foreground, so the folder
+// window stays behind the app and the click looks dead. Match the window by
+// path, then hand it the foreground with the AttachThreadInput workaround.
+// SetForegroundWindow alone is ignored here; ShowWindow is deliberately not
+// called because SW_RESTORE would un-maximise the window.
+//
+// Only a visible window can be focused: with several tabs in one Explorer
+// window, the hidden tab window matches the path but ignores every focus call.
+// When no visible window shows up, open a new one through explorer.exe /n,
+// which is always visible.
+const WINDOWS_REVEAL_DIRECTORY_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class OcRevealFocus6 {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr pid);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool altTab);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+}
+'@
+function Find-ShownWindow([string]$Path) {
+  return (New-Object -ComObject Shell.Application).Windows() |
+    Where-Object { try { $_.Document.Folder.Self.Path -eq $Path -and $_.Visible } catch { $false } } |
+    Select-Object -First 1
+}
+function Focus-Window($Window) {
+  $hwnd = [IntPtr]$Window.HWND
+  $foreground = [OcRevealFocus6]::GetForegroundWindow()
+  $foregroundThread = [OcRevealFocus6]::GetWindowThreadProcessId($foreground, [IntPtr]::Zero)
+  $targetThread = [OcRevealFocus6]::GetWindowThreadProcessId($hwnd, [IntPtr]::Zero)
+  [void][OcRevealFocus6]::AttachThreadInput($foregroundThread, $targetThread, $true)
+  [OcRevealFocus6]::SwitchToThisWindow($hwnd, $true)
+  [void][OcRevealFocus6]::SetForegroundWindow($hwnd)
+  [void][OcRevealFocus6]::BringWindowToTop($hwnd)
+  [void][OcRevealFocus6]::AttachThreadInput($foregroundThread, $targetThread, $false)
+}
+Start-Process -FilePath $env:OC_REVEAL_PATH
+$window = $null
+for ($i = 0; $i -lt 12 -and -not $window; $i++) {
+  Start-Sleep -Milliseconds 100
+  $window = Find-ShownWindow $env:OC_REVEAL_PATH
+}
+if (-not $window) {
+  Start-Process -FilePath explorer.exe -ArgumentList ('/n,"' + $env:OC_REVEAL_PATH + '"')
+  for ($i = 0; $i -lt 25 -and -not $window; $i++) {
+    Start-Sleep -Milliseconds 100
+    $window = Find-ShownWindow $env:OC_REVEAL_PATH
+  }
+}
+if ($window) { Focus-Window $window }
+`;
+
 const outsideFileGrants = new Map();
 
 const pruneOutsideFileGrants = () => {
@@ -1968,11 +2026,14 @@ export const registerFsRoutes = (app, dependencies) => {
         // A folder opens through its default handler, so a replacement file
         // manager gets it; only Explorer can select a file inside its folder.
         // Pass the path via environment variable to avoid PowerShell quoting/curly-quote issues.
-        const command = stat.isDirectory()
-          ? 'Start-Process -FilePath $env:OC_REVEAL_PATH'
+        const script = stat.isDirectory()
+          ? WINDOWS_REVEAL_DIRECTORY_SCRIPT
           : 'Start-Process -FilePath explorer.exe -ArgumentList ("/select," + $env:OC_REVEAL_PATH)';
         await new Promise((resolve, reject) => {
-          const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+          const child = spawn('powershell.exe', [
+            '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden',
+            '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64'),
+          ], {
             env: { ...process.env, OC_REVEAL_PATH: resolved },
             windowsHide: true,
             stdio: 'ignore',
