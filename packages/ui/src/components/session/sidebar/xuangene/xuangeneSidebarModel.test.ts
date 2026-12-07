@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { I18nContextValue } from '@/lib/i18n/react-context';
 
-import { newArrivals, parseXuangeneTasks, pendingTaskIds, withoutDismissedTasks, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneStopTargets, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
+import { newArrivals, parseXuangeneTasks, pendingTaskIds, withoutDismissedTasks, xuangeneDirectoryDeletable, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneStopTargets, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
 
 type RawTask = {
   taskId: string;
@@ -466,5 +466,31 @@ describe('withoutDismissedTasks', () => {
   test('a message section is returned as-is', () => {
     const message: XgSidebarSection = { kind: 'message', total: 0, messageId: 'empty' };
     expect(withoutDismissedTasks(message, new Set(['x']))).toBe(message);
+  });
+});
+
+describe('xuangeneDirectoryDeletable', () => {
+  const row = (sessionId: string | null): XgSidebarTask => ({
+    taskId: `tsk_${sessionId ?? 'none'}`,
+    title: 'Task',
+    issueNumber: null,
+    sessionId,
+    directory: '/repo',
+    time: null,
+    createdAt: null,
+    status: null,
+    attempt: null,
+  });
+
+  test('a directory with no session at all may leave the sidebar', () => {
+    expect(xuangeneDirectoryDeletable([row(null), row(null)])).toBe(true);
+  });
+
+  test('one task still holding a session blocks the whole directory', () => {
+    expect(xuangeneDirectoryDeletable([row(null), row('ses_1')])).toBe(false);
+  });
+
+  test('an empty list is deletable', () => {
+    expect(xuangeneDirectoryDeletable([])).toBe(true);
   });
 });

@@ -62,7 +62,7 @@ import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { setOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { XuangeneDirectoryRow, XuangeneGroupRow, XuangeneHeaderRow, XuangeneMessageRow, XuangeneTaskRow } from '../xuangene/XuangeneRows';
 import { dismissXuangeneTask, restoreXuangeneTask } from '../xuangene/xuangeneDismissedTasks';
-import { xuangeneGroupKey, xuangeneTaskClaimable, type XgSidebarTask } from '../xuangene/xuangeneSidebarModel';
+import { xuangeneDirectoryDeletable, xuangeneGroupKey, xuangeneTaskClaimable, type XgSidebarTask } from '../xuangene/xuangeneSidebarModel';
 
 const ProjectStatusContent = ({ directory, children }: { directory?: string | null; children: React.ReactNode }) => {
   const { t } = useI18n();
@@ -209,6 +209,8 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
 
   const archiveAllConfirm = useConfirmDialog();
   const { confirm: confirmArchiveAll } = archiveAllConfirm;
+  const xuangeneDeleteConfirm = useConfirmDialog();
+  const { confirm: confirmXuangeneDelete } = xuangeneDeleteConfirm;
   const requestArchiveAll = React.useCallback(async (projectLabel: string, groups: SessionGroup[]) => {
     const pinnedIds = useSessionPinnedStore.getState().ids;
     const targets = withArchiveAllSubtrees(
@@ -379,11 +381,32 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       />;
     }
     if (row.kind === 'xuangene-directory') {
+      const deletable = xuangeneDirectoryDeletable(row.tasks);
       return <XuangeneDirectoryRow
         directory={row.directory}
         count={row.count}
         collapsed={row.collapsed}
         onToggle={() => actions.toggleXuangene(row.collapseKey)}
+        onOpenFolder={row.directory && files.revealPath ? () => openProjectFolder(row.directory) : undefined}
+        deleteDisabled={!deletable}
+        onDelete={() => {
+          // The row greys this out already; the guard keeps a disabled row
+          // from asking a question it could never carry out.
+          if (!deletable) return;
+          void confirmXuangeneDelete({
+            title: t('sessions.sidebar.xuangene.directoryMenu.deleteTitle'),
+            message: t('sessions.sidebar.xuangene.directoryMenu.deleteMessage', { count: row.count }),
+            action: t('sessions.sidebar.xuangene.taskMenu.delete'),
+            destructive: true,
+          }).then((confirmed) => {
+            if (!confirmed) return;
+            const ids = row.tasks.map((task) => task.taskId);
+            for (const id of ids) dismissXuangeneTask(id);
+            toast.success(t('sessions.sidebar.xuangene.directoryMenu.deleted'), {
+              action: { label: t('common.undo'), onClick: () => { for (const id of ids) restoreXuangeneTask(id); } },
+            });
+          });
+        }}
       />;
     }
     if (row.kind === 'xuangene-task') {
@@ -401,9 +424,17 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         onOpen={() => openXuangeneTask(row.task)}
         onOpenFolder={taskDirectory && files.revealPath ? () => openProjectFolder(taskDirectory) : undefined}
         onDelete={row.groupId === 'completed' ? () => {
-          dismissXuangeneTask(row.task.taskId);
-          toast.success(t('sessions.sidebar.xuangene.taskMenu.deleted'), {
-            action: { label: t('common.undo'), onClick: () => restoreXuangeneTask(row.task.taskId) },
+          void confirmXuangeneDelete({
+            title: t('sessions.sidebar.xuangene.taskMenu.deleteTitle'),
+            message: t('sessions.sidebar.xuangene.taskMenu.deleteMessage'),
+            action: t('sessions.sidebar.xuangene.taskMenu.delete'),
+            destructive: true,
+          }).then((confirmed) => {
+            if (!confirmed) return;
+            dismissXuangeneTask(row.task.taskId);
+            toast.success(t('sessions.sidebar.xuangene.taskMenu.deleted'), {
+              action: { label: t('common.undo'), onClick: () => restoreXuangeneTask(row.task.taskId) },
+            });
           });
         } : undefined}
         onOpenPanel={() => openXuangenePanel(row.task.directory)}
@@ -633,7 +664,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
       {t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;
-  }, [actions, claimXuangeneTask, deleteFolder, effectiveDirectory, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
+  }, [actions, claimXuangeneTask, confirmXuangeneDelete, deleteFolder, effectiveDirectory, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
 
   const structuralIds = React.useMemo(() => model.rowModel.rows.flatMap((row) => {
     if (row.kind === 'project-header') return activeDrag?.kind === 'group' ? [] : [row.section.project.id];
@@ -718,6 +749,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       setFolderDeleteConfirm(null);
     }} />
     {archiveAllConfirm.dialog}
+    {xuangeneDeleteConfirm.dialog}
   </div>;
 }
 
