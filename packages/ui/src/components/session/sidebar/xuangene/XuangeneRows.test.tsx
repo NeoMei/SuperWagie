@@ -46,7 +46,7 @@ mock.module('@/components/ui', () => ({
 
 const { I18nProvider } = await import('@/lib/i18n');
 const { useI18nStore } = await import('@/lib/i18n/store');
-const { XuangeneHeaderRow, XuangeneTaskRow } = await import('./XuangeneRows');
+const { XuangeneDirectoryRow, XuangeneHeaderRow, XuangeneTaskRow } = await import('./XuangeneRows');
 
 const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   taskId: 'task-1',
@@ -303,5 +303,118 @@ describe('XuangeneRows', () => {
     await act(async () => { copyTaskAgain.click(); });
     await act(async () => {});
     expect(toasts.at(-1)).toEqual({ kind: 'error', text: 'Could not copy the task ID' });
+  });
+});
+
+describe('XuangeneDirectoryRow', () => {
+  let windowInstance: Window;
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(async () => {
+    windowInstance = new Window({ width: 900, height: 700 });
+    Object.assign(globalThis, {
+      window: windowInstance,
+      document: windowInstance.document,
+      navigator: windowInstance.navigator,
+      HTMLElement: windowInstance.HTMLElement,
+      Element: windowInstance.Element,
+      Node: windowInstance.Node,
+      MouseEvent: windowInstance.MouseEvent,
+      DOMRect: windowInstance.DOMRect,
+      MutationObserver: windowInstance.MutationObserver,
+      requestAnimationFrame: windowInstance.requestAnimationFrame.bind(windowInstance),
+      cancelAnimationFrame: windowInstance.cancelAnimationFrame.bind(windowInstance),
+      getComputedStyle: windowInstance.getComputedStyle.bind(windowInstance),
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    useI18nStore.getState().setLocale('en');
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    windowInstance.close();
+  });
+
+  const render = async (node: React.ReactNode) => {
+    await act(async () => root.render(<I18nProvider>{node}</I18nProvider>));
+  };
+
+  const openMenu = async (row: Element) => {
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        buttons: 2,
+        clientX: 12,
+        clientY: 12,
+      }));
+    });
+    const menu = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]');
+    if (!menu) throw new Error('expected the directory menu to open');
+    return menu;
+  };
+
+  const revealLabels = ['Reveal in Finder', 'Open in File Explorer', 'Open in File Manager'];
+  const menuItem = (menu: HTMLElement, label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((item) => item.textContent === label);
+
+  test('the menu opens the folder only when a handler is supplied', async () => {
+    const opened: string[] = [];
+    await render(<XuangeneDirectoryRow directory="/repo" count={1} collapsed={false} onToggle={() => {}} onOpenFolder={() => opened.push('folder')} />);
+    const menu = await openMenu(host.querySelector('[title="/repo"]')!);
+
+    const openFolder = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => revealLabels.includes(item.textContent ?? ''));
+    if (!openFolder) throw new Error('expected the open-folder entry');
+    await act(async () => { openFolder.click(); });
+    expect(opened).toEqual(['folder']);
+
+    await render(<XuangeneDirectoryRow directory="/repo" count={1} collapsed={false} onToggle={() => {}} />);
+    const withoutHandler = await openMenu(host.querySelector('[title="/repo"]')!);
+    expect([...withoutHandler.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .some((item) => revealLabels.includes(item.textContent ?? ''))).toBe(false);
+  });
+
+  test('a directory that still has a session cannot be deleted', async () => {
+    const calls: string[] = [];
+    await render(<XuangeneDirectoryRow
+      directory="/repo"
+      count={1}
+      collapsed={false}
+      onToggle={() => {}}
+      deleteDisabled
+      onDelete={() => calls.push('delete')}
+    />);
+    const menu = await openMenu(host.querySelector('[title="/repo"]')!);
+
+    const del = menuItem(menu, 'Delete folder');
+    if (!del) throw new Error('expected the disabled delete entry');
+    expect(del.getAttribute('aria-disabled')).toBe('true');
+    expect(del.getAttribute('title')).toBe('Delete folder (this folder still has a session)');
+    await act(async () => { del.click(); });
+    expect(calls).toEqual([]);
+  });
+
+  test('a directory without any session deletes through onDelete', async () => {
+    const calls: string[] = [];
+    await render(<XuangeneDirectoryRow
+      directory="/repo"
+      count={1}
+      collapsed={false}
+      onToggle={() => {}}
+      onDelete={() => calls.push('delete')}
+    />);
+    const menu = await openMenu(host.querySelector('[title="/repo"]')!);
+
+    const del = menuItem(menu, 'Delete folder');
+    if (!del) throw new Error('expected the delete entry');
+    expect(del.getAttribute('aria-disabled')).not.toBe('true');
+    await act(async () => { del.click(); });
+    expect(calls).toEqual(['delete']);
   });
 });

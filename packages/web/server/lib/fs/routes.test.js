@@ -1382,6 +1382,42 @@ describe('fs reveal on Windows', () => {
     expect(args).toContain('-EncodedCommand');
     expect(decodeScript(args)).toContain('/select,');
   });
+
+  it('focusOnly skips opening a window and only pulls an existing one forward', async () => {
+    const spawn = vi.fn(() => childExiting(0));
+    const handler = registerWindowsReveal({ isDirectory: true, spawn });
+
+    const res = await callReveal(handler, { path: '/repo', focusOnly: true });
+
+    expect(res.statusCode).toBe(200);
+    const script = decodeScript(spawn.mock.calls[0][1]);
+    expect(script).not.toContain('Start-Process -FilePath $env:OC_REVEAL_PATH');
+    expect(script).toContain('AttachThreadInput');
+    expect(script).toContain('SetForegroundWindow');
+    expect(script).toContain('/n,');
+  });
+
+  it('a directory reveal without focusOnly still opens the folder first', async () => {
+    const spawn = vi.fn(() => childExiting(0));
+    const handler = registerWindowsReveal({ isDirectory: true, spawn });
+
+    const res = await callReveal(handler, { path: '/repo' });
+
+    expect(res.statusCode).toBe(200);
+    const script = decodeScript(spawn.mock.calls[0][1]);
+    expect(script).toContain('Start-Process -FilePath $env:OC_REVEAL_PATH');
+  });
+
+  it('focusOnly on a file leaves the desktop IPC as the only action', async () => {
+    const spawn = vi.fn(() => childExiting(0));
+    const handler = registerWindowsReveal({ isDirectory: false, spawn });
+
+    const res = await callReveal(handler, { path: '/repo/file.txt', focusOnly: true });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
+    expect(spawn).not.toHaveBeenCalled();
+  });
 });
 
 describe('fs exec git-read cache', () => {

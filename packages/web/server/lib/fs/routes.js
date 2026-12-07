@@ -37,7 +37,7 @@ const OUTSIDE_FILE_GRANT_TTL_MS = 10 * 60 * 1000;
 // window, the hidden tab window matches the path but ignores every focus call.
 // When no visible window shows up, open a new one through explorer.exe /n,
 // which is always visible.
-const WINDOWS_REVEAL_DIRECTORY_SCRIPT = `
+const WINDOWS_REVEAL_FUNCTIONS = `
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -67,9 +67,30 @@ function Focus-Window($Window) {
   [void][OcRevealFocus6]::BringWindowToTop($hwnd)
   [void][OcRevealFocus6]::AttachThreadInput($foregroundThread, $targetThread, $false)
 }
+`;
+
+const WINDOWS_REVEAL_DIRECTORY_SCRIPT = `${WINDOWS_REVEAL_FUNCTIONS}
 Start-Process -FilePath $env:OC_REVEAL_PATH
 $window = $null
 for ($i = 0; $i -lt 12 -and -not $window; $i++) {
+  Start-Sleep -Milliseconds 100
+  $window = Find-ShownWindow $env:OC_REVEAL_PATH
+}
+if (-not $window) {
+  Start-Process -FilePath explorer.exe -ArgumentList ('/n,"' + $env:OC_REVEAL_PATH + '"')
+  for ($i = 0; $i -lt 25 -and -not $window; $i++) {
+    Start-Sleep -Milliseconds 100
+    $window = Find-ShownWindow $env:OC_REVEAL_PATH
+  }
+}
+if ($window) { Focus-Window $window }
+`;
+
+// The desktop shell has already opened the window through its IPC, so this
+// script only brings it forward; opening another one would double the window.
+const WINDOWS_REVEAL_FOCUS_SCRIPT = `${WINDOWS_REVEAL_FUNCTIONS}
+$window = Find-ShownWindow $env:OC_REVEAL_PATH
+for ($i = 0; $i -lt 30 -and -not $window; $i++) {
   Start-Sleep -Milliseconds 100
   $window = Find-ShownWindow $env:OC_REVEAL_PATH
 }
@@ -2005,7 +2026,7 @@ export const registerFsRoutes = (app, dependencies) => {
   });
 
   app.post('/api/fs/reveal', async (req, res) => {
-    const { path: targetPath } = req.body || {};
+    const { path: targetPath, focusOnly } = req.body || {};
     if (!targetPath || typeof targetPath !== 'string') {
       return res.status(400).json({ error: 'Path is required' });
     }
@@ -2023,12 +2044,21 @@ export const registerFsRoutes = (app, dependencies) => {
         }
       } else if (platform === 'win32') {
         const stat = await fsPromises.stat(resolved);
+        // focusOnly means the desktop shell already showed the item; only a
+        // folder needs the extra foreground push, a file is already selected.
+        if (focusOnly === true && !stat.isDirectory()) {
+          return res.json({ success: true, path: resolved });
+        }
         // A folder opens through its default handler, so a replacement file
         // manager gets it; only Explorer can select a file inside its folder.
         // Pass the path via environment variable to avoid PowerShell quoting/curly-quote issues.
-        const script = stat.isDirectory()
-          ? WINDOWS_REVEAL_DIRECTORY_SCRIPT
-          : 'Start-Process -FilePath explorer.exe -ArgumentList ("/select," + $env:OC_REVEAL_PATH)';
+        // focusOnly comes from the desktop fast path: its IPC already opened
+        // the window, so the script only has to pull it forward.
+        const script = !stat.isDirectory()
+          ? 'Start-Process -FilePath explorer.exe -ArgumentList ("/select," + $env:OC_REVEAL_PATH)'
+          : focusOnly === true
+            ? WINDOWS_REVEAL_FOCUS_SCRIPT
+            : WINDOWS_REVEAL_DIRECTORY_SCRIPT;
         await new Promise((resolve, reject) => {
           const child = spawn('powershell.exe', [
             '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden',

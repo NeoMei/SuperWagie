@@ -64,10 +64,13 @@ export const XuangeneDirectoryRow: React.FC<{
   count: number;
   collapsed: boolean;
   onToggle: () => void;
-}> = ({ directory, count, collapsed, onToggle }) => {
+  onOpenFolder?: () => void;
+  onDelete?: () => void;
+  deleteDisabled?: boolean;
+}> = ({ directory, count, collapsed, onToggle, onOpenFolder, onDelete, deleteDisabled }) => {
   const { t } = useI18n();
   const label = directoryLabel(directory, t('sessions.sidebar.xuangene.noDirectory'));
-  return <button
+  const trigger = <button
     type="button"
     onClick={onToggle}
     aria-expanded={!collapsed}
@@ -79,6 +82,23 @@ export const XuangeneDirectoryRow: React.FC<{
     <span className="min-w-0 truncate text-[12.5px] text-muted-foreground">{label}</span>
     <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{count}</span>
   </button>;
+  return <ContextMenu>
+    <ContextMenuTrigger render={trigger} />
+    <ContextMenuContent>
+      {onOpenFolder ? <>
+        <ContextMenuItem onClick={onOpenFolder}>{t(getRevealLabelKey())}</ContextMenuItem>
+        <ContextMenuSeparator />
+      </> : null}
+      {onDelete ? <ContextMenuItem
+        className="text-destructive focus:text-destructive"
+        disabled={deleteDisabled}
+        title={deleteDisabled ? t('sessions.sidebar.xuangene.directoryMenu.deleteFolderBlocked') : undefined}
+        onClick={onDelete}
+      >
+        {t('sessions.sidebar.xuangene.directoryMenu.deleteFolder')}
+      </ContextMenuItem> : null}
+    </ContextMenuContent>
+  </ContextMenu>;
 };
 
 /** A task row is navigation, a menu, or both; no destructive action lives here. */

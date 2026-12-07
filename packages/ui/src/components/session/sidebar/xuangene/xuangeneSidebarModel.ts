@@ -76,6 +76,11 @@ export const xuangeneTaskMenuEntries = (task: XgSidebarTask, groupId: XgSidebarG
 
 type XgSidebarDirectory = { directory: string; tasks: XgSidebarTask[] };
 
+/** A directory may leave the sidebar only when none of its tasks still points at a session. */
+export const xuangeneDirectoryDeletable = (tasks: XgSidebarTask[]): boolean => (
+  tasks.every((task) => task.sessionId === null)
+);
+
 export type XgSidebarGroup = {
   id: XgSidebarGroupId;
   count: number;

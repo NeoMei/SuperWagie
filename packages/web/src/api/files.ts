@@ -16,6 +16,7 @@ import {
   type FilesystemErrorReason,
 } from '@openchamber/ui/lib/api/files-errors';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
+import { revealDesktopPath } from '@openchamber/ui/lib/desktop';
 import { spaceIdOfDirectory, spaceRootDirectory } from '@openchamber/ui/lib/spaces/space-route';
 import { shareFileFromNativeApp } from '@openchamber/ui/lib/nativeFileShare';
 
@@ -423,10 +424,22 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
   },
 
   async revealPath(targetPath: string): Promise<{ success: boolean }> {
+    const target = normalizePath(targetPath);
+    // The desktop shell opens the window through its IPC in milliseconds; the
+    // server-side PowerShell costs seconds when antivirus scans every launch.
+    if (await revealDesktopPath(target)) {
+      void runtimeFetch('/api/fs/reveal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...directoryHeaders(getDirectory, undefined, target) },
+        body: JSON.stringify({ path: target, focusOnly: true }),
+      }).catch(() => {});
+      return { success: true };
+    }
+
     const response = await runtimeFetch('/api/fs/reveal', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...directoryHeaders(getDirectory, undefined, targetPath) },
-      body: JSON.stringify({ path: normalizePath(targetPath) }),
+      headers: { 'Content-Type': 'application/json', ...directoryHeaders(getDirectory, undefined, target) },
+      body: JSON.stringify({ path: target }),
     });
 
     if (!response.ok) {

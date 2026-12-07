@@ -108,7 +108,7 @@ export type SessionSidebarRow =
   // own groups, so the keys come from xuangeneSidebarModel.
   | (RowBase & { kind: 'xuangene-header'; pending: number; collapsed: boolean })
   | (RowBase & { kind: 'xuangene-group'; groupId: XgSidebarGroupId; count: number; collapsed: boolean })
-  | (RowBase & { kind: 'xuangene-directory'; collapseKey: string; directory: string; count: number; collapsed: boolean })
+  | (RowBase & { kind: 'xuangene-directory'; collapseKey: string; directory: string; count: number; collapsed: boolean; tasks: XgSidebarTask[] })
   | (RowBase & { kind: 'xuangene-task'; task: XgSidebarTask; groupId: XgSidebarGroupId })
   | (RowBase & { kind: 'xuangene-message'; messageId: XgSidebarMessageId });
 
@@ -892,6 +892,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         push({
           kind: 'xuangene-directory', key: keyFor(collapseKey), estimateSize: HEADER_ESTIMATE,
           collapseKey, directory: directory.directory, count: directory.tasks.length, collapsed: directoryCollapsed,
+          tasks: directory.tasks,
         });
         if (directoryCollapsed) continue;
         for (const task of directory.tasks) {

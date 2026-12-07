@@ -1033,3 +1033,15 @@ describe('Xuangene sidebar group', () => {
     expect(header.pending).toBe(0);
   });
 });
+
+describe('Xuangene directory rows', () => {
+  test('a directory row carries the tasks under that directory', () => {
+    const input = args([]);
+    input.xuangene = xuangeneSection;
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const directories = rows.filter((row) => row.kind === 'xuangene-directory');
+    const ids = directories.map((row) => (row.kind === 'xuangene-directory' ? row.tasks.map((task) => task.taskId) : []));
+    expect(ids).toEqual([['r1'], ['d1']]);
+  });
+});
