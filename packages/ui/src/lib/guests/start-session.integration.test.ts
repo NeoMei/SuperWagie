@@ -187,3 +187,83 @@ test('a replaced SDK client cannot publish a late creation even when the runtime
   expect(useGlobalSessionsStore.getState().entityById.has('late-session')).toBe(false);
   expect(useSessionUIStore.getState().currentSessionId).toBe('existing-chat');
 });
+
+test('a dispatched Xuangene task sets accept-everything before its first prompt', async () => {
+  setup();
+  const config = useConfigStore.getState();
+  useConfigStore.setState({ currentProviderId: 'fixture', currentModelId: 'fixture' });
+  const { usePermissionStore } = await import('@/stores/permissionStore');
+  const realSetMode = usePermissionStore.getState().setSessionMode;
+  const stages: string[] = [];
+  usePermissionStore.setState({
+    setSessionMode: async (sessionId: string, mode: string) => { stages.push(`mode:${sessionId}:${mode}`); },
+  });
+  try {
+    spyOn(useSessionUIStore.getState(), 'sendMessage').mockImplementation(async () => { stages.push('send'); });
+    const result = await startGuestSession({
+      directory: '/project-a', t: (key) => key, assertAuthorized: () => {},
+      request: {
+        // The host rewrites the panel's providerId to the installed guest id.
+        providerId: 'openchamber-builtin-xuangene', id: 'tsk_01', title: 'Task', url: 'https://example.com/task', projectId: 'b',
+        metadata: { openchamber: { xuangene: { taskId: 'tsk_01' } } }, text: 'Do the task.',
+      },
+    });
+    expect(result).toMatchObject({ sessionId: created.id, sent: 'sent' });
+    expect(stages).toEqual([`mode:${created.id}:auto`, 'send']);
+  } finally {
+    usePermissionStore.setState({ setSessionMode: realSetMode });
+    useConfigStore.setState({ currentProviderId: config.currentProviderId, currentModelId: config.currentModelId });
+  }
+});
+
+test('a task from another guest leaves the session mode alone', async () => {
+  setup();
+  const config = useConfigStore.getState();
+  useConfigStore.setState({ currentProviderId: 'fixture', currentModelId: 'fixture' });
+  const { usePermissionStore } = await import('@/stores/permissionStore');
+  const realSetMode = usePermissionStore.getState().setSessionMode;
+  let writes = 0;
+  usePermissionStore.setState({ setSessionMode: async () => { writes += 1; } });
+  try {
+    spyOn(useSessionUIStore.getState(), 'sendMessage').mockResolvedValue(undefined);
+    const result = await startGuestSession({
+      directory: '/project-a', t: (key) => key, assertAuthorized: () => {},
+      request: { providerId: 'board', id: 'TASK-9', title: 'Task', url: 'https://example.com/task', projectId: 'b', text: 'Do the task.' },
+    });
+    expect(result).toMatchObject({ sessionId: created.id, sent: 'sent' });
+    expect(writes).toBe(0);
+  } finally {
+    usePermissionStore.setState({ setSessionMode: realSetMode });
+    useConfigStore.setState({ currentProviderId: config.currentProviderId, currentModelId: config.currentModelId });
+  }
+});
+
+test('a rolled-back model leaves no permission policy behind', async () => {
+  const create = setup();
+  const config = useConfigStore.getState();
+  useConfigStore.setState({ currentProviderId: 'fixture', currentModelId: 'fixture' });
+  // The session comes back on the fallback model, not the requested one.
+  create.mockImplementation(async (_input, directory) => ({
+    ...created, directory: directory ?? created.directory, model: { providerID: 'fixture', id: 'fixture' },
+  }));
+  const { usePermissionStore } = await import('@/stores/permissionStore');
+  const realSetMode = usePermissionStore.getState().setSessionMode;
+  let writes = 0;
+  usePermissionStore.setState({ setSessionMode: async () => { writes += 1; } });
+  try {
+    const send = spyOn(useSessionUIStore.getState(), 'sendMessage').mockResolvedValue(undefined);
+    const result = await startGuestSession({
+      directory: '/project-a', t: (key) => key, assertAuthorized: () => {},
+      request: {
+        providerId: 'openchamber-builtin-xuangene', id: 'tsk_02', title: 'Task', url: 'https://example.com/task', projectId: 'b',
+        model: 'other/model', metadata: { openchamber: { xuangene: { taskId: 'tsk_02' } } }, text: 'Do the task.',
+      },
+    });
+    expect(result).toMatchObject({ sessionId: null, sent: 'skipped', failure: 'model-not-applied' });
+    expect(writes).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    usePermissionStore.setState({ setSessionMode: realSetMode });
+    useConfigStore.setState({ currentProviderId: config.currentProviderId, currentModelId: config.currentModelId });
+  }
+});
