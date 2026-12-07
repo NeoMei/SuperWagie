@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { lstatSync, mkdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { assignInjectedEnv } from '../injected-env.js';
 import { overlayEnvironment } from '../environment/variables.js';
 
@@ -62,6 +62,12 @@ const inheritedRuntimeKeys = new Set([
 /** Inherited model keys and credential-file settings never enter an OpenCode child. */
 const privateChildEnvironment = ({ env, dataDir, managedEnv, userEnv = {} }) => {
   ensurePrivateDirectories(dataDir);
+  // The sandbox redirects the profile variables below, so a CLI that keeps its
+  // settings under the profile cannot find them. Xuangene's CLI reads its
+  // settings root from an explicit variable, so point only that at the real
+  // profile: the isolation itself is unchanged.
+  const realProfile = env.USERPROFILE?.trim() || env.HOME?.trim() || os.homedir();
+  const xuangeneConfigRoot = path.join(realProfile, '.xuangene');
   const inherited = Object.fromEntries(Object.entries(env).filter(([name]) => inheritedRuntimeKeys.has(name.toUpperCase()) || name.toUpperCase().startsWith('LC_')));
   const child = overlayEnvironment(inherited, userEnv);
   clearOpenCodeEnvironment(child);
@@ -69,7 +75,7 @@ const privateChildEnvironment = ({ env, dataDir, managedEnv, userEnv = {} }) => 
     if (name.toUpperCase().startsWith('XDG_') || ['HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA'].includes(name.toUpperCase())) delete child[name];
   }
   const paths = desktopOpenCodePrivatePaths(dataDir);
-  return assignInjectedEnv(child, {
+  const injected = {
     ...managedEnv,
     ...parentPaths(dataDir),
     HOME: paths.home,
@@ -80,7 +86,9 @@ const privateChildEnvironment = ({ env, dataDir, managedEnv, userEnv = {} }) => 
     XDG_DATA_HOME: paths.data,
     XDG_CACHE_HOME: paths.cache,
     XDG_STATE_HOME: paths.state,
-  });
+  };
+  if (existsSync(path.join(xuangeneConfigRoot, 'config.json'))) injected.XUANGENE_TASK_CONFIG_ROOT = xuangeneConfigRoot;
+  return assignInjectedEnv(child, injected);
 };
 
 export const desktopOpenCodeChildEnvironment = (options) => {

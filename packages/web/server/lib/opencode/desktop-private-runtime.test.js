@@ -91,6 +91,31 @@ it('drops inherited model credentials and credential-file variables but permits 
   expect(child.LANG).toBe('en_US.UTF-8');
 });
 
+it('points the xuangene CLI at the real profile config without lifting the profile isolation', () => {
+  const { dataDir, root } = fixture();
+  const realProfile = path.join(root, 'real-profile');
+  fs.mkdirSync(path.join(realProfile, '.xuangene'), { recursive: true });
+  fs.writeFileSync(path.join(realProfile, '.xuangene', 'config.json'), '{"server":"https://example.test"}');
+  const child = desktopOpenCodeChildEnvironment({
+    env: { USERPROFILE: realProfile },
+    dataDir,
+    managedEnv: { OPENCODE_CONFIG: path.join(dataDir, 'run', 'instances', String(process.pid), 'opencode.managed.json') },
+  });
+  expect(child.XUANGENE_TASK_CONFIG_ROOT).toBe(path.join(realProfile, '.xuangene'));
+  expect(child.HOME).toBe(path.join(dataDir, 'opencode-private', 'home'));
+  expect(child.USERPROFILE).toBe(path.join(dataDir, 'opencode-private', 'home'));
+});
+
+it('leaves the child environment untouched when the real profile has no xuangene config', () => {
+  const { dataDir, root } = fixture();
+  const child = desktopOpenCodeChildEnvironment({
+    env: { USERPROFILE: path.join(root, 'real-profile') },
+    dataDir,
+    managedEnv: { OPENCODE_CONFIG: path.join(dataDir, 'run', 'instances', String(process.pid), 'opencode.managed.json') },
+  });
+  expect(child.XUANGENE_TASK_CONFIG_ROOT).toBeUndefined();
+});
+
 it('rejects hardlinked private config files without importing their contents', () => {
   const { dataDir, system } = fixture();
   const env = prepareDesktopOpenCodeEnvironment({ env: {}, dataDir });
