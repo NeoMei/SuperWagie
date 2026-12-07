@@ -536,8 +536,10 @@ function usePullStatusGroups(groups: readonly PullStatusGroup[]) {
     }, [groups, revalidation, sourceControl, version]);
 
     return (reference: RepositoryReference, directory: string | null): AskedPullStatus => {
+        // Tie the reader to the subscribed snapshot so memoized rows read new answers.
+        if (version === 0 || !needsPullStatus(reference)) return { value: IDLE, read: null };
         const group = groups.find((candidate) => candidate.directory === directory);
-        if (!group || !needsPullStatus(reference)) return { value: IDLE, read: null };
+        if (!group) return { value: IDLE, read: null };
         const key = pullStatusKey(pullStatusScope(group), reference);
         return { value: repositoryPullStatuses.read(key) ?? IDLE, read: repositoryPullStatuses.readOf(key) };
     };

@@ -1171,6 +1171,7 @@ const runGitCommand = async (cwd, args, { env: envOverride, timeoutMs = 0 } = {}
       exitCode: 0,
       stdout: String(stdout || ''),
       stderr: String(stderr || ''),
+      timedOut: false,
     };
   } catch (error) {
     return {
@@ -1179,6 +1180,7 @@ const runGitCommand = async (cwd, args, { env: envOverride, timeoutMs = 0 } = {}
       stdout: String(error?.stdout || ''),
       stderr: String(error?.stderr || ''),
       message: parseGitErrorText(error),
+      timedOut: Boolean(timeoutMs > 0 && error?.killed),
     };
   }
 };
@@ -5847,6 +5849,8 @@ async function attachGitWorktreeToCandidate(context, candidate, input = {}, serv
 // Refreshes one remote-tracking ref before a worktree is created from it.
 // This is server-internal maintenance of an already-configured remote, not a
 // user-initiated transfer, so it stays outside the planned-operation flow.
+const SOURCE_BRANCH_FETCH_TIMEOUT_MS = 30_000;
+
 const fetchRemoteBranchRef = async (primaryWorktree, remoteName, branchName) => {
   const remote = String(remoteName || '').trim();
   const branch = String(branchName || '').trim();
@@ -5855,11 +5859,13 @@ const fetchRemoteBranchRef = async (primaryWorktree, remoteName, branchName) => 
   }
 
   const refspec = `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
-  await runGitCommandOrThrow(
-    primaryWorktree,
-    ['fetch', '--', remote, refspec],
-    `Failed to fetch ${remote}/${branch}`
-  );
+  const result = await runGitCommand(primaryWorktree, ['fetch', '--', remote, refspec], { timeoutMs: SOURCE_BRANCH_FETCH_TIMEOUT_MS });
+  if (result.timedOut) {
+    throw new Error(`Fetching ${remote}/${branch} did not finish within ${SOURCE_BRANCH_FETCH_TIMEOUT_MS / 1000} seconds`);
+  }
+  if (!result.success) {
+    throw new Error(result.message || `Failed to fetch ${remote}/${branch}`);
+  }
 };
 
 const isAncestorRef = async (cwd, ancestor, descendant) => {

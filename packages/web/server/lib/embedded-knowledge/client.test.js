@@ -32,6 +32,16 @@ beforeAll(async () => {
         res.end(JSON.stringify({ data: [{ id: 'k1' }], total: 1, success: true }));
         return;
       }
+      if (req.url === '/api/v1/chunks/k-paged?page=1&page_size=100') {
+        const page1 = Array.from({ length: 100 }, (_, i) => ({ seq_id: i + 1, content: `chunk-${i + 1}` }));
+        res.end(JSON.stringify({ data: page1, total: 105, success: true }));
+        return;
+      }
+      if (req.url === '/api/v1/chunks/k-paged?page=2&page_size=100') {
+        const page2 = Array.from({ length: 5 }, (_, i) => ({ seq_id: 101 + i, content: `chunk-${101 + i}` }));
+        res.end(JSON.stringify({ data: page2, total: 105, success: true }));
+        return;
+      }
       res.end(JSON.stringify({ data: [], success: true }));
     });
   });
@@ -116,6 +126,33 @@ describe('embedded knowledge client', () => {
     const error = await client.health().catch((caught) => caught);
     expect(error).toBeInstanceOf(EmbeddedKnowledgeError);
     expect(error.code).toBe('unavailable');
+  });
+
+  it('rejects wikiPage path traversal slugs before sending a request', async () => {
+    seen = [];
+    const client = createEmbeddedKnowledgeClient({ baseUrl, apiKey: 'k' });
+    for (const badSlug of ['', '../models', 'a/../../models', './index', 'a//b', 'a\\b']) {
+      await expect(client.wikiPage({ knowledgeBaseId: 'kb1', slug: badSlug })).rejects.toMatchObject({ code: 'bad_request' });
+    }
+    expect(seen).toHaveLength(0);
+    await client.wikiPage({ knowledgeBaseId: 'kb1', slug: 'concepts/arch' });
+    expect(seen.at(-1).url).toBe('/api/v1/knowledgebase/kb1/wiki/pages/concepts/arch');
+  });
+
+  it('paginates listChunks beyond the default 10-chunk page size', async () => {
+    seen = [];
+    const client = createEmbeddedKnowledgeClient({ baseUrl, apiKey: 'k' });
+    const chunks = await client.listChunks('k-paged');
+    expect(chunks).toHaveLength(105);
+    expect(chunks[0].content).toBe('chunk-1');
+    expect(chunks[104].content).toBe('chunk-105');
+  });
+
+  it('forwards parentId when listing wiki folders', async () => {
+    seen = [];
+    const client = createEmbeddedKnowledgeClient({ baseUrl, apiKey: 'k' });
+    await client.wikiFolders({ knowledgeBaseId: 'kb1', parentId: 'folder-1' });
+    expect(seen.at(-1).url).toBe('/api/v1/knowledgebase/kb1/wiki/folders?parent_id=folder-1');
   });
 });
 

@@ -115,6 +115,36 @@ describe('knowledge model binding consumption', () => {
     expect(base.config.chunking_config.parser_engine_rules[0].engine).toBe('paddleocr_vl_cloud');
   });
 
+  it('wires wiki synthesis_model_id to the synced vision model when Wiki is enabled without one', async () => {
+    let base = {
+      id: 'kb-1',
+      name: 'Library',
+      vlm_config: { enabled: false, model_id: '' },
+      chunking_config: { chunk_size: 512, parser_engine_rules: [{ file_types: ['docx'], engine: 'anydoc' }] },
+      indexing_strategy: { vector_enabled: true, keyword_enabled: true, wiki_enabled: true, graph_enabled: false },
+      wiki_config: { synthesis_model_id: '' },
+    };
+    const client = {
+      login: async () => ({ token: 'local-account' }),
+      listModels: async () => [],
+      getKnowledgeBase: async () => base,
+      createModel: async (model) => ({ ...model, id: 'new-vision' }),
+      updateKnowledgeBase: async (_id, patch) => { base = { ...base, ...patch }; },
+    };
+    const runtime = createKnowledgeModelBindings({
+      createClient: () => client,
+      getState: () => ({ email: 'local@example.invalid', password: 'local-password', knowledgeBaseId: 'kb-1' }),
+      readDocuments: async () => ({}),
+      resolveModelBinding: async (purpose) => purpose === 'vision'
+        ? { purpose, revision: 1, protocol: 'openai-compatible', baseUrl: 'https://provider.example/v1', model: 'vision-model', apiKey: 'fixture-key', parameters: {} }
+        : null,
+    });
+    await runtime.syncModelBindings();
+    expect(base.vlm_config).toEqual({ enabled: true, model_id: 'new-vision' });
+    expect(base.config.wiki_config).toEqual({ synthesis_model_id: 'new-vision' });
+    expect(base.config.chunking_config).toEqual({ chunk_size: 512, parser_engine_rules: [{ file_types: ['docx'], engine: 'anydoc' }] });
+  });
+
   it('refuses replacing an indexed embedding model before saving or calling update', async () => {
     const { runtime, changes, binding } = setup({ documents: { a: { knowledgeId: 'document-1', state: 'ready' } } });
     await expect(runtime.prepareModelBindingChange('embedding', { ...binding, model: 'new-embedding' })).rejects.toMatchObject({ code: 'model_configuration_embedding_rebuild_required' });
@@ -272,5 +302,55 @@ describe('account text-embedding-v4 batch compatibility', () => {
     expect(knowledgeModelParameters('embedding', binding, { spec: { compat: { max_batch_size: 2048 } } }).spec.compat.max_batch_size).toBe(1);
     expect(knowledgeModelParameters('embedding', { ...binding, providerId: 'custom' }).spec).toBeUndefined();
     expect(knowledgeModelParameters('embedding', { ...binding, model: 'other' }).spec).toBeUndefined();
+  });
+
+  it('uses generic provider with thinking_control none for account-gateway vision models and repairs legacy off values', () => {
+    const binding = {
+      providerId: 'superwagie',
+      protocol: 'openai-compatible',
+      model: 'qwen3-vl-plus',
+      baseUrl: 'https://llmrouter.quukk.com/v1',
+      apiKey: 'key',
+      parameters: {},
+    };
+    expect(knowledgeModelParameters('vision', binding, {
+      provider: 'openai',
+      extra_config: { thinking_control: 'off', custom: 'kept' },
+    })).toMatchObject({
+      provider: 'generic',
+      supports_vision: true,
+      extra_config: { thinking_control: 'none', custom: 'kept' },
+    });
+    expect(knowledgeModelParameters('vision', { ...binding, providerId: 'custom' }, {
+      extra_config: { thinking_control: 'off' },
+    })).toMatchObject({
+      provider: 'openai',
+      extra_config: { thinking_control: 'none' },
+    });
+  });
+
+  it('sets supports_dimension_override when embedding dimensions are configured and reads redacted credential status', async () => {
+    const binding = { providerId: 'custom', protocol: 'openai-compatible', model: 'text-embedding-v4', baseUrl: 'https://provider.example/v1', apiKey: 'key', parameters: { dimensions: 512 } };
+    expect(knowledgeModelParameters('embedding', binding).embedding_parameters).toEqual({
+      dimension: 512,
+      supports_dimension_override: true,
+    });
+    const runtime = createKnowledgeModelBindings({
+      createClient: () => ({
+        login: async () => ({ token: 'session' }),
+        listModels: async () => [{
+          id: 'e1', name: 'text-embedding-v4', type: 'Embedding',
+          parameters: { base_url: 'https://provider.example/v1', embedding_parameters: { dimension: 512 } },
+          credentials: { api_key: { configured: true } },
+        }],
+        getKnowledgeBase: async () => ({ id: 'kb-1', name: 'Library', embedding_model_id: 'e1' }),
+        getTenantParserConfig: async () => ({}),
+      }),
+      getState: () => ({ email: 'local@example.invalid', password: 'pw', knowledgeBaseId: 'kb-1' }),
+      readDocuments: async () => ({}),
+      resolveModelBinding: async () => null,
+    });
+    const config = await runtime.readModelConfiguration();
+    expect(config.models[0]).toMatchObject({ purpose: 'embedding', hasKey: true, dimensions: 512 });
   });
 });

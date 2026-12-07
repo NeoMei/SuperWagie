@@ -516,16 +516,17 @@ const prepareForQuit = () => {
     state.miniChatFocusListener = null;
   }
 
+  let windowStateFlush = Promise.resolve();
   if (state.mainWindow && !state.mainWindow.isDestroyed()) {
     try {
-      debounceWindowStatePersist(state.mainWindow, true);
+      windowStateFlush = Promise.resolve(debounceWindowStatePersist(state.mainWindow, true)).catch(() => {});
     } catch {
     }
   }
 
   setDesktopKeepAwakeActive(false);
 
-  return Promise.all([flushRendererStorage(), shutdownBackgroundServices()]);
+  return Promise.all([windowStateFlush, flushRendererStorage(), shutdownBackgroundServices()]);
 };
 
 // An installed .deb or .rpm updates through pkexec, which app.relaunch()'s
@@ -952,8 +953,7 @@ const debounceWindowStatePersist = (browserWindow, immediate = false) => {
   };
 
   if (immediate) {
-    void persist();
-    return;
+    return persist();
   }
 
   const timer = setTimeout(() => {
@@ -1303,10 +1303,19 @@ const closeAllSpacePreviewPorts = () => {
  */
 const guardAttachedWebviews = (contents) => {
   contents.on('will-attach-webview', (event, webPreferences, params) => {
+    if (!isLocalSender(contents)) {
+      log.warn('[electron] refused a webview attached from a non-local origin');
+      event.preventDefault();
+      return;
+    }
     delete webPreferences.preload;
     delete webPreferences.preloadURL;
     webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInSubFrames = false;
     webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    webPreferences.allowRunningInsecureContent = false;
     const partition = String(webPreferences.partition || params?.partition || '');
     if (partition === BROWSER_PANEL_PARTITION) return;
     const spaceId = spaceIdOfPreviewPartition(partition);
@@ -1378,7 +1387,12 @@ const registerPackagedUiProtocol = () => {
     const indexPath = path.join(distPath, 'index.html');
     const html = await fsp.readFile(indexPath, 'utf8');
     const body = injectRuntimeConfigIntoHtml(html);
-    return new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    return new Response(body, {
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    });
   });
 };
 
@@ -1773,7 +1787,7 @@ Stop-ProcessTree $targetPid $true
     'if [ "$pid" -gt 0 ] 2>/dev/null; then kill -TERM "$pid" 2>/dev/null; kill -TERM "-$pid" 2>/dev/null; fi',
     'sleep "$grace"',
     'if [ "$pid" -gt 0 ] 2>/dev/null; then kill -KILL "-$pid" 2>/dev/null; kill -KILL "$pid" 2>/dev/null; fi',
-    'if [ "$port" -gt 0 ] 2>/dev/null && command -v lsof >/dev/null 2>&1; then for target in $(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null; lsof -ti ":$port" 2>/dev/null); do [ "$target" = "$$" ] || kill -KILL "$target" 2>/dev/null; done; fi',
+    'if [ "$port" -gt 0 ] 2>/dev/null && command -v lsof >/dev/null 2>&1; then for target in $(lsof -nP -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null); do [ "$target" = "$$" ] || kill -KILL "$target" 2>/dev/null; done; fi',
   ].join('; ');
   const child = spawn('/bin/sh', ['-c', script, 'openchamber-opencode-killer', normalizedPid, normalizedPort, String(OPENCODE_SHUTDOWN_GRACE_MS / 1000)], {
     detached: true,
@@ -2802,6 +2816,15 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
     }
   };
 
+  const openExternalNavigationUrl = (url) => {
+    try {
+      const parsed = parseExternalUrl(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+      void shell.openExternal(parsed.toString()).catch(() => {});
+    } catch {
+    }
+  };
+
   browserWindow.webContents.setWindowOpenHandler(({ url }) => {
     // A link to a saved instance opens that instance in the app, on the
     // session it names, not as a bare page of its web UI.
@@ -2820,14 +2843,14 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
       if (route) emitToWindow(browserWindow, 'openchamber:open-session', route);
       return { action: 'deny' };
     }
-    void shell.openExternal(url).catch(() => {});
+    openExternalNavigationUrl(url);
     return { action: 'deny' };
   });
 
   browserWindow.webContents.on('will-navigate', (event, url) => {
     if (isAllowedNavigationUrl(url)) return;
     event.preventDefault();
-    void shell.openExternal(url).catch(() => {});
+    openExternalNavigationUrl(url);
   });
 
   // An extension frame navigating itself would carry data out in the URL;
@@ -3306,8 +3329,17 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
     browserWindow.focus();
   });
 
+  const openMiniChatExternalUrl = (url) => {
+    try {
+      const parsed = parseExternalUrl(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+      void shell.openExternal(parsed.toString()).catch(() => {});
+    } catch {
+    }
+  };
+
   browserWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url).catch(() => {});
+    openMiniChatExternalUrl(url);
     return { action: 'deny' };
   });
   browserWindow.webContents.on('will-navigate', (event, url) => {
@@ -3318,7 +3350,26 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
     } catch {
     }
     event.preventDefault();
-    void shell.openExternal(url).catch(() => {});
+    openMiniChatExternalUrl(url);
+  });
+  browserWindow.webContents.on('will-frame-navigate', (details) => {
+    let frameOrigin;
+    try {
+      frameOrigin = details.frame?.origin;
+    } catch {
+      frameOrigin = undefined;
+    }
+    if (!shouldBlockGuestFrameNavigation({
+      isMainFrame: details.isMainFrame,
+      frameOrigin,
+      frame: details.frame,
+      frameUrl: details.frame?.url,
+      targetUrl: details.url,
+    })) {
+      return;
+    }
+    log.warn('[electron] blocked mini-chat guest frame navigation:', details.url);
+    details.preventDefault();
   });
   browserWindow.webContents.on('dom-ready', () => {
     const initScript = browserWindow.__ocInitScript;
@@ -3656,6 +3707,12 @@ const installStagedMacUpdate = async () => {
   const appPath = macAppBundlePath();
   const scriptPath = path.join(pending.macStagingDir, 'install.sh');
   const logPath = path.join(app.getPath('logs'), 'mac-update-install.log');
+  try {
+    await fsp.access(path.dirname(appPath), fs.constants.W_OK);
+    await fsp.access(appPath, fs.constants.W_OK);
+  } catch {
+    throw new Error('E_UPDATE:readOnlyBundle:The installed application cannot be updated in place');
+  }
   state.updateInstallPending = true;
   try {
     await fsp.writeFile(scriptPath, buildSwapScript({
@@ -4590,13 +4647,44 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
 
       const response = await electronNet.fetch(parsed.toString(), {
         session: session.fromPartition(BROWSER_PANEL_PARTITION),
+        signal: AbortSignal.timeout(10_000),
       });
-      if (!response.ok) throw new Error(`Favicon request failed (${response.status})`);
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error(`Favicon request failed (${response.status})`);
+      }
 
       const mime = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-      if (!FAVICON_MIME_TYPES.has(mime)) throw new Error('Favicon is not an image');
+      if (!FAVICON_MIME_TYPES.has(mime)) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error('Favicon is not an image');
+      }
 
-      const buffer = Buffer.from(await response.arrayBuffer());
+      const declaredLength = Number(response.headers.get('content-length'));
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_FAVICON_BYTES) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error('Favicon is not a usable size');
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('Favicon is not a usable size');
+      const chunks = [];
+      let totalBytes = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_FAVICON_BYTES) {
+            await reader.cancel().catch(() => {});
+            throw new Error('Favicon is not a usable size');
+          }
+          chunks.push(Buffer.from(value));
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const buffer = Buffer.concat(chunks, totalBytes);
       // A tab icon is a few kilobytes; anything of a different order is not one,
       // and is not worth holding in memory for every tab.
       if (buffer.length === 0 || buffer.length > MAX_FAVICON_BYTES) {
@@ -4696,16 +4784,23 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       // prompt-injected agent) can't read credential stores. Resolve the
       // path, require it under $HOME or tmpdir, and refuse known secret dirs
       // / dotfiles commonly holding keys.
-      const filePath = path.resolve(rawPath);
-      const home = os.homedir() || '';
-      const tmp = os.tmpdir() || '';
-      const underHome = home && (filePath === home || filePath.startsWith(home + path.sep));
-      const underTmp = tmp && (filePath === tmp || filePath.startsWith(tmp + path.sep));
+      const resolvedInput = path.resolve(rawPath);
+      const filePath = await fsp.realpath(resolvedInput);
+      const rawHome = os.homedir() || '';
+      const rawTmp = os.tmpdir() || '';
+      const home = rawHome ? await fsp.realpath(rawHome).catch(() => path.resolve(rawHome)) : '';
+      const tmp = rawTmp ? await fsp.realpath(rawTmp).catch(() => path.resolve(rawTmp)) : '';
+      const foldCase = process.platform === 'darwin' || process.platform === 'win32';
+      const cmpPath = foldCase ? filePath.toLowerCase() : filePath;
+      const cmpHome = foldCase ? home.toLowerCase() : home;
+      const cmpTmp = foldCase ? tmp.toLowerCase() : tmp;
+      const underHome = cmpHome && (cmpPath === cmpHome || cmpPath.startsWith(cmpHome + path.sep));
+      const underTmp = cmpTmp && (cmpPath === cmpTmp || cmpPath.startsWith(cmpTmp + path.sep));
       if (!underHome && !underTmp) {
         throw new Error('File is outside the allowed workspace');
       }
       const DENIED_SEGMENTS = ['.ssh', '.aws', '.gnupg', '.gpg', '.config/gh', '.config/openchamber/credentials'];
-      const relFromHome = underHome ? filePath.slice(home.length + 1) : '';
+      const relFromHome = underHome ? cmpPath.slice(cmpHome.length + 1) : '';
       const relNormalized = relFromHome.split(path.sep).join('/');
       if (DENIED_SEGMENTS.some((segment) => relNormalized === segment || relNormalized.startsWith(`${segment}/`))) {
         throw new Error('Access to this path is not allowed');
@@ -4790,10 +4885,12 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       const validated = await validateLocalPath(targetPath);
       if (process.platform === 'darwin') {
         const openArgs = appName ? ['-a', appName, validated.path] : [validated.path];
-        spawn('open', openArgs, { detached: true, stdio: 'ignore' }).unref();
+        const child = spawn('open', openArgs, { detached: true, stdio: 'ignore' });
+        child.on('error', (error) => log.warn('[electron] open failed:', error?.message || error));
+        child.unref();
         return null;
       }
-      if (appName && process.platform !== 'linux' && process.platform !== 'win32') {
+      if (appName) {
         throw new Error(unsupportedAppSpecificOpenError('paths'));
       }
       const errorMessage = await shell.openPath(validated.path);
@@ -4990,6 +5087,17 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       const envTarget = normalizeHostUrl(process.env.OPENCHAMBER_SERVER_URL || '');
       if (Object.prototype.hasOwnProperty.call(nextConfigInput, 'localClientToken') && isLocalRuntimeUrl(state.apiBaseUrl || state.sidecarUrl || state.localOrigin || '')) {
         state.clientToken = readDesktopLocalClientToken();
+        if (
+          state.mainWindow
+          && !state.mainWindow.isDestroyed()
+          && state.mainWindow.__ocRuntimeConfig
+          && isLocalRuntimeUrl(state.mainWindow.__ocRuntimeConfig.apiBaseUrl || state.sidecarUrl || state.localOrigin || '')
+        ) {
+          state.mainWindow.__ocRuntimeConfig = {
+            ...state.mainWindow.__ocRuntimeConfig,
+            clientToken: state.clientToken,
+          };
+        }
       }
       state.bootOutcome = computeBootOutcome({
         envTargetUrl: envTarget || null,
@@ -5112,7 +5220,8 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
         // The macOS check reads latest.json itself, so the Linux AppImage E2E
         // gate does not reach it. Same gate, same loopback-only rule: a test
         // build with OPENCHAMBER_E2E=1 can point it at a local fixture feed.
-        const e2eFeedUrl = process.env.OPENCHAMBER_E2E === '1'
+        const updaterE2eBuild = typeof __OPENCHAMBER_UPDATER_E2E_BUILD__ !== 'undefined' && __OPENCHAMBER_UPDATER_E2E_BUILD__ === true;
+        const e2eFeedUrl = updaterE2eBuild && process.env.OPENCHAMBER_E2E === '1'
           ? parseLoopbackUpdaterUrl(process.env.OPENCHAMBER_UPDATER_E2E_URL)
           : null;
         const macResult = await checkForMacUpdate({
@@ -5136,7 +5245,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
         }
         // A packaged self-install test cannot click the dialog. With the E2E
         // gate the whole path runs on its own: download, verify, swap, relaunch.
-        if (process.env.OPENCHAMBER_E2E_AUTO_INSTALL === '1' && macResult.zipUrl) {
+        if (updaterE2eBuild && process.env.OPENCHAMBER_E2E_AUTO_INSTALL === '1' && macResult.zipUrl) {
           setImmediate(() => {
             void downloadMacUpdatePackage()
               .then(() => installStagedMacUpdate())
@@ -5950,13 +6059,25 @@ ipcMain.on('openchamber:take-safe-start', (event) => {
 
 // Sync, because the document's own scripts read these values as they run.
 ipcMain.on('openchamber:read-runtime-config', (event) => {
-  event.returnValue = isRuntimeConfigFrame(event.senderFrame)
-    ? {
+  if (!isRuntimeConfigFrame(event.senderFrame)) {
+    event.returnValue = null;
+    return;
+  }
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const windowConfig = win && !win.isDestroyed() ? win.__ocRuntimeConfig : null;
+  if (windowConfig && (state.startupResolved || win !== state.mainWindow)) {
+    event.returnValue = {
       localOrigin: state.localOrigin || state.sidecarUrl || '',
-      apiBaseUrl: state.apiBaseUrl || state.sidecarUrl || '',
-      clientToken: state.clientToken || '',
-    }
-    : null;
+      apiBaseUrl: windowConfig.apiBaseUrl || '',
+      clientToken: windowConfig.clientToken || '',
+    };
+    return;
+  }
+  event.returnValue = {
+    localOrigin: state.localOrigin || state.sidecarUrl || '',
+    apiBaseUrl: state.apiBaseUrl || state.sidecarUrl || '',
+    clientToken: state.clientToken || '',
+  };
 });
 
 ipcMain.handle('openchamber:dialog:open', async (event, options) => {

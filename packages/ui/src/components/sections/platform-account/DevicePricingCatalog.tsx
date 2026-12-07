@@ -4,6 +4,9 @@ import { Icon } from '@/components/icon/Icon';
 import { SettingsChipGroup, SETTINGS_HELPER_CLASS, SETTINGS_SECTION_TITLE_CLASS } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
 import {
+  deviceCreditPackEyebrow,
+  deviceCreditPackPriceMinor,
+  deviceCreditPackSummary,
   deviceDiscountPercent,
   deviceMoney,
   deviceMoneyCompact,
@@ -105,6 +108,10 @@ export function DevicePricingCatalog({
   const packNeedsMembership = catalog.creditPacks.length > 0
     && catalog.creditPacks.some(c => c.rule.packEligibility !== 'any_user')
     && !activeMembership;
+  const hasAnyMemberPackDiscount = catalog.creditPacks.some(
+    c => c.rule.memberPriceMinor != null && c.rule.memberPriceMinor < c.rule.priceMinor,
+  );
+  const showNonMemberHintRow = !activeMembership && hasAnyMemberPackDiscount;
 
   return (
     <div className="space-y-6">
@@ -456,7 +463,7 @@ export function DevicePricingCatalog({
 
       {/* Credit Add-on Packs Section */}
       {catalog.creditPacks.length > 0 && (
-        <section aria-labelledby="device-credit-packs-heading" className="space-y-3 border-t border-border/60 pt-5">
+        <section aria-labelledby="device-credit-packs-heading" className="space-y-3.5 border-t border-border/60 pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-0.5">
               <h2 id="device-credit-packs-heading" className={SETTINGS_SECTION_TITLE_CLASS}>
@@ -472,56 +479,188 @@ export function DevicePricingCatalog({
             )}
           </div>
 
-          <div className={`grid grid-cols-1 gap-3 ${catalog.creditPacks.length === 1 ? '' : '@lg:grid-cols-2 @3xl:grid-cols-3'}`}>
+          <div
+            className={`grid grid-cols-1 gap-3.5 ${
+              catalog.creditPacks.length === 1
+                ? ''
+                : catalog.creditPacks.length === 2
+                  ? '@lg:grid-cols-2'
+                  : catalog.creditPacks.length === 4
+                    ? '@lg:grid-cols-2 @3xl:grid-cols-4'
+                    : '@lg:grid-cols-2 @3xl:grid-cols-3'
+            }`}
+          >
             {catalog.creditPacks.map(card => {
               const eligible = canBuyPack(card);
               const creditsCount = (card.rule.packCredits ?? 0).toLocaleString(locale);
               const validity = packValidityLabel(card);
               const singleWide = catalog.creditPacks.length === 1;
+              const eyebrow = deviceCreditPackEyebrow(card);
+              const summary = deviceCreditPackSummary(card);
+              const hasMemberDiscount = card.rule.memberPriceMinor != null && card.rule.memberPriceMinor < card.rule.priceMinor;
+              const memberDiscountActive = Boolean(activeMembership) && hasMemberDiscount;
+              const effectivePriceMinor = deviceCreditPackPriceMinor(card.rule, Boolean(activeMembership));
+              const memberSavingsPct = hasMemberDiscount
+                ? deviceDiscountPercent(card.rule.priceMinor, card.rule.memberPriceMinor)
+                : 0;
+              const cardSurfaceClass = memberDiscountActive
+                ? 'border-[color-mix(in_srgb,var(--primary-base,var(--primary))_35%,var(--border))] bg-[color-mix(in_srgb,var(--primary-base,var(--primary))_3%,var(--surface-background,var(--background)))] hover:border-[color-mix(in_srgb,var(--primary-base,var(--primary))_55%,var(--border))]'
+                : 'oc-tile border-border/70 hover:border-border';
+              const ctaClass = eligible
+                ? 'border-[color-mix(in_srgb,var(--primary-base,var(--primary))_35%,transparent)]'
+                : 'border border-border/70 bg-muted/40 text-muted-foreground';
+
+              if (singleWide) {
+                return (
+                  <article
+                    key={card.tierId}
+                    data-device-offer={card.tierId}
+                    className={`flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-xl border p-4 transition-colors ${cardSurfaceClass}`}
+                  >
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--primary-base,var(--primary))_12%,transparent)] text-[var(--primary-text,var(--primary))]">
+                        <Icon name="flashlight" className="size-4" />
+                      </span>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="typography-ui-label font-semibold" dir="auto">
+                            <bdi>{card.display.name}</bdi>
+                          </h3>
+                          {memberDiscountActive && memberSavingsPct > 0 && (
+                            <span className="rounded-full bg-[color-mix(in_srgb,var(--status-success,var(--chart-2))_14%,transparent)] px-2 py-0.5 text-[11px] font-semibold leading-none text-[var(--status-success,var(--chart-2))]">
+                              {t('platformAccount.deviceMemberPackDiscountBadge', { percent: memberSavingsPct })}
+                            </span>
+                          )}
+                          {!activeMembership && hasMemberDiscount && memberSavingsPct > 0 && (
+                            <span className="rounded-full bg-[color-mix(in_srgb,var(--primary-base,var(--primary))_10%,transparent)] px-2 py-0.5 text-[11px] font-medium leading-none text-[var(--primary-text,var(--primary))]">
+                              {t('platformAccount.deviceMemberPackDiscountBadge', { percent: memberSavingsPct })}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span className="typography-meta font-semibold text-foreground tabular-nums" dir="auto">
+                            {t('platformAccount.pointsAmount', { points: creditsCount })}
+                          </span>
+                          {validity && (
+                            <span className="inline-flex items-center gap-1 typography-micro text-muted-foreground">
+                              <Icon name="time" className="size-3 shrink-0 opacity-75" />
+                              {validity}
+                            </span>
+                          )}
+                        </div>
+                        {summary && (
+                          <p className={SETTINGS_HELPER_CLASS}>{summary}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-3.5">
+                      <div className="text-end">
+                        <div className="flex items-baseline justify-end gap-1.5">
+                          <span className="text-2xl font-bold leading-none tracking-tight tabular-nums" dir="auto">
+                            {compactMoney(effectivePriceMinor)}
+                          </span>
+                          {memberDiscountActive && (
+                            <span className="typography-micro text-muted-foreground/70 line-through tabular-nums">
+                              {compactMoney(card.rule.priceMinor)}
+                            </span>
+                          )}
+                        </div>
+                        {hasMemberDiscount && !activeMembership && (
+                          <p className="mt-1 typography-micro font-medium text-[var(--primary-text,var(--primary))] tabular-nums">
+                            {t('platformAccount.deviceMemberPackHint', { price: compactMoney(card.rule.memberPriceMinor!) })}
+                          </p>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        variant={eligible ? 'default' : 'outline'}
+                        className={`px-4 font-medium ${ctaClass}`}
+                        disabled={!canAct || !eligible}
+                        onClick={() => onSelectOffer(card)}
+                      >
+                        {t('platformAccount.deviceBuyPack')}
+                      </Button>
+                    </div>
+                  </article>
+                );
+              }
 
               return (
                 <article
                   key={card.tierId}
                   data-device-offer={card.tierId}
-                  className={`oc-tile rounded-xl border border-border/60 p-4 ${
-                    singleWide
-                      ? 'flex flex-wrap items-center justify-between gap-4'
-                      : 'flex flex-col justify-between gap-3'
-                  }`}
+                  className={`flex min-w-0 flex-col rounded-xl border p-4 transition-colors ${cardSurfaceClass}`}
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="typography-ui-label font-semibold" dir="auto">
-                        <bdi>{card.display.name}</bdi>
-                      </h3>
-                      {validity && (
-                        <span className="rounded-md bg-muted/70 px-1.5 py-0.5 typography-micro text-muted-foreground">
-                          {validity}
-                        </span>
-                      )}
-                    </div>
-                    <p className="inline-flex items-center gap-1 typography-meta font-medium text-[var(--primary-text,var(--primary))] tabular-nums">
-                      <Icon name="flashlight" className="size-3.5 shrink-0" />
-                      {t('platformAccount.pointsAmount', { points: creditsCount })}
-                    </p>
-                    {card.display.description && (
-                      <p className={SETTINGS_HELPER_CLASS}>{card.display.description}</p>
+                  {/* Top Eyebrow + Anchored Member Savings Badge */}
+                  <div className="flex min-h-5 items-center justify-between gap-1.5">
+                    <span
+                      className="min-w-0 truncate typography-micro font-medium text-muted-foreground"
+                      title={card.display.name}
+                      dir="auto"
+                    >
+                      <bdi>{eyebrow}</bdi>
+                    </span>
+                    {memberDiscountActive && memberSavingsPct > 0 && (
+                      <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--status-success,var(--chart-2))_14%,transparent)] px-2 py-0.5 text-[11px] font-semibold leading-none text-[var(--status-success,var(--chart-2))]">
+                        {t('platformAccount.deviceMemberPackDiscountBadge', { percent: memberSavingsPct })}
+                      </span>
+                    )}
+                    {!activeMembership && hasMemberDiscount && memberSavingsPct > 0 && (
+                      <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--primary-base,var(--primary))_10%,transparent)] px-2 py-0.5 text-[11px] font-medium leading-none text-[var(--primary-text,var(--primary))]">
+                        {t('platformAccount.deviceMemberPackDiscountBadge', { percent: memberSavingsPct })}
+                      </span>
                     )}
                   </div>
 
-                  <div className={`flex items-center gap-3 ${singleWide ? 'shrink-0' : 'justify-between border-t border-border/50 pt-3'}`}>
-                    <span className="text-xl font-bold leading-none tabular-nums" dir="auto">
-                      {compactMoney(card.rule.priceMinor)}
+                  {/* Hero Credits */}
+                  <h3 className="mt-2.5 flex items-center gap-2 min-w-0" dir="auto">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--primary-base,var(--primary))_12%,transparent)] text-[var(--primary-text,var(--primary))]">
+                      <Icon name="flashlight" className="size-3.5" />
                     </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={!canAct || !eligible}
-                      onClick={() => onSelectOffer(card)}
-                    >
-                      {t('platformAccount.deviceBuyPack')}
-                    </Button>
+                    <span className="min-w-0 truncate text-xl font-bold leading-none tracking-tight tabular-nums">
+                      {t('platformAccount.pointsAmount', { points: creditsCount })}
+                    </span>
+                  </h3>
+
+                  {/* Validity */}
+                  {validity && (
+                    <p className="mt-2 flex items-center gap-1.5 typography-micro text-muted-foreground">
+                      <Icon name="time" className="size-3 shrink-0 opacity-75" />
+                      <span className="truncate">{validity}</span>
+                    </p>
+                  )}
+
+                  {/* Pinned Price & Full-Width CTA */}
+                  <div className="mt-auto pt-3.5">
+                    <div className="border-t border-border/50 pt-3">
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="text-2xl font-bold leading-none tracking-tight tabular-nums" dir="auto">
+                          {compactMoney(effectivePriceMinor)}
+                        </span>
+                        {memberDiscountActive && (
+                          <span className="typography-micro text-muted-foreground/70 line-through tabular-nums">
+                            {compactMoney(card.rule.priceMinor)}
+                          </span>
+                        )}
+                      </div>
+                      {showNonMemberHintRow && (
+                        <p className="mt-1 min-h-4 truncate typography-micro font-medium text-[var(--primary-text,var(--primary))] tabular-nums">
+                          {hasMemberDiscount
+                            ? t('platformAccount.deviceMemberPackHint', { price: compactMoney(card.rule.memberPriceMinor!) })
+                            : ''}
+                        </p>
+                      )}
+                      <Button
+                        type="button"
+                        variant={eligible ? 'default' : 'outline'}
+                        className={`mt-3 w-full font-medium ${ctaClass}`}
+                        disabled={!canAct || !eligible}
+                        onClick={() => onSelectOffer(card)}
+                      >
+                        {t('platformAccount.deviceBuyPack')}
+                      </Button>
+                    </div>
                   </div>
                 </article>
               );

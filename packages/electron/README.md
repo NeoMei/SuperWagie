@@ -118,7 +118,7 @@ helper. Standalone web and VS Code retain their own runtime configuration;
 hosted mobile and Capacitor use the storage of the server they connect to.
 
 The bundled knowledge backend is pinned to a complete repository, ref and
-commit. The default ref and commit are both `65c0786b6d01647d4329c053515a10ecba5f1fdc`.
+commit. The default ref and commit are both `82a232c9451cf50054a2ee417b55da02432266bb`.
 Preparation rejects dirty or ignored checkout data without deleting it,
 and preserves existing staging that differs from the requested build. Packaging
 checks the worker's target architecture and the digest and source label in its
@@ -246,18 +246,21 @@ once startup has resolved. The frame colour, window state, splash markup and
 window options live in `early-startup.mjs` so the early window and any later
 main window are built from one definition; both bundles import that module at
 runtime rather than inlining it, or the handoff would see two copies.
-Window state is saved only while the main window is not minimized, so transient
-minimized bounds cannot replace the last normal size or maximized state.
+Window state is saved only while the main window is not minimized. Maximized
+and full-screen windows save the windowed position and size alongside their
+state, so restoring the window uses its previous dimensions.
 
 Login-shell environment discovery starts as soon as `main.mjs` runs and
 proceeds asynchronously, so shell startup files run while the window comes up.
 Startup callers share one probe and await its result before reading
 shell-provided server flags or importing the backend. The probe tries
 interactive login, then login-only on failure, with a five-second timeout per
-attempt. Text that shell startup files print to stdout before the environment
-is discarded, so a banner never fuses with the first variable. Failure
+attempt. The probe finishes after the shell exits and its environment
+arrives, even when a job from a startup file keeps stdout open. The app
+drains that job's output without making startup or quit wait for it. Output
+from startup banners and exit hooks stays out of the environment. Failure
 preserves the inherited process environment. Confirmed quit cancels an
-in-flight probe and waits for its process to exit.
+in-flight probe and waits for its shell to exit.
 
 Packaged builds turn on Node's on-disk V8 code cache in `entry.mjs`, under
 `<userData>/v8-compile-cache`, so later launches compile `main.mjs` and the

@@ -9,7 +9,7 @@ import {
 } from '@/lib/runtime-switch';
 import { getSessionLiveActivity } from '@/sync/session-actions';
 
-export type XgTasksSnapshot = {
+type XgTasksSnapshot = {
   /** What the sidebar renders; null while no list has been read yet. */
   section: XgSidebarSection | null;
   /** Last good pending count: a failed read must not empty the badge. */
@@ -51,6 +51,15 @@ const OPEN_WORK_INTERVAL_MS = 5_000;
 // from here, so stopping while hidden would lose every arrival. This is the
 // opposite of status-view polling on purpose.
 const HIDDEN_INTERVAL_MS = 60_000;
+// On cold start the extension's host service starts lazily via its always-on
+// background frame. Keep the drawer hidden until `/tasks` confirms whether the
+// CLI is installed, and check briefly so machines that do have Xuangene don't
+// wait a full 30-second cycle to show it.
+const STARTUP_CHECK_INTERVAL_MS = 2_000;
+const MAX_STARTUP_CHECKS = 5;
+
+type XgInstallationState = 'unknown' | 'installed' | 'not-installed';
+type XgServiceStatus = 'stopped' | 'starting' | 'ready' | 'failed' | null;
 
 const defaultFeedDeps: FeedDeps = {
   readStatus: () => loadGuestServiceStatus(XUANGENE_GUEST_ID),
@@ -75,6 +84,9 @@ const defaultFeedDeps: FeedDeps = {
 };
 
 let snapshot: XgTasksSnapshot = { section: null, pending: 0, revision: 0 };
+let installation: XgInstallationState = 'unknown';
+let startupChecks = 0;
+let lastServiceStatus: XgServiceStatus = null;
 let seen = new Set<string>();
 let baselined = false;
 let arrivals: XgSidebarTask[] = [];
@@ -116,6 +128,21 @@ const applyMessage = (messageId: XgSidebarMessageId): void => {
   // before this message.
   lastBody = null;
   publish({ kind: 'message', total: 0, messageId }, snapshot.pending);
+};
+
+const applyNotInstalled = (): void => {
+  installation = 'not-installed';
+  startupChecks = 0;
+  seen = new Set();
+  baselined = false;
+  arrivals = [];
+  notices = [];
+  noticed = new Set();
+  stoppedTaskIds = new Set();
+  lastBody = null;
+  if (snapshot.section === null && snapshot.pending === 0) return;
+  snapshot = { section: null, pending: 0, revision: snapshot.revision + 1 };
+  notify();
 };
 
 const queueArrivals = (fresh: XgSidebarTask[]): void => {
@@ -226,7 +253,15 @@ const hasOpenSessionTask = (): boolean => {
 
 const nextDelay = (deps: FeedDeps): number => {
   if (hasOpenSessionTask()) return OPEN_WORK_INTERVAL_MS;
-  return deps.isHidden() ? HIDDEN_INTERVAL_MS : VISIBLE_INTERVAL_MS;
+  if (deps.isHidden()) return HIDDEN_INTERVAL_MS;
+  if (
+    installation === 'unknown'
+    && (lastServiceStatus === 'stopped' || lastServiceStatus === 'starting')
+    && startupChecks <= MAX_STARTUP_CHECKS
+  ) {
+    return STARTUP_CHECK_INTERVAL_MS;
+  }
+  return VISIBLE_INTERVAL_MS;
 };
 
 const scheduleNext = (deps: FeedDeps, runGeneration: number): void => {
@@ -240,18 +275,31 @@ const tick = async (deps: FeedDeps, runGeneration: number): Promise<void> => {
   try {
     const status = await deps.readStatus();
     if (!active || runGeneration !== generation) return;
-    const plan = xuangeneTickPlan(status.ok ? status.result.status : null);
+    const serviceStatus: XgServiceStatus = status.ok ? status.result.status : null;
+    lastServiceStatus = serviceStatus;
+    const plan = xuangeneTickPlan(serviceStatus);
     if (!plan.readTasks) {
-      applyMessage(plan.messageId);
+      if (installation === 'installed') {
+        applyMessage(plan.messageId);
+      } else if (installation === 'unknown' && (serviceStatus === 'stopped' || serviceStatus === 'starting')) {
+        startupChecks += 1;
+      }
       return;
     }
+    startupChecks = 0;
     const answer = await deps.readTasks();
     if (!active || runGeneration !== generation) return;
     if (answer.ok && answer.result.status < 400) {
       const next = parseXuangeneTasks(answer.result.body);
-      // A malformed answer keeps the last good snapshot.
-      if (next) await applyTasks(next, answer.result.body, deps, runGeneration);
-      else showFirstFailure();
+      if (next === null) {
+        // A malformed answer keeps the last good snapshot.
+        showFirstFailure();
+      } else if (next.kind === 'not-installed') {
+        applyNotInstalled();
+      } else {
+        installation = 'installed';
+        await applyTasks(next, answer.result.body, deps, runGeneration);
+      }
     } else {
       // A failed refresh keeps the last good snapshot; with no snapshot at all,
       // the sidebar still needs a line instead of staying blank.
@@ -264,12 +312,15 @@ const tick = async (deps: FeedDeps, runGeneration: number): Promise<void> => {
 };
 
 const showFirstFailure = (): void => {
-  if (snapshot.section !== null) return;
+  if (installation === 'not-installed' || snapshot.section !== null) return;
   publish({ kind: 'message', total: 0, messageId: 'unreachable' }, snapshot.pending);
 };
 
 const clearFeedState = (): void => {
   snapshot = { section: null, pending: 0, revision: snapshot.revision + 1 };
+  installation = 'unknown';
+  startupChecks = 0;
+  lastServiceStatus = null;
   seen = new Set();
   baselined = false;
   arrivals = [];
@@ -296,6 +347,7 @@ const teardownSubscriptions = (): void => {
 const beginRun = (deps: FeedDeps): void => {
   teardownSubscriptions();
   active = true;
+  startupChecks = 0;
   generation += 1;
   const runGeneration = generation;
   // Coming back to the foreground reads now; otherwise a 60s hidden timer

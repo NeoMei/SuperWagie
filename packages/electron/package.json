@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/electron",
-  "version": "2.7.158",
+  "version": "2.7.165",
   "private": true,
   "description": "Desktop client for SuperWagie",
   "author": "QUUKK",
@@ -73,7 +73,7 @@
   },
   "build": {
     "appId": "com.quukk.superwagie",
-    "productName": "\u7287\u9a6c",
+    "productName": "犇马",
     "publish": [
       {
         "provider": "generic",

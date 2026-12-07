@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "catalogVersion": "2026-11-11.8",
-  "revision": 8,
+  "catalogVersion": "2026-12-05.9",
+  "revision": 9,
   "minAppVersion": "2.7.59",
   "articles": [
     {
@@ -9,11 +9,11 @@
       "keywords": [],
       "en": {
         "title": "Connect a model provider",
-        "text": "Open Settings → Model configuration. Agent conversations use the native OpenCode provider connection and model choice. Other supported purposes can reuse a connection from Connections: add the provider, its endpoint and credential there, then choose that connection for the intended purpose. Enter keys only in the connection form. Guide me walks through configuring and testing a provider connection. Check for a successful test result, then bind the connection and model to the intended purpose separately. Saving or testing a connection does not select it for every purpose."
+        "text": "Open Settings → Providers to sign in or add a custom OpenCode provider with its API endpoint and key. You can also sign in to your SuperWagie account to activate managed models automatically. Enter keys only in the provider form."
       },
       "zh-CN": {
         "title": "首次接入模型",
-        "text": "打开“设置 → 模型配置”。Agent 对话使用 OpenCode 原生服务商连接和模型选择。其他受支持用途可以复用“连接”中的配置：先添加服务商、接口地址和凭据，再到对应用途选择这个连接。密钥只填写在连接表单中。“带我操作”引导完成服务商连接配置与测试。确认测试成功后，还需到对应用途绑定连接和模型；保存或测试连接不会自动为所有用途选择模型。"
+        "text": "打开“设置 → 提供商”，可以登录或添加自定义 OpenCode 服务商并填写接口地址与密钥；也可以在账号页登录并自动开通托管模型。密钥只填写在服务商表单中。"
       },
       "target": "models"
     },
@@ -21,12 +21,12 @@
       "id": "models-purpose",
       "keywords": [],
       "en": {
-        "title": "Choose a model by purpose",
-        "text": "Open Settings → Model configuration and select Purposes. Choose the capability you need, then its connection and model. Agent and auxiliary models use their native OpenCode controls. Embedding, rerank, vision and speech are separate purposes. A purpose marked Planned or Requires adapter is not made usable by saving a model. Existing indexed knowledge can depend on the embedding model and dimensions; keep them until an explicit rebuild is available."
+        "title": "Choose default and helper models",
+        "text": "Open Settings → Sessions to choose the default model, thinking level, helper small model, and walkthrough model for new sessions. Managed capabilities such as speech, vision, OCR, and knowledge indexing are provisioned through your signed-in account."
       },
       "zh-CN": {
-        "title": "按用途选择模型",
-        "text": "打开“设置 → 模型配置”，进入“用途”，先选需要的能力，再选择连接和模型。Agent 和辅助模型使用 OpenCode 原生配置；嵌入、重排、视觉和语音分别配置。标为“计划中”或“需要适配”的用途不会因保存模型而变为可用。已有资料索引可能依赖原嵌入模型和维度，更换前应确认独立的重建流程。"
+        "title": "选择默认模型与辅助模型",
+        "text": "打开“设置 → 会话”，可以设置新会话的默认模型、思考强度、辅助小模型和变更导览模型。语音、视觉、OCR 与资料库索引等托管能力通过登录账号自动配置。"
       },
       "target": "model-purposes"
     },
@@ -34,12 +34,12 @@
       "id": "models-test",
       "keywords": [],
       "en": {
-        "title": "Test a model connection",
-        "text": "Save the connection first, choose the model and test purpose, then run Test saved connection. A successful test verifies that model and purpose only. It does not save a purpose binding. On failure, check the displayed cause: key and permissions, model ID and endpoint, provider quota, or network. Wait for an actual successful response before treating the connection as verified. Some purposes require testing inside their component."
+        "title": "Check provider connections and model availability",
+        "text": "Open Settings → Providers to check connected providers and credentials, or open the Account API Key tab to run managed model checks. On failure, review the displayed cause: key and permissions, model ID and endpoint, account credits, or network."
       },
       "zh-CN": {
-        "title": "测试连接与排查失败",
-        "text": "先保存连接，选择测试模型和用途，再执行“测试已保存的连接”。成功结果只验证该模型和用途，不会代替用途绑定。失败时根据界面原因检查密钥与权限、模型 ID 与接口地址、服务商额度或网络。看到真实成功结果后才算验证完成；部分用途需要到对应组件中验证。"
+        "title": "检查连接与排查失败",
+        "text": "打开“设置 → 提供商”检查已连接的服务商和凭据，或在账号页的 API Key 标签执行托管模型连通检测。失败时根据界面提示检查密钥与权限、模型 ID 与地址、账户额度或网络。"
       },
       "target": "model-tests"
     },
@@ -399,11 +399,11 @@
       "keywords": [],
       "en": {
         "title": "Use voice input and read replies aloud",
-        "text": "1. Open Settings → Voice → Speech recognition and enable voice input. A Continuous speech transcription binding in Model configuration takes precedence; this page keeps fallback settings. Choose Local or Server. Download a local model and wait until installed, or configure the server URL, optional key, model and language in the form.\n2. Allow microphone access and record with the chat microphone. Insert text stops recording and puts the transcript in the input for review; Insert and send sends it after transcription. If transcription fails, use Retry transcription or insert partial text when offered. Discard removes that recording.\n3. Configure reply playback on the same Voice page, choose an available provider and voice, then use a message's playback action. Availability depends on the browser, device and server. Check microphone permissions and model/download status when recording is unavailable; a server provider may use a remote service."
+        "text": "1. Open Settings → Voice → Speech recognition and enable voice input. Voice transcription uses your signed-in account's managed speech service when available.\n2. Allow microphone access and record with the chat microphone. Insert text stops recording and puts the transcript in the input for review; Insert and send sends it after transcription. If transcription fails, use Retry transcription or insert partial text when offered. Discard removes that recording.\n3. Configure reply playback on the same Voice page, choose an available provider and voice, then use a message's playback action. Availability depends on the browser, device and server. Check microphone permissions and account speech availability when recording is unavailable."
       },
       "zh-CN": {
         "title": "使用语音输入、转写与朗读",
-        "text": "1. 打开“设置 → 语音 → 语音识别”，启用语音输入。“模型配置”中已绑定的“连续语音转写”会优先使用，语音页保留备用配置。选择“本地”或“服务器”。本地模型需要先下载并等待安装完成；服务器模式在表单中配置地址及可选密钥、模型和语言。\n2. 允许麦克风访问，通过聊天麦克风录音，“插入文本”停止录音并将转写放入输入框供检查，“插入并发送”会在转写后发送。失败时可“重试转写”，或在提供该选项时插入部分文本；放弃录音会丢弃本次录音。\n3. 在同一语音页面设置回复播放，选择可用服务商和音色，再使用消息的朗读操作。可用性取决于浏览器、设备与服务端。无法录音时检查麦克风权限、模型状态和下载进度；服务器模式可能使用远程服务。"
+        "text": "1. 打开“设置 → 语音 → 语音识别”，启用语音输入。语音转写优先使用当前登录账号已开通的托管语音服务。\n2. 允许麦克风访问，通过聊天麦克风录音，“插入文本”停止录音并将转写放入输入框供检查，“插入并发送”会在转写后发送。失败时可“重试转写”，或在提供该选项时插入部分文本；放弃录音会丢弃本次录音。\n3. 在同一语音页面设置回复播放，选择可用服务商和音色，再使用消息的朗读操作。可用性取决于浏览器、设备与服务端。无法录音时检查麦克风权限与账号语音服务状态。"
       },
       "target": "voice"
     },

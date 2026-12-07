@@ -416,4 +416,46 @@ describe('limit failover plugin', () => {
       expect(ctx.credential.activate).not.toHaveBeenCalled();
     });
   });
+
+  it('skips managed UniHub / SuperWagie billing providers and credit-hold errors', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ action: 'switch-model', model: { providerID: 'opencodex', id: 'glm-5.4' } })));
+      vi.stubGlobal('fetch', fetchMock);
+      for (const providerID of ['unihub', 'superwagie', 'superwagie-account-abc']) {
+        const event = { ...retryEvent('provider.quota'), model: { providerID, id: 'kimi-k3.1-pro' } };
+        await hooks.retry(event);
+        expect(event.decision).toEqual({ retry: false });
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    const instanceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-limit-failover-managed-'));
+    temporaryDirectories.push(instanceDir);
+    const runtime = createLimitFailoverRuntime({
+      fsPromises: fs,
+      path,
+      instanceDir,
+      readSettings: async () => ({ fallbackModel: 'opencodex/zhipu-bigmodel-coding/glm-5.4' }),
+      authorizeRequest: () => true,
+    });
+    expect(await runtime.decide({
+      sessionID: 'ses_sw',
+      providerID: 'superwagie',
+      modelID: 'kimi-k3.1-pro',
+      error: { type: 'provider.quota', message: 'insufficient credits', body: '{"error":"insufficient_credits","requiredUnits":"3796943160"}' },
+      proposed: { retry: false },
+      credentials: [],
+    })).toEqual({ action: 'none' });
+    expect(await runtime.decide({
+      sessionID: 'ses_bridge_429',
+      providerID: 'custom-gateway',
+      modelID: 'kimi-k3.1-pro',
+      error: { type: 'provider.rate-limit', message: 'rate limited', body: '{"error":"gateway_receipt_rate_limited"}', retryAfterMs: 708_000 },
+      proposed: { retry: true, delay: 708_000 },
+      credentials: [],
+    })).toEqual({ action: 'none' });
+  });
 });

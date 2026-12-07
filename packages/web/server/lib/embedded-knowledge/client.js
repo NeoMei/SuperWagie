@@ -68,7 +68,7 @@ export function createEmbeddedKnowledgeClient({
     return {};
   };
 
-  const request = async (path, { method = 'GET', body, form, raw = false, redirect = 'follow', managedProof, signedBody, requestTimeoutMs = timeoutMs } = {}) => {
+  const request = async (path, { method = 'GET', body, form, raw = false, stream = false, redirect = 'follow', managedProof, signedBody, requestTimeoutMs = timeoutMs } = {}) => {
     const headers = { ...authHeaders() };
     if (managedProof) headers['X-WeKnora-Managed-Proof'] = managedProof;
     let payload;
@@ -83,6 +83,8 @@ export function createEmbeddedKnowledgeClient({
       payload = JSON.stringify(body);
     }
 
+    const controller = stream ? new AbortController() : null;
+    const headerTimer = controller ? setTimeout(() => controller.abort(new DOMException('Timeout', 'TimeoutError')), requestTimeoutMs) : null;
     let response;
     try {
       response = await fetchImpl(`${baseUrl}${path}`, {
@@ -90,17 +92,22 @@ export function createEmbeddedKnowledgeClient({
         redirect,
         headers,
         body: payload,
-        signal: AbortSignal.timeout(requestTimeoutMs),
+        signal: controller ? controller.signal : AbortSignal.timeout(requestTimeoutMs),
       });
     } catch (error) {
+      if (headerTimer) clearTimeout(headerTimer);
       if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
         throw new EmbeddedKnowledgeError('timeout', 'The knowledge backend did not answer in time', { cause: error });
       }
       throw new EmbeddedKnowledgeError('unavailable', 'The knowledge backend is unreachable', { cause: error });
     }
+    if (headerTimer) clearTimeout(headerTimer);
 
     if (raw) {
-      if (!response.ok) throw mapStatus(response.status);
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw mapStatus(response.status);
+      }
       return response;
     }
 
@@ -219,19 +226,18 @@ export function createEmbeddedKnowledgeClient({
       );
     },
 
-    async wikiFolders({ knowledgeBaseId } = {}) {
-      return request(`/api/v1/knowledgebase/${encodeURIComponent(knowledgeBaseId)}/wiki/folders`);
+    async wikiFolders({ knowledgeBaseId, parentId } = {}) {
+      const query = parentId ? `?parent_id=${encodeURIComponent(parentId)}` : '';
+      return request(`/api/v1/knowledgebase/${encodeURIComponent(knowledgeBaseId)}/wiki/folders${query}`);
     },
 
     async wikiPage({ knowledgeBaseId, slug }) {
-      const pathSegments = String(slug).split('/').map(encodeURIComponent).join('/');
-      return request(
-        `/api/v1/knowledgebase/${encodeURIComponent(knowledgeBaseId)}/wiki/pages/${pathSegments}`,
-      );
-    },
-
-    async wikiPage({ knowledgeBaseId, slug }) {
-      const pathSegments = String(slug).split('/').map(encodeURIComponent).join('/');
+      const raw = String(slug ?? '').trim();
+      const segments = raw.split('/');
+      if (!raw || raw.includes('\\') || raw.includes('\0') || segments.some((segment) => !segment || segment === '.' || segment === '..')) {
+        throw new EmbeddedKnowledgeError('bad_request', 'Invalid wiki page slug', { status: 400 });
+      }
+      const pathSegments = segments.map(encodeURIComponent).join('/');
       return unwrap(
         await request(
           `/api/v1/knowledgebase/${encodeURIComponent(knowledgeBaseId)}/wiki/pages/${pathSegments}`,
@@ -249,7 +255,7 @@ export function createEmbeddedKnowledgeClient({
       const query = new URLSearchParams({ file_path: filePath });
       return request(
         `/api/v1/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/files?${query.toString()}`,
-        { raw: true },
+        { raw: true, stream: true },
       );
     },
 
@@ -370,8 +376,18 @@ export function createEmbeddedKnowledgeClient({
       return Array.isArray(payload?.data) ? payload.data : [];
     },
 
-    async listChunks(knowledgeId) {
-      return unwrap(await request(`/api/v1/chunks/${encodeURIComponent(knowledgeId)}`));
+    async listChunks(knowledgeId, { pageSize = 100, maxPages = 50 } = {}) {
+      const all = [];
+      for (let page = 1; page <= maxPages; page += 1) {
+        const payload = await request(
+          `/api/v1/chunks/${encodeURIComponent(knowledgeId)}?page=${page}&page_size=${pageSize}`,
+        );
+        const rows = Array.isArray(unwrap(payload)) ? unwrap(payload) : [];
+        all.push(...rows);
+        const total = Number(payload?.total);
+        if (rows.length < pageSize || (Number.isFinite(total) && all.length >= total)) break;
+      }
+      return all;
     },
 
     async deleteKnowledge(id) {
@@ -379,7 +395,7 @@ export function createEmbeddedKnowledgeClient({
     },
 
     async previewKnowledge(id) {
-      return request(`/api/v1/knowledge/${encodeURIComponent(id)}/preview`, { raw: true });
+      return request(`/api/v1/knowledge/${encodeURIComponent(id)}/preview`, { raw: true, stream: true });
     },
   };
 }

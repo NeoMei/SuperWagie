@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { requestPlatformAccount } from '@/lib/platformAccount';
+import { notifyPlatformAccountState, PlatformAccountError, requestPlatformAccount } from '@/lib/platformAccount';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { PlatformAccountError } from '@/lib/platformAccount';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 
 const deviceKey = z.object({
   id: z.string(), accountId: z.string(), appId: z.string(), name: z.string(), keyPrefix: z.string(),
@@ -28,8 +28,17 @@ export const readDeviceActivity = () => requestPlatformAccount('/api/platform-ac
 export const createDeviceKey = (name: string) => requestPlatformAccount('/api/platform-account/device/keys', issuedKey, 'POST', JSON.stringify({ name }));
 export const rotateDeviceKey = (id: string) => requestPlatformAccount('/api/platform-account/device/keys/' + encodeURIComponent(id) + '/rotate', issuedKey, 'POST');
 export const revokeDeviceKey = async (id: string): Promise<void> => {
+  const runtimeKey = getRuntimeKey();
+  const currentRuntime = captureRuntimeInstance();
   let response: Response;
   try { response = await runtimeFetch('/api/platform-account/device/keys/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'include' }); }
   catch { throw new PlatformAccountError('platform_unavailable'); }
-  if (!response.ok) throw new PlatformAccountError('platform_unavailable', undefined, response.status);
+  if (!response.ok) {
+    const parsed = z.object({ error: z.string() }).safeParse(await response.json().catch(() => null));
+    const code = parsed.success ? parsed.data.error : 'platform_unavailable';
+    if (code === 'platform_session_expired' && currentRuntime()) {
+      notifyPlatformAccountState({ status: 'expired' }, runtimeKey);
+    }
+    throw new PlatformAccountError(code, undefined, response.status);
+  }
 };

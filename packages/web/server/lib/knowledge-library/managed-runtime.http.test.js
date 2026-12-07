@@ -12,7 +12,6 @@ import { createKnowledgeLibraryRuntime } from './runtime.js';
 import { createSettingsRuntime } from '../opencode/settings-runtime.js';
 import { createSettingsHelpers } from '../opencode/settings-helpers.js';
 import { createModelConfigurationRuntime } from '../model-configuration/runtime.js';
-import { registerModelConfigurationRoutes } from '../model-configuration/routes.js';
 import { createManagedWorkAdmission } from './managed-work.js';
 import { createAgentToolRuntime } from '../agent-tool/runtime.js';
 import { createOpenChamberControlService } from '../openchamber-control/service.js';
@@ -166,7 +165,6 @@ async function setup({ dictionary = false, realConfiguration = false, localSetti
   };
   initialize(); cleanups.push(() => runtime.stop());
   const app = express();
-  registerModelConfigurationRoutes(app, { runtime: modelConfiguration });
   app.use(createManagedKnowledgeMiddleware({ enabled: () => true, resolveModelBinding: binding, resolveIdentity: async () => identity, isRequestOriginAllowed: async () => true, readSettings: async () => settings, getAccountRuntime: () => account, context }));
   app.post('/api/session/:id/prompt', (_req, res) => res.json({ forwarded: true }));
   const control = createOpenChamberControlService({ knowledgeLibraryRuntime: new Proxy({}, { get: (_target, property) => (...args) => runtime[property](...args) }), isLibraryToolEnabled: () => true });
@@ -255,23 +253,21 @@ it.each(['populated', 'empty', 'corrupt'])('managed credentials with an existing
   expect(f.settings.embeddedKnowledgeLocalPassword).toBe(password);
   expect(await fs.readFile(path.join(f.dataDir, 'knowledge-library/documents.json'), 'utf8')).toBe(original);
 });
-it.each([false, true])('real configuration HTTP saves managed knowledge metadata and starts the callback worker (already started: %s)', async (alreadyStarted) => {
+it.each([false, true])('real configuration saves managed knowledge metadata and starts the callback worker (already started: %s)', async (alreadyStarted) => {
   const f = await setup({ realConfiguration: true, dictionary: true });
   if (alreadyStarted) await f.runtime.start();
-  let response = await request(f.app).get('/api/model-configuration');
-  expect(response.status).toBe(200); expect(response.body.revision).toBe(0);
-  response = await request(f.app).post('/api/model-configuration/connections').send({ revision: 0, connection: { name: 'UniHub', providerId: 'unihub', protocol: 'managed-media', baseUrl: 'https://llmrouter.quukk.com/platform/v1' } });
-  expect(response.status, JSON.stringify(response.body)).toBe(200);
-  const connectionId = response.body.connections[0].id;
+  let config = await f.modelConfiguration.getPublicConfiguration();
+  expect(config.revision).toBe(0);
+  config = await f.modelConfiguration.saveConnection({ revision: 0, connection: { name: 'UniHub', providerId: 'unihub', protocol: 'managed-media', baseUrl: 'https://llmrouter.quukk.com/platform/v1' } });
+  const connectionId = config.connections[0].id;
   const beforeSave = f.calls.length;
   for (const [revision, purpose, model, parameters] of [[1, 'embedding', 'text-embedding-v4', { dimensions: 1024 }], [2, 'rerank', 'qwen3-rerank', {}]]) {
-    response = await request(f.app).put(`/api/model-configuration/bindings/${purpose}`).send({ revision, binding: { connectionId, model, parameters } });
-    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    await f.modelConfiguration.saveBinding(purpose, { revision, binding: { connectionId, model, parameters } });
   }
   expect(f.calls).toHaveLength(beforeSave);
   expect(f.preflights).toHaveLength(0); expect(f.sends).toHaveLength(0);
-  response = await request(f.app).get('/api/model-configuration');
-  expect(response.body.bindings).toEqual(expect.arrayContaining([expect.objectContaining({ purpose: 'embedding', verification: { status: 'untested' } }), expect.objectContaining({ purpose: 'rerank', verification: { status: 'untested' } })]));
+  config = await f.modelConfiguration.getPublicConfiguration();
+  expect(config.bindings).toEqual(expect.arrayContaining([expect.objectContaining({ purpose: 'embedding', verification: { status: 'untested' } }), expect.objectContaining({ purpose: 'rerank', verification: { status: 'untested' } })]));
   await f.runtime.start();
   expect(f.runtime.isReady()).toBe(true);
   expect(f.env.WEKNORA_MANAGED_KNOWLEDGE_AUTH_URL).toMatch(/^http:\/\/127\.0\.0\.1:/);
@@ -297,11 +293,9 @@ it.each([
   ['ocr', 'unihub-ocr', {}],
 ])('real configuration refuses uncertified managed %s model %s without persistence or backend calls', async (purpose, model, parameters) => {
   const f = await setup({ realConfiguration: true });
-  const connected = await request(f.app).post('/api/model-configuration/connections').send({ revision: 0, connection: { name: 'UniHub', providerId: 'unihub', protocol: 'managed-media', baseUrl: 'https://llmrouter.quukk.com/platform/v1' } });
-  const before = connected.body;
-  const rejected = await request(f.app).put(`/api/model-configuration/bindings/${purpose}`).send({ revision: before.revision, binding: { connectionId: before.connections[0].id, model, parameters } });
-  expect(rejected.status).toBe(501); expect(rejected.body.code).toBe('model_configuration_unsupported_protocol');
-  expect((await request(f.app).get('/api/model-configuration')).body).toEqual(before);
+  const before = await f.modelConfiguration.saveConnection({ revision: 0, connection: { name: 'UniHub', providerId: 'unihub', protocol: 'managed-media', baseUrl: 'https://llmrouter.quukk.com/platform/v1' } });
+  await expect(f.modelConfiguration.saveBinding(purpose, { revision: before.revision, binding: { connectionId: before.connections[0].id, model, parameters } })).rejects.toMatchObject({ status: 501, code: 'model_configuration_unsupported_protocol' });
+  expect(await f.modelConfiguration.getPublicConfiguration()).toEqual(before);
   expect(f.calls).toEqual([]); expect(f.env).toBeUndefined(); expect(f.preflights).toEqual([]); expect(f.sends).toEqual([]);
 });
 it('managed backend uses portable dictionaries while retaining authenticated host callbacks', async () => {
@@ -385,7 +379,7 @@ it('changed bytes require a fresh confirmation, preserve document identity and a
   const journal = await fs.readFile(path.join(f.dataDir, 'knowledge-managed-work', 'completion-journal-v1'), 'utf8'); expect(journal).toContain('index_revision\\\":2');
 });
 it('lost ingest response recovers without resending and cross-project reads fail before paid work', async () => {
-  const f = await setup(); f.loseReply(); expect((await f.importFile()).status).toBe(500); expect(f.sends).toHaveLength(1);
+  const f = await setup(); f.loseReply(); expect((await f.importFile()).status).toBe(503); expect(f.sends).toHaveLength(1);
   const recovered = await request(f.app).get('/api/knowledge-library/documents'); expect(recovered.body.documents[0].state).toBe('ready'); expect(f.sends).toHaveLength(1);
   const forged = await request(f.app).post('/api/knowledge-library/search').set('x-opencode-directory', '/injected').set('idempotency-key', 'forged').send({ query: 'needle' }); expect(forged.status).toBe(403); expect(f.sends).toHaveLength(1);
   f.changeActor({ billingAccountId: 'other', authSession: 'new' }); expect((await request(f.app).get('/api/knowledge-library/documents')).body.documents).toEqual([]);
@@ -395,7 +389,7 @@ it('a fresh UI intent recovers unresolved search across restart without dispatch
   const f = await setup(); expect((await f.importFile()).status).toBe(201);
   f.loseSearch(true);
   const search = (query, intent) => request(f.app).post('/api/knowledge-library/search').set('idempotency-key', intent).send({ query });
-  expect((await search('needle', 'first-ui-intent')).status).toBe(500);
+  expect((await search('needle', 'first-ui-intent')).status).toBe(503);
   expect(f.sends).toHaveLength(3); const preflights = f.preflights.length;
   await fs.writeFile(path.join(f.dataDir, 'embedded-knowledge', 'embedded-knowledge.db'), 'synthetic owned storage');
   await f.restart(); f.loseSearch(false);
@@ -452,7 +446,7 @@ it('rejects a rerank candidate changed from the literal worker chunk before rera
   expect(result.status).toBeGreaterThanOrEqual(400); expect(f.sends.map((send) => send.operation)).toEqual(['embedding', 'embedding']);
 });
 it('concurrent normal polling, content read and import recovery keep one monotone completion', async () => {
-  const f = await setup(); f.loseReply(); expect((await f.importFile()).status).toBe(500);
+  const f = await setup(); f.loseReply(); expect((await f.importFile()).status).toBe(503);
   const ledger = JSON.parse(await fs.readFile(path.join(f.dataDir, 'knowledge-library/documents.json'), 'utf8'));
   const id = Object.keys(ledger.documents)[0]; const reached = deferred(); const release = deferred(); let first = true;
   f.beforeStatus(async () => { if (first) { first = false; reached.resolve(); await release.promise; } });

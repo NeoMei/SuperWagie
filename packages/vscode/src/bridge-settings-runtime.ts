@@ -23,6 +23,7 @@ import {
   type PreferenceFields,
   VSCODE_SETTINGS_SURFACE,
 } from './settings-files';
+import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
 
 const SETTINGS_KEY = 'openchamber.settings';
 const OPENCHAMBER_SHARED_SETTINGS_PATH = path.join(os.homedir(), '.config', 'openchamber', 'settings.json');
@@ -209,6 +210,18 @@ export const fetchOpenCodeSkillsFromApi = async (
 // merged view; writes split a merged document back into the two files.
 let lastInstanceText: string | undefined;
 
+const parseSettingsObjectText = (text: string): Record<string, unknown> => {
+  let parsed: unknown;
+  try {
+    parsed = parseJsonFileText(text);
+  } catch {
+    throw new Error('Invalid JSON in settings.json');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('settings.json must contain an object');
+  // SAFETY: a non-array object parsed from JSON is a string-keyed dictionary.
+  return parsed as Record<string, unknown>;
+};
+
 const readInstanceSettings = (restoreMissing = false): Record<string, unknown> => {
   let text: string;
   try {
@@ -219,16 +232,9 @@ const readInstanceSettings = (restoreMissing = false): Record<string, unknown> =
     if (!restoreMissing) throw new Error('settings.json is missing');
     text = lastInstanceText;
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error('Invalid JSON in settings.json');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('settings.json must contain an object');
+  const parsed = parseSettingsObjectText(text);
   lastInstanceText = text;
-  // SAFETY: a non-array object parsed from JSON is a string-keyed dictionary.
-  return parsed as Record<string, unknown>;
+  return parsed;
 };
 
 type PreferencesReadResult =
@@ -312,7 +318,7 @@ const readSharedSettingsFromDisk = (forWrite: boolean, hasMirror: boolean) => {
   } catch (error) {
     if (forWrite || (lastInstanceText === undefined && !hasMirror)) throw error;
     // The remembered bytes passed the object check when read or committed.
-    settings = lastInstanceText === undefined ? {} : JSON.parse(lastInstanceText);
+    settings = lastInstanceText === undefined ? {} : parseSettingsObjectText(lastInstanceText);
     stale = true;
   }
   let preferences = readPreferencesFromDisk();
@@ -382,6 +388,14 @@ let eagerMigrationAttempted = false;
 // On first read per process, if globalState has keys that are missing on
 // disk, copy them to disk so other clients see them immediately — without
 // waiting for the user to save again.
+let persistSettingsLock: Promise<void> = Promise.resolve();
+
+const withPersistSettingsLock = <T>(operation: () => Promise<T>): Promise<T> => {
+  const result = persistSettingsLock.then(operation, operation);
+  persistSettingsLock = result.then(() => undefined, () => undefined);
+  return result;
+};
+
 const readPersistedSettings = (ctx?: BridgeContext, forWrite = false): Record<string, unknown> => {
   const fromGlobalState = stripDerived(
     ctx?.context?.globalState.get<Record<string, unknown>>(SETTINGS_KEY) || {},
@@ -399,7 +413,15 @@ const readPersistedSettings = (ctx?: BridgeContext, forWrite = false): Record<st
     }
     if (Object.keys(missingFromDisk).length > 0) {
       // Fire-and-forget; readers already have an in-memory merged view.
-      void writeSharedSettingsToDisk({ ...fromDisk, ...missingFromDisk }).catch((error: unknown) => {
+      void withPersistSettingsLock(async () => {
+        const latest = stripDerived(readSharedSettingsFromDisk(true, true).settings);
+        const stillMissing = Object.fromEntries(
+          Object.entries(missingFromDisk).filter(([key]) => !(key in latest)),
+        );
+        if (Object.keys(stillMissing).length > 0) {
+          await writeSharedSettingsToDisk({ ...latest, ...stillMissing });
+        }
+      }).catch((error: unknown) => {
         console.warn('[OpenChamber] Failed to migrate settings from globalState:', error instanceof Error ? error.message : String(error));
       });
     }
@@ -429,7 +451,8 @@ export const readSettings = (ctx?: BridgeContext): Record<string, unknown> => {
   return { ...visible, ...webviewFields(visible) };
 };
 
-export const persistSettings = async (changes: Record<string, unknown>, ctx?: BridgeContext): Promise<Record<string, unknown>> => {
+export const persistSettings = (changes: Record<string, unknown>, ctx?: BridgeContext): Promise<Record<string, unknown>> =>
+  withPersistSettingsLock(async () => {
   const persistedCurrent = readPersistedSettings(ctx, true);
   // Only keys the settings registry knows as stored shared fields reach disk.
   const restChanges = filterPersistableSettingsChanges(stripDerived({ ...(changes || {}) }));
@@ -494,4 +517,4 @@ export const persistSettings = async (changes: Record<string, unknown>, ctx?: Br
 
   const visible = withoutSecretSettings(persistable);
   return { ...visible, ...webviewFields(visible) };
-};
+});

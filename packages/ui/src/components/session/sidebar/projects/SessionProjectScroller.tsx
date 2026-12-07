@@ -338,8 +338,8 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
   // The panel picks the directory and the handoff validates it; a pending row
   // has no directory of its own, so the panel's own directory stands in.
   const claimXuangeneTask = React.useCallback((task: XgSidebarTask): void => {
-    const directory = openXuangenePanel(task.directory);
-    if (directory) setOpenTaskIntent({ taskId: task.taskId, directory });
+    const panelDirectory = openXuangenePanel(task.directory);
+    if (panelDirectory) setOpenTaskIntent({ taskId: task.taskId, directory: task.directory ?? panelDirectory });
   }, []);
 
   const renderRow = React.useCallback((row: SessionSidebarRow): React.ReactNode => {

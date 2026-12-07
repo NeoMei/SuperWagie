@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -573,5 +573,119 @@ describe('UniHub device runtime', () => {
       .send({ verificationId: 'verify-email-1', password: 'X9$mK7!vQ2' })
       .expect(200)
       .expect(res => expect(res.body).toMatchObject({ status: 'signed-in', deviceAccount: true }));
+  });
+
+  it('supports passwordless phone SMS code registration and login with phone profile field', async () => {
+    const methodsPayload = {
+      signIn: {
+        methods: [
+          { identifier: 'phone', password: false, verificationCode: true },
+          { identifier: 'email', password: true, verificationCode: true },
+        ],
+      },
+      signUp: { enabled: true, identifiers: ['phone', 'email'], password: false, verify: true },
+      forgotPassword: { email: true, phone: true, url: env.OPENCHAMBER_UNIHUB_API_URL + '/forgot-password' },
+      passwordPolicy: {
+        minLength: 8, maxLength: 256, characterTypesMin: 1,
+        rejectSequences: true, rejectPwned: true, rejectUserInfo: true, asciiPrintableOnly: true,
+      },
+    };
+    const smsSession = {
+      ...session,
+      user: { id: 'actor-sms', name: '138****8000', email: '', phone: '8613800138000' },
+    };
+    const originalAuthority = authority;
+    authority = async (url, init) => {
+      if (url.pathname === '/api/device/native/methods') return Response.json(methodsPayload);
+      if (url.pathname === '/api/device/session') return Response.json(smsSession);
+      if (url.pathname === '/api/device/native/code/send') {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, body });
+        return Response.json({
+          status: 'verification_required',
+          verificationId: 'verify-sms-1',
+          intent: body.intent,
+          identifierType: body.identifierType,
+          identifier: '8613800138000',
+          requirePassword: false,
+          resendAfter: 60,
+        });
+      }
+      if (url.pathname === '/api/device/native/code/verify') {
+        const body = JSON.parse(init.body);
+        nativeCalls.push({ path: url.pathname, body });
+        return Response.json({ status: 'issued', ...grant });
+      }
+      return originalAuthority(url, init);
+    };
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime, resolveIdentity: async () => owner, isRequestOriginAllowed: async () => true,
+    });
+
+    const methodsRes = await request(app).get('/api/platform-account/auth-methods').expect(200);
+    expect(methodsRes.body.signInMethods[0]).toEqual({ identifier: 'phone', password: false, verificationCode: true });
+    expect(methodsRes.body.signUp).toEqual({ enabled: true, identifiers: ['phone', 'email'], password: false, verify: true });
+
+    const sent = await request(app).post('/api/platform-account/device/code/send')
+      .send({ intent: 'register', identifierType: 'phone', identifier: '13800138000' })
+      .expect(200);
+    expect(sent.body).toMatchObject({
+      status: 'verification_required',
+      verificationId: 'verify-sms-1',
+      identifierType: 'phone',
+      identifier: '8613800138000',
+      requirePassword: false,
+    });
+
+    const verified = await request(app).post('/api/platform-account/device/code/verify')
+      .send({ verificationId: 'verify-sms-1', code: '654321' })
+      .expect(200);
+    expect(verified.body).toMatchObject({
+      status: 'signed-in',
+      deviceAccount: true,
+      user: { id: 'actor-sms', name: '138****8000', email: '', phone: '8613800138000' },
+    });
+  });
+
+  it('recovers cleanly when the persisted device session file is corrupted', async () => {
+    await runtime.begin(owner, 'register');
+    clock += 1500;
+    const poll = await runtime.poll(owner);
+    expect(poll.status).toBe('signed-in');
+
+    const sessionDir = path.join(dataDir, 'credentials', 'unihub-device');
+    const files = (await readdir(sessionDir)).filter((file) => file.endsWith('.enc'));
+    expect(files.length).toBeGreaterThan(0);
+    await writeFile(path.join(sessionDir, files[0]), 'corrupted-ciphertext');
+
+    const freshRuntime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+    expect(await freshRuntime.identitySession(owner)).toEqual({ status: 'signed-out', deviceAccount: true });
+    expect(await freshRuntime.logout(owner)).toEqual({ status: 'signed-out', deviceAccount: true });
+    expect((await readdir(sessionDir)).filter((file) => file.endsWith('.enc'))).toEqual([]);
+  });
+
+  it('forces a fresh session verification when refreshSession is called with force: true', async () => {
+    let tier = 'free';
+    const originalAuthority = authority;
+    authority = async (url, init) => {
+      if (url.pathname === '/api/device/session') {
+        return Response.json({ ...session, accessTier: tier, usageMode: tier === 'paid' ? 'paid' : 'included' });
+      }
+      return originalAuthority(url, init);
+    };
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+    await runtime.begin(owner, 'register');
+    clock += 1500;
+    await runtime.poll(owner);
+
+    expect((await runtime.refreshSession(owner)).accessTier).toBe('free');
+    tier = 'paid';
+    // Cached within 60s window without force
+    expect((await runtime.refreshSession(owner)).accessTier).toBe('free');
+    // Forced refresh immediately picks up paid tier
+    expect((await runtime.refreshSession(owner, { force: true })).accessTier).toBe('paid');
   });
 });

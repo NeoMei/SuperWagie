@@ -116,7 +116,7 @@ export const registerMobileOfficialRoutes = (app, {
     try { return (await fs.readdir(path.join(storageRoot, owner))).filter((name) => /^[a-f0-9-]{36}\.json$/.test(name)); }
     catch (error) { if (error.code === 'ENOENT') return []; throw error; }
   };
-  const readStored = async (context, id, onlyProject = null) => {
+  const readOwnedSnapshot = async (context, id, onlyProject = null) => {
     if (!z.string().uuid().safeParse(id).success) fail('mobile_selection_not_found', 404);
     let stored;
     try {
@@ -131,12 +131,23 @@ export const registerMobileOfficialRoutes = (app, {
     catch (error) { if (error.code === 'ENOENT') fail('mobile_selection_not_found', 404); throw error; }
     if (stored.owner !== context.owner || stored.selection.id !== id) fail('mobile_selection_forbidden');
     if (onlyProject !== null && stored.selection.projectId !== onlyProject) return null;
+    return stored;
+  };
+  const readStored = async (context, id, onlyProject = null) => {
+    const stored = await readOwnedSnapshot(context, id, onlyProject);
+    if (!stored) return null;
     const selectedProject = await project(stored.selection.projectId);
     if (hash(await fs.realpath(selectedProject.path)) !== stored.projectBinding) fail('mobile_project_changed', 409);
     await official(stored.selection.extensionId);
     await verifyIdentity(context);
     return stored;
   };
+  const isSkippableSnapshotError = (error) => (
+    error?.code === 'mobile_project_forbidden'
+    || error?.code === 'mobile_project_changed'
+    || error?.code === 'mobile_extension_unavailable'
+    || error?.code === 'mobile_selection_not_found'
+  );
   const route = (handler) => async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -237,7 +248,8 @@ export const registerMobileOfficialRoutes = (app, {
   const revoke = async ({ authentication, id, isCurrent }) => {
     const context = await nativeContext(authentication, isCurrent);
     await serial(context.owner, async () => {
-      await readStored(context, id);
+      await readOwnedSnapshot(context, id);
+      await verifyIdentity(context);
       assertCurrent(context);
       await fs.unlink(path.join(storageRoot, context.owner, `${id}.json`));
     });
@@ -249,8 +261,10 @@ export const registerMobileOfficialRoutes = (app, {
     const context = await identity(req, res);
     const projects = new Map();
     for (const file of await filesFor(context.owner)) {
-      const stored = await readStored(context, file.slice(0, -5));
-      projects.set(stored.selection.projectId, { id: stored.selection.projectId, name: stored.selection.projectName });
+      let stored;
+      try { stored = await readStored(context, file.slice(0, -5)); }
+      catch (error) { if (isSkippableSnapshotError(error)) continue; throw error; }
+      if (stored) projects.set(stored.selection.projectId, { id: stored.selection.projectId, name: stored.selection.projectName });
     }
     await verifyIdentity(context);
     res.json({ projects: [...projects.values()] });
@@ -262,7 +276,9 @@ export const registerMobileOfficialRoutes = (app, {
     await project(projectId.data);
     const selections = [];
     for (const file of await filesFor(context.owner)) {
-      const stored = await readStored(context, file.slice(0, -5), projectId.data);
+      let stored;
+      try { stored = await readStored(context, file.slice(0, -5), projectId.data); }
+      catch (error) { if (isSkippableSnapshotError(error)) continue; throw error; }
       if (stored) selections.push(stored.selection);
     }
     await verifyIdentity(context);

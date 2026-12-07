@@ -65,6 +65,7 @@ mock.module('@/lib/opencode/client', () => ({
       clientDirectory = directory;
     },
     getDirectory: () => clientDirectory,
+    getDirectoryAvailability: async () => 'available',
     // Before login the other host answers /api/fs/home with 401, reported as null.
     getFilesystemHome: async () => {
       homeReads += 1;

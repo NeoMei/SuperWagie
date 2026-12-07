@@ -372,8 +372,8 @@ const refreshWithTasks = (): void => {
 const schedule = (): void => {
   clearTimeout(pollTimer);
   // A dialog owns the interaction; polling under it would rebuild the input.
-  if (document.visibilityState === 'hidden' || handoff !== null) return;
-  const fast = acting || job !== null || status?.running.state === 'starting';
+  if (document.visibilityState === 'hidden' || handoff !== null || retryTarget !== null) return;
+  const fast = acting || job !== null || status?.running.state === 'starting' || status?.probing === true;
   pollTimer = window.setTimeout(() => { void refresh(); }, fast ? FAST_MS : POLL_MS);
 };
 
@@ -536,6 +536,7 @@ const stopButton = (busy: boolean): HTMLButtonElement => {
       render();
       return;
     }
+    clearTimeout(confirmTimer);
     confirmingStop = false;
     void runAction('/daemon/stop', t('toast.stopped'), t('toast.stopFailed'));
   });
@@ -1118,10 +1119,10 @@ const handoffEffects = {
   now: () => Date.now(),
   directoryUsable,
   messages: {
-    createFailed: t('handoff.failureCreate'),
-    modelNotApplied: t('handoff.failureModel'),
-    bindFailed: t('handoff.failureBind'),
-    promptNotSent: t('handoff.promptNotSent'),
+    get createFailed() { return t('handoff.failureCreate'); },
+    get modelNotApplied() { return t('handoff.failureModel'); },
+    get bindFailed() { return t('handoff.failureBind'); },
+    get promptNotSent() { return t('handoff.promptNotSent'); },
   },
   onStep: (phase: 'claiming' | 'creating' | 'binding') => {
     if (!handoff) return;
@@ -1145,9 +1146,9 @@ const retryEffects: RetryDirectoryEffects = {
     }
   },
   messages: {
-    createFailed: t('handoff.failureCreate'),
-    bindFailed: t('handoff.failureBind'),
-    promptNotSent: t('handoff.promptNotSent'),
+    get createFailed() { return t('handoff.failureCreate'); },
+    get bindFailed() { return t('handoff.failureBind'); },
+    get promptNotSent() { return t('handoff.promptNotSent'); },
   },
 };
 
@@ -1219,6 +1220,7 @@ const readModelOptions = async (): Promise<GuestModelOption[] | null> => {
 
 const openHandoff = async (taskId: string, directory: string | null = null): Promise<void> => {
   if (submitting) return;
+  clearTimeout(pollTimer);
   handoff = beginHandoff(taskId);
   handoffChoice = { directory: directory ?? '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
   modelOptions = null;
@@ -1277,6 +1279,7 @@ const closeHandoff = (): void => {
 
 const openRetry = (task: TaskItem): void => {
   if (handoff || retryBusy) return;
+  clearTimeout(pollTimer);
   retryTarget = task;
   retryDirectory = task.directory ?? '';
   retryError = null;
@@ -1675,15 +1678,18 @@ document.addEventListener('visibilitychange', () => {
     jobTimer = 0;
     return;
   }
-  void refresh();
+  if (handoff === null && retryTarget === null) {
+    void refresh();
+  }
   // The job may have finished while hidden, and refresh alone would leave a
   // stale "running" job card; one poll settles it.
   if (job?.state === 'running' && pollingJobId) startJobPolling(pollingJobId);
 });
 
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || !handoff) return;
-  closeHandoff();
+  if (event.key !== 'Escape') return;
+  if (handoff) { closeHandoff(); return; }
+  if (retryTarget) closeRetry();
 });
 
 document.addEventListener('click', (event) => {
@@ -1691,11 +1697,14 @@ document.addEventListener('click', (event) => {
   // SAFETY: click targets in this panel are elements; null covers detached nodes.
   const target = event.target as HTMLElement | null;
   if (target?.closest('[data-role="stop"]')) return;
+  clearTimeout(confirmTimer);
   confirmingStop = false;
   render();
 });
 
 window.addEventListener('pagehide', () => {
+  clearTimeout(pollTimer);
+  clearTimeout(confirmTimer);
   clearTimeout(jobTimer);
   host.dispose();
 });

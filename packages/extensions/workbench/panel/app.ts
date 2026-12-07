@@ -331,7 +331,9 @@ const toggleTask = (entry: { task: Task; scope: TaskScope }): void => {
         scheduleProject: '',
         dueTime: '',
       });
-      if (saved.ok) await callSchedules('DELETE', scheduleEndpoint(entry.task.scheduleProject || state.projectId, entry.task.schedule)).catch(() => null);
+      if (saved.ok && (entry.task.scheduleProject || state.projectId)) {
+        await callSchedules('DELETE', scheduleEndpoint(entry.task.scheduleProject || state.projectId, entry.task.schedule)).catch(() => null);
+      }
       return saved;
     }
     return updateTask(host, loaded, entry.task, {
@@ -348,12 +350,16 @@ const startSessionFor = (entry: { task: Task; scope: TaskScope }): void => {
   const projectId = entry.scope === 'project' ? state.projectId : state.projectId || undefined;
   void withWrite(async () => {
     let task = entry.task;
+    let currentLoaded = loaded;
     if (!task.id) {
       const assigned = await updateTask(host, loaded, task, {});
       if (!assigned.ok) return { ok: false, reason: assigned.reason };
       const created = assigned.loaded.tasks.find((candidate) => candidate.line === task.line);
       if (!created?.id) return { ok: false, reason: 'failed' };
       task = created;
+      currentLoaded = assigned.loaded;
+      if (entry.scope === 'global') state.global = assigned.loaded;
+      else state.project = assigned.loaded;
     }
     if (revision !== directoryRevision || state.projectState !== 'ready' || (projectId || '') !== state.projectId) return { ok: false, reason: 'conflict' };
     const result = await host.startSession({
@@ -369,11 +375,10 @@ const startSessionFor = (entry: { task: Task; scope: TaskScope }): void => {
       showNotice(() => t('sessionUnavailable'), 'warn');
       return { ok: false, reason: 'failed' };
     }
-    const latest = loadedFor(entry.scope);
+    const latest = loadedFor(entry.scope) ?? currentLoaded;
     if (!latest || revision !== directoryRevision) return { ok: false, reason: 'conflict' };
     return updateTask(host, latest, task, { session: result.sessionId, state: 'in_progress' });
   });
-  void refresh();
 };
 
 const scheduleEndpoint = (projectId: string, taskID = ''): string =>
@@ -401,8 +406,11 @@ const syncReminderForTask = async (
 ): Promise<{ schedule: string; dueTime: string; scheduleProject: string }> => {
   const projectId = task.scheduleProject || state.projectId;
   if (!due) {
-    if (task.schedule) await callSchedules('DELETE', scheduleEndpoint(projectId, task.schedule)).catch(() => null);
+    if (task.schedule && projectId) await callSchedules('DELETE', scheduleEndpoint(projectId, task.schedule)).catch(() => null);
     return { schedule: '', dueTime: '', scheduleProject: '' };
+  }
+  if (!projectId) {
+    return { schedule: '', dueTime: dueTime || '', scheduleProject: '' };
   }
   const time = dueTime || '09:00';
   const list = await callSchedules('GET', scheduleEndpoint(projectId));

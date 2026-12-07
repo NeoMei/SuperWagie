@@ -115,6 +115,22 @@ describe('ingest queue (reference mode)', () => {
     expect(store.document('d1')).toMatchObject({ state: 'ready', knowledgeId: 'k1' });
   });
 
+  it('reparses a previously failed document even when file bytes are unchanged', async () => {
+    const { store, client, queue } = await setup({ content: 'same-bytes' });
+    const documents = store.all();
+    documents.d1.knowledgeId = 'k-failed';
+    documents.d1.sha256 = sha256('same-bytes');
+    documents.d1.parseStatus = 'failed';
+    documents.d1.lastError = 'parse_failed';
+    documents.d1.state = 'queued';
+    await store.writeDocuments(documents);
+
+    await queue.processOnce();
+
+    expect(client.reparses).toEqual(['k-failed']);
+    expect(store.document('d1')).toMatchObject({ state: 'ready', parseStatus: 'completed' });
+  });
+
   it('registers again when the backend no longer has the record', async () => {
     const { absPath, store, client, queue } = await setup();
     await queue.processOnce();
@@ -212,5 +228,66 @@ describe('ingest queue (reference mode)', () => {
     const stats = await queue.getStats();
     expect(stats).toMatchObject({ ready: 1, queued: 0, failed: 0 });
     expect(stats).not.toHaveProperty('uploading');
+  });
+
+  it('caps in-flight registrations per pass and skips disabled libraries', async () => {
+    const root = await tempDir();
+    const documents = {};
+    for (let i = 1; i <= 10; i += 1) {
+      const absPath = path.join(root, `doc-${i}.md`);
+      await fs.writeFile(absPath, `content-${i}`);
+      documents[`d${i}`] = {
+        id: `d${i}`, libraryId: i <= 8 ? 'l1' : 'l2', relPath: `doc-${i}.md`, absPath,
+        size: 10, state: 'queued', attempts: 0,
+      };
+    }
+    const store = createMemoryStore(documents);
+    const client = createClient({ knowledge: { id: 'k', parse_status: 'processing', pending_subtasks_count: 1 } });
+    const queue = createIngestQueue({
+      client,
+      store,
+      concurrency: 2,
+      getLibraries: () => [
+        { id: 'l1', slug: 'lib1', knowledgeBaseId: 'kb1', enabled: true },
+        { id: 'l2', slug: 'lib2', knowledgeBaseId: 'kb1', enabled: false },
+      ],
+    });
+    await queue.processOnce();
+    // maxInFlight = Math.max(2 * 3, 6) = 6; l2 disabled docs are skipped
+    expect(client.registers).toHaveLength(6);
+    expect(store.document('d9').state).toBe('queued');
+    expect(store.document('d10').state).toBe('queued');
+  });
+
+  it('tolerates transient poll errors, fails cancelled records immediately, and avoids redundant writes', async () => {
+    const documents = {
+      d1: { id: 'd1', libraryId: 'l1', relPath: 'a.md', absPath: '/a.md', state: 'parsing', parseStatus: 'processing', knowledgeId: 'k1', uploadedAt: Date.now() },
+      d2: { id: 'd2', libraryId: 'l1', relPath: 'b.md', absPath: '/b.md', state: 'parsing', parseStatus: 'processing', knowledgeId: 'k2', uploadedAt: Date.now() },
+    };
+    let writes = 0;
+    const state = { documents: structuredClone(documents) };
+    const store = {
+      readDocuments: async () => structuredClone(state.documents),
+      writeDocuments: async (next) => { writes += 1; state.documents = structuredClone(next); },
+    };
+    const client = createClient();
+    client.getKnowledge = async (id) => {
+      if (id === 'k1') throw Object.assign(new Error('timeout'), { code: 'timeout' });
+      return { id: 'k2', parse_status: 'processing', pending_subtasks_count: 1 };
+    };
+    const queue = createIngestQueue({
+      client,
+      store,
+      getLibraries: () => [{ id: 'l1', slug: 'lib', knowledgeBaseId: 'kb1', enabled: true }],
+    });
+    await queue.processOnce();
+    expect(state.documents.d1.state).toBe('parsing');
+    expect(state.documents.d2.state).toBe('parsing');
+    expect(writes).toBe(0);
+
+    client.getKnowledge = async (id) => ({ id, parse_status: id === 'k2' ? 'cancelled' : 'processing', pending_subtasks_count: 0 });
+    await queue.processOnce();
+    expect(state.documents.d2).toMatchObject({ state: 'failed', parseStatus: 'cancelled', lastError: { code: 'parse_cancelled' } });
+    expect(writes).toBe(1);
   });
 });

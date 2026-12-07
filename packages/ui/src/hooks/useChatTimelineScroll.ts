@@ -512,6 +512,7 @@ export const useChatTimelineScroll = ({
         userGenerationRef.current += 1;
         modeRef.current = 'free-scrolling';
         liveFollowGenerationRef.current = null;
+        pinnedThroughAnimationRef.current = false;
         liveGlideRef.current?.stop();
         setUserOwnsScroll(true);
         // The reader took the viewport: a link already shown is done with and
@@ -933,7 +934,7 @@ export const useChatTimelineScroll = ({
         // Mid-animation the rows re-wrap behind lagging list sizes and the
         // browser clamps scrollTop as the chat widens; a pinned reader has not
         // left the end, and the end is asserted once the animation settles.
-        if (!isAtEnd && pinnedThroughAnimationRef.current) return;
+        if (!isAtEnd && pinnedThroughAnimationRef.current && !userOwnsScrollRef.current) return;
         if (isAtEndRef.current === isAtEnd) return;
         // Only while the turn runs: once it ends, the end is the reader's
         // (the work folding away often brings them there).
@@ -1288,7 +1289,7 @@ export const useChatTimelineScroll = ({
         // frames.
         const offerEndIfLeftBehind = () => {
             const list = listRef.current;
-            if (!list) return;
+            if (!list || pinnedThroughAnimationRef.current) return;
             const state = list.getState();
             const below = state.contentLength === undefined ? null : state.contentLength - state.scroll - state.scrollLength;
             if (!isAtEndRef.current) {

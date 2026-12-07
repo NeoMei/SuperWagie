@@ -19,7 +19,7 @@ import fs from 'node:fs';
 
 import { createEmbeddedKnowledgeClient, EmbeddedKnowledgeError } from '../embedded-knowledge/client.js';
 import { createEmbeddedKnowledgeSupervisor } from '../embedded-knowledge/supervisor.js';
-import { DEFAULTS_VERSION, ProvisionError, provisionKnowledgeBackend } from '../embedded-knowledge/provision.js';
+import { DEFAULTS_VERSION, KNOWLEDGE_BASE_NAME, ProvisionError, provisionKnowledgeBackend } from '../embedded-knowledge/provision.js';
 import { readLocalDefaults } from '../embedded-knowledge/local-defaults.js';
 import { createKnowledgeModelBindings, knowledgeBindingProtocols, knowledgeModelParameters, knowledgeParserConfiguration } from '../embedded-knowledge/model-bindings.js';
 import { createAccountKeyOcrBroker } from '../embedded-knowledge/account-key-ocr.js';
@@ -109,6 +109,7 @@ export function createKnowledgeLibraryRuntime({
 
   let settings = {};
   let enabled = false;
+  let keyConnected = false;
   let memoryDemand = false;
   let supported = false;
   let provisionError = null;
@@ -121,8 +122,11 @@ export function createKnowledgeLibraryRuntime({
   let watcher = null;
   let pumpTimer = null;
   let pumpBusy = false;
+  let pumpFailureCount = 0;
+  const pendingRetryTimers = new Set();
   let started = false;
   let initializationComplete = false;
+  let lifecycleEpoch = 0;
   let startQueue = Promise.resolve();
   let shuttingDown = false;
   let consumerQueue = Promise.resolve();
@@ -135,6 +139,7 @@ export function createKnowledgeLibraryRuntime({
   let managedContext = null;
   let managedCallback = null;
   let managedLane = false;
+  let wikiState = null;
   let productOcrReader = null;
   const productOcrAvailable = () => productOcrEnabled() && !isEnterpriseMode() && !managedLane && enabled && supervisor?.getState() === 'running' && supervisor.ownsProcess() && provisioned();
   const previews = new Map();
@@ -155,6 +160,24 @@ export function createKnowledgeLibraryRuntime({
   const knowledgeBaseId = () => settings.embeddedKnowledgeBaseId ?? null;
   const provisioned = () => Boolean(settings.embeddedKnowledgeApiKey && settings.embeddedKnowledgeBaseId);
   const isManaged = (entry) => entry?.managedBy === MANAGED_BY;
+  const hasUserLibraries = async () => (await store.readLibraries().catch(() => [])).some((entry) => !isManaged(entry));
+  const resolveEffectiveEnabled = async () => {
+    const explicit = z.boolean().safeParse(settings.knowledgeLibraryEnabled);
+    if (explicit.success) return explicit.data;
+    return hasUserLibraries();
+  };
+  const resolveKeyConnected = async () => {
+    if (provisioned()) return true;
+    if (readLocalDefaults()?.models?.embedding) return true;
+    try {
+      const binding = await resolveModelBinding('embedding', {
+        supportedProtocols: knowledgeBindingProtocols('embedding', Boolean(managedWork)),
+      });
+      return Boolean(binding);
+    } catch {
+      return false;
+    }
+  };
   const assertNativeStorage = async () => {
     if (settings.embeddedKnowledgeManaged === true
       || (await store.readLibraries()).some((entry) => entry.managedBilling)
@@ -195,24 +218,31 @@ export function createKnowledgeLibraryRuntime({
     },
   });
 
-  const status = () => ({
-    supported,
-    enabled,
-    provisioned: provisioned(),
-    backend: {
-      state: supervisor?.getState() ?? (supported ? 'stopped' : 'not-installed'),
-      port: Number(settings.embeddedKnowledgePort) || defaultPort,
-      error: startError ?? supervisor?.getError() ?? null,
-      logPath: path.join(backendDir, 'app.log'),
-    },
-    error: provisionError,
-    stats: {
-      libraries: librariesRef.length,
-      files: librariesRef.reduce((total, library) => total + (library.stats?.files ?? 0), 0),
-      indexable: librariesRef.reduce((total, library) => total + (library.stats?.indexable ?? 0), 0),
-      skipped: librariesRef.reduce((total, library) => total + (library.stats?.skipped ?? 0), 0),
-    },
-  });
+  const status = () => {
+    const userLibraries = librariesRef.filter((library) => !isManaged(library));
+    return {
+      supported,
+      enabled,
+      provisioned: provisioned(),
+      keyConnected,
+      backend: {
+        state: supervisor?.getState() ?? (supported ? 'stopped' : 'not-installed'),
+        port: Number(settings.embeddedKnowledgePort) || defaultPort,
+        error: startError ?? supervisor?.getError() ?? null,
+        logPath: path.join(backendDir, 'app.log'),
+      },
+      error: provisionError,
+      wiki: managedLane
+        ? { supported: false, enabled: false, synthesisModelConfigured: false }
+        : (wikiState ?? { supported: true, enabled: null, synthesisModelConfigured: false }),
+      stats: {
+        libraries: userLibraries.length,
+        files: userLibraries.reduce((total, library) => total + (library.stats?.files ?? 0), 0),
+        indexable: userLibraries.reduce((total, library) => total + (library.stats?.indexable ?? 0), 0),
+        skipped: userLibraries.reduce((total, library) => total + (library.stats?.skipped ?? 0), 0),
+      },
+    };
+  };
 
   // ── backend ────────────────────────────────────────────────────────────────
 
@@ -277,6 +307,7 @@ export function createKnowledgeLibraryRuntime({
     }
     const modelHosts = new Set([
       ...(productOcrEnabled() && !isEnterpriseMode() ? ['127.0.0.1'] : []),
+      ...(settings.embeddedKnowledgeDeepSeekApiKey ? ['api.deepseek.com'] : []),
       'dashscope.aliyuncs.com',
       'paddleocr.aistudio-app.com',
       'paddleocr-store.bj.bcebos.com',
@@ -355,6 +386,8 @@ export function createKnowledgeLibraryRuntime({
       supervisorEnv = previousEnv;
       throw error;
     }
+    adminClient = null;
+    adminClientPromise = null;
     modelBindings.reset();
   };
 
@@ -382,6 +415,7 @@ export function createKnowledgeLibraryRuntime({
       await assertUnmanagedModels();
       await refreshBackendModelHosts();
       await modelBindings.syncModelBindings();
+      wikiState = null;
       if (provisionError?.startsWith('model_configuration_') || provisionError === 'account_key_consumer_owner_unavailable') provisionError = null;
     } catch (error) {
       if (error.code === 'backend_error' && supervisor && !supervisor.ownsProcess()) {
@@ -397,7 +431,7 @@ export function createKnowledgeLibraryRuntime({
     const operation = consumerQueue.then(async () => {
       if (!started) {
         await loadSettings();
-        enabled = settings.knowledgeLibraryEnabled !== false;
+        enabled = await resolveEffectiveEnabled();
       }
       if (!enabled && !allowMemory) throw new ProvisionError('knowledge_library_disabled', 'The document library is disabled');
       return consume();
@@ -426,21 +460,37 @@ export function createKnowledgeLibraryRuntime({
   };
 
   const startIngestLoop = () => {
-    if (!enabled || !ingest || pumpTimer || pumpBusy) return;
+    if (!started || shuttingDown || !enabled || !ingest || pumpTimer || pumpBusy) return;
     pumpBusy = true;
     let managedBlocked = false;
-    withConfiguredModels(() => ingest?.processOnce())
-      .catch((error) => { managedBlocked = error?.code === 'model_configuration_managed_unavailable'; log.warn?.('[KnowledgeLibrary] ingest pass failed', error?.message ?? error); })
+    let passFailed = false;
+    const activeQueue = ingest;
+    withConfiguredModels(() => activeQueue?.processOnce())
+      .catch((error) => {
+        passFailed = true;
+        managedBlocked = error?.code === 'model_configuration_managed_unavailable';
+        log.warn?.('[KnowledgeLibrary] ingest pass failed', error?.message ?? error);
+      })
       .finally(async () => {
+        const stats = activeQueue && ingest === activeQueue ? await activeQueue.getStats().catch(() => null) : null;
         pumpBusy = false;
-        const stats = ingest ? await ingest.getStats().catch(() => null) : null;
-        if (managedBlocked && stats && (stats.queued > 0 || stats.parsing > 0)) scheduleManagedRecovery(ingest);
-        if (!managedBlocked && stats && (stats.queued > 0 || stats.parsing > 0)) {
+        if (!started || shuttingDown || !enabled || ingest !== activeQueue) return;
+        const hasWork = Boolean(stats && (stats.queued > 0 || stats.parsing > 0));
+        if (managedBlocked && hasWork) {
+          pumpFailureCount = 0;
+          scheduleManagedRecovery(activeQueue);
+        } else if (hasWork) {
+          pumpFailureCount = passFailed ? pumpFailureCount + 1 : 0;
+          const delayMs = passFailed
+            ? Math.min(60_000, INGEST_PUMP_MS * (2 ** Math.min(pumpFailureCount - 1, 5)))
+            : INGEST_PUMP_MS;
           pumpTimer = schedule(() => {
             pumpTimer = null;
             startIngestLoop();
-          }, INGEST_PUMP_MS);
+          }, delayMs);
           pumpTimer?.unref?.();
+        } else {
+          pumpFailureCount = 0;
         }
         notify({ type: 'progress' });
       });
@@ -448,6 +498,7 @@ export function createKnowledgeLibraryRuntime({
 
   const startWatching = async () => {
     const libraries = await store.readLibraries();
+    librariesRef = libraries;
     for (const library of libraries) {
       if (library.enabled === false || isManaged(library) || library.managedBilling) continue;
       watcher.watch(library.root);
@@ -457,6 +508,9 @@ export function createKnowledgeLibraryRuntime({
   const stopDocumentActivity = () => {
     if (pumpTimer) cancelSchedule(pumpTimer);
     pumpTimer = null;
+    pumpFailureCount = 0;
+    for (const timer of pendingRetryTimers) cancelSchedule(timer);
+    pendingRetryTimers.clear();
     watcher?.stop();
     watcher = null;
     ingest = null;
@@ -484,16 +538,21 @@ export function createKnowledgeLibraryRuntime({
     });
     search = createSearch({ client, store, getKnowledgeBaseId: knowledgeBaseId });
     await startWatching();
+    const pendingStats = await ingest.getStats().catch(() => null);
+    if (pendingStats && (pendingStats.queued > 0 || pendingStats.parsing > 0)) {
+      startIngestLoop();
+    }
   };
 
   const startRuntime = async () => {
     await loadSettings();
-    enabled = settings.knowledgeLibraryEnabled !== false;
+    enabled = await resolveEffectiveEnabled();
     const binaryPath = resolveBinaryPath?.({ settingsPath: settings.embeddedKnowledgeBinaryPath ?? null }) ?? null;
     supported = Boolean(binaryPath);
+    keyConnected = await resolveKeyConnected();
 
     if ((!enabled && !memoryDemand) || !supported) {
-      await stop();
+      await stopInternal();
       notify({ type: 'status' });
       return status();
     }
@@ -502,10 +561,11 @@ export function createKnowledgeLibraryRuntime({
     if (nextManagedLane && !managedWork) await assertUnmanagedModels();
     if (nextManagedLane && managedWork) await managedConfiguration();
     if (nextManagedLane && provisioned() && settings.embeddedKnowledgeManaged !== true) throw new ProvisionError('knowledge_work_storage_unavailable', 'Use an isolated managed knowledge profile');
-    if (started && nextManagedLane !== managedLane) await stop();
+    if (started && nextManagedLane !== managedLane) await stopInternal();
     if (started && initializationComplete) {
       if (enabled) await startDocumentActivity();
       else stopDocumentActivity();
+      notify({ type: 'status' });
       return status();
     }
     managedLane = nextManagedLane;
@@ -546,9 +606,10 @@ export function createKnowledgeLibraryRuntime({
 
       started = true;
     }
-    if (shuttingDown) return status();
+    const epoch = lifecycleEpoch;
+    if (shuttingDown || epoch !== lifecycleEpoch || !supervisor) return status();
     await supervisor.start();
-    if (shuttingDown) return status();
+    if (shuttingDown || epoch !== lifecycleEpoch || !supervisor) return status();
     if (supervisor.getState() !== 'running') {
       notify({ type: 'status' });
       return status();
@@ -575,15 +636,31 @@ export function createKnowledgeLibraryRuntime({
         if (error?.code === 'account_key_consumer_owner_unavailable') provisionError = error.code;
         log.warn?.('[KnowledgeLibrary] automatic provisioning skipped', error?.message ?? error);
       });
+      if (shuttingDown || epoch !== lifecycleEpoch || !supervisor) return status();
+      keyConnected = await resolveKeyConnected();
     }
 
-    if (!provisioned()) {
+    if (!provisioned() || shuttingDown || epoch !== lifecycleEpoch || !supervisor) {
       notify({ type: 'status' });
       return status();
     }
 
     client = createBackendClient();
     await syncConfiguredModels();
+    if (shuttingDown || epoch !== lifecycleEpoch || !supervisor) return status();
+    if ((settings.embeddedKnowledgeDefaultsVersion ?? 0) < DEFAULTS_VERSION
+      && settings.embeddedKnowledgeLocalEmail && settings.embeddedKnowledgeLocalPassword) {
+      await applyWikiStateUpdate(true)
+        .then(async () => {
+          await saveSettings({ embeddedKnowledgeDefaultsVersion: DEFAULTS_VERSION });
+          settings.embeddedKnowledgeDefaultsVersion = DEFAULTS_VERSION;
+        })
+        .catch((error) => {
+          log.warn?.('[KnowledgeLibrary] automatic wiki default migration skipped', error?.message ?? error);
+        });
+    } else if (settings.embeddedKnowledgeLocalEmail && settings.embeddedKnowledgeLocalPassword) {
+      await readNativeWikiState();
+    }
     initializationComplete = true;
     if (enabled) await startDocumentActivity();
     notify({ type: 'status' });
@@ -609,22 +686,36 @@ export function createKnowledgeLibraryRuntime({
     return operation;
   };
 
-  const stop = async () => {
+  const stopInternal = async () => {
+    lifecycleEpoch += 1;
     started = false;
     initializationComplete = false;
     startError = null;
+    wikiState = null;
+    adminClient = null;
+    adminClientPromise = null;
     modelBindings.reset();
     stopDocumentActivity();
     client = null;
-    if (supervisor) await supervisor.stop().catch(() => {});
+    const activeSupervisor = supervisor;
+    const activeCallback = managedCallback;
+    const activeProductOcr = productOcrReader;
+    const activeAccountOcr = accountKeyOcr;
     supervisor = null;
     supervisorEnv = null;
-    await managedCallback?.close();
     managedCallback = null;
-    await productOcrReader?.close();
     productOcrReader = null;
-    await accountKeyOcr?.close();
     accountKeyOcr = null;
+    if (activeSupervisor) await activeSupervisor.stop().catch(() => {});
+    await activeCallback?.close();
+    await activeProductOcr?.close();
+    await activeAccountOcr?.close();
+  };
+
+  const stop = () => {
+    const operation = startQueue.then(() => stopInternal());
+    startQueue = operation.catch(() => {});
+    return operation;
   };
 
   // ── libraries ──────────────────────────────────────────────────────────────
@@ -868,13 +959,24 @@ export function createKnowledgeLibraryRuntime({
     const { canonicalRoot, canonicalManaged } = await managedPathsForRoot(validated.root);
     if (isWithin(canonicalManaged, canonicalRoot)) return { error: 'managed_path' };
 
+    const normalizedRoot = path.resolve(validated.root);
     const libraries = await store.readLibraries();
-    if (libraries.some((library) => library.root === validated.root)) return { error: 'already_added' };
+    const sameRoot = async (entry) => {
+      if (path.resolve(entry.root) === normalizedRoot) return true;
+      try {
+        return (await fsImpl.realpath(entry.root)) === canonicalRoot;
+      } catch {
+        return false;
+      }
+    };
+    for (const existingLibrary of libraries) {
+      if (await sameRoot(existingLibrary)) return { error: 'already_added' };
+    }
 
-    const base = path.basename(validated.root);
+    const base = path.basename(normalizedRoot);
     const library = {
       id: crypto.randomUUID(),
-      root: validated.root,
+      root: normalizedRoot,
       name: base,
       slug: `${slugify(base)}-${shortId()}`,
       enabled: true,
@@ -1001,7 +1103,11 @@ export function createKnowledgeLibraryRuntime({
       // until a later pass confirms it has settled. Its stat was already
       // recorded then, so the size/mtime comparison below would never fire.
       if (previous.state === 'pending') {
-        if (settled) previous.state = 'queued';
+        if (settled) {
+          previous.size = file.size;
+          previous.mtimeMs = file.mtimeMs;
+          previous.state = 'queued';
+        }
         continue;
       }
       if (previous.state === 'missing') {
@@ -1022,10 +1128,13 @@ export function createKnowledgeLibraryRuntime({
     await store.writeDocuments(documents);
     const pending = Object.values(documents).filter((document) => document.libraryId === library.id && document.state === 'pending');
     if (pending.length > 0) {
-      const retry = schedule(() => {
+      let retry;
+      retry = schedule(() => {
+        pendingRetryTimers.delete(retry);
         const current = librariesRef.find((entry) => entry.id === library.id);
         if (current) void reconcileLibrary(current).catch(() => {});
       }, STABILITY_MS);
+      pendingRetryTimers.add(retry);
       retry?.unref?.();
     }
 
@@ -1185,10 +1294,13 @@ export function createKnowledgeLibraryRuntime({
    */
   const retryFailed = async () => {
     await assertUnmanagedModels();
+    const libraries = await store.readLibraries();
+    const enabledLibraries = new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id));
     const documents = await store.readDocuments();
     let queued = 0;
     for (const document of Object.values(documents)) {
       if (document.state !== 'failed' || isManaged(document) || document.managedBilling) continue;
+      if (!enabledLibraries.has(document.libraryId)) continue;
       if (document.knowledgeId && client) {
         await client.deleteKnowledge(document.knowledgeId).catch(() => {});
       }
@@ -1267,16 +1379,30 @@ export function createKnowledgeLibraryRuntime({
       return { stream: Readable.from([content.content]), fileName: path.basename(document.relPath), contentType: 'text/plain; charset=utf-8' };
     }
     try {
-      await fsImpl.access(document.absPath, fs.constants.R_OK);
+      const stat = await fsImpl.lstat(document.absPath);
+      if (!stat.isFile() || stat.isSymbolicLink()) throw Object.assign(new Error('not a regular file'), { code: 'EINVAL' });
+      const libraries = await store.readLibraries();
+      const library = libraries.find((entry) => entry.id === document.libraryId);
+      if (!library) throw Object.assign(new Error('library missing'), { code: 'ENOENT' });
+      const [realRoot, realTarget] = await Promise.all([
+        fsImpl.realpath(library.root),
+        fsImpl.realpath(document.absPath),
+      ]);
+      const relative = path.relative(realRoot, realTarget);
+      if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+        throw Object.assign(new Error('path escapes library root'), { code: 'EACCES' });
+      }
+      await fsImpl.access(realTarget, fs.constants.R_OK);
       return {
-        stream: fs.createReadStream(document.absPath),
+        stream: fs.createReadStream(realTarget),
         fileName: path.basename(document.absPath),
       };
     } catch {
       if (!enabled || !document.knowledgeId || !client) return { error: 'not_found' };
       const response = await client.previewKnowledge(document.knowledgeId);
+      if (!response.body) return { error: 'backend_unavailable' };
       return {
-        stream: response.body,
+        stream: Readable.fromWeb(response.body),
         fileName: path.basename(document.relPath),
         contentType: response.headers.get('content-type') ?? undefined,
       };
@@ -1289,15 +1415,27 @@ export function createKnowledgeLibraryRuntime({
   // scoped runtime API key, so the runtime logs in with the generated local
   // account and keeps that session for these reads.
   let adminClient = null;
-  const getAdminClient = async () => {
+  let adminClientPromise = null;
+  const getAdminClient = async ({ refresh = false } = {}) => {
+    if (refresh) {
+      adminClient = null;
+      adminClientPromise = null;
+    }
     if (adminClient) return adminClient;
-    const anonymous = createBackendClient();
-    const session = await anonymous.login(
-      String(settings.embeddedKnowledgeLocalEmail ?? ''),
-      String(settings.embeddedKnowledgeLocalPassword ?? ''),
-    );
-    adminClient = createBackendClient({ sessionToken: session.token });
-    return adminClient;
+    if (!adminClientPromise) {
+      adminClientPromise = (async () => {
+        const anonymous = createBackendClient();
+        const session = await anonymous.login(
+          String(settings.embeddedKnowledgeLocalEmail ?? ''),
+          String(settings.embeddedKnowledgeLocalPassword ?? ''),
+        );
+        adminClient = createBackendClient({ sessionToken: session.token });
+        return adminClient;
+      })().finally(() => {
+        adminClientPromise = null;
+      });
+    }
+    return adminClientPromise;
   };
 
   const listImages = async ({ page = 1, pageSize = 24 } = {}) => {
@@ -1329,13 +1467,170 @@ export function createKnowledgeLibraryRuntime({
     if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not provide Wiki or gallery content');
     if (!enabled || !client) return { error: 'backend_unavailable' };
     if (!url.startsWith('resource://')) return { error: 'not_found' };
-    const admin = await getAdminClient();
-    const response = await admin.fetchFile({ knowledgeBaseId: knowledgeBaseId(), filePath: url });
+    let response;
+    try {
+      const admin = await getAdminClient();
+      response = await admin.fetchFile({ knowledgeBaseId: knowledgeBaseId(), filePath: url });
+    } catch (error) {
+      if (error?.code !== 'unauthorized') throw error;
+      const admin = await getAdminClient({ refresh: true });
+      response = await admin.fetchFile({ knowledgeBaseId: knowledgeBaseId(), filePath: url });
+    }
+    if (!response.body) return { error: 'backend_unavailable' };
     return {
       stream: Readable.fromWeb(response.body),
       contentType: response.headers.get('content-type') ?? undefined,
     };
   };
+
+  const pickWikiSynthesisModelId = (base, models) => {
+    const list = Array.isArray(models) ? models : [];
+    const exists = (id) => Boolean(id && list.some((entry) => entry?.id === id));
+    const currentSynthesisId = base?.config?.wiki_config?.synthesis_model_id ?? base?.wiki_config?.synthesis_model_id ?? '';
+    if (exists(currentSynthesisId)) return currentSynthesisId;
+    const vlmId = base?.vlm_config?.enabled === false ? '' : (base?.vlm_config?.model_id ?? '');
+    if (exists(vlmId)) return vlmId;
+    const chatModel = list.find((entry) => entry?.type === 'KnowledgeQA' && entry?.id);
+    if (chatModel) return chatModel.id;
+    const visionModel = list.find((entry) => entry?.type === 'VLLM' && entry?.id);
+    if (visionModel) return visionModel.id;
+    return null;
+  };
+
+  const loginNativeAdmin = async () => {
+    const kbId = knowledgeBaseId();
+    if (!kbId || !settings.embeddedKnowledgeLocalEmail || !settings.embeddedKnowledgeLocalPassword) {
+      throw new ProvisionError('not_provisioned', 'The knowledge backend is not provisioned');
+    }
+    const session = await createBackendClient().login(
+      settings.embeddedKnowledgeLocalEmail,
+      settings.embeddedKnowledgeLocalPassword,
+    );
+    return { kbId, admin: createBackendClient({ sessionToken: session.token }) };
+  };
+
+  const readNativeWikiState = async () => {
+    if (managedLane) return { supported: false, enabled: false, synthesisModelConfigured: false };
+    if (supervisor?.getState() !== 'running' || !provisioned()) return null;
+    try {
+      const { kbId, admin } = await loginNativeAdmin();
+      let models = null;
+      const base = await admin.getKnowledgeBase(kbId);
+      try {
+        const listed = await admin.listModels();
+        if (Array.isArray(listed)) models = listed;
+      } catch {
+        models = null;
+      }
+      const strategy = base?.config?.indexing_strategy ?? base?.indexing_strategy;
+      const wikiConfig = base?.config?.wiki_config ?? base?.wiki_config;
+      const parsedWikiFlag = z.boolean().safeParse(strategy?.wiki_enabled);
+      const wikiEnabled = parsedWikiFlag.success ? parsedWikiFlag.data : null;
+      const configuredId = wikiConfig?.synthesis_model_id || base?.summary_model_id || '';
+      const hasModel = Boolean(configuredId && (models === null || models.some((m) => m?.id === configuredId)));
+      wikiState = { supported: true, enabled: wikiEnabled, synthesisModelConfigured: hasModel };
+      return wikiState;
+    } catch {
+      return wikiState;
+    }
+  };
+
+  const applyWikiStateUpdate = async (nextEnabled) => {
+    const { kbId, admin } = await loginNativeAdmin();
+    const [base, models] = await Promise.all([
+      admin.getKnowledgeBase(kbId),
+      admin.listModels().catch(() => null),
+    ]);
+    const existingChunking = base?.config?.chunking_config ?? base?.chunking_config ?? {};
+    const existingStrategy = base?.config?.indexing_strategy ?? base?.indexing_strategy ?? {};
+    const existingImageProcessing = base?.config?.image_processing_config ?? base?.image_processing_config;
+    const parsedWikiConfig = z.looseObject({}).safeParse(base?.config?.wiki_config ?? base?.wiki_config);
+    const existingWikiConfig = parsedWikiConfig.success ? parsedWikiConfig.data : null;
+    const synthesisModelId = nextEnabled
+      ? (models === null
+        ? (existingWikiConfig?.synthesis_model_id || base?.summary_model_id || null)
+        : pickWikiSynthesisModelId(base, models))
+      : (existingWikiConfig?.synthesis_model_id || base?.summary_model_id || null);
+    const config = {
+      chunking_config: existingChunking,
+      indexing_strategy: {
+        vector_enabled: existingStrategy.vector_enabled ?? true,
+        keyword_enabled: existingStrategy.keyword_enabled ?? true,
+        graph_enabled: existingStrategy.graph_enabled ?? false,
+        wiki_enabled: nextEnabled,
+      },
+    };
+    if (existingImageProcessing) {
+      config.image_processing_config = existingImageProcessing;
+    }
+    if (nextEnabled && synthesisModelId) {
+      config.wiki_config = existingWikiConfig
+        ? { ...existingWikiConfig, synthesis_model_id: synthesisModelId }
+        : { synthesis_model_id: synthesisModelId };
+    } else if (existingWikiConfig) {
+      config.wiki_config = existingWikiConfig;
+    }
+    await admin.updateKnowledgeBase(kbId, {
+      name: base?.name || KNOWLEDGE_BASE_NAME,
+      description: base?.description ?? '',
+      config,
+    });
+    wikiState = { supported: true, enabled: nextEnabled, synthesisModelConfigured: Boolean(synthesisModelId) };
+    return wikiState;
+  };
+
+  const backfillWiki = ({ libraryId } = {}) => consumeBackend(async () => {
+    const targetLibraryId = z.string().trim().min(1).optional().parse(libraryId);
+    if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not support Wiki');
+    if (!provisioned()) throw new ProvisionError('not_provisioned', 'The knowledge backend is not provisioned');
+    if (!client || supervisor?.getState() !== 'running') return { error: 'backend_unavailable' };
+    await assertUnmanagedModels();
+    await syncConfiguredModels();
+    const currentWiki = await readNativeWikiState();
+    if (!currentWiki || currentWiki.enabled == null) return { error: 'backend_unavailable' };
+    if (currentWiki.enabled === false) return { error: 'wiki_disabled' };
+    if (!currentWiki.synthesisModelConfigured) return { error: 'wiki_synthesis_model_missing' };
+    const libraries = await store.readLibraries();
+    const enabledLibraries = new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id));
+    const documents = await store.readDocuments();
+    let queued = 0;
+    for (const document of Object.values(documents)) {
+      if (isManaged(document) || document.managedBilling) continue;
+      if (!enabledLibraries.has(document.libraryId)) continue;
+      if (targetLibraryId && document.libraryId !== targetLibraryId) continue;
+      if (document.state === 'ready' || document.state === 'failed') {
+        if (document.state === 'failed' && document.knowledgeId) {
+          await client.deleteKnowledge(document.knowledgeId).catch(() => {});
+          document.knowledgeId = null;
+          delete document.productOcrCall;
+        }
+        document.sha256 = null;
+        document.parseStatus = undefined;
+        document.lastError = undefined;
+        document.attempts = 0;
+        document.state = 'queued';
+        queued += 1;
+      }
+    }
+    if (queued > 0) {
+      await store.writeDocuments(documents);
+      startIngestLoop();
+      notify({ type: 'documents' });
+    }
+    return { queued };
+  });
+
+  const setWikiEnabled = (nextEnabled) => consumeBackend(async () => {
+    const target = z.boolean().parse(nextEnabled);
+    if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not support Wiki');
+    if (!provisioned()) throw new ProvisionError('not_provisioned', 'The knowledge backend is not provisioned');
+    if (!client || supervisor?.getState() !== 'running') return { error: 'backend_unavailable' };
+    await assertUnmanagedModels();
+    await syncConfiguredModels();
+    const next = await applyWikiStateUpdate(target);
+    notify({ type: 'status' });
+    return next;
+  });
 
   const listWikiPages = async ({ page = 1, pageSize = 200 } = {}) => {
     if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not provide Wiki or gallery content');
@@ -1343,6 +1638,9 @@ export function createKnowledgeLibraryRuntime({
     try {
       const payload = await client.wikiPages({ knowledgeBaseId: knowledgeBaseId(), page, pageSize });
       const rows = Array.isArray(payload?.pages) ? payload.pages : [];
+      if (wikiState && wikiState.enabled !== true) {
+        wikiState = { ...wikiState, supported: true, enabled: true };
+      }
       return {
         enabled: true,
         total: Number(payload?.total ?? rows.length),
@@ -1360,16 +1658,21 @@ export function createKnowledgeLibraryRuntime({
       };
     } catch (error) {
       // A disabled wiki answers 400; that is an empty state, not a failure.
-      if (error?.status === 400) return { enabled: false, pages: [], total: 0 };
+      if (error?.status === 400) {
+        if (wikiState && wikiState.enabled !== false) {
+          wikiState = { ...wikiState, supported: true, enabled: false };
+        }
+        return { enabled: false, pages: [], total: 0 };
+      }
       throw error;
     }
   };
 
-  const listWikiFolders = async () => {
+  const listWikiFolders = async ({ parentId } = {}) => {
     if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not provide Wiki or gallery content');
     if (!enabled || !client) return { error: 'backend_unavailable' };
     try {
-      const payload = await client.wikiFolders({ knowledgeBaseId: knowledgeBaseId() });
+      const payload = await client.wikiFolders({ knowledgeBaseId: knowledgeBaseId(), parentId });
       const rows = Array.isArray(payload?.folders) ? payload.folders : [];
       return {
         enabled: true,
@@ -1379,6 +1682,7 @@ export function createKnowledgeLibraryRuntime({
           path: String(row?.path ?? ''),
           parentId: String(row?.parent_id ?? ''),
           pageCount: Number(row?.page_count ?? 0),
+          hasChildren: Boolean(row?.has_children),
         })),
       };
     } catch (error) {
@@ -1391,16 +1695,23 @@ export function createKnowledgeLibraryRuntime({
     if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not provide Wiki or gallery content');
     if (!enabled || !client) return { error: 'backend_unavailable' };
     if (!slug) return { error: 'not_found' };
-    const payload = await client.wikiPage({ knowledgeBaseId: knowledgeBaseId(), slug });
-    return {
-      slug: String(payload?.slug ?? slug),
-      title: String(payload?.title ?? slug),
-      pageType: String(payload?.page_type ?? ''),
-      categoryPath: Array.isArray(payload?.category_path) ? payload.category_path.map(String) : [],
-      summary: String(payload?.summary ?? ''),
-      content: String(payload?.content ?? ''),
-      updatedAt: String(payload?.updated_at ?? ''),
-    };
+    try {
+      const payload = await client.wikiPage({ knowledgeBaseId: knowledgeBaseId(), slug });
+      return {
+        slug: String(payload?.slug ?? slug),
+        title: String(payload?.title ?? slug),
+        pageType: String(payload?.page_type ?? ''),
+        categoryPath: Array.isArray(payload?.category_path) ? payload.category_path.map(String) : [],
+        summary: String(payload?.summary ?? ''),
+        content: String(payload?.content ?? ''),
+        updatedAt: String(payload?.updated_at ?? ''),
+      };
+    } catch (error) {
+      if (error?.status === 404 || error?.code === 'not_found') return { error: 'not_found' };
+      if (error?.code === 'bad_request') return { error: 'invalid_request' };
+      if (error?.status === 400) return { error: 'wiki_disabled' };
+      throw error;
+    }
   };
 
   const readWikiGraph = async () => {
@@ -1664,6 +1975,7 @@ export function createKnowledgeLibraryRuntime({
   const provision = (modelApiKey) => consumeBackend(async () => {
     provisionError = null;
     try {
+      await loadSettings();
       await assertUnmanagedModels();
       await refreshBackendModelHosts();
       const result = await provisionBackend(modelApiKey);
@@ -1689,10 +2001,24 @@ export function createKnowledgeLibraryRuntime({
 
   const rebuild = async () => {
     await assertUnmanagedModels();
+    const libraries = await store.readLibraries();
+    const enabledLibraries = new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id));
     const documents = await store.readDocuments();
     for (const document of Object.values(documents)) {
       if (isManaged(document) || document.managedBilling) continue;
-      if (document.state === 'ready' || document.state === 'failed') document.state = 'queued';
+      if (!enabledLibraries.has(document.libraryId)) continue;
+      if (document.state === 'ready' || document.state === 'failed') {
+        if (document.state === 'failed' && document.knowledgeId && client) {
+          await client.deleteKnowledge(document.knowledgeId).catch(() => {});
+          document.knowledgeId = null;
+          delete document.productOcrCall;
+        }
+        document.sha256 = null;
+        document.parseStatus = undefined;
+        document.lastError = undefined;
+        document.attempts = 0;
+        document.state = 'queued';
+      }
     }
     await store.writeDocuments(documents);
     await rescan();
@@ -1789,12 +2115,24 @@ export function createKnowledgeLibraryRuntime({
     },
     status,
     getStatus: async ({ includeModelConfiguration = false } = {}) => {
+      await loadSettings();
+      enabled = await resolveEffectiveEnabled();
+      if (!started && resolveBinaryPath) {
+        supported = Boolean(resolveBinaryPath({ settingsPath: settings.embeddedKnowledgeBinaryPath ?? null }));
+      }
+      keyConnected = await resolveKeyConnected();
+      if (!managedLane && supervisor?.getState() === 'running' && provisioned() && wikiState?.enabled == null
+        && settings.embeddedKnowledgeLocalEmail && settings.embeddedKnowledgeLocalPassword) {
+        await readNativeWikiState();
+      }
       const result = { ...status(), indexing: await ingestStats() };
       if (includeModelConfiguration) result.modelConfiguration = supervisor?.getState() === 'running' && provisioned()
         ? await (managedLane ? readManagedModelConfiguration() : modelBindings.readModelConfiguration())
         : { status: 'unavailable', reason: 'backend_unavailable' };
       return result;
     },
+    hasUserLibraries,
+    notifyStatusChanged: () => notify({ type: 'status' }),
     previewLibrary,
     addLibrary: (root, execution) => consumeBackend(() => addLibrary(root, execution)),
     configureManaged: (work, context) => { managedWork = work; managedContext = context; },
@@ -1814,6 +2152,8 @@ export function createKnowledgeLibraryRuntime({
     listWikiFolders,
     readWikiPage,
     readWikiGraph,
+    setWikiEnabled,
+    backfillWiki,
     cleanMissing: () => consumeBackend(cleanMissing),
     readContent: (id, options) => consumeBackend(() => readContent(id, options)),
     findDocument: (input) => consumeBackend(() => findDocument(input)),

@@ -194,4 +194,13 @@ describe('cli settings accessors', () => {
       expect(fs.existsSync(path.join(dir, 'relay-identity.json'))).toBe(false);
     });
   });
+
+  it('reads settings.json saved with a leading UTF-8 BOM', async () => {
+    await withTempDir(async (dir) => {
+      const accessors = makeAccessors(dir);
+      fs.writeFileSync(path.join(dir, 'settings.json'), `\uFEFF${JSON.stringify({ desktopLocalPort: 57123 })}`);
+      expect(await accessors.readSettingsFromDiskMigrated()).toEqual({ desktopLocalPort: 57123 });
+      expect(await accessors.readSettingsStrict()).toEqual({ desktopLocalPort: 57123 });
+    });
+  });
 });

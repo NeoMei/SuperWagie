@@ -62,11 +62,10 @@ import { readPlatformExecution } from './lib/platform-model/execution.js';
 import { registerPlatformModelRoutes } from './lib/platform-model/routes.js';
 import { createOpenCodeRequestReadiness } from './lib/opencode/request-readiness.js';
 import { createModelConfigurationRuntime, ModelConfigurationError } from './lib/model-configuration/runtime.js';
-import { createModelBootstrapRuntime } from './lib/model-configuration/bootstrap.js';
+import { createAccountKeyActivation } from './lib/model-configuration/account-key-activation.js';
 import { createAccountKeyProvider } from './lib/model-configuration/account-key-provider.js';
 import { createDeviceAccountKeyActivation } from './lib/model-configuration/device-account-key.js';
 import { readAccountKeyLegacyModels } from './lib/model-configuration/account-key-legacy-models.js';
-import { createUniHubBootstrapClient } from './lib/model-configuration/bootstrap-client.js';
 import { createManagedModelChecks } from './lib/platform-model/model-checks.js';
 import { createModelBootstrapStore } from './lib/model-configuration/bootstrap-store.js';
 import { excalidrawChildEnvironment } from './lib/builtin-skills/excalidraw-runtime.js';
@@ -518,6 +517,7 @@ const projectDirectoryRuntime = createProjectDirectoryRuntime({
   sanitizeProjects,
   // A space's directory never runs on the host, whatever route carries it.
   refuseDirectory: (candidate) => spacesHost?.refuseDirectory(candidate) ?? null,
+  noProjectDirectory: OPENCHAMBER_CHATS_DIR,
 });
 
 const resolveDirectoryCandidate = (...args) => projectDirectoryRuntime.resolveDirectoryCandidate(...args);
@@ -549,7 +549,9 @@ const settingsRuntime = createSettingsRuntime({
   onMessageSearchEnabledChanged: (enabled) => messageSearchRuntime.setEnabled(enabled),
   onMessageSearchReasoningChanged: (enabled) => messageSearchRuntime.setReasoningEnabled(enabled),
   onKnowledgeLibraryEnabledChanged: (enabled, wasEnabled) => {
-    void knowledgeLibraryRuntime.start();
+    void knowledgeLibraryRuntime.start().catch((error) => {
+      console.warn(`[knowledge-library] failed to apply enabled setting: ${error?.code ?? error?.message ?? error}`);
+    });
     if (isDesktopRuntime()) return conversationMemoryRuntime.followKnowledgeLibraryEnabled(enabled === true, wasEnabled !== false);
     return undefined;
   },
@@ -1511,7 +1513,7 @@ const messageSearchRuntime = createMessageSearchRuntime({
 // a binary the runtime reports not-installed and every other feature ignores
 // it. Started after the listener is up, stopped during graceful shutdown.
 const modelBootstrapStore = createModelBootstrapStore({ dataDir: OPENCHAMBER_DATA_DIR });
-let modelBootstrapRuntime = null;
+let platformAccountKeyActivation = null;
 let deviceAccountKeyActivation = null;
 const modelConfigurationRuntime = createModelConfigurationRuntime({
   platformServicesEnabled: isAccountKeyModelAccessEnabled,
@@ -1537,7 +1539,7 @@ const knowledgeLibraryRuntime = createKnowledgeLibraryRuntime({
     }
   },
   captureAccountKeyOwner: (binding) => {
-    const ownerSource = productModelProxy ? null : (deviceAccountKeyActivation ?? modelBootstrapRuntime?.accountKey);
+    const ownerSource = productModelProxy ? null : (deviceAccountKeyActivation ?? platformAccountKeyActivation);
     if (!ownerSource) throw new ModelConfigurationError('account_key_consumer_owner_unavailable', 409);
     return ownerSource.captureConsumerOwner(binding);
   },
@@ -1591,7 +1593,9 @@ const conversationMemoryRuntime = createConversationMemoryRuntime({
     if (!isDesktopRuntime()) return undefined;
     const settings = await readSettingsFromDiskStrict().catch(() => null);
     if (!settings) return null;
-    return settings.knowledgeLibraryEnabled !== false;
+    if (settings.knowledgeLibraryEnabled === true) return true;
+    if (settings.knowledgeLibraryEnabled === false) return false;
+    return knowledgeLibraryRuntime.hasUserLibraries();
   },
 });
 
@@ -2626,14 +2630,13 @@ async function main(options = {}) {
       writeSettings: (changes, beforeWrite) => persistSettings(changes, { beforeWrite }),
     })
     : undefined;
-  modelBootstrapRuntime = platformServicesEnabled ? createModelBootstrapRuntime({
+  platformAccountKeyActivation = platformServicesEnabled ? createAccountKeyActivation({
     dataDir: OPENCHAMBER_DATA_DIR,
     store: modelBootstrapStore,
     modelRuntime: modelConfigurationRuntime,
     platformAccount: platformAccountRuntime,
-    uniHubClient: createUniHubBootstrapClient({ platformAccount: platformAccountRuntime }),
     readLegacyModels: () => readAccountKeyLegacyModels(() => knowledgeLibraryRuntime.getStatus({ includeModelConfiguration: true })),
-    accountKeyProvider: openCodeAccountKeyProvider,
+    provider: openCodeAccountKeyProvider,
   }) : null;
   deviceAccountKeyActivation = !platformServicesEnabled && deviceAccount ? createDeviceAccountKeyActivation({
     dataDir: OPENCHAMBER_DATA_DIR,
@@ -2647,6 +2650,7 @@ async function main(options = {}) {
       if (state.backend.state === 'running' && [state.error, state.backend.error].includes('account_key_consumer_owner_unavailable')) {
         await knowledgeLibraryRuntime.start();
       }
+      knowledgeLibraryRuntime.notifyStatusChanged();
       await conversationMemoryRuntime.start().catch(() => {
         console.warn('[ConversationMemory] Runtime state is unavailable');
       });
@@ -3128,7 +3132,7 @@ async function main(options = {}) {
       };
       const ensureDeviceAutoKey = async (identity, options = {}) => {
         if (!deviceAccountKeyActivation) return;
-        const actor = await deviceAccount.refreshSession(identity);
+        const actor = await deviceAccount.refreshSession(identity, { force: Boolean(options.paidConfirmed) });
         if (actor.accessTier === 'free' || actor.usageMode === 'included') return;
         await deviceAccountKeyActivation.ensureConfigured({
           identity,
@@ -3325,8 +3329,7 @@ async function main(options = {}) {
     messageSearchRuntime,
     conversationMemoryRuntime,
     knowledgeLibraryRuntime,
-    modelConfigurationRuntime,
-    modelBootstrapRuntime: productModelProxy ? null : modelBootstrapRuntime,
+    accountKey: productModelProxy ? null : platformAccountKeyActivation,
     managedAccountKey: productModelProxy ? createManagedModelChecks({
       platformAccount: platformAccountRuntime,
       store: modelBootstrapStore,

@@ -8,6 +8,7 @@
 // The VS Code extension host writes the same two files with the same shape
 // (`packages/vscode/src/settings-files.ts`); keep the format changes in sync.
 import { createRequire } from 'node:module';
+import { parseJsonFileText } from '../shared/json-values.js';
 
 const registry = createRequire(import.meta.url)('./settings-registry.json');
 
@@ -63,7 +64,7 @@ const parseStamp = (value) => (Number.isFinite(value) ? value : 0);
 export const parsePreferencesDocument = (raw) => {
   let parsed;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonFileText(raw);
   } catch (error) {
     return { ok: false, reason: `invalid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
@@ -198,7 +199,7 @@ export const seedPreferencesFrom = (document, now) => buildPreferencesFields({},
 export const readMergedSettingsSync = ({ fs, path, settingsFilePath }) => {
   let settings = {};
   try {
-    const parsed = JSON.parse(fs.readFileSync(settingsFilePath, 'utf8'));
+    const parsed = parseJsonFileText(fs.readFileSync(settingsFilePath, 'utf8'));
     if (isPlainObject(parsed)) settings = parsed;
   } catch {
     settings = {};

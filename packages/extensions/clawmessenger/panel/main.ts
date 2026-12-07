@@ -184,6 +184,7 @@ const refresh = async (): Promise<void> => {
   inflight = true;
   try {
     const raw = await requestRaw('GET', '/status');
+    if (raw.status >= 400) throw new Error(`HTTP ${raw.status}`);
     status = asRow(parse(raw.body));
     offline = false;
   } catch {
@@ -195,6 +196,20 @@ const refresh = async (): Promise<void> => {
     schedule();
   }
 };
+
+const onVisibilityChange = (): void => {
+  if (document.visibilityState === 'hidden') {
+    window.clearTimeout(pollTimer);
+    return;
+  }
+  void refresh();
+};
+document.addEventListener('visibilitychange', onVisibilityChange);
+window.addEventListener('pagehide', () => {
+  window.clearTimeout(pollTimer);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
+  host.dispose();
+});
 
 host.onReady((context: HostReadyContext) => {
   applyHostReady(context, document.documentElement);

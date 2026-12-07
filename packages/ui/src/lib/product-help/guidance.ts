@@ -7,8 +7,7 @@ import type { ProductHelpSurface } from './surface-navigation';
 export type GuidanceTarget = ProductHelpNavigationAction['target'];
 type GuidanceMode = 'locate' | 'guide';
 type GuidanceFailure = 'not-found' | 'hidden' | 'unsupported';
-export type GuidanceAction = 'models.connection.selected' | 'models.connection.saved' | 'models.connection.tested'
-  | 'appearance.language.opened' | 'appearance.language.changed';
+export type GuidanceAction = 'appearance.language.opened' | 'appearance.language.changed';
 type GuidanceActionToken = { requestId: number; attempt: number; action: GuidanceAction };
 type GuidanceStep = {
   destination: { kind: 'settings'; page: SettingsPageSlug } | { kind: 'surface'; surface: ProductHelpSurface } | { kind: 'about' };
@@ -19,13 +18,13 @@ type GuidanceStep = {
 };
 
 const LOCATIONS = {
-  models: { destination: { kind: 'settings', page: 'models' }, itemId: 'models.overview', titleKey: 'productHelp.models', descriptionKey: 'productHelp.guidance.modelsOverview' },
+  models: { destination: { kind: 'settings', page: 'providers' }, itemId: 'settings-page.providers', titleKey: 'settings.page.providers.title', descriptionKey: 'productHelp.guidance.modelsConnections' },
   knowledge: { destination: { kind: 'settings', page: 'knowledge-library' }, itemId: 'knowledge-library.backend', titleKey: 'knowledgeLibrary.status.title', descriptionKey: 'productHelp.guidance.knowledgeBackend' },
   appearance: { destination: { kind: 'settings', page: 'appearance' }, itemId: 'appearance.language', titleKey: 'settings.appearance.language.label', descriptionKey: 'productHelp.guidance.appearanceLanguage' },
   theme: { destination: { kind: 'settings', page: 'appearance' }, itemId: 'appearance.themes', titleKey: 'settings.openchamber.visual.section.colorModeAndTheme', descriptionKey: 'productHelp.guidance.appearanceTheme' },
   shortcuts: { destination: { kind: 'settings', page: 'shortcuts' }, itemId: 'shortcuts.keyboard-shortcuts', titleKey: 'settings.openchamber.keyboardShortcuts.title', descriptionKey: 'productHelp.guidance.shortcuts' },
-  'model-purposes': { destination: { kind: 'settings', page: 'models' }, itemId: 'models.overview', titleKey: 'modelConfiguration.title', descriptionKey: 'productHelp.guidance.productLocation' },
-  'model-tests': { destination: { kind: 'settings', page: 'models' }, itemId: 'models.connections', titleKey: 'modelConfiguration.title', descriptionKey: 'productHelp.guidance.productLocation' },
+  'model-purposes': { destination: { kind: 'settings', page: 'sessions' }, itemId: 'sessions.default-model', titleKey: 'settings.page.sessions.title', descriptionKey: 'productHelp.guidance.productLocation' },
+  'model-tests': { destination: { kind: 'settings', page: 'providers' }, itemId: 'settings-page.providers', titleKey: 'settings.page.providers.title', descriptionKey: 'productHelp.guidance.productLocation' },
   'font': { destination: { kind: 'settings', page: 'appearance' }, itemId: 'appearance.interface-font-size', titleKey: 'settings.openchamber.visual.field.interfaceFontSize', descriptionKey: 'productHelp.guidance.productLocation' },
   'skills': { destination: { kind: 'settings', page: 'skills.installed' }, itemId: 'settings-page.skills.installed', titleKey: 'settings.page.skills.title', descriptionKey: 'productHelp.guidance.productLocation' },
   'plugins': { destination: { kind: 'settings', page: 'plugins' }, itemId: 'settings-page.plugins', titleKey: 'settings.page.plugins.title', descriptionKey: 'productHelp.guidance.productLocation' },
@@ -51,11 +50,6 @@ const LOCATIONS = {
 export function getGuidanceLocation(target: GuidanceTarget): GuidanceStep { return LOCATIONS[target]; }
 
 const FLOWS = {
-  models: [
-    { destination: { kind: 'settings', page: 'models' }, itemId: 'models.connection-preset', titleKey: 'productHelp.guidance.connectionSelectTitle', descriptionKey: 'productHelp.guidance.connectionSelect', action: 'models.connection.selected' },
-    { destination: { kind: 'settings', page: 'models' }, itemId: 'models.connection-details', titleKey: 'productHelp.guidance.connectionSaveTitle', descriptionKey: 'productHelp.guidance.connectionSave', action: 'models.connection.saved' },
-    { destination: { kind: 'settings', page: 'models' }, itemId: 'models.connection-test', titleKey: 'modelConfiguration.testConnection', descriptionKey: 'productHelp.guidance.connectionTest', action: 'models.connection.tested' },
-  ],
   appearance: [
     { ...LOCATIONS.appearance, descriptionKey: 'productHelp.guidance.languageOpen', action: 'appearance.language.opened' },
     { ...LOCATIONS.appearance, descriptionKey: 'productHelp.guidance.languageChoose', action: 'appearance.language.changed' },
@@ -63,7 +57,7 @@ const FLOWS = {
 } satisfies Partial<Record<GuidanceTarget, readonly GuidanceStep[]>>;
 
 function getGuidanceFlow(target: GuidanceTarget): readonly GuidanceStep[] | undefined {
-  if (target === 'models' || target === 'appearance') return FLOWS[target];
+  if (target === 'appearance') return FLOWS[target];
   return undefined;
 }
 

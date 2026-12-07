@@ -109,7 +109,9 @@ export async function createManagedKnowledgeBroker({ admit, validate, dispatch, 
         if (!res.destroyed) { res.writeHead(result.status, { 'content-type': result.contentType, 'cache-control': 'no-store' }); res.end(result.body); }
         return;
       }
-      if (req.method !== 'POST' || req.url !== route.path) fail('knowledge_route_unsupported', 404);
+      const isSupportedPath = req.url === route.path
+        || (binding.purpose === 'embedding' && req.url === '/v1/compatible-mode/v1/embeddings');
+      if (req.method !== 'POST' || !isSupportedPath) fail('knowledge_route_unsupported', 404);
       const key = req.headers['idempotency-key'];
       if (req.headersDistinct?.['idempotency-key']?.length !== 1 || !z.string().regex(ID).safeParse(key).success) fail('knowledge_stable_call_required', 400);
       const contentType = req.headers['content-type'] ?? '';

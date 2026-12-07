@@ -3,7 +3,7 @@
  * panel that is already listening claims it with `takeOpenTaskIntent`, so an
  * intent is delivered exactly once even if a frame re-readies afterwards.
  */
-export type XgOpenTaskIntent = { taskId: string; directory: string | null };
+type XgOpenTaskIntent = { taskId: string; directory: string | null };
 
 let pending: XgOpenTaskIntent | null = null;
 const listeners = new Set<() => void>();

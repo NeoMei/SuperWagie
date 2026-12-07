@@ -10,6 +10,7 @@ import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { PlatformAccountError } from '@/lib/platformAccount';
 import { DeviceProviderDot, DeviceQrCode } from './DeviceQrCode';
 import {
+  deviceCreditPackPriceMinor,
   deviceDiscountPercent,
   deviceMoney,
   deviceMoneyCompact,
@@ -171,7 +172,15 @@ export function DeviceCheckoutDialog({
   const recurringUnitPrice = offer?.rule.recurringPriceMinor ?? offer?.rule.priceMinor ?? 0;
   const standardUnitPrice = offer?.rule.priceMinor ?? 0;
   const effectiveAutoRenew = Boolean(renewalCycle && autoRenew);
-  const unitPrice = effectiveAutoRenew ? recurringUnitPrice : standardUnitPrice;
+  const memberPackDiscountActive = Boolean(
+    offer?.productType === 'credit_pack'
+    && activeMembership
+    && offer.rule.memberPriceMinor != null
+    && offer.rule.memberPriceMinor < offer.rule.priceMinor,
+  );
+  const unitPrice = offer?.productType === 'credit_pack'
+    ? deviceCreditPackPriceMinor(offer.rule, Boolean(activeMembership))
+    : (effectiveAutoRenew ? recurringUnitPrice : standardUnitPrice);
   const price = offer && validQuantity ? BigInt(unitPrice) * BigInt(quantity) : 0n;
   const available = data.wallet ? BigInt(data.wallet.availableMinor) : 0n;
   const arrears = data.wallet ? BigInt(data.wallet.arrearsMinor) : 0n;
@@ -292,6 +301,9 @@ export function DeviceCheckoutDialog({
     }
   }, [open, stage, pendingTarget, completedOrder, error, payment?.status, executeCheckout]);
 
+  const openRef = React.useRef(open);
+  openRef.current = open;
+
   // Poll the active QR payment right inside the modal (no tab jump!).
   const paymentId = payment?.id;
   const paymentPending = payment?.status === 'pending';
@@ -312,11 +324,11 @@ export function DeviceCheckoutDialog({
       reading = true;
       try {
         const next = await readDeviceTopup(paymentId, controller.signal);
-        if (controller.signal.aborted || !mounted.current || !runtime()) return;
+        if (controller.signal.aborted || !mounted.current || !runtime() || !openRef.current) return;
         setPayment(next);
         if (next.status === 'succeeded') {
           await onRefreshStore();
-          if (controller.signal.aborted || !mounted.current || !runtime()) return;
+          if (!mounted.current || !runtime() || !openRef.current) return;
           if (pendingTarget) {
             void executeCheckout(pendingTarget, true);
           } else {
@@ -328,7 +340,7 @@ export function DeviceCheckoutDialog({
         if (next.status !== 'pending') {
           persistIntent(null);
           await onRefreshStore();
-          if (!controller.signal.aborted && mounted.current && runtime()) {
+          if (mounted.current && runtime() && openRef.current) {
             setError('platformAccount.order.failed');
             setStage('configure');
           }
@@ -408,6 +420,7 @@ export function DeviceCheckoutDialog({
       setBusy(false);
       return;
     }
+    let handedOff = false;
     try {
       const next = await submitDeviceTopup(topupIntent.input);
       if (!mounted.current || !runtime()) return;
@@ -418,7 +431,7 @@ export function DeviceCheckoutDialog({
       if (next.status === 'succeeded') {
         await onRefreshStore();
         if (!mounted.current || !runtime()) return;
-        setBusy(false);
+        handedOff = true;
         void executeCheckout(target, true);
         return;
       }
@@ -433,7 +446,7 @@ export function DeviceCheckoutDialog({
       }
       setError(key);
     } finally {
-      if (mounted.current && runtime()) setBusy(false);
+      if (!handedOff && mounted.current && runtime()) setBusy(false);
     }
   };
 
@@ -443,6 +456,7 @@ export function DeviceCheckoutDialog({
     setPaymentReadFailed(false);
     setError(null);
     const runtime = captureRuntimeInstance();
+    let handedOff = false;
     try {
       const next = await readDeviceTopup(payment.id);
       if (!mounted.current || !runtime()) return;
@@ -450,8 +464,8 @@ export function DeviceCheckoutDialog({
       if (next.status === 'succeeded') {
         await onRefreshStore();
         if (!mounted.current || !runtime()) return;
-        setBusy(false);
         if (pendingTarget) {
+          handedOff = true;
           void executeCheckout(pendingTarget, true);
         } else {
           persistIntent(null);
@@ -470,7 +484,7 @@ export function DeviceCheckoutDialog({
     } catch {
       if (mounted.current && runtime()) setPaymentReadFailed(true);
     } finally {
-      if (mounted.current && runtime()) setBusy(false);
+      if (!handedOff && mounted.current && runtime()) setBusy(false);
     }
   };
 
@@ -720,8 +734,22 @@ export function DeviceCheckoutDialog({
             {/* Price & Balance Breakdown */}
             <div className="rounded-xl border border-border/60 bg-muted/25 px-3.5 py-3 space-y-2">
               <div className="flex items-center justify-between gap-2 typography-meta">
-                <span className="text-muted-foreground">{t('platformAccount.price')}</span>
-                <span className="tabular-nums">{validQuantity ? exactMoney(price) : '--'}</span>
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span>{t('platformAccount.price')}</span>
+                  {memberPackDiscountActive && (
+                    <span className="rounded-md bg-[color-mix(in_srgb,var(--status-success,var(--chart-2))_14%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-success,var(--chart-2))]">
+                      {t('platformAccount.deviceMemberPriceApplied')}
+                    </span>
+                  )}
+                </span>
+                <span className="inline-flex items-baseline gap-1.5 tabular-nums">
+                  {memberPackDiscountActive && offer && (
+                    <span className="typography-micro text-muted-foreground/70 line-through">
+                      {exactMoney(BigInt(offer.rule.priceMinor) * BigInt(validQuantity ? quantity : 1))}
+                    </span>
+                  )}
+                  <span>{validQuantity ? exactMoney(price) : '--'}</span>
+                </span>
               </div>
               {available > 0n && (
                 <div className="flex items-center justify-between gap-2 typography-meta">

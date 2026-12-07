@@ -1,6 +1,12 @@
+import React from 'react';
+import { create } from 'zustand';
 import { z } from 'zod';
 
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import type { ContextPanelMode } from '@/lib/surfaces/modes';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 const scopeHeaders = () => ({ 'X-OpenCode-Directory': encodeURIComponent(useDirectoryStore.getState().currentDirectory) });
 
@@ -80,31 +86,11 @@ const statsSchema = z.object({
   skipped: z.number(),
 });
 
-const modelPurposeSchema = z.enum(['embedding', 'rerank', 'vision', 'ocr']);
-const modelConfigurationSchema = z.discriminatedUnion('status', [
-  z.object({
-    status: z.literal('available'),
-    models: z.array(z.object({
-      purpose: modelPurposeSchema,
-      modelId: z.string(),
-      model: z.string(),
-      baseUrl: z.string(),
-      dimensions: z.number().optional(),
-      hasKey: z.boolean(),
-    })),
-    unavailablePurposes: z.array(modelPurposeSchema).optional(),
-  }),
-  z.object({
-    status: z.literal('unavailable'),
-    reason: z.enum(['backend_unavailable', 'account_unavailable', 'backend_not_ready']),
-  }),
-]);
-
 const statusSchema = z.object({
-  modelConfiguration: modelConfigurationSchema.optional(),
   supported: z.boolean(),
   enabled: z.boolean(),
   provisioned: z.boolean(),
+  keyConnected: z.boolean().optional(),
   backend: z.object({
     state: backendStateSchema,
     port: z.number(),
@@ -112,6 +98,11 @@ const statusSchema = z.object({
     logPath: z.string().nullable().optional(),
   }),
   error: z.string().nullable().optional(),
+  wiki: z.object({
+    supported: z.boolean(),
+    enabled: z.boolean().nullable(),
+    synthesisModelConfigured: z.boolean().optional(),
+  }).optional(),
   stats: statsSchema.optional(),
   indexing: z.object({
     queued: z.number(),
@@ -126,7 +117,6 @@ const statusSchema = z.object({
 export type KnowledgeLibraryLibrary = z.infer<typeof librarySchema>;
 export type KnowledgeLibraryDocument = z.infer<typeof documentSchema>;
 export type KnowledgeLibrarySearchResult = z.infer<typeof searchResultSchema>;
-export type KnowledgeLibraryModelConfiguration = z.infer<typeof modelConfigurationSchema>;
 export type KnowledgeLibraryStatus = z.infer<typeof statusSchema>;
 
 /** The server's stable error code, so the page can name the failure. */
@@ -152,26 +142,81 @@ const errorCodeOf = async (response: Response): Promise<string> => {
   return `http_${response.status}`;
 };
 
-const readStatus = (response: Response): Promise<KnowledgeLibraryStatus> => {
-  if (!response.ok) throw new KnowledgeLibraryError(`http_${response.status}`);
-  return Promise.resolve(response.json()).then((body) => {
-    const parsed = statusSchema.safeParse(body);
-    if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
-    return parsed.data;
-  });
+type LibraryAvailabilityState = {
+  available: boolean;
+  setFromStatus: (status: KnowledgeLibraryStatus) => void;
+  reset: () => void;
+};
+
+const useKnowledgeLibraryAvailabilityStore = create<LibraryAvailabilityState>((set) => ({
+  available: false,
+  setFromStatus: (status) => set({ available: Boolean(status.supported && (status.keyConnected ?? status.provisioned)) }),
+  reset: () => set({ available: false }),
+}));
+
+const readStatus = async (response: Response, runtimeCurrent: () => boolean): Promise<KnowledgeLibraryStatus> => {
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const body = await response.json();
+  const parsed = statusSchema.safeParse(body);
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  if (runtimeCurrent()) useKnowledgeLibraryAvailabilityStore.getState().setFromStatus(parsed.data);
+  return parsed.data;
 };
 
 export const readKnowledgeLibraryStatus = async (signal?: AbortSignal): Promise<KnowledgeLibraryStatus> => {
+  const runtimeCurrent = captureRuntimeInstance();
   const response = await runtimeFetch('/api/knowledge-library/status', { signal });
-  return readStatus(response);
+  return readStatus(response, runtimeCurrent);
 };
 
-export const readKnowledgeLibraryModelConfiguration = async (signal?: AbortSignal): Promise<KnowledgeLibraryModelConfiguration> => {
-  const response = await runtimeFetch('/api/knowledge-library/status?models=1', { signal });
-  const status = await readStatus(response);
-  if (!status.modelConfiguration) throw new KnowledgeLibraryError('bad_response');
-  return status.modelConfiguration;
+export const useKnowledgeLibrarySurfaceShown = (tabs: readonly { mode: ContextPanelMode }[]): boolean => {
+  const available = useKnowledgeLibraryAvailabilityStore((state) => state.available);
+  React.useEffect(() => {
+    if (isVSCodeRuntime()) return;
+    let controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = () => {
+      const runtimeCurrent = captureRuntimeInstance();
+      void readKnowledgeLibraryStatus(controller.signal).catch(() => {
+        if (!controller.signal.aborted && runtimeCurrent()) {
+          useKnowledgeLibraryAvailabilityStore.getState().reset();
+        }
+      });
+    };
+    const scheduleRefresh = () => {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        refresh();
+      }, 1_200);
+    };
+    refresh();
+    const unsubscribe = subscribeOpenchamberEvents((event) => {
+      if (event.type === 'event-stream-ready') {
+        refresh();
+      } else if (event.type === 'knowledge-library-changed') {
+        scheduleRefresh();
+      }
+    });
+    const offEndpoint = subscribeRuntimeEndpointChanged(() => {
+      controller.abort();
+      if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+      controller = new AbortController();
+      useKnowledgeLibraryAvailabilityStore.getState().reset();
+      refresh();
+    });
+    return () => {
+      controller.abort();
+      if (timer !== undefined) clearTimeout(timer);
+      unsubscribe();
+      offEndpoint();
+    };
+  }, []);
+  return !isVSCodeRuntime() && (available || tabs.some((tab) => tab.mode === 'library'));
 };
+
+export const isKnowledgeLibrarySurfaceShown = (tabs: readonly { mode: ContextPanelMode }[]): boolean =>
+  !isVSCodeRuntime() && (useKnowledgeLibraryAvailabilityStore.getState().available || tabs.some((tab) => tab.mode === 'library'));
 
 const post = async (path: string, body?: { modelApiKey: string }): Promise<void> => {
   const init: RequestInit = { method: 'POST', headers: scopeHeaders() };
@@ -193,7 +238,7 @@ export const rebuildKnowledgeLibraryIndex = (): Promise<void> => post('/api/know
 
 const getJson = async <T,>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> => {
   const response = await runtimeFetch(path, { signal, headers: scopeHeaders() });
-  if (!response.ok) throw new KnowledgeLibraryError(`http_${response.status}`);
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
   const parsed = schema.safeParse(await response.json());
   if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
   return parsed.data;
@@ -318,6 +363,31 @@ export const setKnowledgeLibraryWatching = async (id: string, enabled: boolean):
 export const rescanKnowledgeLibrary = (id: string): Promise<void> =>
   post(`/api/knowledge-library/libraries/${encodeURIComponent(id)}/rescan`);
 
+export const retryKnowledgeDocument = (id: string): Promise<void> =>
+  post(`/api/knowledge-library/documents/${encodeURIComponent(id)}/retry`);
+
+export const retryFailedKnowledgeDocuments = async (): Promise<{ queued: number }> => {
+  const response = await runtimeFetch('/api/knowledge-library/documents/retry-failed', {
+    method: 'POST',
+    headers: scopeHeaders(),
+  });
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const parsed = z.object({ queued: z.number().int().nonnegative() }).safeParse(await response.json());
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  return parsed.data;
+};
+
+export const cleanMissingKnowledgeDocuments = async (): Promise<{ removed: number }> => {
+  const response = await runtimeFetch('/api/knowledge-library/clean-missing', {
+    method: 'POST',
+    headers: scopeHeaders(),
+  });
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const parsed = z.object({ removed: z.number().int().nonnegative() }).safeParse(await response.json());
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  return parsed.data;
+};
+
 
 // ── wiki and gallery ────────────────────────────────────────────────────────
 
@@ -336,10 +406,13 @@ const imageSchema = z.object({
 const imagesSchema = z.object({ images: z.array(imageSchema), total: z.number() });
 
 export type KnowledgeLibraryImage = z.infer<typeof imageSchema>;
+type KnowledgeLibraryImagePage = z.infer<typeof imagesSchema>;
 
-export const listKnowledgeImages = async (signal?: AbortSignal): Promise<KnowledgeLibraryImage[]> => {
-  const body = await getJson('/api/knowledge-library/images?pageSize=24', imagesSchema, signal);
-  return body.images;
+export const listKnowledgeImagesPage = async (
+  { page = 1, pageSize = 24, signal }: { page?: number; pageSize?: number; signal?: AbortSignal } = {},
+): Promise<KnowledgeLibraryImagePage> => {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  return getJson(`/api/knowledge-library/images?${params.toString()}`, imagesSchema, signal);
 };
 
 /** Image bytes need the server's tenant session, so they travel as a blob URL. */
@@ -348,7 +421,7 @@ export const loadKnowledgeImage = async (url: string, signal?: AbortSignal): Pro
     `/api/knowledge-library/images/content?url=${encodeURIComponent(url)}`,
     { signal },
   );
-  if (!response.ok) throw new KnowledgeLibraryError(`http_${response.status}`);
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
   return URL.createObjectURL(await response.blob());
 };
 
@@ -370,10 +443,14 @@ const wikiPagesSchema = z.object({
   total: z.number(),
 });
 
+export type KnowledgeLibraryWikiPage = z.infer<typeof wikiPageSchema>;
 export type KnowledgeLibraryWikiPages = z.infer<typeof wikiPagesSchema>;
 
 export const readKnowledgeWikiPages = (signal?: AbortSignal): Promise<KnowledgeLibraryWikiPages> =>
   getJson('/api/knowledge-library/wiki/pages?pageSize=2000', wikiPagesSchema, signal);
+
+export const readKnowledgeWikiPage = (slug: string, signal?: AbortSignal): Promise<KnowledgeLibraryWikiPage> =>
+  getJson(`/api/knowledge-library/wiki/page?slug=${encodeURIComponent(slug)}`, wikiPageSchema, signal);
 
 const wikiFolderSchema = z.object({
   id: z.string(),
@@ -381,6 +458,7 @@ const wikiFolderSchema = z.object({
   path: z.string(),
   parentId: z.string(),
   pageCount: z.number(),
+  hasChildren: z.boolean().optional(),
 });
 
 const wikiFoldersSchema = z.object({
@@ -407,6 +485,38 @@ const wikiGraphSchema = z.object({
 });
 
 export type KnowledgeLibraryWikiGraph = z.infer<typeof wikiGraphSchema>;
+
+const wikiToggleSchema = z.object({
+  supported: z.boolean().optional(),
+  enabled: z.boolean(),
+  synthesisModelConfigured: z.boolean().optional(),
+});
+
+type KnowledgeLibraryWikiState = z.infer<typeof wikiToggleSchema>;
+
+export const setKnowledgeLibraryWikiEnabled = async (enabled: boolean): Promise<KnowledgeLibraryWikiState> => {
+  const response = await runtimeFetch('/api/knowledge-library/wiki', {
+    method: 'PATCH',
+    headers: { ...scopeHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const parsed = wikiToggleSchema.safeParse(await response.json());
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  return parsed.data;
+};
+
+export const backfillKnowledgeLibraryWiki = async (libraryId?: string): Promise<{ queued: number }> => {
+  const response = await runtimeFetch('/api/knowledge-library/wiki/backfill', {
+    method: 'POST',
+    headers: { ...scopeHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(libraryId ? { libraryId } : {}),
+  });
+  if (!response.ok) throw new KnowledgeLibraryError(await errorCodeOf(response));
+  const parsed = z.object({ queued: z.number().int().nonnegative() }).safeParse(await response.json());
+  if (!parsed.success) throw new KnowledgeLibraryError('bad_response');
+  return parsed.data;
+};
 
 export const readKnowledgeWikiGraph = (signal?: AbortSignal): Promise<KnowledgeLibraryWikiGraph> =>
   getJson('/api/knowledge-library/wiki/graph', wikiGraphSchema, signal);

@@ -98,6 +98,8 @@ export function createEmbeddedKnowledgeSupervisor({
   let child = null;
   let workerGroup = null;
   let healthTimer = null;
+  let recoveryTimer = null;
+  let crashRestarts = 0;
   let failure = null;
   let starting = null;
   let stopping = null;
@@ -185,6 +187,7 @@ export function createEmbeddedKnowledgeSupervisor({
         if (healthTimer !== timer || !isAlive(current)) return;
         const healthy = await probe();
         if (healthTimer !== timer || !isAlive(current)) return;
+        if (healthy) crashRestarts = 0;
         consecutiveFailures = healthy ? 0 : consecutiveFailures + 1;
         if (consecutiveFailures < 2) {
           scheduleProbe();
@@ -192,7 +195,11 @@ export function createEmbeddedKnowledgeSupervisor({
         }
         log.warn?.('[EmbeddedKnowledge] health probe failed twice, restarting');
         const generation = stopGeneration;
-        if (await stopChild() && generation === stopGeneration) await start();
+        if (await stopChild() && generation === stopGeneration) {
+          await start().catch((error) => {
+            log.warn?.('[EmbeddedKnowledge] health restart failed', error?.message ?? error);
+          });
+        }
       }, healthIntervalMs);
       healthTimer = timer;
       timer?.unref?.();
@@ -204,6 +211,12 @@ export function createEmbeddedKnowledgeSupervisor({
     if (!healthTimer) return;
     cancelSchedule(healthTimer);
     healthTimer = null;
+  };
+
+  const clearRecoveryTimer = () => {
+    if (!recoveryTimer) return;
+    cancelSchedule(recoveryTimer);
+    recoveryTimer = null;
   };
 
   const spawnOnce = async (signal) => {
@@ -261,7 +274,25 @@ export function createEmbeddedKnowledgeSupervisor({
       child = null;
       failure = reason;
       clearHealthLoop();
-      if (state === 'running') setState('unavailable', { reason: 'exited' });
+      clearRecoveryTimer();
+      if (state === 'running') {
+        const generation = stopGeneration;
+        setState('unavailable', { reason: 'exited' });
+        if (!stopping && !stoppingChild && crashRestarts < backoffMs.length) {
+          const delay = Math.max(500, backoffMs[crashRestarts] ?? 1_000);
+          crashRestarts += 1;
+          const timer = schedule(() => {
+            if (recoveryTimer !== timer) return;
+            recoveryTimer = null;
+            if (generation !== stopGeneration || stopping || stoppingChild || state !== 'unavailable') return;
+            void start().catch((error) => {
+              log.warn?.('[EmbeddedKnowledge] crash recovery failed', error?.message ?? error);
+            });
+          }, delay);
+          recoveryTimer = timer;
+          timer?.unref?.();
+        }
+      }
     };
     spawned.on('exit', (code) => lostOwnership(
       watchOwner && (code === 126 || code === 127) ? 'backend_spawn_failed' : 'backend_exited',
@@ -311,6 +342,7 @@ export function createEmbeddedKnowledgeSupervisor({
     }
     if (starting) return starting.promise;
     if (state === 'running') return state;
+    clearRecoveryTimer();
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -375,6 +407,8 @@ export function createEmbeddedKnowledgeSupervisor({
   const stop = async () => {
     if (stopping) return stopping;
     stopGeneration += 1;
+    crashRestarts = 0;
+    clearRecoveryTimer();
     starting?.controller.abort();
     starting = null;
     stopping = (async () => {

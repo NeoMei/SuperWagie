@@ -1,14 +1,18 @@
 const getWindowStateSnapshot = (browserWindow, { minWidth, minHeight }) => {
   if (browserWindow.isMinimized()) return null;
 
-  const bounds = browserWindow.getBounds();
+  const maximized = browserWindow.isMaximized();
+  const fullscreen = browserWindow.isFullScreen();
+  const bounds = maximized || fullscreen ? browserWindow.getNormalBounds() : browserWindow.getBounds();
+  if (bounds.width <= 0 || bounds.height <= 0) return null;
+
   return {
     x: bounds.x,
     y: bounds.y,
     width: Math.max(bounds.width, minWidth),
     height: Math.max(bounds.height, minHeight),
-    maximized: browserWindow.isMaximized(),
-    fullscreen: browserWindow.isFullScreen(),
+    maximized,
+    fullscreen,
   };
 };
 
@@ -27,7 +31,6 @@ export const persistMainWindowState = async ({
   if (!windowState) return;
 
   await mutateSettingsRoot((root) => {
-    if (browserWindow.isDestroyed()) return root;
     root.desktopWindowState = windowState;
   });
 };

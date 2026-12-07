@@ -373,6 +373,8 @@ describe('enterprise policy', () => {
       '/api/x/../credential',
       '/api/%E0%A4%A',
       '/API/%zz',
+      '/api/credential%2f',
+      '/api/credential%5c',
     ])('refuses GET %s, which cannot be read safely', (requestPath) => {
       expect(isCredentialListRequest('GET', requestPath)).toBe(true);
     });

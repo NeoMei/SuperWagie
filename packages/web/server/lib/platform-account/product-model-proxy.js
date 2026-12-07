@@ -207,22 +207,26 @@ export const createProductModelProxy = ({ api, gateway, allowedModels, serviceCr
       if (!response.body || !acceptedTypes.includes(contentType)) {
         await response.body?.cancel(); throw new Error('invalid gateway response');
       }
+      const cancelAndThrow = async (message) => {
+        await response.body?.cancel().catch(() => {});
+        throw new Error(message);
+      };
       if (route.output === 'video/mp4' || route.artifact) {
         const sha = response.headers.get('x-content-sha256');
-        if (!/^[a-f0-9]{64}$/.test(sha ?? '')) throw new Error('invalid video digest');
+        if (!/^[a-f0-9]{64}$/.test(sha ?? '')) await cancelAndThrow('invalid video digest');
         res.set('X-Content-SHA256', sha);
         if (route.artifact) {
           const canonicalId = response.headers.get('x-unihub-call-id');
-          if (!identifier.test(canonicalId ?? '') || response.headers.get('x-unihub-idempotency-key') !== callId) throw new Error('invalid artifact binding');
+          if (!identifier.test(canonicalId ?? '') || response.headers.get('x-unihub-idempotency-key') !== callId) await cancelAndThrow('invalid artifact binding');
           res.set('X-UniHub-Call-ID', canonicalId);
           res.set('X-UniHub-Idempotency-Key', callId);
         }
       }
       if (route.knowledge) {
-        if (!/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '')) throw new Error('invalid knowledge cache policy');
+        if (!/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '')) await cancelAndThrow('invalid knowledge cache policy');
         if (route.knowledge === 'result') {
           const receipt = response.headers.get('X-UniHub-Knowledge-Receipt');
-          if (!/^[A-Za-z0-9_-]{1,4096}$/.test(receipt ?? '')) throw new Error('invalid knowledge evidence');
+          if (!/^[A-Za-z0-9_-]{1,4096}$/.test(receipt ?? '')) await cancelAndThrow('invalid knowledge evidence');
           res.set('X-UniHub-Knowledge-Receipt', receipt);
         }
       }

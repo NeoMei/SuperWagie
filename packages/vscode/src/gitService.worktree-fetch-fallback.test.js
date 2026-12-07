@@ -9,7 +9,7 @@ mock.module('vscode', () => ({
   Uri: { file: (fsPath) => ({ fsPath }) },
 }));
 
-const { createWorktree } = await import('./gitService.ts?worktree-fetch-fallback-test');
+const { createWorktree, validateWorktreeCreate } = await import('./gitService.ts?worktree-fetch-fallback-test');
 
 const tempDirs = [];
 
@@ -151,5 +151,22 @@ describe('VS Code worktree create from a remote start ref', () => {
         process.env.XDG_DATA_HOME = previousXdgDataHome;
       }
     }
+  }, 30_000);
+
+  it('validates a remote start ref from its local remote-tracking ref without querying the remote', async () => {
+    if (!canRunGit()) return;
+
+    const { repository } = createRepositoryWithRemote();
+    runGit(repository, ['remote', 'set-url', 'origin', '/nonexistent/openchamber-unreachable.git']);
+
+    const validation = await validateWorktreeCreate(repository, {
+      mode: 'new',
+      branchName: 'openchamber/local-ref-validated',
+      worktreeName: 'local-ref-validated',
+      startRef: 'remotes/origin/main',
+    });
+
+    expect(validation.ok).toBe(true);
+    expect(validation.errors).toEqual([]);
   }, 30_000);
 });

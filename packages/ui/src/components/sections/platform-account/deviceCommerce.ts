@@ -11,6 +11,7 @@ const card = z.object({
   tierId: z.string(), tierRank: z.number().int(), productType: z.enum(['membership', 'credit_pack']),
   rule: z.object({
     priceMinor: z.number().int().nonnegative(), recurringPriceMinor: z.number().int().nonnegative().nullish(),
+    memberPriceMinor: z.number().int().nonnegative().nullish(),
     billingCycle: billingCycle.optional(),
     baseCredits: z.number().int().optional(), bonusCredits: z.number().int().optional(),
     packCredits: z.number().int().optional(), validDays: z.number().int().optional(), validMonths: z.number().int().positive().optional(),
@@ -60,7 +61,7 @@ const intent = z.discriminatedUnion('kind', [
 ]);
 export type DeviceIntent = z.infer<typeof intent>;
 export type DeviceCheckoutTarget = z.infer<typeof checkoutTarget>;
-export type DeviceCheckoutInput = z.infer<typeof checkout>;
+type DeviceCheckoutInput = z.infer<typeof checkout>;
 export type DevicePaymentProvider = z.infer<typeof provider>;
 export type DeviceBillingCycle = z.infer<typeof billingCycle>;
 export type DeviceStore = z.infer<typeof store>;
@@ -99,6 +100,32 @@ export const deviceDiscountPercent = (standardMinor: number, discountedMinor: nu
   if (discountedMinor == null || standardMinor <= 0 || discountedMinor >= standardMinor) return 0;
   return Math.round(((standardMinor - discountedMinor) / standardMinor) * 100);
 };
+
+export function deviceCreditPackPriceMinor(rule: DeviceOffer['rule'], hasActiveMembership: boolean) {
+  return hasActiveMembership && rule.memberPriceMinor != null && rule.memberPriceMinor < rule.priceMinor
+    ? rule.memberPriceMinor
+    : rule.priceMinor;
+}
+
+export function deviceCreditPackSummary(card: DeviceOffer): string {
+  let text = card.display.description.trim();
+  if (!text) return '';
+  if (card.rule.validMonths != null || card.rule.validDays != null) {
+    text = text.replace(/(?:^|[，,；;·\s]+)有效期\s*\d+\s*个?(?:日历)?[月天]/gu, '');
+  }
+  if (card.rule.memberPriceMinor != null && card.rule.memberPriceMinor < card.rule.priceMinor) {
+    text = text.replace(/(?:^|[，,；;·\s]+)会员享\s*[\d.]+\s*折/gu, '');
+  }
+  return text.replace(/^[，,；;·\s]+|[，,；;·\s]+$/gu, '').trim();
+}
+
+export function deviceCreditPackEyebrow(card: DeviceOffer): string {
+  const name = card.display.name.trim();
+  const summary = deviceCreditPackSummary(card);
+  const isGenericCreditTitle = card.rule.packCredits != null && /^(?:加量)?积分包\s*[\d,]+$/u.test(name);
+  if (isGenericCreditTitle && summary) return summary;
+  return name || summary;
+}
 
 export type FormattedDeviceCredits = {
   display: string;

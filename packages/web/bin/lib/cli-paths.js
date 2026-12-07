@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { parseJsonFileText } from '../../server/lib/shared/json-values.js';
 
 const TUNNEL_PROFILES_FILE_NAME = 'tunnel-profiles.json';
 const LEGACY_CLOUDFLARE_MANAGED_REMOTE_FILE_NAME = 'cloudflare-managed-remote-tunnels.json';
@@ -24,7 +25,7 @@ function getSettingsFilePath() {
 function readDesktopLocalPortFromSettings() {
   try {
     const raw = fs.readFileSync(getSettingsFilePath(), 'utf8');
-    const parsed = JSON.parse(raw);
+    const parsed = parseJsonFileText(raw);
     const value = parsed?.desktopLocalPort;
     if (Number.isFinite(value) && value > 0 && value <= 65535) {
       return value;
@@ -38,7 +39,7 @@ function readDesktopLocalPortFromSettings() {
 function readDesktopLocalClientTokenFromSettings() {
   try {
     const raw = fs.readFileSync(getSettingsFilePath(), 'utf8');
-    const parsed = JSON.parse(raw);
+    const parsed = parseJsonFileText(raw);
     const value = parsed?.desktopLocalClientToken;
     return typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
   } catch {
@@ -70,7 +71,7 @@ function readTunnelCliState() {
   const filePath = getTunnelCliStateFilePath();
   try {
     const raw = fs.readFileSync(filePath, 'utf8');
-    const parsed = JSON.parse(raw);
+    const parsed = parseJsonFileText(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return {};
     }

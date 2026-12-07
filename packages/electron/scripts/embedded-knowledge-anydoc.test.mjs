@@ -32,7 +32,9 @@ test('stages the official crate with only the required re-export and marker, and
   assert.equal(identity.version, '0.2.4');
   assert.equal(identity.sourceSha256, 'cf0d78e4cfe3654eb3ea04422ec5a94352000ee56e97902125e68e51f7527062');
   assert.match(identity.patchedTreeSha256, /^[a-f0-9]{64}$/);
-  assert.equal(fs.readFileSync(path.join(patched, '.weknora-patched'), 'utf8'), '0.2.4\n');
+  assert.equal(fs.readFileSync(path.join(patched, '.weknora-patched'), 'utf8'), '0.2.4-zip9-v1\n');
+  const cargoToml = fs.readFileSync(path.join(patched, 'Cargo.toml'), 'utf8');
+  assert.match(cargoToml, /\[dependencies\.zip\][\s\S]*?version = "9"/);
   const lib = fs.readFileSync(path.join(patched, 'src/lib.rs'), 'utf8');
   assert.match(lib, /^pub use render::markdown::document_to_markdown;$/m);
   assert.doesNotMatch(lib, /^use render::markdown::document_to_markdown;$/m);
@@ -62,7 +64,7 @@ test('refuses a version outside the reviewed policy without creating a patched c
 test('preserves and refuses a partial cache even when its marker claims the current version', async () => {
   const { prepareVerifiedAnyDocSource } = await implementation();
   const { root, patched } = fixture();
-  fs.mkdirSync(patched); fs.writeFileSync(path.join(patched, '.weknora-patched'), '0.2.4\n');
+  fs.mkdirSync(patched); fs.writeFileSync(path.join(patched, '.weknora-patched'), '0.2.4-zip9-v1\n');
   fs.writeFileSync(path.join(patched, 'Cargo.toml'), 'untrusted cached source');
   assert.throws(() => prepareVerifiedAnyDocSource(root), /preserv|integrity/i);
   assert.equal(fs.readFileSync(path.join(patched, 'Cargo.toml'), 'utf8'), 'untrusted cached source');
@@ -117,7 +119,7 @@ test('the actual pinned Bash marker branch skips its registry search, download a
   const { root, crate } = fixture(); const identity = prepareVerifiedAnyDocSource(root);
   fs.mkdirSync(path.join(root, 'scripts'));
   const script = fs.readFileSync(pinnedScript, 'utf8').replace(/\r\n/g, '\n');
-  assert.equal(crypto.createHash('sha1').update(`blob ${Buffer.byteLength(script)}\0`).update(script).digest('hex'), 'd59aeeb48ab44dda37b2d9348286685192822df4');
+  assert.equal(crypto.createHash('sha1').update(`blob ${Buffer.byteLength(script)}\0`).update(script).digest('hex'), '9fe34d86124bc77c4e7e8ed9511deaedf39784ff');
   fs.writeFileSync(path.join(root, 'scripts/build-anydoc-lib.sh'), script);
   const bin = path.join(root, 'fake-tools'); fs.mkdirSync(bin);
   for (const tool of ['curl', 'find', 'tar', 'rm']) {

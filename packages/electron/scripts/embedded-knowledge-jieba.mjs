@@ -55,8 +55,8 @@ export function stageJiebaDictionary(sourceDirectory, outputDirectory) {
   const sums = fs.readFileSync(path.join(sourceDirectory, 'go.sum'), 'utf8').replace(/\r\n/g, '\n').split('\n');
   assert(sums.includes(`${modulePath} ${version} ${moduleSum}`), 'Knowledge backend gojieba checksum changed');
   assert(sums.includes(`${modulePath} ${version}/go.mod ${moduleFileSum}`), 'Knowledge backend gojieba module checksum changed');
-  const initializer = fs.readFileSync(path.join(sourceDirectory, 'internal/types/evaluation.go'), 'utf8').replace(/\r\n/g, '\n');
-  assert.equal(crypto.createHash('sha256').update(initializer).digest('hex'), '9f2cfcbc5f4dc75385e960954dcbbd9c11d79f47c2c767f61ce1803136909862', 'Knowledge backend Jieba initializer changed');
+  const initializer = fs.readFileSync(path.join(sourceDirectory, 'internal/types/jieba_cgo.go'), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(crypto.createHash('sha256').update(initializer).digest('hex'), 'ff32aeffd0017c0c58984b5b39f290427d788d21deb7d29276a60022233da87f', 'Knowledge backend Jieba initializer changed');
   const downloaded = spawnSync('go', ['mod', 'download', '-json', `${modulePath}@${version}`], {
     cwd: sourceDirectory, env: { ...process.env, GOWORK: 'off' }, encoding: 'utf8', windowsHide: true, timeout: 120_000,
   });

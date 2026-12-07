@@ -404,7 +404,7 @@ export const createPlatformAccountRuntime = ({ env = process.env, fetchImpl = fe
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ grant_type: 'refresh_token', client_id: session.clientId, refresh_token: session.refreshToken }),
-      }, 'platform_session_expired'));
+      }));
     } catch (error) {
       if (error instanceof PlatformAccountError && (error.status === 401 || error.code === 'invalid_grant')) {
         removeSessionByKey(key);
@@ -813,11 +813,19 @@ export const createPlatformAccountRuntime = ({ env = process.env, fetchImpl = fe
     const c = config();
     if (!c) return { status: 'unconfigured' };
     const key = namespace(identity);
-    if (!restoreSession(identity)) return { status: 'signed-out' };
-    const session = await ensureFreshSession(identity).catch((error) => {
-      if (error instanceof PlatformAccountError && error.code === 'platform_session_expired') return undefined;
+    const restored = restoreSession(identity);
+    if (!restored) return { status: 'signed-out' };
+    let session;
+    try {
+      session = await ensureFreshSession(identity);
+    } catch (error) {
+      if (error instanceof PlatformAccountError && error.code === 'platform_session_expired') return { status: 'expired' };
+      if (error instanceof PlatformAccountError && error.code === 'platform_unavailable'
+        && sameLoginSession(sessions.get(key), restored) && restored.expiresAt > now()) {
+        return { status: 'signed-in', user: restored.user, expiresAt: new Date(restored.expiresAt).toISOString() };
+      }
       throw error;
-    });
+    }
     if (!session) return { status: 'expired' };
     if (session.expiresAt <= now()) { removeSessionByKey(key); return { status: 'expired' }; }
     let user;
@@ -887,7 +895,7 @@ export const createPlatformAccountRuntime = ({ env = process.env, fetchImpl = fe
   const prepareLogin = (identity) => {
     const key = namespace(identity);
     activeLogins.delete(key);
-    for (const [sessionKey, session] of sessions) if (session.expiresAt <= now()) removeSessionByKey(sessionKey);
+    for (const [sessionKey, session] of sessions) if ((session.refreshExpiresAt ?? session.expiresAt) <= now()) removeSessionByKey(sessionKey);
     for (const [loginKey, login] of activeLogins) if (login.expiresAt <= now()) activeLogins.delete(loginKey);
     if (sessions.size >= 1000 && !sessions.has(key)) reject('platform_login_busy', 429);
     for (const [state, transaction] of transactions) if (transaction.expiresAt <= now() || transaction.key === key) transactions.delete(state);
@@ -1078,7 +1086,7 @@ export const createPlatformAccountRuntime = ({ env = process.env, fetchImpl = fe
     }
   };
   const selectAccount = async (identity, accountId) => {
-    const session = getSession(identity);
+    const session = await ensureFreshSession(identity);
     const key = namespace(identity);
     const mutationVersion = beginAccountMutation(key);
     const selection = { mutationVersion };

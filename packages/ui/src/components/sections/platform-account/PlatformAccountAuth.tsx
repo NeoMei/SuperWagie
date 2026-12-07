@@ -15,6 +15,7 @@ import {
   authorizePlatformAccount,
   completePlatformAccountMfa,
   loginPlatformAccount,
+  matchesVerificationIdentifier,
   passwordLoginPlatformAccount,
   readPlatformAuthMethods,
   readPlatformLoginUsername,
@@ -66,6 +67,17 @@ const passwordIssueKeys = {
   contains_user_info: 'platformAccount.passwordIssue.containsUserInfo',
   restricted_word: 'platformAccount.passwordIssue.restrictedWord',
 } satisfies Record<PlatformPasswordIssue, I18nKey>;
+const isPhoneLikeIdentifier = (value: string): boolean => {
+  const digits = value.trim().replace(/[\s\-()+]+/g, '');
+  return /^\d{7,15}$/.test(digits);
+};
+const formatVerificationTarget = (identifierType: 'email' | 'phone', identifier: string): string => {
+  if (identifierType !== 'phone') return identifier;
+  const digits = identifier.trim().replace(/[\s\-()+]+/g, '');
+  if (/^861[3-9]\d{9}$/.test(digits)) return `+86 ${digits.slice(2)}`;
+  if (/^\d{7,15}$/.test(digits) && !identifier.startsWith('+')) return `+${digits}`;
+  return identifier;
+};
 const identifierLabels = {
   email: 'platformAccount.identifier.email',
   username: 'platformAccount.identifier.username',
@@ -359,20 +371,28 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
         const saved = readPlatformLoginUsername(runtimeKey);
         const preferred = saved.includes('@') && activeMethods.some((m) => m.identifier === 'email')
           ? 'email'
-          : (saved && !saved.includes('@') && activeMethods.some((m) => m.identifier === 'username'))
-            ? 'username'
-            : activeMethods[0].identifier;
+          : (saved && isPhoneLikeIdentifier(saved) && activeMethods.some((m) => m.identifier === 'phone'))
+            ? 'phone'
+            : (saved && !saved.includes('@') && !isPhoneLikeIdentifier(saved) && activeMethods.some((m) => m.identifier === 'username'))
+              ? 'username'
+              : activeMethods[0].identifier;
         setLoginIdentifierType(preferred);
         const method = activeMethods.find((m) => m.identifier === preferred) ?? activeMethods[0];
         setLoginAuthMode(method.password ? 'password' : 'code');
-        if (preferred === 'email' && saved && !saved.includes('@')) {
+        const savedMatchesPreferred = (preferred === 'email' && saved.includes('@'))
+          || (preferred === 'phone' && isPhoneLikeIdentifier(saved))
+          || (preferred === 'username' && !saved.includes('@') && !isPhoneLikeIdentifier(saved));
+        if (saved && !savedMatchesPreferred) {
           setUsername((prev) => (prev === saved ? '' : prev));
         }
       }
       if (value.signUp?.identifiers.length) {
         setRegisterIdentifierType(value.signUp.identifiers[0]);
       }
-      if (!didInitialFocus.current && savedLoginIdentifier && !pending) {
+      const initialSaved = readPlatformRememberedAccount(runtimeKey)?.identifier ?? readPlatformLoginUsername(runtimeKey);
+      const initialRecovery = readRecovery(runtimeKey);
+      const hasInitialPending = initialRecovery.status === 'ready' && Boolean(initialRecovery.pending);
+      if (!didInitialFocus.current && initialSaved && !hasInitialPending) {
         didInitialFocus.current = true;
         queueMicrotask(() => passwordInputRef.current?.focus());
       }
@@ -519,7 +539,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
     const matchesExisting = nativeVerification
       && nativeVerification.intent === 'login'
       && nativeVerification.identifierType === targetType
-      && nativeVerification.identifier.toLowerCase() === targetIdentifier.toLowerCase();
+      && matchesVerificationIdentifier(targetType, nativeVerification.identifier, targetIdentifier);
     if (matchesExisting) {
       await resendVerification();
       return;
@@ -764,7 +784,9 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
       <RegisterStepIndicator step={2} />
       <div className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/35 px-3.5 py-2.5 text-xs" role="status">
         <span className="min-w-0 truncate text-foreground/90">
-          {t(verificationCodeVerified ? 'platformAccount.verificationCodeVerified' : 'platformAccount.verificationCodeSent', { target: nativeVerification.identifier })}
+          {t(verificationCodeVerified ? 'platformAccount.verificationCodeVerified' : 'platformAccount.verificationCodeSent', {
+            target: formatVerificationTarget(nativeVerification.identifierType, nativeVerification.identifier),
+          })}
         </span>
         {webmail && !verificationCodeVerified ? (
           <button
@@ -888,9 +910,19 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
             <button
               type="button"
               className="font-medium underline underline-offset-4"
-              onClick={() => { setMode('login'); setLoginIdentifierType('email'); setUsingOtherAccount(true); resetTransient(); }}
+              onClick={() => {
+                const targetType = nativeVerification.identifierType === 'phone' && signInMethods.some((m) => m.identifier === 'phone')
+                  ? 'phone'
+                  : 'email';
+                const targetMethod = signInMethods.find((m) => m.identifier === targetType);
+                setMode('login');
+                setLoginIdentifierType(targetType);
+                setLoginAuthMode(targetMethod?.password ? 'password' : 'code');
+                setUsingOtherAccount(true);
+                resetTransient();
+              }}
             >
-              {t('platformAccount.recovery.signInWithEmail')} →
+              {t(nativeVerification.identifierType === 'phone' ? 'platformAccount.signIn' : 'platformAccount.recovery.signInWithEmail')} →
             </button>
           )}
         </div>
@@ -919,13 +951,15 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
     : currentIdentifierType === 'phone'
       ? t('platformAccount.phonePlaceholder')
       : undefined;
-  const identifierDescription = mode === 'register'
-    ? (currentIdentifierType === 'email'
-      ? t('platformAccount.emailHint')
-      : currentIdentifierType === 'username'
-        ? t('platformAccount.usernameHint')
-        : undefined)
-    : undefined;
+  const identifierDescription = currentIdentifierType === 'phone'
+    ? t('platformAccount.phoneHint')
+    : mode === 'register'
+      ? (currentIdentifierType === 'email'
+        ? t('platformAccount.emailHint')
+        : currentIdentifierType === 'username'
+          ? t('platformAccount.usernameHint')
+          : undefined)
+      : undefined;
   const isCodeEntryStep = useRegisterCodeFlow || useLoginCodeFlow;
   const registerPasswordCheck = mode === 'register' && !isCodeEntryStep && activePasswordPolicy
     ? evaluatePasswordPolicy(password, activePasswordPolicy, username.trim())
@@ -952,7 +986,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
     && (showSmsMethodButton || otherSignInIdentifiers.length > 0);
   const inlineLoginChallenge = nativeVerification && nativeVerification.intent === 'login'
     && nativeVerification.identifierType === activeSignInMethod.identifier
-    && nativeVerification.identifier.toLowerCase() === username.trim().toLowerCase()
+    && matchesVerificationIdentifier(activeSignInMethod.identifier, nativeVerification.identifier, username)
     ? nativeVerification
     : null;
   const inlineWebmail = inlineLoginChallenge && inlineLoginChallenge.identifierType === 'email'
@@ -1064,7 +1098,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
               onChange={(event) => {
                 const nextValue = event.target.value;
                 setUsername(nextValue);
-                if (nativeVerification?.intent === 'login' && nativeVerification.identifier.toLowerCase() !== nextValue.trim().toLowerCase()) {
+                if (nativeVerification?.intent === 'login' && !matchesVerificationIdentifier(nativeVerification.identifierType, nativeVerification.identifier, nextValue)) {
                   setNativeVerification(null);
                   setVerificationCode('');
                   setVerificationResendAt(null);
@@ -1129,7 +1163,9 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
           {inlineLoginChallenge ? (
             <div className="flex items-center justify-between gap-2 text-xs" role="status">
               <span className="truncate text-emerald-700 dark:text-emerald-400">
-                {t('platformAccount.verificationCodeSent', { target: inlineLoginChallenge.identifier })}
+                {t('platformAccount.verificationCodeSent', {
+                  target: formatVerificationTarget(inlineLoginChallenge.identifierType, inlineLoginChallenge.identifier),
+                })}
               </span>
               {inlineWebmail && (
                 <button
@@ -1302,9 +1338,19 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
           <button
             type="button"
             className="font-medium underline underline-offset-4"
-            onClick={() => { setMode('login'); setLoginIdentifierType('email'); setUsingOtherAccount(true); resetTransient(); }}
+            onClick={() => {
+              const targetType = registerIdentifierType === 'phone' && signInMethods.some((m) => m.identifier === 'phone')
+                ? 'phone'
+                : 'email';
+              const targetMethod = signInMethods.find((m) => m.identifier === targetType);
+              setMode('login');
+              setLoginIdentifierType(targetType);
+              setLoginAuthMode(targetMethod?.password ? 'password' : 'code');
+              setUsingOtherAccount(true);
+              resetTransient();
+            }}
           >
-            {t('platformAccount.recovery.signInWithEmail')} →
+            {t(registerIdentifierType === 'phone' ? 'platformAccount.signIn' : 'platformAccount.recovery.signInWithEmail')} →
           </button>
         )}
       </div>

@@ -451,8 +451,9 @@ describe('scheduled task items', () => {
     expect(checks).toBe(2);
     expect(openCode.state.sent.map((entry) => entry.body.text)).toEqual(['follow up']);
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
-    expect(openCode.state.sent.map((entry) => entry.body.text)).toEqual(['follow up', 'ordinary']);
+    await vi.waitFor(() => {
+      expect(openCode.state.sent.map((entry) => entry.body.text)).toEqual(['follow up', 'ordinary']);
+    });
     runtime.stop();
     await runtime.flush();
   });

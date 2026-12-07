@@ -21,7 +21,6 @@ import { PlatformAccountProfile } from './PlatformAccountProfile';
 import { PlatformAccountIdentity } from './PlatformAccountIdentity';
 import { PlatformAccountUsageChart } from './PlatformAccountUsageChart';
 import { PlatformAccountApiKeys } from './PlatformAccountApiKeys';
-import { useModelConfigurationTabStore } from '../model-configuration/modelConfigurationTabs';
 import { usePlatformAccountTabStore } from './platformAccountTabs';
 import { platformAccountErrorKey } from './platformAccountErrors';
 import { formatPlatformMoney, formatPlatformPoints } from '@/lib/platformCommerce';
@@ -105,7 +104,6 @@ export const PlatformAccountPage: React.FC = () => {
   const { runtime } = useRuntimeAPIs();
   const settingsDirectory = useSettingsDirectory();
   const refreshModelConfiguration = React.useCallback(() => {
-    useModelConfigurationTabStore.getState().requestRefresh();
     const runtimeCurrent = captureRuntimeInstance();
     void useConfigStore.getState().loadSessionDefaults({ fresh: true }).then(() => {
       if (runtimeCurrent()) return useConfigStore.getState().loadProviders({ directory: settingsDirectory, source: 'platform-account:key-setup', fresh: true });

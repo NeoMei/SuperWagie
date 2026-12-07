@@ -30,7 +30,7 @@ test('staging refuses dependency or initializer drift before touching existing r
   assert.throws(() => stageJiebaDictionary(root, output), /gojieba checksum changed/);
   fs.writeFileSync(path.join(root, 'go.sum'), sum);
   fs.mkdirSync(path.join(root, 'internal/types'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'internal/types/evaluation.go'), 'var Jieba = gojieba.NewJieba()\n');
+  fs.writeFileSync(path.join(root, 'internal/types/jieba_cgo.go'), 'var Jieba = gojieba.NewJieba()\n');
   assert.throws(() => stageJiebaDictionary(root, output), /Jieba initializer changed/);
   assert.deepEqual(fs.readdirSync(output), ['existing']);
   assert.equal(fs.readFileSync(path.join(output, 'existing'), 'utf8'), 'preserve');

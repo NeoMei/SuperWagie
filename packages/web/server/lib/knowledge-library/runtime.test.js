@@ -11,7 +11,6 @@ import { createHash } from 'node:crypto';
 
 import { createKnowledgeLibraryRuntime } from './runtime.js';
 import { createModelConfigurationRuntime } from '../model-configuration/runtime.js';
-import { registerModelConfigurationRoutes } from '../model-configuration/routes.js';
 import { DEFAULTS_VERSION } from '../embedded-knowledge/provision.js';
 import { createKnowledgeLibraryStore } from './store.js';
 
@@ -38,7 +37,7 @@ const startFakeBackend = async ({ images = [] } = {}) => {
       return respond(res, 200, { data: { id: 'k1', parse_status: 'completed', pending_subtasks_count: 0 } });
     }
     if (req.url === '/api/v1/knowledge/k1' && req.method === 'DELETE') return respond(res, 200, { success: true });
-    if (req.url === '/api/v1/chunks/k1') {
+    if (req.url.startsWith('/api/v1/chunks/k1')) {
       return respond(res, 200, { data: [{ seq_id: 2, content: 'beta' }, { seq_id: 1, content: 'alpha' }] });
     }
     if (req.url === '/api/v1/knowledge-bases/kb1/hybrid-search') {
@@ -151,6 +150,7 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
   let baseCreated = provisioned;
   const spawns = [];
   const updates = [];
+  const reparses = [];
   const parser = {};
   let child = null;
   let kills = 0;
@@ -220,6 +220,15 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
     }
     if (route === '/api/v1/tenants/5/api-keys') return json({ data: { id: 'key1', token: 'fixture-runtime-token' } });
     if (route === '/api/v1/knowledge-bases/kb1/knowledge') return json({ data: [], total: 0 });
+    const reparseMatch = /^\/api\/v1\/knowledge\/([^/]+)\/reparse$/.exec(route);
+    if (reparseMatch && options.method === 'POST') {
+      reparses.push(decodeURIComponent(reparseMatch[1]));
+      return json({ success: true });
+    }
+    const knowledgeMatch = /^\/api\/v1\/knowledge\/([^/]+)$/.exec(route);
+    if (knowledgeMatch && (options.method ?? 'GET') === 'GET') {
+      return json({ data: { id: decodeURIComponent(knowledgeMatch[1]), parse_status: 'completed', pending_subtasks_count: 0 } });
+    }
     if (route === '/api/v1/knowledge-bases/kb1/hybrid-search') {
       searchEntered?.();
       if (searchBarrier) await searchBarrier;
@@ -275,7 +284,7 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
     return modelConfiguration.saveBinding(purpose, { revision: configuration.revision, binding: { connectionId: connection.id, model, parameters: {} } });
   };
   return {
-    runtime, modelConfiguration, enterpriseEnv, models, spawns, updates, store, dictionaryPath, parser, settings,
+    runtime, modelConfiguration, enterpriseEnv, models, spawns, updates, reparses, store, dictionaryPath, parser, settings,
     settingsReads: () => settingsReads,
     connectOcr: () => connectPurpose('ocr', 'https://llmrouter.quukk.com/v1', 'fixture-account-key', 'PaddleOCR-VL-1.6'),
     connectVision: (baseUrl = 'https://api.deepseek.com/v1', apiKey = 'fixture-vision-key') => connectPurpose('vision', baseUrl, apiKey, 'deepseek-flash'),
@@ -339,17 +348,14 @@ describe('portable knowledge dictionary', () => {
   });
 });
 
-it('real configuration HTTP preserves an indexed BYOK profile when managed embedding is selected', async () => {
+it('real configuration preserves an indexed BYOK profile when managed embedding is selected', async () => {
   const f = await setupConfiguredBackend({ prepareModelBindings: true });
   await f.runtime.start();
   const documents = { existing: { id: 'existing', libraryId: 'native-library', knowledgeId: 'native-index', state: 'ready' } };
   await f.store.writeDocuments(documents);
-  const app = express(); registerModelConfigurationRoutes(app, { runtime: f.modelConfiguration });
-  const connected = await request(app).post('/api/model-configuration/connections').send({ revision: 0, connection: { name: 'UniHub', providerId: 'unihub', protocol: 'managed-media', baseUrl: 'https://llmrouter.quukk.com/platform/v1' } });
-  expect(connected.status).toBe(200);
+  await f.modelConfiguration.saveConnection({ revision: 0, connection: { name: 'UniHub', providerId: 'unihub', protocol: 'managed-media', baseUrl: 'https://llmrouter.quukk.com/platform/v1' } });
   const before = await f.modelConfiguration.getPublicConfiguration(); const updates = f.updates.length;
-  const refused = await request(app).put('/api/model-configuration/bindings/embedding').send({ revision: before.revision, binding: { connectionId: before.connections[0].id, model: 'text-embedding-v4', parameters: { dimensions: 1024 } } });
-  expect(refused.status).toBe(409); expect(refused.body.code).toBe('model_configuration_embedding_rebuild_required');
+  await expect(f.modelConfiguration.saveBinding('embedding', { revision: before.revision, binding: { connectionId: before.connections[0].id, model: 'text-embedding-v4', parameters: { dimensions: 1024 } } })).rejects.toMatchObject({ status: 409, code: 'model_configuration_embedding_rebuild_required' });
   expect(await f.modelConfiguration.getPublicConfiguration()).toEqual(before);
   expect(await f.store.readDocuments()).toEqual(documents); expect(f.updates).toHaveLength(updates);
 });
@@ -852,5 +858,103 @@ describe('shared memory backend demand', () => {
     expect(await store.readDocuments()).toEqual({});
     await expect(fs.access(file)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(backend.calls.filter((call) => call.method === 'DELETE')).toEqual([{ method: 'DELETE', url: '/api/v1/knowledge/k1' }]);
+  });
+});
+
+describe('wiki enablement defaults and toggle', () => {
+  it('enables wiki and wires the synthesis model once when upgrading from an older defaults version', async () => {
+    const f = await setupConfiguredBackend({ provisioned: true });
+    f.settings.embeddedKnowledgeDefaultsVersion = DEFAULTS_VERSION - 1;
+    await f.runtime.start();
+    expect(f.settings.embeddedKnowledgeDefaultsVersion).toBe(DEFAULTS_VERSION);
+    expect((await f.runtime.getStatus()).wiki).toEqual({
+      supported: true,
+      enabled: true,
+      synthesisModelConfigured: true,
+    });
+  });
+
+  it('toggles wiki on and off via setWikiEnabled while preserving chunking config and reporting status', async () => {
+    const f = await setupConfiguredBackend({ provisioned: true });
+    await f.runtime.start();
+
+    const disabled = await f.runtime.setWikiEnabled(false);
+    expect(disabled).toMatchObject({ supported: true, enabled: false });
+    expect((await f.runtime.getStatus()).wiki).toMatchObject({ supported: true, enabled: false });
+
+    const enabled = await f.runtime.setWikiEnabled(true);
+    expect(enabled).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
+    expect((await f.runtime.getStatus()).wiki).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
+  });
+
+  it('reparses unchanged documents on demand via backfillWiki (all or single library) and rebuild', async () => {
+    const f = await setupConfiguredBackend({ provisioned: true });
+    const rootA = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-a-'));
+    const rootB = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-b-'));
+    cleanups.push(() => fs.rm(rootA, { recursive: true, force: true }));
+    cleanups.push(() => fs.rm(rootB, { recursive: true, force: true }));
+    const fileA = path.join(rootA, 'a.md');
+    const fileB = path.join(rootB, 'b.md');
+    await fs.writeFile(fileA, 'alpha');
+    await fs.writeFile(fileB, 'beta');
+    const statA = await fs.stat(fileA);
+    const statB = await fs.stat(fileB);
+    await f.store.writeLibraries([
+      { id: 'lib-a', root: rootA, name: 'A', slug: 'a', enabled: true },
+      { id: 'lib-b', root: rootB, name: 'B', slug: 'b', enabled: true },
+    ]);
+    const sha = (text) => createHash('sha256').update(text).digest('hex');
+    await f.store.writeDocuments({
+      'doc-a': { id: 'doc-a', libraryId: 'lib-a', relPath: 'a.md', absPath: fileA, size: statA.size, mtimeMs: statA.mtimeMs, state: 'ready', knowledgeId: 'k-a', sha256: sha('alpha') },
+      'doc-b': { id: 'doc-b', libraryId: 'lib-b', relPath: 'b.md', absPath: fileB, size: statB.size, mtimeMs: statB.mtimeMs, state: 'ready', knowledgeId: 'k-b', sha256: sha('beta') },
+    });
+    await f.runtime.start();
+
+    await f.runtime.setWikiEnabled(false);
+    await expect(f.runtime.backfillWiki()).resolves.toEqual({ error: 'wiki_disabled' });
+
+    await f.runtime.setWikiEnabled(true);
+    await expect(f.runtime.backfillWiki({ libraryId: 'lib-a' })).resolves.toEqual({ queued: 1 });
+    await vi.waitFor(() => expect(f.reparses).toEqual(['k-a']));
+
+    await expect(f.runtime.backfillWiki()).resolves.toEqual({ queued: 2 });
+    await vi.waitFor(() => {
+      expect(f.reparses).toHaveLength(3);
+      expect([...f.reparses.slice(1)].sort()).toEqual(['k-a', 'k-b']);
+    });
+
+    await expect(f.runtime.rebuild()).resolves.toEqual({ ok: true });
+    await vi.waitFor(() => {
+      expect(f.reparses).toHaveLength(5);
+      expect([...f.reparses.slice(3)].sort()).toEqual(['k-a', 'k-b']);
+    });
+  });
+
+  it('defaults fresh installations to disabled and tracks keyConnected from embedding bindings while keeping existing library users enabled', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-default-off-'));
+    cleanups.push(() => fs.rm(dataDir, { recursive: true, force: true }));
+    vi.stubEnv('OPENCHAMBER_EMBEDDED_KNOWLEDGE_IMPORT_DB', path.join(dataDir, 'absent-import.db'));
+    let embeddingBound = false;
+    const runtime = createKnowledgeLibraryRuntime({
+      dataDir,
+      readSettings: async () => ({}),
+      resolveBinaryPath: () => '/fixture/embedded-knowledge',
+      resolveModelBinding: async (purpose) => purpose === 'embedding' && embeddingBound
+        ? { purpose, protocol: 'openai-compatible', providerId: 'llmrouter', baseUrl: 'https://llmrouter.example/v1', model: 'text-embedding-v4', apiKey: 'fixture-key', parameters: {} }
+        : null,
+    });
+    cleanups.push(() => runtime.stop());
+
+    const initial = await runtime.getStatus();
+    expect(initial).toMatchObject({ supported: true, enabled: false, keyConnected: false });
+
+    embeddingBound = true;
+    const connected = await runtime.getStatus();
+    expect(connected).toMatchObject({ supported: true, enabled: false, keyConnected: true });
+
+    const store = createKnowledgeLibraryStore({ dataDir });
+    await store.writeLibraries([{ id: 'existing-lib', root: '/tmp/existing', name: 'Existing', slug: 'existing', enabled: true }]);
+    const legacyUser = await runtime.getStatus();
+    expect(legacyUser).toMatchObject({ supported: true, enabled: true, keyConnected: true });
   });
 });

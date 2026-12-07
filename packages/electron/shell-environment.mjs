@@ -1,42 +1,81 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
-const executeShell = (shell, args, options) => new Promise((resolve, reject) => {
-  const child = spawn(shell, args, { ...options, stdio: ['ignore', 'pipe', 'ignore'] });
-  const chunks = [];
+const ENV_MARKER = '__OPENCHAMBER_ENV__';
+const ENV_END_MARKER = '__OPENCHAMBER_ENV_END__';
+const ENV_END_BOUNDARY = `\0${ENV_END_MARKER}\n`;
+const ENV_COMMAND = `echo ${ENV_MARKER}; env -0 && echo ${ENV_END_MARKER}`;
+const KILL_SIGNAL = 'SIGKILL';
+
+const executeShell = (shell, args, { timeout, ...options }) => new Promise((resolve, reject) => {
+  const child = spawn(shell, args, { ...options, killSignal: KILL_SIGNAL, stdio: ['ignore', 'pipe', 'ignore'] });
+  const output = [];
   let bytes = 0;
-  let outputTooLarge = false;
   let processError;
-  child.stdout.on('data', (chunk) => {
-    if (outputTooLarge) return;
-    bytes += chunk.length;
-    // Match spawnSync's previous stdout limit without buffering shell stderr.
-    if (bytes > 1024 * 1024) {
-      outputTooLarge = true;
-      chunks.length = 0;
-      child.kill();
+  let exitedCleanly = false;
+  let settled = false;
+
+  const finish = (stdout) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(deadline);
+    child.stdout.removeListener('data', collect);
+    // Keep draining output from profile jobs while the app runs. Closing the
+    // pipe would break writes in those jobs, and unref lets the app quit.
+    child.stdout.resume();
+    child.stdout.unref();
+    if (stdout) resolve({ stdout });
+    else reject(processError ?? new Error('Shell environment probe failed'));
+  };
+  const finishIfComplete = () => {
+    if (!exitedCleanly) return;
+    const stdout = Buffer.concat(output, bytes);
+    if (stdout.includes(ENV_END_BOUNDARY)) finish(stdout);
+  };
+  const killOrFinish = () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill(KILL_SIGNAL);
+    else finish();
+  };
+  const collect = (chunk) => {
+    // Match the previous 1 MiB limit without buffering shell stderr.
+    if (bytes + chunk.length > 1024 * 1024) {
+      processError = new Error('Shell environment probe exceeded its output limit');
+      killOrFinish();
       return;
     }
-    chunks.push(chunk);
+    output.push(chunk);
+    bytes += chunk.length;
+    finishIfComplete();
+  };
+
+  const deadline = setTimeout(killOrFinish, timeout);
+  child.stdout.on('error', () => {});
+  child.stdout.on('data', collect);
+  child.once('error', (error) => {
+    processError = error;
+    if (exitedCleanly) finish();
   });
-  child.once('error', (error) => { processError = error; });
+  child.once('exit', (code) => {
+    if (code !== 0 || processError || child.killed) {
+      finish();
+      return;
+    }
+    exitedCleanly = true;
+    finishIfComplete();
+  });
   child.once('close', (code) => {
-    if (code === 0 && !child.killed && !outputTooLarge && !processError) resolve({ stdout: Buffer.concat(chunks) });
-    else reject(processError || new Error('Shell environment probe failed'));
+    finish(code === 0 && !processError && !child.killed ? Buffer.concat(output, bytes) : undefined);
   });
 });
 
-// Interactive rc files may print a banner, motd or other text to stdout before
-// the shell runs the probe command. That text would otherwise fuse with the
-// first `env -0` entry, so a marker line is echoed right before `env -0` and
-// only what follows the last marker line is parsed.
-const ENV_MARKER = '__OPENCHAMBER_ENV__';
-const ENV_COMMAND = `echo ${ENV_MARKER}; env -0`;
-
+// Shell startup files may write banners before env and exit hooks may write
+// after it. Parse only the environment between the probe's markers.
 const stripShellStartupOutput = (text) => {
-  const markerLine = `${ENV_MARKER}\n`;
-  const markerIndex = text.lastIndexOf(markerLine);
-  return markerIndex === -1 ? text : text.slice(markerIndex + markerLine.length);
+  const startMarker = `${ENV_MARKER}\n`;
+  const start = text.lastIndexOf(startMarker);
+  if (start === -1) return text;
+  const end = text.indexOf(ENV_END_BOUNDARY, start + startMarker.length);
+  return text.slice(start + startMarker.length, end === -1 ? text.length : end);
 };
 
 const parseShellEnv = (stdout) => {

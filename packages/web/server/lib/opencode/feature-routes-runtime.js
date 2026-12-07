@@ -34,7 +34,7 @@ import { registerSessionKnowledgeRoutes } from '../session-knowledge/routes.js';
 import { registerMessageSearchRoutes } from '../message-search/routes.js';
 import { registerKnowledgeLibraryRoutes } from '../knowledge-library/routes.js';
 import { registerConversationMemoryRoutes } from '../conversation-memory/routes.js';
-import { registerModelConfigurationRoutes } from '../model-configuration/routes.js';
+import { registerModelBootstrapRoutes } from '../model-configuration/bootstrap-routes.js';
 import { registerPermissionAutoAcceptRoutes } from '../permission-auto-accept/runtime.js';
 import { registerMessageQueueRoutes } from '../message-queue/runtime.js';
 import { registerWorkflowRoutes } from '../workflows/routes.js';
@@ -216,8 +216,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       messageSearchRuntime,
       conversationMemoryRuntime,
       knowledgeLibraryRuntime,
-      modelConfigurationRuntime,
-      modelBootstrapRuntime,
+      accountKey,
       managedAccountKey,
       isRequestOriginAllowed,
       resolvePlatformIdentity,
@@ -825,9 +824,10 @@ export const createFeatureRoutesRuntime = (dependencies) => {
     registerMessageSearchRoutes(app, { messageSearchRuntime });
     registerKnowledgeLibraryRoutes(app, { runtime: knowledgeLibraryRuntime });
     registerConversationMemoryRoutes(app, { runtime: conversationMemoryRuntime });
-    registerModelConfigurationRoutes(app, {
-      runtime: modelConfigurationRuntime, bootstrapRuntime: modelBootstrapRuntime, managedAccountKey,
+    registerModelBootstrapRoutes(app, {
+      accountKey, managedAccountKey,
       resolveIdentity: resolvePlatformIdentity, resolveOwner: resolveAuthContext, isRequestOriginAllowed,
+      onAccountKeyUpdated: () => knowledgeLibraryRuntime?.notifyStatusChanged?.(),
     });
     registerSessionTodosRoutes(app, { sessionTodosRuntime });
     registerSessionWarmingRoutes(app, {

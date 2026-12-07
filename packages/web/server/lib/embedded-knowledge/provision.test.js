@@ -143,6 +143,12 @@ describe('provisioning', () => {
     expect(parserCall.body.config.chunking_config.parser_engine_rules).toEqual([
       { file_types: expect.arrayContaining(['pdf', 'docx', 'pptx']), engine: 'anydoc' },
     ]);
+    expect(parserCall.body.config.indexing_strategy).toEqual({
+      vector_enabled: true,
+      keyword_enabled: true,
+      wiki_enabled: true,
+      graph_enabled: false,
+    });
   });
 
   it('inherits the local installation models, parser plugins and chunking', async () => {
@@ -165,6 +171,8 @@ describe('provisioning', () => {
       { file_types: expect.arrayContaining(['docx', 'pptx']), engine: 'anydoc' },
     ]);
     expect(kbCall.body.config.image_processing_config.model_id).toBe('m-vlm');
+    expect(kbCall.body.config.indexing_strategy).toMatchObject({ wiki_enabled: true, graph_enabled: false });
+    expect(kbCall.body.config.wiki_config).toEqual({ synthesis_model_id: 'm-vlm' });
   });
 
   it('prefers a real DeepSeek key for the generation/vision model', async () => {
@@ -180,10 +188,12 @@ describe('provisioning', () => {
       base_url: 'https://api.deepseek.com/v1',
       api_key: 'sk-deepseek',
       provider: 'deepseek',
+      extra_config: { thinking_control: 'none' },
     });
 
     const kbCall = calls.find((call) => call.url === '/api/v1/knowledge-bases/kb-1' && call.method === 'PUT');
     expect(kbCall.body.vlm_config.model_id).toBe('m-vlm');
+    expect(kbCall.body.config.wiki_config).toEqual({ synthesis_model_id: 'm-vlm' });
   });
 
   it('uses the returned token, not the display api_key', async () => {
