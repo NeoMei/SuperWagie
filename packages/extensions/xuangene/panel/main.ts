@@ -681,8 +681,12 @@ const noteRow = (view: StatusView, kind: PanelKind): HTMLElement | null => {
     // A stopped daemon accepts nothing; that is the answer to "why is nothing happening".
     if (kind === 'stopped') notes.push({ text: t('card.stoppedHint'), tone: 'warn' });
     // A failed job leaves the card looking untouched once its toast is gone.
+    // A mapped code already says what happened; repeating the CLI's own
+    // message would state the same failure twice.
     if (view.lastError) {
-      notes.push({ text: `${errorCopy(view.lastError.code)} ${view.lastError.message}`.trim(), tone: 'error' });
+      const copy = errorCopy(view.lastError.code);
+      const detail = errorKey(view.lastError.code) ? '' : view.lastError.message;
+      notes.push({ text: `${copy} ${detail}`.trim(), tone: 'error' });
     }
   }
   if (notes.length === 0) return null;

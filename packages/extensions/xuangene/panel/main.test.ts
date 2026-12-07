@@ -798,6 +798,19 @@ describe('服务卡', () => {
     expect(error.textContent).toContain('network unreachable');
   });
 
+  test('有专门文案的错误码只显示那一句，不再拼内部 message', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...runningStatus, lastError: { code: 'daemon-error', message: 'daemon 命令失败' } },
+    });
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+
+    const error = mustFind<HTMLElement>(card, '.error');
+    expect(error.textContent).toContain('璇玑 daemon 命令执行失败');
+    expect(error.textContent).not.toContain('daemon 命令失败');
+  });
+
   test('「日志」交给宿主窗口，面板里没有内联日志', async () => {
     const panel = await mountPanel({ state: 'ready', projects: [], status: runningStatus });
     expect(panel.document.querySelectorAll('pre')).toHaveLength(0);
