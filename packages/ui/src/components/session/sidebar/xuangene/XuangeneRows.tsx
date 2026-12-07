@@ -97,7 +97,10 @@ export const XuangeneTaskRow: React.FC<{
   onOpenPanel: () => void;
 }> = ({ task, running, completed, clickable, claimable, onClaim, onOpen, onOpenFolder, onDelete, onOpenPanel }) => {
   const { t } = useI18n();
-  const meta = xuangeneTaskMeta(task, running ? 'running' : completed ? 'completed' : 'pending', t);
+  const groupId = running ? 'running' : completed ? 'completed' : 'pending';
+  const meta = xuangeneTaskMeta(task, groupId, t);
+  const menuEntries = xuangeneTaskMenuEntries(task, groupId);
+  const deleteEntry = menuEntries.find((entry) => entry.id === 'delete');
   const content = <>
     <span className={cn('min-w-0 truncate text-[13px]', clickable ? 'text-foreground' : 'text-muted-foreground')}>{task.title}</span>
     {meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null}
@@ -120,7 +123,8 @@ export const XuangeneTaskRow: React.FC<{
     <ContextMenu>
       <ContextMenuTrigger render={trigger}>{content}</ContextMenuTrigger>
       <ContextMenuContent>
-      {xuangeneTaskMenuEntries(task, running ? 'running' : completed ? 'completed' : 'pending').map((entry) => {
+      {menuEntries.map((entry) => {
+        if (entry.id === 'delete') return null;
         if (entry.id === 'open') {
           return <ContextMenuItem key={entry.id} disabled={entry.disabled} onClick={onOpen}>
             {t('sessions.sidebar.xuangene.taskMenu.openSession')}
@@ -143,19 +147,18 @@ export const XuangeneTaskRow: React.FC<{
             {t('sessions.sidebar.xuangene.taskMenu.copyTaskId')}
           </ContextMenuItem>;
         }
-        return onDelete ? (
-          <React.Fragment key={entry.id}>
-            <ContextMenuSeparator />
-            <ContextMenuItem className="text-destructive focus:text-destructive" onClick={onDelete}>
-              {t('sessions.sidebar.xuangene.taskMenu.delete')}
-            </ContextMenuItem>
-          </React.Fragment>
-        ) : null;
+        return null;
       })}
       <ContextMenuSeparator />
       <ContextMenuItem onClick={onOpenPanel}>
         {t('sessions.sidebar.xuangene.taskMenu.openPanel')}
       </ContextMenuItem>
+      {deleteEntry && onDelete ? <>
+        <ContextMenuSeparator />
+        <ContextMenuItem className="text-destructive focus:text-destructive" onClick={onDelete}>
+          {t('sessions.sidebar.xuangene.taskMenu.delete')}
+        </ContextMenuItem>
+      </> : null}
     </ContextMenuContent>
     </ContextMenu>
     {claimable && onClaim ? <button
