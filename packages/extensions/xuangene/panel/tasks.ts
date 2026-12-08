@@ -1,7 +1,7 @@
 // Panel task view. The service payload is untrusted and may lag the panel, so
 // every field degrades instead of throwing. The four running markers are local
 // pipeline states, not the server's `status`.
-import { jsonNumber, jsonRow, jsonText, type JsonValue } from '../shared/json.ts';
+import { jsonNumber, jsonRow, jsonText, type JsonRow, type JsonValue } from '../shared/json.ts';
 import type { TaskFailure } from './failures.ts';
 import { t, type MessageKey } from './i18n.ts';
 

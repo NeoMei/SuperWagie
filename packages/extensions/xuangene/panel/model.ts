@@ -41,6 +41,8 @@ export type StatusView = {
   probing: boolean;
   /** Last terminal job failure, so a failed first install stays visible. */
   lastError: { code: string; message: string } | null;
+  /** Why the installer script probe failed (`HTTP 500`, a DNS message, …). */
+  installReason: string | null;
 };
 
 export type PanelKind = 'not-installed' | 'running' | 'stopped' | 'unresponsive' | 'error';
@@ -85,6 +87,7 @@ export const normalizeStatus = (raw: JsonValue | undefined): StatusView => {
     lastError: lastError
       ? { code: jsonText(lastError.code) ?? '', message: jsonText(lastError.message) ?? '' }
       : null,
+    installReason: jsonText(value.installReason),
   };
 };
 
@@ -133,10 +136,18 @@ export const normalizeCheck = (raw: JsonValue | undefined): UpdateView => {
 };
 
 export type JobView = {
-  state: 'running' | 'done' | 'failed' | 'unknown';
+  id: string | null;
+  kind: 'install' | 'update' | 'setup' | null;
+  state: 'running' | 'done' | 'failed' | 'cancelled' | 'unknown';
   phase: string;
-  bytes: number;
-  total: number | null;
+  loginUrl: string | null;
+  account: string | null;
+  /** One line of live output from the running step. */
+  marker: string | null;
+  /** Raw output tail, shown on the failure screen. */
+  tail: string[];
+  /** A machine note for a second fact the result cannot carry. */
+  note: string | null;
   errorCode: string | null;
   errorMessage: string | null;
   /** A machine note for a second fact the error code cannot carry. */
@@ -148,17 +159,29 @@ export const jobOutcome = (status: StatusView | null): 'done' | 'done-stopped' =
   status && status.ok && status.binary && !status.running.running ? 'done-stopped' : 'done'
 );
 
+const textList = (value: JsonValue | undefined): string[] => (
+  Array.isArray(value) ? value.flatMap((item) => jsonText(item) ?? []) : []
+);
+
 export const normalizeJob = (raw: JsonValue | undefined): JobView => {
   const value = jsonRow(raw) ?? {};
   const error = jsonRow(value.error) ?? {};
-  const state = value.state === 'running' || value.state === 'done' || value.state === 'failed' ? value.state : 'unknown';
+  const state = value.state === 'running' || value.state === 'done' || value.state === 'failed' || value.state === 'cancelled'
+    ? value.state
+    : 'unknown';
+  const kind = value.kind === 'install' || value.kind === 'update' || value.kind === 'setup' ? value.kind : null;
   // A 404 job (service restarted mid-job) puts the code at the top level, not in
   // `error`; without this the panel showed the generic "status unknown" copy.
   return {
+    id: jsonText(value.id),
+    kind,
     state,
-    phase: jsonText(value.phase) ?? 'download',
-    bytes: jsonNumber(value.bytes) ?? 0,
-    total: jsonNumber(value.total),
+    phase: jsonText(value.phase) ?? 'script',
+    loginUrl: jsonText(value.loginUrl),
+    account: jsonText(value.account),
+    marker: jsonText(value.marker),
+    tail: textList(value.tail),
+    note: jsonText(value.note),
     errorCode: jsonText(error.code) ?? (state === 'unknown' ? jsonText(value.code) : null),
     errorMessage: jsonText(error.message),
     errorNote: jsonText(error.note),

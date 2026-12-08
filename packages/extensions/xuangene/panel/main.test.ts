@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
 import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, GuestTaskDetail, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
+import { jsonRow, type JsonRow } from '../shared/json.ts';
 import type { RoleItem } from './tasks.ts';
 
 const T5 = 'D:\\cq\\work\\code\\testCode\\t5';
@@ -31,7 +32,10 @@ const pendingTask = (directory: string | null) => ({
   createdAt: '2026-12-02T00:00:00Z',
 });
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
+/** Only the show-payload fields a handoff case needs to override. */
+type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
+
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -56,10 +60,12 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
 
   let state: GuestLoadState = options.state;
   let projects: GuestProject[] = options.projects;
+  let jobPayload: JsonRow | null = jsonRow(options.job) ?? null;
   let subscription = '';
   const started: StartSessionRequest[] = [];
   const details: GuestTaskDetail[] = [];
   const requests: string[] = [];
+  const posts: string[] = [];
   const opened: string[] = [];
   let logOpens = 0;
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
@@ -119,10 +125,20 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       if (message.type === 'service-request') {
         const path = message.payload.path;
         requests.push(path);
+        const isPost = message.payload.method === 'POST';
+        if (isPost) posts.push(path);
+        if (isPost && (path === '/install' || path === '/reinstall' || path === '/setup' || path === '/update')) {
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, jobId: 'job_new' }) });
+          return;
+        }
+        if (isPost && path.endsWith('/cancel')) {
+          reply(message, { status: 200, body: JSON.stringify({ ok: true }) });
+          return;
+        }
         if (path === '/status') {
           reply(message, { status: 200, body: JSON.stringify(options.status ?? { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }) });
         } else if (path.startsWith('/job/')) {
-          reply(message, { status: 200, body: JSON.stringify(options.job ?? { ok: true, state: 'running', phase: 'download' }) });
+          reply(message, { status: 200, body: JSON.stringify(jobPayload ?? { ok: true, state: 'running', phase: 'script' }) });
         } else if (path === '/tasks') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
             daemon: { status: options.daemonStatus ?? 'online', name: options.daemonName ?? null },
@@ -133,6 +149,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         } else if (path.startsWith('/task/show')) {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
             taskId: 'tsk_pending', issueTitle: '目录测试', directory: null, project: { title: 'T5' }, context: { text: options.context ?? '任务正文' },
+            ...options.showTask,
           } }) });
         } else if (path === '/task/claim') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: { issueId: 'iss_model' } }) });
@@ -178,8 +195,10 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     started,
     details,
     requests,
+    posts,
     opened,
     get logOpens() { return logOpens; },
+    setJob: (next: JsonRow) => { jobPayload = next; },
     openTask: (taskId: string, directory: string | null) => send({
       channel: 'openchamber.sdk', v: 1, type: 'open-task', payload: { taskId, directory },
     }),
@@ -318,12 +337,12 @@ describe('handoff directory picker', () => {
     expect(panel.started[0]).not.toHaveProperty('model');
   });
 
-  test('详情区在宿主支持时给「展开」，把标题和正文原样交给宿主', async () => {
+  test('详情区在宿主支持时给「展开任务描述」，把标题和正文原样交给宿主', async () => {
     const panel = await mountPanel({ state: 'ready', projects: [], features: { taskDetail: true } });
     takeButton(panel.document).click();
     for (let index = 0; index < 8; index++) await tick();
     const expand = [...panel.document.querySelectorAll<HTMLButtonElement>('.dlg button')]
-      .find((button) => button.textContent === '展开');
+      .find((button) => button.textContent === '展开任务描述');
     if (!expand) throw new Error('Missing expand button');
     expand.click();
     for (let index = 0; index < 6; index++) await tick();
@@ -340,7 +359,7 @@ describe('handoff directory picker', () => {
     takeButton(panel.document).click();
     for (let index = 0; index < 8; index++) await tick();
     const expand = [...panel.document.querySelectorAll<HTMLButtonElement>('.dlg button')]
-      .find((button) => button.textContent === '展开');
+      .find((button) => button.textContent === '展开任务描述');
     if (!expand) throw new Error('Missing expand button');
     expand.click();
     for (let index = 0; index < 6; index++) await tick();
@@ -348,11 +367,11 @@ describe('handoff directory picker', () => {
     expect(panel.details[0].body).toHaveLength(40_000);
   });
 
-  test('旧宿主没有能力位时不渲染「展开」', async () => {
+  test('旧宿主没有能力位时不渲染「展开任务描述」', async () => {
     const panel = await mountPanel({ state: 'ready', projects: [] });
     takeButton(panel.document).click();
     for (let index = 0; index < 8; index++) await tick();
-    expect([...panel.document.querySelectorAll('.dlg button')].map((button) => button.textContent)).not.toContain('展开');
+    expect([...panel.document.querySelectorAll('.dlg button')].map((button) => button.textContent)).not.toContain('展开任务描述');
   });
 
   test('完成过的任务目录进入候选，即使它不在项目列表里；英文界面同步', async () => {
@@ -420,7 +439,7 @@ describe('handoff directory picker', () => {
     await completeHandoff(panel);
 
     expect(panel.started).toHaveLength(0);
-    expect(panel.requests).not.toContain('/task/claim');
+    expect(panel.posts).not.toContain('/task/claim');
     expect(panel.document.querySelector('.dlg .error')?.textContent).toContain('不存在');
   });
 
@@ -567,6 +586,55 @@ const workflowRole = (overrides: Partial<RoleItem> = {}): RoleItem => ({
   ...overrides,
 });
 
+describe('接手弹窗的工作流名称', () => {
+  test('项目和工作流各占一行带标签，项目值加粗、hover 有全名', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      showTask: { project: { title: 'T5' }, workflowName: '人机协同测试1202' },
+    });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 8; index++) await tick();
+
+    const summary = mustFind<HTMLElement>(panel.document, '.dlg .sum');
+    expect(summary.textContent).toContain('项目：');
+    expect(summary.textContent).toContain('工作流：');
+    const bold = mustFind<HTMLElement>(summary, 'b');
+    expect(bold.textContent).toBe('T5');
+    const projectLine = bold.parentElement;
+    expect(projectLine?.title).toBe('T5');
+    const workflow = mustFind<HTMLElement>(summary, '.v');
+    expect(workflow.textContent).toBe('人机协同测试1202');
+    expect(workflow.parentElement?.title).toBe('人机协同测试1202');
+  });
+
+  test('没有项目时只剩工作流那行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      showTask: { project: null, workflowName: '人机协同测试1202' },
+    });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 8; index++) await tick();
+
+    const summary = mustFind<HTMLElement>(panel.document, '.dlg .sum');
+    expect(summary.querySelector('b')).toBeNull();
+    expect(summary.textContent).not.toContain('项目：');
+    expect(summary.textContent).toContain('工作流：');
+  });
+
+  test('项目和工作流都没有时两行都不出现', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      showTask: { project: null, workflowName: null },
+    });
+    takeButton(panel.document).click();
+    for (let index = 0; index < 8; index++) await tick();
+
+    const summary = mustFind<HTMLElement>(panel.document, '.dlg .sum');
+    expect(summary.textContent).not.toContain('项目：');
+    expect(summary.textContent).not.toContain('工作流：');
+  });
+});
+
 describe('关联工作流卡片', () => {
   test('有待办任务时卡片仍渲染，排在待办之前', async () => {
     const panel = await mountPanel({ state: 'ready', projects: [], roles: [workflowRole()] });
@@ -659,7 +727,7 @@ describe('服务卡', () => {
   test('五种状态各只有一张卡，版本与自启在卡里，任务区在卡之后', async () => {
     const cases = [
       { status: runningStatus, word: '运行中', version: true, toggle: true, actions: ['重启', '停止', '日志'] },
-      { status: stoppedStatus, word: '已停止', version: true, toggle: true, actions: ['启动', '日志'] },
+      { status: stoppedStatus, word: '已停止', version: true, toggle: true, actions: ['启动', '重新登录…', '日志'] },
       { status: notInstalledStatus, word: '未安装', version: false, toggle: false, actions: ['一键安装'] },
       { status: { ok: false, code: 'daemon-timeout' }, word: '无响应', version: false, toggle: false, actions: ['重启', '日志'] },
       { status: { ok: false, code: 'status-failed' }, word: '出错', version: false, toggle: false, actions: ['重试', '重启', '日志'] },
@@ -750,26 +818,39 @@ describe('服务卡', () => {
     expect(card.querySelector('.hint')).toBeNull();
   });
 
-  test('安装进行中不出现行内按钮，进度落在第三行', async () => {
+  test('安装进行中打开向导；关掉后卡片显示安装中，点卡片回到向导', async () => {
     const panel = await mountPanel({
       state: 'ready',
       projects: [],
-      status: { ...notInstalledStatus, busy: { id: 'job_1', state: 'running' } },
-      job: { ok: true, state: 'running', phase: 'download', bytes: 1024, total: 2048 },
+      status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'script' } },
+      job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'script', marker: 'Downloading xuangene-cli.zip' },
     });
-    const card = mustFind<HTMLElement>(panel.document, '.svc');
+    const document = panel.document;
 
+    // A running job found in /status.busy reattaches to its screen.
+    expect(mustFind<HTMLElement>(document, '[data-role="install-wizard"]').textContent).toContain('安装璇玑 CLI');
+    expect(document.body.textContent).toContain('Downloading xuangene-cli.zip');
+
+    document.dispatchEvent(new panel.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    for (let index = 0; index < 8; index++) await tick();
+    expect(document.querySelector('[data-role="install-wizard"]')).toBeNull();
+
+    const card = mustFind<HTMLElement>(document, '.svc');
     expect(card.textContent).toContain('安装中');
     expect(card.querySelectorAll('button')).toHaveLength(0);
     expect(card.querySelector('.divider')).toBeNull();
     expect(card.querySelector('.progress')).not.toBeNull();
+
+    card.click();
+    for (let index = 0; index < 4; index++) await tick();
+    expect(document.querySelector('[data-role="install-wizard"]')).not.toBeNull();
   });
 
   test('更新进行中：状态变「升级中」，隐藏行内按钮，只留带语义的进度', async () => {
     const panel = await mountPanel({
       state: 'ready',
       projects: [],
-      status: { ...runningStatus, busy: { id: 'job_2', state: 'running' } },
+      status: { ...runningStatus, busy: { id: 'job_2', kind: 'update', state: 'running', phase: 'update' } },
       job: { ok: true, state: 'running', phase: 'update' },
     });
     const card = mustFind<HTMLElement>(panel.document, '.svc');
@@ -811,6 +892,40 @@ describe('服务卡', () => {
     expect(error.textContent).not.toContain('daemon 命令失败');
   });
 
+  test('未安装且渠道可用时说明一键安装会做什么；探测失败时这句不出现', async () => {
+    const ready = await mountPanel({
+      state: 'ready', projects: [],
+      status: { ...notInstalledStatus, installAvailable: true },
+    });
+    expect(mustFind<HTMLElement>(ready.document, '.svc').textContent)
+      .toContain('自动完成下载、登录和守护进程启动');
+
+    const failed = await mountPanel({
+      state: 'ready', projects: [],
+      status: { ...notInstalledStatus, installAvailable: false, installReason: 'HTTP 500' },
+    });
+    const card = mustFind<HTMLElement>(failed.document, '.svc');
+    expect(card.textContent).not.toContain('自动完成下载、登录和守护进程启动');
+    expect(card.textContent).toContain('连不上发布渠道（HTTP 500）');
+  });
+
+  test('发布渠道探测失败时给人话原因，HTTP 状态与网络错分开', async () => {
+    const cases = [
+      { reason: 'HTTP 500', copy: '连不上发布渠道（HTTP 500）' },
+      { reason: 'getaddrinfo ENOTFOUND', copy: '连不上发布渠道：getaddrinfo ENOTFOUND' },
+    ];
+    for (const item of cases) {
+      const panel = await mountPanel({
+        state: 'ready', projects: [],
+        status: { ...notInstalledStatus, installAvailable: false, installReason: item.reason },
+      });
+      const card = mustFind<HTMLElement>(panel.document, '.svc');
+      expect(card.textContent).toContain(item.copy);
+      const install = [...card.querySelectorAll('button')].find((button) => button.textContent === '一键安装');
+      expect(install?.disabled).toBe(true);
+    }
+  });
+
   test('「日志」交给宿主窗口，面板里没有内联日志', async () => {
     const panel = await mountPanel({ state: 'ready', projects: [], status: runningStatus });
     expect(panel.document.querySelectorAll('pre')).toHaveLength(0);
@@ -822,5 +937,183 @@ describe('服务卡', () => {
 
     expect(panel.logOpens).toBe(1);
     expect(panel.requests).not.toContain('/logs');
+  });
+});
+
+const settle = async (rounds = 10): Promise<void> => {
+  for (let index = 0; index < rounds; index++) await tick();
+};
+const wizardOf = (document: Document): HTMLElement => mustFind<HTMLElement>(document, '[data-role="install-wizard"]');
+const clickButton = (root: ParentNode, text: string): void => {
+  const found = [...root.querySelectorAll('button')].find((button) => button.textContent === text);
+  if (!found) throw new Error(`Missing button: ${text}`);
+  found.click();
+};
+/** One job poll interval (1.5s) plus the microtasks its reply needs. */
+const nextPoll = async (): Promise<void> => {
+  await new Promise((resolve) => setTimeout(resolve, 1700));
+  await settle();
+};
+
+describe('安装向导', () => {
+  test('三步推进到完成屏，完成屏带账号', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true },
+      job: { ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'script', marker: 'Downloading xuangene-cli.zip' },
+    });
+    const document = panel.document;
+
+    clickButton(document, '一键安装');
+    await settle();
+    expect(panel.posts).toContain('/install');
+    expect(wizardOf(document).textContent).toContain('安装璇玑 CLI');
+    // The marker rides under the step that is running.
+    expect(wizardOf(document).textContent).toContain('Downloading xuangene-cli.zip');
+
+    panel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'login', loginUrl: 'https://app/login?cli_callback=x' });
+    await nextPoll();
+    expect(wizardOf(document).textContent).toContain('已在浏览器中打开，请完成登录');
+    expect(wizardOf(document).textContent).toContain('重新打开登录页');
+
+    panel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'daemon' });
+    await nextPoll();
+    expect(wizardOf(document).textContent).toContain('启动守护进程');
+
+    panel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'done', phase: 'done', account: '崔强 (cq@example.com)' });
+    await nextPoll();
+    const done = wizardOf(document).textContent ?? '';
+    expect((done.match(/✓/g) ?? []).length).toBe(3);
+    expect(done).toContain('崔强 (cq@example.com)');
+  }, 20_000);
+
+  test('workspace 阶段换成创建页文案', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'workspace' } },
+      job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'workspace', loginUrl: 'https://app/workspaces/new' },
+    });
+    const text = wizardOf(panel.document).textContent ?? '';
+    expect(text).toContain('账号下还没有工作区');
+    expect(text).toContain('重新打开登录页');
+    expect(text).toContain('5 分钟内有效');
+  });
+
+  test('登录链接为空时不出现「重新打开登录页」', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'login' } },
+      job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'login', loginUrl: null },
+    });
+    const text = wizardOf(panel.document).textContent ?? '';
+    expect(text).toContain('已在浏览器中打开');
+    expect(text).not.toContain('重新打开登录页');
+  });
+
+  test('脚本阶段失败重试走 /reinstall，登录阶段失败走 /setup', async () => {
+    const cases = [
+      { phase: 'script', expected: '/reinstall', copy: '安装脚本没有跑完' },
+      { phase: 'login', expected: '/setup', copy: '登录没有完成' },
+    ];
+    for (const item of cases) {
+      const panel = await mountPanel({
+        state: 'ready',
+        projects: [],
+        status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: item.phase } },
+        job: { ok: true, id: 'job_1', kind: 'install', state: 'failed', phase: item.phase, error: { code: item.phase === 'script' ? 'installer-script-failed' : 'setup-failed', message: 'x' }, tail: ['boom'] },
+      });
+      const text = wizardOf(panel.document).textContent ?? '';
+      expect(text).toContain(item.copy);
+      expect(text).toContain('查看安装输出');
+
+      clickButton(wizardOf(panel.document), '重试');
+      await settle();
+      expect(panel.posts).toContain(item.expected);
+    }
+  });
+
+  test('取消后显示「已取消安装」，不谎报失败', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'login' } },
+      job: { ok: true, id: 'job_1', kind: 'install', state: 'cancelled', phase: 'login' },
+    });
+    const text = wizardOf(panel.document).textContent ?? '';
+    expect(text).toContain('已取消安装');
+    expect(text).not.toContain('安装失败');
+  });
+
+  test('daemon-busy 的完成屏说明要重启守护进程', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'done' } },
+      job: { ok: true, id: 'job_1', kind: 'install', state: 'done', phase: 'done', account: 'A (a@b)', note: 'daemon-busy' },
+    });
+    const text = wizardOf(panel.document).textContent ?? '';
+    expect(text).toContain('A (a@b)');
+    expect(text).toContain('配置已保存，任务结束后需重启守护进程才会生效');
+  });
+
+  test('作业级 install-failed 的失败屏显示原始 message，不只给 code', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'script' } },
+      job: {
+        ok: true, id: 'job_1', kind: 'install', state: 'failed', phase: 'script',
+        error: { code: 'install-failed', message: "EPERM: operation not permitted, uv_spawn 'powershell.exe'" },
+      },
+    });
+    const text = wizardOf(panel.document).textContent ?? '';
+    expect(text).toContain('EPERM');
+    expect(text).not.toContain('璇玑返回错误：install-failed');
+  });
+
+  test('登录完成后的取消要二次确认，确认时只调 /job/<id>/cancel', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'login' } },
+      job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'login', account: 'A (a@b)' },
+    });
+    const document = panel.document;
+
+    clickButton(wizardOf(document), '取消');
+    await settle();
+    expect(wizardOf(document).textContent).toContain('登录已完成，取消不会撤销登录');
+    expect(panel.posts).not.toContain('/job/job_1/cancel');
+
+    clickButton(wizardOf(document), '确认取消');
+    await settle();
+    expect(panel.posts).toContain('/job/job_1/cancel');
+  });
+
+  test('daemon 阶段没有取消按钮，只有关闭', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'daemon' } },
+      job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'daemon' },
+    });
+    const labels = [...wizardOf(panel.document).querySelectorAll('button')].map((button) => button.textContent);
+    expect(labels).toContain('关闭');
+    expect(labels).not.toContain('取消');
+  });
+
+  test('已安装但未运行：卡片给「启动」和「重新登录…」，点后者走 POST /setup', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], status: stoppedStatus });
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+    expect(card.textContent).toContain('启动');
+    expect(card.textContent).toContain('重新登录…');
+
+    clickButton(card, '重新登录…');
+    await settle();
+    expect(panel.posts).toContain('/setup');
+    expect(panel.document.querySelector('[data-role="install-wizard"]')).not.toBeNull();
   });
 });

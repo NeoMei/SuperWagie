@@ -155,6 +155,9 @@ const CLI_ENV_ALLOW = [
   'PATH', 'PATHEXT', 'COMSPEC', 'SystemRoot', 'SYSTEMROOT', 'WINDIR',
   'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME',
   'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'USERNAME', 'USER',
+  // setup reaches the server for /config, the PAT and the daemon preflight;
+  // a corporate proxy is part of the environment, not of XUANGENE_* state.
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
 ];
 
 const readEnv = (source: NodeJS.ProcessEnv, key: string): string | undefined => {

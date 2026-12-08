@@ -19,7 +19,6 @@ export const isJsonNumber = (value: JsonValue | undefined): value is number => (
 export const jsonRow = (value: JsonValue | undefined): JsonRow | null => (isJsonRow(value) ? value : null);
 export const jsonText = (value: JsonValue | undefined): string | null => (isJsonText(value) ? value : null);
 export const jsonNumber = (value: JsonValue | undefined): number | null => (isJsonNumber(value) ? value : null);
-export const jsonArray = (value: JsonValue | undefined): JsonValue[] | null => (Array.isArray(value) ? value : null);
 
 export const parseJson = (text: string): JsonValue | null => {
   try {

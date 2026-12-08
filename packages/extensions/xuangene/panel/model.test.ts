@@ -100,21 +100,39 @@ describe('normalizeCheck', () => {
 });
 
 describe('normalizeJob', () => {
-  test('下载进度', () => {
-    expect(normalizeJob({ state: 'running', phase: 'download', bytes: 1024, total: 2048 }))
-      .toEqual({ state: 'running', phase: 'download', bytes: 1024, total: 2048, errorCode: null, errorMessage: null, errorNote: null });
+  test('安装作业的可显示字段，tail 只留字符串', () => {
+    const job = normalizeJob({
+      id: 'job_1', kind: 'install', state: 'running', phase: 'login',
+      loginUrl: 'https://app/login?cli_callback=x', marker: 'Waiting for authentication...',
+      tail: ['a\n', 3, 'b'],
+    });
+    expect(job).toEqual({
+      id: 'job_1', kind: 'install', state: 'running', phase: 'login',
+      loginUrl: 'https://app/login?cli_callback=x', account: null,
+      marker: 'Waiting for authentication...', tail: ['a\n', 'b'], note: null,
+      errorCode: null, errorMessage: null, errorNote: null,
+    });
   });
 
   test('失败带 code、文案与 note', () => {
-    const job = normalizeJob({ state: 'failed', phase: 'verify', error: { code: 'checksum-mismatch', message: 'x', note: 'daemon-recovery-failed' } });
+    const job = normalizeJob({ state: 'failed', phase: 'setup', error: { code: 'setup-failed', message: 'x', note: 'daemon-recovery-failed' } });
     expect(job.state).toBe('failed');
-    expect(job.errorCode).toBe('checksum-mismatch');
+    expect(job.errorCode).toBe('setup-failed');
     expect(job.errorMessage).toBe('x');
     expect(job.errorNote).toBe('daemon-recovery-failed');
   });
 
+  test('取消状态，未知 kind 降级为 null', () => {
+    const job = normalizeJob({ state: 'cancelled', kind: 'weird' });
+    expect(job.state).toBe('cancelled');
+    expect(job.kind).toBe(null);
+  });
+
   test('缺键宽容', () => {
-    expect(normalizeJob(null)).toEqual({ state: 'unknown', phase: 'download', bytes: 0, total: null, errorCode: null, errorMessage: null, errorNote: null });
+    expect(normalizeJob(null)).toEqual({
+      id: null, kind: null, state: 'unknown', phase: 'script', loginUrl: null, account: null,
+      marker: null, tail: [], note: null, errorCode: null, errorMessage: null, errorNote: null,
+    });
   });
 
   test('job 404：顶层 code 必须读出来，否则面板只剩「状态未知」', () => {
