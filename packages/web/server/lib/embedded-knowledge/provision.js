@@ -277,7 +277,7 @@ export async function provisionKnowledgeBackend({
           api_key: dashscopeKey,
           provider: 'aliyun',
           supports_vision: true,
-          extra_config: { thinking_control: 'none' },
+          extra_config: { thinking_control: 'enable_thinking' },
         },
       })
     : local.vision

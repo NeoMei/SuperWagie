@@ -85,6 +85,13 @@ export function knowledgeModelParameters(purpose, binding, existing = {}) {
       // emits only standard Chat Completions fields accepted by the gateway.
       parameters.provider = 'generic';
       parameters.extra_config = { ...(existingExtra ?? {}), thinking_control: 'none' };
+    } else if (binding.protocol === 'aliyun') {
+      // DashScope reasoning-capable models (e.g. deepseek-v4.1-flash) default
+      // to thinking=on unless `enable_thinking: false` is sent. Never inherit
+      // a stale `thinking_control: 'none'` from an earlier account-gateway
+      // binding, which would suppress `enable_thinking: false` and exhaust
+      // completion tokens on reasoning traces during Wiki synthesis.
+      parameters.extra_config = { ...(existingExtra ?? {}), thinking_control: 'enable_thinking' };
     } else if (existingExtra?.thinking_control === 'off') {
       // WeKnora maps unknown legacy `thinking_control` values (like `'off'`)
       // to `chat_template_kwargs`; `'none'` is the canonical no-thinking value.
