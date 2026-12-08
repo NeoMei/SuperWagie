@@ -1,7 +1,13 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.7.166 · 2026年12月8日</p>
+    <p class="lead">当前正式版本 2.7.168 · 2026年12月8日</p>
+    <h2>2.7.168 · AgentWiki 运行环境隔离、内置引擎优先与虾说统一身份登录</h2>
+    <ul>
+      <li>桌面端私有运行环境自动注入并保留指向真实用户目录的 <code>AGENTWIKI_HOME</code>，避免连接 AgentWiki 时与系统已有工具配置争抢用户目录而频繁报错；同时将随包内置命令行引擎目录置于 <code>PATH</code> 最前，确保版本探测与调用优先命中内置版本。</li>
+      <li>新增虾说（ClawMessenger）统一身份断言登录，优先复用犇马当前登录账号完成免密认证；同步修复桌面端默认本地端口（<code>57123</code>）与带 UTF-8 BOM 的 <code>settings.json</code> 解析，并在 Web 端保留原有密钥票据登录兜底。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.168">查看 2.7.168 的完整发布信息</a></p>
     <h2>2.7.166 · 资料库 Wiki 与图谱修复、璇玑一键安装与协作优化</h2>
     <ul>
       <li>升级内置资料库内核（<code>4adf157</code>），修复 SQLite 下 Wiki 来源引用查询误用 PostgreSQL 语法导致报错及 Wiki / 知识图谱无法生成的问题，并收敛轻量步骤的 <code>max_tokens</code> 输出上限。</li>

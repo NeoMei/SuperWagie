@@ -1,7 +1,13 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.166 · 8 December 2026</p>
+    <p class="lead">Current stable release 2.7.168 · 8 December 2026</p>
+    <h2>2.7.168 · AgentWiki home isolation, bundled engine precedence &amp; ClawMessenger unified identity login</h2>
+    <ul>
+      <li>Injected and preserved <code>AGENTWIKI_HOME</code> pointing at the real user profile inside SuperWagie Desktop's isolated runtime so connecting to AgentWiki no longer conflicts with external system setups, and prepended the bundled desktop CLI directory to <code>PATH</code> so runtime discovery consistently prefers the bundled binary.</li>
+      <li>Added ClawMessenger unified identity assertion login backed by the signed-in SuperWagie account, fixed desktop default local port resolution (<code>57123</code>) and UTF-8 BOM handling when reading <code>settings.json</code>, and retained the legacy ticket login fallback in web mode.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.168">View the full 2.7.168 release information</a></p>
     <h2>2.7.166 · Knowledge Library Wiki &amp; Graph fixes, Xuangene one-click install &amp; collaboration polish</h2>
     <ul>
       <li>Updated the bundled Knowledge Library engine (<code>4adf157</code>) to use SQLite-compatible <code>json_each</code> queries for Wiki source references instead of PostgreSQL <code>@&gt; ?::jsonb</code> syntax and capped <code>max_tokens</code> on lightweight Wiki synthesis calls.</li>
