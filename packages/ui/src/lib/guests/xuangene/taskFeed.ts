@@ -43,9 +43,12 @@ type FeedDeps = {
   sessionActivity: (sessionId: string) => 'unknown' | 'idle' | 'active';
 };
 
-const VISIBLE_INTERVAL_MS = 30_000;
-// A platform-stopped round must stop within 5 seconds. Only a session-carrying
-// open task justifies this rate; without one the list is just being watched.
+// Two independent 5s readers (sidebar + workspace panel) still drift by up to
+// one interval; that is the floor without push. Each read spawns the CLI
+// (~105ms), so this rate is the cost of arrivals showing up promptly.
+const VISIBLE_INTERVAL_MS = 5_000;
+// Differs from VISIBLE only while hidden: an open session keeps the 5-second
+// rate, and anything else falls back to the 60-second hidden read.
 const OPEN_WORK_INTERVAL_MS = 5_000;
 // A hidden tab keeps polling: the arrival card and the OS notification are fed
 // from here, so stopping while hidden would lose every arrival. This is the
@@ -54,7 +57,7 @@ const HIDDEN_INTERVAL_MS = 60_000;
 // On cold start the extension's host service starts lazily via its always-on
 // background frame. Keep the drawer hidden until `/tasks` confirms whether the
 // CLI is installed, and check briefly so machines that do have Xuangene don't
-// wait a full 30-second cycle to show it.
+// wait a full 5-second cycle to show it.
 const STARTUP_CHECK_INTERVAL_MS = 2_000;
 const MAX_STARTUP_CHECKS = 5;
 

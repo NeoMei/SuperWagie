@@ -348,7 +348,7 @@ describe('xuangene task feed', () => {
     unsubscribe();
   });
 
-  test('retries briefly while the service boots before settling to 30 seconds', async () => {
+  test('retries briefly while the service boots before settling to 5 seconds', async () => {
     const fake = createFakeFeed();
     fake.setStatus('stopped');
     const unsubscribe = subscribe(fake);
@@ -361,7 +361,7 @@ describe('xuangene task feed', () => {
     expect(fake.delays()).toEqual([2_000, 2_000, 2_000, 2_000, 2_000]);
 
     await fake.runNext();
-    expect(fake.delays()).toEqual([2_000, 2_000, 2_000, 2_000, 2_000, 30_000]);
+    expect(fake.delays()).toEqual([2_000, 2_000, 2_000, 2_000, 2_000, 5_000]);
     expect(getXuangeneTasks().section).toBe(null);
     unsubscribe();
   });
@@ -394,14 +394,14 @@ describe('xuangene task feed', () => {
     const fake = createFakeFeed();
     const unsubscribe = subscribe(fake);
     await flush();
-    expect(fake.delays()).toEqual([30_000]);
+    expect(fake.delays()).toEqual([5_000]);
 
     fake.setHidden(true);
     await fake.runNext();
-    expect(fake.delays()).toEqual([30_000, 60_000]);
+    expect(fake.delays()).toEqual([5_000, 60_000]);
 
     await fake.runNext();
-    expect(fake.delays()).toEqual([30_000, 60_000, 60_000]);
+    expect(fake.delays()).toEqual([5_000, 60_000, 60_000]);
     unsubscribe();
   });
 
@@ -469,18 +469,18 @@ describe('xuangene task feed', () => {
     const fake = createFakeFeed();
     const unsubscribe = subscribe(fake);
     await flush();
-    expect(fake.delays()).toEqual([30_000]);
+    expect(fake.delays()).toEqual([5_000]);
 
     fake.setHidden(true);
     await fake.runNext();
-    expect(fake.delays()).toEqual([30_000, 60_000]);
+    expect(fake.delays()).toEqual([5_000, 60_000]);
     const readsBefore = fake.taskReads();
 
     fake.setHidden(false);
     fake.fireVisible();
     await flush();
     expect(fake.taskReads()).toBe(readsBefore + 1);
-    expect(fake.delays()).toEqual([30_000, 60_000, 30_000]);
+    expect(fake.delays()).toEqual([5_000, 60_000, 5_000]);
     unsubscribe();
   });
 
@@ -861,14 +861,14 @@ describe('stopping a terminal task', () => {
     unsubscribe();
   });
 
-  test('the poll is fast only while a session-carrying task is open', async () => {
+  test('a visible list polls at 5 seconds with or without an open session', async () => {
     expect(await delayFor({ running: [rawTask('r1', { status: 'running', sessionId: 'ses_1' })] })).toBe(5_000);
     expect(await delayFor({ claimed: [rawTask('c1', { status: 'claimed', sessionId: 'ses_1' })] })).toBe(5_000);
-    expect(await delayFor({ claimed: [rawTask('c1', { status: 'claimed' })] })).toBe(30_000);
-    expect(await delayFor({ completed: [rawTask('d1', { status: 'stopped', sessionId: 'ses_1' })] })).toBe(30_000);
+    expect(await delayFor({ claimed: [rawTask('c1', { status: 'claimed' })] })).toBe(5_000);
+    expect(await delayFor({ completed: [rawTask('d1', { status: 'stopped', sessionId: 'ses_1' })] })).toBe(5_000);
   });
 
-  test('a completed row with a missing status does not keep the fast poll on', async () => {
-    expect(await delayFor({ completed: [rawTask('dn', { status: null, sessionId: 'ses_1' })] })).toBe(30_000);
+  test('a completed row with a missing status still polls at 5 seconds', async () => {
+    expect(await delayFor({ completed: [rawTask('dn', { status: null, sessionId: 'ses_1' })] })).toBe(5_000);
   });
 });
