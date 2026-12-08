@@ -1105,7 +1105,7 @@ describe('安装向导', () => {
     expect(labels).not.toContain('取消');
   });
 
-  test('已安装但未运行：卡片给「启动」和「重新登录…」，点后者走 POST /setup', async () => {
+  test('已安装但未运行：点「重新登录…」先弹确认，不立即 POST /setup', async () => {
     const panel = await mountPanel({ state: 'ready', projects: [], status: stoppedStatus });
     const card = mustFind<HTMLElement>(panel.document, '.svc');
     expect(card.textContent).toContain('启动');
@@ -1113,7 +1113,47 @@ describe('安装向导', () => {
 
     clickButton(card, '重新登录…');
     await settle();
+    const dialog = mustFind<HTMLElement>(panel.document, '[data-role="relogin-confirm"]');
+    expect(dialog.textContent).toContain('重新登录璇玑 CLI');
+    expect(dialog.textContent).toContain('这会打开浏览器重新授权');
+    expect(panel.posts).not.toContain('/setup');
+  });
+
+  test('确认弹窗点「取消」只关闭，不发 POST，卡片仍显示已停止', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], status: stoppedStatus });
+    const document = panel.document;
+    clickButton(mustFind<HTMLElement>(document, '.svc'), '重新登录…');
+    await settle();
+
+    clickButton(document, '取消');
+    await settle();
+    expect(document.querySelector('[data-role="relogin-confirm"]')).toBeNull();
+    expect(panel.posts).not.toContain('/setup');
+    expect(mustFind<HTMLElement>(document, '.svc').textContent).toContain('已停止');
+  });
+
+  test('确认弹窗点「继续登录」→ POST /setup，向导打开', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], status: stoppedStatus });
+    const document = panel.document;
+    clickButton(mustFind<HTMLElement>(document, '.svc'), '重新登录…');
+    await settle();
+
+    clickButton(mustFind<HTMLElement>(document, '[data-role="relogin-confirm"]'), '继续登录');
+    await settle();
     expect(panel.posts).toContain('/setup');
-    expect(panel.document.querySelector('[data-role="install-wizard"]')).not.toBeNull();
+    expect(document.querySelector('[data-role="install-wizard"]')).not.toBeNull();
+    expect(document.querySelector('[data-role="relogin-confirm"]')).toBeNull();
+  });
+
+  test('Escape 关闭确认弹窗，不发 POST', async () => {
+    const panel = await mountPanel({ state: 'ready', projects: [], status: stoppedStatus });
+    const document = panel.document;
+    clickButton(mustFind<HTMLElement>(document, '.svc'), '重新登录…');
+    await settle();
+
+    document.dispatchEvent(new panel.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle();
+    expect(document.querySelector('[data-role="relogin-confirm"]')).toBeNull();
+    expect(panel.posts).not.toContain('/setup');
   });
 });

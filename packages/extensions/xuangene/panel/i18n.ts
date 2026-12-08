@@ -105,6 +105,12 @@ const messages = {
     en: 'Tasks are not accepted; workflows stop at this step',
   },
   'card.relogin': { 'zh-CN': '重新登录…', en: 'Sign in again…' },
+  'card.reloginConfirmTitle': { 'zh-CN': '重新登录璇玑 CLI', en: 'Sign in to Xuangene again' },
+  'card.reloginConfirmBody': {
+    'zh-CN': '这会打开浏览器重新授权。登录完成后守护进程会重启；如果手头有任务在跑，守护进程不会被打断。',
+    en: 'This opens the browser to authorize again. When it finishes, the daemon restarts; if a task is running, it is left alone.',
+  },
+  'card.reloginConfirmOk': { 'zh-CN': '继续登录', en: 'Continue' },
   'card.installHttp': {
     'zh-CN': '连不上发布渠道（HTTP {status}），检查网络；恢复后按钮会自己出现',
     en: 'Cannot reach the release channel (HTTP {status}); check the network and the button returns by itself',

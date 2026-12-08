@@ -271,6 +271,8 @@ let handoff: HandoffView | null = null;
 let handoffChoice: HandoffChoice = { directory: '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
 /** A task whose bound session never got its first prompt; retry in a new directory. */
 let retryTarget: TaskItem | null = null;
+// Re-login opens the browser, so it asks first: a stray click must not start it.
+let reloginConfirm = false;
 let retryDirectory = '';
 let retryError: string | null = null;
 let retryBusy = false;
@@ -392,7 +394,7 @@ const refreshWithTasks = (): void => {
 const schedule = (): void => {
   clearTimeout(pollTimer);
   // A dialog owns the interaction; polling under it would rebuild the input.
-  if (document.visibilityState === 'hidden' || handoff !== null || retryTarget !== null || wizardOpen) return;
+  if (document.visibilityState === 'hidden' || handoff !== null || retryTarget !== null || reloginConfirm || wizardOpen) return;
   const fast = acting || job !== null || status?.running.state === 'starting' || status?.probing === true;
   pollTimer = window.setTimeout(() => { void refresh(); }, fast ? FAST_MS : POLL_MS);
 };
@@ -739,7 +741,7 @@ const cardActions = (view: StatusView, kind: PanelKind, busy: boolean): HTMLElem
     const start = button(t('action.start'), 'pri', () => { void runAction('/daemon/start', t('toast.startRequested'), t('toast.startFailed')); });
     start.disabled = busy;
     // Re-running setup is the supported repair for a stale login or config.
-    const relogin = button(t('card.relogin'), 'link', () => { void startJob({ path: '/setup', kind: 'setup' }); });
+    const relogin = button(t('card.relogin'), 'link', () => { reloginConfirm = true; render(); });
     relogin.disabled = busy;
     acts.append(start, relogin);
   } else if (kind === 'unresponsive') {
@@ -1649,6 +1651,32 @@ const retryDirectoryDialog = (task: TaskItem): HTMLElement => {
   return mask;
 };
 
+const closeRelogin = (): void => {
+  reloginConfirm = false;
+  render();
+  // schedule() stops while a dialog is open; refresh restarts the poll loop.
+  refreshWithTasks();
+};
+
+const reloginConfirmDialog = (): HTMLElement => {
+  const mask = el('div', 'mask');
+  mask.setAttribute('data-role', 'relogin-confirm');
+  const dialog = el('div', 'dlg');
+  dialog.append(el('h3', '', t('card.reloginConfirmTitle')));
+  dialog.append(el('div', 'hint', t('card.reloginConfirmBody')));
+
+  const footer = el('div', 'row end');
+  footer.append(button(t('handoff.cancel'), '', closeRelogin));
+  footer.append(button(t('card.reloginConfirmOk'), 'pri', () => {
+    reloginConfirm = false;
+    void startJob({ path: '/setup', kind: 'setup' });
+  }));
+  dialog.append(footer);
+
+  mask.append(dialog);
+  return mask;
+};
+
 // ---- install wizard: script → setup/login → daemon, then a summary
 
 const WIZARD_STEPS: MessageKey[] = ['installwiz.step.script', 'installwiz.step.login', 'installwiz.step.daemon'];
@@ -1871,6 +1899,7 @@ const render = (): void => {
   panel.scrollTop = scrolled;
   if (handoff) panel.append(handoffDialog(handoff));
   if (retryTarget) panel.append(retryDirectoryDialog(retryTarget));
+  if (reloginConfirm) panel.append(reloginConfirmDialog());
 };
 
 let readySeen = false;
@@ -1914,7 +1943,7 @@ document.addEventListener('visibilitychange', () => {
     jobTimer = 0;
     return;
   }
-  if (handoff === null && retryTarget === null && !wizardOpen) {
+  if (handoff === null && retryTarget === null && !reloginConfirm && !wizardOpen) {
     void refresh();
   }
   // The job may have finished while hidden, and refresh alone would leave a
@@ -1925,6 +1954,7 @@ document.addEventListener('visibilitychange', () => {
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   if (wizardOpen) { closeWizard(); return; }
+  if (reloginConfirm) { closeRelogin(); return; }
   if (handoff) { closeHandoff(); return; }
   if (retryTarget) closeRetry();
 });
