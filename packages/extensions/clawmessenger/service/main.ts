@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -177,9 +178,87 @@ const readAppSecret = async (): Promise<string> => {
   }
 };
 
+// --- Unified identity (犇马 / unihub is the single source of truth) ---------
+// Ask OpenChamber itself who is logged in: the local platform-account session
+// endpoint returns the current unihub user (id/email/name). We read the local
+// client token + port from settings.json (same machine, same user) and sign a
+// short-lived HMAC assertion that the 虾说 server verifies. This stays within
+// the guest service — no host core / asar modification, and no app-secret.
+// The shared secret lives in ~/.agentsbb/assert-secret (or env), never bundled.
+const OC_SETTINGS = path.join(HOME, '.config', 'openchamber', 'settings.json');
+const ASSERT_SECRET_FILE = path.join(HOME, '.agentsbb', 'assert-secret');
+const ASSERT_WEB_BASE = process.env.AGENTSBB_WEB_BASE_URL || 'https://agentsbb.quukk.com';
+const ASSERT_PATH = '/api/auth/benma/assert';
+
+type PlatformUser = { id: string; email: string; name: string };
+
+const readPlatformUser = async (): Promise<PlatformUser | null> => {
+  try {
+    const settings = JSON.parse(await fs.readFile(OC_SETTINGS, 'utf8')) as Record<string, unknown>;
+    const token = typeof settings.desktopLocalClientToken === 'string' ? settings.desktopLocalClientToken : '';
+    const rawPort = Number(settings.desktopLocalPort) || 60502;
+    if (!token) return null;
+    const res = await fetch(`http://127.0.0.1:${rawPort}/api/platform-account/session`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const body = await res.json() as Record<string, unknown>;
+    const data = body && typeof body.data === 'object' && body.data !== null ? body.data as Record<string, unknown> : body;
+    const user = data && typeof data.user === 'object' && data.user !== null ? data.user as Record<string, unknown> : null;
+    const id = user && typeof user.id === 'string' ? user.id : '';
+    if (!id) return null;
+    return {
+      id,
+      email: user && typeof user.email === 'string' ? user.email : '',
+      name: user && typeof user.name === 'string' ? user.name : '',
+    };
+  } catch {
+    return null;
+  }
+};
+
+const readAssertSecret = async (): Promise<string> => {
+  const fromEnv = (process.env.AGENTSBB_ASSERT_SECRET || '').trim();
+  if (fromEnv) return fromEnv;
+  try {
+    return (await fs.readFile(process.env.AGENTSBB_ASSERT_SECRET_FILE || ASSERT_SECRET_FILE, 'utf8')).trim();
+  } catch {
+    return '';
+  }
+};
+
+const signAssertion = (secret: string, user: PlatformUser): string => {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    v: '1',
+    sub: user.id,
+    email: user.email,
+    name: user.name,
+    iat: now,
+    exp: now + 30,
+    nonce: crypto.randomBytes(16).toString('base64url'),
+  };
+  const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+};
+
 // Mint the one-shot login ticket server-side so the secret never reaches the
 // guest panel (which runs in an untrusted sandbox iframe).
 const loginUrl = async (): Promise<Json> => {
+  // Unified identity first: no app-secret, source of truth = 犇马登录用户.
+  const assertSecret = await readAssertSecret();
+  if (assertSecret) {
+    const user = await readPlatformUser();
+    if (!user) {
+      return { ok: false, code: 'no-platform-user', detail: 'openchamber platform session unavailable' };
+    }
+    const assertion = signAssertion(assertSecret, user);
+    const url = `${ASSERT_WEB_BASE}${ASSERT_PATH}?assertion=${encodeURIComponent(assertion)}`;
+    return { ok: true, url, mode: 'assertion', sub: user.id };
+  }
+  // Fallback: legacy app-secret flow (kept for installs without assert-secret).
   const secret = await readAppSecret();
   if (!secret) {
     return { ok: false, code: 'no-app-secret' };
@@ -199,7 +278,11 @@ const loginUrl = async (): Promise<Json> => {
     if (!res.ok) {
       return { ok: false, code: 'ticket-failed', status: res.status, detail: body };
     }
-    const url = typeof body.loginUrl === 'string' ? body.loginUrl : '';
+    // The server wraps the payload in { code, message, data: {...} }; older
+    // builds returned loginUrl at the top level. Accept both shapes so the
+    // guest panel always finds the one-shot URL.
+    const data = body.data && typeof body.data === 'object' ? body.data as Record<string, unknown> : body;
+    const url = typeof data.loginUrl === 'string' ? data.loginUrl : '';
     if (!url) return { ok: false, code: 'no-login-url', detail: body };
     return { ok: true, url };
   } catch (error) {
