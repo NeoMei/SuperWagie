@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createDefaultDirectory } from './default-directory.js';
 import { stopWindowsProcessesListeningOnPort } from './windows-port-processes.js';
 import net from 'node:net';
+import path from 'node:path';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv } from '../inherited-env.js';
 import { EXCALIDRAW_ENV_KEYS } from '../builtin-skills/excalidraw-runtime.js';
 import { assignInjectedEnv } from '../injected-env.js';
@@ -10,6 +11,7 @@ import { registerManagedProcess, unregisterManagedProcess, reapOrphanedProcesses
 import { hasChildProcessExited, stopOpenCodeByClosingStdin, waitForChildProcessClose } from './managed-process-stop.js';
 import { applyProviderEnvAliases } from './provider-env-aliases.js';
 import { overlayEnvironment } from '../environment/variables.js';
+import { mergePathValues } from './path-utils.js';
 import { recordStartupPerformance } from './startup-performance.js';
 import { topUpV1Migration } from './v1-migration-topup.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
@@ -732,6 +734,9 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
       envPath = buildManagedOpenCodePath();
     } else if (typeof buildAugmentedPath === 'function') {
       envPath = buildAugmentedPath();
+    }
+    if (desktopPrivateDataDir && typeof resolvedBinary === 'string' && path.isAbsolute(resolvedBinary)) {
+      envPath = mergePathValues(path.dirname(resolvedBinary), envPath || '', path.delimiter);
     }
     const shellEnv = typeof getManagedOpenCodeShellEnvSnapshot === 'function'
       ? getManagedOpenCodeShellEnvSnapshot() || {}
