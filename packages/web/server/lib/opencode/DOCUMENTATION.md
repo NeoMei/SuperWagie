@@ -661,8 +661,13 @@ HOME and XDG paths, without the managed config layer. Their storage root comes
 from the desktop host; a caller-provided probe environment cannot replace it.
 
 Inherited child variables use an OS, locale, terminal, SSH-agent and proxy
-allowlist. SuperWagie's saved variables and managed additions follow it;
-private paths have final precedence. This keeps inherited model keys and
+allowlist (plus `AGENTWIKI_HOME`). SuperWagie's saved variables and managed
+additions follow it; private paths have final precedence. Unless explicitly set
+by the host or saved app environment, desktop also points `AGENTWIKI_HOME` at
+the real user profile so AgentWiki local-sync keeps a single `.agentwiki` store
+without weakening `HOME`/`USERPROFILE`/`XDG_*` isolation, and `lifecycle.js`
+prepends the bundled desktop OpenCode binary directory to `PATH` ahead of any
+system OpenCode installation. This keeps inherited model keys and
 credential-file variables out without guessing a list of provider names.
 
 `isPrivateDesktopRuntime()` checks the actual successful spawn identity, live
