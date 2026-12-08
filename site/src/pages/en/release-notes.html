@@ -1,7 +1,14 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.165 · 7 December 2026</p>
+    <p class="lead">Current stable release 2.7.166 · 8 December 2026</p>
+    <h2>2.7.166 · Knowledge Library Wiki &amp; Graph fixes, Xuangene one-click install &amp; collaboration polish</h2>
+    <ul>
+      <li>Updated the bundled Knowledge Library engine (<code>4adf157</code>) to use SQLite-compatible <code>json_each</code> queries for Wiki source references instead of PostgreSQL <code>@&gt; ?::jsonb</code> syntax and capped <code>max_tokens</code> on lightweight Wiki synthesis calls.</li>
+      <li>Fixed DashScope vision <code>enable_thinking</code> configuration and expanded the PaddleOCR cloud storage host allowlist (<code>paddleocr-store-1</code>..<code>10.bj.bcebos.com</code>).</li>
+      <li>Added a three-step Xuangene one-click installer wizard and sign-in confirmation prompt, plus folder-row menus, desktop shell folder reveal with window foregrounding, task-row folder shortcuts, local hiding for finished tasks, automatic accept-everything dispatch, sidebar brand mark alignment, and sandbox CLI config discovery.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.166">View the full 2.7.166 release information</a></p>
     <h2>2.7.165 · Hide Xuangene sidebar drawer when uninstalled</h2>
     <ul>
       <li>Hid the left-sidebar Xuangene drawer when the Xuangene CLI is not installed on the machine instead of showing unreachable or stopped runtime notices; the drawer stays hidden during cold-start service boot until installation is confirmed, appears automatically once installed, and hides automatically if uninstalled.</li>

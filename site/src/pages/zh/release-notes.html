@@ -1,7 +1,14 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.7.165 · 2026年12月7日</p>
+    <p class="lead">当前正式版本 2.7.166 · 2026年12月8日</p>
+    <h2>2.7.166 · 资料库 Wiki 与图谱修复、璇玑一键安装与协作优化</h2>
+    <ul>
+      <li>升级内置资料库内核（<code>4adf157</code>），修复 SQLite 下 Wiki 来源引用查询误用 PostgreSQL 语法导致报错及 Wiki / 知识图谱无法生成的问题，并收敛轻量步骤的 <code>max_tokens</code> 输出上限。</li>
+      <li>修复阿里云百炼（DashScope）视觉模型绑定缺失 <code>enable_thinking</code> 思考控制参数的问题，并扩展 PaddleOCR 云端存储分片域名白名单（<code>paddleocr-store-1</code>~<code>10.bj.bcebos.com</code>）。</li>
+      <li>新增三步向导式璇玑一键安装流程与重新登录确认提示；支持目录行独立菜单、通过桌面外壳打开并置前目录窗口、任务行直达文件夹、本地隐藏已完成任务、自动接受分发任务、统一侧边栏品牌图标尺寸与沙箱配置读取。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.166">查看 2.7.166 的完整发布信息</a></p>
     <h2>2.7.165 · 左侧栏璇玑抽屉按需展示</h2>
     <ul>
       <li>未安装璇玑 CLI 时不再在左侧栏显示「璇玑」抽屉及「连不上服务器 / 运行时没在跑」提示；冷启动等待扩展宿主服务就绪期间保持隐藏，检测到本机安装璇玑后自动出现，卸载后自动隐藏。</li>
