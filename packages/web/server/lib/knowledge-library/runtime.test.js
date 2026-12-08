@@ -454,8 +454,11 @@ describe('knowledge model hosts', () => {
     expect(spawns[0].SSRF_WHITELIST_EXTRA.split(',')).toEqual(expect.arrayContaining([
       'api.deepseek.com',
       'paddleocr-store.bj.bcebos.com',
+      'paddleocr-store-1.bj.bcebos.com',
       'paddleocr-store-2.bj.bcebos.com',
       'paddleocr-store-3.bj.bcebos.com',
+      'paddleocr-store-7.bj.bcebos.com',
+      'paddleocr-store-9.bj.bcebos.com',
     ]));
     expect(spawns[0].SSRF_WHITELIST_EXTRA).not.toMatch(/unbound\.example|\*|fixture-vision-key/);
     expect(updates.at(-1)).toMatchObject({ name: 'deepseek-flash', parameters: { base_url: 'https://api.deepseek.com/v1' } });

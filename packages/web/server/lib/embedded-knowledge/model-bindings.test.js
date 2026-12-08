@@ -327,6 +327,19 @@ describe('account text-embedding-v4 batch compatibility', () => {
       provider: 'openai',
       extra_config: { thinking_control: 'none' },
     });
+    expect(knowledgeModelParameters('vision', {
+      ...binding,
+      providerId: 'aliyun',
+      protocol: 'aliyun',
+      model: 'deepseek-v4.1-flash',
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    }, {
+      extra_config: { thinking_control: 'none', custom: 'kept' },
+    })).toMatchObject({
+      provider: 'aliyun',
+      supports_vision: true,
+      extra_config: { thinking_control: 'enable_thinking', custom: 'kept' },
+    });
   });
 
   it('sets supports_dimension_override when embedding dimensions are configured and reads redacted credential status', async () => {

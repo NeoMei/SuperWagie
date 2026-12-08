@@ -133,7 +133,7 @@ test('source verification detects files from a Git replacement object', (t) => {
   assert.equal(fs.readFileSync(readme, 'utf8'), 'replacement contents\n');
 });
 test('only the exact verified Windows patch may remain in a clean source checkout', (t) => {
-  const root = fixture(t); const commit = '82a232c9451cf50054a2ee417b55da02432266bb';
+  const root = fixture(t); const commit = '4adf157aa433d07edd5e12699d08e861a2dadb75';
   applyWindowsKnowledgePatch(root, commit, 'win32');
   assert.doesNotThrow(() => assertCleanKnowledgeSource(root, 'win32'));
   fs.appendFileSync(path.join(root, 'third_party/anydoc-go/anydoc.go'), '\n// user edit\n');

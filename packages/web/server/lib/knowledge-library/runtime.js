@@ -37,6 +37,20 @@ import { PRODUCT_OCR_MAX_FILE_BYTES } from '../embedded-knowledge/ocr-contract.j
 import { createKnowledgeAuthorizationServer } from './managed-work.js';
 import { managedEmbeddingCatalogEntry } from './managed-embedding-catalog.js';
 
+const PADDLE_OCR_STORE_HOSTS = [
+  'paddleocr-store.bj.bcebos.com',
+  'paddleocr-store-1.bj.bcebos.com',
+  'paddleocr-store-2.bj.bcebos.com',
+  'paddleocr-store-3.bj.bcebos.com',
+  'paddleocr-store-4.bj.bcebos.com',
+  'paddleocr-store-5.bj.bcebos.com',
+  'paddleocr-store-6.bj.bcebos.com',
+  'paddleocr-store-7.bj.bcebos.com',
+  'paddleocr-store-8.bj.bcebos.com',
+  'paddleocr-store-9.bj.bcebos.com',
+  'paddleocr-store-10.bj.bcebos.com',
+];
+
 const DEFAULT_BACKEND_PORT = 17_808;
 const STABILITY_MS = 1_500;
 const INGEST_PUMP_MS = 2_000;
@@ -310,9 +324,7 @@ export function createKnowledgeLibraryRuntime({
       ...(settings.embeddedKnowledgeDeepSeekApiKey ? ['api.deepseek.com'] : []),
       'dashscope.aliyuncs.com',
       'paddleocr.aistudio-app.com',
-      'paddleocr-store.bj.bcebos.com',
-      'paddleocr-store-2.bj.bcebos.com',
-      'paddleocr-store-3.bj.bcebos.com',
+      ...PADDLE_OCR_STORE_HOSTS,
       ...(readLocalDefaults()?.hosts ?? []),
       ...await resolveBackendModelHosts(),
     ]);

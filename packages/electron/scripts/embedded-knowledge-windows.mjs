@@ -5,7 +5,7 @@ import path from 'node:path';
 import { knowledgeGitEnv } from './embedded-knowledge-git-env.mjs';
 import macosDeployment from './embedded-knowledge-macos.cjs';
 
-const upstreamCommit = '82a232c9451cf50054a2ee417b55da02432266bb';
+const upstreamCommit = '4adf157aa433d07edd5e12699d08e861a2dadb75';
 const target = 'x86_64-pc-windows-gnu';
 const patchUrl = new URL('./embedded-knowledge-windows-gnu.patch', import.meta.url);
 const readPatch = () => fs.readFileSync(patchUrl, 'utf8').replace(/\r\n/g, '\n');
