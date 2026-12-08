@@ -186,6 +186,7 @@ const readAppSecret = async (): Promise<string> => {
 // the guest service — no host core / asar modification, and no app-secret.
 // The shared secret lives in ~/.agentsbb/assert-secret (or env), never bundled.
 const OC_SETTINGS = path.join(HOME, '.config', 'openchamber', 'settings.json');
+const DEFAULT_DESKTOP_PORT = 57123;
 const ASSERT_SECRET_FILE = path.join(HOME, '.agentsbb', 'assert-secret');
 const ASSERT_WEB_BASE = process.env.AGENTSBB_WEB_BASE_URL || 'https://agentsbb.quukk.com';
 const ASSERT_PATH = '/api/auth/benma/assert';
@@ -194,9 +195,13 @@ type PlatformUser = { id: string; email: string; name: string };
 
 const readPlatformUser = async (): Promise<PlatformUser | null> => {
   try {
-    const settings = JSON.parse(await fs.readFile(OC_SETTINGS, 'utf8')) as Record<string, unknown>;
+    const raw = (await fs.readFile(OC_SETTINGS, 'utf8')).replace(/^\uFEFF/, '');
+    const settings = JSON.parse(raw) as Record<string, unknown>;
     const token = typeof settings.desktopLocalClientToken === 'string' ? settings.desktopLocalClientToken : '';
-    const rawPort = Number(settings.desktopLocalPort) || 60502;
+    const parsedPort = Number(settings.desktopLocalPort);
+    const rawPort = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535
+      ? parsedPort
+      : DEFAULT_DESKTOP_PORT;
     if (!token) return null;
     const res = await fetch(`http://127.0.0.1:${rawPort}/api/platform-account/session`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -251,16 +256,18 @@ const loginUrl = async (): Promise<Json> => {
   const assertSecret = await readAssertSecret();
   if (assertSecret) {
     const user = await readPlatformUser();
-    if (!user) {
-      return { ok: false, code: 'no-platform-user', detail: 'openchamber platform session unavailable' };
+    if (user) {
+      const assertion = signAssertion(assertSecret, user);
+      const url = `${ASSERT_WEB_BASE}${ASSERT_PATH}?assertion=${encodeURIComponent(assertion)}`;
+      return { ok: true, url, mode: 'assertion', sub: user.id };
     }
-    const assertion = signAssertion(assertSecret, user);
-    const url = `${ASSERT_WEB_BASE}${ASSERT_PATH}?assertion=${encodeURIComponent(assertion)}`;
-    return { ok: true, url, mode: 'assertion', sub: user.id };
   }
-  // Fallback: legacy app-secret flow (kept for installs without assert-secret).
+  // Fallback: legacy app-secret flow (kept for web renderers and installs without a platform session or assert-secret).
   const secret = await readAppSecret();
   if (!secret) {
+    if (assertSecret) {
+      return { ok: false, code: 'no-platform-user', detail: 'openchamber platform session unavailable' };
+    }
     return { ok: false, code: 'no-app-secret' };
   }
   try {
