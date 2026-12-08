@@ -552,6 +552,9 @@ const startGuestService = async ({
  * The host env also carries the UI password, tool tokens, and whatever API
  * keys the user exported; a third-party process gets none of that, only what
  * a locale-aware Node process needs to find its tools and temp dir.
+ * PROCESSOR_* are OS facts, not secrets: shell-out tools (the PowerShell
+ * installer) read them to pick an architecture; the desktop side already
+ * passes the same set to the opencode child.
  */
 const INHERITED_SERVICE_ENV_NAMES = new Set([
   'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TEMP', 'TMP', 'TZ',
@@ -559,6 +562,7 @@ const INHERITED_SERVICE_ENV_NAMES = new Set([
   'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR',
   'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA',
   'SYSTEMROOT', 'SYSTEMDRIVE', 'COMSPEC', 'PATHEXT', 'WINDIR',
+  'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432',
 ]);
 
 /** @param {NodeJS.ProcessEnv} source */

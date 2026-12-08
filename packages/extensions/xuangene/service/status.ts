@@ -31,7 +31,7 @@ export type RunningInfo = {
 export type AutostartState = 'enabled' | 'disabled' | 'unsupported' | 'unknown';
 export type AutostartInfo = { state: AutostartState; method?: string; detail?: string };
 
-export type JobPhaseView = 'download' | 'verify' | 'extract' | 'place' | 'start' | 'update';
+export type JobPhaseView = 'script' | 'setup' | 'login' | 'workspace' | 'daemon' | 'done' | 'start' | 'update';
 
 export type StatusView = {
   ok: boolean;
@@ -48,6 +48,8 @@ export type StatusView = {
   installAvailable?: boolean;
   /** True while the channel probe that decides `installAvailable` is in flight. */
   probing?: boolean;
+  /** Why the install script could not be reached; the panel turns it into words. */
+  installReason?: string | null;
   /** Last terminal failure; cleared when a new job starts. */
   lastError?: { code: string; message: string; detail?: string } | null;
   /** Detail for a non-ok top-level status (daemon probe failure). */

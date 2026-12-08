@@ -123,6 +123,8 @@ button{font:inherit;color:inherit}
 .sum{display:flex;flex-direction:column;gap:4px;padding:10px;border:1px solid var(--oc-border);border-radius:9px;background:var(--oc-bg)}
 .sum .h{font-size:12px;font-weight:600}
 .sum .k{font-size:11px;color:var(--oc-muted)}
+.sum .k b,.sum .k .v{color:var(--oc-fg)}
+.sum .k b{font-weight:600}
 .sum .c{font-size:11.5px;color:var(--oc-muted);white-space:pre-wrap;max-height:66px;overflow:auto}
 .att{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11px;color:var(--oc-muted)}
 .att .n{font-family:var(--oc-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -131,6 +133,17 @@ button{font:inherit;color:inherit}
 .field .val{font-size:12px;color:var(--oc-fg)}
 .steps{display:flex;gap:8px;font-size:11px;color:var(--oc-subtle)}
 .steps .on{color:var(--oc-fg);font-weight:600}
+.wiz-steps{flex-direction:column;gap:3px;font-size:12px}
+.wiz-step{display:flex;align-items:center;gap:7px}
+.wiz-step .ic{width:12px;flex:none;text-align:center}
+.wiz-step.on{color:var(--oc-fg);font-weight:600}
+.wiz-step.ok{color:var(--oc-fg)}
+.wiz-step.err{color:var(--oc-error-text);font-weight:600}
+.mk{font-size:10.5px;color:var(--oc-muted);margin-left:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wiz-login{display:flex;flex-direction:column;gap:3px;margin:2px 0 2px 19px}
+.wiz-fail details{font-size:11px;color:var(--oc-muted)}
+.wiz-fail pre{max-height:150px;overflow:auto;white-space:pre-wrap;font-family:var(--oc-mono);font-size:10.5px;margin:4px 0 0}
+.svc.clickable{cursor:pointer}
 .end{justify-content:flex-end;gap:6px}
 @media (max-width:429px){
   .panel{padding:11px;gap:8px}
@@ -196,10 +209,12 @@ const KINDS = {
 } satisfies Record<PanelKind, KindMeta>;
 
 const PHASES = new Map<string, MessageKey>([
-  ['download', 'phase.download'],
-  ['verify', 'phase.verify'],
-  ['extract', 'phase.extract'],
-  ['place', 'phase.place'],
+  ['script', 'phase.script'],
+  ['setup', 'phase.setup'],
+  ['login', 'phase.login'],
+  ['workspace', 'phase.workspace'],
+  ['daemon', 'phase.daemon'],
+  ['done', 'phase.done'],
   ['start', 'phase.start'],
   ['update', 'phase.update'],
 ]);
@@ -209,8 +224,6 @@ const errorCopy = (code: string | null, phase: PanelPhase = 'update'): string =>
   if (key) return t(key);
   return code ? t('err.code', { code }) : t('err.unknown');
 };
-
-const formatBytes = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
 // Version numbers get a `v`; non-numeric markers such as `dev` stay untouched.
 const versionLabel = (value: string): string => {
@@ -241,6 +254,13 @@ let pollTimer = 0;
 let inflight = false;
 let firstConnected = false;
 let pollingJobId: string | null = null;
+// The install wizard owns the screen while it is up: no status poll, no input
+// rebuilds, and its own 1.5s job poll repaints only the dialog.
+let wizardOpen = false;
+let wizardNode: HTMLElement | null = null;
+// The job the user closed the wizard on: /status.busy must not reopen it.
+let wizardClosedId: string | null = null;
+let cancelArmed = false;
 // Filled by the task data layer; until then the sections stay out of the panel.
 type TaskState = { list: TaskBuckets | null };
 const taskState: TaskState = { list: null };
@@ -251,6 +271,8 @@ let handoff: HandoffView | null = null;
 let handoffChoice: HandoffChoice = { directory: '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
 /** A task whose bound session never got its first prompt; retry in a new directory. */
 let retryTarget: TaskItem | null = null;
+// Re-login opens the browser, so it asks first: a stray click must not start it.
+let reloginConfirm = false;
 let retryDirectory = '';
 let retryError: string | null = null;
 let retryBusy = false;
@@ -372,7 +394,7 @@ const refreshWithTasks = (): void => {
 const schedule = (): void => {
   clearTimeout(pollTimer);
   // A dialog owns the interaction; polling under it would rebuild the input.
-  if (document.visibilityState === 'hidden' || handoff !== null || retryTarget !== null) return;
+  if (document.visibilityState === 'hidden' || handoff !== null || retryTarget !== null || reloginConfirm || wizardOpen) return;
   const fast = acting || job !== null || status?.running.state === 'starting' || status?.probing === true;
   pollTimer = window.setTimeout(() => { void refresh(); }, fast ? FAST_MS : POLL_MS);
 };
@@ -406,8 +428,17 @@ const refresh = async (): Promise<void> => {
     status = normalizeStatus(result.body ? parseJson(result.body) : null);
     const busyJob = status.busy;
     const busyId = busyJob ? jsonText(busyJob.id) : null;
-    if (busyId) startJobPolling(busyId);
-    else if (job && job.state !== 'running') job = null;
+    // A stale /status (read before the job ended) must not restart a poll on a
+    // terminal job: the reply would refresh again, forever.
+    const localTerminal = busyId !== null && job?.id === busyId && job.state !== 'running';
+    if (busyId && !localTerminal) {
+      startJobPolling(busyId);
+      // Reattach: a wizard closed on this job stays closed, an update never has one.
+      if (jsonText(jsonRow(busyJob)?.kind) !== 'update' && busyId !== wizardClosedId) {
+        if (!job || job.id !== busyId) job = normalizeJob(busyJob);
+        openWizard();
+      }
+    } else if (!busyId && job && job.state !== 'running' && !wizardOpen) job = null;
   } catch {
     starting = true;
     status = null;
@@ -443,7 +474,7 @@ const startJobPolling = (jobId: string): void => {
     try {
       job = normalizeJob(await requestJson('GET', `/job/${jobId}`));
     } catch {
-      job = { state: 'failed', phase: 'download', bytes: 0, total: null, errorCode: 'job-interrupted', errorMessage: null, errorNote: null };
+      job = normalizeJob({ id: jobId, state: 'unknown', code: 'job-interrupted' });
     }
     render();
     if (job.state === 'running') {
@@ -454,24 +485,26 @@ const startJobPolling = (jobId: string): void => {
       }
       return;
     }
-    const done = job.state === 'done';
-    const phase: PanelPhase = status?.binary ? 'update' : 'install';
-    const key = errorKey(job.errorCode, phase);
-    const base = key ? t(key) : (job.errorMessage ?? errorCopy(job.errorCode, phase));
-    // A note either replaces a code that carries no meaning, or adds a second
-    // fact to one that does. Either way it must not disappear.
-    const note = noteFor(job.errorNote);
-    const reason = note ? (note.replacesReason ? t(note.key) : `${base} ${t(note.key)}`) : base;
-
     // The refreshed status decides the wording below, so refresh first.
     await refresh();
-    if (done) {
+    // The wizard shows the ending; a toast would be the same news twice.
+    if (wizardOpen) return;
+    if (job.state === 'done') {
       // Whether we stopped the daemon or the user did cannot be recovered after
       // a restart: that fact died with the previous process. So this only says
       // the daemon is down; it never starts one on the user's behalf.
       toast(jobOutcome(status) === 'done-stopped' ? t('job.doneNotRunning') : t('job.done'), 'success');
       void checkUpdate();
+    } else if (job.state === 'cancelled') {
+      toast(t('installwiz.cancelled'), 'error');
     } else {
+      const phase: PanelPhase = status?.binary ? 'update' : 'install';
+      const key = errorKey(job.errorCode, phase);
+      const base = key ? t(key) : (job.errorMessage ?? errorCopy(job.errorCode, phase));
+      // A note either replaces a code that carries no meaning, or adds a second
+      // fact to one that does. Either way it must not disappear.
+      const note = noteFor(job.errorNote);
+      const reason = note ? (note.replacesReason ? t(note.key) : `${base} ${t(note.key)}`) : base;
       toast(t('job.failed', { reason }), 'error');
     }
   };
@@ -501,17 +534,21 @@ const runAction = async (path: string, okText: string, failText: string): Promis
   }
 };
 
-const startInstall = async (): Promise<void> => {
+type JobStart = { path: '/install' | '/reinstall' | '/update' | '/setup'; kind: 'install' | 'update' | 'setup' };
+
+const startJob = async ({ path, kind }: JobStart): Promise<void> => {
   acting = true;
   render();
   try {
-    const payload = await requestJson('POST', status?.binary ? '/update' : '/install');
+    const payload = await requestJson('POST', path);
     const jobId = jsonText(payload.jobId);
     if (payload.ok === true && jobId) {
-      job = { state: 'running', phase: 'download', bytes: 0, total: null, errorCode: null, errorMessage: null, errorNote: null };
+      job = normalizeJob({ id: jobId, kind, state: 'running', phase: kind === 'setup' ? 'setup' : kind === 'update' ? 'update' : 'script' });
+      wizardClosedId = null;
+      if (kind !== 'update') openWizard();
       startJobPolling(jobId);
     } else {
-      toast(errorCopy(jsonText(payload.code)), 'error');
+      toast(errorCopy(jsonText(payload.code), kind === 'update' ? 'update' : 'install'), 'error');
     }
   } catch {
     toast(t('toast.serviceDown'), 'error');
@@ -559,7 +596,7 @@ const versionAction = (view: StatusView): HTMLButtonElement => {
   if (update?.errorCode) action.title = errorCopy(update.errorCode);
   action.disabled = acting || checking || job?.state === 'running'
     || (updating && view.binary?.managedBy !== 'download');
-  action.addEventListener('click', () => { void (updating ? startInstall() : checkUpdate()); });
+  action.addEventListener('click', () => { void (updating ? startJob({ path: '/update', kind: 'update' }) : checkUpdate()); });
   return action;
 };
 
@@ -620,38 +657,22 @@ const jobProgress = (): HTMLElement => {
   const wrap = el('div', 'progress');
   wrap.setAttribute('role', 'status');
   wrap.setAttribute('aria-live', 'polite');
-  const phaseKey = PHASES.get(job?.phase ?? 'download') ?? 'phase.working';
+  const phaseKey = PHASES.get(job?.phase ?? 'start') ?? 'phase.working';
   const verb = t(phaseKey);
-  const latest = update?.latest ? ` ${versionLabel(update.latest)}` : '';
+  const latest = job?.kind === 'update' && update?.latest ? ` ${versionLabel(update.latest)}` : '';
   const heading = el('div', 'row');
-  const total = job?.total ?? 0;
-  const bytes = job?.bytes ?? 0;
-  const known = total > 0 && bytes > 0;
-  if (!known) {
-    // Decoration only: the sentence next to it carries the phase for screen readers.
-    const spinner = el('span');
-    spinner.setAttribute('aria-hidden', 'true');
-    mountSpinner(spinner, { size: 'sm', label: verb });
-    heading.append(spinner);
-  }
-  heading.append(el('span', '', `${verb}${latest}`));
+  // Decoration only: the sentence next to it carries the phase for screen readers.
+  const spinner = el('span');
+  spinner.setAttribute('aria-hidden', 'true');
+  mountSpinner(spinner, { size: 'sm', label: verb });
+  heading.append(spinner, el('span', '', `${verb}${latest}`));
   wrap.append(heading);
-  if (known) {
-    wrap.append(el('div', '', t('job.downloaded', { done: formatBytes(bytes), total: formatBytes(total) })));
-    const bar = el('div', 'bar');
-    bar.setAttribute('aria-hidden', 'true');
-    const fill = el('span');
-    fill.style.width = `${Math.min(100, Math.round((bytes / total) * 100))}%`;
-    bar.append(fill);
-    wrap.append(bar);
-  } else {
-    // The CLI reports no progress, so the bar moves without claiming a percentage.
-    const bar = el('div', 'bar indet');
-    bar.setAttribute('aria-hidden', 'true');
-    bar.append(el('span'));
-    wrap.append(bar);
-    if (bytes) wrap.append(el('div', '', t('job.downloadedPartial', { done: formatBytes(bytes) })));
-  }
+  // The CLI reports no progress, so the bar moves without claiming a percentage.
+  const bar = el('div', 'bar indet');
+  bar.setAttribute('aria-hidden', 'true');
+  bar.append(el('span'));
+  wrap.append(bar);
+  if (job?.marker) wrap.append(el('div', 'mk', job.marker));
   return wrap;
 };
 
@@ -662,7 +683,15 @@ const noteRow = (view: StatusView, kind: PanelKind): HTMLElement | null => {
     // The channel hint explains the disabled install button; a failed first
     // install is a second fact, not a replacement for it.
     if (!view.installAvailable) {
-      notes.push({ text: view.probing ? t('card.probing') : t('card.installUnavailable'), tone: 'hint' });
+      const reason = view.installReason;
+      const text = view.probing
+        ? t('card.probing')
+        : reason?.startsWith('HTTP ')
+          ? t('card.installHttp', { status: reason.slice(5) })
+          : reason
+            ? t('card.installNetwork', { reason })
+            : t('card.installUnavailable');
+      notes.push({ text, tone: 'hint' });
     }
     if (view.lastError) notes.push({ text: errorCopy(view.lastError.code, 'install'), tone: 'error' });
   } else if (!view.ok) {
@@ -699,7 +728,7 @@ const noteRow = (view: StatusView, kind: PanelKind): HTMLElement | null => {
 const cardActions = (view: StatusView, kind: PanelKind, busy: boolean): HTMLElement => {
   const acts = el('div', 'acts right');
   if (kind === 'not-installed') {
-    const install = button(t('action.install'), 'pri', () => { void startInstall(); });
+    const install = button(t('action.install'), 'pri', () => { void startJob({ path: '/install', kind: 'install' }); });
     install.disabled = !view.installAvailable || acting || Boolean(job);
     acts.append(install);
     return acts;
@@ -711,7 +740,10 @@ const cardActions = (view: StatusView, kind: PanelKind, busy: boolean): HTMLElem
   } else if (kind === 'stopped') {
     const start = button(t('action.start'), 'pri', () => { void runAction('/daemon/start', t('toast.startRequested'), t('toast.startFailed')); });
     start.disabled = busy;
-    acts.append(start);
+    // Re-running setup is the supported repair for a stale login or config.
+    const relogin = button(t('card.relogin'), 'link', () => { reloginConfirm = true; render(); });
+    relogin.disabled = busy;
+    acts.append(start, relogin);
   } else if (kind === 'unresponsive') {
     const restart = button(t('action.restart'), 'pri', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
     restart.disabled = busy;
@@ -746,7 +778,18 @@ const serviceCard = (view: StatusView): HTMLElement => {
 
   if (jobRunning) {
     card.append(jobProgress());
+    if (job?.kind !== 'update') {
+      // Closing the wizard leaves the job running; the card is the way back in.
+      card.append(el('div', 'hint', t('card.wizardHint')));
+      card.classList.add('clickable');
+      card.addEventListener('click', () => { openWizard(); });
+    }
   } else {
+    // Says what the button will do; hidden while the probe is still deciding,
+    // where the hint line already explains the wait or the failure.
+    if (kind === 'not-installed' && view.installAvailable && !view.probing) {
+      card.append(el('div', 'hint', t('card.installPromise')));
+    }
     const note = noteRow(view, kind);
     if (note) card.append(note);
   }
@@ -1417,7 +1460,20 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
   if (view.detail) {
     const summary = el('div', 'sum');
     const project = view.detail.task.projectTitle;
-    if (project) summary.append(el('div', 'h', project));
+    if (project) {
+      const projectLine = el('div', 'k', t('handoff.projectLabel'));
+      projectLine.append(el('b', '', project));
+      projectLine.title = project;
+      summary.append(projectLine);
+    }
+    const workflow = view.detail.task.workflowName?.trim();
+    if (workflow) {
+      const workflowLine = el('div', 'k', t('handoff.workflowLabel'));
+      workflowLine.append(el('span', 'v', workflow));
+      // The summary is narrow; the full name stays reachable on hover.
+      workflowLine.title = workflow;
+      summary.append(workflowLine);
+    }
     const line = [
       view.detail.task.issueNumber ? `issue #${view.detail.task.issueNumber}` : null,
       view.detail.task.nodeName,
@@ -1426,11 +1482,12 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
     if (view.detail.context) summary.append(el('div', 'c', previewText(view.detail.context)));
     if (canOpenTaskDetail && view.detail.context) {
       // The host renders it at full size; the panel has no Markdown of its own.
+      const { task, context } = view.detail;
       summary.append(button(t('handoff.detailExpand'), '', () => {
         void host.openTaskDetail({
           taskId: view.taskId,
-          title: taskTitle(view.detail.task),
-          body: view.detail.context.slice(0, DETAIL_BODY_MAX),
+          title: taskTitle(task),
+          body: context.slice(0, DETAIL_BODY_MAX),
         }).catch(() => {});
       }));
     }
@@ -1594,6 +1651,208 @@ const retryDirectoryDialog = (task: TaskItem): HTMLElement => {
   return mask;
 };
 
+const closeRelogin = (): void => {
+  reloginConfirm = false;
+  render();
+  // schedule() stops while a dialog is open; refresh restarts the poll loop.
+  refreshWithTasks();
+};
+
+const reloginConfirmDialog = (): HTMLElement => {
+  const mask = el('div', 'mask');
+  mask.setAttribute('data-role', 'relogin-confirm');
+  const dialog = el('div', 'dlg');
+  dialog.append(el('h3', '', t('card.reloginConfirmTitle')));
+  dialog.append(el('div', 'hint', t('card.reloginConfirmBody')));
+
+  const footer = el('div', 'row end');
+  footer.append(button(t('handoff.cancel'), '', closeRelogin));
+  footer.append(button(t('card.reloginConfirmOk'), 'pri', () => {
+    reloginConfirm = false;
+    void startJob({ path: '/setup', kind: 'setup' });
+  }));
+  dialog.append(footer);
+
+  mask.append(dialog);
+  return mask;
+};
+
+// ---- install wizard: script → setup/login → daemon, then a summary
+
+const WIZARD_STEPS: MessageKey[] = ['installwiz.step.script', 'installwiz.step.login', 'installwiz.step.daemon'];
+
+/** Which drawn step a service phase belongs to; unknown phases read as the setup step. */
+const stepOfPhase = (phase: string): number => (
+  phase === 'script' ? 0 : phase === 'daemon' || phase === 'done' ? 2 : 1
+);
+
+const installFailureCopy = (view: JobView): string => {
+  const last = view.tail[view.tail.length - 1] ?? view.errorMessage ?? '';
+  switch (view.errorCode) {
+    case 'installer-script-failed': return t('installwiz.fail.script', { detail: last });
+    case 'binary-not-runnable': return t('installwiz.fail.binary');
+    case 'setup-failed': return t('installwiz.fail.setup');
+    case 'login-timeout': return t('installwiz.fail.timeout');
+    case 'daemon-not-running': return t('installwiz.fail.daemon');
+    case 'release-check-failed': return t('installwiz.fail.channel');
+    // A spawn that failed outside the script's control still carries the reason.
+    case 'install-failed': return view.errorMessage ?? errorCopy(view.errorCode);
+    // The service's own message is already written for a person.
+    case null: return view.errorMessage ?? t('err.unknown');
+    default: return errorCopy(view.errorCode);
+  }
+};
+
+const wizardLogin = (view: StatusView | null): HTMLElement => {
+  const wrap = el('div', 'wiz-login');
+  wrap.append(el('div', 'hint', job?.phase === 'workspace' ? t('installwiz.workspace.hint') : t('installwiz.login.hint')));
+  if (view?.desktopSession === false) wrap.append(el('div', 'hint', t('installwiz.remote')));
+  const url = job?.loginUrl;
+  if (url) {
+    wrap.append(button(t('installwiz.login.reopen'), 'link', () => {
+      void host.openUrl(url).catch(() => { toast(t('tasks.openFailed'), 'error'); });
+    }));
+    wrap.append(el('div', 'hint', t('installwiz.login.expiry')));
+  }
+  return wrap;
+};
+
+const wizardSteps = (view: StatusView | null): HTMLElement => {
+  const steps = el('div', 'steps wiz-steps');
+  const running = job?.state === 'running';
+  const finished = job?.state === 'done';
+  const failed = job !== null && !running && !finished;
+  const current = job ? stepOfPhase(job.phase) : 0;
+  WIZARD_STEPS.forEach((key, index) => {
+    const state = finished || index < current
+      ? 'ok'
+      : failed && index === current ? 'err' : index === current ? 'on' : '';
+    const row = el('div', `wiz-step${state ? ` ${state}` : ''}`);
+    row.append(el('span', 'ic', state === 'ok' ? '✓' : state === 'err' ? '✗' : state === 'on' ? '◐' : '○'));
+    row.append(el('span', '', t(key)));
+    steps.append(row);
+    if (index !== current) return;
+    if (running && job?.marker) {
+      const marker = el('div', 'mk', job.marker);
+      marker.title = job.marker;
+      steps.append(marker);
+    }
+    // The login link stays reachable after a timeout: the browser may still be open.
+    if (index === 1 && (running || job?.errorCode === 'login-timeout')) steps.append(wizardLogin(view));
+  });
+  return steps;
+};
+
+const wizardDone = (view: StatusView | null): HTMLElement => {
+  const summary = el('div', 'sum');
+  const parts: string[] = [];
+  const version = view?.binary?.installedVersion ?? view?.running.version;
+  if (version) parts.push(versionLabel(version));
+  if (job?.account) parts.push(job.account);
+  if (view?.running.running) parts.push(t('installwiz.done.running'));
+  if (view?.autostart.state === 'enabled') parts.push(t('installwiz.done.autostart'));
+  else if (view?.autostart.state === 'disabled') parts.push(t('installwiz.done.autostartOff'));
+  summary.append(el('div', 'h', parts.join(' · ')));
+  // The daemon kept its old configuration on purpose; nothing is broken, but the
+  // new login is not live yet.
+  if (job?.note === 'daemon-busy') summary.append(el('div', 'k', t('installwiz.busy')));
+  else if (job?.note === 'autostart-failed') summary.append(el('div', 'k', t('installwiz.autostartFailed')));
+  return summary;
+};
+
+const wizardFailure = (view: JobView): HTMLElement => {
+  const wrap = el('div', 'wiz-fail');
+  if (view.state === 'cancelled') {
+    wrap.append(el('div', 'hint', t('installwiz.cancelled')));
+    return wrap;
+  }
+  wrap.append(el('div', 'error', installFailureCopy(view)));
+  if (view.tail.length > 0) {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = t('installwiz.outputs');
+    const pre = document.createElement('pre');
+    // Text only: the script prints colour escapes and URLs, not markup.
+    pre.textContent = view.tail.slice(-12).join('\n');
+    details.append(summary, pre);
+    wrap.append(details);
+  }
+  return wrap;
+};
+
+const cancelJob = async (): Promise<void> => {
+  const id = job?.id;
+  if (!id) return;
+  try {
+    const payload = await requestJson('POST', `/job/${id}/cancel`);
+    if (payload.ok !== true) toast(errorCopy(jsonText(payload.code)), 'error');
+  } catch {
+    toast(t('toast.serviceDown'), 'error');
+  }
+  // Settle the screen on what the service says, not on what was asked for.
+  clearTimeout(jobTimer);
+  jobTimer = 0;
+  startJobPolling(id);
+};
+
+const closeWizard = (): void => {
+  wizardOpen = false;
+  cancelArmed = false;
+  if (job?.state === 'running') wizardClosedId = job.id;
+  else job = null;
+  wizardNode?.remove();
+  wizardNode = null;
+  void refresh();
+};
+
+const openWizard = (): void => {
+  cancelArmed = false;
+  wizardOpen = true;
+  // The status poll would rebuild the tree under the dialog.
+  clearTimeout(pollTimer);
+  renderWizard();
+};
+
+const renderWizard = (): void => {
+  const mask = el('div', 'mask');
+  mask.setAttribute('data-role', 'install-wizard');
+  const dialog = el('div', 'dlg wiz');
+  dialog.append(el('h3', '', t('installwiz.title')));
+  const view = status;
+  const failed = job !== null && job.state !== 'running' && job.state !== 'done';
+  dialog.append(wizardSteps(view));
+  if (job?.state === 'done') dialog.append(wizardDone(view));
+  if (job && failed) dialog.append(wizardFailure(job));
+
+  const footer = el('div', 'row end');
+  if (job && failed) {
+    const phase = job.phase;
+    footer.append(button(t('installwiz.retry'), '', () => {
+      // The script stage may have left a half-installed binary, so /install would
+      // turn into an upgrade; /reinstall runs the script again regardless.
+      void startJob(phase === 'script' ? { path: '/reinstall', kind: 'install' } : { path: '/setup', kind: 'setup' });
+    }));
+  }
+  // The daemon step has no child to kill: a cancel there would be a lie.
+  if (job?.state === 'running' && job.phase !== 'daemon') {
+    if (!job.account) {
+      footer.append(button(t('installwiz.cancel'), 'danger', () => { void cancelJob(); }));
+    } else if (!cancelArmed) {
+      footer.append(button(t('installwiz.cancel'), 'link', () => { cancelArmed = true; renderWizard(); }));
+    } else {
+      footer.append(el('span', 'hint', t('installwiz.cancelLogin')));
+      footer.append(button(t('installwiz.cancelConfirm'), 'confirm', () => { void cancelJob(); }));
+    }
+  }
+  footer.append(button(t('installwiz.close'), '', closeWizard));
+  dialog.append(footer);
+
+  mask.append(dialog);
+  if (wizardNode) wizardNode.replaceWith(mask);
+  else root.append(mask);
+  wizardNode = mask;
+};
+
 const taskHandlers = {
   'open-session': (_task: TaskItem, sessionId: string | null) => {
     if (!sessionId) return;
@@ -1611,6 +1870,11 @@ const taskHandlers = {
 
 const render = (): void => {
   installStyles();
+  // The wizard owns the screen: only its dialog is repainted.
+  if (wizardOpen) {
+    renderWizard();
+    return;
+  }
   // The whole tree is rebuilt on every poll; keep the reader where they were.
   const scrolled = root.querySelector<HTMLElement>('.panel')?.scrollTop ?? 0;
   root.replaceChildren();
@@ -1635,6 +1899,7 @@ const render = (): void => {
   panel.scrollTop = scrolled;
   if (handoff) panel.append(handoffDialog(handoff));
   if (retryTarget) panel.append(retryDirectoryDialog(retryTarget));
+  if (reloginConfirm) panel.append(reloginConfirmDialog());
 };
 
 let readySeen = false;
@@ -1678,7 +1943,7 @@ document.addEventListener('visibilitychange', () => {
     jobTimer = 0;
     return;
   }
-  if (handoff === null && retryTarget === null) {
+  if (handoff === null && retryTarget === null && !reloginConfirm && !wizardOpen) {
     void refresh();
   }
   // The job may have finished while hidden, and refresh alone would leave a
@@ -1688,6 +1953,8 @@ document.addEventListener('visibilitychange', () => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
+  if (wizardOpen) { closeWizard(); return; }
+  if (reloginConfirm) { closeRelogin(); return; }
   if (handoff) { closeHandoff(); return; }
   if (retryTarget) closeRetry();
 });

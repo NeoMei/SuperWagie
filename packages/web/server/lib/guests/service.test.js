@@ -41,6 +41,11 @@ http.createServer((req, res) => {
     res.end(JSON.stringify({ pong: true }));
     return;
   }
+  if (req.url === '/env') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ arch: process.env.PROCESSOR_ARCHITECTURE ?? null }));
+    return;
+  }
   res.writeHead(404);
   res.end('missing');
 }).listen(port, '127.0.0.1');
@@ -212,8 +217,25 @@ describe('host-driven services', () => {
     ...extra,
   });
 
-  test('stops itself after the idle window and restarts on the next request', async () => {
+  test('the child inherits the OS arch a shell-out needs', async () => {
+    const previous = process.env.PROCESSOR_ARCHITECTURE;
+    process.env.PROCESSOR_ARCHITECTURE = 'AMD64';
     const { dir, persistPath, packageRoot } = await writeFixture();
+    try {
+      await setCapabilityGrants('docker', persistPath, ['service']);
+      const result = await proxyGuestServiceRequest(request({ packageRoot, persistPath, path: '/env' }));
+      expect(result.status).toBe(200);
+      expect(JSON.parse(result.body).arch).toBe('AMD64');
+    } finally {
+      if (previous === undefined) delete process.env.PROCESSOR_ARCHITECTURE;
+      else process.env.PROCESSOR_ARCHITECTURE = previous;
+      // Windows keeps the child's cwd (packageRoot) locked until it exits.
+      await stopGuestService('docker');
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('stops itself after the idle window and restarts on the next request', async () => {    const { dir, persistPath, packageRoot } = await writeFixture();
     try {
       await setCapabilityGrants('docker', persistPath, ['service']);
       const first = await proxyGuestServiceRequest(request({ packageRoot, persistPath, idleStopMs: 150 }));

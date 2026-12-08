@@ -5,17 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
-import { extractRootEntry } from './archive.ts';
 import { createChannelProbe } from './channel.ts';
 import {
-  binaryFileName, detectManagedBy, hostPlatform, installRecordPath, installTargetPath,
-  parseCliVersion, resolveBinary, runCli, type ManagedBy,
+  HOST_OS, detectManagedBy, installTargetPath, resolveBinary, runCli, type ManagedBy,
 } from './cli.ts';
+import { InstallError, acquireInstallLock } from './install.ts';
 import {
-  InstallError, acquireInstallLock, assertSourceUrl, downloadToFile, fetchSafe, hasExecuteBit,
-  replaceBinary, swapInstalledBinary, writeInstallRecord,
-} from './install.ts';
-import { RELEASE_BASE, selectStaticArtifact } from './release.ts';
+  installScriptUrl, probeInstallScript, runInstall, runSetup, serverUrlFrom,
+  type InstallDeps, type InstallProgress,
+} from './installer.ts';
 import {
   composeStatus, isCapabilityMissing, normalizeAutostart, probeVersion, stderrTail, upgradeGate,
   type JobPhaseView, type StatusView,
@@ -38,12 +36,12 @@ if (!port || !token) {
   process.exit(1);
 }
 
-// Per-process: a second backend under the same OS user must not delete the
-// files the first one is still downloading.
-const workDir = path.join(os.tmpdir(), `openchamber-xuangene-${process.pid}`);
 const logFile = path.join(os.homedir(), '.xuangene', 'daemon.log');
 const LOG_TAIL_BYTES = 64 * 1024;
 const DAEMON_TIMEOUT_MS = 15_000;
+// `daemon start` polls its own health endpoint for up to 45s; the probe budget
+// would kill it mid-start and call a slow cold start "not running".
+const DAEMON_START_TIMEOUT_MS = 60_000;
 const AUTOSTART_TIMEOUT_MS = 15_000;
 const RELEASE_TIMEOUT_MS = 10_000;
 const VERSION_TIMEOUT_MS = 3_000;
@@ -68,17 +66,25 @@ type Failure = { code: string; message: string; detail?: string; note?: string }
 
 type Job = {
   id: string;
-  kind: 'install' | 'update';
-  state: 'running' | 'done' | 'failed';
+  kind: 'install' | 'update' | 'setup';
+  state: 'running' | 'done' | 'failed' | 'cancelled';
   phase: JobPhaseView;
-  bytes: number;
-  total: number | null;
   error: Failure | null;
+  loginUrl: string | null;
+  account: string | null;
+  marker: string | null;
+  /** Raw output tail; the failure screen shows it instead of opening a log. */
+  tail: string[];
+  note: string | null;
 };
 
 const jobs = new Map<string, Job>();
 let runningJob: string | null = null;
 let lastFailure: Failure | null = null;
+/** A cancel that arrives between two phases still has to stop the job. */
+const cancellations = new Set<string>();
+/** The child to kill, registered by the phase that is running. */
+const childKills = new Map<string, () => void>();
 
 const busy = (): { id: string; kind: string; phase: string } | null => {
   if (!runningJob) return null;
@@ -88,7 +94,11 @@ const busy = (): { id: string; kind: string; phase: string } | null => {
 
 const startJob = (kind: Job['kind'], task: (job: Job) => Promise<void>): string | null => {
   if (runningJob) return null;
-  const job: Job = { id: randomUUID(), kind, state: 'running', phase: kind === 'update' ? 'update' : 'download', bytes: 0, total: null, error: null };
+  const job: Job = {
+    id: randomUUID(), kind, state: 'running',
+    phase: kind === 'update' ? 'update' : kind === 'setup' ? 'setup' : 'script',
+    error: null, loginUrl: null, account: null, marker: null, tail: [], note: null,
+  };
   jobs.set(job.id, job);
   runningJob = job.id;
   lastFailure = null;
@@ -100,14 +110,18 @@ const startJob = (kind: Job['kind'], task: (job: Job) => Promise<void>): string 
   void task(job)
     .then(() => { job.state = 'done'; })
     .catch((error) => {
-      job.state = 'failed';
+      job.state = error instanceof InstallError && error.code === 'cancelled' ? 'cancelled' : 'failed';
       job.error = error instanceof InstallError
         ? { code: error.code, message: error.message, note: error.note }
         : { code: 'install-failed', message: error instanceof Error ? error.message : String(error) };
-      lastFailure = job.error;
+      if (job.state === 'failed') lastFailure = job.error;
       if (job.error.code === 'install-failed') console.error('xuangene install failed:', job.error.message);
     })
-    .finally(() => { runningJob = null; });
+    .finally(() => {
+      cancellations.delete(job.id);
+      childKills.delete(job.id);
+      runningJob = null;
+    });
   return job.id;
 };
 
@@ -132,17 +146,18 @@ const supportsAutostart = async (binary: string, managedBy: ManagedBy, version: 
   return capable;
 };
 
-// The install button used to be enabled whenever a release base was compiled in,
-// which says nothing about whether the channel can install. Probing `/latest`
-// alone is not enough: today's channel answers it and still 404s on
-// manifest.json. So the probe walks the same two reads the install would, and
-// checks that this platform has an artifact at the end.
-const installChannel = createChannelProbe(async () => {
-  const source = await staticManifest();
-  if (!source.ok) return false;
-  const platform = hostPlatform();
-  return selectStaticArtifact(source.manifest, source.base, source.tag, platform.os, platform.arch).ok;
-});
+// The button is enabled only when the environment actually publishes an
+// installer script. The probe reads headers and drops the body; the script is
+// not downloaded twice.
+let installProbeReason: string | null = null;
+
+const probeScript = async (): Promise<boolean> => {
+  const probe = await probeInstallScript(installScriptUrl(serverUrlFrom(process.env), HOST_OS));
+  installProbeReason = probe.reason;
+  return probe.ok;
+};
+
+const installChannel = createChannelProbe(probeScript);
 
 const status = async (): Promise<StatusView> => {
   const view = await composeStatus({ busy });
@@ -152,7 +167,14 @@ const status = async (): Promise<StatusView> => {
   // Only the first-install path needs a reachable channel; asking on every poll
   // of an installed machine would be a request nobody reads.
   const channel = view.binary ? { ok: true, probing: false } : installChannel();
-  return { ...view, autostart, installAvailable: channel.ok, probing: channel.probing, lastError: lastFailure };
+  return {
+    ...view,
+    autostart,
+    installAvailable: channel.ok,
+    probing: channel.probing,
+    installReason: channel.ok ? null : installProbeReason,
+    lastError: lastFailure,
+  };
 };
 
 // ---- daemon and autostart
@@ -214,79 +236,18 @@ const releaseCall = async (): Promise<JsonValue> => {
   if (run.timedOut) return { ok: false, code: 'release-check-failed', message: 'update timed out' };
   const parsed = parseJson(run.stdout);
   if (parsed !== null) return parsed;
+  const output = `${run.stdout}\n${run.stderr}`.trim();
+  // A CLI older than `update --check` answers "unknown flag"; there is no static
+  // fallback anymore, so name the only path that works for the user.
+  if (run.code !== 0 && isCapabilityMissing(output)) {
+    return { ok: false, code: 'cli-too-old', message: '当前 CLI 版本太老，无法在线检查更新，请按官方文档重新安装' };
+  }
   return {
     ok: false,
     code: 'release-check-failed',
     message: `exit ${run.code}`,
-    detail: `${run.stdout}\n${run.stderr}`.trim(),
+    detail: output,
   };
-};
-
-// Static channel: two GETs, no CLI. Used only when this machine has no binary.
-const fetchJson = async (url: string): Promise<JsonValue> => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), RELEASE_TIMEOUT_MS);
-  try {
-    // Every hop is checked inside fetchSafe; a redirect cannot smuggle a plain
-    // http hop past a first check that only looks at the final URL.
-    const response = await fetchSafe(url, { signal: controller.signal });
-    if (!response.ok) return { ok: false, code: 'release-check-failed', message: `HTTP ${response.status}` };
-    const payload = parseJson(await response.text());
-    if (payload === null) return { ok: false, code: 'release-check-failed', message: 'response is not JSON' };
-    return payload;
-  } catch (error) {
-    if (error instanceof InstallError) return { ok: false, code: error.code, message: error.message };
-    return { ok: false, code: 'release-check-failed', message: error instanceof Error ? error.message : 'network error' };
-  } finally {
-    clearTimeout(timer);
-  }
-};
-
-type StaticSource =
-  | { ok: true; base: string; tag: string; manifest: JsonValue }
-  | { ok: false; code: string; message: string };
-
-const staticManifest = async (): Promise<StaticSource> => {
-  const base = RELEASE_BASE;
-  const latest = await fetchJson(`${base}/latest`);
-  const payload = jsonRow(latest) ?? {};
-  if (payload.ok === false) {
-    return {
-      ok: false,
-      code: jsonText(payload.code) ?? 'release-check-failed',
-      message: jsonText(payload.message) ?? 'latest failed',
-    };
-  }
-  const tag = jsonText(payload.tag_name) ?? '';
-  if (!tag) return { ok: false, code: 'release-check-failed', message: 'latest has no tag_name' };
-  const manifest = await fetchJson(`${base}/${tag}/manifest.json`);
-  const body = jsonRow(manifest) ?? {};
-  if (body.ok === false) {
-    return {
-      ok: false,
-      code: jsonText(body.code) ?? 'release-check-failed',
-      message: jsonText(body.message) ?? 'manifest.json failed',
-    };
-  }
-  return { ok: true, base, tag, manifest };
-};
-
-// A released CLI has no `update` command at all, and a 1.0.x CLI has the command
-// but not the flag (`unknown flag: --check`). Both are capability gaps and may
-// fall back to the static channel; a timeout or any other exit must not.
-const capabilityMissingReply = (payload: JsonValue | undefined): boolean => {
-  const value = jsonRow(payload);
-  if (!value || value.ok !== false) return false;
-  return isCapabilityMissing(`${jsonText(value.detail) ?? ''}\n${jsonText(value.message) ?? ''}`);
-};
-
-const newerThan = (latest: string, current: string): boolean => {
-  const a = latest.split('.').map((part) => Number(part) || 0);
-  const b = current.split('.').map((part) => Number(part) || 0);
-  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-    if ((a[index] ?? 0) !== (b[index] ?? 0)) return (a[index] ?? 0) > (b[index] ?? 0);
-  }
-  return false;
 };
 
 const releaseCheck = async (): Promise<JsonValue> => {
@@ -295,126 +256,82 @@ const releaseCheck = async (): Promise<JsonValue> => {
   if (!binary) return releaseCall();
   const gate = upgradeGate(binary.build, binary.installedVersion);
   if (!gate.ok) return { ok: false, code: gate.code, message: gate.message };
-  const answer = await releaseCall();
-  if (!capabilityMissingReply(answer)) return answer;
-  const current = binary.installedVersion?.trim().replace(/^v/, '');
-  if (!current) return { ok: false, code: 'cli-too-old', message: '读不到当前 CLI 版本，请手动升级' };
-  const source = await staticManifest();
-  if (!source.ok) return { ok: false, code: source.code, message: source.message };
-  const latest = source.tag.replace(/^v/, '');
-  const available = newerThan(latest, current);
-  return { ok: true, update_available: available, latest, reason: available ? 'newer-available' : 'up-to-date' };
+  // The CLI owns its own channel; there is no static fallback to read anymore.
+  // An old CLI without `--check` answers with its own capability-missing error.
+  return releaseCall();
 };
 
-// ---- install / update job
+// ---- install / update / setup jobs
 
-const installTask = async (job: Job, releaseLock: () => Promise<void>): Promise<void> => {
+const daemonIsRunning = async (binary: string): Promise<boolean> => {
+  const run = await runCli(binary, ['daemon', 'status', '--output', 'json'], VERSION_TIMEOUT_MS, await managedByOf(binary));
+  if (run.timedOut || run.code !== 0) return false;
+  const state = jsonText(jsonRow(parseJson(run.stdout))?.status);
+  return state === 'running' || state === 'starting';
+};
+
+const startDaemon = async (binary: string): Promise<boolean> => {
+  await runCli(binary, ['daemon', 'start'], DAEMON_START_TIMEOUT_MS, await managedByOf(binary));
+  return daemonIsRunning(binary);
+};
+
+const enableAutostart = async (binary: string): Promise<boolean> => {
+  const run = await runCli(binary, ['daemon', 'autostart', 'enable'], AUTOSTART_TIMEOUT_MS, await managedByOf(binary));
+  return !run.timedOut && run.code === 0;
+};
+
+const applyProgress = (job: Job, progress: InstallProgress): void => {
+  if (progress.phase !== undefined) job.phase = progress.phase;
+  if (progress.marker !== undefined) job.marker = progress.marker;
+  if (progress.loginUrl !== undefined) job.loginUrl = progress.loginUrl;
+  if (progress.account !== undefined) job.account = progress.account;
+  if (progress.tail !== undefined) job.tail = progress.tail;
+  if (progress.note !== undefined) job.note = progress.note;
+};
+
+const installDeps = (job: Job): InstallDeps => ({
+  os: HOST_OS,
+  serverUrl: serverUrlFrom(process.env),
+  isCancelled: () => cancellations.has(job.id),
+  onChild: (kill) => {
+    if (kill) childKills.set(job.id, kill);
+    else childKills.delete(job.id);
+  },
+  resolveBinary,
+  verifyBinary: async (binary) => (await probeVersion(runCli, binary)).kind === 'installed',
+  daemonRunning: daemonIsRunning,
+  startDaemon,
+  enableAutostart,
+  report: (progress) => { applyProgress(job, progress); },
+});
+
+const updateTask = async (job: Job): Promise<void> => {
   const binary = resolveBinary();
-  if (binary) {
-    try {
-      const managedBy = await managedByOf(binary);
-      if (managedBy === 'package') throw new InstallError('package-managed', '这个 xuangene 由系统包管理器维护，扩展不能覆盖它');
-      if (managedBy === 'unknown') throw new InstallError('unknown-source', '无法判断这个 xuangene 的来源，扩展不会覆盖它');
-      const view = await composeStatus();
-      const gate = upgradeGate(view.binary?.build ?? 'unknown', view.binary?.installedVersion ?? null);
-      if (!gate.ok) throw new InstallError(gate.code, gate.message);
-      // The CLI owns its upgrade. A restart would fail a task in flight, so it
-      // only happens when the daemon is running and idle; otherwise the panel's
-      // version-drift notice offers the restart.
-      const restart = (view.running?.running ?? false) && (view.running?.tasks ?? 0) === 0;
-      await cliUpdate({
-        runUpdate: () => runCli(binary, ['update'], CLI_UPDATE_TIMEOUT_MS, managedBy),
-        restart,
-        restartDaemon: () => runCli(binary, ['daemon', 'restart'], DAEMON_TIMEOUT_MS, managedBy),
-        onPhase: (phase) => { job.phase = phase; job.bytes = 0; job.total = null; },
-      });
-      // The binary at this path changed under us; the capability probe is stale.
-      autostartCapable.delete(binary);
-    } finally {
-      await releaseLock();
-    }
-    return;
-  }
-
-  // No CLI: a first install still reads the static manifest and downloads here.
-  job.phase = 'download';
-  const platform = hostPlatform();
-  const archivePath = path.join(workDir, `artifact-${job.id}`);
-  let staged: string | null = null;
-  // Every refusal below leaves before the download starts, and each one must
-  // still release the machine-level lock or this host stays busy for 10 minutes.
-  try {
-    const source = await staticManifest();
-    if (!source.ok) throw new InstallError(source.code, source.message);
-    const selection = selectStaticArtifact(source.manifest, source.base, source.tag, platform.os, platform.arch);
-    if (!selection.ok) throw new InstallError(selection.code, selection.message);
-    assertSourceUrl(selection.artifact.url);
-
-    const digest = await downloadToFile(selection.artifact.url, archivePath, {
-      progress: (phase, bytes, total) => {
-        job.phase = phase;
-        job.bytes = bytes;
-        job.total = total;
-      },
-    });
-    job.phase = 'verify';
-    if (digest !== selection.artifact.sha256) {
-      throw new InstallError('checksum-mismatch', '下载的内容与 manifest 的 sha256 不一致');
-    }
-
-    job.phase = 'extract';
-    const archive = await fs.readFile(archivePath);
-    const entry = extractRootEntry(archive, selection.artifact.format, binaryFileName());
-    if (!entry) throw new InstallError('download-failed', `压缩包里没有根条目 ${binaryFileName()}`);
-    const target = installTargetPath();
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    const stagedPath = process.platform === 'win32'
-      ? path.join(path.dirname(target), `.xuangene-new-${job.id}.exe`)
-      : path.join(path.dirname(target), `.xuangene-new-${job.id}`);
-    staged = stagedPath;
-    await fs.writeFile(stagedPath, entry);
-    // Official unix tar.gz headers ship mode 0666, so chmod is ours to do. A
-    // silent chmod failure must stop the job here, before the old binary moves.
-    if (process.platform !== 'win32') {
-      await fs.chmod(stagedPath, 0o755);
-      const { mode } = await fs.stat(stagedPath);
-      if (!hasExecuteBit(mode)) throw new InstallError('binary-not-runnable', 'the extracted binary has no execute bit after chmod');
-    }
-
-    // A fresh install has no daemon to stop or restart.
-    await swapInstalledBinary({
-      daemon: null,
-      replace: () => replaceBinary({
-        staged: stagedPath,
-        target,
-        expectVersion: selection.version ?? undefined,
-        runVersion: async (file) => {
-          const run = await runCli(file, ['version', '--output', 'json'], VERSION_TIMEOUT_MS, 'download');
-          if (run.code !== 0) return null;
-          return parseCliVersion(run.stdout);
-        },
-        progress: (phase) => { job.phase = phase; job.bytes = 0; job.total = null; },
-      }),
-      record: () => writeInstallRecord(installRecordPath(), target),
-      onStart: () => { job.phase = 'start'; job.bytes = 0; job.total = null; },
-    });
-    // The binary at this path changed under us; the capability probe is stale.
-    autostartCapable.delete(target);
-  } finally {
-    await fs.rm(archivePath, { force: true }).catch(() => {});
-    if (staged) await fs.rm(staged, { force: true }).catch(() => {});
-    await releaseLock();
-  }
+  if (!binary) throw new InstallError('cli-not-installed', '没有可升级的 xuangene');
+  const managedBy = await managedByOf(binary);
+  if (managedBy === 'package') throw new InstallError('package-managed', '这个 xuangene 由系统包管理器维护，扩展不能覆盖它');
+  if (managedBy === 'unknown') throw new InstallError('unknown-source', '无法判断这个 xuangene 的来源，扩展不会覆盖它');
+  const view = await composeStatus();
+  const gate = upgradeGate(view.binary?.build ?? 'unknown', view.binary?.installedVersion ?? null);
+  if (!gate.ok) throw new InstallError(gate.code, gate.message);
+  // The CLI owns its upgrade. A restart would fail a task in flight, so it only
+  // happens when the daemon is running and idle; otherwise the panel's
+  // version-drift notice offers the restart.
+  const restart = (view.running?.running ?? false) && (view.running?.tasks ?? 0) === 0;
+  await cliUpdate({
+    runUpdate: () => runCli(binary, ['update'], CLI_UPDATE_TIMEOUT_MS, managedBy),
+    restart,
+    restartDaemon: () => runCli(binary, ['daemon', 'restart'], DAEMON_TIMEOUT_MS, managedBy),
+    onPhase: (phase) => { job.phase = phase; },
+  });
+  // The binary at this path changed under us; the capability probe is stale.
+  autostartCapable.delete(binary);
 };
 
-const startInstall = async (kind: Job['kind']): Promise<{ ok: true; jobId: string } | { ok: false; code: string; message: string }> => {
+type StartResult = { ok: true; jobId: string } | { ok: false; code: string; message: string };
+
+const startJobWithLock = async (kind: Job['kind'], task: (job: Job) => Promise<void>): Promise<StartResult> => {
   if (busy()) return { ok: false, code: 'busy', message: '另一个安装作业还在运行' };
-  const binary = resolveBinary();
-  if (binary) {
-    const managedBy = await managedByOf(binary);
-    if (managedBy === 'package') return { ok: false, code: 'package-managed', message: '这个 xuangene 由系统包管理器维护' };
-    if (managedBy === 'unknown') return { ok: false, code: 'unknown-source', message: '无法判断这个 xuangene 的来源' };
-  }
   // The in-memory `busy` check cannot see another backend process; the lock can.
   let releaseLock: () => Promise<void>;
   try {
@@ -423,12 +340,63 @@ const startInstall = async (kind: Job['kind']): Promise<{ ok: true; jobId: strin
     if (error instanceof InstallError) return { ok: false, code: error.code, message: error.message };
     throw error;
   }
-  const jobId = startJob(kind, (job) => installTask(job, releaseLock));
+  const jobId = startJob(kind, async (job) => {
+    try {
+      await task(job);
+    } finally {
+      cancellations.delete(job.id);
+      childKills.delete(job.id);
+      await releaseLock();
+    }
+  });
   if (!jobId) {
     await releaseLock();
     return { ok: false, code: 'busy', message: '另一个安装作业还在运行' };
   }
   return { ok: true, jobId };
+};
+
+/** The install body: run the release script, then forget the old capability probe. */
+const runInstallTask = async (job: Job): Promise<void> => {
+  await runInstall(installDeps(job));
+  const installed = resolveBinary();
+  if (installed) autostartCapable.delete(installed);
+};
+
+/** `POST /install` and `POST /update`: run the release script only when nothing is installed. */
+const startInstall = async (): Promise<StartResult> => {
+  const binary = resolveBinary();
+  if (!binary) return startJobWithLock('install', runInstallTask);
+  const managedBy = await managedByOf(binary);
+  if (managedBy === 'package') return { ok: false, code: 'package-managed', message: '这个 xuangene 由系统包管理器维护' };
+  if (managedBy === 'unknown') return { ok: false, code: 'unknown-source', message: '无法判断这个 xuangene 的来源' };
+  return startJobWithLock('update', (job) => updateTask(job));
+};
+
+/**
+ * `POST /reinstall`: the script ran but left nothing usable — a try inside the
+ * setup stage, or a PATH/record write that never landed. Same body as a first
+ * install, but it does not ask whether a binary exists, because the whole point
+ * is to replace it. A package manager's copy stays off limits.
+ */
+const startReinstall = async (): Promise<StartResult> => {
+  const binary = resolveBinary();
+  // unknown is deliberate: a script that dies before writing install.json leaves
+  // exactly an unknown-source binary, and this route is its only repair.
+  if (binary && await managedByOf(binary) === 'package') {
+    return { ok: false, code: 'package-managed', message: '这个 xuangene 由系统包管理器维护' };
+  }
+  return startJobWithLock('install', runInstallTask);
+};
+
+/** `POST /setup`: the binary exists, only login + daemon are missing. */
+const startSetup = async (): Promise<StartResult> => {
+  if (!resolveBinary()) return { ok: false, code: 'cli-not-installed', message: 'xuangene 还没有安装' };
+  return startJobWithLock('setup', (job) => {
+    const binary = resolveBinary();
+    if (!binary) throw new InstallError('cli-not-installed', 'xuangene 还没有安装');
+    return runSetup(installDeps(job), binary);
+  });
 };
 
 // ---- logs
@@ -572,8 +540,34 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
 
   if (route === 'POST /install' || route === 'POST /update') {
-    const started = await startInstall(route === 'POST /install' ? 'install' : 'update');
+    const started = await startInstall();
     json(res, started.ok ? 202 : 409, started);
+    return;
+  }
+
+  if (route === 'POST /reinstall') {
+    const started = await startReinstall();
+    json(res, started.ok ? 202 : 409, started);
+    return;
+  }
+
+  if (route === 'POST /setup') {
+    const started = await startSetup();
+    json(res, started.ok ? 202 : 409, started);
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname.startsWith('/job/') && url.pathname.endsWith('/cancel')) {
+    const jobId = url.pathname.slice('/job/'.length, -'/cancel'.length);
+    const job = jobs.get(jobId);
+    if (!job) { json(res, 404, { ok: false, code: 'job-interrupted' }); return; }
+    // The update command is a single await with its own timeout; there is no
+    // child to stop, so saying "cancelled" would be a lie.
+    if (job.kind === 'update') { json(res, 409, { ok: false, code: 'not-cancellable' }); return; }
+    if (job.state !== 'running') { json(res, 409, { ok: false, code: 'not-running' }); return; }
+    cancellations.add(job.id);
+    childKills.get(job.id)?.();
+    json(res, 200, { ok: true });
     return;
   }
 
@@ -596,8 +590,6 @@ const server = http.createServer((req, res) => {
 });
 
 void (async () => {
-  await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
-  await fs.mkdir(workDir, { recursive: true }).catch(() => {});
   console.log(`xuangene workbench service on 127.0.0.1:${port}`);
   server.listen(port, '127.0.0.1');
 })();
