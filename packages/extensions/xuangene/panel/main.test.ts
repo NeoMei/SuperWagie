@@ -60,6 +60,8 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
 
   let state: GuestLoadState = options.state;
   let projects: GuestProject[] = options.projects;
+  let statusPayload: JsonRow | null = jsonRow(options.status) ?? null;
+  let releasePayload: JsonRow | null = jsonRow(options.release) ?? null;
   let jobPayload: JsonRow | null = jsonRow(options.job) ?? null;
   let subscription = '';
   const started: StartSessionRequest[] = [];
@@ -136,7 +138,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           return;
         }
         if (path === '/status') {
-          reply(message, { status: 200, body: JSON.stringify(options.status ?? { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }) });
+          reply(message, { status: 200, body: JSON.stringify(statusPayload ?? { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }) });
         } else if (path.startsWith('/job/')) {
           reply(message, { status: 200, body: JSON.stringify(jobPayload ?? { ok: true, state: 'running', phase: 'script' }) });
         } else if (path === '/tasks') {
@@ -166,7 +168,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           }
           reply(message, { status: 200, body: JSON.stringify({ ok: true, kind: options.directoryKind ?? 'directory' }) });
         } else if (path === '/release/check') {
-          reply(message, { status: 200, body: JSON.stringify(options.release ?? { ok: true, update_available: false }) });
+          reply(message, { status: 200, body: JSON.stringify(releasePayload ?? { ok: true, update_available: false }) });
         } else if (path === '/logs') {
           reply(message, { status: 200, body: '' });
         } else {
@@ -199,6 +201,10 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     opened,
     get logOpens() { return logOpens; },
     setJob: (next: JsonRow) => { jobPayload = next; },
+    setStatus: (next: JsonRow, release?: JsonRow) => {
+      statusPayload = next;
+      if (release !== undefined) releasePayload = release;
+    },
     openTask: (taskId: string, directory: string | null) => send({
       channel: 'openchamber.sdk', v: 1, type: 'open-task', payload: { taskId, directory },
     }),
@@ -813,6 +819,44 @@ describe('服务卡', () => {
     expect(update?.disabled).toBe(true);
     expect(card.textContent).toContain('系统包管理器');
     expect(card.querySelector('.hint')).toBeNull();
+  });
+
+  test('最新版与已装版本相同（一个带 v）时不标可更新', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      // A cached check that outlived the upgrade, exactly what the badge showed.
+      status: { ...runningStatus, binary: { ...runningStatus.binary, installedVersion: '1.1.14' }, running: { ...runningStatus.running, version: '1.1.14' } },
+      release: { ok: true, update_available: true, latest: 'v1.1.14' },
+    });
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+
+    expect(card.textContent).not.toContain('可更新到');
+    expect(mustFind<HTMLElement>(card, '.facts').classList.contains('warn')).toBe(false);
+    expect([...card.querySelectorAll('button')].some((button) => button.textContent?.startsWith('更新到'))).toBe(false);
+  });
+
+  test('装好的版本一变就立刻重查，不等检查 TTL', async () => {
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: runningStatus,
+      release: { ok: true, update_available: true, latest: 'v1.1.8' },
+    });
+    expect(mustFind<HTMLElement>(panel.document, '.svc').textContent).toContain('可更新到');
+    const checks = (): number => panel.requests.filter((path) => path === '/release/check').length;
+    const before = checks();
+
+    // Someone upgraded in another window: the next status poll sees it.
+    panel.setStatus(
+      { ...runningStatus, binary: { ...runningStatus.binary, installedVersion: '1.1.14' }, running: { ...runningStatus.running, version: '1.1.14' } },
+      { ok: true, update_available: false, latest: '1.1.14' },
+    );
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    for (let index = 0; index < 10; index++) await tick();
+
+    expect(checks()).toBe(before + 1);
+    expect(mustFind<HTMLElement>(panel.document, '.svc').textContent).not.toContain('可更新到');
   });
 
   test('安装进行中打开向导；关掉后卡片显示安装中，点卡片回到向导', async () => {
