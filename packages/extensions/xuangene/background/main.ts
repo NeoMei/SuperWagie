@@ -3,12 +3,14 @@
 // no panel bundle — when nothing is configured every read fails quietly.
 import { connectHost } from '@openchamber/sdk';
 
-import { jsonRow, jsonText, parseJson, type JsonRow } from '../shared/json.ts';
+import { readAutoUpdate } from '../shared/auto-update.ts';
+import { jsonNumber, jsonRow, jsonText, parseJson, type JsonRow } from '../shared/json.ts';
 import { taskSessionRequest } from '../panel/handoff.ts';
 import { taskData } from '../panel/tasks.ts';
 import {
   createAutoResume, type BindInput, type BindOutcome, type ClaimOutcome, type PromptOutcome, type ResumeEffects,
 } from './resume.ts';
+import { createAutoUpdate, type AutoUpdateEffects } from './update.ts';
 
 const host = connectHost();
 
@@ -16,6 +18,15 @@ const postJson = async (path: string, body: JsonRow): Promise<JsonRow> => {
   const result = await host.serviceRequest({ method: 'POST', path, body: JSON.stringify(body) });
   const parsed = result.body ? parseJson(result.body) : null;
   return jsonRow(parsed) ?? {};
+};
+
+const getJson = async (path: string): Promise<JsonRow | null> => {
+  try {
+    const result = await host.serviceRequest({ method: 'GET', path });
+    return jsonRow(result.body ? parseJson(result.body) : null);
+  } catch {
+    return null;
+  }
 };
 
 const readTasks: ResumeEffects['readTasks'] = async () => {
@@ -98,8 +109,59 @@ const bind: ResumeEffects['bind'] = async (input: BindInput): Promise<BindOutcom
 
 const auto = createAutoResume({ readTasks, claim, directoryUsable, prompt, startSession, bind });
 
+const UPDATE_FIRST_MS = 60_000;
+const UPDATE_EVERY_MS = 30 * 60_000;
+const UPDATE_JOB_POLL_MS = 5_000;
+// Longer than the service's 5-minute update timeout plus its daemon restart.
+const UPDATE_JOB_LIMIT_MS = 15 * 60_000;
+
+const autoUpdateEffects: AutoUpdateEffects = {
+  readEnabled: () => readAutoUpdate(host.storage),
+  readStatus: async () => {
+    const answer = await getJson('/status');
+    if (!answer || answer.ok !== true) return null;
+    const running = jsonRow(answer.running);
+    const binary = jsonRow(answer.binary);
+    return { tasks: jsonNumber(running?.tasks) ?? 0, managedBy: jsonText(binary?.managedBy) };
+  },
+  checkRelease: async () => {
+    const answer = await getJson('/release/check');
+    if (!answer || answer.ok !== true) return null;
+    return { available: answer.update_available === true, latest: jsonText(answer.latest) };
+  },
+  startUpdate: async () => {
+    try {
+      const reply = await postJson('/update', {});
+      if (reply.ok === true) {
+        const jobId = jsonText(reply.jobId);
+        return jobId ? { kind: 'started', jobId } : { kind: 'failed' };
+      }
+      return jsonText(reply.code) === 'busy' ? { kind: 'busy' } : { kind: 'failed' };
+    } catch {
+      return { kind: 'failed' };
+    }
+  },
+  pollJob: async (jobId) => {
+    const deadline = Date.now() + UPDATE_JOB_LIMIT_MS;
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, UPDATE_JOB_POLL_MS));
+      if (Date.now() > deadline) return 'timeout';
+      const answer = await getJson(`/job/${encodeURIComponent(jobId)}`);
+      if (!answer) continue;
+      if (answer.ok === false) return 'failed';
+      const state = jsonText(answer.state);
+      if (state === 'done') return 'done';
+      if (state === 'failed' || state === 'cancelled') return 'failed';
+    }
+  },
+};
+
+const autoUpdate = createAutoUpdate(autoUpdateEffects);
+
 const POLL_MS = 30_000;
 let timer: ReturnType<typeof setInterval> | null = null;
+let updateTimer: ReturnType<typeof setTimeout> | null = null;
+let updateLoop: ReturnType<typeof setInterval> | null = null;
 
 host.onReady(() => {
   if (timer !== null) return;
@@ -107,8 +169,24 @@ host.onReady(() => {
   timer = setInterval(() => { void auto.runOnce(); }, POLL_MS);
 });
 
+// A separately timed loop: the resume poll is 30s, the release check is not.
+// The first check waits for the daemon to come up, then the interval starts so
+// the two timers never fire together.
+host.onReady(() => {
+  if (updateTimer !== null || updateLoop !== null) return;
+  updateTimer = setTimeout(() => {
+    updateTimer = null;
+    void autoUpdate.runOnce();
+    updateLoop = setInterval(() => { void autoUpdate.runOnce(); }, UPDATE_EVERY_MS);
+  }, UPDATE_FIRST_MS);
+});
+
 window.addEventListener('pagehide', () => {
   if (timer !== null) clearInterval(timer);
   timer = null;
+  if (updateTimer !== null) clearTimeout(updateTimer);
+  updateTimer = null;
+  if (updateLoop !== null) clearInterval(updateLoop);
+  updateLoop = null;
   host.dispose();
 });
