@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolveElectronDevMode, resolveElectronDevEnvironment } from '../electron-dev-mode.mjs';
+import { findAvailablePort } from './hmr-ports.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -119,44 +119,6 @@ function waitForExit(child, timeoutMs) {
 
     child.once('exit', onExit);
   });
-}
-
-function isPortAvailable(port) {
-  return new Promise((resolve) => {
-    const server = net.createServer();
-    server.once('error', () => resolve(false));
-    server.once('listening', () => {
-      server.close(() => resolve(true));
-    });
-    server.listen(port, '127.0.0.1');
-  });
-}
-
-async function findAvailablePort(preferredPort) {
-  const start = Number.isFinite(preferredPort) && preferredPort > 0 ? preferredPort : 0;
-  if (start === 0) {
-    return new Promise((resolve, reject) => {
-      const server = net.createServer();
-      server.once('error', reject);
-      server.once('listening', () => {
-        const address = server.address();
-        const port = typeof address === 'object' && address ? address.port : 0;
-        server.close(() => resolve(port));
-      });
-      server.listen(0, '127.0.0.1');
-    });
-  }
-
-  for (let port = start; port < start + 50; port += 1) {
-    if (await isPortAvailable(port)) {
-      if (port !== start) {
-        console.warn(`[electron:dev] port ${start} is unavailable, using ${port} instead.`);
-      }
-      return port;
-    }
-  }
-
-  throw new Error(`No available port found near ${start}`);
 }
 
 function killWindowsProcessTree(pid) {
@@ -291,7 +253,7 @@ async function main() {
   try {
     if (startHmr) {
       hmrApiPort = String(await findAvailablePort(preferredHmrApiPort));
-      hmrUiPort = String(await findAvailablePort(preferredHmrUiPort));
+      hmrUiPort = String(await findAvailablePort(preferredHmrUiPort, Number(hmrApiPort)));
       startup.signal.throwIfAborted();
       devServer = spawnProcess('node', ['./scripts/dev-web-hmr.mjs'], {
         env: {
