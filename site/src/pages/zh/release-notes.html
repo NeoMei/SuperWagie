@@ -1,7 +1,13 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.7.170 · 2026年12月9日</p>
+    <p class="lead">当前正式版本 2.7.171 · 2026年12月9日</p>
+    <h2>2.7.171 · 虾说 CLI 状态启动卡与工作台原地切换</h2>
+    <ul>
+      <li>点击侧边栏虾说（ClawMessenger）图标先展示 CLI 状态启动卡，自动检测 <code>agentsbb</code> CLI 安装状态与最新版本，支持未安装引导、手动强制检查更新与轮询式升级，服务不可用时保留网页端兜底入口。</li>
+      <li>点击「启动」拉起守护进程并换取登录票据后，将当前面板原地切换为虾说工作台 webview，并在工作台右上角提供「← 虾说启动卡」返回按钮。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.171">查看 2.7.171 的完整发布信息</a></p>
     <h2>2.7.170 · Windows 安装目录规范化与璇玑按项目分组</h2>
     <ul>
       <li>将 Windows 默认安装目录规范为 <code>%LOCALAPPDATA%\Programs\SuperWagie</code>（机器级安装为 <code>Program Files\SuperWagie</code>）；从旧版默认目录覆盖升级或静默自动更新时自动平滑迁移至 <code>SuperWagie</code> 目录，并保留全部用户数据、自定义父目录及 <code>/D=</code> 指定路径。</li>

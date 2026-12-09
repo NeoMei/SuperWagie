@@ -1,7 +1,13 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.170 · 9 December 2026</p>
+    <p class="lead">Current stable release 2.7.171 · 9 December 2026</p>
+    <h2>2.7.171 · ClawMessenger CLI status launch card &amp; in-slot workbench flow</h2>
+    <ul>
+      <li>Opening ClawMessenger from the sidebar now shows a CLI status launch card that checks <code>agentsbb</code> installation and release updates, with install guidance, forced manual checks, polled updates, and a web-only fallback when the local service is unavailable.</li>
+      <li>Clicking Start launches the daemon, mints a login ticket, and switches the panel slot in place to the ClawMessenger workbench webview with a back button to return to the launch card.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.171">View the full 2.7.171 release information</a></p>
     <h2>2.7.170 · Normalized Windows installation directory &amp; Xuangene project grouping</h2>
     <ul>
       <li>Updated the default Windows installation directory to <code>%LOCALAPPDATA%\Programs\SuperWagie</code> (<code>Program Files\SuperWagie</code> for per-machine installs). Interactive upgrades and silent auto-updates from the legacy default directory migrate cleanly to <code>SuperWagie</code> while preserving user data, custom parent paths, and explicit <code>/D=</code> overrides.</li>
