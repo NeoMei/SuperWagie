@@ -250,6 +250,8 @@ const messages = {
     'zh-CN': '这个工作区暂时读不到',
     en: 'This workspace could not be read right now',
   },
+  'tasks.workspacePrefix': { 'zh-CN': '工作空间', en: 'Workspace' },
+  'tasks.workspaceUntitled': { 'zh-CN': '未命名工作空间', en: 'Untitled workspace' },
   'tasks.rolesMore': { 'zh-CN': '还有 {n} 个', en: '{n} more' },
   'tasks.noProject': { 'zh-CN': '未关联项目', en: 'No project' },
   'tasks.untitledProject': { 'zh-CN': '未命名项目', en: 'No title project' },

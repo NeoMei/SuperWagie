@@ -84,13 +84,13 @@ button{font:inherit;color:inherit}
 .bar.indet span{width:38%;animation:indet 1.4s ease-in-out infinite}
 @keyframes indet{0%{transform:translateX(-100%)}100%{transform:translateX(360%)}}
 @media (prefers-reduced-motion: reduce){.bar.indet span{animation:none}}
-.foot{margin:auto 0 0;padding-top:9px;border-top:1px solid var(--oc-border);font-size:10.5px;color:var(--oc-subtle)}
+.foot{margin:auto 0 0;padding-top:9px;border-top:1px solid var(--oc-border);font-size:10.5px;color:var(--oc-muted)}
 .code{font-family:var(--oc-mono);font-size:11px;border:1px solid var(--oc-border);border-radius:6px;padding:4px 8px;background:var(--oc-bg);user-select:all}
 .banner{font-size:11.5px;color:var(--oc-warning-text)}
 .sh{display:flex;align-items:baseline;gap:6px;margin:11px 0 5px}
 .sh b{font-size:11.5px;font-weight:600}
-.sh .n{font-size:10.5px;color:var(--oc-subtle)}
-.grp{font-family:var(--oc-mono);font-size:10px;color:var(--oc-subtle);margin:6px 0 3px 1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh .n{font-size:10.5px;color:var(--oc-muted)}
+.grp{font-family:var(--oc-mono);font-size:10px;color:var(--oc-muted);margin:6px 0 3px 1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .it{border:1px solid var(--oc-border);background:var(--oc-elevated);border-radius:9px;padding:8px 10px;margin-bottom:5px}
 .it .t{display:flex;align-items:center;gap:6px;min-width:0}
 .it .t b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -100,16 +100,17 @@ button{font:inherit;color:inherit}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
-.rhead{display:flex;align-items:center;gap:6px;width:100%;padding:0;border:none;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
-.rchev{flex:none;width:9px;font-size:9px;color:var(--oc-muted)}
+.rhead{display:flex;align-items:center;gap:6px;width:100%;padding:2px 4px;margin:-2px -4px;border:none;border-radius:6px;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
+.rhead:hover{background:var(--oc-hover)}
+.rchev{flex:none;width:12px;font-size:12px;color:var(--oc-muted)}
 .rhead b{font-size:11.5px;font-weight:600}
-.rhead .n{font-size:10.5px;color:var(--oc-subtle)}
+.rhead .n{font-size:10.5px;color:var(--oc-muted);background:var(--oc-muted-surface);border-radius:6px;padding:1px 5px;margin-left:2px}
 .whead{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:2px 0;border:none;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
 .whead:hover{background:var(--oc-hover)}
-.wchev{flex:none;width:9px;font-size:9px;color:var(--oc-muted)}
-.wav{flex:none;display:flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;background:var(--oc-muted-surface);color:var(--oc-muted);font-size:9px;font-weight:600}
+.wchev{flex:none;width:12px;font-size:12px;color:var(--oc-muted)}
+.wtag{flex:none;font-size:10.5px;color:var(--oc-muted);font-weight:400}
 .wname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:600}
-.wcount{margin-left:auto;flex:none;font-size:10.5px;color:var(--oc-subtle)}
+.wcount{margin-left:auto;flex:none;font-size:10.5px;color:var(--oc-muted)}
 .wlist{display:flex;flex-direction:column;gap:4px;padding-left:15px}
 .wlist[hidden]{display:none}
 .wsep{height:1px;background:var(--oc-border);margin:3px 0}
@@ -131,7 +132,7 @@ button{font:inherit;color:inherit}
 .phead{display:flex;align-items:center;gap:6px;padding:0 0 4px;border-bottom:1px solid color-mix(in srgb,var(--oc-border) 72%,transparent);margin-bottom:1px}
 .phead .pnm{font-size:10.5px;font-weight:600;color:var(--oc-muted);letter-spacing:.03em}
 .phead.muted .pnm{color:var(--oc-muted);font-weight:500}
-.pcnt{margin-left:auto;flex:none;font-size:9.5px;color:var(--oc-subtle);font-variant-numeric:tabular-nums}
+.pcnt{margin-left:auto;flex:none;font-size:9.5px;color:var(--oc-muted);font-variant-numeric:tabular-nums}
 .rempty{font-size:11px;color:var(--oc-muted)}
 .rfoot{font-size:10.5px;color:var(--oc-muted)}
 .mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0/.45)}
@@ -148,7 +149,7 @@ button{font:inherit;color:inherit}
 .field{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--oc-muted)}
 .field select,.field input{height:28px;min-width:0;padding:0 8px;border:1px solid var(--oc-border);border-radius:7px;background:var(--oc-bg);color:var(--oc-fg);font:inherit;font-size:12px}
 .field .val{font-size:12px;color:var(--oc-fg)}
-.steps{display:flex;gap:8px;font-size:11px;color:var(--oc-subtle)}
+.steps{display:flex;gap:8px;font-size:11px;color:var(--oc-muted)}
 .steps .on{color:var(--oc-fg);font-weight:600}
 .wiz-steps{flex-direction:column;gap:3px;font-size:12px}
 .wiz-step{display:flex;align-items:center;gap:7px}
@@ -381,7 +382,7 @@ const loadTasks = async (): Promise<void> => {
     taskState.list = view;
     // A task that was not in the last read is an arrival: fold the workflow
     // card so the queue stays above the fold. The first read only sets the
-    // baseline (the card already starts collapsed).
+    // baseline (the card starts open and its queue was already visible).
     if (pendingIds !== null && hasNewPending(pendingIds, view.pending)) workflowsOpen = false;
     pendingIds = new Set(view.pending.map((task) => task.taskId));
     await probePendingDirectories(view.pending);
@@ -968,13 +969,13 @@ const runningNote = (row: RunningRow): string | null => {
 
 type WorkspaceGroupState = { open: boolean; all: boolean };
 // render() rebuilds the DOM and the 5-second poll redraws it, so this state has
-// to live outside both. A missing key reads as expanded with a four-row preview,
-// which keeps the map empty until a person actually clicks.
+// to live outside both. A missing key reads as collapsed: the workspace summary
+// row is what the card shows by default, and a person opens only the one needed.
 const workspaceGroups = new Map<string, WorkspaceGroupState>();
-// The card starts folded so the queue is not pushed off the first screen; like
-// the per-workspace state this lives for the panel session only.
-let workflowsOpen = false;
-const groupState = (key: string): WorkspaceGroupState => workspaceGroups.get(key) ?? { open: true, all: false };
+// The card starts open so the queue's workspaces are visible without a click;
+// like the per-workspace state this lives for the panel session only.
+let workflowsOpen = true;
+const groupState = (key: string): WorkspaceGroupState => workspaceGroups.get(key) ?? { open: false, all: false };
 const setGroupState = (key: string, patch: Partial<WorkspaceGroupState>): void => {
   workspaceGroups.set(key, { ...groupState(key), ...patch });
 };
@@ -987,11 +988,12 @@ const workspaceHead = (workspace: WorkspaceView, rows: number): HTMLButtonElemen
   head.setAttribute('aria-expanded', String(state.open));
   head.setAttribute('aria-controls', `xw-${workspace.workspaceId ?? 'default'}`);
   head.append(el('span', 'wchev', state.open ? '▾' : '▸'));
-  const label = workspace.workspaceName?.trim() || workspace.workspaceSlug?.trim() || '';
-  const avatar = el('span', 'wav', Array.from(label)[0] ?? '•');
-  // The name next to it already names the workspace for a screen reader.
-  avatar.setAttribute('aria-hidden', 'true');
-  head.append(avatar, el('span', 'wname', label), el('span', 'wcount', String(rows)));
+  const label = workspace.workspaceName?.trim() || workspace.workspaceSlug?.trim() || t('tasks.workspaceUntitled');
+  head.append(
+    el('span', 'wtag', `${t('tasks.workspacePrefix')} · `),
+    el('span', 'wname', label),
+    el('span', 'wcount', String(rows)),
+  );
   head.addEventListener('click', () => {
     setGroupState(workspace.key, { open: !state.open });
     render();

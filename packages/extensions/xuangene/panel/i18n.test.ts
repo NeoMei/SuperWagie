@@ -88,8 +88,8 @@ describe('setPanelLocale', () => {
     expect(t('toast.withDetail', { message: 'M', detail: 'D' })).toContain('M');
   });
 
-  test('项目分组三键中英齐全，且两种语言不是同一句', () => {
-    for (const key of ['tasks.noProject', 'tasks.untitledProject', 'tasks.projectGroup'] as const) {
+  test('项目与工作空间标签中英齐全，且两种语言不是同一句', () => {
+    for (const key of ['tasks.noProject', 'tasks.untitledProject', 'tasks.projectGroup', 'tasks.workspacePrefix', 'tasks.workspaceUntitled'] as const) {
       const zh = t(key, { name: 'N' });
       expect(setPanelLocale('en')).toBe(true);
       expect(t(key, { name: 'N' })).not.toBe(zh);
