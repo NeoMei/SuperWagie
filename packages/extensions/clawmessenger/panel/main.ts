@@ -2,9 +2,9 @@ import { connectHost, type HostReadyContext } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
 
 // The guest panel is a sandbox without allow-same-origin, so it cannot embed
-// the real web app in an iframe (the desktop shell blocks such navigation).
-// Instead this is a launcher: one button asks the host to open the web app in
-// the built-in browser panel, where it renders as a normal top-level page.
+// the real web app in an iframe. It is a launcher: the Start button starts the
+// local supervisor (when needed) and opens the workspace in the built-in
+// browser, where it renders as a normal top-level page.
 const WEB_URL = 'https://agentsbb.quukk.com';
 
 const host = connectHost();
@@ -14,59 +14,144 @@ if (!root) throw new Error('missing root');
 const ZH = {
   title: '虾说工作台',
   subtitle: '多智能体圆桌讨论',
-  launch: '打开工作台',
-  hint: '将在内置浏览器中打开 agentsbb.quukk.com',
-  daemon: '守护进程',
+  cliName: '虾说 CLI',
   running: '运行中',
   stopped: '已停止',
+  notInstalled: '未安装',
+  start: '启动',
+  logs: '日志',
+  check: '检查',
+  checking: '检查中',
+  upToDate: '已是最新',
+  updateAvailable: '有更新 v{version}',
+  update: '更新到 v{version}',
+  updating: '升级中…',
+  installHint: '未检测到虾说 CLI，请先安装后再启动。',
+  installCommand: '在 PowerShell 中执行：',
+  installLink: '打开下载页',
+  copy: '复制命令',
+  copied: '已复制',
+  outdatedHint: '虾说 CLI 版本过低，部分功能不可用，请先升级。',
+  stoppedHint: '守护进程未运行，点「启动」后即可打开面板。',
   node: '节点',
-  version: '版本',
-  offline: '本地服务不可用（不影响打开网页）',
-  toastOpened: '已在内置浏览器中打开',
+  hint: '点「启动」会先拉起守护进程（如未运行），再打开虾说面板',
+  offline: '本地服务不可用（安装状态未知）',
+  toastOpened: '已启动并打开虾说面板',
   toastFailed: '打开失败，请在系统浏览器中访问',
+  toastStartFailed: '守护进程启动失败，请查看日志',
+  toastUpdateOk: '升级完成，请重新启动',
+  toastUpdateFailed: '升级失败，请查看日志',
+  toastCheckFailed: '版本检查失败，请稍后重试',
 } as const;
 
 const EN = {
   title: 'ClawMessenger',
   subtitle: 'Multi-agent roundtable',
-  launch: 'Open workspace',
-  hint: 'Opens agentsbb.quukk.com in the built-in browser',
-  daemon: 'Daemon',
+  cliName: 'ClawMessenger CLI',
   running: 'Running',
   stopped: 'Stopped',
+  notInstalled: 'Not installed',
+  start: 'Start',
+  logs: 'Log',
+  check: 'Check',
+  checking: 'Checking',
+  upToDate: 'Up to date',
+  updateAvailable: 'Update to v{version}',
+  update: 'Update to v{version}',
+  updating: 'Updating…',
+  installHint: 'No ClawMessenger CLI detected. Install it before starting.',
+  installCommand: 'Run in PowerShell:',
+  installLink: 'Open downloads',
+  copy: 'Copy command',
+  copied: 'Copied',
+  outdatedHint: 'The CLI is too old for some features; update it first.',
+  stoppedHint: 'The daemon is not running. Press Start to open the workspace.',
   node: 'Node',
-  version: 'Version',
-  offline: 'Local service unavailable (web still opens)',
-  toastOpened: 'Opened in the built-in browser',
+  hint: 'Start launches the supervisor (if needed), then opens the workspace',
+  offline: 'Local service unavailable (install state unknown)',
+  toastOpened: 'Started and opened the workspace',
   toastFailed: 'Failed to open; visit the URL in your browser',
+  toastStartFailed: 'Could not start the daemon; check the log',
+  toastUpdateOk: 'Update finished; press Start to continue',
+  toastUpdateFailed: 'Update failed; check the log',
+  toastCheckFailed: 'Version check failed; try again later',
 } as const;
 
 type Lang = 'zh' | 'en';
 type Key = keyof typeof ZH;
-const copy: Record<Lang, Record<Key, string>> = { zh: ZH, en: EN };
+const copyText: Record<Lang, Record<Key, string>> = { zh: ZH, en: EN };
 let lang: Lang = 'zh';
-const t = (key: Key): string => copy[lang][key] ?? key;
+const t = (key: Key, vars: Record<string, string> = {}): string => {
+  const template = copyText[lang][key] ?? key;
+  return template.replace(/\{(\w+)\}/g, (_, name: string) => vars[name] ?? '');
+};
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+type Row = Record<string, Json>;
+type UpdateInfo = {
+  available: boolean;
+  current: string | null;
+  latest: string | null;
+  detail: string;
+  checkedAt: string | null;
+  error: string | null;
+};
+
+const asRow = (value: Json | null): Row =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : {};
+const asText = (value: Json | undefined): string => (typeof value === 'string' ? value : '');
+const parse = (value: string | null): Json | null => {
+  if (!value) return null;
+  try {
+    return JSON.parse(value) as Json;
+  } catch {
+    return null;
+  }
+};
+const normalizeUpdate = (value: Json | null): UpdateInfo => {
+  const row = asRow(value);
+  return {
+    available: row.available === true,
+    current: asText(row.current) || null,
+    latest: asText(row.latest) || null,
+    detail: asText(row.detail),
+    checkedAt: asText(row.checkedAt) || null,
+    error: asText(row.error) || null,
+  };
+};
 
 const css = `
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--oc-bg);color:var(--oc-fg);font-family:var(--oc-font);font-size:12px;line-height:1.5}
-#root{display:flex;flex-direction:column;gap:14px;padding:18px;overflow:auto;height:100%}
-.hero{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+#root{display:flex;flex-direction:column;gap:12px;padding:18px;overflow:auto;height:100%}
+.hero{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
 .brand{display:flex;align-items:center;gap:10px}
 .brand h1{margin:0;font-size:18px;font-weight:600;letter-spacing:.3px}
 .brand .logo{width:30px;height:30px;border-radius:9px;background:var(--oc-primary);color:var(--oc-primary-fg);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;flex:none}
 .sub{margin:0;color:var(--oc-muted);font-size:12px}
-.launch{height:34px;padding:0 16px;border:1px solid transparent;border-radius:9px;background:var(--oc-primary);color:var(--oc-primary-fg);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
-.launch:hover{filter:brightness(1.06)}
-.launch:disabled{opacity:.6;cursor:default}
 .hint{margin:0;color:var(--oc-muted);font-size:11px;word-break:break-all}
-.card{border:1px solid var(--oc-border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
-.card h2{margin:0;font-size:13px;font-weight:600}
-.row{display:flex;align-items:center;gap:8px;font-size:12px}
-.row .k{color:var(--oc-muted);min-width:52px}
-.dot{width:7px;height:7px;border-radius:50%;flex:none}.dot.ok{background:var(--oc-success)}.dot.off{background:var(--oc-muted)}
+.card{border:1px solid var(--oc-border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.divider{height:1px;background:var(--oc-border);width:100%}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}.dot.ok{background:var(--oc-success)}.dot.off{background:var(--oc-muted)}.dot.warn{background:var(--oc-warning,var(--oc-primary))}
+.st{font-size:13px;font-weight:600}
+.state{color:var(--oc-muted)}
+.acts{margin-left:auto;display:flex;align-items:center;gap:6px}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--oc-border);background:transparent;color:var(--oc-fg);padding:4px 10px;font-size:12px}
+button:hover:not(:disabled){filter:brightness(1.12)}
+button:disabled{opacity:.5;cursor:default}
+button.pri{background:var(--oc-primary);border-color:var(--oc-primary);color:var(--oc-primary-fg);font-weight:600}
+button.link{border:0;padding:2px 4px;color:var(--oc-primary);text-decoration:underline}
+button.warn{color:var(--oc-warning,var(--oc-primary))}
+.k{color:var(--oc-muted);min-width:36px}
 .v{color:var(--oc-fg);word-break:break-all}
+.facts{font-size:12px;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.facts.warn{color:var(--oc-warning,var(--oc-primary))}
+.note{border-radius:8px;padding:6px 8px;font-size:11px;line-height:1.6}
+.note.warn{background:rgba(180,120,20,.10);color:var(--oc-warning,var(--oc-primary))}
+.note.error{background:rgba(190,50,50,.10);color:#c0392b}
+.note.hint{color:var(--oc-muted)}
+.cmd{font-family:ui-monospace,Consolas,monospace;font-size:11px;background:var(--oc-bg);border:1px solid var(--oc-border);border-radius:6px;padding:6px 8px;word-break:break-all;user-select:all}
 `;
-
 const style = document.createElement('style');
 style.id = 'cm-style';
 style.textContent = css;
@@ -79,100 +164,206 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return node;
 };
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-const asRow = (value: Json | null): Record<string, Json> =>
-  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, Json>) : {};
-const asText = (value: Json | undefined): string => (typeof value === 'string' ? value : '');
-const parse = (value: string | null): Json | null => {
-  if (!value) return null;
-  try {
-    return JSON.parse(value) as Json;
-  } catch {
-    return null;
-  }
-};
-
-let status: Record<string, Json> | null = null;
+let status: Row | null = null;
+let update: UpdateInfo | null = null;
+let checking = false;
+let updating = false;
+let launching = false;
 let offline = false;
 let pollTimer = 0;
 let inflight = false;
+let copied = false;
 
+// --- layout ---------------------------------------------------------------
 const hero = el('div', 'hero');
 const brand = el('div', 'brand');
 const logo = el('span', 'logo', '虾');
 const title = el('h1', '', t('title'));
 brand.append(logo, title);
 const sub = el('p', 'sub', t('subtitle'));
-const launch = el('button', 'launch', t('launch'));
 const hint = el('p', 'hint', t('hint'));
-hero.append(brand, sub, launch, hint);
+hero.append(brand, sub, hint);
 
-const card = el('div', 'card');
-const cardTitle = el('h2', '', t('daemon'));
-const daemonRow = el('div', 'row');
-const versionRow = el('div', 'row');
-const nodeRow = el('div', 'row');
-card.append(cardTitle, daemonRow, versionRow, nodeRow);
-
+const card = el('div', 'card svc');
+const top = el('div', 'row wrap');
+const divider = el('div', 'divider');
+const facts = el('div', 'row wrap');
+const note = el('div');
+card.append(top, divider, facts, note);
 root.replaceChildren(hero, card);
 
-const openWeb = async (): Promise<void> => {
-  launch.disabled = true;
+// --- actions --------------------------------------------------------------
+const openWorkspace = async (): Promise<void> => {
+  let target = WEB_URL;
   try {
-    // Ask the local service to mint a one-shot ?login_ticket= URL so the
-    // built-in browser signs in as the fixed agentsbb app account. Falls
-    // back to the plain URL if the credential is not configured yet.
-    let target = WEB_URL;
-    try {
-      const raw = await host.serviceRequest({ method: 'GET', path: '/login-url' });
-      const data = parse(raw.body);
-      const row = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
-      if (row.ok === true && typeof row.url === 'string' && row.url.trim()) {
-        target = row.url.trim();
-      }
-    } catch {
-      // No local service / not configured: still open the workspace.
+    const raw = await host.serviceRequest({ method: 'GET', path: '/login-url' });
+    const data = asRow(parse(raw.body));
+    if (data.ok === true && typeof data.url === 'string' && data.url.trim()) {
+      target = data.url.trim();
     }
-    await host.openUrl(target);
+  } catch {
+    // No local service / not configured: still open the workspace.
+  }
+  // The host routes this launcher guest's openUrl into the chat-side browser
+  // tab, replacing this panel in place; the persistent partition keeps the
+  // login ticket session.
+  await host.openUrl(target);
+};
+
+const startAndOpen = async (): Promise<void> => {
+  if (launching) return;
+  launching = true;
+  render();
+  try {
+    const bridge = asRow(status?.bridge ?? null);
+    if (asText(bridge.state) !== 'running') {
+      const raw = await host.serviceRequest({ method: 'POST', path: '/daemon/start' });
+      const result = asRow(parse(raw.body));
+      if (result.ok === false) throw new Error('daemon start failed');
+    }
+    await openWorkspace();
     void host.toast({ kind: 'success', message: t('toastOpened') }).catch(() => {});
   } catch {
-    void host.toast({ kind: 'error', message: t('toastFailed') }).catch(() => {});
+    void host.toast({ kind: 'error', message: t('toastStartFailed') }).catch(() => {});
   } finally {
-    launch.disabled = false;
+    launching = false;
+    await refresh();
   }
 };
-launch.addEventListener('click', () => void openWeb());
 
+const checkUpdate = async (): Promise<void> => {
+  if (checking) return;
+  checking = true;
+  render();
+  try {
+    const raw = await host.serviceRequest({ method: 'GET', path: '/update-check' });
+    update = normalizeUpdate(parse(raw.body));
+    if (update.error) void host.toast({ kind: 'error', message: t('toastCheckFailed') }).catch(() => {});
+  } catch {
+    update = { available: false, current: null, latest: null, detail: '', checkedAt: null, error: 'check-failed' };
+  } finally {
+    checking = false;
+    render();
+  }
+};
+
+const doUpdate = async (): Promise<void> => {
+  if (updating) return;
+  updating = true;
+  render();
+  try {
+    const raw = await host.serviceRequest({ method: 'POST', path: '/update' });
+    const result = asRow(parse(raw.body));
+    if (result.ok === false) throw new Error('update failed');
+    update = null;
+    void host.toast({ kind: 'success', message: t('toastUpdateOk') }).catch(() => {});
+    await refresh();
+  } catch {
+    void host.toast({ kind: 'error', message: t('toastUpdateFailed') }).catch(() => {});
+  } finally {
+    updating = false;
+    render();
+  }
+};
+
+const openLogs = (): void => {
+  void host.openLogs().catch(() => {});
+};
+
+// --- render ---------------------------------------------------------------
 const render = (): void => {
   title.textContent = t('title');
   sub.textContent = t('subtitle');
   document.title = t('title');
   logo.textContent = lang === 'zh' ? '虾' : 'C';
-  launch.textContent = t('launch');
-  hint.textContent = t('hint');
-  cardTitle.textContent = t('daemon');
-
-  const bridge = asRow(status?.bridge ?? null);
-  const cli = asRow(asRow(status?.cli ?? null).agentsbb ?? null);
-  const config = asRow(status?.config ?? null);
-  const running = asText(bridge.state) === 'running';
-
-  daemonRow.replaceChildren();
-  daemonRow.append(el('span', `dot ${running ? 'ok' : 'off'}`));
-  daemonRow.append(el('span', 'k', t('daemon')), el('span', 'v', running ? t('running') : t('stopped')));
-
-  const version = asText(cli.version);
-  versionRow.replaceChildren(el('span', 'k', t('version')), el('span', 'v', version ? `v${version}` : '—'));
-
-  const nodeName = asText(config.nodeName);
-  nodeRow.replaceChildren(el('span', 'k', t('node')), el('span', 'v', nodeName || '—'));
-
   hint.textContent = offline ? `${t('hint')} · ${t('offline')}` : t('hint');
+
+  const cli = asRow(asRow(status?.cli ?? null).agentsbb ?? null);
+  const install = asRow(status?.install ?? null);
+  const installed = cli.installed === true;
+  const version = asText(cli.version);
+  const bridge = asRow(status?.bridge ?? null);
+  const running = asText(bridge.state) === 'running';
+  const nodeName = asText(asRow(status?.config ?? null).nodeName);
+  const upToDate = update?.available === false && Boolean(update.latest);
+  const needsUpdate = update?.available === true && Boolean(update.latest);
+  const kind = !installed ? 'not-installed' : running ? 'running' : 'stopped';
+
+  // Row 1: state + primary actions.
+  top.replaceChildren(
+    el('span', `dot ${running ? 'ok' : installed ? 'off' : 'warn'}`),
+    el('strong', 'st', t('cliName')),
+    el('span', 'state', t(!installed ? 'notInstalled' : running ? 'running' : 'stopped')),
+  );
+  const acts = el('div', 'acts');
+  if (installed) {
+    const start = el('button', 'pri', launching ? '…' : t('start'));
+    start.disabled = launching || updating;
+    start.addEventListener('click', () => void startAndOpen());
+    acts.append(start);
+    const logs = el('button', '', t('logs'));
+    logs.addEventListener('click', openLogs);
+    acts.append(logs);
+  }
+  top.append(acts);
+
+  // Row 2: version, update action, node.
+  facts.replaceChildren();
+  const versionBits: string[] = [];
+  if (version) versionBits.push(`v${version}`);
+  if (needsUpdate) versionBits.push(t('updateAvailable', { version: update?.latest ?? '' }));
+  else if (upToDate) versionBits.push(t('upToDate'));
+  if (versionBits.length > 0) facts.append(el('span', needsUpdate ? 'facts warn' : 'facts', versionBits.join(' · ')));
+  if (installed) {
+    const action = el('button', `link${needsUpdate ? ' warn' : ''}`,
+      checking ? t('checking') : needsUpdate ? t('update', { version: update?.latest ?? '' }) : t('check'));
+    action.disabled = checking || updating || launching;
+    action.addEventListener('click', () => void (needsUpdate ? doUpdate() : checkUpdate()));
+    facts.append(action);
+    if (nodeName) facts.append(el('span', 'k', t('node')), el('span', 'v', nodeName));
+  }
+
+  // Row 3: the one-line explanation, plus install guidance when missing.
+  note.replaceChildren();
+  note.className = 'note';
+  if (!installed) {
+    note.classList.add('error');
+    note.append(el('div', '', t('installHint')));
+    const command = asText(install.command);
+    if (command) {
+      note.append(el('div', '', t('installCommand')));
+      note.append(el('div', 'cmd', command));
+      const copy = el('button', 'link', copied ? t('copied') : t('copy'));
+      copy.addEventListener('click', () => {
+        void navigator.clipboard?.writeText(command).then(() => {
+          copied = true;
+          render();
+          window.setTimeout(() => { copied = false; render(); }, 2000);
+        });
+      });
+      note.append(copy);
+    }
+    const url = asText(install.url);
+    if (url) {
+      const link = el('button', 'link', t('installLink'));
+      link.addEventListener('click', () => void host.openUrl(url).catch(() => {}));
+      note.append(link);
+    }
+  } else if (needsUpdate) {
+    note.classList.add('warn');
+    note.textContent = t('outdatedHint');
+  } else if (!running && !updating) {
+    note.classList.add('warn');
+    note.textContent = t('stoppedHint');
+  } else if (updating) {
+    note.classList.add('hint');
+    note.textContent = t('updating');
+  } else {
+    note.style.display = 'none';
+  }
 };
 
-const requestRaw = async (method: 'GET' | 'POST', path: string): Promise<{ status: number; body: string | null }> =>
-  host.serviceRequest({ method, path });
-
+// --- polling --------------------------------------------------------------
 const schedule = (): void => {
   window.clearTimeout(pollTimer);
   if (document.visibilityState === 'hidden') return;
@@ -183,7 +374,7 @@ const refresh = async (): Promise<void> => {
   if (inflight) return;
   inflight = true;
   try {
-    const raw = await requestRaw('GET', '/status');
+    const raw = await host.serviceRequest({ method: 'GET', path: '/status' });
     if (raw.status >= 400) throw new Error(`HTTP ${raw.status}`);
     status = asRow(parse(raw.body));
     offline = false;
@@ -218,4 +409,8 @@ host.onReady((context: HostReadyContext) => {
   render();
 });
 
-void refresh();
+void refresh().then(() => {
+  // Auto-check once per panel load; the service caches the answer for 30 min.
+  const cli = asRow(asRow(status?.cli ?? null).agentsbb ?? null);
+  if (cli.installed === true) void checkUpdate();
+});

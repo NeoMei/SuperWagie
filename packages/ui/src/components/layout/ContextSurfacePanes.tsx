@@ -57,8 +57,10 @@ const GuestSurfacePane = React.lazy(() => import('./GuestSurfacePane').then((mod
 const ClawWorkspacePane = React.lazy(() => import('./ClawWorkspacePane').then((module) => ({ default: module.ClawWorkspacePane })));
 
 // The workbench panel is the agentsbb web app itself, not a sandboxed guest
-// page: it must render in a real webview inside this panel slot.
-const CLAW_WORKSPACE_GUEST_ID = 'openchamber-builtin-clawmessenger';
+// page: it must render in a real webview inside this panel slot. The launcher
+// guest first shows its start card; pressing Start flips clawWorkspaceUrl and
+// swaps this slot to the same webview.
+const CLAW_WORKSPACE_GUEST_ID = 'openchamber-builtin-clawmessenger-panel';
 
 // How an extension page sits beside its shared surface: flex direction puts
 // the page first on top/left and last on bottom/right; the page's size is
@@ -289,6 +291,7 @@ export const ContextSurfacePanes: React.FC = () => {
     [effectiveDirectory],
   );
   const panelState = useUIStore((state) => (directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined));
+  const clawWorkspaceUrl = useUIStore((state) => state.clawWorkspaceUrl);
   const reviewDiffRequest = useUIStore((state) => state.reviewDiffRequest);
   const isReviewDiff = reviewDiffRequest !== null && reviewDiffRequest.panelDirectory === directoryKey && reviewDiffRequest.isCurrentRuntime();
   // A draft waiting for a new space keeps its tabs here, under the project's folder, while what they
@@ -797,8 +800,8 @@ export const ContextSurfacePanes: React.FC = () => {
             className={cn('absolute inset-0', shown ? 'block' : 'hidden')}
           >
             <React.Suspense fallback={null}>
-              {guestId === CLAW_WORKSPACE_GUEST_ID ? (
-                <ClawWorkspacePane visible={shown && pluginZone.isOpen} />
+              {guestId === CLAW_WORKSPACE_GUEST_ID && clawWorkspaceUrl ? (
+                <ClawWorkspacePane visible={shown && pluginZone.isOpen} url={clawWorkspaceUrl} />
               ) : !sharedSurface ? (
                 <PluginPane mode={tab.mode} />
               ) : !docking ? (

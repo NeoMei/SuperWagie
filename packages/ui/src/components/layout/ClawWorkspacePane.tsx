@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
  * the local service mints a one-time `login_ticket` URL so the page signs in
  * automatically; otherwise we fall back to the plain URL.
  */
-const CLAW_GUEST_ID = 'openchamber-builtin-clawmessenger';
+const CLAW_GUEST_ID = 'openchamber-builtin-clawmessenger-panel';
 const WEB_URL = 'https://agentsbb.quukk.com';
 const BROWSER_PARTITION = 'persist:openchamber-browser';
 
@@ -37,22 +37,26 @@ const resolveLoginUrl = async (): Promise<string> => {
 type ClawWorkspacePaneProps = {
   /** Whether this panel slot is the active tab in its zone. */
   visible?: boolean;
+  /** Launcher-minted login URL; when present it is used instead of minting one here. */
+  url?: string | null;
 };
 
-export const ClawWorkspacePane = ({ visible = true }: ClawWorkspacePaneProps) => {
-  const [src, setSrc] = React.useState<string | null>(null);
+export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspacePaneProps) => {
+  const [mintedSrc, setMintedSrc] = React.useState<string | null>(null);
+  const src = url || mintedSrc;
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const attachWebview = React.useCallback((node: WebviewElement | null) => {
     webviewRef.current = node;
   }, []);
 
   React.useEffect(() => {
+    if (url) return;
     let cancelled = false;
-    void resolveLoginUrl().then((url) => {
-      if (!cancelled) setSrc(url);
+    void resolveLoginUrl().then((next) => {
+      if (!cancelled) setMintedSrc(next);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [url]);
 
   return (
     <div className={cn('h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>

@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -21,6 +21,57 @@ const HOME = os.homedir();
 const LOG_FILE = path.join(HOME, '.agentsbb', 'logs', 'supervisor.log');
 const IS_WIN = process.platform === 'win32';
 const LOG_TAIL = 64 * 1024;
+
+// --- CLI update / install -------------------------------------------------
+// The CLI owns the release lookup (`agentsbb update --check`) and the upgrade
+// (`agentsbb update`). We only cache the answer and surface it. The install
+// hint is static: agentsbb ships an official PowerShell install script.
+const UPDATE_CHECK_TTL = 30 * 60_000;
+const RELEASES_URL = 'https://github.com/clawmessenger/agentsbb/releases/latest';
+const INSTALL_COMMAND = 'irm https://raw.githubusercontent.com/clawmessenger/agentsbb/main/scripts/install.ps1 | iex';
+
+type UpdateInfo = {
+  available: boolean;
+  current: string | null;
+  latest: string | null;
+  detail: string;
+  checkedAt: string | null;
+  error: string | null;
+};
+
+let updateCache: { at: number; info: UpdateInfo } | null = null;
+
+const parseUpdateCheck = (stdout: string, stderr: string, ok: boolean): UpdateInfo => {
+  const current = stdout.match(/^current:\s*(\S+)/m)?.[1] ?? null;
+  const latest = stdout.match(/^latest:\s*(\S+)/m)?.[1] ?? null;
+  const available = /^update available\s*$/m.test(stdout);
+  const failed = /update check failed|release lookup failed/i.test(`${stdout}\n${stderr}`);
+  const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
+  return {
+    available: ok && available && Boolean(latest),
+    current,
+    latest,
+    detail: lines.slice(2).join(' · ') || (available ? 'update available' : 'already up to date'),
+    checkedAt: new Date().toISOString(),
+    error: !ok || failed ? stderr.trim().split(/\r?\n/)[0] || 'update check failed' : null,
+  };
+};
+
+const checkUpdate = async (force = false): Promise<UpdateInfo> => {
+  if (!force && updateCache && Date.now() - updateCache.at < UPDATE_CHECK_TTL) return updateCache.info;
+  const result = await run('agentsbb', ['update', '--check'], 90_000);
+  const info = parseUpdateCheck(result.stdout, result.stderr, result.ok);
+  // Only a successful lookup is cached: a failed check must stay retryable.
+  if (!info.error) updateCache = { at: Date.now(), info };
+  return info;
+};
+
+const runUpdate = async (): Promise<Json> => {
+  const result = await run('agentsbb', ['update'], 5 * 60_000);
+  if (!result.ok) return { ok: false, code: 'update-failed', detail: result.stderr || result.stdout };
+  updateCache = null;
+  return { ok: true, code: null, detail: result.stdout.trim() };
+};
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Row = Record<string, Json>;
@@ -104,7 +155,7 @@ const status = async (): Promise<Json> => {
     .filter(Boolean);
 
   return {
-    cli: { agentsbb: cli },
+    cli: { agentsbb: { ...row(cli), path: str(st.exe) || null } },
     bridge: { state: running ? 'running' : 'stopped', pid, detail: daemonLine },
     config: {
       nodeName: str(st.node),
@@ -117,6 +168,8 @@ const status = async (): Promise<Json> => {
       logs: str(st.logs),
     },
     sessions: { count: agentNames.length },
+    update: updateCache?.info ?? null,
+    install: { url: RELEASES_URL, command: INSTALL_COMMAND },
   };
 };
 
@@ -297,6 +350,38 @@ const loginUrl = async (): Promise<Json> => {
   }
 };
 
+// Open a URL in the system browser instead of the host's chat-side browser
+// panel. `host.openUrl` follows the user's "open links in browser panel"
+// setting, which squeezes the full workspace into a narrow side panel; the
+// Start button wants a top-level browser window/tab. Only http(s) is allowed.
+const openInBrowser = async (rawUrl: string): Promise<Json> => {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return { ok: false, code: 'bad-url' };
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return { ok: false, code: 'bad-url' };
+  }
+  const target = url.toString();
+  // Fire-and-forget: `start` returns non-zero on some Windows setups even when
+  // the browser did open, so do not read its exit code. Detached + unref keeps
+  // the service alive and lets the browser outlive it.
+  const child = IS_WIN
+    ? spawn('cmd.exe', ['/c', 'start', '""', target], { detached: true, stdio: 'ignore', windowsHide: true })
+    : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [target], { detached: true, stdio: 'ignore' });
+  const spawned = await new Promise<boolean>((resolve) => {
+    if (child.pid) { resolve(true); return; }
+    child.once('error', () => resolve(false));
+    child.once('spawn', () => resolve(true));
+  });
+  child.unref();
+  return spawned
+    ? { ok: true, url: target }
+    : { ok: false, code: 'open-failed' };
+};
+
 const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
   if (req.headers.authorization !== `Bearer ${token}`) {
     send(res, 401, { ok: false, code: 'unauthorized' });
@@ -314,6 +399,15 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     send(res, 200, await status());
     return;
   }
+  if (route === 'GET /update-check') {
+    const force = url.searchParams.get('force') === '1';
+    send(res, 200, await checkUpdate(force));
+    return;
+  }
+  if (route === 'POST /update') {
+    send(res, 200, await runUpdate());
+    return;
+  }
   if (route === 'GET /sessions') {
     send(res, 200, await sessionList());
     return;
@@ -324,6 +418,19 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (route === 'GET /login-url') {
     send(res, 200, await loginUrl());
+    return;
+  }
+  if (route === 'POST /open') {
+    let body: Row = {};
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const text = Buffer.concat(chunks).toString('utf8');
+      if (text) body = row(JSON.parse(text) as Json);
+    } catch {
+      // Empty/invalid body: fall through with no URL -> bad-url.
+    }
+    send(res, 200, await openInBrowser(str(body.url)));
     return;
   }
   if (req.method === 'POST' && url.pathname.startsWith('/daemon/')) {

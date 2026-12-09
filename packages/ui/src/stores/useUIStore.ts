@@ -1076,6 +1076,12 @@ interface UIStore {
   layoutAnimations: boolean;
   /** Plain clicks on links in chat open in the built-in browser panel (desktop only). */
   openLinksInBrowserPanel: boolean;
+  /** The agentsbb webview URL once the ClawMessenger launcher's Start is pressed; null shows the launcher card. */
+  clawWorkspaceUrl: string | null;
+  /** Switch the ClawMessenger panel slot from the launcher card to the agentsbb webview. */
+  openClawWorkspace: (url: string) => void;
+  /** Close the agentsbb webview and show the launcher card again. */
+  closeClawWorkspace: () => void;
   /** How many of the user's browser tabs keep their page loaded, across projects (desktop only). */
   liveBrowserTabLimit: number;
   /** Plain clicks on issue, PR and tracker item links in chat open them on the issues and PRs board. */
@@ -1652,6 +1658,7 @@ export const useUIStore = create<UIStore>()(
         confirmFileTreeMove: true,
         layoutAnimations: true,
         openLinksInBrowserPanel: false,
+        clawWorkspaceUrl: null,
         liveBrowserTabLimit: LIVE_BROWSER_TABS_DEFAULT,
         openTrackerLinksOnBoard: true,
         autoDeleteAfterDays: 30,
@@ -2852,6 +2859,12 @@ export const useUIStore = create<UIStore>()(
 
         setOpenLinksInBrowserPanel: (value) => {
           set({ openLinksInBrowserPanel: value });
+        },
+        openClawWorkspace: (url) => {
+          set({ clawWorkspaceUrl: url });
+        },
+        closeClawWorkspace: () => {
+          set({ clawWorkspaceUrl: null });
         },
 
         setLiveBrowserTabLimit: (value) => {

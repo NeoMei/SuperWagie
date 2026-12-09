@@ -55,7 +55,7 @@
       ]
     },
     {
-      "id": "openchamber-builtin-clawmessenger",
+      "id": "openchamber-builtin-clawmessenger-panel",
       "directory": "clawmessenger",
       "files": ["panel/index.html", "panel/icon.svg"],
       "build": [

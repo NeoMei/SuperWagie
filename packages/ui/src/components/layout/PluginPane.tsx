@@ -71,6 +71,9 @@ import { canRequestNativeDirectoryAccess, isVSCodeRuntime, requestDirectoryAcces
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { providersWithVisibleModels } from '@/lib/models/visible-models';
 import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
+// The ClawMessenger start card is a distinct guest id from the web-app panel:
+// its "Start" calls openUrl, which switches this panel slot to the webview.
+const CLAW_LAUNCHER_GUEST_ID = 'openchamber-builtin-clawmessenger-panel';
 import { subscribeOpenTaskIntent, takeOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { useXuangeneTaskDetailStore } from '@/lib/guests/xuangene/taskDetailStore';
 import { useXuangeneLogDialogStore } from '@/lib/guests/xuangene/logDialogStore';
@@ -748,12 +751,20 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (!guestEnabledRef.current) return;
           showGuestToast(request);
         },
-        // Local addresses (a dev server, a container port) open in the browser panel, like chat links.
-        openUrl: (url) => openGuestUrl(
-          url,
-          directoryRef.current || effectiveDirectoryRef.current || null,
-          !isVSCodeRuntime() && !isMobileSurfaceRuntime(),
-        ),
+        // The ClawMessenger launcher card turns this panel slot into the
+        // agentsbb webview (the original workbench effect), not a browser tab.
+        openUrl: async (url) => {
+          if (guestIdRef.current === CLAW_LAUNCHER_GUEST_ID && /^https?:\/\//i.test(url)) {
+            useUIStore.getState().openClawWorkspace(url);
+            return true;
+          }
+          // Local addresses (a dev server, a container port) open in the browser panel, like chat links.
+          return openGuestUrl(
+            url,
+            directoryRef.current || effectiveDirectoryRef.current || null,
+            !isVSCodeRuntime() && !isMobileSurfaceRuntime(),
+          );
+        },
         openSurface: (surfaceMode) => openGuestSurface({
           mode: surfaceMode,
           // A status section in a chat draft without a project has no
