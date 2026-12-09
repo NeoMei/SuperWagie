@@ -273,6 +273,21 @@ describe('normalizeWorkspaces', () => {
     expect(view.daemon.status).toBe('online');
   });
 
+  test('角色读到项目两键：缺键与空白都归一为 null', () => {
+    const view = normalizeWorkspaces({
+      roles: [
+        { workflowId: 'wf_1', projectId: ' prj_1 ', projectTitle: ' 前端1119 ' },
+        { workflowId: 'wf_2', projectId: '   ', projectTitle: '' },
+        { workflowId: 'wf_3' },
+      ],
+    });
+    expect(view.roles.map((role) => [role.projectId, role.projectTitle])).toEqual([
+      ['prj_1', '前端1119'],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
   test('读失败的工作区保留 error 与空桶，不消失', () => {
     const view = normalizeWorkspaces({
       workspaces: [

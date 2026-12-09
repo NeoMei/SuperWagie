@@ -88,6 +88,15 @@ describe('setPanelLocale', () => {
     expect(t('toast.withDetail', { message: 'M', detail: 'D' })).toContain('M');
   });
 
+  test('项目分组三键中英齐全，且两种语言不是同一句', () => {
+    for (const key of ['tasks.noProject', 'tasks.untitledProject', 'tasks.projectGroup'] as const) {
+      const zh = t(key, { name: 'N' });
+      expect(setPanelLocale('en')).toBe(true);
+      expect(t(key, { name: 'N' })).not.toBe(zh);
+      expect(setPanelLocale('zh-CN')).toBe(true);
+    }
+  });
+
   test('目录下拉的三种说明中英各有独立文案', () => {
     for (const key of ['handoff.projectsEmpty', 'handoff.projectsError'] as const) {
       const zh = t(key);

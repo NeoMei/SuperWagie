@@ -33,6 +33,9 @@ export type WorkflowRow = {
   /** Node names in appearance order, deduped. */
   nodeNames: string[];
   entry: WorkflowEntry | null;
+  /** The project this workflow belongs to; null when it is unattached. */
+  projectId: string | null;
+  projectTitle: string | null;
 };
 
 /**
@@ -56,18 +59,66 @@ export const workflowRows = (roles: RoleItem[]): WorkflowRow[] => {
       workflowName,
       nodeNames: [],
       entry,
+      projectId: role.projectId,
+      projectTitle: role.projectTitle,
     };
     if (!existing) {
       if (role.workflowId) byId.set(role.workflowId, row);
       rows.push(row);
     }
     if (!row.workflowName && workflowName) row.workflowName = workflowName;
+    // Roles of one workflow should agree on the project; the first non-null one
+    // wins and brings its title, keeping the two fields from two different rows.
+    if (row.projectId === null && role.projectId !== null) {
+      row.projectId = role.projectId;
+      row.projectTitle = role.projectTitle;
+    }
     if (nodeName && !row.nodeNames.includes(nodeName)) row.nodeNames.push(nodeName);
     // Roles of one workflow can disagree about the URL; opening beats copying.
     if (entry && (!row.entry || (row.entry.kind === 'copy' && entry.kind === 'open'))) row.entry = entry;
   });
   return rows;
 };
+
+export type ProjectGroup = {
+  /** null is the unattached group, always rendered last. */
+  projectId: string | null;
+  projectTitle: string | null;
+  rows: WorkflowRow[];
+};
+
+/**
+ * Groups keep the order they first appear in and the unattached group goes
+ * last, so the backend's NULLS LAST is not something the panel has to trust.
+ * Rows without a projectId never create a second unattached group.
+ */
+export const projectGroups = (rows: WorkflowRow[]): ProjectGroup[] => {
+  const groups = new Map<string, ProjectGroup>();
+  let unattached: ProjectGroup | null = null;
+  for (const row of rows) {
+    if (row.projectId === null) {
+      if (unattached) unattached.rows.push(row);
+      else {
+        unattached = { projectId: null, projectTitle: null, rows: [row] };
+      }
+      continue;
+    }
+    const group = groups.get(row.projectId);
+    if (group) group.rows.push(row);
+    else groups.set(row.projectId, { projectId: row.projectId, projectTitle: row.projectTitle, rows: [row] });
+  }
+  const result = [...groups.values()];
+  if (unattached) result.push(unattached);
+  return result;
+};
+
+/**
+ * The decision belongs to the rows, not to the roles: workflowRows drops a role
+ * that names neither a workflow nor a node, and an awareness flag set by a
+ * dropped role would paint a group header with nothing under it.
+ */
+export const projectAware = (rows: WorkflowRow[]): boolean =>
+  rows.some((row) => row.projectId !== null);
 
 /**
  * The state comes from the daemon, the time from lastSeenAt; both are facts, so
