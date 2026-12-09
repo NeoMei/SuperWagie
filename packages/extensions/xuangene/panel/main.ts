@@ -42,8 +42,6 @@ html,body{margin:0;height:100%;background:var(--oc-bg);color:var(--oc-fg);font-f
 body{overflow-wrap:anywhere}
 button{font:inherit;color:inherit}
 .panel{display:flex;flex-direction:column;gap:9px;padding:16px;height:100%;overflow:auto}
-.head{display:flex;align-items:center;gap:7px;padding-bottom:9px;margin-bottom:1px;border-bottom:1px solid var(--oc-border)}
-.head h2{margin:0;font-size:14px;font-weight:600}
 .card{display:flex;flex-direction:column;gap:5px;padding:12px 13px;border:1px solid var(--oc-border);border-radius:9px;background:var(--oc-elevated)}
 .row{display:flex;align-items:center;gap:7px;min-width:0}
 .row.wrap{flex-wrap:wrap}
@@ -147,8 +145,6 @@ button{font:inherit;color:inherit}
 .end{justify-content:flex-end;gap:6px}
 @media (max-width:429px){
   .panel{padding:11px;gap:8px}
-  .head{padding-bottom:8px}
-  .head h2{font-size:13px}
   .card{padding:10px 11px}
   .st{font-size:13px}
   .meta{display:none}
@@ -177,19 +173,6 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   if (className) node.className = className;
   if (text) node.textContent = text;
   return node;
-};
-
-const icon = (): SVGSVGElement => {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '14');
-  svg.setAttribute('height', '14');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', 'M12 2.6l2.2 6.4 6.4 2.2-6.4 2.2L12 19.8l-2.2-6.4L3.4 11.2l6.4-2.2z');
-  path.style.fill = 'var(--oc-primary)';
-  svg.append(path);
-  return svg;
 };
 
 const button = (label: string, className: string, onClick: () => void): HTMLButtonElement => {
@@ -1912,10 +1895,6 @@ const render = (): void => {
   const scrolled = root.querySelector<HTMLElement>('.panel')?.scrollTop ?? 0;
   root.replaceChildren();
   const panel = el('div', 'panel');
-
-  const head = el('div', 'head');
-  head.append(icon(), el('h2', '', t('title')));
-  panel.append(head);
 
   if (loading || starting) {
     panel.append(coldStartCard());

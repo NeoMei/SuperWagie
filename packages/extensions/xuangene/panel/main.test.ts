@@ -748,9 +748,6 @@ describe('服务卡', () => {
       expect(card.querySelector('.warn') !== null).toBe(item.word === '已停止');
       expect(document.body.textContent).not.toContain('已连接');
 
-      const head = mustFind<HTMLElement>(document, '.head');
-      expect(document.querySelector('.head .ver')).toBeNull();
-      expect(head.textContent).not.toContain('1.1.7');
       expect((card.textContent.match(/1\.1\.7/g) ?? []).length).toBe(item.version ? 1 : 0);
       expect(card.querySelector('.sw') !== null).toBe(item.toggle);
       expect(rowActions(card)).toEqual(item.actions);
