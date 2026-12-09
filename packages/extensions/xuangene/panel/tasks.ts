@@ -270,6 +270,10 @@ export const taskAvailability = (view: TaskBuckets): TaskAvailability => {
   }
 };
 
+/** Whether the queue gained a task since the last read. */
+export const hasNewPending = (previousIds: ReadonlySet<string>, pending: readonly TaskItem[]): boolean =>
+  pending.some((task) => !previousIds.has(task.taskId));
+
 export const taskTitle = (task: TaskItem): string => (
   task.issueTitle || (task.issueNumber ? `#${task.issueNumber}` : task.taskId)
 );

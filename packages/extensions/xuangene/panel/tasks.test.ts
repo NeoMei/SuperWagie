@@ -4,6 +4,7 @@ import {
   agoFrom,
   directoryCandidates,
   groupByDirectory,
+  hasNewPending,
   issueRef,
   normalizeTaskList,
   normalizeWorkspaces,
@@ -517,6 +518,20 @@ describe('taskAvailability', () => {
     expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'unbound' } }))).toBe('not-bound');
     expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'detached' } }))).toBe('not-found');
     expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'unknown' } }))).toBe('unknown');
+  });
+});
+
+describe('hasNewPending', () => {
+  test('空历史 + 有 pending 算新到达', () => {
+    expect(hasNewPending(new Set(), [item({ taskId: 'a' })])).toBe(true);
+  });
+
+  test('同一集合没有新到达', () => {
+    expect(hasNewPending(new Set(['a', 'b']), [item({ taskId: 'a' }), item({ taskId: 'b' })])).toBe(false);
+  });
+
+  test('pending 变少不是新到达', () => {
+    expect(hasNewPending(new Set(['a', 'b']), [item({ taskId: 'a' })])).toBe(false);
   });
 });
 

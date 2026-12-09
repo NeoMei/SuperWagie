@@ -231,6 +231,12 @@ const mustFind = <T extends Element>(root: ParentNode, selector: string): T => {
   return found;
 };
 
+/** The workflow card starts folded; most cases below still assert the open view. */
+const expandWorkflows = (document: Document): void => {
+  const head = document.querySelector<HTMLButtonElement>('.rhead');
+  if (head?.getAttribute('aria-expanded') === 'false') head.click();
+};
+
 const directoryInput = (document: Document): HTMLInputElement => {
   const found = document.querySelector<HTMLInputElement>('.field input');
   if (!found) throw new Error('Missing directory input');
@@ -678,6 +684,63 @@ describe('关联工作流卡片', () => {
     expect([...document.querySelectorAll('.rhead, .sh')].map((node) => node.className)).toEqual(['rhead', 'sh']);
   });
 
+  test('默认折叠：只留标题行与页脚，不画工作流行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], roles: [workflowRole()], daemonName: 'LAPTOP-4HLIPI4D',
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    const head = mustFind<HTMLButtonElement>(document, '.rhead');
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    expect(mustFind<HTMLElement>(head, '.rchev').textContent).toBe('▸');
+    expect(head.textContent).toContain('关联工作流');
+    expect(head.textContent).toContain('1');
+    // The body is not rendered at all while folded: no rows and no wlist to
+    // point a stale aria-controls at.
+    expect(document.querySelectorAll('.rw')).toHaveLength(0);
+    expect(document.querySelectorAll('.wlist')).toHaveLength(0);
+    expect(mustFind<HTMLElement>(document, '.rfoot').textContent).toContain('平台在线');
+  });
+
+  test('点开恢复今天的预览口径，再点收回', async () => {
+    const roles = Array.from({ length: 5 }, (_, index) => workflowRole({
+      workflowId: `wf_${index + 1}`, workflowName: `工作流 ${index + 1}`, nodeId: `n_${index + 1}`,
+    }));
+    const panel = await mountPanel({ state: 'ready', projects: [], roles });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    mustFind<HTMLButtonElement>(document, '.rhead').click();
+    const open = mustFind<HTMLButtonElement>(document, '.rhead');
+    expect(open.getAttribute('aria-expanded')).toBe('true');
+    expect(mustFind<HTMLElement>(open, '.rchev').textContent).toBe('▾');
+    expect(document.querySelectorAll('.rw')).toHaveLength(4);
+
+    open.click();
+    expect(mustFind<HTMLButtonElement>(document, '.rhead').getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelectorAll('.rw')).toHaveLength(0);
+  });
+
+  test('展开状态跨重绘保持：点组头只收组，卡片仍展开', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      workspaces: [
+        workspaceEntry({ workspaceId: 'ws_1', workspaceName: 'A', roles: [{ workflowId: 'wf_1', workflowName: 'one', nodeId: 'n_1' }] }),
+        workspaceEntry({ workspaceId: 'ws_2', workspaceName: 'B', roles: [{ workflowId: 'wf_2', workflowName: 'two', nodeId: 'n_2' }] }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    expandWorkflows(document);
+    expect(mustFind<HTMLElement>(document, '#xw-ws_1').querySelectorAll('.rw')).toHaveLength(1);
+
+    mustFind<HTMLButtonElement>(document, '.whead').click();
+    expect(mustFind<HTMLElement>(document, '#xw-ws_1').hidden).toBe(true);
+    expect(mustFind<HTMLButtonElement>(document, '.rhead').getAttribute('aria-expanded')).toBe('true');
+  });
+
   test('一个工作流一行，节点是右侧 chip，没有「查看工作流」', async () => {
     const panel = await mountPanel({
       state: 'ready',
@@ -690,6 +753,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
 
     expect(document.querySelectorAll('.rw')).toHaveLength(2);
     expect(document.querySelector('.rhead')?.textContent).toContain('2');
@@ -710,6 +774,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
 
+    expandWorkflows(panel.document);
     expect(panel.document.body.textContent).toContain('还没有工作流关联到这台机器');
     expect(panel.document.body.textContent).toContain('没有待办任务');
   });
@@ -723,6 +788,7 @@ describe('关联工作流卡片', () => {
     const panel = await mountPanel({ state: 'ready', projects: [], roles });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
 
     expect(document.querySelectorAll('.rw')).toHaveLength(4);
     const more = mustFind<HTMLButtonElement>(document, '.rmore');
@@ -773,6 +839,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
 
     expect([...document.querySelectorAll('.wname')].map((node) => node.textContent))
       .toEqual(['崔强的空间', 'inceribali']);
@@ -799,6 +866,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
     mustFind<HTMLButtonElement>(document, '.whead').click();
 
     expect(mustFind<HTMLButtonElement>(document, '.whead').getAttribute('aria-expanded')).toBe('false');
@@ -828,6 +896,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
 
     const more = mustFind<HTMLButtonElement>(document, '.rmore');
     expect(more.textContent).toContain('还有 2 个');
@@ -848,6 +917,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
 
     expect(document.querySelectorAll('.whead')).toHaveLength(2);
     expect(document.querySelector('#xw-ws_1')?.textContent).toContain('这个工作区暂时读不到');
@@ -861,6 +931,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
 
+    expandWorkflows(panel.document);
     expect(panel.document.querySelectorAll('.whead')).toHaveLength(0);
     expect(panel.document.querySelectorAll('.rw')).toHaveLength(1);
   });
@@ -900,6 +971,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
     const first = mustFind<HTMLElement>(document, '#xw-ws_1');
 
     expect(first.querySelectorAll('.pblock')).toHaveLength(3);
@@ -935,6 +1007,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
 
     expect(document.querySelectorAll('.whead')).toHaveLength(0);
     // No .wlist here: the single-workspace branch must not pay the 15px indent.
@@ -957,6 +1030,7 @@ describe('关联工作流卡片', () => {
     const panel = await mountPanel({ state: 'ready', projects: [], roles });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
 
     expect(document.querySelectorAll('.pblock')).toHaveLength(0);
     expect(document.querySelectorAll('.phead')).toHaveLength(0);
@@ -971,6 +1045,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
 
     expect(document.querySelectorAll('.pblock')).toHaveLength(0);
     expect(document.querySelectorAll('.phead')).toHaveLength(0);
@@ -992,6 +1067,7 @@ describe('关联工作流卡片', () => {
     const panel = await mountPanel({ state: 'ready', projects: [], roles });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
 
     expect(document.querySelectorAll('.pblock')).toHaveLength(6);
     expect(document.querySelectorAll('.rw')).toHaveLength(6);
@@ -1015,6 +1091,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
+    expandWorkflows(document);
 
     expect([...document.querySelectorAll('.phead .pnm')].map((node) => node.textContent))
       .toEqual(['未命名项目', '项目 · 历史故事项目', '未关联项目']);

@@ -9,7 +9,7 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  directoryCandidates, groupByDirectory, normalizeDirectory, normalizeTaskList, pendingWork, runningRows,
+  directoryCandidates, groupByDirectory, hasNewPending, normalizeDirectory, normalizeTaskList, pendingWork, runningRows,
   shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem, type WorkspaceView,
@@ -100,7 +100,8 @@ button{font:inherit;color:inherit}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
-.rhead{display:flex;align-items:baseline;gap:6px}
+.rhead{display:flex;align-items:center;gap:6px;width:100%;padding:0;border:none;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
+.rchev{flex:none;width:9px;font-size:9px;color:var(--oc-muted)}
 .rhead b{font-size:11.5px;font-weight:600}
 .rhead .n{font-size:10.5px;color:var(--oc-subtle)}
 .whead{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:2px 0;border:none;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
@@ -295,6 +296,8 @@ const TASKS_TICK_MS = 5_000;
 let lastTasks = 0;
 /** Last successful `/tasks` body; an unchanged body must not repaint the panel. */
 let lastTasksBody: string | null = null;
+/** Pending ids from the last read; null until the first read records a baseline. */
+let pendingIds: Set<string> | null = null;
 let tasksInflight = false;
 /** Pending rows already checked for a rework round: taskId → directory usable. */
 const pendingDirectories = new Map<string, boolean>();
@@ -376,6 +379,11 @@ const loadTasks = async (): Promise<void> => {
     tasksCode = null;
     const view = normalizeTaskList(taskData(payload));
     taskState.list = view;
+    // A task that was not in the last read is an arrival: fold the workflow
+    // card so the queue stays above the fold. The first read only sets the
+    // baseline (the card already starts collapsed).
+    if (pendingIds !== null && hasNewPending(pendingIds, view.pending)) workflowsOpen = false;
+    pendingIds = new Set(view.pending.map((task) => task.taskId));
     await probePendingDirectories(view.pending);
     hydrateFailures(view);
     // Back in pending means somebody else's now; our old reason is stale.
@@ -963,6 +971,9 @@ type WorkspaceGroupState = { open: boolean; all: boolean };
 // to live outside both. A missing key reads as expanded with a four-row preview,
 // which keeps the map empty until a person actually clicks.
 const workspaceGroups = new Map<string, WorkspaceGroupState>();
+// The card starts folded so the queue is not pushed off the first screen; like
+// the per-workspace state this lives for the panel session only.
+let workflowsOpen = false;
 const groupState = (key: string): WorkspaceGroupState => workspaceGroups.get(key) ?? { open: true, all: false };
 const setGroupState = (key: string, patch: Partial<WorkspaceGroupState>): void => {
   workspaceGroups.set(key, { ...groupState(key), ...patch });
@@ -1060,40 +1071,51 @@ const workflowsCard = (view: TaskBuckets, now: number): HTMLElement => {
   }
   const rowCounts = groups.map((workspace) => workflowRows(workspace.roles).length);
   const total = rowCounts.reduce((sum, count) => sum + count, 0);
-  const head = el('div', 'rhead');
-  head.append(el('b', '', t('tasks.roles')), el('span', 'n', String(total)));
+  const head = el('button', 'rhead');
+  head.type = 'button';
+  head.setAttribute('aria-expanded', String(workflowsOpen));
+  head.append(
+    el('span', 'rchev', workflowsOpen ? '▾' : '▸'),
+    el('b', '', t('tasks.roles')),
+    el('span', 'n', String(total)),
+  );
+  head.addEventListener('click', () => { workflowsOpen = !workflowsOpen; render(); });
   card.append(head);
 
-  if (groups.length > 1) {
-    groups.forEach((workspace, index) => {
-      const rows = workflowRows(workspace.roles);
-      if (index > 0) card.append(el('div', 'wsep'));
-      card.append(workspaceHead(workspace, rows.length));
-      const state = groupState(workspace.key);
-      // The list always exists: `aria-controls` must point at a real element
-      // even while the group is collapsed.
-      const list = workflowList(workspace.workspaceId);
-      list.hidden = !state.open;
-      if (workspace.error) {
-        list.append(el('div', 'rempty', t('tasks.workspaceError')));
-      } else if (rows.length === 0) {
-        list.append(el('div', 'rempty', t('tasks.workspaceEmpty')));
-      } else {
-        renderRows(list, rows, workspace.key);
-      }
-      card.append(list);
-    });
-  } else {
-    const workspace = groups[0];
-    const rows = workspace ? workflowRows(workspace.roles) : [];
-    if (workspace?.error) {
-      card.append(el('div', 'rempty', t('tasks.workspaceError')));
-    } else if (rows.length === 0) {
-      card.append(el('div', 'rempty', t('tasks.rolesEmpty')));
+  // The body exists only while open: a collapsed card must not point
+  // `aria-controls` at a node that is not there.
+  if (workflowsOpen) {
+    if (groups.length > 1) {
+      groups.forEach((workspace, index) => {
+        const rows = workflowRows(workspace.roles);
+        if (index > 0) card.append(el('div', 'wsep'));
+        card.append(workspaceHead(workspace, rows.length));
+        const state = groupState(workspace.key);
+        // The list always exists: `aria-controls` must point at a real element
+        // even while the group is collapsed.
+        const list = workflowList(workspace.workspaceId);
+        list.hidden = !state.open;
+        if (workspace.error) {
+          list.append(el('div', 'rempty', t('tasks.workspaceError')));
+        } else if (rows.length === 0) {
+          list.append(el('div', 'rempty', t('tasks.workspaceEmpty')));
+        } else {
+          renderRows(list, rows, workspace.key);
+        }
+        card.append(list);
+      });
     } else {
-      // The card itself, not a .wlist: a list indent would cost 15px of row
-      // width that the ungrouped single-workspace view does not pay.
-      renderRows(card, rows, workspace?.key ?? 'default');
+      const workspace = groups[0];
+      const rows = workspace ? workflowRows(workspace.roles) : [];
+      if (workspace?.error) {
+        card.append(el('div', 'rempty', t('tasks.workspaceError')));
+      } else if (rows.length === 0) {
+        card.append(el('div', 'rempty', t('tasks.rolesEmpty')));
+      } else {
+        // The card itself, not a .wlist: a list indent would cost 15px of row
+        // width that the ungrouped single-workspace view does not pay.
+        renderRows(card, rows, workspace?.key ?? 'default');
+      }
     }
   }
 
