@@ -2,6 +2,7 @@ import React from 'react';
 
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { cn } from '@/lib/utils';
+import { useUIStore } from '@/stores/useUIStore';
 
 /**
  * The ClawMessenger workbench panel renders the real agentsbb web app in a
@@ -15,7 +16,7 @@ import { cn } from '@/lib/utils';
  * the local service mints a one-time `login_ticket` URL so the page signs in
  * automatically; otherwise we fall back to the plain URL.
  */
-const CLAW_GUEST_ID = 'openchamber-builtin-clawmessenger-panel';
+const CLAW_GUEST_ID = 'openchamber-builtin-clawmessenger';
 const WEB_URL = 'https://agentsbb.quukk.com';
 const BROWSER_PARTITION = 'persist:openchamber-browser';
 
@@ -44,6 +45,7 @@ type ClawWorkspacePaneProps = {
 export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspacePaneProps) => {
   const [mintedSrc, setMintedSrc] = React.useState<string | null>(null);
   const src = url || mintedSrc;
+  const closeClawWorkspace = useUIStore((state) => state.closeClawWorkspace);
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const attachWebview = React.useCallback((node: WebviewElement | null) => {
     webviewRef.current = node;
@@ -59,7 +61,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   }, [url]);
 
   return (
-    <div className={cn('h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
+    <div className={cn('relative h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
       {src ? (
         <webview
           ref={attachWebview}
@@ -68,6 +70,16 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
           allowpopups
           style={{ width: '100%', height: '100%', border: 'none' }}
         />
+      ) : null}
+      {url ? (
+        <button
+          type="button"
+          title="Back to ClawMessenger launcher"
+          onClick={closeClawWorkspace}
+          className="absolute right-2 top-2 z-10 rounded-md border border-border bg-background/90 px-2 py-1 text-xs text-foreground shadow-sm hover:bg-muted"
+        >
+          ← 虾说启动卡
+        </button>
       ) : null}
     </div>
   );

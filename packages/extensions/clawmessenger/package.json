@@ -10,7 +10,7 @@
     },
     "contributes": {
       "panel": {
-        "id": "openchamber-builtin-clawmessenger-panel",
+        "id": "openchamber-builtin-clawmessenger",
         "name": "虾说工作台",
         "icon": "panel/icon.svg",
         "entry": "panel/index.html"

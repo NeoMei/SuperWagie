@@ -71,9 +71,19 @@ import { canRequestNativeDirectoryAccess, isVSCodeRuntime, requestDirectoryAcces
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { providersWithVisibleModels } from '@/lib/models/visible-models';
 import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
-// The ClawMessenger start card is a distinct guest id from the web-app panel:
-// its "Start" calls openUrl, which switches this panel slot to the webview.
-const CLAW_LAUNCHER_GUEST_ID = 'openchamber-builtin-clawmessenger-panel';
+// The ClawMessenger start card's "Start" calls openUrl with a workspace URL;
+// the host recognizes that URL and switches this panel slot to the webview.
+const CLAW_GUEST_ID = 'openchamber-builtin-clawmessenger';
+const CLAW_WORKSPACE_HOST = 'agentsbb.quukk.com';
+const isClawWorkspaceUrl = (url: string): boolean => {
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:')
+      && parsed.hostname === CLAW_WORKSPACE_HOST;
+  } catch {
+    return false;
+  }
+};
 import { subscribeOpenTaskIntent, takeOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { useXuangeneTaskDetailStore } from '@/lib/guests/xuangene/taskDetailStore';
 import { useXuangeneLogDialogStore } from '@/lib/guests/xuangene/logDialogStore';
@@ -751,10 +761,12 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (!guestEnabledRef.current) return;
           showGuestToast(request);
         },
-        // The ClawMessenger launcher card turns this panel slot into the
-        // agentsbb webview (the original workbench effect), not a browser tab.
+        // The ClawMessenger start card turns this panel slot into the agentsbb
+        // webview (the original workbench effect) when its Start button opens
+        // the workspace. Other links from the same card (CLI download page)
+        // must follow the normal host link behavior, not replace the card.
         openUrl: async (url) => {
-          if (guestIdRef.current === CLAW_LAUNCHER_GUEST_ID && /^https?:\/\//i.test(url)) {
+          if (guestIdRef.current === CLAW_GUEST_ID && isClawWorkspaceUrl(url)) {
             useUIStore.getState().openClawWorkspace(url);
             return true;
           }

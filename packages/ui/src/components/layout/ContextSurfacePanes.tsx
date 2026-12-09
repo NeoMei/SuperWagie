@@ -60,7 +60,7 @@ const ClawWorkspacePane = React.lazy(() => import('./ClawWorkspacePane').then((m
 // page: it must render in a real webview inside this panel slot. The launcher
 // guest first shows its start card; pressing Start flips clawWorkspaceUrl and
 // swaps this slot to the same webview.
-const CLAW_WORKSPACE_GUEST_ID = 'openchamber-builtin-clawmessenger-panel';
+const CLAW_WORKSPACE_GUEST_ID = 'openchamber-builtin-clawmessenger';
 
 // How an extension page sits beside its shared surface: flex direction puts
 // the page first on top/left and last on bottom/right; the page's size is

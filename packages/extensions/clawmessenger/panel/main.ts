@@ -3,8 +3,8 @@ import { applyHostReady } from '@openchamber/sdk/ui';
 
 // The guest panel is a sandbox without allow-same-origin, so it cannot embed
 // the real web app in an iframe. It is a launcher: the Start button starts the
-// local supervisor (when needed) and opens the workspace in the built-in
-// browser, where it renders as a normal top-level page.
+// local supervisor (when needed) and opens the workspace; the host then swaps
+// this panel slot to the agentsbb webview.
 const WEB_URL = 'https://agentsbb.quukk.com';
 
 const host = connectHost();
@@ -173,6 +173,7 @@ let offline = false;
 let pollTimer = 0;
 let inflight = false;
 let copied = false;
+let updatePollTimer = 0;
 
 // --- layout ---------------------------------------------------------------
 const hero = el('div', 'hero');
@@ -247,6 +248,30 @@ const checkUpdate = async (): Promise<void> => {
   }
 };
 
+const pollUpdate = async (): Promise<void> => {
+  try {
+    const raw = await host.serviceRequest({ method: 'GET', path: '/update-status' });
+    const job = asRow(parse(raw.body));
+    if (job.running === true) {
+      updatePollTimer = window.setTimeout(() => void pollUpdate(), 2000);
+      return;
+    }
+    // Terminal state: a successful run clears the cached version check.
+    updating = false;
+    if (job.ok === true) {
+      update = null;
+      void host.toast({ kind: 'success', message: t('toastUpdateOk') }).catch(() => {});
+    } else {
+      void host.toast({ kind: 'error', message: t('toastUpdateFailed') }).catch(() => {});
+    }
+    render();
+    await refresh();
+  } catch {
+    // Transient proxy error: keep polling until the service answers.
+    updatePollTimer = window.setTimeout(() => void pollUpdate(), 2000);
+  }
+};
+
 const doUpdate = async (): Promise<void> => {
   if (updating) return;
   updating = true;
@@ -255,13 +280,12 @@ const doUpdate = async (): Promise<void> => {
     const raw = await host.serviceRequest({ method: 'POST', path: '/update' });
     const result = asRow(parse(raw.body));
     if (result.ok === false) throw new Error('update failed');
-    update = null;
-    void host.toast({ kind: 'success', message: t('toastUpdateOk') }).catch(() => {});
-    await refresh();
+    // Upgrade runs in the background on the service side; poll for completion
+    // instead of holding one request open past the host's 20s deadline.
+    updatePollTimer = window.setTimeout(() => void pollUpdate(), 1500);
   } catch {
-    void host.toast({ kind: 'error', message: t('toastUpdateFailed') }).catch(() => {});
-  } finally {
     updating = false;
+    void host.toast({ kind: 'error', message: t('toastUpdateFailed') }).catch(() => {});
     render();
   }
 };
@@ -398,6 +422,7 @@ const onVisibilityChange = (): void => {
 document.addEventListener('visibilitychange', onVisibilityChange);
 window.addEventListener('pagehide', () => {
   window.clearTimeout(pollTimer);
+  window.clearTimeout(updatePollTimer);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   host.dispose();
 });

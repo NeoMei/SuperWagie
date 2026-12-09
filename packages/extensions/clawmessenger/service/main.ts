@@ -40,6 +40,10 @@ type UpdateInfo = {
 };
 
 let updateCache: { at: number; info: UpdateInfo } | null = null;
+// An upgrade can take minutes, far longer than the host's service-request
+// deadline. Run it in the background and expose progress via /update-status.
+type UpdateJob = { running: boolean; ok: boolean | null; code: string | null; detail: string; startedAt: number | null; finishedAt: number | null };
+let updateJob: UpdateJob = { running: false, ok: null, code: null, detail: '', startedAt: null, finishedAt: null };
 
 const parseUpdateCheck = (stdout: string, stderr: string, ok: boolean): UpdateInfo => {
   const current = stdout.match(/^current:\s*(\S+)/m)?.[1] ?? null;
@@ -66,12 +70,26 @@ const checkUpdate = async (force = false): Promise<UpdateInfo> => {
   return info;
 };
 
-const runUpdate = async (): Promise<Json> => {
-  const result = await run('agentsbb', ['update'], 5 * 60_000);
-  if (!result.ok) return { ok: false, code: 'update-failed', detail: result.stderr || result.stdout };
-  updateCache = null;
-  return { ok: true, code: null, detail: result.stdout.trim() };
+const startUpdate = (): Json => {
+  if (updateJob.running) return { ok: true, code: 'already-running', detail: 'update already in progress' };
+  updateJob = { running: true, ok: null, code: null, detail: '', startedAt: Date.now(), finishedAt: null };
+  // Fire-and-forget: the CLI upgrade may run for minutes. The panel polls
+  // /update-status so the HTTP request never outlives the host's 20s deadline.
+  void run('agentsbb', ['update'], 5 * 60_000).then((result) => {
+    updateJob = {
+      running: false,
+      ok: result.ok,
+      code: result.ok ? null : 'update-failed',
+      detail: (result.ok ? result.stdout : result.stderr || result.stdout).trim(),
+      startedAt: updateJob.startedAt,
+      finishedAt: Date.now(),
+    };
+    if (result.ok) updateCache = null;
+  });
+  return { ok: true, code: 'started', detail: 'update started' };
 };
+
+const updateStatus = (): Json => ({ ...updateJob, code: updateJob.code ?? null, detail: updateJob.detail });
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Row = Record<string, Json>;
@@ -404,8 +422,12 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     send(res, 200, await checkUpdate(force));
     return;
   }
+  if (route === 'GET /update-status') {
+    send(res, 200, updateStatus());
+    return;
+  }
   if (route === 'POST /update') {
-    send(res, 200, await runUpdate());
+    send(res, 200, startUpdate());
     return;
   }
   if (route === 'GET /sessions') {
