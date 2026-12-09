@@ -1,7 +1,13 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.7.169 · 2026年12月9日</p>
+    <p class="lead">当前正式版本 2.7.170 · 2026年12月9日</p>
+    <h2>2.7.170 · Windows 安装目录规范化与璇玑按项目分组</h2>
+    <ul>
+      <li>将 Windows 默认安装目录规范为 <code>%LOCALAPPDATA%\Programs\SuperWagie</code>（机器级安装为 <code>Program Files\SuperWagie</code>）；从旧版默认目录覆盖升级或静默自动更新时自动平滑迁移至 <code>SuperWagie</code> 目录，并保留全部用户数据、自定义父目录及 <code>/D=</code> 指定路径。</li>
+      <li>璇玑工作台「关联工作流」卡片默认折叠并在新待办到达时自动收起，各工作空间内的关联工作流按项目分组展示；侧边栏璇玑任务区同步按项目分层展示（待办为「状态 → 项目 → 任务」，运行中/已结束为「状态 → 项目 → 目录 → 任务」），未关联项目固定置底。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.170">查看 2.7.170 的完整发布信息</a></p>
     <h2>2.7.169 · 资料库 Wiki 参考原文链接、最新上游 WeKnora 内核升级与璇玑多工作区优化</h2>
     <ul>
       <li>接入 WeKnora 原生 <code>source_refs</code> 与 <code>in_links</code> 机制，在每篇资料库 Wiki 页面底部展示可点击的「参考原文」文档链接（直接打开本地原文件）及「反向链接」标签，并支持正文内 <code>[[slug|label]]</code> 内链跳转，确保 Wiki 内容有据可查。</li>

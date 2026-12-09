@@ -1,7 +1,13 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.169 · 9 December 2026</p>
+    <p class="lead">Current stable release 2.7.170 · 9 December 2026</p>
+    <h2>2.7.170 · Normalized Windows installation directory &amp; Xuangene project grouping</h2>
+    <ul>
+      <li>Updated the default Windows installation directory to <code>%LOCALAPPDATA%\Programs\SuperWagie</code> (<code>Program Files\SuperWagie</code> for per-machine installs). Interactive upgrades and silent auto-updates from the legacy default directory migrate cleanly to <code>SuperWagie</code> while preserving user data, custom parent paths, and explicit <code>/D=</code> overrides.</li>
+      <li>Grouped Xuangene linked workflows by project inside each workspace and folded the linked-workflows card by default (re-folding when a new pending task arrives), and added project grouping to the sidebar Xuangene section (<code>status → project → task</code> for pending, <code>status → project → directory → task</code> for running/finished) with unlinked items pinned last.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.170">View the full 2.7.170 release information</a></p>
     <h2>2.7.169 · Knowledge Library Wiki source links, latest upstream WeKnora upgrade &amp; Xuangene multi-workspace</h2>
     <ul>
       <li>Surfaced WeKnora's native <code>source_refs</code> and <code>in_links</code> metadata to display clickable <strong>Sources</strong> links (opening the local original file) and <strong>Linked from</strong> backlinks at the bottom of every Wiki page, along with clickable inline <code>[[slug|label]]</code> Wiki links.</li>
