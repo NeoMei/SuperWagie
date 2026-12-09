@@ -279,7 +279,7 @@ test('afterPack rejects missing built-in skill instructions and referenced Markd
   fs.writeFileSync(path.join(knowledge, 'migrations', 'sqlite', '001.sql'), 'fixture');
   const binary = Buffer.alloc(64); binary.write('\x7fELF', 0, 'latin1'); binary[4] = 2; binary[5] = 1; binary.writeUInt16LE(62, 18);
   fs.writeFileSync(path.join(knowledge, 'embedded-knowledge-server'), binary);
-  fs.writeFileSync(path.join(knowledge, 'manifest.json'), JSON.stringify({ binary: 'embedded-knowledge-server', repository: 'https://github.com/NeoMei/embedded-knowledge', ref: '4adf157aa433d07edd5e12699d08e861a2dadb75', commit: '4adf157aa433d07edd5e12699d08e861a2dadb75', tags: 'sqlite_fts5,anydoc', binarySha256: crypto.createHash('sha256').update(binary).digest('hex'), anydocSource: { version: '0.2.4', sourceSha256: 'cf0d78e4cfe3654eb3ea04422ec5a94352000ee56e97902125e68e51f7527062', patchedTreeSha256: 'add3b7bf71d10e41e22715e32fe25183043c68eb133dbf1c1b565be0838210db' } }));
+  fs.writeFileSync(path.join(knowledge, 'manifest.json'), JSON.stringify({ binary: 'embedded-knowledge-server', repository: 'https://github.com/NeoMei/embedded-knowledge', ref: '5a048cc36967880ebff0e72bbda463f9e4e50de7', commit: '5a048cc36967880ebff0e72bbda463f9e4e50de7', tags: 'sqlite_fts5,anydoc', binarySha256: crypto.createHash('sha256').update(binary).digest('hex'), anydocSource: { version: '0.2.4', sourceSha256: 'cf0d78e4cfe3654eb3ea04422ec5a94352000ee56e97902125e68e51f7527062', patchedTreeSha256: 'add3b7bf71d10e41e22715e32fe25183043c68eb133dbf1c1b565be0838210db' } }));
   const hyManifest = path.join(hyDirectory, 'manifest.json');
   const hyManifestBytes = fs.readFileSync(hyManifest);
   fs.unlinkSync(hyManifest);

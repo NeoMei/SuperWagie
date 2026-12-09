@@ -24,17 +24,28 @@ const respond = (res, status, body) => {
  * A stand-in for the knowledge backend endpoints the runtime actually calls. The runtime
  * adopts it through `/health`, so no process is spawned.
  */
-const startFakeBackend = async ({ images = [] } = {}) => {
+const startFakeBackend = async ({ images = [], wikiPages = [], wikiPageDetails = {}, knowledgeDetails = {} } = {}) => {
   const calls = [];
   const server = http.createServer((req, res) => {
     calls.push({ method: req.method, url: req.url });
     if (req.url === '/health') return respond(res, 200, { status: 'ok' });
     if (req.url === '/api/v1/knowledge-bases/kb1/memory-index/capabilities') return respond(res, 200, { data: { engine: 'sqlite-vec', version: 1 } });
     if (req.url.startsWith('/api/v1/knowledge-bases/kb1/images?')) return respond(res, 200, { data: images, total: images.length });
+    if (req.url.startsWith('/api/v1/knowledgebase/kb1/wiki/pages?')) return respond(res, 200, { pages: wikiPages, total: wikiPages.length });
+    if (req.url.startsWith('/api/v1/knowledgebase/kb1/wiki/pages/')) {
+      const slug = req.url.slice('/api/v1/knowledgebase/kb1/wiki/pages/'.length).split('/').map(decodeURIComponent).join('/');
+      const detail = wikiPageDetails[slug];
+      return detail ? respond(res, 200, detail) : respond(res, 404, { error: 'not found' });
+    }
     if (req.url === '/api/v1/knowledge-bases/kb1/knowledge/ref') return respond(res, 200, { data: { id: 'k1' } });
     if (req.url === '/api/v1/knowledge/k1/reparse') return respond(res, 200, { success: true });
     if (req.url === '/api/v1/knowledge/k1' && req.method === 'GET') {
       return respond(res, 200, { data: { id: 'k1', parse_status: 'completed', pending_subtasks_count: 0 } });
+    }
+    if (req.url.startsWith('/api/v1/knowledge/') && req.method === 'GET') {
+      const id = decodeURIComponent(req.url.slice('/api/v1/knowledge/'.length));
+      const detail = knowledgeDetails[id];
+      return detail ? respond(res, 200, { data: detail }) : respond(res, 404, { error: 'not found' });
     }
     if (req.url === '/api/v1/knowledge/k1' && req.method === 'DELETE') return respond(res, 200, { success: true });
     if (req.url.startsWith('/api/v1/chunks/k1')) {
@@ -66,8 +77,8 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-const setup = async ({ images = [], resolveModelBinding } = {}) => {
-  const backend = await startFakeBackend({ images });
+const setup = async ({ images = [], wikiPages = [], wikiPageDetails = {}, knowledgeDetails = {}, resolveModelBinding } = {}) => {
+  const backend = await startFakeBackend({ images, wikiPages, wikiPageDetails, knowledgeDetails });
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-runtime-'));
   const libraryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-files-'));
   await fs.writeFile(path.join(libraryRoot, 'a.md'), '# alpha\n\nbody');
@@ -959,5 +970,78 @@ describe('wiki enablement defaults and toggle', () => {
     await store.writeLibraries([{ id: 'existing-lib', root: '/tmp/existing', name: 'Existing', slug: 'existing', enabled: true }]);
     const legacyUser = await runtime.getStatus();
     expect(legacyUser).toMatchObject({ supported: true, enabled: true, keyConnected: true });
+  });
+
+  it('resolves wiki page source_refs to local files, hydrates remote titles, and preserves in_links', async () => {
+    const wikiPage = {
+      slug: 'entity/weknora',
+      title: 'WeKnora',
+      page_type: 'entity',
+      status: 'published',
+      summary: 'Knowledge backend',
+      content: '# WeKnora\n\nBuilt on SQLite.',
+      folder_id: 'f1',
+      category_path: ['Architecture'],
+      source_refs: ['k-local', 'k-local|Duplicate', 'k-legacy|Legacy Manual.pdf', 'k-remote-only', 'k-missing-0123456789abcdef'],
+      in_links: ['concept/rag', 'concept/rag', 'summary/overview'],
+      in_link_titles: { 'concept/rag': 'RAG Pipeline' },
+      updated_at: '2026-12-09T00:00:00Z',
+    };
+    const { runtime, dataDir, libraryRoot } = await setup({
+      wikiPages: [wikiPage],
+      wikiPageDetails: { 'entity/weknora': wikiPage },
+      knowledgeDetails: { 'k-remote-only': { id: 'k-remote-only', title: 'Remote Spec.md' } },
+    });
+    const store = createKnowledgeLibraryStore({ dataDir });
+    const absPath = path.join(libraryRoot, 'docs/architecture.md');
+    await store.writeDocuments({
+      d1: {
+        id: 'd1',
+        libraryId: 'lib1',
+        relPath: 'docs/architecture.md',
+        absPath,
+        state: 'ready',
+        knowledgeId: 'k-local',
+      },
+      dManaged: {
+        id: 'conversation-memory:p:1',
+        libraryId: 'conversation-memory:p',
+        relPath: 'secret.md',
+        absPath: '/tmp/secret.md',
+        managedBy: 'conversation-memory',
+        state: 'ready',
+        knowledgeId: 'k-remote-only',
+      },
+    });
+    await runtime.start();
+
+    const listed = await runtime.listWikiPages();
+    expect(listed.enabled).toBe(true);
+    expect(listed.pages[0].sources).toEqual([
+      {
+        knowledgeId: 'k-local',
+        title: 'architecture.md',
+        source: { documentId: 'd1', path: absPath, relPath: 'docs/architecture.md' },
+      },
+      { knowledgeId: 'k-legacy', title: 'Legacy Manual.pdf', source: null },
+      { knowledgeId: 'k-remote-only', title: 'k-remote-only', source: null },
+      { knowledgeId: 'k-missing-0123456789abcdef', title: 'k-missin...', source: null },
+    ]);
+
+    const detail = await runtime.readWikiPage('entity/weknora');
+    expect(detail.sources).toEqual([
+      {
+        knowledgeId: 'k-local',
+        title: 'architecture.md',
+        source: { documentId: 'd1', path: absPath, relPath: 'docs/architecture.md' },
+      },
+      { knowledgeId: 'k-legacy', title: 'Legacy Manual.pdf', source: null },
+      { knowledgeId: 'k-remote-only', title: 'Remote Spec.md', source: null },
+      { knowledgeId: 'k-missing-0123456789abcdef', title: 'k-missin...', source: null },
+    ]);
+    expect(detail.inLinks).toEqual([
+      { slug: 'concept/rag', title: 'RAG Pipeline' },
+      { slug: 'summary/overview', title: 'summary/overview' },
+    ]);
   });
 });
