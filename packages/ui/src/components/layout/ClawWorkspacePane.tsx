@@ -2,6 +2,7 @@ import React from 'react';
 
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { cn } from '@/lib/utils';
+import { useUIStore } from '@/stores/useUIStore';
 
 /**
  * The ClawMessenger workbench panel renders the real agentsbb web app in a
@@ -37,25 +38,30 @@ const resolveLoginUrl = async (): Promise<string> => {
 type ClawWorkspacePaneProps = {
   /** Whether this panel slot is the active tab in its zone. */
   visible?: boolean;
+  /** Launcher-minted login URL; when present it is used instead of minting one here. */
+  url?: string | null;
 };
 
-export const ClawWorkspacePane = ({ visible = true }: ClawWorkspacePaneProps) => {
-  const [src, setSrc] = React.useState<string | null>(null);
+export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspacePaneProps) => {
+  const [mintedSrc, setMintedSrc] = React.useState<string | null>(null);
+  const src = url || mintedSrc;
+  const closeClawWorkspace = useUIStore((state) => state.closeClawWorkspace);
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const attachWebview = React.useCallback((node: WebviewElement | null) => {
     webviewRef.current = node;
   }, []);
 
   React.useEffect(() => {
+    if (url) return;
     let cancelled = false;
-    void resolveLoginUrl().then((url) => {
-      if (!cancelled) setSrc(url);
+    void resolveLoginUrl().then((next) => {
+      if (!cancelled) setMintedSrc(next);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [url]);
 
   return (
-    <div className={cn('h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
+    <div className={cn('relative h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
       {src ? (
         <webview
           ref={attachWebview}
@@ -64,6 +70,16 @@ export const ClawWorkspacePane = ({ visible = true }: ClawWorkspacePaneProps) =>
           allowpopups
           style={{ width: '100%', height: '100%', border: 'none' }}
         />
+      ) : null}
+      {url ? (
+        <button
+          type="button"
+          title="Back to ClawMessenger launcher"
+          onClick={closeClawWorkspace}
+          className="absolute end-2 top-2 z-10 rounded-md border border-border bg-background/90 px-2 py-1 text-xs text-foreground shadow-sm hover:bg-muted"
+        >
+          ← 虾说启动卡
+        </button>
       ) : null}
     </div>
   );
