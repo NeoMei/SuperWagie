@@ -730,13 +730,23 @@ existing speech dependency in the x64 distribution.
 ### Windows update channel
 
 Manual Windows installation uses an assisted wizard with an installation
-directory picker. The normal wizard defaults to current-user installation and
-keeps an existing installation's scope without an additional mode-selection
-page. The installer handles `--updated` by
-entering silent mode, including updates started by older clients. Updates
-reuse the registered installation directory and retain the updater's automatic
-relaunch. The app identity and user-data directory stay independent of the
-selected program directory.
+directory picker. Because `productName` is non-ASCII (`犇马`), electron-builder
+would otherwise derive the default installation directory from `package.json`'s
+sanitized name (`@openchamberelectron`). `resources/installer.nsh` overrides
+`APP_FILENAME` to `SuperWagie` so fresh installs default to
+`%LOCALAPPDATA%\Programs\SuperWagie` (or `Program Files\SuperWagie` for
+per-machine installs) without changing `appId`/`APP_GUID`, `PRODUCT_FILENAME`,
+or workspace package naming. On upgrade from a legacy `...\@openchamberelectron`
+directory, `installer.nsh` migrates the trailing folder segment to `SuperWagie`
+(respecting explicit `/D=` overrides and custom parent paths) so existing
+installations do not remain under `@openchamberelectron` or nest as
+`...\@openchamberelectron\SuperWagie`. The normal wizard defaults to
+current-user installation and keeps an existing installation's scope without an
+additional mode-selection page. The installer handles `--updated` by entering
+silent mode, including updates started by older clients. Updates reuse custom
+installation directories and retain the updater's automatic relaunch. The app
+identity and user-data directory stay independent of the selected program
+directory.
 
 Windows x64 production clients use `latest-x64.yml`; older clients that still
 request the generic `latest.yml` receive the same current x64 installer. The
@@ -779,7 +789,7 @@ macOS builds produce `dmg` and `zip` artifacts. Windows builds produce an NSIS i
 
 macOS packaging needs Xcode/build tools for notarized builds and icon asset compilation.
 
-Windows x64 packaging needs NSIS support through `electron-builder`. If no Windows signing env is set, `package.mjs` disables code signing and builds an unsigned installer. `build.nsis.include` adds `resources/installer.nsh`, which declares the installer and uninstaller DPI-aware; without it Windows scales their windows as a bitmap and they look blurred at a display scale above 100% (#5010). New Windows clients use `latest-x64.yml`; `latest.yml` stays on the retired legacy baseline. Windows ARM64 packages and update manifests are not produced.
+Windows x64 packaging needs NSIS support through `electron-builder`. If no Windows signing env is set, `package.mjs` disables code signing and builds an unsigned installer. `build.nsis.include` adds `resources/installer.nsh`, which declares the installer and uninstaller DPI-aware (#5010), overrides the Windows installation directory name from `@openchamberelectron` to `SuperWagie`, and migrates legacy `...\@openchamberelectron` installs on upgrade. New Windows clients use `latest-x64.yml`; `latest.yml` stays on the retired legacy baseline. Windows ARM64 packages and update manifests are not produced.
 
 Linux packages must be built natively. Set `OPENCHAMBER_TARGET_ARCH=x64` or `OPENCHAMBER_TARGET_ARCH=arm64` when packaging; the build rejects a target that does not match the Linux host. The same target selects the bundled OpenCode CLI, native Electron rebuild, and Electron Builder architecture. Linux identity is stable across architectures: executable `openchamber`, desktop file `openchamber.desktop`, icon `openchamber`, and `StartupWMClass=openchamber`.
 
