@@ -20,6 +20,8 @@ export type RunningView = {
   version: string | null;
   pid: number | null;
   startedAt: string | null;
+  /** Tasks in flight; an update waits for zero. */
+  tasks: number;
 };
 
 export type AutostartView = { state: string; method: string | null; detail: string | null };
@@ -73,6 +75,7 @@ export const normalizeStatus = (raw: JsonValue | undefined): StatusView => {
       version: jsonText(running.version),
       pid: jsonNumber(running.pid),
       startedAt: jsonText(running.startedAt),
+      tasks: jsonNumber(running.tasks) ?? 0,
     },
     autostart: {
       state: jsonText(autostart.state) ?? 'unknown',

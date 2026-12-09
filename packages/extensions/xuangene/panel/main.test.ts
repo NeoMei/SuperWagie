@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
 import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, GuestTaskDetail, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
-import { jsonRow, type JsonRow } from '../shared/json.ts';
+import { jsonRow, type JsonRow, type JsonValue } from '../shared/json.ts';
 import type { RoleItem } from './tasks.ts';
 
 const T5 = 'D:\\cq\\work\\code\\testCode\\t5';
@@ -35,7 +35,7 @@ const pendingTask = (directory: string | null) => ({
 /** Only the show-payload fields a handoff case needs to override. */
 type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -63,6 +63,9 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   let statusPayload: JsonRow | null = jsonRow(options.status) ?? null;
   let releasePayload: JsonRow | null = jsonRow(options.release) ?? null;
   let jobPayload: JsonRow | null = jsonRow(options.job) ?? null;
+  const storageValues = new Map<string, JsonValue>();
+  for (const [key, value] of Object.entries(options.storage ?? {})) storageValues.set(key, value);
+  const storageSets: Array<{ key: string; value: JsonValue; scope: string | undefined }> = [];
   let subscription = '';
   const started: StartSessionRequest[] = [];
   const details: GuestTaskDetail[] = [];
@@ -119,9 +122,18 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       }
       if (message.type === 'storage') {
         const op = message.payload.op;
-        reply(message, op === 'get'
-          ? { storage: true, op, found: false }
-          : { storage: true, op });
+        if (op === 'get') {
+          const key = message.payload.key;
+          reply(message, storageValues.has(key)
+            ? { storage: true, op, found: true, value: storageValues.get(key) }
+            : { storage: true, op, found: false });
+        } else {
+          if (op === 'set') {
+            storageValues.set(message.payload.key, message.payload.value);
+            storageSets.push({ key: message.payload.key, value: message.payload.value, scope: message.payload.scope });
+          }
+          reply(message, { storage: true, op });
+        }
         return;
       }
       if (message.type === 'service-request') {
@@ -170,6 +182,8 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           }
           reply(message, { status: 200, body: JSON.stringify({ ok: true, kind: options.directoryKind ?? 'directory' }) });
         } else if (path === '/release/check') {
+          // Leave it unanswered to model "the first check has not landed yet".
+          if (options.releasePending) return;
           reply(message, { status: 200, body: JSON.stringify(releasePayload ?? { ok: true, update_available: false }) });
         } else if (path === '/logs') {
           reply(message, { status: 200, body: '' });
@@ -201,6 +215,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     requests,
     posts,
     opened,
+    storageSets,
     get logOpens() { return logOpens; },
     setJob: (next: JsonRow) => { jobPayload = next; },
     setStatus: (next: JsonRow, release?: JsonRow) => {
@@ -1101,6 +1116,91 @@ describe('关联工作流卡片', () => {
     expect(blocks[2]?.classList.contains('acc')).toBe(false);
     expect(blocks[2]?.getAttribute('role')).toBe('group');
     expect(blocks[2]?.getAttribute('aria-label')).toBe('未关联项目');
+  });
+});
+
+const downloadStatus = {
+  ok: true,
+  binary: { path: 'xuangene', installedVersion: '1.1.14', managedBy: 'download' },
+  running: { running: true, state: 'running', version: '1.1.14', startedAt: '2026-12-09T10:00:00Z', tasks: 0 },
+  autostart: { state: 'enabled' },
+};
+
+describe('自动更新设置条', () => {
+  test('默认开启：开关打开，说明已是最新', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true },
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const row = mustFind<HTMLElement>(panel.document, '.pset');
+    expect(row.textContent).toContain('自动更新');
+    expect(mustFind<HTMLInputElement>(row, '.sw').checked).toBe(true);
+    expect(row.textContent).toContain('只在没有任务运行时升级 · 已是最新');
+  });
+
+  test('关掉开关写入 device 设置，并显示手动更新', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true },
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const box = mustFind<HTMLInputElement>(panel.document, '.pset .sw');
+    box.checked = false;
+    box.dispatchEvent(new panel.window.Event('change'));
+    for (let index = 0; index < 6; index++) await tick();
+
+    expect(panel.storageSets).toEqual([
+      { key: 'settings:auto-update', value: { enabled: false }, scope: 'device' },
+    ]);
+    expect(mustFind<HTMLElement>(panel.document, '.pset').textContent).toContain('已关闭 · 手动更新');
+  });
+
+  test('可更新且有运行任务：写明任务数与等待升级', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { deviceStorage: true },
+      status: { ...downloadStatus, running: { ...downloadStatus.running, tasks: 2 } },
+      release: { ok: true, update_available: true, latest: '1.1.15' },
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(mustFind<HTMLElement>(panel.document, '.pset').textContent)
+      .toContain('有 2 个任务运行中 · 结束后自动升级到 v1.1.15');
+  });
+
+  test('包管理器安装的 CLI：开关禁用并说明原因', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { deviceStorage: true },
+      status: { ...downloadStatus, binary: { ...downloadStatus.binary, managedBy: 'package' } },
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const row = mustFind<HTMLElement>(panel.document, '.pset');
+    expect(mustFind<HTMLInputElement>(row, '.sw').disabled).toBe(true);
+    expect(row.textContent).toContain('仅支持本扩展下载安装的 CLI');
+  });
+
+  test('还没检查过版本：显示规则，不冒充已是最新', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true }, releasePending: true,
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const text = mustFind<HTMLElement>(panel.document, '.pset').textContent ?? '';
+    expect(text).toContain('只在没有任务运行时升级');
+    expect(text).not.toContain('已是最新');
+  });
+
+  test('版本检查失败：显示规则，不冒充已是最新', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true },
+      release: { ok: false, code: 'release-check-failed' },
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const text = mustFind<HTMLElement>(panel.document, '.pset').textContent ?? '';
+    expect(text).toContain('只在没有任务运行时升级');
+    expect(text).not.toContain('已是最新');
   });
 });
 

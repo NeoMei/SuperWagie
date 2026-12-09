@@ -160,6 +160,18 @@ const messages = {
   'cfg.toastOff': { 'zh-CN': '已关闭开机自启', en: 'Start at login disabled' },
   'cfg.toastFailed': { 'zh-CN': '设置开机自启失败', en: 'Could not change the login setting' },
 
+  'autoUpdate.label': { 'zh-CN': '自动更新', en: 'Auto-update' },
+  'autoUpdate.off': { 'zh-CN': '已关闭 · 手动更新', en: 'Off · update manually' },
+  'autoUpdate.latest': { 'zh-CN': '只在没有任务运行时升级 · 已是最新', en: 'Only while idle · already latest' },
+  'autoUpdate.rule': { 'zh-CN': '只在没有任务运行时升级', en: 'Only while no task is running' },
+  'autoUpdate.idle': { 'zh-CN': '空闲时自动升级到 {version}', en: 'Updates to {version} when idle' },
+  'autoUpdate.waiting': {
+    'zh-CN': '有 {n} 个任务运行中 · 结束后自动升级到 {version}',
+    en: '{n} task(s) running · updates to {version} after they finish',
+  },
+  'autoUpdate.unsupported': { 'zh-CN': '仅支持本扩展下载安装的 CLI', en: 'Only for CLIs installed by this extension' },
+  'autoUpdate.toastFailed': { 'zh-CN': '设置自动更新失败', en: 'Could not change the auto-update setting' },
+
   'cold.title': { 'zh-CN': '正在启动本地服务…', en: 'Starting the local service…' },
   'cold.body': {
     'zh-CN': '首次打开面板要拉起一个本地进程，通常几秒内完成。',

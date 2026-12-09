@@ -1,6 +1,7 @@
 import { connectHost, type GuestLoadState, type GuestModelOption, type GuestProject, type HostReadyContext } from '@openchamber/sdk';
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
+import { readAutoUpdate, writeAutoUpdate } from '../shared/auto-update.ts';
 import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
 import { errorKey, joinSentences, noteFor, panelLocale, setPanelLocale, t, type MessageKey, type PanelPhase } from './i18n.ts';
 import {
@@ -134,6 +135,9 @@ button{font:inherit;color:inherit}
 .pcnt{margin-left:auto;flex:none;font-size:9.5px;color:var(--oc-subtle);font-variant-numeric:tabular-nums}
 .rempty{font-size:11px;color:var(--oc-muted)}
 .rfoot{font-size:10.5px;color:var(--oc-muted)}
+.pset{display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--oc-muted);border-top:1px solid var(--oc-border);padding-top:6px}
+.pset .lbl{flex:none}
+.pset .why{color:var(--oc-muted);font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0/.45)}
 .dlg{width:100%;max-width:440px;max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:14px;border:1px solid var(--oc-border);border-radius:10px;background:var(--oc-elevated)}
 .dlg h3{margin:0;font-size:14px;font-weight:600}
@@ -244,6 +248,10 @@ const clockText = (iso: string | null): string | null => {
 let status: StatusView | null = null;
 let update: UpdateView | null = null;
 let lastCheck = 0;
+/** Auto-update switch mirrored from device storage; the default is on. */
+let autoUpdateOn = true;
+/** Storage is read once per panel session; a repeated ready must not re-read it. */
+let autoUpdateLoaded = false;
 /** The version the cached release check describes; an upgrade invalidates it. */
 let checkedVersion: string | null = null;
 let checking = false;
@@ -528,6 +536,16 @@ const checkUpdate = async (): Promise<void> => {
   render();
 };
 
+/** Read the switch once per session; null (storage unavailable) keeps the default. */
+const loadAutoUpdate = async (): Promise<void> => {
+  if (autoUpdateLoaded) return;
+  autoUpdateLoaded = true;
+  const stored = await readAutoUpdate(host.storage);
+  if (stored === null || stored === autoUpdateOn) return;
+  autoUpdateOn = stored;
+  render();
+};
+
 const startJobPolling = (jobId: string): void => {
   if (job && job.state === 'running' && jobTimer) return;
   clearTimeout(jobTimer);
@@ -726,6 +744,46 @@ const factsRow = (view: StatusView, kind: PanelKind): HTMLElement => {
   return row;
 };
 
+/** The rule travels with the switch, so the copy says when it applies. */
+const autoUpdateNote = (view: StatusView): string => {
+  if (!view.binary || view.binary.managedBy !== 'download') return t('autoUpdate.unsupported');
+  if (!autoUpdateOn) return t('autoUpdate.off');
+  // No answer yet, or the check failed: the rule is the honest copy. Claiming
+  // "already latest" without a successful check would be a lie.
+  if (!update || update.errorCode) return t('autoUpdate.rule');
+  if (updateAvailable()) {
+    const version = versionLabel(update?.latest ?? '');
+    return view.running.tasks > 0
+      ? t('autoUpdate.waiting', { n: view.running.tasks, version })
+      : t('autoUpdate.idle', { version });
+  }
+  return t('autoUpdate.latest');
+};
+
+/** Row 3: the auto-update switch. It only writes local settings, no service call. */
+const autoUpdateRow = (view: StatusView): HTMLElement => {
+  const row = el('div', 'pset');
+  const supported = view.binary !== null && view.binary.managedBy === 'download';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.className = 'sw';
+  box.checked = autoUpdateOn;
+  box.disabled = !supported || acting || job?.state === 'running';
+  box.setAttribute('aria-label', t('autoUpdate.label'));
+  box.addEventListener('change', () => {
+    autoUpdateOn = box.checked;
+    render();
+    void writeAutoUpdate(host.storage, autoUpdateOn).catch(() => {
+      // A switch that could not be persisted must not claim it was.
+      autoUpdateOn = !autoUpdateOn;
+      render();
+      toast(t('autoUpdate.toastFailed'), 'error');
+    });
+  });
+  row.append(el('span', 'lbl', t('autoUpdate.label')), box, el('span', 'why', autoUpdateNote(view)));
+  return row;
+};
+
 const jobProgress = (): HTMLElement => {
   const wrap = el('div', 'progress');
   wrap.setAttribute('role', 'status');
@@ -847,7 +905,10 @@ const serviceCard = (view: StatusView): HTMLElement => {
   if (!jobRunning) top.append(cardActions(view, kind, acting));
   card.append(top);
 
-  if (view.binary && !jobRunning) card.append(el('div', 'divider'), factsRow(view, kind));
+  if (view.binary && !jobRunning) {
+    card.append(el('div', 'divider'), factsRow(view, kind));
+    card.append(autoUpdateRow(view));
+  }
 
   if (jobRunning) {
     card.append(jobProgress());
@@ -2152,6 +2213,7 @@ host.onReady((context: HostReadyContext) => {
   }
   readySeen = true;
   subscribeProjects();
+  void loadAutoUpdate();
   void refresh();
 });
 
