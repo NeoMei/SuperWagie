@@ -36,8 +36,8 @@ const createRuntime = (overrides = {}) => {
       url === 'resource://x'
         ? { stream: Readable.from([Buffer.from('png')]), contentType: 'image/png' }
         : { error: 'not_found' },
-    listWikiPages: async () => {
-      calls.push(['listWikiPages']);
+    listWikiPages: async (options) => {
+      calls.push(['listWikiPages', options]);
       return { enabled: false, pages: [], total: 0 };
     },
     listWikiFolders: async (options) => {
@@ -249,10 +249,18 @@ describe('knowledge library routes', () => {
     await request(appWith(createRuntime())).post('/api/knowledge-library/provision').send({}).expect(400, { error: 'model_key_required' });
   });
 
-  it('maps EmbeddedKnowledgeError status codes and forwards parentId to wiki folders', async () => {
+  it('maps EmbeddedKnowledgeError status codes and forwards wiki list filters', async () => {
     const runtime = createRuntime();
     await request(appWith(runtime)).get('/api/knowledge-library/wiki/folders?parentId=f-1').expect(200);
     expect(runtime.calls).toContainEqual(['listWikiFolders', { parentId: 'f-1' }]);
+
+    await request(appWith(runtime))
+      .get('/api/knowledge-library/wiki/pages?page=2&pageSize=999&folderId=f-ai&folderRecursive=true&query=agent')
+      .expect(200);
+    expect(runtime.calls).toContainEqual([
+      'listWikiPages',
+      { page: 2, pageSize: 200, folderId: 'f-ai', folderRecursive: true, query: 'agent' },
+    ]);
 
     await request(appWith(createRuntime({ listWikiPages: async () => { throw new EmbeddedKnowledgeError('not_found', 'missing'); } })))
       .get('/api/knowledge-library/wiki/pages').expect(404, { error: 'not_found' });
