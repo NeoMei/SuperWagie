@@ -1732,11 +1732,18 @@ export function createKnowledgeLibraryRuntime({
     return resolved;
   };
 
-  const listWikiPages = async ({ page = 1, pageSize = 200 } = {}) => {
+  const listWikiPages = async ({ page = 1, pageSize = 200, folderId, folderRecursive = false, query } = {}) => {
     if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not provide Wiki or gallery content');
     if (!enabled || !client) return { error: 'backend_unavailable' };
     try {
-      const payload = await client.wikiPages({ knowledgeBaseId: knowledgeBaseId(), page, pageSize });
+      const payload = await client.wikiPages({
+        knowledgeBaseId: knowledgeBaseId(),
+        page,
+        pageSize,
+        folderId,
+        folderRecursive,
+        query,
+      });
       const rows = Array.isArray(payload?.pages) ? payload.pages : [];
       const localSources = await buildLocalWikiSourceIndex();
       if (wikiState && wikiState.enabled !== true) {

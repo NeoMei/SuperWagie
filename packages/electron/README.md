@@ -118,7 +118,7 @@ helper. Standalone web and VS Code retain their own runtime configuration;
 hosted mobile and Capacitor use the storage of the server they connect to.
 
 The bundled knowledge backend is pinned to a complete repository, ref and
-commit. The default ref and commit are both `5a048cc36967880ebff0e72bbda463f9e4e50de7`.
+commit. The default ref and commit are both `45729444562ea894b745185d5ea66def1d713fe2`.
 Preparation rejects dirty or ignored checkout data without deleting it,
 and preserves existing staging that differs from the requested build. Packaging
 checks the worker's target architecture and the digest and source label in its
