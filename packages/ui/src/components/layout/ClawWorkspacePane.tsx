@@ -76,7 +76,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
           type="button"
           title="Back to ClawMessenger launcher"
           onClick={closeClawWorkspace}
-          className="absolute right-2 top-2 z-10 rounded-md border border-border bg-background/90 px-2 py-1 text-xs text-foreground shadow-sm hover:bg-muted"
+          className="absolute end-2 top-2 z-10 rounded-md border border-border bg-background/90 px-2 py-1 text-xs text-foreground shadow-sm hover:bg-muted"
         >
           ← 虾说启动卡
         </button>
