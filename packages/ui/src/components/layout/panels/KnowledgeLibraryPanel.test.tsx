@@ -526,3 +526,163 @@ test('keeps folder tree while typing, shows empty folder and recovery actions, a
     }
   }
 });
+
+test('renders clickable source document links and backlinks at the bottom of a Wiki page', async () => {
+  const dom = new Window({ url: 'http://library-wiki-sources.test' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [name, value] of Object.entries({
+    window: dom, document: dom.document, navigator: dom.navigator, location: dom.location,
+    localStorage: dom.localStorage, Element: dom.Element, HTMLElement: dom.HTMLElement,
+    HTMLInputElement: dom.HTMLInputElement, Node: dom.Node, Event: dom.Event, KeyboardEvent: dom.KeyboardEvent,
+    MutationObserver: dom.MutationObserver, getComputedStyle: dom.getComputedStyle.bind(dom),
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+
+  const { createRoot } = await import('react-dom/client');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
+  const { KnowledgeLibraryPanel } = await import('./KnowledgeLibraryPanel');
+  const previousLocale = useI18nStore.getState().locale;
+  useI18nStore.getState().setLocale('zh-CN');
+
+  const openedFiles: string[] = [];
+  const apis = createWebAPIs();
+  apis.editor = {
+    openDiff: async () => {},
+    ...apis.editor,
+    openFile: async (filePath: string) => { openedFiles.push(filePath); },
+  };
+
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), dom.location.href);
+    const path = url.pathname;
+    if (path.endsWith('/api/knowledge-library/status')) {
+      return Response.json({
+        supported: true, enabled: true, provisioned: true, keyConnected: true,
+        backend: { state: 'running', port: 8877 },
+        wiki: { supported: true, enabled: true, synthesisModelConfigured: true },
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/libraries')) {
+      return Response.json({ libraries: [{ id: 'lib-docs', root: '/docs', name: 'Docs', slug: 'docs', enabled: true }] });
+    }
+    if (path.endsWith('/api/knowledge-library/documents')) {
+      return Response.json({
+        total: 1,
+        documents: [{ id: 'd1', libraryId: 'lib-docs', relPath: 'notes/spec.md', absPath: '/docs/notes/spec.md', size: 120, state: 'ready' }],
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/wiki/pages')) {
+      return Response.json({
+        enabled: true,
+        total: 2,
+        pages: [
+          {
+            slug: 'entity/alpha',
+            title: 'Alpha System',
+            pageType: 'entity',
+            content: 'See [[concept/beta|Beta Concept]] for details.',
+            sources: [
+              { knowledgeId: 'k1', title: 'spec.md', source: { documentId: 'd1', path: '/docs/notes/spec.md', relPath: 'notes/spec.md' } },
+            ],
+            updatedAt: '2026-12-09T00:00:00Z',
+          },
+          {
+            slug: 'concept/beta',
+            title: 'Beta Concept',
+            pageType: 'concept',
+            content: 'Beta body text.',
+            sources: [],
+            updatedAt: '2026-12-09T00:00:00Z',
+          },
+        ],
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/wiki/folders')) {
+      return Response.json({ enabled: true, folders: [] });
+    }
+    if (path.endsWith('/api/knowledge-library/wiki/page')) {
+      const slug = url.searchParams.get('slug');
+      if (slug === 'entity/alpha') {
+        return Response.json({
+          slug: 'entity/alpha',
+          title: 'Alpha System',
+          pageType: 'entity',
+          content: 'See [[concept/beta|Beta Concept]] for details.',
+          sources: [
+            { knowledgeId: 'k1', title: 'spec.md', source: { documentId: 'd1', path: '/docs/notes/spec.md', relPath: 'notes/spec.md' } },
+            { knowledgeId: 'k2', title: 'Archived.pdf', source: null },
+          ],
+          inLinks: [{ slug: 'concept/beta', title: 'Beta Concept' }],
+          updatedAt: '2026-12-09T00:00:00Z',
+        });
+      }
+      if (slug === 'concept/beta') {
+        return Response.json({
+          slug: 'concept/beta',
+          title: 'Beta Concept',
+          pageType: 'concept',
+          content: 'Beta body text.',
+          sources: [],
+          inLinks: [],
+          updatedAt: '2026-12-09T00:00:00Z',
+        });
+      }
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <RuntimeAPIContext.Provider value={apis}>
+        <I18nProvider><KnowledgeLibraryPanel visible /></I18nProvider>
+      </RuntimeAPIContext.Provider>,
+    ));
+    await act(async () => { await Promise.resolve(); });
+
+    const wikiTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.includes('Wiki'));
+    await act(async () => wikiTab?.click());
+    await act(async () => { await Promise.resolve(); });
+
+    const alphaItem = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Alpha System'));
+    expect(alphaItem).toBeDefined();
+    await act(async () => alphaItem?.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+    const footer = host.querySelector('footer');
+    expect(footer).not.toBeNull();
+    expect(footer?.textContent).toContain('参考原文');
+    expect(footer?.textContent).toContain('spec.md');
+    expect(footer?.textContent).toContain('notes/spec.md');
+    expect(footer?.textContent).toContain('Archived.pdf');
+    expect(footer?.textContent).toContain('反向链接');
+
+    const sourceButton = [...(footer?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.includes('spec.md'));
+    expect(sourceButton).toBeDefined();
+    await act(async () => sourceButton?.click());
+    expect(openedFiles).toEqual(['/docs/notes/spec.md']);
+
+    const backlinkButton = [...(footer?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.includes('Beta Concept'));
+    expect(backlinkButton).toBeDefined();
+    await act(async () => backlinkButton?.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(host.textContent).toContain('Beta body text.');
+  } finally {
+    await act(async () => root.unmount());
+    fetch.mockRestore();
+    useI18nStore.getState().setLocale(previousLocale);
+    await dom.happyDOM.close();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

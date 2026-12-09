@@ -969,6 +969,7 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
           indexing={indexing}
           readyCount={readyCount}
           onBackfill={backfillWiki}
+          onOpen={openDocument}
         />
       ) : (
         <GraphView
@@ -1308,27 +1309,65 @@ const GalleryTile: React.FC<{
   );
 };
 
-/** Wiki: folder-filtered pages, each opening into its generated markdown. */
-const WikiMarkdown: React.FC<{ content: string }> = ({ content }) => {
-  // Wiki pages carry WeKnora's `[[slug|label]]` links and media embeds; show
-  // their labels as plain text instead of raw brackets in the panel.
-  const normalized = content
+/** Render inline text with clickable WeKnora `[[slug|label]]` wiki links. */
+const renderWikiInline = (
+  text: string,
+  onNavigate?: (slug: string) => void,
+): React.ReactNode => {
+  const cleaned = text
     .replace(/!\[\[[^\]]*\]\]/g, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
-    .replace(/\[\[([^\]]+)\]\]/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1');
+  if (!onNavigate || !cleaned.includes('[[')) {
+    return cleaned
+      .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+      .replace(/\[\[([^\]]+)\]\]/g, '$1');
+  }
+  const nodes: React.ReactNode[] = [];
+  const pattern = /\[\[([^\]|]+?)(?:\|([^\]]+))?\]\]/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(cleaned)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(cleaned.slice(lastIndex, match.index));
+    }
+    const slug = match[1].trim();
+    const label = (match[2] ?? match[1]).trim();
+    if (slug) {
+      nodes.push(
+        <button
+          key={`${slug}-${match.index}`}
+          type="button"
+          onClick={() => onNavigate(slug)}
+          className="inline text-start text-[var(--primary)] underline decoration-[var(--border)] underline-offset-2 hover:decoration-current"
+        >
+          {label}
+        </button>,
+      );
+    } else {
+      nodes.push(label);
+    }
+    lastIndex = pattern.lastIndex;
+  }
+  if (lastIndex < cleaned.length) {
+    nodes.push(cleaned.slice(lastIndex));
+  }
+  return nodes;
+};
+
+/** Wiki: folder-filtered pages, each opening into its generated markdown. */
+const WikiMarkdown: React.FC<{ content: string; onNavigate?: (slug: string) => void }> = ({ content, onNavigate }) => {
   return (
     <div className="space-y-1.5">
-      {normalized.split('\n').map((line, index) => {
+      {content.split('\n').map((line, index) => {
         const text = line.trim();
         if (!text) return <div key={index} className="h-1" />;
-        if (text.startsWith('### ')) return <h4 key={index} className="typography-ui-label font-semibold">{text.slice(4)}</h4>;
-        if (text.startsWith('## ')) return <h3 key={index} className="typography-ui-label font-semibold">{text.slice(3)}</h3>;
-        if (text.startsWith('# ')) return <h2 key={index} className="typography-ui-label font-semibold">{text.slice(2)}</h2>;
-        if (/^[-*] /.test(text)) return <p key={index} className="typography-meta ps-3">{`· ${text.slice(2)}`}</p>;
-        return <p key={index} className="typography-meta">{text}</p>;
+        if (text.startsWith('### ')) return <h4 key={index} className="typography-ui-label font-semibold">{renderWikiInline(text.slice(4), onNavigate)}</h4>;
+        if (text.startsWith('## ')) return <h3 key={index} className="typography-ui-label font-semibold">{renderWikiInline(text.slice(3), onNavigate)}</h3>;
+        if (text.startsWith('# ')) return <h2 key={index} className="typography-ui-label font-semibold">{renderWikiInline(text.slice(2), onNavigate)}</h2>;
+        if (/^[-*] /.test(text)) return <p key={index} className="typography-meta ps-3">· {renderWikiInline(text.slice(2), onNavigate)}</p>;
+        return <p key={index} className="typography-meta">{renderWikiInline(text, onNavigate)}</p>;
       })}
     </div>
   );
@@ -1394,6 +1433,7 @@ const WikiView: React.FC<{
   indexing?: boolean;
   readyCount?: number;
   onBackfill?: (target?: BackfillLibraryOption) => Promise<void>;
+  onOpen: (path: string) => void;
 }> = ({
   active,
   focusSlug,
@@ -1409,6 +1449,7 @@ const WikiView: React.FC<{
   indexing = false,
   readyCount = 0,
   onBackfill,
+  onOpen,
 }) => {
   const { t } = useI18n();
   const [wiki, setWiki] = React.useState<KnowledgeLibraryWikiPages | null>(null);
@@ -1486,10 +1527,10 @@ const WikiView: React.FC<{
   }, [active, focusSlug, onFocusConsumed]);
 
   const listedPage = selected && wiki ? wiki.pages.find((entry) => entry.slug === selected) ?? null : null;
-  const needsPageFetch = Boolean(active && selected && wiki?.enabled && (!listedPage || !listedPage.content));
+  const shouldFetchPageDetail = Boolean(active && selected && wiki?.enabled);
 
   React.useEffect(() => {
-    if (!needsPageFetch || !selected) {
+    if (!shouldFetchPageDetail || !selected) {
       setFetchedPage(null);
       return;
     }
@@ -1509,7 +1550,7 @@ const WikiView: React.FC<{
         }
       });
     return () => controller.abort();
-  }, [needsPageFetch, selected]);
+  }, [shouldFetchPageDetail, selected]);
 
   if (loadError) {
     return (
@@ -1544,9 +1585,8 @@ const WikiView: React.FC<{
     );
   }
 
-  const page = listedPage?.content
-    ? listedPage
-    : (fetchedPage?.slug === selected && fetchedPage.status === 'ready' ? fetchedPage.page ?? listedPage : (needsPageFetch ? null : listedPage));
+  const detailedPage = fetchedPage?.slug === selected && fetchedPage.status === 'ready' ? fetchedPage.page ?? null : null;
+  const page = detailedPage ?? (listedPage?.content ? listedPage : null);
 
   if (selected && !page && fetchedPage?.slug === selected) {
     return (
@@ -1571,6 +1611,8 @@ const WikiView: React.FC<{
   }
 
   if (page) {
+    const sources = page.sources ?? listedPage?.sources ?? [];
+    const inLinks = page.inLinks ?? listedPage?.inLinks ?? [];
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center gap-1 ps-2 pe-3 pb-1">
@@ -1581,7 +1623,70 @@ const WikiView: React.FC<{
           <span className="shrink-0 typography-meta text-muted-foreground">{page.pageType}</span>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto ps-2 pe-3 pb-2">
-          <WikiMarkdown content={page.content || page.summary || ''} />
+          <WikiMarkdown content={page.content || page.summary || ''} onNavigate={setSelected} />
+          {sources.length > 0 || inLinks.length > 0 ? (
+            <footer className="mt-4 space-y-2.5 border-t border-[var(--border)] pt-3">
+              {sources.length > 0 ? (
+                <section aria-label={t('knowledgeLibrary.panel.wiki.sources')} className="space-y-1">
+                  <h3 className="typography-meta font-medium text-muted-foreground">
+                    {t('knowledgeLibrary.panel.wiki.sources')}
+                  </h3>
+                  <ul className="space-y-1">
+                    {sources.map((ref) => (
+                      <li key={ref.knowledgeId}>
+                        {ref.source?.path ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpen(ref.source!.path)}
+                            title={ref.source.relPath || ref.source.path}
+                            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-start text-foreground transition-colors hover:bg-[var(--interactive-hover)]"
+                          >
+                            <Icon name="file" className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="min-w-0 truncate typography-meta underline decoration-[var(--border)] underline-offset-2">
+                              {ref.title}
+                            </span>
+                            {ref.source.relPath && ref.source.relPath !== ref.title ? (
+                              <span className="ms-auto min-w-0 truncate typography-meta text-muted-foreground">
+                                {ref.source.relPath}
+                              </span>
+                            ) : null}
+                          </button>
+                        ) : (
+                          <div
+                            title={t('knowledgeLibrary.panel.wiki.sourceUnavailable')}
+                            className="flex items-center gap-1.5 px-1.5 py-1 text-muted-foreground"
+                          >
+                            <Icon name="file" className="size-3.5 shrink-0" />
+                            <span className="min-w-0 truncate typography-meta">{ref.title}</span>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+              {inLinks.length > 0 ? (
+                <section aria-label={t('knowledgeLibrary.panel.wiki.linkedFrom')} className="space-y-1">
+                  <h3 className="typography-meta font-medium text-muted-foreground">
+                    {t('knowledgeLibrary.panel.wiki.linkedFrom')}
+                  </h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {inLinks.map((link) => (
+                      <button
+                        key={link.slug}
+                        type="button"
+                        onClick={() => setSelected(link.slug)}
+                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--border)] px-2 py-0.5 typography-meta text-muted-foreground transition-colors hover:bg-[var(--interactive-hover)] hover:text-foreground"
+                      >
+                        <Icon name="book-open" className="size-3 shrink-0" />
+                        <span className="truncate">{link.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+            </footer>
+          ) : null}
         </div>
       </div>
     );

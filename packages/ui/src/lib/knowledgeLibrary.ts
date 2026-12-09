@@ -425,6 +425,21 @@ export const loadKnowledgeImage = async (url: string, signal?: AbortSignal): Pro
   return URL.createObjectURL(await response.blob());
 };
 
+const wikiSourceSchema = z.object({
+  knowledgeId: z.string(),
+  title: z.string(),
+  source: z.object({
+    documentId: z.string(),
+    path: z.string(),
+    relPath: z.string(),
+  }).nullable().default(null),
+});
+
+const wikiInLinkSchema = z.object({
+  slug: z.string(),
+  title: z.string(),
+});
+
 const wikiPageSchema = z.object({
   slug: z.string(),
   title: z.string(),
@@ -434,6 +449,8 @@ const wikiPageSchema = z.object({
   content: z.string().optional(),
   folderId: z.string().optional(),
   categoryPath: z.array(z.string()).optional(),
+  sources: z.array(wikiSourceSchema).optional(),
+  inLinks: z.array(wikiInLinkSchema).optional(),
   updatedAt: z.string(),
 });
 
@@ -443,6 +460,8 @@ const wikiPagesSchema = z.object({
   total: z.number(),
 });
 
+export type KnowledgeLibraryWikiSource = z.infer<typeof wikiSourceSchema>;
+export type KnowledgeLibraryWikiInLink = z.infer<typeof wikiInLinkSchema>;
 export type KnowledgeLibraryWikiPage = z.infer<typeof wikiPageSchema>;
 export type KnowledgeLibraryWikiPages = z.infer<typeof wikiPagesSchema>;
 

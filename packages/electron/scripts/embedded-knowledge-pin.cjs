@@ -1,6 +1,6 @@
 const DEFAULT_REPOSITORY = 'https://github.com/NeoMei/embedded-knowledge';
-const DEFAULT_REF = '4adf157aa433d07edd5e12699d08e861a2dadb75';
-const DEFAULT_COMMIT = '4adf157aa433d07edd5e12699d08e861a2dadb75';
+const DEFAULT_REF = '5a048cc36967880ebff0e72bbda463f9e4e50de7';
+const DEFAULT_COMMIT = '5a048cc36967880ebff0e72bbda463f9e4e50de7';
 
 function knowledgeSourcePin(env = process.env) {
   const repository = env.OPENCHAMBER_EMBEDDED_KNOWLEDGE_REPO ?? DEFAULT_REPOSITORY;
