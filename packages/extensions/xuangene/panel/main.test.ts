@@ -60,6 +60,14 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
 
   let state: GuestLoadState = options.state;
   let projects: GuestProject[] = options.projects;
+  let tasksPayload = options.workspaces
+    ? { workspaces: options.workspaces }
+    : {
+      daemon: { status: options.daemonStatus ?? 'online', name: options.daemonName ?? null },
+      roles: options.roles ?? [],
+      pending: options.pending ?? [pendingTask(null)],
+      claimed: [], running: options.running ?? [], completed: options.tasks ?? [],
+    };
   let statusPayload: JsonRow | null = jsonRow(options.status) ?? null;
   let releasePayload: JsonRow | null = jsonRow(options.release) ?? null;
   let jobPayload: JsonRow | null = jsonRow(options.job) ?? null;
@@ -142,14 +150,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         } else if (path.startsWith('/job/')) {
           reply(message, { status: 200, body: JSON.stringify(jobPayload ?? { ok: true, state: 'running', phase: 'script' }) });
         } else if (path === '/tasks') {
-          reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: options.workspaces
-            ? { workspaces: options.workspaces }
-            : {
-              daemon: { status: options.daemonStatus ?? 'online', name: options.daemonName ?? null },
-              roles: options.roles ?? [],
-              pending: options.pending ?? [pendingTask(null)],
-              claimed: [], running: options.running ?? [], completed: options.tasks ?? [],
-            } }) });
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: tasksPayload }) });
         } else if (path.startsWith('/task/show')) {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
             taskId: 'tsk_pending', issueTitle: '目录测试', directory: null, project: { title: 'T5' }, context: { text: options.context ?? '任务正文' },
@@ -215,6 +216,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       projects = nextProjects;
       publishProjects();
     },
+    setTasks: (workspaces: unknown[]) => { tasksPayload = { workspaces }; },
     setLocale: (locale: string) => send({ channel: 'openchamber.sdk', v: 1, type: 'ready', payload: { ...context, locale } }),
   };
 };
@@ -231,9 +233,15 @@ const mustFind = <T extends Element>(root: ParentNode, selector: string): T => {
   return found;
 };
 
-/** The workflow card starts folded; most cases below still assert the open view. */
+/** The workflow card starts open; cases that fold it call this to return. */
 const expandWorkflows = (document: Document): void => {
   const head = document.querySelector<HTMLButtonElement>('.rhead');
+  if (head?.getAttribute('aria-expanded') === 'false') head.click();
+};
+
+/** In a multi-workspace card each workspace starts collapsed; open the first. */
+const expandWorkspace = (document: Document): void => {
+  const head = document.querySelector<HTMLButtonElement>('.whead');
   if (head?.getAttribute('aria-expanded') === 'false') head.click();
 };
 
@@ -684,26 +692,60 @@ describe('关联工作流卡片', () => {
     expect([...document.querySelectorAll('.rhead, .sh')].map((node) => node.className)).toEqual(['rhead', 'sh']);
   });
 
-  test('默认折叠：只留标题行与页脚，不画工作流行', async () => {
+  test('默认展开：卡头显示总数胶囊，多工作空间各收成一行摘要', async () => {
+    const firstRoles = Array.from({ length: 5 }, (_, index) => workflowRole({
+      workflowId: `wf_${index + 1}`, workflowName: `工作流 ${index + 1}`, nodeId: `n_${index + 1}`,
+    }));
     const panel = await mountPanel({
-      state: 'ready', projects: [], roles: [workflowRole()], daemonName: 'LAPTOP-4HLIPI4D',
+      state: 'ready', projects: [], daemonName: 'LAPTOP-4HLIPI4D',
+      workspaces: [
+        workspaceEntry({ workspaceId: 'ws_1', workspaceName: '崔强的空间', roles: firstRoles }),
+        workspaceEntry({ workspaceId: 'ws_2', workspaceName: 'inceribali', workspaceSlug: 'incri', roles: [workflowRole({ workflowId: 'wf_9', nodeId: 'n_9' })] }),
+      ],
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
 
     const head = mustFind<HTMLButtonElement>(document, '.rhead');
-    expect(head.getAttribute('aria-expanded')).toBe('false');
-    expect(mustFind<HTMLElement>(head, '.rchev').textContent).toBe('▸');
-    expect(head.textContent).toContain('关联工作流');
-    expect(head.textContent).toContain('1');
-    // The body is not rendered at all while folded: no rows and no wlist to
-    // point a stale aria-controls at.
-    expect(document.querySelectorAll('.rw')).toHaveLength(0);
-    expect(document.querySelectorAll('.wlist')).toHaveLength(0);
+    expect(head.getAttribute('aria-expanded')).toBe('true');
+    expect(mustFind<HTMLElement>(head, '.rchev').textContent).toBe('▾');
+    expect(mustFind<HTMLElement>(head, '.n').textContent).toBe('6');
+    expect([...document.querySelectorAll('.wtag')].map((node) => node.textContent?.trim()))
+      .toEqual(['工作空间 ·', '工作空间 ·']);
+    expect([...document.querySelectorAll('.wname')].map((node) => node.textContent))
+      .toEqual(['崔强的空间', 'inceribali']);
+    expect([...document.querySelectorAll('.wcount')].map((node) => node.textContent)).toEqual(['5', '1']);
+    // The first-letter avatar is gone: the "工作空间 ·" prefix names the row.
+    expect(document.querySelectorAll('.wav')).toHaveLength(0);
+    // Every workspace starts collapsed, so only the summary rows are visible.
+    expect(mustFind<HTMLElement>(document, '#xw-ws_1').hidden).toBe(true);
+    expect(mustFind<HTMLElement>(document, '#xw-ws_2').hidden).toBe(true);
     expect(mustFind<HTMLElement>(document, '.rfoot').textContent).toContain('平台在线');
   });
 
-  test('点开恢复今天的预览口径，再点收回', async () => {
+  test('点开一个工作空间只露本组预览，另一组仍收起', async () => {
+    const firstRoles = Array.from({ length: 6 }, (_, index) => workflowRole({
+      workflowId: `wf_${index + 1}`, workflowName: `工作流 ${index + 1}`, nodeId: `n_${index + 1}`,
+    }));
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      workspaces: [
+        workspaceEntry({ workspaceId: 'ws_1', workspaceName: '崔强的空间', roles: firstRoles }),
+        workspaceEntry({ workspaceId: 'ws_2', workspaceName: 'inceribali', roles: [workflowRole({ workflowId: 'wf_9', nodeId: 'n_9' })] }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    mustFind<HTMLButtonElement>(document, '.whead').click();
+    expect(mustFind<HTMLButtonElement>(document, '.whead').getAttribute('aria-expanded')).toBe('true');
+    expect(mustFind<HTMLElement>(document, '#xw-ws_1').hidden).toBe(false);
+    expect(document.querySelectorAll('#xw-ws_1 .rw')).toHaveLength(4);
+    expect(mustFind<HTMLElement>(document, '#xw-ws_2').hidden).toBe(true);
+    expect(mustFind<HTMLButtonElement>(document, '.rhead').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  test('点卡头整卡收起，再点恢复今天的预览口径', async () => {
     const roles = Array.from({ length: 5 }, (_, index) => workflowRole({
       workflowId: `wf_${index + 1}`, workflowName: `工作流 ${index + 1}`, nodeId: `n_${index + 1}`,
     }));
@@ -711,16 +753,38 @@ describe('关联工作流卡片', () => {
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
 
-    mustFind<HTMLButtonElement>(document, '.rhead').click();
-    const open = mustFind<HTMLButtonElement>(document, '.rhead');
-    expect(open.getAttribute('aria-expanded')).toBe('true');
-    expect(mustFind<HTMLElement>(open, '.rchev').textContent).toBe('▾');
+    expect(mustFind<HTMLButtonElement>(document, '.rhead').getAttribute('aria-expanded')).toBe('true');
     expect(document.querySelectorAll('.rw')).toHaveLength(4);
 
-    open.click();
-    expect(mustFind<HTMLButtonElement>(document, '.rhead').getAttribute('aria-expanded')).toBe('false');
+    mustFind<HTMLButtonElement>(document, '.rhead').click();
+    const folded = mustFind<HTMLButtonElement>(document, '.rhead');
+    expect(folded.getAttribute('aria-expanded')).toBe('false');
+    expect(mustFind<HTMLElement>(folded, '.rchev').textContent).toBe('▸');
     expect(document.querySelectorAll('.rw')).toHaveLength(0);
+
+    folded.click();
+    expect(document.querySelectorAll('.rw')).toHaveLength(4);
   });
+
+  test('新待办到达时整卡自动收起', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      workspaces: [workspaceEntry({ workspaceId: 'ws_1', workspaceName: 'A', roles: [workflowRole()], pending: [] })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+    expect(mustFind<HTMLButtonElement>(document, '.rhead').getAttribute('aria-expanded')).toBe('true');
+
+    panel.setTasks([workspaceEntry({
+      workspaceId: 'ws_1', workspaceName: 'A', roles: [workflowRole()],
+      pending: [{ taskId: 'tsk_new', issueTitle: '新任务', createdAt: '2026-12-09T10:00:00Z' }],
+    })]);
+    // The task poll runs every five seconds; wait out one tick.
+    await new Promise((resolve) => setTimeout(resolve, 5_300));
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(mustFind<HTMLButtonElement>(document, '.rhead').getAttribute('aria-expanded')).toBe('false');
+  }, 10_000);
 
   test('展开状态跨重绘保持：点组头只收组，卡片仍展开', async () => {
     const panel = await mountPanel({
@@ -733,7 +797,7 @@ describe('关联工作流卡片', () => {
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
 
-    expandWorkflows(document);
+    expandWorkspace(document);
     expect(mustFind<HTMLElement>(document, '#xw-ws_1').querySelectorAll('.rw')).toHaveLength(1);
 
     mustFind<HTMLButtonElement>(document, '.whead').click();
@@ -839,21 +903,28 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
-    expandWorkflows(document);
 
     expect([...document.querySelectorAll('.wname')].map((node) => node.textContent))
       .toEqual(['崔强的空间', 'inceribali']);
     expect([...document.querySelectorAll('.wcount')].map((node) => node.textContent)).toEqual(['8', '1']);
     expect(document.querySelector('.rhead .n')?.textContent).toBe('9');
     expect(document.querySelectorAll('.wsep')).toHaveLength(1);
-    // Each group keeps its own preview, so the second workspace is visible.
-    expect(document.querySelectorAll('.wlist')).toHaveLength(2);
-    expect(document.querySelectorAll('.wlist')[1]?.querySelectorAll('.rw')).toHaveLength(1);
-    expect(document.querySelectorAll('.wlist')[0]?.querySelectorAll('.rw')).toHaveLength(4);
+    // The card is open, but each workspace is a collapsed summary until asked.
+    expect(mustFind<HTMLElement>(document, '#xw-ws_1').hidden).toBe(true);
+    expect(mustFind<HTMLElement>(document, '#xw-ws_2').hidden).toBe(true);
+
     const head = mustFind<HTMLButtonElement>(document, '.whead');
-    expect(head.getAttribute('aria-expanded')).toBe('true');
+    expect(head.getAttribute('aria-expanded')).toBe('false');
     expect(head.getAttribute('aria-controls')).toBe('xw-ws_1');
     expect(mustFind<HTMLElement>(document, '#xw-ws_1').classList.contains('wlist')).toBe(true);
+
+    head.click();
+    expect(mustFind<HTMLButtonElement>(document, '.whead').getAttribute('aria-expanded')).toBe('true');
+    // Each group keeps its own preview, so the second workspace stays available.
+    expect(document.querySelectorAll('#xw-ws_1 .rw')).toHaveLength(4);
+    expect(mustFind<HTMLElement>(document, '#xw-ws_2').hidden).toBe(true);
+    document.querySelectorAll<HTMLButtonElement>('.whead')[1]?.click();
+    expect(document.querySelectorAll('#xw-ws_2 .rw')).toHaveLength(1);
   });
 
   test('折叠只收该组的列表，条数胶囊仍在；再点展开', async () => {
@@ -866,7 +937,7 @@ describe('关联工作流卡片', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
-    expandWorkflows(document);
+    expandWorkspace(document);
     mustFind<HTMLButtonElement>(document, '.whead').click();
 
     expect(mustFind<HTMLButtonElement>(document, '.whead').getAttribute('aria-expanded')).toBe('false');
@@ -874,13 +945,13 @@ describe('关联工作流卡片', () => {
     // point at a real element, so it is hidden instead of removed.
     expect(document.querySelectorAll('.wlist')).toHaveLength(2);
     expect(mustFind<HTMLElement>(document, '#xw-ws_1').hidden).toBe(true);
-    expect(mustFind<HTMLElement>(document, '#xw-ws_2').hidden).toBe(false);
+    expect(mustFind<HTMLElement>(document, '#xw-ws_2').hidden).toBe(true);
     expect(document.querySelector('.wcount')?.textContent).toBe('1');
     // The second group was never touched.
     expect(document.querySelector('#xw-ws_2')).not.toBeNull();
 
     mustFind<HTMLButtonElement>(document, '.whead').click();
-    expect(document.querySelector('#xw-ws_1')).not.toBeNull();
+    expect(mustFind<HTMLElement>(document, '#xw-ws_1').hidden).toBe(false);
   });
 
   test('一组的「还有 N 个」只影响本组', async () => {
@@ -897,6 +968,7 @@ describe('关联工作流卡片', () => {
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
     expandWorkflows(document);
+    expandWorkspace(document);
 
     const more = mustFind<HTMLButtonElement>(document, '.rmore');
     expect(more.textContent).toContain('还有 2 个');
@@ -918,6 +990,7 @@ describe('关联工作流卡片', () => {
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
     expandWorkflows(document);
+    expandWorkspace(document);
 
     expect(document.querySelectorAll('.whead')).toHaveLength(2);
     expect(document.querySelector('#xw-ws_1')?.textContent).toContain('这个工作区暂时读不到');
@@ -972,6 +1045,7 @@ describe('关联工作流卡片', () => {
     for (let index = 0; index < 8; index++) await tick();
     const document = panel.document;
     expandWorkflows(document);
+    expandWorkspace(document);
     const first = mustFind<HTMLElement>(document, '#xw-ws_1');
 
     expect(first.querySelectorAll('.pblock')).toHaveLength(3);
