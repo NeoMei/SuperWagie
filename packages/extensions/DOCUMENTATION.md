@@ -128,6 +128,10 @@ back to the service's message only for codes it does not know.
 4. Check Enable/Disable, retained data, automatic grants, and account placement. A newly requested capability should appear in the server's granted set without an approval dialog.
 5. Verify the web tarball includes the registry and built files. Native services also need the unpacked Electron resource path.
 
+### `clawmessenger` unified-identity assertion
+
+`clawmessenger` (`openchamber-builtin-clawmessenger`) reads the local assertion secret from `~/.agentsbb/assert-secret` (never bundled; host env overrides are stripped by `server/lib/guests/service.js`). When present and the desktop local session (`settings.json` `desktopLocalClientToken` and `desktopLocalPort`, defaulting to `57123`, parsed BOM-safely) returns a signed-in platform user, `/login-url` signs a 30-second HMAC-SHA256 assertion `<base64url(claims)>.<base64url(hmac)>` with claims `{ v: "1", sub, email, name, iat, exp, nonce }` and redirects to `/api/auth/benma/assert`. When no desktop platform session is available (such as web renderers), it falls back to the legacy app-secret ticket flow if configured.
+
 
 ## Passive result consumers
 

@@ -116,6 +116,43 @@ it('leaves the child environment untouched when the real profile has no xuangene
   expect(child.XUANGENE_TASK_CONFIG_ROOT).toBeUndefined();
 });
 
+it('points AGENTWIKI_HOME at the real profile while keeping HOME and USERPROFILE isolated', () => {
+  const { dataDir, root } = fixture();
+  const realProfile = path.join(root, 'real-profile');
+  const child = desktopOpenCodeChildEnvironment({
+    env: { HOME: realProfile, USERPROFILE: realProfile },
+    dataDir,
+    managedEnv: { OPENCODE_CONFIG: path.join(dataDir, 'run', 'instances', String(process.pid), 'opencode.managed.json') },
+  });
+  expect(child.AGENTWIKI_HOME).toBe(realProfile);
+  expect(child.HOME).toBe(path.join(dataDir, 'opencode-private', 'home'));
+  expect(child.USERPROFILE).toBe(path.join(dataDir, 'opencode-private', 'home'));
+  expect(isDesktopOpenCodePrivateEnvironment({ env: child, dataDir, child: true })).toBe(true);
+});
+
+it('preserves an explicit AGENTWIKI_HOME from the host or app environment settings', () => {
+  const { dataDir, root } = fixture();
+  const realProfile = path.join(root, 'real-profile');
+  const hostOverride = path.join(root, 'host-agentwiki');
+  const appOverride = path.join(root, 'app-agentwiki');
+  const managedEnv = { OPENCODE_CONFIG: path.join(dataDir, 'run', 'instances', String(process.pid), 'opencode.managed.json') };
+
+  const fromHost = desktopOpenCodeChildEnvironment({
+    env: { HOME: realProfile, AGENTWIKI_HOME: hostOverride },
+    dataDir,
+    managedEnv,
+  });
+  expect(fromHost.AGENTWIKI_HOME).toBe(hostOverride);
+
+  const fromApp = desktopOpenCodeChildEnvironment({
+    env: { HOME: realProfile, AGENTWIKI_HOME: hostOverride },
+    userEnv: { AGENTWIKI_HOME: appOverride },
+    dataDir,
+    managedEnv,
+  });
+  expect(fromApp.AGENTWIKI_HOME).toBe(appOverride);
+});
+
 it('rejects hardlinked private config files without importing their contents', () => {
   const { dataDir, system } = fixture();
   const env = prepareDesktopOpenCodeEnvironment({ env: {}, dataDir });

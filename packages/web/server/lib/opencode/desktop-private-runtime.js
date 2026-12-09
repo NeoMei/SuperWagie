@@ -57,15 +57,15 @@ const inheritedRuntimeKeys = new Set([
   'SHELL', 'USER', 'USERNAME', 'LOGNAME', 'SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'OS', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
   'PROGRAMFILES', 'PROGRAMFILES(X86)', 'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'PROGRAMDATA',
   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+  'AGENTWIKI_HOME',
 ]);
 
 /** Inherited model keys and credential-file settings never enter an OpenCode child. */
 const privateChildEnvironment = ({ env, dataDir, managedEnv, userEnv = {} }) => {
   ensurePrivateDirectories(dataDir);
-  // The sandbox redirects the profile variables below, so a CLI that keeps its
-  // settings under the profile cannot find them. Xuangene's CLI reads its
-  // settings root from an explicit variable, so point only that at the real
-  // profile: the isolation itself is unchanged.
+  // The sandbox redirects the profile variables below, so CLIs that store their
+  // own state under the profile cannot find it. Point dedicated opt-in roots
+  // (Xuangene, AgentWiki) at the real profile without loosening profile isolation.
   const realProfile = env.USERPROFILE?.trim() || env.HOME?.trim() || os.homedir();
   const xuangeneConfigRoot = path.join(realProfile, '.xuangene');
   const inherited = Object.fromEntries(Object.entries(env).filter(([name]) => inheritedRuntimeKeys.has(name.toUpperCase()) || name.toUpperCase().startsWith('LC_')));
@@ -88,6 +88,10 @@ const privateChildEnvironment = ({ env, dataDir, managedEnv, userEnv = {} }) => 
     XDG_STATE_HOME: paths.state,
   };
   if (existsSync(path.join(xuangeneConfigRoot, 'config.json'))) injected.XUANGENE_TASK_CONFIG_ROOT = xuangeneConfigRoot;
+  const hasExplicitAgentWikiHome = Object.keys(child).some(
+    (name) => name.toUpperCase() === 'AGENTWIKI_HOME' && String(child[name] ?? '').trim() !== '',
+  );
+  if (!hasExplicitAgentWikiHome && realProfile) injected.AGENTWIKI_HOME = realProfile;
   return assignInjectedEnv(child, injected);
 };
 

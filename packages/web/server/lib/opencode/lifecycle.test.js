@@ -189,11 +189,48 @@ describe('OpenCode lifecycle', () => {
       expect(childEnv.OPENCODE_DB).toBe(path.join(dataDir, 'opencode-private', 'data', 'opencode', 'opencode.db'));
       expect(childEnv.HOME).toBe(path.join(dataDir, 'opencode-private', 'home'));
       expect(childEnv.XDG_DATA_HOME).toBe(path.join(dataDir, 'opencode-private', 'data'));
+      expect(childEnv.AGENTWIKI_HOME).toBe(originalEnvironment.USERPROFILE || originalEnvironment.HOME || os.homedir());
       expect(childEnv).not.toHaveProperty('OPENCODE_HOST');
       expect(childEnv).not.toHaveProperty('OPENCODE_CONFIG_CONTENT');
       expect(childEnv).not.toHaveProperty('OPENCHAMBER_UNIHUB_PROXY_TOKEN');
       expect(childEnv).not.toHaveProperty('SUPERWAGIE_EXCALIDRAW_NODE');
       expect(topUpV1SessionMigration).toHaveBeenCalledWith({ dbPath: childEnv.OPENCODE_DB });
+    } finally {
+      await server?.close();
+      for (const key of Object.keys(process.env)) if (!(key in originalEnvironment)) delete process.env[key];
+      Object.assign(process.env, originalEnvironment);
+      await fs.rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('prepends the bundled desktop OpenCode binary directory ahead of system PATH entries', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'superwagie-private-path-'));
+    const originalEnvironment = { ...process.env };
+    prepareDesktopOpenCodeEnvironment({ env: process.env, dataDir });
+    const managedBinaryDir = path.join(dataDir, 'opencode-runtime', '2.4.3-darwin-arm64');
+    const managedBinary = path.join(managedBinaryDir, 'opencode');
+    const systemOpenCodeDir = path.join(os.tmpdir(), 'system-opencode-bin');
+    spawnMock.mockImplementation(() => {
+      const child = createMockChild();
+      queueMicrotask(() => child.stdout.emit('data', 'opencode server listening on http://127.0.0.1:45678\n'));
+      return child;
+    });
+    const runtime = createRuntime({
+      desktopPrivateDataDir: dataDir,
+      getManagedOpenCodeBinarySource: () => 'bundled',
+      ensureOpencodeCliEnv: vi.fn(() => managedBinary),
+      buildManagedOpenCodePath: vi.fn(() => [systemOpenCodeDir, '/usr/bin', managedBinaryDir].join(path.delimiter)),
+      getManagedOpenCodeEnv: async () => ({ OPENCODE_CONFIG: path.join(dataDir, 'run', 'instances', String(process.pid), 'opencode.managed.json') }),
+    });
+    let server;
+    try {
+      server = await runtime.startOpenCode();
+      const childEnv = spawnMock.mock.calls[0][2].env;
+      const entries = childEnv.PATH.split(path.delimiter);
+      expect(entries[0]).toBe(managedBinaryDir);
+      expect(entries.indexOf(managedBinaryDir)).toBeLessThan(entries.indexOf(systemOpenCodeDir));
+      const injected = new Set((childEnv.OPENCHAMBER_INJECTED_ENV || '').split(',').filter(Boolean));
+      expect(injected.has('PATH')).toBe(false);
     } finally {
       await server?.close();
       for (const key of Object.keys(process.env)) if (!(key in originalEnvironment)) delete process.env[key];
