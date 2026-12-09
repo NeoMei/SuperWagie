@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { XUANGENE_GUEST_ID, type XgSidebarTask } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
+import { XUANGENE_GUEST_ID, xuangeneGroupTasks, type XgSidebarTask } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import { toast } from '@/components/ui';
 import { XuangeneArrivalCard } from '@/components/xuangene/XuangeneArrivalCard';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
@@ -38,7 +38,8 @@ const RE_REMIND_AFTER_MS = 5 * 60_000;
 const pendingTaskIdsNow = (): string[] => {
   const section = getXuangeneTasks().section;
   if (section?.kind !== 'groups') return [];
-  return section.groups.find((group) => group.id === 'pending')?.tasks.map((task) => task.taskId) ?? [];
+  const pending = section.groups.find((group) => group.id === 'pending');
+  return pending ? xuangeneGroupTasks(pending).map((task) => task.taskId) : [];
 };
 
 /**

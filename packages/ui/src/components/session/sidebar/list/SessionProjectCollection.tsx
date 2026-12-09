@@ -961,11 +961,12 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   React.useEffect(() => {
     if (xuangeneSeeded.current || xuangene?.kind !== 'groups') return;
     xuangeneSeeded.current = true;
-    const keys = xuangene.groups.flatMap((group) => (
-      group.id === 'pending' || group.directories.length <= 5
+    const keys = xuangene.groups.flatMap((group) => {
+      const directories = group.projects.flatMap((project) => project.directories.map((directory) => ({ project, directory })));
+      return directories.length <= 5
         ? []
-        : group.directories.slice(1).map((directory) => xuangeneDirectoryKey(group.id, directory.directory))
-    ));
+        : directories.slice(1).map(({ project, directory }) => xuangeneDirectoryKey(group.id, directory.directory, project.projectId));
+    });
     if (keys.length === 0) return;
     setCollapsedXuangene((current) => new Set([...current, ...keys]));
   }, [setCollapsedXuangene, xuangene]);

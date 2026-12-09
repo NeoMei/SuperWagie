@@ -25,6 +25,9 @@ export type XgSidebarTask = {
   status: string | null;
   /** The round this task is on; every bucket has it. */
   attempt: number | null;
+  /** null means the task is not linked to a project. */
+  projectId: string | null;
+  projectTitle: string | null;
 };
 
 export type XgSidebarGroupId = 'pending' | 'running' | 'completed';
@@ -77,19 +80,27 @@ export const xuangeneTaskMenuEntries = (task: XgSidebarTask, groupId: XgSidebarG
   return entries;
 };
 
-type XgSidebarDirectory = { directory: string; tasks: XgSidebarTask[] };
+export type XgSidebarDirectory = { directory: string; tasks: XgSidebarTask[] };
 
 /** A directory may leave the sidebar only when none of its tasks still points at a session. */
 export const xuangeneDirectoryDeletable = (tasks: XgSidebarTask[]): boolean => (
   tasks.every((task) => task.sessionId === null)
 );
 
+export type XgSidebarProject = {
+  /** null = 未关联项目, always listed last. */
+  projectId: string | null;
+  projectTitle: string | null;
+  /** Only 待办 uses it; running and completed rows live in directories. */
+  tasks: XgSidebarTask[];
+  /** Only running and completed use it; 待办 has no directory, so it stays empty. */
+  directories: XgSidebarDirectory[];
+};
+
 export type XgSidebarGroup = {
   id: XgSidebarGroupId;
   count: number;
-  /** Only 待办 rows sit here; the other two groups are listed by directory. */
-  tasks: XgSidebarTask[];
-  directories: XgSidebarDirectory[];
+  projects: XgSidebarProject[];
 };
 
 export type XgSidebarMessageId = 'stopped' | 'failed' | 'unbound' | 'unreachable' | 'empty';
@@ -131,9 +142,18 @@ export const XG_GROUP_LABEL_KEY = {
   completed: 'sessions.sidebar.xuangene.completed',
 } as const;
 
-/** One key per directory node; the collapse store keeps this key. */
-export const xuangeneDirectoryKey = (groupId: XgSidebarGroupId, directory: string): string => (
-  `xuangene:dir:${groupId}:${directory.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()}`
+/** One key per project node; the collapse store keeps this key. */
+export const xuangeneProjectKey = (groupId: XgSidebarGroupId, projectId: string | null): string => (
+  `xuangene:project:${groupId}:${projectId ?? 'none'}`
+);
+
+/**
+ * One key per directory node; the collapse store keeps this key. The project
+ * segment keeps one directory from sharing a collapse state across projects.
+ * Old keys lose their state once; that is the cost of the extra segment.
+ */
+export const xuangeneDirectoryKey = (groupId: XgSidebarGroupId, directory: string, projectId: string | null): string => (
+  `xuangene:dir:${groupId}:${projectId ?? 'none'}:${directory.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()}`
 );
 
 export const xuangeneGroupKey = (groupId: XgSidebarGroupId): string => `xuangene:group:${groupId}`;
@@ -154,6 +174,10 @@ const taskSchema = z.object({
   claimedAt: z.string().nullish(),
   lastAgentCommentAt: z.string().nullish(),
   completedAt: z.string().nullish(),
+  project: z.object({
+    id: z.string().nullish(),
+    title: z.string().nullish(),
+  }).passthrough().nullish(),
 }).passthrough();
 type RawTask = z.infer<typeof taskSchema>;
 
@@ -218,6 +242,7 @@ const toTask = (
       : text(row.createdAt);
   const issueTitle = text(row.issueTitle);
   const title = issueTitle ?? (issueNumber ? `#${issueNumber}` : row.taskId);
+  const project = row.project;
   return {
     taskId: row.taskId,
     workspaceId,
@@ -233,6 +258,8 @@ const toTask = (
     createdAt: text(row.createdAt),
     status: text(row.status),
     attempt: row.attempt ?? null,
+    projectId: text(project?.id),
+    projectTitle: text(project?.title),
   };
 };
 
@@ -247,17 +274,50 @@ const tasksOf = (
     .map((row) => toTask(row, groupId, workspaceId, workspaceName)))
 );
 
-/** Directories keep the order of their most recent task. */
-const byDirectory = (tasks: XgSidebarTask[]): XgSidebarDirectory[] => {
-  const groups = new Map<string, XgSidebarDirectory>();
+/**
+ * Groups one bucket's tasks (already newest first) into projects, keeping the
+ * order each project, directory and task first appeared in. A project keeps the
+ * first non-empty title of its own rows. The unattached project always goes
+ * last and only appears when some row has no project id.
+ */
+const groupTasks = (tasks: XgSidebarTask[], groupId: XgSidebarGroupId): XgSidebarProject[] => {
+  const byProject = new Map<string | null, XgSidebarProject>();
+  const directoryByKey = new Map<XgSidebarProject, Map<string, XgSidebarDirectory>>();
   for (const task of tasks) {
+    let project = byProject.get(task.projectId);
+    if (!project) {
+      project = { projectId: task.projectId, projectTitle: task.projectTitle, tasks: [], directories: [] };
+      byProject.set(task.projectId, project);
+    } else if (project.projectTitle === null && task.projectTitle !== null) {
+      project.projectTitle = task.projectTitle;
+    }
+    if (groupId === 'pending') {
+      project.tasks.push(task);
+      continue;
+    }
     const directory = task.directory ?? '';
-    const group = groups.get(directory);
-    if (group) group.tasks.push(task);
-    else groups.set(directory, { directory, tasks: [task] });
+    const directories = directoryByKey.get(project) ?? new Map<string, XgSidebarDirectory>();
+    directoryByKey.set(project, directories);
+    const existing = directories.get(directory);
+    if (existing) existing.tasks.push(task);
+    else {
+      const created = { directory, tasks: [task] };
+      directories.set(directory, created);
+      project.directories.push(created);
+    }
   }
-  return [...groups.values()];
+  const attached = [...byProject.values()].filter((project) => project.projectId !== null);
+  const unattached = byProject.get(null);
+  return unattached ? [...attached, unattached] : attached;
 };
+
+/** Every task of a group, whichever level (project or directory) holds it. */
+export const xuangeneGroupTasks = (group: XgSidebarGroup): XgSidebarTask[] => (
+  group.projects.flatMap((project) => [
+    ...project.tasks,
+    ...project.directories.flatMap((directory) => directory.tasks),
+  ])
+);
 
 const message = (messageId: XgSidebarMessageId): XgSidebarSection => ({ kind: 'message', total: 0, messageId });
 
@@ -270,9 +330,10 @@ const message = (messageId: XgSidebarMessageId): XgSidebarSection => ({ kind: 'm
  */
 export const xuangeneVisibleSection = (section: XgSidebarSection): XgSidebarSection => {
   if (section.kind === 'message') return section;
-  const flatten = (id: XgSidebarGroupId): XgSidebarTask[] => (
-    section.groups.find((group) => group.id === id)?.directories.flatMap((directory) => directory.tasks) ?? []
-  );
+  const flatten = (id: XgSidebarGroupId): XgSidebarTask[] => {
+    const group = section.groups.find((entry) => entry.id === id);
+    return group ? xuangeneGroupTasks(group) : [];
+  };
   const inFlight = new Set(flatten('running').flatMap((task) => (task.sessionId === null ? [] : [task.sessionId])));
   // A just-claimed round has no session yet, so it cannot match by session.
   // Its previous round is the completed row with the same issue one attempt
@@ -302,27 +363,38 @@ export const xuangeneVisibleSection = (section: XgSidebarSection): XgSidebarSect
     kept.push(task);
   }
   const groups = section.groups.map((group) => (
-    group.id === 'completed' ? { ...group, count: kept.length, directories: byDirectory(kept) } : group
+    group.id === 'completed'
+      ? { ...group, count: kept.length, projects: groupTasks(kept, 'completed') }
+      : group
   ));
   return { kind: 'groups', total: groups.reduce((sum, group) => sum + group.count, 0), groups };
 };
 
-/** Drop locally deleted tasks; a directory left with none disappears with them. */
+/** Drop locally deleted tasks; a directory or project left with none disappears with them. */
 export const withoutDismissedTasks = (
   section: XgSidebarSection,
   dismissed: ReadonlySet<string>,
 ): XgSidebarSection => {
   if (section.kind !== 'groups' || dismissed.size === 0) return section;
   const groups = section.groups.map((group) => {
-    const tasks = group.tasks.filter((task) => !dismissed.has(task.taskId));
-    const directories = group.directories
-      .map((directory) => ({
-        ...directory,
-        tasks: directory.tasks.filter((task) => !dismissed.has(task.taskId)),
-      }))
-      .filter((directory) => directory.tasks.length > 0);
-    const count = tasks.length + directories.reduce((sum, directory) => sum + directory.tasks.length, 0);
-    return { ...group, count, tasks, directories };
+    const projects = group.projects
+      .map((project) => {
+        const tasks = project.tasks.filter((task) => !dismissed.has(task.taskId));
+        const directories = project.directories
+          .map((directory) => ({
+            ...directory,
+            tasks: directory.tasks.filter((task) => !dismissed.has(task.taskId)),
+          }))
+          .filter((directory) => directory.tasks.length > 0);
+        return { ...project, tasks, directories };
+      })
+      .filter((project) => project.tasks.length > 0 || project.directories.length > 0);
+    const count = projects.reduce(
+      (sum, project) => sum + project.tasks.length
+        + project.directories.reduce((directorySum, directory) => directorySum + directory.tasks.length, 0),
+      0,
+    );
+    return { ...group, count, projects };
   });
   return { kind: 'groups', total: groups.reduce((sum, group) => sum + group.count, 0), groups };
 };
@@ -383,9 +455,9 @@ export const parseXuangeneTasks = (body: string | null): XgParsedTasks | null =>
     kind: 'groups',
     total,
     groups: [
-      { id: 'pending', count: pending.length, tasks: pending, directories: [] },
-      { id: 'running', count: running.length, tasks: [], directories: byDirectory(running) },
-      { id: 'completed', count: completed.length, tasks: [], directories: byDirectory(completed) },
+      { id: 'pending', count: pending.length, projects: groupTasks(pending, 'pending') },
+      { id: 'running', count: running.length, projects: groupTasks(running, 'running') },
+      { id: 'completed', count: completed.length, projects: groupTasks(completed, 'completed') },
     ],
   };
 };
@@ -435,9 +507,7 @@ const mayHaveLeftTheSession = (status: string | null): boolean => (
  */
 export const xuangeneStopTargets = (section: XgSidebarSection): XgStopTarget[] => {
   if (section.kind === 'message') return [];
-  const rounds = section.groups.flatMap((group) => (
-    group.id === 'pending' ? group.tasks : group.directories.flatMap((directory) => directory.tasks)
-  ));
+  const rounds = section.groups.flatMap((group) => xuangeneGroupTasks(group));
   const bySession = new Map<string, XgSidebarTask[]>();
   for (const task of rounds) {
     if (task.sessionId === null) continue;

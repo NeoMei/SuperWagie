@@ -60,7 +60,7 @@ import { useOpenCodeTrustPausedDirectory, useReviewOpenCodeFolder } from '@/comp
 import { resolveEffectiveDirectory, useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { setOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
-import { XuangeneDirectoryRow, XuangeneGroupRow, XuangeneHeaderRow, XuangeneMessageRow, XuangeneTaskRow } from '../xuangene/XuangeneRows';
+import { XuangeneDirectoryRow, XuangeneGroupRow, XuangeneHeaderRow, XuangeneMessageRow, XuangeneProjectRow, XuangeneTaskRow } from '../xuangene/XuangeneRows';
 import { dismissXuangeneTask, restoreXuangeneTask } from '../xuangene/xuangeneDismissedTasks';
 import { xuangeneDirectoryDeletable, xuangeneGroupKey, xuangeneTaskClaimable, type XgSidebarTask } from '../xuangene/xuangeneSidebarModel';
 
@@ -384,12 +384,22 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         onToggle={() => actions.toggleXuangene(xuangeneGroupKey(row.groupId))}
       />;
     }
+    if (row.kind === 'xuangene-project') {
+      return <XuangeneProjectRow
+        projectId={row.projectId}
+        projectTitle={row.projectTitle}
+        count={row.count}
+        collapsed={row.collapsed}
+        onToggle={() => actions.toggleXuangene(row.collapseKey)}
+      />;
+    }
     if (row.kind === 'xuangene-directory') {
       const deletable = xuangeneDirectoryDeletable(row.tasks);
       return <XuangeneDirectoryRow
         directory={row.directory}
         count={row.count}
         collapsed={row.collapsed}
+        depth={row.depth}
         onToggle={() => actions.toggleXuangene(row.collapseKey)}
         onOpenFolder={row.directory && files.revealPath ? () => openProjectFolder(row.directory) : undefined}
         deleteDisabled={!deletable}
@@ -443,6 +453,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         } : undefined}
         onOpenPanel={() => openXuangenePanel(row.task.directory)}
         workspaceLabel={row.workspaceLabel}
+        depth={row.depth}
       />;
     }
     if (row.kind === 'xuangene-message') {

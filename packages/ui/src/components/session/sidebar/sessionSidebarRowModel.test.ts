@@ -9,7 +9,7 @@ import { buildMultiRunIndex } from '@/lib/multirun/runs';
 import { withMultiRunMembership } from '@/lib/multirun/identity';
 import { getPinnedSessionKey } from '@/lib/sessionPins';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { XUANGENE_HEADER_KEY, xuangeneDirectoryKey, type XgSidebarSection } from './xuangene/xuangeneSidebarModel';
+import { XUANGENE_HEADER_KEY, xuangeneDirectoryKey, xuangeneProjectKey, type XgSidebarSection, type XgSidebarTask } from './xuangene/xuangeneSidebarModel';
 
 const timelineItem = (id: string, overrides: Partial<SessionSidebarActivityItem> = {}): SessionSidebarActivityItem => ({
   node: { session: session(id), children: [], worktree: null },
@@ -900,13 +900,40 @@ describe('buildSessionSidebarRowModel', () => {
   });
 });
 
+const xgTask = (overrides: Partial<XgSidebarTask>): XgSidebarTask => ({
+  taskId: 't', workspaceId: null, workspaceName: null, title: 't', issueNumber: null,
+  sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null,
+  projectId: null, projectTitle: null, ...overrides,
+});
+
 const xuangeneSection: XgSidebarSection = {
   kind: 'groups',
   total: 3,
   groups: [
-    { id: 'pending', count: 1, tasks: [{ workspaceId: null, workspaceName: null, taskId: 'p1', title: '待办一', sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, issueNumber: null }], directories: [] },
-    { id: 'running', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ workspaceId: null, workspaceName: null, taskId: 'r1', title: '运行一', sessionId: 'ses_1', directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null }] }] },
-    { id: 'completed', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ workspaceId: null, workspaceName: null, taskId: 'd1', title: '完成一', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null }] }] },
+    { id: 'pending', count: 1, projects: [{ projectId: null, projectTitle: null, tasks: [xgTask({ taskId: 'p1', title: '待办一' })], directories: [] }] },
+    { id: 'running', count: 1, projects: [{ projectId: null, projectTitle: null, tasks: [], directories: [{ directory: '/repo', tasks: [xgTask({ taskId: 'r1', title: '运行一', sessionId: 'ses_1', directory: '/repo' })] }] }] },
+    { id: 'completed', count: 1, projects: [{ projectId: null, projectTitle: null, tasks: [], directories: [{ directory: '/repo', tasks: [xgTask({ taskId: 'd1', title: '完成一', directory: '/repo' })] }] }] },
+  ],
+};
+
+const xuangeneProjectSection: XgSidebarSection = {
+  kind: 'groups',
+  total: 6,
+  groups: [
+    { id: 'pending', count: 1, projects: [{ projectId: 'prj_a', projectTitle: '前端', tasks: [xgTask({ taskId: 'p1', title: '待办一', projectId: 'prj_a', projectTitle: '前端' })], directories: [] }] },
+    { id: 'running', count: 1, projects: [{ projectId: 'prj_b', projectTitle: '历史', tasks: [], directories: [{ directory: '/other', tasks: [xgTask({ taskId: 'r1', title: '运行一', sessionId: 'ses_1', directory: '/other', projectId: 'prj_b', projectTitle: '历史' })] }] }] },
+    { id: 'completed', count: 4, projects: [
+      { projectId: 'prj_a', projectTitle: '前端', tasks: [], directories: [{ directory: '/repo', tasks: [
+        xgTask({ taskId: 'a1', title: '项目一', directory: '/repo', projectId: 'prj_a', projectTitle: '前端' }),
+        xgTask({ taskId: 'a2', title: '项目二', directory: '/repo', projectId: 'prj_a', projectTitle: '前端' }),
+      ] }] },
+      { projectId: 'prj_b', projectTitle: '历史', tasks: [], directories: [{ directory: '/other', tasks: [
+        xgTask({ taskId: 'b1', title: '历史一', directory: '/other', projectId: 'prj_b', projectTitle: '历史' }),
+      ] }] },
+      { projectId: null, projectTitle: null, tasks: [], directories: [{ directory: '/misc', tasks: [
+        xgTask({ taskId: 'u1', title: '未关联一', directory: '/misc' }),
+      ] }] },
+    ] },
   ],
 };
 
@@ -975,19 +1002,19 @@ describe('Xuangene sidebar group', () => {
       kind: 'groups',
       total: 7,
       groups: [
-        { id: 'pending', count: 2, tasks: [
-          { workspaceId: null, workspaceName: null, taskId: 'p1', title: '一', sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-          { workspaceId: null, workspaceName: null, taskId: 'p2', title: '二', sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-        ], directories: [] },
-        { id: 'running', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [
-          { workspaceId: null, workspaceName: null, taskId: 'r1', title: '跑', sessionId: 'ses_1', directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-        ] }] },
-        { id: 'completed', count: 4, tasks: [], directories: [{ directory: '/repo', tasks: [
-          { workspaceId: null, workspaceName: null, taskId: 'd1', title: '完1', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-          { workspaceId: null, workspaceName: null, taskId: 'd2', title: '完2', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-          { workspaceId: null, workspaceName: null, taskId: 'd3', title: '完3', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-          { workspaceId: null, workspaceName: null, taskId: 'd4', title: '完4', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-        ] }] },
+        { id: 'pending', count: 2, projects: [{ projectId: null, projectTitle: null, tasks: [
+          xgTask({ taskId: 'p1', title: '一' }),
+          xgTask({ taskId: 'p2', title: '二' }),
+        ], directories: [] }] },
+        { id: 'running', count: 1, projects: [{ projectId: null, projectTitle: null, tasks: [], directories: [{ directory: '/repo', tasks: [
+          xgTask({ taskId: 'r1', title: '跑', sessionId: 'ses_1', directory: '/repo' }),
+        ] }] }] },
+        { id: 'completed', count: 4, projects: [{ projectId: null, projectTitle: null, tasks: [], directories: [{ directory: '/repo', tasks: [
+          xgTask({ taskId: 'd1', title: '完1', directory: '/repo' }),
+          xgTask({ taskId: 'd2', title: '完2', directory: '/repo' }),
+          xgTask({ taskId: 'd3', title: '完3', directory: '/repo' }),
+          xgTask({ taskId: 'd4', title: '完4', directory: '/repo' }),
+        ] }] }] },
       ],
     };
 
@@ -1000,15 +1027,16 @@ describe('Xuangene sidebar group', () => {
     const taskRow = (taskId: string, workspaceId: string, workspaceName: string) => ({
       workspaceId, workspaceName, taskId, title: taskId, sessionId: null, directory: null,
       time: null, createdAt: null, status: null, attempt: null, issueNumber: null,
+      projectId: null, projectTitle: null,
     });
     const input = args([project([group([node('chat')])])]);
     input.xuangene = {
       kind: 'groups',
       total: 2,
       groups: [
-        { id: 'pending', count: 2, tasks: [taskRow('a', 'ws_1', '崔强的空间'), taskRow('b', 'ws_2', 'inceribali')], directories: [] },
-        { id: 'running', count: 0, tasks: [], directories: [] },
-        { id: 'completed', count: 0, tasks: [], directories: [] },
+        { id: 'pending', count: 2, projects: [{ projectId: null, projectTitle: null, tasks: [taskRow('a', 'ws_1', '崔强的空间'), taskRow('b', 'ws_2', 'inceribali')], directories: [] }] },
+        { id: 'running', count: 0, projects: [] },
+        { id: 'completed', count: 0, projects: [] },
       ],
     };
     const labels = buildSessionSidebarRowModel(input).rows
@@ -1022,9 +1050,9 @@ describe('Xuangene sidebar group', () => {
       kind: 'groups',
       total: 1,
       groups: [
-        { id: 'pending', count: 1, tasks: [taskRow('a', 'ws_1', '崔强的空间')], directories: [] },
-        { id: 'running', count: 0, tasks: [], directories: [] },
-        { id: 'completed', count: 0, tasks: [], directories: [] },
+        { id: 'pending', count: 1, projects: [{ projectId: null, projectTitle: null, tasks: [taskRow('a', 'ws_1', '崔强的空间')], directories: [] }] },
+        { id: 'running', count: 0, projects: [] },
+        { id: 'completed', count: 0, projects: [] },
       ],
     };
     const singleRow = buildSessionSidebarRowModel(single).rows.find((row) => row.kind === 'xuangene-task');
@@ -1051,7 +1079,7 @@ describe('Xuangene sidebar group', () => {
   test('a collapsed directory hides only its own tasks', () => {
     const input = args([project([group([node('chat')])])]);
     input.xuangene = xuangeneSection;
-    input.collapsedXuangene = new Set([xuangeneDirectoryKey('running', '/repo')]);
+    input.collapsedXuangene = new Set([xuangeneDirectoryKey('running', '/repo', null)]);
 
     const rows = buildSessionSidebarRowModel(input).rows.filter((row) => row.kind === 'xuangene-task');
     expect(rows.map((row) => row.kind === 'xuangene-task' ? row.task.taskId : '')).toEqual(['p1', 'd1']);
@@ -1066,6 +1094,48 @@ describe('Xuangene sidebar group', () => {
     const header = buildSessionSidebarRowModel(input).rows.find((row) => row.kind === 'xuangene-header');
     if (header?.kind !== 'xuangene-header') throw new Error('expected header');
     expect(header.pending).toBe(0);
+  });
+
+  test('a project payload draws group, project, directory and task, with counts and depth', () => {
+    const input = args([]);
+    input.xuangene = xuangeneProjectSection;
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const kinds = xuangeneKinds(input);
+    const start = kinds.indexOf('xuangene-header');
+    expect(kinds.slice(start, start + 8)).toEqual([
+      'xuangene-header',
+      'group:pending', 'xuangene-project', 'xuangene-task',
+      'group:running', 'xuangene-project', 'xuangene-directory', 'xuangene-task',
+    ]);
+    const projects = rows.flatMap((row) => (row.kind === 'xuangene-project' ? [[row.projectId, row.count] as const] : []));
+    expect(projects).toEqual([
+      ['prj_a', 1], ['prj_b', 1], ['prj_a', 2], ['prj_b', 1], [null, 1],
+    ]);
+    expect(rows.flatMap((row) => (row.kind === 'xuangene-directory' ? [row.depth] : []))).toEqual([2, 2, 2, 2]);
+    expect(rows.flatMap((row) => (row.kind === 'xuangene-task' ? [row.depth] : []))).toEqual([3, 3, 3, 3, 3, 3]);
+  });
+
+  test('a collapsed project hides its own rows and leaves the other projects alone', () => {
+    const input = args([]);
+    input.xuangene = xuangeneProjectSection;
+    input.collapsedXuangene = new Set([xuangeneProjectKey('completed', 'prj_a')]);
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    expect(rows.flatMap((row) => (row.kind === 'xuangene-task' ? [row.task.taskId] : [])))
+      .toEqual(['p1', 'r1', 'b1', 'u1']);
+    expect(rows.flatMap((row) => (row.kind === 'xuangene-directory' ? [row.directory] : [])))
+      .toEqual(['/other', '/other', '/misc']);
+  });
+
+  test('an old payload without project ids keeps the flat rows and the old depth', () => {
+    const input = args([]);
+    input.xuangene = xuangeneSection;
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    expect(rows.filter((row) => row.kind === 'xuangene-project')).toHaveLength(0);
+    expect(rows.flatMap((row) => (row.kind === 'xuangene-directory' ? [row.depth] : []))).toEqual([1, 1]);
+    expect(rows.flatMap((row) => (row.kind === 'xuangene-task' ? [row.depth] : []))).toEqual([2, 2, 2]);
   });
 });
 

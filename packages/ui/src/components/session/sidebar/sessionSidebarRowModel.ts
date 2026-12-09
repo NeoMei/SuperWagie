@@ -14,8 +14,8 @@ import { countSessionTreeQueryMatches } from './recent/activitySections';
 import { EMPTY_MULTI_RUN_INDEX, type MultiRunIndex, type MultiRunSummary } from '@/lib/multirun/runs';
 import { categoryOfProjectPath, WORK_CATEGORIES, type WorkCategory, type WorkCategoryHeaderKey } from '@/lib/creation';
 import {
-  XUANGENE_HEADER_KEY, xuangeneDirectoryKey, xuangeneGroupKey,
-  type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
+  XUANGENE_HEADER_KEY, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneGroupTasks, xuangeneProjectKey,
+  type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarProject, type XgSidebarSection, type XgSidebarTask,
 } from './xuangene/xuangeneSidebarModel';
 
 export type SessionSidebarActivityItem = {
@@ -108,13 +108,15 @@ export type SessionSidebarRow =
   // own groups, so the keys come from xuangeneSidebarModel.
   | (RowBase & { kind: 'xuangene-header'; pending: number; collapsed: boolean })
   | (RowBase & { kind: 'xuangene-group'; groupId: XgSidebarGroupId; count: number; collapsed: boolean })
-  | (RowBase & { kind: 'xuangene-directory'; collapseKey: string; directory: string; count: number; collapsed: boolean; tasks: XgSidebarTask[] })
+  | (RowBase & { kind: 'xuangene-project'; collapseKey: string; projectId: string | null; projectTitle: string | null; count: number; collapsed: boolean })
+  | (RowBase & { kind: 'xuangene-directory'; collapseKey: string; directory: string; count: number; collapsed: boolean; tasks: XgSidebarTask[]; depth: number })
   | (RowBase & {
     kind: 'xuangene-task';
     task: XgSidebarTask;
     groupId: XgSidebarGroupId;
     /** Muted workspace suffix; only set when the section lists more than one workspace. */
     workspaceLabel: string | null;
+    depth: number;
   })
   | (RowBase & { kind: 'xuangene-message'; messageId: XgSidebarMessageId });
 
@@ -878,12 +880,14 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       });
       return;
     }
+    // A payload without any project id is the old shape: the whole block keeps
+    // today's group -> directory -> task rows and draws no project row.
+    const projectAware = section.groups.some((group) => group.projects.some((project) => project.projectId !== null));
     // Only ambiguous when the section itself holds tasks from more than one
     // workspace; a single-workspace user sees no extra suffix.
     const workspaceIds = new Set<string>();
     for (const group of section.groups) {
-      const tasks = group.id === 'pending' ? group.tasks : group.directories.flatMap((directory) => directory.tasks);
-      for (const task of tasks) workspaceIds.add(task.workspaceId ?? '');
+      for (const task of xuangeneGroupTasks(group)) workspaceIds.add(task.workspaceId ?? '');
     }
     const labelWorkspace = workspaceIds.size > 1;
     for (const group of section.groups) {
@@ -894,30 +898,52 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         groupId: group.id, count: group.count, collapsed: groupCollapsed,
       });
       if (groupCollapsed) continue;
-      if (group.id === 'pending') {
-        for (const task of group.tasks) {
+      const taskDepth = projectAware ? 3 : 2;
+      const pushTask = (task: XgSidebarTask): void => {
+        push({
+          kind: 'xuangene-task', key: keyFor(`xuangene:task:${task.taskId}`), estimateSize: SESSION_ESTIMATE,
+          task, groupId: group.id, workspaceLabel: labelWorkspace ? task.workspaceName : null, depth: taskDepth,
+        });
+      };
+      const pushDirectory = (project: XgSidebarProject): void => {
+        for (const directory of project.directories) {
+          const collapseKey = xuangeneDirectoryKey(group.id, directory.directory, project.projectId);
+          const directoryCollapsed = collapsed.has(collapseKey);
           push({
-            kind: 'xuangene-task', key: keyFor(`xuangene:task:${task.taskId}`), estimateSize: SESSION_ESTIMATE,
-            task, groupId: 'pending', workspaceLabel: labelWorkspace ? task.workspaceName : null,
+            kind: 'xuangene-directory', key: keyFor(collapseKey), estimateSize: HEADER_ESTIMATE,
+            collapseKey, directory: directory.directory, count: directory.tasks.length, collapsed: directoryCollapsed,
+            tasks: directory.tasks, depth: projectAware ? 2 : 1,
           });
+          if (directoryCollapsed) continue;
+          for (const task of directory.tasks) pushTask(task);
+        }
+      };
+      if (!projectAware) {
+        // One implicit project holds every row of the old payload.
+        const project = group.projects[0];
+        if (!project) continue;
+        if (group.id === 'pending') {
+          for (const task of project.tasks) pushTask(task);
+        } else {
+          pushDirectory(project);
         }
         continue;
       }
-      for (const directory of group.directories) {
-        const collapseKey = xuangeneDirectoryKey(group.id, directory.directory);
-        const directoryCollapsed = collapsed.has(collapseKey);
+      for (const project of group.projects) {
+        const collapseKey = xuangeneProjectKey(group.id, project.projectId);
+        const projectCollapsed = collapsed.has(collapseKey);
+        const count = project.tasks.length
+          + project.directories.reduce((sum, directory) => sum + directory.tasks.length, 0);
         push({
-          kind: 'xuangene-directory', key: keyFor(collapseKey), estimateSize: HEADER_ESTIMATE,
-          collapseKey, directory: directory.directory, count: directory.tasks.length, collapsed: directoryCollapsed,
-          tasks: directory.tasks,
+          kind: 'xuangene-project', key: keyFor(collapseKey), estimateSize: HEADER_ESTIMATE,
+          collapseKey, projectId: project.projectId, projectTitle: project.projectTitle, count, collapsed: projectCollapsed,
         });
-        if (directoryCollapsed) continue;
-        for (const task of directory.tasks) {
-          push({
-            kind: 'xuangene-task', key: keyFor(`xuangene:task:${task.taskId}`), estimateSize: SESSION_ESTIMATE,
-            task, groupId: group.id, workspaceLabel: labelWorkspace ? task.workspaceName : null,
-          });
+        if (projectCollapsed) continue;
+        if (group.id === 'pending') {
+          for (const task of project.tasks) pushTask(task);
+          continue;
         }
+        pushDirectory(project);
       }
     }
   };

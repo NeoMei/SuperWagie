@@ -46,7 +46,7 @@ mock.module('@/components/ui', () => ({
 
 const { I18nProvider } = await import('@/lib/i18n');
 const { useI18nStore } = await import('@/lib/i18n/store');
-const { XuangeneDirectoryRow, XuangeneHeaderRow, XuangeneTaskRow } = await import('./XuangeneRows');
+const { XuangeneDirectoryRow, XuangeneHeaderRow, XuangeneProjectRow, XuangeneTaskRow } = await import('./XuangeneRows');
 
 const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   taskId: 'task-1',
@@ -60,6 +60,8 @@ const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   createdAt: null,
   status: null,
   attempt: null,
+  projectId: null,
+  projectTitle: null,
   ...overrides,
 });
 
@@ -169,6 +171,34 @@ describe('XuangeneRows', () => {
 
     await render(<XuangeneHeaderRow pending={0} collapsed={false} onToggle={() => {}} />);
     expect(host.textContent).not.toContain('(');
+  });
+
+  test('a named project row shows its title and count, and toggles', async () => {
+    const toggled: string[] = [];
+    await render(<XuangeneProjectRow
+      projectId="prj_1"
+      projectTitle="前端1119"
+      count={3}
+      collapsed={false}
+      onToggle={() => toggled.push('toggle')}
+    />);
+    const button = host.querySelector<HTMLElement>('button[title="前端1119"]');
+    expect(button?.getAttribute('aria-expanded')).toBe('true');
+    expect(host.textContent).toContain('前端1119');
+    expect(host.textContent).toContain('3');
+    // Chevron + title + count only: no leading initial block.
+    expect(host.textContent).toBe('前端11193');
+    await act(async () => { button?.click(); });
+    expect(toggled).toEqual(['toggle']);
+  });
+
+  test('an untitled project and the unattached project get their own muted labels', async () => {
+    await render(<XuangeneProjectRow projectId="prj_2" projectTitle={null} count={1} collapsed={false} onToggle={() => {}} />);
+    expect(host.textContent).toContain('No title project');
+
+    await render(<XuangeneProjectRow projectId={null} projectTitle={null} count={2} collapsed onToggle={() => {}} />);
+    expect(host.textContent).toContain('No project');
+    expect(host.querySelector<HTMLElement>('button[title="No project"]')?.getAttribute('aria-expanded')).toBe('false');
   });
 
   test('a clickable task row offers open, both copies and the workbench', async () => {

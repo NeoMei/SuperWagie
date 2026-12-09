@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { HostRequestErrorCode, ServiceStatus } from '@openchamber/sdk';
 import type { RuntimeEndpointChangedDetail } from '@/lib/runtime-switch';
 import type { GuestRequestProxyResult } from '@/lib/guests/oauth';
+import { xuangeneGroupTasks } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 
 import {
   getXuangeneTasks, resetXuangeneTaskFeed, subscribeXuangeneTasks, takeXuangeneArrivals,
@@ -715,8 +716,8 @@ describe('one sidebar row per session', () => {
   const completedIds = (): string[] => {
     const section = getXuangeneTasks().section;
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    return section.groups.find((group) => group.id === 'completed')
-      ?.directories.flatMap((directory) => directory.tasks.map((entry) => entry.taskId)) ?? [];
+    const group = section.groups.find((entry) => entry.id === 'completed');
+    return group ? xuangeneGroupTasks(group).map((entry) => entry.taskId) : [];
   };
 
   test('a running session hides its old completed row, and the notice still fires', async () => {
@@ -750,8 +751,8 @@ describe('one sidebar row per session', () => {
     expect(completedIds()).toEqual([]);
     const section = getXuangeneTasks().section;
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    expect(section.groups.find((group) => group.id === 'running')
-      ?.directories.flatMap((directory) => directory.tasks.map((entry) => entry.taskId))).toEqual(['a2']);
+    const running = section.groups.find((entry) => entry.id === 'running');
+    expect(running ? xuangeneGroupTasks(running).map((entry) => entry.taskId) : []).toEqual(['a2']);
     unsubscribe();
   });
 

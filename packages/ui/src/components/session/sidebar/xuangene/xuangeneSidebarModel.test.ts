@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { I18nContextValue } from '@/lib/i18n/react-context';
 
-import { newArrivals, parseXuangeneTasks, pendingTaskIds, withoutDismissedTasks, xuangeneDirectoryDeletable, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneStopTargets, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
+import { newArrivals, parseXuangeneTasks, pendingTaskIds, withoutDismissedTasks, xuangeneDirectoryDeletable, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneGroupTasks, xuangeneStopTargets, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarGroup, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
 
 type RawTask = {
   taskId: string;
@@ -16,6 +16,7 @@ type RawTask = {
   lastAgentCommentAt?: string | null;
   completedAt?: string | null;
   attempt?: number | null;
+  project?: { id?: string | null; title?: string | null } | null;
 };
 
 type RawBuckets = {
@@ -43,6 +44,8 @@ const task = (overrides: Partial<RawTask>): RawTask => ({
   ...overrides,
 });
 
+const allTasks = (group: XgSidebarGroup): XgSidebarTask[] => xuangeneGroupTasks(group);
+
 describe('parseXuangeneTasks', () => {
   test('four buckets become 待办 / 运行中 / 已完成, with claimed counted as running', () => {
     const section = parseXuangeneTasks(envelope({
@@ -57,8 +60,8 @@ describe('parseXuangeneTasks', () => {
     expect(section.groups.map((group) => [group.id, group.count])).toEqual([
       ['pending', 1], ['running', 2], ['completed', 1],
     ]);
-    expect(section.groups[0].tasks[0].taskId).toBe('p1');
-    expect(section.groups[1].directories.flatMap((directory) => directory.tasks.map((entry) => entry.taskId)).sort())
+    expect(section.groups[0].projects[0].tasks[0].taskId).toBe('p1');
+    expect(allTasks(section.groups[1]).map((entry) => entry.taskId).sort())
       .toEqual(['c1', 'r1']);
   });
 
@@ -70,7 +73,7 @@ describe('parseXuangeneTasks', () => {
       ],
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    const pending = section.groups[0].tasks;
+    const pending = section.groups[0].projects[0].tasks;
     expect(pending.map((entry) => [entry.taskId, entry.workspaceId, entry.workspaceName])).toEqual([
       ['p1', 'ws_1', '崔强的空间'],
       ['p2', 'ws_2', 'inceribali'],
@@ -85,7 +88,7 @@ describe('parseXuangeneTasks', () => {
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
     expect(section.groups[0].count).toBe(0);
-    expect(section.groups[1].directories.flatMap((directory) => directory.tasks.map((entry) => entry.taskId)))
+    expect(allTasks(section.groups[1]).map((entry) => entry.taskId))
       .toEqual(['tsk_dup']);
   });
 
@@ -98,8 +101,8 @@ describe('parseXuangeneTasks', () => {
       ],
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    expect(section.groups[2].directories.map((directory) => directory.directory)).toEqual(['D:\\a', 'D:\\b']);
-    expect(section.groups[2].directories[0].tasks.map((entry) => entry.taskId)).toEqual(['new-a', 'old-a']);
+    expect(section.groups[2].projects.flatMap((project) => project.directories).map((directory) => directory.directory)).toEqual(['D:\\a', 'D:\\b']);
+    expect(section.groups[2].projects[0].directories[0].tasks.map((entry) => entry.taskId)).toEqual(['new-a', 'old-a']);
   });
 
   test('a bare title falls back to the task id', () => {
@@ -107,7 +110,7 @@ describe('parseXuangeneTasks', () => {
       pending: [task({ taskId: 'p2', issueTitle: '' })],
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    expect(section.groups[0].tasks.map((entry) => entry.title)).toEqual(['p2']);
+    expect(section.groups[0].projects[0].tasks.map((entry) => entry.title)).toEqual(['p2']);
   });
 
   test('a numbered task leads with its issue number', () => {
@@ -115,7 +118,7 @@ describe('parseXuangeneTasks', () => {
       pending: [task({ taskId: 'p1', issueTitle: '模块', issueNumber: 89 })],
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    expect(section.groups[0].tasks[0]?.title).toBe('#89 模块');
+    expect(section.groups[0].projects[0].tasks[0]?.title).toBe('#89 模块');
   });
 
   test('a task without a number keeps its title', () => {
@@ -123,7 +126,7 @@ describe('parseXuangeneTasks', () => {
       pending: [task({ taskId: 'p3', issueTitle: '模块' })],
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    expect(section.groups[0].tasks[0]?.title).toBe('模块');
+    expect(section.groups[0].projects[0].tasks[0]?.title).toBe('模块');
   });
 
   test('a numbered task without a title keeps the number alone', () => {
@@ -131,7 +134,7 @@ describe('parseXuangeneTasks', () => {
       pending: [task({ taskId: 'p4', issueTitle: '', issueNumber: 66 })],
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    expect(section.groups[0].tasks[0]?.title).toBe('#66');
+    expect(section.groups[0].projects[0].tasks[0]?.title).toBe('#66');
   });
 
   test('an empty list is a message, and unbound wins over empty', () => {
@@ -160,7 +163,7 @@ describe('parseXuangeneTasks', () => {
   test('rows without a task id are dropped, not rendered blank', () => {
     const section = parseXuangeneTasks(envelope({ pending: [task({ taskId: '' }), task({ taskId: 'ok' })] }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    expect(section.groups[0].tasks.map((entry) => entry.taskId)).toEqual(['ok']);
+    expect(section.groups[0].projects[0].tasks.map((entry) => entry.taskId)).toEqual(['ok']);
   });
 
   test('the round and issue number are on every row', () => {
@@ -169,10 +172,75 @@ describe('parseXuangeneTasks', () => {
       running: [task({ taskId: 'r', issueNumber: 91, attempt: 2 })],
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    expect(section.groups[0].tasks[0]?.attempt).toBe(2);
-    expect(section.groups[0].tasks[0]?.issueNumber).toBe('91');
-    expect(section.groups[1].directories[0]?.tasks[0]?.attempt).toBe(2);
-    expect(section.groups[1].directories[0]?.tasks[0]?.issueNumber).toBe('91');
+    expect(section.groups[0].projects[0].tasks[0]?.attempt).toBe(2);
+    expect(section.groups[0].projects[0].tasks[0]?.issueNumber).toBe('91');
+    expect(section.groups[1].projects[0].directories[0]?.tasks[0]?.attempt).toBe(2);
+    expect(section.groups[1].projects[0].directories[0]?.tasks[0]?.issueNumber).toBe('91');
+  });
+});
+
+describe('project grouping', () => {
+  const groups = (body: string): Extract<XgSidebarSection, { kind: 'groups' }> => {
+    const section = parseXuangeneTasks(body);
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    return section;
+  };
+
+  test('a project object fills id and title; a missing or blank project stays unattached', () => {
+    const section = groups(envelope({
+      pending: [
+        task({ taskId: 'a', project: { id: 'prj_1', title: '前端' } }),
+        task({ taskId: 'b', project: null }),
+        task({ taskId: 'c' }),
+        task({ taskId: 'd', project: { id: 'prj_2', title: '   ' } }),
+        task({ taskId: 'e', project: { id: '  ', title: '空 id' } }),
+      ],
+    }));
+    const rows = section.groups[0].projects.flatMap((project) => project.tasks);
+    const byId = new Map(rows.map((row) => [row.taskId, [row.projectId, row.projectTitle]]));
+    expect(byId.get('a')).toEqual(['prj_1', '前端']);
+    expect(byId.get('b')).toEqual([null, null]);
+    expect(byId.get('c')).toEqual([null, null]);
+    expect(byId.get('d')).toEqual(['prj_2', null]);
+    expect(byId.get('e')).toEqual([null, '空 id']);
+  });
+
+  test('projects keep the order they first appear in and the unattached project goes last', () => {
+    const section = groups(envelope({
+      completed: [
+        task({ taskId: 'u1', project: null, completedAt: '2026-12-02T06:00:00Z' }),
+        task({ taskId: 'a1', project: { id: 'prj_a', title: 'A' }, completedAt: '2026-12-02T05:00:00Z' }),
+        task({ taskId: 'b1', project: { id: 'prj_b', title: 'B' }, completedAt: '2026-12-02T04:00:00Z' }),
+        task({ taskId: 'a2', project: { id: 'prj_a', title: 'A' }, completedAt: '2026-12-02T03:00:00Z' }),
+      ],
+    }));
+    const completed = section.groups[2];
+    expect(completed.projects.map((project) => project.projectId)).toEqual(['prj_a', 'prj_b', null]);
+    expect(completed.projects[0].directories[0].tasks.map((entry) => entry.taskId)).toEqual(['a1', 'a2']);
+  });
+
+  test('a same-titled project with another id is a different project', () => {
+    const section = groups(envelope({
+      completed: [
+        task({ taskId: 'a', project: { id: 'prj_1', title: '前端' }, completedAt: '2026-12-02T02:00:00Z' }),
+        task({ taskId: 'b', project: { id: 'prj_2', title: '前端' }, completedAt: '2026-12-02T01:00:00Z' }),
+      ],
+    }));
+    expect(section.groups[2].projects.map((project) => project.projectId)).toEqual(['prj_1', 'prj_2']);
+  });
+
+  test('pending rows sit in project.tasks while running and completed rows sit in directories', () => {
+    const section = groups(envelope({
+      pending: [task({ taskId: 'p', project: { id: 'prj_p', title: 'P' }, directory: null })],
+      running: [task({ taskId: 'r', project: { id: 'prj_r', title: 'R' }, claimedAt: '2026-12-02T01:00:00Z' })],
+      completed: [task({ taskId: 'c', project: { id: 'prj_c', title: 'C' }, completedAt: '2026-12-02T02:00:00Z' })],
+    }));
+    const [pending, running, completed] = section.groups;
+    expect(pending.projects[0].tasks.map((entry) => entry.taskId)).toEqual(['p']);
+    expect(pending.projects[0].directories).toEqual([]);
+    expect(running.projects[0].tasks).toEqual([]);
+    expect(running.projects[0].directories.map((directory) => directory.directory)).toEqual(['/repo']);
+    expect(completed.projects[0].directories[0].tasks.map((entry) => entry.taskId)).toEqual(['c']);
   });
 });
 
@@ -184,7 +252,8 @@ describe('xuangeneVisibleSection', () => {
   };
   const completedTasks = (section: XgSidebarSection): XgSidebarTask[] => {
     if (section.kind !== 'groups') throw new Error('expected groups');
-    return section.groups[2]?.directories.flatMap((directory) => directory.tasks) ?? [];
+    const group = section.groups[2];
+    return group ? xuangeneGroupTasks(group) : [];
   };
 
   test('three rounds of one session are one completed row: the newest, and total shrinks', () => {
@@ -211,7 +280,7 @@ describe('xuangeneVisibleSection', () => {
     const visible = xuangeneVisibleSection(section);
     if (visible.kind !== 'groups') throw new Error('expected groups');
     expect(completedTasks(visible)).toEqual([]);
-    expect(visible.groups[1]?.directories.flatMap((directory) => directory.tasks).map((entry) => entry.taskId)).toEqual(['now']);
+    expect(visible.groups[1]?.projects.flatMap((project) => project.directories).flatMap((directory) => directory.tasks).map((entry) => entry.taskId)).toEqual(['now']);
     expect(visible.total).toBe(2);
   });
 
@@ -225,7 +294,7 @@ describe('xuangeneVisibleSection', () => {
     const visible = xuangeneVisibleSection(section);
     expect(completedTasks(visible)).toEqual([]);
     if (visible.kind !== 'groups') throw new Error('expected groups');
-    expect(visible.groups[1]?.directories.flatMap((directory) => directory.tasks).map((entry) => entry.taskId)).toEqual(['a2']);
+    expect(visible.groups[1]?.projects.flatMap((project) => project.directories).flatMap((directory) => directory.tasks).map((entry) => entry.taskId)).toEqual(['a2']);
     expect(visible.total).toBe(1);
   });
 
@@ -286,15 +355,30 @@ describe('xuangeneVisibleSection', () => {
     const section = { kind: 'message' as const, total: 0 as const, messageId: 'empty' as const };
     expect(xuangeneVisibleSection(section)).toBe(section);
   });
+
+  test('one session finished in two projects still merges to one row, and no project is left empty', () => {
+    const section = groups(envelope({
+      completed: [
+        task({ taskId: 'a1', sessionId: 'ses_x', attempt: 1, completedAt: '2026-12-02T01:00:00Z', project: { id: 'prj_1', title: 'P1' } }),
+        task({ taskId: 'a2', sessionId: 'ses_x', attempt: 2, completedAt: '2026-12-02T02:00:00Z', project: { id: 'prj_2', title: 'P2' } }),
+      ],
+    }));
+    const visible = xuangeneVisibleSection(section);
+    if (visible.kind !== 'groups') throw new Error('expected groups');
+    expect(xuangeneGroupTasks(visible.groups[2]).map((entry) => entry.taskId)).toEqual(['a2']);
+    expect(visible.groups[2].projects.map((project) => project.projectId)).toEqual(['prj_2']);
+  });
 });
 
 describe('xuangene collapse keys', () => {
   test('case and separator differences point at one directory', () => {
-    expect(xuangeneDirectoryKey('completed', 'D:\\Repo\\')).toBe(xuangeneDirectoryKey('completed', 'd:/repo'));
+    expect(xuangeneDirectoryKey('completed', 'D:\\Repo\\', null)).toBe(xuangeneDirectoryKey('completed', 'd:/repo', null));
   });
 
   test('the same directory in two groups collapses independently', () => {
-    expect(xuangeneDirectoryKey('running', '/repo')).not.toBe(xuangeneDirectoryKey('completed', '/repo'));
+    expect(xuangeneDirectoryKey('running', '/repo', null)).not.toBe(xuangeneDirectoryKey('completed', '/repo', null));
+    // A directory under two projects keeps a collapse state of its own.
+    expect(xuangeneDirectoryKey('completed', '/repo', 'prj_1')).not.toBe(xuangeneDirectoryKey('completed', '/repo', 'prj_2'));
     expect(xuangeneGroupKey('running')).toBe('xuangene:group:running');
   });
 });
@@ -325,6 +409,8 @@ describe('xuangeneTaskMeta', () => {
     createdAt: null,
     status: null,
     attempt: null,
+    projectId: null,
+    projectTitle: null,
     ...overrides,
   });
   const daysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1_000).toISOString();
@@ -350,7 +436,7 @@ describe('xuangeneTaskMeta', () => {
       completed: [task({ taskId: 'c1', status: 'stopped', completedAt: '2026-12-02T00:00:00Z' })],
     }));
     if (!section || section.kind !== 'groups') throw new Error('expected groups');
-    expect(section.groups[2].directories[0]?.tasks[0]?.status).toBe('stopped');
+    expect(section.groups[2].projects[0].directories[0]?.tasks[0]?.status).toBe('stopped');
   });
 });
 
@@ -358,7 +444,7 @@ describe('arrival diff', () => {
   // The wire helper above builds raw CLI rows; these functions work on the
   // already-parsed row the sidebar renders.
   const arrivalTask = (taskId: string): XgSidebarTask => ({
-    taskId, workspaceId: null, workspaceName: null, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null,
+    taskId, workspaceId: null, workspaceName: null, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, projectId: null, projectTitle: null,
   });
 
   test('newArrivals returns only ids the caller has not seen', () => {
@@ -466,6 +552,19 @@ describe('xuangeneStopTargets', () => {
     // client defaults to, not this session's.
     expect(xuangeneStopTargets(sectionOf({ completed: [stopped({ directory: null })] }))).toEqual([]);
   });
+
+  test('a stopped round under a project directory is still found', () => {
+    const section = sectionOf({
+      completed: [
+        stopped({ taskId: 'p1', directory: '/one', project: { id: 'prj_1', title: 'P1' } }),
+        stopped({ taskId: 'p2', directory: '/two', sessionId: 'ses_2', project: { id: 'prj_2', title: 'P2' } }),
+      ],
+    });
+    expect(xuangeneStopTargets(section)).toEqual([
+      { taskId: 'p1', sessionId: 'ses_1', directory: '/one' },
+      { taskId: 'p2', sessionId: 'ses_2', directory: '/two' },
+    ]);
+  });
 });
 
 describe('withoutDismissedTasks', () => {
@@ -491,15 +590,31 @@ describe('withoutDismissedTasks', () => {
     expect(result.groups.map((group) => [group.id, group.count])).toEqual([
       ['pending', 0], ['running', 1], ['completed', 1],
     ]);
-    expect(result.groups[0].tasks).toEqual([]);
+    expect(result.groups[0].projects).toEqual([]);
     // '/a' only held the two dropped completed rows.
-    expect(result.groups[2].directories.map((directory) => directory.directory)).toEqual(['/b']);
-    expect(result.groups[2].directories[0].tasks.map((entry) => entry.taskId)).toEqual(['c3']);
+    expect(result.groups[2].projects[0].directories.map((directory) => directory.directory)).toEqual(['/b']);
+    expect(result.groups[2].projects[0].directories[0].tasks.map((entry) => entry.taskId)).toEqual(['c3']);
   });
 
   test('a message section is returned as-is', () => {
     const message: XgSidebarSection = { kind: 'message', total: 0, messageId: 'empty' };
     expect(withoutDismissedTasks(message, new Set(['x']))).toBe(message);
+  });
+
+  test('a project left with no task disappears with its directory', () => {
+    const section = parseXuangeneTasks(envelope({
+      daemon: { status: 'online' },
+      completed: [
+        task({ taskId: 'only', directory: '/a', completedAt: '2026-12-02T01:00:00Z', project: { id: 'prj_a', title: 'A' } }),
+        task({ taskId: 'keep', directory: '/b', completedAt: '2026-12-02T02:00:00Z', project: { id: 'prj_b', title: 'B' } }),
+      ],
+    }));
+    if (!section || section.kind === 'not-installed') throw new Error('expected a section');
+    const result = withoutDismissedTasks(section, new Set(['only']));
+    if (result.kind !== 'groups') throw new Error('expected groups');
+    expect(result.groups[2].projects.map((project) => project.projectId)).toEqual(['prj_b']);
+    expect(result.groups[2].count).toBe(1);
+    expect(result.total).toBe(1);
   });
 });
 
@@ -516,6 +631,8 @@ describe('xuangeneDirectoryDeletable', () => {
     createdAt: null,
     status: null,
     attempt: null,
+    projectId: null,
+    projectTitle: null,
   });
 
   test('a directory with no session at all may leave the sidebar', () => {
