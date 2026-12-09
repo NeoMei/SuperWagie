@@ -234,6 +234,8 @@ const clockText = (iso: string | null): string | null => {
 let status: StatusView | null = null;
 let update: UpdateView | null = null;
 let lastCheck = 0;
+/** The version the cached release check describes; an upgrade invalidates it. */
+let checkedVersion: string | null = null;
 let checking = false;
 let job: JobView | null = null;
 let jobTimer = 0;
@@ -424,6 +426,14 @@ const schedule = (): void => {
   pollTimer = window.setTimeout(() => { void refresh(); }, fast ? FAST_MS : POLL_MS);
 };
 
+/** The installed version, or the running one when the binary is not on disk. */
+const statusVersion = (view: StatusView | null): string | null =>
+  view?.binary?.installedVersion ?? view?.running?.version ?? null;
+
+/** `v1.1.14` and `1.1.14` are the same release; a leading v is decoration. */
+const sameVersion = (left: string, right: string): boolean =>
+  left.trim().replace(/^v/i, '') === right.trim().replace(/^v/i, '');
+
 const refresh = async (): Promise<void> => {
   // A close during an in-flight poll still has to leave a timer behind.
   if (inflight) {
@@ -473,12 +483,23 @@ const refresh = async (): Promise<void> => {
     render();
     schedule();
   }
+  if (status?.binary) {
+    // A check is about the binary it ran against. An upgrade elsewhere (or by
+    // the job below) leaves a verdict about the previous version; the panel then
+    // says "update to vX" while already running vX.
+    const currentVersion = statusVersion(status);
+    if (currentVersion && checkedVersion && currentVersion !== checkedVersion) {
+      update = null;
+      lastCheck = 0;
+    }
+  }
   if (status?.binary && Date.now() - lastTasks > TASKS_TTL_MS) void loadTasks();
   if (status?.binary && (update === null || Date.now() - lastCheck > CHECK_TTL_MS)) void checkUpdate();
 };
 
 const checkUpdate = async (): Promise<void> => {
   lastCheck = Date.now();
+  checkedVersion = statusVersion(status);
   checking = true;
   render();
   try {
@@ -515,6 +536,10 @@ const startJobPolling = (jobId: string): void => {
     // The wizard shows the ending; a toast would be the same news twice.
     if (wizardOpen) return;
     if (job.state === 'done') {
+      // An install or update just replaced the binary: whatever the last check
+      // said describes the version that is no longer running.
+      update = null;
+      lastCheck = 0;
       // Whether we stopped the daemon or the user did cannot be recovered after
       // a restart: that fact died with the previous process. So this only says
       // the daemon is down; it never starts one on the user's behalf.
@@ -607,7 +632,13 @@ const stopButton = (busy: boolean): HTMLButtonElement => {
   return stop;
 };
 
-const updateAvailable = (): boolean => update?.available === true && Boolean(update.latest);
+const updateAvailable = (): boolean => {
+  if (update?.available !== true || !update.latest) return false;
+  const current = statusVersion(status);
+  // A check that outlived an upgrade can claim the installed version is newer.
+  // Two identical numbers side by side is the one thing never worth showing.
+  return !(current !== null && sameVersion(update.latest, current));
+};
 
 /** "检查" / "更新到 vX" as a text action at the end of the version sentence. */
 const versionAction = (view: StatusView): HTMLButtonElement => {
