@@ -365,10 +365,23 @@ test('user center opens outside Settings, navigation stays read-only and explici
         }
         return null;
       })()`;
-      await until(`Boolean(${position})`, `Payer option could not be clicked: ${name}`, 5_000);
-      const point = await evaluate(position);
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+      const putCount = `window.mutations.filter(({ method }) => method === 'PUT').length`;
+      const before = await evaluate(putCount);
+      let clicked = false;
+      for (let attempt = 0; attempt < 10 && !clicked; attempt++) {
+        const point = await evaluate(position);
+        if (point) {
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+          for (let poll = 0; poll < 20; poll++) {
+            await wait(100);
+            if (await evaluate(`${putCount} > ${before}`)) { clicked = true; break; }
+          }
+        } else {
+          await wait(50);
+        }
+      }
+      if (!clicked) assert.fail(`Payer option could not be clicked: ${name}`);
     };
     const sixPages = [
       ['billing', `${sectionContent}.innerText.includes("Fixture membership")`],
@@ -451,7 +464,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
       writeFileSync(path.join(process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR, 'payer-options-390.png'), Buffer.from(shot.data, 'base64'));
     }
     await clickPayerOption('Fixture team');
-    await until(`window.fixturePayerPicker.disabled`, 'Team payer switch did not start');
+    await until(`window.mutations.filter(({ method }) => method === 'PUT').length === 2`, 'Team payer switch did not start');
     await evaluate('window.confirmPayerChange()');
     await until(`window.fixturePayerPicker.textContent.includes('Fixture team') && document.body.innerText.includes('开通并配置')`, 'API Key did not return to the team payer');
     assert.deepEqual(await evaluate('window.mutations.map(({method, body}) => [method, body.accountId])'), [['PUT', 'fixture-personal'], ['PUT', 'fixture-team']]);
