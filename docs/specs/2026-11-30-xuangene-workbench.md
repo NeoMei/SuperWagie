@@ -459,3 +459,36 @@ packages/extensions/registry.json   加一条登记（见 §3）
 决策点在**犇马切发布分支之前**。任一门槛未落地时，发「未安装 + 手动安装指引 + 按钮禁用」，并在发版说明里写明——这只是保节奏的降级，不是可接受终态（客户明确否掉的就是「还要自己装一次」）。
 
 > 这四条会随进度变化。**改动本节时同时更新 `tmp/xuangene-ledger.md`**，否则这节会变成第二份互相矛盾的状态记录。
+
+## 2026-12-01 变更注：方案 A，安装归官方脚本
+
+客户 2026-12-01 拍板：**安装统一走官方安装脚本，本扩展只发现、不安装。** 上一节末尾那句「未安装 + 手动安装指引 + 按钮禁用」随之作废——不是把按钮置灰，是整个安装入口被替换。
+
+`resolveBinary()` / `fixedCandidatePaths()` / `detectManagedBy()` 全部保留：发现与复用仍是唯一入口。
+
+### 空态（`kind === 'not-installed'`）契约
+
+1. 不构造安装按钮，不调用 `POST /install`。
+2. 展示一段等宽命令块（可选中），主按钮为「复制安装命令」。
+3. 命令按宿主 OS 二选一：Windows 用 `install.ps1`（PowerShell），其余用 `install.sh`；命令内 URL 与 `RELEASE_BASE` 同 origin，**合入前手工核实一次 200 并写进 PR**。
+4. 复制只在 `writeText` 兑现后提示「已复制」；reject 或 `navigator.clipboard` 不存在时，改为选中命令文本 + 「复制失败，请手动选中上面的命令」。**不得提示未发生的动作。**
+5. 文案要承认「可能已经装过」：**未检测到 ≠ 未安装**。
+
+### 同批删除
+
+`card.installUnavailable`、`card.probing`，以及 `if (!view.installAvailable)` 整块分支。理由是它们解释的按钮已不存在；改写成「渠道未响应所以无法生成命令」会重新造一个假因果——安装命令是常量文本，不依赖渠道。
+
+`installAvailable` / `installChannel` 探针本轮**只停止读取，不删除**；与 `/install` 路由、`install.ts` 机制一起在下一次纯删除批次处理。
+
+### 必须保留
+
+`phase.download / verify / extract / place / start`——`/update` 走同一条 `installTask`，进度条依赖这些 key，删掉会让升级进度变空白。
+
+### 已知限制
+
+- `managedBy === 'unknown'` 的用户（已装但无 record）**不落空态**，其可执行指引（重跑一次安装命令即可被识别）必须出现在 `statusCard`；`upd.unknownHint` 所在的 `updateCard` 只在有新版本时渲染，渠道抬 `latest` 之前那句永远不可见。
+- Windows 上脚本装在 `%LOCALAPPDATA%\xuangene\xuangene.exe`，不等于 `installTargetPath()`，因此不进认领；重跑安装是那批用户的唯一出路，文案必须替他说出来。
+
+### 门禁
+
+面板不再提供安装入口**合入并给出提交号**之前，客户侧不批准上传 `manifest.json`。两侧都要能核对到对象，口头完成不算。
