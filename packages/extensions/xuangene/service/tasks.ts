@@ -3,7 +3,7 @@
 // panel never sees an exit code or a stderr string.
 import fs from 'node:fs/promises';
 
-import { jsonRow, jsonText, parseJson, type JsonValue } from '../shared/json.ts';
+import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
 import type { RunResult } from './cli.ts';
 
 export type DirectoryKind = 'directory' | 'file' | 'other' | 'missing' | 'unknown';
@@ -85,10 +85,155 @@ export const interpretRun = (run: RunResult): TaskReply => {
   return failureReply(run);
 };
 
-export const taskListArgs = (): string[] => ['task', 'list'];
+/** The flag is root-level and optional: absent means the CLI's default workspace. */
+const workspaceFlag = (workspaceId: string | null | undefined, args: string[]): string[] => (
+  workspaceId ? [...args, '--workspace-id', workspaceId] : args
+);
+
+export const taskListArgs = (workspaceId?: string | null): string[] => workspaceFlag(workspaceId, ['task', 'list']);
+
+export const workspaceListArgs = (): string[] => ['workspace', 'list', '--output', 'json'];
+
+export type WorkspaceRef = { id: string | null; name: string | null; slug: string | null };
+
+export type WorkspaceProbe =
+  | { kind: 'list'; workspaces: WorkspaceRef[] }
+  | { kind: 'too-old' }
+  | { kind: 'failed'; reply: TaskFailure };
+
+/**
+ * `workspace list` capability is decided here, not by `failureReply`: that one
+ * folds every unparseable stderr into `cli-too-old`, which would turn a network
+ * reset or a proxy 502 into "the CLI is old" and silently drop workspaces.
+ * Cobra's unknown-subcommand prose is the one shape that is stable enough to
+ * read: exit 1 with `unknown command`.
+ */
+export const interpretWorkspaceList = (run: RunResult): WorkspaceProbe => {
+  if (run.code === 1 && /unknown command/.test(run.stderr)) return { kind: 'too-old' };
+  const reply = interpretRun(run);
+  if (!reply.ok) {
+    return { kind: 'failed', reply: reply.code === 'cli-too-old' ? { ...reply, code: 'workspace-list-failed' } : reply };
+  }
+  if (!Array.isArray(reply.payload)) {
+    return { kind: 'failed', reply: { ok: false, code: 'bad-output', message: 'workspace list returned no JSON array' } };
+  }
+  const workspaces: WorkspaceRef[] = [];
+  for (const raw of reply.payload) {
+    const row = jsonRow(raw);
+    const id = jsonText(row?.id)?.trim() ?? '';
+    if (!id) continue;
+    workspaces.push({ id, name: jsonText(row?.name), slug: jsonText(row?.slug) });
+  }
+  return { kind: 'list', workspaces };
+};
+
+/** At most four CLI children at once; two workspaces today, room for a few more. */
+const WORKSPACE_CONCURRENCY = 4;
+
+const runPool = async <T>(items: T[], worker: (item: T, index: number) => Promise<void>): Promise<void> => {
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      const item = items[index];
+      if (item !== undefined) await worker(item, index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(WORKSPACE_CONCURRENCY, items.length) }, lane));
+};
+
+const emptyEntry = (identity: JsonRow, error: string): JsonRow => ({
+  ...identity,
+  error,
+  runtimes: [], roles: [], pending: [], claimed: [], running: [], completed: [],
+});
+
+/**
+ * One `task list` per workspace, shaped like the single-workspace answer plus
+ * the identity we already had. A failed workspace stays in the list with its
+ * code and empty buckets so the UI can keep its group and say it cannot read
+ * it; only a successful read with no runtimes is dropped (this machine is not
+ * registered there). Order is the `workspace list` order, not completion order.
+ */
+export const collectWorkspaceTasks = async (
+  workspaces: WorkspaceRef[],
+  run: (workspaceId: string | null) => Promise<TaskReply>,
+): Promise<TaskReply> => {
+  if (workspaces.length === 0) {
+    return { ok: false, code: 'workspace-list-empty', message: 'no workspace to read tasks from' };
+  }
+  const slots: (JsonRow | null)[] = new Array(workspaces.length).fill(null);
+  const failures: TaskFailure[] = [];
+  let displayable = 0;
+  /** First successful payload whose workspace had no runtimes; only used when nothing is displayable. */
+  let emptySuccess: JsonRow | null = null;
+  await runPool(workspaces, async (workspace, index) => {
+    const identity = { workspaceId: workspace.id, workspaceName: workspace.name, workspaceSlug: workspace.slug };
+    const reply = await run(workspace.id);
+    if (!reply.ok) {
+      failures.push(reply);
+      slots[index] = emptyEntry(identity, reply.code);
+      return;
+    }
+    const payload = jsonRow(reply.payload) ?? {};
+    if (!Array.isArray(payload.runtimes) || payload.runtimes.length === 0) {
+      emptySuccess ??= payload;
+      return;
+    }
+    displayable += 1;
+    // Identity last: the platform answer has no workspace fields, and if it
+    // ever grows one, the workspace we actually asked must still win.
+    slots[index] = { ...payload, ...identity };
+  });
+  if (displayable > 0) {
+    return { ok: true, payload: { workspaces: slots.filter((entry): entry is JsonRow => entry !== null) } };
+  }
+  if (emptySuccess !== null && failures.length === 0) return { ok: true, payload: { workspaces: [emptySuccess] } };
+  return failures[0] ?? { ok: false, code: 'task-list-failed', message: 'no workspace could be read' };
+};
+
+/**
+ * Coalesces the two 5-second consumers and keeps one answer for a short while.
+ * Claim/bind invalidate it: their answer describes the world before the change,
+ * and a panel refresh right after a handoff must not paint the old queue.
+ * Invalidating also drops an in-flight fan-out from the cache: its epoch check
+ * keeps a result that started before the change from being stored afterwards.
+ */
+export type TaskReplyCache = {
+  /** Drops the cached answer and forgets the in-flight run; epoch moves on. */
+  invalidate: () => void;
+  /** The cached answer, the in-flight fan-out for the same key, or a new run. */
+  get: (key: string, run: () => Promise<TaskReply>) => Promise<TaskReply>;
+};
+
+export const createTaskReplyCache = (ttlMs: number): TaskReplyCache => {
+  let cached: { key: string; at: number; reply: TaskReply } | null = null;
+  let inflight: { key: string; promise: Promise<TaskReply> } | null = null;
+  let epoch = 0;
+  return {
+    invalidate: () => {
+      epoch += 1;
+      cached = null;
+      inflight = null;
+    },
+    get: (key, run) => {
+      if (cached && cached.key === key && Date.now() - cached.at < ttlMs) return Promise.resolve(cached.reply);
+      if (inflight && inflight.key === key) return inflight.promise;
+      const startEpoch = epoch;
+      const promise = run().then((reply) => {
+        if (startEpoch === epoch) cached = { key, at: Date.now(), reply };
+        return reply;
+      });
+      const current = { key, promise };
+      inflight = current;
+      void promise.finally(() => { if (inflight === current) inflight = null; }).catch(() => {});
+      return promise;
+    },
+  };
+};
 
 export const DEFAULT_MAX_CHARS = 2000;
-
 /**
  * Truncation belongs to the side that does it: pass the number through so the
  * server can still answer `truncated` truthfully. Only a value we cannot read
@@ -102,11 +247,13 @@ export const maxCharsFrom = (raw: string | null): number => {
   return Number.isFinite(value) ? value : DEFAULT_MAX_CHARS;
 };
 
-export const taskShowArgs = (taskId: string, maxChars: number): string[] => (
-  ['task', 'show', taskId, '--max-chars', String(maxChars)]
+export const taskShowArgs = (taskId: string, maxChars: number, workspaceId?: string | null): string[] => (
+  workspaceFlag(workspaceId, ['task', 'show', taskId, '--max-chars', String(maxChars)])
 );
 
-export const taskClaimArgs = (taskId: string): string[] => ['task', 'claim', taskId];
+export const taskClaimArgs = (taskId: string, workspaceId?: string | null): string[] => (
+  workspaceFlag(workspaceId, ['task', 'claim', taskId])
+);
 
 export type BindRequest = {
   taskId: string;
@@ -114,6 +261,7 @@ export type BindRequest = {
   directory?: string;
   promptDispatched?: boolean;
   rebind?: boolean;
+  workspaceId?: string | null;
 };
 
 /**
@@ -122,15 +270,15 @@ export type BindRequest = {
  * The equals form keeps the empty value in one argv entry on Windows.
  */
 export const taskBindArgs = (input: BindRequest): string[] | null => {
-  if (!input.session) return ['task', 'bind', input.taskId, '--session='];
+  if (!input.session) return workspaceFlag(input.workspaceId, ['task', 'bind', input.taskId, '--session=']);
   const directory = input.directory?.trim();
   if (!directory) return null;
-  const args = [
+  const args = workspaceFlag(input.workspaceId, [
     'task', 'bind', input.taskId,
     '--session', input.session,
     '--dir', directory,
     `--prompt-dispatched=${input.promptDispatched === true}`,
-  ];
+  ]);
   if (input.rebind) args.push('--rebind');
   return args;
 };

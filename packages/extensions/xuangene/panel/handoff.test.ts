@@ -27,6 +27,8 @@ import type { TaskBuckets, TaskItem } from './tasks.ts';
 
 const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
   taskId: 'tsk_01',
+  workspaceId: null,
+  workspaceName: null,
   issueId: 'iss_01',
   issueNumber: '1284',
   issueTitle: '支付回调重试',
@@ -94,10 +96,10 @@ const effects = (overrides: Partial<HandoffEffects> = {}): Tracked => {
   };
   return {
     ...base,
-    claim: async (taskId) => { calls.push('claim'); return base.claim(taskId); },
+    claim: async (taskId, workspaceId) => { calls.push('claim'); return base.claim(taskId, workspaceId); },
     create: async (input) => { calls.push('create'); return base.create(input); },
     bind: async (input) => { calls.push('bind'); return base.bind(input); },
-    release: async (taskId) => { calls.push('release'); return base.release(taskId); },
+    release: async (taskId, workspaceId) => { calls.push('release'); return base.release(taskId, workspaceId); },
     saveFailure: async (taskId, value) => { calls.push('save'); return base.saveFailure(taskId, value); },
     clearFailure: async (taskId) => { calls.push('clear'); return base.clearFailure(taskId); },
     calls,
@@ -299,6 +301,7 @@ describe('runHandoff', () => {
     expect(retryConfirmInput(item({ directory: null, promptDispatched: false }), failure, 'ses_9'))
       .toEqual({
         taskId: 'tsk_01',
+        workspaceId: null,
         sessionId: 'ses_9',
         directory: 'D:\\work\\order center',
         promptDispatched: true,
@@ -308,7 +311,7 @@ describe('runHandoff', () => {
     expect(retryConfirmInput(item(), undefined, null)).toBeNull();
   });
 
-  test('首轮提示词用 claim 返回的 issueId，不是 detail 里那份', async () => {
+  test('首轮提示词用 claim 返回的 issueId，工作区取调用方而不是 show 响应', async () => {
     let created: Parameters<HandoffEffects['create']>[0] | null = null;
     const fx = effects({
       claim: async () => ({ ok: true, issueId: 'iss_claim' }),
@@ -317,10 +320,17 @@ describe('runHandoff', () => {
         return { sessionId: 'ses_9', sent: 'sent', directory: 'D:\\work\\order center' };
       },
     });
-    await runHandoff({ taskId: 'tsk_01', detail: detail({ task: item({ issueId: 'iss_row' }) }), choice: choice() }, fx);
+    await runHandoff({
+      taskId: 'tsk_01',
+      // `/task/show` carries no workspace; that field stays null in the detail.
+      detail: detail({ task: item({ issueId: 'iss_row', workspaceId: 'ws_detail' }) }),
+      choice: choice(),
+      workspaceId: 'ws_input',
+    }, fx);
     if (!created) throw new Error('expected create');
-    expect(created.text).toContain('xuangene issue get iss_claim');
+    expect(created.text).toContain('xuangene issue get iss_claim --workspace-id ws_input');
     expect(created.text).not.toContain('iss_row');
+    expect(created.text).not.toContain('ws_detail');
     expect(created.text).not.toContain('tsk_01');
   });
 
@@ -416,7 +426,7 @@ describe('retryBind / returnToTodo / failuresToClear', () => {
     const cleared: string[] = [];
     const bind = async () => true;
     expect(await retryBind(
-      { taskId: 'tsk_01', sessionId: 'ses_9', directory: 'D:\\x', promptDispatched: true },
+      { taskId: 'tsk_01', sessionId: 'ses_9', directory: 'D:\\x', promptDispatched: true, workspaceId: null },
       { bind, clearFailure: async (id) => { cleared.push(id); } },
     )).toBe(true);
     expect(cleared).toEqual(['tsk_01']);
@@ -424,12 +434,12 @@ describe('retryBind / returnToTodo / failuresToClear', () => {
 
   test('放回待办成功才清失败原因', async () => {
     const cleared: string[] = [];
-    expect(await returnToTodo('tsk_01', {
+    expect(await returnToTodo('tsk_01', null, {
       release: async () => false,
       clearFailure: async (id) => { cleared.push(id); },
     })).toBe(false);
     expect(cleared).toEqual([]);
-    expect(await returnToTodo('tsk_01', {
+    expect(await returnToTodo('tsk_01', null, {
       release: async () => true,
       clearFailure: async (id) => { cleared.push(id); },
     })).toBe(true);
@@ -475,16 +485,17 @@ describe('retryInNewDirectory', () => {
       },
       bind: async (input) => { fx.calls.push('bind'); bound = input; return true; },
     });
-    const outcome = await retryInNewDirectory({ task: item({ status: 'running', sessionId: 'ses_old', promptDispatched: false }), directory: 'D:\\new' }, fx);
+    const outcome = await retryInNewDirectory({ task: item({ status: 'running', sessionId: 'ses_old', promptDispatched: false, workspaceId: 'ws_42' }), directory: 'D:\\new' }, fx);
     expect(outcome).toEqual({ ok: true, sessionId: 'ses_new', directory: 'D:\\new' });
     expect(fx.calls).toEqual(['create', 'bind', 'clear']);
-    expect(text).toContain('xuangene issue get iss_01');
+    expect(text).toContain('xuangene issue get iss_01 --workspace-id ws_42');
     expect(bound).toEqual({
       taskId: 'tsk_01',
       sessionId: 'ses_new',
       directory: 'D:\\new',
       promptDispatched: true,
       rebind: true,
+      workspaceId: 'ws_42',
     });
   });
 

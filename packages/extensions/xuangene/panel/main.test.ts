@@ -35,7 +35,7 @@ const pendingTask = (directory: string | null) => ({
 /** Only the show-payload fields a handoff case needs to override. */
 type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -140,12 +140,14 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         } else if (path.startsWith('/job/')) {
           reply(message, { status: 200, body: JSON.stringify(jobPayload ?? { ok: true, state: 'running', phase: 'script' }) });
         } else if (path === '/tasks') {
-          reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
-            daemon: { status: options.daemonStatus ?? 'online', name: options.daemonName ?? null },
-            roles: options.roles ?? [],
-            pending: options.pending ?? [pendingTask(null)],
-            claimed: [], running: options.running ?? [], completed: options.tasks ?? [],
-          } }) });
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: options.workspaces
+            ? { workspaces: options.workspaces }
+            : {
+              daemon: { status: options.daemonStatus ?? 'online', name: options.daemonName ?? null },
+              roles: options.roles ?? [],
+              pending: options.pending ?? [pendingTask(null)],
+              claimed: [], running: options.running ?? [], completed: options.tasks ?? [],
+            } }) });
         } else if (path.startsWith('/task/show')) {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
             taskId: 'tsk_pending', issueTitle: '目录测试', directory: null, project: { title: 'T5' }, context: { text: options.context ?? '任务正文' },
@@ -576,6 +578,8 @@ const rowActions = (card: Element): Array<string | null> => {
 };
 
 const workflowRole = (overrides: Partial<RoleItem> = {}): RoleItem => ({
+  workspaceId: null,
+  workspaceName: null,
   workflowId: 'wf_1',
   workflowName: '人机协同测试1202',
   nodeId: 'n_1',
@@ -584,6 +588,26 @@ const workflowRole = (overrides: Partial<RoleItem> = {}): RoleItem => ({
   runtimeName: null,
   workflowUrl: 'https://kf.example/1',
   ...overrides,
+});
+
+type WorkspaceFixture = {
+  workspaceId: string;
+  workspaceName: string;
+  workspaceSlug?: string;
+  roles?: unknown[];
+  pending?: unknown[];
+  error?: string;
+};
+
+const workspaceEntry = (values: WorkspaceFixture) => ({
+  daemon: { status: 'online', name: 'LAPTOP-4HLIPI4D' },
+  runtimes: [{ id: 'rt_1' }],
+  roles: [],
+  pending: [],
+  claimed: [],
+  running: [],
+  completed: [],
+  ...values,
 });
 
 describe('接手弹窗的工作流名称', () => {
@@ -720,6 +744,134 @@ describe('关联工作流卡片', () => {
     const foot = mustFind<HTMLElement>(panel.document, '.rfoot');
     expect(foot.textContent).toContain('LAPTOP-4HLIPI4D');
     expect(foot.textContent).toContain('平台在线');
+  });
+
+  test('两个工作区按服务顺序画组头，总数是两组之和', async () => {
+    const firstRoles = Array.from({ length: 8 }, (_, index) => ({
+      workflowId: `wf_${index}`, workflowName: `工作流 ${index + 1}`, nodeId: `n_${index}`,
+    }));
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      workspaces: [
+        workspaceEntry({
+          workspaceId: 'ws_1', workspaceName: '崔强的空间', workspaceSlug: 'deimos',
+          roles: firstRoles,
+        }),
+        workspaceEntry({
+          workspaceId: 'ws_2', workspaceName: 'inceribali', workspaceSlug: 'incri',
+          roles: [{ workflowId: 'wf_9', workflowName: 'incri第一个工作流', nodeId: 'n_9' }],
+        }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    expect([...document.querySelectorAll('.wname')].map((node) => node.textContent))
+      .toEqual(['崔强的空间', 'inceribali']);
+    expect([...document.querySelectorAll('.wcount')].map((node) => node.textContent)).toEqual(['8', '1']);
+    expect(document.querySelector('.rhead .n')?.textContent).toBe('9');
+    expect(document.querySelectorAll('.wsep')).toHaveLength(1);
+    // Each group keeps its own preview, so the second workspace is visible.
+    expect(document.querySelectorAll('.wlist')).toHaveLength(2);
+    expect(document.querySelectorAll('.wlist')[1]?.querySelectorAll('.rw')).toHaveLength(1);
+    expect(document.querySelectorAll('.wlist')[0]?.querySelectorAll('.rw')).toHaveLength(4);
+    const head = mustFind<HTMLButtonElement>(document, '.whead');
+    expect(head.getAttribute('aria-expanded')).toBe('true');
+    expect(head.getAttribute('aria-controls')).toBe('xw-ws_1');
+    expect(mustFind<HTMLElement>(document, '#xw-ws_1').classList.contains('wlist')).toBe(true);
+  });
+
+  test('折叠只收该组的列表，条数胶囊仍在；再点展开', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      workspaces: [
+        workspaceEntry({ workspaceId: 'ws_1', workspaceName: 'A', roles: [{ workflowId: 'wf_1', workflowName: 'one', nodeId: 'n_1' }] }),
+        workspaceEntry({ workspaceId: 'ws_2', workspaceName: 'B', roles: [{ workflowId: 'wf_2', workflowName: 'two', nodeId: 'n_2' }] }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+    mustFind<HTMLButtonElement>(document, '.whead').click();
+
+    expect(mustFind<HTMLButtonElement>(document, '.whead').getAttribute('aria-expanded')).toBe('false');
+    // The collapsed list stays in the DOM: the header's aria-controls must
+    // point at a real element, so it is hidden instead of removed.
+    expect(document.querySelectorAll('.wlist')).toHaveLength(2);
+    expect(mustFind<HTMLElement>(document, '#xw-ws_1').hidden).toBe(true);
+    expect(mustFind<HTMLElement>(document, '#xw-ws_2').hidden).toBe(false);
+    expect(document.querySelector('.wcount')?.textContent).toBe('1');
+    // The second group was never touched.
+    expect(document.querySelector('#xw-ws_2')).not.toBeNull();
+
+    mustFind<HTMLButtonElement>(document, '.whead').click();
+    expect(document.querySelector('#xw-ws_1')).not.toBeNull();
+  });
+
+  test('一组的「还有 N 个」只影响本组', async () => {
+    const roles = Array.from({ length: 6 }, (_, index) => ({
+      workflowId: `wf_${index}`, workflowName: `工作流 ${index + 1}`, nodeId: `n_${index}`,
+    }));
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      workspaces: [
+        workspaceEntry({ workspaceId: 'ws_1', workspaceName: 'A', roles }),
+        workspaceEntry({ workspaceId: 'ws_2', workspaceName: 'B', roles: [{ workflowId: 'wf_b', workflowName: 'B1', nodeId: 'n_b' }] }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    const more = mustFind<HTMLButtonElement>(document, '.rmore');
+    expect(more.textContent).toContain('还有 2 个');
+    more.click();
+    const lists = document.querySelectorAll('.wlist');
+    expect(lists[0]?.querySelectorAll('.rw')).toHaveLength(6);
+    expect(lists[1]?.querySelectorAll('.rw')).toHaveLength(1);
+    expect(document.querySelector('.rmore')).toBeNull();
+  });
+
+  test('读不到的工作区保留组头，展开时说明读不到', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      workspaces: [
+        workspaceEntry({ workspaceId: 'ws_1', workspaceName: 'A', error: 'server' }),
+        workspaceEntry({ workspaceId: 'ws_2', workspaceName: 'B', roles: [{ workflowId: 'wf_2', workflowName: 'two', nodeId: 'n_2' }] }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+
+    expect(document.querySelectorAll('.whead')).toHaveLength(2);
+    expect(document.querySelector('#xw-ws_1')?.textContent).toContain('这个工作区暂时读不到');
+    expect(document.querySelector('#xw-ws_2')?.textContent).toContain('two');
+  });
+
+  test('单工作区仍然没有组头，外观与今天一致', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      workspaces: [workspaceEntry({ workspaceId: 'ws_1', workspaceName: '崔强的空间', roles: [workflowRole()] })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelectorAll('.whead')).toHaveLength(0);
+    expect(panel.document.querySelectorAll('.rw')).toHaveLength(1);
+  });
+
+  test('待办行的标签里带工作区名', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      workspaces: [
+        workspaceEntry({ workspaceId: 'ws_1', workspaceName: '崔强的空间' }),
+        workspaceEntry({
+          workspaceId: 'ws_2', workspaceName: 'inceribali',
+          pending: [{ taskId: 'tsk_2', issueTitle: '第二组的待办', createdAt: '2026-12-09T10:00:00Z' }],
+        }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const tags = [...panel.document.querySelectorAll('.it .t .tag')].map((node) => node.textContent);
+    expect(tags).toContain('inceribali');
   });
 });
 

@@ -644,8 +644,10 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         registerResolver();
         sendBackgroundAction();
         if (!headless && guestIdRef.current === XUANGENE_GUEST_ID && (surface === 'panel' || surface === 'page')) {
-          const deliver = (intent: { taskId: string; directory: string | null }) => {
-            if (ownsFrame() && iframeRef.current === frame) postToGuest(buildOpenTaskMessage(intent.taskId, intent.directory));
+          const deliver = (intent: { taskId: string; directory: string | null; workspaceId?: string | null }) => {
+            if (ownsFrame() && iframeRef.current === frame) {
+              postToGuest(buildOpenTaskMessage(intent.taskId, intent.directory, intent.workspaceId ?? null));
+            }
           };
           stopOpenTask = subscribeOpenTaskIntent(() => {
             const intent = takeOpenTaskIntent();

@@ -30,9 +30,11 @@ const readTasks: ResumeEffects['readTasks'] = async () => {
   }
 };
 
-const claim: ResumeEffects['claim'] = async (taskId): Promise<ClaimOutcome> => {
+const claim: ResumeEffects['claim'] = async (taskId, workspaceId): Promise<ClaimOutcome> => {
   try {
-    const reply = await postJson('/task/claim', { taskId });
+    const body: JsonRow = { taskId };
+    if (workspaceId) body.workspaceId = workspaceId;
+    const reply = await postJson('/task/claim', body);
     if (reply.ok === true) return { kind: 'ok', issueId: jsonText(taskData(reply).issueId) };
     const code = jsonText(reply.code);
     // 404 means it left this machine, 409 that it was taken here. Both are
@@ -79,12 +81,14 @@ const bind: ResumeEffects['bind'] = async (input: BindInput): Promise<BindOutcom
     // Never rebind: this is a normal bind, and the TTL retry re-binds what the
     // platform recycled. `rebind` would mean replacing a session someone else
     // just bound.
-    const reply = await postJson('/task/bind', {
+    const body: JsonRow = {
       taskId: input.taskId,
       session: input.sessionId,
       directory: input.directory,
       promptDispatched: input.promptDispatched,
-    });
+    };
+    if (input.workspaceId) body.workspaceId = input.workspaceId;
+    const reply = await postJson('/task/bind', body);
     if (reply.ok !== false) return 'ok';
     return jsonText(reply.code) === 'conflict' ? 'conflict' : 'failed';
   } catch {

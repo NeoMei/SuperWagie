@@ -1,0 +1,50 @@
+{
+  "workspaces": [
+    {
+      "workspaceId": "27484520-9f5e-4a61-8d0d-1f6d3c8e2a10",
+      "workspaceName": "崔强的空间",
+      "workspaceSlug": "deimos-hmbs",
+      "daemon": { "id": "01a1a86c-7d7e-4d1e-9b6c-5a2f3e4d8c11", "name": "LAPTOP-4HLIPI4D", "status": "online", "lastSeenAt": "2026-12-09T11:05:00Z" },
+      "runtimes": [{ "id": "rt-1", "status": "online" }],
+      "roles": [
+        { "workflowId": "wf_1", "workflowName": "1209测试", "nodeId": "n_1", "nodeName": "模块", "runtimeId": "rt-1", "workflowUrl": "https://kf.example/wf_1" },
+        { "workflowId": "wf_2", "workflowName": "E2E human collab 1202", "nodeId": "n_2", "nodeName": "human collab e2e", "runtimeId": "rt-1", "workflowUrl": "https://kf.example/wf_2" },
+        { "workflowId": "wf_3", "workflowName": "E2E long description 1202", "nodeId": "n_3", "nodeName": "long description node", "runtimeId": "rt-1", "workflowUrl": "https://kf.example/wf_3" },
+        { "workflowId": "wf_4", "workflowName": "人机协同测试1202", "nodeId": "n_4", "nodeName": "模块", "runtimeId": "rt-1", "workflowUrl": "https://kf.example/wf_4" },
+        { "workflowId": "wf_5", "workflowName": "工作流 5", "nodeId": "n_5", "nodeName": "模块", "runtimeId": "rt-1" },
+        { "workflowId": "wf_6", "workflowName": "工作流 6", "nodeId": "n_6", "nodeName": "前端", "runtimeId": "rt-1" },
+        { "workflowId": "wf_7", "workflowName": "工作流 7", "nodeId": "n_7", "nodeName": "发布", "runtimeId": "rt-1" },
+        { "workflowId": "wf_8", "workflowName": "工作流 8", "nodeId": "n_8", "nodeName": "验收", "runtimeId": "rt-1" }
+      ],
+      "pending": [],
+      "claimed": [],
+      "running": [],
+      "completed": []
+    },
+    {
+      "workspaceId": "75b0aaab-4c1d-4f2a-9e7b-2d8c6a1f0b22",
+      "workspaceName": "inceribali",
+      "workspaceSlug": "inceribali",
+      "daemon": { "id": "01a1a86c-7d7e-4d1e-9b6c-5a2f3e4d8c11", "name": "LAPTOP-4HLIPI4D", "status": "online", "lastSeenAt": "2026-12-09T11:04:00Z" },
+      "runtimes": [{ "id": "rt-2", "status": "online" }],
+      "roles": [
+        { "workflowId": "wf_9", "workflowName": "incri第一个工作流", "nodeId": "n_9", "nodeName": "模块", "runtimeId": "rt-2", "workflowUrl": "https://kf.example/wf_9" }
+      ],
+      "pending": [
+        {
+          "taskId": "1bd2286a-ae4d-4e6b-8d76-4e18c9b967d1",
+          "issueNumber": 2,
+          "issueTitle": "inceribali 的待办",
+          "nodeName": "模块",
+          "workflowName": "incri第一个工作流",
+          "status": "pending",
+          "promptDispatched": false,
+          "createdAt": "2026-12-09T10:00:00Z"
+        }
+      ],
+      "claimed": [],
+      "running": [],
+      "completed": []
+    }
+  ]
+}

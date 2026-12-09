@@ -169,7 +169,8 @@ const noticeResume = (runningTasks: XgSidebarTask[], completedTasks: XgSidebarTa
     const attempt = task.attempt;
     if (attempt === null || attempt <= 1 || noticed.has(task.taskId)) continue;
     if (task.issueNumber === null) continue;
-    const previous = completedTasks.find((row) => row.issueNumber === task.issueNumber
+    const previous = completedTasks.find((row) => row.workspaceId === task.workspaceId
+      && row.issueNumber === task.issueNumber
       && row.attempt === attempt - 1
       && row.sessionId !== null);
     // Without the previous round there is nothing to compare; stay silent.

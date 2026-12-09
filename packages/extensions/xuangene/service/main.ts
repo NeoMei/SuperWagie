@@ -20,8 +20,9 @@ import {
 } from './status.ts';
 import { CLI_UPDATE_TIMEOUT_MS, cliUpdate } from './update.ts';
 import {
-  interpretRun, maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs,
-  type BindRequest, type TaskReply,
+  collectWorkspaceTasks, createTaskReplyCache, interpretRun, interpretWorkspaceList, maxCharsFrom, statDirectory,
+  taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs, workspaceListArgs,
+  type BindRequest, type TaskReply, type WorkspaceProbe,
 } from './tasks.ts';
 
 // Windows refuses to rename a directory that some process uses as its cwd, and
@@ -440,6 +441,53 @@ const taskCall = async (args: string[]): Promise<TaskReply> => {
   return interpretRun(await runCli(binary, args, TASK_TIMEOUT_MS, await managedByOf(binary)));
 };
 
+const WORKSPACE_LIST_TTL_MS = 5 * 60_000;
+const TASKS_RESULT_TTL_MS = 2_000;
+
+let workspaceProbeCache: { fingerprint: string; at: number; probe: WorkspaceProbe } | null = null;
+const tasksCache = createTaskReplyCache(TASKS_RESULT_TTL_MS);
+
+/** The version only changes with the binary on disk; no `--version` spawn on the poll path. */
+const binaryFingerprint = async (binary: string): Promise<string> => {
+  const stat = await fs.stat(binary).catch(() => null);
+  return `${binary}\u0000${stat?.mtimeMs ?? 0}\u0000${stat?.size ?? 0}`;
+};
+
+const workspaceProbe = async (binary: string, managedBy: ManagedBy, fingerprint: string): Promise<WorkspaceProbe> => {
+  const now = Date.now();
+  if (workspaceProbeCache && workspaceProbeCache.fingerprint === fingerprint
+    && now - workspaceProbeCache.at < WORKSPACE_LIST_TTL_MS) return workspaceProbeCache.probe;
+  const probe = interpretWorkspaceList(await runCli(binary, workspaceListArgs(), TASK_TIMEOUT_MS, managedBy));
+  // A transient failure retries on the next tick; only a settled answer is
+  // worth keeping for five minutes (including "this CLI has no workspace list").
+  if (probe.kind !== 'failed') workspaceProbeCache = { fingerprint, at: now, probe };
+  return probe;
+};
+
+const aggregateTasks = async (): Promise<TaskReply> => {
+  const binary = resolveBinary();
+  if (!binary) return { ok: false, code: 'cli-not-installed', message: 'no xuangene binary to run task commands' };
+  const managedBy = await managedByOf(binary);
+  const probe = await workspaceProbe(binary, managedBy, await binaryFingerprint(binary));
+  // Old CLI: today's behavior, one default workspaces entry with no identity.
+  if (probe.kind === 'too-old') return taskCall(taskListArgs());
+  if (probe.kind === 'failed') return probe.reply;
+  return collectWorkspaceTasks(probe.workspaces, (workspaceId) => taskCall(taskListArgs(workspaceId)));
+};
+
+/**
+ * Two consumers poll `/tasks` on their own five-second timers; the cache merges
+ * overlapping and adjacent reads. It is keyed by the binary identity, so an
+ * install or update cannot serve a conclusion about the previous build.
+ */
+const tasksReply = async (): Promise<TaskReply> => {
+  const binary = resolveBinary();
+  const fingerprint = binary ? await binaryFingerprint(binary) : '';
+  return tasksCache.get(fingerprint, aggregateTasks);
+};
+
+const workspaceIdOf = (value: JsonRow | null): string | null => jsonText(value?.workspaceId)?.trim() || null;
+
 /** Absent means the CLI default; the number itself is never rewritten. */
 const maxCharsOf = (url: URL): number => maxCharsFrom(url.searchParams.get('maxChars'));
 
@@ -493,19 +541,24 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
 
   if (route === 'GET /release/check') { json(res, 200, await releaseCheck()); return; }
 
-  if (route === 'GET /tasks') { json(res, 200, await taskCall(taskListArgs())); return; }
+  if (route === 'GET /tasks') { json(res, 200, await tasksReply()); return; }
 
   if (route === 'GET /task/show') {
     const taskId = (url.searchParams.get('taskId') ?? '').trim();
     if (!taskId) { json(res, 400, { ok: false, code: 'usage', message: 'taskId is required' }); return; }
-    json(res, 200, await taskCall(taskShowArgs(taskId, maxCharsOf(url))));
+    const workspaceId = (url.searchParams.get('workspaceId') ?? '').trim() || null;
+    json(res, 200, await taskCall(taskShowArgs(taskId, maxCharsOf(url), workspaceId)));
     return;
   }
 
   if (route === 'POST /task/claim') {
-    const taskId = taskIdOf(await readBody(req));
+    const body = await readBody(req);
+    const taskId = taskIdOf(body);
     if (!taskId) { json(res, 400, { ok: false, code: 'usage', message: 'taskId is required' }); return; }
-    json(res, 200, await taskCall(taskClaimArgs(taskId)));
+    const reply = await taskCall(taskClaimArgs(taskId, workspaceIdOf(body)));
+    // The cached queue predates this claim; a handoff-refresh must not replay it.
+    if (reply.ok) tasksCache.invalidate();
+    json(res, 200, reply);
     return;
   }
 
@@ -520,6 +573,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
       session,
       promptDispatched: body?.promptDispatched === true,
       rebind: body?.rebind === true,
+      workspaceId: workspaceIdOf(body),
     };
     const directory = jsonText(body?.directory);
     if (directory !== null) request.directory = directory;
@@ -528,7 +582,10 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
       json(res, 400, { ok: false, code: 'usage', message: 'directory is required with a session' });
       return;
     }
-    json(res, 200, await taskCall(args));
+    const reply = await taskCall(args);
+    // Bind and release both change the queue; the old answer is now wrong.
+    if (reply.ok) tasksCache.invalidate();
+    json(res, 200, reply);
     return;
   }
 

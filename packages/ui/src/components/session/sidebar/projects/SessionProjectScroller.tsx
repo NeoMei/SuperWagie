@@ -342,7 +342,11 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
   // has no directory of its own, so the panel's own directory stands in.
   const claimXuangeneTask = React.useCallback((task: XgSidebarTask): void => {
     const panelDirectory = openXuangenePanel(task.directory);
-    if (panelDirectory) setOpenTaskIntent({ taskId: task.taskId, directory: task.directory ?? panelDirectory });
+    if (panelDirectory) setOpenTaskIntent({
+      taskId: task.taskId,
+      directory: task.directory ?? panelDirectory,
+      workspaceId: task.workspaceId,
+    });
   }, []);
 
   const renderRow = React.useCallback((row: SessionSidebarRow): React.ReactNode => {
@@ -438,6 +442,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
           });
         } : undefined}
         onOpenPanel={() => openXuangenePanel(row.task.directory)}
+        workspaceLabel={row.workspaceLabel}
       />;
     }
     if (row.kind === 'xuangene-message') {

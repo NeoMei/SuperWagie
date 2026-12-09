@@ -7,11 +7,19 @@ export type FirstPromptInput = {
   issueNumber: string | null;
   issueTitle: string;
   nodeName: string | null;
+  /**
+   * The workspace the task belongs to. The agent runs in the OpenCode server
+   * process, which has no `XUANGENE_WORKSPACE_ID`, so the CLI would fall back to
+   * the user's default workspace and 404 on everything else. Absent/null keeps
+   * the prompt byte-identical to the old one (the old-CLI fallback path).
+   */
+  workspaceId?: string | null;
 };
 
 export const firstPrompt = (input: FirstPromptInput): string | null => {
   const issueId = input.issueId?.trim() ?? '';
   if (!issueId) return null;
+  const workspaceId = input.workspaceId?.trim() ?? '';
   const heading = input.issueNumber ? `#${input.issueNumber} ${input.issueTitle}` : input.issueTitle || issueId;
   const lines = [
     `璇玑协作任务 ${heading}`.trim(),
@@ -19,9 +27,12 @@ export const firstPrompt = (input: FirstPromptInput): string | null => {
   if (input.nodeName) lines.push(`来自节点 ${input.nodeName}`);
   lines.push(
     '',
-    `请先执行 \`xuangene issue get ${issueId}\` 读取这个任务的完整内容，再开始工作。`,
+    `请先执行 \`xuangene issue get ${issueId}${workspaceId ? ` --workspace-id ${workspaceId}` : ''}\` 读取这个任务的完整内容，再开始工作。`,
     '如果读不到，请停下，把命令的原始错误原样报告给我，不要凭标题猜测任务内容。',
   );
+  if (workspaceId) {
+    lines.push(`本任务属于工作区 ${workspaceId}，本会话里所有 xuangene 命令都要带 --workspace-id ${workspaceId}。`);
+  }
   return lines.join('\n');
 };
 

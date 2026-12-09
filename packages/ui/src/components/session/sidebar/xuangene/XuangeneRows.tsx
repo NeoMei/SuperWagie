@@ -115,7 +115,9 @@ export const XuangeneTaskRow: React.FC<{
   onOpenFolder?: () => void;
   onDelete?: () => void;
   onOpenPanel: () => void;
-}> = ({ task, running, completed, clickable, claimable, onClaim, onOpen, onOpenFolder, onDelete, onOpenPanel }) => {
+  /** Set only when the section lists more than one workspace. */
+  workspaceLabel?: string | null;
+}> = ({ task, running, completed, clickable, claimable, onClaim, onOpen, onOpenFolder, onDelete, onOpenPanel, workspaceLabel }) => {
   const { t } = useI18n();
   const groupId = running ? 'running' : completed ? 'completed' : 'pending';
   const meta = xuangeneTaskMeta(task, groupId, t);
@@ -123,6 +125,7 @@ export const XuangeneTaskRow: React.FC<{
   const deleteEntry = menuEntries.find((entry) => entry.id === 'delete');
   const content = <>
     <span className={cn('min-w-0 truncate text-[13px]', clickable ? 'text-foreground' : 'text-muted-foreground')}>{task.title}</span>
+    {workspaceLabel ? <span className="max-w-24 shrink-0 truncate text-[10px] text-muted-foreground">{workspaceLabel}</span> : null}
     {meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null}
   </>;
   const className = cn(

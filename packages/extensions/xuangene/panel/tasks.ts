@@ -9,6 +9,9 @@ export type TaskDaemonStatus = 'online' | 'offline' | 'unbound' | 'detached' | '
 
 export type TaskItem = {
   taskId: string;
+  /** The workspace this task was listed in; null for the single-workspace fallback. */
+  workspaceId: string | null;
+  workspaceName: string | null;
   issueId: string | null;
   issueNumber: string | null;
   issueTitle: string;
@@ -41,6 +44,9 @@ export type TaskItem = {
 };
 
 export type RoleItem = {
+  /** The workspace this role belongs to; null for the single-workspace fallback. */
+  workspaceId: string | null;
+  workspaceName: string | null;
   workflowId: string | null;
   workflowName: string | null;
   nodeId: string | null;
@@ -50,20 +56,37 @@ export type RoleItem = {
   workflowUrl: string | null;
 };
 
+export type TaskDaemon = {
+  id: string | null;
+  name: string | null;
+  status: TaskDaemonStatus;
+  lastSeenAt: string | null;
+  ownerId: string | null;
+  ownerName: string | null;
+};
+
+/** One entry of the service's aggregated answer; the UI groups on this. */
+export type WorkspaceView = {
+  /** `workspaceId`, or `default` for the old-CLI fallback entry. */
+  key: string;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  workspaceSlug: string | null;
+  /** The CLI code when this workspace could not be read; the group stays visible. */
+  error: string | null;
+  daemon: TaskDaemon;
+  roles: RoleItem[];
+};
+
 export type TaskBuckets = {
-  daemon: {
-    id: string | null;
-    name: string | null;
-    status: TaskDaemonStatus;
-    lastSeenAt: string | null;
-    ownerId: string | null;
-    ownerName: string | null;
-  };
+  daemon: TaskDaemon;
   roles: RoleItem[];
   pending: TaskItem[];
   claimed: TaskItem[];
   running: TaskItem[];
   completed: TaskItem[];
+  /** Per-workspace view for the workflow card; one entry when the CLI is old. */
+  workspaces: WorkspaceView[];
 };
 
 const rows = (value: JsonValue | undefined): JsonValue[] => (Array.isArray(value) ? value : []);
@@ -79,7 +102,12 @@ const resumeStatus = (value: JsonValue | undefined): 'completed' | 'stopped' | n
 
 // The round is on every bucket; the rework details exist only on pending rows,
 // and the panel must not read them elsewhere.
-export const normalizeTaskItem = (raw: JsonValue, pending = false): TaskItem | null => {
+export const normalizeTaskItem = (
+  raw: JsonValue,
+  pending = false,
+  workspaceId: string | null = null,
+  workspaceName: string | null = null,
+): TaskItem | null => {
   const row = jsonRow(raw);
   if (!row) return null;
   const taskId = jsonText(row.taskId)?.trim() ?? '';
@@ -89,6 +117,8 @@ export const normalizeTaskItem = (raw: JsonValue, pending = false): TaskItem | n
   const issueNumber = number !== null ? String(number) : jsonText(row.issueNumber);
   return {
     taskId,
+    workspaceId,
+    workspaceName,
     issueId: jsonText(row.issueId),
     issueNumber,
     issueTitle: jsonText(row.issueTitle) ?? '',
@@ -117,8 +147,13 @@ export const normalizeTaskItem = (raw: JsonValue, pending = false): TaskItem | n
   };
 };
 
-const list = (value: JsonValue | undefined, pending = false): TaskItem[] => rows(value)
-  .map((row) => normalizeTaskItem(row, pending))
+const list = (
+  value: JsonValue | undefined,
+  pending = false,
+  workspaceId: string | null = null,
+  workspaceName: string | null = null,
+): TaskItem[] => rows(value)
+  .map((row) => normalizeTaskItem(row, pending, workspaceId, workspaceName))
   .filter((item): item is TaskItem => item !== null);
 
 const daemonStatus = (value: JsonValue | undefined): TaskDaemonStatus => {
@@ -126,39 +161,94 @@ const daemonStatus = (value: JsonValue | undefined): TaskDaemonStatus => {
   return status === 'online' || status === 'offline' || status === 'unbound' || status === 'detached' ? status : 'unknown';
 };
 
-export const normalizeTaskList = (raw: JsonValue | undefined): TaskBuckets => {
-  const value = jsonRow(raw) ?? {};
-  const daemon = jsonRow(value.daemon) ?? {};
+const emptyDaemon = (): TaskDaemon => ({
+  id: null, name: null, status: 'unknown', lastSeenAt: null, ownerId: null, ownerName: null,
+});
+
+const daemonOf = (value: JsonValue | undefined): TaskDaemon => {
+  const daemon = jsonRow(value) ?? {};
   return {
-    daemon: {
-      id: jsonText(daemon.id),
-      name: jsonText(daemon.name),
-      status: daemonStatus(daemon.status),
-      lastSeenAt: jsonText(daemon.lastSeenAt),
-      ownerId: jsonText(daemon.ownerId),
-      ownerName: jsonText(daemon.ownerName),
-    },
-    roles: rows(value.roles)
-      .map((rawRole): RoleItem | null => {
-        const role = jsonRow(rawRole);
-        if (!role) return null;
-        return {
-          workflowId: jsonText(role.workflowId),
-          workflowName: jsonText(role.workflowName),
-          nodeId: jsonText(role.nodeId),
-          nodeName: jsonText(role.nodeName),
-          runtimeId: jsonText(role.runtimeId),
-          runtimeName: jsonText(role.runtimeName),
-          workflowUrl: jsonText(role.workflowUrl),
-        };
-      })
-      .filter((role): role is RoleItem => role !== null),
-    pending: list(value.pending, true),
-    claimed: list(value.claimed),
-    running: list(value.running),
-    completed: list(value.completed),
+    id: jsonText(daemon.id),
+    name: jsonText(daemon.name),
+    status: daemonStatus(daemon.status),
+    lastSeenAt: jsonText(daemon.lastSeenAt),
+    ownerId: jsonText(daemon.ownerId),
+    ownerName: jsonText(daemon.ownerName),
   };
 };
+
+const rolesOf = (
+  value: JsonValue | undefined,
+  workspaceId: string | null,
+  workspaceName: string | null,
+): RoleItem[] => rows(value)
+  .map((rawRole): RoleItem | null => {
+    const role = jsonRow(rawRole);
+    if (!role) return null;
+    return {
+      workspaceId,
+      workspaceName,
+      workflowId: jsonText(role.workflowId),
+      workflowName: jsonText(role.workflowName),
+      nodeId: jsonText(role.nodeId),
+      nodeName: jsonText(role.nodeName),
+      runtimeId: jsonText(role.runtimeId),
+      runtimeName: jsonText(role.runtimeName),
+      workflowUrl: jsonText(role.workflowUrl),
+    };
+  })
+  .filter((role): role is RoleItem => role !== null);
+
+/**
+ * The service answers `{ workspaces: [...] }`; a body without that key is read
+ * as one unnamed workspace, which is both the old-CLI fallback shape and the
+ * tolerance a mismatched service needs. Daemon facts are machine-wide: the
+ * first online entry wins, otherwise the first entry.
+ */
+export const normalizeWorkspaces = (raw: JsonValue | undefined): TaskBuckets => {
+  const value = jsonRow(raw) ?? {};
+  const entries = Array.isArray(value.workspaces)
+    ? value.workspaces.map(jsonRow).filter((entry): entry is JsonRow => entry !== null)
+    : [value];
+  const workspaces: WorkspaceView[] = [];
+  const pending: TaskItem[] = [];
+  const claimed: TaskItem[] = [];
+  const running: TaskItem[] = [];
+  const completed: TaskItem[] = [];
+  for (const entry of entries) {
+    const workspaceId = jsonText(entry.workspaceId)?.trim() || null;
+    const workspaceName = jsonText(entry.workspaceName)?.trim() || null;
+    const workspaceSlug = jsonText(entry.workspaceSlug)?.trim() || null;
+    const roles = rolesOf(entry.roles, workspaceId, workspaceName);
+    workspaces.push({
+      key: workspaceId ?? 'default',
+      workspaceId,
+      workspaceName,
+      workspaceSlug,
+      error: jsonText(entry.error),
+      daemon: daemonOf(entry.daemon),
+      roles,
+    });
+    pending.push(...list(entry.pending, true, workspaceId, workspaceName));
+    claimed.push(...list(entry.claimed, false, workspaceId, workspaceName));
+    running.push(...list(entry.running, false, workspaceId, workspaceName));
+    completed.push(...list(entry.completed, false, workspaceId, workspaceName));
+  }
+  const daemon = workspaces.find((workspace) => workspace.daemon.status === 'online')?.daemon
+    ?? workspaces[0]?.daemon
+    ?? emptyDaemon();
+  return {
+    daemon,
+    roles: workspaces.flatMap((workspace) => workspace.roles),
+    pending,
+    claimed,
+    running,
+    completed,
+    workspaces,
+  };
+};
+
+export const normalizeTaskList = (raw: JsonValue | undefined): TaskBuckets => normalizeWorkspaces(raw);
 
 /** `online` is the only state that promises a fresh list. Everything else keeps the last one. */
 export type TaskAvailability = 'online' | 'offline' | 'not-bound' | 'not-found' | 'unknown';
@@ -199,8 +289,9 @@ export const issueRef = (task: TaskItem): string => (
  */
 export const HANDOFF_MAX_CHARS = 0;
 
-export const taskShowPath = (taskId: string, maxChars: number): string => (
+export const taskShowPath = (taskId: string, maxChars: number, workspaceId: string | null = null): string => (
   `/task/show?taskId=${encodeURIComponent(taskId)}&maxChars=${maxChars}`
+  + (workspaceId ? `&workspaceId=${encodeURIComponent(workspaceId)}` : '')
 );
 
 /**

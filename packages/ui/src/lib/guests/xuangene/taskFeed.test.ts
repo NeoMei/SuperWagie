@@ -13,7 +13,13 @@ type StatusAnswer =
   | { ok: true; result: { status: ServiceStatus } }
   | { ok: false; code: HostRequestErrorCode; message: string };
 
-type Buckets = { pending?: RawTask[]; claimed?: RawTask[]; running?: RawTask[]; completed?: RawTask[] };
+type Buckets = {
+  pending?: RawTask[];
+  claimed?: RawTask[];
+  running?: RawTask[];
+  completed?: RawTask[];
+  workspaces?: Array<Buckets & { workspaceId?: string; workspaceName?: string }>;
+};
 
 type RawTask = {
   taskId: string;
@@ -680,6 +686,26 @@ describe('return-round notices', () => {
 
     fake.setTasks({ completed: [previousRound(1)], running: [rawTask('r', { issueNumber: 93, attempt: 1 })] });
     await fake.runNext();
+    expect(takeXuangeneResumeNotices()).toEqual([]);
+    unsubscribe();
+  });
+
+  test('a previous round in another workspace does not count', async () => {
+    const fake = createFakeFeed();
+    const unsubscribe = subscribe(fake);
+    await flush();
+
+    fake.setTasks({
+      workspaces: [
+        { workspaceId: 'ws_1', workspaceName: '崔强的空间', completed: [previousRound(1)] },
+        {
+          workspaceId: 'ws_2', workspaceName: 'inceribali',
+          running: [rawTask('r', { issueNumber: 93, attempt: 2, sessionId: 'ses_old' })],
+        },
+      ],
+    });
+    await fake.runNext();
+    // Two workspaces both have a #93 round; the ids alone must not pair them.
     expect(takeXuangeneResumeNotices()).toEqual([]);
     unsubscribe();
   });

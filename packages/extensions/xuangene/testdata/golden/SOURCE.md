@@ -26,3 +26,10 @@ then it is copied and those fixtures are replaced.
 
 Used by `panel/tasks.golden.test.ts`. `task_claim.json` and `task_bind.json` are
 copied for the same reason as the rest and are not read by a test yet.
+
+## Our own aggregate
+
+`workspaces.json` is **not** a CLI copy: it is the shape our service builds when
+it fans out one `task list` per workspace (`GET /tasks`). It is hand-written on
+purpose, so there is no upstream hash to follow; keep it in sync with the
+service contract in `tasks.ts` and the dual-workspace UI test.

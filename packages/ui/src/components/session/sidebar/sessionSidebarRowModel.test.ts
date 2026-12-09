@@ -904,9 +904,9 @@ const xuangeneSection: XgSidebarSection = {
   kind: 'groups',
   total: 3,
   groups: [
-    { id: 'pending', count: 1, tasks: [{ taskId: 'p1', title: '待办一', sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, issueNumber: null }], directories: [] },
-    { id: 'running', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ taskId: 'r1', title: '运行一', sessionId: 'ses_1', directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null }] }] },
-    { id: 'completed', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ taskId: 'd1', title: '完成一', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null }] }] },
+    { id: 'pending', count: 1, tasks: [{ workspaceId: null, workspaceName: null, taskId: 'p1', title: '待办一', sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, issueNumber: null }], directories: [] },
+    { id: 'running', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ workspaceId: null, workspaceName: null, taskId: 'r1', title: '运行一', sessionId: 'ses_1', directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null }] }] },
+    { id: 'completed', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [{ workspaceId: null, workspaceName: null, taskId: 'd1', title: '完成一', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null }] }] },
   ],
 };
 
@@ -976,17 +976,17 @@ describe('Xuangene sidebar group', () => {
       total: 7,
       groups: [
         { id: 'pending', count: 2, tasks: [
-          { taskId: 'p1', title: '一', sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-          { taskId: 'p2', title: '二', sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
+          { workspaceId: null, workspaceName: null, taskId: 'p1', title: '一', sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
+          { workspaceId: null, workspaceName: null, taskId: 'p2', title: '二', sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
         ], directories: [] },
         { id: 'running', count: 1, tasks: [], directories: [{ directory: '/repo', tasks: [
-          { taskId: 'r1', title: '跑', sessionId: 'ses_1', directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
+          { workspaceId: null, workspaceName: null, taskId: 'r1', title: '跑', sessionId: 'ses_1', directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
         ] }] },
         { id: 'completed', count: 4, tasks: [], directories: [{ directory: '/repo', tasks: [
-          { taskId: 'd1', title: '完1', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-          { taskId: 'd2', title: '完2', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-          { taskId: 'd3', title: '完3', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
-          { taskId: 'd4', title: '完4', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
+          { workspaceId: null, workspaceName: null, taskId: 'd1', title: '完1', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
+          { workspaceId: null, workspaceName: null, taskId: 'd2', title: '完2', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
+          { workspaceId: null, workspaceName: null, taskId: 'd3', title: '完3', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
+          { workspaceId: null, workspaceName: null, taskId: 'd4', title: '完4', sessionId: null, directory: '/repo', time: null, createdAt: null, status: null, attempt: null, issueNumber: null },
         ] }] },
       ],
     };
@@ -994,6 +994,41 @@ describe('Xuangene sidebar group', () => {
     const header = buildSessionSidebarRowModel(input).rows.find((row) => row.kind === 'xuangene-header');
     if (header?.kind !== 'xuangene-header') throw new Error('expected header');
     expect(header.pending).toBe(2);
+  });
+
+  test('workspace suffix appears only when the section lists more than one workspace', () => {
+    const taskRow = (taskId: string, workspaceId: string, workspaceName: string) => ({
+      workspaceId, workspaceName, taskId, title: taskId, sessionId: null, directory: null,
+      time: null, createdAt: null, status: null, attempt: null, issueNumber: null,
+    });
+    const input = args([project([group([node('chat')])])]);
+    input.xuangene = {
+      kind: 'groups',
+      total: 2,
+      groups: [
+        { id: 'pending', count: 2, tasks: [taskRow('a', 'ws_1', '崔强的空间'), taskRow('b', 'ws_2', 'inceribali')], directories: [] },
+        { id: 'running', count: 0, tasks: [], directories: [] },
+        { id: 'completed', count: 0, tasks: [], directories: [] },
+      ],
+    };
+    const labels = buildSessionSidebarRowModel(input).rows
+      .map((row) => (row.kind === 'xuangene-task' ? row.workspaceLabel : null))
+      .filter((label): label is string => label !== null);
+    expect(labels).toEqual(['崔强的空间', 'inceribali']);
+
+    // One workspace is already unambiguous; the suffix would only be noise.
+    const single = args([project([group([node('chat')])])]);
+    single.xuangene = {
+      kind: 'groups',
+      total: 1,
+      groups: [
+        { id: 'pending', count: 1, tasks: [taskRow('a', 'ws_1', '崔强的空间')], directories: [] },
+        { id: 'running', count: 0, tasks: [], directories: [] },
+        { id: 'completed', count: 0, tasks: [], directories: [] },
+      ],
+    };
+    const singleRow = buildSessionSidebarRowModel(single).rows.find((row) => row.kind === 'xuangene-task');
+    expect(singleRow?.kind === 'xuangene-task' ? singleRow.workspaceLabel : 'missing').toBe(null);
   });
 
   test('search hides the whole group: task rows are outside the session index', () => {

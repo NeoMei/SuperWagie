@@ -996,6 +996,9 @@ describe('parseGuestMessage', () => {
     const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1 as const };
     expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: 'tsk_1', directory: '/repo' } })).not.toBeNull();
     expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: 'tsk_1', directory: null } })).not.toBeNull();
+    expect(parseHostMessage({
+      ...envelope, type: 'open-task', payload: { taskId: 'tsk_1', directory: null, workspaceId: 'ws_2' },
+    })).not.toBeNull();
     expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { taskId: '', directory: null } })).toBeNull();
     expect(parseHostMessage({ ...envelope, type: 'open-task', payload: { directory: null } })).toBeNull();
   });
