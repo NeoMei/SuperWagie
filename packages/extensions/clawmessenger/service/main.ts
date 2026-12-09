@@ -63,7 +63,10 @@ const parseUpdateCheck = (stdout: string, stderr: string, ok: boolean): UpdateIn
 
 const checkUpdate = async (force = false): Promise<UpdateInfo> => {
   if (!force && updateCache && Date.now() - updateCache.at < UPDATE_CHECK_TTL) return updateCache.info;
-  const result = await run('agentsbb', ['update', '--check'], 90_000);
+  // Keep the command below the host's 20s service-request deadline so a slow
+  // release lookup fails here (retryable) instead of timing out the request
+  // while the CLI keeps running.
+  const result = await run('agentsbb', ['update', '--check'], 15_000);
   const info = parseUpdateCheck(result.stdout, result.stderr, result.ok);
   // Only a successful lookup is cached: a failed check must stay retryable.
   if (!info.error) updateCache = { at: Date.now(), info };

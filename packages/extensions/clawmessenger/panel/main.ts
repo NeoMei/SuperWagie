@@ -218,9 +218,14 @@ const startAndOpen = async (): Promise<void> => {
   try {
     const bridge = asRow(status?.bridge ?? null);
     if (asText(bridge.state) !== 'running') {
-      const raw = await host.serviceRequest({ method: 'POST', path: '/daemon/start' });
-      const result = asRow(parse(raw.body));
-      if (result.ok === false) throw new Error('daemon start failed');
+      try {
+        const raw = await host.serviceRequest({ method: 'POST', path: '/daemon/start' });
+        const result = asRow(parse(raw.body));
+        if (result.ok === false) throw new Error('daemon start failed');
+      } catch {
+        // The local service may be unavailable; still open the web workspace
+        // below so the launcher works even without the daemon.
+      }
     }
     await openWorkspace();
     void host.toast({ kind: 'success', message: t('toastOpened') }).catch(() => {});
@@ -232,12 +237,14 @@ const startAndOpen = async (): Promise<void> => {
   }
 };
 
-const checkUpdate = async (): Promise<void> => {
+const checkUpdate = async (force = false): Promise<void> => {
   if (checking) return;
   checking = true;
   render();
   try {
-    const raw = await host.serviceRequest({ method: 'GET', path: '/update-check' });
+    // An explicit check must bypass the service's 30-minute cache; the
+    // automatic one on panel load keeps using it.
+    const raw = await host.serviceRequest({ method: 'GET', path: force ? '/update-check?force=1' : '/update-check' });
     update = normalizeUpdate(parse(raw.body));
     if (update.error) void host.toast({ kind: 'error', message: t('toastCheckFailed') }).catch(() => {});
   } catch {
@@ -313,14 +320,16 @@ const render = (): void => {
   const needsUpdate = update?.available === true && Boolean(update.latest);
   const kind = !installed ? 'not-installed' : running ? 'running' : 'stopped';
 
-  // Row 1: state + primary actions.
+  // Row 1: state + primary actions. A failed /status leaves the install state
+  // unknown: keep the launch available (web-only) instead of claiming the CLI
+  // is not installed.
   top.replaceChildren(
-    el('span', `dot ${running ? 'ok' : installed ? 'off' : 'warn'}`),
+    el('span', `dot ${running ? 'ok' : offline ? 'warn' : installed ? 'off' : 'warn'}`),
     el('strong', 'st', t('cliName')),
-    el('span', 'state', t(!installed ? 'notInstalled' : running ? 'running' : 'stopped')),
+    el('span', 'state', t(offline ? 'offline' : !installed ? 'notInstalled' : running ? 'running' : 'stopped')),
   );
   const acts = el('div', 'acts');
-  if (installed) {
+  if (installed || offline) {
     const start = el('button', 'pri', launching ? '…' : t('start'));
     start.disabled = launching || updating;
     start.addEventListener('click', () => void startAndOpen());
@@ -342,7 +351,7 @@ const render = (): void => {
     const action = el('button', `link${needsUpdate ? ' warn' : ''}`,
       checking ? t('checking') : needsUpdate ? t('update', { version: update?.latest ?? '' }) : t('check'));
     action.disabled = checking || updating || launching;
-    action.addEventListener('click', () => void (needsUpdate ? doUpdate() : checkUpdate()));
+    action.addEventListener('click', () => void (needsUpdate ? doUpdate() : checkUpdate(true)));
     facts.append(action);
     if (nodeName) facts.append(el('span', 'k', t('node')), el('span', 'v', nodeName));
   }
@@ -350,7 +359,10 @@ const render = (): void => {
   // Row 3: the one-line explanation, plus install guidance when missing.
   note.replaceChildren();
   note.className = 'note';
-  if (!installed) {
+  if (offline) {
+    note.classList.add('warn');
+    note.textContent = t('offline');
+  } else if (!installed) {
     note.classList.add('error');
     note.append(el('div', '', t('installHint')));
     const command = asText(install.command);
