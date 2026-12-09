@@ -47,7 +47,11 @@ test('creation entries change language in place and keep the expanded state', as
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
     await act(async () => {
       useI18nStore.getState().setLocale('zh-CN');
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      for (let i = 0; i < 200; i++) {
+        const state = useI18nStore.getState();
+        if (state.locale === 'zh-CN' && state.loadingLocale === null) break;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
     });
     expect(container.textContent).toContain('写文档');
     expect(container.textContent).toContain('做 PPT');
