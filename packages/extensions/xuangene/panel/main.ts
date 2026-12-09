@@ -12,7 +12,7 @@ import {
   directoryCandidates, groupByDirectory, normalizeDirectory, normalizeTaskList, pendingWork, runningRows,
   shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
-  type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem,
+  type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem, type WorkspaceView,
 } from './tasks.ts';
 import { agoText, platformMeta, workflowRows, type WorkflowRow } from './platform.ts';
 import { previewText } from './preview.ts';
@@ -103,6 +103,15 @@ button{font:inherit;color:inherit}
 .rhead{display:flex;align-items:baseline;gap:6px}
 .rhead b{font-size:11.5px;font-weight:600}
 .rhead .n{font-size:10.5px;color:var(--oc-subtle)}
+.whead{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:2px 0;border:none;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
+.whead:hover{background:var(--oc-hover)}
+.wchev{flex:none;width:9px;font-size:9px;color:var(--oc-muted)}
+.wav{flex:none;display:flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;background:var(--oc-muted-surface);color:var(--oc-muted);font-size:9px;font-weight:600}
+.wname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:600}
+.wcount{margin-left:auto;flex:none;font-size:10.5px;color:var(--oc-subtle)}
+.wlist{display:flex;flex-direction:column;gap:4px;padding-left:15px}
+.wlist[hidden]{display:none}
+.wsep{height:1px;background:var(--oc-border);margin:3px 0}
 .rw{display:flex;align-items:center;gap:6px;min-width:0}
 .rlnk{display:flex;align-items:center;gap:3px;min-width:0;max-width:100%;border:none;background:none;padding:0;font-size:12px;font-weight:600;color:var(--oc-fg);text-align:left;cursor:pointer}
 .rlnk:hover:not(.static){text-decoration:underline;text-underline-offset:2px}
@@ -909,8 +918,106 @@ const runningNote = (row: RunningRow): string | null => {
   return null;
 };
 
-let rolesExpanded = false;
-const ROLES_PREVIEW = 4;
+type WorkspaceGroupState = { open: boolean; all: boolean };
+// render() rebuilds the DOM and the 5-second poll redraws it, so this state has
+// to live outside both. A missing key reads as expanded with a four-row preview,
+// which keeps the map empty until a person actually clicks.
+const workspaceGroups = new Map<string, WorkspaceGroupState>();
+const groupState = (key: string): WorkspaceGroupState => workspaceGroups.get(key) ?? { open: true, all: false };
+const setGroupState = (key: string, patch: Partial<WorkspaceGroupState>): void => {
+  workspaceGroups.set(key, { ...groupState(key), ...patch });
+};
+const WORKSPACE_PREVIEW = 4;
+
+const workspaceHead = (workspace: WorkspaceView, rows: number): HTMLButtonElement => {
+  const state = groupState(workspace.key);
+  const head = el('button', 'whead');
+  head.type = 'button';
+  head.setAttribute('aria-expanded', String(state.open));
+  head.setAttribute('aria-controls', `xw-${workspace.workspaceId ?? 'default'}`);
+  head.append(el('span', 'wchev', state.open ? '▾' : '▸'));
+  const label = workspace.workspaceName?.trim() || workspace.workspaceSlug?.trim() || '';
+  const avatar = el('span', 'wav', Array.from(label)[0] ?? '•');
+  // The name next to it already names the workspace for a screen reader.
+  avatar.setAttribute('aria-hidden', 'true');
+  head.append(avatar, el('span', 'wname', label), el('span', 'wcount', String(rows)));
+  head.addEventListener('click', () => {
+    setGroupState(workspace.key, { open: !state.open });
+    render();
+  });
+  return head;
+};
+
+const workflowList = (workspaceId: string | null): HTMLElement => {
+  const list = el('div', 'wlist');
+  list.id = `xw-${workspaceId ?? 'default'}`;
+  return list;
+};
+
+/** Who this machine is in the platform, independent of what is queued. */
+const workflowsCard = (view: TaskBuckets, now: number): HTMLElement => {
+  const card = el('div', 'card');
+  const groups = view.workspaces;
+  // A workspace that left the list (runtime or account switch) takes its
+  // collapse/preview state with it.
+  const keys = new Set(groups.map((workspace) => workspace.key));
+  for (const key of [...workspaceGroups.keys()]) {
+    if (!keys.has(key)) workspaceGroups.delete(key);
+  }
+  const rowCounts = groups.map((workspace) => workflowRows(workspace.roles).length);
+  const total = rowCounts.reduce((sum, count) => sum + count, 0);
+  const head = el('div', 'rhead');
+  head.append(el('b', '', t('tasks.roles')), el('span', 'n', String(total)));
+  card.append(head);
+
+  if (groups.length > 1) {
+    groups.forEach((workspace, index) => {
+      const rows = workflowRows(workspace.roles);
+      if (index > 0) card.append(el('div', 'wsep'));
+      card.append(workspaceHead(workspace, rows.length));
+      const state = groupState(workspace.key);
+      // The list always exists: `aria-controls` must point at a real element
+      // even while the group is collapsed.
+      const list = workflowList(workspace.workspaceId);
+      list.hidden = !state.open;
+      if (workspace.error) {
+        list.append(el('div', 'rempty', t('tasks.workspaceError')));
+      } else if (rows.length === 0) {
+        list.append(el('div', 'rempty', t('tasks.workspaceEmpty')));
+      } else {
+        for (const row of state.all ? rows : rows.slice(0, WORKSPACE_PREVIEW)) list.append(workflowRowNode(row));
+        if (!state.all && rows.length > WORKSPACE_PREVIEW) {
+          const more = el('button', 'rmore', t('tasks.rolesMore', { n: rows.length - WORKSPACE_PREVIEW }));
+          more.addEventListener('click', () => { setGroupState(workspace.key, { all: true }); render(); });
+          list.append(more);
+        }
+      }
+      card.append(list);
+    });
+  } else {
+    const workspace = groups[0];
+    const rows = workspace ? workflowRows(workspace.roles) : [];
+    if (workspace?.error) {
+      card.append(el('div', 'rempty', t('tasks.workspaceError')));
+    } else if (rows.length === 0) {
+      card.append(el('div', 'rempty', t('tasks.rolesEmpty')));
+    } else {
+      const key = workspace?.key ?? 'default';
+      const all = groupState(key).all;
+      for (const row of all ? rows : rows.slice(0, WORKSPACE_PREVIEW)) card.append(workflowRowNode(row));
+      if (!all && rows.length > WORKSPACE_PREVIEW) {
+        const more = el('button', 'rmore', t('tasks.rolesMore', { n: rows.length - WORKSPACE_PREVIEW }));
+        more.addEventListener('click', () => { setGroupState(key, { all: true }); render(); });
+        card.append(more);
+      }
+    }
+  }
+
+  const facts = [view.daemon.name, platformMeta(view.daemon.status, view.daemon.lastSeenAt, now)]
+    .filter((part): part is string => Boolean(part)).join(' · ');
+  if (facts) card.append(el('div', 'rfoot', facts));
+  return card;
+};
 
 const workflowRowNode = (row: WorkflowRow): HTMLElement => {
   const line = el('div', 'rw');
@@ -949,30 +1056,6 @@ const workflowRowNode = (row: WorkflowRow): HTMLElement => {
     line.append(box);
   }
   return line;
-};
-
-/** Who this machine is in the platform, independent of what is queued. */
-const workflowsCard = (view: TaskBuckets, now: number): HTMLElement => {
-  const card = el('div', 'card');
-  const rows = workflowRows(view.roles);
-  const head = el('div', 'rhead');
-  head.append(el('b', '', t('tasks.roles')), el('span', 'n', String(rows.length)));
-  card.append(head);
-  if (rows.length === 0) {
-    card.append(el('div', 'rempty', t('tasks.rolesEmpty')));
-  } else {
-    const shown = rolesExpanded ? rows : rows.slice(0, ROLES_PREVIEW);
-    for (const row of shown) card.append(workflowRowNode(row));
-    if (shown.length < rows.length) {
-      const more = el('button', 'rmore', t('tasks.rolesMore', { n: rows.length - shown.length }));
-      more.addEventListener('click', () => { rolesExpanded = true; render(); });
-      card.append(more);
-    }
-  }
-  const facts = [view.daemon.name, platformMeta(view.daemon.status, view.daemon.lastSeenAt, now)]
-    .filter((part): part is string => Boolean(part)).join(' · ');
-  if (facts) card.append(el('div', 'rfoot', facts));
-  return card;
 };
 
 const tasksView = (
@@ -1019,9 +1102,11 @@ const tasksView = (
         : null;
       const reason = task.reworkReason ? t('tasks.reworkReason', { reason: task.reworkReason }) : null;
       const work = pendingWork(task, directories.get(task.taskId) ?? null);
+      // The queue is flat and time-ordered; the workspace is a tag on the row.
+      const tags: RowTag[] = task.workspaceName ? [{ text: task.workspaceName }] : [];
       wrap.append(taskRow(
         task,
-        [],
+        tags,
         meta || null,
         work.note ? t(work.note) : null,
         failures.get(task.taskId) ?? null,
@@ -1110,9 +1195,11 @@ const probeDirectory = async (path: string): Promise<boolean | null> => {
 const directoryUsable = async (path: string): Promise<boolean> => (await probeDirectory(path)) === true;
 
 const handoffEffects = {
-  claim: async (taskId: string) => {
+  claim: async (taskId: string, workspaceId: string | null) => {
     try {
-      const payload = await postJson('/task/claim', { taskId });
+      const body: JsonRow = { taskId };
+      if (workspaceId) body.workspaceId = workspaceId;
+      const payload = await postJson('/task/claim', body);
       if (payload.ok === true) return { ok: true, issueId: jsonText(taskData(payload).issueId) };
       const code = jsonText(payload.code);
       const conflict = jsonRow(payload.conflict);
@@ -1143,7 +1230,14 @@ const handoffEffects = {
       return { sessionId: null, sent: 'skipped' as const, directory, failure: 'session-create-failed' as const };
     }
   },
-  bind: async (input: { taskId: string; sessionId: string; directory: string; promptDispatched: boolean; rebind: boolean }) => {
+  bind: async (input: {
+    taskId: string;
+    sessionId: string;
+    directory: string;
+    promptDispatched: boolean;
+    rebind: boolean;
+    workspaceId: string | null;
+  }) => {
     try {
       const body: JsonRow = {
         taskId: input.taskId,
@@ -1152,16 +1246,19 @@ const handoffEffects = {
         promptDispatched: input.promptDispatched,
       };
       if (input.rebind) body.rebind = true;
+      if (input.workspaceId) body.workspaceId = input.workspaceId;
       const payload = await postJson('/task/bind', body);
       return payload.ok !== false;
     } catch {
       return false;
     }
   },
-  release: async (taskId: string) => {
+  release: async (taskId: string, workspaceId: string | null) => {
     try {
       // Frozen contract: an empty --session releases the task back to pending.
-      const payload = await postJson('/task/bind', { taskId, session: '' });
+      const body: JsonRow = { taskId, session: '' };
+      if (workspaceId) body.workspaceId = workspaceId;
+      const payload = await postJson('/task/bind', body);
       return payload.ok !== false;
     } catch {
       return false;
@@ -1277,16 +1374,20 @@ const readModelOptions = async (): Promise<GuestModelOption[] | null> => {
   }
 };
 
-const openHandoff = async (taskId: string, directory: string | null = null): Promise<void> => {
+const openHandoff = async (
+  taskId: string,
+  directory: string | null = null,
+  workspaceId: string | null = null,
+): Promise<void> => {
   if (submitting) return;
   clearTimeout(pollTimer);
-  handoff = beginHandoff(taskId);
+  handoff = beginHandoff(taskId, workspaceId);
   handoffChoice = { directory: directory ?? '', directoryStatus: 'unknown', model: null, modelStatus: 'default' };
   modelOptions = null;
   render();
   try {
     const [payload, stored, models] = await Promise.all([
-      requestJson('GET', taskShowPath(taskId, HANDOFF_MAX_CHARS)),
+      requestJson('GET', taskShowPath(taskId, HANDOFF_MAX_CHARS, workspaceId)),
       failureStore.read(taskId),
       readModelOptions(),
     ]);
@@ -1316,7 +1417,7 @@ const expandHandoff = async (): Promise<void> => {
   const current = handoff;
   if (!current || !current.detail) return;
   try {
-    const payload = await requestJson('GET', taskShowPath(current.taskId, HANDOFF_MAX_CHARS));
+    const payload = await requestJson('GET', taskShowPath(current.taskId, HANDOFF_MAX_CHARS, current.workspaceId));
     if (!handoff || handoff.taskId !== current.taskId) return;
     const detail = normalizeHandoffDetail(taskData(payload));
     if (detail) {
@@ -1395,6 +1496,7 @@ const submitHandoff = async (): Promise<void> => {
       taskId: current.taskId,
       detail: current.detail,
       choice: handoffChoice,
+      workspaceId: current.workspaceId,
     }, handoffEffects);
     if (outcome.ok) {
       handoff = null;
@@ -1441,7 +1543,7 @@ const retryConfirm = async (task: TaskItem, sessionId: string | null): Promise<v
 };
 
 const returnTask = async (task: TaskItem): Promise<void> => {
-  const ok = await returnToTodo(task.taskId, handoffEffects);
+  const ok = await returnToTodo(task.taskId, task.workspaceId, handoffEffects);
   toast(ok ? t('tasks.action.returned') : t('tasks.action.returnFailed'), ok ? 'success' : 'error');
   if (ok) {
     render();
@@ -1608,7 +1710,7 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
 
   const footer = el('div', 'row end');
   if (view.error?.kind === 'show-failed') {
-    footer.append(button(t('handoff.retry'), '', () => { void openHandoff(view.taskId); }));
+    footer.append(button(t('handoff.retry'), '', () => { void openHandoff(view.taskId, null, view.workspaceId); }));
   }
   const cancel = button(t('handoff.cancel'), '', closeHandoff);
   cancel.disabled = !canCancel(view);
@@ -1877,8 +1979,8 @@ const taskHandlers = {
       toast(t('tasks.openSessionFailed'), 'error');
     });
   },
-  take: (task: TaskItem) => { void openHandoff(task.taskId); },
-  'retry-handoff': (task: TaskItem) => { void openHandoff(task.taskId); },
+  take: (task: TaskItem) => { void openHandoff(task.taskId, null, task.workspaceId); },
+  'retry-handoff': (task: TaskItem) => { void openHandoff(task.taskId, null, task.workspaceId); },
   'retry-confirm': (task: TaskItem, sessionId: string | null) => { void retryConfirm(task, sessionId); },
   'return-todo': (task: TaskItem) => { void returnTask(task); },
   'retry-directory': (task: TaskItem) => { openRetry(task); },
@@ -1926,7 +2028,7 @@ let canOpenTaskDetail = false;
 // until hello and pushes it once. There is no replay: a repeated subscription
 // must not reopen a dialog that was already handled.
 host.onOpenTask((intent) => {
-  void openHandoff(intent.taskId, intent.directory);
+  void openHandoff(intent.taskId, intent.directory, intent.workspaceId ?? null);
 });
 host.onReady((context: HostReadyContext) => {
   canPickDirectory = context.features?.nativeDirectoryPicker === true;

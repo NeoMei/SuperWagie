@@ -36,6 +36,20 @@ describe('firstPrompt', () => {
     if (!text) throw new Error('expected a prompt');
     expect(text.split('\n')[0]).toBe('璇玑协作任务 支付回调重试');
   });
+
+  test('有工作区：issue get 带 flag，并声明整场会话都要带', () => {
+    const text = firstPrompt(input({ workspaceId: 'ws_42' }));
+    if (!text) throw new Error('expected a prompt');
+    expect(text).toContain('xuangene issue get iss_01 --workspace-id ws_42');
+    expect(text).toContain('本会话里所有 xuangene 命令都要带 --workspace-id ws_42');
+  });
+
+  test('无工作区：输出与不带 flag 的旧版逐字节相同', () => {
+    const legacy = firstPrompt(input());
+    expect(firstPrompt(input({ workspaceId: null }))).toBe(legacy);
+    expect(firstPrompt(input({ workspaceId: '   ' }))).toBe(legacy);
+    expect(legacy).not.toContain('--workspace-id');
+  });
 });
 
 describe('reworkPrompt', () => {

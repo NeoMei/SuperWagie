@@ -109,7 +109,13 @@ export type SessionSidebarRow =
   | (RowBase & { kind: 'xuangene-header'; pending: number; collapsed: boolean })
   | (RowBase & { kind: 'xuangene-group'; groupId: XgSidebarGroupId; count: number; collapsed: boolean })
   | (RowBase & { kind: 'xuangene-directory'; collapseKey: string; directory: string; count: number; collapsed: boolean; tasks: XgSidebarTask[] })
-  | (RowBase & { kind: 'xuangene-task'; task: XgSidebarTask; groupId: XgSidebarGroupId })
+  | (RowBase & {
+    kind: 'xuangene-task';
+    task: XgSidebarTask;
+    groupId: XgSidebarGroupId;
+    /** Muted workspace suffix; only set when the section lists more than one workspace. */
+    workspaceLabel: string | null;
+  })
   | (RowBase & { kind: 'xuangene-message'; messageId: XgSidebarMessageId });
 
 export type SessionSidebarStickyHeader = {
@@ -872,6 +878,14 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       });
       return;
     }
+    // Only ambiguous when the section itself holds tasks from more than one
+    // workspace; a single-workspace user sees no extra suffix.
+    const workspaceIds = new Set<string>();
+    for (const group of section.groups) {
+      const tasks = group.id === 'pending' ? group.tasks : group.directories.flatMap((directory) => directory.tasks);
+      for (const task of tasks) workspaceIds.add(task.workspaceId ?? '');
+    }
+    const labelWorkspace = workspaceIds.size > 1;
     for (const group of section.groups) {
       const groupKey = xuangeneGroupKey(group.id);
       const groupCollapsed = collapsed.has(groupKey);
@@ -882,7 +896,10 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       if (groupCollapsed) continue;
       if (group.id === 'pending') {
         for (const task of group.tasks) {
-          push({ kind: 'xuangene-task', key: keyFor(`xuangene:task:${task.taskId}`), estimateSize: SESSION_ESTIMATE, task, groupId: 'pending' });
+          push({
+            kind: 'xuangene-task', key: keyFor(`xuangene:task:${task.taskId}`), estimateSize: SESSION_ESTIMATE,
+            task, groupId: 'pending', workspaceLabel: labelWorkspace ? task.workspaceName : null,
+          });
         }
         continue;
       }
@@ -898,7 +915,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         for (const task of directory.tasks) {
           push({
             kind: 'xuangene-task', key: keyFor(`xuangene:task:${task.taskId}`), estimateSize: SESSION_ESTIMATE,
-            task, groupId: group.id,
+            task, groupId: group.id, workspaceLabel: labelWorkspace ? task.workspaceName : null,
           });
         }
       }

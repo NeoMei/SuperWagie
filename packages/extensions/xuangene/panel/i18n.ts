@@ -242,6 +242,14 @@ const messages = {
     'zh-CN': '还没有工作流关联到这台机器',
     en: 'No workflow is linked to this machine yet',
   },
+  'tasks.workspaceEmpty': {
+    'zh-CN': '本机在该工作区还没有可接手的工作流',
+    en: 'This machine has no workflow it can take in this workspace yet',
+  },
+  'tasks.workspaceError': {
+    'zh-CN': '这个工作区暂时读不到',
+    en: 'This workspace could not be read right now',
+  },
   'tasks.rolesMore': { 'zh-CN': '还有 {n} 个', en: '{n} more' },
   'tasks.emptyQueue': { 'zh-CN': '没有待办任务', en: 'No tasks waiting' },
   'tasks.openWorkflow': { 'zh-CN': '在平台打开工作流', en: 'Open the workflow on the platform' },

@@ -6755,7 +6755,8 @@ var hostMessageSchema = union([
     type: literal("open-task"),
     payload: object({
       taskId: string2().trim().min(1).max(200),
-      directory: string2().nullable()
+      directory: string2().nullable(),
+      workspaceId: string2().nullish()
     })
   }),
   object({

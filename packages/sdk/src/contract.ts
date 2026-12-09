@@ -760,7 +760,10 @@ type Envelope = {
 export type HostReadyMessage = Envelope & { type: 'ready'; payload: HostReadyContext };
 export type HostDirectoryMessage = Envelope & { type: 'directory'; payload: { directory: string | null } };
 /** Open this task's handoff in a panel that may not be listening yet. */
-type HostOpenTaskMessage = Envelope & { type: 'open-task'; payload: { taskId: string; directory: string | null } };
+type HostOpenTaskMessage = Envelope & {
+  type: 'open-task';
+  payload: { taskId: string; directory: string | null; workspaceId?: string | null };
+};
 export type HostSessionMessage = Envelope & { type: 'session'; payload: { session: SessionSnapshot | null } };
 export type HostConnectionMessage = Envelope & { type: 'connection'; payload: { connection: GuestConnection } };
 export type HostSettingsMessage = Envelope & { type: 'settings'; payload: { settings: GuestSettings } };

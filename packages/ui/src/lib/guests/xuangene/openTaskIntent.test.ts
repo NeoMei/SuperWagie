@@ -11,6 +11,11 @@ describe('openTaskIntent', () => {
     expect(takeOpenTaskIntent()).toBeNull();
   });
 
+  test('the workspace id rides with the intent', () => {
+    setOpenTaskIntent({ taskId: 'tsk_2', directory: null, workspaceId: 'ws_2' });
+    expect(takeOpenTaskIntent()).toEqual({ taskId: 'tsk_2', directory: null, workspaceId: 'ws_2' });
+  });
+
   test('a runtime switch drops an intent parked for the old one', () => {
     setOpenTaskIntent({ taskId: 'tsk_old', directory: '/old/machine' });
     clearOpenTaskIntent();

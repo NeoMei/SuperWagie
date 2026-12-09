@@ -26,7 +26,14 @@ type RawBuckets = {
   completed?: RawTask[];
 };
 
-const envelope = (payload: RawBuckets): string => JSON.stringify({ ok: true, payload });
+type RawWorkspace = RawBuckets & {
+  workspaceId?: string | null;
+  workspaceName?: string | null;
+  workspaceSlug?: string | null;
+  error?: string | null;
+};
+
+const envelope = (payload: RawBuckets & { workspaces?: RawWorkspace[] }): string => JSON.stringify({ ok: true, payload });
 
 const task = (overrides: Partial<RawTask>): RawTask => ({
   taskId: 'tsk_1',
@@ -53,6 +60,21 @@ describe('parseXuangeneTasks', () => {
     expect(section.groups[0].tasks[0].taskId).toBe('p1');
     expect(section.groups[1].directories.flatMap((directory) => directory.tasks.map((entry) => entry.taskId)).sort())
       .toEqual(['c1', 'r1']);
+  });
+
+  test('workspaces aggregate: tasks carry their workspace, identical issue numbers stay apart', () => {
+    const section = parseXuangeneTasks(envelope({
+      workspaces: [
+        { workspaceId: 'ws_1', workspaceName: '崔强的空间', daemon: { status: 'online' }, pending: [task({ taskId: 'p1', issueNumber: 2 })] },
+        { workspaceId: 'ws_2', workspaceName: 'inceribali', daemon: { status: 'offline' }, pending: [task({ taskId: 'p2', issueNumber: 2 })] },
+      ],
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    const pending = section.groups[0].tasks;
+    expect(pending.map((entry) => [entry.taskId, entry.workspaceId, entry.workspaceName])).toEqual([
+      ['p1', 'ws_1', '崔强的空间'],
+      ['p2', 'ws_2', 'inceribali'],
+    ]);
   });
 
   test('a task listed as both waiting and in flight keeps only the running row', () => {
@@ -226,6 +248,16 @@ describe('xuangeneVisibleSection', () => {
     expect(completedTasks(xuangeneVisibleSection(section)).map((entry) => entry.taskId)).toEqual(['other']);
   });
 
+  test('a claimed round in one workspace does not hide another workspace with the same issue', () => {
+    const section = groups(envelope({
+      workspaces: [
+        { workspaceId: 'ws_1', claimed: [task({ taskId: 'a2', issueNumber: 109, attempt: 2, claimedAt: '2026-12-02T02:00:00Z' })] },
+        { workspaceId: 'ws_2', completed: [task({ taskId: 'other', issueNumber: 109, attempt: 1, sessionId: 'ses_2', completedAt: '2026-12-02T01:00:00Z' })] },
+      ],
+    }));
+    expect(completedTasks(xuangeneVisibleSection(section)).map((entry) => entry.taskId)).toEqual(['other']);
+  });
+
   test('one issue in two sessions stays two rows', () => {
     const section = groups(envelope({
       completed: [
@@ -283,6 +315,8 @@ describe('xuangeneTaskMeta', () => {
   const t: I18nContextValue['t'] = (key, params) => (params?.time ? `${key}|${params.time}` : String(key));
   const row = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
     taskId: 'tsk_meta',
+    workspaceId: null,
+    workspaceName: null,
     title: 'Task',
     issueNumber: null,
     sessionId: null,
@@ -324,7 +358,7 @@ describe('arrival diff', () => {
   // The wire helper above builds raw CLI rows; these functions work on the
   // already-parsed row the sidebar renders.
   const arrivalTask = (taskId: string): XgSidebarTask => ({
-    taskId, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null,
+    taskId, workspaceId: null, workspaceName: null, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null,
   });
 
   test('newArrivals returns only ids the caller has not seen', () => {
@@ -472,6 +506,8 @@ describe('withoutDismissedTasks', () => {
 describe('xuangeneDirectoryDeletable', () => {
   const row = (sessionId: string | null): XgSidebarTask => ({
     taskId: `tsk_${sessionId ?? 'none'}`,
+    workspaceId: null,
+    workspaceName: null,
     title: 'Task',
     issueNumber: null,
     sessionId,

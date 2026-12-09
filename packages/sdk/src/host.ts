@@ -129,7 +129,7 @@ export type HostClient = {
   onReady: (listener: (context: HostReadyContext) => void) => () => void;
   onDirectory: (listener: (directory: string | null) => void) => () => void;
   /** A host push asking this frame to open one task's handoff. */
-  onOpenTask: (listener: (intent: { taskId: string; directory: string | null }) => void) => () => void;
+  onOpenTask: (listener: (intent: { taskId: string; directory: string | null; workspaceId?: string | null }) => void) => () => void;
   onSession: (listener: (session: SessionSnapshot | null) => void) => () => void;
   onSessionLifecycle: (listener: (event: SessionLifecycleEvent) => void) => () => void;
   onConnection: (listener: (connection: GuestConnection) => void) => () => void;
@@ -372,7 +372,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
 
   const readyListeners = new Set<(context: HostReadyContext) => void>();
   const directoryListeners = new Set<(directory: string | null) => void>();
-  const openTaskListeners = new Set<(intent: { taskId: string; directory: string | null }) => void>();
+  const openTaskListeners = new Set<(intent: { taskId: string; directory: string | null; workspaceId?: string | null }) => void>();
   const sessionListeners = new Set<(session: SessionSnapshot | null) => void>();
   const lifecycleListeners = new Set<(event: SessionLifecycleEvent) => void>();
   const connectionListeners = new Set<(connection: GuestConnection) => void>();

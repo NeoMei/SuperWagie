@@ -393,6 +393,7 @@ export const hostMessageSchema = z.union([
     payload: z.object({
       taskId: z.string().trim().min(1).max(200),
       directory: z.string().nullable(),
+      workspaceId: z.string().nullish(),
     }),
   }),
   z.object({

@@ -9,6 +9,9 @@ export const XUANGENE_GUEST_ID = 'openchamber-builtin-xuangene';
 
 export type XgSidebarTask = {
   taskId: string;
+  /** The workspace the service listed this task in; null for the old-CLI fallback. */
+  workspaceId: string | null;
+  workspaceName: string | null;
   title: string;
   /** The platform's issue number, as text; a rework round matches on it. */
   issueNumber: string | null;
@@ -156,9 +159,27 @@ type RawTask = z.infer<typeof taskSchema>;
 
 const bucketSchema = z.array(taskSchema).optional();
 
+const workspaceSchema = z.object({
+  workspaceId: z.string().nullish(),
+  workspaceName: z.string().nullish(),
+  workspaceSlug: z.string().nullish(),
+  /** A workspace the service could not read; the row stays with empty buckets. */
+  error: z.string().nullish(),
+  daemon: z.object({ status: z.string().nullish() }).passthrough().optional(),
+  pending: bucketSchema,
+  claimed: bucketSchema,
+  running: bucketSchema,
+  completed: bucketSchema,
+}).passthrough();
+
 const successSchema = z.object({
   ok: z.literal(true),
   payload: z.object({
+    workspaces: z.array(workspaceSchema).optional(),
+    // The old-CLI fallback body carries no identity; listed so both members of
+    // the `workspaces ?? [payload]` union have the same field types.
+    workspaceId: z.string().nullish(),
+    workspaceName: z.string().nullish(),
     daemon: z.object({ status: z.string().nullish() }).passthrough().optional(),
     pending: bucketSchema,
     claimed: bucketSchema,
@@ -169,7 +190,9 @@ const successSchema = z.object({
 
 const failureSchema = z.object({ ok: z.literal(false), code: z.string().optional() }).passthrough();
 
-const text = (value: string | null | undefined): string | null => (value && value.trim() !== '' ? value : null);
+const text = (value: string | null | undefined): string | null => (
+  value !== null && value !== undefined && value.trim() !== '' ? value : null
+);
 
 const timeOf = (value: string | null): number => {
   const at = value ? Date.parse(value) : Number.NaN;
@@ -181,7 +204,12 @@ const newestFirst = (tasks: XgSidebarTask[]): XgSidebarTask[] => [...tasks].sort
   return Number.isFinite(diff) ? diff : 0;
 });
 
-const toTask = (row: RawTask, groupId: XgSidebarGroupId): XgSidebarTask => {
+const toTask = (
+  row: RawTask,
+  groupId: XgSidebarGroupId,
+  workspaceId: string | null,
+  workspaceName: string | null,
+): XgSidebarTask => {
   const issueNumber = row.issueNumber === null || row.issueNumber === undefined ? null : String(row.issueNumber);
   const time = groupId === 'completed'
     ? text(row.completedAt) ?? text(row.createdAt)
@@ -192,6 +220,8 @@ const toTask = (row: RawTask, groupId: XgSidebarGroupId): XgSidebarTask => {
   const title = issueTitle ?? (issueNumber ? `#${issueNumber}` : row.taskId);
   return {
     taskId: row.taskId,
+    workspaceId,
+    workspaceName,
     // Same composition as the panel's taskRowTitle: two rows with one title are
     // indistinguishable, so the issue number leads whenever there is one; a
     // task without a title keeps the number alone.
@@ -206,10 +236,15 @@ const toTask = (row: RawTask, groupId: XgSidebarGroupId): XgSidebarTask => {
   };
 };
 
-const tasksOf = (rows: RawTask[] | undefined, groupId: XgSidebarGroupId): XgSidebarTask[] => (
+const tasksOf = (
+  rows: RawTask[] | undefined,
+  groupId: XgSidebarGroupId,
+  workspaceId: string | null,
+  workspaceName: string | null,
+): XgSidebarTask[] => (
   newestFirst((rows ?? [])
     .filter((row) => row.taskId.trim() !== '')
-    .map((row) => toTask(row, groupId)))
+    .map((row) => toTask(row, groupId, workspaceId, workspaceName)))
 );
 
 /** Directories keep the order of their most recent task. */
@@ -241,20 +276,23 @@ export const xuangeneVisibleSection = (section: XgSidebarSection): XgSidebarSect
   const inFlight = new Set(flatten('running').flatMap((task) => (task.sessionId === null ? [] : [task.sessionId])));
   // A just-claimed round has no session yet, so it cannot match by session.
   // Its previous round is the completed row with the same issue one attempt
-  // earlier — the same pair the resume notice uses.
+  // earlier in the same workspace; issue numbers are not unique across
+  // workspaces, so the workspace is part of the key.
+  const roundKey = (task: XgSidebarTask, attempt: number | null): string => (
+    `${task.workspaceId ?? ''}\u0000${task.issueNumber ?? ''}\u0000${attempt}`
+  );
   const answered = new Set(flatten('running').flatMap((task) => (
     task.sessionId === null && task.issueNumber !== null && task.attempt !== null && task.attempt > 1
-      ? [`${task.issueNumber}\u0000${task.attempt - 1}`]
+      ? [roundKey(task, task.attempt - 1)]
       : []
   )));
-  const roundKey = (task: XgSidebarTask): string => `${task.issueNumber}\u0000${task.attempt}`;
   const kept: XgSidebarTask[] = [];
   // A session already settled: kept once, or hidden because its round is in
   // flight. Either way an older round of the same session stays hidden.
   const settledSessions = new Set<string>();
   for (const task of newestFirst(flatten('completed'))) {
     if (task.sessionId !== null) {
-      if (answered.has(roundKey(task))) {
+      if (answered.has(roundKey(task, task.attempt))) {
         settledSessions.add(task.sessionId);
         continue;
       }
@@ -314,19 +352,32 @@ export const parseXuangeneTasks = (body: string | null): XgParsedTasks | null =>
   const success = successSchema.safeParse(parsed);
   if (!success.success) return null;
   const payload = success.data.payload;
+  // A body without `workspaces` is the old-CLI fallback: one unnamed workspace.
+  const entries = payload.workspaces ?? [payload];
   // A just-claimed task has no session until bind, so it is counted as work
   // in flight but matches nothing by session yet; a stale claim can still
   // carry the session it held before.
-  const claimed = tasksOf(payload.claimed, 'running');
-  const running = newestFirst([...claimed, ...tasksOf(payload.running, 'running')]);
+  const claimed = entries.flatMap((entry) => (
+    tasksOf(entry.claimed, 'running', text(entry.workspaceId), text(entry.workspaceName))
+  ));
+  const running = newestFirst([...claimed, ...entries.flatMap((entry) => (
+    tasksOf(entry.running, 'running', text(entry.workspaceId), text(entry.workspaceName))
+  ))]);
   // The CLI can list the same task in both buckets for a moment; the running
   // copy is the current truth, so the waiting row must not also appear.
   const inFlight = new Set(running.map((task) => task.taskId));
-  const pending = tasksOf(payload.pending, 'pending').filter((task) => !inFlight.has(task.taskId));
-  const completed = tasksOf(payload.completed, 'completed');
+  const pending = entries.flatMap((entry) => (
+    tasksOf(entry.pending, 'pending', text(entry.workspaceId), text(entry.workspaceName))
+  )).filter((task) => !inFlight.has(task.taskId));
+  const completed = entries.flatMap((entry) => (
+    tasksOf(entry.completed, 'completed', text(entry.workspaceId), text(entry.workspaceName))
+  ));
   const total = pending.length + running.length + completed.length;
+  const daemon = entries.find((entry) => entry.daemon?.status === 'online')?.daemon
+    ?? entries[0]?.daemon
+    ?? payload.daemon;
   if (total === 0) {
-    return message(payload.daemon?.status === 'unbound' ? 'unbound' : 'empty');
+    return message(daemon?.status === 'unbound' ? 'unbound' : 'empty');
   }
   return {
     kind: 'groups',

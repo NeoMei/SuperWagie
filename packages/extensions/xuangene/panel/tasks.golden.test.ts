@@ -33,17 +33,19 @@ describe('service envelope', () => {
     expect(detail.truncated).toBe(true);
   });
 
-  test('{ok,payload} 里的 claim：issueId 取到，首轮提示词不为 null', () => {
+  test('{ok,payload} 里的 claim：issueId 取到，首轮提示词带工作区', () => {
     const claim = envelope('task_claim.json');
     const prompt = firstPrompt({
       issueId: typeof claim.issueId === 'string' ? claim.issueId : null,
       issueNumber: typeof claim.issueNumber === 'number' ? String(claim.issueNumber) : null,
       issueTitle: typeof claim.issueTitle === 'string' ? claim.issueTitle : '',
       nodeName: typeof claim.nodeName === 'string' ? claim.nodeName : null,
+      // The claim response has no workspace; the panel supplies it from the row.
+      workspaceId: 'ws_from_row',
     });
     expect(claim.issueId).toBe('e41c7a86-9d02-4b53-8f17-2a6c5e9d3018');
     expect(prompt).not.toBeNull();
-    expect(prompt).toContain('xuangene issue get e41c7a86-9d02-4b53-8f17-2a6c5e9d3018');
+    expect(prompt).toContain('xuangene issue get e41c7a86-9d02-4b53-8f17-2a6c5e9d3018 --workspace-id ws_from_row');
   });
 });
 
@@ -55,6 +57,8 @@ describe('task list', () => {
     expect(taskAvailability(view)).toBe('online');
 
     const base = {
+      workspaceId: null,
+      workspaceName: null,
       nodeName: '人机协同',
       issueId: 'e41c7a86-9d02-4b53-8f17-2a6c5e9d3018',
       projectTitle: '登录页改版',
@@ -206,6 +210,21 @@ describe('task list', () => {
     expect(unbound.daemon.id).toBeNull();
     expect([unbound.pending, unbound.claimed, unbound.running, unbound.completed])
       .toEqual([[], [], [], []]);
+  });
+
+  test('双工作区聚合：两组 roles 各自带身份，待办按工作区可辨识', () => {
+    const view = normalizeTaskList(golden('workspaces.json'));
+    expect(view.workspaces.map((workspace) => workspace.workspaceName)).toEqual(['崔强的空间', 'inceribali']);
+    expect(view.workspaces.map((workspace) => workspace.roles.length)).toEqual([8, 1]);
+    expect(view.pending).toHaveLength(1);
+    expect(view.pending[0]).toMatchObject({
+      taskId: '1bd2286a-ae4d-4e6b-8d76-4e18c9b967d1',
+      issueNumber: '2',
+      workspaceName: 'inceribali',
+    });
+    // Issue numbers repeat across workspaces; the flattened list keeps both.
+    expect(view.roles.map((role) => role.workspaceId)).toEqual(Array(8).fill('27484520-9f5e-4a61-8d0d-1f6d3c8e2a10')
+      .concat('75b0aaab-4c1d-4f2a-9e7b-2d8c6a1f0b22'));
   });
 });
 

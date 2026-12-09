@@ -6,6 +6,7 @@ import {
   groupByDirectory,
   issueRef,
   normalizeTaskList,
+  normalizeWorkspaces,
   pendingWork,
   promptNotDispatched,
   runningRows,
@@ -28,6 +29,8 @@ const DAY = 24 * HOUR;
 
 const item = (overrides: Partial<TaskItem> = {}): TaskItem => ({
   taskId: 'tsk_01',
+  workspaceId: null,
+  workspaceName: null,
   issueId: null,
   issueNumber: null,
   issueTitle: 'Task',
@@ -63,6 +66,7 @@ const buckets = (overrides: Partial<TaskBuckets> = {}): TaskBuckets => ({
   claimed: [],
   running: [],
   completed: [],
+  workspaces: [],
   ...overrides,
 });
 
@@ -240,6 +244,67 @@ describe('平台字段解析', () => {
   });
 });
 
+describe('normalizeWorkspaces', () => {
+  test('多工作区：条目顺序不变，任务与角色各自带上工作区身份', () => {
+    const view = normalizeWorkspaces({
+      workspaces: [
+        {
+          workspaceId: 'ws_1', workspaceName: '崔强的空间', workspaceSlug: 'deimos',
+          daemon: { status: 'online', name: 'LAPTOP' },
+          roles: [{ workflowId: 'wf_1', workflowName: '模块' }],
+          pending: [{ taskId: 'tsk_1', issueNumber: 2 }],
+          claimed: [], running: [], completed: [],
+        },
+        {
+          workspaceId: 'ws_2', workspaceName: 'inceribali', workspaceSlug: 'incri',
+          daemon: { status: 'offline', name: 'LAPTOP' },
+          roles: [{ workflowId: 'wf_2', workflowName: 'incri 流程' }],
+          pending: [], claimed: [], running: [],
+          completed: [{ taskId: 'tsk_2', issueNumber: 2 }],
+        },
+      ],
+    });
+    expect(view.workspaces.map((workspace) => workspace.key)).toEqual(['ws_1', 'ws_2']);
+    expect(view.workspaces.map((workspace) => workspace.workspaceName)).toEqual(['崔强的空间', 'inceribali']);
+    expect(view.pending[0]).toMatchObject({ taskId: 'tsk_1', workspaceId: 'ws_1', workspaceName: '崔强的空间' });
+    expect(view.completed[0]).toMatchObject({ taskId: 'tsk_2', workspaceId: 'ws_2', workspaceName: 'inceribali' });
+    expect(view.roles.map((role) => role.workspaceId)).toEqual(['ws_1', 'ws_2']);
+    // Machine-wide facts: one online entry outranks an earlier offline one.
+    expect(view.daemon.status).toBe('online');
+  });
+
+  test('读失败的工作区保留 error 与空桶，不消失', () => {
+    const view = normalizeWorkspaces({
+      workspaces: [
+        { workspaceId: 'ws_1', workspaceName: 'A', error: 'server', daemon: null },
+        { workspaceId: 'ws_2', workspaceName: 'B', daemon: { status: 'online' }, pending: [{ taskId: 'tsk_b' }] },
+      ],
+    });
+    expect(view.workspaces).toHaveLength(2);
+    expect(view.workspaces[0]).toMatchObject({ key: 'ws_1', error: 'server', roles: [] });
+    expect(view.workspaces[0]?.daemon.status).toBe('unknown');
+    expect(view.pending.map((task) => task.taskId)).toEqual(['tsk_b']);
+  });
+
+  test('没有 workspaces 键时按单个无名工作区容错（旧 CLI 回退形状）', () => {
+    const view = normalizeWorkspaces({ daemon: { status: 'online' }, pending: [{ taskId: 'tsk_1' }] });
+    expect(view.workspaces).toHaveLength(1);
+    expect(view.workspaces[0]).toMatchObject({ key: 'default', workspaceId: null, workspaceName: null });
+    expect(view.pending[0]).toMatchObject({ taskId: 'tsk_1', workspaceId: null });
+  });
+
+  test('daemon 全部非 online 时取第一个，不跨组求 lastSeenAt', () => {
+    const view = normalizeWorkspaces({
+      workspaces: [
+        { workspaceId: 'ws_1', daemon: { status: 'offline', lastSeenAt: '2026-12-01T00:00:00Z' } },
+        { workspaceId: 'ws_2', daemon: { status: 'detached', lastSeenAt: '2026-12-03T00:00:00Z' } },
+      ],
+    });
+    expect(view.daemon.status).toBe('offline');
+    expect(view.daemon.lastSeenAt).toBe('2026-12-01T00:00:00Z');
+  });
+});
+
 describe('groupByDirectory', () => {
   test('按目录分组，组内按时间倒序，组顺序按首次出现', () => {
     const groups = groupByDirectory(
@@ -371,6 +436,11 @@ describe('promptNotDispatched', () => {
 describe('taskShowPath', () => {
   test('对话框读整段：maxChars=0，taskId 编码', () => {
     expect(taskShowPath('abc/def', HANDOFF_MAX_CHARS)).toBe('/task/show?taskId=abc%2Fdef&maxChars=0');
+  });
+
+  test('第二工作区带 workspaceId；空值不拼参数', () => {
+    expect(taskShowPath('tsk_1', 0, 'ws 2')).toBe('/task/show?taskId=tsk_1&maxChars=0&workspaceId=ws%202');
+    expect(taskShowPath('tsk_1', 0, null)).toBe('/task/show?taskId=tsk_1&maxChars=0');
   });
 });
 

@@ -50,6 +50,8 @@ const { XuangeneDirectoryRow, XuangeneHeaderRow, XuangeneTaskRow } = await impor
 
 const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   taskId: 'task-1',
+  workspaceId: null,
+  workspaceName: null,
   title: '修一下登录页',
   issueNumber: null,
   sessionId: 'ses_1',
@@ -181,6 +183,14 @@ describe('XuangeneRows', () => {
     expect(labels).not.toContain('rename');
     expect(labels).not.toContain('archive');
     expect(labels).not.toContain('delete');
+  });
+
+  test('the workspace suffix renders only when the row carries one', async () => {
+    await render(<XuangeneTaskRow task={task()} running={false} clickable workspaceLabel="inceribali" onOpen={() => {}} onOpenPanel={() => {}} />);
+    expect(host.textContent).toContain('inceribali');
+
+    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    expect(host.textContent).not.toContain('inceribali');
   });
 
   test('the menu opens the task folder when a handler is supplied', async () => {

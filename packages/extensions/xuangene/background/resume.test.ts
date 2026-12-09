@@ -168,8 +168,25 @@ describe('createAutoResume', () => {
     expect(run.calls.prompt[0].text).toContain('xuangene issue get iss_1');
     expect(run.calls.start).toEqual([]);
     expect(run.calls.bind).toEqual([{
-      taskId: 'tsk_1', sessionId: 'ses_prev', directory: 'D:\\work\\t5', promptDispatched: true,
+      taskId: 'tsk_1', workspaceId: null, sessionId: 'ses_prev', directory: 'D:\\work\\t5', promptDispatched: true,
     }]);
+  });
+
+  test('返工任务来自第二个工作区时，claim 与 bind 都带上它', async () => {
+    const claimed: Array<[string, string | null]> = [];
+    const run = harness({
+      claim: async (taskId, workspaceId) => { claimed.push([taskId, workspaceId]); return { kind: 'ok', issueId: 'iss_1' }; },
+    });
+    run.setList({
+      workspaces: [{
+        workspaceId: 'ws_2', workspaceName: 'inceribali', daemon: { status: 'online' }, pending: [rawTask()],
+      }],
+    });
+    await run.auto.runOnce();
+    expect(claimed).toEqual([['tsk_1', 'ws_2']]);
+    expect(run.calls.bind[0]?.workspaceId).toBe('ws_2');
+    // The resumed prompt must scope its CLI calls, or `issue get` 404s here.
+    expect(run.calls.prompt[0]?.text).toContain('--workspace-id ws_2');
   });
 
   test('旧会话续不上：同目录新开一个，bind 到新会话', async () => {
@@ -181,7 +198,7 @@ describe('createAutoResume', () => {
     expect(run.calls.start[0].text).toContain('上次打回的原因：标题不对');
     expect(run.calls.start[0].text).toContain('xuangene issue get iss_1');
     expect(run.calls.bind).toEqual([{
-      taskId: 'tsk_1', sessionId: 'ses_new', directory: 'D:\\work\\t5', promptDispatched: true,
+      taskId: 'tsk_1', workspaceId: null, sessionId: 'ses_new', directory: 'D:\\work\\t5', promptDispatched: true,
     }]);
   });
 

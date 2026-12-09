@@ -31,12 +31,13 @@ export type BindInput = {
   sessionId: string;
   directory: string;
   promptDispatched: boolean;
+  workspaceId: string | null;
 };
 
 export type ResumeEffects = {
   /** The `/tasks` payload, or null when the read failed. */
   readTasks: () => Promise<JsonRow | null>;
-  claim: (taskId: string) => Promise<ClaimOutcome>;
+  claim: (taskId: string, workspaceId: string | null) => Promise<ClaimOutcome>;
   /** True only when the task's directory exists and is a directory. */
   directoryUsable: (directory: string) => Promise<boolean>;
   prompt: (sessionId: string, text: string) => Promise<PromptOutcome>;
@@ -76,6 +77,7 @@ const bindResumed = async (
     sessionId,
     directory,
     promptDispatched,
+    workspaceId: task.workspaceId,
   });
   // 409 means another process bound or finished it; a second bind would only
   // repeat the delivery, so re-read once and stop.
@@ -103,6 +105,7 @@ export const createAutoResume = (effects: ResumeEffects): AutoResume => {
       issueNumber: task.issueNumber,
       issueTitle: task.issueTitle,
       nodeName: task.nodeName,
+      workspaceId: task.workspaceId,
     };
     const text = reworkPrompt({ ...identity, attempt: task.attempt, reworkReason: task.reworkReason });
     if (!text) return;
@@ -148,7 +151,7 @@ export const createAutoResume = (effects: ResumeEffects): AutoResume => {
       }
       if (!task) return;
 
-      const claim = await effects.claim(task.taskId);
+      const claim = await effects.claim(task.taskId, task.workspaceId);
       if (claim.kind === 'gone') {
         dropped.add(task.taskId);
         return;

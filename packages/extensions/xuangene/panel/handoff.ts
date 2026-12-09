@@ -111,13 +111,16 @@ export type HandoffPhase = 'loading' | 'shown' | 'claiming' | 'creating' | 'bind
 export type HandoffView = {
   phase: HandoffPhase;
   taskId: string;
+  /** The task's workspace; the show/claim/bind calls must carry it. */
+  workspaceId: string | null;
   detail: HandoffDetail | null;
   error: HandoffError | null;
 };
 
-export const beginHandoff = (taskId: string): HandoffView => ({
+export const beginHandoff = (taskId: string, workspaceId: string | null = null): HandoffView => ({
   phase: 'loading',
   taskId,
+  workspaceId,
   detail: null,
   error: null,
 });
@@ -161,6 +164,7 @@ export const conflictKey = (info: ConflictInfo): MessageKey => {
 export type HandoffEffects = {
   claim: (
     taskId: string,
+    workspaceId: string | null,
   ) => Promise<{ ok: true; issueId: string | null } | { ok: false; conflict: ConflictInfo | null; code: string | null }>;
   /** True only for an existing directory; a failed check is not usable. */
   directoryUsable: (path: string) => Promise<boolean>;
@@ -178,8 +182,9 @@ export type HandoffEffects = {
     directory: string;
     promptDispatched: boolean;
     rebind: boolean;
+    workspaceId: string | null;
   }) => Promise<boolean>;
-  release: (taskId: string) => Promise<boolean>;
+  release: (taskId: string, workspaceId: string | null) => Promise<boolean>;
   saveFailure: (taskId: string, failure: TaskFailure) => Promise<void>;
   clearFailure: (taskId: string) => Promise<void>;
   now: () => number;
@@ -214,10 +219,11 @@ export const taskSessionRequest = (
 };
 
 export const runHandoff = async (
-  input: { taskId: string; detail: HandoffDetail; choice: HandoffChoice },
+  input: { taskId: string; detail: HandoffDetail; choice: HandoffChoice; workspaceId?: string | null },
   effects: HandoffEffects,
 ): Promise<HandoffOutcome> => {
   const { taskId, choice } = input;
+  const workspaceId = input.workspaceId ?? null;
   const directory = choice.directory.trim();
   // Claim has no way back: a directory the engine cannot enter would leave the
   // task claimed with a session nobody can use. Verify before claiming; a check
@@ -227,7 +233,7 @@ export const runHandoff = async (
   // Claim is idempotent for this daemon: re-claiming refreshes the TTL, so
   // every attempt claims again, including retries of a task we already hold.
   effects.onStep?.('claiming');
-  const claimed = await effects.claim(taskId);
+  const claimed = await effects.claim(taskId, workspaceId);
   if (!claimed.ok) {
     return {
       ok: false,
@@ -247,6 +253,8 @@ export const runHandoff = async (
     nodeName: input.detail.task.nodeName,
     attempt: input.detail.task.attempt,
     reworkReason: input.detail.task.reworkReason,
+    // From the caller, not the show response: `/task/show` carries no workspace.
+    workspaceId,
   });
   const started = await effects.create({ taskId, detail: input.detail, directory, model: choice.model, text });
   if (started.sessionId === null) {
@@ -258,7 +266,7 @@ export const runHandoff = async (
     };
     // A create that cannot be released keeps its reason; a released task goes
     // back to pending, where an old reason would be about a different attempt.
-    const released = await effects.release(taskId);
+    const released = await effects.release(taskId, workspaceId);
     if (released) await effects.clearFailure(taskId);
     else await effects.saveFailure(taskId, failure);
     return { ok: false, error: { kind: 'create-failed', failure, released } };
@@ -289,6 +297,7 @@ export const runHandoff = async (
     directory: sessionDirectory,
     promptDispatched: true,
     rebind: false,
+    workspaceId,
   });
   if (!bound) {
     // The server has no session row yet, so it cannot tell the user which
@@ -310,7 +319,7 @@ export const runHandoff = async (
 
 /** Retrying a bind for a session this panel already created. */
 export const retryBind = async (
-  input: { taskId: string; sessionId: string; directory: string; promptDispatched: boolean },
+  input: { taskId: string; sessionId: string; directory: string; promptDispatched: boolean; workspaceId: string | null },
   effects: Pick<HandoffEffects, 'bind' | 'clearFailure'>,
 ): Promise<boolean> => {
   const bound = await effects.bind({ ...input, rebind: true });
@@ -352,6 +361,7 @@ export const retryInNewDirectory = async (
     nodeName: task.nodeName,
     attempt: task.attempt,
     reworkReason: task.reworkReason,
+    workspaceId: task.workspaceId,
   });
   if (!text) return { ok: false, error: { kind: 'submit-failed' } };
 
@@ -386,6 +396,7 @@ export const retryInNewDirectory = async (
     directory: sessionDirectory,
     promptDispatched: true,
     rebind: true,
+    workspaceId: task.workspaceId,
   });
   if (!bound) {
     const failure: TaskFailure = {
@@ -403,7 +414,13 @@ export const retryInNewDirectory = async (
   return { ok: true, sessionId, directory: sessionDirectory };
 };
 
-export type RetryBindInput = { taskId: string; sessionId: string; directory: string; promptDispatched: boolean };
+export type RetryBindInput = {
+  taskId: string;
+  sessionId: string;
+  directory: string;
+  promptDispatched: boolean;
+  workspaceId: string | null;
+};
 
 /**
  * What retry-confirm needs. A failed bind never reached the server, so the task
@@ -411,7 +428,7 @@ export type RetryBindInput = { taskId: string; sessionId: string; directory: str
  * only copy of them.
  */
 export const retryConfirmInput = (
-  task: Pick<TaskItem, 'taskId' | 'directory' | 'promptDispatched'>,
+  task: Pick<TaskItem, 'taskId' | 'workspaceId' | 'directory' | 'promptDispatched'>,
   failure: TaskFailure | undefined,
   sessionId: string | null,
 ): RetryBindInput | null => {
@@ -419,6 +436,7 @@ export const retryConfirmInput = (
   if (!sessionId || !directory) return null;
   return {
     taskId: task.taskId,
+    workspaceId: task.workspaceId,
     sessionId,
     directory,
     // Our own record of the attempt outranks the row, which still says false
@@ -430,9 +448,10 @@ export const retryConfirmInput = (
 /** `bind --session=` puts the task back in pending; that also retires its failure. */
 export const returnToTodo = async (
   taskId: string,
+  workspaceId: string | null,
   effects: Pick<HandoffEffects, 'release' | 'clearFailure'>,
 ): Promise<boolean> => {
-  const released = await effects.release(taskId);
+  const released = await effects.release(taskId, workspaceId);
   if (released) await effects.clearFailure(taskId);
   return released;
 };
