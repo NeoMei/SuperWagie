@@ -234,7 +234,7 @@ describe('useXuangeneSidebarSection', () => {
       const after = probe.seen();
       expect(after).not.toBe(before);
       if (!after || after.kind !== 'groups') throw new Error('expected groups');
-      expect(after.groups[0].tasks[0].taskId).toBe('b');
+      expect(after.groups[0].projects[0].tasks[0].taskId).toBe('b');
     } finally {
       await probe.close();
       feed.stop();

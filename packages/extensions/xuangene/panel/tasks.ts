@@ -54,6 +54,9 @@ export type RoleItem = {
   runtimeId: string | null;
   runtimeName: string | null;
   workflowUrl: string | null;
+  /** The project this workflow belongs to; null when it is unattached. */
+  projectId: string | null;
+  projectTitle: string | null;
 };
 
 export type TaskDaemon = {
@@ -195,6 +198,10 @@ const rolesOf = (
       runtimeId: jsonText(role.runtimeId),
       runtimeName: jsonText(role.runtimeName),
       workflowUrl: jsonText(role.workflowUrl),
+      // The service omits both keys when the workflow is unattached; a blank
+      // string is treated the same way, because the panel does not trust it.
+      projectId: jsonText(role.projectId)?.trim() || null,
+      projectTitle: jsonText(role.projectTitle)?.trim() || null,
     };
   })
   .filter((role): role is RoleItem => role !== null);
@@ -262,6 +269,10 @@ export const taskAvailability = (view: TaskBuckets): TaskAvailability => {
     default: return 'unknown';
   }
 };
+
+/** Whether the queue gained a task since the last read. */
+export const hasNewPending = (previousIds: ReadonlySet<string>, pending: readonly TaskItem[]): boolean =>
+  pending.some((task) => !previousIds.has(task.taskId));
 
 export const taskTitle = (task: TaskItem): string => (
   task.issueTitle || (task.issueNumber ? `#${task.issueNumber}` : task.taskId)

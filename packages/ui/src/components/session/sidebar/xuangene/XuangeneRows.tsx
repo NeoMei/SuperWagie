@@ -59,6 +59,41 @@ const directoryLabel = (directory: string, fallback: string): string => {
   return parts.slice(-2).join('/') || directory;
 };
 
+/** Project rows sit at ps-11; a directory and a task go one step deeper each. */
+const indentClass = (depth: number): string => (depth >= 3 ? 'ps-17' : depth === 2 ? 'ps-14' : 'ps-11');
+
+/**
+ * A project node inside a Xuangene bucket. The sidebar's own hierarchy already
+ * says this is a project, so a named project shows its title alone; only the
+ * two nameless states get a label, and they are muted.
+ */
+export const XuangeneProjectRow: React.FC<{
+  projectId: string | null;
+  projectTitle: string | null;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+}> = ({ projectId, projectTitle, count, collapsed, onToggle }) => {
+  const { t } = useI18n();
+  const unattached = projectId === null;
+  const untitled = projectId !== null && projectTitle === null;
+  const label = unattached
+    ? t('sessions.sidebar.xuangene.noProject')
+    : projectTitle ?? t('sessions.sidebar.xuangene.untitledProject');
+  const weak = unattached || untitled;
+  return <button
+    type="button"
+    onClick={onToggle}
+    aria-expanded={!collapsed}
+    title={label}
+    className="flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-3.5 ps-11 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+  >
+    <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3 w-3 shrink-0 text-muted-foreground" />
+    <span className={cn('min-w-0 truncate text-[12.5px] font-semibold', weak ? 'text-muted-foreground' : 'text-foreground')}>{label}</span>
+    <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{count}</span>
+  </button>;
+};
+
 export const XuangeneDirectoryRow: React.FC<{
   directory: string;
   count: number;
@@ -67,7 +102,9 @@ export const XuangeneDirectoryRow: React.FC<{
   onOpenFolder?: () => void;
   onDelete?: () => void;
   deleteDisabled?: boolean;
-}> = ({ directory, count, collapsed, onToggle, onOpenFolder, onDelete, deleteDisabled }) => {
+  /** 1 with no project layer, 2 under a project row. */
+  depth?: number;
+}> = ({ directory, count, collapsed, onToggle, onOpenFolder, onDelete, deleteDisabled, depth = 1 }) => {
   const { t } = useI18n();
   const label = directoryLabel(directory, t('sessions.sidebar.xuangene.noDirectory'));
   const trigger = <button
@@ -75,7 +112,7 @@ export const XuangeneDirectoryRow: React.FC<{
     onClick={onToggle}
     aria-expanded={!collapsed}
     title={directory || undefined}
-    className="flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-3.5 ps-11 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+    className={cn('flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-3.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50', indentClass(depth))}
   >
     <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3 w-3 shrink-0 text-muted-foreground" />
     <Icon name="folder" className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
@@ -117,7 +154,9 @@ export const XuangeneTaskRow: React.FC<{
   onOpenPanel: () => void;
   /** Set only when the section lists more than one workspace. */
   workspaceLabel?: string | null;
-}> = ({ task, running, completed, clickable, claimable, onClaim, onOpen, onOpenFolder, onDelete, onOpenPanel, workspaceLabel }) => {
+  /** 2 with no project layer, 3 under a project and directory. */
+  depth?: number;
+}> = ({ task, running, completed, clickable, claimable, onClaim, onOpen, onOpenFolder, onDelete, onOpenPanel, workspaceLabel, depth = 2 }) => {
   const { t } = useI18n();
   const groupId = running ? 'running' : completed ? 'completed' : 'pending';
   const meta = xuangeneTaskMeta(task, groupId, t);
@@ -129,7 +168,8 @@ export const XuangeneTaskRow: React.FC<{
     {meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null}
   </>;
   const className = cn(
-    'flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-2.5 ps-14 text-start',
+    'flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-2.5 text-start',
+    indentClass(depth),
     claimable && 'pe-14',
     clickable && 'hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
   );

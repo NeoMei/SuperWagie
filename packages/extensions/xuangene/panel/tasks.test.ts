@@ -4,6 +4,7 @@ import {
   agoFrom,
   directoryCandidates,
   groupByDirectory,
+  hasNewPending,
   issueRef,
   normalizeTaskList,
   normalizeWorkspaces,
@@ -273,6 +274,21 @@ describe('normalizeWorkspaces', () => {
     expect(view.daemon.status).toBe('online');
   });
 
+  test('角色读到项目两键：缺键与空白都归一为 null', () => {
+    const view = normalizeWorkspaces({
+      roles: [
+        { workflowId: 'wf_1', projectId: ' prj_1 ', projectTitle: ' 前端1119 ' },
+        { workflowId: 'wf_2', projectId: '   ', projectTitle: '' },
+        { workflowId: 'wf_3' },
+      ],
+    });
+    expect(view.roles.map((role) => [role.projectId, role.projectTitle])).toEqual([
+      ['prj_1', '前端1119'],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
   test('读失败的工作区保留 error 与空桶，不消失', () => {
     const view = normalizeWorkspaces({
       workspaces: [
@@ -502,6 +518,20 @@ describe('taskAvailability', () => {
     expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'unbound' } }))).toBe('not-bound');
     expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'detached' } }))).toBe('not-found');
     expect(taskAvailability(buckets({ daemon: { id: null, name: null, status: 'unknown' } }))).toBe('unknown');
+  });
+});
+
+describe('hasNewPending', () => {
+  test('空历史 + 有 pending 算新到达', () => {
+    expect(hasNewPending(new Set(), [item({ taskId: 'a' })])).toBe(true);
+  });
+
+  test('同一集合没有新到达', () => {
+    expect(hasNewPending(new Set(['a', 'b']), [item({ taskId: 'a' }), item({ taskId: 'b' })])).toBe(false);
+  });
+
+  test('pending 变少不是新到达', () => {
+    expect(hasNewPending(new Set(['a', 'b']), [item({ taskId: 'a' })])).toBe(false);
   });
 });
 

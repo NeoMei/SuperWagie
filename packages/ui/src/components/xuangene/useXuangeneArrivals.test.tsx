@@ -38,6 +38,8 @@ const task = (taskId: string, overrides: Partial<XgSidebarTask> = {}): XgSidebar
   createdAt: null,
   status: null,
   attempt: null,
+  projectId: null,
+  projectTitle: null,
   ...overrides,
 });
 
@@ -72,8 +74,7 @@ mock.module('@/lib/guests/xuangene/taskFeed', () => ({
       groups: [{
         id: 'pending' as const,
         count: pendingNow.length,
-        tasks: pendingNow.map((id) => task(id)),
-        directories: [],
+        projects: [{ projectId: null, projectTitle: null, tasks: pendingNow.map((id) => task(id)), directories: [] }],
       }],
     },
     pending: pendingNow.length,

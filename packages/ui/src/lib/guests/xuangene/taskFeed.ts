@@ -1,5 +1,5 @@
 import {
-  XUANGENE_GUEST_ID, newArrivals, parseXuangeneTasks, xuangeneStopTargets, xuangeneTickPlan, xuangeneVisibleSection,
+  XUANGENE_GUEST_ID, newArrivals, parseXuangeneTasks, xuangeneGroupTasks, xuangeneStopTargets, xuangeneTickPlan, xuangeneVisibleSection,
   type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
 } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import { opencodeClient } from '@/lib/opencode/client';
@@ -213,9 +213,13 @@ const applyTasks = async (
   runGeneration: number,
 ): Promise<void> => {
   const groups = section.kind === 'groups' ? section.groups : [];
-  const pendingTasks = groups.find((group) => group.id === 'pending')?.tasks ?? [];
-  const runningTasks = groups.find((group) => group.id === 'running')?.directories.flatMap((directory) => directory.tasks) ?? [];
-  const completedTasks = groups.find((group) => group.id === 'completed')?.directories.flatMap((directory) => directory.tasks) ?? [];
+  const tasksOf = (id: 'pending' | 'running' | 'completed'): XgSidebarTask[] => {
+    const group = groups.find((entry) => entry.id === id);
+    return group ? xuangeneGroupTasks(group) : [];
+  };
+  const pendingTasks = tasksOf('pending');
+  const runningTasks = tasksOf('running');
+  const completedTasks = tasksOf('completed');
   noticeResume(runningTasks, completedTasks);
   // A task that moved straight into claimed/running before the next poll is
   // still an arrival; a handoff can also list it in both buckets for a moment.
@@ -249,10 +253,9 @@ const hasOpenSessionTask = (): boolean => {
   // with a missing status must not keep the poll at 5 seconds forever.
   return section.groups
     .filter((group) => group.id === 'pending' || group.id === 'running')
-    .some((group) => (
-      group.id === 'pending' ? group.tasks : group.directories.flatMap((directory) => directory.tasks)
-    ).some((task) => task.sessionId !== null && task.status !== 'stopped'
-      && task.status !== 'failed' && task.status !== 'completed'));
+    .some((group) => xuangeneGroupTasks(group)
+      .some((task) => task.sessionId !== null && task.status !== 'stopped'
+        && task.status !== 'failed' && task.status !== 'completed'));
 };
 
 const nextDelay = (deps: FeedDeps): number => {

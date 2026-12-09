@@ -25,6 +25,7 @@ const disclosureOpen = (row: SessionSidebarRow): boolean | null => {
       return row.forceExpanded ? null : row.expanded;
     case 'xuangene-header':
     case 'xuangene-group':
+    case 'xuangene-project':
     case 'xuangene-directory':
       return !row.collapsed;
     default:

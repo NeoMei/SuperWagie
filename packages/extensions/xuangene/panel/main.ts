@@ -9,12 +9,12 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  directoryCandidates, groupByDirectory, normalizeDirectory, normalizeTaskList, pendingWork, runningRows,
+  directoryCandidates, groupByDirectory, hasNewPending, normalizeDirectory, normalizeTaskList, pendingWork, runningRows,
   shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem, type WorkspaceView,
 } from './tasks.ts';
-import { agoText, platformMeta, workflowRows, type WorkflowRow } from './platform.ts';
+import { agoText, platformMeta, projectAware, projectGroups, workflowRows, type ProjectGroup, type WorkflowRow } from './platform.ts';
 import { previewText } from './preview.ts';
 import {
   attachmentPreview, beginHandoff, canCancel, conflictKey, detailFailed, detailLoaded, failuresToClear,
@@ -100,7 +100,8 @@ button{font:inherit;color:inherit}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
-.rhead{display:flex;align-items:baseline;gap:6px}
+.rhead{display:flex;align-items:center;gap:6px;width:100%;padding:0;border:none;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
+.rchev{flex:none;width:9px;font-size:9px;color:var(--oc-muted)}
 .rhead b{font-size:11.5px;font-weight:600}
 .rhead .n{font-size:10.5px;color:var(--oc-subtle)}
 .whead{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:2px 0;border:none;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
@@ -122,6 +123,15 @@ button{font:inherit;color:inherit}
 .chip{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--oc-muted);background:var(--oc-muted-surface);border-radius:6px;padding:1px 4px}
 .rmore{align-self:flex-start;border:none;background:none;padding:0;font-size:10.5px;color:var(--oc-muted);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 .rmore:hover{color:var(--oc-fg)}
+.pgroups{display:flex;flex-direction:column;gap:6px}
+/* padding and the negative margin must stay equal (7/7): the block's content
+   then lines up with an ungrouped row and the fill reaches into the card. */
+.pblock{display:flex;flex-direction:column;gap:4px;padding:5px 7px;margin:0 -7px;border-radius:7px;background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
+.pblock.acc{box-shadow:inset 2px 0 0 color-mix(in srgb,var(--oc-primary) 46%,transparent)}
+.phead{display:flex;align-items:center;gap:6px;padding:0 0 4px;border-bottom:1px solid color-mix(in srgb,var(--oc-border) 72%,transparent);margin-bottom:1px}
+.phead .pnm{font-size:10.5px;font-weight:600;color:var(--oc-muted);letter-spacing:.03em}
+.phead.muted .pnm{color:var(--oc-muted);font-weight:500}
+.pcnt{margin-left:auto;flex:none;font-size:9.5px;color:var(--oc-subtle);font-variant-numeric:tabular-nums}
 .rempty{font-size:11px;color:var(--oc-muted)}
 .rfoot{font-size:10.5px;color:var(--oc-muted)}
 .mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0/.45)}
@@ -286,6 +296,8 @@ const TASKS_TICK_MS = 5_000;
 let lastTasks = 0;
 /** Last successful `/tasks` body; an unchanged body must not repaint the panel. */
 let lastTasksBody: string | null = null;
+/** Pending ids from the last read; null until the first read records a baseline. */
+let pendingIds: Set<string> | null = null;
 let tasksInflight = false;
 /** Pending rows already checked for a rework round: taskId → directory usable. */
 const pendingDirectories = new Map<string, boolean>();
@@ -367,6 +379,11 @@ const loadTasks = async (): Promise<void> => {
     tasksCode = null;
     const view = normalizeTaskList(taskData(payload));
     taskState.list = view;
+    // A task that was not in the last read is an arrival: fold the workflow
+    // card so the queue stays above the fold. The first read only sets the
+    // baseline (the card already starts collapsed).
+    if (pendingIds !== null && hasNewPending(pendingIds, view.pending)) workflowsOpen = false;
+    pendingIds = new Set(view.pending.map((task) => task.taskId));
     await probePendingDirectories(view.pending);
     hydrateFailures(view);
     // Back in pending means somebody else's now; our old reason is stale.
@@ -954,6 +971,9 @@ type WorkspaceGroupState = { open: boolean; all: boolean };
 // to live outside both. A missing key reads as expanded with a four-row preview,
 // which keeps the map empty until a person actually clicks.
 const workspaceGroups = new Map<string, WorkspaceGroupState>();
+// The card starts folded so the queue is not pushed off the first screen; like
+// the per-workspace state this lives for the panel session only.
+let workflowsOpen = false;
 const groupState = (key: string): WorkspaceGroupState => workspaceGroups.get(key) ?? { open: true, all: false };
 const setGroupState = (key: string, patch: Partial<WorkspaceGroupState>): void => {
   workspaceGroups.set(key, { ...groupState(key), ...patch });
@@ -985,6 +1005,60 @@ const workflowList = (workspaceId: string | null): HTMLElement => {
   return list;
 };
 
+/** A project header is text, not a control: it cannot be collapsed. */
+const projectLabel = (group: ProjectGroup): string => (
+  group.projectId === null
+    ? t('tasks.noProject')
+    : group.projectTitle === null
+      ? t('tasks.untitledProject')
+      : t('tasks.projectGroup', { name: group.projectTitle })
+);
+
+const projectHead = (group: ProjectGroup): HTMLElement => {
+  const head = el('div', group.projectId === null ? 'phead muted' : 'phead');
+  head.append(el('span', 'pnm', projectLabel(group)), el('span', 'pcnt', String(group.rows.length)));
+  return head;
+};
+
+const moreButton = (key: string, n: number): HTMLButtonElement => {
+  const more = el('button', 'rmore', t('tasks.rolesMore', { n }));
+  more.addEventListener('click', () => { setGroupState(key, { all: true }); render(); });
+  return more;
+};
+
+/**
+ * One preview for both branches. Flat rows keep today's four-row preview; two or
+ * more projects cap each group's preview instead, and the workspace-level "N
+ * more" counts every row the preview left out, whole groups included, so
+ * expanding always yields preview + N.
+ */
+const renderRows = (container: HTMLElement, rows: WorkflowRow[], key: string): void => {
+  const all = groupState(key).all;
+  const groups = projectAware(rows) ? projectGroups(rows) : [];
+  if (groups.length < 2) {
+    const shown = all ? rows : rows.slice(0, WORKSPACE_PREVIEW);
+    for (const row of shown) container.append(workflowRowNode(row));
+    if (shown.length < rows.length) container.append(moreButton(key, rows.length - shown.length));
+    return;
+  }
+  const perGroup = groups.length <= 3 ? 2 : 1;
+  const visible = all ? groups : groups.slice(0, 6);
+  const wrap = el('div', 'pgroups');
+  let rendered = 0;
+  for (const group of visible) {
+    const inner = all ? group.rows : group.rows.slice(0, perGroup);
+    const block = el('div', group.projectId === null ? 'pblock' : 'pblock acc');
+    block.setAttribute('role', 'group');
+    block.setAttribute('aria-label', projectLabel(group));
+    block.append(projectHead(group));
+    for (const row of inner) block.append(workflowRowNode(row));
+    wrap.append(block);
+    rendered += inner.length;
+  }
+  container.append(wrap);
+  if (rendered < rows.length) container.append(moreButton(key, rows.length - rendered));
+};
+
 /** Who this machine is in the platform, independent of what is queued. */
 const workflowsCard = (view: TaskBuckets, now: number): HTMLElement => {
   const card = el('div', 'card');
@@ -997,49 +1071,50 @@ const workflowsCard = (view: TaskBuckets, now: number): HTMLElement => {
   }
   const rowCounts = groups.map((workspace) => workflowRows(workspace.roles).length);
   const total = rowCounts.reduce((sum, count) => sum + count, 0);
-  const head = el('div', 'rhead');
-  head.append(el('b', '', t('tasks.roles')), el('span', 'n', String(total)));
+  const head = el('button', 'rhead');
+  head.type = 'button';
+  head.setAttribute('aria-expanded', String(workflowsOpen));
+  head.append(
+    el('span', 'rchev', workflowsOpen ? '▾' : '▸'),
+    el('b', '', t('tasks.roles')),
+    el('span', 'n', String(total)),
+  );
+  head.addEventListener('click', () => { workflowsOpen = !workflowsOpen; render(); });
   card.append(head);
 
-  if (groups.length > 1) {
-    groups.forEach((workspace, index) => {
-      const rows = workflowRows(workspace.roles);
-      if (index > 0) card.append(el('div', 'wsep'));
-      card.append(workspaceHead(workspace, rows.length));
-      const state = groupState(workspace.key);
-      // The list always exists: `aria-controls` must point at a real element
-      // even while the group is collapsed.
-      const list = workflowList(workspace.workspaceId);
-      list.hidden = !state.open;
-      if (workspace.error) {
-        list.append(el('div', 'rempty', t('tasks.workspaceError')));
-      } else if (rows.length === 0) {
-        list.append(el('div', 'rempty', t('tasks.workspaceEmpty')));
-      } else {
-        for (const row of state.all ? rows : rows.slice(0, WORKSPACE_PREVIEW)) list.append(workflowRowNode(row));
-        if (!state.all && rows.length > WORKSPACE_PREVIEW) {
-          const more = el('button', 'rmore', t('tasks.rolesMore', { n: rows.length - WORKSPACE_PREVIEW }));
-          more.addEventListener('click', () => { setGroupState(workspace.key, { all: true }); render(); });
-          list.append(more);
+  // The body exists only while open: a collapsed card must not point
+  // `aria-controls` at a node that is not there.
+  if (workflowsOpen) {
+    if (groups.length > 1) {
+      groups.forEach((workspace, index) => {
+        const rows = workflowRows(workspace.roles);
+        if (index > 0) card.append(el('div', 'wsep'));
+        card.append(workspaceHead(workspace, rows.length));
+        const state = groupState(workspace.key);
+        // The list always exists: `aria-controls` must point at a real element
+        // even while the group is collapsed.
+        const list = workflowList(workspace.workspaceId);
+        list.hidden = !state.open;
+        if (workspace.error) {
+          list.append(el('div', 'rempty', t('tasks.workspaceError')));
+        } else if (rows.length === 0) {
+          list.append(el('div', 'rempty', t('tasks.workspaceEmpty')));
+        } else {
+          renderRows(list, rows, workspace.key);
         }
-      }
-      card.append(list);
-    });
-  } else {
-    const workspace = groups[0];
-    const rows = workspace ? workflowRows(workspace.roles) : [];
-    if (workspace?.error) {
-      card.append(el('div', 'rempty', t('tasks.workspaceError')));
-    } else if (rows.length === 0) {
-      card.append(el('div', 'rempty', t('tasks.rolesEmpty')));
+        card.append(list);
+      });
     } else {
-      const key = workspace?.key ?? 'default';
-      const all = groupState(key).all;
-      for (const row of all ? rows : rows.slice(0, WORKSPACE_PREVIEW)) card.append(workflowRowNode(row));
-      if (!all && rows.length > WORKSPACE_PREVIEW) {
-        const more = el('button', 'rmore', t('tasks.rolesMore', { n: rows.length - WORKSPACE_PREVIEW }));
-        more.addEventListener('click', () => { setGroupState(key, { all: true }); render(); });
-        card.append(more);
+      const workspace = groups[0];
+      const rows = workspace ? workflowRows(workspace.roles) : [];
+      if (workspace?.error) {
+        card.append(el('div', 'rempty', t('tasks.workspaceError')));
+      } else if (rows.length === 0) {
+        card.append(el('div', 'rempty', t('tasks.rolesEmpty')));
+      } else {
+        // The card itself, not a .wlist: a list indent would cost 15px of row
+        // width that the ungrouped single-workspace view does not pay.
+        renderRows(card, rows, workspace?.key ?? 'default');
       }
     }
   }

@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { platformMeta, workflowEntry, workflowRows } from './platform.ts';
+import { platformMeta, projectAware, projectGroups, workflowEntry, workflowRows } from './platform.ts';
 import type { RoleItem } from './tasks.ts';
 
 const role = (overrides: Partial<RoleItem> = {}): RoleItem => ({
+  workspaceId: null,
+  workspaceName: null,
   workflowId: 'wf_1',
   workflowName: '人机协同测试1202',
   nodeId: 'n_1',
@@ -11,6 +13,8 @@ const role = (overrides: Partial<RoleItem> = {}): RoleItem => ({
   runtimeId: 'r_1',
   runtimeName: null,
   workflowUrl: 'https://kf.example/1',
+  projectId: null,
+  projectTitle: null,
   ...overrides,
 });
 
@@ -100,5 +104,59 @@ describe('workflowRows', () => {
   test('无 URL 有 id 时该行动作是复制', () => {
     const rows = workflowRows([role({ workflowUrl: null })]);
     expect(rows[0]?.entry).toEqual({ kind: 'copy', id: 'wf_1' });
+  });
+
+  test('合并同一工作流时首个非空 projectId 胜出，标题跟着那个 role 走', () => {
+    const rows = workflowRows([
+      role({ projectId: null, projectTitle: null }),
+      role({ nodeId: 'n_2', nodeName: '前端', projectId: 'prj_1', projectTitle: '前端1119' }),
+      role({ nodeId: 'n_3', nodeName: '发布', projectId: 'prj_2', projectTitle: '另一个' }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.projectId).toBe('prj_1');
+    expect(rows[0]?.projectTitle).toBe('前端1119');
+  });
+});
+
+describe('projectAware', () => {
+  test('全缺 projectId 时返回 false，旧后端因此保持平铺', () => {
+    const rows = workflowRows([role(), role({ workflowId: 'wf_2', nodeId: 'n_2' })]);
+    expect(projectAware(rows)).toBe(false);
+  });
+
+  test('任一行有 projectId 就返回 true', () => {
+    const rows = workflowRows([role(), role({ workflowId: 'wf_2', nodeId: 'n_2', projectId: 'prj_1', projectTitle: '前端1119' })]);
+    expect(projectAware(rows)).toBe(true);
+  });
+
+  test('空 rows 返回 false', () => {
+    expect(projectAware([])).toBe(false);
+  });
+});
+
+describe('projectGroups', () => {
+  test('按首次出现顺序分组，未关联固定最后', () => {
+    const rows = workflowRows([
+      role({ workflowId: 'wf_none', nodeId: 'n_none' }),
+      role({ workflowId: 'wf_1', projectId: 'prj_1', projectTitle: '前端1119' }),
+      role({ workflowId: 'wf_2', projectId: 'prj_2', projectTitle: '历史故事项目' }),
+      role({ workflowId: 'wf_3', projectId: 'prj_1', projectTitle: '前端1119' }),
+    ]);
+    const groups = projectGroups(rows);
+    expect(groups.map((group) => group.projectId)).toEqual(['prj_1', 'prj_2', null]);
+    expect(groups.map((group) => group.rows.length)).toEqual([2, 1, 1]);
+    expect(groups[2]?.projectTitle).toBeNull();
+  });
+
+  test('同名不同 projectId 不并组', () => {
+    const rows = workflowRows([
+      role({ workflowId: 'wf_1', projectId: 'prj_1', projectTitle: '同名' }),
+      role({ workflowId: 'wf_2', nodeId: 'n_2', projectId: 'prj_2', projectTitle: '同名' }),
+    ]);
+    expect(projectGroups(rows).map((group) => group.projectId)).toEqual(['prj_1', 'prj_2']);
+  });
+
+  test('空 rows 不产组', () => {
+    expect(projectGroups([])).toEqual([]);
   });
 });
