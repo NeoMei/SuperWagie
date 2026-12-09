@@ -42,8 +42,6 @@ html,body{margin:0;height:100%;background:var(--oc-bg);color:var(--oc-fg);font-f
 body{overflow-wrap:anywhere}
 button{font:inherit;color:inherit}
 .panel{display:flex;flex-direction:column;gap:9px;padding:16px;height:100%;overflow:auto}
-.head{display:flex;align-items:center;gap:7px;padding-bottom:9px;margin-bottom:1px;border-bottom:1px solid var(--oc-border)}
-.head h2{margin:0;font-size:14px;font-weight:600}
 .card{display:flex;flex-direction:column;gap:5px;padding:12px 13px;border:1px solid var(--oc-border);border-radius:9px;background:var(--oc-elevated)}
 .row{display:flex;align-items:center;gap:7px;min-width:0}
 .row.wrap{flex-wrap:wrap}
@@ -147,8 +145,6 @@ button{font:inherit;color:inherit}
 .end{justify-content:flex-end;gap:6px}
 @media (max-width:429px){
   .panel{padding:11px;gap:8px}
-  .head{padding-bottom:8px}
-  .head h2{font-size:13px}
   .card{padding:10px 11px}
   .st{font-size:13px}
   .meta{display:none}
@@ -177,19 +173,6 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   if (className) node.className = className;
   if (text) node.textContent = text;
   return node;
-};
-
-const icon = (): SVGSVGElement => {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '14');
-  svg.setAttribute('height', '14');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', 'M12 2.6l2.2 6.4 6.4 2.2-6.4 2.2L12 19.8l-2.2-6.4L3.4 11.2l6.4-2.2z');
-  path.style.fill = 'var(--oc-primary)';
-  svg.append(path);
-  return svg;
 };
 
 const button = (label: string, className: string, onClick: () => void): HTMLButtonElement => {
@@ -251,6 +234,7 @@ let acting = false;
 let confirmingStop = false;
 let confirmTimer = 0;
 let pollTimer = 0;
+let tasksTimer = 0;
 let inflight = false;
 let firstConnected = false;
 let pollingJobId: string | null = null;
@@ -285,7 +269,12 @@ let modelOptions: GuestModelOption[] | null = null;
 let submitting = false;
 // Every task read spawns the CLI, so the fast poll must not drive one per tick.
 const TASKS_TTL_MS = 5_000;
+// `/tasks` cannot ride the status poll: at 30s idle it would show an arrival a
+// half-minute late. This timer is independent and screened while a dialog is up.
+const TASKS_TICK_MS = 5_000;
 let lastTasks = 0;
+/** Last successful `/tasks` body; an unchanged body must not repaint the panel. */
+let lastTasksBody: string | null = null;
 let tasksInflight = false;
 /** Pending rows already checked for a rework round: taskId → directory usable. */
 const pendingDirectories = new Map<string, boolean>();
@@ -337,18 +326,33 @@ const hydrateFailures = (view: TaskBuckets): void => {
   }
 };
 
+/** A dialog or a hidden tab owns the screen: no poll, no repaint underneath it. */
+const screenOwned = (): boolean => (
+  document.visibilityState === 'hidden' || handoff !== null || retryTarget !== null || reloginConfirm || wizardOpen
+);
+
 const loadTasks = async (): Promise<void> => {
-  if (tasksInflight) return;
+  // A dialog must never repaint under itself: its inputs would lose focus.
+  if (tasksInflight || screenOwned()) return;
   tasksInflight = true;
   lastTasks = Date.now();
+  // Failures always repaint; a successful body that has not changed does not.
+  let changed = true;
   try {
     const payload = await requestJson('GET', '/tasks');
     // The service answers 200 even for a failed CLI run; `ok: false` is the
     // discriminant. Never turn this into a status-code check.
     if (payload.ok === false) {
-      tasksCode = jsonText(payload.code) ?? 'task-list-failed';
+      const code = jsonText(payload.code) ?? 'task-list-failed';
+      // The same code in a row has nothing new to draw.
+      changed = code !== tasksCode;
+      tasksCode = code;
       return;
     }
+    const body = JSON.stringify(payload);
+    // A recovered read repaints too: the error line has to go away.
+    changed = body !== lastTasksBody || tasksCode !== null;
+    lastTasksBody = body;
     tasksCode = null;
     const view = normalizeTaskList(taskData(payload));
     taskState.list = view;
@@ -360,7 +364,7 @@ const loadTasks = async (): Promise<void> => {
     tasksCode = 'service-unavailable';
   } finally {
     tasksInflight = false;
-    render();
+    if (changed && !screenOwned()) render();
   }
 };
 
@@ -391,10 +395,22 @@ const refreshWithTasks = (): void => {
   void refresh();
 };
 
+const scheduleTasks = (): void => {
+  clearTimeout(tasksTimer);
+  if (screenOwned() || !status?.binary) return;
+  tasksTimer = window.setTimeout(() => {
+    // The dialog may have opened during the wait; never read under it.
+    if (Date.now() - lastTasks >= TASKS_TTL_MS) void loadTasks().finally(scheduleTasks);
+    else scheduleTasks();
+  }, TASKS_TICK_MS);
+};
+
 const schedule = (): void => {
   clearTimeout(pollTimer);
+  // Cleared on every pass so a re-arm never stacks a second timer.
+  scheduleTasks();
   // A dialog owns the interaction; polling under it would rebuild the input.
-  if (document.visibilityState === 'hidden' || handoff !== null || retryTarget !== null || reloginConfirm || wizardOpen) return;
+  if (screenOwned()) return;
   const fast = acting || job !== null || status?.running.state === 'starting' || status?.probing === true;
   pollTimer = window.setTimeout(() => { void refresh(); }, fast ? FAST_MS : POLL_MS);
 };
@@ -1880,10 +1896,6 @@ const render = (): void => {
   root.replaceChildren();
   const panel = el('div', 'panel');
 
-  const head = el('div', 'head');
-  head.append(icon(), el('h2', '', t('title')));
-  panel.append(head);
-
   if (loading || starting) {
     panel.append(coldStartCard());
   } else if (status) {
@@ -1938,12 +1950,13 @@ host.onReady((context: HostReadyContext) => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     clearTimeout(pollTimer);
+    clearTimeout(tasksTimer);
     // A hidden panel must not keep polling the job either.
     clearTimeout(jobTimer);
     jobTimer = 0;
     return;
   }
-  if (handoff === null && retryTarget === null && !reloginConfirm && !wizardOpen) {
+  if (!screenOwned()) {
     void refresh();
   }
   // The job may have finished while hidden, and refresh alone would leave a
@@ -1971,6 +1984,7 @@ document.addEventListener('click', (event) => {
 
 window.addEventListener('pagehide', () => {
   clearTimeout(pollTimer);
+  clearTimeout(tasksTimer);
   clearTimeout(confirmTimer);
   clearTimeout(jobTimer);
   host.dispose();
