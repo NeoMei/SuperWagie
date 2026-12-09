@@ -1644,19 +1644,108 @@ export function createKnowledgeLibraryRuntime({
     return next;
   });
 
+  const parseWikiSourceRef = (raw) => {
+    const text = String(raw ?? '').trim();
+    if (!text) return null;
+    const pipeIndex = text.indexOf('|');
+    if (pipeIndex < 0) return { knowledgeId: text, title: '' };
+    const knowledgeId = text.slice(0, pipeIndex).trim();
+    const title = text.slice(pipeIndex + 1).trim();
+    if (!knowledgeId) return null;
+    return { knowledgeId, title };
+  };
+
+  const buildLocalWikiSourceIndex = async () => {
+    const documents = Object.values(await store.readDocuments());
+    return new Map(
+      documents
+        .filter((document) => document?.knowledgeId && document.absPath && !isManaged(document) && !document.managedBilling && document.state !== 'missing' && document.state !== 'deleting')
+        .map((document) => [document.knowledgeId, {
+          documentId: document.id,
+          path: document.absPath,
+          relPath: document.relPath,
+          title: String(document.title || '').trim() || path.basename(document.relPath || document.absPath),
+        }]),
+    );
+  };
+
+  const resolveWikiSources = async (sourceRefs, localSources, { hydrateMissingTitles = false } = {}) => {
+    if (!Array.isArray(sourceRefs) || sourceRefs.length === 0) return [];
+    const entries = [];
+    const byId = new Map();
+    for (const raw of sourceRefs) {
+      const parsed = parseWikiSourceRef(raw);
+      if (!parsed) continue;
+      const existing = byId.get(parsed.knowledgeId);
+      if (existing) {
+        if (!existing.rawTitle && parsed.title) existing.rawTitle = parsed.title;
+        continue;
+      }
+      const entry = { knowledgeId: parsed.knowledgeId, rawTitle: parsed.title };
+      byId.set(parsed.knowledgeId, entry);
+      entries.push(entry);
+    }
+
+    const hydratedTitles = new Map();
+    if (hydrateMissingTitles && typeof client?.getKnowledge === 'function') {
+      const missingIds = entries
+        .filter((entry) => !entry.rawTitle && !localSources.has(entry.knowledgeId))
+        .slice(0, 20)
+        .map((entry) => entry.knowledgeId);
+      await Promise.all(missingIds.map(async (id) => {
+        try {
+          const detail = await client.getKnowledge(id);
+          const title = String(detail?.title || detail?.file_name || detail?.fileName || '').trim();
+          if (title) hydratedTitles.set(id, title);
+        } catch {
+          // Keep truncated-ID fallback when the source document was deleted or is inaccessible.
+        }
+      }));
+    }
+
+    return entries.map(({ knowledgeId, rawTitle }) => {
+      const local = localSources.get(knowledgeId) ?? null;
+      const fallbackId = knowledgeId.length > 20 ? `${knowledgeId.slice(0, 8)}...` : knowledgeId;
+      const title = local?.title || rawTitle || hydratedTitles.get(knowledgeId) || fallbackId;
+      return {
+        knowledgeId,
+        title,
+        source: local
+          ? { documentId: local.documentId, path: local.path, relPath: local.relPath }
+          : null,
+      };
+    });
+  };
+
+  const resolveWikiInLinks = (inLinks, inLinkTitles) => {
+    if (!Array.isArray(inLinks) || inLinks.length === 0) return [];
+    const titles = inLinkTitles && typeof inLinkTitles === 'object' ? inLinkTitles : {};
+    const seen = new Set();
+    const resolved = [];
+    for (const raw of inLinks) {
+      const slug = String(raw ?? '').trim();
+      if (!slug || seen.has(slug)) continue;
+      seen.add(slug);
+      const title = String(titles[slug] ?? '').trim() || slug;
+      resolved.push({ slug, title });
+    }
+    return resolved;
+  };
+
   const listWikiPages = async ({ page = 1, pageSize = 200 } = {}) => {
     if (managedLane) throw new ProvisionError('knowledge_work_plan_unsupported', 'Managed TXT indexes do not provide Wiki or gallery content');
     if (!enabled || !client) return { error: 'backend_unavailable' };
     try {
       const payload = await client.wikiPages({ knowledgeBaseId: knowledgeBaseId(), page, pageSize });
       const rows = Array.isArray(payload?.pages) ? payload.pages : [];
+      const localSources = await buildLocalWikiSourceIndex();
       if (wikiState && wikiState.enabled !== true) {
         wikiState = { ...wikiState, supported: true, enabled: true };
       }
       return {
         enabled: true,
         total: Number(payload?.total ?? rows.length),
-        pages: rows.map((row) => ({
+        pages: await Promise.all(rows.map(async (row) => ({
           slug: String(row?.slug ?? ''),
           title: String(row?.title ?? row?.slug ?? ''),
           pageType: String(row?.page_type ?? ''),
@@ -1665,8 +1754,10 @@ export function createKnowledgeLibraryRuntime({
           content: String(row?.content ?? ''),
           folderId: String(row?.folder_id ?? ''),
           categoryPath: Array.isArray(row?.category_path) ? row.category_path.map(String) : [],
+          sources: await resolveWikiSources(row?.source_refs, localSources),
+          inLinks: resolveWikiInLinks(row?.in_links, row?.in_link_titles),
           updatedAt: String(row?.updated_at ?? ''),
-        })),
+        }))),
       };
     } catch (error) {
       // A disabled wiki answers 400; that is an empty state, not a failure.
@@ -1708,14 +1799,21 @@ export function createKnowledgeLibraryRuntime({
     if (!enabled || !client) return { error: 'backend_unavailable' };
     if (!slug) return { error: 'not_found' };
     try {
-      const payload = await client.wikiPage({ knowledgeBaseId: knowledgeBaseId(), slug });
+      const [payload, localSources] = await Promise.all([
+        client.wikiPage({ knowledgeBaseId: knowledgeBaseId(), slug }),
+        buildLocalWikiSourceIndex(),
+      ]);
       return {
         slug: String(payload?.slug ?? slug),
         title: String(payload?.title ?? slug),
         pageType: String(payload?.page_type ?? ''),
+        status: String(payload?.status ?? ''),
+        folderId: String(payload?.folder_id ?? ''),
         categoryPath: Array.isArray(payload?.category_path) ? payload.category_path.map(String) : [],
         summary: String(payload?.summary ?? ''),
         content: String(payload?.content ?? ''),
+        sources: await resolveWikiSources(payload?.source_refs, localSources, { hydrateMissingTitles: true }),
+        inLinks: resolveWikiInLinks(payload?.in_links, payload?.in_link_titles),
         updatedAt: String(payload?.updated_at ?? ''),
       };
     } catch (error) {

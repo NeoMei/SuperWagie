@@ -117,6 +117,9 @@ export const knowledgeLibraryPanelI18n = {
     'knowledgeLibrary.panel.wiki.back': 'Back to pages',
     'knowledgeLibrary.panel.wiki.search': 'Search wiki pages',
     'knowledgeLibrary.panel.wiki.all': 'All pages',
+    'knowledgeLibrary.panel.wiki.sources': 'Sources',
+    'knowledgeLibrary.panel.wiki.sourceUnavailable': 'Original file unavailable',
+    'knowledgeLibrary.panel.wiki.linkedFrom': 'Linked from',
   },
   'zh-CN': {
     'knowledgeLibrary.panel.stats': "{libraries} 个目录 · 可索引 {indexable} · 跳过 {skipped} · 失败 {failed}",
@@ -235,5 +238,8 @@ export const knowledgeLibraryPanelI18n = {
     'knowledgeLibrary.panel.wiki.back': '返回页面列表',
     'knowledgeLibrary.panel.wiki.search': '搜索 Wiki 页面',
     'knowledgeLibrary.panel.wiki.all': '全部页面',
+    'knowledgeLibrary.panel.wiki.sources': '参考原文',
+    'knowledgeLibrary.panel.wiki.sourceUnavailable': '原文文件不可用',
+    'knowledgeLibrary.panel.wiki.linkedFrom': '反向链接',
   },
 };
