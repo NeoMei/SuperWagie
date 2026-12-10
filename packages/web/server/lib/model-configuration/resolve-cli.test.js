@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { editConfiguredImageFromDisk, generateConfiguredImageFromDisk, resolveModelBindingFromDisk, submitConfiguredVideoFromDisk, synthesizeConfiguredSpeechFromDisk } from './resolve-cli.js';
+import { editConfiguredImageFromDisk, generateConfiguredImageFromDisk, listUniHubModelsFromDisk, resolveModelBindingFromDisk, submitConfiguredVideoFromDisk, synthesizeConfiguredSpeechFromDisk } from './resolve-cli.js';
+import { createModelBootstrapStore } from './bootstrap-store.js';
 
 const cleanups = [];
 const fixture = async () => {
@@ -123,5 +124,62 @@ describe('bundled model resolver credential source', () => {
       await expect(resolveModelBindingFromDisk('image-generation', { environment: { ...environment, SUPERWAGIE_MODEL_OPENCODE_URL: value } })).rejects.toMatchObject({ code: 'model_configuration_credential_unavailable' });
     }
     expect(requests).toHaveLength(0);
+  });
+
+  it('hides third-party connections in UniHub device-account mode and resolves only platform connections', async () => {
+    const { environment } = await fixture();
+    expect(await resolveModelBindingFromDisk('image-generation', {
+      environment: { ...environment, OPENCHAMBER_UNIHUB_MODE: 'device' },
+    })).toBeNull();
+  });
+
+  it('lists active UniHub models without secrets and resolves superwagie chat bindings for skills', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'model-cli-unihub-summary-'));
+    cleanups.push(() => fs.rm(dataDir, { recursive: true, force: true }));
+    const store = createModelBootstrapStore({ dataDir });
+    const secret = await store.putSecret('uh_live_superwagie_skill_secret_1234');
+    await fs.writeFile(path.join(dataDir, 'settings.json'), JSON.stringify({ defaultModel: 'superwagie/qwen3.7-plus' }));
+    await fs.writeFile(path.join(dataDir, 'model-configuration.json'), JSON.stringify({
+      version: 1,
+      revision: 3,
+      connections: [{
+        id: 'superwagie',
+        name: 'SuperWagie',
+        providerId: 'superwagie',
+        protocol: 'openai-compatible',
+        baseUrl: 'https://llmrouter.quukk.com/v1',
+        credentialSource: { type: 'model-bootstrap', providerId: 'superwagie', ref: secret.ref },
+      }],
+      bindings: [{
+        purpose: 'image-generation',
+        connectionId: 'superwagie',
+        model: 'doubao-seedream-5-5-261028',
+        parameters: {},
+        verification: { status: 'verified' },
+      }],
+    }));
+
+    const environment = { OPENCHAMBER_DATA_DIR: dataDir, OPENCHAMBER_UNIHUB_MODE: 'device' };
+    const summary = await listUniHubModelsFromDisk({ dataDir, environment });
+    expect(summary).toEqual({
+      unified: true,
+      providerId: 'superwagie',
+      baseUrl: 'https://llmrouter.quukk.com/v1',
+      bindings: {
+        chat: { model: 'qwen3.7-plus', protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1' },
+        'image-generation': { model: 'doubao-seedream-5-5-261028', protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1' },
+      },
+    });
+    expect(JSON.stringify(summary)).not.toContain('uh_live_');
+
+    const chatBinding = await resolveModelBindingFromDisk('chat', { dataDir, environment, supportedProtocols: ['openai-compatible'] });
+    expect(chatBinding).toMatchObject({
+      purpose: 'chat',
+      providerId: 'superwagie',
+      protocol: 'openai-compatible',
+      baseUrl: 'https://llmrouter.quukk.com/v1',
+      model: 'qwen3.7-plus',
+      apiKey: 'uh_live_superwagie_skill_secret_1234',
+    });
   });
 });

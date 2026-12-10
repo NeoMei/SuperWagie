@@ -154,6 +154,22 @@ describe('embedded knowledge client', () => {
     await client.wikiFolders({ knowledgeBaseId: 'kb1', parentId: 'folder-1' });
     expect(seen.at(-1).url).toBe('/api/v1/knowledgebase/kb1/wiki/folders?parent_id=folder-1');
   });
+
+  it('forwards folder_id, folder_recursive and query when listing wiki pages', async () => {
+    seen = [];
+    const client = createEmbeddedKnowledgeClient({ baseUrl, apiKey: 'k' });
+    await client.wikiPages({
+      knowledgeBaseId: 'kb1',
+      page: 2,
+      pageSize: 200,
+      folderId: 'f-ai',
+      folderRecursive: true,
+      query: 'agent',
+    });
+    expect(seen.at(-1).url).toBe(
+      '/api/v1/knowledgebase/kb1/wiki/pages?page=2&page_size=200&folder_id=f-ai&folder_recursive=true&query=agent',
+    );
+  });
 });
 
 it('preserves the exact signed body bytes on real loopback HTTP', async () => {

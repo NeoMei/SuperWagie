@@ -622,6 +622,60 @@ class GeminiVisionCliTests(StandaloneVisionTestCase):
         self.assertIn("invalid JSON", stderr.getvalue())
         self.assertNotIn("Traceback", stderr.getvalue())
 
+    def test_uses_openai_compatible_unihub_vision_binding_without_gemini_key(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            image_path = Path(temp_dir) / "slide.png"
+            make_image(image_path)
+            captured = {}
+            response = FakeResponse({
+                "choices": [{"message": {"content": "Clear slide layout"}}]
+            })
+
+            def fake_open(req, timeout):
+                captured["url"] = req.full_url
+                captured["auth"] = req.get_header("Authorization")
+                captured["body"] = json.loads(req.data.decode("utf-8"))
+                return response
+
+            binding = {
+                "protocol": "openai-compatible",
+                "providerId": "superwagie",
+                "baseUrl": "https://llmrouter.quukk.com/v1",
+                "model": "qwen3-vl-plus",
+                "apiKey": "uh_live_vision_key",
+            }
+            with mock.patch.object(
+                vision_check_gemini, "load_model_binding", return_value=binding
+            ), mock.patch.object(
+                vision_check_gemini, "open_provider_request", side_effect=fake_open
+            ), mock.patch.object(
+                vision_check_gemini, "_load_api_key"
+            ) as load_gemini_key:
+                result = vision_check_gemini.check(str(image_path), "Inspect slide", retries=0)
+
+        self.assertEqual(result, "Clear slide layout")
+        self.assertEqual(captured["url"], "https://llmrouter.quukk.com/v1/chat/completions")
+        self.assertEqual(captured["auth"], "Bearer uh_live_vision_key")
+        self.assertEqual(captured["body"]["model"], "qwen3-vl-plus")
+        load_gemini_key.assert_not_called()
+
+    def test_refuses_gemini_fallback_in_unihub_device_mode_when_unbound(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            image_path = Path(temp_dir) / "slide.png"
+            make_image(image_path)
+            with mock.patch.dict(
+                os.environ,
+                {"OPENCHAMBER_UNIHUB_MODE": "device", "GEMINI_API_KEY": "AIzaSyFallbackShouldNotBeUsed123456"},
+                clear=True,
+            ), mock.patch.object(
+                vision_check_gemini, "load_model_binding", return_value=None
+            ), mock.patch.object(
+                vision_check_gemini.urllib.request, "urlopen"
+            ) as urlopen:
+                with self.assertRaisesRegex(vision_check_gemini.VisionCheckError, "UniHub vision model"):
+                    vision_check_gemini.check(str(image_path), retries=0)
+            urlopen.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

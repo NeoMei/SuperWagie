@@ -1418,6 +1418,8 @@ const WikiBackfillPrompt: React.FC<{
   );
 };
 
+const WIKI_PAGE_SIZE = 200;
+
 const WikiView: React.FC<{
   active: boolean;
   focusSlug?: string | null;
@@ -1453,10 +1455,15 @@ const WikiView: React.FC<{
 }) => {
   const { t } = useI18n();
   const [wiki, setWiki] = React.useState<KnowledgeLibraryWikiPages | null>(null);
+  const [allTotal, setAllTotal] = React.useState<number | null>(null);
+  const [pageNum, setPageNum] = React.useState(1);
+  const [loadingPages, setLoadingPages] = React.useState(false);
+  const [loadingMore, setLoadingMore] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [folders, setFolders] = React.useState<KnowledgeLibraryWikiFolders | null>(null);
   const [folder, setFolder] = React.useState('');
   const [query, setQuery] = React.useState('');
+  const [debouncedQuery, setDebouncedQuery] = React.useState('');
   const [selected, setSelected] = React.useState<string | null>(null);
   const [fetchedPage, setFetchedPage] = React.useState<{
     slug: string;
@@ -1469,6 +1476,17 @@ const WikiView: React.FC<{
   const [enableError, setEnableError] = React.useState<string | null>(null);
   const previousReadyCount = React.useRef(readyCount);
   const hasLoaded = React.useRef(false);
+  const loadMoreAbort = React.useRef<AbortController | null>(null);
+
+  React.useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setDebouncedQuery('');
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedQuery(trimmed), 200);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   React.useEffect(() => {
     if (active && readyCount > previousReadyCount.current) {
@@ -1480,28 +1498,92 @@ const WikiView: React.FC<{
   React.useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
+    readKnowledgeWikiFolders(controller.signal)
+      .then((folderList) => {
+        if (controller.signal.aborted) return;
+        setFolders(folderList);
+        setFolder((current) => (current && !folderList.folders.some((entry) => entry.id === current) ? '' : current));
+      })
+      .catch(() => {
+        // Folder chips are optional navigation; keep rendering pages if folders fail.
+      });
+    return () => controller.abort();
+  }, [active, reloadNonce, backendState, wikiEnabledFlag]);
+
+  React.useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    loadMoreAbort.current?.abort();
     if (!hasLoaded.current) {
       setWiki(null);
     }
     setLoadError(null);
-    const pagesPromise = readKnowledgeWikiPages(controller.signal);
-    const foldersPromise = readKnowledgeWikiFolders(controller.signal).catch(() => null);
-    Promise.all([pagesPromise, foldersPromise])
-      .then(([pages, folderList]) => {
+    setLoadingPages(true);
+    setLoadingMore(false);
+    const isUnfiltered = !folder && !debouncedQuery;
+    readKnowledgeWikiPages({
+      page: 1,
+      pageSize: WIKI_PAGE_SIZE,
+      folderId: folder || undefined,
+      folderRecursive: Boolean(folder),
+      query: debouncedQuery || undefined,
+      signal: controller.signal,
+    })
+      .then((pages) => {
         if (controller.signal.aborted) return;
         hasLoaded.current = true;
         setWiki(pages);
-        if (folderList) {
-          setFolders(folderList);
-          setFolder((current) => (current && !folderList.folders.some((entry) => entry.id === current) ? '' : current));
+        setPageNum(1);
+        if (isUnfiltered) {
+          setAllTotal(pages.total);
         }
       })
       .catch((cause) => {
         if (controller.signal.aborted) return;
         setLoadError(cause instanceof KnowledgeLibraryError ? cause.code : 'request_failed');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingPages(false);
       });
-    return () => controller.abort();
-  }, [active, reloadNonce, backendState, wikiEnabledFlag]);
+    return () => {
+      controller.abort();
+      loadMoreAbort.current?.abort();
+    };
+  }, [active, reloadNonce, backendState, wikiEnabledFlag, folder, debouncedQuery]);
+
+  const loadMore = React.useCallback(() => {
+    if (!wiki || !wiki.enabled || loadingPages || loadingMore || wiki.pages.length >= wiki.total) return;
+    const nextPage = pageNum + 1;
+    loadMoreAbort.current?.abort();
+    const controller = new AbortController();
+    loadMoreAbort.current = controller;
+    setLoadingMore(true);
+    readKnowledgeWikiPages({
+      page: nextPage,
+      pageSize: WIKI_PAGE_SIZE,
+      folderId: folder || undefined,
+      folderRecursive: Boolean(folder),
+      query: debouncedQuery || undefined,
+      signal: controller.signal,
+    })
+      .then((next) => {
+        if (controller.signal.aborted) return;
+        setPageNum(nextPage);
+        setWiki((current) => {
+          if (!current) return next;
+          const seen = new Set(current.pages.map((entry) => entry.slug));
+          const merged = [...current.pages, ...next.pages.filter((entry) => !seen.has(entry.slug))];
+          const total = next.pages.length === 0 ? merged.length : Math.max(next.total, merged.length);
+          return { enabled: next.enabled, total, pages: merged };
+        });
+      })
+      .catch(() => {
+        // Keep loaded pages visible; the user can retry via Load more.
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingMore(false);
+      });
+  }, [wiki, loadingPages, loadingMore, pageNum, folder, debouncedQuery]);
 
   const handleEnableWiki = React.useCallback(() => {
     setEnabling(true);
@@ -1692,7 +1774,9 @@ const WikiView: React.FC<{
     );
   }
 
-  if (wiki.pages.length === 0) {
+  const hasActiveFilter = Boolean(folder || debouncedQuery);
+
+  if (!hasActiveFilter && !loadingPages && wiki.pages.length === 0) {
     return (
       <WikiBackfillPrompt
         emptyMessage={t('knowledgeLibrary.panel.wiki.empty')}
@@ -1706,12 +1790,7 @@ const WikiView: React.FC<{
     );
   }
 
-  const normalized = query.trim().toLowerCase();
-  const pages = wiki.pages.filter((entry) => {
-    if (folder && entry.folderId !== folder) return false;
-    if (!normalized) return true;
-    return `${entry.title} ${entry.summary ?? ''}`.toLowerCase().includes(normalized);
-  });
+  const pages = wiki.pages;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1738,7 +1817,7 @@ const WikiView: React.FC<{
               folder === '' ? 'border-[var(--primary)] text-foreground' : 'border-[var(--border)] text-muted-foreground',
             )}
           >
-            {t('knowledgeLibrary.panel.wiki.all')} · {wiki.total}
+            {t('knowledgeLibrary.panel.wiki.all')}{allTotal !== null ? ` · ${allTotal}` : ''}
           </button>
           {(folders?.folders ?? []).map((entry) => (
             <button
@@ -1756,21 +1835,38 @@ const WikiView: React.FC<{
         </div>
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto px-1 pe-3 pb-2">
-        {pages.length === 0 ? (
-          <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.wiki.empty')}</p>
+        {loadingPages ? (
+          <p className="px-2 py-2 typography-meta text-muted-foreground">{t('knowledgeLibrary.panel.loading')}</p>
+        ) : pages.length === 0 ? (
+          <p className="px-2 py-2 typography-meta text-muted-foreground">
+            {t(hasActiveFilter ? 'knowledgeLibrary.panel.wiki.noMatches' : 'knowledgeLibrary.panel.wiki.empty')}
+          </p>
         ) : (
-          pages.map((entry) => (
-            <button
-              key={entry.slug}
-              type="button"
-              onClick={() => setSelected(entry.slug)}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-start hover:bg-[var(--interactive-hover)]"
-            >
-              <Icon name="book-open" className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate typography-meta">{entry.title}</span>
-              <span className="min-w-0 max-w-[5.5rem] shrink-0 truncate text-end typography-meta text-muted-foreground">{folder ? entry.pageType : (entry.categoryPath?.[0] ?? entry.pageType)}</span>
-            </button>
-          ))
+          <>
+            {pages.map((entry) => (
+              <button
+                key={entry.slug}
+                type="button"
+                onClick={() => setSelected(entry.slug)}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-start hover:bg-[var(--interactive-hover)]"
+              >
+                <Icon name="book-open" className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate typography-meta">{entry.title}</span>
+                <span className="min-w-0 max-w-[5.5rem] shrink-0 truncate text-end typography-meta text-muted-foreground">
+                  {folder ? (entry.categoryPath?.slice(1).join('/') || entry.pageType) : (entry.categoryPath?.[0] ?? entry.pageType)}
+                </span>
+              </button>
+            ))}
+            {pages.length < wiki.total ? (
+              <div className="mt-2 flex justify-center">
+                <Button type="button" variant="outline" size="xs" disabled={loadingMore} onClick={loadMore}>
+                  {loadingMore
+                    ? t('knowledgeLibrary.panel.loading')
+                    : t('knowledgeLibrary.panel.wiki.loadMore', { loaded: pages.length, total: wiki.total })}
+                </Button>
+              </div>
+            ) : null}
+          </>
         )}
       </div>
     </div>

@@ -66,7 +66,7 @@ test('staged backend cache requires current memory routes and the recorded execu
     binarySha256: crypto.createHash('sha256').update(fs.readFileSync(binary)).digest('hex'),
     memoryIndexOverlay: { version: 1, sha256: memoryIndexOverlayDigest() } };
   const options = { manifest, directory, binaryName, repository: pin.repository, ref: pin.ref, pinnedCommit: pin.commit, tags: 'sqlite_fts5,anydoc', platform: 'win32' };
-  assert.equal(pin.commit, '5a048cc36967880ebff0e72bbda463f9e4e50de7');
+  assert.equal(pin.commit, '45729444562ea894b745185d5ea66def1d713fe2');
   assert.equal(canReuseStagedKnowledgeBinary(options), true);
   assert.equal(canReuseStagedKnowledge(options), false, 'Legacy binary needs its portable dictionary resources');
   for (const change of [{ ref: '304f40cd564ab11f08123ecc70839e09143629ca', commit: '304f40cd564ab11f08123ecc70839e09143629ca' }, { repository: 'other-repository' }, { ref: 'embedded-knowledge' }, { commit: 'f5adb9eac166e7d3da7dceed7aa50049d4c4db1f' }, { windowsPatch: { ...manifest.windowsPatch, sha256: '0'.repeat(64) } }]) {

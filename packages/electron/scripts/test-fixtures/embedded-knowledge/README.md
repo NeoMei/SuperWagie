@@ -10,7 +10,7 @@ commit `f5adb9eac166e7d3da7dceed7aa50049d4c4db1f`:
 | `third_party/anydoc-go/anydoc.go` | `646ed6a979e623f97ffaa8e5df19425d2731b75b` |
 
 Both files have identical full Git blob identities at the current worker pin
-`5a048cc36967880ebff0e72bbda463f9e4e50de7`. The fixtures retain their original
+`45729444562ea894b745185d5ea66def1d713fe2`. The fixtures retain their original
 source provenance.
 
 The Windows patch tests copy these files into temporary repositories and apply

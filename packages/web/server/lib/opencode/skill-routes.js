@@ -5,6 +5,7 @@ import { skillSwitchRequestSchema } from './config-v2.js';
 import { setSkillEnabled } from './skill-switch.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { appendInstalledSources, isInstalledFromSource, readInstalledSources, removeInstalledSources } from '../skills-catalog/installed-sources.js';
+import { inspectSkillModelRequirements, recommendUniHubModelsForSkill } from '../skills-catalog/model-requirements.js';
 
 /**
  * Matches how OpenCode reads its own boolean env flags: any value other than
@@ -55,6 +56,7 @@ export const registerSkillRoutes = (app, dependencies) => {
     createHttpsCredentialReference,
     resolveSourceControlAccount,
     credentialResolver,
+    readUniHubModelSummary,
   } = dependencies;
 
   const resolveCatalogGitIdentity = async (identityId, source) => {
@@ -668,9 +670,30 @@ export const registerSkillRoutes = (app, dependencies) => {
         }
       }
 
+      let installedWithGuidance = installed;
+      if (installedAny && readUniHubModelSummary) {
+        try {
+          const summary = await readUniHubModelSummary();
+          if (summary?.unified && summary.providerId) {
+            installedWithGuidance = await Promise.all(installed.map(async (entry) => {
+              const targetRoot = entry.scope === 'project'
+                ? path.join(workingDirectory, entry.source === 'agents' ? '.agents' : '.opencode', 'skills', entry.skillName)
+                : entry.source === 'agents'
+                  ? path.join(os.homedir(), '.agents', 'skills', entry.skillName)
+                  : path.join(SKILL_DIR, entry.skillName);
+              const requirements = await inspectSkillModelRequirements(targetRoot).catch(() => null);
+              const modelGuidance = recommendUniHubModelsForSkill(requirements, summary);
+              return modelGuidance ? { ...entry, modelGuidance } : entry;
+            }));
+          }
+        } catch {
+          // Model guidance is advisory and must not fail skill installation.
+        }
+      }
+
       res.json({
         ok: true,
-        installed,
+        installed: installedWithGuidance,
         skipped,
         ...(installedAny
           ? buildAppliedResponse('Skills installed successfully.')

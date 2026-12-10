@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -5,10 +6,91 @@ import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 
 import { createModelConfigurationRuntime } from './runtime.js';
-import { isAccountKeyModelAccessEnabled } from '../platform-account/service-mode.js';
+import { isEnterpriseMode } from '../enterprise-mode.js';
+import { isAccountKeyModelAccessEnabled, isDeviceAccountEnabled } from '../platform-account/service-mode.js';
 import { createModelBootstrapStore } from './bootstrap-store.js';
 import { openCodeCredentialSource, projectCredentialEntries } from '../opencode/auth.js';
 import { generateConfiguredSpeech, isBailianSpeechBinding } from './speech.js';
+
+const settingsChatSchema = z.object({
+  defaultModel: z.string().trim().min(1).optional(),
+  smallModelOverride: z.string().trim().min(1).optional(),
+}).passthrough();
+const rawConnectionSchema = z.object({
+  id: z.string(),
+  providerId: z.string(),
+  protocol: z.string(),
+  baseUrl: z.string(),
+  credentialSource: z.object({ type: z.literal('model-bootstrap'), providerId: z.string(), ref: z.string() }).optional(),
+}).passthrough();
+const rawConfigSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  connections: z.array(rawConnectionSchema),
+  bindings: z.array(z.object({
+    purpose: z.string(),
+    connectionId: z.string(),
+    model: z.string(),
+    parameters: z.record(z.string(), z.unknown()).optional(),
+  }).passthrough()),
+}).passthrough();
+const activationReceiptSchema = z.object({
+  modelId: z.string().trim().min(1).nullable().optional(),
+  updatedAt: z.string().optional(),
+}).passthrough();
+
+const resolveDataDirectory = (dataDir, environment) =>
+  dataDir ?? (environment.OPENCHAMBER_DATA_DIR ? path.resolve(environment.OPENCHAMBER_DATA_DIR) : path.join(os.homedir(), '.config', 'openchamber'));
+
+const readActiveSuperWagieChatModel = async (directory, purpose = 'chat') => {
+  const pickSuperWagieModel = (selection) => {
+    if (!selection) return null;
+    const slash = selection.indexOf('/');
+    if (slash <= 0) return null;
+    const provider = selection.slice(0, slash);
+    const model = selection.slice(slash + 1).trim();
+    return (provider === 'superwagie' || provider === 'llmrouter') && model ? model : null;
+  };
+  try {
+    const rawSettings = JSON.parse(await fs.readFile(path.join(directory, 'settings.json'), 'utf8'));
+    const parsed = settingsChatSchema.safeParse(rawSettings);
+    if (parsed.success) {
+      const preferred = purpose === 'auxiliary'
+        ? (pickSuperWagieModel(parsed.data.smallModelOverride) ?? pickSuperWagieModel(parsed.data.defaultModel))
+        : pickSuperWagieModel(parsed.data.defaultModel);
+      if (preferred) return preferred;
+    }
+  } catch { /* fall through to activation receipt */ }
+  try {
+    const receiptDir = path.join(directory, 'account-key-activation');
+    const files = (await fs.readdir(receiptDir)).filter((name) => name.endsWith('.json'));
+    let latest = null;
+    for (const file of files) {
+      try {
+        const parsed = activationReceiptSchema.safeParse(JSON.parse(await fs.readFile(path.join(receiptDir, file), 'utf8')));
+        if (!parsed.success || !parsed.data.modelId) continue;
+        if (!latest || (parsed.data.updatedAt ?? '') > (latest.updatedAt ?? '')) latest = parsed.data;
+      } catch { /* skip unreadable receipt */ }
+    }
+    if (latest?.modelId) return latest.modelId;
+  } catch { /* no activation receipts */ }
+  return 'qwen3.7-plus';
+};
+
+const readAccountGatewayConnection = async (directory) => {
+  try {
+    const raw = JSON.parse(await fs.readFile(path.join(directory, 'model-configuration.json'), 'utf8'));
+    const parsed = rawConfigSchema.safeParse(raw);
+    if (!parsed.success) return null;
+    const connection = parsed.data.connections.find(
+      (entry) => (entry.id === 'superwagie' || entry.providerId === 'superwagie' || entry.providerId === 'llmrouter')
+        && entry.protocol === 'openai-compatible'
+        && entry.credentialSource?.type === 'model-bootstrap',
+    );
+    return connection ? { connection, config: parsed.data } : null;
+  } catch {
+    return null;
+  }
+};
 
 const privateCredentialReader = (environment) => {
   if (!environment.SUPERWAGIE_MODEL_OPENCODE_URL) return undefined;
@@ -34,16 +116,75 @@ const privateCredentialReader = (environment) => {
 };
 
 /** For bundled child processes only. Never forward its stdout to a browser or log. */
-export const resolveModelBindingFromDisk = (purpose, { dataDir, supportedProtocols, environment = process.env } = {}) => {
-  const directory = dataDir ?? (environment.OPENCHAMBER_DATA_DIR ? path.resolve(environment.OPENCHAMBER_DATA_DIR) : path.join(os.homedir(), '.config', 'openchamber'));
+export const resolveModelBindingFromDisk = async (purpose, { dataDir, supportedProtocols, environment = process.env } = {}) => {
+  const directory = resolveDataDirectory(dataDir, environment);
   const store = createModelBootstrapStore({ dataDir: directory });
   const productManaged = environment.OPENCHAMBER_PRODUCT_MANAGED_MEDIA === '1';
+  if (['chat', 'agent', 'auxiliary'].includes(purpose)) {
+    if (isEnterpriseMode({ env: environment })) throw Object.assign(new Error('enterprise_mode'), { code: 'enterprise_mode' });
+    if (!isAccountKeyModelAccessEnabled(environment) || productManaged) return null;
+    if (supportedProtocols?.length && !supportedProtocols.includes('openai-compatible')) {
+      throw Object.assign(new Error('model_configuration_unsupported_protocol'), { code: 'model_configuration_unsupported_protocol' });
+    }
+    const found = await readAccountGatewayConnection(directory);
+    if (!found) return null;
+    const apiKey = await store.getSecret(found.connection.credentialSource.ref);
+    if (!apiKey) throw Object.assign(new Error('model_configuration_credential_missing'), { code: 'model_configuration_credential_missing' });
+    const model = await readActiveSuperWagieChatModel(directory, purpose);
+    return {
+      purpose,
+      connectionId: found.connection.id,
+      providerId: found.connection.providerId,
+      protocol: 'openai-compatible',
+      baseUrl: found.connection.baseUrl,
+      model,
+      apiKey,
+      parameters: {},
+      revision: found.config.revision,
+    };
+  }
   return createModelConfigurationRuntime({
-    dataDir: directory, env: environment, readOpenCodeCredentials: privateCredentialReader(environment),
+    dataDir: directory, env: environment, enterpriseOptions: { env: environment }, readOpenCodeCredentials: privateCredentialReader(environment),
     platformServicesEnabled: () => isAccountKeyModelAccessEnabled(environment),
+    requirePlatformConnections: () => isDeviceAccountEnabled(environment) && !isEnterpriseMode({ env: environment }),
     useProductManagedMedia: () => productManaged,
     readModelBootstrapCredential: (ref) => productManaged ? null : store.getSecret(ref),
   }).resolveBinding(purpose, { supportedProtocols });
+};
+
+/** Secret-free summary of active UniHub models available to skills. */
+export const listUniHubModelsFromDisk = async ({ dataDir, environment = process.env } = {}) => {
+  const directory = resolveDataDirectory(dataDir, environment);
+  const enterprise = isEnterpriseMode({ env: environment });
+  const unified = isDeviceAccountEnabled(environment) && !enterprise;
+  if (enterprise || !isAccountKeyModelAccessEnabled(environment)) {
+    return { unified: false, providerId: null, baseUrl: null, bindings: {} };
+  }
+  const found = await readAccountGatewayConnection(directory);
+  if (!found) {
+    return { unified, providerId: null, baseUrl: null, bindings: {} };
+  }
+  const bindings = {};
+  const chatModel = await readActiveSuperWagieChatModel(directory, 'chat');
+  bindings.chat = {
+    model: chatModel,
+    protocol: 'openai-compatible',
+    baseUrl: found.connection.baseUrl,
+  };
+  for (const entry of found.config.bindings) {
+    if (entry.connectionId !== found.connection.id) continue;
+    bindings[entry.purpose] = {
+      model: entry.model,
+      protocol: found.connection.protocol,
+      baseUrl: found.connection.baseUrl,
+    };
+  }
+  return {
+    unified,
+    providerId: found.connection.providerId,
+    baseUrl: found.connection.baseUrl,
+    bindings,
+  };
 };
 const speechInput = z.object({ sessionID: z.string().regex(/^[A-Za-z0-9._:-]{1,200}$/).optional(),
   text: z.string().trim().min(1).max(9999), speed: z.number().finite().min(0.5).max(2).optional(),
@@ -248,7 +389,9 @@ const readSpeechInput = async (maxBytes = 128 * 1024) => {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [purpose, ...supportedProtocols] = process.argv.slice(2);
   try {
-    const result = purpose === '--synthesize-tts'
+    const result = purpose === '--list-unihub-models'
+      ? await listUniHubModelsFromDisk()
+      : purpose === '--synthesize-tts'
       ? await synthesizeConfiguredSpeechFromDisk(await readSpeechInput())
       : purpose === '--generate-image'
         ? await generateConfiguredImageFromDisk(await readSpeechInput())

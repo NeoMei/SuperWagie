@@ -1,7 +1,21 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.171 · 9 December 2026</p>
+    <p class="lead">Current stable release 2.7.173 · 10 December 2026</p>
+    <h2>2.7.173 · Unified UniHub account-key routing, lossless Knowledge Library migration &amp; UniHub-first skill model policy</h2>
+    <ul>
+      <li>Consolidates all built-in domestic model invocations—including the embedded Knowledge Library (WeKnora Embedding, Rerank, Vision, Wiki synthesis, and OCR), Read-Aloud TTS, and built-in skills (PPT image generation/vision checks and SuperVideo narration)—onto the single UniHub-allocated <code>superwagie</code> key, pruning legacy third-party domestic bindings to eliminate split billing while keeping explicit international model providers untouched.</li>
+      <li>Seamlessly migrates indexed <code>text-embedding-v4</code> (1024-dim) libraries from DashScope to the UniHub gateway without rebuilding, heals skipped legacy bindings on startup, and prefers <code>doubao-seedream-5-5</code> as the default image-generation model.</li>
+      <li>Adds a managed skill model policy plugin, secret-free <code>--list-unihub-models</code> discovery with runtime <code>chat</code> binding resolution, and automatic model-requirement detection during skill installation to prefer UniHub models.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.173">View the full 2.7.173 release information</a></p>
+    <h2>2.7.172 · Recursive Wiki folder filtering, Xuangene workspace summaries &amp; idle CLI auto-update</h2>
+    <ul>
+      <li>Fixes Wiki category tabs showing non-zero page counts with empty lists in large libraries: category tabs now query the backend recursively across subfolders (matching tab counts) with 200-item Load more pagination, server-side search, and a distinct empty-filter message.</li>
+      <li>Summarizes Xuangene linked workflows per workspace on multi-workspace setups so the pending queue stays visible, and fixes secondary text contrast across light and dark themes.</li>
+      <li>Adds an idle auto-update loop and toggle for the extension-managed <code>xuangene</code> CLI so updates install silently when no tasks are running.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.172">View the full 2.7.172 release information</a></p>
     <h2>2.7.171 · ClawMessenger CLI status launch card &amp; in-slot workbench flow</h2>
     <ul>
       <li>Opening ClawMessenger from the sidebar now shows a CLI status launch card that checks <code>agentsbb</code> installation and release updates, with install guidance, forced manual checks, polled updates, and a web-only fallback when the local service is unavailable.</li>

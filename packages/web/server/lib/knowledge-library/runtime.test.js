@@ -1044,4 +1044,62 @@ describe('wiki enablement defaults and toggle', () => {
       { slug: 'summary/overview', title: 'summary/overview' },
     ]);
   });
+
+  it('enforces unified UniHub models when requireUnifiedModels is enabled without third-party hosts or manual keys', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-unified-only-'));
+    cleanups.push(() => fs.rm(dataDir, { recursive: true, force: true }));
+    const spawnedEnvs = [];
+    const binding = {
+      purpose: 'embedding',
+      providerId: 'superwagie',
+      protocol: 'openai-compatible',
+      baseUrl: 'https://llmrouter.quukk.com/v1',
+      model: 'text-embedding-v4',
+      apiKey: 'uh_live_unified_key',
+      parameters: { dimensions: 1024 },
+      revision: 1,
+    };
+    const runtime = createKnowledgeLibraryRuntime({
+      dataDir,
+      readSettings: async () => ({
+        knowledgeLibraryEnabled: true,
+        embeddedKnowledgePort: 17819,
+        embeddedKnowledgeDeepSeekApiKey: 'sk-legacy-deepseek',
+      }),
+      saveSettings: async () => {},
+      resolveBinaryPath: () => '/fixture/embedded-knowledge',
+      requireUnifiedModels: () => true,
+      resolveModelBinding: async (purpose) => (purpose === 'embedding' ? binding : null),
+      spawnImpl: (_bin, _args, options) => {
+        spawnedEnvs.push(options.env);
+        const child = new EventEmitter();
+        child.pid = 99999;
+        child.exitCode = null;
+        child.stderr = new EventEmitter();
+        child.kill = () => { child.exitCode = 0; child.emit('exit', 0, null); };
+        return child;
+      },
+      fetchImpl: async (url) => {
+        if (spawnedEnvs.length === 0) throw new Error('ECONNREFUSED');
+        if (String(url).endsWith('/health')) return new Response(JSON.stringify({ status: 'ok' }), { status: 200 });
+        return new Response(JSON.stringify({ error: 'fixture_stop' }), { status: 500 });
+      },
+    });
+    cleanups.push(() => runtime.stop());
+
+    const status = await runtime.getStatus();
+    expect(status.keyManagedByAccount).toBe(true);
+    expect(status.keyConnected).toBe(true);
+
+    const manualProvision = await runtime.provision('sk-manual-dashscope-key');
+    expect(manualProvision).toEqual({ error: 'unihub_key_required' });
+
+    await runtime.start().catch(() => {});
+    expect(spawnedEnvs.length).toBeGreaterThan(0);
+    const whitelist = spawnedEnvs[0].SSRF_WHITELIST_EXTRA.split(',').filter(Boolean);
+    expect(whitelist).toContain('llmrouter.quukk.com');
+    expect(whitelist).not.toContain('dashscope.aliyuncs.com');
+    expect(whitelist).not.toContain('paddleocr.aistudio-app.com');
+    expect(whitelist).not.toContain('api.deepseek.com');
+  });
 });

@@ -39,6 +39,7 @@ const STATUS_BY_ERROR = {
   not_indexed: 409,
   wiki_disabled: 409,
   wiki_synthesis_model_missing: 409,
+  unihub_key_required: 409,
   not_provisioned: 503,
   backend_unavailable: 503,
   backend_unauthorized: 502,
@@ -230,10 +231,21 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
   app.get('/api/knowledge-library/wiki/pages', guarded(async (req, res) => {
     const page = Number.parseInt(String(req.query.page ?? '1'), 10);
     const pageSize = Number.parseInt(String(req.query.pageSize ?? '200'), 10);
-    const result = await runtime.listWikiPages({
+    const folderId = z.string().trim().optional().safeParse(req.query.folderId).data || undefined;
+    const folderRecursive = req.query.folderRecursive === 'true' || req.query.folderRecursive === '1';
+    const query = z.string().trim().optional().safeParse(req.query.query).data || undefined;
+    const options = {
       page: Number.isFinite(page) && page > 0 ? page : 1,
-      pageSize: Number.isFinite(pageSize) && pageSize > 0 ? Math.min(pageSize, 2000) : 200,
-    });
+      pageSize: Number.isFinite(pageSize) && pageSize > 0 ? Math.min(pageSize, 200) : 200,
+    };
+    if (folderId) {
+      options.folderId = folderId;
+      options.folderRecursive = folderRecursive;
+    }
+    if (query) {
+      options.query = query;
+    }
+    const result = await runtime.listWikiPages(options);
     if (result?.error) return sendError(res, result.error);
     res.json(result);
   }));

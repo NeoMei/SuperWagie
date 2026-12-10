@@ -13,6 +13,18 @@ const supports = (model, purpose) => {
   return values.some((operation) => operations[purpose]?.includes(operation))
     || purpose === 'vision' && values.includes('chat') && model.input_modalities?.includes('image');
 };
+const PREFERRED_PURPOSE_MODELS = {
+  'image-generation': [/^doubao-seedream-5[._-]5\b/i, /^doubao-seedream\b/i],
+};
+const pickPreferredCandidate = (catalog, purpose) => {
+  const candidates = catalog.filter((model) => supports(model, purpose));
+  if (!candidates.length) return null;
+  for (const pattern of PREFERRED_PURPOSE_MODELS[purpose] ?? []) {
+    const match = candidates.find((model) => pattern.test(model.id));
+    if (match) return match;
+  }
+  return candidates[0];
+};
 const safeParameters = (parameters = {}) => Object.fromEntries(
   ['dimensions', 'voice', 'language'].filter((name) => parameters[name] !== undefined).map((name) => [name, parameters[name]]),
 );
@@ -32,7 +44,7 @@ export const selectAccountKeyModels = (catalog, configuration, legacyModels, nat
     const legacy = legacyModels.find((binding) => binding.purpose === purpose);
     const modelId = current?.model ?? legacy?.modelId;
     const exact = modelId ? catalog.find((model) => model.id === modelId && supports(model, purpose)) : null;
-    const candidate = exact ?? catalog.find((model) => supports(model, purpose));
+    const candidate = exact ?? pickPreferredCandidate(catalog, purpose);
     const supported = status === 'available' && MODEL_PROBE_PROTOCOLS[purpose]?.includes('openai-compatible');
     if (!current && !legacy && !supported) continue;
     const defaults = purpose === 'embedding' && candidate?.dimensions ? { dimensions: candidate.dimensions } : {};

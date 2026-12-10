@@ -366,4 +366,120 @@ describe('account text-embedding-v4 batch compatibility', () => {
     const config = await runtime.readModelConfiguration();
     expect(config.models[0]).toMatchObject({ purpose: 'embedding', hasKey: true, dimensions: 512 });
   });
+
+  it('seamlessly migrates indexed DashScope text-embedding-v4 (1024) to the UniHub account gateway without requiring rebuild', async () => {
+    const updates = [];
+    const models = [{
+      id: 'emb-dashscope',
+      name: 'text-embedding-v4',
+      type: 'Embedding',
+      parameters: {
+        base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        api_key: 'sk-old-dashscope',
+        embedding_parameters: { dimension: 1024 },
+      },
+    }];
+    const binding = {
+      purpose: 'embedding',
+      providerId: 'superwagie',
+      protocol: 'openai-compatible',
+      baseUrl: 'https://llmrouter.quukk.com/v1',
+      model: 'text-embedding-v4',
+      apiKey: 'uh_live_unified_key',
+      parameters: { dimensions: 1024 },
+      revision: 2,
+    };
+    const client = {
+      login: async () => ({ token: 'session' }),
+      listModels: async () => models,
+      listKnowledge: async () => ({ total: 5 }),
+      getKnowledgeBase: async () => ({ id: 'kb-1', name: 'Library', embedding_model_id: 'emb-dashscope' }),
+      updateModel: async (id, model) => { updates.push({ id, model }); Object.assign(models[0], model); },
+    };
+    const runtime = createKnowledgeModelBindings({
+      createClient: () => client,
+      getState: () => ({ email: 'local@example.invalid', password: 'pw', knowledgeBaseId: 'kb-1', backendReady: true }),
+      readDocuments: async () => ({ doc1: { knowledgeId: 'k1', state: 'ready' } }),
+      resolveModelBinding: async (purpose) => (purpose === 'embedding' ? binding : null),
+    });
+
+    await expect(runtime.prepareModelBindingChange('embedding', binding)).resolves.toBeUndefined();
+    await runtime.syncModelBindings();
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      id: 'emb-dashscope',
+      model: {
+        name: 'text-embedding-v4',
+        parameters: {
+          base_url: 'https://llmrouter.quukk.com/v1',
+          api_key: 'uh_live_unified_key',
+          embedding_parameters: { dimension: 1024, supports_dimension_override: true },
+          spec: { compat: { max_batch_size: 1 } },
+        },
+      },
+    });
+    // A different model or dimension still refuses replacement on an indexed library.
+    await expect(runtime.prepareModelBindingChange('embedding', { ...binding, model: 'other-embedding' }))
+      .rejects.toMatchObject({ code: 'model_configuration_embedding_rebuild_required' });
+    await expect(runtime.prepareModelBindingChange('embedding', { ...binding, parameters: { dimensions: 512 } }))
+      .rejects.toMatchObject({ code: 'model_configuration_embedding_rebuild_required' });
+  });
+
+  it('defers embedding inspection when backend is stopped, syncs other purposes when OCR owner is unavailable, and updates wiki/rerank models', async () => {
+    const modelUpdates = [];
+    const kbUpdates = [];
+    const models = [
+      { id: 'emb-1', name: 'text-embedding-v4', type: 'Embedding', parameters: { base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', api_key: 'old', embedding_parameters: { dimension: 1024 } } },
+      { id: 'rerank-old', name: 'qwen3-rerank', type: 'Rerank', is_default: false, parameters: { base_url: 'https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank', api_key: 'old' } },
+      { id: 'rerank-default', name: 'gte-rerank-v2', type: 'Rerank', is_default: true, parameters: { base_url: 'https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank', api_key: 'old' } },
+      { id: 'vlm-old', name: 'deepseek-v4.1-flash', type: 'VLLM', parameters: { base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', api_key: 'old' } },
+      { id: 'qa-imported', name: 'deepseek-flash', type: 'KnowledgeQA', parameters: { base_url: 'https://api.deepseek.com/v1', api_key: 'old-ds' } },
+    ];
+    let base = {
+      id: 'kb-1',
+      name: 'Library',
+      embedding_model_id: 'emb-1',
+      vlm_config: { enabled: true, model_id: 'vlm-old' },
+      indexing_strategy: { vector_enabled: true, keyword_enabled: true, wiki_enabled: true, graph_enabled: false },
+      wiki_config: { synthesis_model_id: 'qa-imported' },
+      image_processing_config: { model_id: 'qa-imported' },
+    };
+    const bindings = {
+      embedding: { purpose: 'embedding', providerId: 'superwagie', protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1', model: 'text-embedding-v4', apiKey: 'uh-key', parameters: { dimensions: 1024 }, revision: 1 },
+      rerank: { purpose: 'rerank', providerId: 'superwagie', protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1', model: 'gte-rerank-v2', apiKey: 'uh-key', parameters: {}, revision: 1 },
+      vision: { purpose: 'vision', providerId: 'superwagie', protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1', model: 'qwen3-vl-plus', apiKey: 'uh-key', parameters: {}, revision: 1 },
+      ocr: { purpose: 'ocr', providerId: 'superwagie', protocol: 'openai-compatible', connectionId: 'superwagie', baseUrl: 'https://llmrouter.quukk.com/v1', model: 'PaddleOCR-VL-1.6', apiKey: 'uh-key', parameters: {}, revision: 1 },
+    };
+    let backendReady = false;
+    const runtime = createKnowledgeModelBindings({
+      createClient: () => ({
+        login: async () => ({ token: 'session' }),
+        listModels: async () => models,
+        listKnowledge: async () => ({ total: 1 }),
+        getKnowledgeBase: async () => base,
+        updateModel: async (id, model) => { modelUpdates.push({ id, model }); Object.assign(models.find((m) => m.id === id), model); },
+        updateKnowledgeBase: async (_id, patch) => { kbUpdates.push(patch); base = { ...base, ...patch }; },
+      }),
+      getState: () => ({ email: 'local@example.invalid', password: 'pw', knowledgeBaseId: 'kb-1', backendReady }),
+      readDocuments: async () => ({}),
+      resolveModelBinding: async (purpose) => bindings[purpose] ?? null,
+      resolveAccountKeyOcr: async () => { throw Object.assign(new Error('owner unavailable'), { code: 'account_key_consumer_owner_unavailable' }); },
+    });
+
+    // Stopped backend must not block saving the UniHub embedding binding.
+    await expect(runtime.prepareModelBindingChange('embedding', bindings.embedding)).resolves.toBeUndefined();
+
+    // When backend is running but OCR owner is not restored yet, embedding/rerank/vision STILL sync,
+    // and the deferred OCR error is still raised so OCR retries after session restore.
+    backendReady = true;
+    await expect(runtime.syncModelBindings()).rejects.toMatchObject({ code: 'account_key_consumer_owner_unavailable' });
+    expect(modelUpdates.map((u) => u.id)).toEqual(['emb-1', 'rerank-default', 'rerank-old', 'vlm-old']);
+    for (const u of modelUpdates) {
+      expect(u.model.parameters.base_url).toBe('https://llmrouter.quukk.com/v1');
+      expect(u.model.parameters.api_key).toBe('uh-key');
+    }
+    expect(kbUpdates).toHaveLength(1);
+    expect(kbUpdates[0].config.wiki_config).toEqual({ synthesis_model_id: 'vlm-old' });
+    expect(kbUpdates[0].config.image_processing_config).toEqual({ model_id: 'vlm-old' });
+  });
 });

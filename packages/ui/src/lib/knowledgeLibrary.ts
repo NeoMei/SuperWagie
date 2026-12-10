@@ -91,6 +91,7 @@ const statusSchema = z.object({
   enabled: z.boolean(),
   provisioned: z.boolean(),
   keyConnected: z.boolean().optional(),
+  keyManagedByAccount: z.boolean().optional(),
   backend: z.object({
     state: backendStateSchema,
     port: z.number(),
@@ -465,8 +466,38 @@ export type KnowledgeLibraryWikiInLink = z.infer<typeof wikiInLinkSchema>;
 export type KnowledgeLibraryWikiPage = z.infer<typeof wikiPageSchema>;
 export type KnowledgeLibraryWikiPages = z.infer<typeof wikiPagesSchema>;
 
-export const readKnowledgeWikiPages = (signal?: AbortSignal): Promise<KnowledgeLibraryWikiPages> =>
-  getJson('/api/knowledge-library/wiki/pages?pageSize=2000', wikiPagesSchema, signal);
+export const readKnowledgeWikiPages = (
+  {
+    page = 1,
+    pageSize = 200,
+    folderId,
+    folderRecursive = false,
+    query,
+    signal,
+  }: {
+    page?: number;
+    pageSize?: number;
+    folderId?: string;
+    folderRecursive?: boolean;
+    query?: string;
+    signal?: AbortSignal;
+  } = {},
+): Promise<KnowledgeLibraryWikiPages> => {
+  const params = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  });
+  const trimmedFolderId = folderId?.trim();
+  if (trimmedFolderId) {
+    params.set('folderId', trimmedFolderId);
+    if (folderRecursive) params.set('folderRecursive', 'true');
+  }
+  const trimmedQuery = query?.trim();
+  if (trimmedQuery) {
+    params.set('query', trimmedQuery);
+  }
+  return getJson(`/api/knowledge-library/wiki/pages?${params.toString()}`, wikiPagesSchema, signal);
+};
 
 export const readKnowledgeWikiPage = (slug: string, signal?: AbortSignal): Promise<KnowledgeLibraryWikiPage> =>
   getJson(`/api/knowledge-library/wiki/page?slug=${encodeURIComponent(slug)}`, wikiPageSchema, signal);

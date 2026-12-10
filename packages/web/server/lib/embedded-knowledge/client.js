@@ -220,9 +220,22 @@ export function createEmbeddedKnowledgeClient({
       );
     },
 
-    async wikiPages({ knowledgeBaseId, page = 1, pageSize = 50 } = {}) {
+    async wikiPages({ knowledgeBaseId, page = 1, pageSize = 50, folderId, folderRecursive = false, query } = {}) {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+      });
+      const trimmedFolderId = folderId ? String(folderId).trim() : '';
+      if (trimmedFolderId) {
+        params.set('folder_id', trimmedFolderId);
+        if (folderRecursive) params.set('folder_recursive', 'true');
+      }
+      const trimmedQuery = query ? String(query).trim() : '';
+      if (trimmedQuery) {
+        params.set('query', trimmedQuery);
+      }
       return request(
-        `/api/v1/knowledgebase/${encodeURIComponent(knowledgeBaseId)}/wiki/pages?page=${page}&page_size=${pageSize}`,
+        `/api/v1/knowledgebase/${encodeURIComponent(knowledgeBaseId)}/wiki/pages?${params.toString()}`,
       );
     },
 

@@ -686,3 +686,164 @@ test('renders clickable source document links and backlinks at the bottom of a W
     }
   }
 });
+
+test('queries Wiki folder tabs recursively on the server, paginates results, and shows no-match copy when empty', async () => {
+  const dom = new Window({ url: 'http://library-wiki-folders.test' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [name, value] of Object.entries({
+    window: dom, document: dom.document, navigator: dom.navigator, location: dom.location,
+    localStorage: dom.localStorage, Element: dom.Element, HTMLElement: dom.HTMLElement,
+    HTMLInputElement: dom.HTMLInputElement, Node: dom.Node, Event: dom.Event, KeyboardEvent: dom.KeyboardEvent,
+    MutationObserver: dom.MutationObserver, getComputedStyle: dom.getComputedStyle.bind(dom),
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+
+  const { createRoot } = await import('react-dom/client');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
+  const { KnowledgeLibraryPanel } = await import('./KnowledgeLibraryPanel');
+  const previousLocale = useI18nStore.getState().locale;
+  useI18nStore.getState().setLocale('zh-CN');
+
+  const wikiRequests: Array<{ folderId: string | null; folderRecursive: string | null; query: string | null; page: string | null }> = [];
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), dom.location.href);
+    const path = url.pathname;
+    if (path.endsWith('/api/knowledge-library/status')) {
+      return Response.json({
+        supported: true, enabled: true, provisioned: true, keyConnected: true,
+        backend: { state: 'running', port: 8877 },
+        wiki: { supported: true, enabled: true, synthesisModelConfigured: true },
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/libraries')) {
+      return Response.json({ libraries: [] });
+    }
+    if (path.endsWith('/api/knowledge-library/documents')) {
+      return Response.json({ total: 0, documents: [] });
+    }
+    if (path.endsWith('/api/knowledge-library/wiki/folders')) {
+      return Response.json({
+        enabled: true,
+        folders: [
+          { id: 'f-ai', name: '人工智能', path: '人工智能', parentId: '', pageCount: 3, hasChildren: true },
+        ],
+      });
+    }
+    if (path.endsWith('/api/knowledge-library/wiki/pages')) {
+      const folderId = url.searchParams.get('folderId');
+      const folderRecursive = url.searchParams.get('folderRecursive');
+      const query = url.searchParams.get('query');
+      const page = url.searchParams.get('page');
+      wikiRequests.push({ folderId, folderRecursive, query, page });
+      if (query === 'nothing-here') {
+        return Response.json({ enabled: true, total: 0, pages: [] });
+      }
+      if (folderId === 'f-ai') {
+        if (page === '2') {
+          return Response.json({
+            enabled: true,
+            total: 3,
+            pages: [
+              {
+                slug: 'entity/agent', title: 'Agent Runtime', pageType: 'entity',
+                folderId: 'f-ai-sub', categoryPath: ['人工智能', 'Agent'], updatedAt: '2026-12-09T00:00:00Z',
+              },
+            ],
+          });
+        }
+        return Response.json({
+          enabled: true,
+          total: 3,
+          pages: [
+            {
+              slug: 'entity/llm', title: 'LLM Architecture', pageType: 'entity',
+              folderId: 'f-ai-sub', categoryPath: ['人工智能', 'LLM'], updatedAt: '2026-12-09T00:00:00Z',
+            },
+            {
+              slug: 'concept/rag', title: 'RAG Overview', pageType: 'concept',
+              folderId: 'f-ai', categoryPath: ['人工智能'], updatedAt: '2026-12-09T00:00:00Z',
+            },
+          ],
+        });
+      }
+      return Response.json({
+        enabled: true,
+        total: 5065,
+        pages: [
+          {
+            slug: 'summary/recent', title: 'Recent Summary', pageType: 'summary',
+            folderId: 'f-other', categoryPath: ['其他'], updatedAt: '2026-12-09T00:00:00Z',
+          },
+        ],
+      });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <RuntimeAPIContext.Provider value={createWebAPIs()}>
+        <I18nProvider><KnowledgeLibraryPanel visible /></I18nProvider>
+      </RuntimeAPIContext.Provider>,
+    ));
+    await act(async () => { await Promise.resolve(); });
+
+    const wikiTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.includes('Wiki'));
+    await act(async () => wikiTab?.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+    expect(host.textContent).toContain('全部页面 · 5065');
+    expect(host.textContent).toContain('人工智能 · 3');
+    expect(host.textContent).toContain('Recent Summary');
+
+    const aiButton = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('人工智能 · 3'));
+    expect(aiButton).toBeDefined();
+    await act(async () => aiButton?.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+    expect(wikiRequests).toContainEqual({ folderId: 'f-ai', folderRecursive: 'true', query: null, page: '1' });
+    expect(host.textContent).toContain('全部页面 · 5065');
+    expect(host.textContent).toContain('LLM Architecture');
+    expect(host.textContent).toContain('RAG Overview');
+
+    const loadMoreBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('加载更多（2/3）'));
+    expect(loadMoreBtn).toBeDefined();
+    await act(async () => loadMoreBtn?.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+    expect(wikiRequests).toContainEqual({ folderId: 'f-ai', folderRecursive: 'true', query: null, page: '2' });
+    expect(host.textContent).toContain('Agent Runtime');
+
+    const searchInput = host.querySelector<HTMLInputElement>('input[aria-label="搜索 Wiki 页面"]');
+    const setValue = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set;
+    if (!searchInput || !setValue) throw new Error('Wiki search input missing');
+    await act(async () => {
+      setValue.call(searchInput, 'nothing-here');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 260)); });
+
+    expect(wikiRequests).toContainEqual({ folderId: 'f-ai', folderRecursive: 'true', query: 'nothing-here', page: '1' });
+    expect(host.textContent).toContain('没有匹配的 Wiki 页面。');
+    expect(host.textContent).not.toContain('还没有 Wiki 页面。');
+    expect(host.textContent).toContain('人工智能 · 3');
+  } finally {
+    await act(async () => root.unmount());
+    fetch.mockRestore();
+    useI18nStore.getState().setLocale(previousLocale);
+    await dom.happyDOM.close();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

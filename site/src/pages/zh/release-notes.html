@@ -1,7 +1,21 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.7.171 · 2026年12月9日</p>
+    <p class="lead">当前正式版本 2.7.173 · 2026年12月10日</p>
+    <h2>2.7.173 · 内置模型统一归集至 UniHub 账号 Key、资料库平滑迁移与新装 Skill 模型优先机制</h2>
+    <ul>
+      <li>全量内置模型调用统一归集至 UniHub 账号 Key：彻底收口内置资料库（WeKnora 的 Embedding / Rerank / Vision / Wiki 合成 / OCR）、语音朗读（TTS）与内置技能（PPT 生图与视觉检查、视频旁白）的模型调用，自动清理历史遗留的第三方国内 Key 绑定，消除多套独立 Key 造成的计费混乱，同时保留国外模型提供商入口。</li>
+      <li>既有资料库原地平滑迁移与默认生图优化：支持已建索引的 <code>text-embedding-v4</code>（1024 维）从阿里云百炼无缝迁移至 UniHub 网关，无需重建索引；启动时自动修复历史绑定跳过，并将默认生图模型优先指向 <code>doubao-seedream-5-5</code>。</li>
+      <li>新装 Skill 优先配置 UniHub 模型机制：新增托管 Skill 模型策略插件、<code>--list-unihub-models</code> 无密钥模型清单与 <code>chat</code> 运行时解析，并在 Skill 安装链路中自动识别模型依赖并推荐匹配的 UniHub 模型。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.173">查看 2.7.173 的完整发布信息</a></p>
+    <h2>2.7.172 · 资料库 Wiki 分类标签递归筛选与分页、璇玑工作空间汇总与自动更新</h2>
+    <ul>
+      <li>修复大资料库中部分 Wiki 分类标签显示页面数量但点击后列表为空的问题：分类标签改为服务端按目录子树递归查询（与标签统计口径一致），支持每页 200 条的「加载更多」分页与服务端检索，并在无匹配时展示独立的空结果提示。</li>
+      <li>璇玑（Xuangene）多工作空间下默认按工作空间折叠展示关联工作流汇总与计数，避免将待办挤出首屏，并修复浅色与深色主题下次级文字对比度不足的问题。</li>
+      <li>新增璇玑 CLI 空闲静默自动更新机制与开关，定期检查扩展管理的 <code>xuangene</code> 新版本并在无任务运行时自动升级。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.172">查看 2.7.172 的完整发布信息</a></p>
     <h2>2.7.171 · 虾说 CLI 状态启动卡与工作台原地切换</h2>
     <ul>
       <li>点击侧边栏虾说（ClawMessenger）图标先展示 CLI 状态启动卡，自动检测 <code>agentsbb</code> CLI 安装状态与最新版本，支持未安装引导、手动强制检查更新与轮询式升级，服务不可用时保留网页端兜底入口。</li>
