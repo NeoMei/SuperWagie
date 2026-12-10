@@ -176,6 +176,7 @@ export async function provisionKnowledgeBackend({
   modelApiKey,
   deepSeekApiKey,
   localDefaults,
+  allowLocalDefaults = true,
   modelBindings = {},
   parserConfiguration,
 } = {}) {
@@ -184,7 +185,11 @@ export async function provisionKnowledgeBackend({
     return { tenantId: state.tenantId, knowledgeBaseId: state.knowledgeBaseId, apiKey: state.apiKey };
   }
 
-  const defaults = localDefaults === undefined ? readLocalDefaults() : localDefaults;
+  const defaults = !allowLocalDefaults
+    ? null
+    : localDefaults === undefined
+      ? (modelBindings.embedding ? null : readLocalDefaults())
+      : localDefaults;
   const local = { ...defaults?.models, ...modelBindings };
   if (!modelApiKey && !local.embedding) {
     throw new ProvisionError('provision_key_missing', 'An embedding model key is required');

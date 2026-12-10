@@ -39,6 +39,7 @@ const STATUS_BY_ERROR = {
   not_indexed: 409,
   wiki_disabled: 409,
   wiki_synthesis_model_missing: 409,
+  unihub_key_required: 409,
   not_provisioned: 503,
   backend_unavailable: 503,
   backend_unauthorized: 502,

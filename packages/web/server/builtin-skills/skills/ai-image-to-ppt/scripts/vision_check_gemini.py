@@ -26,7 +26,15 @@ from image_output import (
     resolve_input_path,
     validate_retries,
 )
-from provider_credentials import APIKeyError, load_api_key, load_model_binding, validate_api_key
+from provider_credentials import (
+    APIKeyError,
+    ProviderRedirectError,
+    is_unified_unihub_mode,
+    load_api_key,
+    load_model_binding,
+    open_provider_request,
+    validate_api_key,
+)
 from retry_delay import retry_delay
 
 
@@ -187,8 +195,101 @@ def _parse_text(payload: object) -> str:
     raise VisionCheckError("Gemini response contains no text")
 
 
+def _parse_openai_text(payload: object) -> str:
+    if not isinstance(payload, dict):
+        raise VisionCheckError("Vision response envelope is not an object")
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise VisionCheckError("Vision response has no choices")
+    for choice in choices:
+        if not isinstance(choice, dict):
+            continue
+        message = choice.get("message")
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+        if isinstance(content, list):
+            parts = [
+                part.get("text").strip()
+                for part in content
+                if isinstance(part, dict) and isinstance(part.get("text"), str) and part.get("text").strip()
+            ]
+            if parts:
+                return "\n".join(parts)
+    raise VisionCheckError("Vision response contains no text")
+
+
+def _check_openai_compatible(binding: dict, image_data: bytes, mime: str, question: str, retries: int) -> str:
+    key = validate_api_key(binding["apiKey"])
+    base_url = binding["baseUrl"].rstrip("/")
+    if binding.get("protocol") == "aliyun":
+        base_url = base_url.split("/compatible-mode/v1", 1)[0].split("/api/v1", 1)[0] + "/compatible-mode/v1"
+    url = base_url + "/chat/completions"
+    encoded = base64.b64encode(image_data).decode("ascii")
+    body = json.dumps({
+        "model": binding["model"],
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": question or DEFAULT_QUESTION},
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}},
+            ],
+        }],
+    }).encode("utf-8")
+
+    for attempt in range(retries + 1):
+        request = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {key}",
+            },
+        )
+        try:
+            with open_provider_request(request, timeout=REQUEST_TIMEOUT) as response:
+                raw_response = _read_bounded_body(
+                    response, MAX_RESPONSE_BYTES, "Vision response body"
+                )
+        except ProviderRedirectError as error:
+            raise VisionCheckError("Vision provider redirects are not supported") from error
+        except urllib.error.HTTPError as error:
+            try:
+                message = _http_error_message(error, key)
+            except VisionCheckError as body_error:
+                raise VisionCheckError(f"Vision HTTP {error.code}: {body_error}") from error
+            failure = VisionCheckError(f"Vision HTTP {error.code}: {message}")
+            if (error.code == 429 or error.code >= 500) and attempt < retries:
+                time.sleep(retry_delay(attempt, error.headers))
+                continue
+            raise failure from error
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            http.client.HTTPException,
+        ) as error:
+            failure = VisionCheckError(
+                f"Vision network request failed: {_redact(error, key)}"
+            )
+            if attempt < retries:
+                time.sleep(retry_delay(attempt))
+                continue
+            raise failure from error
+
+        try:
+            payload = parse_json_response(raw_response)
+        except ImageOutputError as error:
+            raise VisionCheckError("Vision provider returned invalid JSON") from error
+        return _parse_openai_text(payload)
+
+    raise VisionCheckError("Vision request failed")
+
+
 def check(img_path: str, question: str = None, retries: int = 2) -> str:
-    """Return Gemini's textual inspection of a PNG, JPEG, or WebP image."""
+    """Return textual inspection of a PNG, JPEG, or WebP image."""
     if os.environ.get("OPENCHAMBER_UNIHUB_PROXY_URL") or os.environ.get("OPENCHAMBER_UNIHUB_PROXY_TOKEN"):
         raise VisionCheckError(
             "managed vision inspection is not available in this runtime"
@@ -201,26 +302,33 @@ def check(img_path: str, question: str = None, retries: int = 2) -> str:
         raise VisionCheckError(str(error)) from error
 
     image_data, mime = _read_image(str(frozen_image_path))
-    # Vision cannot consume native bindings yet. Do not pass provider secrets or
-    # OpenCode authentication to a child that only checks for a managed binding.
     resolver_environment = {
         name: os.environ[name]
         for name in (
             "HOME", "USERPROFILE", "PATH", "SYSTEMROOT", "SystemRoot", "ProgramData",
             "TMP", "TEMP", "OPENCHAMBER_DATA_DIR", "OPENCHAMBER_ENTERPRISE_MODE",
+            "OPENCHAMBER_UNIHUB_MODE", "OPENCHAMBER_UNIHUB_DISABLED",
+            "OPENCHAMBER_RUNTIME", "OPENCHAMBER_ELECTRON_DEV",
+            "OPENCHAMBER_LLMROUTER_API_URL",
             "SUPERWAGIE_MODEL_NODE", "SUPERWAGIE_MODEL_RESOLVER",
         )
         if name in os.environ
     }
     try:
-        binding = load_model_binding("vision", ("managed-media",), environment=resolver_environment)
+        binding = load_model_binding("vision", ("openai-compatible", "aliyun", "managed-media"), environment=resolver_environment)
     except APIKeyError as error:
         raise VisionCheckError(
             "the selected vision model is unavailable; check Model configuration"
         ) from error
     if binding is not None:
+        if binding.get("protocol") == "managed-media":
+            raise VisionCheckError(
+                "managed vision inspection is not available in this runtime"
+            )
+        return _check_openai_compatible(binding, image_data, mime, question or DEFAULT_QUESTION, retries)
+    if is_unified_unihub_mode():
         raise VisionCheckError(
-            "managed vision inspection is not available in this runtime"
+            "SuperWagie UniHub vision model is not configured; check your UniHub account key"
         )
     key = _load_api_key()
     if not key:

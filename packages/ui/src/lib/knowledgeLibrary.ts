@@ -91,6 +91,7 @@ const statusSchema = z.object({
   enabled: z.boolean(),
   provisioned: z.boolean(),
   keyConnected: z.boolean().optional(),
+  keyManagedByAccount: z.boolean().optional(),
   backend: z.object({
     state: backendStateSchema,
     port: z.number(),

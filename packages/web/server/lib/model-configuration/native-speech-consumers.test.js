@@ -12,7 +12,7 @@ import { createModelBootstrapStore } from './bootstrap-store.js';
 import { synthesizeConfiguredSpeechFromDisk } from './resolve-cli.js';
 import { registerTtsRoutes } from '../tts/routes.js';
 import { configuredDefaultVoice, requestConfiguredSpeech } from '../../builtin-skills/supervideo-engine/src/providers/model-configuration.mjs';
-import { validateVoice } from '../../builtin-skills/supervideo-engine/src/providers/tts.mjs';
+import { ttsCapabilities, validateVoice } from '../../builtin-skills/supervideo-engine/src/providers/tts.mjs';
 import { runProcess } from '../../builtin-skills/supervideo-engine/src/providers/process.mjs';
 
 const cleanups = [];
@@ -194,5 +194,36 @@ describe('MiniMax unified speech consumers', () => {
     expect(oversized.stdout).toBe('');
     expect(oversized.stderr).toBe('model_configuration_invalid_input');
     expect(requests).toHaveLength(0);
+  });
+
+  it('disables third-party SuperVideo narration providers in UniHub device-account mode', async () => {
+    const caps = await ttsCapabilities({}, {
+      OPENCHAMBER_UNIHUB_MODE: 'device',
+      DASHSCOPE_API_KEY: 'sk-dashscope-should-be-ignored',
+      ELEVENLABS_API_KEY: 'sk-elevenlabs-should-be-ignored',
+    });
+    expect(caps.find((c) => c.id === 'tts-bailian')?.available).toBe(false);
+    expect(caps.find((c) => c.id === 'tts-openmontage')?.available).toBe(false);
+  });
+
+  it('propagates audio/wav contentType from OpenAI-compatible UniHub speech responses', async () => {
+    const wavBytes = Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1');
+    const result = await requestConfiguredSpeech(
+      '测试',
+      { provider: 'openai-compatible', model: 'qwen3-tts-flash', voice: 'Cherry' },
+      {
+        resolveBinding: async () => ({
+          protocol: 'openai-compatible',
+          providerId: 'superwagie',
+          baseUrl: 'https://llmrouter.quukk.com/v1',
+          apiKey: 'uh_live_fixture',
+          model: 'qwen3-tts-flash',
+          parameters: {},
+        }),
+        fetchImpl: async () => new Response(wavBytes, { status: 200, headers: { 'content-type': 'audio/wav; charset=binary' } }),
+      },
+    );
+    expect(result.contentType).toBe('audio/wav');
+    expect(result.bytes).toEqual(wavBytes);
   });
 });

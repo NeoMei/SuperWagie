@@ -45,19 +45,6 @@ const isFreeOrManagedProvider = (providerId) => !providerId
   || providerId === 'llmrouter'
   || providerId.startsWith('superwagie-account-');
 
-const canReplacePurposeBinding = (configuration, record, purpose) => {
-  const existingBinding = configuration.bindings.find((entry) => entry.purpose === purpose);
-  const existingConnection = existingBinding
-    ? configuration.connections.find((entry) => entry.id === existingBinding.connectionId)
-    : null;
-  return !existingBinding
-    || existingBinding.connectionId === record.connectionId
-    || existingBinding.connectionId.startsWith('account-key-')
-    || existingConnection?.providerId === PRODUCT_PROVIDER_ID
-    || existingConnection?.providerId === 'unihub'
-    || existingConnection?.providerId === 'llmrouter';
-};
-
 const canReplaceNativeModel = (row) => !row?.providerId
   || row.errorCode === 'model_configuration_account_model_unconfigured'
   || isFreeOrManagedProvider(row.providerId);
@@ -399,7 +386,8 @@ export const createDeviceAccountKeyActivation = ({
       errorCode: null,
     });
 
-    // 1. Save connection into modelConfigurationRuntime and bind all eligible purposes (0 credit cost).
+    // 1. Save connection into modelConfigurationRuntime, prune stale third-party connections,
+    // and bind all eligible purposes to the unified UniHub key (0 credit cost).
     let latestConfig = await modelRuntime.getPublicConfiguration();
     ctx.assertCurrent();
     latestConfig = await modelRuntime.saveAccountKeyConnection({
@@ -408,6 +396,7 @@ export const createDeviceAccountKeyActivation = ({
       apiKey,
       bindings: [],
       mode: 'fill-missing',
+      pruneNonPlatform: true,
       assertCurrent: ctx.assertCurrent,
     });
     ctx.assertCurrent();
@@ -415,7 +404,6 @@ export const createDeviceAccountKeyActivation = ({
     const appliedPurposes = new Set();
     for (const selected of record.purposeModels) {
       if (!selected.modelId || selected.errorCode) continue;
-      if (!canReplacePurposeBinding(latestConfig, record, selected.purpose)) continue;
       try {
         latestConfig = await modelRuntime.saveAccountKeyConnection({
           revision: latestConfig.revision,
@@ -423,6 +411,7 @@ export const createDeviceAccountKeyActivation = ({
           apiKey,
           bindings: [{ purpose: selected.purpose, model: selected.modelId, parameters: selected.parameters }],
           mode: 'replace-selected',
+          pruneNonPlatform: true,
           assertCurrent: ctx.assertCurrent,
         });
         appliedPurposes.add(selected.purpose);
@@ -599,10 +588,10 @@ export const createDeviceAccountKeyActivation = ({
       }),
     };
 
-    // Apply any verified managed/unbound bindings that were not already applied during auto-configure.
-    // Respect custom third-party provider bindings configured explicitly by the user.
+    // Apply any verified purpose bindings that were not already applied during auto-configure.
     let applyRevision = configuration.revision;
     let currentNative = nativeState;
+    let appliedDuringProbes = false;
     for (let index = 0; index < plan.length && !stopped; index++) {
       if (current.tests[index].status !== 'verified' || current.tests[index].applied) continue;
       const row = plan[index];
@@ -624,7 +613,6 @@ export const createDeviceAccountKeyActivation = ({
           }
         } else {
           const latestConfiguration = await modelRuntime.getPublicConfiguration();
-          if (!canReplacePurposeBinding(latestConfiguration, record, row.purpose)) continue;
           applyRevision = latestConfiguration.revision;
           const binding = { purpose: row.purpose, model: row.modelId, parameters: row.binding.parameters };
           const saved = await modelRuntime.saveAccountKeyConnection({
@@ -633,9 +621,11 @@ export const createDeviceAccountKeyActivation = ({
             apiKey,
             bindings: [binding],
             mode: 'replace-selected',
+            pruneNonPlatform: true,
             assertCurrent: ctx.assertCurrent,
           });
           applyRevision = saved.revision;
+          appliedDuringProbes = true;
         }
         update(index, { applied: true });
         await checkpoint();
@@ -645,6 +635,7 @@ export const createDeviceAccountKeyActivation = ({
         await checkpoint();
       }
     }
+    if (appliedDuringProbes) await onConfigured?.().catch(() => {});
 
     const measured = current.tests;
     const testable = measured.filter((row) => row.status !== 'skipped' || row.errorCode === 'account_key_checks_stopped');
@@ -675,9 +666,66 @@ export const createDeviceAccountKeyActivation = ({
     return current;
   };
 
+  const needsBindingConvergence = async (record) => {
+    if (!record?.key) return false;
+    if (record.providerId !== PRODUCT_PROVIDER_ID || record.connectionId !== PRODUCT_PROVIDER_ID) return true;
+    const purposes = Array.isArray(record.purposeModels) ? record.purposeModels : [];
+    if (purposes.some((entry) => entry.errorCode === 'account_key_existing_configuration_unknown')) return true;
+    if (await modelRuntime.hasNonPlatformEntries?.()) return true;
+    const config = await modelRuntime.getPublicConfiguration();
+    return purposes.some((entry) => {
+      if (!entry.modelId || entry.errorCode) return false;
+      const current = config.bindings.find((binding) => binding.purpose === entry.purpose);
+      return !current || current.connectionId !== record.connectionId || current.model !== entry.modelId;
+    });
+  };
+
+  const reconcileSavedBindingsLocally = async (ctx, record) => {
+    if (enterprise() || !record?.key) return;
+    if (record.providerId !== PRODUCT_PROVIDER_ID || record.connectionId !== PRODUCT_PROVIDER_ID) return;
+    if (record.baseUrl !== llmRouterInferenceApiUrl(env)) return;
+    const purposes = Array.isArray(record.purposeModels) ? record.purposeModels : [];
+    const hasNonPlatform = Boolean(await modelRuntime.hasNonPlatformEntries?.());
+    let latestConfig = await modelRuntime.getPublicConfiguration();
+    const missingOrStale = purposes.filter((entry) => {
+      if (!entry.modelId || entry.errorCode) return false;
+      const current = latestConfig.bindings.find((binding) => binding.purpose === entry.purpose);
+      return !current || current.connectionId !== record.connectionId || current.model !== entry.modelId;
+    });
+    if (!hasNonPlatform && missingOrStale.length === 0) return;
+    const apiKey = await store.getSecret(record.secretRef);
+    if (!apiKey || store.fingerprint(apiKey) !== record.keyFingerprint) return;
+    ctx.assertCurrent();
+    latestConfig = await modelRuntime.saveAccountKeyConnection({
+      revision: latestConfig.revision,
+      connection: connectionFor(record),
+      apiKey,
+      bindings: [],
+      mode: 'fill-missing',
+      pruneNonPlatform: true,
+      assertCurrent: ctx.assertCurrent,
+    });
+    for (const selected of missingOrStale) {
+      try {
+        latestConfig = await modelRuntime.saveAccountKeyConnection({
+          revision: latestConfig.revision,
+          connection: connectionFor(record),
+          apiKey,
+          bindings: [{ purpose: selected.purpose, model: selected.modelId, parameters: selected.parameters }],
+          mode: 'replace-selected',
+          pruneNonPlatform: true,
+          assertCurrent: ctx.assertCurrent,
+        });
+      } catch (error) {
+        if (['account_key_session_changed', 'platform_session_changed', 'enterprise_mode'].includes(error?.code)) throw error;
+      }
+    }
+  };
+
   /**
-   * Local-only restart recovery: restores consumer ownership from an existing
-   * durable receipt without making any upstream UniHub HTTP calls.
+   * Local-only restart recovery: restores consumer ownership and converges
+   * local model-configuration bindings from an existing durable receipt
+   * without making any upstream UniHub HTTP calls.
    */
   const restoreExisting = async (input) => {
     const ctx = context(input);
@@ -685,6 +733,7 @@ export const createDeviceAccountKeyActivation = ({
     assertOwner(ctx, record);
     if (!record?.key) return null;
     rememberConsumerOwner(ctx, record);
+    await reconcileSavedBindingsLocally(ctx, record).catch(() => {});
     await onConfigured?.().catch(() => {});
     return record;
   };
@@ -713,8 +762,8 @@ export const createDeviceAccountKeyActivation = ({
             rememberConsumerOwner(ctx, record);
             if (record.stage === 'issue') return record;
             const observed = await observe(ctx, record);
-            const needsProviderMigration = observed?.providerId !== PRODUCT_PROVIDER_ID || observed?.connectionId !== PRODUCT_PROVIDER_ID;
-            if (!forceReconfigure && !needsProviderMigration && observed?.stage === 'test' && observed.modelId) {
+            const needsConvergence = await needsBindingConvergence(observed);
+            if (!forceReconfigure && !needsConvergence && observed?.stage === 'test' && observed.modelId) {
               return observed;
             }
             record = observed ?? record;
@@ -769,8 +818,8 @@ export const createDeviceAccountKeyActivation = ({
     } else if (record) {
       rememberConsumerOwner(ctx, record);
       record = await observe(ctx, record);
-      const needsProviderMigration = record?.providerId !== PRODUCT_PROVIDER_ID || record?.connectionId !== PRODUCT_PROVIDER_ID;
-      if ((record?.stage === 'configure' || needsProviderMigration) && record?.key && provider && !enterprise() && !active.has(ctx.activeId)) {
+      const needsConvergence = await needsBindingConvergence(record);
+      if ((record?.stage === 'configure' || needsConvergence) && record?.key && provider && !enterprise() && !active.has(ctx.activeId)) {
         try {
           const repaired = await ensureConfigured(input);
           if (repaired) record = repaired;
