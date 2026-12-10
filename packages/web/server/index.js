@@ -62,6 +62,7 @@ import { readPlatformExecution } from './lib/platform-model/execution.js';
 import { registerPlatformModelRoutes } from './lib/platform-model/routes.js';
 import { createOpenCodeRequestReadiness } from './lib/opencode/request-readiness.js';
 import { createModelConfigurationRuntime, ModelConfigurationError } from './lib/model-configuration/runtime.js';
+import { listUniHubModelsFromDisk } from './lib/model-configuration/resolve-cli.js';
 import { createAccountKeyActivation } from './lib/model-configuration/account-key-activation.js';
 import { createAccountKeyProvider } from './lib/model-configuration/account-key-provider.js';
 import { createDeviceAccountKeyActivation } from './lib/model-configuration/device-account-key.js';
@@ -1517,6 +1518,7 @@ let platformAccountKeyActivation = null;
 let deviceAccountKeyActivation = null;
 const modelConfigurationRuntime = createModelConfigurationRuntime({
   platformServicesEnabled: isAccountKeyModelAccessEnabled,
+  requirePlatformConnections: () => isDeviceAccountEnabled() && !isEnterpriseMode(),
   dataDir: OPENCHAMBER_DATA_DIR,
   readOpenCodeCredentials,
   useProductManagedMedia: () => Boolean(productModelProxy),
@@ -1531,6 +1533,7 @@ const knowledgeLibraryRuntime = createKnowledgeLibraryRuntime({
   readSettings: () => readSettingsFromDisk(),
   saveSettings: (changes) => persistSettings(changes, { knowledgeProvisioning: true }),
   productOcrEnabled,
+  requireUnifiedModels: () => isDeviceAccountEnabled() && !isEnterpriseMode(),
   resolveModelBinding: async (purpose, options) => {
     try { return await modelConfigurationRuntime.resolveBinding(purpose, options); }
     catch (error) {
@@ -1849,6 +1852,7 @@ const bootstrapRuntime = createBootstrapRuntime({
     resolveModelBinding: (...args) => modelConfigurationRuntime.resolveBinding(...args),
     getPlatformModelRuntime: () => platformModelRuntime,
     resolvePlatformIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
+    requireUnifiedModels: () => isDeviceAccountEnabled() && !isEnterpriseMode(),
   }),
   registerNotificationRoutes,
   registerOpenChamberRoutes,
@@ -2644,11 +2648,17 @@ async function main(options = {}) {
     modelRuntime: modelConfigurationRuntime,
     deviceAccount,
     provider: openCodeAccountKeyProvider,
-    readLegacyModels: () => readAccountKeyLegacyModels(() => knowledgeLibraryRuntime.getStatus({ includeModelConfiguration: true })),
     onConfigured: async () => {
       const state = knowledgeLibraryRuntime.status();
-      if (state.backend.state === 'running' && [state.error, state.backend.error].includes('account_key_consumer_owner_unavailable')) {
-        await knowledgeLibraryRuntime.start();
+      if (state.backend.state === 'running') {
+        if (!state.provisioned || [state.error, state.backend.error].includes('account_key_consumer_owner_unavailable')) {
+          await knowledgeLibraryRuntime.start().catch(() => {});
+        }
+        if (knowledgeLibraryRuntime.status().provisioned) {
+          await knowledgeLibraryRuntime.syncModelBindings().catch(() => {});
+        }
+      } else if (state.supported && state.enabled && !state.provisioned) {
+        await knowledgeLibraryRuntime.start().catch(() => {});
       }
       knowledgeLibraryRuntime.notifyStatusChanged();
       await conversationMemoryRuntime.start().catch(() => {
@@ -3123,12 +3133,22 @@ async function main(options = {}) {
         if (!deviceAccountKeyActivation) return;
         const actor = deviceAccount.actor(identity);
         if (actor.accessTier === 'free' || actor.usageMode === 'included') return;
-        await deviceAccountKeyActivation.restoreExisting({
+        const restored = await deviceAccountKeyActivation.restoreExisting({
           identity,
           owner: identity,
           accountId: actor.billingAccountId,
           fundingMode: 'credits',
         });
+        const needsReconfigure = Boolean(
+          restored?.key && (
+            restored.providerId !== 'superwagie'
+            || restored.connectionId !== 'superwagie'
+            || (Array.isArray(restored.purposeModels) && restored.purposeModels.some((entry) => entry?.errorCode === 'account_key_existing_configuration_unknown'))
+          ),
+        );
+        if (needsReconfigure) {
+          void ensureDeviceAutoKey(identity).catch(() => {});
+        }
       };
       const ensureDeviceAutoKey = async (identity, options = {}) => {
         if (!deviceAccountKeyActivation) return;
@@ -3329,6 +3349,7 @@ async function main(options = {}) {
     messageSearchRuntime,
     conversationMemoryRuntime,
     knowledgeLibraryRuntime,
+    readUniHubModelSummary: () => listUniHubModelsFromDisk({ dataDir: OPENCHAMBER_DATA_DIR }),
     accountKey: productModelProxy ? null : platformAccountKeyActivation,
     managedAccountKey: productModelProxy ? createManagedModelChecks({
       platformAccount: platformAccountRuntime,

@@ -189,7 +189,7 @@ const KnowledgeLibraryBackendSettings: React.FC = () => {
     : wikiEnabled && status?.wiki?.synthesisModelConfigured === false
       ? t('knowledgeLibrary.wiki.noModel')
       : undefined;
-  const showKeyForm = Boolean(status?.supported && running && !provisioned);
+  const showKeyForm = Boolean(status?.supported && running && !provisioned && !status?.keyManagedByAccount);
 
   let statusText: string;
   if (view.kind === 'loading') statusText = t('knowledgeLibrary.status.starting');

@@ -14,8 +14,25 @@ class APIKeyError(ValueError):
     """Raised when a configured provider key is unsafe for an HTTP header."""
 
 
+def is_unified_unihub_mode(environment=None) -> bool:
+    """Return True when SuperWagie enforces unified UniHub account-key routing."""
+    env = os.environ if environment is None else environment
+    if env.get("OPENCHAMBER_UNIHUB_DISABLED") == "1":
+        return False
+    if str(env.get("OPENCHAMBER_ENTERPRISE_MODE", "")).strip().lower() in ("1", "true", "yes"):
+        return False
+    mode = env.get("OPENCHAMBER_UNIHUB_MODE")
+    if mode == "device":
+        return True
+    if mode in ("off", "on"):
+        return False
+    return env.get("OPENCHAMBER_RUNTIME") == "desktop" or env.get("OPENCHAMBER_ELECTRON_DEV") == "1"
+
+
 def load_api_key(environment_name: str, secret_path: Path) -> str:
     """Load an environment key first, then a newline-terminated secret file."""
+    if is_unified_unihub_mode():
+        return ""
     environment_value = os.environ.get(environment_name)
     if environment_value is not None and environment_value != "":
         return environment_value
@@ -108,6 +125,8 @@ def generate_managed_image(prompt: str, model: str, size: Optional[str] = None, 
 def configured_image_binding(engine: str) -> Optional[dict]:
     binding = load_model_binding("image-generation", ("openai-compatible", "aliyun", "gemini", "volcengine"))
     if binding is None:
+        if is_unified_unihub_mode():
+            raise APIKeyError("SuperWagie UniHub image-generation model is not configured; check your UniHub account key")
         return None
     expected = {"openai-compatible": "openai", "aliyun": "openai", "gemini": "gemini", "volcengine": "doubao"}[binding["protocol"]]
     if engine != expected:

@@ -24,15 +24,30 @@ export function validateVoice(voice) {
  return voice;
 }
 
+const isUnifiedUniHubMode = (env = process.env) => {
+  if (env.OPENCHAMBER_UNIHUB_DISABLED === '1') return false;
+  if (['1', 'true', 'yes'].includes(String(env.OPENCHAMBER_ENTERPRISE_MODE || '').trim().toLowerCase())) return false;
+  if (env.OPENCHAMBER_UNIHUB_MODE === 'device') return true;
+  if (['off', 'on'].includes(env.OPENCHAMBER_UNIHUB_MODE)) return false;
+  return env.OPENCHAMBER_RUNTIME === 'desktop' || env.OPENCHAMBER_ELECTRON_DEV === '1';
+};
+
 export async function ttsCapabilities(runtime={},env=process.env) {
+ const unified=isUnifiedUniHubMode(env);
  const say=process.platform==='darwin'?await runProcess(runtime.say??'/usr/bin/say',['-v','?'],{timeoutMs:5000}):{code:1};
  const dependency=await inspectOpenMontage(runtime);
  let service=false;
- if(dependency.available&&env.ELEVENLABS_API_KEY&&runtime.python){const p=await runProcess(runtime.python,['-c','import requests'],{timeoutMs:5000});service=p.code===0;}
+ if(!unified&&dependency.available&&env.ELEVENLABS_API_KEY&&runtime.python){const p=await runProcess(runtime.python,['-c','import requests'],{timeoutMs:5000});service=p.code===0;}
  const cap=(id,available,version,reason)=>({id,available,version:available?version:null,reason:available?null:reason,remedy:available?null:'Configure the explicit provider runtime or supply a host audio receipt.'});
  let configured;
  try{configured=await resolveSpeechBinding();}catch{}
- return [cap('tts-configured',Boolean(configured),configured?.model??'configured-speech','Select a supported narration model in SuperWagie Model configuration'),cap('tts-bailian',Boolean(env.DASHSCOPE_API_KEY?.trim()),BAILIAN_MODEL,'DASHSCOPE_API_KEY is required; configured credentials do not prove quota or service acceptance'),cap('tts-system',say.code===0,'macOS-say', 'System speech is unavailable'),cap('tts-host',true,'host-receipt-v1',null),cap('tts-openmontage',service,OPENMONTAGE_COMMIT,'Pinned runtime, Python requests and ELEVENLABS_API_KEY are required')];
+ return [
+  cap('tts-configured',Boolean(configured),configured?.model??'configured-speech','Select a supported narration model in SuperWagie Model configuration'),
+  cap('tts-bailian',!unified&&Boolean(env.DASHSCOPE_API_KEY?.trim()),BAILIAN_MODEL,unified?'Narration uses the unified SuperWagie UniHub account key':'DASHSCOPE_API_KEY is required; configured credentials do not prove quota or service acceptance'),
+  cap('tts-system',say.code===0,'macOS-say', 'System speech is unavailable'),
+  cap('tts-host',true,'host-receipt-v1',null),
+  cap('tts-openmontage',service,OPENMONTAGE_COMMIT,unified?'Narration uses the unified SuperWagie UniHub account key':'Pinned runtime, Python requests and ELEVENLABS_API_KEY are required'),
+ ];
 }
 
 /** Runtime paths/receipts are operational config; creative voice values come from project.settings.voices. */
@@ -72,11 +87,11 @@ async function synthesizeBase(root,sentence,{voice,runtime={},hostReceipt}={}) {
     const result=await requestConfiguredSpeech(sentence.text,voice);path=join(directory,result.contentType==='audio/wav'?'narration.wav':'narration.mp3');await writeFile(path,result.bytes);providerReceipt=result.evidence;
     origin={kind:'provider',reference:`Configured speech/${voice.model}/${voice.voice}`,version:voice.model};
    }else if(voice.provider==='bailian'){
-    if(await resolveSpeechBinding())throw mediaError('MODEL_CONFIGURATION_VOICE_MISMATCH','The project uses a legacy narration adapter; update its voice settings to the configured model');
+    if(isUnifiedUniHubMode()||await resolveSpeechBinding())throw mediaError('MODEL_CONFIGURATION_VOICE_MISMATCH','The project uses a legacy narration adapter; update its voice settings to the configured model');
     const result=await requestBailian(sentence.text,voice,runtime);path=join(directory,'narration.wav');await writeFile(path,result.bytes);providerReceipt=result.evidence;
     origin={kind:'provider',reference:`Bailian/${voice.model}/${voice.voice}`,version:voice.model};
    }else{
-    if(await resolveSpeechBinding())throw mediaError('MODEL_CONFIGURATION_VOICE_MISMATCH','The project uses a legacy narration adapter; update its voice settings to the configured model');
+    if(isUnifiedUniHubMode()||await resolveSpeechBinding())throw mediaError('MODEL_CONFIGURATION_VOICE_MISMATCH','The project uses a legacy narration adapter; update its voice settings to the configured model');
     const cap=(await ttsCapabilities(runtime)).find(c=>c.id==='tts-openmontage');if(!cap.available)throw mediaError('TTS_UNAVAILABLE',cap.reason);
     path=join(directory,'narration.mp3');const args={text:sentence.text,voice_id:voice.voice,output_path:path,output_format:'mp3_44100_128'};
     for(const [key,upstream]of Object.entries({model:'model_id',stability:'stability',similarityBoost:'similarity_boost',style:'style',speed:'speed',speakerBoost:'use_speaker_boost'}))if(voice[key]!==undefined)args[upstream]=voice[key];

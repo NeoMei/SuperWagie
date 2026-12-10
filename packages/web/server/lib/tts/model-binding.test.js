@@ -250,6 +250,47 @@ describe('unified speech model bindings', () => {
     service.shutdown();
   });
 
+  it('enforces unified UniHub TTS bindings without falling back to standalone keys when requireUnifiedModels is enabled', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'sk-standalone-openai-key');
+    let binding = null;
+    const app = appWithBinding(async () => binding, {
+      requireUnifiedModels: () => true,
+    });
+
+    const putKeys = await request(app).put('/api/voice/keys').send({ openai: 'sk-manual' });
+    expect(putKeys.status).toBe(403);
+
+    const tokenUnbound = await request(app).post('/api/voice/token').send({});
+    expect(tokenUnbound.status).toBe(503);
+    expect(tokenUnbound.body.allowed).toBe(false);
+
+    const speakUnbound = await request(app).post('/api/tts/speak').send({ text: 'Hello', apiKey: 'sk-client-override' });
+    expect(speakUnbound.status).toBe(503);
+
+    const statusUnbound = await request(app).get('/api/tts/status');
+    expect(statusUnbound.status).toBe(200);
+    expect(statusUnbound.body.available).toBe(false);
+    expect(statusUnbound.body.configuredBinding).toBe(false);
+
+    binding = {
+      protocol: 'openai-compatible',
+      providerId: 'superwagie',
+      baseUrl: 'https://llmrouter.quukk.com/v1',
+      apiKey: 'uh_live_tts_key',
+      model: 'qwen3-tts-flash',
+      parameters: { speechOperation: 'bailian.audio.speech.create', voice: 'Cherry' },
+    };
+    const tokenBound = await request(app).post('/api/voice/token').send({});
+    expect(tokenBound.status).toBe(200);
+    expect(tokenBound.body.allowed).toBe(true);
+    expect(tokenBound.body.provider).toBe('superwagie');
+
+    const statusBound = await request(app).get('/api/tts/status');
+    expect(statusBound.status).toBe(200);
+    expect(statusBound.body.available).toBe(true);
+    expect(statusBound.body.configuredBinding).toBe(true);
+  });
+
   it('keeps the configured dictation model authoritative and reports unbound status after clear', async () => {
     let resolutions = 0;
     let configured = true;

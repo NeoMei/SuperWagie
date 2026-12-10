@@ -366,9 +366,9 @@ describe('createDeviceAccountKeyActivation', () => {
     await owner.assertCurrent();
   });
 
-  it('preserves user-configured third-party purpose bindings during retest without triggering rebuild errors', async () => {
+  it('unifies pre-existing third-party purpose bindings onto superwagie and prunes stale non-platform connections', async () => {
     const f = await createFixture();
-    // Simulate a user who explicitly bound embedding to their own Aliyun DashScope connection.
+    // Simulate a legacy install with third-party Aliyun DashScope & PaddleOCR connections.
     const initial = await f.modelRuntime.getPublicConfiguration();
     const customSaved = await f.modelRuntime.saveConnection({
       revision: initial.revision,
@@ -402,12 +402,78 @@ describe('createDeviceAccountKeyActivation', () => {
     const embeddingTest = latest.activation.tests.find((row) => row.purpose === 'embedding');
     expect(embeddingTest?.status).toBe('verified');
     expect(embeddingTest?.applicationError).toBeUndefined();
-    expect(embeddingTest?.applied).toBe(false);
+    expect(embeddingTest?.applied).toBe(true);
 
-    // User's third-party Aliyun embedding binding stays untouched, while unbound purposes bind to SuperWagie.
+    // Every purpose binding is unified onto SuperWagie and third-party connections are pruned.
     const embeddingBinding = await f.modelRuntime.resolveBinding('embedding');
     const rerankBinding = await f.modelRuntime.resolveBinding('rerank');
-    expect(embeddingBinding?.providerId).toBe('aliyun');
+    expect(embeddingBinding?.providerId).toBe('superwagie');
+    expect(embeddingBinding?.connectionId).toBe('superwagie');
+    expect(embeddingBinding?.apiKey).toBe(f.issuedKeys[0].plaintextKey);
     expect(rerankBinding?.providerId).toBe('superwagie');
+    expect(await f.modelRuntime.hasNonPlatformEntries()).toBe(false);
+    const publicConfig = await f.modelRuntime.getPublicConfiguration();
+    expect(publicConfig.connections.map((c) => c.id)).toEqual(['superwagie']);
+  });
+
+  it('restoreExisting locally converges stale third-party bindings onto superwagie with zero upstream calls', async () => {
+    const f = await createFixture();
+    await f.activation.ensureConfigured(
+      { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' },
+      { paidConfirmed: true },
+    );
+
+    // Inject a stale third-party connection & binding directly into model-configuration.json
+    // (simulating an upgraded install before unification).
+    const configPath = path.join(f.dataDir, 'model-configuration.json');
+    const raw = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    raw.connections.push({
+      id: 'legacy-aliyun',
+      name: '阿里云百炼',
+      providerId: 'aliyun',
+      protocol: 'aliyun',
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      apiKey: 'sk-stale-aliyun',
+    });
+    raw.bindings = raw.bindings.map((b) => (
+      b.purpose === 'embedding'
+        ? { ...b, connectionId: 'legacy-aliyun' }
+        : b
+    ));
+    await fs.writeFile(configPath, JSON.stringify(raw, null, 2), 'utf8');
+
+    // A strict UniHub runtime hides and refuses to resolve third-party connections even before restore.
+    const strictModelRuntime = createModelConfigurationRuntime({
+      dataDir: f.dataDir,
+      env: { OPENCHAMBER_LLMROUTER_API_URL: 'https://llmrouter.quukk.com/v1' },
+      platformServicesEnabled: () => true,
+      requirePlatformConnections: () => true,
+      readModelBootstrapCredential: (ref) => f.store.getSecret(ref),
+      deleteModelBootstrapCredential: (ref) => f.store.deleteSecret(ref),
+    });
+    expect(await strictModelRuntime.resolveBinding('embedding')).toBeNull();
+    expect(await strictModelRuntime.hasNonPlatformEntries()).toBe(true);
+
+    // Restarted activation restores owner and converges bindings locally with zero upstream HTTP calls.
+    f.deviceAccount.commerce.mockClear();
+    const fetchSpy = vi.fn();
+    const restarted = createDeviceAccountKeyActivation({
+      dataDir: f.dataDir,
+      store: f.store,
+      modelRuntime: strictModelRuntime,
+      deviceAccount: f.deviceAccount,
+      provider: f.provider,
+      fetchImpl: fetchSpy,
+      env: { OPENCHAMBER_LLMROUTER_API_URL: 'https://llmrouter.quukk.com/v1' },
+    });
+    await restarted.restoreExisting({ accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' });
+    expect(f.deviceAccount.commerce).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const converged = await strictModelRuntime.resolveBinding('embedding');
+    expect(converged?.providerId).toBe('superwagie');
+    expect(converged?.connectionId).toBe('superwagie');
+    expect(converged?.apiKey).toBe(f.issuedKeys[0].plaintextKey);
+    expect(await strictModelRuntime.hasNonPlatformEntries()).toBe(false);
   });
 });

@@ -103,6 +103,7 @@ export function createKnowledgeLibraryRuntime({
   resolveModelBinding = async () => null,
   captureAccountKeyOwner,
   productOcrEnabled = () => false,
+  requireUnifiedModels = () => false,
   defaultPort = DEFAULT_BACKEND_PORT,
   fetchImpl = fetch,
   spawnImpl,
@@ -181,6 +182,16 @@ export function createKnowledgeLibraryRuntime({
     return hasUserLibraries();
   };
   const resolveKeyConnected = async () => {
+    if (requireUnifiedModels()) {
+      try {
+        const binding = await resolveModelBinding('embedding', {
+          supportedProtocols: knowledgeBindingProtocols('embedding', Boolean(managedWork)),
+        });
+        return Boolean(binding);
+      } catch {
+        return false;
+      }
+    }
     if (provisioned()) return true;
     if (readLocalDefaults()?.models?.embedding) return true;
     try {
@@ -239,6 +250,7 @@ export function createKnowledgeLibraryRuntime({
       enabled,
       provisioned: provisioned(),
       keyConnected,
+      keyManagedByAccount: Boolean(requireUnifiedModels()),
       backend: {
         state: supervisor?.getState() ?? (supported ? 'stopped' : 'not-installed'),
         port: Number(settings.embeddedKnowledgePort) || defaultPort,
@@ -319,15 +331,20 @@ export function createKnowledgeLibraryRuntime({
       const config = await managedWork.workerConfiguration(managedCallback.url, managedCallback.workerKeyFile);
       return { ...dictionaryEnvironment, GIN_MODE: 'release', LOG_LEVEL: 'warn', SERVER_HOST: '127.0.0.1', SERVER_PORT: String(port), DB_DRIVER: 'sqlite', DB_PATH: path.join(backendDir, 'embedded-knowledge.db'), RETRIEVE_DRIVER: 'sqlite', STORAGE_TYPE: 'local', LOCAL_STORAGE_BASE_DIR: path.join(backendDir, 'files'), LOG_PATH: path.join(backendDir, 'app.log'), SYSTEM_AES_KEY: secrets.systemAesKey, JWT_SECRET: secrets.jwtSecret, NEO4J_ENABLE: 'false', ENABLE_GRAPH_RAG: 'false', CONCURRENCY_POOL_SIZE: '1', AUTO_RECOVER_DIRTY: 'false', SSRF_WHITELIST_EXTRA: '', HOME: backendDir, ...config };
     }
-    const modelHosts = new Set([
-      ...(productOcrEnabled() && !isEnterpriseMode() ? ['127.0.0.1'] : []),
-      ...(settings.embeddedKnowledgeDeepSeekApiKey ? ['api.deepseek.com'] : []),
-      'dashscope.aliyuncs.com',
-      'paddleocr.aistudio-app.com',
-      ...PADDLE_OCR_STORE_HOSTS,
-      ...(readLocalDefaults()?.hosts ?? []),
-      ...await resolveBackendModelHosts(),
-    ]);
+    const modelHosts = requireUnifiedModels()
+      ? new Set([
+          ...(productOcrEnabled() && !isEnterpriseMode() ? ['127.0.0.1'] : []),
+          ...await resolveBackendModelHosts(),
+        ])
+      : new Set([
+          ...(productOcrEnabled() && !isEnterpriseMode() ? ['127.0.0.1'] : []),
+          ...(settings.embeddedKnowledgeDeepSeekApiKey ? ['api.deepseek.com'] : []),
+          'dashscope.aliyuncs.com',
+          'paddleocr.aistudio-app.com',
+          ...PADDLE_OCR_STORE_HOSTS,
+          ...(readLocalDefaults()?.hosts ?? []),
+          ...await resolveBackendModelHosts(),
+        ]);
     return {
       ...dictionaryEnvironment,
       GIN_MODE: 'release',
@@ -642,8 +659,9 @@ export function createKnowledgeLibraryRuntime({
     // and an already-provisioned one picks up extended defaults once. Without
     // that installation the model-key prompt stays in charge.
     const configuredEmbedding = await resolveModelBinding('embedding', { supportedProtocols: knowledgeBindingProtocols('embedding') });
+    const localEmbedding = requireUnifiedModels() ? null : readLocalDefaults()?.models?.embedding;
     const staleDefaults = (settings.embeddedKnowledgeDefaultsVersion ?? 0) < DEFAULTS_VERSION;
-    if ((!provisioned() || staleDefaults) && (configuredEmbedding || readLocalDefaults()?.models?.embedding)) {
+    if ((!provisioned() || staleDefaults) && (configuredEmbedding || localEmbedding)) {
       await provisionBackend(null).catch((error) => {
         if (error?.code === 'account_key_consumer_owner_unavailable') provisionError = error.code;
         log.warn?.('[KnowledgeLibrary] automatic provisioning skipped', error?.message ?? error);
@@ -2054,14 +2072,18 @@ export function createKnowledgeLibraryRuntime({
 
   const provisionBackend = async (modelApiKey) => {
     await assertUnmanagedModels();
+    const unifiedOnly = Boolean(requireUnifiedModels());
     const bindings = {};
     for (const purpose of ['embedding', 'rerank', 'vision']) {
       const binding = await resolveModelBinding(purpose, { supportedProtocols: knowledgeBindingProtocols(purpose) });
       if (binding) bindings[purpose] = { name: binding.model, parameters: knowledgeModelParameters(purpose, binding) };
     }
+    if (unifiedOnly && !bindings.embedding) {
+      throw new ProvisionError('unihub_key_required', 'Sign in to SuperWagie with an active UniHub account key before initializing the knowledge library');
+    }
     const ocrBinding = await resolveModelBinding('ocr', { supportedProtocols: knowledgeBindingProtocols('ocr', false, Boolean(resolveAccountKeyOcr)) });
     const ocr = ocrBinding?.protocol === 'openai-compatible' && resolveAccountKeyOcr ? await resolveAccountKeyOcr(ocrBinding) : ocrBinding;
-    return provisionKnowledgeBackend({
+    const provisionOptions = {
       createClient: createBackendClient,
       getState: () => ({
         tenantId: settings.embeddedKnowledgeTenantId ?? null,
@@ -2082,17 +2104,25 @@ export function createKnowledgeLibraryRuntime({
         await saveSettings(mapped);
         Object.assign(settings, mapped);
       },
-      modelApiKey,
-      deepSeekApiKey: settings.embeddedKnowledgeDeepSeekApiKey ?? null,
+      modelApiKey: unifiedOnly ? null : modelApiKey,
+      deepSeekApiKey: unifiedOnly ? null : (settings.embeddedKnowledgeDeepSeekApiKey ?? null),
       modelBindings: bindings,
       parserConfiguration: ocr ? knowledgeParserConfiguration(ocr) : undefined,
-    });
+    };
+    if (unifiedOnly) {
+      provisionOptions.localDefaults = null;
+      provisionOptions.allowLocalDefaults = false;
+    }
+    return provisionKnowledgeBackend(provisionOptions);
   };
 
   const provision = (modelApiKey) => consumeBackend(async () => {
     provisionError = null;
     try {
       await loadSettings();
+      if (requireUnifiedModels() && z.string().trim().min(1).safeParse(modelApiKey).success) {
+        throw new ProvisionError('unihub_key_required', 'Knowledge library models are managed by your UniHub account key');
+      }
       await assertUnmanagedModels();
       await refreshBackendModelHosts();
       const result = await provisionBackend(modelApiKey);

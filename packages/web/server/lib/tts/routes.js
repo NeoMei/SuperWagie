@@ -26,7 +26,7 @@ const speechTextSchema = z.string().trim().min(1);
 const sayRateSchema = z.number().finite().positive();
 const managedTransportSchema = z.object({ admitMediaTask: z.function(), mediaDispatch: z.function() });
 
-export function registerTtsRoutes(app, { sayTTSCapability, resolveModelBinding = async () => null, getPlatformModelRuntime = () => null, resolvePlatformIdentity }) {
+export function registerTtsRoutes(app, { sayTTSCapability, resolveModelBinding = async () => null, getPlatformModelRuntime = () => null, resolvePlatformIdentity, requireUnifiedModels = () => false }) {
   let ttsModulePromise = null;
   const getTtsModule = async () => {
     if (!ttsModulePromise) {
@@ -41,6 +41,9 @@ export function registerTtsRoutes(app, { sayTTSCapability, resolveModelBinding =
   });
 
   app.put('/api/voice/keys', express.json({ limit: '16kb' }), (req, res) => {
+    if (requireUnifiedModels()) {
+      return res.status(403).json({ error: 'Voice API keys are managed by your UniHub account key' });
+    }
     try {
       res.json(updateVoiceKeys(req.body));
     } catch (error) {
@@ -55,6 +58,20 @@ export function registerTtsRoutes(app, { sayTTSCapability, resolveModelBinding =
     try {
       if (isEnterpriseMode()) {
         return res.status(403).json({ allowed: false, error: ENTERPRISE_MODE_ERROR });
+      }
+      const binding = await resolveModelBinding('tts', { supportedProtocols: ['openai-compatible', 'minimax', 'managed-media'] }).catch(() => null);
+      if (binding) {
+        return res.json({
+          allowed: true,
+          provider: binding.providerId || 'configured',
+          message: 'Configured TTS is available',
+        });
+      }
+      if (requireUnifiedModels()) {
+        return res.status(503).json({
+          allowed: false,
+          error: 'Voice service is managed by your UniHub account key and is not active yet.',
+        });
       }
       const openaiApiKey = process.env.OPENAI_API_KEY;
       console.log('[Voice] OpenAI API Key present:', !!openaiApiKey);
@@ -91,6 +108,11 @@ export function registerTtsRoutes(app, { sayTTSCapability, resolveModelBinding =
       }
       const binding = await resolveModelBinding('tts', { supportedProtocols: ['openai-compatible', 'minimax', 'managed-media'] });
       usesConfiguredProvider = Boolean(binding);
+      if (!binding && requireUnifiedModels()) {
+        return res.status(503).json({
+          error: 'TTS service requires an active UniHub account key.',
+        });
+      }
       if (binding?.protocol === 'managed-media') {
         const runtime = getPlatformModelRuntime?.();
         if (!runtime?.mediaDispatch || !z.function().safeParse(resolvePlatformIdentity).success) {
@@ -244,7 +266,7 @@ export function registerTtsRoutes(app, { sayTTSCapability, resolveModelBinding =
         && runtime.isMediaOperationConfigured?.(managedModel, 'speech') === true;
       const status = {
         configuredBinding: Boolean(binding),
-        available: managed ? managedReady : Boolean(binding) || (!enterpriseMode && await ttsService.isAvailable()),
+        available: managed ? managedReady : Boolean(binding) || (!enterpriseMode && !requireUnifiedModels() && await ttsService.isAvailable()),
         enterpriseMode,
         voices: managed || isBailianSpeechBinding(binding) ? [binding?.parameters?.voice || 'Cherry'] : binding?.protocol === 'minimax' ? [binding.parameters.voice || 'male-qn-qingse'] : [
           'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable',

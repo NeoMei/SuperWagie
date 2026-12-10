@@ -672,6 +672,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       createHttpsCredentialReference,
       resolveSourceControlAccount,
       credentialResolver: gitCredentialResolver,
+      readUniHubModelSummary: routeDependencies.readUniHubModelSummary,
     });
     gitRepositoryCredentialRuntime = createGitRepositoryCredentialRuntime({
       readBinding: (directory) => walkthroughBindingService.get(directory),

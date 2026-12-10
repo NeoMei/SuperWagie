@@ -174,8 +174,8 @@ def _gen_owned(
         "quality": os.environ.get("OPENAI_IMAGE_QUALITY", DEFAULT_QUALITY),
         "output_format": output_format_value,
     }
-    if binding and binding["protocol"] == "aliyun":
-        payload = {"model": binding["model"], "prompt": prompt, "size": DEFAULT_SIZE, "response_format": "b64_json", "n": 1}
+    if binding and (binding["protocol"] == "aliyun" or binding.get("providerId") in ("superwagie", "llmrouter")):
+        payload = {"model": binding["model"], "prompt": prompt, "size": os.environ.get("OPENAI_IMAGE_SIZE", DEFAULT_SIZE), "response_format": "b64_json", "n": 1}
     endpoint = image_endpoint(binding, "openai") if binding else API_URL
     body = json.dumps(payload).encode("utf-8")
 

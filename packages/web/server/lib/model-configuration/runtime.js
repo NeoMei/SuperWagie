@@ -116,21 +116,28 @@ const isLoopback = (baseUrl) => ['localhost', '127.0.0.1', '[::1]'].includes(new
 const credentialFingerprint = (source, apiKey) => createHash('sha256').update(JSON.stringify({ source, apiKey })).digest('hex');
 const isAccountKeyProvider = (id) => id === 'superwagie' || id === 'llmrouter';
 const isPlatformProvider = (id) => id === 'superwagie' || id === 'unihub' || id === 'llmrouter' || id.startsWith('superwagie-account-');
+const baseUrlHost = (baseUrl) => {
+  try { return new URL(baseUrl).hostname.toLowerCase().replace(/\.$/, ''); }
+  catch { return ''; }
+};
 const isPlatformConnection = ({ providerId, protocol, baseUrl, credentialSource }) =>
   isPlatformProvider(providerId)
   || protocol === 'managed-media'
   || credentialSource?.type === 'model-bootstrap'
   || (credentialSource?.type === 'opencode' && isPlatformProvider(credentialSource.providerId))
-  || ['unihub.quukk.com', 'llmrouter.quukk.com'].includes(new URL(baseUrl).hostname.replace(/\.$/, ''));
+  || ['unihub.quukk.com', 'llmrouter.quukk.com'].includes(baseUrlHost(baseUrl));
 
 
 /** Server-only state. Each operation reads fresh state; callers must not cache resolved keys. */
-export const createModelConfigurationRuntime = ({ dataDir, enterpriseOptions, fetchImpl = fetch, prepareBindingChange, readOpenCodeCredentials, readOpenCodeProviderMetadata, readModelBootstrapCredential, deleteModelBootstrapCredential, platformServicesEnabled = () => true, useProductManagedMedia = () => false, isProductMediaOperationConfigured = () => false, env = process.env } = {}) => {
+export const createModelConfigurationRuntime = ({ dataDir, enterpriseOptions, fetchImpl = fetch, prepareBindingChange, readOpenCodeCredentials, readOpenCodeProviderMetadata, readModelBootstrapCredential, deleteModelBootstrapCredential, platformServicesEnabled = () => true, requirePlatformConnections = () => false, useProductManagedMedia = () => false, isProductMediaOperationConfigured = () => false, env = process.env } = {}) => {
   if (!dataDir) throw new Error('Model configuration needs a data directory');
   const filePath = path.join(dataDir, 'model-configuration.json');
   let mutationQueue = Promise.resolve();
   const enterpriseMode = () => isEnterpriseMode(enterpriseOptions);
-  const connectionAvailable = (connection) => platformServicesEnabled() || !isPlatformConnection(connection);
+  const connectionAvailable = (connection) => {
+    if (requirePlatformConnections()) return platformServicesEnabled() && isPlatformConnection(connection);
+    return platformServicesEnabled() || !isPlatformConnection(connection);
+  };
   const requireConnectionAvailable = (connection) => {
     if (!connectionAvailable(connection)) fail('model_configuration_managed_unavailable', 409);
   };
@@ -229,7 +236,14 @@ export const createModelConfigurationRuntime = ({ dataDir, enterpriseOptions, fe
     return {
       version: state.version, revision: state.revision, enterpriseMode: enterpriseMode(), purposes: MODEL_PURPOSES,
       presets: MODEL_PRESETS.filter(connectionAvailable), connections,
-      credentialSources: { status: snapshot.status, sources: snapshot.sources.filter(({ providerId }) => platformServicesEnabled() || !isPlatformProvider(providerId)) }, bindings,
+      credentialSources: {
+        status: snapshot.status,
+        sources: snapshot.sources.filter(({ providerId }) => (
+          requirePlatformConnections()
+            ? platformServicesEnabled() && isPlatformProvider(providerId)
+            : platformServicesEnabled() || !isPlatformProvider(providerId)
+        )),
+      }, bindings,
     };
   };
   const writeState = async (state, expectedBootstrapCredential, assertCurrent) => {
@@ -299,6 +313,12 @@ export const createModelConfigurationRuntime = ({ dataDir, enterpriseOptions, fe
     }
   };
   const getPublicConfiguration = async () => publicState(await readState());
+  const hasNonPlatformEntries = async () => {
+    const state = await readState();
+    const platformIds = new Set(state.connections.filter(isPlatformConnection).map((entry) => entry.id));
+    return state.connections.some((entry) => !platformIds.has(entry.id))
+      || state.bindings.some((entry) => !platformIds.has(entry.connectionId));
+  };
   const findBootstrapConnection = async ({ revision, baseUrl, apiKey }) => {
     const state = await readState();
     if (state.revision !== revision) return fail('model_configuration_revision_conflict', 409);
@@ -344,7 +364,7 @@ export const createModelConfigurationRuntime = ({ dataDir, enterpriseOptions, fe
   };
   // Server-only activation receipt: deterministic IDs make a committed write
   // recoverable without editing a user's existing connection or purpose.
-  const saveAccountKeyConnection = async ({ revision, connection: input, apiKey, bindings = [], assertCurrent, mode = 'fill-missing' }) => {
+  const saveAccountKeyConnection = async ({ revision, connection: input, apiKey, bindings = [], assertCurrent, mode = 'fill-missing', pruneNonPlatform = false }) => {
     const connection = parseInput(storedConnectionSchema, input);
     parseInput(revisionSchema, revision);
     parseInput(z.enum(['fill-missing', 'replace-selected']), mode);
@@ -366,14 +386,26 @@ export const createModelConfigurationRuntime = ({ dataDir, enterpriseOptions, fe
       const actualKey = await referenceKey(connection, await readCredentials());
       guard();
       if (actualKey !== apiKey) return fail('model_configuration_credential_changed', 409);
-      const additions = selected.map((binding) => ({ ...binding, connectionId: connection.id, verification: { status: 'untested' } }))
-        .filter((binding) => mode === 'replace-selected' || !state.bindings.some((existing) => existing.purpose === binding.purpose));
-      const connectionUnchanged = previous && JSON.stringify(previous) === JSON.stringify(connection);
-      if (connectionUnchanged && !additions.length) return state;
-      const nextConnections = previous
+      const baseConnections = previous
         ? state.connections.map((entry) => (entry.id === connection.id ? connection : entry))
         : [...state.connections, connection];
-      const next = { ...state, connections: nextConnections, bindings: [...state.bindings.filter((binding) => !additions.some((added) => added.purpose === binding.purpose)), ...additions] };
+      const nextConnections = pruneNonPlatform
+        ? baseConnections.filter((entry) => entry.id === connection.id || isPlatformConnection(entry))
+        : baseConnections;
+      const keptConnectionIds = new Set(nextConnections.map((entry) => entry.id));
+      const keptBindings = pruneNonPlatform
+        ? state.bindings.filter((binding) => keptConnectionIds.has(binding.connectionId))
+        : state.bindings;
+      const additions = selected.map((binding) => ({ ...binding, connectionId: connection.id, verification: { status: 'untested' } }))
+        .filter((binding) => mode === 'replace-selected' || !keptBindings.some((existing) => existing.purpose === binding.purpose));
+      const pruned = nextConnections.length !== baseConnections.length || keptBindings.length !== state.bindings.length;
+      const connectionUnchanged = previous && JSON.stringify(previous) === JSON.stringify(connection);
+      if (connectionUnchanged && !additions.length && !pruned) return state;
+      const next = {
+        ...state,
+        connections: nextConnections,
+        bindings: [...keptBindings.filter((binding) => !additions.some((added) => added.purpose === binding.purpose)), ...additions],
+      };
       await prepareChanges(state, next, additions.map((binding) => binding.purpose));
       guard();
       return next;
@@ -593,5 +625,5 @@ export const createModelConfigurationRuntime = ({ dataDir, enterpriseOptions, fe
     mutationQueue = checked.catch(() => {});
     return checked;
   };
-  return { getPublicConfiguration, findBootstrapConnection, saveConnection, saveAccountKeyConnection, verifyAccountKeyConnection, verifyAccountKeyBindings, removeConnection, saveBinding, applyBootstrap, testBinding, testConnection, resolveBinding };
+  return { getPublicConfiguration, hasNonPlatformEntries, findBootstrapConnection, saveConnection, saveAccountKeyConnection, verifyAccountKeyConnection, verifyAccountKeyBindings, removeConnection, saveBinding, applyBootstrap, testBinding, testConnection, resolveBinding };
 };

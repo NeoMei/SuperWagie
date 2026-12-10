@@ -179,6 +179,19 @@ describe('account key candidate test plan', () => {
     expect(selected.purposeModels.find((entry) => entry.purpose === 'ocr')).toMatchObject({ modelId: 'PaddleOCR-VL-1.6', errorCode: null });
   });
 
+  it('prefers doubao-seedream-5.5 for image-generation ahead of earlier catalog image models', () => {
+    const catalog = [
+      model('qwen3.7-plus', ['chat']),
+      model('qwen-image-3.0-pro', ['image_generation']),
+      model('doubao-seedream-5-5-261028', ['image_generation']),
+    ];
+    const selected = selectAccountKeyModels(catalog, configuration, []);
+    expect(selected.purposeModels.find((entry) => entry.purpose === 'image-generation')).toMatchObject({
+      modelId: 'doubao-seedream-5-5-261028',
+      errorCode: null,
+    });
+  });
+
   it('unifies all 10 capabilities including Doubao ASR/TTS, OCR, and vision under the superwagie provider', () => {
     const catalog = [
       model('qwen3.7-plus', ['chat'], { capabilitiesKnown: true }),

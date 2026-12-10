@@ -95,5 +95,6 @@ export async function requestConfiguredSpeech(text, voice, { resolveBinding = re
     }
   } finally { await reader.cancel().catch(() => {}); }
   if (!length) throw mediaError('OUTPUT_INVALID', 'The narration service returned empty audio');
-  return { bytes: Buffer.concat(chunks), evidence: { provider: 'openai-compatible', model: binding.model, voice: voice.voice, status: 'succeeded' } };
+  const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() || 'audio/mpeg';
+  return { bytes: Buffer.concat(chunks), contentType, evidence: { provider: 'openai-compatible', model: binding.model, voice: voice.voice, status: 'succeeded' } };
 }

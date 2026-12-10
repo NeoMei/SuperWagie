@@ -22,6 +22,7 @@ const modelSchema = z.looseObject({
   }).optional(),
 });
 const wikiConfigSchema = z.looseObject({ synthesis_model_id: z.string().optional() });
+const imageProcessingConfigSchema = z.looseObject({ model_id: z.string().optional() });
 const indexingStrategySchema = z.looseObject({
   vector_enabled: z.boolean().optional(),
   keyword_enabled: z.boolean().optional(),
@@ -35,14 +36,19 @@ const baseSchema = z.looseObject({
   embedding_model_id: z.string().optional(),
   vlm_config: z.looseObject({ enabled: z.boolean().optional(), model_id: z.string().optional() }).optional(),
   wiki_config: wikiConfigSchema.nullable().optional(),
+  image_processing_config: imageProcessingConfigSchema.nullable().optional(),
   indexing_strategy: indexingStrategySchema.optional(),
   chunking_config: chunkingSchema.optional(),
   config: z.looseObject({
     chunking_config: chunkingSchema.optional(),
     wiki_config: wikiConfigSchema.nullable().optional(),
+    image_processing_config: imageProcessingConfigSchema.nullable().optional(),
     indexing_strategy: indexingStrategySchema.optional(),
   }).optional(),
 });
+const isAccountGatewayBinding = (binding) =>
+  (binding?.providerId === 'superwagie' || binding?.providerId === 'llmrouter')
+  && binding?.protocol === 'openai-compatible';
 
 export const knowledgeBindingProtocols = (purpose, managed = false, accountKeyOcr = false) => {
   const protocols = purpose === 'ocr' ? ['paddleocr'] : purpose === 'rerank'
@@ -165,7 +171,27 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
   const currentModel = ({ models, base }, purpose) => {
     const id = purpose === 'embedding' ? base.embedding_model_id : purpose === 'vision' ? base.vlm_config?.model_id : null;
     if (purpose === 'embedding') return models.find((model) => model.id === id) ?? null;
+    if (purpose === 'rerank') {
+      return models.find((model) => model.type === TYPES.rerank && model.is_default === true)
+        ?? models.find((model) => model.type === TYPES.rerank)
+        ?? null;
+    }
     return (id ? models.find((model) => model.id === id) : null) ?? models.find((model) => model.type === TYPES[purpose]) ?? null;
+  };
+
+  const isCompatibleAccountGatewayEmbeddingMigration = (binding, existing, nextBaseUrl) => {
+    if (!isAccountGatewayBinding(binding)) return false;
+    if (binding.model !== 'text-embedding-v4' || existing.name !== 'text-embedding-v4') return false;
+    const dimensions = binding.parameters.dimensions;
+    const previousDimensions = existing.parameters?.embedding_parameters?.dimension;
+    if (dimensions !== undefined && previousDimensions !== undefined && dimensions !== previousDimensions) return false;
+    if (dimensions !== undefined && dimensions !== 1024) return false;
+    if (previousDimensions !== undefined && previousDimensions !== 1024) return false;
+    const previousBaseUrl = existing.parameters?.base_url?.replace(/\/+$/, '') || '';
+    if (previousBaseUrl === nextBaseUrl) return true;
+    let previousHost = '';
+    try { previousHost = new URL(previousBaseUrl).hostname.toLowerCase().replace(/\.$/, ''); } catch {}
+    return previousHost === 'dashscope.aliyuncs.com' || previousHost === 'llmrouter.quukk.com';
   };
 
   const validateEmbedding = async (binding, context) => {
@@ -181,6 +207,7 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
     const dimensions = binding.parameters.dimensions;
     const previousDimensions = existing.parameters?.embedding_parameters?.dimension;
     const baseUrl = knowledgeModelParameters('embedding', binding).base_url;
+    if (isCompatibleAccountGatewayEmbeddingMigration(binding, existing, baseUrl)) return;
     if (existing.name !== binding.model || existing.parameters?.base_url?.replace(/\/+$/, '') !== baseUrl || (dimensions !== undefined && dimensions !== previousDimensions)) {
       throw new ProvisionError('model_configuration_embedding_rebuild_required', 'This knowledge library already has an index. Keep its embedding model, endpoint and dimensions, or rebuild the library explicitly before replacing them');
     }
@@ -193,7 +220,10 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
     }
     const state = getState();
     if (!state.knowledgeBaseId) return;
-    if (purpose === 'embedding') await validateEmbedding(await materialize(next), await inspect());
+    if (purpose === 'embedding') {
+      if (state.backendReady === false) return;
+      await validateEmbedding(await materialize(next), await inspect());
+    }
     if (purpose === 'ocr') {
       if (state.backendReady === false) return;
       const context = await inspect();
@@ -210,11 +240,25 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
 
   const synchronize = async () => {
     const generation = resetGeneration;
-    const bindings = await Promise.all(PURPOSES.map(async (purpose) => materialize(await resolveModelBinding(purpose, { supportedProtocols: knowledgeBindingProtocols(purpose, Boolean(resolveManagedBinding), Boolean(resolveAccountKeyOcr)) }))));
+    let deferredOcrError = null;
+    const bindings = await Promise.all(PURPOSES.map(async (purpose) => {
+      try {
+        return await materialize(await resolveModelBinding(purpose, { supportedProtocols: knowledgeBindingProtocols(purpose, Boolean(resolveManagedBinding), Boolean(resolveAccountKeyOcr)) }));
+      } catch (error) {
+        if (purpose === 'ocr' && error?.code === 'account_key_consumer_owner_unavailable') {
+          deferredOcrError = error;
+          return null;
+        }
+        throw error;
+      }
+    }));
     const selected = bindings.filter(Boolean);
-    if (selected.length === 0) return;
+    if (selected.length === 0) {
+      if (deferredOcrError) throw deferredOcrError;
+      return;
+    }
     const identity = createHash('sha256').update(JSON.stringify(selected.map(({ purpose, providerId, protocol, baseUrl, model, apiKey, parameters }) => ({ purpose, providerId, protocol, baseUrl, model, apiKey, parameters })))).digest('hex');
-    if (identity === appliedIdentity) return;
+    if (!deferredOcrError && identity === appliedIdentity) return;
     const context = await inspect();
     for (let index = 0; index < PURPOSES.length; index += 1) {
       const purpose = PURPOSES[index];
@@ -249,8 +293,18 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
         parameters: knowledgeModelParameters(purpose, binding, existing?.parameters),
       };
       let modelId = existing?.id;
-      if (existing) await context.client.updateModel(existing.id, model);
-      else {
+      if (existing) {
+        await context.client.updateModel(existing.id, model);
+        if (purpose === 'rerank' && isAccountGatewayBinding(binding)) {
+          for (const extra of context.models) {
+            if (extra.type !== TYPES.rerank || extra.id === existing.id) continue;
+            await context.client.updateModel(extra.id, {
+              ...model,
+              parameters: knowledgeModelParameters(purpose, binding, extra.parameters),
+            });
+          }
+        }
+      } else {
         const created = modelSchema.parse(await context.client.createModel(model));
         context.models.push(created);
         modelId = created.id;
@@ -259,13 +313,15 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
         const previousVlmId = context.base.vlm_config?.model_id;
         const needsVlmUpdate = !context.base.vlm_config?.enabled || previousVlmId !== modelId;
         const currentWikiConfig = context.base.config?.wiki_config ?? context.base.wiki_config ?? null;
+        const currentImageProcessing = context.base.config?.image_processing_config ?? context.base.image_processing_config ?? null;
         const currentStrategy = context.base.config?.indexing_strategy ?? context.base.indexing_strategy ?? null;
         const currentSynthesisId = currentWikiConfig?.synthesis_model_id || '';
         const synthesisExists = Boolean(currentSynthesisId && context.models.some((entry) => entry.id === currentSynthesisId));
         const needsWikiSynthesisUpdate = currentStrategy?.wiki_enabled === true
           && currentSynthesisId !== modelId
-          && (!currentSynthesisId || !synthesisExists || currentSynthesisId === previousVlmId);
-        if (needsVlmUpdate || needsWikiSynthesisUpdate) {
+          && (isAccountGatewayBinding(binding) || !currentSynthesisId || !synthesisExists || currentSynthesisId === previousVlmId);
+        const needsImageProcessingUpdate = Boolean(currentImageProcessing && currentImageProcessing.model_id !== modelId);
+        if (needsVlmUpdate || needsWikiSynthesisUpdate || needsImageProcessingUpdate) {
           const patch = { name: context.base.name };
           if (context.base.description !== undefined) patch.description = context.base.description;
           if (needsVlmUpdate) {
@@ -273,17 +329,27 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
             patch.vlm_config = vlmConfig;
             context.base.vlm_config = vlmConfig;
           }
-          if (needsWikiSynthesisUpdate) {
+          if (needsWikiSynthesisUpdate || needsImageProcessingUpdate) {
             const chunking = context.base.config?.chunking_config ?? context.base.chunking_config ?? {};
-            const wikiConfig = { ...(currentWikiConfig ?? {}), synthesis_model_id: modelId };
-            patch.config = { ...context.base.config, chunking_config: chunking, wiki_config: wikiConfig };
-            context.base.config = patch.config;
-            context.base.wiki_config = wikiConfig;
+            const nextConfig = { ...context.base.config, chunking_config: chunking };
+            if (needsWikiSynthesisUpdate) {
+              const wikiConfig = { ...(currentWikiConfig ?? {}), synthesis_model_id: modelId };
+              nextConfig.wiki_config = wikiConfig;
+              context.base.wiki_config = wikiConfig;
+            }
+            if (needsImageProcessingUpdate) {
+              const imageProcessingConfig = { ...currentImageProcessing, model_id: modelId };
+              nextConfig.image_processing_config = imageProcessingConfig;
+              context.base.image_processing_config = imageProcessingConfig;
+            }
+            patch.config = nextConfig;
+            context.base.config = nextConfig;
           }
           await context.client.updateKnowledgeBase(context.base.id, patch);
         }
       }
     }
+    if (deferredOcrError) throw deferredOcrError;
     if (generation === resetGeneration) appliedIdentity = identity;
   };
 
