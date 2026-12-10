@@ -7,6 +7,7 @@ import {
 } from '@/components/ui/context-menu';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
+import { openExternalUrl } from '@/lib/url';
 import { cn, getRevealLabelKey } from '@/lib/utils';
 import {
   XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
@@ -178,6 +179,12 @@ export const XuangeneTaskRow: React.FC<{
       toast[result.ok ? 'success' : 'error'](t(result.ok ? doneKey : failedKey));
     }).catch(() => toast.error(t(failedKey)));
   };
+  const openLink = (url: string | null) => {
+    if (url === null) return;
+    void openExternalUrl(url).then((opened) => {
+      if (!opened) toast.error(t('sessions.sidebar.xuangene.taskMenu.openLinkFailed'));
+    }).catch(() => toast.error(t('sessions.sidebar.xuangene.taskMenu.openLinkFailed')));
+  };
   const sessionId = task.sessionId;
   const trigger = clickable
     ? <button type="button" onClick={onOpen} className={className} title={task.title} />
@@ -191,6 +198,11 @@ export const XuangeneTaskRow: React.FC<{
         if (entry.id === 'open') {
           return <ContextMenuItem key={entry.id} disabled={entry.disabled} onClick={onOpen}>
             {t('sessions.sidebar.xuangene.taskMenu.openSession')}
+          </ContextMenuItem>;
+        }
+        if (entry.id === 'open-run') {
+          return <ContextMenuItem key={entry.id} onClick={() => openLink(task.runUrl)}>
+            {t('sessions.sidebar.xuangene.taskMenu.openRun')}
           </ContextMenuItem>;
         }
         if (entry.id === 'open-folder') {

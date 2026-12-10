@@ -16,6 +16,7 @@ type RawTask = {
   lastAgentCommentAt?: string | null;
   completedAt?: string | null;
   attempt?: number | null;
+  runUrl?: string | null;
   project?: { id?: string | null; title?: string | null } | null;
 };
 
@@ -63,6 +64,21 @@ describe('parseXuangeneTasks', () => {
     expect(section.groups[0].projects[0].tasks[0].taskId).toBe('p1');
     expect(allTasks(section.groups[1]).map((entry) => entry.taskId).sort())
       .toEqual(['c1', 'r1']);
+  });
+
+  test('runUrl passes through, and a missing one is null', () => {
+    const section = parseXuangeneTasks(envelope({
+      completed: [
+        task({ taskId: 'with-link', runUrl: 'https://kf.example/wf/1?run=2' }),
+        task({ taskId: 'without-link', runUrl: null }),
+      ],
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    const rows = allTasks(section.groups[2]);
+    const withLink = rows.find((row) => row.taskId === 'with-link');
+    const withoutLink = rows.find((row) => row.taskId === 'without-link');
+    expect(withLink?.runUrl).toBe('https://kf.example/wf/1?run=2');
+    expect(withoutLink?.runUrl).toBeNull();
   });
 
   test('workspaces aggregate: tasks carry their workspace, identical issue numbers stay apart', () => {
@@ -411,6 +427,7 @@ describe('xuangeneTaskMeta', () => {
     attempt: null,
     projectId: null,
     projectTitle: null,
+    runUrl: null,
     ...overrides,
   });
   const daysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1_000).toISOString();
@@ -444,7 +461,7 @@ describe('arrival diff', () => {
   // The wire helper above builds raw CLI rows; these functions work on the
   // already-parsed row the sidebar renders.
   const arrivalTask = (taskId: string): XgSidebarTask => ({
-    taskId, workspaceId: null, workspaceName: null, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, projectId: null, projectTitle: null,
+    taskId, workspaceId: null, workspaceName: null, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, projectId: null, projectTitle: null, runUrl: null,
   });
 
   test('newArrivals returns only ids the caller has not seen', () => {
@@ -633,6 +650,7 @@ describe('xuangeneDirectoryDeletable', () => {
     attempt: null,
     projectId: null,
     projectTitle: null,
+    runUrl: null,
   });
 
   test('a directory with no session at all may leave the sidebar', () => {

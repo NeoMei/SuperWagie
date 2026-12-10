@@ -28,6 +28,8 @@ export type XgSidebarTask = {
   /** null means the task is not linked to a project. */
   projectId: string | null;
   projectTitle: string | null;
+  /** The platform's page for this run; null when the CLI omitted it. */
+  runUrl: string | null;
 };
 
 export type XgSidebarGroupId = 'pending' | 'running' | 'completed';
@@ -65,12 +67,14 @@ export const xuangeneTaskMeta = (
 
 /** The menu keeps to what cannot break a task: opening and copying. */
 type XuangeneTaskMenuEntry = {
-  id: 'open' | 'open-folder' | 'copy-session' | 'copy-task' | 'delete';
+  id: 'open' | 'open-run' | 'open-folder' | 'copy-session' | 'copy-task' | 'delete';
   disabled: boolean;
 };
 
 export const xuangeneTaskMenuEntries = (task: XgSidebarTask, groupId: XgSidebarGroupId): XuangeneTaskMenuEntry[] => {
   const entries: XuangeneTaskMenuEntry[] = [{ id: 'open', disabled: task.sessionId === null }];
+  // The platform omits a link it cannot build, so a missing URL hides its row.
+  if (task.runUrl !== null) entries.push({ id: 'open-run', disabled: false });
   if (task.directory !== null) entries.push({ id: 'open-folder', disabled: false });
   if (task.sessionId !== null) entries.push({ id: 'copy-session', disabled: false });
   entries.push({ id: 'copy-task', disabled: false });
@@ -174,6 +178,7 @@ const taskSchema = z.object({
   claimedAt: z.string().nullish(),
   lastAgentCommentAt: z.string().nullish(),
   completedAt: z.string().nullish(),
+  runUrl: z.string().nullish(),
   project: z.object({
     id: z.string().nullish(),
     title: z.string().nullish(),
@@ -260,6 +265,7 @@ const toTask = (
     attempt: row.attempt ?? null,
     projectId: text(project?.id),
     projectTitle: text(project?.title),
+    runUrl: text(row.runUrl),
   };
 };
 
