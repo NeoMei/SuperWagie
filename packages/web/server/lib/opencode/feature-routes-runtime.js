@@ -13,6 +13,7 @@ import { registerSourceControlRoutes } from '../source-control/routes.js';
 import { registerLinearRoutes } from '../linear/routes.js';
 import { registerTrackerRoutes } from '../trackers/routes.js';
 import { registerGuestRoutes, settleGuestDeactivationListeners } from '../guests/routes.js';
+import { createAgentWikiMcpBridge } from '../guests/agentwiki-mcp.js';
 import { listInstalledGuests, registerBuiltInGuests } from '../guests/catalog.js';
 import { setHostCallbackRoute } from '../guests/host-callback.js';
 import { createOutboundHandles } from '../source-control/outbound-handles.js';
@@ -74,7 +75,7 @@ import {
   encodePluginId,
   decodePluginId,
 } from './plugins.js';
-import { SKILL_DIR, SKILL_SCOPE, readSkillSupportingFile, writeSkillSupportingFile, deleteSkillSupportingFile } from './shared.js';
+import { OPENCODE_CONFIG_DIR, SKILL_DIR, SKILL_SCOPE, readSkillSupportingFile, writeSkillSupportingFile, deleteSkillSupportingFile } from './shared.js';
 import { getSkillSources, discoverSkills, mergeDiscoveredSkills, createSkill, updateSkill, deleteSkill, renameSkill, isManagedSkillPath } from './skills.js';
 import { getCuratedSkillsSources } from '../skills-catalog/curated-sources.js';
 import { getCacheKey, scanWithCache } from '../skills-catalog/cache.js';
@@ -754,6 +755,14 @@ export const createFeatureRoutesRuntime = (dependencies) => {
         }
       },
     });
+    const agentWikiMcpBridge = createAgentWikiMcpBridge({
+      getMcpConfig,
+      createMcpConfig,
+      updateMcpConfig,
+      deleteMcpConfig,
+      refreshOpenCodeAfterConfigChange,
+      opencodeConfigDir: OPENCODE_CONFIG_DIR,
+    });
     registerGuestRoutes(app, {
       openchamberDataDir, openchamberVersion, resolveGitBinaryForSpawn, resolveOptionalProjectDirectory, getSmallModelService,
       // One failing listener never skips the other: a browser role that
@@ -764,7 +773,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       ]),
       onGuestActivated: () => extensionSourceControlProviders.reconcile(),
       surfaceViewerHeaders, trackers,
-      scheduledTaskService, creationProjectService, weatherService, projectContextRuntime,
+      scheduledTaskService, creationProjectService, weatherService, projectContextRuntime, agentWikiMcpBridge,
     });
     // The providers extensions served before the restart, before any request reads the list.
     await extensionSourceControlProviders.reconcile().catch((error) => {

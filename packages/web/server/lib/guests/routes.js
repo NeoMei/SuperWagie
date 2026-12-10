@@ -28,6 +28,7 @@ import {
   toPublicGuest,
 } from './catalog.js';
 import { runGuestFileOperation } from './files.js';
+import { AGENTWIKI_GUEST_ID } from './agentwiki-mcp.js';
 import { createGuestFrameGrants } from './frame-grants.js';
 import { injectGuestAssetTokens, parseGuestUrlToken } from './html-tokens.js';
 import { injectGuestDocumentStyles } from './html-styles.js';
@@ -236,6 +237,7 @@ export const registerGuestRoutes = (app, {
   creationProjectService = null,
   weatherService = null,
   projectContextRuntime = null,
+  agentWikiMcpBridge = null,
   // The tracker registry: a host-auth guest borrows its tracker's sign-in.
   trackers = null,
 }) => {
@@ -642,6 +644,23 @@ export const registerGuestRoutes = (app, {
     return { status: 200, body: JSON.stringify(created) };
   };
 
+  const runAgentWikiMcpRequest = async ({ guest, method, path: rawPath, body }) => {
+    if (!agentWikiMcpBridge || guest.id !== AGENTWIKI_GUEST_ID) return null;
+    if (method === 'GET' && rawPath === '/api/agentwiki/mcp-status') {
+      return { status: 200, body: JSON.stringify(agentWikiMcpBridge.status()) };
+    }
+    if (method === 'POST' && rawPath === '/api/agentwiki/mcp-sync') {
+      const payload = body ? JSON.parse(body) : {};
+      const synced = await agentWikiMcpBridge.sync(payload);
+      return { status: 200, body: JSON.stringify(synced) };
+    }
+    if (method === 'DELETE' && rawPath === '/api/agentwiki/mcp-sync') {
+      const removed = await agentWikiMcpBridge.remove();
+      return { status: 200, body: JSON.stringify(removed) };
+    }
+    return null;
+  };
+
   app.post('/api/guests/:id/request', json80, async (req, res) => {
     try {
       const guest = await loadGuest(req.params.id);
@@ -673,6 +692,15 @@ export const registerGuestRoutes = (app, {
       }
       if (guest.id === CREATION_GUEST_ID) {
         const local = await runCreationProjectRequest({
+          guest,
+          method: req.body?.method,
+          path: req.body?.path,
+          body: req.body?.body,
+        }).catch((error) => ({ status: error?.statusCode || 500, body: JSON.stringify({ error: error?.message || 'request-failed' }) }));
+        if (local) return res.json(local);
+      }
+      if (guest.id === AGENTWIKI_GUEST_ID) {
+        const local = await runAgentWikiMcpRequest({
           guest,
           method: req.body?.method,
           path: req.body?.path,

@@ -26,6 +26,9 @@ export const localizeBuiltInGuest = (
   if (guest.id === CREATION_GUEST_ID) {
     return { ...guest, name: t('builtins.creation.name'), pageTitle: t('builtins.creation.name') };
   }
+  if (guest.id === 'openchamber-builtin-agentwiki') {
+    return { ...guest, name: t('builtins.agentwiki.name'), pageTitle: t('builtins.agentwiki.name') };
+  }
   return guest;
 };
 
