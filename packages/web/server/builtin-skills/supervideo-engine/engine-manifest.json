@@ -221,8 +221,8 @@
     },
     {
       "path": "src/providers/model-configuration.mjs",
-      "size": 8363,
-      "sha256": "02ff89c9c2439bc34865e9e6cf5fa4416307efa5e90ce701b6c486b15c82313e"
+      "size": 8491,
+      "sha256": "9ed95fe9324ba79a001caf53cfb69f8a80b8ff191d0f39218daf294585a3de2c"
     },
     {
       "path": "src/providers/openmontage.mjs",
@@ -236,8 +236,8 @@
     },
     {
       "path": "src/providers/tts.mjs",
-      "size": 15860,
-      "sha256": "16232148586b8dacb75519dc1ea58cef60dddf46326e30c84b5949daae7ed425"
+      "size": 16578,
+      "sha256": "015e25be948c11ec6e69c15b93291e48e73eecdad7174d6f2df25ec3eab2a4df"
     },
     {
       "path": "src/quality.mjs",
