@@ -42,7 +42,7 @@
     {
       "path": "runtime.lock.json",
       "size": 215,
-      "sha256": "7dd8838fc024df09a8b59ba4c604581a3dfff94b92c4469e783a1d039dda56c9"
+      "sha256": "78437526bdb5bce89da193498f0ec005a99a59c3de8da9337c4469fdfb28ecd9"
     },
     {
       "path": "scripts/video.mjs",
