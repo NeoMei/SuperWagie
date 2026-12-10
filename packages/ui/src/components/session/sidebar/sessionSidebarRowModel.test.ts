@@ -903,7 +903,7 @@ describe('buildSessionSidebarRowModel', () => {
 const xgTask = (overrides: Partial<XgSidebarTask>): XgSidebarTask => ({
   taskId: 't', workspaceId: null, workspaceName: null, title: 't', issueNumber: null,
   sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null,
-  projectId: null, projectTitle: null, ...overrides,
+  projectId: null, projectTitle: null, runUrl: null, ...overrides,
 });
 
 const xuangeneSection: XgSidebarSection = {
@@ -1027,7 +1027,7 @@ describe('Xuangene sidebar group', () => {
     const taskRow = (taskId: string, workspaceId: string, workspaceName: string) => ({
       workspaceId, workspaceName, taskId, title: taskId, sessionId: null, directory: null,
       time: null, createdAt: null, status: null, attempt: null, issueNumber: null,
-      projectId: null, projectTitle: null,
+      projectId: null, projectTitle: null, runUrl: null,
     });
     const input = args([project([group([node('chat')])])]);
     input.xuangene = {

@@ -62,6 +62,7 @@ const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   attempt: null,
   projectId: null,
   projectTitle: null,
+  runUrl: null,
   ...overrides,
 });
 
@@ -221,6 +222,26 @@ describe('XuangeneRows', () => {
 
     await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
     expect(host.textContent).not.toContain('inceribali');
+  });
+
+  test('the menu offers the run link only when the task carries one', async () => {
+    await render(<XuangeneTaskRow
+      task={task({ runUrl: 'https://kf.example/wf/1?tab=runs&run=2' })}
+      running={false}
+      clickable
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
+
+    expect(menu.textContent).toContain('View this run in Xuangene');
+  });
+
+  test('a task without a run link shows no entry', async () => {
+    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
+
+    expect(menu.textContent).not.toContain('View this run in Xuangene');
   });
 
   test('the menu opens the task folder when a handler is supplied', async () => {

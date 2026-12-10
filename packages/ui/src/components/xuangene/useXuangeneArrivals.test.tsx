@@ -40,6 +40,7 @@ const task = (taskId: string, overrides: Partial<XgSidebarTask> = {}): XgSidebar
   attempt: null,
   projectId: null,
   projectTitle: null,
+  runUrl: null,
   ...overrides,
 });
 
