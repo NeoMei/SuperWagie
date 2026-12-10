@@ -132,6 +132,10 @@ back to the service's message only for codes it does not know.
 
 `clawmessenger` (`openchamber-builtin-clawmessenger`) reads the local assertion secret from `~/.agentsbb/assert-secret` (never bundled; host env overrides are stripped by `server/lib/guests/service.js`). When present and the desktop local session (`settings.json` `desktopLocalClientToken` and `desktopLocalPort`, defaulting to `57123`, parsed BOM-safely) returns a signed-in platform user, `/login-url` signs a 30-second HMAC-SHA256 assertion `<base64url(claims)>.<base64url(hmac)>` with claims `{ v: "1", sub, email, name, iat, exp, nonce }` and redirects to `/api/auth/benma/assert`. When no desktop platform session is available (such as web renderers), it falls back to the legacy app-secret ticket flow if configured.
 
+### `agentwiki` knowledge base panel
+
+`agentwiki` (`openchamber-builtin-agentwiki`) is the right-side rail panel for AgentWiki: when no local connection exists in `~/.agentwiki/local-sync.json`, it guides one-click onboarding via the `agentwiki-local-sync` device-authorization flow or installation-code exchange, installs the pinned `@neomei/agentwiki-local-sync` gateway runtime under `~/.agentwiki/runtime/`, and registers the `agentwiki` MCP server in SuperWagie's OpenCode configuration through the host-local `/api/agentwiki/mcp-*` bridge (`server/lib/guests/agentwiki-mcp.js`). Once connected, the panel browses live authorized Spaces, folders, and pages via AgentWiki's Streamable HTTP MCP endpoint, searches and renders Markdown pages, attaches pages to the active chat, submits governed page creation/update proposals, starts two-step confirmed project sync in chat, inspects remote sources and pending ChangeSets, and runs connection health checks.
+
 
 ## Passive result consumers
 
