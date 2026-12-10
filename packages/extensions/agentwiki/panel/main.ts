@@ -48,7 +48,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .card.compact{padding:9px 11px;gap:6px}
 .hero{display:flex;flex-direction:column;gap:6px}
 .brand{display:flex;align-items:center;gap:9px}
-.logo{width:28px;height:28px;border-radius:8px;background:var(--oc-primary);color:var(--oc-primary-fg);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none}
+.logo{width:28px;height:28px;display:flex;align-items:center;justify-content:center;flex:none}
+.logo svg{width:26px;height:26px;display:block}
 .title{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em}
 .sub{margin:0;font-size:12px;color:var(--oc-muted)}
 .dot{width:7px;height:7px;border-radius:50%;flex:none}
@@ -824,12 +825,37 @@ function renderSourceStatusBadge(status: string | null | undefined): HTMLElement
   return el('span', 'badge', t('sourceStatusUnknown'));
 }
 
+function createTianshuMark(): HTMLElement {
+  const wrap = el('span', 'logo');
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNs, 'svg');
+  svg.setAttribute('viewBox', '0 0 256 256');
+  svg.setAttribute('aria-hidden', 'true');
+  const group = document.createElementNS(svgNs, 'g');
+  group.setAttribute('transform', 'translate(128 128) rotate(45)');
+  group.setAttribute('fill', 'none');
+  group.setAttribute('stroke', '#155DFC');
+  group.setAttribute('stroke-width', '28');
+  group.setAttribute('stroke-linecap', 'butt');
+  group.setAttribute('stroke-linejoin', 'round');
+  const d = 'M -40 -18 L -59 -18 A 22 22 0 0 1 -81 -40 L -81 -59 A 22 22 0 0 1 -59 -81 L -40 -81 A 22 22 0 0 1 -18 -59 L -18 -4';
+  for (const angle of [0, 90, 180, 270]) {
+    const pathNode = document.createElementNS(svgNs, 'path');
+    pathNode.setAttribute('d', d);
+    if (angle > 0) pathNode.setAttribute('transform', `rotate(${angle})`);
+    group.append(pathNode);
+  }
+  svg.append(group);
+  wrap.append(svg);
+  return wrap;
+}
+
 function renderOnboardingView(): HTMLElement {
   const wrap = el('div', 'panel');
 
   const hero = el('div', 'hero');
   const brand = el('div', 'brand');
-  brand.append(el('span', 'logo', 'W'), el('h1', 'title', t('connectTitle')));
+  brand.append(createTianshuMark(), el('h1', 'title', t('connectTitle')));
   hero.append(brand, el('p', 'sub', t('connectDesc')));
   wrap.append(hero);
 
