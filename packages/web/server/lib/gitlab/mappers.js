@@ -1,4 +1,5 @@
 import { isPlainObject, isString } from './validation.js';
+import { normalizeGitLabInstance } from './instance.js';
 import { parseGitLabRemoteUrl, parseGitLabSshProjectPath } from './repo.js';
 
 const text = (value) => isString(value) ? value : '';
@@ -13,23 +14,34 @@ export function mapGitLabUser(value, identity) {
   return user;
 }
 
+function upgradeProjectUrl(raw, instance) {
+  const url = URL.parse(raw);
+  if (url?.protocol !== 'http:') return raw;
+  const origin = new URL(normalizeGitLabInstance(instance));
+  if (origin.protocol !== 'https:' || url.host !== origin.host) return raw;
+  url.protocol = 'https:';
+  return url.href;
+}
+
 export function mapGitLabProject(value, identity, remoteName) {
   if (!isPlainObject(value) || integer(value.id) === null || !text(value.path_with_namespace) || !text(value.web_url)) return null;
   const segments = value.path_with_namespace.split('/').filter(Boolean);
   if (segments.length < 2) return null;
   const expectedPath = segments.join('/').toLowerCase();
-  const matchesProject = (url) => parseGitLabRemoteUrl(url, identity.instance)?.projectPath.toLowerCase() === expectedPath;
-  if (!matchesProject(value.web_url)
-    || (value.http_url_to_repo != null && !matchesProject(value.http_url_to_repo))
+  const url = upgradeProjectUrl(value.web_url, identity.instance);
+  const cloneUrl = isString(value.http_url_to_repo) ? upgradeProjectUrl(value.http_url_to_repo, identity.instance) : null;
+  const matchesProject = (candidate) => parseGitLabRemoteUrl(candidate, identity.instance)?.projectPath.toLowerCase() === expectedPath;
+  if (!matchesProject(url)
+    || (value.http_url_to_repo != null && !matchesProject(cloneUrl))
     || (value.ssh_url_to_repo != null && parseGitLabSshProjectPath(text(value.ssh_url_to_repo))?.toLowerCase() !== expectedPath)) return null;
   const project = {
     ...identity,
     id: String(value.id),
     owner: segments.slice(0, -1).join('/'),
     name: segments.at(-1),
-    url: value.web_url,
+    url,
   };
-  if (text(value.http_url_to_repo)) project.cloneUrl = value.http_url_to_repo;
+  if (cloneUrl !== null) project.cloneUrl = cloneUrl;
   if (text(value.ssh_url_to_repo)) project.sshUrl = value.ssh_url_to_repo;
   if (text(value.default_branch)) project.defaultBranch = value.default_branch;
   if (remoteName !== undefined) project.remoteName = remoteName;
