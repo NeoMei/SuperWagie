@@ -188,7 +188,7 @@ export const createPlatformAccessGate = ({
     try {
       if (protectRequestHost) await requireStandaloneRequestHost(req);
       if ((apiPath !== API_PREFIX && !apiPath.startsWith(`${API_PREFIX}/`)) || isBootstrapRequest(req) || isGrantOnlyRequest(req)) return next();
-      if (methodOf(req) === 'POST' && ['/api/openchamber/agent-tool', '/api/openchamber/limit-failover', '/api/openchamber/limit-failover/settle', '/api/notifications/emit', '/api/git/repository-credential'].includes(path) && await authorizeServiceRequest(req)) return next();
+      if (methodOf(req) === 'POST' && ['/api/openchamber/agent-tool', '/api/openchamber/agent-shell-environment', '/api/openchamber/limit-failover', '/api/openchamber/limit-failover/settle', '/api/notifications/emit', '/api/git/repository-credential'].includes(path) && await authorizeServiceRequest(req)) return next();
       const authorization = await authorize(req, res, { allowUrlToken: true });
       // Readable media and EventSource requests use the existing scoped URL
       // tokens. The injected resolver checks their original path/method scope.

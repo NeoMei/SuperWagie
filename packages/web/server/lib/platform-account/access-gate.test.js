@@ -148,14 +148,18 @@ describe('UniHub global access gate', () => {
     });
     let reached = 0;
     await gate.middleware(request('POST', '/api/openchamber/agent-tool'), response(), () => { reached++; });
+    await gate.middleware(request('POST', '/api/openchamber/agent-shell-environment'), response(), () => { reached++; });
     expect(reached).toBe(0);
     permitted = true;
     await gate.middleware(request('POST', '/api/openchamber/agent-tool'), response(), () => { reached++; });
-    expect(reached).toBe(1);
+    await gate.middleware(request('POST', '/api/openchamber/agent-shell-environment'), response(), () => { reached++; });
+    expect(reached).toBe(2);
     await gate.middleware(request('GET', '/api/openchamber/agent-tool'), response(), () => { reached++; });
+    await gate.middleware(request('GET', '/api/openchamber/agent-shell-environment'), response(), () => { reached++; });
     await gate.middleware(request('POST', '/api/openchamber/agent-tool/extra'), response(), () => { reached++; });
+    await gate.middleware(request('POST', '/api/openchamber/agent-shell-environment/extra'), response(), () => { reached++; });
     await gate.middleware(request('POST', '/api/session/s1/prompt'), response(), () => { reached++; });
-    expect(reached).toBe(1);
+    expect(reached).toBe(2);
     gate.dispose();
   });
 
