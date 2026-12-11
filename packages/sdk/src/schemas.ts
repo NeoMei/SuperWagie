@@ -15,6 +15,14 @@ export { guestStatusControlsSchema, guestStatusControlEventSchema } from './stat
 export { guestStatusViewSchema } from './status-view-schemas.ts';
 export { guestPopoverClosedEventSchema, guestPopoverRequestSchema } from './popover-schemas.ts';
 export {
+  decodeServiceTransfer,
+  encodeServiceTransfer,
+  SERVICE_TRANSFER_HEAD_MAX,
+  serviceTransferRequestHeadSchema,
+  serviceTransferResponseHeadSchema,
+} from './service-bytes-schemas.ts';
+export type { ServiceTransferRequestHead } from './service-bytes-schemas.ts';
+export {
   guestMessageSchema,
   hostMessageSchema,
   parseGuestMessage,

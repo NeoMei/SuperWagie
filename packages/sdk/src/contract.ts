@@ -6,6 +6,7 @@ import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOut
 import type { GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
+import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
 
 export type HostThemeMode = 'light' | 'dark';
 
@@ -247,7 +248,7 @@ export type HostResultPayload =
   | GuestWorkspaceSnapshot
   | GuestShellOutputResult
   | GuestShellStopResult
-  | GuestRequestResult
+  | GuestServiceResult
   | StartSessionResult
   | PromptResult
   | GuestSessionPromptResult
@@ -329,6 +330,7 @@ export type HostReadyContext = {
     modelPicker?: true;
     /** The host can show a task's description at full size in its own dialog. */
     taskDetail?: true;
+    serviceBytes?: true;
   };
 };
 
@@ -838,7 +840,7 @@ export type GuestCloseMessage = GuestCall<'close'>;
 export type GuestOauthStartMessage = GuestCall<'oauth-start'>;
 export type GuestOauthDisconnectMessage = GuestCall<'oauth-disconnect'>;
 export type GuestRequestMessage = GuestCall<'request', GuestRequest>;
-export type GuestServiceRequestMessage = GuestCall<'service-request', GuestRequest>;
+export type GuestServiceRequestMessage = GuestCall<'service-request', GuestServiceRequest>;
 export type GuestServiceStatusMessage = GuestCall<'service-status'>;
 export type GuestFileReadMessage = GuestCall<'file-read', FileReadRequest>;
 export type GuestFileWriteMessage = GuestCall<'file-write', FileWriteRequest>;
@@ -936,10 +938,6 @@ const serviceStatusSet: ReadonlySet<string> = new Set(SERVICE_STATUS_VALUES);
 export const isServiceStatusResult = (
   value: HostResultPayload | undefined,
 ): value is ServiceStatusResult => Boolean(value && 'status' in value && serviceStatusSet.has(String(value.status)) && !('body' in value));
-
-export const isGuestRequestResult = (
-  value: HostResultPayload | undefined,
-): value is GuestRequestResult => Boolean(value && 'status' in value && 'body' in value && Number.isInteger(value.status));
 
 export const isFileReadResult = (
   value: HostResultPayload | undefined,

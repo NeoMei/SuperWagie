@@ -44,6 +44,10 @@ A file URL has an authority and an encoded path. Removing only `file://` loses U
 
 The visible context panel follows its chat/session/draft, not the active project. Switching projects and keying the tab by the file owner can hide the result behind the unchanged chat. Opening beside that chat preserves navigation, while checking its content root prevents FilesView from routing the file to the wrong host or space. Hook-derived refs retain the visible column's live directory rather than imposing the main chat's imperative directory on every guest surface.
 
+### Why binary service calls use a deadline-aborted octet-stream transfer
+
+A `serviceRequest` with `bytes` or `responseType: 'bytes'` posts one `application/octet-stream` body to `POST /api/guests/:id/service/transfer` through `runtimeFetch` in `lib/guests/service.ts`, while text-only calls keep the JSON route. `withAbortDeadline` aborts the fetch after `GUEST_SERVICE_BYTES_TIMEOUT_MS`, matching the frame's own wait so the server observes the disconnect and cancels the service fetch. Returned bytes are sliced into a standalone buffer before posting to the frame, and `PluginPane` advertises `features.serviceBytes` on every frame.
+
 
 ## Continuing a task session
 

@@ -6,6 +6,7 @@ import { isGuestStatusControls } from './status-controls.ts';
 import type { JsonValue, OpenWalkthroughRequest } from './contract.ts';
 import { openWalkthroughRequestSchema } from './protocol.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
+import { guestServiceRequestCall, isGuestRequestResult, type GuestServiceRequestCall } from './service-bytes.ts';
 import {
   GUEST_FILE_EDITOR_CONTENT_MAX,
   GUEST_FILE_EDITOR_VERSION_MAX,
@@ -84,7 +85,6 @@ import {
   isJsonValue,
   isFileWriteResult,
   isServiceStatusResult,
-  isGuestRequestResult,
   isPromptResult,
   isSessionPromptResult,
   isStartSessionResult,
@@ -238,7 +238,7 @@ export type HostClient = {
   oauthStart: () => Promise<void>;
   oauthDisconnect: () => Promise<void>;
   request: (request: GuestRequest) => Promise<GuestRequestResult>;
-  serviceRequest: (request: GuestRequest) => Promise<GuestRequestResult>;
+  serviceRequest: GuestServiceRequestCall;
   serviceStatus: () => Promise<ServiceStatusResult>;
   /**
    * Read a UTF-8 text file. A relative path is inside the open project
@@ -1243,18 +1243,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       }
       return result;
     }),
-    serviceRequest: (payload) => (isGuestRequestPath(payload.path) ? send({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: OPENCHAMBER_SDK_API_VERSION,
-      type: 'service-request',
-      id: nextId(ids),
-      payload,
-    }) : rejectBadPath()).then((result) => {
-      if (!isGuestRequestResult(result)) {
-        throw new HostRequestError('HOST_REJECTED', 'Host service request result was empty.');
-      }
-      return result;
-    }),
+    serviceRequest: guestServiceRequestCall(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)),
+      rejectBadPath, () => lastReady?.features?.serviceBytes === true),
     serviceStatus: () => send({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,

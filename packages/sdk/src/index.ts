@@ -210,6 +210,7 @@ export {
   isGuestPopoverRequest,
 } from './popover.ts';
 export type { GuestPopoverAnchor, GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest, GuestPopoverSide } from './popover.ts';
+export { GUEST_SERVICE_BYTES_MAX, GUEST_SERVICE_BYTES_TIMEOUT_MS, isGuestRequestResult, isGuestServiceBytesResult, type GuestServiceBytesResult, type GuestServiceRequest } from './service-bytes.ts';
 export {
   clampAttachRequest,
   clampBadgeCount,
@@ -234,7 +235,6 @@ export {
   isGuestSessionItem,
   isServiceStatusResult,
   isGuestRequestPath,
-  isGuestRequestResult,
   isHostRequestErrorCode,
   isPromptResult,
   isSessionPromptResult,

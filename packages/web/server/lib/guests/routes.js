@@ -55,6 +55,7 @@ import {
   toPublicGuestAuth,
 } from './oauth.js';
 import { proxyGuestRequest } from './request.js';
+import { registerGuestServiceTransferRoute, sendServiceRequestFailure } from './service-transfer-routes.js';
 import {
   GuestServiceError,
   getServiceStatus,
@@ -766,14 +767,12 @@ export const registerGuestRoutes = (app, {
       });
       res.json(result);
     } catch (error) {
-      if (error instanceof GuestServiceError) {
-        const status = ['SERVICE_FAILED', 'REQUEST_FAILED', 'RESPONSE_TOO_LARGE'].includes(error.code) ? 502 : 400;
-        return res.status(status).json({ error: error.code, message: error.message });
-      }
+      if (error instanceof GuestServiceError) return sendServiceRequestFailure(res, error);
       console.error('Failed to proxy guest service request:', error);
       res.status(500).json({ error: 'Failed to proxy guest service request' });
     }
   });
+  registerGuestServiceTransferRoute(app, { persistPath, loadGuest, surfaceViewerHeaders });
 
   app.post('/api/guests/:id/storage', json80, async (req, res) => {
     const parsed = guestStorageRequestSchema.safeParse(req.body);

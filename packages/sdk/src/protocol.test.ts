@@ -16,6 +16,7 @@ import {
   readHostMessage,
 } from './contract.ts';
 import { GUEST_POPOVER_DATA_MAX, isGuestPopoverRequest } from './popover.ts';
+import { GUEST_SERVICE_BYTES_MAX } from './service-bytes.ts';
 import {
   guestMessageSchema,
   hostMessageSchema,
@@ -1206,5 +1207,27 @@ describe('actions, commands, and badge wire shapes', () => {
       .toMatchObject({ type: 'result', ok: true, payload: { output: 'tick', cursor: 14, skipped: false } });
     expect(parseHostMessage({ ...envelope, type: 'result', id: 'c2', ok: true, payload: { stopped: true } }))
       .toMatchObject({ type: 'result', ok: true, payload: { stopped: true } });
+  });
+});
+
+describe('bytes between a panel and its service', () => {
+  const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION } as const;
+  const call = { ...envelope, type: 'service-request', id: 'oc-1' } as const;
+
+  test('a request carries bytes or a text body, never both, and never on GET', () => {
+    const bytes = new Uint8Array([0, 255, 128]);
+    const upload = parseGuestMessage({ ...call, payload: { method: 'PUT', path: '/import', bytes, responseType: 'bytes' } });
+    expect(upload?.type === 'service-request' && upload.payload.bytes).toBe(bytes);
+    expect(parseGuestMessage({ ...call, payload: { method: 'PUT', path: '/import', bytes: new Uint8Array(GUEST_SERVICE_BYTES_MAX) } })).not.toBeNull();
+    expect(parseGuestMessage({ ...call, payload: { method: 'PUT', path: '/import', bytes: new Uint8Array(GUEST_SERVICE_BYTES_MAX + 1) } })).toBeNull();
+    expect(parseGuestMessage({ ...call, payload: { method: 'PUT', path: '/import', bytes, body: 'x' } })).toBeNull();
+    expect(parseGuestMessage({ ...call, payload: { method: 'GET', path: '/import', bytes } })).toBeNull();
+    expect(parseGuestMessage({ ...call, payload: { method: 'GET', path: '/export', responseType: 'blob' } })).toBeNull();
+  });
+
+  test('an answer keeps its bytes', () => {
+    const result = { ...envelope, type: 'result', id: 'oc-1', ok: true, payload: { status: 200, bytes: new Uint8Array([1, 2, 3]) } } as const;
+    expect(parseHostMessage(result)).toEqual(result);
+    expect(readHostMessage(result)).toEqual(result);
   });
 });
