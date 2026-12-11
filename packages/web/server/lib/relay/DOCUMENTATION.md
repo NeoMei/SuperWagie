@@ -194,6 +194,15 @@ with `terminal: true` and the relay's `closeCode`, so callers can tell it apart
 from a pending reconnect, and `retry()` makes the same one fresh attempt on
 request.
 
+Returning the app to the foreground resets the client's consecutive failure count
+and keeps wake listeners registered until a channel is established. Background
+failures accumulate while mobile operating systems block background network
+traffic, and keeping that count left a failed first foreground attempt waiting up
+to 30 s. Keeping wake listeners active until `establish()` ensures a foreground
+return during an already-running attempt resets the next delay too. Subsequent
+foreground failures still grow exponentially toward the cap, and an `online`
+wake preserves the failure count so a flapping network does not loop at 1 s.
+
 The relay may ask a peer to close instead of closing the socket itself: a
 plaintext `{ "type": "relay-retire", "code", "reason" }` frame
 (`parseRelayRetire` in `protocol.ts`, mirrored in `host-client.js`). A close the
