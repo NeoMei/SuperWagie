@@ -1,4 +1,4 @@
-// external: https://github.com/anomalyco/opencode/blob/v2.4.2/packages/cli/vite.node.config.ts
+// external: https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/vite.node.config.ts
 import { readFileSync, statSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';

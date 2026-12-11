@@ -1,8 +1,9 @@
-// external: https://github.com/anomalyco/opencode/blob/v2.4.2/packages/cli/vite.node.config.ts
+// external: https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/vite.node.config.ts
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -36,7 +37,7 @@ const optionalVersion = (parentDir, name) => {
   return version;
 };
 
-// external: https://github.com/anomalyco/opencode/blob/v2.4.2/packages/cli/src/node/target.ts
+// external: https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/src/node/target.ts
 const nativeTargets = (platform, arch) => {
   const linux = platform === 'linux';
   const win = platform === 'win32';
@@ -91,7 +92,7 @@ const copy = (from, to, executable = false) => {
   if (executable && process.platform !== 'win32') fs.chmodSync(to, 0o755);
 };
 
-// external: https://github.com/anomalyco/opencode/blob/v2.4.2/packages/cli/vite.node.config.ts
+// external: https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/vite.node.config.ts
 const claudeAgentSdkPlugin = (sdkEntry) => ({
   name: 'claude-agent-sdk',
   setup(build) {
@@ -146,6 +147,38 @@ ${code.slice(start)}`,
   },
 };
 
+// external: https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/script/ripgrep.ts
+const stageRipgrep = async (platform, arch) => {
+  const { PLATFORM, VERSION, extraction } = await import(pathToFileURL(path.join(coreDir, 'dist', 'ripgrep', 'release.js')).href);
+  const config = PLATFORM[`${arch}-${platform}`];
+  if (!config) throw new Error(`OpenCode pins no ripgrep build for ${platform}-${arch}`);
+  const executable = platform === 'win32' ? 'rg.exe' : 'rg';
+  const dir = path.join(cacheRoot, `ripgrep@${VERSION}-${config.platform}`);
+  const extracted = path.join(dir, `ripgrep-${VERSION}-${config.platform}`, executable);
+  if (!fs.existsSync(extracted)) {
+    const filename = `ripgrep-${VERSION}-${config.platform}.${config.extension}`;
+    console.log(`[electron] downloading ${filename}`);
+    const response = await fetch(`https://github.com/BurntSushi/ripgrep/releases/download/${VERSION}/${filename}`);
+    if (!response.ok) throw new Error(`Failed to download ${filename}: ${response.status} ${response.statusText}`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (createHash('sha256').update(bytes).digest('hex') !== config.sha256) throw new Error(`Checksum mismatch for ${filename}`);
+    const partial = `${dir}.partial`;
+    fs.rmSync(partial, { recursive: true, force: true });
+    fs.mkdirSync(partial, { recursive: true });
+    const archive = path.join(partial, filename);
+    fs.writeFileSync(archive, bytes);
+    const command = extraction(archive, partial, config.extension);
+    const result = spawnSync(command.command, command.args, { cwd: partial, encoding: 'utf8', windowsHide: true });
+    if (result.status !== 0) throw new Error(`Failed to extract ${filename}: ${result.stderr || result.error?.message}`);
+    fs.rmSync(archive, { force: true });
+    if (!fs.existsSync(path.join(partial, path.relative(dir, extracted)))) throw new Error(`${filename} did not contain ${executable}`);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.renameSync(partial, dir);
+  }
+  copy(extracted, path.join(assetsDir, 'ripgrep', executable), true);
+  return path.posix.join('ripgrep', executable);
+};
+
 const main = async () => {
   const platform = process.env.OPENCHAMBER_OPENCODE_SERVER_PLATFORM || process.platform;
   const { node: arch } = resolveTargetArchitecture();
@@ -191,6 +224,7 @@ const main = async () => {
       manifest[key] = path.posix.join(target.name, target.files[0]);
     }
   }
+  manifest.ripgrep = await stageRipgrep(platform, arch);
   const spawnHelper = path.join(assetsDir, '@lydell', `node-pty-${platform}-${arch}`, 'prebuilds', `${platform}-${arch}`, 'spawn-helper');
   if (fs.existsSync(spawnHelper)) fs.chmodSync(spawnHelper, 0o755);
 
