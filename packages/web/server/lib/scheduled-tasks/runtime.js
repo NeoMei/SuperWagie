@@ -14,7 +14,7 @@ const DEFAULT_MAX_RUN_MS = 30 * 60 * 1000;
 const JITTER_MAX_MS = 2_000;
 const TASK_TITLE_MAX_LENGTH = 120;
 const TASK_DUE_SLACK_MS = 5_000;
-const MAX_TIMER_DELAY_MS = 2_147_483_647;
+const WALL_CLOCK_CHECK_MS = 60_000;
 
 const buildTaskKey = (projectID, taskID) => `${projectID}:${taskID}`;
 
@@ -393,12 +393,12 @@ export const createScheduledTasksRuntime = (deps) => {
     }
 
     const delayBase = Math.max(0, Math.round(nextRunAt - Date.now()));
-    const jitter = Math.floor(Math.random() * (JITTER_MAX_MS + 1));
+    const jitter = delayBase === 0 ? 0 : Math.floor(Math.random() * (JITTER_MAX_MS + 1));
     const delay = delayBase + jitter;
-    const boundedDelay = Math.min(delay, MAX_TIMER_DELAY_MS);
+    const boundedDelay = Math.min(delay, WALL_CLOCK_CHECK_MS);
 
     const timer = setTimeout(async () => {
-      if (delay > MAX_TIMER_DELAY_MS) {
+      if (delay > WALL_CLOCK_CHECK_MS) {
         scheduleTask(projectID, taskID, nextRunAt);
         return;
       }
