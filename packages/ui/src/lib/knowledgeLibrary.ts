@@ -461,8 +461,6 @@ const wikiPagesSchema = z.object({
   total: z.number(),
 });
 
-export type KnowledgeLibraryWikiSource = z.infer<typeof wikiSourceSchema>;
-export type KnowledgeLibraryWikiInLink = z.infer<typeof wikiInLinkSchema>;
 export type KnowledgeLibraryWikiPage = z.infer<typeof wikiPageSchema>;
 export type KnowledgeLibraryWikiPages = z.infer<typeof wikiPagesSchema>;
 
