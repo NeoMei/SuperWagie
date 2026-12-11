@@ -1,4 +1,4 @@
-// external: https://github.com/anomalyco/opencode/blob/v2.4.2/packages/cli/vite.node.config.ts
+// external: https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/vite.node.config.ts
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +16,7 @@ export const configureAssets = (assetsUrl) => {
   process.env.FFF_BINARY_PATH = asset(manifest.fff);
   process.env.OPENCODE_FFF_FFI_PATH = asset(manifest.fffFfi);
   if (!process.env.OPENCODE_PTY_BIN) process.env.OPENCODE_PTY_BIN = asset(manifest.persistentPty);
+  if (manifest.ripgrep && !process.env.OPENCODE_RIPGREP_PATH) process.env.OPENCODE_RIPGREP_PATH = asset(manifest.ripgrep);
   globalThis.__OPENCODE_PHOTON_WASM_PATH = process.env.OPENCODE_PHOTON_WASM_PATH;
   try {
     globalThis.__OPENCODE_FFF_FFI = createRequire(import.meta.url)(process.env.OPENCODE_FFF_FFI_PATH);

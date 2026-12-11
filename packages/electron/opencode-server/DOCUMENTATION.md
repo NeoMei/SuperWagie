@@ -8,7 +8,7 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 
 - `serve.mjs`: the entry. Answers `--version` without loading OpenCode, refuses every command but `serve`, adds the operating system trust store using the same certificate policy as the web server, sets the native paths, then loads the server. It runs as a bundle; the bundler defines `__OPENCODE_SERVER_VERSION__` from the pinned `@opencode/server` version.
 - `args.mjs`: the command line, `serve [--stdio] [--hostname] [--port] [--cors]...` and `--version`.
-- `assets.mjs`: points OpenCode at the staged natives (`OPENCODE_NODE_PTY_PATH`, `OPENCODE_PARCEL_WATCHER_PATH`, `OPENCODE_PHOTON_WASM_PATH`, `FFF_BINARY_PATH`, `OPENCODE_FFF_FFI_PATH`, `OPENCODE_PTY_BIN`) from `assets/manifest.json`.
+- `assets.mjs`: points OpenCode at the staged natives (`OPENCODE_NODE_PTY_PATH`, `OPENCODE_PARCEL_WATCHER_PATH`, `OPENCODE_PHOTON_WASM_PATH`, `FFF_BINARY_PATH`, `OPENCODE_FFF_FFI_PATH`, `OPENCODE_PTY_BIN`, `OPENCODE_RIPGREP_PATH`) from `assets/manifest.json`.
 - `plugin-runtime.mjs`: publishes OpenCode's plugin SDK so plugins that import `@opencode/plugin` get the host's copy.
 - `server.mjs`: `opencode serve` in `default` and `stdio` modes. Service mode, the upstream web UI and the remote tunnel remain outside the desktop's server contract.
 
@@ -21,6 +21,7 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - In stdio mode the server removes both password environment variables after reading them so tools cannot inherit the lease credential.
 - It is a server script, never a command. The web server never puts its folder on `PATH` or its path in `OPENCODE_BINARY`, so a terminal or an agent's shell runs the user's own `opencode` or none.
 - The staged natives match the target platform and architecture, not the build host's: Windows arm64 builds on x64 and macOS x64 on arm64. `verify-opencode-server.mjs` reads every native file's header to prove it.
+- Desktop staging carries `rg` from the ripgrep release `@opencode/core` pins in `dist/ripgrep/release.js` after verifying its SHA-256 checksum, so OpenCode's grep and glob tools and agent shell commands find `rg` without a runtime download.
 - The bundle carries the JavaScript of the Claude Agent SDK, at the version `@opencode/core` names as its optional peer, so OpenCode's Claude Agent provider works. The SDK's platform package (a Claude Code binary) stays out: the provider runs the user's `claude`.
 
 On Windows, deleting a watched project can make Node send its absolute folder name in a continuous stream of change events. Before OpenCode loads, the bundled server wraps `fs.watch` to close that handle on its first absolute-name event. Relative names still reach the listener, and watches using other encodings retain their original behavior. This wrapper runs only in the bundled Node server.
