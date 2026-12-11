@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { EnvironmentVariablesEditor } from '@/components/sections/shared/EnvironmentVariablesEditor';
 import {
+  SettingsCheckboxRow,
   SettingsSection,
   SETTINGS_FIELD_LABEL_CLASS,
   SETTINGS_HELPER_CLASS,
@@ -14,12 +15,13 @@ import {
   reloadProjectEnvironment,
   updateProjectEnvironment,
   type EnvironmentCommandStatus,
-  type EnvironmentVariablesPatch,
+  type EnvironmentUpdate,
   type ProjectEnvironment,
 } from '@/lib/environmentApi';
 import type { ProjectRef } from '@/lib/openchamberConfig';
 import { reportSettingsSaveState } from '@/lib/persistence';
 import { useI18n, type I18nKey } from '@/lib/i18n';
+import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 
 type LoadState =
   | { state: 'loading' }
@@ -56,12 +58,12 @@ const useStatusText = (status: EnvironmentCommandStatus | null): string | null =
 };
 
 /**
- * A project's variables and its environment command (direnv, devenv), for
- * Git, the terminal and project actions in the project and its worktrees.
- * The managed OpenCode serves every project at once, so it never gets these.
+ * A project's variables and its environment command for Git, the terminal,
+ * project actions and agent shell commands in the project and its worktrees.
  */
 export const ProjectEnvironmentSection: React.FC<{ projectRef: ProjectRef }> = ({ projectRef }) => {
   const { t } = useI18n();
+  const enterpriseMode = useEnterpriseMode();
   const [load, setLoad] = React.useState<LoadState>({ state: 'loading' });
   const [commandDraft, setCommandDraft] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -86,7 +88,7 @@ export const ProjectEnvironmentSection: React.FC<{ projectRef: ProjectRef }> = (
     };
   }, [applyEnvironment, projectRef.id]);
 
-  const save = React.useCallback(async (patch: { variables?: EnvironmentVariablesPatch; command?: string | null }): Promise<boolean> => {
+  const save = React.useCallback(async (patch: EnvironmentUpdate): Promise<boolean> => {
     reportSettingsSaveState('saving');
     try {
       applyEnvironment(await updateProjectEnvironment(projectRef.id, patch));
@@ -137,7 +139,7 @@ export const ProjectEnvironmentSection: React.FC<{ projectRef: ProjectRef }> = (
     <SettingsSection
       divider={false}
       title={t('settings.projects.environment.title')}
-      info={t('settings.projects.environment.info')}
+      info={t(enterpriseMode ? 'settings.projects.environment.infoEnterprise' : 'settings.projects.environment.info')}
       settingsItem="projects.environment"
     >
       {load.state === 'failed' ? (
@@ -199,6 +201,16 @@ export const ProjectEnvironmentSection: React.FC<{ projectRef: ProjectRef }> = (
               </p>
             ) : null}
           </div>
+
+          {enterpriseMode ? null : (
+            <SettingsCheckboxRow
+              checked={load.state === 'ready' ? load.environment.agents : true}
+              onChange={(checked) => void save({ agents: checked })}
+              label={t('settings.projects.environment.agents.label')}
+              description={t('settings.projects.environment.agents.description')}
+              disabled={disabled}
+            />
+          )}
         </div>
       )}
     </SettingsSection>

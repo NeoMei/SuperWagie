@@ -27,7 +27,11 @@ const createHarness = async ({ settings = {}, env = {}, memoryAvailable = true, 
       OPENCHAMBER_AGENT_TOOL_TOKEN: 'token',
     })),
   };
-  const builtinDirectories = [path.join(dataDir, 'session-title', 'openchamber-session-title'), path.join(dataDir, 'session-skill-guidance', 'openchamber-session-skill-guidance')];
+  const builtinDirectories = [
+    path.join(dataDir, 'session-title', 'openchamber-session-title'),
+    path.join(dataDir, 'session-skill-guidance', 'openchamber-session-skill-guidance'),
+    path.join(dataDir, 'agent-shell-env', 'openchamber-agent-shell-env'),
+  ];
   const current = { settings };
   const runtime = createManagedConfigRuntime({
     fsPromises: fs,
@@ -102,7 +106,11 @@ describe('managed OpenCode config file', () => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-managed-config-'));
     temporaryDirectories.push(dataDir);
     const failoverDirectory = path.join(dataDir, 'limit-failover', 'openchamber-limit-failover');
-    const builtinDirectories = [path.join(dataDir, 'session-title', 'openchamber-session-title'), path.join(dataDir, 'session-skill-guidance', 'openchamber-session-skill-guidance')];
+    const builtinDirectories = [
+    path.join(dataDir, 'session-title', 'openchamber-session-title'),
+    path.join(dataDir, 'session-skill-guidance', 'openchamber-session-skill-guidance'),
+    path.join(dataDir, 'agent-shell-env', 'openchamber-agent-shell-env'),
+  ];
     const toolsOff = { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: false, agentKnowledgeToolEnabled: false, agentLibraryToolEnabled: false, agentRenderToolEnabled: false, agentSecretToolEnabled: false };
     const current = { settings: toolsOff };
     const runtime = createManagedConfigRuntime({
@@ -169,7 +177,7 @@ describe('managed OpenCode config file', () => {
     current.settings = { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: true, agentKnowledgeToolEnabled: false, agentLibraryToolEnabled: false, agentRenderToolEnabled: false };
     await runtime.refreshManagedConfigFile();
 
-    expect((await readConfigFile()).plugins).toHaveLength(6);
+    expect((await readConfigFile()).plugins).toHaveLength(7);
     expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith({
       includeControl: false,
       includeSchedule: false,

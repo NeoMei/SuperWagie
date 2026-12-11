@@ -39,6 +39,7 @@ export const isProjectId = (value) => PROJECT_ID_PATTERN.test(value);
 const projectEntrySchema = z.object({
   variables: variablesSchema.optional(),
   command: commandSchema.optional(),
+  agents: z.literal(false).optional(),
 });
 
 const storeSchema = z.object({
@@ -54,6 +55,7 @@ const projectPatchSchema = z.object({
   variables: variablesPatchSchema.optional(),
   // An empty string or null removes the command.
   command: z.union([z.literal(''), z.null(), commandSchema]).optional(),
+  agents: z.boolean().optional(),
 }).strict();
 
 export class EnvironmentStoreError extends Error {}
@@ -143,6 +145,7 @@ export const createEnvironmentStore = ({ filePath }) => {
     return {
       variables: { ...(entry?.variables ?? {}) },
       command: entry?.command ?? null,
+      agents: entry?.agents !== false,
     };
   };
 
@@ -152,7 +155,11 @@ export const createEnvironmentStore = ({ filePath }) => {
 
   const describeProject = (projectId) => {
     const entry = storedProject(read(), projectId);
-    return { names: describeVariables(entry?.variables), command: entry?.command ?? null };
+    return {
+      names: describeVariables(entry?.variables),
+      command: entry?.command ?? null,
+      agents: entry?.agents !== false,
+    };
   };
 
   const updateUser = async (body) => {
@@ -175,6 +182,7 @@ export const createEnvironmentStore = ({ filePath }) => {
       const entry = {};
       if (Object.keys(variables).length > 0) entry.variables = variables;
       if (command) entry.command = command;
+      if ((patch.agents ?? current.agents !== false) === false) entry.agents = false;
       const projects = { ...(document.projects ?? {}) };
       if (Object.keys(entry).length > 0) projects[projectId] = entry;
       else delete projects[projectId];
@@ -182,7 +190,11 @@ export const createEnvironmentStore = ({ filePath }) => {
       return Object.keys(projects).length > 0 ? { ...rest, projects } : rest;
     });
     const entry = storedProject(next, projectId);
-    return { names: describeVariables(entry?.variables), command: entry?.command ?? null };
+    return {
+      names: describeVariables(entry?.variables),
+      command: entry?.command ?? null,
+      agents: entry?.agents !== false,
+    };
   };
 
   return { userVariables, projectEntry, hasProjectEntries, describeUser, describeProject, updateUser, updateProject };
