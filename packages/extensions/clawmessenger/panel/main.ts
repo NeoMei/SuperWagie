@@ -18,6 +18,15 @@ const ZH = {
   running: '运行中',
   stopped: '已停止',
   notInstalled: '未安装',
+  install: '安装 CLI',
+  installing: '安装中…',
+  downloading: '下载中 {percent}%（{received}/{total} MB）…',
+  installPhase: '正在{phase}…',
+  phaseDownload: '下载',
+  phaseInstall: '安装',
+  phaseVerify: '验证',
+  toastInstallOk: '安装完成',
+  toastInstallFailed: '安装失败，请查看下方详情',
   start: '启动',
   logs: '日志',
   check: '检查',
@@ -51,6 +60,15 @@ const EN = {
   running: 'Running',
   stopped: 'Stopped',
   notInstalled: 'Not installed',
+  install: 'Install CLI',
+  installing: 'Installing…',
+  downloading: 'Downloading {percent}% ({received}/{total} MB)…',
+  installPhase: '{phase} in progress…',
+  phaseDownload: 'download',
+  phaseInstall: 'installing',
+  phaseVerify: 'verifying',
+  toastInstallOk: 'Install finished',
+  toastInstallFailed: 'Install failed; see details below',
   start: 'Start',
   logs: 'Log',
   check: 'Check',
@@ -173,6 +191,10 @@ let offline = false;
 let pollTimer = 0;
 let inflight = false;
 let copied = false;
+type InstallProgress = { phase: string; received: number; total: number };
+let installing = false;
+let installProgress: InstallProgress | null = null;
+let installDetail = '';
 let updatePollTimer = 0;
 
 // --- layout ---------------------------------------------------------------
@@ -301,6 +323,53 @@ const openLogs = (): void => {
   void host.openLogs().catch(() => {});
 };
 
+const doInstall = async (): Promise<void> => {
+  if (installing) return;
+  installing = true;
+  installDetail = '';
+  installProgress = { phase: 'download', received: 0, total: 0 };
+  render();
+  try {
+    // The host times a service request out after 20s while the download takes
+    // minutes: start the job, then poll /install-state every 2s until the
+    // service reports the job is no longer running.
+    const start = await host.serviceRequest({ method: 'POST', path: '/install' });
+    const startResult = asRow(parse(start.body));
+    if (startResult.ok === true && asText(startResult.code) === 'already-installed') {
+      void host.toast({ kind: 'success', message: t('toastInstallOk') }).catch(() => {});
+      return;
+    }
+    if (startResult.ok === false) throw new Error(asText(startResult.detail) || 'install start failed');
+    for (;;) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      const poll = await host.serviceRequest({ method: 'GET', path: '/install-state' });
+      const state = asRow(parse(poll.body));
+      installProgress = {
+        phase: asText(state.phase) || 'download',
+        received: typeof state.received === 'number' ? state.received : 0,
+        total: typeof state.total === 'number' ? state.total : 0,
+      };
+      render();
+      if (state.running === true) continue;
+      const result = asRow(state.result);
+      if (result.ok === true) {
+        void host.toast({ kind: 'success', message: t('toastInstallOk') }).catch(() => {});
+      } else {
+        installDetail = [asText(result.detail), asText(result.code)].filter(Boolean).join('\n');
+        void host.toast({ kind: 'error', message: t('toastInstallFailed') }).catch(() => {});
+      }
+      break;
+    }
+  } catch (error) {
+    installDetail = error instanceof Error ? error.message : String(error);
+    void host.toast({ kind: 'error', message: t('toastInstallFailed') }).catch(() => {});
+  } finally {
+    installing = false;
+    installProgress = null;
+    await refresh();
+  }
+};
+
 // --- render ---------------------------------------------------------------
 const render = (): void => {
   title.textContent = t('title');
@@ -318,7 +387,6 @@ const render = (): void => {
   const nodeName = asText(asRow(status?.config ?? null).nodeName);
   const upToDate = update?.available === false && Boolean(update.latest);
   const needsUpdate = update?.available === true && Boolean(update.latest);
-  const kind = !installed ? 'not-installed' : running ? 'running' : 'stopped';
 
   // Row 1: state + primary actions. A failed /status leaves the install state
   // unknown: keep the launch available (web-only) instead of claiming the CLI
@@ -337,6 +405,11 @@ const render = (): void => {
     const logs = el('button', '', t('logs'));
     logs.addEventListener('click', openLogs);
     acts.append(logs);
+  } else {
+    const installButton = el('button', 'pri', installing ? t('installing') : t('install'));
+    installButton.disabled = installing;
+    installButton.addEventListener('click', () => void doInstall());
+    acts.append(installButton);
   }
   top.append(acts);
 
@@ -344,8 +417,10 @@ const render = (): void => {
   facts.replaceChildren();
   const versionBits: string[] = [];
   if (version) versionBits.push(`v${version}`);
-  if (needsUpdate) versionBits.push(t('updateAvailable', { version: update?.latest ?? '' }));
-  else if (upToDate) versionBits.push(t('upToDate'));
+  if (installed) {
+    if (needsUpdate) versionBits.push(t('updateAvailable', { version: update?.latest ?? '' }));
+    else if (upToDate) versionBits.push(t('upToDate'));
+  }
   if (versionBits.length > 0) facts.append(el('span', needsUpdate ? 'facts warn' : 'facts', versionBits.join(' · ')));
   if (installed) {
     const action = el('button', `link${needsUpdate ? ' warn' : ''}`,
@@ -363,27 +438,49 @@ const render = (): void => {
     note.classList.add('warn');
     note.textContent = t('offline');
   } else if (!installed) {
-    note.classList.add('error');
-    note.append(el('div', '', t('installHint')));
-    const command = asText(install.command);
-    if (command) {
-      note.append(el('div', '', t('installCommand')));
-      note.append(el('div', 'cmd', command));
-      const copy = el('button', 'link', copied ? t('copied') : t('copy'));
-      copy.addEventListener('click', () => {
-        void navigator.clipboard?.writeText(command).then(() => {
-          copied = true;
-          render();
-          window.setTimeout(() => { copied = false; render(); }, 2000);
+    if (installing) {
+      note.classList.add('hint');
+      if (installProgress && installProgress.phase === 'download' && installProgress.total > 0) {
+        const percent = Math.min(100, Math.round((installProgress.received / installProgress.total) * 100));
+        const mb = (bytes: number): string => (bytes / 1024 / 1024).toFixed(1);
+        note.textContent = t('downloading', {
+          percent: String(percent),
+          received: mb(installProgress.received),
+          total: mb(installProgress.total),
         });
-      });
-      note.append(copy);
-    }
-    const url = asText(install.url);
-    if (url) {
-      const link = el('button', 'link', t('installLink'));
-      link.addEventListener('click', () => void host.openUrl(url).catch(() => {}));
-      note.append(link);
+      } else if (installProgress && installProgress.phase !== 'download') {
+        const phaseKey = installProgress.phase === 'install' ? 'phaseInstall' : 'phaseVerify';
+        note.textContent = t('installPhase', { phase: t(phaseKey) });
+      } else {
+        note.textContent = t('installing');
+      }
+    } else if (installDetail) {
+      note.classList.add('error');
+      note.append(el('div', '', t('toastInstallFailed')));
+      note.append(el('div', 'cmd', installDetail));
+    } else {
+      note.classList.add('error');
+      note.append(el('div', '', t('installHint')));
+      const command = asText(install.command);
+      if (command) {
+        note.append(el('div', '', t('installCommand')));
+        note.append(el('div', 'cmd', command));
+        const copy = el('button', 'link', copied ? t('copied') : t('copy'));
+        copy.addEventListener('click', () => {
+          void navigator.clipboard?.writeText(command).then(() => {
+            copied = true;
+            render();
+            window.setTimeout(() => { copied = false; render(); }, 2000);
+          });
+        });
+        note.append(copy);
+      }
+      const url = asText(install.url);
+      if (url) {
+        const link = el('button', 'link', t('installLink'));
+        link.addEventListener('click', () => void host.openUrl(url).catch(() => {}));
+        note.append(link);
+      }
     }
   } else if (needsUpdate) {
     note.classList.add('warn');

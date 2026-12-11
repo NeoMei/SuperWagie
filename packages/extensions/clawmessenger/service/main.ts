@@ -94,6 +94,138 @@ const startUpdate = (): Json => {
 
 const updateStatus = (): Json => ({ ...updateJob, code: updateJob.code ?? null, detail: updateJob.detail });
 
+// --- CLI install ----------------------------------------------------------
+// One-click install from the panel: the official install.ps1 scripts now
+// provision the multica CLI, which this panel does not drive. Download the
+// agentsbb exe directly from GitHub releases into the historic install layout
+// and register its autostart entry. The host kills a service request after
+// 20s while the download takes minutes, so this runs as a background job the
+// panel polls, same pattern as the upgrade above.
+const AGENTSBB_EXE_URL = 'https://github.com/clawmessenger/agentsbb/releases/latest/download/agentsbb-windows-x64.exe';
+const AGENTSBB_INSTALL_DIR = path.join(HOME, 'AppData', 'Local', 'agentsbb');
+
+type InstallPhase = 'download' | 'install' | 'verify';
+type InstallJob = {
+  running: boolean;
+  phase: InstallPhase;
+  received: number;
+  total: number;
+  result: Json | null;
+};
+let installJob: InstallJob = { running: false, phase: 'download', received: 0, total: 0, result: null };
+
+const probeInstalledCli = async (): Promise<Json> => {
+  const result = await run('agentsbb', ['--version'], 4000);
+  const output = `${result.stdout}\n${result.stderr}`;
+  const version = output.match(/\d+\.\d+\.\d+(?:[-+][\w.]+)?/)?.[0] ?? null;
+  if (result.ok || version) return { installed: true, version };
+  // A fresh install lands in %LOCALAPPDATA%\agentsbb, which this process's
+  // PATH may not include yet (env changes only reach new processes). Probe
+  // the known exe path before reporting "not installed".
+  const exe = path.join(AGENTSBB_INSTALL_DIR, 'agentsbb.exe');
+  try {
+    await fs.access(exe);
+    const direct = await run(`"${exe}"`, ['--version'], 4000);
+    const directVersion = `${direct.stdout}\n${direct.stderr}`.match(/\d+\.\d+\.\d+(?:[-+][\w.]+)?/)?.[0] ?? null;
+    return { installed: direct.ok || Boolean(directVersion), version: directVersion };
+  } catch {
+    return { installed: false, version: null };
+  }
+};
+
+/** Stream the release exe to disk, reporting received bytes for panel progress. */
+const downloadExe = async (dest: string, onProgress: (received: number, total: number) => void): Promise<void> => {
+  const response = await fetch(AGENTSBB_EXE_URL, { redirect: 'follow' });
+  if (!response.ok || !response.body) throw new Error(`download failed: HTTP ${response.status}`);
+  const total = Number(response.headers.get('content-length') ?? 0);
+  let received = 0;
+  const file = await fs.open(dest, 'w');
+  try {
+    for await (const chunk of response.body) {
+      await file.write(chunk as Buffer);
+      received += (chunk as Buffer).length;
+      onProgress(received, total);
+    }
+  } finally {
+    await file.close();
+  }
+  if (total > 0 && received < total) throw new Error(`download incomplete: ${received}/${total} bytes`);
+};
+
+const runPowerShell = async (script: string, timeout = 120_000): Promise<RunResult> => {
+  try {
+    const result = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+        if (error) reject(error);
+        else resolve({ stdout: String(stdout), stderr: String(stderr) });
+      });
+    });
+    return { ok: true, code: 0, stdout: result.stdout.trim(), stderr: result.stderr.trim() };
+  } catch (error) {
+    const e = error as { code?: number; killed?: boolean; message?: string };
+    return {
+      ok: false,
+      code: typeof e.code === 'number' ? e.code : -1,
+      stdout: '',
+      stderr: e.killed ? 'install-service timed out' : String(e.message ?? '').trim(),
+    };
+  }
+};
+
+const installCli = async (): Promise<Json> => {
+  const probe = await probeInstalledCli();
+  if (probe.installed) return { ok: true, code: 'already-installed', version: probe.version };
+  const dir = AGENTSBB_INSTALL_DIR;
+  await fs.mkdir(dir, { recursive: true });
+  const tmp = path.join(dir, `agentsbb-${Date.now()}.part`);
+  const dest = path.join(dir, 'agentsbb.exe');
+  try {
+    installJob.phase = 'download';
+    await downloadExe(tmp, (received, total) => {
+      installJob.received = received;
+      installJob.total = total;
+    });
+    installJob.phase = 'install';
+    await fs.rename(tmp, dest);
+    const result = await runPowerShell(`& { & "${dest}" daemon install-service }`);
+    if (!result.ok) {
+      return { ok: false, code: 'install-failed', detail: result.stderr || result.stdout || 'installer exited non-zero' };
+    }
+    installJob.phase = 'verify';
+    const after = await probeInstalledCli();
+    if (!after.installed) {
+      return { ok: false, code: 'install-verify-failed', detail: result.stdout || result.stderr || 'CLI still not found after install' };
+    }
+    updateCache = null;
+    return { ok: true, code: null, version: after.version };
+  } finally {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+  }
+};
+
+const startInstall = (): Json => {
+  if (installJob.running) return { ok: true, code: 'already-running' };
+  installJob = { running: true, phase: 'download', received: 0, total: 0, result: null };
+  void installCli().then((result) => {
+    installJob = { ...installJob, running: false, result };
+  }).catch((error: unknown) => {
+    installJob = {
+      ...installJob,
+      running: false,
+      result: { ok: false, code: 'install-failed', detail: error instanceof Error ? error.message : String(error) },
+    };
+  });
+  return { ok: true, code: 'started' };
+};
+
+const installStatus = (): Json => ({
+  running: installJob.running,
+  phase: installJob.phase,
+  received: installJob.received,
+  total: installJob.total,
+  result: installJob.result,
+});
+
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Row = Record<string, Json>;
 
@@ -427,6 +559,14 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (route === 'GET /update-status') {
     send(res, 200, updateStatus());
+    return;
+  }
+  if (route === 'POST /install') {
+    send(res, 200, startInstall());
+    return;
+  }
+  if (route === 'GET /install-state') {
+    send(res, 200, installStatus());
     return;
   }
   if (route === 'POST /update') {
