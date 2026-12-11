@@ -494,7 +494,7 @@ const DialogUnifiedDiff: React.FC<{
                     diffStyle: diffViewMode === 'unified' ? 'unified' : 'split',
                     diffIndicators: 'none',
                     hunkSeparators: 'line-info-basic',
-                    lineDiffType: 'none',
+                    lineDiffType: 'word-line',
                     disableFileHeader: true,
                     maxLineDiffLength: 1000,
                     expansionLineCount: 20,
