@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.7.176 · 2026年12月11日</p>
+    <p class="lead">当前正式版本 2.7.178 · 2026年12月12日</p>
+    <h2>2.7.178 · 内置引擎升级至 2.5.1 与 ripgrep 15.0.0、项目环境变量注入智能体 Shell、行内词级差异高亮、Linear 主题与 SDK 64 MiB 二进制传输</h2>
+    <ul>
+      <li>将内置私有运行时引擎、客户端协议与类型定义升级至 <code>2.5.1</code>，并按双平台 SHA-256 校验内置 <code>ripgrep 15.0.0</code>，文件检索与智能体本地命令可直接离线调用 <code>rg</code>。</li>
+      <li>项目环境变量与环境命令输出现在按命令注入智能体在本机执行的 Shell 命令，将 <code>PATH</code> 类变量前置叠加，并在「项目 &gt; 环境」中提供每项目独立开关，企业模式与跨机执行自动跳过传递。</li>
+      <li>统一「更改」面板、聊天工具差异预览与工具输出详情弹窗开启行内词级差异高亮；外观设置新增 <code>Linear Dark</code> 与 <code>Linear Light</code> 内置主题；扩展 SDK <code>host.serviceRequest</code> 支持最大 64 MiB <code>Uint8Array</code> 二进制流上传与下载。</li>
+      <li>修复系统休眠唤醒后定时任务延误、Agents 数值步进字段未自动保存、项目切换期间初始化命令保存竞态、Windows 下从 VS Code 拖入文件生成重复标签、应用切回前台时 Relay 重连退避，以及自建 HTTPS GitLab 返回同源 <code>http://</code> 项目地址的兼容问题。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.178">查看 2.7.178 的完整发布信息</a></p>
     <h2>2.7.176 · 虾说工作台 CLI 一键安装与实时下载进度</h2>
     <ul>
       <li>未安装 <code>agentsbb</code> CLI 时，虾说工作台面板直接提供「安装 CLI」按钮，后台从官方发布源流式下载并实时展示下载百分比、已接收与总字节数以及安装、验证阶段进度，完成后自动注册自启动并刷新面板状态，同时仅在 CLI 已安装时展示「已是最新」标识。</li>

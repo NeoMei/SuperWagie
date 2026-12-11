@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.176 · 11 December 2026</p>
+    <p class="lead">Current stable release 2.7.178 · 12 December 2026</p>
+    <h2>2.7.178 · Bundled runtime engine 2.5.1 with ripgrep 15.0.0, project environment variables for agent shell commands, in-line diff word highlights, Linear themes &amp; 64 MiB SDK binary transfers</h2>
+    <ul>
+      <li>Upgrades the bundled private runtime engine, client protocol and schema definitions to <code>2.5.1</code>, and bundles SHA-256 verified <code>ripgrep 15.0.0</code> so file search and local agent shell commands run <code>rg</code> offline without runtime downloads.</li>
+      <li>Delivers project environment variables and environment command output per command to local shell commands run by agents with <code>PATH</code>-like entries placed ahead of inherited paths, adds a per-project toggle under Projects and Environment, and skips delivery in enterprise mode and remote-machine commands.</li>
+      <li>Enables intra-line word diff highlights across unified Changes, chat tool diff previews and the tool output dialog; adds built-in <code>Linear Dark</code> and <code>Linear Light</code> themes; and supports binary uploads and downloads up to 64 MiB as <code>Uint8Array</code> values in extension SDK <code>host.serviceRequest</code>.</li>
+      <li>Fixes delayed scheduled tasks after system sleep, autosaves <code>Temperature</code>, <code>Top P</code> and <code>Steps</code> stepper edits in Agent settings, prevents stale setup reloads across project switches, deduplicates files dropped from Windows VS Code Explorer, resets Relay backoff when returning to the foreground, and upgrades matching <code>http://</code> project URLs on self-hosted HTTPS GitLab instances.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.178">View the full 2.7.178 release information</a></p>
     <h2>2.7.176 · ClawMessenger one-click CLI install with live download progress</h2>
     <ul>
       <li>Adds an "Install CLI" button directly to the ClawMessenger panel when <code>agentsbb</code> is missing. A background service job streams the official release binary while reporting live download percentage, megabyte counters, and install and verification phases, registers daemon autostart, and shows the "up to date" status only when the CLI is installed.</li>
