@@ -1241,7 +1241,9 @@ package. The test models mutation order; physical iPhone acceptance is separate.
 Read-on-send preparation and inline mention extraction both skip a file already
 attached under the same absolute path. File URLs are decoded before comparison;
 a distinct directory or file-URL host remains a distinct file, and a VS Code
-selection does not stand in for the whole file. This keeps a large desktop
+selection does not stand in for the whole file. A project-relative mention path
+ignores the case of a Windows drive letter, so one VS Code drop carrying the
+same file as `c:\...` and `C:\...` becomes a single mention. This keeps a large desktop
 reference's bounded note from being accompanied by an automatically ingested
 copy of its original. Prompt-history restoration retains this identity.
 
