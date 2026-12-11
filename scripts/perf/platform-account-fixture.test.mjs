@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { createDeviceAccountRuntime } from '../../packages/web/server/lib/platform-account/device-runtime.js';
 import { createPlatformAccountRuntime } from '../../packages/web/server/lib/platform-account/runtime.js';
 import { startPlatformAccountFixture } from './platform-account-fixture.mjs';
 
@@ -74,4 +78,33 @@ test('fixture isolates two actors and keeps account changes within their verifie
   runtime.logout(owner);
   assert.equal((await runtime.identitySession(owner)).status, 'signed-out');
   assert.equal((await runtime.identitySession(other)).status, 'signed-in');
+});
+
+test('fixture preserves signed-in device sessions across sidebar profile reads and unimplemented device routes', async (t) => {
+  const fixture = await startPlatformAccountFixture();
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'platform-fixture-device-'));
+  t.after(async () => {
+    await fixture.stop();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  let clock = Date.now();
+  const runtime = createDeviceAccountRuntime({
+    dataDir,
+    env: { OPENCHAMBER_UNIHUB_API_URL: fixture.origin },
+    now: () => clock,
+  });
+  const identity = { type: 'client', token: randomBytes(32).toString('base64url') };
+  const started = await runtime.begin(identity, 'login');
+  fixture.approveDevice(started.userCode);
+  clock += 1000;
+  const session = await runtime.poll(identity);
+  assert.equal(session.status, 'signed-in');
+  const profile = await runtime.profile.read(identity);
+  assert.equal(profile.id, 'local-acceptance-user');
+  assert.equal(profile.avatarAvailable, false);
+  const storeReply = await runtime.commerce(identity, 'store', 'GET');
+  assert.equal(storeReply.status, 404);
+  assert.equal(runtime.actor(identity).actingUserId, 'local-acceptance-user');
+  assert.equal((await runtime.logout(identity)).status, 'signed-out');
+  await assert.rejects(runtime.profile.read(identity), { code: 'platform_session_expired' });
 });

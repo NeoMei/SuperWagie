@@ -94,16 +94,33 @@ export async function startPlatformAccountFixture() {
         deviceSessions.set(accessToken, { user, accountId: account.id, expiresAt });
         return reply(res, 200, { accessToken, expiresAt });
       }
-      if (url.pathname === '/api/device/session' || url.pathname === '/api/device/logout') {
+      if (url.pathname.startsWith('/api/device/')) {
+        if (url.pathname === '/api/device/start' || url.pathname === '/api/device/token') {
+          return reject(res, 405, 'method_not_allowed');
+        }
+        if (url.pathname.startsWith('/api/device/native/')) {
+          return reject(res, 404, 'fixture_route_unavailable');
+        }
         const token = req.headers.authorization?.replace(/^Bearer /, '');
         const session = deviceSessions.get(token);
         if (!session) return reply(res, 401, { error: 'expired_token' });
-        if (req.method === 'GET' && url.pathname.endsWith('/session')) return reply(res, 200, session);
-        if (req.method === 'POST' && url.pathname.endsWith('/logout')) {
+        if (url.pathname === '/api/device/session') {
+          return req.method === 'GET' ? reply(res, 200, session) : reject(res, 405, 'method_not_allowed');
+        }
+        if (url.pathname === '/api/device/profile') {
+          if (req.method !== 'GET') return reject(res, 405, 'method_not_allowed');
+          counters.authenticatedReads += 1;
+          return reply(res, 200, {
+            id: session.user.id, username, displayName: session.user.name,
+            email: session.user.email, avatarAvailable: false, version: '1',
+          });
+        }
+        if (url.pathname === '/api/device/logout') {
+          if (req.method !== 'POST') return reject(res, 405, 'method_not_allowed');
           deviceSessions.delete(token);
           return reply(res, 200, {});
         }
-        return reject(res, 405, 'method_not_allowed');
+        return reject(res, 404, 'fixture_route_unavailable');
       }
       if (req.method === 'GET' && url.pathname === '/.well-known/openid-configuration') return reply(res, 200, {
         issuer: origin, authorization_endpoint: `${origin}/v1/identity/authorize/password`,
