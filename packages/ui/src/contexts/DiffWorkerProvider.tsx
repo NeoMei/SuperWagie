@@ -31,16 +31,16 @@ type WorkerPoolStyle = 'unified' | 'split';
 
 const MAIN_THREAD_MAX_CHARACTERS = 64 * 1024;
 
-const WORKER_POOL_CONFIG: Record<WorkerPoolStyle, { poolSize: number; totalASTLRUCacheSize: number; lineDiffType: 'none' | 'word-line' }> = {
+const LINE_DIFF_TYPE = 'word-line';
+
+const WORKER_POOL_CONFIG: Record<WorkerPoolStyle, { poolSize: number; totalASTLRUCacheSize: number }> = {
   unified: {
     poolSize: 1,
     totalASTLRUCacheSize: 24,
-    lineDiffType: 'none',
   },
   split: {
     poolSize: 2,
     totalASTLRUCacheSize: 56,
-    lineDiffType: 'word-line',
   },
 };
 
@@ -81,10 +81,10 @@ const notifyPoolListeners = () => {
   for (const listener of poolListeners) listener();
 };
 
-const applyRenderOptions = (style: WorkerPoolStyle, pool: WorkerPoolManager) => {
+const applyRenderOptions = (pool: WorkerPoolManager) => {
   void pool.setRenderOptions({
     theme: currentRenderTheme,
-    lineDiffType: WORKER_POOL_CONFIG[style].lineDiffType,
+    lineDiffType: LINE_DIFF_TYPE,
   });
 };
 
@@ -110,13 +110,13 @@ const ensurePool = (style: WorkerPoolStyle): void => {
           dark: 'pierre-dark',
         },
         langs: PRELOAD_LANGS,
-        lineDiffType: config.lineDiffType,
+        lineDiffType: LINE_DIFF_TYPE,
         preferredHighlighter: modules.highlighter,
       }
     );
     void pool.initialize();
     pools[style] = pool;
-    applyRenderOptions(style, pool);
+    applyRenderOptions(pool);
     notifyPoolListeners();
   });
 };
@@ -131,9 +131,8 @@ const setRenderTheme = (renderTheme: { light: string; dark: string }) => {
     return;
   }
   currentRenderTheme = renderTheme;
-  for (const style of Object.keys(pools) as WorkerPoolStyle[]) {
-    const pool = pools[style];
-    if (pool) applyRenderOptions(style, pool);
+  for (const pool of Object.values(pools)) {
+    if (pool) applyRenderOptions(pool);
   }
 };
 
