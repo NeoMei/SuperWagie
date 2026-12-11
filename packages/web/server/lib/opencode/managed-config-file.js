@@ -4,6 +4,7 @@ import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { materializeSessionTitlePlugin } from './session-title-plugin.js';
 import { materializeSessionSkillGuidancePlugin } from './session-skill-guidance-plugin.js';
 import { materializeSkillModelPolicyPlugin } from './skill-model-policy-plugin.js';
+import { materializeAgentShellPlugin } from '../environment/agent-shell.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
 
 export const MANAGED_CONFIG_FILE_NAME = 'opencode.managed.json';
@@ -150,6 +151,7 @@ export const createManagedConfigRuntime = ({
     if (platformModelRuntime?.enabled()) directories.push(await platformModelRuntime.materializePlugin());
     directories.push(await materializeSessionTitlePlugin({ fsPromises, path, instanceDir }));
     directories.push(await materializeSessionSkillGuidancePlugin({ fsPromises, path, instanceDir }));
+    directories.push(await materializeAgentShellPlugin({ fsPromises, path, instanceDir }));
     if (allowAccountKeyProviders && !isEnterpriseMode({ env })) {
       directories.push(await materializeSkillModelPolicyPlugin({ fsPromises, path, instanceDir }));
     }

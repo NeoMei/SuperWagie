@@ -7,10 +7,11 @@ the managed OpenCode, Git, the terminal (and the project actions it runs),
 worktree setup commands and `/api/fs/exec`. There are two layers:
 
 - **user**: typed in Settings → General, for everything above;
-- **project**: typed in Settings → Projects, plus an optional environment
+- **project**: typed in Settings -> Projects, plus an optional environment
   command (`direnv export json`, `devenv print-dev-env --json`, a script of
   `export` lines) whose output adds variables. Only for Git, the terminal,
-  project actions, setup commands and exec in that project and its worktrees.
+  project actions, setup commands, exec and the shell commands agents run in
+  that project and its worktrees.
 
 ## Modules
 
@@ -32,8 +33,26 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   user variables, command output, then project variables. `forOpenCode()`
   answers `opencode service set env` variables under the user variables.
   `applyToDirectory(dir, env)` is the overlay consumers call.
+  `forAgentShell(dir)` answers command output and project variables only when
+  the project's `agents` flag is on and enterprise mode is off; an agent shell
+  command counts as a user action so it may run the environment command.
   `projectForDirectory(dir)` uses the same project rules and reads the
   configured project list afresh for Secret card consent.
+- `agent-shell.js`: the project layer for agent shell commands. OpenCode's
+  `shell` `create.before` hook runs before every shell command an agent or user
+  starts in OpenCode and updates its environment. The managed plugin
+  `openchamber-agent-shell-env` posts the command's working directory, the
+  location directory for resolving relative paths, and the environment OpenCode
+  built to `POST /api/openchamber/agent-shell-environment` using the agent tool
+  callback address and token on the same machine, then applies the returned
+  variable updates. The server overlays `forAgentShell` with
+  `overlayEnvironment` so PATH-like entries stay ahead of inherited entries and
+  answers only changed names. A command whose environment lacks PATH runs on
+  another machine and receives nothing. `~` resolves to the home directory and
+  relative directories resolve against the location directory. After an
+  environment command finishes, `forAgentShell` re-reads the `agents` flag and
+  enterprise mode before returning values. Any failure or timeout leaves the
+  command environment untouched.
 - `opencode-service-env.js`: reads `env` from `service.json` in OpenCode's
   global config directory (the stable channel's file only). Not a published
   OpenCode contract; anything unexpected reads as no variables.
@@ -49,11 +68,13 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
 | Terminal, project actions | user, command output, project | `terminal/runtime.js` `environmentRuntime` |
 | Worktree setup commands | same as Git | `git/service.js` `runWorktreeStartCommand` |
 | `/api/fs/exec` | user, command output, project | `fs/routes.js` `environmentRuntime` |
+| Shell commands in OpenCode | command output and project variables over OpenCode's command environment while the project's agent shell setting is on | `agent-shell.js` |
 
-One managed OpenCode serves every project, so project variables never reach
-it. An external OpenCode is not started by OpenChamber and gets nothing.
-OpenChamber's own keys for OpenCode (password, managed config, agent tool
-token, PATH entries it needs) are applied after the user's variables and win.
+One managed OpenCode serves every project, so project variables never enter its
+own process environment; each shell command receives them through the hook. MCP
+servers, LSP servers and provider calls run in OpenCode's own process and get
+no project variables. OpenChamber's own keys for OpenCode are applied after the
+user's variables and win.
 
 ## Invariants
 
@@ -69,8 +90,8 @@ token, PATH entries it needs) are applied after the user's variables and win.
 - **Only user actions run the command.** Work the user started (`refresh`):
   Git routes wrapped in `runAsUserAction` (commit, checkout, branch create,
   merge, rebase, cherry-pick, revert, worktree create, integrate), the
-  terminal and project actions, exec other than cacheable Git reads, and
-  Reload in Settings. Reads the UI repeats on its own (Git status polling) use
+  terminal and project actions, exec other than cacheable Git reads, shell
+  commands in OpenCode, and Reload in Settings. Reads the UI repeats on its own (Git status polling) use
   the kept result and never start a run, so an idle project costs nothing.
   The first user action in a checkout waits for the run; a result older than
   five minutes is used by the next user action while a fresh run happens in
@@ -90,8 +111,9 @@ token, PATH entries it needs) are applied after the user's variables and win.
   OpenChamber names the repository each command works on.
   `GIT_TERMINAL_PROMPT` stays `0`.
 - **Enterprise mode** (`../enterprise-mode.js`): nothing from this module
-  reaches OpenCode, since a variable can carry a provider key. Git, the
-  terminal and exec still get the variables; they stay on this machine.
+  reaches OpenCode or an agent's shell command, since a variable can carry a
+  provider key. Git, the terminal and exec still get the variables; they stay
+  on this machine.
 
 ## Runtimes
 

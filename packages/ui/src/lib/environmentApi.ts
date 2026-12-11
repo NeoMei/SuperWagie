@@ -24,6 +24,7 @@ const commandStatusSchema = z.discriminatedUnion('state', [
 const projectEnvironmentSchema = z.object({
   names: z.array(z.string()),
   command: z.string().nullable(),
+  agents: z.boolean().default(true),
   status: commandStatusSchema.nullable(),
 });
 
@@ -43,7 +44,7 @@ const readJson = async <T>(response: Response, schema: z.ZodType<T>, failure: st
   return schema.parse(await response.json());
 };
 
-type EnvironmentUpdate = { variables?: EnvironmentVariablesPatch; command?: string | null };
+export type EnvironmentUpdate = { variables?: EnvironmentVariablesPatch; command?: string | null; agents?: boolean };
 
 const jsonHeaders = { 'Content-Type': 'application/json', Accept: 'application/json' };
 

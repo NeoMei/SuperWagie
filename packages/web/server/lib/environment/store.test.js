@@ -41,12 +41,20 @@ describe('environment store', () => {
   it('stores a project command and variables and drops an emptied project', async () => {
     const store = createEnvironmentStore({ filePath });
     expect(await store.updateProject('path_abc', { variables: { GOFLAGS: '-mod=mod' }, command: '  direnv export json ' }))
-      .toEqual({ names: ['GOFLAGS'], command: 'direnv export json' });
-    expect(store.projectEntry('path_abc')).toEqual({ variables: { GOFLAGS: '-mod=mod' }, command: 'direnv export json' });
+      .toEqual({ names: ['GOFLAGS'], command: 'direnv export json', agents: true });
+    expect(store.projectEntry('path_abc')).toEqual({ variables: { GOFLAGS: '-mod=mod' }, command: 'direnv export json', agents: true });
     expect(store.hasProjectEntries()).toBe(true);
     await store.updateProject('path_abc', { variables: { GOFLAGS: null }, command: null });
     expect(store.hasProjectEntries()).toBe(false);
-    expect(store.describeProject('path_abc')).toEqual({ names: [], command: null });
+    expect(store.describeProject('path_abc')).toEqual({ names: [], command: null, agents: true });
+  });
+
+  it('keeps a project closed to agents across a fresh read, and drops the mark when reopened', async () => {
+    await createEnvironmentStore({ filePath }).updateProject('path_abc', { variables: { A: '1' }, agents: false });
+    expect(createEnvironmentStore({ filePath }).describeProject('path_abc')).toEqual({ names: ['A'], command: null, agents: false });
+    await createEnvironmentStore({ filePath }).updateProject('path_abc', { agents: true });
+    expect(JSON.parse(fs.readFileSync(filePath, 'utf8')).projects.path_abc).toEqual({ variables: { A: '1' } });
+    expect(createEnvironmentStore({ filePath }).projectEntry('path_abc').agents).toBe(true);
   });
 
   it.each([
@@ -62,7 +70,7 @@ describe('environment store', () => {
     expect(JSON.stringify(stored)).toBe(JSON.stringify(expected));
     const fresh = createEnvironmentStore({ filePath });
     expect(fresh.projectEntry('path_abc')).toEqual({
-      variables: expected?.variables ?? {}, command: expected?.command ?? null,
+      variables: expected?.variables ?? {}, command: expected?.command ?? null, agents: true,
     });
   });
 

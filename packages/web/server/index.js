@@ -201,6 +201,7 @@ import { createSwitchController, registerSpaceRoutes } from './lib/spaces/routes
 import { configureGitEnvironment, getCheckedOutBranch, getWorktreeBootstrapStatus, getWorktrees, readRenameableGeneratedBranch, renameGeneratedWorktreeBranch, resolvePrimaryWorktreeRoot, setWorktreeTaskTitle } from './lib/git/service.js';
 import { createEnvironmentStore } from './lib/environment/store.js';
 import { createEnvironmentRuntime } from './lib/environment/runtime.js';
+import { registerAgentShellEnvironmentRoute } from './lib/environment/agent-shell.js';
 import { readOpenCodeServiceEnv } from './lib/environment/opencode-service-env.js';
 import { OPENCODE_CONFIG_DIR } from './lib/opencode/shared.js';
 import { installBuiltinSkills } from './lib/builtin-skills/install.js';
@@ -1856,7 +1857,13 @@ const bootstrapRuntime = createBootstrapRuntime({
   }),
   registerNotificationRoutes,
   registerOpenChamberRoutes,
-  registerAgentToolRoutes: (app, options) => options.agentToolRuntime.registerRoutes(app, options.express),
+  registerAgentToolRoutes: (app, options) => {
+    options.agentToolRuntime.registerRoutes(app, options.express);
+    registerAgentShellEnvironmentRoute(app, options.express, {
+      authorizeRequest: options.agentToolRuntime.authorizeRequest,
+      runtime: environmentRuntime,
+    });
+  },
   express,
 });
 const tunnelWiringRuntime = createTunnelWiringRuntime({
