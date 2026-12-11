@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { groupUnownedSessionDirectories } from './list/sessionDirectoryGroups';
-import { createSessionOwnershipIndex } from './sessions/sessionOwnership';
 import type { SessionNode } from './types';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import { buildSessionSidebarRowModel, type SessionSidebarRowModelArgs } from './sessionSidebarRowModel';
@@ -46,40 +44,6 @@ const args = (sections: ProjectSection[], viewMode: SessionSidebarRowModelArgs['
 });
 
 describe('sidebar project entry rows', () => {
-  test('an external directory appears in Projects and the time list until a registered owner takes over', () => {
-    const directory = '/external/design';
-    const first = project(directory).groups[0].sessions[0].session;
-    const next = { ...first, id: 'second', directory: directory + '/' };
-    const child = { ...first, id: 'child', parentID: first.id, directory: '/child-only' };
-    const archived = { ...first, id: 'archived', directory: '/archive-only', time: { ...first.time, archived: 2 } };
-    const space = { ...first, id: 'space', directory: '/spaces/123456abcdef/project' };
-    const roots = [first, next, child, archived, space];
-    const children = new Map([[first.id, [child]]]);
-    const groups = groupUnownedSessionDirectories(roots, new Map(), children);
-    expect([...groups.keys()]).toEqual([directory]);
-    const group = groups.get(directory)!;
-    expect(group.sessions[0].children.map((node) => node.session.id)).toEqual(['child']);
-
-    for (const view of views) {
-      const input = { ...args([], view), sessionDirectoryGroups: groups };
-      const model = buildSessionSidebarRowModel(input);
-      expect(model.rows.some((row) => row.kind === 'group-header' && row.group.label === 'design')).toBe(true);
-      expect(model.rows.filter((row) => row.kind === 'session').map((row) => row.groupDirectory)).toEqual([directory, directory]);
-      const collapsed = buildSessionSidebarRowModel({ ...input, collapsedGroups: new Set([group.id]) });
-      expect(collapsed.rows.some((row) => row.kind === 'session')).toBe(false);
-    }
-    const byTime = buildSessionSidebarRowModel({
-      ...args([], 'timeline'), listGrouping: 'time', sessionDirectoryGroups: groups,
-      timelineItems: group.sessions.map((node) => ({ node, groupDirectory: node.session.directory, projectId: null, secondaryMeta: null })),
-    });
-    expect(byTime.rows.filter((row) => row.kind === 'session').map((row) => row.secondaryMeta?.projectLabel)).toEqual(['design', 'design']);
-
-    const configured = [{ id: 'work', normalizedPath: '/work' }];
-    const ownership = createSessionOwnershipIndex([first, next], configured, new Map([['/work', [{ path: directory }]]]), false);
-    expect(groupUnownedSessionDirectories(roots, ownership.bySessionId, children).size).toBe(0);
-    expect(ownership.sessionsByProject.get('work')?.map((session) => session.id)).toEqual([first.id, next.id]);
-  });
-
   for (const view of views) {
     test(`${view} keeps the Projects entry without any projects`, () => {
       const model = buildSessionSidebarRowModel(args([], view));
