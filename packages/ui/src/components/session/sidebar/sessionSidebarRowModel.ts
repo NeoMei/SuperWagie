@@ -1,4 +1,3 @@
-import { normalizePath } from '@/lib/pathNormalization';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionFolder, SessionFoldersMap } from '@/stores/useSessionFoldersStore';
 import { compareSessionsByLifecycleOrder, EMPTY_SESSION_ORDER_RANKS } from '@/sync/session-ordering';
@@ -163,7 +162,6 @@ export type SessionSidebarRowModelArgs = {
   sections: readonly ProjectSection[];
   authoritativeSections: readonly ProjectSection[];
   chatGroup: SessionGroup | null;
-  sessionDirectoryGroups?: ReadonlyMap<string, SessionGroup>;
   /** Every non-archived root project session with its project, in lifecycle order. */
   timelineItems?: readonly SessionSidebarActivityItem[];
   /**
@@ -850,12 +848,6 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     : undefined;
   const sections = args.singleProjectMode ? selectedSection ? [selectedSection] : [] : args.sections;
 
-  const appendSessionDirectories = (): void => {
-    for (const group of args.sessionDirectoryGroups?.values() ?? []) {
-      appendGroup(group, group.id, null, false, { renderContext: timelineMode ? 'timeline' : 'project' });
-    }
-  };
-
   const appendXuangene = (): void => {
     const section = args.xuangene;
     // Task rows live outside the session index; a search that showed them would
@@ -953,13 +945,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     // first, under one zone header. It is virtualized, so it reveals all of
     // them at once. A session the Pinned or In work zone lists is left out
     // here, so each session shows once.
-    const items = (args.timelineItems ?? []).flatMap((item) => {
-      if (inZone.has(item.node.session.id)) return [];
-      if (item.projectId) return [item];
-      const directory = normalizePath(item.groupDirectory);
-      const group = directory && args.sessionDirectoryGroups?.get(directory);
-      return group ? [{ ...item, secondaryMeta: { projectLabel: group.label } }] : [];
-    });
+    const items = (args.timelineItems ?? []).filter((item) => item.projectId && !inZone.has(item.node.session.id));
     if (!search || items.length > 0) {
       const collapsed = appendActivityHeader('timeline');
       if (!collapsed) appendActivityItems(items, 'activity:timeline', 'timeline-by-time');
@@ -1071,10 +1057,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       const generalProjects = byCategory.get('chat') ?? [];
       const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
       push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });
-      if (!projectsCollapsed) {
-        for (const section of generalProjects) appendTimelineProject(section);
-        appendSessionDirectories();
-      }
+      if (!projectsCollapsed) for (const section of generalProjects) appendTimelineProject(section);
     } else {
       for (const section of sections) appendTimelineProject(section);
     }
@@ -1135,10 +1118,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const generalProjects = byCategory.get('chat') ?? [];
     const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
     push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });
-    if (!projectsCollapsed) {
-      for (const section of generalProjects) appendProjectSection(section);
-      appendSessionDirectories();
-    }
+    if (!projectsCollapsed) for (const section of generalProjects) appendProjectSection(section);
   } else if (!timelineMode) {
     for (const section of projectSections) appendProjectSection(section);
   }
