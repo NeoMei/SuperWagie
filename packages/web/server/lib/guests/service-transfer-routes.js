@@ -10,7 +10,7 @@ import {
   serviceTransferRequestHeadSchema,
 } from '@openchamber/sdk/schemas';
 
-import { GuestServiceError, proxyGuestServiceBytes } from './service.js';
+import { GuestServiceError, proxyGuestServiceBytes, stopEpochOf } from './service.js';
 import { readGuestUploadBody } from './upload.js';
 
 export const sendServiceRequestFailure = (res, error) => {
@@ -25,11 +25,12 @@ export const registerGuestServiceTransferRoute = (app, {
 }) => {
   app.post('/api/guests/:id/service/transfer', async (req, res) => {
     try {
-      const guest = await loadGuest(req.params.id);
-      if (!guest?.service) {
+      const initialGuest = await loadGuest(req.params.id);
+      if (!initialGuest?.service) {
         req.resume();
         return res.status(404).json({ error: 'not-found' });
       }
+      const epoch = stopEpochOf(initialGuest.id);
       const upload = await readGuestUploadBody(req, 4 + SERVICE_TRANSFER_HEAD_MAX + GUEST_SERVICE_BYTES_MAX);
       if (!upload.ok) {
         return res.status(upload.status).json({ error: upload.error });
@@ -38,6 +39,10 @@ export const registerGuestServiceTransferRoute = (app, {
       const head = frame ? serviceTransferRequestHeadSchema.safeParse(frame.head).data : undefined;
       if (!frame || !head || frame.bytes.byteLength > (head.bytes ? GUEST_SERVICE_BYTES_MAX : 0)) {
         return res.status(400).json({ error: 'invalid-request' });
+      }
+      const guest = await loadGuest(req.params.id);
+      if (!guest?.service) {
+        return res.status(404).json({ error: 'not-found' });
       }
       const wantsBytes = head.responseType === 'bytes';
       const gone = new AbortController();
@@ -49,6 +54,7 @@ export const registerGuestServiceTransferRoute = (app, {
         service: guest.service,
         granted: guest.capabilityGrants,
         persistPath,
+        epoch,
         method: head.method,
         path: head.path,
         query: head.query,

@@ -226,7 +226,7 @@ export const getServiceStatus = (guestId) => {
  */
 const stopEpochs = new Map();
 
-const stopEpochOf = (guestId) => stopEpochs.get(guestId) ?? 0;
+export const stopEpochOf = (guestId) => stopEpochs.get(guestId) ?? 0;
 
 /**
  * Services the host starts on its own (a provider role) have no panel whose
@@ -619,6 +619,7 @@ const ensureGuestService = async (params) => {
  *   timeoutMs?: number,
  *   idleStopMs?: number,
  *   signal?: AbortSignal,
+ *   epoch?: number,
  * }} params `timeoutMs` and `idleStopMs` are for host-driven calls; a
  * panel's `serviceRequest` keeps the SDK limits. With `idleStopMs` the
  * service stops itself after that long without a request; `holdGuestService`
@@ -640,6 +641,7 @@ export const openGuestServiceRequest = async ({
   timeoutMs = GUEST_REQUEST_TIMEOUT_MS,
   idleStopMs,
   signal,
+  epoch = stopEpochOf(guestId),
 }) => {
   const lifecycle = hostLifecycle;
   assertGuestHostActive(lifecycle);
@@ -649,10 +651,9 @@ export const openGuestServiceRequest = async ({
   if (!isGuestRequestPath(requestPath)) {
     throw new GuestServiceError('Request path must stay on the service.', 'BAD_PATH');
   }
-  // A Pause that lands anywhere between here and the proxied call bumps
-  // this; the request then ends with NO_SERVICE instead of using the
-  // enabled flag it read before the pause.
-  const epoch = stopEpochOf(guestId);
+  if (stopEpochOf(guestId) !== epoch) {
+    throw new GuestServiceError('The service was stopped before the request could run.', 'NO_SERVICE');
+  }
   const store = await readExtensionStore(persistPath);
   assertGuestHostActive(lifecycle);
   if (store.disabledGuests?.[guestId]) {

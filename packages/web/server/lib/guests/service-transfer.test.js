@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -71,6 +72,7 @@ const fixture = async ({ allowed = true } = {}) => {
   const app = express();
   registerGuestRoutes(app, { openchamberDataDir: data, openchamberVersion: '1.23.2', resolveGitBinaryForSpawn: () => 'git', resolveOptionalProjectDirectory: () => ({ directory: root }) });
   const api = request(app);
+  api.expressApp = app;
   if (allowed) await api.put(`/api/guests/${id}/capabilities`).send({ granted: ['service'] }).expect(200);
   return api;
 };
@@ -164,5 +166,43 @@ describe('bytes between a panel and its service', () => {
     expect(JSON.parse(refused.body.toString('utf8')).error).toBe('NO_SERVICE');
     await api.post('/api/guests/unknown/service/transfer').set('Content-Type', 'application/octet-stream')
       .send(frame({ method: 'GET', path: '/make' })).expect(404);
+  });
+
+  test('withdrawing service approval while an upload is streaming refuses the request without starting the service', async () => {
+    const api = await fixture({ allowed: true });
+    const server = await new Promise((resolve) => {
+      const listener = api.expressApp.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    try {
+      const { port } = server.address();
+      const body = frame({ method: 'PUT', path: '/import', bytes: true }, randomBytes(1024));
+      const midpoint = Math.floor(body.length / 2);
+      const resultPromise = new Promise((resolve, reject) => {
+        const req = http.request({
+          hostname: '127.0.0.1',
+          port,
+          path: `/api/guests/${id}/service/transfer`,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': body.length },
+        }, (res) => {
+          const chunks = [];
+          res.on('data', (chunk) => chunks.push(chunk));
+          res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+        });
+        req.on('error', reject);
+        req.write(body.subarray(0, midpoint), async () => {
+          await new Promise((r) => setTimeout(r, 40));
+          await api.put(`/api/guests/${id}/capabilities`).send({ granted: [] }).expect(200);
+          req.end(body.subarray(midpoint));
+        });
+      });
+      const result = await resultPromise;
+      expect(result.status).toBe(400);
+      expect(JSON.parse(result.body).error).toBe('NO_SERVICE');
+      const status = await api.get(`/api/guests/${id}/service/status`).expect(200);
+      expect(status.body.status).toBe('stopped');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });
