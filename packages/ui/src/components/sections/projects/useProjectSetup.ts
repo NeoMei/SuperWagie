@@ -30,16 +30,20 @@ export const useProjectSetup = (projectRef: ProjectRef): ProjectSetupState => {
   const [load, setLoad] = React.useState<ProjectSetupLoad>({ state: 'loading' });
   // Only the newest read lands, and none after unmount.
   const requestRef = React.useRef(0);
+  const shownProject = React.useRef(projectRef);
+  React.useLayoutEffect(() => {
+    shownProject.current = projectRef;
+  }, [projectRef]);
 
   const reload = React.useCallback(async () => {
     const request = ++requestRef.current;
     try {
-      const setup = await fetchProjectSetup(projectRef);
+      const setup = await fetchProjectSetup(shownProject.current);
       if (request === requestRef.current) setLoad({ state: 'ready', setup });
     } catch {
       if (request === requestRef.current) setLoad({ state: 'failed' });
     }
-  }, [projectRef]);
+  }, []);
 
   React.useEffect(() => {
     setLoad({ state: 'loading' });
@@ -47,7 +51,7 @@ export const useProjectSetup = (projectRef: ProjectRef): ProjectSetupState => {
     return () => {
       requestRef.current += 1;
     };
-  }, [reload]);
+  }, [projectRef, reload]);
 
   const write = React.useMemo<ProjectSetupWriters>(() => {
     // The run button and the menus read actions on their own; tell them.
