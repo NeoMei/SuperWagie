@@ -80,6 +80,7 @@ Public author pages live in `packages/docs/content/docs/sdk.mdx`, `sdk/host.mdx`
 - `onSessionLifecycle` is a host push. Live `session_status` `busy` and `retry` are `started`. `idle` is `completed`. An unknown status type is `failure`. That is not abort or crash. A late listener gets the last phase, from `ready.session.busy` when no dedicated push has arrived.
 - `oauthStart` opens the provider authorize URL, or the first-party Linear authorize URL for a host Linear guest. `oauthDisconnect` drops that guest's tokens, or the Linear connection for a host Linear guest. Token guests have no authorize URL. `request` is `{ method, path, query?, body? }`. `path` must start with `/`, stay on the declared `apiOrigin`, and never include a scheme. The host attaches `Authorization`. Token guests send the pasted token as is (`token.scheme` omitted or `raw`), as `Bearer <token>` (`token.scheme: "bearer"`), or as `Basic base64(username:token)` (`token.scheme: "basic"`; the Integrations card asks for a username, `token.usernameLabel` names that field, and the server stores the encoded pair as the access token so requests never need the username again). OAuth and host Linear send Bearer. The result is `{ status, body }`. An answer over `GUEST_REQUEST_RESPONSE_MAX` (8 000 000 bytes) is `RESPONSE_TOO_LARGE`; the host never hands over a cut-off body. A 409 `DISCONNECTED` or 400 `BAD_PATH` / `NO_INTEGRATION` lands on the guest as `HostRequestError.code`. Silence for 20s is `HOST_TIMEOUT`. The guest parses JSON. A host Linear guest may also `GET /api/linear/issues/get` through that same `request` call. The host answers from the first-party Linear route, which already asks Linear for public file URLs. Guest request itself does not know Linear.
 - `contributes.service` names a host-spawned entry on `apiVersion: 1`. `serviceRequest` / `serviceStatus` proxy to that process on loopback. See `GUEST_SERVICES.md`. Permissions are grant UI only in phase 1. No `host.docker`.
+- `serviceRequest` with `bytes` up to `GUEST_SERVICE_BYTES_MAX`, 64 MiB, sends that `Uint8Array` as the service's request body; `responseType: 'bytes'` answers `{ status, bytes }` in place of `{ status, body }`, capped at the same size. Both ride the `service-request` message and need `ready.features.serviceBytes`. The client refuses before posting with `UNSUPPORTED` when the flag is absent, `FILE_TOO_LARGE` over the limit, and `HOST_REJECTED` when `bytes` is paired with `body` or `GET`, so a message the host schema would drop cannot turn into `HOST_TIMEOUT`. Binary transfers wait `GUEST_SERVICE_BYTES_TIMEOUT_MS`, 300 seconds, on both legs. Between the frame host and the server, `src/service-bytes.ts` and `src/service-bytes-schemas.ts` frame one `application/octet-stream` body each way with a 4-byte big-endian head length, a JSON head, and the raw bytes. `request` stays text.
 
 ## Host hole
 
@@ -206,6 +207,14 @@ The outcome should appear where the user pressed Generate. Panel tabs are kept p
 ### Why a listen notice and not a push to every reconnecting frame
 
 An extension built against an older SDK has no listener, and a push it ignores would count as delivered. The frame asks only when its code registered `onLateGenerateResult`, and the host only advertises the feature it implements, so old guests and old hosts keep working unchanged.
+
+### Why a file crosses whole and not as a stream or in chunks
+
+An answer from a service is all or nothing: over the limit it returns `RESPONSE_TOO_LARGE`, and the panel never sees a cut-off body. A stream would hand over part of a file before its size is known and needs a second protocol on `postMessage`, on the server route, and on the relay. Chunks over the 64 000-character text body leave reassembly, ordering, and cleanup after a failed part to every extension. One buffer of at most 64 MiB keeps the call shape extensions already use while holding the file in memory across the frame, the app, and the server during the transfer.
+
+### Why bytes are an option of `serviceRequest` and not a call of their own
+
+The path rules, the grant, the pause check, and the viewer headers belong to `serviceRequest`, and a file call still has a method, a path, and a query. Keeping one method avoids duplicating those checks, the wire message stays `service-request`, and `features.serviceBytes` distinguishes a supporting host from an older text-only host.
 
 ## Windows file paths
 

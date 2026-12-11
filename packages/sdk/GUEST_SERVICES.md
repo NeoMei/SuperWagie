@@ -100,7 +100,7 @@ Extra keys still drop, not forward.
 
 | Method | Role |
 |---|---|
-| `serviceRequest` | `{ method, path, query?, body? }` → `{ status, body }`. Proxy to this guest's service loopback only. `path` starts with `/`, no scheme. |
+| `serviceRequest` | `{ method, path, query?, body? }` → `{ status, body }`. Proxy to this guest's service loopback only. `path` starts with `/`, no scheme. `bytes` in place of `body` sends a file, and `responseType: 'bytes'` returns `{ status, bytes }`. |
 | `serviceStatus` | `stopped` \| `starting` \| `ready` \| `failed`. |
 
 Do not add: raw unix socket from the panel, arbitrary `spawn`, arbitrary filesystem, `host.docker`.
@@ -111,17 +111,38 @@ Error codes:
 - `DISABLED` — extension paused in Settings → Extensions (service stopped; tokens/grants stay)
 - `SERVICE_FAILED` — process crashed or never became ready; nothing was sent to it
 - `REQUEST_FAILED` — the request was sent but got no usable answer (timeout, dropped connection); the service may have acted on it
-- `RESPONSE_TOO_LARGE` — the service answered with more than `GUEST_REQUEST_RESPONSE_MAX` bytes; it acted on the request, the answer is dropped whole
+- `RESPONSE_TOO_LARGE` — the service answered with more than `GUEST_REQUEST_RESPONSE_MAX` bytes, or more than `GUEST_SERVICE_BYTES_MAX` for `responseType: 'bytes'`; it acted on the request, the answer is dropped whole
+- `FILE_TOO_LARGE` — `bytes` over `GUEST_SERVICE_BYTES_MAX`; nothing was sent
+- `UNSUPPORTED` — `bytes` or `responseType: 'bytes'` on a host without `features.serviceBytes`; nothing was sent
 - Existing: `HOST_TIMEOUT`, `HOST_REJECTED`, `HOST_UNAVAILABLE`, `BAD_PATH`
 
 Server routes (authenticated UI session):
 
 - `POST /api/guests/:id/service/request`
+- `POST /api/guests/:id/service/transfer`
 - `GET /api/guests/:id/service/status`
 - `PUT /api/guests/:id/capabilities` — `{ granted }`, the full requested list or `[]` to withdraw
 - `PUT /api/guests/:id/service/sockets` — `{ id, path }` (`path` empty or null clears the override). Stops a running service so the next request respawns with the new env.
 
 The panel never receives `OPENCHAMBER_SERVICE_TOKEN` and never dials the port itself. Opaque iframe origin stays. Only the host proxy talks to loopback.
+
+### Files in one call
+
+A panel and its service exchange a whole file in one `serviceRequest` in either direction:
+
+```ts
+const zip = new Uint8Array(await file.arrayBuffer());
+const saved = await host.serviceRequest({ method: 'PUT', path: '/sessions/import', query: { name: file.name }, bytes: zip });
+
+const { status, bytes } = await host.serviceRequest({ method: 'GET', path: '/sessions/export', query: { id }, responseType: 'bytes' });
+const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+```
+
+- The service receives `bytes` as the raw request body with `Content-Type: application/octet-stream`. Names, types, and options travel in `query`.
+- `responseType: 'bytes'` returns the service's answer untouched. Without it, the answer is decoded as UTF-8 text.
+- Each direction carries up to `GUEST_SERVICE_BYTES_MAX`, 64 MiB, and waits up to `GUEST_SERVICE_BYTES_TIMEOUT_MS`, 300 seconds. Text-only calls keep the 20-second deadline.
+- `bytes` cannot be combined with `body` or sent with `GET`.
+- Check `features.serviceBytes` from `onReady` first. A host without that flag accepts only text bodies up to 64 000 characters and text answers up to 8 000 000 bytes.
 
 VS Code and mobile stay `unsupported` for the guest catalog. They do not spawn services.
 

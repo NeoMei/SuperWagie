@@ -8,9 +8,9 @@
  *
  * @param {Response} response
  * @param {number} maxBytes
- * @returns {Promise<{ tooLarge: false, text: string } | { tooLarge: true }>}
+ * @returns {Promise<{ tooLarge: false, bytes: Buffer } | { tooLarge: true }>}
  */
-export const readBoundedResponseText = async (response, maxBytes) => {
+export const readBoundedResponseBytes = async (response, maxBytes) => {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
     await response.body?.cancel().catch(() => {});
@@ -18,7 +18,7 @@ export const readBoundedResponseText = async (response, maxBytes) => {
   }
   const reader = response.body?.getReader();
   if (!reader) {
-    return { tooLarge: false, text: '' };
+    return { tooLarge: false, bytes: Buffer.alloc(0) };
   }
   const chunks = [];
   let size = 0;
@@ -32,5 +32,15 @@ export const readBoundedResponseText = async (response, maxBytes) => {
     }
     chunks.push(value);
   }
-  return { tooLarge: false, text: Buffer.concat(chunks, size).toString('utf8') };
+  return { tooLarge: false, bytes: Buffer.concat(chunks, size) };
+};
+
+/**
+ * @param {Response} response
+ * @param {number} maxBytes
+ * @returns {Promise<{ tooLarge: false, text: string } | { tooLarge: true }>}
+ */
+export const readBoundedResponseText = async (response, maxBytes) => {
+  const body = await readBoundedResponseBytes(response, maxBytes);
+  return body.tooLarge ? body : { tooLarge: false, text: body.bytes.toString('utf8') };
 };

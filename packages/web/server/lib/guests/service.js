@@ -14,7 +14,7 @@ import {
 
 import { hostCallbackUrl } from './host-callback.js';
 import { readExtensionStore, updateExtensionStore } from './persist.js';
-import { readBoundedResponseText } from './response-body.js';
+import { readBoundedResponseBytes } from './response-body.js';
 import {
   SERVICE_TOKEN_ENV,
   reapOrphanedGuestServices,
@@ -226,7 +226,7 @@ export const getServiceStatus = (guestId) => {
  */
 const stopEpochs = new Map();
 
-const stopEpochOf = (guestId) => stopEpochs.get(guestId) ?? 0;
+export const stopEpochOf = (guestId) => stopEpochs.get(guestId) ?? 0;
 
 /**
  * Services the host starts on its own (a provider role) have no panel whose
@@ -613,12 +613,13 @@ const ensureGuestService = async (params) => {
  *   method: string,
  *   path: string,
  *   query?: Record<string, string>,
- *   body?: string,
+ *   body?: string | Uint8Array,
  *   accept?: string,
  *   headers?: Record<string, string>,
  *   timeoutMs?: number,
  *   idleStopMs?: number,
  *   signal?: AbortSignal,
+ *   epoch?: number,
  * }} params `timeoutMs` and `idleStopMs` are for host-driven calls; a
  * panel's `serviceRequest` keeps the SDK limits. With `idleStopMs` the
  * service stops itself after that long without a request; `holdGuestService`
@@ -640,6 +641,7 @@ export const openGuestServiceRequest = async ({
   timeoutMs = GUEST_REQUEST_TIMEOUT_MS,
   idleStopMs,
   signal,
+  epoch = stopEpochOf(guestId),
 }) => {
   const lifecycle = hostLifecycle;
   assertGuestHostActive(lifecycle);
@@ -649,10 +651,9 @@ export const openGuestServiceRequest = async ({
   if (!isGuestRequestPath(requestPath)) {
     throw new GuestServiceError('Request path must stay on the service.', 'BAD_PATH');
   }
-  // A Pause that lands anywhere between here and the proxied call bumps
-  // this; the request then ends with NO_SERVICE instead of using the
-  // enabled flag it read before the pause.
-  const epoch = stopEpochOf(guestId);
+  if (stopEpochOf(guestId) !== epoch) {
+    throw new GuestServiceError('The service was stopped before the request could run.', 'NO_SERVICE');
+  }
   const store = await readExtensionStore(persistPath);
   assertGuestHostActive(lifecycle);
   if (store.disabledGuests?.[guestId]) {
@@ -718,7 +719,7 @@ export const openGuestServiceRequest = async ({
     [OPENCHAMBER_SERVICE_AUTH_HEADER]: `Bearer ${runtime.token}`,
   };
   if (body !== undefined && method !== 'GET') {
-    headers['Content-Type'] = 'application/json';
+    headers['Content-Type'] = typeof body === 'string' ? 'application/json' : 'application/octet-stream';
   }
 
   if (idleStopMs) {
@@ -761,11 +762,11 @@ export const openGuestServiceRequest = async ({
  * Panel-shaped proxy: text answer, refused over `responseMax`. Same params as
  * `openGuestServiceRequest` plus `responseMax`.
  */
-export const proxyGuestServiceRequest = async ({ responseMax = GUEST_REQUEST_RESPONSE_MAX, ...params }) => {
+export const proxyGuestServiceBytes = async ({ responseMax, ...params }) => {
   const { response, finished } = await openGuestServiceRequest(params);
   let body;
   try {
-    body = await readBoundedResponseText(response, responseMax);
+    body = await readBoundedResponseBytes(response, responseMax);
   } catch {
     finished();
     if (params.signal?.aborted) {
@@ -781,6 +782,11 @@ export const proxyGuestServiceRequest = async ({ responseMax = GUEST_REQUEST_RES
   }
   return {
     status: response.status,
-    body: body.text,
+    bytes: body.bytes,
   };
+};
+
+export const proxyGuestServiceRequest = async ({ responseMax = GUEST_REQUEST_RESPONSE_MAX, ...params }) => {
+  const { status, bytes } = await proxyGuestServiceBytes({ ...params, responseMax });
+  return { status, body: bytes.toString('utf8') };
 };

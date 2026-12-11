@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { guestSessionWorktreeSchema, guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceQuerySchema, guestWorkspaceSnapshotSchema } from './workspace-schemas.ts';
 import { guestStatusControlEventSchema, guestStatusControlsSchema } from './status-control-schemas.ts';
 import { guestPopoverClosedEventSchema, guestPopoverDataSchema, guestPopoverRequestSchema } from './popover-schemas.ts';
+import { serviceBytesResultPayloadSchema, serviceRequestPayloadSchema } from './service-bytes-schemas.ts';
 import { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
@@ -215,6 +216,7 @@ const hostResultPayloadSchema = z.union([
   shellStopResultPayloadSchema,
   startSessionResultPayloadSchema,
   requestResultPayloadSchema,
+  serviceBytesResultPayloadSchema,
   sessionPromptResultPayloadSchema,
   promptResultPayloadSchema,
   serviceStatusResultPayloadSchema,
@@ -298,8 +300,18 @@ const readyPayloadSchema = z.object({
     nativeDirectoryPicker: z.literal(true).optional(),
     modelPicker: z.literal(true).optional(),
     taskDetail: z.literal(true).optional(),
+    serviceBytes: z.literal(true).optional(),
   }).optional(),
 });
+
+type ParsedHostOkResult = {
+  channel: typeof OPENCHAMBER_SDK_CHANNEL;
+  v: typeof OPENCHAMBER_SDK_API_VERSION;
+  type: 'result';
+  id: string;
+  ok: true;
+  payload?: z.infer<typeof hostResultPayloadSchema>;
+};
 
 const hostResultSchema = z.object({
   ...envelope,
@@ -311,23 +323,17 @@ const hostResultSchema = z.object({
   payload: hostResultPayloadSchema.optional(),
 }).transform((message, ctx) => {
   if (message.ok) {
-    if (message.payload) {
-      return {
-        channel: message.channel,
-        v: message.v,
-        type: 'result' as const,
-        id: message.id,
-        ok: true as const,
-        payload: message.payload,
-      };
-    }
-    return {
+    const result: ParsedHostOkResult = {
       channel: message.channel,
       v: message.v,
-      type: 'result' as const,
+      type: 'result',
       id: message.id,
-      ok: true as const,
+      ok: true,
     };
+    if (message.payload) {
+      result.payload = message.payload;
+    }
+    return result;
   }
   if (!message.error) {
     ctx.addIssue({ code: 'custom', message: 'Failed result needs an error string.' });
@@ -714,12 +720,7 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
     ...envelope,
     type: z.literal('service-request'),
     id: z.string().min(1),
-    payload: z.object({
-      method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
-      path: z.string().trim().min(1).max(GUEST_REQUEST_PATH_MAX).refine(isGuestRequestPath),
-      query: z.record(z.string().min(1).max(128), z.string().max(2_000)).optional(),
-      body: z.string().max(GUEST_REQUEST_BODY_MAX).optional(),
-    }),
+    payload: serviceRequestPayloadSchema,
   }),
   z.object({
     ...envelope,

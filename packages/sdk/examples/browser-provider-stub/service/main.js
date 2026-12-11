@@ -6456,6 +6456,33 @@ var HOST_PUSH_TYPES = new Set([
   "generate-late"
 ]);
 
+// packages/sdk/src/service-bytes.ts
+var GUEST_SERVICE_BYTES_MAX = 67108864;
+
+// packages/sdk/src/service-bytes-schemas.ts
+var requestTarget = {
+  method: _enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+  path: string2().trim().min(1).max(GUEST_REQUEST_PATH_MAX).refine(isGuestRequestPath),
+  query: record(string2().min(1).max(128), string2().max(2000)).optional(),
+  body: string2().max(GUEST_REQUEST_BODY_MAX).optional(),
+  responseType: _enum(["text", "bytes"]).optional()
+};
+var bytesNeedOwnBody = (request) => request.bytes === undefined || request.body === undefined && request.method !== "GET";
+var serviceBytesSchema = _instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= GUEST_SERVICE_BYTES_MAX);
+var serviceRequestPayloadSchema = object({ ...requestTarget, bytes: serviceBytesSchema.optional() }).refine(bytesNeedOwnBody);
+var serviceBytesResultPayloadSchema = object({
+  status: number2().int().min(100).max(599),
+  bytes: serviceBytesSchema
+});
+var serviceTransferRequestHeadSchema = object({
+  ...requestTarget,
+  bytes: literal(true).optional(),
+  viewerId: string2().min(1).max(128).optional()
+}).refine(bytesNeedOwnBody);
+var serviceTransferResponseHeadSchema = object({
+  status: number2().int().min(100).max(599)
+});
+
 // packages/sdk/src/protocol.ts
 var fileBytesSchema = _instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= GUEST_FILE_EDITOR_CONTENT_MAX);
 var fileTextSchema = string2().max(GUEST_FILE_EDITOR_CONTENT_MAX);
@@ -6589,6 +6616,7 @@ var hostResultPayloadSchema = union([
   shellStopResultPayloadSchema,
   startSessionResultPayloadSchema,
   requestResultPayloadSchema,
+  serviceBytesResultPayloadSchema,
   sessionPromptResultPayloadSchema,
   promptResultPayloadSchema,
   serviceStatusResultPayloadSchema,
@@ -6663,7 +6691,8 @@ var readyPayloadSchema = object({
     lateGenerateResults: literal(true).optional(),
     nativeDirectoryPicker: literal(true).optional(),
     modelPicker: literal(true).optional(),
-    taskDetail: literal(true).optional()
+    taskDetail: literal(true).optional(),
+    serviceBytes: literal(true).optional()
   }).optional()
 });
 var hostResultSchema = object({
@@ -6676,23 +6705,17 @@ var hostResultSchema = object({
   payload: hostResultPayloadSchema.optional()
 }).transform((message, ctx) => {
   if (message.ok) {
-    if (message.payload) {
-      return {
-        channel: message.channel,
-        v: message.v,
-        type: "result",
-        id: message.id,
-        ok: true,
-        payload: message.payload
-      };
-    }
-    return {
+    const result = {
       channel: message.channel,
       v: message.v,
       type: "result",
       id: message.id,
       ok: true
     };
+    if (message.payload) {
+      result.payload = message.payload;
+    }
+    return result;
   }
   if (!message.error) {
     ctx.addIssue({ code: "custom", message: "Failed result needs an error string." });
@@ -7066,12 +7089,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     ...envelope,
     type: literal("service-request"),
     id: string2().min(1),
-    payload: object({
-      method: _enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
-      path: string2().trim().min(1).max(GUEST_REQUEST_PATH_MAX).refine(isGuestRequestPath),
-      query: record(string2().min(1).max(128), string2().max(2000)).optional(),
-      body: string2().max(GUEST_REQUEST_BODY_MAX).optional()
-    })
+    payload: serviceRequestPayloadSchema
   }),
   object({
     ...envelope,

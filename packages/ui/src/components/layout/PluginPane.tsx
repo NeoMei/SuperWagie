@@ -93,7 +93,7 @@ import { useGuestFrameUrl } from '@/lib/guests/useGuestFrameUrl';
 import { useGuestItemStore } from '@/lib/guests/item-store';
 import { isGuestFileMessage, type GuestFileChannel } from '@/lib/guests/file-editor-channel';
 import { fetchHostLinearIssueGet } from '@/lib/guests/host-linear-request';
-import { loadGuestServiceStatus, proxyGuestServiceRequest } from '@/lib/guests/service';
+import { loadGuestServiceStatus, proxyPanelServiceRequest } from '@/lib/guests/service';
 import { getSurfaceViewerId } from '@/lib/guests/surface-viewers';
 import {
   AUTHORIZATION_POLL_MS,
@@ -286,7 +286,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   // A frame in a docked panel paints the panel's colour, not the chat's.
   const pageColors = usePageColors();
   const ready = React.useMemo<HostReadyContext>(() => {
-    const features: NonNullable<HostReadyContext['features']> = {};
+    const features: NonNullable<HostReadyContext['features']> = { serviceBytes: true };
     if (!headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime() && guest?.source === 'bundled'
       && (guest.id === 'openchamber-builtin-creation' || guest.id === 'openchamber-builtin-workbench')
       && (surface === 'panel' || surface === 'page')) features.resultCards = true;
@@ -1062,7 +1062,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
               message: 'This extension is disabled in Settings → Extensions.',
             });
           }
-          return proxyGuestServiceRequest(guestIdRef.current, request, getSurfaceViewerId(guestIdRef.current));
+          return proxyPanelServiceRequest(guestIdRef.current, request, getSurfaceViewerId(guestIdRef.current));
         },
         serviceStatus: () => loadGuestServiceStatus(guestIdRef.current),
         file: (request) => {
