@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/ui",
-  "version": "2.7.177",
+  "version": "2.7.178",
   "private": true,
   "type": "module",
   "main": "src/main.tsx",
