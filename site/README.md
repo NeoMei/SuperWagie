@@ -428,32 +428,16 @@ and retrying.
 
 ## Servers and routing
 
-The public front is `47.108.85.222`. The origin is `113.249.120.24`, with
-private address `10.0.0.3`. Both hold static files in `/var/www/superwagie`.
-The origin listens on HTTPS port `8444` with the existing `*.quukk.com`
-certificate and host routing for `www.superwagie.com` and `superwagie.com`.
+The public front is `47.108.85.222`, configured as a **pure reverse proxy**
+(`/etc/nginx/conf.d/superwagie.conf`) forwarding `www.superwagie.com`,
+`superwagie.com` (301 redirect to `www.superwagie.com`), and
+`superwagie.quukk.com` to the origin `113.249.120.24` (private address
+`10.0.0.3`, HTTPS `8484` / HTTP `7680`, and `8444` for `/v1/product-model/`).
+Do **not** deploy static files to `47.108.85.222`; it holds no `/var/www/superwagie`
+content.
 
-`site/deploy/nginx-public.conf` is the production configuration for 47:
-
-- Serve `www.superwagie.com` directly from `/var/www/superwagie` with its valid
-  public certificate. Keep gzip enabled for text assets.
-- Proxy `/downloads/` to `https://113.249.120.24:8444/downloads/`, preserving
-  the upstream Host and SNI name `www.superwagie.com`. The macOS and Windows
-  2.7.10 installers already exist on 113. Do not copy them to 47.
-- Redirect `superwagie.com` to the same path on `https://www.superwagie.com`
-  with HTTP 301, preserving query strings.
-- Serve `superwagie.quukk.com` with HTTP 200 and its existing wildcard
-  certificate while the new domain's HTTP and TLS 1.2 restrictions remain.
-  Both hosts use the same static files and download proxy.
-- Keep existing Google HTML ownership verification files reachable with
-  HTTP 200 on the old host so its Search Console ownership remains valid.
-
-Install this configuration as `/etc/nginx/conf.d/superwagie.conf` and move the
-old `/etc/nginx/conf.d/superwagie-preview.conf` outside the loaded configuration
-directory. The new file contains both hosts; loading the old preview file too
-would duplicate host blocks. The route does not use the existing cross-site
-proxy on port `8484`. `site/deploy/nginx.conf` is a separate self-contained
-deployment template, not the configuration for this two-server deployment.
+All static site files, `/downloads/`, `/product-help/`, and ownership
+verification files live only on the origin `113.249.120.24:/var/www/superwagie`.
 
 ## Deployment and compatibility checks
 
@@ -478,15 +462,14 @@ replace the old host's compatibility pages with same-path HTTP 301 redirects to
 www, preserving query strings. Keep `google*.html` as HTTP 200 exceptions so
 old-property ownership verification survives the redirect.
 
-Static file transfer:
+Static file transfer (origin `113.249.120.24` only — never copy to `47.108.85.222`):
 
 ```bash
 node site/build.mjs
 # Installers, product-help content and Google verification files are managed separately.
-rsync -az --delete --exclude downloads/ --exclude product-help/ --exclude 'google*.html' site/dist/ root@113.249.120.24:/var/www/superwagie/
-
-# Public pages live on 47; downloads remain on 113.
-ssh root@113.249.120.24 'tar -C /var/www/superwagie --exclude=./downloads --exclude=./product-help --exclude=./google\*.html -czf - . | ssh root@47.108.85.222 "tar -xzf - -C /var/www/superwagie"'
+# Use COPYFILE_DISABLE=1 on macOS so AppleDouble (._*) files are not archived.
+COPYFILE_DISABLE=1 tar -C site/dist --exclude='./downloads' --exclude='./product-help' --exclude='./google*.html' -czf - . \
+  | ssh root@113.249.120.24 'tar -xzf - --no-same-owner -C /var/www/superwagie'
 ```
 
 `site/deploy/deploy.sh` also excludes `downloads/`, `product-help/` and `google*.html` from
