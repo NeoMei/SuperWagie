@@ -229,6 +229,7 @@ interface PlatformRegistrationInput {
   password?: string;
   email?: string;
   displayName?: string;
+  referralCode?: string;
   idempotencyKey: string;
 }
 const registrationSchema = z.object({ registrationId: z.string(), status: z.enum(['CREATED', 'UNKNOWN']), loginRequired: z.boolean(), retryAfter: z.number().int().nonnegative().optional() });
@@ -316,11 +317,11 @@ export const completePlatformAccountMfa = async (input: { authorizationId: strin
   const runtimeKey = getRuntimeKey();
   return publishNativeLogin(await requestPlatformAccount('/api/platform-account/device/mfa', nativeLoginSchema, 'POST', JSON.stringify(input)), runtimeKey);
 };
-export const sendPlatformVerificationCode = (input: { intent: 'register' | 'login'; identifierType: 'email' | 'phone'; identifier: string }) =>
+export const sendPlatformVerificationCode = (input: { intent: 'register' | 'login'; identifierType: 'email' | 'phone'; identifier: string; referralCode?: string }) =>
   requestPlatformAccount('/api/platform-account/device/code/send', nativeVerificationChallengeSchema, 'POST', JSON.stringify(input));
 export const resendPlatformVerificationCode = (input: { verificationId: string }) =>
   requestPlatformAccount('/api/platform-account/device/code/resend', nativeVerificationChallengeSchema, 'POST', JSON.stringify(input));
-export const verifyPlatformVerificationCode = async (input: { verificationId: string; code?: string; password?: string; identifier?: string }) => {
+export const verifyPlatformVerificationCode = async (input: { verificationId: string; code?: string; password?: string; referralCode?: string; identifier?: string }) => {
   const runtimeKey = getRuntimeKey();
   const { identifier, ...payload } = input;
   const state = await requestPlatformAccount('/api/platform-account/device/code/verify', nativeLoginSchema, 'POST', JSON.stringify(payload));
