@@ -6,6 +6,7 @@ import type { WorktreeSortOrder } from '@/stores/useSessionDisplayStore';
 import type { SessionGroup, SessionNode } from '../types';
 import {
   dedupeSessionsById,
+  namedBranch,
   normalizePath,
   resolveWorktreeGroupLabel,
 } from '../utils';
@@ -316,7 +317,7 @@ export const useSessionGrouping = (args: Args) => {
       const worktreeGroups = args.isVSCode ? [] : sortedWorktrees;
       worktreeGroups.forEach((meta) => {
         const directory = normalizePath(meta.path) ?? meta.path;
-        const currentBranch = gitBranchesRef.current.get(directory)?.trim() || null;
+        const currentBranch = namedBranch(gitBranchesRef.current.get(directory)?.trim());
         const metadataBranch = meta.branch?.trim() || null;
         const label = resolveWorktreeGroupLabel(meta, currentBranch, formatDirectoryName(directory, args.homeDirectory) || directory);
 

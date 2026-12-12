@@ -131,6 +131,8 @@ export const isBranchDifferentFromLabel = (branch: string | null, label: string)
   return normalizeForBranchComparison(branch) !== normalizeForBranchComparison(label);
 };
 
+export const namedBranch = (branch: string | null | undefined): string | null => (branch && branch !== 'HEAD' ? branch : null);
+
 /**
  * A worktree group is named after its branch as it is now. A listing names a
  * worktree by the branch it had then, or by its folder when it had none (a
