@@ -23,7 +23,7 @@ async function fixture() {
     },
   });
   cleanups.push(() => broker.close());
-  const activate = () => broker.activate('owner-private', { embedding: 'text-embedding-v4', rerank: 'qwen3-rerank', vision: 'qwen-vl', ocr: 'PaddleOCR-VL-1.6' });
+  const activate = () => broker.activate('owner-private', { embedding: 'text-embedding-v4', rerank: 'qwen3-rerank', vision: 'qwen-vl', ocr: 'PaddleOCR-VL-1.8' });
   return { broker, activate, dispatched, reads, expire: () => { clock += 5001; }, revoke: () => { valid = false; }, failDispatch: () => { failDispatch = true; } };
 }
 const jsonCall = (binding, path, input, options = {}) => fetch(binding.baseUrl + path, {

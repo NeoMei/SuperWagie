@@ -163,6 +163,39 @@ describe('model configuration persistence and boundaries', () => {
     expect(cleared.bindings).toEqual([]);
     expect((await runtime.getPublicConfiguration()).bindings).toEqual([]);
   });
+  it('keeps saved legacy BYOK PaddleOCR 1.6 preset bindings readable and upgradable to 1.8', async () => {
+    const { runtime, dataDir } = await fixture();
+    const filePath = path.join(dataDir, 'model-configuration.json');
+    const legacyState = {
+      version: 1, revision: 1,
+      connections: [{ id: 'c1', name: 'Baidu PaddleOCR', providerId: 'paddleocr', protocol: 'paddleocr', baseUrl: 'https://paddleocr.aistudio-app.com/api/v2/ocr/jobs', apiKey: 'fixture-paddle-token' }],
+      bindings: [{ purpose: 'ocr', connectionId: 'c1', presetId: 'paddleocr', model: 'PaddleOCR-VL-1.6', parameters: {}, verification: { status: 'verified' } }],
+    };
+    await fs.writeFile(filePath, JSON.stringify(legacyState));
+
+    const state = await runtime.getPublicConfiguration();
+    expect(state.bindings).toMatchObject([{ purpose: 'ocr', presetId: 'paddleocr', model: 'PaddleOCR-VL-1.6' }]);
+    expect(state.presets.some((preset) => preset.id === 'paddleocr')).toBe(false);
+    expect(state.presets.find((preset) => preset.id === 'paddleocr-vl-1-8')).toMatchObject({ model: 'PaddleOCR-VL-1.8', protocol: 'paddleocr' });
+    expect(await runtime.resolveBinding('ocr', { supportedProtocols: ['paddleocr'] })).toMatchObject({
+      providerId: 'paddleocr',
+      protocol: 'paddleocr',
+      model: 'PaddleOCR-VL-1.6',
+      apiKey: 'fixture-paddle-token',
+    });
+
+    const upgraded = await runtime.saveBinding('ocr', {
+      revision: state.revision,
+      binding: { connectionId: 'c1', presetId: 'paddleocr-vl-1-8', model: 'PaddleOCR-VL-1.8', parameters: {} },
+    });
+    expect(upgraded.bindings).toMatchObject([{ purpose: 'ocr', presetId: 'paddleocr-vl-1-8', model: 'PaddleOCR-VL-1.8' }]);
+    expect(await runtime.resolveBinding('ocr', { supportedProtocols: ['paddleocr'] })).toMatchObject({
+      providerId: 'paddleocr',
+      protocol: 'paddleocr',
+      model: 'PaddleOCR-VL-1.8',
+      apiKey: 'fixture-paddle-token',
+    });
+  });
   it('starts empty without creating a file and never publishes a key', async () => {
     const { runtime, dataDir } = await fixture();
     expect(await runtime.getPublicConfiguration()).toMatchObject({ version: 1, revision: 0, connections: [], bindings: [] });

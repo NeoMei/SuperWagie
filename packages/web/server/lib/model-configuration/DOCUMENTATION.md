@@ -288,6 +288,13 @@ certified saved account-managed ASR, speech and image generation bindings
 onto the same broker. It respects saved BYOK selections and does not
 rewrite configuration or read the old credential for these calls.
 
+Saved BYOK `paddleocr` (`PaddleOCR-VL-1.6`) bindings also remain in the
+private legacy table as `compatible` so existing disk state loads and resolves
+while the public preset catalog offers `paddleocr-vl-1-8` (`PaddleOCR-VL-1.8`).
+Account-key selection and convergence upgrade saved `PaddleOCR-VL-1.6` OCR
+bindings to `PaddleOCR-VL-1.8` when the gateway catalog publishes the newer
+model.
+
 ### Why a separate credential store and not existing general settings
 
 The general settings parser is not a credential boundary and may be browser-readable. A focused private file can reject malformed state, validate references and project only credential presence. Native Agent credentials remain in their authoritative OpenCode owner instead of duplicating OAuth access tokens.

@@ -34,7 +34,7 @@ it('plans exactly the policy models in operation order and preserves each list o
     video: ['fixture-video'],
     'knowledge-embedding': ['text-embedding-v4'],
     'knowledge-rerank': [],
-    ocr: ['PaddleOCR-VL-1.6'],
+    ocr: ['PaddleOCR-VL-1.8'],
   };
   expect(managedModelCheckPlan({ ...config, managedModels }).map(({ id, purpose }) => [id, purpose])).toEqual([
     ['chat:second-chat', 'agent'],
@@ -46,7 +46,7 @@ it('plans exactly the policy models in operation order and preserves each list o
     ['image-edit:fixture-edit', 'image-editing'],
     ['video:fixture-video', 'video-generation'],
     ['knowledge-embedding:text-embedding-v4', 'embedding'],
-    ['ocr:PaddleOCR-VL-1.6', 'ocr'],
+    ['ocr:PaddleOCR-VL-1.8', 'ocr'],
   ]);
   const legacyRows = managedModelCheckPlan(config);
   expect(managedModelCheckPlan({ ...config, managedModels: {} })).toEqual(legacyRows);

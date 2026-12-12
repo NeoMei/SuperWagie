@@ -75,7 +75,7 @@ export const MODEL_PRESETS = [
   preset('gemini-argon', 'gemini', 'Gemini 4 Argon', 'international', ['agent'], 'gemini-4-argon', 'https://ai.google.dev/gemini-api/docs/models'),
   preset('gemini-argon-vision', 'gemini', 'Gemini 4 Argon', 'international', ['vision'], 'gemini-4-argon', 'https://ai.google.dev/gemini-api/docs/models', { status: 'requires-adapter' }),
   preset('gemini-auxiliary', 'gemini', 'Gemini 3.5 Flash Lite', 'international', ['auxiliary'], 'gemini-3.5-flash-lite', 'https://ai.google.dev/gemini-api/docs/models'),
-  preset('paddleocr', 'paddleocr', 'PaddleOCR VL 1.6', 'china', ['ocr'], 'PaddleOCR-VL-1.6', 'https://www.paddleocr.ai/latest/en/version3.x/inference_deployment/serving/paddleocr_official_api/overview.html'),
+  preset('paddleocr-vl-1-8', 'paddleocr', 'PaddleOCR VL 1.8', 'china', ['ocr'], 'PaddleOCR-VL-1.8', 'https://www.paddleocr.ai/latest/en/version3.x/inference_deployment/serving/paddleocr_official_api/overview.html'),
   preset('mistral-ocr', 'mistral', 'Mistral OCR 4.1', 'international', ['ocr'], 'mistral-ocr-4-1', 'https://docs.mistral.ai/studio/document-processing/basic_ocr', { status: 'requires-adapter' }),
   preset('azure-layout', 'azure', 'Azure Document Intelligence Layout', 'international', ['ocr'], 'prebuilt-layout', 'https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/prebuilt/layout?view=doc-intel-4.0.0', { status: 'requires-adapter' }),
   preset('qwen-embedding', 'aliyun', 'Qwen 3.7 Text Embedding', 'china', ['embedding'], 'qwen3.7-text-embedding', 'https://help.aliyun.com/zh/model-studio/embedding'),

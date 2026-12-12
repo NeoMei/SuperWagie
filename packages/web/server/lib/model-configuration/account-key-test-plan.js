@@ -15,6 +15,10 @@ const supports = (model, purpose) => {
 };
 const PREFERRED_PURPOSE_MODELS = {
   'image-generation': [/^doubao-seedream-5[._-]5\b/i, /^doubao-seedream\b/i],
+  ocr: [/^PaddleOCR-VL-1[._-]8\b/i, /^PaddleOCR-VL\b/i],
+};
+const SUPERSEDED_PURPOSE_MODELS = {
+  ocr: new Set(['paddleocr-vl', 'PaddleOCR-VL-1.6']),
 };
 const pickPreferredCandidate = (catalog, purpose) => {
   const candidates = catalog.filter((model) => supports(model, purpose));
@@ -43,8 +47,11 @@ export const selectAccountKeyModels = (catalog, configuration, legacyModels, nat
     const current = configuration.bindings.find((binding) => binding.purpose === purpose);
     const legacy = legacyModels.find((binding) => binding.purpose === purpose);
     const modelId = current?.model ?? legacy?.modelId;
-    const exact = modelId ? catalog.find((model) => model.id === modelId && supports(model, purpose)) : null;
-    const candidate = exact ?? pickPreferredCandidate(catalog, purpose);
+    const preferred = pickPreferredCandidate(catalog, purpose);
+    const exact = modelId && !(SUPERSEDED_PURPOSE_MODELS[purpose]?.has(modelId) && preferred && preferred.id !== modelId)
+      ? catalog.find((model) => model.id === modelId && supports(model, purpose))
+      : null;
+    const candidate = exact ?? preferred;
     const supported = status === 'available' && MODEL_PROBE_PROTOCOLS[purpose]?.includes('openai-compatible');
     if (!current && !legacy && !supported) continue;
     const defaults = purpose === 'embedding' && candidate?.dimensions ? { dimensions: candidate.dimensions } : {};
