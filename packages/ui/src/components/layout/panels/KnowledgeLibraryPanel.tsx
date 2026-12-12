@@ -38,9 +38,11 @@ import {
   searchKnowledgeLibrary,
   setKnowledgeLibraryWatching,
   setKnowledgeLibraryWikiEnabled,
+  useKnowledgeLibraryTabIntentStore,
   type KnowledgeLibraryDocument,
   type KnowledgeLibraryImage,
   type KnowledgeLibraryLibrary,
+  type KnowledgeLibraryTab,
   type KnowledgeLibraryWikiFolders,
   type KnowledgeLibraryWikiGraph,
   type KnowledgeLibraryWikiPage,
@@ -58,9 +60,9 @@ import {
 import { updateDesktopSettings } from '@/lib/persistence';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
-import { estimateDisplay, type EstimateDuration } from './knowledgeLibraryEstimate';
+import { formatKnowledgeLibraryPreviewMessage } from './knowledgeLibraryEstimate';
 
-type LibraryTab = 'documents' | 'wiki' | 'graph' | 'gallery' | 'experiences';
+type LibraryTab = KnowledgeLibraryTab;
 
 const LIBRARY_TABS: ReadonlyArray<{ id: LibraryTab; icon: IconName; labelKey: I18nKey }> = [
   { id: 'documents', icon: 'file-text', labelKey: 'knowledgeLibrary.panel.tabs.documents' },
@@ -127,13 +129,6 @@ const errorKeyOf = (code: string): I18nKey =>
         ? 'knowledgeLibrary.panel.error.alreadyAdded'
         : 'knowledgeLibrary.panel.error.generic';
 
-const durationKeyOf = (duration: EstimateDuration): I18nKey => {
-  if (duration.unit === 'underMinute') return 'knowledgeLibrary.panel.addConfirm.timeUnderMinute';
-  if (duration.unit === 'minutes') return 'knowledgeLibrary.panel.addConfirm.timeMinutes';
-  if (duration.unit === 'hours') return 'knowledgeLibrary.panel.addConfirm.timeHours';
-  return 'knowledgeLibrary.panel.addConfirm.timeDays';
-};
-
 const dotClassOf = (state: KnowledgeLibraryDocument['state']): string => {
   if (state === 'ready') return 'bg-[var(--success)]';
   if (state === 'failed') return 'bg-[var(--destructive)]';
@@ -194,8 +189,17 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
   const [searchFailed, setSearchFailed] = React.useState(false);
   const [collapsed, setCollapsed] = React.useState<ReadonlySet<string>>(new Set());
   const [pendingRemove, setPendingRemove] = React.useState<string | null>(null);
-  const [tab, setTab] = React.useState<LibraryTab>('documents');
+  const [tab, setTab] = React.useState<LibraryTab>(() => useKnowledgeLibraryTabIntentStore.getState().tab ?? 'documents');
   const [wikiFocus, setWikiFocus] = React.useState<string | null>(null);
+  const requestedTab = useKnowledgeLibraryTabIntentStore((state) => state.tab);
+  const requestedTabNonce = useKnowledgeLibraryTabIntentStore((state) => state.nonce);
+  const clearRequestedTab = useKnowledgeLibraryTabIntentStore((state) => state.clear);
+
+  React.useEffect(() => {
+    if (!requestedTab) return;
+    setTab(requestedTab);
+    clearRequestedTab();
+  }, [clearRequestedTab, requestedTab, requestedTabNonce]);
 
   const openWikiPage = React.useCallback((slug: string) => {
     setWikiFocus(slug);
@@ -369,41 +373,13 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
     }
   }, [reload]);
 
-  const confirmPreview = React.useCallback((preview: KnowledgeLibraryPreview) => {
-      const countMessage = preview.skipped > 0
-        ? t('knowledgeLibrary.panel.addConfirm.bodyWithSkipped', {
-            indexable: preview.indexable,
-            total: preview.total,
-            skipped: preview.skipped,
-          })
-        : t('knowledgeLibrary.panel.addConfirm.body', { indexable: preview.indexable, total: preview.total });
-      const estimateMessages = [t('knowledgeLibrary.panel.addConfirm.costWarning')];
-      if (preview.estimate) {
-        const display = estimateDisplay(preview.estimate, locale);
-        estimateMessages.push(t('knowledgeLibrary.panel.addConfirm.costEstimate', {
-          tokensMin: display.tokensMin,
-          tokensMax: display.tokensMax,
-          costMin: display.costMin,
-          costMax: display.costMax,
-        }));
-        estimateMessages.push(t(durationKeyOf(display.duration), display.duration.unit === 'underMinute' ? undefined : {
-          min: display.duration.min,
-          max: display.duration.max,
-        }));
-        if (preview.estimate.imageHeavyFiles > 0) {
-          estimateMessages.push(t('knowledgeLibrary.panel.addConfirm.imageHeavy', { count: preview.estimate.imageHeavyFiles }));
-        }
-        estimateMessages.push(t('knowledgeLibrary.panel.addConfirm.estimateCaveat'));
-      } else {
-        estimateMessages.push(t('knowledgeLibrary.panel.addConfirm.costUnknown'));
-        estimateMessages.push(t('knowledgeLibrary.panel.addConfirm.timeUnknown'));
-      }
-      return confirm({
-        title: t('knowledgeLibrary.panel.addConfirm.title'),
-        message: [countMessage, ...estimateMessages].join('\n\n'),
-        action: t('knowledgeLibrary.panel.addConfirm.confirm'),
-      });
-  }, [confirm, locale, t]);
+  const confirmPreview = React.useCallback((preview: KnowledgeLibraryPreview) => (
+    confirm({
+      title: t('knowledgeLibrary.panel.addConfirm.title'),
+      message: formatKnowledgeLibraryPreviewMessage(preview, locale, t),
+      action: t('knowledgeLibrary.panel.addConfirm.confirm'),
+    })
+  ), [confirm, locale, t]);
 
   const addFolder = React.useCallback(async () => {
     if (actionInFlight.current) return;

@@ -6,8 +6,10 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import type { ContextPanelMode } from '@/lib/surfaces/modes';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 const scopeHeaders = () => ({ 'X-OpenCode-Directory': encodeURIComponent(useDirectoryStore.getState().currentDirectory) });
 
 // Local folders indexed by the embedded knowledge backend
@@ -216,6 +218,42 @@ export const useKnowledgeLibrarySurfaceShown = (tabs: readonly { mode: ContextPa
   return !isVSCodeRuntime() && (available || tabs.some((tab) => tab.mode === 'library'));
 };
 
+export type KnowledgeLibraryTab = 'documents' | 'wiki' | 'graph' | 'gallery' | 'experiences';
+
+type KnowledgeLibraryTabIntentState = {
+  tab: KnowledgeLibraryTab | null;
+  nonce: number;
+  request: (tab: KnowledgeLibraryTab) => void;
+  clear: () => void;
+};
+
+export const useKnowledgeLibraryTabIntentStore = create<KnowledgeLibraryTabIntentState>((set) => ({
+  tab: null,
+  nonce: 0,
+  request: (tab) => set((state) => ({ tab, nonce: state.nonce + 1 })),
+  clear: () => set({ tab: null }),
+}));
+
+export const canOpenKnowledgeLibraryPanel = (directory: string | null | undefined): boolean => (
+  !isVSCodeRuntime() && !isMobileSurfaceRuntime() && Boolean(directory?.trim())
+);
+
+export const openKnowledgeLibraryPanel = (
+  directory: string | null | undefined,
+  tab?: KnowledgeLibraryTab,
+): boolean => {
+  const trimmed = directory?.trim();
+  if (!trimmed || isVSCodeRuntime() || isMobileSurfaceRuntime()) return false;
+  if (tab) {
+    useKnowledgeLibraryTabIntentStore.getState().request(tab);
+  }
+  const ui = useUIStore.getState();
+  ui.setSettingsDialogOpen(false);
+  ui.closeMainSurfaces();
+  ui.openContextPanelTab(normalizeContextPanelDirectoryKey(trimmed), { mode: 'library' });
+  return true;
+};
+
 export const isKnowledgeLibrarySurfaceShown = (tabs: readonly { mode: ContextPanelMode }[]): boolean =>
   !isVSCodeRuntime() && (useKnowledgeLibraryAvailabilityStore.getState().available || tabs.some((tab) => tab.mode === 'library'));
 
@@ -235,6 +273,8 @@ export const provisionKnowledgeLibrary = (modelApiKey: string): Promise<void> =>
 export const reconnectKnowledgeLibrary = (): Promise<void> => post('/api/knowledge-library/reconnect');
 
 export const rebuildKnowledgeLibraryIndex = (): Promise<void> => post('/api/knowledge-library/rebuild');
+
+export const rescanAllKnowledgeLibraries = (): Promise<void> => post('/api/knowledge-library/rescan');
 
 
 const getJson = async <T,>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> => {

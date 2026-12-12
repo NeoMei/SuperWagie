@@ -65,6 +65,10 @@ export const conversationMemoryI18n = {
     'conversationMemory.cleanup': 'Cleanup pending',
     'conversationMemory.cleanupFailed': 'Cleanup failed',
     'conversationMemory.retryCleanup': 'Retry cleanup',
+    'conversationMemory.settings.statusLabel': 'Learning status',
+    'conversationMemory.settings.statusWithEntries': '{state} · {entries} saved entries',
+    'conversationMemory.settings.manageInPanel': 'Manage in panel',
+    'conversationMemory.settings.manageHint': 'Search, review, import session history, or forget project experiences from the Experiences tab in the Knowledge library panel.',
   },
   'zh-CN': {
     'conversationMemory.tab': '经验',
@@ -131,5 +135,9 @@ export const conversationMemoryI18n = {
     'conversationMemory.cleanup': '等待清理',
     'conversationMemory.cleanupFailed': '清理失败',
     'conversationMemory.retryCleanup': '重试清理',
+    'conversationMemory.settings.statusLabel': '运行状态',
+    'conversationMemory.settings.statusWithEntries': '{state} · 已积累 {entries} 条项目经验',
+    'conversationMemory.settings.manageInPanel': '在面板中管理',
+    'conversationMemory.settings.manageHint': '可在右侧资料库面板的「经验」页中搜索、审核、导入历史会话或遗忘具体项目经验。',
   },
 };

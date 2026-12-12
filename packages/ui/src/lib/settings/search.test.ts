@@ -248,5 +248,16 @@ test('conversation learning controls are searchable on server runtimes and hidde
   for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isMobile: true }, { ...runtimeCtx, isVSCode: true }]) {
     const results = buildSettingsSearchResults({ query: 'conversation learning', runtimeCtx: context, t, getPageTitle: (page) => page });
     expect(results.some((result) => result.id === 'knowledge-library.conversation-memory-enabled')).toBe(!context.isVSCode);
+    expect(results.some((result) => result.id === 'knowledge-library.conversation-memory-history')).toBe(false);
+    expect(results.some((result) => result.id === 'knowledge-library.conversation-memory-search')).toBe(false);
+  }
+});
+
+test('knowledge library desktop settings controls are searchable on desktop only', () => {
+  for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isMobile: true }, { ...runtimeCtx, isVSCode: true }]) {
+    const folderResults = buildSettingsSearchResults({ query: 'indexed folders', runtimeCtx: context, t, getPageTitle: (page) => page });
+    const agentResults = buildSettingsSearchResults({ query: '资料库工具', runtimeCtx: context, t, getPageTitle: (page) => page });
+    expect(folderResults.some((result) => result.id === 'knowledge-library.folders')).toBe(context.isDesktop && !context.isVSCode);
+    expect(agentResults.some((result) => result.id === 'knowledge-library.agent-tool')).toBe(context.isDesktop && !context.isVSCode);
   }
 });

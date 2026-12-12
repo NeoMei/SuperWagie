@@ -42,7 +42,9 @@
 ## Conversation learning search
 
 Conversation learning is a backend-owned domain setting reached through the
-knowledge-library page. It has search entries and stable anchors for activation,
-history processing and experience search on every server runtime. It does not
-add a settings-registry field or a broad-store copy of backend status. VS Code
-hides the page and all three search targets.
+knowledge-library page under the Library group. It has a search entry and stable
+anchor for activation (`knowledge-library.conversation-memory-enabled`) on every
+server runtime; detailed entry search and session-history import live in the
+knowledge-library panel's Experiences tab. It does not add a settings-registry
+field or a broad-store copy of backend status. VS Code hides the page and its
+search targets.
