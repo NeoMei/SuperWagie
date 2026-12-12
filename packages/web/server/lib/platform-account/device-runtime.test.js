@@ -688,4 +688,77 @@ describe('UniHub device runtime', () => {
     // Forced refresh immediately picks up paid tier
     expect((await runtime.refreshSession(owner, { force: true })).accessTier).toBe('paid');
   });
+
+  it('mints an AgentWiki web handoff URL for trusted origins, falls back on 404, and rejects untrusted origins', async () => {
+    let agentwikiStatus = 200;
+    const forwardedBearers = [];
+    const originalAuthority = authority;
+    authority = async (url, init) => {
+      if (url.pathname === '/api/auth/unihub/seamless/device-handoff') {
+        const parsed = JSON.parse(init.body);
+        forwardedBearers.push({ origin: url.origin, accessToken: parsed.accessToken });
+        if (agentwikiStatus === 404) {
+          return Response.json({ message: 'Not Found' }, { status: 404 });
+        }
+        return Response.json({ status: 'ready', handoffCode: 'h'.repeat(43), expiresIn: 30 });
+      }
+      return originalAuthority(url, init);
+    };
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime,
+      resolveIdentity: async () => owner,
+      isRequestOriginAllowed: async () => true,
+    });
+
+    // Signed-out returns direct dashboard URL without calling AgentWiki
+    const signedOutRes = await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/dashboard' })
+      .expect(200);
+    expect(signedOutRes.body).toEqual({
+      status: 'signed-out',
+      centralUserId: null,
+      url: 'https://agentwiki.quukk.com/dashboard',
+    });
+    expect(forwardedBearers).toHaveLength(0);
+
+    // Sign in device user
+    await runtime.begin(owner, 'register');
+    clock += 1500;
+    await runtime.poll(owner);
+
+    // Reject untrusted third-party origin without leaking accessToken
+    await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://evil.example.com' })
+      .expect(400);
+    expect(forwardedBearers).toHaveLength(0);
+
+    // Trusted AgentWiki origin gets single-use handoff URL
+    const handoffRes = await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/spaces/sp_1' })
+      .expect(200);
+    expect(handoffRes.body).toEqual({
+      status: 'handoff',
+      centralUserId: 'actor',
+      url: `https://agentwiki.quukk.com/unihub?seamless_handoff=${'h'.repeat(43)}&returnTo=%2Fspaces%2Fsp_1`,
+    });
+    expect(forwardedBearers).toEqual([{ origin: 'https://agentwiki.quukk.com', accessToken: grant.accessToken }]);
+
+    // Pre-deploy 404 falls back cleanly to direct URL
+    agentwikiStatus = 404;
+    const fallbackRes = await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/dashboard' })
+      .expect(200);
+    expect(fallbackRes.body).toEqual({
+      status: 'direct',
+      centralUserId: 'actor',
+      url: 'https://agentwiki.quukk.com/dashboard',
+    });
+  });
 });
