@@ -833,13 +833,24 @@ Project colours are six-digit hex from the same presets as agents
 theme key; `resolveProjectColor` in `lib/projectMeta.ts` still paints those,
 and the colour field shows them as a selected swatch until the user picks again.
 
-## Conversation learning in the knowledge library
+## Knowledge library settings and conversation learning
 
-The knowledge-library page exposes the same `ConversationMemorySection` as the
-panel's Experiences tab. Web, Electron, hosted mobile and Capacitor use the
-connected runtime's authenticated conversation-memory routes. VS Code hides the
-section and the tab. Existing backend installation and model-key controls remain
-on desktop.
+The knowledge-library Settings page renders local knowledge-library sections on
+desktop (`runtime.isDesktop || isDesktopShell()`, because Electron reuses the web
+`RuntimeAPIs` descriptor) alongside a streamlined `ConversationMemorySection`
+shared by web, Electron, hosted mobile and Capacitor. On desktop, the page lets
+the user toggle the local knowledge service and the agent's read-only library
+search tool, manage indexed folders (add with token/cost preview, pause or resume
+watching, rescan, and remove with optional remote index deletion), toggle Wiki
+and graph synthesis or queue Wiki backfill for existing documents, and run index
+maintenance (rescan active folders, retry failed parses, clean missing records,
+or confirm a full rebuild).
+
+In Settings (`settings` prop true), `ConversationMemorySection` reads status
+only, exposes the learning switch, saved entry summary and refresh action, and
+offers a direct jump to the knowledge-library panel's Experiences tab where
+project-specific entry browsing, search, session-history import and methodology
+consolidation live. VS Code hides the page, the section and the panel tab.
 
 The backend owns the enabled setting and processing status. The section does not
 copy either into a UI settings store. Reads and mutations use the schema-validated

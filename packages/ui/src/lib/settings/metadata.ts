@@ -204,9 +204,9 @@ export const SETTINGS_PAGE_METADATA: readonly SettingsPageMeta[] = [
   {
     slug: 'knowledge-library',
     title: 'Knowledge library',
-    group: 'general',
+    group: 'content',
     kind: 'single',
-    keywords: ['knowledge', 'library', 'folders', 'documents', 'index', 'embedding', 'search', 'memory', 'experiences', '资料库', '知识库', '经验'],
+    keywords: ['knowledge', 'library', 'folders', 'documents', 'index', 'embedding', 'search', 'wiki', 'graph', 'gallery', 'memory', 'experiences', '资料库', '知识库', '图谱', '画廊', '经验'],
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
@@ -358,6 +358,8 @@ export function getSettingsNavIcon(slug: SettingsPageSlug): IconName | null {
       return 'home-office';
     case 'isolated-spaces':
       return 'box-3';
+    case 'knowledge-library':
+      return 'folders';
     case 'about':
       return 'information';
     case 'home':

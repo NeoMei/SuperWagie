@@ -31,12 +31,17 @@ import {
   withConversationMemoryTimeout,
 } from '@/lib/conversationMemory';
 import { useI18n, type I18nKey } from '@/lib/i18n';
+import {
+  canOpenKnowledgeLibraryPanel,
+  openKnowledgeLibraryPanel,
+} from '@/lib/knowledgeLibrary';
 import { reportSettingsSaveState } from '@/lib/persistence';
 import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { subscribeRuntimeEndpointChanged, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 
 interface ConversationMemorySectionProps {
   directory: string | null;
+  panelDirectory?: string | null;
   sessionId: string | null;
   captureDirectory?: string | null;
   visible?: boolean;
@@ -97,7 +102,7 @@ export const ConversationMemorySection: React.FC<ConversationMemorySectionProps>
   return <ConversationMemoryContent key={`${runtimeEpoch}:${props.directory ?? ''}:${props.sessionId ?? ''}:${props.captureDirectory ?? ''}`} {...props} />;
 };
 
-const ConversationMemoryContent: React.FC<ConversationMemorySectionProps> = ({ directory, sessionId, captureDirectory = directory, visible = true, settings = false, divider = true }) => {
+const ConversationMemoryContent: React.FC<ConversationMemorySectionProps> = ({ directory, panelDirectory, sessionId, captureDirectory = directory, visible = true, settings = false, divider = true }) => {
   const { t } = useI18n();
   const { confirm, dialog } = useConfirmDialog();
   const [status, setStatus] = React.useState<ConversationMemoryStatus | null>(null);
@@ -118,7 +123,9 @@ const ConversationMemoryContent: React.FC<ConversationMemorySectionProps> = ({ d
     const readRevision = ++revision.current;
     const [nextStatus, nextEntries] = await Promise.allSettled([
       withConversationMemoryTimeout(readConversationMemoryStatus(signal), signal),
-      directory ? withConversationMemoryTimeout(listConversationMemoryEntries({ directory, query, signal }), signal) : Promise.resolve([]),
+      !settings && directory
+        ? withConversationMemoryTimeout(listConversationMemoryEntries({ directory, query, signal }), signal)
+        : Promise.resolve([]),
     ]);
     if (signal.aborted || readRevision !== revision.current) return;
     if (nextStatus.status === 'fulfilled') setStatus(nextStatus.value);
@@ -126,7 +133,7 @@ const ConversationMemoryContent: React.FC<ConversationMemorySectionProps> = ({ d
     setError(nextStatus.status === 'rejected' ? errorCodeSchema.parse(nextStatus.reason)
       : nextEntries.status === 'rejected' ? errorCodeSchema.parse(nextEntries.reason) : null);
     setLoaded(true);
-  }, [directory, query]);
+  }, [directory, query, settings]);
 
   React.useEffect(() => {
     if (!visible) return;
@@ -234,6 +241,77 @@ const ConversationMemoryContent: React.FC<ConversationMemorySectionProps> = ({ d
   };
 
   const statusText = status ? t(statusKeys[status.state]) : t(loaded ? 'conversationMemory.state.unavailable' : 'conversationMemory.loading');
+
+  if (settings) {
+    const settingsStatusSummary = status
+      ? t('conversationMemory.settings.statusWithEntries', {
+          state: statusText,
+          entries: status.entries,
+        })
+      : statusText;
+    const activeFailure = error ?? status?.engine?.error ?? (status?.state === 'unavailable' ? status.lastError : null);
+    const settingsFeedback = activeFailure ? t(errorKeyOf(activeFailure), { code: activeFailure }) : '';
+    const targetPanelDirectory = panelDirectory ?? directory;
+    const canJumpToPanel = canOpenKnowledgeLibraryPanel(targetPanelDirectory);
+
+    return (
+      <SettingsSection
+        title={t('conversationMemory.title')}
+        divider={divider}
+        settingsItem="knowledge-library.conversation-memory"
+        info={t('conversationMemory.settings.manageHint')}
+      >
+        <div className="space-y-4">
+          <SettingsCheckboxRow
+            settingsItem="knowledge-library.conversation-memory-enabled"
+            checked={status?.enabled ?? false}
+            disabled={!status || busy}
+            onChange={(enabled) => void run(async (signal) => {
+              const next = await updateConversationMemorySettings(enabled, signal);
+              if (!signal.aborted) setStatus(next);
+            }, true)}
+            label={t('conversationMemory.enabled')}
+            ariaLabel={t('conversationMemory.enabled')}
+            info={t('conversationMemory.info')}
+          />
+          <SettingsFieldRow
+            label={t('conversationMemory.settings.statusLabel')}
+            description={settingsStatusSummary}
+          >
+            {status?.state === 'processing' ? <Spinner className="size-3.5 shrink-0" aria-hidden /> : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                const controller = lifecycle.current;
+                if (controller) void load(controller.signal);
+              }}
+            >
+              {t('conversationMemory.refresh')}
+            </Button>
+            {canJumpToPanel ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => openKnowledgeLibraryPanel(targetPanelDirectory, 'experiences')}
+              >
+                {t('conversationMemory.settings.manageInPanel')}
+              </Button>
+            ) : null}
+          </SettingsFieldRow>
+          {settingsFeedback ? (
+            <p className="typography-meta text-[var(--status-error-text)]" aria-live="polite">
+              {settingsFeedback}
+            </p>
+          ) : null}
+        </div>
+      </SettingsSection>
+    );
+  }
+
   const engineText = status?.engine
     ? t('conversationMemory.engine.status', { state: t(engineStateKeys[status.engine.state]) }) : '';
   const failure = error ?? status?.engine?.error ?? status?.lastError;
@@ -302,7 +380,7 @@ const ConversationMemoryContent: React.FC<ConversationMemorySectionProps> = ({ d
         })}>{t('conversationMemory.proposeMethodology')}</Button>
     </SettingsFieldRow> : null}
     <SettingsStackedField label={t('conversationMemory.search')} settingsItem="knowledge-library.conversation-memory-search">
-      <Input inputSize={settings ? 'default' : 'compact'} type="search" value={query} disabled={busy || !directory}
+      <Input inputSize="compact" type="search" value={query} disabled={busy || !directory}
         aria-label={t('conversationMemory.search')} placeholder={t('conversationMemory.search')}
         onChange={(event) => setQuery(event.target.value)} />
     </SettingsStackedField>
@@ -372,7 +450,5 @@ const ConversationMemoryContent: React.FC<ConversationMemorySectionProps> = ({ d
     {dialog}
   </div>;
 
-  return settings
-    ? <SettingsSection title={t('conversationMemory.title')} divider={divider} settingsItem="knowledge-library.conversation-memory">{content}</SettingsSection>
-    : <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2"><SettingsControlGroup settingsItem="knowledge-library.conversation-memory">{content}</SettingsControlGroup></div>;
+  return <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2"><SettingsControlGroup settingsItem="knowledge-library.conversation-memory">{content}</SettingsControlGroup></div>;
 };

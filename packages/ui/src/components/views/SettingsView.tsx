@@ -144,6 +144,7 @@ const pageOrder: SettingsPageSlug[] = [
   'mcp',
   'plugins',
   // 'content' group — Library
+  'knowledge-library',
   'magic-prompts',
   'snippets',
   'skills.installed',

@@ -1,8 +1,9 @@
+import type { I18nKey, useI18n } from '@/lib/i18n';
 import type { KnowledgeLibraryPreview } from '@/lib/knowledgeLibrary';
 
 export type KnowledgeLibraryEstimate = NonNullable<KnowledgeLibraryPreview['estimate']>;
 
-export type EstimateDuration =
+type EstimateDuration =
   | { unit: 'underMinute' }
   | { unit: 'minutes'; min: number; max: number }
   | { unit: 'hours'; min: number; max: number }
@@ -56,4 +57,47 @@ export const estimateDisplay = (estimate: KnowledgeLibraryEstimate, locale: 'zh-
     costMax: currency(Math.max(costMin, costMax), locale, price.currency),
     duration: durationRange(estimate.secondsMin, estimate.secondsMax),
   };
+};
+
+const durationKeyOf = (duration: EstimateDuration): I18nKey => {
+  if (duration.unit === 'underMinute') return 'knowledgeLibrary.panel.addConfirm.timeUnderMinute';
+  if (duration.unit === 'minutes') return 'knowledgeLibrary.panel.addConfirm.timeMinutes';
+  if (duration.unit === 'hours') return 'knowledgeLibrary.panel.addConfirm.timeHours';
+  return 'knowledgeLibrary.panel.addConfirm.timeDays';
+};
+
+export const formatKnowledgeLibraryPreviewMessage = (
+  preview: KnowledgeLibraryPreview,
+  locale: 'zh-CN' | 'en',
+  t: ReturnType<typeof useI18n>['t'],
+): string => {
+  const countMessage = preview.skipped > 0
+    ? t('knowledgeLibrary.panel.addConfirm.bodyWithSkipped', {
+        indexable: preview.indexable,
+        total: preview.total,
+        skipped: preview.skipped,
+      })
+    : t('knowledgeLibrary.panel.addConfirm.body', { indexable: preview.indexable, total: preview.total });
+  const estimateMessages = [t('knowledgeLibrary.panel.addConfirm.costWarning')];
+  if (preview.estimate) {
+    const display = estimateDisplay(preview.estimate, locale);
+    estimateMessages.push(t('knowledgeLibrary.panel.addConfirm.costEstimate', {
+      tokensMin: display.tokensMin,
+      tokensMax: display.tokensMax,
+      costMin: display.costMin,
+      costMax: display.costMax,
+    }));
+    estimateMessages.push(t(durationKeyOf(display.duration), display.duration.unit === 'underMinute' ? undefined : {
+      min: display.duration.min,
+      max: display.duration.max,
+    }));
+    if (preview.estimate.imageHeavyFiles > 0) {
+      estimateMessages.push(t('knowledgeLibrary.panel.addConfirm.imageHeavy', { count: preview.estimate.imageHeavyFiles }));
+    }
+    estimateMessages.push(t('knowledgeLibrary.panel.addConfirm.estimateCaveat'));
+  } else {
+    estimateMessages.push(t('knowledgeLibrary.panel.addConfirm.costUnknown'));
+    estimateMessages.push(t('knowledgeLibrary.panel.addConfirm.timeUnknown'));
+  }
+  return [countMessage, ...estimateMessages].join('\n\n');
 };
