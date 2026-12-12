@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { trackedItemKey, trackedItemRecordSchema, type TrackedItem, type TrackedThread } from '@/lib/trackedItems/model';
-import { readTrackedIssueState, useTrackedItemsStore } from './useTrackedItemsStore';
+import { readTrackedIssueState, readTrackedPullVisualSummary, useTrackedItemsStore } from './useTrackedItemsStore';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 
 const item: TrackedItem = { provider: 'gitlab', instance: 'https://gitlab.com', kind: 'pull', owner: 'group/sub', repo: 'app', number: 3 };
@@ -10,6 +10,26 @@ const pullState = (state: 'open' | 'merged', fetchedAt: number) => trackedItemRe
   state: { owner: 'group/sub', repo: 'app', number: 3, state, draft: false, title: 'MR', mergeable: null, mergeableState: null, checks: null },
   fetchedAt,
 });
+
+const linkedPull = (number: number) => ({
+  item: { provider: 'github', instance: 'github.com', kind: 'pull', owner: 'acme', repo: 'app', number } satisfies TrackedThread<'pull'>,
+  url: `https://github.com/acme/app/pull/${number}`,
+  title: `PR ${number}`,
+});
+
+const pushedPull = (number: number, state: 'open' | 'merged', fetchedAt: number) => {
+  const { item: pull, title } = linkedPull(number);
+  const parsed = trackedItemRecordSchema.parse({
+    key: trackedItemKey(pull),
+    item: pull,
+    state: { owner: 'acme', repo: 'app', number, state, draft: false, title, mergeable: true, mergeableState: 'clean', checks: null },
+    fetchedAt,
+  });
+  if (!parsed) throw new Error('fixtures must parse');
+  return parsed;
+};
+
+const readPull = (link: ReturnType<typeof linkedPull>) => readTrackedPullVisualSummary(useTrackedItemsStore.getState().records, link);
 
 describe('tracked items store', () => {
   beforeEach(() => { useTrackedItemsStore.setState({ records: {} }); });
@@ -44,6 +64,46 @@ describe('tracked items store', () => {
     }
     // A state no discussion has is refused, never guessed.
     expect(record('merged', 5)).toBeNull();
+  });
+
+  test('a linked PR keeps its summary object while its state is unchanged, however many other linked PRs are read', () => {
+    const links = Array.from({ length: 1000 }, (_, index) => linkedPull(index + 1));
+    useTrackedItemsStore.getState().apply(getRuntimeKey(), links.map((link) => pushedPull(link.item.number, 'open', 1)));
+    const first = links.map(readPull);
+    expect(first.every((summary) => summary?.visualState === 'open')).toBe(true);
+    const second = links.map(readPull);
+    expect(second.every((summary, index) => summary === first[index])).toBe(true);
+  });
+
+  test('a linked PR summary changes only when the server reports different content for it, and other PR summaries stay', () => {
+    const merging = linkedPull(1);
+    const other = linkedPull(2);
+    useTrackedItemsStore.getState().apply(getRuntimeKey(), [pushedPull(1, 'open', 1), pushedPull(2, 'open', 1)]);
+    const open = readPull(merging);
+    expect(open?.visualState).toBe('open');
+    const otherBefore = readPull(other);
+
+    const records = useTrackedItemsStore.getState().records;
+    useTrackedItemsStore.getState().apply(getRuntimeKey(), [pushedPull(1, 'open', 1)]);
+    expect(useTrackedItemsStore.getState().records).toBe(records);
+
+    useTrackedItemsStore.getState().apply(getRuntimeKey(), [pushedPull(1, 'open', 2)]);
+    expect(useTrackedItemsStore.getState().records[`${getRuntimeKey()}|${trackedItemKey(merging.item)}`]?.fetchedAt).toBe(2);
+    expect(readPull(merging)).toBe(open);
+
+    useTrackedItemsStore.getState().apply(getRuntimeKey(), [pushedPull(1, 'merged', 3)]);
+    const merged = readPull(merging);
+    expect(merged).toMatchObject({
+      provider: 'github',
+      number: 1,
+      visualState: 'merged',
+      prState: 'merged',
+      title: 'PR 1',
+      url: 'https://github.com/acme/app/pull/1',
+      repo: { owner: 'acme', repo: 'app' },
+    });
+    expect(readPull(merging)).toBe(merged);
+    expect(readPull(other)).toBe(otherBefore);
   });
 
   test('refuses a record whose key does not name its item, or whose state does not fit its kind', () => {
