@@ -507,7 +507,7 @@ export function isUnmanagedInstall() {
 }
 
 export function detectPackageManager() {
-  return detectPackageManagerDetails().packageManager;
+  return (cachedDetection ?? detectPackageManagerDetails()).packageManager;
 }
 
 function detectPackageManagerFromInstallPath(pkgPath) {
