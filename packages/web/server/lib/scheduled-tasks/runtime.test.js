@@ -4,7 +4,6 @@ import path from 'path';
 import { mkdtemp, rm, mkdir, writeFile, stat, readdir } from 'fs/promises';
 import {
   computeNextRunAt,
-  expandCommandGoalObjective,
   formatScheduledSessionTitle,
   parseScheduledCommandPrompt,
   createScheduledTasksRuntime,
@@ -122,17 +121,6 @@ describe('scheduled-tasks runtime helpers', () => {
   it('returns null when prompt is not a slash command', () => {
     expect(parseScheduledCommandPrompt('Summarize open issues')).toBeNull();
     expect(parseScheduledCommandPrompt('/')).toBeNull();
-  });
-
-  it('expands command arguments into the goal objective', () => {
-    expect(expandCommandGoalObjective(
-      'Run the issue pipeline for $ARGUMENTS. Verify $ARGUMENTS is represented by the PR.',
-      'LIN-123 --draft',
-    )).toBe('Run the issue pipeline for LIN-123 --draft. Verify LIN-123 --draft is represented by the PR.');
-    expect(expandCommandGoalObjective(undefined, 'LIN-123')).toBeNull();
-    expect(expandCommandGoalObjective('Move $1 to $2', '"src old" dist extra')).toBe('Move src old to dist extra');
-    expect(expandCommandGoalObjective('Review the requested scope.', 'auth module'))
-      .toBe('Review the requested scope.\n\nauth module');
   });
 });
 
@@ -303,6 +291,107 @@ Run daily.
 describe('scheduled-tasks runtime prompt dispatch', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('dispatches a slash command without reading the command catalog first', async () => {
+    const posts = [];
+    const gets = [];
+    vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
+      const { pathname } = new URL(String(input));
+      if (init.method === 'POST') posts.push({ pathname, body: JSON.parse(init.body) });
+      else gets.push(pathname);
+      if (pathname === '/api/session/ses_run/command') return new Response(null, { status: 204 });
+      const data = pathname === '/api/session' ? { id: 'ses_run' } : pathname === '/api/command' ? [] : {};
+      return new Response(JSON.stringify({ location: { directory: '/repo' }, data }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    const task = {
+      id: 'task-1',
+      name: 'Nightly',
+      enabled: true,
+      schedule: { kind: 'daily', times: ['03:00'], timezone: 'UTC' },
+      execution: { prompt: '/review src/components', providerID: 'openai', modelID: 'gpt-5' },
+      state: { createdAt: 1, updatedAt: 1 },
+    };
+    const runtime = createScheduledTasksRuntime({
+      projectConfigRuntime: {
+        listScheduledTasks: async () => [task],
+        reconcileLoopTasks: async () => [task],
+        updateScheduledTaskState: async () => ({ task, updated: true }),
+        updateScheduledTaskStateIf: async () => ({ task, updated: true }),
+      },
+      listProjects: async () => [{ id: 'proj', path: '/repo' }],
+      buildOpenCodeUrl: () => 'http://127.0.0.1:1/',
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => {},
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    });
+    try {
+      await runtime.start();
+      const result = await runtime.runNow('proj', 'task-1');
+      expect(result.error).toBeUndefined();
+      expect(result).toMatchObject({ ok: true });
+      const commandPost = posts.find((post) => post.pathname === '/api/session/ses_run/command');
+      expect(commandPost?.body).toEqual({
+        name: 'review',
+        text: 'src/components',
+      });
+      expect(gets).not.toContain('/api/command');
+      expect(posts.some((post) => post.pathname.endsWith('/prompt'))).toBe(false);
+    } finally {
+      runtime.stop();
+    }
+  });
+
+  it('falls back to the original prompt when the command is genuinely missing', async () => {
+    const posts = [];
+    vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
+      const { pathname } = new URL(String(input));
+      if (init.method === 'POST') posts.push({ pathname, body: JSON.parse(init.body) });
+      if (pathname === '/api/session/ses_run/command') {
+        return Response.json({ _tag: 'CommandNotFoundError', command: 'missing', message: 'Command not found: missing' }, { status: 404 });
+      }
+      const data = pathname === '/api/session' ? { id: 'ses_run' } : {};
+      return Response.json({ location: { directory: '/repo' }, data });
+    }));
+    const task = {
+      id: 'task-1',
+      name: 'Nightly',
+      enabled: true,
+      schedule: { kind: 'daily', times: ['03:00'], timezone: 'UTC' },
+      execution: { prompt: '/missing 生成日报', providerID: 'openai', modelID: 'gpt-5' },
+      state: { createdAt: 1, updatedAt: 1 },
+    };
+    const runtime = createScheduledTasksRuntime({
+      projectConfigRuntime: {
+        listScheduledTasks: async () => [task],
+        reconcileLoopTasks: async () => [task],
+        updateScheduledTaskState: async () => ({ task, updated: true }),
+        updateScheduledTaskStateIf: async () => ({ task, updated: true }),
+      },
+      listProjects: async () => [{ id: 'proj', path: '/repo' }],
+      buildOpenCodeUrl: () => 'http://127.0.0.1:1/',
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => {},
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    });
+    try {
+      await runtime.start();
+      const result = await runtime.runNow('proj', 'task-1');
+      expect(result.error).toBeUndefined();
+      expect(result).toMatchObject({ ok: true });
+      const commandPost = posts.find((post) => post.pathname === '/api/session/ses_run/command');
+      expect(commandPost?.body).toEqual({ name: 'missing', text: '生成日报' });
+      const warning = posts.find((post) => post.pathname === '/api/session/ses_run/synthetic');
+      expect(warning?.body.text).toContain('missing');
+      expect(warning?.body.text).toContain('did not run');
+      expect(warning?.body.resume).toBe(false);
+      const dispatch = posts.filter((post) => post.pathname.startsWith('/api/session/ses_run/'));
+      expect(dispatch.map((post) => post.pathname.split('/').at(-1))).toEqual(['command', 'synthetic', 'prompt']);
+      const prompt = posts.find((post) => post.pathname === '/api/session/ses_run/prompt');
+      expect(prompt?.body.text).toContain('/missing 生成日报');
+    } finally {
+      runtime.stop();
+    }
   });
 
   it('parks the briefing with resume: false so execution starts on the task prompt', async () => {

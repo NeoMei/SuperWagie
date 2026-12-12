@@ -1,4 +1,4 @@
-import { OpenCode } from '@opencode/client';
+import { OpenCode, isCommandNotFoundError } from '@opencode/client';
 import { DateTime } from 'luxon';
 import { CronExpressionParser } from 'cron-parser';
 import { expandSnippets } from '../opencode/snippets.js';
@@ -96,32 +96,6 @@ export const parseScheduledCommandPrompt = (prompt) => {
     command: commandName,
     arguments: tail.join(' ').trim(),
   };
-};
-
-export const expandCommandGoalObjective = (template, argumentsText) => {
-  if (typeof template !== 'string' || !template.trim()) {
-    return null;
-  }
-
-  const rawArguments = String(argumentsText ?? '');
-  if (template.includes('$ARGUMENTS')) {
-    return template.replaceAll('$ARGUMENTS', rawArguments);
-  }
-
-  const positions = [...template.matchAll(/\$(\d+)/g)].map((match) => Number(match[1]));
-  if (positions.length > 0) {
-    const parsedArguments = [...rawArguments.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)]
-      .map((match) => match[1] ?? match[2] ?? match[3] ?? '');
-    const lastPosition = Math.max(...positions);
-    return template.replace(/\$(\d+)/g, (_match, value) => {
-      const position = Number(value);
-      return position === lastPosition
-        ? parsedArguments.slice(position - 1).join(' ')
-        : (parsedArguments[position - 1] ?? '');
-    });
-  }
-
-  return rawArguments ? `${template}\n\n${rawArguments}` : template;
 };
 
 export const computeNextRunAt = (task, nowMs = Date.now()) => {
@@ -560,7 +534,7 @@ export const createScheduledTasksRuntime = (deps) => {
     ? sessionKnowledgeRuntime.sync(sessionID, projectPath, query)
     : Promise.resolve(false));
 
-  const runPrompt = async ({ client, sessionID, projectPath, task }) => {
+  const dispatchPrompt = async ({ client, sessionID, projectPath, task }) => {
     await syncKnowledge(sessionID, projectPath, task.execution.prompt);
 
     // A v2 prompt carries a single authored text. The goal briefing therefore
@@ -572,43 +546,37 @@ export const createScheduledTasksRuntime = (deps) => {
       await client.session.synthetic({ sessionID, text: buildGoalIntroText(task.execution.goalTokenBudget), resume: false });
     }
 
-    await client.session.prompt({
-      sessionID,
-      text: expandSnippets(task.execution.prompt, projectPath),
-    });
-  };
-
-  const resolveScheduledCommand = async ({ client, projectPath, task }) => {
-    const parsed = parseScheduledCommandPrompt(task?.execution?.prompt);
-    if (!parsed) {
-      return null;
+    const promptText = expandSnippets(task.execution.prompt, projectPath);
+    const command = parseScheduledCommandPrompt(task?.execution?.prompt);
+    if (!command) {
+      await client.session.prompt({ sessionID, text: promptText });
+      return;
     }
 
-    let commands = [];
     try {
-      const response = await client.command.list({ location: { directory: projectPath } });
-      commands = Array.isArray(response?.data) ? response.data : [];
-    } catch {
-      return null;
+      await client.session.command({
+        sessionID,
+        name: command.command,
+        text: command.arguments,
+      });
+    } catch (error) {
+      if (isCommandNotFoundError(error)) {
+        logger.warn?.('[scheduled-tasks] scheduled command is not registered; sending the prompt as plain text', {
+          taskID: task.id,
+          command: command.command,
+          directory: projectPath,
+        });
+        await client.session.synthetic({
+          sessionID,
+          text: `Scheduled command "/${command.command}" was not registered in this project after plugin activation. The original prompt is being sent as plain text; the command's side effects did not run.`,
+          description: 'Scheduled command fallback',
+          resume: false,
+        });
+        await client.session.prompt({ sessionID, text: promptText });
+        return;
+      }
+      throw error;
     }
-
-    // v2 CommandInfo carries no template, so a goal objective distilled from
-    // the command body is no longer available; the goal falls back to the
-    // prompt text, which expandCommandGoalObjective already handles.
-    const command = commands.find((candidate) => candidate?.name === parsed.command);
-    return command ? { ...parsed, template: command.template } : null;
-  };
-
-  const runScheduledCommand = async ({ client, sessionID, projectPath, command }) => {
-    await syncKnowledge(sessionID, projectPath, `${command.command} ${command.arguments ?? ''}`);
-    // Agent, model and variant are session properties in v2 and were already
-    // set when the run created the session; the command body only carries text.
-    await client.session.command({
-      sessionID,
-      // OpenCode 2.0.8 renamed the command body field `command` to `name`.
-      name: command.command,
-      text: command.arguments,
-    });
   };
 
   const runTaskWithWatchdog = async (projectID, task, reason, onSessionCreated) => {
@@ -753,19 +721,14 @@ export const createScheduledTasksRuntime = (deps) => {
       };
     }
 
-    const scheduledCommand = await resolveScheduledCommand({ client, projectPath: directory, task });
-
     if (task.execution.goalEnabled) {
-      const commandObjective = scheduledCommand
-        ? expandCommandGoalObjective(scheduledCommand.template, scheduledCommand.arguments)
-        : null;
       await createSessionGoal({
         baseUrl,
         authHeaders,
         persistSessionGoal,
         sessionID,
         directory,
-        objective: commandObjective ?? expandSnippets(task.execution.prompt, directory),
+        objective: expandSnippets(task.execution.prompt, directory),
         tokenBudget: task.execution.goalTokenBudget,
         providerID: selection.providerID ?? undefined,
         modelID: selection.modelID ?? undefined,
@@ -773,11 +736,7 @@ export const createScheduledTasksRuntime = (deps) => {
       });
     }
 
-    if (scheduledCommand) {
-      await runScheduledCommand({ client, sessionID, projectPath: directory, command: scheduledCommand });
-    } else {
-      await runPrompt({ client, sessionID, projectPath: directory, task });
-    }
+    await dispatchPrompt({ client, sessionID, projectPath: directory, task });
 
     const finishedAt = Date.now();
     return {
