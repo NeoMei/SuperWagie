@@ -15,6 +15,7 @@ access and authorization.
   file-tab navigation for every artifact type.
 - External schemes and protocol-relative hrefs stay external. File URLs accept
   only local hosts. Existing workspace and symlink authorization remains.
+- Currency-prefixed dollar signs such as `HK$158`, `7,8 HK$`, `US$ 680`, `R$ 100`, `C$ 27` and `A$ 30` neither open nor close inline math.
 - Streamed blocks return to their resting styles after the entrance effect.
   Backwards fill keeps delayed blocks hidden before they enter and lets
   Chromium release the finished animation.
