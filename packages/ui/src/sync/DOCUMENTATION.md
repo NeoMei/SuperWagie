@@ -1712,3 +1712,9 @@ Foreground shell stops register a settlement waiter before session.background. A
 ### Why shell stops wait for explicit removal evidence
 
 The cancellation note precedes shell.remove, which can fail or time out. A native code-less kill or timeout after the note proves that the command ended, but cannot establish that the requested removal succeeded. The index waits for shell.deleted before confirming a code-less kill as stopped. Terminal completion messages retain their own authoritative result in the tool row.
+
+## Directory session-list trimming
+
+### Why trimming spares loaded transcripts alongside pending requests
+
+`trimSessions` in `event-reducer.ts` preserves sessions with a pending permission, a pending form, or a loaded transcript in `draft.message[sessionID]` and excludes them from `draft.limit`. The composer follows a request's parent links through this list to find subagent requests, and an open session reads its record from the same list. Evicting a long-lived open session such as a Lead dropped its metadata record while its transcript stayed on screen and caused later metadata patches for it to be ignored until reload. Eviction orders remaining sessions by `time.created`.
