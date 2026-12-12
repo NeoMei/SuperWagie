@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.183 · 12 December 2026</p>
+    <p class="lead">Current stable release 2.7.184 · 13 December 2026</p>
+    <h2>2.7.184 · Knowledge Library PaddleOCR-VL-1.8 upgrade, prompt navigator search &amp; collapsed Work Status summaries</h2>
+    <ul>
+      <li>Updates the built-in OCR presets and bundled knowledge backend to <code>PaddleOCR-VL-1.8</code>, converges account-managed OCR bindings automatically when the gateway publishes the new model, and keeps existing BYOK <code>PaddleOCR-VL-1.6</code> bindings compatible.</li>
+      <li>Adds live search filtering with Enter-to-jump at the top of the prompt navigator rail once a conversation exceeds 20 prompts, passes the active session ID to extension Work Status sources, and displays single-line status summaries in collapsed headers.</li>
+      <li>Dispatches slash commands directly in cold directories, retains sessions with loaded messages during cache trimming, falls back to <code>display_name</code> and <code>displayName</code> during custom provider model discovery, keeps regional currency prices such as <code>HK$158</code> and <code>US$ 20</code> literal alongside inline math, and reuses cached package-manager detection.</li>
+      <li>Prevents React render-loop crashes past 300 linked pull requests, keeps the worktree sidebar label during detached-HEAD rebases, maps GitLab CI job states to running, queued, manual, and completed indicators, and reloads saved Git identity values whenever the dialog reopens.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.184">View the full 2.7.184 release information</a></p>
     <h2>2.7.183 · Unified Tianshu workbench panel naming</h2>
     <ul>
       <li>Updates the Chinese display name across the right-rail tooltip, 40px panel header toolbar, Extensions settings card, and built-in manifest to <code>天枢工作台</code>, aligning with <code>璇玑工作台</code> and <code>虾说工作台</code>, while keeping <code>AgentWiki</code> and <code>AgentWiki Workbench</code> in the English interface.</li>

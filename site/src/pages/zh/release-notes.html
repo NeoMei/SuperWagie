@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.7.183 · 2026年12月12日</p>
+    <p class="lead">当前正式版本 2.7.184 · 2026年12月13日</p>
+    <h2>2.7.184 · 资料库文档识别升级至 PaddleOCR-VL-1.8、长对话提示词导航搜索与工作状态折叠摘要</h2>
+    <ul>
+      <li>统一更新内置资料库 OCR 模型预设与知识库引擎固定版本至 <code>PaddleOCR-VL-1.8</code>，账号托管模型在网关目录发布新版后自动收敛升级，已有自有密钥 <code>PaddleOCR-VL-1.6</code> 配置继续保持兼容可用。</li>
+      <li>会话超过 20 轮用户提示词时在右侧提示词导航面板显示即时搜索过滤并支持回车定位首条匹配；扩展工作状态源按当前打开的会话实时刷新，折叠标题栏右侧直接显示单行状态摘要。</li>
+      <li>修复冷启动目录首次发送斜杠命令被当成纯文本发送的问题，裁剪会话缓存时保留已加载消息的活跃会话，自定义模型服务商发现接口支持回退读取 <code>display_name</code> 与 <code>displayName</code>，聊天正文中的 <code>HK$158</code>、<code>US$ 20</code> 等地区货币价格保持原样显示且不影响同段公式渲染，并复用包管理器探测缓存。</li>
+      <li>解决关联超过 300 个 PR 时的侧栏循环重绘崩溃，工作树执行 Rebase 期间保留侧栏原名称，细分 GitLab CI 作业运行、排队、手动等待与完成状态，并修复 Git 身份弹窗保存后重新打开仍显示旧配置的问题。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.184">查看 2.7.184 的完整发布信息</a></p>
     <h2>2.7.183 · 内置天枢面板统一命名为「天枢工作台」</h2>
     <ul>
       <li>将右侧面板栏悬浮提示、面板 40px 顶栏标题、设置扩展卡片与内置清单中的中文名称统一更新为「天枢工作台」，与「璇玑工作台」「虾说工作台」命名对齐；英文界面保持 <code>AgentWiki</code> / <code>AgentWiki Workbench</code>。</li>
