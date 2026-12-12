@@ -254,7 +254,12 @@ describe('PromptNavigatorRail search', () => {
     expect(dom.container.textContent).toContain('No matching prompts');
     expect(options()).toHaveLength(0);
 
-    await act(async () => { await useI18nStore.getState().setLocale('zh-CN'); });
+    await act(async () => {
+      useI18nStore.getState().setLocale('zh-CN');
+      for (let attempt = 0; attempt < 100 && useI18nStore.getState().loadingLocale !== null; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    });
     expect(input()?.getAttribute('placeholder')).toBe('搜索提示词...');
     expect(dom.container.textContent).toContain('没有匹配的提示词');
 
