@@ -102,6 +102,7 @@ const codeSendInput = z.object({
   intent: z.enum(['register', 'login']),
   identifierType: z.enum(['email', 'phone']),
   identifier: z.string().min(1).max(254),
+  referralCode: z.string().trim().max(32).optional(),
 }).strict().superRefine((data, ctx) => {
   const raw = data.identifier.trim();
   const valid = data.identifierType === 'email'
@@ -116,6 +117,7 @@ const codeVerifyInput = z.object({
   verificationId: authorizationId,
   code: z.string().trim().max(64).optional(),
   password: z.string().max(512).optional(),
+  referralCode: z.string().trim().max(32).optional(),
 }).strict();
 const authorizeInput = z.object({
   authorizationId, accountId: z.string().min(1).max(128), shareProfile: z.boolean(),
@@ -126,6 +128,7 @@ const mfaInput = z.object({
 const registrationInput = z.object({
   username: registrationUsername, password: z.string().max(512).optional(), email: z.string().max(254).optional(),
   displayName: z.string().max(160).refine(value => [...value].length <= 80).optional(),
+  referralCode: z.string().trim().max(32).optional(),
   idempotencyKey: z.string().min(1).max(128).refine(value => value.trim() === value),
 }).strict();
 const agentwikiHandoffInput = z.object({
@@ -472,6 +475,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
         intent: body.intent,
         identifierType: body.identifierType,
         identifier: body.identifierType === 'email' ? body.identifier.trim().toLowerCase() : body.identifier.trim(),
+        ...(body.intent === 'register' && body.referralCode ? { referralCode: body.referralCode } : {}),
       });
       checkNativeAttempt(key, attempt, null);
       const challenge = parseResponse(nativeVerificationChallenge, result(reply));
@@ -501,6 +505,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     const payload = { verificationId: body.verificationId };
     if (body.code !== undefined && body.code.length > 0) payload.code = body.code;
     if (body.password !== undefined && body.password.length > 0) payload.password = body.password;
+    if (body.referralCode !== undefined && body.referralCode.length > 0) payload.referralCode = body.referralCode;
     return nativeExchange(key, attempts.get(key), body.verificationId, 'native/code/verify', payload, nativeLoginResult);
   }
 

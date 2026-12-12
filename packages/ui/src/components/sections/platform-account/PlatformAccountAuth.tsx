@@ -39,7 +39,7 @@ import { OtpCodeInput } from './AuthUxHelpers';
 import { accountMonogram, computePasswordStrength, resolveWebmailShortcut } from './authUxUtils';
 
 const recoverySchema = z.object({
-  idempotencyKey: z.string().uuid(), username: z.string().min(1), email: z.string().optional(), displayName: z.string().optional(),
+  idempotencyKey: z.string().uuid(), username: z.string().min(1), email: z.string().optional(), displayName: z.string().optional(), referralCode: z.string().optional(),
 }).strict();
 type RegistrationRecovery = z.infer<typeof recoverySchema>;
 type RecoveryState = { status: 'ready'; pending: RegistrationRecovery | null } | { status: 'unavailable' };
@@ -94,7 +94,7 @@ const readRecovery = (runtimeKey: string): RecoveryState => {
     return { status: 'ready', pending: stored ? recoverySchema.parse(JSON.parse(stored)) : null };
   } catch { return { status: 'unavailable' }; }
 };
-const definitiveRegistrationError = (error: PlatformAccountError) => ['invalid_request', 'platform_request_invalid', 'registration_conflict', 'invalid_password', 'forbidden', 'rate_limited', 'interaction_required', 'platform_headless_unconfigured', 'client_not_enabled'].includes(error.code);
+const definitiveRegistrationError = (error: PlatformAccountError) => ['invalid_request', 'platform_request_invalid', 'registration_conflict', 'invalid_password', 'invalid_referral_code', 'forbidden', 'rate_limited', 'interaction_required', 'platform_headless_unconfigured', 'client_not_enabled'].includes(error.code);
 
 const resolveActiveSignInMethods = (methods: PlatformAuthMethods | null) => {
   if (methods?.signInMethods?.length) {
@@ -310,6 +310,27 @@ const AuthMethodCircleButton: React.FC<{
   </button>
 );
 
+const readInitialReferralCode = (fallback = ''): string => {
+  if (fallback) return fallback;
+  try {
+    if (typeof window !== 'undefined') {
+      const fromQuery = new URLSearchParams(window.location.search).get('ref')?.trim();
+      if (fromQuery && /^[A-Za-z0-9]{4,16}$/.test(fromQuery)) {
+        const clean = fromQuery.toUpperCase();
+        sessionStorage.setItem('unihub_referral_code', clean);
+        return clean;
+      }
+      const saved = sessionStorage.getItem('unihub_referral_code')?.trim();
+      if (saved && /^[A-Za-z0-9]{4,16}$/.test(saved)) {
+        return saved.toUpperCase();
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return '';
+};
+
 export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentitySession) => void }> = ({ onSignedIn }) => {
   const { t } = useI18n();
   const runtimeKey = getRuntimeKey();
@@ -332,6 +353,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
   const [passwordRequired, setPasswordRequired] = React.useState(false);
   const [email, setEmail] = React.useState(pending?.email ?? '');
   const [displayName, setDisplayName] = React.useState(pending?.displayName ?? '');
+  const [referralCode, setReferralCode] = React.useState(() => readInitialReferralCode(pending?.referralCode ?? ''));
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState<I18nKey | null>(null);
   const [error, setError] = React.useState<I18nKey | null>(null);
@@ -465,6 +487,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
         verificationId: nativeVerification.verificationId,
         code: verificationCodeVerified ? undefined : effectiveCode,
         password: nativeVerification.requirePassword ? submittedPassword : undefined,
+        ...(nativeVerification.intent === 'register' && referralCode.trim() ? { referralCode: referralCode.trim().toUpperCase() } : {}),
         identifier: nativeVerification.identifier,
       });
       if (!current(version)) return;
@@ -595,6 +618,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
           intent: 'register',
           identifierType: targetType,
           identifier: targetIdentifier,
+          ...(referralCode.trim() ? { referralCode: referralCode.trim().toUpperCase() } : {}),
         });
         if (!current(version)) return;
         setNativeVerification(challenge);
@@ -649,6 +673,7 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
         const intent: RegistrationRecovery = pending ?? { idempotencyKey: crypto.randomUUID(), username: username.trim() };
         if (!pending && email.trim()) intent.email = email.trim();
         if (!pending && displayName.trim()) intent.displayName = displayName.trim();
+        if (!pending && referralCode.trim()) intent.referralCode = referralCode.trim().toUpperCase();
         // Persist safe intent before the request so a lost response cannot start another registration.
         try { localStorage.setItem(storageKey(runtimeKey), JSON.stringify(intent)); }
         catch { setError('platformAccount.error.recoveryStorage'); return; }
@@ -1270,6 +1295,26 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
               {registerConfirmMismatch ? t('platformAccount.passwordMatch.mismatch') : t('platformAccount.passwordMatch.ok')}
             </p>
           )}
+        </div>
+      )}
+      {mode === 'register' && !isCodeEntryStep && (
+        <div className="space-y-1.5">
+          <label htmlFor="unihub-referral-code" className="block text-xs font-medium text-foreground/85">{t('platformAccount.referralCode')}</label>
+          <Input
+            id="unihub-referral-code"
+            className={AUTH_INPUT_CLASS}
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            placeholder={t('platformAccount.referralCodePlaceholder')}
+            value={referralCode}
+            onChange={(event) => {
+              setReferralCode(event.target.value);
+              if (error === 'platformAccount.error.invalidReferralCode') setError(null);
+            }}
+            disabled={busy || (!useRegisterCodeFlow && !!pending)}
+            maxLength={16}
+          />
         </div>
       )}
       {mode === 'register' && !useRegisterCodeFlow && pending && !busy && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.registrationUnknown')}</p>}

@@ -761,4 +761,79 @@ describe('UniHub device runtime', () => {
       url: 'https://agentwiki.quukk.com/dashboard',
     });
   });
+
+  it('forwards optional referralCode during native registration and propagates invalid_referral_code', async () => {
+    const sentPayloads = [];
+    const verifyPayloads = [];
+    const registerPayloads = [];
+
+    authority = async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : null;
+      if (url.pathname === '/api/device/native/code/send') {
+        sentPayloads.push(body);
+        if (body.referralCode === 'BADCODE1') {
+          return Response.json({ error: 'invalid_referral_code' }, { status: 422 });
+        }
+        return Response.json({
+          status: 'verification_required',
+          verificationId: 'verify-ref-1',
+          intent: 'register',
+          identifierType: body.identifierType,
+          identifier: '8613800138000',
+          requirePassword: true,
+          resendAfter: 60,
+        });
+      }
+      if (url.pathname === '/api/device/native/code/verify') {
+        verifyPayloads.push(body);
+        return Response.json({
+          status: 'issued',
+          accessToken: 'ref-access-token',
+          expiresAt: new Date(clock + 3600_000).toISOString(),
+        });
+      }
+      if (url.pathname === '/api/device/native/register') {
+        registerPayloads.push(body);
+        return Response.json({
+          registrationId: 'reg-ref-1',
+          status: 'CREATED',
+          loginRequired: true,
+        }, { status: 201 });
+      }
+      if (url.pathname === '/api/device/session') {
+        return Response.json(session);
+      }
+      return Response.json({ error: 'not_found' }, { status: 404 });
+    };
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime, resolveIdentity: async () => owner, isRequestOriginAllowed: async () => true,
+    });
+
+    await request(app).post('/api/platform-account/device/code/send')
+      .send({ intent: 'register', identifierType: 'phone', identifier: '13800138000', referralCode: 'BADCODE1' })
+      .expect(422, { error: 'invalid_referral_code' });
+
+    await request(app).post('/api/platform-account/device/code/send')
+      .send({ intent: 'register', identifierType: 'phone', identifier: '13800138000', referralCode: 'UH7K9M2P' })
+      .expect(200);
+    expect(sentPayloads[1].referralCode).toBe('UH7K9M2P');
+
+    await request(app).post('/api/platform-account/device/code/verify')
+      .send({ verificationId: 'verify-ref-1', code: '123456', password: 'Password123!', referralCode: 'UH7K9M2P' })
+      .expect(200);
+    expect(verifyPayloads[0].referralCode).toBe('UH7K9M2P');
+
+    await request(app).post('/api/platform-account/register')
+      .send({
+        username: 'alice_ref',
+        password: 'Password123!',
+        referralCode: 'UH7K9M2P',
+        idempotencyKey: '11111111-1111-4111-8111-111111111111',
+      })
+      .expect(200);
+    expect(registerPayloads[0].referralCode).toBe('UH7K9M2P');
+  });
 });

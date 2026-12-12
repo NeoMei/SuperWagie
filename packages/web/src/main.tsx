@@ -16,6 +16,15 @@ declare global {
 
 const hostedSurface: HostedSurface = resolveHostedSurface();
 
+try {
+  const bootRef = new URLSearchParams(window.location.search).get('ref');
+  if (bootRef && /^[A-Za-z0-9]{4,16}$/.test(bootRef.trim())) {
+    sessionStorage.setItem('unihub_referral_code', bootRef.trim().toUpperCase());
+  }
+} catch {
+  // Ignore restricted storage contexts
+}
+
 type PrerenderingDocument = Document & {
   prerendering?: boolean;
 };
