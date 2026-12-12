@@ -1,0 +1,229 @@
+import { expect, spyOn, test } from 'bun:test';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Window } from 'happy-dom';
+import { z } from 'zod';
+
+import { I18nProvider } from '@/lib/i18n';
+import { notifyPlatformAccountState } from '@/lib/platformAccount';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { useInputStore } from '@/sync/input-store';
+import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
+import { AgentWikiWorkspacePane } from './AgentWikiWorkspacePane';
+
+const stringBodySchema = z.string();
+const handoffMockReqSchema = z.object({
+  returnTo: z.string().optional(),
+});
+const serviceProxyReqSchema = z.object({
+  method: z.string().optional(),
+  path: z.string().optional(),
+});
+
+async function withDomHarness(
+  options: { electron?: boolean },
+  run: (ctx: { headerSlot: HTMLDivElement; container: HTMLDivElement; requests: Array<{ url: string; body: string }> }) => Promise<void>,
+) {
+  const dom = new Window({ url: 'http://agentwiki-pane.test', settings: { disableIframePageLoading: true } });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries({
+    window: dom,
+    document: dom.document,
+    navigator: dom.navigator,
+    localStorage: dom.localStorage,
+    getComputedStyle: dom.getComputedStyle.bind(dom),
+    Event: dom.Event,
+    MouseEvent: dom.MouseEvent,
+    KeyboardEvent: dom.KeyboardEvent,
+    Node: dom.Node,
+    HTMLElement: dom.HTMLElement,
+    MessageEvent: dom.MessageEvent,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  if (options.electron) {
+    window.__OPENCHAMBER_ELECTRON__ = { runtime: 'electron' };
+  }
+
+  const requests: Array<{ url: string; body: string }> = [];
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const parsedBody = stringBodySchema.safeParse(init?.body);
+    const body = parsedBody.success ? parsedBody.data : '';
+    requests.push({ url, body });
+
+    if (url.includes('/api/platform-account/agentwiki/web-handoff')) {
+      const parsedReq = body ? handoffMockReqSchema.safeParse(JSON.parse(body)) : null;
+      const returnTo = parsedReq?.success && parsedReq.data.returnTo ? parsedReq.data.returnTo : '/dashboard';
+      return Response.json({
+        status: 'handoff',
+        centralUserId: 'central-user-1',
+        url: `https://agentwiki.quukk.com/unihub?seamless_handoff=${'h'.repeat(43)}&returnTo=${encodeURIComponent(returnTo)}`,
+      });
+    }
+
+    if (url.includes('/api/guests/openchamber-builtin-agentwiki/service/request')) {
+      const parsedServiceReq = body ? serviceProxyReqSchema.safeParse(JSON.parse(body)) : null;
+      const reqPath = parsedServiceReq?.success ? parsedServiceReq.data.path : '';
+      if (reqPath === '/status') {
+        return Response.json({
+          status: 200,
+          body: JSON.stringify({
+            connected: false,
+            defaultServerUrl: 'https://agentwiki.quukk.com/api',
+            agentWikiHome: '/Users/test',
+            connection: null,
+            runtime: { installed: true, version: '0.13.8' },
+            recommendedCommand: null,
+          }),
+        });
+      }
+      if (reqPath === '/onboard/start') {
+        return Response.json({
+          status: 200,
+          body: JSON.stringify({
+            sessionId: 'sess-1',
+            serverBaseUrl: 'https://agentwiki.quukk.com/api',
+            stage: 'authorization',
+            authorizationUrl: 'https://agentwiki.quukk.com/onboard/device?user_code=ABCD-1234',
+            userCode: 'ABCD-1234',
+          }),
+        });
+      }
+    }
+
+    if (url.includes('/api/guests/openchamber-builtin-agentwiki/request')) {
+      return Response.json({
+        status: 200,
+        body: JSON.stringify({
+          registered: false,
+          disabled: false,
+          ownedByAgentWiki: false,
+          conflict: false,
+        }),
+      });
+    }
+
+    return Response.json({});
+  });
+
+  const previousPendingIssue = useInputStore.getState().pendingGuestIssue;
+  useInputStore.setState({ pendingGuestIssue: null });
+
+  const headerSlot = document.createElement('div');
+  const container = document.createElement('div');
+  document.body.append(headerSlot, container);
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ContextPanelHeaderSlotProvider value={headerSlot}>
+            <AgentWikiWorkspacePane directory="/synthetic/project" visible />
+          </ContextPanelHeaderSlotProvider>
+        </I18nProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await run({ headerSlot, container, requests });
+  } finally {
+    await act(async () => root.unmount());
+    fetchSpy.mockRestore();
+    useInputStore.setState({ pendingGuestIssue: previousPendingIssue });
+    await dom.happyDOM.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+}
+
+test('renders native AgentWiki webview with UniHub handoff URL and portals controls into the 40px panel header', async () => {
+  await withDomHarness({ electron: true }, async ({ headerSlot, container }) => {
+    const webview = container.querySelector('webview');
+    expect(webview).not.toBeNull();
+    expect(webview?.getAttribute('partition')).toBe('persist:openchamber-browser');
+    expect(webview?.getAttribute('src')).toContain('https://agentwiki.quukk.com/unihub?seamless_handoff=');
+
+    // Header controls are portalled into the ContextPanel header slot, leaving zero duplicate chrome in container
+    expect(headerSlot.querySelector('[data-context-panel-toolbar]')).not.toBeNull();
+    expect(container.querySelector('[data-context-panel-toolbar]')).toBeNull();
+
+    // Attach current page to chat via executeJavaScript snapshot
+    const loadedUrls: string[] = [];
+    Object.assign(webview!, {
+      loadURL: (url: string) => { loadedUrls.push(url); },
+      executeJavaScript: async () => ({
+        url: 'https://agentwiki.quukk.com/pages/page_42',
+        title: '修复缺陷 - 天枢 · AgentWiki',
+        pageId: 'page_42',
+        spaceId: 'space_9',
+        content: '| 缺陷编号 | 状态 |\n| --- | --- |\n| BUG-01 | 已修复 |',
+      }),
+    });
+
+    const buttons = Array.from(headerSlot.querySelectorAll('button'));
+    const attachButton = buttons.find((b) => b.textContent?.includes('引用到对话') || b.textContent?.includes('Attach'));
+    expect(attachButton).toBeDefined();
+
+    await act(async () => {
+      attachButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const attached = useInputStore.getState().pendingGuestIssue;
+    expect(attached).not.toBeNull();
+    expect(attached?.title).toBe('修复缺陷');
+    expect(attached?.url).toBe('https://agentwiki.quukk.com/pages/page_42');
+    expect(attached?.text).toContain('| 缺陷编号 | 状态 |');
+
+    // Open MCP popover and start in-panel device authorization
+    const mcpButton = buttons.find((b) => b.textContent?.includes('MCP'));
+    expect(mcpButton).toBeDefined();
+    await act(async () => {
+      mcpButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const authBtn = Array.from(dialog!.querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('一键授权') || b.textContent?.includes('Authorize'),
+    );
+    expect(authBtn).toBeDefined();
+
+    await act(async () => {
+      authBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(loadedUrls).toContain('https://agentwiki.quukk.com/onboard/device?user_code=ABCD-1234');
+
+    // Switching SuperWagie UniHub user triggers a fresh handoff navigation
+    await act(async () => {
+      notifyPlatformAccountState({
+        status: 'signed-in',
+        deviceAccount: true,
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        user: { id: 'central-user-2', name: 'Second User', email: 'second@example.com' },
+      }, getRuntimeKey());
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+
+    expect(loadedUrls.some((u) => u.includes('seamless_handoff='))).toBe(true);
+  });
+});
+
+test('falls back to iframe on non-Electron web hosts', async () => {
+  await withDomHarness({ electron: false }, async ({ container }) => {
+    expect(container.querySelector('webview')).toBeNull();
+    const iframe = container.querySelector('iframe');
+    expect(iframe).not.toBeNull();
+    expect(iframe?.getAttribute('src')).toContain('https://agentwiki.quukk.com/unihub?seamless_handoff=');
+  });
+});

@@ -128,6 +128,57 @@ const registrationInput = z.object({
   displayName: z.string().max(160).refine(value => [...value].length <= 80).optional(),
   idempotencyKey: z.string().min(1).max(128).refine(value => value.trim() === value),
 }).strict();
+const agentwikiHandoffInput = z.object({
+  origin: z.string().trim().max(256).optional(),
+  returnTo: z.string().trim().max(512).optional(),
+}).strict();
+const optionalTrimmedString = z.string().trim().min(1);
+const agentwikiHandoffReady = z.object({
+  status: z.literal('ready'),
+  handoffCode: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/),
+});
+const DEFAULT_AGENTWIKI_WEB_ORIGIN = 'https://agentwiki.quukk.com';
+const sanitizeAgentWikiReturnTo = (raw) => {
+  const parsed = optionalTrimmedString.safeParse(raw);
+  if (!parsed.success) return '/dashboard';
+  const trimmed = parsed.data;
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/api/') || trimmed.startsWith('/unihub')) {
+    return '/dashboard';
+  }
+  return trimmed;
+};
+const resolveTrustedAgentWikiOrigin = (requestedOrigin, configuredOrigin) => {
+  const allowed = new Set([DEFAULT_AGENTWIKI_WEB_ORIGIN]);
+  const configured = optionalTrimmedString.safeParse(configuredOrigin);
+  let configuredCleanOrigin = null;
+  if (configured.success) {
+    const parsedConfigured = new URL(configured.data);
+    if (parsedConfigured.username || parsedConfigured.password || parsedConfigured.search || parsedConfigured.hash
+      || !['https:', 'http:'].includes(parsedConfigured.protocol)) {
+      throw new Error('Invalid OPENCHAMBER_AGENTWIKI_WEB_ORIGIN');
+    }
+    configuredCleanOrigin = parsedConfigured.origin;
+    allowed.add(configuredCleanOrigin);
+  }
+  const requested = optionalTrimmedString.safeParse(requestedOrigin);
+  const candidate = requested.success
+    ? requested.data
+    : (configuredCleanOrigin ?? DEFAULT_AGENTWIKI_WEB_ORIGIN);
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw denied('invalid_agentwiki_origin', 400);
+  }
+  if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    throw denied('invalid_agentwiki_origin', 400);
+  }
+  const isLoopbackHttp = parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+  if (!allowed.has(parsed.origin) && !isLoopbackHttp) {
+    throw denied('invalid_agentwiki_origin', 400);
+  }
+  return parsed.origin;
+};
 const deviceStart = z.object({
   verificationUrl: z.url(), deviceCode: z.string().min(16), userCode: z.string().min(4).max(32),
   interval: z.number().int().positive().max(60), expiresIn: z.number().int().positive().max(3600),
@@ -552,7 +603,65 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
     return signedOut;
   }
-  return { appId, authMethods, begin, poll, passwordLogin, sendVerificationCode, resendVerificationCode, verifyVerificationCode, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout,
+
+  async function agentwikiWebHandoff(identity, input = {}) {
+    const key = keyFor(identity);
+    const body = parseInput(agentwikiHandoffInput, input ?? {});
+    const targetOrigin = resolveTrustedAgentWikiOrigin(body.origin, env.OPENCHAMBER_AGENTWIKI_WEB_ORIGIN);
+    const safeReturnTo = sanitizeAgentWikiReturnTo(body.returnTo);
+    const directUrl = `${targetOrigin}${safeReturnTo}`;
+
+    const session = sessionFor(key);
+    if (!session) {
+      return { status: 'signed-out', centralUserId: null, url: directUrl };
+    }
+    try {
+      if (!session.verified || session.checked + freshness <= now()) {
+        await verify(key, session);
+      }
+      checkCurrent(key, session);
+    } catch (error) {
+      if (error instanceof PlatformAccountError && (error.code === 'platform_session_expired' || error.code === 'platform_session_changed')) {
+        return { status: 'signed-out', centralUserId: null, url: directUrl };
+      }
+      throw error;
+    }
+
+    const centralUserId = session.verified.user.id;
+    try {
+      const handoffUrl = new URL('/api/auth/unihub/seamless/device-handoff', targetOrigin);
+      const response = await fetchImpl(handoffUrl, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ accessToken: session.grant.accessToken }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(6000),
+      });
+      if (response.ok) {
+        const parsedPayload = agentwikiHandoffReady.safeParse(await response.json().catch(() => null));
+        if (parsedPayload.success) {
+          return {
+            status: 'handoff',
+            centralUserId,
+            url: `${targetOrigin}/unihub?seamless_handoff=${encodeURIComponent(parsedPayload.data.handoffCode)}&returnTo=${encodeURIComponent(safeReturnTo)}`,
+          };
+        }
+      }
+    } catch {
+      // Older or temporarily unreachable AgentWiki endpoints fall back cleanly to direct navigation.
+    }
+
+    return {
+      status: 'direct',
+      centralUserId,
+      url: directUrl,
+    };
+  }
+
+  return { appId, authMethods, begin, poll, passwordLogin, sendVerificationCode, resendVerificationCode, verifyVerificationCode, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout, agentwikiWebHandoff,
     instancePrincipal: (identity) => ({ issuer: origin.origin, userId: actor(identity).actingUserId }),
   };
 }
