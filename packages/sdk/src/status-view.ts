@@ -103,6 +103,8 @@ export type GuestStatusView = {
   rows: GuestStatusRow[];
   /** Header controls, the same declarations `setStatusControls` takes. */
   controls?: GuestStatusControl[];
+  /** Optional plain-text reading shown in the collapsed section header. */
+  summary?: string;
 };
 
 /**
