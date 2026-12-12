@@ -43,6 +43,8 @@ const providerModelSchema = z.union([
   z.object({
     id: trimmedString,
     name: z.unknown().optional(),
+    display_name: z.unknown().optional(),
+    displayName: z.unknown().optional(),
     limit: z.object({ context: z.unknown().optional(), output: z.unknown().optional() }).passthrough().optional().catch(undefined),
     context_window: z.unknown().optional(),
     contextWindow: z.unknown().optional(),
@@ -213,7 +215,10 @@ const normalizeProviderModel = (value) => {
   const parsed = providerModelSchema.safeParse(value);
   if (!parsed.success) return null;
   const raw = parsed.data;
-  const model = { id: raw.id, name: optionalString(raw.name) ?? raw.id };
+  const model = {
+    id: raw.id,
+    name: optionalString(raw.name) ?? optionalString(raw.display_name) ?? optionalString(raw.displayName) ?? raw.id,
+  };
   withOptional(model, 'limit', buildLimit(
     firstPositive(raw.limit?.context, raw.context_window, raw.contextWindow, raw.max_input_tokens),
     firstPositive(raw.limit?.output, raw.max_output_tokens, raw.maxOutputTokens),
