@@ -671,6 +671,7 @@ export const createDeviceAccountKeyActivation = ({
     if (record.providerId !== PRODUCT_PROVIDER_ID || record.connectionId !== PRODUCT_PROVIDER_ID) return true;
     const purposes = Array.isArray(record.purposeModels) ? record.purposeModels : [];
     if (purposes.some((entry) => entry.errorCode === 'account_key_existing_configuration_unknown')) return true;
+    if (purposes.some((entry) => entry.purpose === 'ocr' && ['paddleocr-vl', 'PaddleOCR-VL-1.6'].includes(entry.modelId))) return true;
     if (await modelRuntime.hasNonPlatformEntries?.()) return true;
     const config = await modelRuntime.getPublicConfiguration();
     return purposes.some((entry) => {

@@ -476,4 +476,25 @@ describe('createDeviceAccountKeyActivation', () => {
     expect(converged?.apiKey).toBe(f.issuedKeys[0].plaintextKey);
     expect(await strictModelRuntime.hasNonPlatformEntries()).toBe(false);
   });
+
+  it('converges an existing PaddleOCR-VL-1.6 device-account binding to PaddleOCR-VL-1.8 when the catalog upgrades', async () => {
+    const catalogModels = [
+      { id: 'deepseek-v4-flash', object: 'model', operations: ['chat'] },
+      { id: 'text-embedding-v4', object: 'model', operations: ['embedding'] },
+      { id: 'PaddleOCR-VL-1.6', object: 'model', operations: ['ocr_parse'] },
+    ];
+    const f = await createFixture({ catalogModels });
+
+    await f.activation.ensureConfigured(
+      { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' },
+      { paidConfirmed: true },
+    );
+    expect((await f.modelRuntime.resolveBinding('ocr'))?.model).toBe('PaddleOCR-VL-1.6');
+
+    catalogModels[2] = { id: 'PaddleOCR-VL-1.8', object: 'model', operations: ['ocr_parse'] };
+    await f.activation.ensureConfigured(
+      { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' },
+    );
+    expect((await f.modelRuntime.resolveBinding('ocr'))?.model).toBe('PaddleOCR-VL-1.8');
+  });
 });

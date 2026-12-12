@@ -174,9 +174,20 @@ describe('account key candidate test plan', () => {
     expect(selected.models.map(({ id }) => id)).toEqual(['chat']);
   });
 
-  it('matches ocr_parse gateway operations for the ocr purpose', () => {
-    const selected = selectAccountKeyModels([model('chat', ['chat']), model('PaddleOCR-VL-1.6', ['ocr_parse'])], configuration, []);
-    expect(selected.purposeModels.find((entry) => entry.purpose === 'ocr')).toMatchObject({ modelId: 'PaddleOCR-VL-1.6', errorCode: null });
+  it('matches ocr_parse gateway operations for the ocr purpose and upgrades superseded 1.6 bindings to 1.8', () => {
+    const selected = selectAccountKeyModels([model('chat', ['chat']), model('PaddleOCR-VL-1.8', ['ocr_parse'])], configuration, []);
+    expect(selected.purposeModels.find((entry) => entry.purpose === 'ocr')).toMatchObject({ modelId: 'PaddleOCR-VL-1.8', errorCode: null });
+
+    const withLegacySaved = {
+      ...configuration,
+      bindings: [...configuration.bindings, { purpose: 'ocr', connectionId: 'superwagie', model: 'PaddleOCR-VL-1.6', parameters: {} }],
+    };
+    const upgraded = selectAccountKeyModels(
+      [model('chat', ['chat']), model('PaddleOCR-VL-1.6', ['ocr_parse']), model('PaddleOCR-VL-1.8', ['ocr_parse'])],
+      withLegacySaved,
+      [],
+    );
+    expect(upgraded.purposeModels.find((entry) => entry.purpose === 'ocr')).toMatchObject({ modelId: 'PaddleOCR-VL-1.8', errorCode: null });
   });
 
   it('prefers doubao-seedream-5.5 for image-generation ahead of earlier catalog image models', () => {
@@ -195,7 +206,7 @@ describe('account key candidate test plan', () => {
   it('unifies all 10 capabilities including Doubao ASR/TTS, OCR, and vision under the superwagie provider', () => {
     const catalog = [
       model('qwen3.7-plus', ['chat'], { capabilitiesKnown: true }),
-      model('PaddleOCR-VL-1.6', ['ocr_parse'], { capabilitiesKnown: true }),
+      model('PaddleOCR-VL-1.8', ['ocr_parse'], { capabilitiesKnown: true }),
       model('qwen3-vl-plus', ['chat'], { capabilitiesKnown: true, input_modalities: ['text', 'image'] }),
       model('text-embedding-v4', ['embedding'], { capabilitiesKnown: true, dimensions: 1024 }),
       model('gte-rerank-v2', ['rerank'], { capabilitiesKnown: true }),
@@ -217,7 +228,7 @@ describe('account key candidate test plan', () => {
     expect(Object.fromEntries(plan.map((row) => [row.purpose, row.modelId]))).toEqual({
       agent: 'qwen3.7-plus',
       auxiliary: 'qwen3.7-plus',
-      ocr: 'PaddleOCR-VL-1.6',
+      ocr: 'PaddleOCR-VL-1.8',
       vision: 'qwen3-vl-plus',
       embedding: 'text-embedding-v4',
       rerank: 'gte-rerank-v2',

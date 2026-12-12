@@ -589,7 +589,7 @@ SuperWagie policy for the requested operation. An omitted operation, a null
 policy map, or an HTTP 404 uses `allowedModels`. An empty operation list
 denies dispatch for that operation. A failed or invalid policy read returns
 503 before issuing a grant. Existing receipts and results use the original
-authorization during policy changes and outages. Include `PaddleOCR-VL-1.6`
+authorization during policy changes and outages. Include `PaddleOCR-VL-1.8`
 in `allowedModels` when confirmed Knowledge Library PDF OCR uses the legacy
 allowlist. Supply a registered SuperWagie runtime credential with
 `model:authorize`, a durable private vault, and TLS. If the proxy uses plain

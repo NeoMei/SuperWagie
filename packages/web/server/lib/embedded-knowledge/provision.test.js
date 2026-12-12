@@ -107,7 +107,7 @@ const localDefaults = {
   parser: {
     chat_parser_engine_rules: [{ file_types: ['pdf', 'png'], engine: 'paddleocr_vl_cloud' }],
     paddleocr_vl_cloud_token: 'paddle-token',
-    paddleocr_vl_cloud_model: 'PaddleOCR-VL-1.6',
+    paddleocr_vl_cloud_model: 'PaddleOCR-VL-1.8',
   },
   knowledgeBase: {
     chunking: { chunk_size: 512, chunk_overlap: 80, separators: ['\n\n', '\n'] },

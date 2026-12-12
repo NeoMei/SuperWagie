@@ -228,10 +228,10 @@ describe('knowledge model binding consumption', () => {
       createClient: () => client,
       getState: () => ({ email: 'local@example.invalid', password: 'local-password', knowledgeBaseId: 'kb-1' }),
       readDocuments: async () => ({}),
-      resolveModelBinding: async (purpose) => purpose === 'ocr' ? { purpose, revision: 1, protocol: 'paddleocr', baseUrl: 'https://paddleocr.aistudio-app.com/api/v2/ocr/jobs', model: 'PaddleOCR-VL-1.6', apiKey: 'selected-ocr-token', parameters: {} } : null,
+      resolveModelBinding: async (purpose) => purpose === 'ocr' ? { purpose, revision: 1, protocol: 'paddleocr', baseUrl: 'https://paddleocr.aistudio-app.com/api/v2/ocr/jobs', model: 'PaddleOCR-VL-1.8', apiKey: 'selected-ocr-token', parameters: {} } : null,
     });
     await runtime.syncModelBindings();
-    expect(updates[0]).toEqual({ ...parser, paddleocr_vl_cloud_token: 'selected-ocr-token', paddleocr_vl_cloud_base_url: 'https://paddleocr.aistudio-app.com/api/v2/ocr/jobs', paddleocr_vl_cloud_model: 'PaddleOCR-VL-1.6' });
+    expect(updates[0]).toEqual({ ...parser, paddleocr_vl_cloud_token: 'selected-ocr-token', paddleocr_vl_cloud_base_url: 'https://paddleocr.aistudio-app.com/api/v2/ocr/jobs', paddleocr_vl_cloud_model: 'PaddleOCR-VL-1.8' });
     expect(updates[1]).toMatchObject({ id: 'kb-1', body: { config: { chunking_config: { chunk_size: 512, parser_engine_rules: [{ file_types: ['pdf', 'jpg', 'jpeg', 'png', 'bmp', 'tiff'], engine: 'paddleocr_vl_cloud' }, { file_types: ['docx'], engine: 'anydoc' }] } } } });
   });
 
@@ -240,7 +240,7 @@ describe('knowledge model binding consumption', () => {
       login: async () => ({ token: 'local-account' }),
       listModels: async () => [{ id: 'legacy-embedding-id', name: 'legacy-embedding', type: 'Embedding', parameters: { base_url: 'https://username:password@provider.example/v1?api_key=private-url-key#secret', api_key: 'private-model-key', embedding_parameters: { dimension: 1024 } } }],
       getKnowledgeBase: async () => ({ id: 'kb-1', name: 'Existing library', embedding_model_id: 'legacy-embedding-id' }),
-      getTenantParserConfig: async () => ({ paddleocr_vl_cloud_token: 'private-parser-key', paddleocr_vl_cloud_model: 'PaddleOCR-VL-1.6' }),
+      getTenantParserConfig: async () => ({ paddleocr_vl_cloud_token: 'private-parser-key', paddleocr_vl_cloud_model: 'PaddleOCR-VL-1.8' }),
     };
     const runtime = createKnowledgeModelBindings({
       createClient: () => client,
@@ -249,7 +249,7 @@ describe('knowledge model binding consumption', () => {
       resolveModelBinding: async () => null,
     });
     const configuration = await runtime.readModelConfiguration();
-    expect(configuration).toMatchObject({ status: 'available', models: [{ purpose: 'embedding', modelId: 'legacy-embedding-id', model: 'legacy-embedding', baseUrl: 'https://provider.example/v1', dimensions: 1024, hasKey: true }, { purpose: 'ocr', model: 'PaddleOCR-VL-1.6', hasKey: true }] });
+    expect(configuration).toMatchObject({ status: 'available', models: [{ purpose: 'embedding', modelId: 'legacy-embedding-id', model: 'legacy-embedding', baseUrl: 'https://provider.example/v1', dimensions: 1024, hasKey: true }, { purpose: 'ocr', model: 'PaddleOCR-VL-1.8', hasKey: true }] });
     const publicText = JSON.stringify(configuration);
     for (const secret of ['username', 'password', 'private-url-key', 'private-model-key', 'private-parser-key', 'private-account-password', 'local-account']) expect(publicText).not.toContain(secret);
   });
@@ -448,7 +448,7 @@ describe('account text-embedding-v4 batch compatibility', () => {
       embedding: { purpose: 'embedding', providerId: 'superwagie', protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1', model: 'text-embedding-v4', apiKey: 'uh-key', parameters: { dimensions: 1024 }, revision: 1 },
       rerank: { purpose: 'rerank', providerId: 'superwagie', protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1', model: 'gte-rerank-v2', apiKey: 'uh-key', parameters: {}, revision: 1 },
       vision: { purpose: 'vision', providerId: 'superwagie', protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1', model: 'qwen3-vl-plus', apiKey: 'uh-key', parameters: {}, revision: 1 },
-      ocr: { purpose: 'ocr', providerId: 'superwagie', protocol: 'openai-compatible', connectionId: 'superwagie', baseUrl: 'https://llmrouter.quukk.com/v1', model: 'PaddleOCR-VL-1.6', apiKey: 'uh-key', parameters: {}, revision: 1 },
+      ocr: { purpose: 'ocr', providerId: 'superwagie', protocol: 'openai-compatible', connectionId: 'superwagie', baseUrl: 'https://llmrouter.quukk.com/v1', model: 'PaddleOCR-VL-1.8', apiKey: 'uh-key', parameters: {}, revision: 1 },
     };
     let backendReady = false;
     const runtime = createKnowledgeModelBindings({

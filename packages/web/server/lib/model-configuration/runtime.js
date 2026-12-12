@@ -80,10 +80,16 @@ const PRODUCT_MEDIA_PURPOSES = {
   'stt-realtime': { operation: 'transcription', models: ['qwen3-asr-flash'] },
   'image-generation': { operation: 'image_generation', models: ['qwen-image-2.0', 'qwen-image-2.0-pro'] },
 };
-const LEGACY_MODEL_PRESETS = [{
-  id: 'alibaba-qwen3-asr-flash', purposes: ['stt-short'], providerId: 'unihub',
-  protocol: 'managed-media', model: 'qwen3-asr-flash', status: 'requires-adapter',
-}];
+const LEGACY_MODEL_PRESETS = [
+  {
+    id: 'alibaba-qwen3-asr-flash', purposes: ['stt-short'], providerId: 'unihub',
+    protocol: 'managed-media', model: 'qwen3-asr-flash', status: 'requires-adapter',
+  },
+  {
+    id: 'paddleocr', purposes: ['ocr'], providerId: 'paddleocr',
+    protocol: 'paddleocr', model: 'PaddleOCR-VL-1.6', status: 'compatible',
+  },
+];
 const findPreset = (id) => MODEL_PRESETS.find((entry) => entry.id === id)
   ?? LEGACY_MODEL_PRESETS.find((entry) => entry.id === id);
 const assertIntegrity = (state) => {

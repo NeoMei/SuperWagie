@@ -297,7 +297,7 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
   return {
     runtime, modelConfiguration, enterpriseEnv, models, spawns, updates, reparses, store, dictionaryPath, parser, settings,
     settingsReads: () => settingsReads,
-    connectOcr: () => connectPurpose('ocr', 'https://llmrouter.quukk.com/v1', 'fixture-account-key', 'PaddleOCR-VL-1.6'),
+    connectOcr: () => connectPurpose('ocr', 'https://llmrouter.quukk.com/v1', 'fixture-account-key', 'PaddleOCR-VL-1.8'),
     connectVision: (baseUrl = 'https://api.deepseek.com/v1', apiKey = 'fixture-vision-key') => connectPurpose('vision', baseUrl, apiKey, 'deepseek-flash'),
     connectEmbedding: () => connectPurpose('embedding', 'https://embed.fixture.example/v1', 'fixture-embedding-key', 'fixture-embedding'),
     kills: () => kills,

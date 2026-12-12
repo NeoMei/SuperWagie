@@ -388,7 +388,7 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
       const parser = await context.client.getTenantParserConfig();
       if (parser.paddleocr_vl_cloud_token || parser.paddleocr_vl_cloud_model || parser.paddleocr_vl_cloud_base_url) {
         models.push({
-          purpose: 'ocr', modelId: 'paddleocr_vl_cloud', model: parser.paddleocr_vl_cloud_model || 'PaddleOCR-VL-1.6',
+          purpose: 'ocr', modelId: 'paddleocr_vl_cloud', model: parser.paddleocr_vl_cloud_model || 'PaddleOCR-VL-1.8',
           baseUrl: publicBaseUrl(parser.paddleocr_vl_cloud_base_url || 'https://paddleocr.aistudio-app.com/api/v2/ocr/jobs'),
           hasKey: Boolean(parser.paddleocr_vl_cloud_token),
         });

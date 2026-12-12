@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const PRODUCT_OCR_MODEL = 'PaddleOCR-VL-1.6';
+export const PRODUCT_OCR_MODEL = 'PaddleOCR-VL-1.8';
 export const PRODUCT_OCR_MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const OCR_MAX_RESULT_BYTES = 16 * 1024 * 1024;
 export const productOcrCallId = /^swocr_[a-f0-9]{60}$/;
