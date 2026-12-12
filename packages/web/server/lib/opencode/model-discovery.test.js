@@ -22,6 +22,33 @@ describe('provider model discovery', () => {
     )).toEqual({ Accept: 'application/json', 'X-Tenant': 'one', Authorization: 'Bearer secret' });
   });
 
+  test('prefers name, then display_name or displayName, then the id', () => {
+    const namesOf = (...models) => Object.fromEntries(
+      modelDiscoveryInternals.normalizeProviderResponse({ data: models }).map((model) => [model.id, model.name]),
+    );
+    expect(namesOf(
+      { id: 'both', name: 'Name', display_name: 'Display name' },
+      { id: 'anthropic', display_name: 'Gemini 4 Hydrogen', type: 'model' },
+      { id: 'camel', displayName: 'Camel name' },
+      { id: 'blank', name: ' ', display_name: ' ' },
+      { id: 'number', display_name: 7 },
+      { id: 'blank-name', name: '  ', display_name: 'From display_name' },
+      { id: 'number-name', name: 42, display_name: 'Numeric name ignored' },
+      { id: 'both-display', display_name: 'Snake', displayName: 'Camel' },
+      { id: 'blank-snake', display_name: ' ', displayName: 'Camel fallback' },
+    )).toEqual({
+      both: 'Name',
+      anthropic: 'Gemini 4 Hydrogen',
+      camel: 'Camel name',
+      blank: 'blank',
+      number: 'number',
+      'blank-name': 'From display_name',
+      'number-name': 'Numeric name ignored',
+      'both-display': 'Snake',
+      'blank-snake': 'Camel fallback',
+    });
+  });
+
   test('discovers, deduplicates, and enriches an exact model match', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: [
       { id: 'gpt-test', name: 'Provider name', context_window: 64_000 },
