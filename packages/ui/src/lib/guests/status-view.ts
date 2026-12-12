@@ -26,15 +26,34 @@ const actionFailureSchema = z.object({ message: z.string().trim().min(1).max(300
 type GuestStatusContext = {
   /** The project the Work Status panel shows; absent without one. */
   directory: string | null;
+  /** The open session the Work Status panel shows; absent for drafts. */
+  sessionId: string | null;
   /** The app's language, so the service can format numbers and words for it. */
   locale: string;
 };
 
-const sourceRequest = (path: string, { directory, locale }: GuestStatusContext, extra: Pick<GuestRequest, 'method' | 'body'>): GuestRequest => ({
-  ...extra,
-  path,
-  query: directory ? { directory, locale } : { locale },
-});
+const encodeTrailingSpaceBeforeTrim = (query: string): string =>
+  query.replace(/\s+$/u, (tail) => tail.replace(/[^\t\n\r]/gu, encodeURIComponent));
+
+const withoutSessionParameter = (path: string): string => {
+  const queryStart = path.indexOf('?');
+  const fragmentStart = path.indexOf('#');
+  if (queryStart === -1 || (fragmentStart !== -1 && fragmentStart < queryStart)) return path;
+  const queryEnd = fragmentStart === -1 ? path.length : fragmentStart;
+  const fields = path.slice(queryStart + 1, queryEnd).split('&');
+  const kept = fields.filter((field) => !new URLSearchParams(`?${field.replace(/[\t\n\r]/g, '')}`).has('sessionId'));
+  if (kept.length === fields.length) return path;
+  const joined = kept.join('&');
+  const query = kept.length > 0 ? `?${queryEnd === path.length ? encodeTrailingSpaceBeforeTrim(joined) : joined}` : '';
+  return `${path.slice(0, queryStart)}${query}${path.slice(queryEnd)}`;
+};
+
+const sourceRequest = (path: string, { directory, sessionId, locale }: GuestStatusContext, extra: Pick<GuestRequest, 'method' | 'body'>): GuestRequest => {
+  const query: NonNullable<GuestRequest['query']> = { locale };
+  if (directory) query.directory = directory;
+  if (sessionId) query.sessionId = sessionId;
+  return { ...extra, path: sessionId ? path : withoutSessionParameter(path), query };
+};
 
 const isSuccess = (status: number): boolean => status >= 200 && status < 300;
 
@@ -95,6 +114,7 @@ export const createGuestStatusViewReader = (
     const controlsJson = JSON.stringify(parsed.controls ?? null);
     const controls = lastView && controlsJson === lastControlsJson ? lastView.controls : parsed.controls;
     const view: GuestStatusView = {
+      ...parsed,
       rows: parsed.rows.map((row) => {
         const json = JSON.stringify(row);
         const previous = lastRows.get(row.id);

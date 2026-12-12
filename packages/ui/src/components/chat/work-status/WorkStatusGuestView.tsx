@@ -89,33 +89,45 @@ const formatPoint = (value: number, unit: GuestStatusChartUnit | undefined): str
 // ----- Polling and actions -----
 
 type ViewState = { view: GuestStatusView | null; failure: GuestStatusViewFailure | null };
+type SummaryListener = (summary: GuestStatusView['summary']) => void;
 
 const EMPTY_STATE: ViewState = { view: null, failure: null };
 
 /**
  * Reads the section while it is mounted: the panel mounts it only while the
- * section is shown and expanded. The caller keys the body by guest and
- * directory, so a project change starts from an empty state.
+ * section is shown and expanded. The caller keys the section content by scope,
+ * so a project or session change starts from an empty state.
  */
-const useGuestStatusView = (guestId: string, path: string, interval: number, directory: string | null, locale: string) => {
+const useGuestStatusView = (
+  guestId: string,
+  path: string,
+  interval: number,
+  directory: string | null,
+  sessionId: string | null,
+  locale: string,
+  onSummary?: SummaryListener,
+) => {
   const [state, setState] = React.useState<ViewState>(EMPTY_STATE);
   const pollerRef = React.useRef<StatusViewPoller | null>(null);
   React.useEffect(() => {
     const poller = startStatusViewPolling({
-      read: createGuestStatusViewReader(guestId, path, { directory, locale }),
+      read: createGuestStatusViewReader(guestId, path, { directory, sessionId, locale }),
       interval,
-      onRead: (result) => setState((current) => {
-        // An unchanged answer keeps the same view object, so nothing redraws.
-        if (result.ok) return current.view === result.view && current.failure === null ? current : { view: result.view, failure: null };
-        return current.failure === result.failure ? current : { view: current.view, failure: result.failure };
-      }),
+      onRead: (result) => {
+        if (result.ok) onSummary?.(result.view.summary);
+        setState((current) => {
+          // An unchanged answer keeps the same view object, so nothing redraws.
+          if (result.ok) return current.view === result.view && current.failure === null ? current : { view: result.view, failure: null };
+          return current.failure === result.failure ? current : { view: current.view, failure: result.failure };
+        });
+      },
     });
     pollerRef.current = poller;
     return () => {
       poller.stop();
       pollerRef.current = null;
     };
-  }, [directory, guestId, interval, locale, path]);
+  }, [directory, guestId, interval, locale, onSummary, path, sessionId]);
   const refresh = React.useCallback(() => pollerRef.current?.refresh() ?? Promise.resolve(), []);
   return { ...state, refresh };
 };
@@ -425,10 +437,12 @@ export const GuestStatusViewBody: React.FC<{
   guestId: string;
   source: { path: string; interval: number };
   directory: string | null;
+  sessionId: string | null;
   onStatusControls: (binding: GuestStatusControlBinding | null) => void;
-}> = ({ guestId, source, directory, onStatusControls }) => {
+  onSummary?: SummaryListener;
+}> = ({ guestId, source, directory, sessionId, onStatusControls, onSummary }) => {
   const { t, locale } = useI18n();
-  const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, directory, locale);
+  const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, directory, sessionId, locale, onSummary);
   const [busy, setBusy] = React.useState<ReadonlySet<string>>(EMPTY_SET);
   const [chosen, setChosen] = React.useState<ReadonlyMap<string, string>>(EMPTY_CHOICES);
 
@@ -444,7 +458,7 @@ export const GuestStatusViewBody: React.FC<{
       next.delete(event.id);
       return next;
     });
-    void postGuestStatusAction(guestId, source.path, { directory, locale }, event).then(async (result) => {
+    void postGuestStatusAction(guestId, source.path, { directory, sessionId, locale }, event).then(async (result) => {
       setBusy((current) => {
         const next = new Set(current);
         next.delete(event.id);
@@ -461,7 +475,7 @@ export const GuestStatusViewBody: React.FC<{
       await refresh();
       forget();
     });
-  }, [directory, guestId, locale, refresh, source.path, t]);
+  }, [directory, guestId, locale, refresh, sessionId, source.path, t]);
 
   const openUrl = React.useCallback((url: string) => {
     void openGuestUrl(url, directory, true);

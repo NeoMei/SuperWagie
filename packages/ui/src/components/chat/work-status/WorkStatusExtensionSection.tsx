@@ -38,18 +38,30 @@ const rememberedHeights = new Map<string, number>();
  * what the guest last asked for through `setHeight`, clamped by the SDK range
  * and remembered for the session; taller content scrolls inside the frame.
  */
-export const WorkStatusExtensionSection: React.FC<{
+type SectionProps = {
   guest: InstalledGuest;
   directory: string | null;
-}> = ({ guest, directory }) => {
-  const { t } = useI18n();
+  sessionId: string | null;
+};
+
+export const WorkStatusExtensionSection: React.FC<SectionProps> = (props) => {
+  const { guest, directory, sessionId } = props;
   const sectionId = extensionSectionId(guest.id);
-  const expanded = useUIStore(React.useCallback(
-    (state) => state.workStatusExpandedSections[sectionId] ?? (guest.statusDefaultExpanded ?? true),
-    [guest.statusDefaultExpanded, sectionId],
-  ));
   const visible = !guest.statusRequiresProject || Boolean(directory);
   useReportWorkStatusPresence(sectionId, visible);
+  if (!visible) return null;
+
+  const sourceKey = guest.statusSource
+    ? JSON.stringify([guest.id, guest.storageId, guest.version, guest.statusSource.path, directory, sessionId])
+    : undefined;
+  return <ExtensionSectionContent key={sourceKey} {...props} sectionId={sectionId} />;
+};
+
+const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = ({ guest, directory, sessionId, sectionId }) => {
+  const { t } = useI18n();
+  const defaultExpanded = guest.statusDefaultExpanded ?? true;
+  const storedExpanded = useUIStore(React.useCallback((state) => state.workStatusExpandedSections[sectionId], [sectionId]));
+  const expanded = storedExpanded ?? defaultExpanded;
   const heightKey = `${guest.id}@${guest.version ?? ''}`;
   const [height, setHeight] = React.useState(() => (
     rememberedHeights.get(heightKey) ?? clampStatusSectionHeight(guest.statusHeight ?? GUEST_STATUS_SECTION_HEIGHT_DEFAULT)
@@ -61,16 +73,19 @@ export const WorkStatusExtensionSection: React.FC<{
   }, [heightKey]);
   const iconSrc = guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset);
   const [statusControls, setStatusControls] = React.useState<GuestStatusControlBinding | null>(null);
+  const [summary, setSummary] = React.useState<string>();
+  const rememberSummary = React.useCallback((text: string | undefined) => {
+    if (useUIStore.getState().workStatusExpandedSections[sectionId] ?? defaultExpanded) setSummary(text);
+  }, [defaultExpanded, sectionId]);
   const actionLayout = statusControls && statusControls.controls.length >= 3 ? 'below' : 'inline';
-
-  if (!visible) return null;
 
   return (
     <WorkStatusCollapsibleSection
       id={sectionId}
       title={guest.statusTitle ?? guest.name}
       iconNode={<GuestIcon icon={resolveGuestIconName(guest.icon)} iconSrc={iconSrc} className="size-3.5 shrink-0 text-muted-foreground" />}
-      defaultExpanded={guest.statusDefaultExpanded ?? true}
+      defaultExpanded={defaultExpanded}
+      summary={expanded ? undefined : summary}
       actionLayout={actionLayout}
       action={expanded && statusControls ? (
         <StatusHeaderControls
@@ -82,16 +97,16 @@ export const WorkStatusExtensionSection: React.FC<{
     >
       {guest.statusSource ? (
         // Drawn by the app from the service's answers: no frame, and the
-        // section is as tall as its rows. Keyed so a project change starts
-        // from an empty view instead of showing the last project's.
+        // section is as tall as its rows.
         <div data-guest-status-body={guest.id}>
           <ErrorBoundary fallback={<div className="px-1 text-xs text-muted-foreground">{t('contextPanel.plugin.loadFailed')}</div>}>
             <GuestStatusViewBody
-              key={`${guest.id}:${directory ?? ''}`}
               guestId={guest.id}
               source={guest.statusSource}
               directory={directory}
+              sessionId={sessionId}
               onStatusControls={setStatusControls}
+              onSummary={rememberSummary}
             />
           </ErrorBoundary>
         </div>
