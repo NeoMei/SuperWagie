@@ -1,7 +1,13 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.179 · 12 December 2026</p>
+    <p class="lead">Current stable release 2.7.180 · 12 December 2026</p>
+    <h2>2.7.180 · Optional affiliate referral code binding &amp; upfront validation on new-user registration</h2>
+    <ul>
+      <li>Adds an optional referral code field strictly on the new-account registration screen (hidden during sign-in, with one-time permanent binding for brand-new accounts only) and automatically captures URL <code>?ref=</code> referral parameters on web startup.</li>
+      <li>Forwards normalized referral codes through verification-code and password registration flows to UniHub, surfacing clear <code>zh-CN</code> and <code>en</code> validation guidance before account creation when an invalid or inactive code is entered.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.180">View the full 2.7.180 release information</a></p>
     <h2>2.7.179 · Native responsive AgentWiki web panel, compact 40px header quick actions &amp; seamless UniHub account handoff</h2>
     <ul>
       <li>Replaces the custom hand-written document viewer and partial Markdown renderer in the right-side AgentWiki panel with the native responsive AgentWiki web interface. Narrow panel widths automatically use AgentWiki's mobile-adapted layout with slide-over directory navigation, full Markdown tables and rich editing, expanding seamlessly to the desktop split layout when widened.</li>
