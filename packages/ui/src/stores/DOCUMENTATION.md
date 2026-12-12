@@ -856,6 +856,10 @@ Important properties:
 
 `useWalkthroughStore.ts` keys entries, model and language choices, active requests, and progress pollers by runtime plus the full walkthrough target. Working-tree and branch targets need only their Git source. A pull-request target also carries the immutable `SourceControlReadContext` that discovered it, so equal PR numbers under different accounts, repositories, bindings, or provider instances cannot share client state. The client sends that context on every PR walkthrough operation and rejects successful read or generation responses unless they echo the exact authority tuple. Runtime reset aborts active requests, stops pollers, and clears pending entry-point targets before the new endpoint can reuse them.
 
+#### Linked pull request summary ownership
+
+`getLinkedChangeRequestVisualSummary` in `linkedChangeRequestSummary.ts` keeps its summaries in a `WeakMap` keyed by the tracked record's live state, one per summary signature, so a summary lives as long as the state it was derived from. `useTrackedItemsStore` keeps that state object until an answer with different content arrives; an answer that only advances `fetchedAt` updates the record around the same state. The shared summary cache behind branch and entry summaries holds 300 keys and drops the oldest when full, while windows can read any number of linked pull requests without evicting mounted row summaries.
+
 ## Ownership Rules
 
 These rules are important. Breaking them tends to reintroduce idle CPU churn, stale UI, or rerender fanout.
