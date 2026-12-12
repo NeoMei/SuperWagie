@@ -281,7 +281,7 @@ async function requestWebHandoff(origin: string, returnTo = '/dashboard'): Promi
 }
 
 export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ directory = null, visible = true }) => {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const zh = locale !== 'en';
   const effectiveDirectory = directory ?? '';
   const [chromium] = React.useState(isChromiumHost);
@@ -818,7 +818,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
         <div className="flex min-w-0 flex-1 items-center gap-1 pe-1">
           <div className="flex min-w-0 items-center gap-1.5 ps-1.5 pe-1">
             <TianshuMark />
-            <span className="truncate typography-ui-label text-foreground">AgentWiki</span>
+            <span className="truncate typography-ui-label text-foreground">{t('builtins.agentwiki.name')}</span>
           </div>
           {chromium ? (
             <Button
@@ -1156,7 +1156,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
           <iframe
             key={`${iframeSrc}|${iframeReloadNonce}`}
             src={iframeSrc}
-            title="AgentWiki"
+            title={t('builtins.agentwiki.name')}
             className="h-full w-full border-none bg-white"
             sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
           />

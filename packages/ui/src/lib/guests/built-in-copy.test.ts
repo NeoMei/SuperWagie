@@ -37,4 +37,10 @@ describe('app-owned extension navigation', () => {
     const creation: InstalledGuest = { ...workbench, id: 'openchamber-builtin-creation', name: '创作', pageTitle: '创作' };
     expect(localizeBuiltInGuest(creation, translate(en))).toMatchObject({ id: creation.id, name: 'Create', pageTitle: 'Create' });
   });
+
+  test('the Tianshu workbench panel is localized as 天枢工作台 in Chinese and AgentWiki in English', () => {
+    const agentwiki: InstalledGuest = { ...workbench, id: 'openchamber-builtin-agentwiki', name: '天枢工作台', pageTitle: '天枢工作台' };
+    expect(localizeBuiltInGuest(agentwiki, translate(zh))).toMatchObject({ id: agentwiki.id, name: '天枢工作台', pageTitle: '天枢工作台' });
+    expect(localizeBuiltInGuest(agentwiki, translate(en))).toMatchObject({ id: agentwiki.id, name: 'AgentWiki', pageTitle: 'AgentWiki Workbench' });
+  });
 });

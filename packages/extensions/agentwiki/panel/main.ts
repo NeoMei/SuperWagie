@@ -27,14 +27,14 @@ document.head.append(style);
 
 const render = (): void => {
   const title = document.createElement('h1');
-  title.textContent = lang === 'en' ? 'AgentWiki' : 'AgentWiki 知识库';
+  title.textContent = lang === 'en' ? 'AgentWiki' : '天枢工作台';
   const desc = document.createElement('p');
   desc.textContent = lang === 'en'
     ? 'Open the native responsive AgentWiki web workspace.'
-    : '打开原生移动端适配的 AgentWiki 知识库界面。';
+    : '打开原生移动端适配的天枢工作台界面。';
   const button = document.createElement('button');
   button.type = 'button';
-  button.textContent = lang === 'en' ? 'Open AgentWiki' : '打开 AgentWiki';
+  button.textContent = lang === 'en' ? 'Open AgentWiki' : '打开天枢工作台';
   button.addEventListener('click', () => {
     void host.openUrl(WEB_URL).catch(() => {});
   });
