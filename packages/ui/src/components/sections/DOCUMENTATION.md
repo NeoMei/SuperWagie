@@ -900,3 +900,7 @@ reservations as non-replaceable conflicts even if the corresponding renderer
 binding was unassigned. Save rechecks the current override snapshot and conflict
 owner before mutating settings. English and Simplified Chinese explain these
 constraints; shortcut hints elsewhere resolve the same effective overrides.
+
+## Git identity editor open snapshot
+
+`git-identities/GitIdentityEditorDialog.tsx` stays mounted between opens. It reads the stored profile each time it opens and works on that copy until it closes, so reopening after Save shows the newly saved values while a background store update during an open edit leaves the user's edits and stored account intact.
