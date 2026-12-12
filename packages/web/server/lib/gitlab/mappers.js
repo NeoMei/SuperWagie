@@ -201,6 +201,14 @@ const SUCCESS = new Set(['success', 'skipped']);
 const FAILURE = new Set(['failed', 'canceled']);
 const PENDING = new Set(['created', 'waiting_for_resource', 'preparing', 'pending', 'running', 'manual', 'scheduled']);
 
+const runStatus = (status) => {
+  if (status === 'manual') return 'manual';
+  if (status === 'running') return 'in_progress';
+  if (PENDING.has(status)) return 'queued';
+  if (SUCCESS.has(status) || FAILURE.has(status)) return 'completed';
+  return undefined;
+};
+
 export function mapGitLabCI(pipeline, jobs, identity) {
   if (!isPlainObject(pipeline) || integer(pipeline.id) === null) return null;
   const list = Array.isArray(jobs) ? jobs.filter(isPlainObject) : [];
@@ -226,7 +234,7 @@ export function mapGitLabCI(pipeline, jobs, identity) {
       ...identity,
       id: String(job.id ?? `${pipeline.id}:${job.name ?? 'job'}`),
       name: text(job.name) || 'CI job',
-      status: text(job.status) || undefined,
+      status: runStatus(text(job.status)),
       conclusion: SUCCESS.has(job.status) ? 'success' : FAILURE.has(job.status) ? 'failure' : null,
     };
     if (text(job.web_url)) run.detailsUrl = job.web_url;
