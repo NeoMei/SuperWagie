@@ -1,3 +1,4 @@
+import { isCommandNotFoundError } from '@opencode/client';
 import { asNonEmptyString } from '../shared/guards.js';
 import express from 'express';
 import {
@@ -828,17 +829,6 @@ export const createOpenChamberSessionService = (dependencies) => {
       throw new OpenChamberControlError('Choose a model that can run in background sessions. Managed models require an authenticated chat prompt.', 403);
     }
     const parsedCommand = leadDispatch ? null : parseScheduledCommandPrompt(prompt);
-    let resolvedCommand = null;
-    if (parsedCommand) {
-      try {
-        const response = await client.command.list();
-        const commands = asList(response?.data);
-        if (commands.some((candidate) => candidate?.name === parsedCommand.command)) {
-          resolvedCommand = parsedCommand;
-        }
-      } catch {
-      }
-    }
     if (goalInput.enabled) {
       // v2 no longer publishes a command's template, so a slash command's goal
       // objective is the prompt the user typed rather than the expanded body.
@@ -884,18 +874,21 @@ export const createOpenChamberSessionService = (dependencies) => {
       }
     }
 
-    if (resolvedCommand) {
+    let dispatchedAsCommand = false;
+    if (parsedCommand) {
       try {
         await client.session.command({
           sessionID,
           // OpenCode 2.0.8 renamed the command body field `command` to `name`.
-          name: resolvedCommand.command,
-          text: resolvedCommand.arguments || '',
+          name: parsedCommand.command,
+          text: parsedCommand.arguments || '',
         });
+        dispatchedAsCommand = true;
       } catch (error) {
-        throw markGoalPartial(error);
+        if (!isCommandNotFoundError(error)) throw markGoalPartial(error);
       }
-    } else {
+    }
+    if (!dispatchedAsCommand) {
       let landedMessageID = null;
       try {
         const promptInput = { sessionID, text: expandedPrompt };
@@ -930,7 +923,7 @@ export const createOpenChamberSessionService = (dependencies) => {
       }
     }
 
-    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand: Boolean(resolvedCommand) };
+    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand };
   };
 
   const broadcastMetadata = (sessionID, metadata) => {

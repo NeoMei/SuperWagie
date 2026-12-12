@@ -343,3 +343,9 @@ Its connection ownership and browser capability flag stay unchanged. Delivery
 and duplicate handling are documented in `../notifications/DOCUMENTATION.md`.
 
 The control service resolves model validation through resolveExecutionDirectory. A target session uses validateTarget and its real directory; a task without a target uses its project or Chats root. This adds no validation to other entry paths.
+
+## Slash-command dispatch on cold projects
+
+### Why parsed slash commands skip the command catalog pre-check
+
+The runtime sends a parsed slash command through `session.command` directly without reading `/api/command` first. On a cold project `/api/command` returns a non-blocking snapshot that can be empty while plugins are still loading, whereas `session.command` awaits plugin activation on the server before resolving the command. If `session.command` rejects with `CommandNotFoundError`, the runtime writes a synthetic fallback note (`resume: false`) and sends the expanded task prompt as plain text; any other command failure fails the run instead of sending the raw command string as a prompt.
