@@ -2,7 +2,7 @@
   "name": "@openchamber/builtin-agentwiki",
   "version": "1.0.0",
   "private": true,
-  "description": "AgentWiki 知识库：一键接入 MCP 网关、浏览检索页面、提案编辑与项目同步。",
+  "description": "天枢工作台：一键接入 MCP 网关、浏览检索页面、提案编辑与项目同步。",
   "openchamber": {
     "apiVersion": 1,
     "engines": {
@@ -12,7 +12,7 @@
       "capabilities": ["prompt", "sessions"],
       "panel": {
         "id": "openchamber-builtin-agentwiki",
-        "name": "AgentWiki",
+        "name": "天枢工作台",
         "icon": "panel/icon.svg",
         "entry": "panel/index.html"
       },

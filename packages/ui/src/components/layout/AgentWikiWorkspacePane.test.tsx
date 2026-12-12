@@ -153,6 +153,9 @@ test('renders native AgentWiki webview with UniHub handoff URL and portals contr
     // Header controls are portalled into the ContextPanel header slot, leaving zero duplicate chrome in container
     expect(headerSlot.querySelector('[data-context-panel-toolbar]')).not.toBeNull();
     expect(container.querySelector('[data-context-panel-toolbar]')).toBeNull();
+    expect(['天枢工作台', 'AgentWiki']).toContain(
+      headerSlot.querySelector('.typography-ui-label')?.textContent?.trim(),
+    );
 
     // Attach current page to chat via executeJavaScript snapshot
     const loadedUrls: string[] = [];

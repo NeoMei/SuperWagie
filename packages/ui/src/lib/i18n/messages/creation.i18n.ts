@@ -44,7 +44,8 @@ export const creationI18n = {
     "builtins.creation.name": "Create",
     "builtins.xuangene.name": "Xuangene",
     "builtins.xuangene.page": "Xuangene Workbench",
-    "builtins.agentwiki.name": "AgentWiki"
+    "builtins.agentwiki.name": "AgentWiki",
+    "builtins.agentwiki.page": "AgentWiki Workbench"
   },
   "zh-CN": {
     "creation.workLabel": "作品",
@@ -90,6 +91,7 @@ export const creationI18n = {
     "builtins.creation.name": "创作",
     "builtins.xuangene.name": "璇玑工作台",
     "builtins.xuangene.page": "璇玑工作台",
-    "builtins.agentwiki.name": "AgentWiki 知识库"
+    "builtins.agentwiki.name": "天枢工作台",
+    "builtins.agentwiki.page": "天枢工作台"
   }
 } as const;
