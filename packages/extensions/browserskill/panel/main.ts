@@ -38,6 +38,8 @@ button{font:inherit;color:inherit}
 .st{font-size:14px;font-weight:600;letter-spacing:-.01em}
 .sec-title{font-size:12px;font-weight:600}
 .step-title{font-size:12px;font-weight:600}
+summary{cursor:pointer;font-size:12px}
+details[open] summary{margin-block-end:6px}
 .meta{font-size:11.5px;color:var(--oc-muted)}
 .warn{font-size:11.5px;color:var(--oc-warning-text)}
 .error{font-size:11.5px;color:var(--oc-error-text)}
@@ -78,7 +80,11 @@ const escapeHtml = (value: string): string => value
   .replaceAll('"', '&quot;')
   .replaceAll("'", '&#39;');
 
+const needsAttention = (view: BskStatusView): boolean =>
+  view.readiness === 'ready' && view.browsers.some((browser) => browser.state !== 'connected');
+
 const dotTone = (view: BskStatusView): string => {
+  if (needsAttention(view)) return 'warn';
   if (view.readiness === 'ready') return 'ok';
   if (view.readiness === 'extension_needed') return 'warn';
   if (view.readiness === 'enterprise_blocked') return 'off';
@@ -86,6 +92,7 @@ const dotTone = (view: BskStatusView): string => {
 };
 
 const stateLabel = (view: BskStatusView): string => {
+  if (needsAttention(view)) return t('browserAttention');
   if (view.readiness === 'ready') return t('stateReady');
   if (view.readiness === 'extension_needed') return t('stateExtensionNeeded');
   if (view.readiness === 'daemon_stopped') return t('stateStopped');
@@ -98,6 +105,15 @@ const sourceLabel = (source: BskStatusView['binarySource']): string => {
   if (source === 'local') return t('sourceLocal');
   if (source === 'path') return t('sourcePath');
   return t('sourceMissing');
+};
+
+const applyStatus = (view: BskStatusView): void => {
+  if (doctorView && (statusView?.readiness !== view.readiness
+    || statusView.daemonPid !== view.daemonPid
+    || JSON.stringify(statusView.browsers) !== JSON.stringify(view.browsers))) {
+    doctorView = null;
+  }
+  statusView = view;
 };
 
 let pendingRead: symbol | null = null;
@@ -113,7 +129,7 @@ const loadStatus = async (): Promise<void> => {
     } else {
       const parsed = normalizeBskStatus(res.body);
       if (parsed) {
-        statusView = parsed;
+        applyStatus(parsed);
         lastError = null;
       } else {
         lastError = t('invalidStatus');
@@ -157,14 +173,14 @@ const postBskStatusUpdate = async (path: string, payload?: BskActionPayload): Pr
   }
   const direct = normalizeBskStatus(res.body);
   if (direct) {
-    statusView = direct;
+    applyStatus(direct);
     return;
   }
   const wrapper = jsonRow(parseJson(res.body) ?? undefined);
   if (wrapper?.runtime) {
     const nested = normalizeBskStatus(JSON.stringify(wrapper.runtime));
     if (nested) {
-      statusView = nested;
+      applyStatus(nested);
       return;
     }
   }
@@ -178,6 +194,7 @@ function render(): void {
   }
 
   const view = statusView;
+  const tone = dotTone(view);
   const disabled = Boolean(busyAction) || view.enterpriseBlocked;
   const facts: string[] = [];
   if (view.binaryVersion) facts.push(`bsk v${view.binaryVersion}`);
@@ -191,16 +208,29 @@ function render(): void {
       ? (view.mcpEnabled ? t('mcpEnabled') : t('mcpDisabled'))
       : t('mcpUnregistered');
 
-  const browsersHtml = view.browsers.length > 0
-    ? view.browsers.map((browser) => `
-      <div class="item-box">
-        <div class="row between">
-          <b>${escapeHtml(browser.label)}</b>
-          <span class="badge ok">${escapeHtml(browser.detail)}</span>
-        </div>
+  const showInstallLinks = root?.querySelector('details[open]');
+  const browsersHtml = view.browsers.map((browser) => {
+    const { extensionVersion } = browser;
+    const details = [
+      browser.browserVersion,
+      extensionVersion && t('extensionVersion').replace('{version}', () => extensionVersion),
+      browser.verified && t('verified'),
+    ].filter(Boolean).join(' · ');
+    return `
+      <div class="row between wrap">
+        <div><b dir="auto">${escapeHtml(browser.label)}</b> <span class="meta">${escapeHtml(details)}</span></div>
+        <span class="badge ${browser.state === 'connected' ? 'ok' : 'warn'}">${escapeHtml(t(browser.state))}</span>
       </div>
-    `).join('')
-    : `<div class="warn">${escapeHtml(t('browsersNone'))}</div>`;
+    `;
+  }).join('');
+  const installLinks = `
+    <div class="meta">${escapeHtml(t('extensionHint'))}</div>
+    <div class="acts">
+      <button class="btn ${view.browsers.length ? '' : 'pri'}" data-act="open-chrome">${escapeHtml(t('btnChromeStore'))}</button>
+      <button class="btn" data-act="open-edge">${escapeHtml(t('btnEdgeStore'))}</button>
+      <button class="btn" data-act="open-firefox">${escapeHtml(t('btnFirefoxDocs'))}</button>
+    </div>
+  `;
 
   const sessionsCard = view.sessions.length > 0
     ? `
@@ -224,19 +254,31 @@ function render(): void {
     `
     : '';
 
+  const skipped = doctorView?.checks.filter((check) => check.status === 'na').length ?? 0;
+  const doctorSummary = doctorView?.ok
+    ? skipped
+      ? t('doctorSummary').replace('{passed}', String(doctorView.checks.length - skipped)).replace('{skipped}', String(skipped))
+      : t('doctorPass')
+    : t('doctorAttention');
   const doctorHtml = doctorView
     ? (doctorView.checks.length > 0
-      ? doctorView.checks.map((check) => `
-        <div class="item-box">
-          <div class="row between">
-            <b>${escapeHtml(check.name)}</b>
-            <span class="badge ${check.ok ? 'ok' : 'warn'}">${check.ok ? 'OK' : 'WARN'}</span>
+      ? doctorView.checks.map((check) => {
+        const skill = check.name === 'agent skill matches bundled CLI';
+        const detail = skill && check.status === 'na' && check.detail === 'no agent skill installed'
+          ? t('skillSkipped') : check.detail;
+        const badge = check.status === 'na' ? t('doctorSkipped') : check.status === 'ok' ? t('doctorPassed') : t('doctorAttention');
+        return `
+          <div class="item-box">
+            <div class="row between">
+              <b>${escapeHtml(skill ? t('skillCheck') : check.name)}</b>
+              <span class="badge ${check.status === 'na' ? '' : check.status}">${escapeHtml(badge)}</span>
+            </div>
+            ${detail ? `<div class="meta">${escapeHtml(detail)}</div>` : ''}
+            ${check.status === 'warn' && check.hint ? `<div class="warn">${escapeHtml(check.hint)}</div>` : ''}
           </div>
-          ${check.detail ? `<div class="meta">${escapeHtml(check.detail)}</div>` : ''}
-          ${!check.ok && check.hint ? `<div class="warn">${escapeHtml(check.hint)}</div>` : ''}
-        </div>
-      `).join('')
-      : `<div class="code">${escapeHtml(doctorView.rawOutput ?? '')}</div>`)
+        `;
+      }).join('')
+      : `<div class="code">${escapeHtml(doctorView.rawOutput || t('invalidStatus'))}</div>`)
     : `<div class="meta">${escapeHtml(t('doctorEmpty'))}</div>`;
 
   panel.update(`
@@ -244,10 +286,10 @@ function render(): void {
       <div class="card">
         <div class="row between">
           <div class="row">
-            <span class="dot ${dotTone(view)}"></span>
+            <span class="dot ${tone}"></span>
             <span class="st">${escapeHtml(t('title'))}</span>
           </div>
-          <span class="badge ${view.readiness === 'ready' ? 'ok' : view.readiness === 'extension_needed' ? 'warn' : ''}">${escapeHtml(stateLabel(view))}</span>
+          <span class="badge ${tone === 'ok' || tone === 'warn' ? tone : ''}">${escapeHtml(stateLabel(view))}</span>
         </div>
         <div class="meta">${escapeHtml(t('subtitle'))}</div>
         <div class="meta">${escapeHtml(facts.join(' · '))}</div>
@@ -281,15 +323,15 @@ function render(): void {
         <div class="divider"></div>
         <div class="row between wrap">
           <span class="step-title">${escapeHtml(t('stepExtension'))}</span>
-          <span class="badge ${view.browsers.length > 0 ? 'ok' : 'warn'}">${escapeHtml(`${t('browsersConnected')}: ${view.browsers.length}`)}</span>
+          <span class="badge ${view.browsers.length && !needsAttention(view) ? 'ok' : 'warn'}">${escapeHtml(`${t(needsAttention(view) ? 'browsersDetected' : 'browsersConnected')}: ${view.browsers.length}`)}</span>
         </div>
-        <div class="meta">${escapeHtml(t('extensionHint'))}</div>
-        <div class="acts">
-          <button class="btn pri" data-act="open-chrome">${escapeHtml(t('btnChromeStore'))}</button>
-          <button class="btn" data-act="open-edge">${escapeHtml(t('btnEdgeStore'))}</button>
-          <button class="btn" data-act="open-firefox">${escapeHtml(t('btnFirefoxDocs'))}</button>
-        </div>
-        ${browsersHtml}
+        ${view.browsers.length
+          ? `${browsersHtml}
+            <details ${showInstallLinks ? 'open' : ''}>
+              <summary data-act="install-links">${escapeHtml(t('otherBrowsers'))}</summary>
+              ${installLinks}
+            </details>`
+          : `<div class="warn">${escapeHtml(t('browsersNone'))}</div>${installLinks}`}
 
         <div class="divider"></div>
         <div class="row between wrap">
@@ -327,10 +369,10 @@ function render(): void {
       ${sessionsCard}
 
       <div class="card">
-        <div class="row between">
+        <div class="row between wrap">
           <span class="sec-title">${escapeHtml(t('doctorHeading'))}</span>
-          <div class="row">
-            ${doctorView ? `<span class="badge ${doctorView.ok ? 'ok' : 'warn'}">${escapeHtml(doctorView.ok ? t('doctorPass') : t('doctorAttention'))}</span>` : ''}
+          <div class="row wrap">
+            ${doctorView ? `<span class="badge ${doctorView.ok ? (skipped ? '' : 'ok') : 'warn'}">${escapeHtml(doctorSummary)}</span>` : ''}
             <button class="btn" data-act="doctor" ${disabled || !view.binaryFound ? 'disabled' : ''}>${escapeHtml(t('btnDoctor'))}</button>
           </div>
         </div>
@@ -388,12 +430,16 @@ root.addEventListener('click', (event) => {
   } else if (act === 'sync-mcp') {
     void runAction('sync-mcp', () => postBskStatusUpdate('/api/browserskill/mcp-sync', { enabled: true }));
   } else if (act === 'doctor') {
+    doctorView = null;
     void runAction('doctor', async () => {
       const res = await host.request({ method: 'POST', path: '/api/browserskill/doctor' });
       if (res.status >= 400) {
         throw new Error(extractErrorMessage(res.body) ?? `HTTP ${res.status}`);
       }
-      doctorView = normalizeBskDoctor(res.body);
+      const report = normalizeBskDoctor(res.body);
+      if (!report) throw new Error(t('invalidStatus'));
+      await loadStatus();
+      doctorView = report;
     });
   } else if (act === 'try-prompt') {
     void host.compose({ text: t('tryPromptText') })

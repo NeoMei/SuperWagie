@@ -70,6 +70,32 @@ async function checkFrame(name) {
   respond(stale, snapshot);
   await until(() => frame.contentWindow.replies === 6, 'late poll');
   if (find('[data-act=toggle-mcp]').checked) throw new Error('Late poll overwrote toggle');
+  if (name === 'browserskill') {
+    const browser = { label: '', browser_name: 'chrome', browser_version: '158.0.0.0', extension_version: '0.6.0' };
+    const connected = { ...snapshot, readiness: 'ready', browsers: [browser] };
+    respond(await poll(), connected);
+    await until(() => find('summary'), 'collapsed install links');
+    const text = () => find('.panel').innerText;
+    if (!text().includes('Chrome') || !text().includes('Extension v0.6.0') || text().includes('Chrome Web Store')) {
+      throw new Error('Connected browser still looks uninstalled');
+    }
+    find('summary').click();
+    find('[data-act=doctor]').click();
+    await until(() => requests.length === 1, 'doctor');
+    respond(requests.shift(), { ok: true, checks: [
+      { name: 'extension connected', status: 'ok', ok: true },
+      { name: 'agent skill matches bundled CLI', status: 'na', ok: true, detail: 'no agent skill installed' },
+    ] });
+    await until(() => requests.length === 1, 'post-diagnostic status');
+    respond(requests.shift(), connected);
+    await until(() => text().includes('1 passed · 1 N/A'), 'diagnostic counts');
+    if (!find('details').open || text().includes('All checks passed')) throw new Error('Lost disclosure or counted skipped check');
+    respond(await poll(), { ...connected, browsers: [{ ...browser, unresponsive: true }] });
+    await until(() => text().includes('Not responding'), 'unresponsive profile');
+    if (text().includes('Browser connected') || text().includes('1 passed')) throw new Error('Stale success after lost connection');
+    respond(await poll(), { ...snapshot, readiness: 'extension_needed', browsers: [] });
+    await until(() => !find('details') && text().includes('Chrome Web Store'), 'install actions after disconnect');
+  }
   window.removeEventListener('message', receive);
   frame.remove();
   return top;
@@ -82,7 +108,7 @@ for (const name of ['cua', 'browserskill']) {
   pages.set('/' + name + '.js', await readFile(join(dir, 'main.js')));
 }
 const server = createServer((req, res) => {
-  res.setHeader('Content-Type', req.url.endsWith('.js') ? 'text/javascript' : 'text/html');
+  res.setHeader('Content-Type', req.url.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8');
   res.end(pages.get(req.url));
 });
 server.listen(0, '127.0.0.1');

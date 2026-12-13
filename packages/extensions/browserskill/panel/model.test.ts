@@ -23,8 +23,44 @@ describe('browserskill panel model and localization', () => {
     expect(view?.readiness).toBe('ready');
     expect(view?.pairedDevices).toBe(1);
     expect(view?.browsers).toHaveLength(1);
-    expect(view?.browsers[0]?.detail).toContain('Verified');
+    expect(view?.browsers[0]).toMatchObject({ label: 'Google Chrome', browserVersion: '136.0', verified: true });
     expect(view?.sessions).toHaveLength(1);
+  });
+
+  test('uses real browser names for blank profile labels and keeps both versions separate', () => {
+    const view = normalizeBskStatus(JSON.stringify({
+      readiness: 'ready',
+      daemon: { localAuth: { pairedDevices: 0 } },
+      browsers: [
+        { browser_id: 'first', label: '', browser_name: 'chrome', browser_version: '158.0.0.0', extension_version: '0.6.0' },
+        { label: '  ', browser_name: 'edge', browser_version: '', version: '150', version_skew: true },
+        { label: ' Work ', browser_name: 'chrome', unresponsive: true },
+        { label: '', browser_name: ' ', name: 'Brave' },
+        { browser_id: 'fallback' },
+      ],
+    }));
+    expect(view?.pairedDevices).toBe(0);
+    expect(view?.browsers.map((browser) => browser.label)).toEqual(['Chrome', 'Edge', 'Work', 'Brave', 'fallback']);
+    expect(view?.browsers[0]).toMatchObject({ browserVersion: '158.0.0.0', extensionVersion: '0.6.0', state: 'connected' });
+    expect(view?.browsers[1]).toMatchObject({ browserVersion: '150', extensionVersion: null, state: 'versionSkew' });
+    expect(view?.browsers[2]?.state).toBe('unresponsive');
+  });
+
+  test('distinguishes non-applicable checks from passes and keeps warnings visible', () => {
+    const checks = [
+      { name: 'extension connected', ok: true, status: 'ok' },
+      { name: 'agent skill matches bundled CLI', ok: true, status: 'na', detail: 'no agent skill installed' },
+      { name: 'legacy', ok: true },
+    ];
+    const view = normalizeBskDoctor(JSON.stringify({ ok: true, checks }));
+    expect(view?.checks.map((check) => check.status)).toEqual(['ok', 'na', 'ok']);
+    expect(view?.ok).toBe(true);
+    for (const check of [{ ok: true, status: 'warn' }, { ok: false }, { ok: false, status: 'ok' }]) {
+      const warning = normalizeBskDoctor(JSON.stringify({ ok: true, checks: [...checks, { name: 'protocol', ...check }] }));
+      expect(warning?.ok).toBe(false);
+      expect(warning?.checks.at(-1)?.status).toBe('warn');
+    }
+    expect(normalizeBskDoctor('{"ok":true,"checks":[]}')?.ok).toBe(false);
   });
 
   test('normalizes doctor checks, pairing links, and bilingual copy', () => {
