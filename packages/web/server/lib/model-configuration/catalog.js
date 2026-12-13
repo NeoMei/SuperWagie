@@ -8,7 +8,7 @@ export const PROTOCOLS = [
   'openai-compatible', 'aliyun', 'volcengine', 'gemini', 'anthropic', 'paddleocr',
   'mistral-ocr', 'azure-document', 'cohere', 'voyage', 'elevenlabs', 'deepgram', 'minimax', 'jev', 'managed-media',
 ];
-const agentSkills = ['superppt', 'ai-image-to-ppt', 'image-to-editable-pptx', 'managed-image-edit', 'supervideo', 'superwriter', 'WPSComposer', 'superweb', 'obsidian-excalidraw', 'grilling', 'grill-me', 'grill-with-docs', 'to-spec', 'domain-modeling'];
+const agentSkills = ['superppt', 'ai-image-to-ppt', 'image-to-editable-pptx', 'managed-image-edit', 'supervideo', 'superwriter', 'WPSComposer', 'superweb', 'obsidian-excalidraw', 'grilling', 'grill-me', 'grill-with-docs', 'to-spec', 'domain-modeling', 'cua-driver', 'browser-skill'];
 export const MODEL_PROBE_PROTOCOLS = {
   ocr: ['openai-compatible'],
   embedding: ['openai-compatible', 'aliyun'], vision: ['openai-compatible', 'aliyun'],
