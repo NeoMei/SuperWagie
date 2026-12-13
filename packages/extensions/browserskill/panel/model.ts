@@ -10,7 +10,10 @@ export type BskReadiness =
 export type BskBrowserRow = {
   id: string;
   label: string;
-  detail: string;
+  browserVersion: string | null;
+  extensionVersion: string | null;
+  verified: boolean;
+  state: 'connected' | 'unresponsive' | 'versionSkew';
 };
 
 export type BskSessionRow = {
@@ -43,7 +46,7 @@ export type BskStatusView = {
 
 export type BskDoctorCheck = {
   name: string;
-  ok: boolean;
+  status: 'ok' | 'na' | 'warn';
   detail: string | null;
   hint: string | null;
 };
@@ -89,17 +92,18 @@ export const normalizeBskStatus = (rawBody: string): BskStatusView | null => {
   for (const item of jsonArray(root.browsers) ?? []) {
     const row = jsonRow(item);
     if (!row) continue;
-    const id = jsonText(row.id) ?? jsonText(row.browser_id) ?? `browser-${browsers.length + 1}`;
-    const name = jsonText(row.label) ?? jsonText(row.browser_name) ?? jsonText(row.name) ?? id;
-    const ver = jsonText(row.browser_version) ?? jsonText(row.version);
-    const verified = jsonBool(row.verified);
-    const parts: string[] = [];
-    if (ver) parts.push(ver);
-    if (verified === true) parts.push('Verified');
+    const id = jsonText(row.id)?.trim() || jsonText(row.browser_id)?.trim() || `browser-${browsers.length + 1}`;
+    const name = jsonText(row.browser_name)?.trim() || jsonText(row.name)?.trim();
+    const brand = name && ['chrome', 'edge', 'firefox'].includes(name)
+      ? name.charAt(0).toUpperCase() + name.slice(1)
+      : name;
     browsers.push({
       id,
-      label: name,
-      detail: parts.join(' · ') || id,
+      label: jsonText(row.label)?.trim() || brand || id,
+      browserVersion: jsonText(row.browser_version)?.trim() || jsonText(row.version)?.trim() || null,
+      extensionVersion: jsonText(row.extension_version)?.trim() || null,
+      verified: row.verified === true,
+      state: row.unresponsive === true ? 'unresponsive' : row.version_skew === true ? 'versionSkew' : 'connected',
     });
   }
 
@@ -146,15 +150,17 @@ export const normalizeBskDoctor = (rawBody: string): BskDoctorView | null => {
     if (!row) continue;
     const name = jsonText(row.name);
     if (!name) continue;
+    // bsk sets ok=true even when a check did not apply. Older agents only send ok.
+    const status = jsonText(row.status);
     checks.push({
       name,
-      ok: jsonBool(row.ok) === true,
+      status: status === 'na' ? 'na' : row.ok === true && (!status || status === 'ok') ? 'ok' : 'warn',
       detail: jsonText(row.detail),
       hint: jsonText(row.hint),
     });
   }
   return {
-    ok: jsonBool(root.ok) === true,
+    ok: root.ok === true && checks.length > 0 && checks.every((check) => check.status !== 'warn'),
     checks,
     rawOutput: jsonText(root.rawOutput),
   };
