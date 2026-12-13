@@ -168,6 +168,12 @@ const createRuntime = ({ dataDir = makeDataDir(), openCode = createOpenCode(), k
   };
 };
 
+// Send completion includes the persisted checkpoint, not just the first HTTP
+// call. A fixed delay races disk writes under load.
+const waitForQueueLength = (runtime, length) => vi.waitFor(() => {
+  expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(length);
+}, { interval: 5, timeout: 2000 });
+
 const settle = async (ms = 30) => {
   await new Promise((resolve) => setTimeout(resolve, ms));
 };
@@ -355,7 +361,7 @@ describe('scheduled task items', () => {
     const results = [];
     const { runtime, openCode } = createRuntime({ onScheduledTaskResult: (task, status) => results.push({ task, status }) });
     await runtime.enqueue(SESSION, DIRECTORY, scheduled());
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.switched).toEqual([]);
     expect(openCode.state.sent).toHaveLength(1);
     expect(openCode.state.sent[0].body).toEqual({ id: expect.stringMatching(/^msg_/), text: 'follow up' });
@@ -368,7 +374,7 @@ describe('scheduled task items', () => {
   it('applies explicit selection and keeps the existing directory query', async () => {
     const { runtime, openCode } = createRuntime();
     await runtime.enqueue(SESSION, DIRECTORY, scheduled('project-1', { sendConfig: { providerID: 'openai', modelID: 'chosen', agent: 'plan' } }));
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.switched.map((entry) => entry.body)).toEqual([{ model: { providerID: 'openai', id: 'chosen' } }, { agent: 'plan' }]);
     const promptCall = openCode.fetchImpl.mock.calls.find(([url]) => new URL(url).pathname.endsWith('/prompt'));
     expect(new URL(promptCall[0]).searchParams.get('directory')).toBe(DIRECTORY);
@@ -379,7 +385,7 @@ describe('scheduled task items', () => {
   it('supports an agent override without switching the target model', async () => {
     const { runtime, openCode } = createRuntime();
     await runtime.enqueue(SESSION, DIRECTORY, scheduled('project-1', { sendConfig: { agent: 'plan' } }));
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.switched.map((entry) => entry.body)).toEqual([{ agent: 'plan' }]);
     runtime.stop();
     await runtime.flush();
@@ -395,7 +401,7 @@ describe('scheduled task items', () => {
     await second.runtime.load();
     expect(second.runtime.sessionSnapshot(SESSION).items[0].sendConfig).toEqual({ agent: 'plan' });
     second.runtime.start();
-    await settle();
+    await waitForQueueLength(second.runtime, 0);
     expect(second.openCode.state.switched.map((entry) => entry.body)).toEqual([{ agent: 'plan' }]);
     expect(second.openCode.state.sent).toHaveLength(1);
     second.runtime.stop();
@@ -410,7 +416,7 @@ describe('scheduled task items', () => {
     });
     await runtime.enqueue(SESSION, DIRECTORY, scheduled());
     await runtime.enqueue(SESSION, DIRECTORY, item({ text: 'ordinary' }));
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(results).toEqual(['failed']);
     expect(openCode.state.sent[0].body.text).toBe('ordinary');
     runtime.stop();
@@ -442,7 +448,7 @@ describe('scheduled task items', () => {
       ? scheduled('project-1', { sendConfig: { providerID: 'openai', modelID: 'chosen' } })
       : scheduled());
     await runtime.enqueue(SESSION, DIRECTORY, item({ text: 'ordinary' }));
-    await settle();
+    await vi.waitFor(() => expect(checks).toBe(1), { interval: 5 });
     expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(2);
     expect(results).toEqual([]);
     expect(openCode.state.sent).toEqual([]);
@@ -517,9 +523,9 @@ describe('auto routing', () => {
 
     openCode.state.statuses = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 1);
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
 
     // v2 carries no model in a prompt body: the session is switched first.
     const switched = openCode.state.switched.filter((entry) => entry.path.endsWith('/model'));
@@ -544,7 +550,7 @@ describe('auto routing', () => {
 
     openCode.state.statuses = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
 
     expect(resolveAutoSelection.mock.calls[0][0].requestText).toBe("what's wrong?\n\n[The user attached an image: shot.png]");
   });
@@ -672,7 +678,7 @@ describe('a message queued as a goal', () => {
     runtime.start();
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'Implement this plan: X', text: 'Implement this plan: X', goal: { objective: 'the whole plan', tokenBudget: null } }));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(persisted).toHaveLength(1);
     expect(fs.readFileSync(path.join(process.env.OPENCHAMBER_DATA_DIR, 'goals', `${SESSION}.md`), 'utf8')).toBe('the whole plan');
   });
@@ -776,7 +782,7 @@ describe('message queue runtime', () => {
     openCode.state.skills = [{ name: 'audit', id: 'removed' }];
     openCode.state.rejectSkillOnce = true;
     await runtime.enqueue(SESSION, DIRECTORY, item({ text: 'use $audit', skills: ['audit'] }));
-    await settle();
+    await waitForQueueLength(runtime, 0);
     const [initial, fallback, retried] = openCode.state.sent;
     expect(openCode.state.sent).toHaveLength(3);
     expect(initial.body).toMatchObject({ id: expect.any(String), skills: [{ id: 'removed' }] });
@@ -799,7 +805,7 @@ describe('message queue runtime', () => {
 
     openCode.state.active = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 1);
 
     expect(openCode.state.sent).toHaveLength(1);
     expect(openCode.state.sent[0].path).toBe(`/api/session/${SESSION}/prompt`);
@@ -817,7 +823,7 @@ describe('message queue runtime', () => {
     // The next turn: busy, then idle again — the second message goes out.
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'busy' } } });
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent).toHaveLength(2);
     expect(runtime.sessionSnapshot(SESSION).items).toEqual([]);
   });
@@ -838,7 +844,7 @@ describe('message queue runtime', () => {
     openCode.state.active = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'busy' } } });
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent).toHaveLength(1);
     expect(openCode.state.sent[0].body).toEqual({ id: expect.stringMatching(/^msg_/), text: 'next' });
   });
@@ -879,7 +885,7 @@ describe('message queue runtime', () => {
     expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
     openCode.state.active = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent).toHaveLength(1);
     runtime.stop();
   });
@@ -898,7 +904,7 @@ describe('message queue runtime', () => {
     // must not strand it).
     openCode.state.tail = [{ type: 'assistant', time: { created: 10_001, completed: 10_002 } }];
     emit({ type: 'message.updated', properties: { info: { role: 'assistant', sessionID: SESSION, time: { created: 10_001, completed: 10_002 } } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent).toHaveLength(1);
   });
 
@@ -911,7 +917,7 @@ describe('message queue runtime', () => {
     openCode.state.tail = [{ type: 'assistant', time: { created: 1 } }];
     await runtime.enqueue(SESSION, DIRECTORY, item());
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent).toHaveLength(1);
     expect(openCode.state.sent[0].path).toBe(`/api/session/${SESSION}/prompt`);
   });
@@ -925,7 +931,7 @@ describe('message queue runtime', () => {
     await settle(5);
     expect(openCode.state.sent).toHaveLength(0);
     // Retried after the status fetch recovers.
-    await settle(40);
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent).toHaveLength(1);
   });
 
@@ -984,7 +990,7 @@ describe('message queue runtime', () => {
     emit({ type: 'session.idle', properties: { sessionID: SESSION, aborted: true, reason: 'user' } });
     await settle(10);
     expect(openCode.state.sent).toHaveLength(0);
-    await settle(80);
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent).toHaveLength(1);
   });
 
@@ -998,7 +1004,7 @@ describe('message queue runtime', () => {
     expect(openCode.state.sent).toHaveLength(0);
 
     runtime.setHold(SESSION, false);
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent).toHaveLength(1);
   });
 
@@ -1017,7 +1023,7 @@ describe('message queue runtime', () => {
     expect(second.runtime.sessionSnapshot(SESSION).items.map((entry) => entry.content)).toEqual(['persisted']);
     expect(second.runtime.sessionSnapshot(SESSION).items[0].contextPreview).toBe('Saved context preview');
     second.connect();
-    await settle();
+    await waitForQueueLength(second.runtime, 0);
     expect(second.openCode.state.sent).toHaveLength(1);
     expect(second.openCode.state.sent[0].body).toEqual({ id: expect.stringMatching(/^msg_/), text: 'persisted' });
   });
@@ -1044,7 +1050,7 @@ describe('message queue runtime', () => {
       .mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(new Response(null, { status: 204 })); }));
     const { itemId } = await runtime.enqueue(SESSION, DIRECTORY, item());
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).sendingId).toBe(itemId), { interval: 5 });
     expect(runtime.sessionSnapshot(SESSION).sendingId).toBe(itemId);
 
     await expect(runtime.remove(SESSION, itemId)).rejects.toMatchObject({ status: 409 });
@@ -1054,7 +1060,7 @@ describe('message queue runtime', () => {
     expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
 
     release();
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(0);
   });
 
@@ -1112,7 +1118,7 @@ describe('message queue runtime', () => {
     await runtime.enqueue(SESSION, DIRECTORY, item());
     openCode.state.active = {};
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
 
     expect(openCode.state.sent).toHaveLength(1);
     expect(runtime.snapshot().sessions).toEqual([]);
@@ -1144,7 +1150,7 @@ describe('message queue runtime', () => {
     openCode.state.commands = [{ name: 'review' }];
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/review src', text: '/review src', sendConfig: { providerID: 'p', modelID: 'm', agent: 'build', variant: 'max' } }));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent).toHaveLength(1);
     expect(openCode.state.sent[0].path).toBe(`/api/session/${SESSION}/command`);
     // v2's command route takes `text`, and the selection lives on the session.
@@ -1165,7 +1171,7 @@ describe('message queue runtime', () => {
       ],
     }));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
 
     // v2 has no inline synthetic parts: everything attached to the message is
     // admitted as its own synthetic message, before the prompt.
@@ -1200,7 +1206,7 @@ describe('message queue runtime', () => {
       attachments: [{ id: 'a', filename: 'f.txt', mimeType: 'text/plain', size: 1, source: 'local', dataUrl: 'data:text/plain,hi' }],
     }));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent[0].path).toBe(`/api/session/${SESSION}/command`);
     expect(openCode.state.sent[0].body).toEqual({
       name: 'review',
@@ -1219,7 +1225,7 @@ describe('message queue runtime', () => {
       }],
     }));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent.at(-1).body).toEqual({
       id: expect.stringMatching(/^msg_/),
       text: 'follow up',
@@ -1246,7 +1252,7 @@ describe('message queue runtime', () => {
     await runtime.load();
     runtime.start();
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } }, directory);
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.writes).toEqual([{
       target: expect.stringMatching(/^\/kernel\/tmp\/openchamber\/[a-f0-9]+\/image-1\.png$/),
       directory: encodeURIComponent(directory), bytes: [1, 2, 3],
@@ -1280,7 +1286,7 @@ describe('message queue runtime', () => {
     const image = { id: 'shot', filename: 'shot.png', mimeType: 'image/png', size: 3, source: 'local',
       dataUrl: 'data:image/png;base64,AQID', deliverAsPath: true };
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/review', text: '/review', attachments: [image] }));
-    await settle();
+    await waitForQueueLength(runtime, 0);
     const [{ target }] = openCode.state.writes;
     expect(openCode.state.sent).toEqual([{
       path: `/api/session/${SESSION}/command`, body: { name: 'review', text: `[shot.png](<${target}>)` },
@@ -1304,7 +1310,7 @@ describe('message queue runtime', () => {
         sendConfig: { providerID: 'openchamber', modelID: 'auto' },
         attachments: [original, pdf, extracted],
       }));
-      await settle();
+      await waitForQueueLength(runtime, 0);
       expect(openCode.state.writes.map(({ directory, bytes }) => [directory, bytes]))
         .toEqual([[encodeURIComponent(DIRECTORY), [0, 1, 2]], [encodeURIComponent(DIRECTORY), [3, 4, 5]]]);
       expect(openCode.state.sent.at(-1).body).toEqual({
@@ -1352,7 +1358,7 @@ describe('message queue runtime', () => {
     await runtime.load();
     runtime.start();
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     const sent = openCode.state.sent.at(-1);
     expect(sent.path).toBe(`/api/session/${SESSION}/prompt`);
     expect(sent.body.files).toEqual([{ uri: dataUrl, name: '/Users/me/季度 报告.pdf' }]);
@@ -1375,7 +1381,7 @@ describe('message queue runtime', () => {
       context: [{ kind: 'context', text: 'quoted', metadata }],
     }));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
 
     expect(openCode.state.sent.map((entry) => entry.path)).toEqual([
       `/api/session/${SESSION}/synthetic`,
@@ -1395,7 +1401,7 @@ describe('message queue runtime', () => {
     openCode.state.commands = [{ name: 'review' }];
     await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/review', text: '/review' }));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
 
     expect(openCode.state.sent).toEqual([
       { path: 'knowledge', body: { sessionId: SESSION, directory: DIRECTORY, query: '/review' } },
@@ -1441,7 +1447,7 @@ describe('message queue runtime', () => {
     runtime.start();
     await runtime.enqueue(SESSION, DIRECTORY, item({ context: [{ kind: 'context', text: 'quoted', metadata: {} }] }));
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle();
+    await waitForQueueLength(runtime, 0);
     expect(openCode.state.sent.map((entry) => entry.path)).toEqual([
       'knowledge',
       `/api/session/${SESSION}/synthetic`,
