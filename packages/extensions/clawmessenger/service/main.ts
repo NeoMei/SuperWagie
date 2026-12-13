@@ -124,28 +124,20 @@ type InstallJob = {
 };
 let installJob: InstallJob = { running: false, phase: 'download', received: 0, total: 0, result: null };
 
-/** Run an agentsbb CLI command, falling back to the absolute install path. */
-// The host process's PATH often misses the install dir: GUI apps on macOS get
-// a minimal PATH without ~/.local/bin, and a fresh Windows install lands in
-// %LOCALAPPDATA%\agentsbb before any shell sees the updated PATH. When the
-// bare command fails and the known binary exists, retry with the absolute
-// path (quoted for the cmd.exe wrapper on Windows).
+// A GUI host may not inherit the user's shell PATH. Use the same native
+// executable lookup for every operation, including the install preflight.
+// A nonzero exit is the result of that command and must never replay it.
 const runCli = async (args: string[], timeout = 8000): Promise<RunResult> => {
-  const result = await run('agentsbb', args, timeout);
-  if (result.ok) return result;
-  try {
-    await fs.access(AGENTSBB_EXE_PATH);
-  } catch {
-    return result;
-  }
-  return run(IS_WIN ? `"${AGENTSBB_EXE_PATH}"` : AGENTSBB_EXE_PATH, args, timeout);
+  const result = await run(IS_WIN ? 'agentsbb.exe' : 'agentsbb', args, timeout);
+  if (!result.missing) return result;
+  return run(AGENTSBB_EXE_PATH, args, timeout);
 };
 
-const probeInstalledCli = async (): Promise<Json> => {
+const probeInstalledCli = async () => {
   const result = await runCli(['--version'], 4000);
   const output = `${result.stdout}\n${result.stderr}`;
   const version = output.match(/\d+\.\d+\.\d+(?:[-+][\w.]+)?/)?.[0] ?? null;
-  return { installed: result.ok || Boolean(version), version };
+  return { installed: result.ok || Boolean(version), version, command: 'agentsbb' };
 };
 
 /** Stream the release exe to disk, reporting received bytes for panel progress. */
@@ -189,9 +181,8 @@ const installCli = async (): Promise<Json> => {
     await fs.rename(tmp, dest);
     // install-service is native in the CLI on all three platforms (Windows
     // writes the Startup .vbs, macOS a LaunchAgent plist, Linux a systemd
-    // user/system unit), so no shell script is needed here. run() wraps the
-    // command in cmd.exe on Windows, where the exe path needs quoting.
-    const result = await run(IS_WIN ? `"${dest}"` : dest, ['daemon', 'install-service'], 120_000);
+    // user/system unit). Pass the path as a single native executable name.
+    const result = await run(dest, ['daemon', 'install-service'], 120_000);
     if (!result.ok) {
       // Roll back the copied binary so a retry re-runs the whole install
       // instead of the probe treating a service-registration failure as
@@ -247,40 +238,19 @@ const row = (value: Json | null): Row =>
 
 const str = (value: Json | undefined): string => (typeof value === 'string' ? value : '');
 
-type RunResult = { ok: boolean; code: number; stdout: string; stderr: string };
+type RunResult = { ok: boolean; missing: boolean; stdout: string; stderr: string };
 
-const run = async (command: string, args: string[], timeout = 5000): Promise<RunResult> => {
-  const bin = IS_WIN ? 'cmd.exe' : command;
-  const cmdArgs = IS_WIN ? ['/c', command, ...args] : args;
-  try {
-    const result = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-      execFile(bin, cmdArgs, { timeout, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
-        if (error) return reject(error);
-        resolve({ stdout: String(stdout), stderr: String(stderr) });
+const run = (command: string, args: string[], timeout: number): Promise<RunResult> =>
+  new Promise((resolve) => {
+    execFile(command, args, { timeout, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+      resolve({
+        ok: !error,
+        missing: error?.code === 'ENOENT',
+        stdout: stdout.trim(),
+        stderr: stderr.trim() || (stdout.trim() ? '' : error?.message ?? ''),
       });
     });
-    return { ok: true, code: 0, stdout: result.stdout.trim(), stderr: result.stderr.trim() };
-  } catch (error) {
-    const e = error as { code?: number; stdout?: string | Buffer; stderr?: string | Buffer };
-    return {
-      ok: false,
-      code: typeof e.code === 'number' ? e.code : -1,
-      stdout: String(e.stdout ?? '').trim(),
-      stderr: String(e.stderr ?? '').trim(),
-    };
-  }
-};
-
-const probeCli = async (command: string): Promise<Json> => {
-  const result = await run(command, ['--version'], 4000);
-  const output = `${result.stdout}\n${result.stderr}`;
-  const version = output.match(/\d+\.\d+\.\d+(?:[-+][\w.]+)?/)?.[0] ?? null;
-  return {
-    installed: result.ok || Boolean(version),
-    version,
-    command,
-  };
-};
+  });
 
 // `agentsbb status` prints human-readable "key: value" lines. Parse them into
 // a row so the panel can show node / daemon / agent data without depending on
@@ -303,7 +273,7 @@ const readAgentStatus = async (): Promise<Row> => {
 };
 
 const status = async (): Promise<Json> => {
-  const [cli, st] = await Promise.all([probeCli('agentsbb'), readAgentStatus()]);
+  const [cli, st] = await Promise.all([probeInstalledCli(), readAgentStatus()]);
 
   const daemonLine = str(st.daemon);
   const pidMatch = daemonLine.match(/PID\s+(\d+)/i);
@@ -316,7 +286,7 @@ const status = async (): Promise<Json> => {
     .filter(Boolean);
 
   return {
-    cli: { agentsbb: { ...row(cli), path: str(st.exe) || null } },
+    cli: { agentsbb: { ...cli, path: str(st.exe) || null } },
     bridge: { state: running ? 'running' : 'stopped', pid, detail: daemonLine },
     config: {
       nodeName: str(st.node),
@@ -346,7 +316,7 @@ const sessionList = async (): Promise<Json> => {
           const bin = (idx >= 0 ? line.slice(idx + 1) : '').trim();
           return name ? { title: name, chatId: bin, sessionId: bin } : null;
         })
-        .filter((item): item is Row => item !== null)
+        .filter((item) => item !== null)
     : [];
   return { items };
 };
@@ -361,7 +331,7 @@ const readLogs = async (): Promise<string> => {
 };
 
 const daemonAction = async (action: string): Promise<Json> => {
-  const probe = await probeCli('agentsbb');
+  const probe = await probeInstalledCli();
   if (!probe.installed) return { ok: false, code: 'cli-not-installed' };
   // agentsbb owns the full daemon lifecycle; no third-party bridge needed.
   const result = await runCli(['daemon', action], 15000);
@@ -495,14 +465,14 @@ const loginUrl = async (): Promise<Json> => {
       body: JSON.stringify({ externalUserId: EXTERNAL_USER_ID }),
       signal: AbortSignal.timeout(10000),
     });
-    const body = await res.json().catch(() => ({})) as Record<string, unknown>;
+    const body = row(await res.json().catch(() => ({})));
     if (!res.ok) {
       return { ok: false, code: 'ticket-failed', status: res.status, detail: body };
     }
     // The server wraps the payload in { code, message, data: {...} }; older
     // builds returned loginUrl at the top level. Accept both shapes so the
     // guest panel always finds the one-shot URL.
-    const data = body.data && typeof body.data === 'object' ? body.data as Record<string, unknown> : body;
+    const data = body.data ? row(body.data) : body;
     const url = typeof data.loginUrl === 'string' ? data.loginUrl : '';
     if (!url) return { ok: false, code: 'no-login-url', detail: body };
     return { ok: true, url };
