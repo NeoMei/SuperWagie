@@ -225,17 +225,25 @@ test('user center opens outside Settings, navigation stays read-only and explici
         const element = [...document.querySelectorAll(${JSON.stringify(selector)})]
           .find(node => node.textContent.includes(${JSON.stringify(label)}));
         if (!element || element.disabled || element.getAttribute('aria-disabled') === 'true') return null;
+        const popup = element.closest('[data-slot="select-content"]');
+        if (popup?.hasAttribute('data-starting-style') || popup?.getAnimations().some(animation => animation.playState === 'running')) return null;
         if (${scroll}) element.scrollIntoView({ block: 'center' });
         const rect = element.getBoundingClientRect();
         const x = rect.left + rect.width / 2;
         const y = rect.top + rect.height / 2;
         return element.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
       })()`;
-      let point;
+      let point, hovered;
       const deadline = Date.now() + 5_000;
       do {
         point = await evaluate(position);
-        if (point) break;
+        if (point && !label) break;
+        // The menu can move between pointer down and up as it opens. Hover
+        // first and require the same hit target on the next measurement.
+        if (point && hovered?.x === point.x && hovered.y === point.y) break;
+        if (point) await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+        hovered = point;
+        point = null;
         await wait(50);
       } while (Date.now() < deadline);
       assert.ok(point, `Control could not be clicked: ${selector} ${label}`);
