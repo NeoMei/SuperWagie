@@ -37,12 +37,15 @@ main process and `cua-driver`.
 - **Telemetry and unsolicited network checks off**: Every Cua spawn and MCP
   configuration injects `CUA_DRIVER_RS_TELEMETRY_ENABLED=0`,
   `CUA_TELEMETRY_ENABLED=0`, and `CUA_DRIVER_RS_UPDATE_CHECK=false`.
-- **Local-only BrowserSkill daemon**: `bsk daemon` runs only in local loopback
-  mode (`127.0.0.1`), never `--mode server`. If background detach fails (for
-  example inside Windows GUI Job Objects without breakaway), the runtime falls
-  back to a supervised hidden `--foreground` child. Pairing links from
-  `bsk daemon pair` return only to the authenticated UI action and are never
-  written to logs or disk.
+- **Local-only BrowserSkill daemon and non-blocking cold start**: `bsk daemon`
+  runs only in local loopback mode (`127.0.0.1`), never `--mode server`, as a
+  supervised hidden `--foreground` child process (avoiding detached child pipe
+  inheritance hangs on Windows). At cold startup, `prepareBeforeOpenCodeStart()`
+  writes CLI shims and local MCP entries synchronously without spawning child
+  processes, and `startDaemonsAtStartup()` launches the Cua and BrowserSkill
+  daemons concurrently without holding managed OpenCode startup. Pairing links
+  from `bsk daemon pair` return only to the authenticated UI action and are
+  never written to logs or disk.
 - **MCP ownership and deactivation**: `mcp-bridge.js` inspects existing
   `cua-driver` and `browser-skill` MCP entries before writing. Unrelated
   user-defined entries with the same name report `conflict: true` and are never

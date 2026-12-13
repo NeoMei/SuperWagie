@@ -2429,8 +2429,11 @@ const ensureGlobalWatcherStarted = async () => {
 };
 const bootstrapOpenCodeAtStartup = async (...args) => {
   if (!ENV_SKIP_OPENCODE_START && process.env.OPENCHAMBER_DISABLE_COMPUTER_USE_AUTOSTART !== '1') {
-    await computerUseRuntime?.initializeAtStartup?.().catch((error) => {
-      console.warn(`[computer-use] startup initialization warning: ${error?.message || error}`);
+    await computerUseRuntime?.prepareBeforeOpenCodeStart?.().catch((error) => {
+      console.warn(`[computer-use] startup MCP preparation warning: ${error?.message || error}`);
+    });
+    void computerUseRuntime?.startDaemonsAtStartup?.().catch((error) => {
+      console.warn(`[computer-use] startup daemon warning: ${error?.message || error}`);
     });
   }
   await openCodeLifecycleRuntime.bootstrapOpenCodeAtStartup(...args);

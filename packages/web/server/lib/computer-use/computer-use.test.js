@@ -81,10 +81,14 @@ describe('computer-use runtime manager and MCP bridge', () => {
       child.kill = () => {
         child.exitCode = 0;
         if (cmd === cuaBin) cuaRunning = false;
+        if (cmd === bskBin) bskRunning = false;
       };
       if (cmd === cuaBin && args[0] === 'serve') {
         cuaSpawns += 1;
         cuaRunning = true;
+      }
+      if (cmd === bskBin && args[0] === 'daemon' && args[1] === 'start') {
+        bskRunning = true;
       }
       spawnedChildren.push({ cmd, args, child });
       return child;
@@ -373,5 +377,80 @@ describe('computer-use runtime manager and MCP bridge', () => {
     // runtimeA never spawned a daemon child, so shutdown must not issue `cua-driver stop`.
     await runtimeA.stop();
     expect(stopCalls).toBe(0);
+  });
+
+  it('prepares MCP entries and CLI shims before OpenCode start with zero subprocesses and spawns BrowserSkill in foreground mode', async () => {
+    const root = makeTempRoot();
+    const dataDir = path.join(root, 'data');
+    const cuaDir = path.join(root, 'cua');
+    const bskDir = path.join(root, 'bsk');
+    const cuaBin = makeFakeExecutable(path.join(cuaDir, 'cua-driver.exe'));
+    const bskBin = makeFakeExecutable(path.join(bskDir, 'bsk.exe'));
+
+    const spawns = [];
+    const execCalls = [];
+    let bskUp = false;
+    const mcp = makeMcpStore();
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: dataDir,
+      platform: 'win32',
+      arch: 'x64',
+      env: {
+        USERPROFILE: root,
+        OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR: cuaDir,
+        OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR: bskDir,
+      },
+      ...mcp,
+      cuaOverrides: {
+        spawnImpl: (cmd, args) => {
+          spawns.push({ cmd, args });
+          const child = new EventEmitter();
+          child.pid = 7001;
+          child.exitCode = null;
+          child.stderr = new EventEmitter();
+          child.kill = () => { child.exitCode = 0; };
+          return child;
+        },
+        execFileImpl: async (cmd, args) => {
+          execCalls.push({ cmd, args });
+          return { stdout: '{"running":true,"pid":7001}', stderr: '' };
+        },
+      },
+      browserSkillOverrides: {
+        spawnImpl: (cmd, args) => {
+          spawns.push({ cmd, args });
+          bskUp = true;
+          const child = new EventEmitter();
+          child.pid = 7002;
+          child.exitCode = null;
+          child.stderr = new EventEmitter();
+          child.kill = () => { child.exitCode = 0; bskUp = false; };
+          return child;
+        },
+        execFileImpl: async (cmd, args) => {
+          execCalls.push({ cmd, args });
+          if (args[0] === 'status' && bskUp) {
+            return { stdout: '{"pid":7002,"ws_port":52800,"browsers":[]}', stderr: '' };
+          }
+          throw new Error('unexpected detached daemon start or unready status');
+        },
+      },
+    });
+
+    await runtime.prepareBeforeOpenCodeStart();
+    expect(mcp.entries.has(CUA_MCP_NAME)).toBe(true);
+    expect(mcp.entries.has(BROWSERSKILL_MCP_NAME)).toBe(true);
+    expect(spawns).toHaveLength(0);
+    expect(execCalls).toHaveLength(0);
+
+    await runtime.startDaemonsAtStartup();
+    expect(spawns).toHaveLength(2);
+    expect(spawns).toEqual(expect.arrayContaining([
+      expect.objectContaining({ cmd: cuaBin }),
+      expect.objectContaining({ cmd: bskBin, args: expect.arrayContaining(['daemon', 'start', '--foreground']) }),
+    ]));
+    // Must never invoke detached `execFile('bsk.exe', ['daemon', 'start', ...])`, which hangs on Windows pipe inheritance.
+    expect(execCalls.some((entry) => entry.cmd === bskBin && entry.args[0] === 'daemon')).toBe(false);
+    await runtime.stop();
   });
 });

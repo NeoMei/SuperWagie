@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { isEnterpriseMode } from '../enterprise-mode.js';
@@ -64,6 +65,35 @@ const socketArtifactExists = (socketPath, platform) => {
     return false;
   }
 };
+
+const canConnectEndpoint = (socketPath, timeoutMs = 200) => new Promise((resolve) => {
+  if (!socketPath) {
+    resolve(false);
+    return;
+  }
+  let settled = false;
+  const finish = (ok, client) => {
+    if (settled) return;
+    settled = true;
+    try {
+      client?.destroy();
+    } catch {
+      // Ignore cleanup errors on probe socket.
+    }
+    resolve(ok);
+  };
+  let client;
+  try {
+    client = net.createConnection(socketPath);
+  } catch {
+    resolve(false);
+    return;
+  }
+  client.setTimeout(timeoutMs);
+  client.once('connect', () => finish(true, client));
+  client.once('timeout', () => finish(false, client));
+  client.once('error', () => finish(false, client));
+});
 
 const normalizeGrantValue = (val) => {
   if (val === true || val === 'granted') return 'granted';
@@ -257,11 +287,15 @@ export const createCuaRuntime = ({
       }
 
       const endpoint = resolveEndpoint();
-      const existing = await probeDaemonStatus(binaryInfo.binaryPath, endpoint);
-      if (existing.running) {
-        lastError = null;
-        onConfigChanged();
-        return existing;
+      const hasPriorDaemonHint = fs.existsSync(endpoint.pidFile)
+        || socketArtifactExists(endpoint.socketPath, platform);
+      if (hasPriorDaemonHint) {
+        const existing = await probeDaemonStatus(binaryInfo.binaryPath, endpoint);
+        if (existing.running) {
+          lastError = null;
+          onConfigChanged();
+          return existing;
+        }
       }
 
       if (platform !== 'win32') {
@@ -309,22 +343,34 @@ export const createCuaRuntime = ({
       });
 
       const deadline = Date.now() + 3_500;
+      let attempts = 0;
       while (Date.now() < deadline) {
         if (child.exitCode !== null) {
           const message = stderrTail.trim() || `cua-driver exited early with code ${child.exitCode}`;
           lastError = message;
           throw new Error(message);
         }
-        const status = await probeDaemonStatus(binaryInfo.binaryPath, endpoint);
-        if (status.running || (platform !== 'win32' && socketArtifactExists(endpoint.socketPath, platform))) {
+        if (await canConnectEndpoint(endpoint.socketPath)) {
           onConfigChanged();
           return {
             running: true,
-            pid: status.pid || child.pid || null,
-            detail: status.detail,
+            pid: child.pid ?? null,
+            detail: null,
           };
         }
-        await sleep(100);
+        attempts += 1;
+        if (attempts === 1 || attempts % 4 === 0) {
+          const status = await probeDaemonStatus(binaryInfo.binaryPath, endpoint);
+          if (status.running || (platform !== 'win32' && socketArtifactExists(endpoint.socketPath, platform))) {
+            onConfigChanged();
+            return {
+              running: true,
+              pid: status.pid || child.pid || null,
+              detail: status.detail,
+            };
+          }
+        }
+        await sleep(60);
       }
 
       onConfigChanged();
