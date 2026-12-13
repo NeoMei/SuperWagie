@@ -1606,7 +1606,7 @@ export const settingsDict = {
   'settings.remoteInstances.page.section.advancedHint': 'Ports, install method, passwords and extra forwards. The defaults work for most connections.',
   'settings.remoteInstances.page.field.installMethodAuto': 'Automatic',
   'settings.remoteInstances.page.error.hint.noRuntime': 'The remote machine has neither bun nor npm. Install one of them there, or switch this connection to "Already running".',
-  'settings.remoteInstances.page.error.hint.noOpencode': 'The Kernel CLI is not installed on the remote machine. Install it there (see opencode.ai), then connect again.',
+  'settings.remoteInstances.page.error.hint.noOpencode': 'The remote engine is missing. Ask the server administrator to restore it, then reconnect.',
   'settings.remoteInstances.page.error.action.setUiPassword': 'Set UI password',
   'settings.remoteInstances.page.error.action.pickRandomPort': 'Use another local port',
   'settings.remoteInstances.page.error.action.setRemotePort': 'Set the remote port',
