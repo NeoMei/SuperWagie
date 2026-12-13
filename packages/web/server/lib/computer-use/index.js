@@ -1,0 +1,308 @@
+import { z } from 'zod';
+import { isEnterpriseMode } from '../enterprise-mode.js';
+import { extensionsPersistPath, readExtensionStore } from '../guests/persist.js';
+import { createBrowserSkillRuntime } from './browserskill-runtime.js';
+import { createCuaRuntime } from './cua-runtime.js';
+import { createComputerUseMcpBridge } from './mcp-bridge.js';
+import {
+  BROWSERSKILL_GUEST_ID,
+  CUA_GUEST_ID,
+  syncComputerUseCliShims,
+} from './paths.js';
+
+const mcpToggleSchema = z.object({
+  enabled: z.boolean().optional(),
+}).passthrough();
+
+const permissionRequestSchema = z.object({
+  kind: z.enum(['accessibility', 'screenRecording', 'openAccessibility', 'openScreenRecording']),
+});
+
+const stopSessionSchema = z.object({
+  sessionId: z.string().trim().min(1).max(128),
+});
+
+const parseJsonBody = (body) => {
+  if (!body) return {};
+  try {
+    return JSON.parse(String(body));
+  } catch {
+    const error = new Error('INVALID_JSON_BODY');
+    error.statusCode = 400;
+    throw error;
+  }
+};
+
+export const createComputerUseRuntime = ({
+  openchamberDataDir,
+  opencodeConfigDir = '',
+  env = process.env,
+  platform = process.platform,
+  arch = process.arch,
+  resourcesPath = process.resourcesPath || '',
+  desktopPermissions = null,
+  getMcpConfig,
+  createMcpConfig,
+  updateMcpConfig,
+  deleteMcpConfig,
+  refreshOpenCodeAfterConfigChange,
+  cuaOverrides = {},
+  browserSkillOverrides = {},
+}) => {
+  const persistPath = extensionsPersistPath(openchamberDataDir);
+
+  const mcpBridge = createComputerUseMcpBridge({
+    getMcpConfig,
+    createMcpConfig,
+    updateMcpConfig,
+    deleteMcpConfig,
+    refreshOpenCodeAfterConfigChange,
+    opencodeConfigDir,
+  });
+
+  let cua;
+  let browserskill;
+
+  const refreshCliShims = () => {
+    if (!cua || !browserskill || isEnterpriseMode({ env })) return;
+    try {
+      syncComputerUseCliShims({
+        openchamberDataDir,
+        cua: cua.getShimSpec(),
+        browserskill: browserskill.getShimSpec(),
+      });
+    } catch (error) {
+      console.warn('[computer-use] failed to write CLI shims:', error?.message || error);
+    }
+  };
+
+  cua = createCuaRuntime({
+    openchamberDataDir,
+    env,
+    platform,
+    arch,
+    resourcesPath,
+    desktopPermissions,
+    mcpBridge,
+    onConfigChanged: refreshCliShims,
+    ...cuaOverrides,
+  });
+
+  browserskill = createBrowserSkillRuntime({
+    openchamberDataDir,
+    env,
+    platform,
+    arch,
+    resourcesPath,
+    mcpBridge,
+    onConfigChanged: refreshCliShims,
+    ...browserSkillOverrides,
+  });
+
+  const isGuestDisabled = async (guestId) => {
+    try {
+      const store = await readExtensionStore(persistPath);
+      return Boolean(store.disabledGuests?.[guestId]);
+    } catch {
+      return false;
+    }
+  };
+
+  const initializeGuest = async (guestId, { refreshMcp = false } = {}) => {
+    if (isEnterpriseMode({ env })) return;
+    if (await isGuestDisabled(guestId)) return;
+
+    if (guestId === CUA_GUEST_ID && cua.discoverBinary().found) {
+      await cua.syncMcp({
+        disabled: false,
+        refresh: refreshMcp,
+        respectExistingDisabled: true,
+      }).catch((err) => {
+        console.warn('[computer-use] cua-driver MCP sync warning:', err?.message || err);
+      });
+      await cua.startDaemon().catch((err) => {
+        console.warn('[computer-use] cua-driver startup warning:', err?.message || err);
+      });
+    }
+
+    if (guestId === BROWSERSKILL_GUEST_ID && browserskill.discoverBinary().found) {
+      await browserskill.syncMcp({
+        disabled: false,
+        refresh: refreshMcp,
+        respectExistingDisabled: true,
+      }).catch((err) => {
+        console.warn('[computer-use] browser-skill MCP sync warning:', err?.message || err);
+      });
+      await browserskill.startDaemon().catch((err) => {
+        console.warn('[computer-use] browser-skill daemon startup warning:', err?.message || err);
+      });
+    }
+  };
+
+  const initializeAtStartup = async () => {
+    if (isEnterpriseMode({ env })) return;
+    refreshCliShims();
+    await Promise.allSettled([
+      initializeGuest(CUA_GUEST_ID, { refreshMcp: false }),
+      initializeGuest(BROWSERSKILL_GUEST_ID, { refreshMcp: false }),
+    ]);
+    refreshCliShims();
+  };
+
+  const handleGuestActivated = async ({ guestId } = {}) => {
+    if (guestId !== CUA_GUEST_ID && guestId !== BROWSERSKILL_GUEST_ID) return;
+    refreshCliShims();
+    await initializeGuest(guestId, { refreshMcp: true });
+    refreshCliShims();
+  };
+
+  const handleGuestDeactivated = async ({ guestId } = {}) => {
+    if (guestId === CUA_GUEST_ID) {
+      await cua.stopDaemon().catch(() => null);
+      await cua.removeMcp({ refresh: true }).catch(() => null);
+      return true;
+    }
+    if (guestId === BROWSERSKILL_GUEST_ID) {
+      await browserskill.stopDaemon({ onlyIfOwned: true }).catch(() => null);
+      await browserskill.removeMcp({ refresh: true }).catch(() => null);
+      return true;
+    }
+    return false;
+  };
+
+  const stop = async () => {
+    await Promise.allSettled([
+      cua.stopDaemon(),
+      browserskill.stopDaemon({ onlyIfOwned: true }),
+    ]);
+  };
+
+  const handleCuaRequest = async ({ method, path: rawPath, body }) => {
+    if (method === 'GET' && rawPath === '/api/cua/status') {
+      return { status: 200, body: JSON.stringify(await cua.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/cua/doctor') {
+      return { status: 200, body: JSON.stringify(await cua.runDoctor()) };
+    }
+    if (method === 'POST' && rawPath === '/api/cua/daemon/start') {
+      await cua.startDaemon();
+      return { status: 200, body: JSON.stringify(await cua.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/cua/daemon/stop') {
+      await cua.stopDaemon();
+      return { status: 200, body: JSON.stringify(await cua.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/cua/daemon/restart') {
+      await cua.restartDaemon();
+      return { status: 200, body: JSON.stringify(await cua.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/cua/permissions/request') {
+      const parsed = permissionRequestSchema.safeParse(parseJsonBody(body));
+      if (!parsed.success) {
+        const error = new Error('INVALID_PERMISSION_KIND');
+        error.statusCode = 400;
+        throw error;
+      }
+      return { status: 200, body: JSON.stringify(await cua.requestPermission(parsed.data.kind)) };
+    }
+    if (method === 'POST' && rawPath === '/api/cua/install') {
+      return { status: 200, body: JSON.stringify(await cua.installBinary()) };
+    }
+    if (method === 'POST' && rawPath === '/api/cua/mcp-sync') {
+      const parsed = mcpToggleSchema.safeParse(parseJsonBody(body));
+      const enabled = parsed.success && parsed.data.enabled !== undefined ? parsed.data.enabled : true;
+      const syncResult = await cua.syncMcp({ disabled: !enabled, refresh: true });
+      const status = await cua.getStatus();
+      return {
+        status: syncResult.conflict ? 409 : 200,
+        body: JSON.stringify({ ...syncResult, runtime: status }),
+      };
+    }
+    if (method === 'DELETE' && rawPath === '/api/cua/mcp-sync') {
+      const removed = await cua.removeMcp({ refresh: true });
+      const status = await cua.getStatus();
+      return {
+        status: removed.conflict ? 409 : 200,
+        body: JSON.stringify({ ...removed, runtime: status }),
+      };
+    }
+    return null;
+  };
+
+  const handleBrowserSkillRequest = async ({ method, path: rawPath, body }) => {
+    if (method === 'GET' && rawPath === '/api/browserskill/status') {
+      return { status: 200, body: JSON.stringify(await browserskill.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/browserskill/doctor') {
+      return { status: 200, body: JSON.stringify(await browserskill.runDoctor()) };
+    }
+    if (method === 'POST' && rawPath === '/api/browserskill/daemon/start') {
+      await browserskill.startDaemon();
+      return { status: 200, body: JSON.stringify(await browserskill.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/browserskill/daemon/stop') {
+      await browserskill.stopDaemon({ onlyIfOwned: false });
+      return { status: 200, body: JSON.stringify(await browserskill.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/browserskill/daemon/restart') {
+      await browserskill.restartDaemon();
+      return { status: 200, body: JSON.stringify(await browserskill.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/browserskill/pair') {
+      return { status: 200, body: JSON.stringify(await browserskill.createPairingLink()) };
+    }
+    if (method === 'POST' && rawPath === '/api/browserskill/sessions/stop') {
+      const parsed = stopSessionSchema.safeParse(parseJsonBody(body));
+      if (!parsed.success) {
+        const error = new Error('INVALID_SESSION_ID');
+        error.statusCode = 400;
+        throw error;
+      }
+      return { status: 200, body: JSON.stringify(await browserskill.stopSession(parsed.data.sessionId)) };
+    }
+    if (method === 'POST' && rawPath === '/api/browserskill/install') {
+      return { status: 200, body: JSON.stringify(await browserskill.installBinary()) };
+    }
+    if (method === 'POST' && rawPath === '/api/browserskill/mcp-sync') {
+      const parsed = mcpToggleSchema.safeParse(parseJsonBody(body));
+      const enabled = parsed.success && parsed.data.enabled !== undefined ? parsed.data.enabled : true;
+      const syncResult = await browserskill.syncMcp({ disabled: !enabled, refresh: true });
+      const status = await browserskill.getStatus();
+      return {
+        status: syncResult.conflict ? 409 : 200,
+        body: JSON.stringify({ ...syncResult, runtime: status }),
+      };
+    }
+    if (method === 'DELETE' && rawPath === '/api/browserskill/mcp-sync') {
+      const removed = await browserskill.removeMcp({ refresh: true });
+      const status = await browserskill.getStatus();
+      return {
+        status: removed.conflict ? 409 : 200,
+        body: JSON.stringify({ ...removed, runtime: status }),
+      };
+    }
+    return null;
+  };
+
+  const handleGuestRequest = async ({ guest, method, path: rawPath, body }) => {
+    if (guest?.id === CUA_GUEST_ID) {
+      return handleCuaRequest({ method, path: rawPath, body });
+    }
+    if (guest?.id === BROWSERSKILL_GUEST_ID) {
+      return handleBrowserSkillRequest({ method, path: rawPath, body });
+    }
+    return null;
+  };
+
+  return {
+    cua,
+    browserskill,
+    mcpBridge,
+    refreshCliShims,
+    initializeAtStartup,
+    handleGuestActivated,
+    handleGuestDeactivated,
+    handleGuestRequest,
+    stop,
+  };
+};

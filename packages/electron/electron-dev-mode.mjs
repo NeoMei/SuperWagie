@@ -19,5 +19,17 @@ export const resolveElectronDevEnvironment = ({ env, electronDir }) => {
   if (!fs.existsSync(binary)) {
     throw new Error(`[electron:dev] bundled OpenCode CLI missing at ${binary}. Run bun run --cwd packages/electron prepare:opencode-cli to stage it.`);
   }
-  return prepareDesktopOpenCodeEnvironment({ env: { ...env, OPENCHAMBER_BUNDLED_OPENCODE_CLI_DIR: directory } });
+  const cuaDir = path.join(electronDir, 'resources', 'cua-driver');
+  const bskDir = path.join(electronDir, 'resources', 'browserskill');
+  const nextEnv = {
+    ...env,
+    OPENCHAMBER_BUNDLED_OPENCODE_CLI_DIR: directory,
+  };
+  if (fs.existsSync(path.join(cuaDir, 'manifest.json'))) {
+    nextEnv.OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR = cuaDir;
+  }
+  if (fs.existsSync(path.join(bskDir, 'manifest.json'))) {
+    nextEnv.OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR = bskDir;
+  }
+  return prepareDesktopOpenCodeEnvironment({ env: nextEnv });
 };

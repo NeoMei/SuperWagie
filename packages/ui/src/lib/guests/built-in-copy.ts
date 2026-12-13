@@ -33,6 +33,20 @@ export const localizeBuiltInGuest = (
       pageTitle: t('builtins.agentwiki.page'),
     };
   }
+  if (guest.id === 'openchamber-builtin-cua') {
+    return {
+      ...guest,
+      name: t('builtins.cua.name'),
+      pageTitle: t('builtins.cua.page'),
+    };
+  }
+  if (guest.id === 'openchamber-builtin-browserskill') {
+    return {
+      ...guest,
+      name: t('builtins.browserskill.name'),
+      pageTitle: t('builtins.browserskill.page'),
+    };
+  }
   return guest;
 };
 

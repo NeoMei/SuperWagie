@@ -1159,3 +1159,19 @@ packages retain their existing omission of local runtime prerequisites.
 ### Closing Settings before the window
 
 The Settings overlay registers a higher-priority close target while open. A file tab registering later cannot take Cmd/Ctrl+W away from that overlay. Closing Settings also ends its product-help guidance; an open floating picker retains the overlay until the picker is dismissed. Other file targets keep their registration-order behavior.
+
+## Bundled computer-use and browser-control runtimes
+
+`prepare:computer-use` stages pinned `cua-driver` (`0.73.7`) and `bsk` (`0.6.0`)
+executables into `resources/cua-driver` and `resources/browserskill` against
+`packages/web/server/lib/computer-use/runtimes.lock.json`. `afterPack` verifies
+manifest target architecture and pre-signing digests; remote-client distributions
+omit both local resource directories.
+
+Main passes `OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR`,
+`OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR`, and `desktopComputerUsePermissions` to
+`startWebUiServer`. On macOS, the in-process server spawns
+`cua-driver serve --embedded` directly so Accessibility and Screen Recording
+attribute to `com.quukk.superwagie` (`犇马.app`), and native permission helpers
+query or prompt `systemPreferences` and `desktopCapturer` before restarting the
+embedded driver to refresh cached TCC grants.

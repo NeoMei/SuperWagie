@@ -1,0 +1,84 @@
+{
+  "component": "cua-driver",
+  "version": "0.73.7",
+  "repository": "https://github.com/trycua/cua",
+  "tag": "cua-driver-rs-v0.73.7",
+  "commit": "fb3fb6b9a05ac64c9a3775e226814aab2718a0c9",
+  "archiveUrl": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-v0.73.7-skills.tar.gz",
+  "archiveSha256": "6c2d2ef52b3e120dec7ab19b1769e40ed1e2db28b0de5f5d5d8ace662d2eba15",
+  "adaptations": {},
+  "files": [
+    {
+      "path": "BROWSER.md",
+      "sourcePath": "BROWSER.md",
+      "upstreamSha256": "9d3507f67eab30b1758bbdfc08675c1e59b60a5aeab0393edf001ad620472b9d",
+      "shippedSha256": "9d3507f67eab30b1758bbdfc08675c1e59b60a5aeab0393edf001ad620472b9d"
+    },
+    {
+      "path": "EMBEDDING.md",
+      "sourcePath": "EMBEDDING.md",
+      "upstreamSha256": "2e601a02b0a6a6f09ebb7366299fb59be609216f42443d4be97ccbb9ff3470a0",
+      "shippedSha256": "2e601a02b0a6a6f09ebb7366299fb59be609216f42443d4be97ccbb9ff3470a0"
+    },
+    {
+      "path": "LICENSE",
+      "sourcePath": "LICENSE",
+      "upstreamSha256": "c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9",
+      "shippedSha256": "c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9"
+    },
+    {
+      "path": "LINUX.md",
+      "sourcePath": "LINUX.md",
+      "upstreamSha256": "6a8d161bf6557abb5ad6dbf0da6929bc089d163ce9e17517584303ef68177bf6",
+      "shippedSha256": "6a8d161bf6557abb5ad6dbf0da6929bc089d163ce9e17517584303ef68177bf6"
+    },
+    {
+      "path": "MACOS.md",
+      "sourcePath": "MACOS.md",
+      "upstreamSha256": "9cdbac9a6d9723b99566df63ae277142795dbd359d53f8ca804ed654e9ffb63f",
+      "shippedSha256": "9cdbac9a6d9723b99566df63ae277142795dbd359d53f8ca804ed654e9ffb63f"
+    },
+    {
+      "path": "README.md",
+      "sourcePath": "README.md",
+      "upstreamSha256": "ac61b12f47f6578741b50ebc38bd472e32a06490a2f486578a2aa49cb5e35ec6",
+      "shippedSha256": "ac61b12f47f6578741b50ebc38bd472e32a06490a2f486578a2aa49cb5e35ec6"
+    },
+    {
+      "path": "RECORDING.md",
+      "sourcePath": "RECORDING.md",
+      "upstreamSha256": "2eee60dc1b0f93bfa6fb55a9b5dc1545af0b39f6f4d41f253f16e59894dfaf54",
+      "shippedSha256": "2eee60dc1b0f93bfa6fb55a9b5dc1545af0b39f6f4d41f253f16e59894dfaf54"
+    },
+    {
+      "path": "RUNTIME.md",
+      "sourcePath": "RUNTIME.md",
+      "upstreamSha256": "8468827630a48ed991a6ba1aefa4c93dfb1da78ccda88f5ee399b91d5efa7b3c",
+      "shippedSha256": "8468827630a48ed991a6ba1aefa4c93dfb1da78ccda88f5ee399b91d5efa7b3c"
+    },
+    {
+      "path": "SKILL.md",
+      "sourcePath": "SKILL.md",
+      "upstreamSha256": "506de74afba708f08e5da71c27123ecd2e6aa0b6b27667c44d22f15398fa2c35",
+      "shippedSha256": "506de74afba708f08e5da71c27123ecd2e6aa0b6b27667c44d22f15398fa2c35"
+    },
+    {
+      "path": "VISUAL.md",
+      "sourcePath": "VISUAL.md",
+      "upstreamSha256": "46e4bc53ba678f7922f4b809d7515405ca1b19a8aaf52df1d9ae59893ef7be6b",
+      "shippedSha256": "46e4bc53ba678f7922f4b809d7515405ca1b19a8aaf52df1d9ae59893ef7be6b"
+    },
+    {
+      "path": "WINDOWS.md",
+      "sourcePath": "WINDOWS.md",
+      "upstreamSha256": "5d11f9be09168e7142e462f76eef6846fb77e2bcbc9b2b35484015082c74c62e",
+      "shippedSha256": "5d11f9be09168e7142e462f76eef6846fb77e2bcbc9b2b35484015082c74c62e"
+    },
+    {
+      "path": "WORKFLOW.md",
+      "sourcePath": "WORKFLOW.md",
+      "upstreamSha256": "bc9eecd15371d9e793fd39e2b06dd01cdf88551ecc0ef106f24059008500afe7",
+      "shippedSha256": "bc9eecd15371d9e793fd39e2b06dd01cdf88551ecc0ef106f24059008500afe7"
+    }
+  ]
+}

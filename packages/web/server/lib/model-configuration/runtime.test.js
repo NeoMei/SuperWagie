@@ -105,7 +105,7 @@ describe('model configuration persistence and boundaries', () => {
       expect(presets.some((entry) => entry.origin === 'china')).toBe(true);
       expect(presets.some((entry) => entry.origin === 'international')).toBe(true);
     }
-    expect(MODEL_PURPOSES[0].consumerIds).toEqual(expect.arrayContaining(['superppt', 'ai-image-to-ppt', 'image-to-editable-pptx', 'supervideo', 'superwriter', 'WPSComposer', 'superweb', 'obsidian-excalidraw', 'grilling', 'grill-me', 'grill-with-docs', 'to-spec', 'domain-modeling']));
+    expect(MODEL_PURPOSES[0].consumerIds).toEqual(expect.arrayContaining(['superppt', 'ai-image-to-ppt', 'image-to-editable-pptx', 'supervideo', 'superwriter', 'WPSComposer', 'superweb', 'obsidian-excalidraw', 'grilling', 'grill-me', 'grill-with-docs', 'to-spec', 'domain-modeling', 'cua-driver', 'browser-skill']));
     const skills = await fs.readdir(new URL('../../builtin-skills/skills/', import.meta.url), { withFileTypes: true });
     expect(MODEL_PURPOSES[0].consumerIds).toEqual(expect.arrayContaining([...skills.filter((entry) => entry.isDirectory()).map((entry) => entry.name), 'superppt']));
     expect(MODEL_PURPOSES.find((entry) => entry.id === 'image-editing')).toMatchObject({ status: 'planned', consumerIds: expect.arrayContaining(['managed-image-edit']) });

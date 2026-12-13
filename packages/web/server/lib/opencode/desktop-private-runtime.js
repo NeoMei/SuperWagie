@@ -57,7 +57,7 @@ const inheritedRuntimeKeys = new Set([
   'SHELL', 'USER', 'USERNAME', 'LOGNAME', 'SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'OS', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
   'PROGRAMFILES', 'PROGRAMFILES(X86)', 'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'PROGRAMDATA',
   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
-  'AGENTWIKI_HOME',
+  'AGENTWIKI_HOME', 'BSK_HOME', 'CUA_DRIVER_RS_HOME',
 ]);
 
 /** Inherited model keys and credential-file settings never enter an OpenCode child. */
@@ -92,6 +92,17 @@ const privateChildEnvironment = ({ env, dataDir, managedEnv, userEnv = {} }) => 
     (name) => name.toUpperCase() === 'AGENTWIKI_HOME' && String(child[name] ?? '').trim() !== '',
   );
   if (!hasExplicitAgentWikiHome && realProfile) injected.AGENTWIKI_HOME = realProfile;
+  const hasExplicitBskHome = Object.keys(child).some(
+    (name) => name.toUpperCase() === 'BSK_HOME' && String(child[name] ?? '').trim() !== '',
+  );
+  if (!hasExplicitBskHome && realProfile) injected.BSK_HOME = path.join(realProfile, '.bsk');
+  const hasExplicitCuaHome = Object.keys(child).some(
+    (name) => name.toUpperCase() === 'CUA_DRIVER_RS_HOME' && String(child[name] ?? '').trim() !== '',
+  );
+  if (!hasExplicitCuaHome && realProfile) injected.CUA_DRIVER_RS_HOME = path.join(realProfile, '.cua-driver');
+  injected.CUA_DRIVER_RS_TELEMETRY_ENABLED = '0';
+  injected.CUA_TELEMETRY_ENABLED = '0';
+  injected.CUA_DRIVER_RS_UPDATE_CHECK = 'false';
   return assignInjectedEnv(child, injected);
 };
 

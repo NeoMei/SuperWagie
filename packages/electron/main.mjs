@@ -1634,6 +1634,44 @@ const spawnLocalServer = async () => {
   }
   const hyMemoryResources = path.join(resourceRoot(), 'hy-memory');
   const hasBundledHyMemory = !isDev || fs.existsSync(path.join(hyMemoryResources, 'manifest.json'));
+  const cuaDriverResources = path.join(resourceRoot(), 'cua-driver');
+  const hasBundledCuaDriver = !isDev || fs.existsSync(path.join(cuaDriverResources, 'manifest.json'));
+  const browserSkillResources = path.join(resourceRoot(), 'browserskill');
+  const hasBundledBrowserSkill = !isDev || fs.existsSync(path.join(browserSkillResources, 'manifest.json'));
+  const readDesktopComputerUsePermissions = () => {
+    if (process.platform !== 'darwin') {
+      return {
+        supported: false,
+        platform: process.platform,
+        accessibility: 'not_applicable',
+        screenRecording: 'not_applicable',
+      };
+    }
+    const accessibility = electron.systemPreferences?.isTrustedAccessibilityClient instanceof Function
+      ? (electron.systemPreferences.isTrustedAccessibilityClient(false) ? 'granted' : 'denied')
+      : 'unknown';
+    const screenRecording = electron.systemPreferences?.getMediaAccessStatus instanceof Function
+      ? electron.systemPreferences.getMediaAccessStatus('screen')
+      : 'unknown';
+    return {
+      supported: true,
+      platform: 'darwin',
+      bundleId: 'com.quukk.superwagie',
+      accessibility,
+      screenRecording,
+    };
+  };
+  const openMacPrivacyPane = async (pane) => {
+    if (process.platform !== 'darwin') return;
+    const url = pane === 'screenRecording'
+      ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+      : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
+    try {
+      await shell.openExternal(url);
+    } catch (error) {
+      log.warn('[electron] failed to open macOS privacy settings:', error?.message || error);
+    }
+  };
   assignInjectedEnv(process.env, {
     OPENCHAMBER_HOST: bindHost,
     OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: effectiveLanAccessEnabled ? 'true' : 'false',
@@ -1643,6 +1681,8 @@ const spawnLocalServer = async () => {
     OPENCHAMBER_DIST_DIR: resolveWebDistDir(),
     OPENCHAMBER_RUNTIME: 'desktop',
     OPENCHAMBER_BUNDLED_OPENCODE_CLI_DIR: path.join(resourceRoot(), 'opencode-cli'),
+    OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR: hasBundledCuaDriver ? cuaDriverResources : undefined,
+    OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR: hasBundledBrowserSkill ? browserSkillResources : undefined,
     // OpenCode uses process cwd as a fallback directory; app userData would make
     // packaged desktop look like a separate empty workspace.
     OPENCHAMBER_OPENCODE_CWD: resolveManagedOpenCodeCwd({
@@ -1697,6 +1737,48 @@ const spawnLocalServer = async () => {
         return updateInfo;
       },
       restart: () => handleInvoke(null, 'desktop_restart'),
+    },
+    desktopComputerUsePermissions: {
+      getStatus: () => readDesktopComputerUsePermissions(),
+      requestAccessibility: async () => {
+        if (process.platform === 'darwin' && electron.systemPreferences?.isTrustedAccessibilityClient instanceof Function) {
+          const granted = electron.systemPreferences.isTrustedAccessibilityClient(true);
+          if (!granted) {
+            await openMacPrivacyPane('accessibility');
+          }
+        }
+        return readDesktopComputerUsePermissions();
+      },
+      requestScreenRecording: async () => {
+        if (process.platform === 'darwin') {
+          const initial = electron.systemPreferences?.getMediaAccessStatus instanceof Function
+            ? electron.systemPreferences.getMediaAccessStatus('screen')
+            : 'unknown';
+          if (initial !== 'granted') {
+            if (electron.desktopCapturer?.getSources instanceof Function) {
+              try {
+                await electron.desktopCapturer.getSources({
+                  types: ['screen'],
+                  thumbnailSize: { width: 1, height: 1 },
+                });
+              } catch {
+                // Capture refusal is expected before Screen Recording is granted.
+              }
+            }
+            const next = electron.systemPreferences?.getMediaAccessStatus instanceof Function
+              ? electron.systemPreferences.getMediaAccessStatus('screen')
+              : 'unknown';
+            if (next !== 'granted') {
+              await openMacPrivacyPane('screenRecording');
+            }
+          }
+        }
+        return readDesktopComputerUsePermissions();
+      },
+      openPrivacySettings: async (pane) => {
+        await openMacPrivacyPane(pane);
+        return readDesktopComputerUsePermissions();
+      },
     },
   });
 

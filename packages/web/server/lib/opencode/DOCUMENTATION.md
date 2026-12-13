@@ -1559,3 +1559,14 @@ The shared session activity probe reads `/api/shell` with the current session's
 percent-encoded `x-opencode-directory` header. It parses status, command, start
 time and the optional session ID at that boundary. Failed or malformed reads
 return unknown. Session-goal owns round matching and the bounded wait policy.
+
+## Built-in computer-use and browser-control runtime bridge
+
+Desktop private OpenCode isolation points `BSK_HOME` (`~/.bsk`) and
+`CUA_DRIVER_RS_HOME` (`~/.cua-driver`) at the real user profile while keeping
+`HOME`, `USERPROFILE`, `LOCALAPPDATA`, and `XDG_*` inside `opencode-private`,
+and forces `CUA_DRIVER_RS_TELEMETRY_ENABLED=0`, `CUA_TELEMETRY_ENABLED=0`, and
+`CUA_DRIVER_RS_UPDATE_CHECK=false`. `buildManagedOpenCodePath` and
+`buildAugmentedPath` prepend `<OPENCHAMBER_DATA_DIR>/run/computer-use-bin` so
+CLI calls to `cua-driver` and `bsk` share the managed daemon endpoints and
+profile directories initialized by `../computer-use/index.js`.

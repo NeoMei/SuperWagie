@@ -109,6 +109,7 @@ export const createServerUtilsRuntime = (dependencies) => {
       scoopGlobal ? path.join(scoopGlobal, 'shims') : '',
       path.join(programData, 'chocolatey', 'bin'),
       path.join(localAppData, 'Microsoft', 'WindowsApps'),
+      path.join(localAppData, 'Programs', 'Cua', 'cua-driver', 'bin'),
       path.join(userProfile, '.opencode', 'bin'),
       path.join(userProfile, '.local', 'bin'),
     ];
@@ -130,6 +131,24 @@ export const createServerUtilsRuntime = (dependencies) => {
     return existing.join(path.delimiter);
   };
 
+  const buildManagedComputerUsePath = () => {
+    const dataDir = getEnvValue('OPENCHAMBER_DATA_DIR').trim();
+    const candidates = [
+      dataDir ? path.join(path.resolve(dataDir), 'run', 'computer-use-bin') : '',
+      getEnvValue('OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR').trim(),
+      getEnvValue('OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR').trim(),
+    ];
+    const existing = [];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      try {
+        if (fs.existsSync(candidate)) existing.push(candidate);
+      } catch {
+      }
+    }
+    return existing.join(path.delimiter);
+  };
+
   const buildAugmentedPath = () => {
     const currentPath = getEnvValue('PATH');
     const loginShellPath = getLoginShellPath();
@@ -137,16 +156,18 @@ export const createServerUtilsRuntime = (dependencies) => {
     const currentPathLooksUserConfigured = pathLooksUserConfigured(currentPath, home, path.delimiter);
     const primaryPath = currentPathLooksUserConfigured ? currentPath : loginShellPath;
     const fallbackPath = currentPathLooksUserConfigured ? loginShellPath : currentPath;
+    const merged = mergePathValues(primaryPath, fallbackPath, path.delimiter);
 
-    return mergePathValues(primaryPath, fallbackPath, path.delimiter);
+    return mergePathValues(buildManagedComputerUsePath(), merged, path.delimiter);
   };
 
   const buildManagedOpenCodePath = () => {
     const currentPath = getEnvValue('PATH');
     const loginShellPath = getLoginShellPath();
     const basePath = mergePathValues(loginShellPath || '', currentPath, path.delimiter);
+    const withWindowsToolchain = mergePathValues(basePath, buildWindowsManagedToolchainPath(), path.delimiter);
 
-    return mergePathValues(basePath, buildWindowsManagedToolchainPath(), path.delimiter);
+    return mergePathValues(buildManagedComputerUsePath(), withWindowsToolchain, path.delimiter);
   };
 
   const parseSseDataPayload = (block) => {

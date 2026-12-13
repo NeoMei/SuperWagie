@@ -1,0 +1,19 @@
+{
+  "name": "@openchamber/builtin-cua",
+  "version": "1.0.0",
+  "private": true,
+  "description": "桌面操控：内嵌 Cua 原生桌面 GUI 自动化驱动、权限初始化与工具挂载。",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.5.0" },
+    "contributes": {
+      "capabilities": ["sessions"],
+      "panel": {
+        "id": "openchamber-builtin-cua",
+        "name": "桌面操控",
+        "icon": "panel/icon.svg",
+        "entry": "panel/index.html"
+      }
+    }
+  }
+}

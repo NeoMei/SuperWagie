@@ -288,6 +288,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       openchamberVersion,
       // Absent in builds without workflows; their routes are then not served.
       workflowRuntime = null,
+      computerUseRuntime = null,
     } = routeDependencies;
 
     registerSettingsUtilityRoutes(app, {
@@ -770,10 +771,16 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       onGuestDeactivated: settleGuestDeactivationListeners([
         { name: 'hand back an extension role', listener: onGuestDeactivated },
         { name: 'withdraw an extension Git host', listener: (event) => extensionSourceControlProviders.deactivated(event) },
+        ...(computerUseRuntime ? [{ name: 'stop a computer-use runtime', listener: (event) => computerUseRuntime.handleGuestDeactivated(event) }] : []),
       ]),
-      onGuestActivated: () => extensionSourceControlProviders.reconcile(),
+      onGuestActivated: async (event) => {
+        await Promise.allSettled([
+          extensionSourceControlProviders.reconcile(),
+          ...(computerUseRuntime ? [computerUseRuntime.handleGuestActivated(event)] : []),
+        ]);
+      },
       surfaceViewerHeaders, trackers,
-      scheduledTaskService, creationProjectService, weatherService, projectContextRuntime, agentWikiMcpBridge,
+      scheduledTaskService, creationProjectService, weatherService, projectContextRuntime, agentWikiMcpBridge, computerUseRuntime,
     });
     // The providers extensions served before the restart, before any request reads the list.
     await extensionSourceControlProviders.reconcile().catch((error) => {

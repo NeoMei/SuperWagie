@@ -204,7 +204,9 @@ import { createEnvironmentRuntime } from './lib/environment/runtime.js';
 import { registerAgentShellEnvironmentRoute } from './lib/environment/agent-shell.js';
 import { readOpenCodeServiceEnv } from './lib/environment/opencode-service-env.js';
 import { OPENCODE_CONFIG_DIR } from './lib/opencode/shared.js';
+import { getMcpConfig, createMcpConfig, updateMcpConfig, deleteMcpConfig } from './lib/opencode/mcp.js';
 import { installBuiltinSkills } from './lib/builtin-skills/install.js';
+import { createComputerUseRuntime } from './lib/computer-use/index.js';
 import { createWorktreeBootstrapStore } from './lib/git/worktree-bootstrap-storage.js';
 import { createRemoteClientAuthRuntime } from './lib/client-auth/remote-clients.js';
 import { createClientPairingRuntime } from './lib/client-auth/pairing.js';
@@ -434,6 +436,7 @@ let productModelProxy = null;
 let platformAccountRuntime = null;
 let platformCommerceRuntime = null;
 let platformProfileRuntime = null;
+let computerUseRuntime = null;
 
 const createTimeoutSignal = (...args) => notificationTemplateRuntime.createTimeoutSignal(...args);
 const formatProjectLabel = (...args) => notificationTemplateRuntime.formatProjectLabel(...args);
@@ -2424,6 +2427,11 @@ const ensureGlobalWatcherStarted = async () => {
   return globalWatcherStartPromise;
 };
 const bootstrapOpenCodeAtStartup = async (...args) => {
+  if (!ENV_SKIP_OPENCODE_START && process.env.OPENCHAMBER_DISABLE_COMPUTER_USE_AUTOSTART !== '1') {
+    await computerUseRuntime?.initializeAtStartup?.().catch((error) => {
+      console.warn(`[computer-use] startup initialization warning: ${error?.message || error}`);
+    });
+  }
   await openCodeLifecycleRuntime.bootstrapOpenCodeAtStartup(...args);
   scheduleOpenCodeApiDetection();
   if (openCodeLifecycleState.openCodeProcess && !openCodeLifecycleState.isExternalOpenCode) {
@@ -2514,6 +2522,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   getPlatformModelRuntime: () => platformModelRuntime,
   getPlatformCommerceRuntime: () => platformCommerceRuntime,
   getPlatformAccountRuntime: () => platformAccountRuntime,
+  getComputerUseRuntime: () => computerUseRuntime,
 });
 
 const gracefulShutdown = (...args) => gracefulShutdownRuntime.gracefulShutdown(...args);
@@ -2837,6 +2846,22 @@ async function main(options = {}) {
     && typeof options.desktopUpdater.restart === 'function'
     ? options.desktopUpdater
     : null;
+  const desktopComputerUsePermissions = options.desktopComputerUsePermissions?.getStatus instanceof Function
+    ? options.desktopComputerUsePermissions
+    : null;
+  computerUseRuntime = createComputerUseRuntime({
+    openchamberDataDir: OPENCHAMBER_DATA_DIR,
+    opencodeConfigDir: OPENCODE_CONFIG_DIR,
+    desktopPermissions: desktopComputerUsePermissions,
+    getMcpConfig,
+    createMcpConfig,
+    updateMcpConfig,
+    deleteMcpConfig,
+    refreshOpenCodeAfterConfigChange,
+  });
+  if (!ENV_SKIP_OPENCODE_START && process.env.OPENCHAMBER_DISABLE_COMPUTER_USE_AUTOSTART !== '1') {
+    computerUseRuntime.refreshCliShims();
+  }
 
   console.log(`Starting OpenChamber on port ${port === 0 ? 'auto' : port}`);
 
@@ -3459,6 +3484,7 @@ async function main(options = {}) {
     messageQueueRuntime,
     routingRuntime,
     workflowRuntime,
+    computerUseRuntime,
   });
 
   // After bootstrap: the upgrade gate needs the real UI auth controller.

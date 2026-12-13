@@ -45,7 +45,11 @@ export const creationI18n = {
     "builtins.xuangene.name": "Xuangene",
     "builtins.xuangene.page": "Xuangene Workbench",
     "builtins.agentwiki.name": "AgentWiki",
-    "builtins.agentwiki.page": "AgentWiki Workbench"
+    "builtins.agentwiki.page": "AgentWiki Workbench",
+    "builtins.cua.name": "Computer Use",
+    "builtins.cua.page": "Computer Use",
+    "builtins.browserskill.name": "Browser Control",
+    "builtins.browserskill.page": "Browser Control"
   },
   "zh-CN": {
     "creation.workLabel": "作品",
@@ -92,6 +96,10 @@ export const creationI18n = {
     "builtins.xuangene.name": "璇玑工作台",
     "builtins.xuangene.page": "璇玑工作台",
     "builtins.agentwiki.name": "天枢工作台",
-    "builtins.agentwiki.page": "天枢工作台"
+    "builtins.agentwiki.page": "天枢工作台",
+    "builtins.cua.name": "桌面操控",
+    "builtins.cua.page": "桌面操控",
+    "builtins.browserskill.name": "浏览器操控",
+    "builtins.browserskill.page": "浏览器操控"
   }
 } as const;

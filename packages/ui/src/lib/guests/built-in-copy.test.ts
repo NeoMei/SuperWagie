@@ -43,4 +43,13 @@ describe('app-owned extension navigation', () => {
     expect(localizeBuiltInGuest(agentwiki, translate(zh))).toMatchObject({ id: agentwiki.id, name: '天枢工作台', pageTitle: '天枢工作台' });
     expect(localizeBuiltInGuest(agentwiki, translate(en))).toMatchObject({ id: agentwiki.id, name: 'AgentWiki', pageTitle: 'AgentWiki Workbench' });
   });
+
+  test('the Cua and BrowserSkill panels are localized in Chinese and English', () => {
+    const cua: InstalledGuest = { ...workbench, id: 'openchamber-builtin-cua', name: '桌面操控', pageTitle: '桌面操控' };
+    const bsk: InstalledGuest = { ...workbench, id: 'openchamber-builtin-browserskill', name: '浏览器操控', pageTitle: '浏览器操控' };
+    expect(localizeBuiltInGuest(cua, translate(zh))).toMatchObject({ id: cua.id, name: '桌面操控', pageTitle: '桌面操控' });
+    expect(localizeBuiltInGuest(cua, translate(en))).toMatchObject({ id: cua.id, name: 'Computer Use', pageTitle: 'Computer Use' });
+    expect(localizeBuiltInGuest(bsk, translate(zh))).toMatchObject({ id: bsk.id, name: '浏览器操控', pageTitle: '浏览器操控' });
+    expect(localizeBuiltInGuest(bsk, translate(en))).toMatchObject({ id: bsk.id, name: 'Browser Control', pageTitle: 'Browser Control' });
+  });
 });

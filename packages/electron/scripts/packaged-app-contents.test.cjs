@@ -285,6 +285,32 @@ test('afterPack rejects missing built-in skill instructions and referenced Markd
   fs.unlinkSync(hyManifest);
   await assert.rejects(() => afterPack(context), (error) => error.code === 'ENOENT' && error.path === hyManifest);
   fs.writeFileSync(hyManifest, hyManifestBytes);
+  await assert.rejects(() => afterPack(context), /cua-driver manifest/);
+  const computerUseLock = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../web/server/lib/computer-use/runtimes.lock.json'), 'utf8'));
+  for (const [dirName, component, binName, version] of [
+    ['cua-driver', 'cua-driver', 'cua-driver', computerUseLock.cuaDriver.version],
+    ['browserskill', 'browserskill', 'bsk', computerUseLock.browserskill.version],
+  ]) {
+    const compDir = path.join(resources, dirName);
+    fs.mkdirSync(compDir, { recursive: true });
+    fs.writeFileSync(path.join(compDir, 'LICENSE'), 'MIT');
+    fs.writeFileSync(path.join(compDir, binName), binary);
+    const binHash = crypto.createHash('sha256').update(binary).digest('hex');
+    const licHash = crypto.createHash('sha256').update('MIT').digest('hex');
+    const files = [
+      { path: 'LICENSE', sha256: licHash, size: 3 },
+      { path: binName, sha256: binHash, size: binary.length },
+    ].sort((a, b) => a.path.localeCompare(b.path, 'en'));
+    fs.writeFileSync(path.join(compDir, 'manifest.json'), JSON.stringify({
+      schemaVersion: 1,
+      component,
+      version,
+      target: 'linux-x64',
+      binary: binName,
+      binarySha256: binHash,
+      files,
+    }));
+  }
   await assert.rejects(() => afterPack({ ...context, arch: 3 }), /architecture/i);
   await assert.rejects(() => afterPack({ ...context, packager: { config: { extraMetadata: { superwagieClientMode: 'remote-client' } } } }),
     /Remote compatibility packaging requires macOS x64/);
@@ -331,7 +357,7 @@ test('remote clients require their mode and UI, and refuse local native payloads
   fs.writeFileSync(mode, JSON.stringify({ mode: 'local' }));
   assert.throws(() => verifyPackagedAppContents(resources, { remoteClient: true }), /fixed desktop-mode/);
   fs.writeFileSync(mode, JSON.stringify({ mode: 'remote-client' }));
-  for (const resource of ['opencode-cli', 'opencode-server', 'embedded-knowledge', 'hy-memory', 'presentation-runtime', 'superweb', 'ripgrep', 'windows-diagnostics']) {
+  for (const resource of ['opencode-cli', 'opencode-server', 'embedded-knowledge', 'hy-memory', 'cua-driver', 'browserskill', 'presentation-runtime', 'superweb', 'ripgrep', 'windows-diagnostics']) {
     fs.mkdirSync(path.join(resources, resource));
     assert.throws(() => verifyPackagedAppContents(resources, { remoteClient: true }), new RegExp(`must not bundle ${resource}`));
     fs.rmSync(path.join(resources, resource), { recursive: true });

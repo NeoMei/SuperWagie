@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "cuaDriver": {
+    "version": "0.73.7",
+    "tag": "cua-driver-rs-v0.73.7",
+    "repository": "https://github.com/trycua/cua",
+    "targets": {
+      "darwin-arm64": {
+        "filename": "cua-driver-rs-0.73.7-darwin-arm64.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-darwin-arm64.tar.gz",
+        "sha256": "6606a4c3fc9915f704f72d930ec4282851ebf0478a9ae786371d180e96e3f417"
+      },
+      "darwin-x64": {
+        "filename": "cua-driver-rs-0.73.7-darwin-x86_64.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-darwin-x86_64.tar.gz",
+        "sha256": "636ba400da679d391abb5434bb58381e179b5829a493b4ee56834f70b275eb2e"
+      },
+      "linux-x64": {
+        "filename": "cua-driver-rs-0.73.7-linux-x86_64-binary.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-linux-x86_64-binary.tar.gz",
+        "sha256": "dd1fe766084961b7b13117b87321d7fc501ace870eb2d50330ef94921ba1081e"
+      },
+      "linux-arm64": {
+        "filename": "cua-driver-rs-0.73.7-linux-arm64-binary.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-linux-arm64-binary.tar.gz",
+        "sha256": "78fb9aa5808d9957a5d2fa1f6d65bd490ca1a724806760a71d38c51afd26d680"
+      },
+      "win32-x64": {
+        "filename": "cua-driver-rs-0.73.7-windows-x86_64-binary.zip",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-windows-x86_64-binary.zip",
+        "sha256": "6c631eabe1504c613d16567a2df245c441a7f37f11ca7818416e5085f9b2d8c3"
+      }
+    }
+  },
+  "browserskill": {
+    "version": "0.6.0",
+    "tag": "cli-v0.6.0",
+    "repository": "https://github.com/Tencent/BrowserSkill",
+    "targets": {
+      "darwin-arm64": {
+        "filename": "bsk-v0.6.0-aarch64-apple-darwin.tar.gz",
+        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.6.0/bsk-v0.6.0-aarch64-apple-darwin.tar.gz",
+        "sha256": "e79ccbf61ba91bc430418938435026d6c18a27386b202d717a42084ddd5d8828"
+      },
+      "darwin-x64": {
+        "filename": "bsk-v0.6.0-x86_64-apple-darwin.tar.gz",
+        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.6.0/bsk-v0.6.0-x86_64-apple-darwin.tar.gz",
+        "sha256": "ffc4b1108a81048d8779900b7915e1235b495366babf2fe73c100eebd5b3201d"
+      },
+      "linux-x64": {
+        "filename": "bsk-v0.6.0-x86_64-unknown-linux-musl.tar.gz",
+        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.6.0/bsk-v0.6.0-x86_64-unknown-linux-musl.tar.gz",
+        "sha256": "59a4ead3ef8ec6e9239a71dd2afc5dd8c8f6a455e08881d78f28778be3ecedb7"
+      },
+      "linux-arm64": {
+        "filename": "bsk-v0.6.0-aarch64-unknown-linux-musl.tar.gz",
+        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.6.0/bsk-v0.6.0-aarch64-unknown-linux-musl.tar.gz",
+        "sha256": "4466b7f663fcb68309422d3f3b401e6e615108a2893558eb3b1deefb0435029d"
+      },
+      "win32-x64": {
+        "filename": "bsk-v0.6.0-x86_64-pc-windows-msvc.zip",
+        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.6.0/bsk-v0.6.0-x86_64-pc-windows-msvc.zip",
+        "sha256": "0eced2d87fc33a9abb072544eb983d5155f6ab3a81bcd78c10f3ad07bf0d4541"
+      }
+    }
+  }
+}
