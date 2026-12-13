@@ -108,7 +108,7 @@ export const createComputerUseRuntime = ({
     }
   };
 
-  const initializeGuest = async (guestId, { refreshMcp = false } = {}) => {
+  const syncGuestMcp = async (guestId, { refreshMcp = false } = {}) => {
     if (isEnterpriseMode({ env })) return;
     if (await isGuestDisabled(guestId)) return;
 
@@ -120,9 +120,6 @@ export const createComputerUseRuntime = ({
       }).catch((err) => {
         console.warn('[computer-use] cua-driver MCP sync warning:', err?.message || err);
       });
-      await cua.startDaemon().catch((err) => {
-        console.warn('[computer-use] cua-driver startup warning:', err?.message || err);
-      });
     }
 
     if (guestId === BROWSERSKILL_GUEST_ID && browserskill.discoverBinary().found) {
@@ -133,20 +130,52 @@ export const createComputerUseRuntime = ({
       }).catch((err) => {
         console.warn('[computer-use] browser-skill MCP sync warning:', err?.message || err);
       });
+    }
+  };
+
+  const startGuestDaemon = async (guestId) => {
+    if (isEnterpriseMode({ env })) return;
+    if (await isGuestDisabled(guestId)) return;
+
+    if (guestId === CUA_GUEST_ID && cua.discoverBinary().found) {
+      await cua.startDaemon().catch((err) => {
+        console.warn('[computer-use] cua-driver startup warning:', err?.message || err);
+      });
+    }
+
+    if (guestId === BROWSERSKILL_GUEST_ID && browserskill.discoverBinary().found) {
       await browserskill.startDaemon().catch((err) => {
         console.warn('[computer-use] browser-skill daemon startup warning:', err?.message || err);
       });
     }
   };
 
-  const initializeAtStartup = async () => {
+  const initializeGuest = async (guestId, { refreshMcp = false } = {}) => {
+    await syncGuestMcp(guestId, { refreshMcp });
+    await startGuestDaemon(guestId);
+  };
+
+  const prepareBeforeOpenCodeStart = async () => {
     if (isEnterpriseMode({ env })) return;
     refreshCliShims();
     await Promise.allSettled([
-      initializeGuest(CUA_GUEST_ID, { refreshMcp: false }),
-      initializeGuest(BROWSERSKILL_GUEST_ID, { refreshMcp: false }),
+      syncGuestMcp(CUA_GUEST_ID, { refreshMcp: false }),
+      syncGuestMcp(BROWSERSKILL_GUEST_ID, { refreshMcp: false }),
+    ]);
+  };
+
+  const startDaemonsAtStartup = async () => {
+    if (isEnterpriseMode({ env })) return;
+    await Promise.allSettled([
+      startGuestDaemon(CUA_GUEST_ID),
+      startGuestDaemon(BROWSERSKILL_GUEST_ID),
     ]);
     refreshCliShims();
+  };
+
+  const initializeAtStartup = async () => {
+    await prepareBeforeOpenCodeStart();
+    await startDaemonsAtStartup();
   };
 
   const handleGuestActivated = async ({ guestId } = {}) => {
@@ -299,6 +328,8 @@ export const createComputerUseRuntime = ({
     browserskill,
     mcpBridge,
     refreshCliShims,
+    prepareBeforeOpenCodeStart,
+    startDaemonsAtStartup,
     initializeAtStartup,
     handleGuestActivated,
     handleGuestDeactivated,

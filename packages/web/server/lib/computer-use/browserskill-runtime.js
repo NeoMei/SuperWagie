@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { isEnterpriseMode } from '../enterprise-mode.js';
@@ -243,34 +244,17 @@ export const createBrowserSkillRuntime = ({
         throw error;
       }
 
-      const existing = await probeDaemonStatus(binaryInfo.binaryPath);
-      if (existing.running) {
-        lastError = null;
-        onConfigChanged();
-        return existing;
+      const daemonMetaPath = path.join(resolveBskHome(env), 'daemon.json');
+      if (fs.existsSync(daemonMetaPath)) {
+        const existing = await probeDaemonStatus(binaryInfo.binaryPath);
+        if (existing.running) {
+          lastError = null;
+          onConfigChanged();
+          return existing;
+        }
       }
 
       lastError = null;
-      try {
-        await execFileImpl(
-          binaryInfo.binaryPath,
-          ['daemon', 'start', '--mode', 'local', '--daemon-idle', '24h'],
-          {
-            env: buildBskEnv({ autoStart: false }),
-            timeout: 6_000,
-            windowsHide: true,
-          },
-        );
-        const started = await probeDaemonStatus(binaryInfo.binaryPath);
-        if (started.running) {
-          daemonOwnedByUs = true;
-          onConfigChanged();
-          return started;
-        }
-      } catch (err) {
-        lastError = err?.message || String(err);
-      }
-
       const supervised = await spawnSupervisedForegroundDaemon(binaryInfo.binaryPath);
       if (supervised.running) {
         lastError = null;
