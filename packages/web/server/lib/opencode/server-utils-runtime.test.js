@@ -27,11 +27,16 @@ afterEach(() => {
   process.env.PATH = originalPath;
 });
 
-const createRuntime = (loginShellPath, processLike = { platform: 'linux', env: process.env }) => createServerUtilsRuntime({
+const createRuntime = (
+  loginShellPath,
+  processLike = { platform: 'linux', env: process.env },
+  options = { openchamberDataDir: null },
+) => createServerUtilsRuntime({
   fs,
   os,
   path,
   process: processLike,
+  openchamberDataDir: options.openchamberDataDir,
   openCodeReadyGraceMs: 0,
   longRequestTimeoutMs: 0,
   getRuntime: () => ({}),
@@ -182,6 +187,35 @@ describe('server utils runtime', () => {
       '/opt/homebrew/bin',
       '/usr/bin',
       '/usr/local/bin',
+      '/bin',
+    ].join(path.delimiter));
+  });
+
+  it('includes the default ~/.config/openchamber shim directory when OPENCHAMBER_DATA_DIR is unset', () => {
+    const fakeHome = createTempDir('openchamber-default-home-');
+    const defaultShimDir = path.join(fakeHome, '.config', 'openchamber', 'run', 'computer-use-bin');
+    fs.mkdirSync(defaultShimDir, { recursive: true });
+
+    const runtime = createRuntime(
+      '/usr/bin:/bin',
+      {
+        platform: 'linux',
+        env: {
+          HOME: fakeHome,
+          PATH: '/usr/bin:/bin',
+        },
+      },
+      { openchamberDataDir: undefined },
+    );
+
+    expect(runtime.buildManagedOpenCodePath()).toBe([
+      defaultShimDir,
+      '/usr/bin',
+      '/bin',
+    ].join(path.delimiter));
+    expect(runtime.buildAugmentedPath()).toBe([
+      defaultShimDir,
+      '/usr/bin',
       '/bin',
     ].join(path.delimiter));
   });

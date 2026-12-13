@@ -68,8 +68,12 @@ const parseGrant = (raw: string | null): CuaGrantState => {
 };
 
 export const normalizeCuaStatus = (rawBody: string): CuaStatusView | null => {
-  const root = jsonRow(parseJson(rawBody) ?? undefined);
-  if (!root) return null;
+  const parsed = jsonRow(parseJson(rawBody) ?? undefined);
+  if (!parsed) return null;
+  const root = jsonRow(parsed.runtime) ?? parsed;
+  if (!('readiness' in root) && !('binary' in root) && !('daemon' in root) && !('mcp' in root)) {
+    return null;
+  }
   const binary = jsonRow(root.binary);
   const daemon = jsonRow(root.daemon);
   const permissions = jsonRow(root.permissions);

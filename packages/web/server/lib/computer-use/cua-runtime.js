@@ -87,6 +87,7 @@ export const createCuaRuntime = ({
   let daemonChild = null;
   let daemonPid = null;
   let daemonStartedAt = null;
+  let daemonOwned = false;
   let lastError = null;
   let stderrTail = '';
   let startPromise = null;
@@ -96,7 +97,7 @@ export const createCuaRuntime = ({
     && (env.OPENCHAMBER_RUNTIME === 'desktop' || Boolean(desktopPermissions))
   );
 
-  const resolveEndpoint = () => resolveManagedCuaEndpoint({ platform });
+  const resolveEndpoint = () => resolveManagedCuaEndpoint({ platform, openchamberDataDir });
   const shimDir = resolveComputerUseShimDir(openchamberDataDir);
 
   const discoverBinary = () => discoverCuaBinary({
@@ -289,6 +290,7 @@ export const createCuaRuntime = ({
       daemonChild = child;
       daemonPid = child.pid ?? null;
       daemonStartedAt = Date.now();
+      daemonOwned = true;
 
       child.stderr?.on('data', (chunk) => appendStderr(chunk));
       child.on('error', (err) => {
@@ -299,6 +301,7 @@ export const createCuaRuntime = ({
           daemonChild = null;
           daemonPid = null;
           daemonStartedAt = null;
+          daemonOwned = false;
           if (code && code !== 0) {
             lastError = stderrTail.trim() || `cua-driver exited with code ${code}${signal ? ` (${signal})` : ''}`;
           }
@@ -333,7 +336,10 @@ export const createCuaRuntime = ({
     return startPromise;
   };
 
-  const stopDaemon = async () => {
+  const stopDaemon = async ({ onlyIfOwned = false } = {}) => {
+    if (onlyIfOwned && !daemonOwned && !daemonChild) {
+      return { ok: true, skipped: true };
+    }
     const binaryInfo = discoverBinary();
     const endpoint = resolveEndpoint();
 
@@ -353,6 +359,7 @@ export const createCuaRuntime = ({
     daemonChild = null;
     daemonPid = null;
     daemonStartedAt = null;
+    daemonOwned = false;
 
     if (child && child.exitCode === null) {
       try {
@@ -374,8 +381,13 @@ export const createCuaRuntime = ({
     }
 
     if (platform !== 'win32') {
-      fs.rmSync(endpoint.socketPath, { force: true });
-      fs.rmSync(endpoint.pidFile, { force: true });
+      const stillRunning = binaryInfo.found && binaryInfo.binaryPath
+        ? (await probeDaemonStatus(binaryInfo.binaryPath, endpoint)).running
+        : false;
+      if (!stillRunning) {
+        fs.rmSync(endpoint.socketPath, { force: true });
+        fs.rmSync(endpoint.pidFile, { force: true });
+      }
     }
     return { ok: true };
   };

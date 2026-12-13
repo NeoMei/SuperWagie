@@ -301,4 +301,77 @@ describe('computer-use runtime manager and MCP bridge', () => {
       });
     });
   }
+
+  it('encodes Windows .cmd CLI shim config via Base64 without cmd.exe quote escaping bugs', () => {
+    const root = makeTempRoot();
+    const winBinaryPath = 'C:\\Program Files\\SuperWagie\\resources\\cua-driver\\cua-driver.exe';
+    const winSocketPath = '\\\\.\\pipe\\superwagie-cua-driver-1a2b3c4d5e6f';
+    const winBskBinaryPath = 'C:\\Program Files\\SuperWagie\\resources\\browserskill\\bsk.exe';
+    const shimDir = syncComputerUseCliShims({
+      openchamberDataDir: path.join(root, 'win-data'),
+      platform: 'win32',
+      cua: {
+        binaryPath: winBinaryPath,
+        socketPath: winSocketPath,
+        cuaHome: 'C:\\Users\\Demo User\\.cua-driver',
+        embedded: false,
+      },
+      browserskill: {
+        binaryPath: winBskBinaryPath,
+        bskHome: 'C:\\Users\\Demo User\\.bsk',
+      },
+    });
+
+    const cuaCmd = fs.readFileSync(path.join(shimDir, 'cua-driver.cmd'), 'utf8');
+    const cuaMatch = /^set "SUPERWAGIE_CUA_SHIM_CONFIG_B64=([A-Za-z0-9+/=]+)"\r?$/m.exec(cuaCmd);
+    expect(cuaMatch).not.toBeNull();
+    const decodedCua = JSON.parse(Buffer.from(cuaMatch[1], 'base64').toString('utf8'));
+    expect(decodedCua.binaryPath).toBe(winBinaryPath);
+    expect(decodedCua.socketPath).toBe(winSocketPath);
+
+    const bskCmd = fs.readFileSync(path.join(shimDir, 'bsk.cmd'), 'utf8');
+    const bskMatch = /^set "SUPERWAGIE_BSK_SHIM_CONFIG_B64=([A-Za-z0-9+/=]+)"\r?$/m.exec(bskCmd);
+    expect(bskMatch).not.toBeNull();
+    const decodedBsk = JSON.parse(Buffer.from(bskMatch[1], 'base64').toString('utf8'));
+    expect(decodedBsk.binaryPath).toBe(winBskBinaryPath);
+  });
+
+  it('skips stopping an unowned Cua daemon on runtime shutdown and isolates socket paths by dataDir', async () => {
+    const root = makeTempRoot();
+    const dataDirA = path.join(root, 'data-a');
+    const dataDirB = path.join(root, 'data-b');
+    const cuaDir = path.join(root, 'cua');
+    const cuaBin = makeFakeExecutable(path.join(cuaDir, 'cua-driver'));
+
+    let stopCalls = 0;
+    const mcp = makeMcpStore();
+    const runtimeA = createComputerUseRuntime({
+      openchamberDataDir: dataDirA,
+      platform: 'linux',
+      env: { HOME: root, OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR: cuaDir },
+      ...mcp,
+      cuaOverrides: {
+        execFileImpl: async (_cmd, args) => {
+          if (args[0] === 'stop') stopCalls += 1;
+          return { stdout: '{"running":true,"pid":777}', stderr: '' };
+        },
+      },
+    });
+    const runtimeB = createComputerUseRuntime({
+      openchamberDataDir: dataDirB,
+      platform: 'linux',
+      env: { HOME: root, OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR: cuaDir },
+      ...mcp,
+      cuaOverrides: {
+        execFileImpl: async () => ({ stdout: '{"running":true,"pid":888}', stderr: '' }),
+      },
+    });
+
+    expect(runtimeA.cua.getShimSpec()?.binaryPath).toBe(cuaBin);
+    expect(runtimeA.cua.getShimSpec()?.socketPath).not.toBe(runtimeB.cua.getShimSpec()?.socketPath);
+
+    // runtimeA never spawned a daemon child, so shutdown must not issue `cua-driver stop`.
+    await runtimeA.stop();
+    expect(stopCalls).toBe(0);
+  });
 });

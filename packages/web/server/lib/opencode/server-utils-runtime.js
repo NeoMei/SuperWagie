@@ -28,6 +28,7 @@ export const createServerUtilsRuntime = (dependencies) => {
     getSpaceEventHub = null,
     getStoredSessionMetadata = null,
     openCodeTrust = null,
+    openchamberDataDir,
   } = dependencies;
 
   const setOpenCodePort = (port) => {
@@ -132,9 +133,14 @@ export const createServerUtilsRuntime = (dependencies) => {
   };
 
   const buildManagedComputerUsePath = () => {
-    const dataDir = getEnvValue('OPENCHAMBER_DATA_DIR').trim();
+    const envDataDir = getEnvValue('OPENCHAMBER_DATA_DIR').trim();
+    const explicitDataDir = String(openchamberDataDir ?? '').trim();
+    const homeCandidate = getEnvValue('HOME').trim() || getEnvValue('USERPROFILE').trim() || os.homedir();
+    const resolvedDataDir = envDataDir
+      || explicitDataDir
+      || (openchamberDataDir === null ? '' : (homeCandidate ? path.join(homeCandidate, '.config', 'openchamber') : ''));
     const candidates = [
-      dataDir ? path.join(path.resolve(dataDir), 'run', 'computer-use-bin') : '',
+      resolvedDataDir ? path.join(path.resolve(resolvedDataDir), 'run', 'computer-use-bin') : '',
       getEnvValue('OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR').trim(),
       getEnvValue('OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR').trim(),
     ];
