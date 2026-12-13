@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { browserProviderGuests } from './browser-providers.ts';
 import { parseGuestCatalogJson, parseInstalledGuestJson } from './parse.ts';
+import { isContextPanelMode } from '@/lib/surfaces/modes';
 import { enabledGuestSurfaces } from './surfaces.ts';
 
 /** The readable rows, or null when any row was not readable. */
@@ -11,6 +12,18 @@ const readGuests = (json: string) => {
 };
 
 describe('parseGuestCatalogJson', () => {
+  test('control panels stay in the catalog but out of rail shortcuts and restored tabs', () => {
+    const ids = ['openchamber-builtin-cua', 'openchamber-builtin-browserskill', 'openchamber-builtin-clawmessenger'];
+    const guests = readGuests(JSON.stringify({ guests: ids.map((id) => ({
+      id, name: id, icon: 'window', entry: 'panel/index.html', source: 'bundled',
+      capabilities: { requested: [], granted: [] },
+    })) }));
+    expect(guests?.map((guest) => guest.id)).toEqual(ids);
+    expect(enabledGuestSurfaces(guests ?? [], (path) => path).map((item) => item.mode)).toEqual(['plugin:openchamber-builtin-clawmessenger']);
+    expect(ids.map((id) => isContextPanelMode(`plugin:${id}`))).toEqual([false, false, true]);
+    expect(isContextPanelMode('browser')).toBe(true);
+  });
+
   test('one row it cannot read keeps the others and is listed by name', () => {
     const valid = {
       id: 'hello',

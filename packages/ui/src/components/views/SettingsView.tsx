@@ -44,6 +44,7 @@ import { SnippetsPage } from '@/components/sections/snippets/SnippetsPage';
 import { GitPage } from '@/components/sections/git-identities/GitPage';
 import { IntegrationsPage } from '@/components/sections/integrations/IntegrationsPage';
 import { RoutingPage } from '@/components/sections/routing/RoutingPage';
+import { ControlSettingsPage } from '@/components/sections/extensions/ControlSettingsPage';
 import { ExtensionsPage } from '@/components/sections/extensions/ExtensionsPage';
 import type { OpenChamberSection } from '@/components/sections/openchamber/types';
 import { OpenChamberPage } from '@/components/sections/openchamber/OpenChamberPage';
@@ -127,6 +128,8 @@ const pageOrder: SettingsPageSlug[] = [
   'voice',
   'integrations',
   'extensions',
+  'computer-use',
+  'browser-control',
   'usage',
   'about',
   // 'projects' group — Workspace
@@ -671,6 +674,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         return <IntegrationsPage />;
       case 'routing':
         return <RoutingPage />;
+      case 'computer-use':
+      case 'browser-control':
+        return <ControlSettingsPage key={slug} page={slug} />;
       case 'extensions':
         return <ExtensionsPage />;
       case 'general':

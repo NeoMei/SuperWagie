@@ -9,6 +9,14 @@ inside render, including sending and modifier-click hints. Search descriptions
 resolve the same parameters when results are built, so the UI and search name
 the keys on the current client's keyboard.
 
+## Computer Use and Browser Control
+
+Web and Electron mount the selected built-in panel inside Settings. The host
+keeps its existing sandbox, runtime grants and approval checks. Leaving the
+page unmounts the frame and its polling. Settings does not start or stop the
+daemon on navigation. Disabled extensions remain manageable in Extensions.
+The rail, shortcuts and saved context tabs exclude both reserved panel IDs.
+
 ## About update checks
 
 The About page keeps its check button busy until every check started by that

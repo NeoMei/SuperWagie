@@ -1635,6 +1635,18 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
+    id: 'computer-use',
+    page: 'computer-use',
+    titleKey: 'builtins.cua.name',
+    keywords: ['computer use', 'cua', 'desktop control', 'accessibility', 'screen recording', '桌面操控', '辅助功能', '屏幕录制'],
+  },
+  {
+    id: 'browser-control',
+    page: 'browser-control',
+    titleKey: 'builtins.browserskill.name',
+    keywords: ['browser control', 'browserskill', 'browser skill', 'bsk', 'pairing', '浏览器操控', '配对'],
+  },
+  {
     id: 'extensions.add',
     page: 'extensions',
     titleKey: 'settings.extensions.add.label',
