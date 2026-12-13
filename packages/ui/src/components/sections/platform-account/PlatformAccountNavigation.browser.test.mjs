@@ -220,10 +220,11 @@ test('user center opens outside Settings, navigation stays read-only and explici
       })`);
       assert.fail(description + ': ' + JSON.stringify(context) + '\n' + browserErrors.join('\n'));
     };
-    const click = async (selector, scroll = true) => {
+    const click = async (selector, scroll = true, label = '') => {
       const position = `(() => {
-        const element = document.querySelector(${JSON.stringify(selector)});
-        if (!element || element.disabled) return null;
+        const element = [...document.querySelectorAll(${JSON.stringify(selector)})]
+          .find(node => node.textContent.includes(${JSON.stringify(label)}));
+        if (!element || element.disabled || element.getAttribute('aria-disabled') === 'true') return null;
         if (${scroll}) element.scrollIntoView({ block: 'center' });
         const rect = element.getBoundingClientRect();
         const x = rect.left + rect.width / 2;
@@ -237,7 +238,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
         if (point) break;
         await wait(50);
       } while (Date.now() < deadline);
-      assert.ok(point, `Control could not be clicked: ${selector}`);
+      assert.ok(point, `Control could not be clicked: ${selector} ${label}`);
       await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
     };
@@ -354,35 +355,21 @@ test('user center opens outside Settings, navigation stays read-only and explici
     }
     const payerPicker = '[data-platform-account-sidebar] [role="combobox"]';
     await evaluate(`void (window.fixturePayerPicker = document.querySelector('${payerPicker}'))`);
-    const clickPayerOption = async (name) => {
-      const position = `(() => {
-        for (const option of document.querySelectorAll('[role="option"]')) {
-          if (!option.textContent.includes(${JSON.stringify(name)})) continue;
-          const rect = option.getBoundingClientRect();
-          const x = rect.left + rect.width / 2;
-          const y = rect.top + rect.height / 2;
-          if (rect.width > 0 && rect.height > 0 && option.contains(document.elementFromPoint(x, y))) return { x, y };
-        }
-        return null;
-      })()`;
-      const putCount = `window.mutations.filter(({ method }) => method === 'PUT').length`;
-      const before = await evaluate(putCount);
-      let clicked = false;
-      for (let attempt = 0; attempt < 10 && !clicked; attempt++) {
-        const point = await evaluate(position);
-        if (point) {
-          await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
-          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
-          for (let poll = 0; poll < 20; poll++) {
-            await wait(100);
-            if (await evaluate(`${putCount} > ${before}`)) { clicked = true; break; }
-          }
-        } else {
-          await wait(50);
-        }
-      }
-      if (!clicked) assert.fail(`Payer option could not be clicked: ${name}`);
+    const openPayerPicker = async () => {
+      await click(payerPicker, false);
+      await until(`document.querySelector('${payerPicker}')?.getAttribute('aria-expanded') === 'true'`, 'Payer list did not open');
     };
+    const clickPayerOption = (name) => click('[role="option"]', false, name);
+    // Payment text can change before the request releases its busy state.
+    // Check and click in the same browser task so a disabled button never
+    // consumes a click and an accepted action is never replayed.
+    const clickPaymentAction = (label) => until(`(() => {
+      const button = [...document.querySelectorAll('[data-payment-checkout] button')]
+        .find(node => node.textContent === ${JSON.stringify(label)});
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    })()`, 'Payment action unavailable: ' + label);
     const sixPages = [
       ['billing', `${sectionContent}.innerText.includes("Fixture membership")`],
       ['wallet', '!!document.querySelector("[data-wallet-recharge] form")'],
@@ -436,7 +423,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
     assert.deepEqual(await evaluate('window.mutations'), [], 'Wallet and key navigation must remain read-only');
     await click('[data-platform-account-tab="wallet"]');
     await until(`document.body.innerText.includes('13.20')`, 'Team wallet did not load');
-    await click(payerPicker, false);
+    await openPayerPicker();
     await clickPayerOption('My account');
     await until(`typeof window.confirmPayerChange === 'function' && window.fixturePayerPicker.disabled`, 'Payer switch did not enter a pending state');
     assert.equal(await evaluate(`document.body.innerText.includes('13.20')`), false, 'Old wallet balance must disappear while the new payer is being confirmed');
@@ -457,8 +444,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
     await click('[data-platform-account-tab="keys"]');
     await until(`document.body.innerText.includes('开通并配置')`, 'API Key did not use the personal payer');
     assert.equal(await evaluate(`window.fixturePayerPicker.textContent.includes('My account')`), true);
-    await click(payerPicker, false);
-    await until(`document.querySelector(${JSON.stringify(payerPicker)})?.getAttribute('aria-expanded') === 'true'`, 'Team payer list did not open');
+    await openPayerPicker();
     if (process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR) {
       const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(path.join(process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR, 'payer-options-390.png'), Buffer.from(shot.data, 'base64'));
@@ -507,14 +493,14 @@ test('user center opens outside Settings, navigation stays read-only and explici
       assert.ok(qr.width >= 180 && qr.left >= pane.left && qr.right <= pane.right
         && amount.top >= pane.top && qr.top >= pane.top && cancel.bottom <= pane.bottom,
       `Amount, QR and cancel must fit the scroll pane at ${width}px: ${JSON.stringify(paymentBounds)}`);
-      await evaluate(`[...document.querySelectorAll('[data-payment-checkout] button')].find(button => button.textContent === '取消支付').click()`);
+      await clickPaymentAction('取消支付');
       await until(`document.querySelector('[data-payment-checkout]')?.textContent.includes('等待支付宝确认关闭')`, 'Pending confirmation did not render');
       assert.equal(await evaluate(`document.querySelector('[data-wallet-recharge] img')`), null);
       assert.equal(await evaluate(`document.querySelector('[data-payment-checkout]').textContent.includes('取消支付')`), false);
       await evaluate('window.confirmWalletClosure()');
-      await evaluate(`[...document.querySelectorAll('[data-payment-checkout] button')].find(button => button.textContent === '刷新状态').click()`);
+      await clickPaymentAction('刷新状态');
       await until(`document.querySelector('[data-payment-checkout]')?.textContent.includes('本次支付已关闭')`, 'Closure was not confirmed');
-      await evaluate(`[...document.querySelectorAll('[data-payment-checkout] button')].find(button => button.textContent === '返回充值').click()`);
+      await clickPaymentAction('返回充值');
       await until(`!!document.querySelector('[data-wallet-recharge] form')`, 'Wallet did not return to recharge');
       await click('[data-platform-account-tab="keys"]');
     }
