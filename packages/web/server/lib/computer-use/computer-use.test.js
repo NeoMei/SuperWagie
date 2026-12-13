@@ -109,7 +109,7 @@ describe('computer-use runtime manager and MCP bridge', () => {
         if (!bskRunning) throw new Error('not running');
         return {
           stdout: JSON.stringify({
-            pid: 52001,
+            pid: spawnedChildren.find(({ cmd }) => cmd === bskBin).child.pid,
             daemon_version: '0.6.0',
             protocol_version: '2.0',
             ws_port: 52800,
