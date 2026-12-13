@@ -64,3 +64,37 @@ it('releases the handle on spawn error even when the status probe completes late
   expect((await runtime.stopDaemon({ onlyIfOwned: true })).skipped).toBe(true);
   expect(probe).toHaveBeenCalledTimes(1);
 });
+
+it('rechecks a live child after a slow first probe exhausts the startup window', async ({ onTestFinished }) => {
+  const { runtime, child, probe } = setup(onTestFinished);
+  vi.useFakeTimers();
+  try {
+    probe.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      throw new Error('probe timed out');
+    });
+    const starting = runtime.startDaemon();
+    await vi.advanceTimersByTimeAsync(4200);
+    expect((await starting).pid).toBe(child.pid);
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(child.kill).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('releases only the supervised child when the final probe also fails', async ({ onTestFinished }) => {
+  const { runtime, child, probe } = setup(onTestFinished);
+  vi.useFakeTimers();
+  try {
+    probe.mockRejectedValue(new Error('unavailable'));
+    const starting = expect(runtime.startDaemon()).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(5000);
+    await starting;
+    expect((await runtime.stopDaemon({ onlyIfOwned: true })).skipped).toBe(true);
+    expect(child.kill.mock.calls).toEqual([['SIGTERM']]);
+    expect(probe.mock.calls.every(([, args]) => args[0] === 'status')).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});

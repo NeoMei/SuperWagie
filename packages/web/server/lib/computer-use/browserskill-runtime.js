@@ -234,7 +234,11 @@ export const createBrowserSkillRuntime = ({
     });
 
     const deadline = Date.now() + 3_500;
-    while (Date.now() < deadline) {
+    // A single status call can take four seconds, longer than the startup
+    // window. Check once after the deadline before terminating a live child.
+    let finalProbe = false;
+    while (!finalProbe) {
+      finalProbe = Date.now() >= deadline;
       if (foregroundDaemonChild !== child || !alive(child)) {
         throw new Error(lastError || stderrTail.trim() || 'bsk daemon exited early');
       }
@@ -247,7 +251,7 @@ export const createBrowserSkillRuntime = ({
         if (status.pid !== child.pid) await releaseChild(child);
         return status;
       }
-      await sleep(100);
+      if (!finalProbe) await sleep(100);
     }
     await releaseChild(child);
     lastError = 'bsk daemon startup timed out';
