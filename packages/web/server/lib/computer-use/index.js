@@ -52,6 +52,7 @@ export const createComputerUseRuntime = ({
   const persistPath = extensionsPersistPath(openchamberDataDir);
 
   const mcpBridge = createComputerUseMcpBridge({
+    openchamberDataDir,
     getMcpConfig,
     createMcpConfig,
     updateMcpConfig,
@@ -63,13 +64,17 @@ export const createComputerUseRuntime = ({
   let cua;
   let browserskill;
 
-  const refreshCliShims = () => {
+  let shimRevision = 0;
+  const refreshCliShims = async () => {
     if (!cua || !browserskill || isEnterpriseMode({ env })) return;
     try {
+      const revision = ++shimRevision;
+      const { disabledGuests } = await readExtensionStore(persistPath);
+      if (revision !== shimRevision) return;
       syncComputerUseCliShims({
         openchamberDataDir,
-        cua: cua.getShimSpec(),
-        browserskill: browserskill.getShimSpec(),
+        cua: disabledGuests[CUA_GUEST_ID] ? null : cua.getShimSpec(),
+        browserskill: disabledGuests[BROWSERSKILL_GUEST_ID] ? null : browserskill.getShimSpec(),
       });
     } catch (error) {
       console.warn('[computer-use] failed to write CLI shims:', error?.message || error);
@@ -104,7 +109,7 @@ export const createComputerUseRuntime = ({
       const store = await readExtensionStore(persistPath);
       return Boolean(store.disabledGuests?.[guestId]);
     } catch {
-      return false;
+      return true;
     }
   };
 
@@ -157,7 +162,7 @@ export const createComputerUseRuntime = ({
 
   const prepareBeforeOpenCodeStart = async () => {
     if (isEnterpriseMode({ env })) return;
-    refreshCliShims();
+    await refreshCliShims();
     await Promise.allSettled([
       syncGuestMcp(CUA_GUEST_ID, { refreshMcp: false }),
       syncGuestMcp(BROWSERSKILL_GUEST_ID, { refreshMcp: false }),
@@ -170,7 +175,7 @@ export const createComputerUseRuntime = ({
       startGuestDaemon(CUA_GUEST_ID),
       startGuestDaemon(BROWSERSKILL_GUEST_ID),
     ]);
-    refreshCliShims();
+    await refreshCliShims();
   };
 
   const initializeAtStartup = async () => {
@@ -180,12 +185,14 @@ export const createComputerUseRuntime = ({
 
   const handleGuestActivated = async ({ guestId } = {}) => {
     if (guestId !== CUA_GUEST_ID && guestId !== BROWSERSKILL_GUEST_ID) return;
-    refreshCliShims();
+    await refreshCliShims();
     await initializeGuest(guestId, { refreshMcp: true });
-    refreshCliShims();
+    await refreshCliShims();
   };
 
   const handleGuestDeactivated = async ({ guestId } = {}) => {
+    if (guestId !== CUA_GUEST_ID && guestId !== BROWSERSKILL_GUEST_ID) return false;
+    await refreshCliShims();
     if (guestId === CUA_GUEST_ID) {
       await cua.stopDaemon().catch(() => null);
       await cua.removeMcp({ refresh: true }).catch(() => null);
