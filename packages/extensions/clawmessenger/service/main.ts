@@ -66,7 +66,7 @@ const checkUpdate = async (force = false): Promise<UpdateInfo> => {
   // Keep the command below the host's 20s service-request deadline so a slow
   // release lookup fails here (retryable) instead of timing out the request
   // while the CLI keeps running.
-  const result = await run('agentsbb', ['update', '--check'], 15_000);
+  const result = await runCli(['update', '--check'], 15_000);
   const info = parseUpdateCheck(result.stdout, result.stderr, result.ok);
   // Only a successful lookup is cached: a failed check must stay retryable.
   if (!info.error) updateCache = { at: Date.now(), info };
@@ -78,7 +78,7 @@ const startUpdate = (): Json => {
   updateJob = { running: true, ok: null, code: null, detail: '', startedAt: Date.now(), finishedAt: null };
   // Fire-and-forget: the CLI upgrade may run for minutes. The panel polls
   // /update-status so the HTTP request never outlives the host's 20s deadline.
-  void run('agentsbb', ['update'], 5 * 60_000).then((result) => {
+  void runCli(['update'], 5 * 60_000).then((result) => {
     updateJob = {
       running: false,
       ok: result.ok,
@@ -110,7 +110,7 @@ const AGENTSBB_RELEASE_URL = 'https://github.com/clawmessenger/agentsbb/releases
 const AGENTSBB_ASSET: string | null =
   process.platform === 'win32' ? 'agentsbb-windows-x64.exe'
   : process.platform === 'darwin' ? (process.arch === 'arm64' ? 'agentsbb-darwin-arm64' : null)
-  : (process.arch === 'arm64' ? 'agentsbb-linux-arm64' : 'agentsbb-linux-x64');
+  : (process.arch === 'arm64' ? 'agentsbb-linux-arm64' : process.arch === 'x64' ? 'agentsbb-linux-x64' : null);
 const AGENTSBB_INSTALL_DIR = IS_WIN ? path.join(HOME, 'AppData', 'Local', 'agentsbb') : path.join(HOME, '.local', 'bin');
 const AGENTSBB_EXE_PATH = path.join(AGENTSBB_INSTALL_DIR, IS_WIN ? 'agentsbb.exe' : 'agentsbb');
 
@@ -124,23 +124,28 @@ type InstallJob = {
 };
 let installJob: InstallJob = { running: false, phase: 'download', received: 0, total: 0, result: null };
 
+/** Run an agentsbb CLI command, falling back to the absolute install path. */
+// The host process's PATH often misses the install dir: GUI apps on macOS get
+// a minimal PATH without ~/.local/bin, and a fresh Windows install lands in
+// %LOCALAPPDATA%\agentsbb before any shell sees the updated PATH. When the
+// bare command fails and the known binary exists, retry with the absolute
+// path (quoted for the cmd.exe wrapper on Windows).
+const runCli = async (args: string[], timeout = 8000): Promise<RunResult> => {
+  const result = await run('agentsbb', args, timeout);
+  if (result.ok) return result;
+  try {
+    await fs.access(AGENTSBB_EXE_PATH);
+  } catch {
+    return result;
+  }
+  return run(IS_WIN ? `"${AGENTSBB_EXE_PATH}"` : AGENTSBB_EXE_PATH, args, timeout);
+};
+
 const probeInstalledCli = async (): Promise<Json> => {
-  const result = await run('agentsbb', ['--version'], 4000);
+  const result = await runCli(['--version'], 4000);
   const output = `${result.stdout}\n${result.stderr}`;
   const version = output.match(/\d+\.\d+\.\d+(?:[-+][\w.]+)?/)?.[0] ?? null;
-  if (result.ok || version) return { installed: true, version };
-  // A fresh install lands in %LOCALAPPDATA%\agentsbb, which this process's
-  // PATH may not include yet (env changes only reach new processes). Probe
-  // the known exe path before reporting "not installed".
-  const exe = AGENTSBB_EXE_PATH;
-  try {
-    await fs.access(exe);
-    const direct = await run(`"${exe}"`, ['--version'], 4000);
-    const directVersion = `${direct.stdout}\n${direct.stderr}`.match(/\d+\.\d+\.\d+(?:[-+][\w.]+)?/)?.[0] ?? null;
-    return { installed: direct.ok || Boolean(directVersion), version: directVersion };
-  } catch {
-    return { installed: false, version: null };
-  }
+  return { installed: result.ok || Boolean(version), version };
 };
 
 /** Stream the release exe to disk, reporting received bytes for panel progress. */
@@ -289,7 +294,7 @@ const parseStatusText = (stdout: string): Row => {
 // the CLI exits non-zero we still try to parse stdout (e.g. reg.exe noise on
 // Windows Sandbox does not invalidate a valid status body).
 const readAgentStatus = async (): Promise<Row> => {
-  const result = await run('agentsbb', ['status'], 8000);
+  const result = await runCli(['status'], 8000);
   return parseStatusText(result.stdout);
 };
 
@@ -327,7 +332,7 @@ const status = async (): Promise<Json> => {
 
 // `agentsbb agents` lists each discovered agent CLI as "name<TAB>path".
 const sessionList = async (): Promise<Json> => {
-  const result = await run('agentsbb', ['agents'], 8000);
+  const result = await runCli(['agents'], 8000);
   const items = result.ok
     ? result.stdout
         .split(/\r?\n/)
@@ -355,7 +360,7 @@ const daemonAction = async (action: string): Promise<Json> => {
   const probe = await probeCli('agentsbb');
   if (!probe.installed) return { ok: false, code: 'cli-not-installed' };
   // agentsbb owns the full daemon lifecycle; no third-party bridge needed.
-  const result = await run('agentsbb', ['daemon', action], 15000);
+  const result = await runCli(['daemon', action], 15000);
   if (!result.ok) return { ok: false, code: `${action}-failed`, detail: result.stderr || result.stdout };
   return { ok: true, code: null };
 };

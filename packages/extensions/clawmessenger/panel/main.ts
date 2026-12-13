@@ -141,11 +141,6 @@ const normalizeUpdate = (value: Json | null): UpdateInfo => {
 const css = `
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--oc-bg);color:var(--oc-fg);font-family:var(--oc-font);font-size:12px;line-height:1.5}
 #root{display:flex;flex-direction:column;gap:12px;padding:18px;overflow:auto;height:100%}
-.hero{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
-.brand{display:flex;align-items:center;gap:10px}
-.brand h1{margin:0;font-size:18px;font-weight:600;letter-spacing:.3px}
-.brand .logo{width:30px;height:30px;border-radius:9px;background:var(--oc-primary);color:var(--oc-primary-fg);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;flex:none}
-.sub{margin:0;color:var(--oc-muted);font-size:12px}
 .hint{margin:0;color:var(--oc-muted);font-size:11px;word-break:break-all}
 .card{border:1px solid var(--oc-border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -198,22 +193,16 @@ let installDetail = '';
 let updatePollTimer = 0;
 
 // --- layout ---------------------------------------------------------------
-const hero = el('div', 'hero');
-const brand = el('div', 'brand');
-const logo = el('span', 'logo', '虾');
-const title = el('h1', '', t('title'));
-brand.append(logo, title);
-const sub = el('p', 'sub', t('subtitle'));
+// The host panel frame already carries the title, logo and subtitle; the panel
+// body starts straight at the status card so nothing is duplicated.
 const hint = el('p', 'hint', t('hint'));
-hero.append(brand, sub, hint);
-
 const card = el('div', 'card svc');
 const top = el('div', 'row wrap');
 const divider = el('div', 'divider');
 const facts = el('div', 'row wrap');
 const note = el('div');
-card.append(top, divider, facts, note);
-root.replaceChildren(hero, card);
+card.append(hint, top, divider, facts, note);
+root.replaceChildren(card);
 
 // --- actions --------------------------------------------------------------
 const openWorkspace = async (): Promise<void> => {
@@ -372,10 +361,7 @@ const doInstall = async (): Promise<void> => {
 
 // --- render ---------------------------------------------------------------
 const render = (): void => {
-  title.textContent = t('title');
-  sub.textContent = t('subtitle');
   document.title = t('title');
-  logo.textContent = lang === 'zh' ? '虾' : 'C';
   hint.textContent = offline ? `${t('hint')} · ${t('offline')}` : t('hint');
 
   const cli = asRow(asRow(status?.cli ?? null).agentsbb ?? null);
