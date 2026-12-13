@@ -1,14 +1,6 @@
 import React, { act } from 'react';
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
-import { plugin } from 'bun';
-
-plugin({
-  name: 'context-panel-worker-url',
-  setup(build) {
-    build.onLoad({ filter: /markdown-shiki\.worker\.ts\?worker&url$/ }, () => ({ contents: 'export default "http://localhost/worker.js";', loader: 'js' }));
-  },
-});
 
 test('context tabs keep background actions scoped and follow extension renames', async () => {
   const dom = new Window({ url: 'http://127.0.0.1:57123' });
@@ -118,7 +110,6 @@ test('context tabs keep background actions scoped and follow extension renames',
     await openBackgroundMenu();
     expect(menuItem('Copy Path')).toBeDefined();
     expect(revealItem()).toBeUndefined();
-
   } finally {
     await act(async () => root.unmount());
     useGuestsStore.setState(previousGuests);
