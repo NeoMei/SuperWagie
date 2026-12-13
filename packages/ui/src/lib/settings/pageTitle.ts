@@ -24,6 +24,8 @@ const SETTINGS_PAGE_TITLE_KEYS = {
   git: 'settings.page.git.title',
   integrations: 'settings.page.integrations.title',
   extensions: 'settings.page.extensions.title',
+  'computer-use': 'builtins.cua.name',
+  'browser-control': 'builtins.browserskill.name',
   appearance: 'settings.page.appearance.title',
   chat: 'settings.page.chat.title',
   shortcuts: 'settings.page.shortcuts.title',

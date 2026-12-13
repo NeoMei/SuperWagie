@@ -24,6 +24,15 @@ const runtimeCtx = {
 };
 
 describe('settings search', () => {
+  test('control settings resolve by product name on web and desktop only', () => {
+    for (const [query, page] of [['Computer Use', 'computer-use'], ['cua', 'computer-use'], ['BrowserSkill', 'browser-control'], ['Browser Control', 'browser-control']]) {
+      for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isVSCode: true }, { ...runtimeCtx, isMobile: true }]) {
+        const results = buildSettingsSearchResults({ query, runtimeCtx: context, t, getPageTitle: (slug) => slug });
+        expect(results.some((result) => result.page === page)).toBe(!context.isVSCode && !context.isMobile);
+      }
+    }
+  });
+
   test('does not offer account-panel destinations through Settings search', () => {
     for (const query of ['用户中心', '个人资料', '头像', '会员费', 'billing', 'avatar', 'password']) {
       for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isVSCode: true }, { ...runtimeCtx, isMobile: true }]) {

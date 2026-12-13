@@ -32,7 +32,9 @@ export type SettingsPageSlug =
   | 'knowledge-library'
   | 'about'
   | 'integrations'
-  | 'extensions';
+  | 'extensions'
+  | 'computer-use'
+  | 'browser-control';
 
 type SettingsPageGroup =
   | 'general'
@@ -256,6 +258,22 @@ export const SETTINGS_PAGE_METADATA: readonly SettingsPageMeta[] = [
     keywords: ['extension', 'extensions', 'guest', 'panel', 'rail', 'folder', 'zip', 'git', 'url'],
     isAvailable: (ctx) => !ctx.isVSCode && !ctx.isMobile,
   },
+  {
+    slug: 'computer-use',
+    title: 'Computer Use',
+    group: 'general',
+    kind: 'single',
+    keywords: ['computer use', 'cua', 'desktop', 'accessibility'],
+    isAvailable: (ctx) => !ctx.isVSCode && !ctx.isMobile,
+  },
+  {
+    slug: 'browser-control',
+    title: 'Browser Control',
+    group: 'general',
+    kind: 'single',
+    keywords: ['browser control', 'browserskill', 'browser skill', 'pairing'],
+    isAvailable: (ctx) => !ctx.isVSCode && !ctx.isMobile,
+  },
 ] as const;
 
 const LEGACY_SIDEBAR_SECTION_TO_SETTINGS_SLUG: Record<SidebarSection, SettingsPageSlug> = {
@@ -303,6 +321,9 @@ export function getSettingsNavIcon(slug: SettingsPageSlug): IconName | null {
       return 'settings-3';
     case 'projects':
       return 'folders';
+    case 'browser-control':
+      return 'window';
+    case 'computer-use':
     case 'remote-instances':
       return 'computer';
     case 'appearance':

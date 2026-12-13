@@ -1,7 +1,7 @@
 import { GUEST_SURFACE_DOCK_DEFAULT, GUEST_SURFACE_DOCK_SIZE_DEFAULT, hasGuestPage, type GuestSurfaceDock } from '@openchamber/sdk';
 
 import type { ContextSurfaceDescriptor } from '@/lib/surfaces/registry';
-import { pluginModeFromId } from '@/lib/surfaces/modes';
+import { isContextPanelMode, pluginModeFromId } from '@/lib/surfaces/modes';
 
 import { isGuestActive } from './capabilities.ts';
 
@@ -33,6 +33,7 @@ export const enabledGuestSurfaces = (
   guests: readonly InstalledGuest[],
   authenticatedAsset: (path: string) => string,
 ): ContextSurfaceDescriptor[] => guests
+  .filter((guest) => isContextPanelMode(pluginModeFromId(guest.id)))
   .filter((guest) => isGuestActive(guest) && (hasGuestPage({ panel: guest }) || guestHasSharedSurface(guest)))
   .map((guest) => guestSurfaceFromInstalled(guest, authenticatedAsset));
 

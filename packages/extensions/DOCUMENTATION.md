@@ -149,7 +149,7 @@ Existing creation approval buttons first inspect `/api/creation/decision` throug
 
 `openchamber-builtin-cua` ("桌面操控" / "Computer Use") and
 `openchamber-builtin-browserskill` ("浏览器操控" / "Browser Control") provide
-context-rail initialization and status panels backed by host-local guest routes
+Settings-only initialization and status panels backed by host-local guest routes
 (`/api/cua/*` and `/api/browserskill/*`) in
 `packages/web/server/lib/computer-use`.
 
