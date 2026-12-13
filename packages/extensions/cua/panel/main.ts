@@ -1,5 +1,6 @@
 import { connectHost, type HostReadyContext } from '@openchamber/sdk';
-import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
+import { applyHostReady } from '@openchamber/sdk/ui';
+import { createPanelRenderer } from '../../shared/control-panel.ts';
 import { setPanelLocale, t } from './i18n.ts';
 import {
   extractErrorMessage,
@@ -15,6 +16,7 @@ const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
 if (!root) throw new Error('missing root element');
 
+const panel = createPanelRenderer(root);
 const POLL_MS = 12_000;
 
 const css = `
@@ -103,9 +105,14 @@ const grantBadge = (grant: CuaGrantState) => {
   return { label: t('permUnknown'), cls: 'badge' };
 };
 
+let pendingRead: symbol | null = null;
 const loadStatus = async (): Promise<void> => {
+  if (pendingRead) return;
+  const read = Symbol();
+  pendingRead = read;
   try {
     const res = await host.request({ method: 'GET', path: '/api/cua/status' });
+    if (pendingRead !== read) return;
     if (res.status >= 400) {
       lastError = extractErrorMessage(res.body) ?? `HTTP ${res.status}`;
     } else {
@@ -113,16 +120,21 @@ const loadStatus = async (): Promise<void> => {
       if (parsed) {
         statusView = parsed;
         lastError = null;
+      } else {
+        lastError = t('invalidStatus');
       }
     }
   } catch (err) {
-    lastError = err instanceof Error ? err.message : String(err);
+    if (pendingRead !== read) return;
+    lastError = (err instanceof Error ? err.message : String(err)) || t('invalidStatus');
   }
+  pendingRead = null;
   render();
 };
 
 const runAction = async (actionName: string, fn: () => Promise<void>): Promise<void> => {
   if (busyAction) return;
+  pendingRead = null; // An older poll cannot overwrite an action.
   busyAction = actionName;
   lastError = null;
   render();
@@ -165,19 +177,8 @@ const postCuaStatusUpdate = async (path: string, payload?: CuaActionPayload): Pr
 };
 
 function render(): void {
-  if (!root) return;
   if (!statusView) {
-    root.innerHTML = '';
-    const wrap = document.createElement('div');
-    wrap.className = 'panel';
-    mountSpinner(wrap);
-    if (lastError) {
-      const errEl = document.createElement('div');
-      errEl.className = 'error';
-      errEl.textContent = lastError;
-      wrap.append(errEl);
-    }
-    root.append(wrap);
+    panel.pending(lastError, t('btnRefresh'));
     return;
   }
 
@@ -237,7 +238,7 @@ function render(): void {
       : `<div class="code">${escapeHtml(doctorView.rawOutput ?? '')}</div>`)
     : `<div class="meta">${escapeHtml(t('doctorEmpty'))}</div>`;
 
-  root.innerHTML = `
+  panel.update(`
     <div class="panel">
       <div class="card">
         <div class="row between">
@@ -301,7 +302,7 @@ function render(): void {
         ${probesHtml}
       </div>
     </div>
-  `;
+  `);
 }
 
 root.addEventListener('click', (event) => {
@@ -349,11 +350,12 @@ root.addEventListener('change', (event) => {
 });
 
 host.onReady((context: HostReadyContext) => {
-  applyHostReady(context);
+  applyHostReady(context, document.documentElement);
   setPanelLocale(context.locale);
+  render();
+  if (pollTimer) return;
   void loadStatus();
-  if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {
-    if (!busyAction) void loadStatus();
+    if (!busyAction && !document.hidden) void loadStatus();
   }, POLL_MS);
 });
