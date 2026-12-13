@@ -204,7 +204,7 @@ import { createEnvironmentRuntime } from './lib/environment/runtime.js';
 import { registerAgentShellEnvironmentRoute } from './lib/environment/agent-shell.js';
 import { readOpenCodeServiceEnv } from './lib/environment/opencode-service-env.js';
 import { OPENCODE_CONFIG_DIR } from './lib/opencode/shared.js';
-import { getMcpConfig, createMcpConfig, updateMcpConfig, deleteMcpConfig } from './lib/opencode/mcp.js';
+import { getMcpConfigForSync, createMcpConfig, updateMcpConfig, deleteMcpConfig } from './lib/opencode/mcp.js';
 import { installBuiltinSkills } from './lib/builtin-skills/install.js';
 import { createComputerUseRuntime } from './lib/computer-use/index.js';
 import { createWorktreeBootstrapStore } from './lib/git/worktree-bootstrap-storage.js';
@@ -2857,14 +2857,14 @@ async function main(options = {}) {
     openchamberDataDir: OPENCHAMBER_DATA_DIR,
     opencodeConfigDir: OPENCODE_CONFIG_DIR,
     desktopPermissions: desktopComputerUsePermissions,
-    getMcpConfig,
+    getMcpConfig: getMcpConfigForSync,
     createMcpConfig,
     updateMcpConfig,
     deleteMcpConfig,
     refreshOpenCodeAfterConfigChange,
   });
   if (!ENV_SKIP_OPENCODE_START && process.env.OPENCHAMBER_DISABLE_COMPUTER_USE_AUTOSTART !== '1') {
-    computerUseRuntime.refreshCliShims();
+    await computerUseRuntime.refreshCliShims();
   }
 
   console.log(`Starting OpenChamber on port ${port === 0 ? 'auto' : port}`);

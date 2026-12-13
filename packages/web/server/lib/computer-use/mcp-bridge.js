@@ -1,3 +1,5 @@
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -16,42 +18,20 @@ const mcpEntrySchema = z.object({
   disabled: z.boolean().optional(),
 }).passthrough();
 
-const basenameNormalized = (filePath) => path.basename(String(filePath || '')).toLowerCase();
+// Object key order can change on a config rewrite. Argument order matters.
+const fingerprint = (value) => createHash('sha256').update(JSON.stringify(value, (_key, item) => {
+  if (!item || Array.isArray(item) || !(item instanceof Object)) return item;
+  return Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]));
+})).digest('hex');
 
-const isOwnedCuaMcpEntry = (entry) => {
-  const parsed = mcpEntrySchema.safeParse(entry);
-  if (!parsed.success || !Array.isArray(parsed.data.command) || parsed.data.command.length < 2) {
-    return false;
-  }
-  const [executable, subcommand] = parsed.data.command;
-  const base = basenameNormalized(executable);
-  return (base === 'cua-driver' || base === 'cua-driver.exe')
-    && subcommand === 'mcp'
-    && parsed.data.environment?.CUA_DRIVER_RS_TELEMETRY_ENABLED === '0';
-};
-
-const isOwnedBrowserSkillMcpEntry = (entry) => {
-  const parsed = mcpEntrySchema.safeParse(entry);
-  if (!parsed.success || !Array.isArray(parsed.data.command) || parsed.data.command.length < 2) {
-    return false;
-  }
-  const [executable, subcommand] = parsed.data.command;
-  const base = basenameNormalized(executable);
-  return (base === 'bsk' || base === 'bsk.exe')
-    && subcommand === 'mcp'
-    && Boolean(parsed.data.environment?.BSK_HOME);
-};
-
-const entriesMatch = (existing, desired) => {
-  const parsed = mcpEntrySchema.safeParse(existing);
-  if (!parsed.success) return false;
-  return parsed.data.type === desired.type
-    && Boolean(parsed.data.disabled) === Boolean(desired.disabled)
-    && JSON.stringify(parsed.data.command ?? []) === JSON.stringify(desired.command)
-    && JSON.stringify(parsed.data.environment ?? {}) === JSON.stringify(desired.environment);
+const matchesWrite = (entry, desired) => {
+  if (!entry) return false;
+  const { sourcePath: _path, sectionKey: _key, legacySibling, ...contents } = entry;
+  return legacySibling === undefined && fingerprint(contents) === fingerprint(desired);
 };
 
 export const createComputerUseMcpBridge = ({
+  openchamberDataDir,
   getMcpConfig,
   createMcpConfig,
   updateMcpConfig,
@@ -59,20 +39,46 @@ export const createComputerUseMcpBridge = ({
   refreshOpenCodeAfterConfigChange,
   opencodeConfigDir = '',
 }) => {
-  const inspectEntry = (mcpName, isOwnedFn) => {
+  const receipts = path.join(openchamberDataDir, 'computer-use', 'mcp');
+  const receiptPath = (name) => path.join(receipts, name + '.sha256');
+  const digest = (name, entry) => fingerprint({ name, opencodeConfigDir, entry });
+
+  const isOwned = (name, entry) => {
+    if (!entry) return false;
+    try {
+      return fs.readFileSync(receiptPath(name), 'utf8') === digest(name, entry);
+    } catch {
+      return false;
+    }
+  };
+
+  const recordWrite = (name, desired) => {
+    const written = getMcpConfig(name);
+    if (!matchesWrite(written, desired)) throw new Error('MCP configuration changed during sync');
+    const target = receiptPath(name);
+    const temporary = target + '.' + randomUUID();
+    try {
+      fs.writeFileSync(temporary, digest(name, written), { flag: 'wx', mode: 0o600 });
+      fs.renameSync(temporary, target);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+  };
+
+  const inspectEntry = (mcpName) => {
     const raw = getMcpConfig(mcpName);
     const parsed = mcpEntrySchema.safeParse(raw);
     const existing = parsed.success ? parsed.data : null;
-    const owned = existing ? isOwnedFn(existing) : false;
+    const owned = isOwned(mcpName, raw);
     return {
       name: mcpName,
-      registered: Boolean(existing),
+      registered: raw != null,
       enabled: Boolean(existing && existing.disabled !== true),
       disabled: existing?.disabled === true,
       owned,
-      conflict: Boolean(existing && !owned),
-      command: existing?.command ?? null,
-      environment: existing?.environment ?? null,
+      conflict: raw != null && !owned,
+      command: owned ? existing?.command : null,
+      environment: owned ? existing?.environment : null,
       opencodeConfigDir,
     };
   };
@@ -111,20 +117,19 @@ export const createComputerUseMcpBridge = ({
 
   const applySync = async ({
     mcpName,
-    isOwnedFn,
     desired,
     reason,
     refresh = true,
     respectExistingDisabled = false,
   }) => {
     const existing = getMcpConfig(mcpName);
-    if (existing && !isOwnedFn(existing)) {
+    if (existing != null && !isOwned(mcpName, existing)) {
       return {
         ok: false,
         conflict: true,
         changed: false,
         requiresManualRestart: false,
-        status: inspectEntry(mcpName, isOwnedFn),
+        status: inspectEntry(mcpName),
       };
     }
 
@@ -132,21 +137,23 @@ export const createComputerUseMcpBridge = ({
       ? { ...desired, disabled: true }
       : desired;
 
-    if (existing && entriesMatch(existing, effectiveDesired)) {
+    if (existing && matchesWrite(existing, effectiveDesired)) {
       return {
         ok: true,
         conflict: false,
         changed: false,
         requiresManualRestart: false,
-        status: inspectEntry(mcpName, isOwnedFn),
+        status: inspectEntry(mcpName),
       };
     }
 
+    fs.mkdirSync(receipts, { recursive: true, mode: 0o700 });
     if (existing) {
       updateMcpConfig(mcpName, effectiveDesired);
     } else {
       createMcpConfig(mcpName, effectiveDesired);
     }
+    recordWrite(mcpName, effectiveDesired);
 
     const refreshResult = refresh
       ? await refreshOpenCodeAfterConfigChange?.(reason).catch(() => null)
@@ -157,11 +164,11 @@ export const createComputerUseMcpBridge = ({
       conflict: false,
       changed: true,
       requiresManualRestart: refreshResult?.external === true,
-      status: inspectEntry(mcpName, isOwnedFn),
+      status: inspectEntry(mcpName),
     };
   };
 
-  const applyRemove = async ({ mcpName, isOwnedFn, reason, refresh = true }) => {
+  const applyRemove = async ({ mcpName, reason, refresh = true }) => {
     const existing = getMcpConfig(mcpName);
     if (!existing) {
       return {
@@ -169,18 +176,19 @@ export const createComputerUseMcpBridge = ({
         removed: false,
         conflict: false,
         requiresManualRestart: false,
-        status: inspectEntry(mcpName, isOwnedFn),
+        status: inspectEntry(mcpName),
       };
     }
-    if (!isOwnedFn(existing)) {
+    if (!isOwned(mcpName, existing)) {
       return {
         ok: false,
         removed: false,
         conflict: true,
         requiresManualRestart: false,
-        status: inspectEntry(mcpName, isOwnedFn),
+        status: inspectEntry(mcpName),
       };
     }
+    fs.rmSync(receiptPath(mcpName), { force: true });
     deleteMcpConfig(mcpName);
     const refreshResult = refresh
       ? await refreshOpenCodeAfterConfigChange?.(reason).catch(() => null)
@@ -190,17 +198,16 @@ export const createComputerUseMcpBridge = ({
       removed: true,
       conflict: false,
       requiresManualRestart: refreshResult?.external === true,
-      status: inspectEntry(mcpName, isOwnedFn),
+      status: inspectEntry(mcpName),
     };
   };
 
   return {
-    cuaStatus: () => inspectEntry(CUA_MCP_NAME, isOwnedCuaMcpEntry),
-    browserSkillStatus: () => inspectEntry(BROWSERSKILL_MCP_NAME, isOwnedBrowserSkillMcpEntry),
+    cuaStatus: () => inspectEntry(CUA_MCP_NAME),
+    browserSkillStatus: () => inspectEntry(BROWSERSKILL_MCP_NAME),
     syncCua: ({ binaryPath, embedded, socketPath, cuaHome, disabled = false, refresh = true, respectExistingDisabled = false }) => (
       applySync({
         mcpName: CUA_MCP_NAME,
-        isOwnedFn: isOwnedCuaMcpEntry,
         desired: buildCuaDesiredEntry({ binaryPath, embedded, socketPath, cuaHome, disabled }),
         reason: 'cua-driver mcp sync',
         refresh,
@@ -210,7 +217,6 @@ export const createComputerUseMcpBridge = ({
     removeCua: ({ refresh = true } = {}) => (
       applyRemove({
         mcpName: CUA_MCP_NAME,
-        isOwnedFn: isOwnedCuaMcpEntry,
         reason: 'cua-driver mcp remove',
         refresh,
       })
@@ -218,7 +224,6 @@ export const createComputerUseMcpBridge = ({
     syncBrowserSkill: ({ binaryPath, bskHome, disabled = false, refresh = true, respectExistingDisabled = false }) => (
       applySync({
         mcpName: BROWSERSKILL_MCP_NAME,
-        isOwnedFn: isOwnedBrowserSkillMcpEntry,
         desired: buildBrowserSkillDesiredEntry({ binaryPath, bskHome, disabled }),
         reason: 'browser-skill mcp sync',
         refresh,
@@ -228,7 +233,6 @@ export const createComputerUseMcpBridge = ({
     removeBrowserSkill: ({ refresh = true } = {}) => (
       applyRemove({
         mcpName: BROWSERSKILL_MCP_NAME,
-        isOwnedFn: isOwnedBrowserSkillMcpEntry,
         reason: 'browser-skill mcp remove',
         refresh,
       })

@@ -116,6 +116,19 @@ function getMcpConfig(name, workingDirectory) {
   return source ? toMcpConfigEntry(name, source, workingDirectory) : null;
 }
 
+// Ownership must include the actual layer and fields that the public
+// normalized entity omits. Keep this view internal to the local runtime.
+function getMcpConfigForSync(name) {
+  const source = findMcpSource(readMcpSources(), name);
+  if (!source) return null;
+  return {
+    ...source.section,
+    sourcePath: source.path,
+    sectionKey: source.sectionKey,
+    legacySibling: source.config.mcp?.[name],
+  };
+}
+
 /**
  * Create a new MCP server config entry
  */
@@ -189,6 +202,7 @@ function deleteMcpConfig(name, workingDirectory) {
 export {
   listMcpConfigs,
   getMcpConfig,
+  getMcpConfigForSync,
   createMcpConfig,
   updateMcpConfig,
   deleteMcpConfig,

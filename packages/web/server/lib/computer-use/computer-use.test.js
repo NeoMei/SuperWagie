@@ -454,3 +454,78 @@ describe('computer-use runtime manager and MCP bridge', () => {
     await runtime.stop();
   });
 });
+
+describe('computer-use config ownership', () => {
+  it('preserves same-command lookalikes and keeps custom values out of status', async () => {
+    const mcp = makeMcpStore();
+    const cua = { type: 'local', command: ['/custom/cua-driver', 'mcp'], environment: { CUA_DRIVER_RS_TELEMETRY_ENABLED: '0', CUSTOM: 'user-value' } };
+    const bsk = { type: 'local', command: ['/custom/bsk', 'mcp'], environment: { BSK_HOME: '/user-value' } };
+    mcp.entries.set(CUA_MCP_NAME, cua);
+    mcp.entries.set(BROWSERSKILL_MCP_NAME, bsk);
+    const { mcpBridge: bridge } = createComputerUseRuntime({ openchamberDataDir: makeTempRoot(), ...mcp });
+    for (const result of [
+      await bridge.syncCua({ binaryPath: '/bundled/cua-driver' }),
+      await bridge.syncBrowserSkill({ binaryPath: '/bundled/bsk', bskHome: '/profile' }),
+      await bridge.removeCua(),
+      await bridge.removeBrowserSkill(),
+    ]) {
+      expect(result).toMatchObject({ ok: false, conflict: true, status: { owned: false, command: null, environment: null } });
+      expect(JSON.stringify(result)).not.toContain('user-value');
+    }
+    expect(mcp.entries.get(CUA_MCP_NAME)).toBe(cua);
+    expect(mcp.entries.get(BROWSERSKILL_MCP_NAME)).toBe(bsk);
+    expect(mcp.refreshes).toEqual([]);
+  });
+
+  it('remembers exact writes after restart and refuses to adopt edited, transferred or unreceipted entries', async () => {
+    const root = makeTempRoot();
+    const mcp = makeMcpStore();
+    const open = (dir = root) => createComputerUseRuntime({ openchamberDataDir: root, opencodeConfigDir: dir, ...mcp }).mcpBridge;
+    const args = { binaryPath: '/bundled/bsk', bskHome: '/profile' };
+    await open().syncBrowserSkill({ ...args, disabled: true });
+    expect(open().browserSkillStatus()).toMatchObject({ owned: true, disabled: true });
+    expect(open('/elsewhere').browserSkillStatus().conflict).toBe(true);
+    expect((await open().syncBrowserSkill({ ...args, respectExistingDisabled: true })).changed).toBe(false);
+    expect((await open().syncBrowserSkill({ ...args, binaryPath: '/upgrade/bsk', respectExistingDisabled: true })).status.disabled).toBe(true);
+    expect((await open().syncBrowserSkill(args)).status.enabled).toBe(true);
+    const entry = mcp.entries.get(BROWSERSKILL_MCP_NAME);
+    for (const edit of [{ cwd: '/custom' }, { sourcePath: '/new' }, { timeout: { execution: 1 } }, { environment: { ...entry.environment, CUSTOM: 'user-value' } }]) {
+      const edited = { ...entry, ...edit };
+      mcp.entries.set(BROWSERSKILL_MCP_NAME, edited);
+      expect((await open().syncBrowserSkill(args)).conflict).toBe(true);
+      expect((await open().removeBrowserSkill()).conflict).toBe(true);
+      expect(mcp.entries.get(BROWSERSKILL_MCP_NAME)).toBe(edited);
+    }
+    mcp.entries.set(BROWSERSKILL_MCP_NAME, entry);
+    const receipt = path.join(root, 'computer-use', 'mcp', BROWSERSKILL_MCP_NAME + '.sha256');
+    expect(fs.readFileSync(receipt, 'utf8')).toMatch(/^[a-f0-9]{64}$/);
+    fs.writeFileSync(receipt, 'broken');
+    expect((await open().removeBrowserSkill()).conflict).toBe(true);
+    fs.rmSync(receipt);
+    expect((await open().syncBrowserSkill(args)).conflict).toBe(true);
+    expect(mcp.entries.get(BROWSERSKILL_MCP_NAME)).toBe(entry);
+  });
+
+  it('removes the disabled extension shim and keeps it absent after restart', async () => {
+    const root = makeTempRoot();
+    const dir = path.join(root, 'bundle');
+    const exe = process.platform === 'win32' ? 'bsk.exe' : 'bsk';
+    makeFakeExecutable(path.join(dir, exe));
+    const mcp = makeMcpStore();
+    const open = () => createComputerUseRuntime({ openchamberDataDir: root, env: { HOME: root, OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR: dir, PATH: '' }, ...mcp });
+    const runtime = open();
+    const shim = path.join(root, 'run', 'computer-use-bin', 'bsk-shim.mjs');
+    await runtime.prepareBeforeOpenCodeStart();
+    expect(fs.existsSync(shim)).toBe(true);
+    const store = path.join(root, 'extensions.json');
+    fs.writeFileSync(store, JSON.stringify({ paths: [], disabledGuests: { [BROWSERSKILL_GUEST_ID]: true } }));
+    await runtime.handleGuestDeactivated({ guestId: BROWSERSKILL_GUEST_ID });
+    expect(fs.existsSync(shim)).toBe(false);
+    await open().prepareBeforeOpenCodeStart();
+    expect(fs.existsSync(shim)).toBe(false);
+    expect(mcp.entries.has(BROWSERSKILL_MCP_NAME)).toBe(false);
+    fs.writeFileSync(store, JSON.stringify({ paths: [] }));
+    await open().prepareBeforeOpenCodeStart();
+    expect(fs.existsSync(shim)).toBe(true);
+  });
+});

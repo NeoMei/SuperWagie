@@ -41,7 +41,7 @@ main process and `cua-driver`.
   runs only in local loopback mode (`127.0.0.1`), never `--mode server`, as a
   supervised hidden `--foreground` child process (avoiding detached child pipe
   inheritance hangs on Windows). At cold startup, `prepareBeforeOpenCodeStart()`
-  writes CLI shims and local MCP entries synchronously without spawning child
+  reads the enabled extensions and writes their CLI shims and local MCP entries without spawning child
   processes, and `startDaemonsAtStartup()` launches the Cua and BrowserSkill
   daemons concurrently without holding managed OpenCode startup. Pairing links
   from `bsk daemon pair` return only to the authenticated UI action and are
@@ -50,7 +50,11 @@ main process and `cua-driver`.
   `cua-driver` and `browser-skill` MCP entries before writing. Unrelated
   user-defined entries with the same name report `conflict: true` and are never
   overwritten or deleted. Disabling a built-in extension stops its managed
-  daemon and removes only its owned MCP entry.
+  daemon and removes its managed CLI shim and owned MCP entry. Each verified
+  write records only a SHA-256 digest under the instance's `computer-use/mcp`
+  directory. It covers the config root, effective source file, server name
+  and full entry. A missing receipt (including upgrades), unreadable receipt
+  or changed entry leaves the server under user control.
 - **Enterprise Mode**: Startup auto-initialization, daemon control, online
   binary installation, and MCP sync refuse with `403 enterprise-mode` when
   `isEnterpriseMode()` is active.
