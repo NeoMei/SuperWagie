@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.7.185 · 2026年12月13日</p>
+    <p class="lead">当前正式版本 2.7.186 · 2026年12月13日</p>
+    <h2>2.7.186 · 桌面操控和浏览器操控移至设置</h2>
+    <ul>
+      <li>从设置打开「桌面操控」检查系统权限，或打开「浏览器操控」管理配对。也可以搜索 Computer Use 或 BrowserSkill。右侧面板不再显示这两个入口，普通浏览器标签不受影响。</li>
+      <li>修复操控页面一直加载的问题。请求失败后可重试，刷新时保留滚动位置和键盘焦点。</li>
+      <li>保留同名或手动修改过的工具配置。停用扩展后不再自动恢复其命令入口，退出时只停止本次启动的浏览器服务。</li>
+      <li>首次启动直接检查内置引擎。修复虾说安装后找不到命令的问题，扩展改名后标签会及时更新。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.186">查看 2.7.186 的完整发布信息</a></p>
     <h2>2.7.185 · 内置桌面操控（Cua）与浏览器操控（BrowserSkill）插件及虾说跨平台安装修复</h2>
     <ul>
       <li>桌面操控内置 Cua 驱动（<code>cua-driver 0.73.7</code>）和 <code>cua-driver</code> 技能。启用扩展后，犇马会启动本地服务并同步 MCP 工具。macOS 版可检查辅助功能和屏幕录制权限。</li>
