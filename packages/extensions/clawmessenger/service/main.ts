@@ -66,7 +66,7 @@ const checkUpdate = async (force = false): Promise<UpdateInfo> => {
   // Keep the command below the host's 20s service-request deadline so a slow
   // release lookup fails here (retryable) instead of timing out the request
   // while the CLI keeps running.
-  const result = await run('agentsbb', ['update', '--check'], 15_000);
+  const result = await runCli(['update', '--check'], 15_000);
   const info = parseUpdateCheck(result.stdout, result.stderr, result.ok);
   // Only a successful lookup is cached: a failed check must stay retryable.
   if (!info.error) updateCache = { at: Date.now(), info };
@@ -78,7 +78,7 @@ const startUpdate = (): Json => {
   updateJob = { running: true, ok: null, code: null, detail: '', startedAt: Date.now(), finishedAt: null };
   // Fire-and-forget: the CLI upgrade may run for minutes. The panel polls
   // /update-status so the HTTP request never outlives the host's 20s deadline.
-  void run('agentsbb', ['update'], 5 * 60_000).then((result) => {
+  void runCli(['update'], 5 * 60_000).then((result) => {
     updateJob = {
       running: false,
       ok: result.ok,
@@ -101,8 +101,18 @@ const updateStatus = (): Json => ({ ...updateJob, code: updateJob.code ?? null, 
 // and register its autostart entry. The host kills a service request after
 // 20s while the download takes minutes, so this runs as a background job the
 // panel polls, same pattern as the upgrade above.
-const AGENTSBB_EXE_URL = 'https://github.com/clawmessenger/agentsbb/releases/latest/download/agentsbb-windows-x64.exe';
-const AGENTSBB_INSTALL_DIR = path.join(HOME, 'AppData', 'Local', 'agentsbb');
+// Release assets are per-OS/arch single-file binaries (verified against the
+// latest release on 2026-12-13): agentsbb-windows-x64.exe,
+// agentsbb-darwin-arm64, agentsbb-linux-x64, agentsbb-linux-arm64. macOS Intel
+// has no published asset, so darwin/x64 reports an explicit error instead of
+// downloading a 404 page as the "CLI".
+const AGENTSBB_RELEASE_URL = 'https://github.com/clawmessenger/agentsbb/releases/latest/download';
+const AGENTSBB_ASSET: string | null =
+  process.platform === 'win32' ? 'agentsbb-windows-x64.exe'
+  : process.platform === 'darwin' ? (process.arch === 'arm64' ? 'agentsbb-darwin-arm64' : null)
+  : (process.arch === 'arm64' ? 'agentsbb-linux-arm64' : process.arch === 'x64' ? 'agentsbb-linux-x64' : null);
+const AGENTSBB_INSTALL_DIR = IS_WIN ? path.join(HOME, 'AppData', 'Local', 'agentsbb') : path.join(HOME, '.local', 'bin');
+const AGENTSBB_EXE_PATH = path.join(AGENTSBB_INSTALL_DIR, IS_WIN ? 'agentsbb.exe' : 'agentsbb');
 
 type InstallPhase = 'download' | 'install' | 'verify';
 type InstallJob = {
@@ -114,28 +124,34 @@ type InstallJob = {
 };
 let installJob: InstallJob = { running: false, phase: 'download', received: 0, total: 0, result: null };
 
+/** Run an agentsbb CLI command, falling back to the absolute install path. */
+// The host process's PATH often misses the install dir: GUI apps on macOS get
+// a minimal PATH without ~/.local/bin, and a fresh Windows install lands in
+// %LOCALAPPDATA%\agentsbb before any shell sees the updated PATH. When the
+// bare command fails and the known binary exists, retry with the absolute
+// path (quoted for the cmd.exe wrapper on Windows).
+const runCli = async (args: string[], timeout = 8000): Promise<RunResult> => {
+  const result = await run('agentsbb', args, timeout);
+  if (result.ok) return result;
+  try {
+    await fs.access(AGENTSBB_EXE_PATH);
+  } catch {
+    return result;
+  }
+  return run(IS_WIN ? `"${AGENTSBB_EXE_PATH}"` : AGENTSBB_EXE_PATH, args, timeout);
+};
+
 const probeInstalledCli = async (): Promise<Json> => {
-  const result = await run('agentsbb', ['--version'], 4000);
+  const result = await runCli(['--version'], 4000);
   const output = `${result.stdout}\n${result.stderr}`;
   const version = output.match(/\d+\.\d+\.\d+(?:[-+][\w.]+)?/)?.[0] ?? null;
-  if (result.ok || version) return { installed: true, version };
-  // A fresh install lands in %LOCALAPPDATA%\agentsbb, which this process's
-  // PATH may not include yet (env changes only reach new processes). Probe
-  // the known exe path before reporting "not installed".
-  const exe = path.join(AGENTSBB_INSTALL_DIR, 'agentsbb.exe');
-  try {
-    await fs.access(exe);
-    const direct = await run(`"${exe}"`, ['--version'], 4000);
-    const directVersion = `${direct.stdout}\n${direct.stderr}`.match(/\d+\.\d+\.\d+(?:[-+][\w.]+)?/)?.[0] ?? null;
-    return { installed: direct.ok || Boolean(directVersion), version: directVersion };
-  } catch {
-    return { installed: false, version: null };
-  }
+  return { installed: result.ok || Boolean(version), version };
 };
 
 /** Stream the release exe to disk, reporting received bytes for panel progress. */
 const downloadExe = async (dest: string, onProgress: (received: number, total: number) => void): Promise<void> => {
-  const response = await fetch(AGENTSBB_EXE_URL, { redirect: 'follow' });
+  if (!AGENTSBB_ASSET) throw new Error(`no agentsbb release asset for ${process.platform}/${process.arch}`);
+  const response = await fetch(`${AGENTSBB_RELEASE_URL}/${AGENTSBB_ASSET}`, { redirect: 'follow' });
   if (!response.ok || !response.body) throw new Error(`download failed: HTTP ${response.status}`);
   const total = Number(response.headers.get('content-length') ?? 0);
   let received = 0;
@@ -150,35 +166,19 @@ const downloadExe = async (dest: string, onProgress: (received: number, total: n
     await file.close();
   }
   if (total > 0 && received < total) throw new Error(`download incomplete: ${received}/${total} bytes`);
-};
-
-const runPowerShell = async (script: string, timeout = 120_000): Promise<RunResult> => {
-  try {
-    const result = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
-        if (error) reject(error);
-        else resolve({ stdout: String(stdout), stderr: String(stderr) });
-      });
-    });
-    return { ok: true, code: 0, stdout: result.stdout.trim(), stderr: result.stderr.trim() };
-  } catch (error) {
-    const e = error as { code?: number; killed?: boolean; message?: string };
-    return {
-      ok: false,
-      code: typeof e.code === 'number' ? e.code : -1,
-      stdout: '',
-      stderr: e.killed ? 'install-service timed out' : String(e.message ?? '').trim(),
-    };
-  }
+  if (!IS_WIN) await fs.chmod(dest, 0o755);
 };
 
 const installCli = async (): Promise<Json> => {
+  if (!AGENTSBB_ASSET) {
+    return { ok: false, code: 'unsupported-platform', detail: `no agentsbb release asset for ${process.platform}/${process.arch}` };
+  }
   const probe = await probeInstalledCli();
   if (probe.installed) return { ok: true, code: 'already-installed', version: probe.version };
   const dir = AGENTSBB_INSTALL_DIR;
   await fs.mkdir(dir, { recursive: true });
   const tmp = path.join(dir, `agentsbb-${Date.now()}.part`);
-  const dest = path.join(dir, 'agentsbb.exe');
+  const dest = AGENTSBB_EXE_PATH;
   try {
     installJob.phase = 'download';
     await downloadExe(tmp, (received, total) => {
@@ -187,8 +187,16 @@ const installCli = async (): Promise<Json> => {
     });
     installJob.phase = 'install';
     await fs.rename(tmp, dest);
-    const result = await runPowerShell(`& { & "${dest}" daemon install-service }`);
+    // install-service is native in the CLI on all three platforms (Windows
+    // writes the Startup .vbs, macOS a LaunchAgent plist, Linux a systemd
+    // user/system unit), so no shell script is needed here. run() wraps the
+    // command in cmd.exe on Windows, where the exe path needs quoting.
+    const result = await run(IS_WIN ? `"${dest}"` : dest, ['daemon', 'install-service'], 120_000);
     if (!result.ok) {
+      // Roll back the copied binary so a retry re-runs the whole install
+      // instead of the probe treating a service-registration failure as
+      // "already installed" on the next attempt.
+      await fs.rm(dest, { force: true }).catch(() => {});
       return { ok: false, code: 'install-failed', detail: result.stderr || result.stdout || 'installer exited non-zero' };
     }
     installJob.phase = 'verify';
@@ -290,7 +298,7 @@ const parseStatusText = (stdout: string): Row => {
 // the CLI exits non-zero we still try to parse stdout (e.g. reg.exe noise on
 // Windows Sandbox does not invalidate a valid status body).
 const readAgentStatus = async (): Promise<Row> => {
-  const result = await run('agentsbb', ['status'], 8000);
+  const result = await runCli(['status'], 8000);
   return parseStatusText(result.stdout);
 };
 
@@ -328,7 +336,7 @@ const status = async (): Promise<Json> => {
 
 // `agentsbb agents` lists each discovered agent CLI as "name<TAB>path".
 const sessionList = async (): Promise<Json> => {
-  const result = await run('agentsbb', ['agents'], 8000);
+  const result = await runCli(['agents'], 8000);
   const items = result.ok
     ? result.stdout
         .split(/\r?\n/)
@@ -356,7 +364,7 @@ const daemonAction = async (action: string): Promise<Json> => {
   const probe = await probeCli('agentsbb');
   if (!probe.installed) return { ok: false, code: 'cli-not-installed' };
   // agentsbb owns the full daemon lifecycle; no third-party bridge needed.
-  const result = await run('agentsbb', ['daemon', action], 15000);
+  const result = await runCli(['daemon', action], 15000);
   if (!result.ok) return { ok: false, code: `${action}-failed`, detail: result.stderr || result.stdout };
   return { ok: true, code: null };
 };
