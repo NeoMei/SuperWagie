@@ -1,0 +1,19 @@
+{
+  "name": "@openchamber/builtin-browserskill",
+  "version": "1.0.0",
+  "private": true,
+  "description": "浏览器操控：内嵌 BrowserSkill 本地守护进程、浏览器扩展桥接配对与工具挂载。",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.5.0" },
+    "contributes": {
+      "capabilities": ["sessions"],
+      "panel": {
+        "id": "openchamber-builtin-browserskill",
+        "name": "浏览器操控",
+        "icon": "panel/icon.svg",
+        "entry": "panel/index.html"
+      }
+    }
+  }
+}

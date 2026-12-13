@@ -144,3 +144,18 @@ The workbench displays SDK session activity, pending reply, unread state and cur
 Creation retires its work view and cards synchronously when the directory or session owner changes. A nonempty publication requires source data accepted for that owner and the current load generation, so delayed or failed reads cannot attach the previous work to a new project. Creation publishes the current sample or delivered artifact through `setResultCards` when advertised, retaining its existing text and preview controls for older hosts or refused cards. The host owns phone selection; the guest cannot request a grant, approve a sample through a phone, mark project acceptance, generate a new result or call an account service through the passive card.
 
 Existing creation approval buttons first inspect `/api/creation/decision` through the SDK host bridge. Supported native local account sessions receive a source-bound inspection and a durable receipt. Submit goes back through that host bridge, which owns the claim and the single existing prompt send. The panel disables a retained decision and displays accepted or unknown receipts separately from generation completion. Reopening rereads the receipt. A stale sample blocks confirmation. Browser, remote-runtime, unavailable-account and older-host connections retain the existing prompt action with visible coordination-unavailable copy. Those actions carry no cross-client guarantee. Phone result cards remain passive.
+
+## Computer Use (`cua`) and Browser Control (`browserskill`)
+
+`openchamber-builtin-cua` ("桌面操控" / "Computer Use") and
+`openchamber-builtin-browserskill` ("浏览器操控" / "Browser Control") provide
+context-rail initialization and status panels backed by host-local guest routes
+(`/api/cua/*` and `/api/browserskill/*`) in
+`packages/web/server/lib/computer-use`.
+
+`cua` displays driver readiness, macOS Accessibility and Screen Recording
+permissions with direct grant actions and embedded TCC daemon restart, local MCP
+registration status, and `cua-driver doctor` probes. `browserskill` displays
+local `bsk` daemon readiness, Chrome and Edge extension installation links,
+connected browser profiles, one-time local pairing link generation, active
+session cleanup, local MCP registration status, and `bsk doctor` checks.

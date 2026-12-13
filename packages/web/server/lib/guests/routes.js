@@ -29,6 +29,7 @@ import {
 } from './catalog.js';
 import { runGuestFileOperation } from './files.js';
 import { AGENTWIKI_GUEST_ID } from './agentwiki-mcp.js';
+import { BROWSERSKILL_GUEST_ID, CUA_GUEST_ID } from '../computer-use/paths.js';
 import { createGuestFrameGrants } from './frame-grants.js';
 import { injectGuestAssetTokens, parseGuestUrlToken } from './html-tokens.js';
 import { injectGuestDocumentStyles } from './html-styles.js';
@@ -239,6 +240,7 @@ export const registerGuestRoutes = (app, {
   weatherService = null,
   projectContextRuntime = null,
   agentWikiMcpBridge = null,
+  computerUseRuntime = null,
   // The tracker registry: a host-auth guest borrows its tracker's sign-in.
   trackers = null,
 }) => {
@@ -702,6 +704,15 @@ export const registerGuestRoutes = (app, {
       }
       if (guest.id === AGENTWIKI_GUEST_ID) {
         const local = await runAgentWikiMcpRequest({
+          guest,
+          method: req.body?.method,
+          path: req.body?.path,
+          body: req.body?.body,
+        }).catch((error) => ({ status: error?.statusCode || 500, body: JSON.stringify({ error: error?.message || 'request-failed' }) }));
+        if (local) return res.json(local);
+      }
+      if (computerUseRuntime && (guest.id === CUA_GUEST_ID || guest.id === BROWSERSKILL_GUEST_ID)) {
+        const local = await computerUseRuntime.handleGuestRequest({
           guest,
           method: req.body?.method,
           path: req.body?.path,

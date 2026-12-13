@@ -153,6 +153,32 @@ it('preserves an explicit AGENTWIKI_HOME from the host or app environment settin
   expect(fromApp.AGENTWIKI_HOME).toBe(appOverride);
 });
 
+it('points BSK_HOME and CUA_DRIVER_RS_HOME at the real profile and disables Cua telemetry in isolated children', () => {
+  const { dataDir, root } = fixture();
+  const realProfile = path.join(root, 'real-profile');
+  const customBskHome = path.join(root, 'custom-bsk');
+  const managedEnv = { OPENCODE_CONFIG: path.join(dataDir, 'run', 'instances', String(process.pid), 'opencode.managed.json') };
+
+  const child = desktopOpenCodeChildEnvironment({
+    env: { HOME: realProfile, USERPROFILE: realProfile },
+    dataDir,
+    managedEnv,
+  });
+  expect(child.BSK_HOME).toBe(path.join(realProfile, '.bsk'));
+  expect(child.CUA_DRIVER_RS_HOME).toBe(path.join(realProfile, '.cua-driver'));
+  expect(child.CUA_DRIVER_RS_TELEMETRY_ENABLED).toBe('0');
+  expect(child.CUA_TELEMETRY_ENABLED).toBe('0');
+  expect(child.CUA_DRIVER_RS_UPDATE_CHECK).toBe('false');
+  expect(child.HOME).toBe(path.join(dataDir, 'opencode-private', 'home'));
+
+  const overridden = desktopOpenCodeChildEnvironment({
+    env: { HOME: realProfile, BSK_HOME: customBskHome },
+    dataDir,
+    managedEnv,
+  });
+  expect(overridden.BSK_HOME).toBe(customBskHome);
+});
+
 it('rejects hardlinked private config files without importing their contents', () => {
   const { dataDir, system } = fixture();
   const env = prepareDesktopOpenCodeEnvironment({ env: {}, dataDir });

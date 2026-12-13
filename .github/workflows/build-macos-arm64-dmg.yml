@@ -92,6 +92,7 @@ jobs:
           bun run rebuild:native
           bun run prepare:macos-speech
           bun run prepare:presentation
+          bun run prepare:computer-use -- --target=darwin-arm64
           node ./scripts/package.mjs --mac --arm64 --publish=never
           bun run verify:opencode-cli:packaged
 

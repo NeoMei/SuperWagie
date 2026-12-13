@@ -241,6 +241,7 @@ jobs:
           # crash on require inside the packaged app.
           bun run rebuild:native
           bun run prepare:presentation
+          bun run prepare:computer-use -- --target=darwin-${{ matrix.arch }}
           bunx electron-builder --mac --${{ matrix.arch }} --publish=never
           bun run verify:opencode-cli:packaged
 
@@ -542,6 +543,7 @@ jobs:
           OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL: ${{ vars.OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL }}
         run: |
           bun run prepare:presentation
+          bun run prepare:computer-use -- --target=win32-${{ matrix.arch }}
           node ./scripts/package.mjs --win --${{ matrix.arch }} --publish=never
           bun run verify:opencode-cli:packaged
           node ./scripts/windows-update-feeds.mjs ./dist
@@ -666,6 +668,7 @@ jobs:
           bun run bundle:main
           bun run rebuild:native
           bun run prepare:presentation
+          bun run prepare:computer-use -- --target=linux-${{ matrix.arch }}
           node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
           bun run verify:opencode-cli:packaged
           bun run verify:linux-appimage

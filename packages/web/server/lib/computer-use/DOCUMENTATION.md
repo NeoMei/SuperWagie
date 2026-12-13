@@ -1,0 +1,53 @@
+# Computer Use and Browser Control Runtimes
+
+## Ownership
+
+`packages/web/server/lib/computer-use` owns discovery, local lifecycle, private
+profile bridging, optional verified download, and local stdio MCP registration
+for SuperWagie's two built-in automation guests:
+
+- `openchamber-builtin-cua` (`cua-driver` `0.73.7`, MCP server `cua-driver`)
+- `openchamber-builtin-browserskill` (`bsk` `0.6.0`, MCP server `browser-skill`)
+
+Guest UI panels communicate exclusively through host-local guest routes handled
+in `packages/web/server/lib/guests/routes.js` (`/api/cua/*` and
+`/api/browserskill/*`). No separate guest Node sidecar sits between the Electron
+main process and `cua-driver`.
+
+## Invariants
+
+- **macOS TCC responsibility chain**: On macOS Desktop (`OPENCHAMBER_RUNTIME=desktop`),
+  the in-process server spawns `cua-driver serve --embedded --host-bundle-id com.quukk.superwagie --no-permissions-gate`
+  directly via `child_process.spawn`. Accessibility and Screen Recording
+  attribute to `犇马.app` (`com.quukk.superwagie`). After TCC permissions change,
+  `restartDaemon()` spawns a fresh embedded driver child so macOS refreshes the
+  per-process TCC cache.
+- **Short private Unix socket**: Managed Cua sockets live under
+  `<os.tmpdir()>/sw-cua-<uid>/cua-driver.sock` (`0o700`, verified owned by
+  `process.getuid()`) on Unix and `\\.\pipe\superwagie-cua-driver-<hash>` on
+  Windows, avoiding macOS `SUN_LEN` (104-byte) path truncation inside deep
+  data directories.
+- **Desktop private profile bridging**: Desktop OpenCode runs with redirected
+  `HOME`, `USERPROFILE`, `LOCALAPPDATA`, and `XDG_*`. `desktop-private-runtime.js`
+  and `mcp-bridge.js` pass the real user profile's `BSK_HOME` (`~/.bsk`) and
+  `CUA_DRIVER_RS_HOME` (`~/.cua-driver`), while `writeComputerUseCliShims`
+  publishes `<OPENCHAMBER_DATA_DIR>/run/computer-use-bin` onto managed `PATH`
+  so both MCP tools and shell CLI invocations share the same active daemon and
+  browser extension bridge.
+- **Telemetry and unsolicited network checks off**: Every Cua spawn and MCP
+  configuration injects `CUA_DRIVER_RS_TELEMETRY_ENABLED=0`,
+  `CUA_TELEMETRY_ENABLED=0`, and `CUA_DRIVER_RS_UPDATE_CHECK=false`.
+- **Local-only BrowserSkill daemon**: `bsk daemon` runs only in local loopback
+  mode (`127.0.0.1`), never `--mode server`. If background detach fails (for
+  example inside Windows GUI Job Objects without breakaway), the runtime falls
+  back to a supervised hidden `--foreground` child. Pairing links from
+  `bsk daemon pair` return only to the authenticated UI action and are never
+  written to logs or disk.
+- **MCP ownership and deactivation**: `mcp-bridge.js` inspects existing
+  `cua-driver` and `browser-skill` MCP entries before writing. Unrelated
+  user-defined entries with the same name report `conflict: true` and are never
+  overwritten or deleted. Disabling a built-in extension stops its managed
+  daemon and removes only its owned MCP entry.
+- **Enterprise Mode**: Startup auto-initialization, daemon control, online
+  binary installation, and MCP sync refuse with `403 enterprise-mode` when
+  `isEnterpriseMode()` is active.

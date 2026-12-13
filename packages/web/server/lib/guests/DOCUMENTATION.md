@@ -220,3 +220,13 @@ changed request scope refuses publication. Auth metadata responses recheck their
 transport before sending too. Transport failure returns 401 and no selected
 bytes. This check issues no cookies and does not alter passwordless open-host
 policy.
+
+## Computer-use and browser-control host routes
+
+`openchamber-builtin-cua` (`/api/cua/*`) and
+`openchamber-builtin-browserskill` (`/api/browserskill/*`) dispatch through the
+host-local branch of `/api/guests/:id/request` into `computerUseRuntime`,
+matching the pattern used by `openchamber-builtin-agentwiki` MCP synchronization
+and `openchamber-builtin-creation` project creation. Extension deactivation
+stops the managed daemon and withdraws only the owned MCP registration;
+reactivation restores daemon readiness and MCP configuration.

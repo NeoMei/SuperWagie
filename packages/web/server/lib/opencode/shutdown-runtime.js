@@ -50,6 +50,7 @@ export const createGracefulShutdownRuntime = (dependencies) => {
     getPlatformModelRuntime = () => null,
     getPlatformCommerceRuntime = () => null,
     getPlatformAccountRuntime = () => null,
+    getComputerUseRuntime = () => null,
     stopOpenCodeRuntimeUpdater = () => {},
   } = dependencies;
 
@@ -111,6 +112,7 @@ export const createGracefulShutdownRuntime = (dependencies) => {
       () => conversationMemoryRuntime?.stop?.(),
       () => knowledgeLibraryRuntime?.stop?.(),
       () => scheduledTasksRuntime?.stop?.(),
+      () => getComputerUseRuntime()?.stop?.(),
       stopAllGuestServices,
     ];
     for (const cleanup of cleanupOperations) {

@@ -361,6 +361,7 @@ jobs:
           OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL: ${{ vars.OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL }}
         run: |
           bun run prepare:presentation
+          bun run prepare:computer-use -- --target=win32-${{ matrix.arch }}
           node ./scripts/package.mjs --win --${{ matrix.arch }} --publish=never
           bun run verify:opencode-cli:packaged
           node ./scripts/windows-update-feeds.mjs ./dist
@@ -432,7 +433,7 @@ jobs:
           const hyManifest = verifyHyMemoryResources(hyPath, { target: 'win32-x64' });
           assert.equal(hyManifest.runtimeVerified, true, 'Hy must complete a native Windows handshake');
           assert.deepEqual(hyManifest, readJson(path.join(electronRoot, 'resources/hy-memory/manifest.json')));
-          for (const name of ['embedded-knowledge', 'superweb', 'hy-memory']) {
+          for (const name of ['embedded-knowledge', 'superweb', 'hy-memory', 'cua-driver', 'browserskill']) {
             await compareFiles(path.join(electronRoot, 'resources', name), path.join(resources, name), name);
           }
           for (const name of ['collect-windows-diagnostics.ps1', 'collect-windows-diagnostics.cmd']) {

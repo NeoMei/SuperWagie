@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="cua-logo-title"><title id="cua-logo-title">桌面操控</title>
+  <rect x="24" y="36" width="208" height="144" rx="22" fill="none" stroke="#0284C7" stroke-width="20"/>
+  <path d="M92 216H164M128 180V216" fill="none" stroke="#0284C7" stroke-width="20" stroke-linecap="round"/>
+  <path d="M126 82L180 105L153 116L166 143L150 150L137 123L120 140Z" fill="#0EA5E9"/>
+</svg>

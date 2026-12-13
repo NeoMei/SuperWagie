@@ -15,6 +15,8 @@ another host skill directory (`~/.claude/skills`, `~/.agents/skills`).
 | image-to-editable-pptx | https://github.com/NeoMei/image-to-editable-pptx | No license file in the source repository; © NeoMei |
 | obsidian-excalidraw | Bundled Obsidian Excalidraw skill | See `skills/obsidian-excalidraw/LICENSE` |
 | grilling, grill-me, grill-with-docs, to-spec, domain-modeling | https://github.com/mattpocock/skills, v1.3.2 | MIT (`LICENSES/MattPocockSkills-LICENSE` and each installed skill's `LICENSE`) |
+| cua-driver | https://github.com/trycua/cua, cua-driver-rs-v0.73.7 | MIT (`LICENSES/CuaDriver-LICENSE` and `skills/cua-driver/LICENSE`) |
+| browser-skill | https://github.com/Tencent/BrowserSkill, cli-v0.6.0 | MIT (`LICENSES/BrowserSkill-LICENSE` and `skills/browser-skill/LICENSE`) |
 
 SuperWriter also declares `obsidian-excalidraw`, `WPSComposer`, and the
 grilling family as dependencies. They are bundled here so the writing and

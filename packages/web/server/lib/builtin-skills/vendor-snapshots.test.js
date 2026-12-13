@@ -14,6 +14,8 @@ const snapshots = [
   ['skills/superwriter', '0.2.9', 'f279b87fe1f826e50cda140707f821f5a8da0f8f'],
   ...['grilling', 'grill-me', 'grill-with-docs', 'to-spec', 'domain-modeling'].map((name) =>
     [`skills/${name}`, '1.3.2', 'd1478fcb140db0b93c0c8df17bcfd311844749d0', 2]),
+  ['skills/cua-driver', '0.73.7', 'fb3fb6b9a05ac64c9a3775e226814aab2718a0c9', 10],
+  ['skills/browser-skill', '0.6.0', '84e3a245ad27e0482ec2763d623ac6e0fd885f92', 14],
 ];
 
 describe('bundled component snapshots', () => {

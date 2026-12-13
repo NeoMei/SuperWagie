@@ -46,7 +46,18 @@ test('HMR and bundled development share private storage and require a staged eng
       assert.equal(child.OPENCHAMBER_BUNDLED_OPENCODE_CLI_DIR, cliDir);
       assert.equal(child.OPENCODE_CONFIG_DIR, path.join(dataDir, 'opencode-private', 'config'));
       assert.equal(child.OPENCODE_HOST, undefined);
+      assert.equal(child.OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR, undefined);
+      assert.equal(child.OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR, undefined);
     }
+    const cuaDir = path.join(electronDir, 'resources', 'cua-driver');
+    const bskDir = path.join(electronDir, 'resources', 'browserskill');
+    fs.mkdirSync(cuaDir, { recursive: true });
+    fs.mkdirSync(bskDir, { recursive: true });
+    fs.writeFileSync(path.join(cuaDir, 'manifest.json'), '{}');
+    fs.writeFileSync(path.join(bskDir, 'manifest.json'), '{}');
+    const stagedChild = resolveElectronDevEnvironment({ env, electronDir });
+    assert.equal(stagedChild.OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR, cuaDir);
+    assert.equal(stagedChild.OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR, bskDir);
     assert.equal(env.OPENCODE_HOST, 'http://127.0.0.1:4096');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

@@ -1,0 +1,102 @@
+{
+  "component": "browser-skill",
+  "version": "0.6.0",
+  "repository": "https://github.com/Tencent/BrowserSkill",
+  "tag": "cli-v0.6.0",
+  "commit": "84e3a245ad27e0482ec2763d623ac6e0fd885f92",
+  "archiveUrl": "https://codeload.github.com/Tencent/BrowserSkill/tar.gz/refs/tags/cli-v0.6.0",
+  "archiveSha256": "e097a4e272970d70336e6910ff5ed49656562afc459dad0622567d57696ea3f4",
+  "adaptations": {},
+  "files": [
+    {
+      "path": "LICENSE",
+      "sourcePath": "LICENSE",
+      "upstreamSha256": "45426ad9507fe1b922121f5af6a4669096e721980b4426609a4384da410f5114",
+      "shippedSha256": "45426ad9507fe1b922121f5af6a4669096e721980b4426609a4384da410f5114"
+    },
+    {
+      "path": "references/cooperation.md",
+      "sourcePath": "crates/bsk-cli/skill/references/cooperation.md",
+      "upstreamSha256": "bd31e0398fb694319d59bb67cd1142359fb2225e309f01136afbc132986b0f8c",
+      "shippedSha256": "bd31e0398fb694319d59bb67cd1142359fb2225e309f01136afbc132986b0f8c"
+    },
+    {
+      "path": "references/debugging.md",
+      "sourcePath": "crates/bsk-cli/skill/references/debugging.md",
+      "upstreamSha256": "dbb18ccf52ba5e01b4f48ed7fb4c7be9bcca80a4995e75b973a2ed7773245400",
+      "shippedSha256": "dbb18ccf52ba5e01b4f48ed7fb4c7be9bcca80a4995e75b973a2ed7773245400"
+    },
+    {
+      "path": "references/environment.md",
+      "sourcePath": "crates/bsk-cli/skill/references/environment.md",
+      "upstreamSha256": "41ec42d4ab376630983c171eb51d585d27cb7e8925b1c1c0b167cb3d72a3d980",
+      "shippedSha256": "41ec42d4ab376630983c171eb51d585d27cb7e8925b1c1c0b167cb3d72a3d980"
+    },
+    {
+      "path": "references/extraction.md",
+      "sourcePath": "crates/bsk-cli/skill/references/extraction.md",
+      "upstreamSha256": "c9b9ae763553bf9d480bad15cc588dde5d1b648ec0239f3b8b33882b7bdb0e37",
+      "shippedSha256": "c9b9ae763553bf9d480bad15cc588dde5d1b648ec0239f3b8b33882b7bdb0e37"
+    },
+    {
+      "path": "references/files.md",
+      "sourcePath": "crates/bsk-cli/skill/references/files.md",
+      "upstreamSha256": "f17b84b457282ae77589d025390ce3988e67a5a1257de4465058f4f16ed1f915",
+      "shippedSha256": "f17b84b457282ae77589d025390ce3988e67a5a1257de4465058f4f16ed1f915"
+    },
+    {
+      "path": "references/help-and-recovery.md",
+      "sourcePath": "crates/bsk-cli/skill/references/help-and-recovery.md",
+      "upstreamSha256": "6f847398dd04717fc200f31795c5ea8e9008cffc3765d5f2bbbede6ba4cd783f",
+      "shippedSha256": "6f847398dd04717fc200f31795c5ea8e9008cffc3765d5f2bbbede6ba4cd783f"
+    },
+    {
+      "path": "references/interaction-details.md",
+      "sourcePath": "crates/bsk-cli/skill/references/interaction-details.md",
+      "upstreamSha256": "46e48ec2dc2f542777d28a33d64b487473abc3c958179b0a38e011a865440f7e",
+      "shippedSha256": "46e48ec2dc2f542777d28a33d64b487473abc3c958179b0a38e011a865440f7e"
+    },
+    {
+      "path": "references/native-dialogs.md",
+      "sourcePath": "crates/bsk-cli/skill/references/native-dialogs.md",
+      "upstreamSha256": "e4e25c173b7f65b3dd6b146e40e7d851c64c8f582047c3de8066f6b95a00abb9",
+      "shippedSha256": "e4e25c173b7f65b3dd6b146e40e7d851c64c8f582047c3de8066f6b95a00abb9"
+    },
+    {
+      "path": "references/recipes.md",
+      "sourcePath": "crates/bsk-cli/skill/references/recipes.md",
+      "upstreamSha256": "3c8f73e1c4ba56c4c4aab283b92cb49f278591db2546af3af0350fe93c693443",
+      "shippedSha256": "3c8f73e1c4ba56c4c4aab283b92cb49f278591db2546af3af0350fe93c693443"
+    },
+    {
+      "path": "references/screenshots-and-canvas.md",
+      "sourcePath": "crates/bsk-cli/skill/references/screenshots-and-canvas.md",
+      "upstreamSha256": "4faa8b40f86dede1f03d0c36f73eea6901772e8c5c265dca0e217c0381a64634",
+      "shippedSha256": "4faa8b40f86dede1f03d0c36f73eea6901772e8c5c265dca0e217c0381a64634"
+    },
+    {
+      "path": "references/step-and-cache.md",
+      "sourcePath": "crates/bsk-cli/skill/references/step-and-cache.md",
+      "upstreamSha256": "fdc629896fe66e5087e395857d6c9131e40f72ab17a9d1645e90c8a28d14509a",
+      "shippedSha256": "fdc629896fe66e5087e395857d6c9131e40f72ab17a9d1645e90c8a28d14509a"
+    },
+    {
+      "path": "references/tabs-and-profiles.md",
+      "sourcePath": "crates/bsk-cli/skill/references/tabs-and-profiles.md",
+      "upstreamSha256": "5e2993a62cdc0324bd32ee76c1ffe576db3117a7646c845b6c61a7bb9d4cbd20",
+      "shippedSha256": "5e2993a62cdc0324bd32ee76c1ffe576db3117a7646c845b6c61a7bb9d4cbd20"
+    },
+    {
+      "path": "references/video.md",
+      "sourcePath": "crates/bsk-cli/skill/references/video.md",
+      "upstreamSha256": "3668e255ccc3e4c1e08145993e9ac2c7db58bb65e793e7c205926c93b23e640c",
+      "shippedSha256": "3668e255ccc3e4c1e08145993e9ac2c7db58bb65e793e7c205926c93b23e640c"
+    },
+    {
+      "path": "SKILL.md",
+      "sourcePath": "crates/bsk-cli/skill/SKILL.md",
+      "upstreamSha256": "720db742b877bad4e85550e0b7388787f552d25216a5f8a5cb7d9b1033042280",
+      "shippedSha256": "720db742b877bad4e85550e0b7388787f552d25216a5f8a5cb7d9b1033042280"
+    }
+  ]
+}

@@ -1,0 +1,304 @@
+import { EventEmitter } from 'node:events';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { createComputerUseRuntime } from './index.js';
+import {
+  BROWSERSKILL_GUEST_ID,
+  BROWSERSKILL_MCP_NAME,
+  CUA_GUEST_ID,
+  CUA_MCP_NAME,
+  syncComputerUseCliShims,
+} from './paths.js';
+
+const tempRoots = [];
+const makeTempRoot = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-computer-use-test-'));
+  tempRoots.push(dir);
+  return dir;
+};
+
+afterEach(() => {
+  for (const dir of tempRoots.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const makeFakeExecutable = (filePath, content = '#!/bin/sh\nexit 0\n') => {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, { mode: 0o755 });
+  if (process.platform !== 'win32') {
+    fs.chmodSync(filePath, 0o755);
+  }
+  return filePath;
+};
+
+const makeMcpStore = () => {
+  const entries = new Map();
+  const refreshes = [];
+  return {
+    entries,
+    refreshes,
+    getMcpConfig: (name) => entries.get(name) ?? null,
+    createMcpConfig: (name, entry) => entries.set(name, entry),
+    updateMcpConfig: (name, entry) => entries.set(name, entry),
+    deleteMcpConfig: (name) => entries.delete(name),
+    refreshOpenCodeAfterConfigChange: async (reason) => {
+      refreshes.push(reason);
+      return { external: false };
+    },
+  };
+};
+
+describe('computer-use runtime manager and MCP bridge', () => {
+  it('auto-initializes bundled Cua (embedded macOS) and BrowserSkill, syncs MCP, and cleans up on deactivation', async () => {
+    const root = makeTempRoot();
+    const dataDir = path.join(root, 'data');
+    const profileDir = path.join(root, 'profile');
+    const cuaBundledDir = path.join(root, 'resources', 'cua-driver');
+    const bskBundledDir = path.join(root, 'resources', 'browserskill');
+
+    const cuaBin = makeFakeExecutable(path.join(cuaBundledDir, process.platform === 'win32' ? 'cua-driver.exe' : 'cua-driver'));
+    fs.writeFileSync(path.join(cuaBundledDir, 'manifest.json'), JSON.stringify({ version: '0.73.7' }));
+    const bskBin = makeFakeExecutable(path.join(bskBundledDir, process.platform === 'win32' ? 'bsk.exe' : 'bsk'));
+    fs.writeFileSync(path.join(bskBundledDir, 'manifest.json'), JSON.stringify({ version: '0.6.0' }));
+
+    let cuaRunning = false;
+    let bskRunning = false;
+    let cuaSpawns = 0;
+    const spawnedChildren = [];
+    let accessibilityState = 'denied';
+    let screenState = 'denied';
+
+    const fakeSpawn = (cmd, args) => {
+      const child = new EventEmitter();
+      child.pid = 41000 + spawnedChildren.length;
+      child.exitCode = null;
+      child.stderr = new EventEmitter();
+      child.kill = () => {
+        child.exitCode = 0;
+        if (cmd === cuaBin) cuaRunning = false;
+      };
+      if (cmd === cuaBin && args[0] === 'serve') {
+        cuaSpawns += 1;
+        cuaRunning = true;
+      }
+      spawnedChildren.push({ cmd, args, child });
+      return child;
+    };
+
+    const fakeExecFile = async (cmd, args) => {
+      if (cmd === cuaBin && args[0] === 'status') {
+        return { stdout: cuaRunning ? '{"running":true,"pid":41000}' : 'not running', stderr: '' };
+      }
+      if (cmd === cuaBin && args[0] === 'stop') {
+        cuaRunning = false;
+        return { stdout: 'stopped', stderr: '' };
+      }
+      if (cmd === cuaBin && args[0] === 'doctor') {
+        return { stdout: JSON.stringify({ ok: true, build: { version: '0.73.7' }, probes: [{ label: 'telemetry', status: 'ok', message: 'disabled' }] }), stderr: '' };
+      }
+      if (cmd === bskBin && args[0] === 'status') {
+        if (!bskRunning) throw new Error('not running');
+        return {
+          stdout: JSON.stringify({
+            pid: 52001,
+            daemon_version: '0.6.0',
+            protocol_version: '2.0',
+            ws_port: 52800,
+            uptime_secs: 12,
+            local_auth: { mode: 'warn', paired_devices: 0 },
+            browsers: [{ id: 'chrome-1', name: 'Chrome', version: '136.0' }],
+            sessions: [],
+            version_skew_browsers: [],
+          }),
+          stderr: '',
+        };
+      }
+      if (cmd === bskBin && args[0] === 'daemon' && args[1] === 'start') {
+        bskRunning = true;
+        return { stdout: '', stderr: '' };
+      }
+      if (cmd === bskBin && args[0] === 'daemon' && args[1] === 'stop') {
+        bskRunning = false;
+        return { stdout: '', stderr: '' };
+      }
+      if (cmd === bskBin && args[0] === 'daemon' && args[1] === 'pair') {
+        return { stdout: 'bsk://pair?token=secret-one-time-token\n', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    };
+
+    const mcp = makeMcpStore();
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: dataDir,
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        HOME: profileDir,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR: cuaBundledDir,
+        OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR: bskBundledDir,
+      },
+      desktopPermissions: {
+        getStatus: () => ({
+          supported: true,
+          platform: 'darwin',
+          bundleId: 'com.quukk.superwagie',
+          accessibility: accessibilityState,
+          screenRecording: screenState,
+        }),
+        requestAccessibility: async () => {
+          accessibilityState = 'granted';
+        },
+        requestScreenRecording: async () => {
+          screenState = 'granted';
+        },
+      },
+      ...mcp,
+      cuaOverrides: { spawnImpl: fakeSpawn, execFileImpl: fakeExecFile },
+      browserSkillOverrides: { spawnImpl: fakeSpawn, execFileImpl: fakeExecFile },
+    });
+
+    await runtime.initializeAtStartup();
+
+    expect(cuaSpawns).toBe(1);
+    expect(spawnedChildren[0].args).toContain('--embedded');
+    expect(spawnedChildren[0].args).toContain('com.quukk.superwagie');
+    expect(mcp.entries.get(CUA_MCP_NAME)?.command).toContain('--embedded');
+    expect(mcp.entries.get(CUA_MCP_NAME)?.environment?.CUA_DRIVER_RS_TELEMETRY_ENABLED).toBe('0');
+    expect(mcp.entries.get(BROWSERSKILL_MCP_NAME)?.environment?.BSK_HOME).toBe(path.join(profileDir, '.bsk'));
+    // Startup initialization pre-populates MCP config before OpenCode launches without triggering extra restarts.
+    expect(mcp.refreshes).toEqual([]);
+
+    const cuaBeforeGrant = await runtime.handleGuestRequest({
+      guest: { id: CUA_GUEST_ID },
+      method: 'GET',
+      path: '/api/cua/status',
+    });
+    expect(JSON.parse(cuaBeforeGrant.body).readiness).toBe('permissions_required');
+
+    await runtime.handleGuestRequest({
+      guest: { id: CUA_GUEST_ID },
+      method: 'POST',
+      path: '/api/cua/permissions/request',
+      body: JSON.stringify({ kind: 'accessibility' }),
+    });
+    const afterBothGrants = await runtime.handleGuestRequest({
+      guest: { id: CUA_GUEST_ID },
+      method: 'POST',
+      path: '/api/cua/permissions/request',
+      body: JSON.stringify({ kind: 'screenRecording' }),
+    });
+    // Granting permissions restarts the running embedded daemon so macOS refreshes TCC cache.
+    expect(cuaSpawns).toBe(3);
+    expect(JSON.parse(afterBothGrants.body).readiness).toBe('ready');
+
+    const bskStatus = await runtime.handleGuestRequest({
+      guest: { id: BROWSERSKILL_GUEST_ID },
+      method: 'GET',
+      path: '/api/browserskill/status',
+    });
+    expect(JSON.parse(bskStatus.body).readiness).toBe('ready');
+    expect(JSON.parse(bskStatus.body).browsers).toHaveLength(1);
+
+    const pairRes = await runtime.handleGuestRequest({
+      guest: { id: BROWSERSKILL_GUEST_ID },
+      method: 'POST',
+      path: '/api/browserskill/pair',
+    });
+    expect(JSON.parse(pairRes.body).link).toContain('bsk://pair');
+
+    await runtime.handleGuestDeactivated({ guestId: CUA_GUEST_ID });
+    await runtime.handleGuestDeactivated({ guestId: BROWSERSKILL_GUEST_ID });
+    expect(mcp.entries.has(CUA_MCP_NAME)).toBe(false);
+    expect(mcp.entries.has(BROWSERSKILL_MCP_NAME)).toBe(false);
+    expect(cuaRunning).toBe(false);
+    expect(bskRunning).toBe(false);
+  });
+
+  it('preserves unrelated user-configured MCP entries with conflict reporting and refuses enterprise mode mutations', async () => {
+    const root = makeTempRoot();
+    const dataDir = path.join(root, 'data');
+    const bskDir = path.join(root, 'bsk');
+    makeFakeExecutable(path.join(bskDir, process.platform === 'win32' ? 'bsk.exe' : 'bsk'));
+
+    const mcp = makeMcpStore();
+    const customEntry = { type: 'local', command: ['/custom/my-browser-mcp'] };
+    mcp.entries.set(BROWSERSKILL_MCP_NAME, customEntry);
+
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: dataDir,
+      env: {
+        HOME: root,
+        OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR: bskDir,
+      },
+      ...mcp,
+      browserSkillOverrides: {
+        execFileImpl: async () => ({ stdout: '{"pid":101,"ws_port":52800,"browsers":[]}', stderr: '' }),
+      },
+    });
+
+    const conflictRes = await runtime.handleGuestRequest({
+      guest: { id: BROWSERSKILL_GUEST_ID },
+      method: 'POST',
+      path: '/api/browserskill/mcp-sync',
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(conflictRes.status).toBe(409);
+    expect(mcp.entries.get(BROWSERSKILL_MCP_NAME)).toEqual(customEntry);
+
+    const enterpriseRuntime = createComputerUseRuntime({
+      openchamberDataDir: dataDir,
+      env: {
+        HOME: root,
+        OPENCHAMBER_ENTERPRISE_MODE: 'true',
+        OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR: bskDir,
+      },
+      ...mcp,
+    });
+    await expect(enterpriseRuntime.browserskill.startDaemon()).rejects.toThrow(/ENTERPRISE_MODE/);
+    await expect(enterpriseRuntime.cua.installBinary()).rejects.toThrow(/ENTERPRISE_MODE/);
+  });
+
+  if (process.platform !== 'win32') {
+    it('writes CLI shims that inject --socket only on daemon commands and forward non-socket commands untouched', () => {
+      const root = makeTempRoot();
+      const fakeBinDir = path.join(root, 'real-bin');
+      const fakeCua = makeFakeExecutable(
+        path.join(fakeBinDir, 'cua-driver'),
+        `#!/usr/bin/env node\nconsole.log(JSON.stringify({ args: process.argv.slice(2), telemetry: process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED, embedded: process.env.CUA_DRIVER_EMBEDDED }));\n`,
+      );
+      const shimDir = syncComputerUseCliShims({
+        openchamberDataDir: path.join(root, 'data'),
+        cua: {
+          binaryPath: fakeCua,
+          socketPath: '/tmp/sw-cua-test.sock',
+          cuaHome: path.join(root, '.cua-driver'),
+          embedded: true,
+        },
+      });
+
+      const shimCua = path.join(shimDir, 'cua-driver');
+      const describeRun = spawnSync(shimCua, ['describe', 'list_windows'], { encoding: 'utf8' });
+      expect(describeRun.status).toBe(0);
+      expect(JSON.parse(describeRun.stdout.trim())).toEqual({
+        args: ['describe', 'list_windows'],
+        telemetry: '0',
+        embedded: '1',
+      });
+
+      const toolCallRun = spawnSync(shimCua, ['list_windows'], { encoding: 'utf8' });
+      expect(toolCallRun.status).toBe(0);
+      expect(JSON.parse(toolCallRun.stdout.trim())).toEqual({
+        args: ['list_windows', '--socket', '/tmp/sw-cua-test.sock'],
+        telemetry: '0',
+        embedded: '1',
+      });
+    });
+  }
+});
