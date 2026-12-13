@@ -4,9 +4,9 @@
     <p class="lead">当前正式版本 2.7.185 · 2026年12月13日</p>
     <h2>2.7.185 · 内置桌面操控（Cua）与浏览器操控（BrowserSkill）插件及虾说跨平台安装修复</h2>
     <ul>
-      <li>内嵌 Cua（<code>cua-driver 0.73.7</code>）桌面操控扩展面板、随包原生运行时与内置 <code>cua-driver</code> 技能包；启用后自动初始化运行目录与命令入口、启动本地嵌入式后台守护服务并同步智能体工具服务（MCP）连接，同时在 macOS 面板内提供辅助功能、屏幕录制与自动化权限检测及系统设置直达引导。</li>
-      <li>内嵌 BrowserSkill（<code>bsk 0.6.0</code>）浏览器操控扩展面板、随包原生运行时与内置 <code>browser-skill</code> 技能包；启用后自动初始化独立运行环境与浏览器配置目录、探测本机 Chromium 内核浏览器、启动本地守护进程并同步智能体工具服务（MCP）连接，支持无头模式与可视窗口模式即时切换。</li>
-      <li>虾说（ClawMessenger）支持按系统与架构自动匹配 Windows <code>x64</code>、macOS <code>arm64</code> 及 Linux <code>x64</code>/<code>arm64</code> 客户端并注册原生自启服务，补充绝对安装路径回退解析以修复 macOS 桌面应用最小 <code>PATH</code> 下安装后无法识别或启动失败的问题，支持安装中途失败自动清理回滚，并更新虾说单色品牌图标与精简面板标题区。</li>
+      <li>桌面操控内置 Cua 驱动（<code>cua-driver 0.73.7</code>）和 <code>cua-driver</code> 技能。启用扩展后，犇马会启动本地服务并同步 MCP 工具。macOS 版可检查辅助功能和屏幕录制权限。</li>
+      <li>浏览器操控内置 BrowserSkill（<code>bsk 0.6.0</code>）和 <code>browser-skill</code> 技能。启用后会启动本地服务并同步 MCP 工具。通过配对链接连接浏览器扩展，即可操作已连接的浏览器。</li>
+      <li>虾说（ClawMessenger）安装器会根据平台选择 Windows x64、macOS arm64 或 Linux x64、arm64 客户端，并注册系统自启服务。服务注册失败时会清理本次下载的程序。</li>
     </ul>
     <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.185">查看 2.7.185 的完整发布信息</a></p>
     <h2>2.7.184 · 资料库文档识别升级至 PaddleOCR-VL-1.8、长对话提示词导航搜索与工作状态折叠摘要</h2>
