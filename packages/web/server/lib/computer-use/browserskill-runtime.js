@@ -92,7 +92,7 @@ export const createBrowserSkillRuntime = ({
   installImpl = installLockedComputerUseBinary,
 }) => {
   let foregroundDaemonChild = null;
-  let daemonOwnedByUs = false;
+  let stopRevision = 0;
   let lastError = null;
   let startPromise = null;
 
@@ -189,6 +189,21 @@ export const createBrowserSkillRuntime = ({
     }
   };
 
+  const alive = (child) => child && child.exitCode === null && !child.signalCode;
+
+  const releaseChild = async (child) => {
+    if (foregroundDaemonChild === child) foregroundDaemonChild = null;
+    if (!alive(child)) return;
+    try {
+      child.kill('SIGTERM');
+      const deadline = Date.now() + 1_500;
+      while (alive(child) && Date.now() < deadline) await sleep(60);
+      if (alive(child)) child.kill('SIGKILL');
+    } catch {
+      // Already exited.
+    }
+  };
+
   const spawnSupervisedForegroundDaemon = async (binaryPath) => {
     const child = spawnImpl(
       binaryPath,
@@ -200,12 +215,13 @@ export const createBrowserSkillRuntime = ({
       },
     );
     foregroundDaemonChild = child;
-    daemonOwnedByUs = true;
     let stderrTail = '';
     child.stderr?.on('data', (chunk) => {
       stderrTail = `${stderrTail}${String(chunk || '')}`.slice(-3_000);
     });
     child.on('error', (err) => {
+      if (foregroundDaemonChild !== child) return;
+      foregroundDaemonChild = null;
       lastError = err.message;
     });
     child.on('exit', (code) => {
@@ -218,24 +234,34 @@ export const createBrowserSkillRuntime = ({
     });
 
     const deadline = Date.now() + 3_500;
-    while (Date.now() < deadline) {
-      if (child.exitCode !== null) {
-        const message = stderrTail.trim() || `bsk daemon exited early (${child.exitCode})`;
-        lastError = message;
-        throw new Error(message);
+    // A single status call can take four seconds, longer than the startup
+    // window. Check once after the deadline before terminating a live child.
+    let finalProbe = false;
+    while (!finalProbe) {
+      finalProbe = Date.now() >= deadline;
+      if (foregroundDaemonChild !== child || !alive(child)) {
+        throw new Error(lastError || stderrTail.trim() || 'bsk daemon exited early');
       }
       const status = await probeDaemonStatus(binaryPath);
+      if (foregroundDaemonChild !== child || !alive(child)) {
+        throw new Error(lastError || 'bsk daemon stopped during startup');
+      }
       if (status.running) {
+        // Another process may have won the race to bind the profile.
+        if (status.pid !== child.pid) await releaseChild(child);
         return status;
       }
-      await sleep(100);
+      if (!finalProbe) await sleep(100);
     }
-    return probeDaemonStatus(binaryPath);
+    await releaseChild(child);
+    lastError = 'bsk daemon startup timed out';
+    throw new Error(lastError);
   };
 
   const startDaemon = async () => {
     assertNotEnterprise();
     if (startPromise) return startPromise;
+    const revision = stopRevision;
     startPromise = (async () => {
       const binaryInfo = discoverBinary();
       if (!binaryInfo.found || !binaryInfo.binaryPath) {
@@ -245,8 +271,9 @@ export const createBrowserSkillRuntime = ({
       }
 
       const daemonMetaPath = path.join(resolveBskHome(env), 'daemon.json');
-      if (fs.existsSync(daemonMetaPath)) {
+      if (foregroundDaemonChild || fs.existsSync(daemonMetaPath)) {
         const existing = await probeDaemonStatus(binaryInfo.binaryPath);
+        if (revision !== stopRevision) return stoppedDaemonStatus();
         if (existing.running) {
           lastError = null;
           onConfigChanged();
@@ -255,6 +282,8 @@ export const createBrowserSkillRuntime = ({
       }
 
       lastError = null;
+      if (foregroundDaemonChild) await releaseChild(foregroundDaemonChild);
+      if (revision !== stopRevision) return stoppedDaemonStatus();
       const supervised = await spawnSupervisedForegroundDaemon(binaryInfo.binaryPath);
       if (supervised.running) {
         lastError = null;
@@ -269,8 +298,14 @@ export const createBrowserSkillRuntime = ({
   };
 
   const stopDaemon = async ({ onlyIfOwned = false } = {}) => {
-    if (onlyIfOwned && !daemonOwnedByUs && !foregroundDaemonChild) {
-      return { ok: true, skipped: true };
+    stopRevision += 1;
+    const child = foregroundDaemonChild;
+    // The profile can be taken over at any point, even between a successful
+    // status probe and a stop command. Automatic cleanup targets only our child.
+    if (onlyIfOwned) {
+      if (!alive(child)) return { ok: true, skipped: true };
+      await releaseChild(child);
+      return { ok: true };
     }
     const binaryInfo = discoverBinary();
     if (binaryInfo.found && binaryInfo.binaryPath) {
@@ -280,34 +315,14 @@ export const createBrowserSkillRuntime = ({
         windowsHide: true,
       }).catch(() => null);
     }
-
-    const child = foregroundDaemonChild;
-    foregroundDaemonChild = null;
-    daemonOwnedByUs = false;
-    if (child && child.exitCode === null) {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // Ignore already-exited child.
-      }
-      const deadline = Date.now() + 1_500;
-      while (child.exitCode === null && Date.now() < deadline) {
-        await sleep(60);
-      }
-      if (child.exitCode === null) {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // Ignore already-exited child.
-        }
-      }
-    }
+    await releaseChild(child);
     return { ok: true };
   };
 
   const restartDaemon = async () => {
     assertNotEnterprise();
     await stopDaemon({ onlyIfOwned: false });
+    await startPromise?.catch(() => null);
     return startDaemon();
   };
 
