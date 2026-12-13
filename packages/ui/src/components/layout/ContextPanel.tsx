@@ -47,6 +47,7 @@ import { browserUrlLabel } from '@/lib/browser/url';
 import { Icon } from "@/components/icon/Icon";
 import type { IconName } from "@/components/icon/icons";
 import { GuestIcon } from './GuestRailIcon';
+import type { InstalledGuest } from '@/lib/guests/types';
 import { useGuestsStore } from '@/lib/guests/store';
 import { localizeBuiltInGuest } from '@/lib/guests/built-in-copy';
 import { FALLBACK_GUEST_ICON } from '@/lib/guests/icon';
@@ -129,6 +130,7 @@ const getRelativePathLabel = (filePath: string | null, directory: string): strin
 
 const getModeLabel = (
   mode: ContextPanelMode,
+  guests: readonly InstalledGuest[],
   t: TranslateFn
 ): string => {
   if (mode === 'chat') return t('contextPanel.mode.chat');
@@ -144,7 +146,7 @@ const getModeLabel = (
   if (mode === 'product-help') return t('productHelp.title');
   if (mode === 'terminal') return t('layout.mainTab.terminal');
   if (isPluginContextPanelMode(mode)) {
-    const guest = useGuestsStore.getState().guests.find((entry) => entry.id === pluginIdFromMode(mode));
+    const guest = guests.find((entry) => entry.id === pluginIdFromMode(mode));
     return guest ? localizeBuiltInGuest(guest, t).name : t('contextRail.surface.plugin');
   }
   return t('contextPanel.mode.context');
@@ -171,6 +173,7 @@ const getFileNameFromPath = (path: string | null): string | null => {
 const getTabLabel = (
   tab: { mode: ContextPanelMode; label: string | null; targetPath: string | null; dedupeKey?: string; sessionTitleFallback?: string | null; stagedDiff?: boolean },
   sessionTitleById: ReadonlyMap<string, string>,
+  guests: readonly InstalledGuest[],
   t: TranslateFn
 ): string => {
   if (tab.mode === 'chat') {
@@ -210,7 +213,7 @@ const getTabLabel = (
     return t('contextPanel.mode.diff');
   }
 
-  return getModeLabel(tab.mode, t);
+  return getModeLabel(tab.mode, guests, t);
 };
 
 const ContextGuestIcon: React.FC<{ mode: ContextPanelMode }> = ({ mode }) => {
@@ -819,7 +822,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
       .map((tab) => getRelativePathLabel(tab.targetPath, effectiveDirectory)));
     return activeModeTabs.map((tab) => {
       const branchTab = isTrackerBranchTab(tab);
-      const rawLabel = branchTab ? trackerBranch || t('contextPanel.tracker.branchTab') : getTabLabel(tab, sessionTitleById, tabT);
+      const rawLabel = branchTab ? trackerBranch || t('contextPanel.tracker.branchTab') : getTabLabel(tab, sessionTitleById, guests, tabT);
       const label = truncateTabLabel(rawLabel, CONTEXT_TAB_LABEL_MAX_CHARS);
       const tabPathLabel = getRelativePathLabel(tab.targetPath, effectiveDirectory);
       return {
@@ -956,9 +959,9 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   const handleTabDragOut = React.useCallback((tabId: string, isOutside: (point: { x: number; y: number }) => boolean) => {
     const tab = tabs.find((entry) => entry.id === tabId);
     if (!tab) return null;
-    const gesture = startZoneDragGesture({ mode: tab.mode, label: getModeLabel(tab.mode, tabT), from: zone }, isOutside);
+    const gesture = startZoneDragGesture({ mode: tab.mode, label: getModeLabel(tab.mode, guests, tabT), from: zone }, isOutside);
     return { finish: () => gesture.finish(directoryKey), cancel: gesture.cancel };
-  }, [directoryKey, tabT, tabs, zone]);
+  }, [directoryKey, guests, tabT, tabs, zone]);
 
   // A zone is dragged by its header wherever nothing else takes the pointer:
   // buttons, tabs (a strip's own drag already moves its surface), fields.
@@ -969,7 +972,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
     if (!activeTab || event.button !== 0 || event.pointerType === 'touch') return;
     if (event.target instanceof Element && event.target.closest(HEADER_DRAG_EXCLUDED)) return;
     const mode = activeTab.mode;
-    const label = getModeLabel(mode, tabT);
+    const label = getModeLabel(mode, guests, tabT);
     const start = { x: event.clientX, y: event.clientY };
     let dragging = false;
     const onMove = (moveEvent: PointerEvent) => {
@@ -999,7 +1002,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     window.addEventListener('blur', onCancel);
-  }, [activeTab, directoryKey, tabT, zone]);
+  }, [activeTab, directoryKey, guests, tabT, zone]);
   React.useEffect(() => {
     if (!headerEl) return undefined;
     headerEl.addEventListener('pointerdown', handleHeaderPointerDown);
@@ -1046,7 +1049,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
         <div className="flex min-w-0 flex-1 items-center gap-1.5 px-3 group-has-[[data-context-panel-toolbar]]/panel-header:hidden">
           {activeTab ? getTabIcon(activeTab, faviconByOrigin) : null}
           <span className="truncate typography-ui-label text-foreground">
-            {activeTab ? getModeLabel(activeTab.mode, tabT) : null}
+            {activeTab ? getModeLabel(activeTab.mode, guests, tabT) : null}
           </span>
         </div>
         {/* The active surface's own toolbar lands here (contextPanelHeaderSlot). */}
