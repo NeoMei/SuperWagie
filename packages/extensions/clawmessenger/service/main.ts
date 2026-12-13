@@ -193,6 +193,10 @@ const installCli = async (): Promise<Json> => {
     // command in cmd.exe on Windows, where the exe path needs quoting.
     const result = await run(IS_WIN ? `"${dest}"` : dest, ['daemon', 'install-service'], 120_000);
     if (!result.ok) {
+      // Roll back the copied binary so a retry re-runs the whole install
+      // instead of the probe treating a service-registration failure as
+      // "already installed" on the next attempt.
+      await fs.rm(dest, { force: true }).catch(() => {});
       return { ok: false, code: 'install-failed', detail: result.stderr || result.stdout || 'installer exited non-zero' };
     }
     installJob.phase = 'verify';
