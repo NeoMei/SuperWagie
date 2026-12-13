@@ -2,7 +2,7 @@ import React, { act } from 'react';
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
-test('file tab actions target the background tab without selecting it', async () => {
+test('context tabs keep background actions scoped and follow extension renames', async () => {
   const dom = new Window({ url: 'http://127.0.0.1:57123' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals = {
@@ -34,7 +34,9 @@ test('file tab actions target the background tab without selecting it', async ()
   const { SyncProvider } = await import('@/sync/sync-context');
   const { useUIStore } = await import('@/stores/useUIStore');
   const { useSessionUIStore } = await import('@/sync/session-ui-store');
-  const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGuestsStore } = await import('@/lib/guests/store');
+  const previousGuests = useGuestsStore.getState();
   const { ContextPanel } = await import('./ContextPanel');
   const web = createWebAPIs();
   const apis = {
@@ -92,12 +94,25 @@ test('file tab actions target the background tab without selecting it', async ()
     expect(revealed).toEqual([background]);
     expect(activeFile()).toBe(foreground);
 
+    const guest = { id: 'renamed', name: 'Old extension', icon: 'window', entry: 'panel/index.html', source: 'path' as const, capabilities: { requested: [], granted: [] } };
+    await act(async () => {
+      useGuestsStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+      useGuestsStore.getState().replaceCatalog([guest], getRuntimeKey());
+      useUIStore.getState().openContextPanelTab(directory, { mode: 'plugin:renamed' });
+    });
+    expect(container.textContent).toContain(guest.name);
+    await act(async () => useGuestsStore.getState().replaceCatalog([{ ...guest, name: 'New extension' }], getRuntimeKey()));
+    expect(container.textContent).toContain('New extension');
+    expect(container.textContent).not.toContain(guest.name);
+    await act(async () => useUIStore.getState().openContextFile(directory, foreground));
+
     await act(async () => switchRuntimeEndpoint({ apiBaseUrl: 'https://remote.test', runtimeKey: 'host:test' }));
     await openBackgroundMenu();
     expect(menuItem('Copy Path')).toBeDefined();
     expect(revealItem()).toBeUndefined();
   } finally {
     await act(async () => root.unmount());
+    useGuestsStore.setState(previousGuests);
     useUIStore.setState({ contextPanelByDirectory: previousPanels });
     switchRuntimeEndpoint({ apiBaseUrl: dom.location.origin, runtimeKey: 'local' });
     globalThis.fetch = originalFetch;
