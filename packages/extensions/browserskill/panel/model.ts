@@ -73,8 +73,12 @@ const parseSource = (raw: string | null): BskStatusView['binarySource'] => {
 };
 
 export const normalizeBskStatus = (rawBody: string): BskStatusView | null => {
-  const root = jsonRow(parseJson(rawBody) ?? undefined);
-  if (!root) return null;
+  const parsed = jsonRow(parseJson(rawBody) ?? undefined);
+  if (!parsed) return null;
+  const root = jsonRow(parsed.runtime) ?? parsed;
+  if (!('readiness' in root) && !('binary' in root) && !('daemon' in root) && !('mcp' in root)) {
+    return null;
+  }
   const urls = jsonRow(root.extensionUrls);
   const binary = jsonRow(root.binary);
   const daemon = jsonRow(root.daemon);

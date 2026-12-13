@@ -41,4 +41,22 @@ describe('browserskill panel model and localization', () => {
     setPanelLocale('en');
     expect(t('title')).toContain('Browser Control');
   });
+
+  test('unwraps MCP sync response envelopes and rejects non-status objects', () => {
+    const wrapped = normalizeBskStatus(JSON.stringify({
+      synced: true,
+      enabled: true,
+      runtime: {
+        readiness: 'ready',
+        binary: { found: true, source: 'bundled', version: '0.6.0' },
+        daemon: { running: true, pid: 99, wsPort: 52800 },
+        mcp: { registered: true, enabled: true, conflict: false },
+      },
+    }));
+    expect(wrapped?.readiness).toBe('ready');
+    expect(wrapped?.binaryFound).toBe(true);
+    expect(wrapped?.mcpEnabled).toBe(true);
+
+    expect(normalizeBskStatus(JSON.stringify({ ok: true }))).toBeNull();
+  });
 });

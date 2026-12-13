@@ -38,4 +38,23 @@ describe('cua panel model and localization', () => {
     setPanelLocale('en-US');
     expect(t('title')).toContain('Computer Use');
   });
+
+  test('unwraps MCP sync response envelopes and rejects non-status objects', () => {
+    const wrapped = normalizeCuaStatus(JSON.stringify({
+      synced: true,
+      enabled: true,
+      runtime: {
+        readiness: 'ready',
+        mode: 'embedded',
+        binary: { found: true, source: 'bundled', version: '0.73.7' },
+        daemon: { running: true, pid: 42 },
+        mcp: { registered: true, enabled: true, conflict: false },
+      },
+    }));
+    expect(wrapped?.readiness).toBe('ready');
+    expect(wrapped?.binaryFound).toBe(true);
+    expect(wrapped?.mcpEnabled).toBe(true);
+
+    expect(normalizeCuaStatus(JSON.stringify({ ok: true }))).toBeNull();
+  });
 });

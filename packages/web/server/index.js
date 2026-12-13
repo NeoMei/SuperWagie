@@ -1735,6 +1735,7 @@ const processForwardedServerEvent = (payload, emitSyntheticEvent, spaceId = null
 
 
 const serverUtilsRuntime = createServerUtilsRuntime({
+  openchamberDataDir: OPENCHAMBER_DATA_DIR,
   openCodeTrust,
   // Read lazily: the archive store is created with the session service further
   // down, while the proxy is registered later still.

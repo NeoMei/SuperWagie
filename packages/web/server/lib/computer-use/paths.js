@@ -64,9 +64,13 @@ export const resolveManagedCuaEndpoint = ({
   tmpdir = os.tmpdir(),
   uid = process.getuid instanceof Function ? process.getuid() : null,
   userProfile = resolveRealUserProfile(),
+  openchamberDataDir = '',
 } = {}) => {
+  const dataScope = readEnvText(openchamberDataDir)
+    ? `-${crypto.createHash('sha256').update(path.resolve(readEnvText(openchamberDataDir))).digest('hex').slice(0, 8)}`
+    : '';
   if (platform === 'win32') {
-    const hash = crypto.createHash('sha256').update(userProfile.toLowerCase()).digest('hex').slice(0, 12);
+    const hash = crypto.createHash('sha256').update(`${userProfile.toLowerCase()}${dataScope}`).digest('hex').slice(0, 12);
     const dir = path.join(tmpdir, `sw-cua-${hash}`);
     fs.mkdirSync(dir, { recursive: true });
     return {
@@ -77,7 +81,7 @@ export const resolveManagedCuaEndpoint = ({
   }
   const suffix = uid !== null ? String(uid) : crypto.createHash('sha256').update(userProfile).digest('hex').slice(0, 10);
   const baseTmp = fs.existsSync('/tmp') && platform === 'darwin' ? '/tmp' : tmpdir;
-  const dir = path.join(baseTmp, `sw-cua-${suffix}`);
+  const dir = path.join(baseTmp, `sw-cua-${suffix}${dataScope}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(dir);
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
@@ -270,7 +274,8 @@ const NON_SOCKET_COMMANDS = new Set([
   'kwin-capture', 'skills', 'extension', 'perception', 'cursor-theme', 'connect', 'mcp-config',
 ]);
 
-const config = JSON.parse(process.env.SUPERWAGIE_CUA_SHIM_CONFIG || '{}');
+const rawCuaConfig = process.env.SUPERWAGIE_CUA_SHIM_CONFIG_B64 || '';
+const config = rawCuaConfig ? JSON.parse(Buffer.from(rawCuaConfig, 'base64').toString('utf8')) : {};
 const rawArgs = process.argv.slice(2);
 
 const hasExplicitSocketOrDirect = rawArgs.some((arg) => (
@@ -319,7 +324,7 @@ if (config.embedded) {
   childEnv.CUA_DRIVER_EMBEDDED = '1';
   childEnv.CUA_DRIVER_HOST_BUNDLE_ID = config.bundleId || 'com.quukk.superwagie';
 }
-delete childEnv.SUPERWAGIE_CUA_SHIM_CONFIG;
+delete childEnv.SUPERWAGIE_CUA_SHIM_CONFIG_B64;
 
 const child = spawn(config.binaryPath, finalArgs, { stdio: 'inherit', env: childEnv, windowsHide: true });
 child.on('error', (err) => {
@@ -334,12 +339,13 @@ child.on('exit', (code, signal) => {
 
 const BSK_SHIM_SCRIPT = `import { spawn } from 'node:child_process';
 
-const config = JSON.parse(process.env.SUPERWAGIE_BSK_SHIM_CONFIG || '{}');
+const rawBskConfig = process.env.SUPERWAGIE_BSK_SHIM_CONFIG_B64 || '';
+const config = rawBskConfig ? JSON.parse(Buffer.from(rawBskConfig, 'base64').toString('utf8')) : {};
 const childEnv = { ...process.env };
 if (config.bskHome && !process.env.BSK_HOME) {
   childEnv.BSK_HOME = config.bskHome;
 }
-delete childEnv.SUPERWAGIE_BSK_SHIM_CONFIG;
+delete childEnv.SUPERWAGIE_BSK_SHIM_CONFIG_B64;
 
 const child = spawn(config.binaryPath, process.argv.slice(2), { stdio: 'inherit', env: childEnv, windowsHide: true });
 child.on('error', (err) => {
@@ -354,20 +360,28 @@ child.on('exit', (code, signal) => {
 
 const quotePosixSingle = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
 
-const writeExecutableShim = ({ shimDir, name, runnerScriptName, runnerScriptContent, configEnvName, shimConfig, nodeBinary }) => {
+const writeExecutableShim = ({
+  shimDir,
+  name,
+  runnerScriptName,
+  runnerScriptContent,
+  configEnvName,
+  shimConfig,
+  nodeBinary,
+  platform = process.platform,
+}) => {
   fs.mkdirSync(shimDir, { recursive: true, mode: 0o700 });
   const scriptPath = path.join(shimDir, runnerScriptName);
   fs.writeFileSync(scriptPath, runnerScriptContent, { mode: 0o600 });
-  const serializedConfig = JSON.stringify(shimConfig);
+  const encodedConfig = Buffer.from(JSON.stringify(shimConfig), 'utf8').toString('base64');
 
-  if (process.platform === 'win32') {
+  if (platform === 'win32') {
     const cmdPath = path.join(shimDir, `${name}.cmd`);
-    const escapedConfig = serializedConfig.replaceAll('"', '\\"');
     const cmdBody = [
       '@echo off',
       'setlocal',
       'set "ELECTRON_RUN_AS_NODE=1"',
-      `set "${configEnvName}=${escapedConfig}"`,
+      `set "${configEnvName}=${encodedConfig}"`,
       `"${nodeBinary}" "${scriptPath}" %*`,
       '',
     ].join('\r\n');
@@ -379,12 +393,14 @@ const writeExecutableShim = ({ shimDir, name, runnerScriptName, runnerScriptCont
   const shBody = [
     '#!/bin/sh',
     'export ELECTRON_RUN_AS_NODE=1',
-    `export ${configEnvName}=${quotePosixSingle(serializedConfig)}`,
+    `export ${configEnvName}=${quotePosixSingle(encodedConfig)}`,
     `exec ${quotePosixSingle(nodeBinary)} ${quotePosixSingle(scriptPath)} "$@"`,
     '',
   ].join('\n');
   fs.writeFileSync(posixPath, shBody, { mode: 0o755 });
-  fs.chmodSync(posixPath, 0o755);
+  if (process.platform !== 'win32') {
+    fs.chmodSync(posixPath, 0o755);
+  }
   return posixPath;
 };
 
@@ -397,6 +413,7 @@ const removeShimFiles = (shimDir, name, runnerScriptName) => {
 export const syncComputerUseCliShims = ({
   openchamberDataDir,
   nodeBinary = process.execPath,
+  platform = process.platform,
   cua = null,
   browserskill = null,
 }) => {
@@ -409,7 +426,7 @@ export const syncComputerUseCliShims = ({
       name: 'cua-driver',
       runnerScriptName: 'cua-driver-shim.mjs',
       runnerScriptContent: CUA_SHIM_SCRIPT,
-      configEnvName: 'SUPERWAGIE_CUA_SHIM_CONFIG',
+      configEnvName: 'SUPERWAGIE_CUA_SHIM_CONFIG_B64',
       shimConfig: {
         binaryPath: cua.binaryPath,
         socketPath: cua.socketPath || null,
@@ -418,6 +435,7 @@ export const syncComputerUseCliShims = ({
         bundleId: cua.bundleId || SUPERWAGIE_MACOS_BUNDLE_ID,
       },
       nodeBinary,
+      platform,
     });
   } else {
     removeShimFiles(shimDir, 'cua-driver', 'cua-driver-shim.mjs');
@@ -429,12 +447,13 @@ export const syncComputerUseCliShims = ({
       name: 'bsk',
       runnerScriptName: 'bsk-shim.mjs',
       runnerScriptContent: BSK_SHIM_SCRIPT,
-      configEnvName: 'SUPERWAGIE_BSK_SHIM_CONFIG',
+      configEnvName: 'SUPERWAGIE_BSK_SHIM_CONFIG_B64',
       shimConfig: {
         binaryPath: browserskill.binaryPath,
         bskHome: browserskill.bskHome || null,
       },
       nodeBinary,
+      platform,
     });
   } else {
     removeShimFiles(shimDir, 'bsk', 'bsk-shim.mjs');

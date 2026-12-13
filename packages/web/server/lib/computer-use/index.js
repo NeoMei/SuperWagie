@@ -172,7 +172,7 @@ export const createComputerUseRuntime = ({
 
   const stop = async () => {
     await Promise.allSettled([
-      cua.stopDaemon(),
+      cua.stopDaemon({ onlyIfOwned: true }),
       browserskill.stopDaemon({ onlyIfOwned: true }),
     ]);
   };
