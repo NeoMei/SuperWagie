@@ -936,17 +936,23 @@ describe('message queue runtime', () => {
   });
 
   it('retries a prompt when the OpenCode connection was refused', async () => {
-    const { runtime, openCode, emit, broadcasts } = createRuntime({ retryDelayMs: () => 20 });
+    // Hold the retry until the failed attempt has been observed. The actual
+    // dispatch timer must still deliver the second attempt without a new event.
+    let clock = Date.now();
+    const backoff = vi.fn(() => 20);
+    const { runtime, openCode, emit, broadcasts } = createRuntime({ now: () => clock, retryDelayMs: backoff });
     runtime.start();
     await runtime.enqueue(SESSION, DIRECTORY, item({ context: [{ kind: 'synthetic', text: 'note' }] }));
     openCode.state.promptConnectFailure = true;
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
-    await settle(10);
+    await vi.waitFor(() => expect(backoff).toHaveBeenCalledWith(1), { interval: 5, timeout: 2000 });
     expect(openCode.state.sent.filter(({ path }) => path.endsWith('/prompt'))).toHaveLength(0);
     expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
     expect(runtime.sessionSnapshot(SESSION).sendingId).toBeNull();
     expect(broadcasts.at(-1).properties.session.sendingId).toBeNull();
-    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(0));
+    clock += 20;
+    await waitForQueueLength(runtime, 0);
+    expect(backoff).toHaveBeenCalledTimes(1);
     expect(openCode.state.sent.map(({ body }) => body.text)).toEqual(['note', 'follow up']);
     expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(0);
   });
