@@ -59,7 +59,7 @@ import { deriveTimelineActivityItems, matchZoneSessionsForSidebarQuery, pruneSes
 import { resolveSidebarSessionLocations } from '../recent/sessionLocation';
 import { buildSessionSidebarRowModel, timelineProjectContainerKey } from '../sessionSidebarRowModel';
 import { useXuangeneSidebarSection } from '../xuangene/useXuangeneSidebarSection';
-import { xuangeneDirectoryKey } from '../xuangene/xuangeneSidebarModel';
+import { xuangeneDefaultCollapsedFolders, xuangeneFolders } from '../xuangene/xuangeneSidebarModel';
 import { useSidebarGroupStatus } from './useSidebarGroupStatus';
 import { getSessionFolderOwnerKey, getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
 import { SessionRowOrderProvider } from '../sessions/sessionRowOrder';
@@ -951,20 +951,14 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       }
     }
   }, [collapsedFolderIds, projectView.collapsedGroups, sidebarRowModel.rows, toggleGroup, view.hasSessionSearchQuery]);
-  // More than five directories open at once would bury the projects below, so
-  // only the newest stays open. Seeded once: an expansion the user makes later
-  // survives every refresh.
+  // More than five folders open at once would bury the projects below, so the
+  // first in display order stays the only one open. Seeded once: an expansion
+  // the user makes later survives every refresh.
   React.useEffect(() => {
     if (xuangeneSeeded.current || xuangene?.kind !== 'groups') return;
     xuangeneSeeded.current = true;
-    const keys = xuangene.groups.flatMap((group) => {
-      const directories = group.projects.flatMap((project) => project.directories.map((directory) => ({ project, directory })));
-      return directories.length <= 5
-        ? []
-        : directories.slice(1).map(({ project, directory }) => xuangeneDirectoryKey(group.id, directory.directory, project.projectId));
-    });
-    if (keys.length === 0) return;
-    setCollapsedXuangene((current) => new Set([...current, ...keys]));
+    const keys = xuangeneDefaultCollapsedFolders(xuangeneFolders(xuangene));
+    if (keys.length > 0) setCollapsedXuangene((current) => new Set([...current, ...keys]));
   }, [setCollapsedXuangene, xuangene]);
   const scrollerModel = React.useMemo(() => ({
     rowModel: sidebarRowModel,
