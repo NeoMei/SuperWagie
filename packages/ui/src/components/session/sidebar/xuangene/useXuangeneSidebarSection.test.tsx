@@ -121,6 +121,7 @@ const memoryStorage = (): MemoryStorage => {
       data.set(key, value);
     },
   };
+  // SAFETY: the stub carries every Storage member the store reads or writes.
   return storage as MemoryStorage;
 };
 

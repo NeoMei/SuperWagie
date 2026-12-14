@@ -5,7 +5,22 @@ import {
   getXuangeneReveal, revealXuangeneSession, subscribeXuangeneReveal, xuangeneRevealTarget,
 } from './revealSession';
 
-const envelope = (payload: unknown): string => JSON.stringify({ ok: true, payload });
+type RawTask = {
+  taskId: string;
+  sessionId: string;
+  directory: string;
+  createdAt?: string;
+  completedAt?: string;
+};
+
+type TasksPayload = {
+  daemon?: { status: string };
+  pending?: RawTask[];
+  running?: RawTask[];
+  completed?: RawTask[];
+};
+
+const envelope = (payload: TasksPayload): string => JSON.stringify({ ok: true, payload });
 
 const section = parseXuangeneTasks(envelope({
   daemon: { status: 'online' },

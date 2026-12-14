@@ -538,13 +538,40 @@ describe('handoff directory picker', () => {
     new Date(Date.now() - minutes * 60_000).toISOString()
   );
 
-  const runningTask = (overrides: Record<string, unknown> = {}) => ({
-    ...pendingTask(T5),
+  type RunningTaskFixture = {
+    taskId: string;
+    issueTitle: string;
+    issueNumber: number | null;
+    sessionId: string | null;
+    directory: string;
+    createdAt: string | null;
+    claimedAt: string | null;
+    lastAgentCommentAt: string | null;
+    status: string;
+    attempt: number | null;
+    promptDispatched: boolean;
+    project: { id: string; title: string } | null;
+    nodeName: string | null;
+    runtimeName: string | null;
+    runUrl: string | null;
+  };
+
+  const runningTask = (overrides: Partial<RunningTaskFixture> = {}): RunningTaskFixture => ({
     taskId: 'tsk_card',
     issueTitle: '模块接口',
     issueNumber: 159,
     sessionId: 'ses_card',
+    directory: T5,
+    createdAt: minutesAgo(60),
     claimedAt: minutesAgo(12),
+    lastAgentCommentAt: null,
+    status: 'running',
+    attempt: 1,
+    promptDispatched: true,
+    project: null,
+    nodeName: null,
+    runtimeName: null,
+    runUrl: null,
     ...overrides,
   });
 
@@ -648,7 +675,7 @@ describe('handoff directory picker', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
 
-    const head = panel.document.querySelector('.grp') as HTMLElement | null;
+    const head = panel.document.querySelector<HTMLElement>('.grp');
     expect(head?.textContent).toBe(`目录 ${T5}`);
     expect(head?.title).toBe(T5);
   });
@@ -660,7 +687,7 @@ describe('handoff directory picker', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
 
-    const link = panel.document.querySelector('.it.run .link') as HTMLElement | null;
+    const link = panel.document.querySelector<HTMLElement>('.it.run .link');
     expect(link?.textContent).toBe('在璇玑平台查看运行 ↗');
     expect(link?.title).toBe('在浏览器中打开璇玑平台，查看这次任务在工作流里的运行情况');
   });
