@@ -91,7 +91,7 @@ button{font:inherit;color:inherit}
 .sh{display:flex;align-items:baseline;gap:6px;margin:11px 0 5px}
 .sh b{font-size:11.5px;font-weight:600}
 .sh .n{font-size:10.5px;color:var(--oc-muted)}
-.grp{font-family:var(--oc-mono);font-size:10px;color:var(--oc-muted);margin:6px 0 3px 1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grp{font-size:10.5px;color:var(--oc-muted);margin:6px 0 3px 1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .it{border:1px solid var(--oc-border);background:var(--oc-elevated);border-radius:9px;padding:8px 10px;margin-bottom:5px}
 .it .t{display:flex;align-items:center;gap:6px;min-width:0}
 .it .t b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -101,6 +101,18 @@ button{font:inherit;color:inherit}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
+.sdot{width:8px;height:8px;border-radius:50%;background:var(--oc-success);flex:none}
+.sdot.warn{background:var(--oc-warning)}
+.it.run{padding:9px 10px}
+.rk-head{display:flex;align-items:flex-start;gap:7px;min-width:0}
+.rk-head .sdot{margin-top:5px}
+.rk-title{flex:1;min-width:0;font-size:12.5px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.rk-head .btn{flex:none}
+.rk-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
+.rk-tags .tag{font-size:10px;color:var(--oc-muted);white-space:nowrap}
+.rk-tags .tag.stale{color:var(--oc-warning-text)}
+.rk-meta,.rk-stat{margin-top:3px;font-size:10.5px;color:var(--oc-muted);overflow-wrap:anywhere}
+.rk-stat.warn{color:var(--oc-warning-text)}
 .rhead{display:flex;align-items:center;gap:6px;width:100%;padding:2px 4px;margin:-2px -4px;border:none;border-radius:6px;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
 .rhead:hover{background:var(--oc-hover)}
 .rchev{flex:none;width:12px;font-size:12px;color:var(--oc-muted)}
@@ -185,8 +197,10 @@ button{font:inherit;color:inherit}
 @media (max-width:429px){
   .it .m{display:none}
   .it .t b{font-size:12px}
+  .rk-title{font-size:12px}
+  .rk-head .btn{height:25px;padding:0 8px;font-size:11px}
   .sh{margin:9px 0 4px}
-  .grp{font-size:9.5px}
+  .grp{font-size:10px}
   .dlg{padding:11px}
 }
 `;
@@ -1072,7 +1086,7 @@ const sectionHead = (label: string, count: number): HTMLElement => {
 
 /** The group header shortens a deep path but keeps the full one on hover. */
 const directoryHead = (directory: string): HTMLElement => {
-  const head = el('div', 'grp', shortenPath(directory));
+  const head = el('div', 'grp', t('tasks.directory', { path: shortenPath(directory) }));
   head.title = directory;
   return head;
 };
@@ -1135,6 +1149,129 @@ const runningNote = (row: RunningRow): string | null => {
   // so the row offers a directory swap instead of a dead open-session button.
   if (row.kind === 'prompt-missing') return t('tasks.promptMissing');
   return null;
+};
+
+// Ten minutes without a word from the agent is the "needs a look" line. One
+// named constant, so tuning it is a one-line change.
+const RUNNING_STALL_MS = 10 * 60 * 1000;
+
+const timeOfIso = (iso: string | null): number | null => {
+  const at = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isFinite(at) ? at : null;
+};
+
+/** The span itself, without 「已运行」; null while it is still under a minute. */
+const durationText = (ms: number): string | null => {
+  if (ms < 60_000) return null;
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return t('time.durationMinutes', { n: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t('time.durationHours', { n: hours });
+  return t('time.durationDays', { n: Math.floor(hours / 24) });
+};
+
+/** 「已运行 12 分钟」; a task claimed less than a minute ago says so instead. */
+const runningStartedLine = (task: TaskItem, now: number): string | null => {
+  const started = timeOfIso(task.claimedAt) ?? timeOfIso(task.createdAt);
+  if (started === null) return null;
+  const duration = durationText(Math.max(now - started, 0));
+  return duration === null ? t('time.started') : t('tasks.runningFor', { duration });
+};
+
+const runningActivityLine = (task: TaskItem, now: number): string | null => {
+  const ago = agoText(task.lastAgentCommentAt, now);
+  return ago === null ? null : t('tasks.runActivity', { ago });
+};
+
+const runningStatusLine = (task: TaskItem, now: number): string | null => {
+  const parts = [runningStartedLine(task, now), runningActivityLine(task, now)]
+    .filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(' · ') : null;
+};
+
+/** 项目 · 节点 · 执行者, skipping whatever the task does not carry. */
+const runningMetaLine = (task: TaskItem): string | null => {
+  const project = task.projectTitle?.trim();
+  const node = task.nodeName?.trim();
+  const runtime = task.runtimeName?.trim();
+  const parts = [
+    project || null,
+    node || null,
+    runtime ? t('tasks.byRuntime', { name: runtime }) : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(' · ') : null;
+};
+
+/**
+ * The running variant of taskRow(): what the task is, whether it is still
+ * moving, and the one button people click. 待办 and 已结束 keep taskRow().
+ */
+const runningRow = (
+  row: RunningRow,
+  link: { label: string; onClick: () => void } | null,
+  handlers: TaskHandlers,
+  now: number,
+): HTMLElement => {
+  const task = row.task;
+  const card = el('div', 'it run');
+  // The fallback chain is the same one the status dot uses: the last thing that
+  // happened is the best sign of whether the task is still alive.
+  const lastActivity = timeOfIso(task.lastAgentCommentAt)
+    ?? timeOfIso(task.claimedAt)
+    ?? timeOfIso(task.createdAt);
+  const stalled = lastActivity !== null && now - lastActivity >= RUNNING_STALL_MS;
+
+  const head = el('div', 'rk-head');
+  head.append(el('span', stalled ? 'sdot warn' : 'sdot'), el('b', 'rk-title', taskRowTitle(task)));
+  const open = handlers['open-session'];
+  if (task.sessionId && open && row.actions.includes('open-session')) {
+    const sessionId = task.sessionId;
+    head.append(button(t('tasks.action.openSession'), '', () => open(task, sessionId)));
+  }
+  card.append(head);
+
+  const labels: RowTag[] = [];
+  // A later round says so before the title did; it is the same round value a
+  // resumed session and a replacement one carry.
+  if (task.attempt !== null && task.attempt > 1) {
+    labels.push({ text: t('tasks.resumedRound', { count: task.attempt }) });
+  }
+  const marker = RUNNING_TAG[row.kind];
+  if (marker) labels.push({ text: t(marker) });
+  if (task.status === 'stale') labels.push({ text: t('tasks.stale'), tone: 'stale' });
+  if (labels.length > 0) {
+    const tags = el('div', 'rk-tags');
+    for (const label of labels) tags.append(el('span', label.tone === 'stale' ? 'tag stale' : 'tag', label.text));
+    card.append(tags);
+  }
+
+  const meta = runningMetaLine(task);
+  if (meta) card.append(el('div', 'rk-meta', meta));
+  const status = runningStatusLine(task, now);
+  if (status) card.append(el('div', stalled ? 'rk-stat warn' : 'rk-stat', status));
+
+  const note = runningNote(row);
+  if (note) card.append(el('div', 'w', note));
+  // create-failed already carries its reason inside the note.
+  const failure = row.kind === 'create-failed' ? null : row.failure;
+  if (failure) card.append(el('div', 'e', t('tasks.handoffFailed', { reason: failure.message })));
+
+  const acts = el('div', 'acts');
+  for (const action of row.actions) {
+    // The one action that belongs in the title row is not repeated below.
+    if (action === 'open-session') continue;
+    const handler = handlers[action];
+    if (!handler) continue;
+    acts.append(button(t(ACTION_LABEL[action]), PRIMARY_ACTIONS.has(action) ? 'pri' : '', () => handler(task, task.sessionId ?? failure?.sessionId ?? null)));
+  }
+  if (link) {
+    const node = el('button', 'link', link.label);
+    node.title = t('tasks.viewRunHint');
+    node.addEventListener('click', link.onClick);
+    acts.append(node);
+  }
+  if (acts.childElementCount > 0) card.append(acts);
+  return card;
 };
 
 type WorkspaceGroupState = { open: boolean; all: boolean };
@@ -1407,28 +1544,12 @@ const tasksView = (
     )) {
       if (group.directory) wrap.append(directoryHead(group.directory));
       for (const row of group.items) {
-        const marker = RUNNING_TAG[row.kind];
-        const ago = agoText(row.task.lastAgentCommentAt, now);
-        const tags: RowTag[] = [];
-        if (marker) tags.push({ text: t(marker) });
-        else if (ago) tags.push({ text: ago });
-        if (row.task.runtimeName) tags.push({ text: t('tasks.takenBy', { name: row.task.runtimeName }) });
-        if (row.task.status === 'stale') tags.push({ text: t('tasks.stale'), tone: 'stale' });
-        // create-failed already carries its reason inside the note.
-        const failure = row.kind === 'create-failed' ? null : row.failure;
         const runUrl = row.task.runUrl;
         const runLink = runUrl ? {
           label: t('tasks.viewRun'),
           onClick: () => { void host.openUrl(runUrl).catch(() => toast(t('tasks.openFailed'), 'error')); },
         } : null;
-        // A later round says so before the title; the round is the same for a
-        // resumed session and a replacement one, so no claim about which.
-        const resumed = row.task.attempt !== null && row.task.attempt > 1
-          ? t('tasks.resumedRound', { count: row.task.attempt })
-          : null;
-        wrap.append(taskRow(
-          row.task, tags, marker ? ago : null, runningNote(row), failure, row.actions, handlers, runLink, null, resumed,
-        ));
+        wrap.append(runningRow(row, runLink, handlers, now));
       }
     }
   }

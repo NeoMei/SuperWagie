@@ -534,6 +534,163 @@ describe('handoff directory picker', () => {
     expect(panel.document.body.textContent).not.toContain('已自动');
   });
 
+  const minutesAgo = (minutes: number): string => (
+    new Date(Date.now() - minutes * 60_000).toISOString()
+  );
+
+  const runningTask = (overrides: Record<string, unknown> = {}) => ({
+    ...pendingTask(T5),
+    taskId: 'tsk_card',
+    issueTitle: '模块接口',
+    issueNumber: 159,
+    sessionId: 'ses_card',
+    claimedAt: minutesAgo(12),
+    ...overrides,
+  });
+
+  test('运行中卡片：标题行依次是状态点、标题、打开会话按钮', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ lastAgentCommentAt: minutesAgo(1) })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const row = panel.document.querySelector('.it.run');
+    expect(row).not.toBeNull();
+    const head = row?.querySelector('.rk-head');
+    if (!head) throw new Error('expected a running title row');
+    expect([...head.children].map((node) => node.className)).toEqual(['sdot', 'rk-title', 'btn']);
+    expect(head.querySelector('b')?.textContent).toBe('#159 模块接口');
+
+    const open = head.querySelector('button');
+    expect(open?.textContent).toBe('打开会话');
+    open?.dispatchEvent(new Event('click'));
+    await tick();
+    expect(panel.opened).toEqual(['ses_card']);
+  });
+
+  test('运行中卡片：归属行显示项目、节点与执行者', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({
+        project: { id: 'p1', title: '历史故事项目' }, nodeName: '模块', runtimeName: '犇马-01',
+      })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-meta')?.textContent)
+      .toBe('历史故事项目 · 模块 · 由 犇马-01 执行');
+  });
+
+  test('运行中卡片：归属三项都没有时没有这一行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], running: [runningTask()],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-meta')).toBeNull();
+  });
+
+  test('运行中卡片：状态行是已运行加最近一次活动', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ lastAgentCommentAt: minutesAgo(1) })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-stat')?.textContent)
+      .toBe('已运行 12 分钟 · 1 分钟前有活动');
+  });
+
+  test('运行中卡片：不足一分钟说刚刚开始，没有活动时间就只说已运行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ claimedAt: minutesAgo(0.4), lastAgentCommentAt: null })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-stat')?.textContent).toBe('刚刚开始');
+  });
+
+  test('运行中卡片：没有任何时间时不显示状态行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ createdAt: null, claimedAt: null, lastAgentCommentAt: null })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-stat')).toBeNull();
+  });
+
+  test('运行中卡片：最近一次活动达到十分钟时状态点为橙色', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ lastAgentCommentAt: minutesAgo(11) })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-head .sdot')?.className).toBe('sdot warn');
+  });
+
+  test('运行中卡片：刚有活动时状态点为绿色', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ lastAgentCommentAt: minutesAgo(1) })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-head .sdot')?.className).toBe('sdot');
+  });
+
+  test('目录分组标题写成目录加路径，并保留完整路径提示', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], running: [runningTask()],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const head = panel.document.querySelector('.grp') as HTMLElement | null;
+    expect(head?.textContent).toBe(`目录 ${T5}`);
+    expect(head?.title).toBe(T5);
+  });
+
+  test('运行中卡片：运行链接改名并带悬停提示', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ runUrl: 'https://kf.example/run/1' })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const link = panel.document.querySelector('.it.run .link') as HTMLElement | null;
+    expect(link?.textContent).toBe('在璇玑平台查看运行 ↗');
+    expect(link?.title).toBe('在浏览器中打开璇玑平台，查看这次任务在工作流里的运行情况');
+  });
+
+  test('运行中卡片：轮次、失联标签和首轮未送达的说明都还在', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ attempt: 3, status: 'stale', promptDispatched: false })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const row = panel.document.querySelector('.it.run');
+    const text = row?.textContent ?? '';
+    expect(text).toContain('第 3 轮 · 已续跑');
+    expect(text).toContain('可能已失联');
+    expect(text).toContain('换一个有效目录重试');
+    // No session worth opening, so the title row has no button.
+    expect(row?.querySelector('.rk-head button')).toBeNull();
+  });
+
+  test('待办行不受运行中卡片改版影响', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], pending: [pendingTask(T5)],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it .rk-head')).toBeNull();
+    expect(panel.document.querySelector('.it .t b')?.textContent).toBe('目录测试');
+  });
+
   const reworkPending = (overrides: { attempt?: number | null; resumeSessionId?: string | null } = {}) => ({
     ...pendingTask(T5),
     issueTitle: '返工任务',
