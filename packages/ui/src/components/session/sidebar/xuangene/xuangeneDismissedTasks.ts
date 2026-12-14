@@ -69,10 +69,19 @@ export const dismissXuangeneTask = (taskId: string): void => {
   write(keepNewest(next));
 };
 
-export const restoreXuangeneTask = (taskId: string): void => {
+/** One write for the whole list: a task that came back is no longer deleted. */
+export const restoreXuangeneTasks = (taskIds: Iterable<string>): void => {
   const next = new Set(readDismissedTasks());
-  if (!next.delete(taskId)) return;
+  let changed = false;
+  for (const taskId of taskIds) {
+    if (next.delete(taskId)) changed = true;
+  }
+  if (!changed) return;
   write(next);
+};
+
+export const restoreXuangeneTask = (taskId: string): void => {
+  restoreXuangeneTasks([taskId]);
 };
 
 export const subscribeXuangeneTasksDismissed = (listener: () => void): (() => void) => {
