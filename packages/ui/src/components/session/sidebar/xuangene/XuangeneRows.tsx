@@ -76,12 +76,14 @@ export const XuangeneFolderRow: React.FC<{
       ? projectTitles[0] ?? untitled
       : t('sessions.sidebar.xuangene.manyProjects', { count: projectTitles.length });
   const projectNames = projectTitles.map((title) => title ?? untitled).join('、');
-  const trigger = <button
+  // The band runs edge to edge like a 犇马 project header; the list's own
+  // padding is pulled out here, or the name would start 10px to its right.
+  const trigger = <div className="-ms-2.5 -me-2"><button
     type="button"
     onClick={onToggle}
     aria-expanded={!collapsed}
     title={directory || undefined}
-    className="relative flex w-full min-w-0 items-center gap-1 rounded-md py-1 ps-4 pe-3.5 text-start group/project hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+    className="relative flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 ps-4 pe-3.5 text-start group/project hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
   >
     <span className="relative inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center">
       <Icon
@@ -108,7 +110,7 @@ export const XuangeneFolderRow: React.FC<{
         projectTitles.length === 0 ? 'text-muted-foreground/70' : 'text-muted-foreground',
       )}
     >{projectLabel}</span>
-  </button>;
+  </button></div>;
   return <ContextMenu>
     <ContextMenuTrigger render={trigger} />
     <ContextMenuContent>
