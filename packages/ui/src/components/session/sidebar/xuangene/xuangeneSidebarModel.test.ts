@@ -108,6 +108,20 @@ describe('parseXuangeneTasks', () => {
       .toEqual(['tsk_dup']);
   });
 
+  test('a task listed as both claimed and running keeps one running row', () => {
+    const section = parseXuangeneTasks(envelope({
+      daemon: { status: 'online' },
+      claimed: [task({ taskId: 'tsk_dup', claimedAt: '2026-12-02T01:00:00Z' })],
+      running: [task({ taskId: 'tsk_dup', claimedAt: '2026-12-02T02:00:00Z' })],
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    const rows = allTasks(section.groups[1]);
+    expect(rows.map((entry) => entry.taskId)).toEqual(['tsk_dup']);
+    expect(section.groups[1].count).toBe(1);
+    // The running copy wins, so the row is ordered by its own time.
+    expect(rows[0].time).toBe('2026-12-02T02:00:00Z');
+  });
+
   test('directories keep the most recently active first and tasks inside are newest first', () => {    const section = parseXuangeneTasks(envelope({
       daemon: { status: 'online' },
       completed: [

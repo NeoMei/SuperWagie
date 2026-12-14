@@ -514,12 +514,16 @@ export const parseXuangeneTasks = (body: string | null): XgParsedTasks | null =>
   // A just-claimed task has no session until bind, so it is counted as work
   // in flight but matches nothing by session yet; a stale claim can still
   // carry the session it held before.
+  const runningTasks = entries.flatMap((entry) => (
+    tasksOf(entry.running, 'running', text(entry.workspaceId), text(entry.workspaceName))
+  ));
+  // The CLI can also list one task in both buckets for a moment; as with
+  // 待办, the running copy is the current truth, so the claimed one goes.
+  const runningIds = new Set(runningTasks.map((task) => task.taskId));
   const claimed = entries.flatMap((entry) => (
     tasksOf(entry.claimed, 'running', text(entry.workspaceId), text(entry.workspaceName))
-  ));
-  const running = newestFirst([...claimed, ...entries.flatMap((entry) => (
-    tasksOf(entry.running, 'running', text(entry.workspaceId), text(entry.workspaceName))
-  ))]);
+  )).filter((task) => !runningIds.has(task.taskId));
+  const running = newestFirst([...claimed, ...runningTasks]);
   // The CLI can list the same task in both buckets for a moment; the running
   // copy is the current truth, so the waiting row must not also appear.
   const inFlight = new Set(running.map((task) => task.taskId));
