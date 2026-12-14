@@ -92,6 +92,7 @@ const panelCalls: (string | null)[] = [];
 mock.module('@/lib/guests/xuangene/openPanel', () => ({
   openXuangenePanel: (directory: string | null) => {
     panelCalls.push(directory);
+    return '/fallback/panel';
   },
 }));
 
@@ -365,10 +366,22 @@ describe('useXuangeneArrivals', () => {
       .find((button) => button.textContent?.includes('Pick up'))!;
     await act(async () => pickUp.click());
     expect(panelCalls).toEqual(['/repo/project']);
-    // The panel has to know which task to open: the sidebar no longer offers a
-    // "pick up" button of its own.
-    expect(takeOpenTaskIntent()).toEqual({ taskId: 'b', directory: '/repo/project' });
+    // The panel has to know which task to open and which workspace it came
+    // from; the sidebar no longer offers a "pick up" button of its own.
+    expect(takeOpenTaskIntent()).toEqual({ taskId: 'b', directory: '/repo/project', workspaceId: null });
     expect(dismissed).toEqual([toasts[0]!.id, toasts[1]!.id]);
+  });
+
+  test('picking up a task without a directory hands off the panel directory and its workspace', async () => {
+    await mount();
+    // A waiting task has no directory; the panel's own directory stands in.
+    await emit([task('c', { directory: null, workspaceId: 'ws-2' })]);
+    await renderCard(toasts[0]!);
+    const pickUp = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Pick up'))!;
+    await act(async () => pickUp.click());
+    expect(panelCalls).toEqual([null]);
+    expect(takeOpenTaskIntent()).toEqual({ taskId: 'c', directory: '/fallback/panel', workspaceId: 'ws-2' });
   });
 
   test('the workbench rail icon carries the number of waiting tasks', async () => {

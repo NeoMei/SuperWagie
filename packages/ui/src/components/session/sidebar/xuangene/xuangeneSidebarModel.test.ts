@@ -643,6 +643,16 @@ describe('xuangeneFolders', () => {
     expect(folders.map((folder) => folder.directory)).toEqual(['/b', '/c', '/a']);
   });
 
+  test('a folder with no readable time sorts after the folders that have one', () => {
+    const folders = xuangeneFolders(sectionOf({
+      completed: [
+        task({ taskId: 'undated', directory: '/undated', createdAt: null }),
+        task({ taskId: 'dated', directory: '/dated', completedAt: '2026-12-01T00:00:00Z' }),
+      ],
+    }));
+    expect(folders.map((folder) => folder.directory)).toEqual(['/dated', '/undated']);
+  });
+
   test('inside a folder unfinished tasks come before finished ones, newest first', () => {
     const folders = xuangeneFolders(sectionOf({
       running: [
@@ -654,6 +664,16 @@ describe('xuangeneFolders', () => {
     // The finished row has the newest time of all three and still sits last.
     expect(folders[0]?.tasks.map((entry) => entry.taskId))
       .toEqual(['running-newer', 'claimed-older', 'completed-newest']);
+  });
+
+  test('inside a folder a task with no readable time sorts after a dated one', () => {
+    const folders = xuangeneFolders(sectionOf({
+      completed: [
+        task({ taskId: 'undated', directory: '/repo', createdAt: null }),
+        task({ taskId: 'dated', directory: '/repo', completedAt: '2026-12-01T00:00:00Z' }),
+      ],
+    }));
+    expect(folders[0]?.tasks.map((entry) => entry.taskId)).toEqual(['dated', 'undated']);
   });
 
   test('the folder label lists its projects once each, first appearance first', () => {

@@ -188,6 +188,7 @@ describe('XuangeneRows', () => {
     await render(<XuangeneHeaderRow pending={2} collapsed={false} onToggle={() => {}} />);
     const badge = host.querySelector<HTMLElement>('[data-xuangene-pending]');
     expect(badge?.textContent).toBe('2');
+    expect(badge?.getAttribute('role')).toBe('img');
     expect(badge?.getAttribute('aria-label')).toBe('2 tasks waiting to be picked up');
 
     await render(<XuangeneHeaderRow pending={0} collapsed={false} onToggle={() => {}} />);
@@ -196,6 +197,11 @@ describe('XuangeneRows', () => {
     // Folding the section away must not hide the only reminder.
     await render(<XuangeneHeaderRow pending={2} collapsed onToggle={() => {}} />);
     expect(host.querySelector<HTMLElement>('[data-xuangene-pending]')?.textContent).toBe('2');
+  });
+
+  test('the pending badge stops at 99+', async () => {
+    await render(<XuangeneHeaderRow pending={120} collapsed={false} onToggle={() => {}} />);
+    expect(host.querySelector<HTMLElement>('[data-xuangene-pending]')?.textContent).toBe('99+');
   });
 
   test('a running session row shows the activity indicator and the live duration', async () => {

@@ -37,6 +37,7 @@ export const XuangeneHeaderRow: React.FC<{ pending: number; collapsed: boolean; 
       <span className="typography-ui-header font-semibold text-foreground">{t('sessions.sidebar.xuangene.title')}</span>
       {pending > 0 ? <span
         data-xuangene-pending=""
+        role="img"
         aria-label={label}
         title={label}
         className="ms-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--oc-brand-signal)] px-0.5 text-center typography-micro leading-none text-white"
@@ -70,11 +71,11 @@ export const XuangeneFolderRow: React.FC<{
   const { t } = useI18n();
   const untitled = t('sessions.sidebar.xuangene.untitledProject');
   const label = directoryLabel(directory, t('sessions.sidebar.xuangene.noDirectory'));
-  const projectLabel = projectTitles.length === 0
-    ? t('sessions.sidebar.xuangene.noProject')
-    : projectTitles.length === 1
-      ? projectTitles[0] ?? untitled
-      : t('sessions.sidebar.xuangene.manyProjects', { count: projectTitles.length });
+  const projectLabel = (): string => {
+    if (projectTitles.length === 0) return t('sessions.sidebar.xuangene.noProject');
+    if (projectTitles.length === 1) return projectTitles[0] ?? untitled;
+    return t('sessions.sidebar.xuangene.manyProjects', { count: projectTitles.length });
+  };
   const projectNames = projectTitles.map((title) => title ?? untitled).join('、');
   // The band runs edge to edge like a 犇马 project header; the list's own
   // padding is pulled out here, or the name would start 10px to its right.
@@ -109,7 +110,7 @@ export const XuangeneFolderRow: React.FC<{
         'ms-auto max-w-32 shrink-0 truncate text-[11px]',
         projectTitles.length === 0 ? 'text-muted-foreground/70' : 'text-muted-foreground',
       )}
-    >{projectLabel}</span>
+    >{projectLabel()}</span>
   </button></div>;
   return <ContextMenu>
     <ContextMenuTrigger render={trigger} />
@@ -158,20 +159,22 @@ export const XuangeneTaskRow: React.FC<{
   workspaceLabel?: string | null;
 }> = ({ task, clickable, onOpen, onOpenFolder, onDelete, onOpenPanel, workspaceLabel }) => {
   const { t } = useI18n();
-  const meta = xuangeneTaskMeta(task, t);
   const menuEntries = xuangeneTaskMenuEntries(task);
   const deleteEntry = menuEntries.find((entry) => entry.id === 'delete');
   // A finished task reports its own end time, even while its session is still
   // wrapping up; only unfinished work gets the live counter.
-  const tail = task.bucket === 'completed'
-    ? (meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null)
-    : task.sessionId !== null
-      ? <XuangeneTaskActivity sessionId={task.sessionId} />
-      : <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{t('sessions.sidebar.xuangene.claiming')}</span>;
+  const renderTail = (): React.ReactNode => {
+    if (task.bucket === 'completed') {
+      const meta = xuangeneTaskMeta(task, t);
+      return meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null;
+    }
+    if (task.sessionId !== null) return <XuangeneTaskActivity sessionId={task.sessionId} />;
+    return <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{t('sessions.sidebar.xuangene.claiming')}</span>;
+  };
   const content = <>
     <span className={cn('min-w-0 truncate text-[13px]', clickable ? 'text-foreground' : 'text-muted-foreground')}>{task.title}</span>
     {workspaceLabel ? <span className="max-w-24 shrink-0 truncate text-[10px] text-muted-foreground">{workspaceLabel}</span> : null}
-    {tail}
+    {renderTail()}
   </>;
   const className = cn(
     'flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-2.5 text-start',

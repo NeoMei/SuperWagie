@@ -70,9 +70,14 @@ export const useXuangeneArrivals = (): void => {
           waitingMinutes={waitingMinutes}
           showNotificationHint={showNotificationHint}
           onPickUp={() => {
-            // The panel that opens has to know which task it was opened for.
-            setOpenTaskIntent({ taskId: task.taskId, directory: task.directory });
-            openXuangenePanel(task.directory);
+            // The panel picks the directory; the queued handoff must name that
+            // same directory, and the workspace the task came from.
+            const target = openXuangenePanel(task.directory);
+            setOpenTaskIntent({
+              taskId: task.taskId,
+              directory: task.directory ?? target,
+              workspaceId: task.workspaceId,
+            });
             toast.dismiss(id);
           }}
           onLater={() => toast.dismiss(id)}
@@ -154,8 +159,9 @@ export const useXuangeneArrivals = (): void => {
     };
 
     const onFeed = (): void => {
-      // The rail reads the same snapshot as the sidebar header; a failed read
-      // keeps its last good count, so the icon never goes quiet by accident.
+      // The count comes from the task-list snapshot this reminder already
+      // reads; a failed read keeps its last good count, so the icon never goes
+      // quiet by accident.
       useGuestBadgeStore.getState().setBadge(XUANGENE_GUEST_ID, getXuangeneTasks().pending || null);
       drainResumeNotices();
       presentNext();

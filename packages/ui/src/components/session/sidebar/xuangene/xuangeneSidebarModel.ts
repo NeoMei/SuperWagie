@@ -49,20 +49,18 @@ export const xuangeneTimeLabel = (iso: string | null, t: I18nContextValue['t']):
 
 /**
  * The right edge of a finished row: when it last moved, and whether the
- * platform stopped it. Running rows show a live counter instead, so this is
- * never asked about them.
+ * platform stopped it. Only finished rows ask; an unfinished one shows a live
+ * counter or a handoff label instead.
  */
 export const xuangeneTaskMeta = (
   task: XgSidebarTask,
   t: I18nContextValue['t'],
 ): string => {
   const ago = xuangeneTimeLabel(task.time, t);
-  if (task.bucket === 'completed' && task.status === 'stopped') {
-    return ago
-      ? t('sessions.sidebar.xuangene.stoppedAt', { time: ago })
-      : t('sessions.sidebar.xuangene.stoppedStatus');
-  }
-  return ago;
+  if (task.status !== 'stopped') return ago;
+  return ago
+    ? t('sessions.sidebar.xuangene.stoppedAt', { time: ago })
+    : t('sessions.sidebar.xuangene.stoppedStatus');
 };
 
 /** The menu keeps to what cannot break a task: opening and copying. */
@@ -327,13 +325,20 @@ const newestTime = (tasks: readonly XgSidebarTask[]): number => tasks.reduce(
   Number.NEGATIVE_INFINITY,
 );
 
+/** Newest first; a time that cannot be read goes after every real one. */
+const compareNewest = (left: number, right: number): number => {
+  if (left === right) return 0;
+  if (!Number.isFinite(left)) return 1;
+  if (!Number.isFinite(right)) return -1;
+  return right - left;
+};
+
 /** Unfinished first, then newest first; an unreadable time sorts after every real one. */
 const folderTaskOrder = (left: XgSidebarTask, right: XgSidebarTask): number => {
   const leftRank = left.bucket === 'completed' ? 1 : 0;
   const rightRank = right.bucket === 'completed' ? 1 : 0;
   if (leftRank !== rightRank) return leftRank - rightRank;
-  const diff = timeOf(right.time) - timeOf(left.time);
-  return Number.isFinite(diff) ? diff : 0;
+  return compareNewest(timeOf(left.time), timeOf(right.time));
 };
 
 /**
@@ -382,8 +387,7 @@ export const xuangeneFolders = (section: XgSidebarSection): XgSidebarFolder[] =>
   });
   folders.sort((left, right) => {
     if (left.rank !== right.rank) return left.rank - right.rank;
-    const diff = right.time - left.time;
-    return Number.isFinite(diff) ? diff : 0;
+    return compareNewest(left.time, right.time);
   });
   return folders.map(({ key, directory, tasks: folderTasks, projectTitles }) => ({
     key, directory, tasks: folderTasks, projectTitles,
