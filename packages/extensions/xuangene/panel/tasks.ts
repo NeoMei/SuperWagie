@@ -391,13 +391,42 @@ const PATH_ELLIPSIS = '…';
  * two segments: the drive says which disk, the tail says which project, and the
  * middle is the part the eye skips.
  */
+/** The last `keep` segments of a path, for the directory tag. */
+export const pathTail = (path: string, keep = 2): string => {
+  const separator = path.includes('\\') ? '\\' : '/';
+  return path.split(/[\\/]/).filter((part) => part !== '').slice(-keep).join(separator);
+};
+
+/**
+ * Directory tag text per visible directory. Same last two segments would read
+ * as one directory, so clashing ones grow a segment at a time; a full path is
+ * unique, so the loop always ends.
+ */
+export const directoryTails = (directories: string[]): Map<string, string> => {
+  const unique = [...new Set(directories)];
+  const depth = new Map(unique.map((directory) => [directory, 2]));
+  const tails = () => new Map(unique.map((directory) => [directory, pathTail(directory, depth.get(directory))]));
+  let current = tails();
+  for (;;) {
+    const seen = new Map<string, string[]>();
+    for (const directory of unique) {
+      const tail = current.get(directory) ?? '';
+      seen.set(tail, [...(seen.get(tail) ?? []), directory]);
+    }
+    const clash = [...seen.values()].find((group) => group.length > 1);
+    if (!clash) return current;
+    for (const directory of clash) depth.set(directory, (depth.get(directory) ?? 2) + 1);
+    current = tails();
+  }
+};
+
 export const shortenPath = (path: string, max = 40): string => {
   if (path.length <= max) return path;
   const separator = path.includes('\\') ? '\\' : '/';
   const parts = path.split(/[\\/]/).filter((part) => part !== '');
   if (parts.length <= 3) return path;
   const head = path.startsWith(separator) ? separator : `${parts[0]}${separator}`;
-  return `${head}${PATH_ELLIPSIS}${separator}${parts.slice(-2).join(separator)}`;
+  return `${head}${PATH_ELLIPSIS}${separator}${pathTail(path)}`;
 };
 
 export type RunningKind = 'confirmed' | 'preparing' | 'unconfirmed-session' | 'unconfirmed-none' | 'create-failed' | 'prompt-missing';

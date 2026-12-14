@@ -129,7 +129,7 @@ describe('setPanelLocale', () => {
   test('运行中卡片的文案中英齐全，运行链接已改名', () => {
     const keys = [
       'tasks.runningFor', 'tasks.runActivity', 'tasks.byRuntime', 'tasks.viewRun', 'tasks.viewRunHint',
-      'tasks.directory', 'time.started', 'time.durationMinutes', 'time.durationHours', 'time.durationDays',
+      'time.started', 'time.durationMinutes', 'time.durationHours', 'time.durationDays',
     ] as const;
     for (const key of keys) {
       const values = { duration: 'D', ago: 'A', name: 'N', path: 'P', n: 1 };

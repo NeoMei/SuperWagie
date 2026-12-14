@@ -3,12 +3,14 @@ import { describe, expect, test } from 'bun:test';
 import {
   agoFrom,
   directoryCandidates,
+  directoryTails,
   groupByDirectory,
   hasNewPending,
   issueRef,
   normalizeTaskList,
   normalizeWorkspaces,
   pendingWork,
+  pathTail,
   promptNotDispatched,
   runningRows,
   shortenPath,
@@ -478,6 +480,43 @@ describe('shortenPath', () => {
   test('只有两三层的不动，避免截出比原文还长', () => {
     expect(shortenPath('/a/b/c')).toBe('/a/b/c');
     expect(shortenPath('C:\\a\\b\\c')).toBe('C:\\a\\b\\c');
+  });
+});
+
+describe('pathTail', () => {
+  test('取末尾两段，不受总长度影响', () => {
+    expect(pathTail('D:\\cq\\work\\code\\testCode\\t6')).toBe('testCode\\t6');
+    expect(pathTail('/home/dev/app')).toBe('dev/app');
+  });
+
+  test('结尾的分隔符不算一段', () => {
+    expect(pathTail('D:\\work\\t5\\')).toBe('work\\t5');
+  });
+});
+
+describe('directoryTails', () => {
+  test('不冲突时就是末尾两段', () => {
+    const tails = directoryTails(['D:\\work\\code\\testCode\\t5', 'D:\\work\\code\\testCode\\t6']);
+    expect(tails.get('D:\\work\\code\\testCode\\t5')).toBe('testCode\\t5');
+    expect(tails.get('D:\\work\\code\\testCode\\t6')).toBe('testCode\\t6');
+  });
+
+  test('末尾两段撞名时往前加一段，撞的几个一起加', () => {
+    const tails = directoryTails([
+      'D:\\work\\shared\\t5',
+      'E:\\other\\shared\\t5',
+      'F:\\work\\c\\t6',
+    ]);
+    expect(tails.get('D:\\work\\shared\\t5')).toBe('work\\shared\\t5');
+    expect(tails.get('E:\\other\\shared\\t5')).toBe('other\\shared\\t5');
+    // The third one never collided, so it keeps its two segments.
+    expect(tails.get('F:\\work\\c\\t6')).toBe('c\\t6');
+  });
+
+  test('一路撞到盘符为止都能区分', () => {
+    const tails = directoryTails(['D:\\a\\t5', 'E:\\a\\t5']);
+    expect(tails.get('D:\\a\\t5')).toBe('D:\\a\\t5');
+    expect(tails.get('E:\\a\\t5')).toBe('E:\\a\\t5');
   });
 });
 

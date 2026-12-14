@@ -543,14 +543,14 @@ describe('handoff directory picker', () => {
     issueTitle: string;
     issueNumber: number | null;
     sessionId: string | null;
-    directory: string;
+    directory: string | null;
     createdAt: string | null;
     claimedAt: string | null;
     lastAgentCommentAt: string | null;
+    project: { id: string; title: string } | null;
     status: string;
     attempt: number | null;
     promptDispatched: boolean;
-    project: { id: string; title: string } | null;
     nodeName: string | null;
     runtimeName: string | null;
     runUrl: string | null;
@@ -565,10 +565,10 @@ describe('handoff directory picker', () => {
     createdAt: minutesAgo(60),
     claimedAt: minutesAgo(12),
     lastAgentCommentAt: null,
+    project: null,
     status: 'running',
     attempt: 1,
     promptDispatched: true,
-    project: null,
     nodeName: null,
     runtimeName: null,
     runUrl: null,
@@ -605,13 +605,14 @@ describe('handoff directory picker', () => {
     });
     for (let index = 0; index < 8; index++) await tick();
 
-    expect(panel.document.querySelector('.it.run .rk-meta')?.textContent)
+    expect(panel.document.querySelector('.it.run .rk-dir')?.textContent).toBe('testCode\\t5');
+    expect(panel.document.querySelector('.it.run .rk-meta-rest')?.textContent)
       .toBe('历史故事项目 · 模块 · 由 犇马-01 执行');
   });
 
   test('运行中卡片：归属三项都没有时没有这一行', async () => {
     const panel = await mountPanel({
-      state: 'ready', projects: [], running: [runningTask()],
+      state: 'ready', projects: [], running: [runningTask({ directory: null })],
     });
     for (let index = 0; index < 8; index++) await tick();
 
@@ -669,15 +670,75 @@ describe('handoff directory picker', () => {
     expect(panel.document.querySelector('.it.run .rk-head .sdot')?.className).toBe('sdot');
   });
 
-  test('目录分组标题写成目录加路径，并保留完整路径提示', async () => {
+  test('分区标题：圆点、标题、数量、一条通栏细线', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], running: [runningTask()], pending: [pendingTask(T5)],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const heads = [...panel.document.querySelectorAll<HTMLElement>('.sh')];
+    expect(heads.map((head) => head.textContent)).toEqual(['待办1', '运行中1']);
+    // 待办 is not running: its dot stays grey.
+    expect(heads[0]?.querySelector('.sdot')?.className).toBe('sdot quiet');
+    expect(heads[1]?.querySelector('.sdot')?.className).toBe('sdot');
+    for (const head of heads) expect(head.querySelector('.rule')).not.toBeNull();
+    // Still a plain block, not something that can hide the cards.
+    expect(heads[1]?.tagName).toBe('DIV');
+    expect(heads[1]?.querySelector('button')).toBeNull();
+  });
+
+  test('目录变成归属行里的小标签，显示末尾两段并保留完整路径', async () => {
     const panel = await mountPanel({
       state: 'ready', projects: [], running: [runningTask()],
     });
     for (let index = 0; index < 8; index++) await tick();
 
-    const head = panel.document.querySelector<HTMLElement>('.grp');
-    expect(head?.textContent).toBe(`目录 ${T5}`);
-    expect(head?.title).toBe(T5);
+    const tag = panel.document.querySelector<HTMLElement>('.rk-meta .rk-dir');
+    expect(tag?.textContent).toBe('testCode\\t5');
+    expect(tag?.title).toBe(T5);
+    // The old directory line is gone.
+    expect(panel.document.querySelector('.grp')).toBeNull();
+  });
+
+  test('两个目录的末尾两段重名时，往前加一段区分', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [
+        runningTask({ directory: 'D:\\work\\shared\\t5' }),
+        runningTask({ directory: 'E:\\other\\shared\\t5', taskId: 'tsk_card_2' }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect([...panel.document.querySelectorAll<HTMLElement>('.rk-dir')].map((tag) => tag.textContent))
+      .toEqual(['work\\shared\\t5', 'other\\shared\\t5']);
+  });
+
+  test('任务按目录分组，组与组之间单独一层间距', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [
+        runningTask(),
+        runningTask({ directory: 'D:\\cq\\work\\code\\testCode\\t6', taskId: 'tsk_card_2' }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect([...panel.document.querySelectorAll<HTMLElement>('.rgroup')]
+      .map((group) => group.querySelectorAll('.it.run').length)).toEqual([1, 1]);
+  });
+
+  test('归属行把目录标签放在项目名称之前', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ project: { id: 'prj_1', title: '历史故事项目' } })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const meta = panel.document.querySelector<HTMLElement>('.it.run .rk-meta');
+    expect([...(meta?.children ?? [])].map((child) => child.className))
+      .toEqual(['rk-dir', 'rk-meta-rest']);
+    expect(meta?.querySelector('.rk-meta-rest')?.textContent).toBe('历史故事项目');
   });
 
   test('运行中卡片：运行链接改名并带悬停提示', async () => {

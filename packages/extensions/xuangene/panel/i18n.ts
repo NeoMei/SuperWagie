@@ -311,7 +311,6 @@ const messages = {
   'tasks.runningFor': { 'zh-CN': '已运行 {duration}', en: 'Running for {duration}' },
   'tasks.runActivity': { 'zh-CN': '{ago}有活动', en: 'Active {ago}' },
   'tasks.byRuntime': { 'zh-CN': '由 {name} 执行', en: 'Run by {name}' },
-  'tasks.directory': { 'zh-CN': '目录 {path}', en: 'Directory {path}' },
   'tasks.stale': { 'zh-CN': '可能已失联', en: 'Possibly disconnected' },
   'tasks.platformOnline': { 'zh-CN': '平台在线', en: 'Platform online' },
   'tasks.platformOffline': { 'zh-CN': '平台离线', en: 'Platform offline' },

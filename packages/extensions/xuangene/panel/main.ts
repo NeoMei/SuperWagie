@@ -10,8 +10,8 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  directoryCandidates, groupByDirectory, hasNewPending, normalizeDirectory, normalizeTaskList, pendingWork, runningRows,
-  shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
+  directoryCandidates, directoryTails, groupByDirectory, hasNewPending, normalizeDirectory, normalizeTaskList, pendingWork,
+  pathTail, runningRows, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem, type WorkspaceView,
 } from './tasks.ts';
@@ -88,10 +88,12 @@ button{font:inherit;color:inherit}
 .foot{margin:auto 0 0;padding-top:9px;border-top:1px solid var(--oc-border);font-size:10.5px;color:var(--oc-muted)}
 .code{font-family:var(--oc-mono);font-size:11px;border:1px solid var(--oc-border);border-radius:6px;padding:4px 8px;background:var(--oc-bg);user-select:all}
 .banner{font-size:11.5px;color:var(--oc-warning-text)}
-.sh{display:flex;align-items:baseline;gap:6px;margin:11px 0 5px}
+.sh{display:flex;align-items:center;gap:7px;margin:12px 0 6px}
 .sh b{font-size:11.5px;font-weight:600}
-.sh .n{font-size:10.5px;color:var(--oc-muted)}
-.grp{font-size:10.5px;color:var(--oc-muted);margin:6px 0 3px 1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh .sdot{width:6px;height:6px}
+.sh .n{font-size:10.5px;color:var(--oc-muted);background:var(--oc-muted-surface);border-radius:8px;padding:0 6px;line-height:16px}
+.sh .rule{flex:1;height:1px;background:var(--oc-border)}
+.sdot.quiet{background:var(--oc-muted)}
 .it{border:1px solid var(--oc-border);background:var(--oc-elevated);border-radius:9px;padding:8px 10px;margin-bottom:5px}
 .it .t{display:flex;align-items:center;gap:6px;min-width:0}
 .it .t b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -111,7 +113,11 @@ button{font:inherit;color:inherit}
 .rk-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
 .rk-tags .tag{font-size:10px;color:var(--oc-muted);white-space:nowrap}
 .rk-tags .tag.stale{color:var(--oc-warning-text)}
-.rk-meta,.rk-stat{margin-top:3px;font-size:10.5px;color:var(--oc-muted);overflow-wrap:anywhere}
+.rk-meta{display:flex;align-items:center;gap:5px;min-width:0;margin:4px 0 0 15px;font-size:10.5px;color:var(--oc-muted);white-space:nowrap}
+.rk-dir{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;background:var(--oc-muted-surface);border-radius:5px;padding:0 5px;line-height:16px}
+.rk-meta-rest{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rk-stat{margin:3px 0 0 15px;font-size:10.5px;color:var(--oc-muted);overflow-wrap:anywhere}
+.rgroup + .rgroup{margin-top:4px}
 .rk-stat.warn{color:var(--oc-warning-text)}
 .rhead{display:flex;align-items:center;gap:6px;width:100%;padding:2px 4px;margin:-2px -4px;border:none;border-radius:6px;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
 .rhead:hover{background:var(--oc-hover)}
@@ -200,7 +206,8 @@ button{font:inherit;color:inherit}
   .rk-title{font-size:12px}
   .rk-head .btn{height:25px;padding:0 8px;font-size:11px}
   .sh{margin:9px 0 4px}
-  .grp{font-size:10px}
+  .rk-meta,.rk-stat{margin-left:0}
+  .rk-dir{max-width:55%}
   .dlg{padding:11px}
 }
 `;
@@ -1078,16 +1085,10 @@ type TaskHandlers = Partial<Record<TaskAction, (task: TaskItem, sessionId: strin
 
 type RowTag = { text: string; tone?: 'stale' };
 
-const sectionHead = (label: string, count: number): HTMLElement => {
+/** One header for both sections: dot, label, count, then a rule to the edge. */
+const sectionHead = (label: string, count: number, live: boolean): HTMLElement => {
   const head = el('div', 'sh');
-  head.append(el('b', '', label), el('span', 'n', String(count)));
-  return head;
-};
-
-/** The group header shortens a deep path but keeps the full one on hover. */
-const directoryHead = (directory: string): HTMLElement => {
-  const head = el('div', 'grp', t('tasks.directory', { path: shortenPath(directory) }));
-  head.title = directory;
+  head.append(el('span', live ? 'sdot' : 'sdot quiet'), el('b', '', label), el('span', 'n', String(count)), el('span', 'rule'));
   return head;
 };
 
@@ -1189,17 +1190,27 @@ const runningStatusLine = (task: TaskItem, now: number): string | null => {
   return parts.length > 0 ? parts.join(' · ') : null;
 };
 
-/** 项目 · 节点 · 执行者, skipping whatever the task does not carry. */
-const runningMetaLine = (task: TaskItem): string | null => {
+type DirectoryTag = { text: string; title: string };
+
+/** 目录标签 · 项目 · 节点 · 执行者, skipping whatever the task does not carry. */
+const runningMetaLine = (task: TaskItem, directory: DirectoryTag | null): HTMLElement | null => {
   const project = task.projectTitle?.trim();
   const node = task.nodeName?.trim();
   const runtime = task.runtimeName?.trim();
-  const parts = [
+  const rest = [
     project || null,
     node || null,
     runtime ? t('tasks.byRuntime', { name: runtime }) : null,
-  ].filter((part): part is string => part !== null);
-  return parts.length > 0 ? parts.join(' · ') : null;
+  ].filter((part): part is string => part !== null).join(' · ');
+  if (!directory && rest.length === 0) return null;
+  const meta = el('div', 'rk-meta');
+  if (directory) {
+    const tag = el('span', 'rk-dir', directory.text);
+    tag.title = directory.title;
+    meta.append(tag);
+  }
+  if (rest) meta.append(el('span', 'rk-meta-rest', rest));
+  return meta;
 };
 
 /**
@@ -1211,6 +1222,7 @@ const runningRow = (
   link: { label: string; onClick: () => void } | null,
   handlers: TaskHandlers,
   now: number,
+  directory: DirectoryTag | null,
 ): HTMLElement => {
   const task = row.task;
   const card = el('div', 'it run');
@@ -1245,8 +1257,8 @@ const runningRow = (
     card.append(tags);
   }
 
-  const meta = runningMetaLine(task);
-  if (meta) card.append(el('div', 'rk-meta', meta));
+  const meta = runningMetaLine(task, directory);
+  if (meta) card.append(meta);
   const status = runningStatusLine(task, now);
   if (status) card.append(el('div', stalled ? 'rk-stat warn' : 'rk-stat', status));
 
@@ -1505,7 +1517,7 @@ const tasksView = (
   }
 
   if (view.pending.length > 0) {
-    wrap.append(sectionHead(t('tasks.todo'), view.pending.length));
+    wrap.append(sectionHead(t('tasks.todo'), view.pending.length, false));
     for (const task of view.pending) {
       const meta = [
         task.workflowName ? t('tasks.fromWorkflow', { workflow: task.workflowName }) : null,
@@ -1536,21 +1548,31 @@ const tasksView = (
   }
 
   if (running.length > 0) {
-    wrap.append(sectionHead(t('tasks.running'), running.length));
-    for (const group of groupByDirectory(
+    wrap.append(sectionHead(t('tasks.running'), running.length, true));
+    const groups = groupByDirectory(
       running,
       (row) => row.task.directory,
       (row) => row.task.claimedAt ?? row.task.lastAgentCommentAt,
-    )) {
-      if (group.directory) wrap.append(directoryHead(group.directory));
+    );
+    const tails = directoryTails(groups
+      .map((group) => group.directory)
+      .filter((directory): directory is string => directory !== null));
+    for (const group of groups) {
+      // Without the old directory line this seam is what still says "another
+      // directory starts here", so it is one wrapper per group, not per card.
+      const box = el('div', 'rgroup');
+      const tag = group.directory
+        ? { text: tails.get(group.directory) ?? pathTail(group.directory), title: group.directory }
+        : null;
       for (const row of group.items) {
         const runUrl = row.task.runUrl;
         const runLink = runUrl ? {
           label: t('tasks.viewRun'),
           onClick: () => { void host.openUrl(runUrl).catch(() => toast(t('tasks.openFailed'), 'error')); },
         } : null;
-        wrap.append(runningRow(row, runLink, handlers, now));
+        box.append(runningRow(row, runLink, handlers, now, tag));
       }
+      wrap.append(box);
     }
   }
 
