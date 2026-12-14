@@ -114,7 +114,7 @@ export type XgSidebarSection =
   | { kind: 'groups'; total: number; groups: XgSidebarGroup[] }
   | { kind: 'message'; total: 0; messageId: XgSidebarMessageId };
 
-type XgParsedTasks =
+export type XgParsedTasks =
   | XgSidebarSection
   | { kind: 'not-installed' };
 

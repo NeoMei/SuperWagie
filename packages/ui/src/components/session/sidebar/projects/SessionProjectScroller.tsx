@@ -116,6 +116,10 @@ type SessionProjectScrollerModel = {
   projectRepoStatus: Map<string, boolean | null>;
   state: SessionProjectScrollerState;
   groupProps: GroupProps;
+  /** The Xuangene row the workbench asked to see. */
+  xuangeneReveal: { rowKey: string; token: number } | null;
+  /** The Xuangene task row drawn highlighted for a couple of seconds. */
+  xuangeneHighlightTaskId: string | null;
 };
 
 type View = {
@@ -405,6 +409,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       return <XuangeneTaskRow
         task={row.task}
         clickable={clickable}
+        highlighted={model.xuangeneHighlightTaskId === row.task.taskId}
         onOpen={() => openXuangeneTask(row.task)}
         onOpenFolder={taskDirectory && files.revealPath ? () => openProjectFolder(taskDirectory) : undefined}
         onDelete={row.task.bucket === 'completed' ? () => {
@@ -715,7 +720,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
           actions.setGroupOrderByProject((current) => new Map(current).set(projectId, arrayMove(section.groups, from, to).map((group) => group.id)));
         }}>
           <SortableContext items={structuralIds} strategy={verticalListSortingStrategy}>
-            <SessionSidebarRows model={model.rowModel} scrollElement={scrollElement} pinnedRowIndexes={pinnedRowIndexes} renderRow={renderRow} onFirstVisibleIndexChange={handleFirstVisibleIndexChange} />
+            <SessionSidebarRows model={model.rowModel} scrollElement={scrollElement} pinnedRowIndexes={pinnedRowIndexes} reveal={model.xuangeneReveal} renderRow={renderRow} onFirstVisibleIndexChange={handleFirstVisibleIndexChange} />
           </SortableContext>
         </DndContext>
       </ScrollableOverlay>

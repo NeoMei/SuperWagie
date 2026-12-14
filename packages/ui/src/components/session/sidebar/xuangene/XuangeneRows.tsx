@@ -169,7 +169,9 @@ export const XuangeneTaskRow: React.FC<{
   onOpenPanel: () => void;
   /** Set only when the section lists more than one workspace. */
   workspaceLabel?: string | null;
-}> = ({ task, clickable, onOpen, onOpenFolder, onDelete, onOpenPanel, workspaceLabel }) => {
+  /** A row the workbench just revealed; the list clears it after two seconds. */
+  highlighted?: boolean;
+}> = ({ task, clickable, onOpen, onOpenFolder, onDelete, onOpenPanel, workspaceLabel, highlighted }) => {
   const { t } = useI18n();
   const menuEntries = xuangeneTaskMenuEntries(task);
   const deleteEntry = menuEntries.find((entry) => entry.id === 'delete');
@@ -207,7 +209,13 @@ export const XuangeneTaskRow: React.FC<{
   const trigger = clickable
     ? <button type="button" onClick={onOpen} className={className} title={task.title} style={{ paddingInlineStart: sessionTreeTextInset(0) }} />
     : <div className={className} title={task.title} style={{ paddingInlineStart: sessionTreeTextInset(0) }} />;
-  return <div className="group/xg relative min-w-0">
+  return <div
+    className={cn(
+      'group/xg relative min-w-0 rounded-md',
+      highlighted && 'bg-[color-mix(in_srgb,var(--status-warning)_16%,transparent)]',
+    )}
+    data-xuangene-highlight={highlighted ? 'true' : undefined}
+  >
     <ContextMenu>
       <ContextMenuTrigger render={trigger}>{content}</ContextMenuTrigger>
       <ContextMenuContent>
