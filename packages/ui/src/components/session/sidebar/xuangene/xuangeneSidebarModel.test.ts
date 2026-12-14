@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { I18nContextValue } from '@/lib/i18n/react-context';
 
-import { newArrivals, parseXuangeneTasks, pendingTaskIds, withoutDismissedTasks, xuangeneDirectoryDeletable, xuangeneDirectoryKey, xuangeneGroupKey, xuangeneGroupTasks, xuangeneStopTargets, xuangeneTaskClaimable, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarGroup, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
+import { newArrivals, parseXuangeneTasks, pendingTaskIds, withoutDismissedTasks, xuangeneDefaultCollapsedFolders, xuangeneFolderDeletable, xuangeneFolderKey, xuangeneFolders, xuangeneGroupTasks, xuangeneStopTargets, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarGroup, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
 
 type RawTask = {
   taskId: string;
@@ -386,16 +386,13 @@ describe('xuangeneVisibleSection', () => {
   });
 });
 
-describe('xuangene collapse keys', () => {
-  test('case and separator differences point at one directory', () => {
-    expect(xuangeneDirectoryKey('completed', 'D:\\Repo\\', null)).toBe(xuangeneDirectoryKey('completed', 'd:/repo', null));
+describe('xuangeneFolderKey', () => {
+  test('case and separator differences point at one folder', () => {
+    expect(xuangeneFolderKey('D:\\Repo\\')).toBe(xuangeneFolderKey('d:/repo'));
   });
 
-  test('the same directory in two groups collapses independently', () => {
-    expect(xuangeneDirectoryKey('running', '/repo', null)).not.toBe(xuangeneDirectoryKey('completed', '/repo', null));
-    // A directory under two projects keeps a collapse state of its own.
-    expect(xuangeneDirectoryKey('completed', '/repo', 'prj_1')).not.toBe(xuangeneDirectoryKey('completed', '/repo', 'prj_2'));
-    expect(xuangeneGroupKey('running')).toBe('xuangene:group:running');
+  test('a task without a directory still has a key', () => {
+    expect(xuangeneFolderKey('')).toBe('xuangene:folder:');
   });
 });
 
@@ -428,24 +425,22 @@ describe('xuangeneTaskMeta', () => {
     projectId: null,
     projectTitle: null,
     runUrl: null,
+    bucket: 'completed',
     ...overrides,
   });
   const daysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1_000).toISOString();
 
   test('a finished stopped row says stopped before the time', () => {
-    expect(xuangeneTaskMeta(row({ status: 'stopped', time: daysAgo }), 'completed', t))
+    expect(xuangeneTaskMeta(row({ status: 'stopped', time: daysAgo }), t))
       .toBe('sessions.sidebar.xuangene.stoppedAt|sessions.sidebar.xuangene.daysAgo');
-    expect(xuangeneTaskMeta(row({ status: 'stopped' }), 'completed', t))
+    expect(xuangeneTaskMeta(row({ status: 'stopped' }), t))
       .toBe('sessions.sidebar.xuangene.stoppedStatus');
   });
 
-  test('other finished rows and the other buckets keep their own meta', () => {
-    expect(xuangeneTaskMeta(row({ status: 'completed', time: daysAgo }), 'completed', t))
+  test('a finished row keeps its own time', () => {
+    expect(xuangeneTaskMeta(row({ status: 'completed', time: daysAgo }), t))
       .toBe('sessions.sidebar.xuangene.daysAgo');
-    expect(xuangeneTaskMeta(row({ status: 'stopped', time: daysAgo }), 'pending', t))
-      .toBe('sessions.sidebar.xuangene.daysAgo');
-    expect(xuangeneTaskMeta(row({ time: daysAgo }), 'running', t))
-      .toBe('sessions.sidebar.xuangene.runningBadge');
+    expect(xuangeneTaskMeta(row({ time: null }), t)).toBe('');
   });
 
   test('a completed row exposes the platform status', () => {
@@ -461,7 +456,7 @@ describe('arrival diff', () => {
   // The wire helper above builds raw CLI rows; these functions work on the
   // already-parsed row the sidebar renders.
   const arrivalTask = (taskId: string): XgSidebarTask => ({
-    taskId, workspaceId: null, workspaceName: null, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, projectId: null, projectTitle: null, runUrl: null,
+    taskId, workspaceId: null, workspaceName: null, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, projectId: null, projectTitle: null, runUrl: null, bucket: 'pending',
   });
 
   test('newArrivals returns only ids the caller has not seen', () => {
@@ -472,23 +467,6 @@ describe('arrival diff', () => {
 
   test('pendingTaskIds keeps order and drops nothing', () => {
     expect(pendingTaskIds([arrivalTask('a'), arrivalTask('b')])).toEqual(['a', 'b']);
-  });
-});
-
-describe('xuangeneTaskClaimable', () => {
-  test('only a waiting task that can reach a directory is claimable', () => {
-    // A pending row has no directory of its own; the open project stands in.
-    expect(xuangeneTaskClaimable('pending', null, '/repo', null)).toBe(true);
-    expect(xuangeneTaskClaimable('pending', '/repo', undefined, 1)).toBe(true);
-    // No project open and nothing to fall back to: the button would do nothing.
-    expect(xuangeneTaskClaimable('pending', null, undefined, null)).toBe(false);
-    expect(xuangeneTaskClaimable('running', '/repo', '/repo', 1)).toBe(false);
-    expect(xuangeneTaskClaimable('completed', '/repo', '/repo', 1)).toBe(false);
-  });
-
-  test('a rework round is claimed by the background, never by a person', () => {
-    expect(xuangeneTaskClaimable('pending', null, '/repo', 2)).toBe(false);
-    expect(xuangeneTaskClaimable('pending', '/repo', undefined, 3)).toBe(false);
   });
 });
 
@@ -635,14 +613,130 @@ describe('withoutDismissedTasks', () => {
   });
 });
 
-describe('xuangeneDirectoryDeletable', () => {
-  const row = (sessionId: string | null): XgSidebarTask => ({
-    taskId: `tsk_${sessionId ?? 'none'}`,
+describe('xuangeneFolders', () => {
+  const sectionOf = (buckets: RawBuckets): XgSidebarSection => {
+    const section = parseXuangeneTasks(envelope({ daemon: { status: 'online' }, ...buckets }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    return section;
+  };
+
+  test('directories that differ only by case or slash are one folder', () => {
+    const folders = xuangeneFolders(sectionOf({
+      running: [task({ taskId: 'r1', directory: 'D:\\Repo', claimedAt: '2026-12-02T02:00:00Z' })],
+      completed: [task({ taskId: 'c1', directory: 'd:/repo/', completedAt: '2026-12-02T01:00:00Z' })],
+    }));
+    expect(folders.length).toBe(1);
+    // The label keeps the text of the task that listed first.
+    expect(folders[0]?.directory).toBe('D:\\Repo');
+    expect(folders[0]?.key).toBe(xuangeneFolderKey('D:\\Repo'));
+    expect(folders[0]?.tasks.map((entry) => entry.taskId)).toEqual(['r1', 'c1']);
+  });
+
+  test('folders holding unfinished work come first, then by newest task time', () => {
+    const folders = xuangeneFolders(sectionOf({
+      running: [task({ taskId: 'b', directory: '/b', claimedAt: '2026-12-02T00:00:00Z' })],
+      completed: [
+        task({ taskId: 'a', directory: '/a', completedAt: '2026-12-01T00:00:00Z' }),
+        task({ taskId: 'c', directory: '/c', completedAt: '2026-12-03T00:00:00Z' }),
+      ],
+    }));
+    expect(folders.map((folder) => folder.directory)).toEqual(['/b', '/c', '/a']);
+  });
+
+  test('inside a folder unfinished tasks come before finished ones, newest first', () => {
+    const folders = xuangeneFolders(sectionOf({
+      running: [
+        task({ taskId: 'running-newer', directory: '/repo', claimedAt: '2026-12-03T02:00:00Z' }),
+        task({ taskId: 'claimed-older', directory: '/repo', claimedAt: '2026-12-02T02:00:00Z' }),
+      ],
+      completed: [task({ taskId: 'completed-newest', directory: '/repo', completedAt: '2026-12-03T03:00:00Z' })],
+    }));
+    // The finished row has the newest time of all three and still sits last.
+    expect(folders[0]?.tasks.map((entry) => entry.taskId))
+      .toEqual(['running-newer', 'claimed-older', 'completed-newest']);
+  });
+
+  test('the folder label lists its projects once each, first appearance first', () => {
+    const folders = xuangeneFolders(sectionOf({
+      running: [task({ taskId: 'r', directory: '/repo', claimedAt: '2026-12-02T03:00:00Z', project: { id: 'prj_1', title: 'ci项目' } })],
+      completed: [
+        task({ taskId: 'c1', directory: '/repo', completedAt: '2026-12-02T02:00:00Z', project: { id: 'prj_2', title: 'web' } }),
+        task({ taskId: 'c2', directory: '/repo', completedAt: '2026-12-02T01:00:00Z', project: { id: 'prj_1', title: 'ci项目' } }),
+      ],
+    }));
+    expect(folders[0]?.projectTitles).toEqual(['ci项目', 'web']);
+  });
+
+  test('an untitled project is kept as null, and no project at all is an empty list', () => {
+    const untitled = xuangeneFolders(sectionOf({
+      completed: [task({ taskId: 'u', directory: '/repo', completedAt: '2026-12-02T00:00:00Z', project: { id: 'prj_9' } })],
+    }));
+    expect(untitled[0]?.projectTitles).toEqual([null]);
+    const unattached = xuangeneFolders(sectionOf({
+      completed: [task({ taskId: 'n', directory: '/repo', completedAt: '2026-12-02T00:00:00Z' })],
+    }));
+    expect(unattached[0]?.projectTitles).toEqual([]);
+  });
+
+  test('one directory under two workspaces is one folder carrying both projects', () => {
+    const section = parseXuangeneTasks(envelope({
+      workspaces: [
+        { workspaceId: 'ws_1', running: [task({ taskId: 'w1', directory: '/repo', claimedAt: '2026-12-02T02:00:00Z', project: { id: 'prj_a', title: 'A' } })] },
+        { workspaceId: 'ws_2', completed: [task({ taskId: 'w2', directory: '/repo', completedAt: '2026-12-02T01:00:00Z', project: { id: 'prj_b', title: 'B' } })] },
+      ],
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    const folders = xuangeneFolders(section);
+    expect(folders.length).toBe(1);
+    expect(folders[0]?.projectTitles).toEqual(['A', 'B']);
+    expect(folders[0]?.tasks.map((entry) => [entry.taskId, entry.workspaceName])).toEqual([['w1', null], ['w2', null]]);
+  });
+
+  test('waiting tasks never appear in a folder', () => {
+    const folders = xuangeneFolders(sectionOf({
+      pending: [task({ taskId: 'p1', directory: null })],
+      running: [task({ taskId: 'r1', directory: '/repo', claimedAt: '2026-12-02T01:00:00Z' })],
+    }));
+    expect(folders.flatMap((folder) => folder.tasks.map((entry) => entry.taskId))).toEqual(['r1']);
+  });
+
+  test('a message section has no folders', () => {
+    expect(xuangeneFolders({ kind: 'message', total: 0, messageId: 'empty' })).toEqual([]);
+  });
+});
+
+describe('xuangeneDefaultCollapsedFolders', () => {
+  const foldersOf = (count: number): ReturnType<typeof xuangeneFolders> => {
+    const section = parseXuangeneTasks(envelope({
+      daemon: { status: 'online' },
+      completed: Array.from({ length: count }, (_, index) => task({
+        taskId: `c${index}`,
+        directory: `/d${index}`,
+        completedAt: `2026-12-02T0${index}:00:00Z`,
+      })),
+    }));
+    if (!section || section.kind !== 'groups') throw new Error('expected groups');
+    return xuangeneFolders(section);
+  };
+
+  test('more than five folders collapse all but the first in display order', () => {
+    const folders = foldersOf(7);
+    expect(xuangeneDefaultCollapsedFolders(folders)).toEqual(folders.slice(1).map((folder) => folder.key));
+  });
+
+  test('five folders or fewer collapse nothing', () => {
+    expect(xuangeneDefaultCollapsedFolders(foldersOf(5))).toEqual([]);
+  });
+});
+
+describe('xuangeneFolderDeletable', () => {
+  const row = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
+    taskId: 'tsk',
     workspaceId: null,
     workspaceName: null,
     title: 'Task',
     issueNumber: null,
-    sessionId,
+    sessionId: null,
     directory: '/repo',
     time: null,
     createdAt: null,
@@ -651,17 +745,20 @@ describe('xuangeneDirectoryDeletable', () => {
     projectId: null,
     projectTitle: null,
     runUrl: null,
+    bucket: 'completed',
+    ...overrides,
   });
 
-  test('a directory with no session at all may leave the sidebar', () => {
-    expect(xuangeneDirectoryDeletable([row(null), row(null)])).toBe(true);
+  test('a folder of finished tasks with no session may leave the sidebar', () => {
+    expect(xuangeneFolderDeletable([row(), row({ taskId: 'tsk_2' })])).toBe(true);
   });
 
-  test('one task still holding a session blocks the whole directory', () => {
-    expect(xuangeneDirectoryDeletable([row(null), row('ses_1')])).toBe(false);
+  test('a task still waiting to be picked up blocks the whole folder', () => {
+    expect(xuangeneFolderDeletable([row(), row({ taskId: 'tsk_2', bucket: 'running' })])).toBe(false);
   });
 
-  test('an empty list is deletable', () => {
-    expect(xuangeneDirectoryDeletable([])).toBe(true);
+  test('a task still holding a session blocks the whole folder', () => {
+    expect(xuangeneFolderDeletable([row({ sessionId: 'ses_1' })])).toBe(false);
+    expect(xuangeneFolderDeletable([row({ bucket: 'running', sessionId: 'ses_1' })])).toBe(false);
   });
 });

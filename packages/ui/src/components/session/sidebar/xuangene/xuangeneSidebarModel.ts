@@ -30,6 +30,8 @@ export type XgSidebarTask = {
   projectTitle: string | null;
   /** The platform's page for this run; null when the CLI omitted it. */
   runUrl: string | null;
+  /** Which bucket listed this task; a flattened folder mixes buckets. */
+  bucket: XgSidebarGroupId;
 };
 
 export type XgSidebarGroupId = 'pending' | 'running' | 'completed';
@@ -46,18 +48,16 @@ export const xuangeneTimeLabel = (iso: string | null, t: I18nContextValue['t']):
 };
 
 /**
- * The right edge of a row: the live badge while running, otherwise when it last
- * moved. Only a finished row that stopped says so; the other two buckets keep
- * their time alone.
+ * The right edge of a finished row: when it last moved, and whether the
+ * platform stopped it. Running rows show a live counter instead, so this is
+ * never asked about them.
  */
 export const xuangeneTaskMeta = (
   task: XgSidebarTask,
-  groupId: XgSidebarGroupId,
   t: I18nContextValue['t'],
 ): string => {
-  if (groupId === 'running') return t('sessions.sidebar.xuangene.runningBadge');
   const ago = xuangeneTimeLabel(task.time, t);
-  if (groupId === 'completed' && task.status === 'stopped') {
+  if (task.bucket === 'completed' && task.status === 'stopped') {
     return ago
       ? t('sessions.sidebar.xuangene.stoppedAt', { time: ago })
       : t('sessions.sidebar.xuangene.stoppedStatus');
@@ -71,25 +71,20 @@ type XuangeneTaskMenuEntry = {
   disabled: boolean;
 };
 
-export const xuangeneTaskMenuEntries = (task: XgSidebarTask, groupId: XgSidebarGroupId): XuangeneTaskMenuEntry[] => {
+export const xuangeneTaskMenuEntries = (task: XgSidebarTask): XuangeneTaskMenuEntry[] => {
   const entries: XuangeneTaskMenuEntry[] = [{ id: 'open', disabled: task.sessionId === null }];
   // The platform omits a link it cannot build, so a missing URL hides its row.
   if (task.runUrl !== null) entries.push({ id: 'open-run', disabled: false });
   if (task.directory !== null) entries.push({ id: 'open-folder', disabled: false });
   if (task.sessionId !== null) entries.push({ id: 'copy-session', disabled: false });
   entries.push({ id: 'copy-task', disabled: false });
-  // Only a finished task is safe to hide: a running one is still on the
-  // platform and a pending one is a queue slot.
-  if (groupId === 'completed') entries.push({ id: 'delete', disabled: false });
+  // Only a finished task is safe to hide: a claimed one is still on the
+  // platform and a waiting one is a queue slot.
+  if (task.bucket === 'completed') entries.push({ id: 'delete', disabled: false });
   return entries;
 };
 
 export type XgSidebarDirectory = { directory: string; tasks: XgSidebarTask[] };
-
-/** A directory may leave the sidebar only when none of its tasks still points at a session. */
-export const xuangeneDirectoryDeletable = (tasks: XgSidebarTask[]): boolean => (
-  tasks.every((task) => task.sessionId === null)
-);
 
 export type XgSidebarProject = {
   /** null = 未关联项目, always listed last. */
@@ -140,27 +135,13 @@ export const xuangeneTickPlan = (service: XgServiceState): (
     : { readTasks: false, messageId: service === 'failed' ? 'failed' : 'stopped' }
 );
 
-export const XG_GROUP_LABEL_KEY = {
-  pending: 'sessions.sidebar.xuangene.pending',
-  running: 'sessions.sidebar.xuangene.running',
-  completed: 'sessions.sidebar.xuangene.completed',
-} as const;
-
-/** One key per project node; the collapse store keeps this key. */
-export const xuangeneProjectKey = (groupId: XgSidebarGroupId, projectId: string | null): string => (
-  `xuangene:project:${groupId}:${projectId ?? 'none'}`
+/** Windows paths differ by case and separator but point at one directory. */
+export const normalizeXuangeneDirectory = (directory: string): string => (
+  directory.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 );
 
-/**
- * One key per directory node; the collapse store keeps this key. The project
- * segment keeps one directory from sharing a collapse state across projects.
- * Old keys lose their state once; that is the cost of the extra segment.
- */
-export const xuangeneDirectoryKey = (groupId: XgSidebarGroupId, directory: string, projectId: string | null): string => (
-  `xuangene:dir:${groupId}:${projectId ?? 'none'}:${directory.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()}`
-);
-
-export const xuangeneGroupKey = (groupId: XgSidebarGroupId): string => `xuangene:group:${groupId}`;
+/** One key per folder; the collapse store keeps this key. */
+export const xuangeneFolderKey = (directory: string): string => `xuangene:folder:${normalizeXuangeneDirectory(directory)}`;
 
 export const XUANGENE_HEADER_KEY = 'xuangene:header';
 
@@ -252,6 +233,7 @@ const toTask = (
     taskId: row.taskId,
     workspaceId,
     workspaceName,
+    bucket: groupId,
     // Same composition as the panel's taskRowTitle: two rows with one title are
     // indistinguishable, so the issue number leads whenever there is one; a
     // task without a title keeps the number alone.
@@ -323,6 +305,99 @@ export const xuangeneGroupTasks = (group: XgSidebarGroup): XgSidebarTask[] => (
     ...project.tasks,
     ...project.directories.flatMap((directory) => directory.tasks),
   ])
+);
+
+/** One directory of the flattened sidebar, whatever group or project listed its tasks. */
+export type XgSidebarFolder = {
+  /** The collapse key; case and separators that name one directory share it. */
+  key: string;
+  /** The directory as the first task listed it; empty for tasks without one. */
+  directory: string;
+  tasks: XgSidebarTask[];
+  /** The Xuangene projects its tasks belong to, once each, in first-appearance order; null for an untitled project. */
+  projectTitles: readonly (string | null)[];
+};
+
+const folderRank = (tasks: readonly XgSidebarTask[]): 0 | 1 => (
+  tasks.some((task) => task.bucket !== 'completed') ? 0 : 1
+);
+
+const newestTime = (tasks: readonly XgSidebarTask[]): number => tasks.reduce(
+  (best, task) => Math.max(best, timeOf(task.time)),
+  Number.NEGATIVE_INFINITY,
+);
+
+/** Unfinished first, then newest first; an unreadable time sorts after every real one. */
+const folderTaskOrder = (left: XgSidebarTask, right: XgSidebarTask): number => {
+  const leftRank = left.bucket === 'completed' ? 1 : 0;
+  const rightRank = right.bucket === 'completed' ? 1 : 0;
+  if (leftRank !== rightRank) return leftRank - rightRank;
+  const diff = timeOf(right.time) - timeOf(left.time);
+  return Number.isFinite(diff) ? diff : 0;
+};
+
+/**
+ * 待办 never lists a directory, so the flattened sidebar only has to merge the
+ * running and completed buckets. A directory under two projects, or listed by
+ * two workspaces, is one folder: the label keeps the first task's text and the
+ * projects are collected by id. Folders holding unfinished work come first,
+ * then the newest activity; a folder's tasks put unfinished work first too.
+ */
+export const xuangeneFolders = (section: XgSidebarSection): XgSidebarFolder[] => {
+  if (section.kind === 'message') return [];
+  const tasks = section.groups
+    .filter((group) => group.id !== 'pending')
+    .flatMap((group) => xuangeneGroupTasks(group));
+  const byKey = new Map<string, {
+    directory: string;
+    tasks: XgSidebarTask[];
+    projects: Map<string, string | null>;
+  }>();
+  for (const task of tasks) {
+    const key = xuangeneFolderKey(task.directory ?? '');
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.tasks.push(task);
+      if (task.projectId !== null && !existing.projects.has(task.projectId)) {
+        existing.projects.set(task.projectId, task.projectTitle);
+      }
+      continue;
+    }
+    byKey.set(key, {
+      directory: task.directory ?? '',
+      tasks: [task],
+      projects: new Map(task.projectId === null ? [] : [[task.projectId, task.projectTitle]]),
+    });
+  }
+  const folders = [...byKey].map(([key, folder]) => {
+    const folderTasks = [...folder.tasks].sort(folderTaskOrder);
+    return {
+      key,
+      directory: folder.directory,
+      tasks: folderTasks,
+      projectTitles: Object.freeze([...folder.projects.values()]),
+      rank: folderRank(folderTasks),
+      time: newestTime(folderTasks),
+    };
+  });
+  folders.sort((left, right) => {
+    if (left.rank !== right.rank) return left.rank - right.rank;
+    const diff = right.time - left.time;
+    return Number.isFinite(diff) ? diff : 0;
+  });
+  return folders.map(({ key, directory, tasks: folderTasks, projectTitles }) => ({
+    key, directory, tasks: folderTasks, projectTitles,
+  }));
+};
+
+/** A folder may leave the sidebar only when nothing in it is unfinished or holds a session. */
+export const xuangeneFolderDeletable = (tasks: readonly XgSidebarTask[]): boolean => (
+  tasks.length > 0 && tasks.every((task) => task.bucket === 'completed' && task.sessionId === null)
+);
+
+/** More than five folders would bury the projects below, so the first stays open. */
+export const xuangeneDefaultCollapsedFolders = (folders: readonly XgSidebarFolder[]): string[] => (
+  folders.length > 5 ? folders.slice(1).map((folder) => folder.key) : []
 );
 
 const message = (messageId: XgSidebarMessageId): XgSidebarSection => ({ kind: 'message', total: 0, messageId });
@@ -475,18 +550,6 @@ export const pendingTaskIds = (tasks: XgSidebarTask[]): string[] => tasks.map((t
 export const newArrivals = (seen: ReadonlySet<string>, tasks: XgSidebarTask[]): XgSidebarTask[] => (
   tasks.filter((task) => !seen.has(task.taskId))
 );
-
-/**
- * Only a waiting task can be picked up, and only when the panel has a
- * directory to open on: a pending row has none of its own. A later round is the
- * background's, even when its directory is gone; the panel owns that repair.
- */
-export const xuangeneTaskClaimable = (
-  groupId: XgSidebarGroupId,
-  directory: string | null,
-  effectiveDirectory: string | undefined,
-  attempt: number | null,
-): boolean => groupId === 'pending' && (attempt === null || attempt <= 1) && Boolean(directory || effectiveDirectory);
 
 type XgStopTarget = { taskId: string; sessionId: string; directory: string | null };
 
