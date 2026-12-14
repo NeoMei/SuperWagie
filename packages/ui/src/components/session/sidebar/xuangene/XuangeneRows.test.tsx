@@ -44,9 +44,24 @@ mock.module('@/components/ui', () => ({
   },
 }));
 
+// The row tail reads live session state, and the counter runs its own ticker:
+// the tests decide the activity and record what the counter was handed.
+let turnActivity: 'running' | 'workflow' | 'subagent' | 'shell' | null = null;
+mock.module('@/sync/global-session-status', () => ({
+  useSessionTurnActivity: () => turnActivity,
+}));
+
+const durationRunning: boolean[] = [];
+mock.module('@/components/session/SessionActivityDuration', () => ({
+  SessionActivityDuration: (props: { running: boolean }) => {
+    durationRunning.push(props.running);
+    return React.createElement('span', { 'data-testid': 'session-duration' });
+  },
+}));
+
 const { I18nProvider } = await import('@/lib/i18n');
 const { useI18nStore } = await import('@/lib/i18n/store');
-const { XuangeneDirectoryRow, XuangeneHeaderRow, XuangeneProjectRow, XuangeneTaskRow } = await import('./XuangeneRows');
+const { XuangeneFolderRow, XuangeneHeaderRow, XuangeneTaskRow } = await import('./XuangeneRows');
 
 const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   taskId: 'task-1',
@@ -63,12 +78,13 @@ const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   projectId: null,
   projectTitle: null,
   runUrl: null,
+  bucket: 'running',
   ...overrides,
 });
 
 describe('xuangeneTaskMenuEntries', () => {
   test('a task without a session keeps open disabled and offers no session copy', () => {
-    expect(xuangeneTaskMenuEntries(task({ sessionId: null }), 'running')).toEqual([
+    expect(xuangeneTaskMenuEntries(task({ sessionId: null }))).toEqual([
       { id: 'open', disabled: true },
       { id: 'open-folder', disabled: false },
       { id: 'copy-task', disabled: false },
@@ -76,7 +92,7 @@ describe('xuangeneTaskMenuEntries', () => {
   });
 
   test('a task with a session can open it and copy its id', () => {
-    expect(xuangeneTaskMenuEntries(task(), 'running')).toEqual([
+    expect(xuangeneTaskMenuEntries(task())).toEqual([
       { id: 'open', disabled: false },
       { id: 'open-folder', disabled: false },
       { id: 'copy-session', disabled: false },
@@ -85,7 +101,7 @@ describe('xuangeneTaskMenuEntries', () => {
   });
 
   test('a task without a directory offers no open-folder entry', () => {
-    expect(xuangeneTaskMenuEntries(task({ directory: null }), 'running')).toEqual([
+    expect(xuangeneTaskMenuEntries(task({ directory: null }))).toEqual([
       { id: 'open', disabled: false },
       { id: 'copy-session', disabled: false },
       { id: 'copy-task', disabled: false },
@@ -93,16 +109,16 @@ describe('xuangeneTaskMenuEntries', () => {
   });
 
   test('a task with neither a session nor a directory only offers the task copy', () => {
-    expect(xuangeneTaskMenuEntries(task({ sessionId: null, directory: null }), 'running')).toEqual([
+    expect(xuangeneTaskMenuEntries(task({ sessionId: null, directory: null }))).toEqual([
       { id: 'open', disabled: true },
       { id: 'copy-task', disabled: false },
     ]);
   });
 
   test('only a finished task offers delete', () => {
-    expect(xuangeneTaskMenuEntries(task(), 'completed').map((entry) => entry.id)).toContain('delete');
-    expect(xuangeneTaskMenuEntries(task(), 'running').map((entry) => entry.id)).not.toContain('delete');
-    expect(xuangeneTaskMenuEntries(task(), 'pending').map((entry) => entry.id)).not.toContain('delete');
+    expect(xuangeneTaskMenuEntries(task({ bucket: 'completed' })).map((entry) => entry.id)).toContain('delete');
+    expect(xuangeneTaskMenuEntries(task()).map((entry) => entry.id)).not.toContain('delete');
+    expect(xuangeneTaskMenuEntries(task({ sessionId: null })).map((entry) => entry.id)).not.toContain('delete');
   });
 });
 
@@ -131,6 +147,8 @@ describe('XuangeneRows', () => {
     useI18nStore.getState().setLocale('en');
     copies.length = 0;
     toasts.length = 0;
+    durationRunning.length = 0;
+    turnActivity = null;
     clipboardOk = true;
     host = document.createElement('div');
     document.body.append(host);
@@ -166,44 +184,72 @@ describe('XuangeneRows', () => {
     return menu;
   };
 
-  test('the header shows the pending count, and no brackets when it is zero', async () => {
+  test('the header shows the pending badge only while tasks are waiting', async () => {
     await render(<XuangeneHeaderRow pending={2} collapsed={false} onToggle={() => {}} />);
-    expect(host.textContent).toContain('(2)');
+    const badge = host.querySelector<HTMLElement>('[data-xuangene-pending]');
+    expect(badge?.textContent).toBe('2');
+    expect(badge?.getAttribute('aria-label')).toBe('2 tasks waiting to be picked up');
 
     await render(<XuangeneHeaderRow pending={0} collapsed={false} onToggle={() => {}} />);
-    expect(host.textContent).not.toContain('(');
+    expect(host.querySelector('[data-xuangene-pending]')).toBe(null);
+
+    // Folding the section away must not hide the only reminder.
+    await render(<XuangeneHeaderRow pending={2} collapsed onToggle={() => {}} />);
+    expect(host.querySelector<HTMLElement>('[data-xuangene-pending]')?.textContent).toBe('2');
   });
 
-  test('a named project row shows its title and count, and toggles', async () => {
-    const toggled: string[] = [];
-    await render(<XuangeneProjectRow
-      projectId="prj_1"
-      projectTitle="前端1119"
-      count={3}
-      collapsed={false}
-      onToggle={() => toggled.push('toggle')}
+  test('a running session row shows the activity indicator and the live duration', async () => {
+    for (const activity of ['running', 'workflow', 'subagent', 'shell'] as const) {
+      turnActivity = activity;
+      durationRunning.length = 0;
+      await render(<XuangeneTaskRow task={task()} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+      const indicator = host.querySelector('[data-session-activity-indicator]');
+      expect(indicator?.getAttribute('data-session-activity-indicator')).toBe(activity);
+      expect(host.querySelector('[data-testid="session-duration"]')).not.toBe(null);
+      expect(durationRunning).toEqual([true]);
+    }
+  });
+
+  test('an idle session row shows neither a duration nor a claiming label', async () => {
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    expect(host.querySelector('[data-session-activity-indicator]')).toBe(null);
+    expect(host.querySelector('[data-testid="session-duration"]')).toBe(null);
+    expect(host.textContent).not.toContain('Picking up');
+  });
+
+  test('a claimed task without a session says it is being picked up', async () => {
+    await render(<XuangeneTaskRow
+      task={task({ sessionId: null })}
+      clickable={false}
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
     />);
-    const button = host.querySelector<HTMLElement>('button[title="前端1119"]');
-    expect(button?.getAttribute('aria-expanded')).toBe('true');
-    expect(host.textContent).toContain('前端1119');
-    expect(host.textContent).toContain('3');
-    // Chevron + title + count only: no leading initial block.
-    expect(host.textContent).toBe('前端11193');
-    await act(async () => { button?.click(); });
-    expect(toggled).toEqual(['toggle']);
+    expect(host.textContent).toContain('Picking up');
   });
 
-  test('an untitled project and the unattached project get their own muted labels', async () => {
-    await render(<XuangeneProjectRow projectId="prj_2" projectTitle={null} count={1} collapsed={false} onToggle={() => {}} />);
-    expect(host.textContent).toContain('No title project');
+  test('a finished row shows its time and never the live counter, even while the session still runs', async () => {
+    const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+    turnActivity = 'running';
+    await render(<XuangeneTaskRow
+      task={task({ bucket: 'completed', time: minuteAgo })}
+      clickable={false}
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    expect(host.textContent).toContain('1m ago');
+    expect(host.querySelector('[data-testid="session-duration"]')).toBe(null);
 
-    await render(<XuangeneProjectRow projectId={null} projectTitle={null} count={2} collapsed onToggle={() => {}} />);
-    expect(host.textContent).toContain('No project');
-    expect(host.querySelector<HTMLElement>('button[title="No project"]')?.getAttribute('aria-expanded')).toBe('false');
+    await render(<XuangeneTaskRow
+      task={task({ bucket: 'completed', time: minuteAgo, status: 'stopped' })}
+      clickable={false}
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    expect(host.textContent).toContain('Stopped · 1m ago');
   });
 
   test('a clickable task row offers open, both copies and the workbench', async () => {
-    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
     const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
 
     expect(menu.textContent).toContain('Open session');
@@ -217,17 +263,16 @@ describe('XuangeneRows', () => {
   });
 
   test('the workspace suffix renders only when the row carries one', async () => {
-    await render(<XuangeneTaskRow task={task()} running={false} clickable workspaceLabel="inceribali" onOpen={() => {}} onOpenPanel={() => {}} />);
+    await render(<XuangeneTaskRow task={task()} clickable workspaceLabel="inceribali" onOpen={() => {}} onOpenPanel={() => {}} />);
     expect(host.textContent).toContain('inceribali');
 
-    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
     expect(host.textContent).not.toContain('inceribali');
   });
 
   test('the menu offers the run link only when the task carries one', async () => {
     await render(<XuangeneTaskRow
       task={task({ runUrl: 'https://kf.example/wf/1?tab=runs&run=2' })}
-      running={false}
       clickable
       onOpen={() => {}}
       onOpenPanel={() => {}}
@@ -238,7 +283,7 @@ describe('XuangeneRows', () => {
   });
 
   test('a task without a run link shows no entry', async () => {
-    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
     const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
 
     expect(menu.textContent).not.toContain('View this run in Xuangene');
@@ -248,7 +293,6 @@ describe('XuangeneRows', () => {
     const opened: string[] = [];
     await render(<XuangeneTaskRow
       task={task()}
-      running={false}
       clickable
       onOpen={() => {}}
       onOpenFolder={() => opened.push('folder')}
@@ -267,9 +311,7 @@ describe('XuangeneRows', () => {
   test('the menu deletes a finished task through onDelete', async () => {
     const calls: string[] = [];
     await render(<XuangeneTaskRow
-      task={task()}
-      running={false}
-      completed
+      task={task({ bucket: 'completed' })}
       clickable
       onOpen={() => {}}
       onDelete={() => calls.push('delete')}
@@ -286,13 +328,12 @@ describe('XuangeneRows', () => {
 
   test('a left click still opens the session, and a finished row ignores it', async () => {
     const opened: string[] = [];
-    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => opened.push('open')} onOpenPanel={() => {}} />);
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => opened.push('open')} onOpenPanel={() => {}} />);
     await act(async () => { host.querySelector<HTMLElement>('[title="修一下登录页"]')!.click(); });
     expect(opened).toEqual(['open']);
 
     await render(<XuangeneTaskRow
       task={task({ sessionId: null })}
-      running={false}
       clickable={false}
       onOpen={() => opened.push('finished')}
       onOpenPanel={() => {}}
@@ -303,8 +344,7 @@ describe('XuangeneRows', () => {
 
   test('a finished task without a session still opens a menu, minus the session copy', async () => {
     await render(<XuangeneTaskRow
-      task={task({ sessionId: null })}
-      running={false}
+      task={task({ sessionId: null, bucket: 'completed' })}
       clickable={false}
       onOpen={() => {}}
       onOpenPanel={() => {}}
@@ -321,25 +361,8 @@ describe('XuangeneRows', () => {
     expect(menu.textContent).toContain('Open in the Xuangene workbench');
   });
 
-  test('a pending row offers Pick up, a running row does not', async () => {
-    await render(<XuangeneTaskRow task={task()} running={false} clickable claimable onClaim={() => {}} onOpen={() => {}} onOpenPanel={() => {}} />);
-    expect(host.textContent).toContain('Pick up');
-
-    await render(<XuangeneTaskRow task={task()} running clickable onOpen={() => {}} onOpenPanel={() => {}} />);
-    expect(host.textContent).not.toContain('Pick up');
-  });
-
-  test('Pick up opens the workbench without opening the session', async () => {
-    const calls: string[] = [];
-    await render(<XuangeneTaskRow task={task()} running={false} clickable claimable onClaim={() => calls.push('claim')} onOpen={() => calls.push('open')} onOpenPanel={() => {}} />);
-    const pickUp = [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'Pick up')!;
-    await act(async () => { pickUp.click(); });
-    expect(calls).toEqual(['claim']);
-  });
-
   test('copying the task id reports the result and never throws', async () => {
-    await render(<XuangeneTaskRow task={task()} running={false} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
     const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
     const copyTask = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
       .find((item) => item.textContent?.includes('Copy task ID'))!;
@@ -367,7 +390,7 @@ describe('XuangeneRows', () => {
   });
 });
 
-describe('XuangeneDirectoryRow', () => {
+describe('XuangeneFolderRow', () => {
   let windowInstance: Window;
   let host: HTMLDivElement;
   let root: Root;
@@ -416,7 +439,7 @@ describe('XuangeneDirectoryRow', () => {
       }));
     });
     const menu = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]');
-    if (!menu) throw new Error('expected the directory menu to open');
+    if (!menu) throw new Error('expected the folder menu to open');
     return menu;
   };
 
@@ -424,28 +447,34 @@ describe('XuangeneDirectoryRow', () => {
   const menuItem = (menu: HTMLElement, label: string) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find((item) => item.textContent === label);
 
-  test('the menu opens the folder only when a handler is supplied', async () => {
-    const opened: string[] = [];
-    await render(<XuangeneDirectoryRow directory="/repo" count={1} collapsed={false} onToggle={() => {}} onOpenFolder={() => opened.push('folder')} />);
-    const menu = await openMenu(host.querySelector('[title="/repo"]')!);
-
-    const openFolder = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-      .find((item) => revealLabels.includes(item.textContent ?? ''));
-    if (!openFolder) throw new Error('expected the open-folder entry');
-    await act(async () => { openFolder.click(); });
-    expect(opened).toEqual(['folder']);
-
-    await render(<XuangeneDirectoryRow directory="/repo" count={1} collapsed={false} onToggle={() => {}} />);
-    const withoutHandler = await openMenu(host.querySelector('[title="/repo"]')!);
-    expect([...withoutHandler.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-      .some((item) => revealLabels.includes(item.textContent ?? ''))).toBe(false);
+  test('the folder shows its directory and the project it belongs to', async () => {
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={['ci项目']} collapsed={false} onToggle={() => {}} />);
+    expect(host.textContent).toContain('repo');
+    expect(host.textContent).toContain('ci项目');
   });
 
-  test('a directory that still has a session cannot be deleted', async () => {
+  test('several projects read as a count, an untitled one by name, and none as unattached', async () => {
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={['A', 'B']} collapsed={false} onToggle={() => {}} />);
+    expect(host.textContent).toContain('2 projects');
+    expect(host.querySelector('[title="A、B"]')).not.toBe(null);
+
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[null]} collapsed={false} onToggle={() => {}} />);
+    expect(host.textContent).toContain('No title project');
+
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} />);
+    expect(host.textContent).toContain('No project');
+  });
+
+  test('a folder without a directory says so', async () => {
+    await render(<XuangeneFolderRow directory="" projectTitles={[]} collapsed={false} onToggle={() => {}} />);
+    expect(host.textContent).toContain('No directory');
+  });
+
+  test('a folder still holding an unfinished task cannot be deleted', async () => {
     const calls: string[] = [];
-    await render(<XuangeneDirectoryRow
+    await render(<XuangeneFolderRow
       directory="/repo"
-      count={1}
+      projectTitles={[]}
       collapsed={false}
       onToggle={() => {}}
       deleteDisabled
@@ -456,16 +485,33 @@ describe('XuangeneDirectoryRow', () => {
     const del = menuItem(menu, 'Delete folder');
     if (!del) throw new Error('expected the disabled delete entry');
     expect(del.getAttribute('aria-disabled')).toBe('true');
-    expect(del.getAttribute('title')).toBe('Delete folder (this folder still has a session)');
+    expect(del.getAttribute('title')).toBe('Delete folder (this folder still has unfinished tasks)');
     await act(async () => { del.click(); });
     expect(calls).toEqual([]);
   });
 
-  test('a directory without any session deletes through onDelete', async () => {
+  test('the menu opens the folder only when a handler is supplied', async () => {
+    const opened: string[] = [];
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} onOpenFolder={() => opened.push('folder')} />);
+    const menu = await openMenu(host.querySelector('[title="/repo"]')!);
+
+    const openFolder = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => revealLabels.includes(item.textContent ?? ''));
+    if (!openFolder) throw new Error('expected the open-folder entry');
+    await act(async () => { openFolder.click(); });
+    expect(opened).toEqual(['folder']);
+
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} />);
+    const withoutHandler = await openMenu(host.querySelector('[title="/repo"]')!);
+    expect([...withoutHandler.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .some((item) => revealLabels.includes(item.textContent ?? ''))).toBe(false);
+  });
+
+  test('a folder of finished tasks deletes through onDelete', async () => {
     const calls: string[] = [];
-    await render(<XuangeneDirectoryRow
+    await render(<XuangeneFolderRow
       directory="/repo"
-      count={1}
+      projectTitles={[]}
       collapsed={false}
       onToggle={() => {}}
       onDelete={() => calls.push('delete')}

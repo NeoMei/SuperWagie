@@ -5,8 +5,10 @@ import { toast } from '@/components/ui';
 import { XuangeneArrivalCard } from '@/components/xuangene/XuangeneArrivalCard';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isGuestActive } from '@/lib/guests/capabilities';
+import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { useGuestsStore } from '@/lib/guests/store';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
+import { setOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { getXuangeneTasks, subscribeXuangeneTasks, takeXuangeneArrivals, takeXuangeneResumeNotices } from '@/lib/guests/xuangene/taskFeed';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
@@ -68,6 +70,8 @@ export const useXuangeneArrivals = (): void => {
           waitingMinutes={waitingMinutes}
           showNotificationHint={showNotificationHint}
           onPickUp={() => {
+            // The panel that opens has to know which task it was opened for.
+            setOpenTaskIntent({ taskId: task.taskId, directory: task.directory });
             openXuangenePanel(task.directory);
             toast.dismiss(id);
           }}
@@ -150,6 +154,9 @@ export const useXuangeneArrivals = (): void => {
     };
 
     const onFeed = (): void => {
+      // The rail reads the same snapshot as the sidebar header; a failed read
+      // keeps its last good count, so the icon never goes quiet by accident.
+      useGuestBadgeStore.getState().setBadge(XUANGENE_GUEST_ID, getXuangeneTasks().pending || null);
       drainResumeNotices();
       presentNext();
     };
@@ -157,9 +164,23 @@ export const useXuangeneArrivals = (): void => {
     // A notice can be queued before this hook ran (or while the locale changed);
     // the first tick after mount shows it instead of losing it.
     drainResumeNotices();
+    // Opening the workbench clears the count, and the list only notifies when
+    // its content changes: without this, closing it on an unchanged list would
+    // leave the rail blank. The rail hides while the workbench is open, so
+    // writing it back cannot make it show a number it should not.
+    const restoreBadge = (): void => {
+      const badges = useGuestBadgeStore.getState();
+      const pending = getXuangeneTasks().pending;
+      if (pending > 0 && badges.countByGuest[XUANGENE_GUEST_ID] === undefined) {
+        badges.setBadge(XUANGENE_GUEST_ID, pending);
+      }
+    };
+    restoreBadge();
+    const unsubscribeBadge = useGuestBadgeStore.subscribe(restoreBadge);
     const unsubscribe = subscribeXuangeneTasks(onFeed);
     return () => {
       unsubscribe();
+      unsubscribeBadge();
       for (const handle of reReminderTimers.values()) clearTimeout(handle);
       reReminderTimers.clear();
     };

@@ -41,6 +41,10 @@ Object.assign(globalThis, {
 
 mock.module('@/lib/clipboard', () => ({ copyTextToClipboard: async () => ({ ok: true, method: 'clipboard' }) }));
 mock.module('@/components/ui', () => ({ toast: { success() {}, error() {} } }));
+// The header row shares its module with the session rows, which read live
+// session state; this test only needs the mark, so keep those stores unloaded.
+mock.module('@/sync/global-session-status', () => ({ useSessionTurnActivity: () => null }));
+mock.module('@/components/session/SessionActivityDuration', () => ({ SessionActivityDuration: () => null }));
 
 const { I18nProvider } = await import('@/lib/i18n');
 const { useI18nStore } = await import('@/lib/i18n/store');
