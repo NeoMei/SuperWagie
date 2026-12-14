@@ -111,16 +111,17 @@ describe('setPanelLocale', () => {
     expect(t('handoff.directoryUsed', { path: 'P' })).toBe('P (used last time)');
   });
 
-  test('自动更新八键中英齐全，且两种语言不是同一句', () => {
+  test('CLI 设置区的文案中英齐全，且两种语言不是同一句', () => {
     const keys = [
-      'autoUpdate.label', 'autoUpdate.off', 'autoUpdate.latest', 'autoUpdate.rule',
-      'autoUpdate.idle', 'autoUpdate.waiting', 'autoUpdate.unsupported', 'autoUpdate.toastFailed',
+      'action.settings', 'settings.region', 'settings.savedHint', 'autoUpdate.why', 'autostart.why',
+      'consequence.autoUpdateOff', 'consequence.autostartOff', 'consequence.autostartUnavailable',
+      'autoUpdate.label', 'autoUpdate.unsupported', 'autoUpdate.toastFailed',
     ] as const;
     for (const key of keys) {
-      const zh = t(key, { n: 2, version: 'v1.1.15' });
+      const zh = t(key, { reason: 'R' });
       expect(zh.length).toBeGreaterThan(0);
       expect(setPanelLocale('en')).toBe(true);
-      expect(t(key, { n: 2, version: 'v1.1.15' })).not.toBe(zh);
+      expect(t(key, { reason: 'R' })).not.toBe(zh);
       expect(setPanelLocale('zh-CN')).toBe(true);
     }
   });

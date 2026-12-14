@@ -136,9 +136,16 @@ button{font:inherit;color:inherit}
 .pcnt{margin-left:auto;flex:none;font-size:9.5px;color:var(--oc-muted);font-variant-numeric:tabular-nums}
 .rempty{font-size:11px;color:var(--oc-muted)}
 .rfoot{font-size:10.5px;color:var(--oc-muted)}
-.pset{display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--oc-muted);border-top:1px solid var(--oc-border);padding-top:6px}
-.pset .lbl{flex:none}
-.pset .why{color:var(--oc-muted);font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.settings{order:99;display:flex;flex-direction:column;gap:2px;margin-top:2px}
+.set{display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 10px;padding-top:7px;border-top:1px solid var(--oc-border)}
+.set .lbl{font-size:11.5px;font-weight:600;color:var(--oc-fg);white-space:normal}
+.set .why{grid-column:1/-1;font-size:10.5px;color:var(--oc-muted);white-space:normal;min-width:0;overflow-wrap:anywhere}
+.set.dis .lbl{color:var(--oc-muted)}
+.save{font-size:10px;color:var(--oc-muted);padding-top:7px}
+.consequences{display:flex;flex-direction:column;gap:2px}
+.set-btn{position:relative}
+.btn.on{border-color:color-mix(in srgb,var(--oc-primary) 55%,var(--oc-border));color:var(--oc-primary);background:color-mix(in srgb,var(--oc-primary) 12%,transparent)}
+.pip{position:absolute;top:-3px;right:-3px;width:7px;height:7px;border-radius:50%;background:var(--oc-warning);border:1.5px solid var(--oc-elevated)}
 .mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0/.45)}
 .dlg{width:100%;max-width:440px;max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:14px;border:1px solid var(--oc-border);border-radius:10px;background:var(--oc-elevated)}
 .dlg h3{margin:0;font-size:14px;font-weight:600}
@@ -253,6 +260,8 @@ let lastCheck = 0;
 let autoUpdateOn = true;
 /** Storage is read once per panel session; a repeated ready must not re-read it. */
 let autoUpdateLoaded = false;
+/** The two rarely touched switches live behind the card's gear; open state only. */
+let settingsOpen = false;
 /** The version the cached release check describes; an upgrade invalidates it. */
 let checkedVersion: string | null = null;
 let checking = false;
@@ -360,7 +369,7 @@ const hydrateFailures = (view: TaskBuckets): void => {
 
 /** A dialog or a hidden tab owns the screen: no poll, no repaint underneath it. */
 const screenOwned = (): boolean => (
-  document.visibilityState === 'hidden' || handoff !== null || retryTarget !== null || reloginConfirm || wizardOpen
+  document.visibilityState === 'hidden' || settingsOpen || handoff !== null || retryTarget !== null || reloginConfirm || wizardOpen
 );
 
 const loadTasks = async (): Promise<void> => {
@@ -597,12 +606,14 @@ const startJobPolling = (jobId: string): void => {
   void poll();
 };
 
-const runAction = async (path: string, okText: string, failText: string): Promise<void> => {
+const runAction = async (path: string, okText: string, failText: string): Promise<boolean> => {
   acting = true;
   render();
+  let ok = false;
   try {
     const payload = await requestJson('POST', path);
     if (payload.ok === true) {
+      ok = true;
       toast(okText, 'success');
     } else {
       const code = jsonText(payload.code);
@@ -618,6 +629,7 @@ const runAction = async (path: string, okText: string, failText: string): Promis
     acting = false;
     await refresh();
   }
+  return ok;
 };
 
 type JobStart = { path: '/install' | '/reinstall' | '/update' | '/setup'; kind: 'install' | 'update' | 'setup' };
@@ -652,6 +664,7 @@ const openLogs = (): void => {
 
 const stopButton = (busy: boolean): HTMLButtonElement => {
   const stop = button(confirmingStop ? t('action.stopConfirm') : t('action.stop'), confirmingStop ? 'confirm' : 'danger', () => {
+    collapseSettings(false);
     if (!confirmingStop) {
       confirmingStop = true;
       clearTimeout(confirmTimer);
@@ -688,32 +701,15 @@ const versionAction = (view: StatusView): HTMLButtonElement => {
   if (update?.errorCode) action.title = errorCopy(update.errorCode);
   action.disabled = acting || checking || job?.state === 'running'
     || (updating && view.binary?.managedBy !== 'download');
-  action.addEventListener('click', () => { void (updating ? startJob({ path: '/update', kind: 'update' }) : checkUpdate()); });
+  action.addEventListener('click', afterSettings(() => { void (updating ? startJob({ path: '/update', kind: 'update' }) : checkUpdate()); }));
   return action;
 };
 
-/** The login switch owns row 2's right edge; the version check belongs to the sentence. */
-const controls = (view: StatusView): HTMLElement => {
-  const acts = el('div', 'acts right');
-  acts.append(el('span', 'lbl', t('action.autostart')));
-  const state = view.autostart.state;
-  const cliOld = state === 'unsupported' && view.autostart.detail === 'cli-too-old';
-  if (state === 'enabled' || state === 'disabled') {
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.className = 'sw';
-    box.checked = state === 'enabled';
-    box.disabled = acting || job?.state === 'running' || !view.binary;
-    box.setAttribute('aria-label', t('action.autostart'));
-    box.addEventListener('change', () => {
-      const path = box.checked ? '/autostart/enable' : '/autostart/disable';
-      void runAction(path, box.checked ? t('cfg.toastOn') : t('cfg.toastOff'), t('cfg.toastFailed'));
-    });
-    acts.append(box);
-  } else {
-    acts.append(el('span', 'hint', cliOld ? t('cfg.cliUnsupportedShort') : state === 'unsupported' ? t('cfg.unsupportedShort') : t('cfg.unknownShort')));
-  }
-  return acts;
+/** Why the login switch cannot be flipped; the same words go on the card. */
+const autostartReason = (view: StatusView): string => {
+  const { state, detail } = view.autostart;
+  if (state === 'unsupported' && detail === 'cli-too-old') return t('cfg.cliUnsupportedShort');
+  return state === 'unsupported' ? t('cfg.unsupportedShort') : t('cfg.unknownShort');
 };
 
 /** Row 2: when it started, which version, whether that is the latest, and the check. */
@@ -741,48 +737,153 @@ const factsRow = (view: StatusView, kind: PanelKind): HTMLElement => {
   if (view.binary) {
     row.title = t('card.using', { path: view.binary.path, managedBy: view.binary.managedBy ?? 'unknown' });
   }
-  row.append(controls(view));
   return row;
 };
 
-/** The rule travels with the switch, so the copy says when it applies. */
-const autoUpdateNote = (view: StatusView): string => {
-  if (!view.binary || view.binary.managedBy !== 'download') return t('autoUpdate.unsupported');
-  if (!autoUpdateOn) return t('autoUpdate.off');
-  // No answer yet, or the check failed: the rule is the honest copy. Claiming
-  // "already latest" without a successful check would be a lie.
-  if (!update || update.errorCode) return t('autoUpdate.rule');
-  if (updateAvailable()) {
-    const version = versionLabel(update?.latest ?? '');
-    return view.running.tasks > 0
-      ? t('autoUpdate.waiting', { n: view.running.tasks, version })
-      : t('autoUpdate.idle', { version });
-  }
-  return t('autoUpdate.latest');
+const SETTINGS_ID = 'xg-cli-settings';
+
+/** Decoration only: the consequence row above the actions carries the meaning. */
+const settingsPip = (): HTMLElement => {
+  const pip = el('span', 'pip');
+  pip.setAttribute('aria-hidden', 'true');
+  return pip;
 };
 
-/** Row 3: the auto-update switch. It only writes local settings, no service call. */
-const autoUpdateRow = (view: StatusView): HTMLElement => {
-  const row = el('div', 'pset');
+/**
+ * What the card owes the reader when a switch is not doing its job. Empty when
+ * both are fine, when the CLI is missing, or when the status itself failed: an
+ * unreadable status is not a settings problem and must not pretend to be one.
+ */
+const consequenceLines = (view: StatusView, kind: PanelKind): string[] => {
+  if (!view.ok || kind === 'not-installed' || !view.binary) return [];
+  const lines: string[] = [];
+  if (view.binary.managedBy === 'download' && !autoUpdateOn) lines.push(t('consequence.autoUpdateOff'));
+  const state = view.autostart.state;
+  if (state === 'disabled') lines.push(t('consequence.autostartOff'));
+  else if (state !== 'enabled') {
+    lines.push(t('consequence.autostartUnavailable', { reason: autostartReason(view) }));
+  }
+  return lines;
+};
+
+const consequenceNode = (view: StatusView, kind: PanelKind): HTMLElement | null => {
+  const lines = consequenceLines(view, kind);
+  if (lines.length === 0) return null;
+  const box = el('div', 'consequences');
+  box.setAttribute('data-role', 'consequences');
+  for (const line of lines) box.append(el('div', 'warn', line));
+  return box;
+};
+
+/**
+ * While the region is open the panel never repaints, so the three pieces of
+ * feedback a switch change needs are updated where they already sit.
+ */
+const syncConsequences = (): void => {
+  if (!status) return;
+  const kind = kindOf(status);
+  const card = root.querySelector<HTMLElement>('.svc');
+  if (!card) return;
+  card.querySelector('[data-role="consequences"]')?.remove();
+  const node = consequenceNode(status, kind);
+  if (node) card.append(node);
+  const gear = card.querySelector<HTMLButtonElement>('[data-focus="settings"]');
+  if (!gear) return;
+  const pip = gear.querySelector('.pip');
+  if (node && !pip) gear.append(settingsPip());
+  else if (!node && pip) pip.remove();
+};
+
+const collapseSettings = (refresh: boolean): void => {
+  if (!settingsOpen) return;
+  settingsOpen = false;
+  render();
+  root.querySelector<HTMLElement>('[data-focus="settings"]')?.focus();
+  // Polling paused while the region was open; pick up whatever moved meanwhile.
+  if (refresh) refreshWithTasks();
+};
+
+/** Any real action leaves the region first: its result cannot paint while open. */
+const afterSettings = (run: () => void): (() => void) => () => {
+  collapseSettings(false);
+  run();
+};
+
+const settingsButton = (view: StatusView, kind: PanelKind): HTMLButtonElement => {
+  const node = button(t('action.settings'), `set-btn${settingsOpen ? ' on' : ''}`, () => {
+    if (settingsOpen) collapseSettings(true);
+    else {
+      settingsOpen = true;
+      render();
+    }
+  });
+  node.setAttribute('aria-expanded', String(settingsOpen));
+  node.setAttribute('aria-controls', SETTINGS_ID);
+  node.dataset.focus = 'settings';
+  if (consequenceLines(view, kind).length > 0) node.append(settingsPip());
+  return node;
+};
+
+/** The rarely touched switches, shown in place at the bottom of the card. */
+const settingsRegion = (view: StatusView): HTMLElement => {
+  const region = el('div', 'settings');
+  region.id = SETTINGS_ID;
+  region.setAttribute('role', 'group');
+  region.setAttribute('aria-label', t('settings.region'));
+
   const supported = view.binary !== null && view.binary.managedBy === 'download';
-  const box = document.createElement('input');
-  box.type = 'checkbox';
-  box.className = 'sw';
-  box.checked = autoUpdateOn;
-  box.disabled = !supported || acting || job?.state === 'running';
-  box.setAttribute('aria-label', t('autoUpdate.label'));
-  box.addEventListener('change', () => {
-    autoUpdateOn = box.checked;
-    render();
+  const autoRow = el('div', supported ? 'set' : 'set dis');
+  const autoBox = document.createElement('input');
+  autoBox.type = 'checkbox';
+  autoBox.className = 'sw';
+  autoBox.checked = autoUpdateOn;
+  autoBox.disabled = !supported || acting || job?.state === 'running';
+  autoBox.setAttribute('aria-label', t('autoUpdate.label'));
+  autoBox.addEventListener('change', () => {
+    autoUpdateOn = autoBox.checked;
+    syncConsequences();
     void writeAutoUpdate(host.storage, autoUpdateOn).catch(() => {
       // A switch that could not be persisted must not claim it was.
       autoUpdateOn = !autoUpdateOn;
-      render();
+      autoBox.checked = autoUpdateOn;
+      syncConsequences();
       toast(t('autoUpdate.toastFailed'), 'error');
     });
   });
-  row.append(el('span', 'lbl', t('autoUpdate.label')), box, el('span', 'why', autoUpdateNote(view)));
-  return row;
+  autoRow.append(
+    el('span', 'lbl', t('autoUpdate.label')),
+    autoBox,
+    el('span', 'why', supported ? t('autoUpdate.why') : t('autoUpdate.unsupported')),
+  );
+
+  const state = view.autostart.state;
+  const usable = state === 'enabled' || state === 'disabled';
+  const loginRow = el('div', usable ? 'set' : 'set dis');
+  const loginBox = document.createElement('input');
+  loginBox.type = 'checkbox';
+  loginBox.className = 'sw';
+  loginBox.checked = state === 'enabled';
+  loginBox.disabled = !usable || acting || job?.state === 'running';
+  loginBox.setAttribute('aria-label', t('action.autostart'));
+  loginBox.addEventListener('change', () => {
+    const next = loginBox.checked;
+    const path = next ? '/autostart/enable' : '/autostart/disable';
+    void runAction(path, next ? t('cfg.toastOn') : t('cfg.toastOff'), t('cfg.toastFailed'))
+      .then((ok) => {
+        // Nothing repaints while the region is open, so roll back here rather
+        // than waiting for a render that will not happen.
+        if (!ok) loginBox.checked = !next;
+        syncConsequences();
+      });
+  });
+  loginRow.append(
+    el('span', 'lbl', t('action.autostart')),
+    loginBox,
+    el('span', 'why', usable ? t('autostart.why') : autostartReason(view)),
+  );
+
+  region.append(autoRow, loginRow, el('div', 'save', t('settings.savedHint')));
+  return region;
 };
 
 const jobProgress = (): HTMLElement => {
@@ -866,31 +967,32 @@ const cardActions = (view: StatusView, kind: PanelKind, busy: boolean): HTMLElem
     return acts;
   }
   if (kind === 'running') {
-    const restart = button(t('action.restart'), '', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
+    const restart = button(t('action.restart'), '', afterSettings(() => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); }));
     restart.disabled = busy;
     acts.append(restart, stopButton(busy));
   } else if (kind === 'stopped') {
-    const start = button(t('action.start'), 'pri', () => { void runAction('/daemon/start', t('toast.startRequested'), t('toast.startFailed')); });
+    const start = button(t('action.start'), 'pri', afterSettings(() => { void runAction('/daemon/start', t('toast.startRequested'), t('toast.startFailed')); }));
     start.disabled = busy;
     // Re-running setup is the supported repair for a stale login or config.
-    const relogin = button(t('card.relogin'), 'link', () => { reloginConfirm = true; render(); });
+    const relogin = button(t('card.relogin'), 'link', afterSettings(() => { reloginConfirm = true; render(); }));
     relogin.disabled = busy;
     acts.append(start, relogin);
   } else if (kind === 'unresponsive') {
-    const restart = button(t('action.restart'), 'pri', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
+    const restart = button(t('action.restart'), 'pri', afterSettings(() => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); }));
     restart.disabled = busy;
     acts.append(restart);
   } else {
     // Reading the status can fail transiently (retry) or because the daemon is
     // unhealthy (restart); the panel cannot tell which, so it offers both.
-    const retry = button(t('action.retry'), 'pri', () => { void refresh(); });
+    const retry = button(t('action.retry'), 'pri', afterSettings(() => { void refresh(); }));
     retry.disabled = busy;
-    const restart = button(t('action.restart'), '', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
+    const restart = button(t('action.restart'), '', afterSettings(() => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); }));
     restart.disabled = busy;
     acts.append(retry, restart);
   }
-  const logs = button(t('action.logs'), '', openLogs);
+  const logs = button(t('action.logs'), '', afterSettings(openLogs));
   acts.append(logs);
+  if (view.binary) acts.append(settingsButton(view, kind));
   return acts;
 };
 
@@ -905,10 +1007,14 @@ const serviceCard = (view: StatusView): HTMLElement => {
   top.append(el('span', 'state', t(jobRunning ? (kind === 'not-installed' ? 'kind.installing' : 'kind.updating') : KINDS[kind].key)));
   if (!jobRunning) top.append(cardActions(view, kind, acting));
   card.append(top);
+  // DOM order keeps Tab moving from 设置 straight into the region; the `order`
+  // rule in CSS still paints it at the bottom of the card.
+  if (!jobRunning && settingsOpen && view.binary && kind !== 'not-installed') {
+    card.append(settingsRegion(view));
+  }
 
   if (view.binary && !jobRunning) {
     card.append(el('div', 'divider'), factsRow(view, kind));
-    card.append(autoUpdateRow(view));
   }
 
   if (jobRunning) {
@@ -928,6 +1034,9 @@ const serviceCard = (view: StatusView): HTMLElement => {
     const note = noteRow(view, kind);
     if (note) card.append(note);
   }
+  // Its own line, also while a job runs: noteRow() is not reached in that branch.
+  const consequence = consequenceNode(view, kind);
+  if (consequence) card.append(consequence);
   return card;
 };
 
@@ -2162,7 +2271,14 @@ const render = (): void => {
     renderWizard();
     return;
   }
+  // While the region is open nothing repaints: polling is paused, but
+  // refresh()'s finally, runAction(), the check and the stop timer all call
+  // this directly. Switches update the three pieces of feedback in place.
+  if (settingsOpen && root.querySelector('.settings')) return;
   // The whole tree is rebuilt on every poll; keep the reader where they were.
+  const focused = document.activeElement instanceof HTMLElement
+    ? document.activeElement.dataset.focus ?? null
+    : null;
   const scrolled = root.querySelector<HTMLElement>('.panel')?.scrollTop ?? 0;
   root.replaceChildren();
   const panel = el('div', 'panel');
@@ -2183,6 +2299,7 @@ const render = (): void => {
   if (handoff) panel.append(handoffDialog(handoff));
   if (retryTarget) panel.append(retryDirectoryDialog(retryTarget));
   if (reloginConfirm) panel.append(reloginConfirmDialog());
+  if (focused) root.querySelector<HTMLElement>(`[data-focus="${focused}"]`)?.focus();
 };
 
 let readySeen = false;
@@ -2242,6 +2359,7 @@ document.addEventListener('keydown', (event) => {
   if (reloginConfirm) { closeRelogin(); return; }
   if (handoff) { closeHandoff(); return; }
   if (retryTarget) closeRetry();
+  if (settingsOpen) collapseSettings(true);
 });
 
 document.addEventListener('click', (event) => {

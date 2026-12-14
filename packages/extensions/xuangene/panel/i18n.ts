@@ -75,9 +75,31 @@ const messages = {
   'action.retry': { 'zh-CN': '重试', en: 'Retry' },
   'action.update': { 'zh-CN': '更新到 {version}', en: 'Update to {version}' },
   'action.autostart': { 'zh-CN': '开机自启', en: 'Start at login' },
+  'action.settings': { 'zh-CN': '设置', en: 'Settings' },
 
   'card.name': { 'zh-CN': '璇玑 CLI', en: 'Xuangene CLI' },
   'card.started': { 'zh-CN': '{time} 启动', en: 'Started {time}' },
+  'consequence.autoUpdateOff': {
+    'zh-CN': '自动更新已关闭，新版本不会自动安装',
+    en: 'Auto-update is off; new versions will not install themselves',
+  },
+  'consequence.autostartOff': {
+    'zh-CN': '开机自启已关闭，重启电脑后不会自动接收任务',
+    en: 'Start at login is off; tasks will not arrive after a reboot',
+  },
+  'consequence.autostartUnavailable': {
+    'zh-CN': '开机自启不可用：{reason}',
+    en: 'Start at login unavailable: {reason}',
+  },
+  'settings.region': { 'zh-CN': '自动更新与开机自启', en: 'Auto-update and start at login' },
+  'settings.savedHint': {
+    'zh-CN': '改动立即生效并自动保存',
+    en: 'Changes apply and save immediately',
+  },
+  'autostart.why': {
+    'zh-CN': '登录系统后自动启动璇玑 CLI，重启电脑后也能继续接收任务',
+    en: 'Starts the Xuangene CLI when you log in, so tasks keep arriving after a reboot',
+  },
   'card.probing': { 'zh-CN': '正在检查发布渠道…', en: 'Checking the release channel…' },
   'card.installPromise': {
     'zh-CN': '自动完成下载、登录和守护进程启动',
@@ -153,7 +175,7 @@ const messages = {
     en: 'Installed, but the install record was not written. Reinstall to repair it.',
   },
 
-  'cfg.cliUnsupportedShort': { 'zh-CN': '当前 CLI 不支持', en: 'Unsupported by this CLI' },
+  'cfg.cliUnsupportedShort': { 'zh-CN': '当前 CLI 版本不支持', en: 'This CLI version is not supported' },
   'cfg.unsupportedShort': { 'zh-CN': '本机不支持', en: 'Not supported here' },
   'cfg.unknownShort': { 'zh-CN': '无法读取', en: 'Unknown' },
   'cfg.toastOn': { 'zh-CN': '已开启开机自启', en: 'Start at login enabled' },
@@ -161,13 +183,9 @@ const messages = {
   'cfg.toastFailed': { 'zh-CN': '设置开机自启失败', en: 'Could not change the login setting' },
 
   'autoUpdate.label': { 'zh-CN': '自动更新', en: 'Auto-update' },
-  'autoUpdate.off': { 'zh-CN': '已关闭 · 手动更新', en: 'Off · update manually' },
-  'autoUpdate.latest': { 'zh-CN': '只在没有任务运行时升级 · 已是最新', en: 'Only while idle · already latest' },
-  'autoUpdate.rule': { 'zh-CN': '只在没有任务运行时升级', en: 'Only while no task is running' },
-  'autoUpdate.idle': { 'zh-CN': '空闲时自动升级到 {version}', en: 'Updates to {version} when idle' },
-  'autoUpdate.waiting': {
-    'zh-CN': '有 {n} 个任务运行中 · 结束后自动升级到 {version}',
-    en: '{n} task(s) running · updates to {version} after they finish',
+  'autoUpdate.why': {
+    'zh-CN': '只在没有任务运行时升级到新版本，不会打断正在进行的任务',
+    en: 'Updates to a new version only while no task is running, so work is never interrupted',
   },
   'autoUpdate.unsupported': { 'zh-CN': '仅支持本扩展下载安装的 CLI', en: 'Only for CLIs installed by this extension' },
   'autoUpdate.toastFailed': { 'zh-CN': '设置自动更新失败', en: 'Could not change the auto-update setting' },
