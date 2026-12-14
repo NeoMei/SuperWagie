@@ -333,6 +333,13 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     openXuangenePanel(task.directory);
   }, [actions, view.mobileVariant]);
 
+  // The badge is the only sidebar way into the workbench once an arrival card
+  // is gone. With no project open there is nowhere to put it, so say so.
+  const openXuangeneWorkbench = React.useCallback((): void => {
+    if (openXuangenePanel(null)) return;
+    toast.error(t('sessions.sidebar.xuangene.workbenchNeedsProject'));
+  }, [t]);
+
   const renderRow = React.useCallback((row: SessionSidebarRow): React.ReactNode => {
     if (row.kind === 'category-header') {
       return <WorkCategoryHeader
@@ -358,6 +365,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         pending={row.pending}
         collapsed={row.collapsed}
         onToggle={() => actions.toggleXuangene(row.key)}
+        onOpenWorkbench={openXuangeneWorkbench}
       />;
     }
     if (row.kind === 'xuangene-folder') {
@@ -633,7 +641,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
       {t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;
-  }, [actions, confirmXuangeneDelete, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
+  }, [actions, confirmXuangeneDelete, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, openXuangeneWorkbench, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
 
   const structuralIds = React.useMemo(() => model.rowModel.rows.flatMap((row) => {
     if (row.kind === 'project-header') return activeDrag?.kind === 'group' ? [] : [row.section.project.id];

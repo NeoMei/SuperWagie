@@ -185,23 +185,81 @@ describe('XuangeneRows', () => {
   };
 
   test('the header shows the pending badge only while tasks are waiting', async () => {
-    await render(<XuangeneHeaderRow pending={2} collapsed={false} onToggle={() => {}} />);
+    await render(<XuangeneHeaderRow pending={2} collapsed={false} onToggle={() => {}} onOpenWorkbench={() => {}} />);
     const badge = host.querySelector<HTMLElement>('[data-xuangene-pending]');
     expect(badge?.textContent).toBe('2');
-    expect(badge?.getAttribute('role')).toBe('img');
-    expect(badge?.getAttribute('aria-label')).toBe('2 tasks waiting to be picked up');
+    expect(badge?.tagName).toBe('BUTTON');
+    expect(badge?.getAttribute('aria-label')).toBe('2 tasks waiting to be picked up · Open the workbench');
 
-    await render(<XuangeneHeaderRow pending={0} collapsed={false} onToggle={() => {}} />);
+    await render(<XuangeneHeaderRow pending={0} collapsed={false} onToggle={() => {}} onOpenWorkbench={() => {}} />);
     expect(host.querySelector('[data-xuangene-pending]')).toBe(null);
 
     // Folding the section away must not hide the only reminder.
-    await render(<XuangeneHeaderRow pending={2} collapsed onToggle={() => {}} />);
+    await render(<XuangeneHeaderRow pending={2} collapsed onToggle={() => {}} onOpenWorkbench={() => {}} />);
     expect(host.querySelector<HTMLElement>('[data-xuangene-pending]')?.textContent).toBe('2');
   });
 
   test('the pending badge stops at 99+', async () => {
-    await render(<XuangeneHeaderRow pending={120} collapsed={false} onToggle={() => {}} />);
+    await render(<XuangeneHeaderRow pending={120} collapsed={false} onToggle={() => {}} onOpenWorkbench={() => {}} />);
     expect(host.querySelector<HTMLElement>('[data-xuangene-pending]')?.textContent).toBe('99+');
+  });
+
+  test('the badge opens the workbench and leaves the section alone', async () => {
+    let toggles = 0;
+    let opened = 0;
+    await render(<XuangeneHeaderRow
+      pending={2}
+      collapsed={false}
+      onToggle={() => { toggles += 1; }}
+      onOpenWorkbench={() => { opened += 1; }}
+    />);
+    const badge = host.querySelector<HTMLElement>('[data-xuangene-pending]');
+    const label = '2 tasks waiting to be picked up · Open the workbench';
+    expect(badge?.getAttribute('title')).toBe(label);
+    await act(async () => badge!.click());
+    expect(opened).toBe(1);
+    expect(toggles).toBe(0);
+  });
+
+  test('the badge opens the workbench while the section is collapsed', async () => {
+    let opened = 0;
+    await render(<XuangeneHeaderRow
+      pending={2}
+      collapsed
+      onToggle={() => {}}
+      onOpenWorkbench={() => { opened += 1; }}
+    />);
+    const badge = host.querySelector<HTMLElement>('[data-xuangene-pending]');
+    expect(badge).not.toBe(null);
+    expect(badge?.getAttribute('aria-expanded')).toBe(null);
+    await act(async () => badge!.click());
+    expect(opened).toBe(1);
+  });
+
+  test('clicking the title still only toggles', async () => {
+    let toggles = 0;
+    let opened = 0;
+    await render(<XuangeneHeaderRow
+      pending={2}
+      collapsed={false}
+      onToggle={() => { toggles += 1; }}
+      onOpenWorkbench={() => { opened += 1; }}
+    />);
+    const toggle = host.querySelector<HTMLElement>('button[aria-expanded]');
+    await act(async () => toggle!.click());
+    expect(toggles).toBe(1);
+    expect(opened).toBe(0);
+  });
+
+  test('the badge grows its click target without growing the number', async () => {
+    await render(<XuangeneHeaderRow pending={2} collapsed={false} onToggle={() => {}} onOpenWorkbench={() => {}} />);
+    const badge = host.querySelector<HTMLElement>('[data-xuangene-pending]');
+    expect(badge?.className).toContain('h-6');
+    expect(badge?.className).toContain('before:-inset-x-3');
+    expect(badge?.className).toContain('cursor-pointer');
+    expect(badge?.className).toContain('focus-visible:ring-2');
+    // The number itself keeps its 14px pill.
+    expect(badge?.firstElementChild?.className).toContain('h-3.5');
   });
 
   test('a running session row shows the activity indicator and the live duration', async () => {

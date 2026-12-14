@@ -20,29 +20,41 @@ import {
 import { XuangeneMark } from './XuangeneMark';
 
 /** A worktree header without a folder: the section opens like the zones do. */
-export const XuangeneHeaderRow: React.FC<{ pending: number; collapsed: boolean; onToggle: () => void }> = ({
-  pending, collapsed, onToggle,
-}) => {
+export const XuangeneHeaderRow: React.FC<{
+  pending: number;
+  collapsed: boolean;
+  onToggle: () => void;
+  /** Opens the workbench; the badge is the only way to it from the sidebar. */
+  onOpenWorkbench: () => void;
+}> = ({ pending, collapsed, onToggle, onOpenWorkbench }) => {
   const { t } = useI18n();
   const label = t('sessions.sidebar.xuangene.pendingBadge', { count: pending });
-  return <div className="relative group/xuangene -ms-2.5 -me-2">
+  return <div className="relative group/xuangene -ms-2.5 -me-2 flex items-center">
     <button
       type="button"
       onClick={onToggle}
       aria-expanded={!collapsed}
-      className="flex w-full items-center gap-1.5 rounded-md py-1 pe-3.5 ps-4 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+      className="flex items-center gap-1.5 rounded-md py-1 ps-4 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 after:absolute after:inset-x-0 after:inset-y-0 after:content-['']"
     >
       <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <XuangeneMark className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
       <span className="typography-ui-header font-semibold text-foreground">{t('sessions.sidebar.xuangene.title')}</span>
-      {pending > 0 ? <span
-        data-xuangene-pending=""
-        role="img"
-        aria-label={label}
-        title={label}
-        className="ms-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--oc-brand-signal)] px-0.5 text-center typography-micro leading-none text-white"
-      >{pending > 99 ? '99+' : pending}</span> : null}
     </button>
+    {/* Its own button: a button cannot hold another, and opening the workbench
+        must not also fold the section. The 24px box keeps the number 14px tall
+        while the whole look stays 24px high; the wider pseudo element makes it
+        easier to hit sideways. */}
+    {pending > 0 ? <button
+      type="button"
+      data-xuangene-pending=""
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpenWorkbench();
+      }}
+      className="group/badge relative ms-3 inline-flex h-6 min-w-3.5 cursor-pointer items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 before:absolute before:inset-y-0 before:-inset-x-3 before:content-['']"
+    ><span className="inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--oc-brand-signal)] px-0.5 text-center typography-micro leading-none text-white transition-transform group-hover/badge:scale-110">{pending > 99 ? '99+' : pending}</span></button> : null}
   </div>;
 };
 

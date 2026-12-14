@@ -88,7 +88,7 @@ describe('XuangeneHeaderRow mark', () => {
   test('renders the brand mark with the shared path and no accessibility name', async () => {
     await act(async () => root.render(
       <I18nProvider>
-        <XuangeneHeaderRow pending={0} collapsed={false} onToggle={() => {}} />
+        <XuangeneHeaderRow pending={0} collapsed={false} onToggle={() => {}} onOpenWorkbench={() => {}} />
       </I18nProvider>,
     ));
 

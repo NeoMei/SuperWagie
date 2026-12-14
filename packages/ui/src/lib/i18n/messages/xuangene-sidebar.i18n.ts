@@ -8,7 +8,8 @@ export const xuangeneSidebarI18n = {
   en: {
     'sessions.sidebar.xuangene.title': 'Xuangene',
     'sessions.sidebar.xuangene.claiming': 'Picking up',
-    'sessions.sidebar.xuangene.pendingBadge': '{count} tasks waiting to be picked up',
+    'sessions.sidebar.xuangene.pendingBadge': '{count} tasks waiting to be picked up · Open the workbench',
+    'sessions.sidebar.xuangene.workbenchNeedsProject': 'Open a project first to pick up Xuangene tasks',
     'sessions.sidebar.xuangene.manyProjects': '{count} projects',
     'sessions.sidebar.xuangene.stoppedAt': 'Stopped · {time}',
     'sessions.sidebar.xuangene.stoppedStatus': 'Stopped',
@@ -72,7 +73,8 @@ export const xuangeneSidebarI18n = {
   'zh-CN': {
     'sessions.sidebar.xuangene.title': '璇玑',
     'sessions.sidebar.xuangene.claiming': '正在接手',
-    'sessions.sidebar.xuangene.pendingBadge': '{count} 个任务等待接手',
+    'sessions.sidebar.xuangene.pendingBadge': '{count} 个任务等待接手 · 点击打开工作台',
+    'sessions.sidebar.xuangene.workbenchNeedsProject': '请先打开一个项目，再处理璇玑任务',
     'sessions.sidebar.xuangene.manyProjects': '{count} 个项目',
     'sessions.sidebar.xuangene.stoppedAt': '已停止 · {time}',
     'sessions.sidebar.xuangene.stoppedStatus': '已停止',
