@@ -41,6 +41,7 @@ const task = (taskId: string, overrides: Partial<XgSidebarTask> = {}): XgSidebar
   projectId: null,
   projectTitle: null,
   runUrl: null,
+  bucket: 'pending',
   ...overrides,
 });
 
@@ -49,6 +50,8 @@ let subscribeCount = 0;
 let queue: XgSidebarTask[] = [];
 let notices: { taskId: string; attempt: number; kind: 'resumed' | 'restarted' }[] = [];
 let pendingNow: string[] = [];
+// A failed read: a message section while the feed keeps its last good pending.
+let readFailed = false;
 
 mock.module('@/lib/guests/xuangene/taskFeed', () => ({
   subscribeXuangeneTasks: (listener: () => void) => {
@@ -69,15 +72,17 @@ mock.module('@/lib/guests/xuangene/taskFeed', () => ({
     return taken;
   },
   getXuangeneTasks: () => ({
-    section: {
-      kind: 'groups' as const,
-      total: pendingNow.length,
-      groups: [{
-        id: 'pending' as const,
-        count: pendingNow.length,
-        projects: [{ projectId: null, projectTitle: null, tasks: pendingNow.map((id) => task(id)), directories: [] }],
-      }],
-    },
+    section: readFailed
+      ? { kind: 'message' as const, total: 0, messageId: 'unreachable' as const }
+      : {
+        kind: 'groups' as const,
+        total: pendingNow.length,
+        groups: [{
+          id: 'pending' as const,
+          count: pendingNow.length,
+          projects: [{ projectId: null, projectTitle: null, tasks: pendingNow.map((id) => task(id)), directories: [] }],
+        }],
+      },
     pending: pendingNow.length,
     revision: pendingNow.length,
   }),
@@ -87,6 +92,7 @@ const panelCalls: (string | null)[] = [];
 mock.module('@/lib/guests/xuangene/openPanel', () => ({
   openXuangenePanel: (directory: string | null) => {
     panelCalls.push(directory);
+    return '/fallback/panel';
   },
 }));
 
@@ -145,6 +151,8 @@ const { useGuestsStore } = await import('@/lib/guests/store');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useXuangeneArrivals, resetXuangeneArrivalHintForTests } = await import('./useXuangeneArrivals');
+const { takeOpenTaskIntent } = await import('@/lib/guests/xuangene/openTaskIntent');
+const { useGuestBadgeStore } = await import('@/lib/guests/badge-store');
 
 const guest = (enabled = true): InstalledGuest => {
   const installed: InstalledGuest = {
@@ -204,6 +212,8 @@ describe('useXuangeneArrivals', () => {
     queue = [];
     pendingNow = [];
     notices = [];
+    readFailed = false;
+    useGuestBadgeStore.getState().clearBadge(XUANGENE_GUEST_ID);
     toasts.length = 0;
     messages.length = 0;
     dismissed.length = 0;
@@ -356,7 +366,65 @@ describe('useXuangeneArrivals', () => {
       .find((button) => button.textContent?.includes('Pick up'))!;
     await act(async () => pickUp.click());
     expect(panelCalls).toEqual(['/repo/project']);
+    // The panel has to know which task to open and which workspace it came
+    // from; the sidebar no longer offers a "pick up" button of its own.
+    expect(takeOpenTaskIntent()).toEqual({ taskId: 'b', directory: '/repo/project', workspaceId: null });
     expect(dismissed).toEqual([toasts[0]!.id, toasts[1]!.id]);
+  });
+
+  test('picking up a task without a directory hands off the panel directory and its workspace', async () => {
+    await mount();
+    // A waiting task has no directory; the panel's own directory stands in.
+    await emit([task('c', { directory: null, workspaceId: 'ws-2' })]);
+    await renderCard(toasts[0]!);
+    const pickUp = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Pick up'))!;
+    await act(async () => pickUp.click());
+    expect(panelCalls).toEqual([null]);
+    expect(takeOpenTaskIntent()).toEqual({ taskId: 'c', directory: '/fallback/panel', workspaceId: 'ws-2' });
+  });
+
+  test('the workbench rail icon carries the number of waiting tasks', async () => {
+    await mount();
+    const badge = (): number | undefined => useGuestBadgeStore.getState().countByGuest[XUANGENE_GUEST_ID];
+
+    pendingNow = ['a', 'b'];
+    await act(async () => { feedListener?.(); });
+    expect(badge()).toBe(2);
+
+    pendingNow = [];
+    await act(async () => { feedListener?.(); });
+    expect(badge()).toBeUndefined();
+
+    // A failed read reports no list; the feed keeps its last good count, so the
+    // rail must keep showing it instead of going quiet.
+    pendingNow = ['c'];
+    await act(async () => { feedListener?.(); });
+    expect(badge()).toBe(1);
+    readFailed = true;
+    await act(async () => { feedListener?.(); });
+    expect(badge()).toBe(1);
+  });
+
+  test('mounting with waiting tasks shows them without waiting for a feed tick', async () => {
+    pendingNow = ['a', 'b'];
+    await mount();
+    expect(useGuestBadgeStore.getState().countByGuest[XUANGENE_GUEST_ID]).toBe(2);
+  });
+
+  test('a cleared badge comes back while tasks still wait', async () => {
+    pendingNow = ['a', 'b'];
+    await mount();
+    // Opening the workbench clears the count; closing it before the pending list
+    // changes must not leave the rail blank.
+    await act(async () => { useGuestBadgeStore.getState().clearBadge(XUANGENE_GUEST_ID); });
+    expect(useGuestBadgeStore.getState().countByGuest[XUANGENE_GUEST_ID]).toBe(2);
+  });
+
+  test('a cleared badge stays empty when nothing waits', async () => {
+    await mount();
+    await act(async () => { useGuestBadgeStore.getState().clearBadge(XUANGENE_GUEST_ID); });
+    expect(useGuestBadgeStore.getState().countByGuest[XUANGENE_GUEST_ID]).toBeUndefined();
   });
 
   test('a later round card offers View, not Pick up', async () => {

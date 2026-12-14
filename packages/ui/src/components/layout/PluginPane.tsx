@@ -71,6 +71,7 @@ import { canRequestNativeDirectoryAccess, isVSCodeRuntime, requestDirectoryAcces
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { providersWithVisibleModels } from '@/lib/models/visible-models';
 import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
+import { revealXuangeneSession } from '@/components/session/sidebar/xuangene/revealSession';
 // The ClawMessenger start card's "Start" calls openUrl with a workspace URL;
 // the host recognizes that URL and switches this panel slot to the webview.
 const CLAW_GUEST_ID = 'openchamber-builtin-clawmessenger';
@@ -755,7 +756,13 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (surface !== 'status' || !onStatusControlsRef.current) throw new HostRequestError('UNSUPPORTED', 'This frame has no status header.');
           statusControls.set(controls);
         },
-        openSession: (id) => { requireSessions(); openGuestSession(id); },
+        openSession: (id) => {
+          requireSessions();
+          // Synchronous: throwing is the only failure, so a return means the
+          // session is open and the sidebar may show it.
+          openGuestSession(id);
+          if (guestIdRef.current === XUANGENE_GUEST_ID) revealXuangeneSession(id);
+        },
         toast: (request) => {
           // Full pause: a disabled guest must not spam host toasts while the frame tears down.
           if (!guestEnabledRef.current) return;

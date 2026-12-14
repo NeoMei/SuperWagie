@@ -59,11 +59,13 @@ import { deriveTimelineActivityItems, matchZoneSessionsForSidebarQuery, pruneSes
 import { resolveSidebarSessionLocations } from '../recent/sessionLocation';
 import { buildSessionSidebarRowModel, timelineProjectContainerKey } from '../sessionSidebarRowModel';
 import { useXuangeneSidebarSection } from '../xuangene/useXuangeneSidebarSection';
-import { xuangeneDirectoryKey } from '../xuangene/xuangeneSidebarModel';
+import { getXuangeneReveal, subscribeXuangeneReveal, xuangeneRevealTarget } from '../xuangene/revealSession';
+import { XUANGENE_HEADER_KEY, xuangeneDefaultCollapsedFolders, xuangeneFolders } from '../xuangene/xuangeneSidebarModel';
 import { useSidebarGroupStatus } from './useSidebarGroupStatus';
 import { getSessionFolderOwnerKey, getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
 import { SessionRowOrderProvider } from '../sessions/sessionRowOrder';
 import { canRequestNativeDirectoryAccess } from '@/lib/desktop';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { useSidebarSpaces, type SpaceMark } from '@/lib/spaces/spaces-store';
 import { useUIStore } from '@/stores/useUIStore';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
@@ -951,21 +953,54 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       }
     }
   }, [collapsedFolderIds, projectView.collapsedGroups, sidebarRowModel.rows, toggleGroup, view.hasSessionSearchQuery]);
-  // More than five directories open at once would bury the projects below, so
-  // only the newest stays open. Seeded once: an expansion the user makes later
-  // survives every refresh.
+  // More than five folders open at once would bury the projects below, so the
+  // first in display order stays the only one open. Seeded once: an expansion
+  // the user makes later survives every refresh.
   React.useEffect(() => {
     if (xuangeneSeeded.current || xuangene?.kind !== 'groups') return;
     xuangeneSeeded.current = true;
-    const keys = xuangene.groups.flatMap((group) => {
-      const directories = group.projects.flatMap((project) => project.directories.map((directory) => ({ project, directory })));
-      return directories.length <= 5
-        ? []
-        : directories.slice(1).map(({ project, directory }) => xuangeneDirectoryKey(group.id, directory.directory, project.projectId));
-    });
-    if (keys.length === 0) return;
-    setCollapsedXuangene((current) => new Set([...current, ...keys]));
+    const keys = xuangeneDefaultCollapsedFolders(xuangeneFolders(xuangene));
+    if (keys.length > 0) setCollapsedXuangene((current) => new Set([...current, ...keys]));
   }, [setCollapsedXuangene, xuangene]);
+  // The workbench's "show this session here". Each request is handled once,
+  // whatever it could do: a sidebar that was closed or a phone layout must not
+  // replay an old ask when it opens later.
+  const revealRequest = React.useSyncExternalStore(subscribeXuangeneReveal, getXuangeneReveal, getXuangeneReveal);
+  const [xuangeneReveal, setXuangeneReveal] = React.useState<{ rowKey: string; token: number } | null>(null);
+  const [xuangeneHighlight, setXuangeneHighlight] = React.useState<{ taskId: string; token: number } | null>(null);
+  const handledReveal = React.useRef(0);
+  // The 按时间 view and a single project leave the Xuangene block out entirely;
+  // there is no row to bring into view there.
+  const showsXuangene = React.useMemo(
+    () => sidebarRowModel.rows.some((row) => row.kind === 'xuangene-header'),
+    [sidebarRowModel.rows],
+  );
+  React.useEffect(() => {
+    // One request is one pass: a new snapshot or a later open must not replay it.
+    if (!revealRequest || handledReveal.current === revealRequest.seq) return;
+    handledReveal.current = revealRequest.seq;
+    if (!useUIStore.getState().isSidebarOpen || isMobileSurfaceRuntime() || !showsXuangene) return;
+    const target = xuangeneRevealTarget(xuangene, revealRequest.sessionId);
+    // Not a Xuangene session any more, or deleted locally: only the session opens.
+    if (!target) return;
+    // Expanding and remembering the row are one handler, so they are one update;
+    // the list scrolls once the expanded rows reach it.
+    setCollapsedXuangene((current) => {
+      if (!current.has(XUANGENE_HEADER_KEY) && !current.has(target.folderKey)) return current;
+      const next = new Set(current);
+      next.delete(XUANGENE_HEADER_KEY);
+      next.delete(target.folderKey);
+      return next;
+    });
+    setXuangeneReveal({ rowKey: target.rowKey, token: revealRequest.seq });
+    setXuangeneHighlight({ taskId: target.taskId, token: revealRequest.seq });
+  }, [revealRequest, setCollapsedXuangene, showsXuangene, xuangene]);
+  // Two seconds, restarted by a second ask for the same row.
+  React.useEffect(() => {
+    if (xuangeneHighlight === null) return;
+    const timer = window.setTimeout(() => setXuangeneHighlight(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [xuangeneHighlight]);
   const scrollerModel = React.useMemo(() => ({
     rowModel: sidebarRowModel,
     sectionsForRender: orderedSectionsForRender,
@@ -985,8 +1020,12 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       setVisibleActivityCountByKey,
     },
     groupProps,
+    xuangeneReveal,
+    xuangeneHighlightTaskId: xuangeneHighlight?.taskId ?? null,
   }), [
     groupProps,
+    xuangeneReveal,
+    xuangeneHighlight,
     editingId,
     openSidebarMenuKey,
     projectSections,

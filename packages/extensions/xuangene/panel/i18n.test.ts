@@ -111,17 +111,35 @@ describe('setPanelLocale', () => {
     expect(t('handoff.directoryUsed', { path: 'P' })).toBe('P (used last time)');
   });
 
-  test('自动更新八键中英齐全，且两种语言不是同一句', () => {
+  test('CLI 设置区的文案中英齐全，且两种语言不是同一句', () => {
     const keys = [
-      'autoUpdate.label', 'autoUpdate.off', 'autoUpdate.latest', 'autoUpdate.rule',
-      'autoUpdate.idle', 'autoUpdate.waiting', 'autoUpdate.unsupported', 'autoUpdate.toastFailed',
+      'action.settings', 'settings.region', 'settings.savedHint', 'autoUpdate.why', 'autostart.why',
+      'consequence.autoUpdateOff', 'consequence.autostartOff', 'consequence.autostartUnavailable',
+      'autoUpdate.label', 'autoUpdate.unsupported', 'autoUpdate.toastFailed',
     ] as const;
     for (const key of keys) {
-      const zh = t(key, { n: 2, version: 'v1.1.15' });
+      const zh = t(key, { reason: 'R' });
       expect(zh.length).toBeGreaterThan(0);
       expect(setPanelLocale('en')).toBe(true);
-      expect(t(key, { n: 2, version: 'v1.1.15' })).not.toBe(zh);
+      expect(t(key, { reason: 'R' })).not.toBe(zh);
       expect(setPanelLocale('zh-CN')).toBe(true);
     }
+  });
+
+  test('运行中卡片的文案中英齐全，运行链接已改名', () => {
+    const keys = [
+      'tasks.runningFor', 'tasks.runActivity', 'tasks.byRuntime', 'tasks.viewRun', 'tasks.viewRunHint',
+      'time.started', 'time.durationMinutes', 'time.durationHours', 'time.durationDays',
+    ] as const;
+    for (const key of keys) {
+      const values = { duration: 'D', ago: 'A', name: 'N', path: 'P', n: 1 };
+      const zh = t(key, values);
+      expect(zh.length).toBeGreaterThan(0);
+      expect(setPanelLocale('en')).toBe(true);
+      expect(t(key, values)).not.toBe(zh);
+      expect(setPanelLocale('zh-CN')).toBe(true);
+    }
+    expect(t('tasks.viewRun')).toBe('在璇玑平台查看运行 ↗');
+    expect(t('tasks.runningFor', { duration: '12 分钟' })).toBe('已运行 12 分钟');
   });
 });

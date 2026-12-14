@@ -8,8 +8,10 @@ import { getRuntimeKey, type RuntimeEndpointChangedDetail } from '@/lib/runtime-
 import { useGuestsStore } from '@/lib/guests/store';
 import { getXuangeneTasks, resetXuangeneTaskFeed, subscribeXuangeneTasks } from '@/lib/guests/xuangene/taskFeed';
 import { installHookTestDom } from '../test-utils/testDom';
+import { STORAGE_KEY } from './xuangeneDismissedTasks';
 import { useXuangeneSidebarSection } from './useXuangeneSidebarSection';
 import type { XgSidebarSection } from './xuangeneSidebarModel';
+import { xuangeneGroupTasks } from './xuangeneSidebarModel';
 
 let statusCalls = 0;
 let taskCalls = 0;
@@ -99,6 +101,36 @@ const flush = async (): Promise<void> => {
   for (let index = 0; index < 12; index += 1) await Promise.resolve();
 };
 
+type MemoryStorage = Storage & { writes: number };
+
+const memoryStorage = (): MemoryStorage => {
+  const data = new Map<string, string>();
+  const storage = {
+    writes: 0,
+    get length() {
+      return data.size;
+    },
+    clear: () => data.clear(),
+    getItem: (key: string) => data.get(key) ?? null,
+    key: (index: number) => [...data.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      data.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      storage.writes += 1;
+      data.set(key, value);
+    },
+  };
+  // SAFETY: the stub carries every Storage member the store reads or writes.
+  return storage as MemoryStorage;
+};
+
+const idsOf = (section: XgSidebarSection | null): string[] => (
+  section?.kind === 'groups'
+    ? section.groups.flatMap((group) => xuangeneGroupTasks(group).map((task) => task.taskId))
+    : []
+);
+
 type FeedHandles = {
   setBody: (next: string) => void;
   setService: (next: 'ready' | 'stopped') => void;
@@ -147,8 +179,8 @@ const startFeed = async (initialBody: string, service: 'ready' | 'stopped' = 're
   };
 };
 
-const mountProbe = async () => {
-  const dom = installHookTestDom();
+const mountProbe = async (storage?: Storage) => {
+  const dom = installHookTestDom(storage);
   const root = createRoot(dom.container);
   let seen: XgSidebarSection | null = null;
   const Probe: React.FC = () => {
@@ -344,5 +376,51 @@ describe('useXuangeneSidebarSection', () => {
     fireRuntimeChange(switchingRuntime());
     await flush();
     expect(statusCalls).toBe(settled);
+  });
+
+  test('a deleted task that comes back to the queue is shown again, and one write clears it', async () => {
+    installGuest();
+    const storage = memoryStorage();
+    storage.setItem(STORAGE_KEY, JSON.stringify(['a']));
+    const feed = await startFeed(body('a'));
+    const probe = await mountProbe(storage);
+    try {
+      expect(idsOf(probe.seen())).toEqual(['a']);
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? '[]')).toEqual([]);
+
+      // Polling the same list again must not write storage a second time.
+      const writes = storage.writes;
+      await act(async () => {
+        await feed.readAgain();
+      });
+      expect(storage.writes).toBe(writes);
+    } finally {
+      await probe.close();
+      feed.stop();
+    }
+  });
+
+  test('a deleted finished task stays hidden and storage keeps its id', async () => {
+    installGuest();
+    const storage = memoryStorage();
+    storage.setItem(STORAGE_KEY, JSON.stringify(['a']));
+    const feed = await startFeed(JSON.stringify({
+      ok: true,
+      payload: {
+        daemon: { status: 'online' },
+        completed: [{
+          taskId: 'a', issueTitle: 'a', directory: '/repo',
+          createdAt: '2026-12-02T00:00:00Z', completedAt: '2026-12-02T01:00:00Z',
+        }],
+      },
+    }));
+    const probe = await mountProbe(storage);
+    try {
+      expect(idsOf(probe.seen())).toEqual([]);
+      expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? '[]')).toEqual(['a']);
+    } finally {
+      await probe.close();
+      feed.stop();
+    }
   });
 });

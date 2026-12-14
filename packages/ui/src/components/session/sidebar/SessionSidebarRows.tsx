@@ -50,6 +50,8 @@ type Props = {
   pinnedRowIndexes: ReadonlySet<number>;
   renderRow: (row: SessionSidebarRow, index: number) => React.ReactNode;
   onFirstVisibleIndexChange: (index: number) => void;
+  /** A row to bring into view; the token makes a repeated ask scroll again. */
+  reveal?: { rowKey: string; token: number } | null;
 };
 
 export function SessionSidebarRows({
@@ -58,6 +60,7 @@ export function SessionSidebarRows({
   pinnedRowIndexes,
   renderRow,
   onFirstVisibleIndexChange,
+  reveal,
 }: Props): React.ReactNode {
   const rows = model.rows;
   const getScrollElement = React.useCallback(() => scrollElement, [scrollElement]);
@@ -115,6 +118,14 @@ export function SessionSidebarRows({
   });
   const virtualItems = virtualizer.getVirtualItems();
   const totalSize = scrollElement ? virtualizer.getTotalSize() : 0;
+  // Runs on the commit that added the row too: the target only exists after the
+  // header and folder expand, so both the key and the rows are watched.
+  React.useEffect(() => {
+    if (!reveal || !scrollElement) return;
+    const index = rows.findIndex((row) => row.key === reveal.rowKey);
+    if (index < 0) return;
+    virtualizer.scrollToIndex(index, { align: 'center' });
+  }, [reveal, rows, scrollElement, virtualizer]);
   const maximumScrollOffset = scrollElement
     ? Math.max(totalSize - scrollElement.clientHeight, 0)
     : 0;

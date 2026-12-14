@@ -1,6 +1,8 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
+import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import { toast } from '@/components/ui';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
@@ -9,49 +11,51 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { cn, getRevealLabelKey } from '@/lib/utils';
+import { useSessionTurnActivity } from '@/sync/global-session-status';
+import { sessionTreeTextInset } from '../sessions/sessionTreeGeometry';
 import {
-  XG_GROUP_LABEL_KEY, XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
-  type XgSidebarGroupId, type XgSidebarMessageId, type XgSidebarTask,
+  XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
+  type XgSidebarMessageId, type XgSidebarTask,
 } from './xuangeneSidebarModel';
 import { XuangeneMark } from './XuangeneMark';
 
 /** A worktree header without a folder: the section opens like the zones do. */
-export const XuangeneHeaderRow: React.FC<{ pending: number; collapsed: boolean; onToggle: () => void }> = ({
-  pending, collapsed, onToggle,
-}) => {
+export const XuangeneHeaderRow: React.FC<{
+  pending: number;
+  collapsed: boolean;
+  onToggle: () => void;
+  /** Opens the workbench; the badge is the only way to it from the sidebar. */
+  onOpenWorkbench: () => void;
+}> = ({ pending, collapsed, onToggle, onOpenWorkbench }) => {
   const { t } = useI18n();
-  return <div className="relative group/xuangene -ms-2.5 -me-2">
+  const label = t('sessions.sidebar.xuangene.pendingBadge', { count: pending });
+  return <div className="relative group/xuangene -ms-2.5 -me-2 flex items-center">
     <button
       type="button"
       onClick={onToggle}
       aria-expanded={!collapsed}
-      className="flex w-full items-center gap-1.5 rounded-md py-1 pe-3.5 ps-4 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+      className="flex items-center gap-1.5 rounded-md py-1 ps-4 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 after:absolute after:inset-x-0 after:inset-y-0 after:content-['']"
     >
       <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <XuangeneMark className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
       <span className="typography-ui-header font-semibold text-foreground">{t('sessions.sidebar.xuangene.title')}</span>
-      {pending > 0 ? <span className="text-[11px] text-muted-foreground">({pending})</span> : null}
     </button>
+    {/* Its own button: a button cannot hold another, and opening the workbench
+        must not also fold the section. The 24px box keeps the number 14px tall
+        while the whole look stays 24px high; the wider pseudo element makes it
+        easier to hit sideways. */}
+    {pending > 0 ? <button
+      type="button"
+      data-xuangene-pending=""
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpenWorkbench();
+      }}
+      className="group/badge relative ms-3 inline-flex h-6 min-w-3.5 cursor-pointer items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 before:absolute before:inset-y-0 before:-inset-x-3 before:content-['']"
+    ><span className="inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--oc-brand-signal)] px-0.5 text-center typography-micro leading-none text-white transition-transform group-hover/badge:scale-110">{pending > 99 ? '99+' : pending}</span></button> : null}
   </div>;
-};
-
-export const XuangeneGroupRow: React.FC<{
-  groupId: XgSidebarGroupId;
-  count: number;
-  collapsed: boolean;
-  onToggle: () => void;
-}> = ({ groupId, count, collapsed, onToggle }) => {
-  const { t } = useI18n();
-  return <button
-    type="button"
-    onClick={onToggle}
-    aria-expanded={!collapsed}
-    className="flex w-full items-center gap-1.5 rounded-md py-1 pe-3.5 ps-8 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-  >
-    <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3 w-3 shrink-0 text-muted-foreground" />
-    <span className="text-[13px] font-medium text-foreground">{t(XG_GROUP_LABEL_KEY[groupId])}</span>
-    <span className="text-[11px] text-muted-foreground">({count})</span>
-  </button>;
 };
 
 const directoryLabel = (directory: string, fallback: string): string => {
@@ -60,66 +64,66 @@ const directoryLabel = (directory: string, fallback: string): string => {
   return parts.slice(-2).join('/') || directory;
 };
 
-/** Project rows sit at ps-11; a directory and a task go one step deeper each. */
-const indentClass = (depth: number): string => (depth >= 3 ? 'ps-17' : depth === 2 ? 'ps-14' : 'ps-11');
-
 /**
- * A project node inside a Xuangene bucket. The sidebar's own hierarchy already
- * says this is a project, so a named project shows its title alone; only the
- * two nameless states get a label, and they are muted.
+ * One directory of tasks. Its name, icon and label sit where a 犇马 project's
+ * do, so both halves of the sidebar read as one list; the project names on the
+ * right are all that separates them. The badge on the section header counts
+ * 待办, so a folder never shows a count of its own.
  */
-export const XuangeneProjectRow: React.FC<{
-  projectId: string | null;
-  projectTitle: string | null;
-  count: number;
-  collapsed: boolean;
-  onToggle: () => void;
-}> = ({ projectId, projectTitle, count, collapsed, onToggle }) => {
-  const { t } = useI18n();
-  const unattached = projectId === null;
-  const untitled = projectId !== null && projectTitle === null;
-  const label = unattached
-    ? t('sessions.sidebar.xuangene.noProject')
-    : projectTitle ?? t('sessions.sidebar.xuangene.untitledProject');
-  const weak = unattached || untitled;
-  return <button
-    type="button"
-    onClick={onToggle}
-    aria-expanded={!collapsed}
-    title={label}
-    className="flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-3.5 ps-11 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-  >
-    <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3 w-3 shrink-0 text-muted-foreground" />
-    <span className={cn('min-w-0 truncate text-[12.5px] font-semibold', weak ? 'text-muted-foreground' : 'text-foreground')}>{label}</span>
-    <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{count}</span>
-  </button>;
-};
-
-export const XuangeneDirectoryRow: React.FC<{
+export const XuangeneFolderRow: React.FC<{
   directory: string;
-  count: number;
+  /** The Xuangene projects the folder's tasks belong to; null for an untitled project. */
+  projectTitles: readonly (string | null)[];
   collapsed: boolean;
   onToggle: () => void;
   onOpenFolder?: () => void;
   onDelete?: () => void;
   deleteDisabled?: boolean;
-  /** 1 with no project layer, 2 under a project row. */
-  depth?: number;
-}> = ({ directory, count, collapsed, onToggle, onOpenFolder, onDelete, deleteDisabled, depth = 1 }) => {
+}> = ({ directory, projectTitles, collapsed, onToggle, onOpenFolder, onDelete, deleteDisabled }) => {
   const { t } = useI18n();
+  const untitled = t('sessions.sidebar.xuangene.untitledProject');
   const label = directoryLabel(directory, t('sessions.sidebar.xuangene.noDirectory'));
-  const trigger = <button
+  const projectLabel = (): string => {
+    if (projectTitles.length === 0) return t('sessions.sidebar.xuangene.noProject');
+    if (projectTitles.length === 1) return projectTitles[0] ?? untitled;
+    return t('sessions.sidebar.xuangene.manyProjects', { count: projectTitles.length });
+  };
+  const projectNames = projectTitles.map((title) => title ?? untitled).join('、');
+  // The band runs edge to edge like a 犇马 project header; the list's own
+  // padding is pulled out here, or the name would start 10px to its right.
+  const trigger = <div className="-ms-2.5 -me-2"><button
     type="button"
     onClick={onToggle}
     aria-expanded={!collapsed}
     title={directory || undefined}
-    className={cn('flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-3.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50', indentClass(depth))}
+    className="relative flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 ps-4 pe-3.5 text-start group/project hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
   >
-    <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="h-3 w-3 shrink-0 text-muted-foreground" />
-    <Icon name="folder" className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
-    <span className="min-w-0 truncate text-[12.5px] text-muted-foreground">{label}</span>
-    <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{count}</span>
-  </button>;
+    <span className="relative inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center">
+      <Icon
+        name={collapsed ? 'arrow-right-s' : 'arrow-down-s'}
+        className={cn(
+          'absolute inset-0 m-auto h-3.5 w-3.5 text-muted-foreground',
+          // A folded folder keeps its chevron out: that is the only hint it can open.
+          collapsed ? '' : 'opacity-0 transition-opacity group-hover/project:opacity-100',
+        )}
+      />
+      <Icon
+        name="folder"
+        className={cn(
+          'h-3.5 w-3.5 text-muted-foreground/80',
+          collapsed ? 'hidden' : 'transition-opacity group-hover/project:opacity-0',
+        )}
+      />
+    </span>
+    <span className="min-w-0 truncate typography-ui-header font-semibold text-foreground">{label}</span>
+    <span
+      title={projectTitles.length > 1 ? projectNames : undefined}
+      className={cn(
+        'ms-auto max-w-32 shrink-0 truncate text-[11px]',
+        projectTitles.length === 0 ? 'text-muted-foreground/70' : 'text-muted-foreground',
+      )}
+    >{projectLabel()}</span>
+  </button></div>;
   return <ContextMenu>
     <ContextMenuTrigger render={trigger} />
     <ContextMenuContent>
@@ -139,39 +143,55 @@ export const XuangeneDirectoryRow: React.FC<{
   </ContextMenu>;
 };
 
+/**
+ * The live tail of a row whose session exists: the running indicator and the
+ * elapsed counter. Both count the same turn, so the counter is handed the
+ * activity itself — a session kept busy by a workflow, a subagent or a
+ * background command is still in its turn, and the counter must not settle.
+ * Idle sessions render nothing: no counter and no state of their own.
+ */
+const XuangeneTaskActivity: React.FC<{ sessionId: string }> = ({ sessionId }) => {
+  const activity = useSessionTurnActivity(sessionId);
+  if (activity === null) return null;
+  return <span className="ms-auto flex shrink-0 items-center gap-1 text-[11px] text-[var(--status-info)]">
+    <SessionActivityIndicator state={activity} />
+    <SessionActivityDuration sessionId={sessionId} running className="typography-micro" />
+  </span>;
+};
+
 /** A task row is navigation, a menu, or both; no destructive action lives here. */
 export const XuangeneTaskRow: React.FC<{
   task: XgSidebarTask;
-  running: boolean;
-  /** A finished row can report a stopped task; the other buckets never do. */
-  completed?: boolean;
   clickable: boolean;
-  /** A pending row can be picked up: opens the workbench on this task's handoff. */
-  claimable?: boolean;
-  onClaim?: () => void;
   onOpen: () => void;
   onOpenFolder?: () => void;
   onDelete?: () => void;
   onOpenPanel: () => void;
   /** Set only when the section lists more than one workspace. */
   workspaceLabel?: string | null;
-  /** 2 with no project layer, 3 under a project and directory. */
-  depth?: number;
-}> = ({ task, running, completed, clickable, claimable, onClaim, onOpen, onOpenFolder, onDelete, onOpenPanel, workspaceLabel, depth = 2 }) => {
+  /** A row the workbench just revealed; the list clears it after two seconds. */
+  highlighted?: boolean;
+}> = ({ task, clickable, onOpen, onOpenFolder, onDelete, onOpenPanel, workspaceLabel, highlighted }) => {
   const { t } = useI18n();
-  const groupId = running ? 'running' : completed ? 'completed' : 'pending';
-  const meta = xuangeneTaskMeta(task, groupId, t);
-  const menuEntries = xuangeneTaskMenuEntries(task, groupId);
+  const menuEntries = xuangeneTaskMenuEntries(task);
   const deleteEntry = menuEntries.find((entry) => entry.id === 'delete');
+  // A finished task reports its own end time, even while its session is still
+  // wrapping up; only unfinished work gets the live counter.
+  const renderTail = (): React.ReactNode => {
+    if (task.bucket === 'completed') {
+      const meta = xuangeneTaskMeta(task, t);
+      return meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null;
+    }
+    if (task.sessionId !== null) return <XuangeneTaskActivity sessionId={task.sessionId} />;
+    return <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{t('sessions.sidebar.xuangene.claiming')}</span>;
+  };
   const content = <>
     <span className={cn('min-w-0 truncate text-[13px]', clickable ? 'text-foreground' : 'text-muted-foreground')}>{task.title}</span>
     {workspaceLabel ? <span className="max-w-24 shrink-0 truncate text-[10px] text-muted-foreground">{workspaceLabel}</span> : null}
-    {meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null}
+    {renderTail()}
   </>;
   const className = cn(
     'flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-2.5 text-start',
-    indentClass(depth),
-    claimable && 'pe-14',
     clickable && 'hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
   );
   const copy = (value: string, doneKey: Parameters<typeof t>[0], failedKey: Parameters<typeof t>[0]) => {
@@ -187,9 +207,15 @@ export const XuangeneTaskRow: React.FC<{
   };
   const sessionId = task.sessionId;
   const trigger = clickable
-    ? <button type="button" onClick={onOpen} className={className} title={task.title} />
-    : <div className={className} title={task.title} />;
-  return <div className="group/xg relative min-w-0">
+    ? <button type="button" onClick={onOpen} className={className} title={task.title} style={{ paddingInlineStart: sessionTreeTextInset(0) }} />
+    : <div className={className} title={task.title} style={{ paddingInlineStart: sessionTreeTextInset(0) }} />;
+  return <div
+    className={cn(
+      'group/xg relative min-w-0 rounded-md',
+      highlighted && 'bg-[color-mix(in_srgb,var(--status-warning)_16%,transparent)]',
+    )}
+    data-xuangene-highlight={highlighted ? 'true' : undefined}
+  >
     <ContextMenu>
       <ContextMenuTrigger render={trigger}>{content}</ContextMenuTrigger>
       <ContextMenuContent>
@@ -236,13 +262,6 @@ export const XuangeneTaskRow: React.FC<{
       </> : null}
     </ContextMenuContent>
     </ContextMenu>
-    {claimable && onClaim ? <button
-      type="button"
-      onClick={(event) => { event.stopPropagation(); onClaim(); }}
-      className="absolute inset-e-1.5 top-1/2 z-10 -translate-y-1/2 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:bg-interactive-hover/60 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 group-hover/xg:opacity-100"
-    >
-      {t('sessions.sidebar.xuangene.claim')}
-    </button> : null}
   </div>;
 };
 

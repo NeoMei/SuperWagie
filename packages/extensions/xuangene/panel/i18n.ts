@@ -75,9 +75,31 @@ const messages = {
   'action.retry': { 'zh-CN': '重试', en: 'Retry' },
   'action.update': { 'zh-CN': '更新到 {version}', en: 'Update to {version}' },
   'action.autostart': { 'zh-CN': '开机自启', en: 'Start at login' },
+  'action.settings': { 'zh-CN': '设置', en: 'Settings' },
 
   'card.name': { 'zh-CN': '璇玑 CLI', en: 'Xuangene CLI' },
   'card.started': { 'zh-CN': '{time} 启动', en: 'Started {time}' },
+  'consequence.autoUpdateOff': {
+    'zh-CN': '自动更新已关闭，新版本不会自动安装',
+    en: 'Auto-update is off; new versions will not install themselves',
+  },
+  'consequence.autostartOff': {
+    'zh-CN': '开机自启已关闭，重启电脑后不会自动接收任务',
+    en: 'Start at login is off; tasks will not arrive after a reboot',
+  },
+  'consequence.autostartUnavailable': {
+    'zh-CN': '开机自启不可用：{reason}',
+    en: 'Start at login unavailable: {reason}',
+  },
+  'settings.region': { 'zh-CN': '自动更新与开机自启', en: 'Auto-update and start at login' },
+  'settings.savedHint': {
+    'zh-CN': '改动立即生效并自动保存',
+    en: 'Changes apply and save immediately',
+  },
+  'autostart.why': {
+    'zh-CN': '登录系统后自动启动璇玑 CLI，重启电脑后也能继续接收任务',
+    en: 'Starts the Xuangene CLI when you log in, so tasks keep arriving after a reboot',
+  },
   'card.probing': { 'zh-CN': '正在检查发布渠道…', en: 'Checking the release channel…' },
   'card.installPromise': {
     'zh-CN': '自动完成下载、登录和守护进程启动',
@@ -153,7 +175,7 @@ const messages = {
     en: 'Installed, but the install record was not written. Reinstall to repair it.',
   },
 
-  'cfg.cliUnsupportedShort': { 'zh-CN': '当前 CLI 不支持', en: 'Unsupported by this CLI' },
+  'cfg.cliUnsupportedShort': { 'zh-CN': '当前 CLI 版本不支持', en: 'This CLI version is not supported' },
   'cfg.unsupportedShort': { 'zh-CN': '本机不支持', en: 'Not supported here' },
   'cfg.unknownShort': { 'zh-CN': '无法读取', en: 'Unknown' },
   'cfg.toastOn': { 'zh-CN': '已开启开机自启', en: 'Start at login enabled' },
@@ -161,13 +183,9 @@ const messages = {
   'cfg.toastFailed': { 'zh-CN': '设置开机自启失败', en: 'Could not change the login setting' },
 
   'autoUpdate.label': { 'zh-CN': '自动更新', en: 'Auto-update' },
-  'autoUpdate.off': { 'zh-CN': '已关闭 · 手动更新', en: 'Off · update manually' },
-  'autoUpdate.latest': { 'zh-CN': '只在没有任务运行时升级 · 已是最新', en: 'Only while idle · already latest' },
-  'autoUpdate.rule': { 'zh-CN': '只在没有任务运行时升级', en: 'Only while no task is running' },
-  'autoUpdate.idle': { 'zh-CN': '空闲时自动升级到 {version}', en: 'Updates to {version} when idle' },
-  'autoUpdate.waiting': {
-    'zh-CN': '有 {n} 个任务运行中 · 结束后自动升级到 {version}',
-    en: '{n} task(s) running · updates to {version} after they finish',
+  'autoUpdate.why': {
+    'zh-CN': '只在没有任务运行时升级到新版本，不会打断正在进行的任务',
+    en: 'Updates to a new version only while no task is running, so work is never interrupted',
   },
   'autoUpdate.unsupported': { 'zh-CN': '仅支持本扩展下载安装的 CLI', en: 'Only for CLIs installed by this extension' },
   'autoUpdate.toastFailed': { 'zh-CN': '设置自动更新失败', en: 'Could not change the auto-update setting' },
@@ -274,7 +292,6 @@ const messages = {
   'tasks.copiedWorkflowId': { 'zh-CN': '已复制工作流 ID', en: 'Copied workflow ID' },
   'tasks.copyFailed': { 'zh-CN': '复制失败', en: 'Could not copy' },
   'tasks.openFailed': { 'zh-CN': '打开失败', en: 'Could not open' },
-  'tasks.takenBy': { 'zh-CN': '{name} 接手', en: 'Taken over by {name}' },
   'tasks.attempt': { 'zh-CN': '第 {count} 轮', en: 'Round {count}' },
   'tasks.resumedRound': { 'zh-CN': '第 {count} 轮 · 已续跑', en: 'Round {count} · resumed' },
   'tasks.reworkReason': { 'zh-CN': '打回原因：{reason}', en: 'Rework reason: {reason}' },
@@ -286,7 +303,14 @@ const messages = {
     'zh-CN': '上一轮的工作目录不可用',
     en: 'The work directory from the previous round is unusable.',
   },
-  'tasks.viewRun': { 'zh-CN': '查看运行 ↗', en: 'View run ↗' },
+  'tasks.viewRun': { 'zh-CN': '在璇玑平台查看运行 ↗', en: 'View run on Xuangene ↗' },
+  'tasks.viewRunHint': {
+    'zh-CN': '在浏览器中打开璇玑平台，查看这次任务在工作流里的运行情况',
+    en: "Open the Xuangene platform in the browser to see this task's run in its workflow",
+  },
+  'tasks.runningFor': { 'zh-CN': '已运行 {duration}', en: 'Running for {duration}' },
+  'tasks.runActivity': { 'zh-CN': '{ago}有活动', en: 'Active {ago}' },
+  'tasks.byRuntime': { 'zh-CN': '由 {name} 执行', en: 'Run by {name}' },
   'tasks.stale': { 'zh-CN': '可能已失联', en: 'Possibly disconnected' },
   'tasks.platformOnline': { 'zh-CN': '平台在线', en: 'Platform online' },
   'tasks.platformOffline': { 'zh-CN': '平台离线', en: 'Platform offline' },
@@ -294,10 +318,14 @@ const messages = {
   'tasks.fromWorkflow': { 'zh-CN': '来自工作流 {workflow}', en: 'From workflow {workflow}' },
 
   'time.now': { 'zh-CN': '刚刚', en: 'just now' },
+  'time.started': { 'zh-CN': '刚刚开始', en: 'Just started' },
   'time.minutes': { 'zh-CN': '{n} 分钟前', en: '{n} min ago' },
   'time.hours': { 'zh-CN': '{n} 小时前', en: '{n} h ago' },
   'time.yesterday': { 'zh-CN': '昨天 {time}', en: 'Yesterday {time}' },
   'time.days': { 'zh-CN': '{n} 天前', en: '{n} d ago' },
+  'time.durationMinutes': { 'zh-CN': '{n} 分钟', en: '{n} min' },
+  'time.durationHours': { 'zh-CN': '{n} 小时', en: '{n} h' },
+  'time.durationDays': { 'zh-CN': '{n} 天', en: '{n} d' },
 
   'handoff.title': { 'zh-CN': '接手任务', en: 'Take over task' },
   'handoff.projectLabel': { 'zh-CN': '项目：', en: 'Project: ' },

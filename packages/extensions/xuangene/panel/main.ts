@@ -10,8 +10,8 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  directoryCandidates, groupByDirectory, hasNewPending, normalizeDirectory, normalizeTaskList, pendingWork, runningRows,
-  shortenPath, taskAvailability, taskData, taskRowTitle, taskTitle,
+  directoryCandidates, directoryTails, groupByDirectory, hasNewPending, normalizeDirectory, normalizeTaskList, pendingWork,
+  pathTail, runningRows, taskAvailability, taskData, taskRowTitle, taskTitle,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem, type WorkspaceView,
 } from './tasks.ts';
@@ -88,10 +88,12 @@ button{font:inherit;color:inherit}
 .foot{margin:auto 0 0;padding-top:9px;border-top:1px solid var(--oc-border);font-size:10.5px;color:var(--oc-muted)}
 .code{font-family:var(--oc-mono);font-size:11px;border:1px solid var(--oc-border);border-radius:6px;padding:4px 8px;background:var(--oc-bg);user-select:all}
 .banner{font-size:11.5px;color:var(--oc-warning-text)}
-.sh{display:flex;align-items:baseline;gap:6px;margin:11px 0 5px}
+.sh{display:flex;align-items:center;gap:7px;margin:12px 0 6px}
 .sh b{font-size:11.5px;font-weight:600}
-.sh .n{font-size:10.5px;color:var(--oc-muted)}
-.grp{font-family:var(--oc-mono);font-size:10px;color:var(--oc-muted);margin:6px 0 3px 1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh .sdot{width:6px;height:6px}
+.sh .n{font-size:10.5px;color:var(--oc-muted);background:var(--oc-muted-surface);border-radius:8px;padding:0 6px;line-height:16px}
+.sh .rule{flex:1;height:1px;background:var(--oc-border)}
+.sdot.quiet{background:var(--oc-muted)}
 .it{border:1px solid var(--oc-border);background:var(--oc-elevated);border-radius:9px;padding:8px 10px;margin-bottom:5px}
 .it .t{display:flex;align-items:center;gap:6px;min-width:0}
 .it .t b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -101,6 +103,22 @@ button{font:inherit;color:inherit}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
+.sdot{width:8px;height:8px;border-radius:50%;background:var(--oc-success);flex:none}
+.sdot.warn{background:var(--oc-warning)}
+.it.run{padding:9px 10px}
+.rk-head{display:flex;align-items:flex-start;gap:7px;min-width:0}
+.rk-head .sdot{margin-top:5px}
+.rk-title{flex:1;min-width:0;font-size:12.5px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.rk-head .btn{flex:none}
+.rk-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
+.rk-tags .tag{font-size:10px;color:var(--oc-muted);white-space:nowrap}
+.rk-tags .tag.stale{color:var(--oc-warning-text)}
+.rk-meta{display:flex;align-items:center;gap:5px;min-width:0;margin:4px 0 0 15px;font-size:10.5px;color:var(--oc-muted);white-space:nowrap}
+.rk-dir{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;background:var(--oc-muted-surface);border-radius:5px;padding:0 5px;line-height:16px}
+.rk-meta-rest{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rk-stat{margin:3px 0 0 15px;font-size:10.5px;color:var(--oc-muted);overflow-wrap:anywhere}
+.rgroup + .rgroup{margin-top:4px}
+.rk-stat.warn{color:var(--oc-warning-text)}
 .rhead{display:flex;align-items:center;gap:6px;width:100%;padding:2px 4px;margin:-2px -4px;border:none;border-radius:6px;background:none;color:var(--oc-fg);text-align:left;cursor:pointer}
 .rhead:hover{background:var(--oc-hover)}
 .rchev{flex:none;width:12px;font-size:12px;color:var(--oc-muted)}
@@ -136,9 +154,16 @@ button{font:inherit;color:inherit}
 .pcnt{margin-left:auto;flex:none;font-size:9.5px;color:var(--oc-muted);font-variant-numeric:tabular-nums}
 .rempty{font-size:11px;color:var(--oc-muted)}
 .rfoot{font-size:10.5px;color:var(--oc-muted)}
-.pset{display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--oc-muted);border-top:1px solid var(--oc-border);padding-top:6px}
-.pset .lbl{flex:none}
-.pset .why{color:var(--oc-muted);font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.settings{order:99;display:flex;flex-direction:column;gap:2px;margin-top:2px}
+.set{display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 10px;padding-top:7px;border-top:1px solid var(--oc-border)}
+.set .lbl{font-size:11.5px;font-weight:600;color:var(--oc-fg);white-space:normal}
+.set .why{grid-column:1/-1;font-size:10.5px;color:var(--oc-muted);white-space:normal;min-width:0;overflow-wrap:anywhere}
+.set.dis .lbl{color:var(--oc-muted)}
+.save{font-size:10px;color:var(--oc-muted);padding-top:7px}
+.consequences{display:flex;flex-direction:column;gap:2px}
+.set-btn{position:relative}
+.btn.on{border-color:color-mix(in srgb,var(--oc-primary) 55%,var(--oc-border));color:var(--oc-primary);background:color-mix(in srgb,var(--oc-primary) 12%,transparent)}
+.pip{position:absolute;top:-3px;right:-3px;width:7px;height:7px;border-radius:50%;background:var(--oc-warning);border:1.5px solid var(--oc-elevated)}
 .mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0/.45)}
 .dlg{width:100%;max-width:440px;max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:14px;border:1px solid var(--oc-border);border-radius:10px;background:var(--oc-elevated)}
 .dlg h3{margin:0;font-size:14px;font-weight:600}
@@ -178,8 +203,11 @@ button{font:inherit;color:inherit}
 @media (max-width:429px){
   .it .m{display:none}
   .it .t b{font-size:12px}
+  .rk-title{font-size:12px}
+  .rk-head .btn{height:25px;padding:0 8px;font-size:11px}
   .sh{margin:9px 0 4px}
-  .grp{font-size:9.5px}
+  .rk-meta,.rk-stat{margin-left:0}
+  .rk-dir{max-width:55%}
   .dlg{padding:11px}
 }
 `;
@@ -253,6 +281,8 @@ let lastCheck = 0;
 let autoUpdateOn = true;
 /** Storage is read once per panel session; a repeated ready must not re-read it. */
 let autoUpdateLoaded = false;
+/** The two rarely touched switches live behind the card's gear; open state only. */
+let settingsOpen = false;
 /** The version the cached release check describes; an upgrade invalidates it. */
 let checkedVersion: string | null = null;
 let checking = false;
@@ -360,7 +390,7 @@ const hydrateFailures = (view: TaskBuckets): void => {
 
 /** A dialog or a hidden tab owns the screen: no poll, no repaint underneath it. */
 const screenOwned = (): boolean => (
-  document.visibilityState === 'hidden' || handoff !== null || retryTarget !== null || reloginConfirm || wizardOpen
+  document.visibilityState === 'hidden' || settingsOpen || handoff !== null || retryTarget !== null || reloginConfirm || wizardOpen
 );
 
 const loadTasks = async (): Promise<void> => {
@@ -597,12 +627,14 @@ const startJobPolling = (jobId: string): void => {
   void poll();
 };
 
-const runAction = async (path: string, okText: string, failText: string): Promise<void> => {
+const runAction = async (path: string, okText: string, failText: string): Promise<boolean> => {
   acting = true;
   render();
+  let ok = false;
   try {
     const payload = await requestJson('POST', path);
     if (payload.ok === true) {
+      ok = true;
       toast(okText, 'success');
     } else {
       const code = jsonText(payload.code);
@@ -618,6 +650,7 @@ const runAction = async (path: string, okText: string, failText: string): Promis
     acting = false;
     await refresh();
   }
+  return ok;
 };
 
 type JobStart = { path: '/install' | '/reinstall' | '/update' | '/setup'; kind: 'install' | 'update' | 'setup' };
@@ -652,6 +685,7 @@ const openLogs = (): void => {
 
 const stopButton = (busy: boolean): HTMLButtonElement => {
   const stop = button(confirmingStop ? t('action.stopConfirm') : t('action.stop'), confirmingStop ? 'confirm' : 'danger', () => {
+    collapseSettings(false);
     if (!confirmingStop) {
       confirmingStop = true;
       clearTimeout(confirmTimer);
@@ -688,32 +722,15 @@ const versionAction = (view: StatusView): HTMLButtonElement => {
   if (update?.errorCode) action.title = errorCopy(update.errorCode);
   action.disabled = acting || checking || job?.state === 'running'
     || (updating && view.binary?.managedBy !== 'download');
-  action.addEventListener('click', () => { void (updating ? startJob({ path: '/update', kind: 'update' }) : checkUpdate()); });
+  action.addEventListener('click', afterSettings(() => { void (updating ? startJob({ path: '/update', kind: 'update' }) : checkUpdate()); }));
   return action;
 };
 
-/** The login switch owns row 2's right edge; the version check belongs to the sentence. */
-const controls = (view: StatusView): HTMLElement => {
-  const acts = el('div', 'acts right');
-  acts.append(el('span', 'lbl', t('action.autostart')));
-  const state = view.autostart.state;
-  const cliOld = state === 'unsupported' && view.autostart.detail === 'cli-too-old';
-  if (state === 'enabled' || state === 'disabled') {
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.className = 'sw';
-    box.checked = state === 'enabled';
-    box.disabled = acting || job?.state === 'running' || !view.binary;
-    box.setAttribute('aria-label', t('action.autostart'));
-    box.addEventListener('change', () => {
-      const path = box.checked ? '/autostart/enable' : '/autostart/disable';
-      void runAction(path, box.checked ? t('cfg.toastOn') : t('cfg.toastOff'), t('cfg.toastFailed'));
-    });
-    acts.append(box);
-  } else {
-    acts.append(el('span', 'hint', cliOld ? t('cfg.cliUnsupportedShort') : state === 'unsupported' ? t('cfg.unsupportedShort') : t('cfg.unknownShort')));
-  }
-  return acts;
+/** Why the login switch cannot be flipped; the same words go on the card. */
+const autostartReason = (view: StatusView): string => {
+  const { state, detail } = view.autostart;
+  if (state === 'unsupported' && detail === 'cli-too-old') return t('cfg.cliUnsupportedShort');
+  return state === 'unsupported' ? t('cfg.unsupportedShort') : t('cfg.unknownShort');
 };
 
 /** Row 2: when it started, which version, whether that is the latest, and the check. */
@@ -741,48 +758,153 @@ const factsRow = (view: StatusView, kind: PanelKind): HTMLElement => {
   if (view.binary) {
     row.title = t('card.using', { path: view.binary.path, managedBy: view.binary.managedBy ?? 'unknown' });
   }
-  row.append(controls(view));
   return row;
 };
 
-/** The rule travels with the switch, so the copy says when it applies. */
-const autoUpdateNote = (view: StatusView): string => {
-  if (!view.binary || view.binary.managedBy !== 'download') return t('autoUpdate.unsupported');
-  if (!autoUpdateOn) return t('autoUpdate.off');
-  // No answer yet, or the check failed: the rule is the honest copy. Claiming
-  // "already latest" without a successful check would be a lie.
-  if (!update || update.errorCode) return t('autoUpdate.rule');
-  if (updateAvailable()) {
-    const version = versionLabel(update?.latest ?? '');
-    return view.running.tasks > 0
-      ? t('autoUpdate.waiting', { n: view.running.tasks, version })
-      : t('autoUpdate.idle', { version });
-  }
-  return t('autoUpdate.latest');
+const SETTINGS_ID = 'xg-cli-settings';
+
+/** Decoration only: the consequence row above the actions carries the meaning. */
+const settingsPip = (): HTMLElement => {
+  const pip = el('span', 'pip');
+  pip.setAttribute('aria-hidden', 'true');
+  return pip;
 };
 
-/** Row 3: the auto-update switch. It only writes local settings, no service call. */
-const autoUpdateRow = (view: StatusView): HTMLElement => {
-  const row = el('div', 'pset');
+/**
+ * What the card owes the reader when a switch is not doing its job. Empty when
+ * both are fine, when the CLI is missing, or when the status itself failed: an
+ * unreadable status is not a settings problem and must not pretend to be one.
+ */
+const consequenceLines = (view: StatusView, kind: PanelKind): string[] => {
+  if (!view.ok || kind === 'not-installed' || !view.binary) return [];
+  const lines: string[] = [];
+  if (view.binary.managedBy === 'download' && !autoUpdateOn) lines.push(t('consequence.autoUpdateOff'));
+  const state = view.autostart.state;
+  if (state === 'disabled') lines.push(t('consequence.autostartOff'));
+  else if (state !== 'enabled') {
+    lines.push(t('consequence.autostartUnavailable', { reason: autostartReason(view) }));
+  }
+  return lines;
+};
+
+const consequenceNode = (view: StatusView, kind: PanelKind): HTMLElement | null => {
+  const lines = consequenceLines(view, kind);
+  if (lines.length === 0) return null;
+  const box = el('div', 'consequences');
+  box.setAttribute('data-role', 'consequences');
+  for (const line of lines) box.append(el('div', 'warn', line));
+  return box;
+};
+
+/**
+ * While the region is open the panel never repaints, so the three pieces of
+ * feedback a switch change needs are updated where they already sit.
+ */
+const syncConsequences = (): void => {
+  if (!status) return;
+  const kind = kindOf(status);
+  const card = root.querySelector<HTMLElement>('.svc');
+  if (!card) return;
+  card.querySelector('[data-role="consequences"]')?.remove();
+  const node = consequenceNode(status, kind);
+  if (node) card.append(node);
+  const gear = card.querySelector<HTMLButtonElement>('[data-focus="settings"]');
+  if (!gear) return;
+  const pip = gear.querySelector('.pip');
+  if (node && !pip) gear.append(settingsPip());
+  else if (!node && pip) pip.remove();
+};
+
+const collapseSettings = (refresh: boolean): void => {
+  if (!settingsOpen) return;
+  settingsOpen = false;
+  render();
+  root.querySelector<HTMLElement>('[data-focus="settings"]')?.focus();
+  // Polling paused while the region was open; pick up whatever moved meanwhile.
+  if (refresh) refreshWithTasks();
+};
+
+/** Any real action leaves the region first: its result cannot paint while open. */
+const afterSettings = (run: () => void): (() => void) => () => {
+  collapseSettings(false);
+  run();
+};
+
+const settingsButton = (view: StatusView, kind: PanelKind): HTMLButtonElement => {
+  const node = button(t('action.settings'), `set-btn${settingsOpen ? ' on' : ''}`, () => {
+    if (settingsOpen) collapseSettings(true);
+    else {
+      settingsOpen = true;
+      render();
+    }
+  });
+  node.setAttribute('aria-expanded', String(settingsOpen));
+  node.setAttribute('aria-controls', SETTINGS_ID);
+  node.dataset.focus = 'settings';
+  if (consequenceLines(view, kind).length > 0) node.append(settingsPip());
+  return node;
+};
+
+/** The rarely touched switches, shown in place at the bottom of the card. */
+const settingsRegion = (view: StatusView): HTMLElement => {
+  const region = el('div', 'settings');
+  region.id = SETTINGS_ID;
+  region.setAttribute('role', 'group');
+  region.setAttribute('aria-label', t('settings.region'));
+
   const supported = view.binary !== null && view.binary.managedBy === 'download';
-  const box = document.createElement('input');
-  box.type = 'checkbox';
-  box.className = 'sw';
-  box.checked = autoUpdateOn;
-  box.disabled = !supported || acting || job?.state === 'running';
-  box.setAttribute('aria-label', t('autoUpdate.label'));
-  box.addEventListener('change', () => {
-    autoUpdateOn = box.checked;
-    render();
+  const autoRow = el('div', supported ? 'set' : 'set dis');
+  const autoBox = document.createElement('input');
+  autoBox.type = 'checkbox';
+  autoBox.className = 'sw';
+  autoBox.checked = autoUpdateOn;
+  autoBox.disabled = !supported || acting || job?.state === 'running';
+  autoBox.setAttribute('aria-label', t('autoUpdate.label'));
+  autoBox.addEventListener('change', () => {
+    autoUpdateOn = autoBox.checked;
+    syncConsequences();
     void writeAutoUpdate(host.storage, autoUpdateOn).catch(() => {
       // A switch that could not be persisted must not claim it was.
       autoUpdateOn = !autoUpdateOn;
-      render();
+      autoBox.checked = autoUpdateOn;
+      syncConsequences();
       toast(t('autoUpdate.toastFailed'), 'error');
     });
   });
-  row.append(el('span', 'lbl', t('autoUpdate.label')), box, el('span', 'why', autoUpdateNote(view)));
-  return row;
+  autoRow.append(
+    el('span', 'lbl', t('autoUpdate.label')),
+    autoBox,
+    el('span', 'why', supported ? t('autoUpdate.why') : t('autoUpdate.unsupported')),
+  );
+
+  const state = view.autostart.state;
+  const usable = state === 'enabled' || state === 'disabled';
+  const loginRow = el('div', usable ? 'set' : 'set dis');
+  const loginBox = document.createElement('input');
+  loginBox.type = 'checkbox';
+  loginBox.className = 'sw';
+  loginBox.checked = state === 'enabled';
+  loginBox.disabled = !usable || acting || job?.state === 'running';
+  loginBox.setAttribute('aria-label', t('action.autostart'));
+  loginBox.addEventListener('change', () => {
+    const next = loginBox.checked;
+    const path = next ? '/autostart/enable' : '/autostart/disable';
+    void runAction(path, next ? t('cfg.toastOn') : t('cfg.toastOff'), t('cfg.toastFailed'))
+      .then((ok) => {
+        // Nothing repaints while the region is open, so roll back here rather
+        // than waiting for a render that will not happen.
+        if (!ok) loginBox.checked = !next;
+        syncConsequences();
+      });
+  });
+  loginRow.append(
+    el('span', 'lbl', t('action.autostart')),
+    loginBox,
+    el('span', 'why', usable ? t('autostart.why') : autostartReason(view)),
+  );
+
+  region.append(autoRow, loginRow, el('div', 'save', t('settings.savedHint')));
+  return region;
 };
 
 const jobProgress = (): HTMLElement => {
@@ -866,31 +988,32 @@ const cardActions = (view: StatusView, kind: PanelKind, busy: boolean): HTMLElem
     return acts;
   }
   if (kind === 'running') {
-    const restart = button(t('action.restart'), '', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
+    const restart = button(t('action.restart'), '', afterSettings(() => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); }));
     restart.disabled = busy;
     acts.append(restart, stopButton(busy));
   } else if (kind === 'stopped') {
-    const start = button(t('action.start'), 'pri', () => { void runAction('/daemon/start', t('toast.startRequested'), t('toast.startFailed')); });
+    const start = button(t('action.start'), 'pri', afterSettings(() => { void runAction('/daemon/start', t('toast.startRequested'), t('toast.startFailed')); }));
     start.disabled = busy;
     // Re-running setup is the supported repair for a stale login or config.
-    const relogin = button(t('card.relogin'), 'link', () => { reloginConfirm = true; render(); });
+    const relogin = button(t('card.relogin'), 'link', afterSettings(() => { reloginConfirm = true; render(); }));
     relogin.disabled = busy;
     acts.append(start, relogin);
   } else if (kind === 'unresponsive') {
-    const restart = button(t('action.restart'), 'pri', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
+    const restart = button(t('action.restart'), 'pri', afterSettings(() => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); }));
     restart.disabled = busy;
     acts.append(restart);
   } else {
     // Reading the status can fail transiently (retry) or because the daemon is
     // unhealthy (restart); the panel cannot tell which, so it offers both.
-    const retry = button(t('action.retry'), 'pri', () => { void refresh(); });
+    const retry = button(t('action.retry'), 'pri', afterSettings(() => { void refresh(); }));
     retry.disabled = busy;
-    const restart = button(t('action.restart'), '', () => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); });
+    const restart = button(t('action.restart'), '', afterSettings(() => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); }));
     restart.disabled = busy;
     acts.append(retry, restart);
   }
-  const logs = button(t('action.logs'), '', openLogs);
+  const logs = button(t('action.logs'), '', afterSettings(openLogs));
   acts.append(logs);
+  if (view.binary) acts.append(settingsButton(view, kind));
   return acts;
 };
 
@@ -905,10 +1028,14 @@ const serviceCard = (view: StatusView): HTMLElement => {
   top.append(el('span', 'state', t(jobRunning ? (kind === 'not-installed' ? 'kind.installing' : 'kind.updating') : KINDS[kind].key)));
   if (!jobRunning) top.append(cardActions(view, kind, acting));
   card.append(top);
+  // DOM order keeps Tab moving from 设置 straight into the region; the `order`
+  // rule in CSS still paints it at the bottom of the card.
+  if (!jobRunning && settingsOpen && view.binary && kind !== 'not-installed') {
+    card.append(settingsRegion(view));
+  }
 
   if (view.binary && !jobRunning) {
     card.append(el('div', 'divider'), factsRow(view, kind));
-    card.append(autoUpdateRow(view));
   }
 
   if (jobRunning) {
@@ -928,6 +1055,9 @@ const serviceCard = (view: StatusView): HTMLElement => {
     const note = noteRow(view, kind);
     if (note) card.append(note);
   }
+  // Its own line, also while a job runs: noteRow() is not reached in that branch.
+  const consequence = consequenceNode(view, kind);
+  if (consequence) card.append(consequence);
   return card;
 };
 
@@ -955,16 +1085,10 @@ type TaskHandlers = Partial<Record<TaskAction, (task: TaskItem, sessionId: strin
 
 type RowTag = { text: string; tone?: 'stale' };
 
-const sectionHead = (label: string, count: number): HTMLElement => {
+/** One header for both sections: dot, label, count, then a rule to the edge. */
+const sectionHead = (label: string, count: number, live: boolean): HTMLElement => {
   const head = el('div', 'sh');
-  head.append(el('b', '', label), el('span', 'n', String(count)));
-  return head;
-};
-
-/** The group header shortens a deep path but keeps the full one on hover. */
-const directoryHead = (directory: string): HTMLElement => {
-  const head = el('div', 'grp', shortenPath(directory));
-  head.title = directory;
+  head.append(el('span', live ? 'sdot' : 'sdot quiet'), el('b', '', label), el('span', 'n', String(count)), el('span', 'rule'));
   return head;
 };
 
@@ -1026,6 +1150,140 @@ const runningNote = (row: RunningRow): string | null => {
   // so the row offers a directory swap instead of a dead open-session button.
   if (row.kind === 'prompt-missing') return t('tasks.promptMissing');
   return null;
+};
+
+// Ten minutes without a word from the agent is the "needs a look" line. One
+// named constant, so tuning it is a one-line change.
+const RUNNING_STALL_MS = 10 * 60 * 1000;
+
+const timeOfIso = (iso: string | null): number | null => {
+  const at = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isFinite(at) ? at : null;
+};
+
+/** The span itself, without 「已运行」; null while it is still under a minute. */
+const durationText = (ms: number): string | null => {
+  if (ms < 60_000) return null;
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return t('time.durationMinutes', { n: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t('time.durationHours', { n: hours });
+  return t('time.durationDays', { n: Math.floor(hours / 24) });
+};
+
+/** 「已运行 12 分钟」; a task claimed less than a minute ago says so instead. */
+const runningStartedLine = (task: TaskItem, now: number): string | null => {
+  const started = timeOfIso(task.claimedAt) ?? timeOfIso(task.createdAt);
+  if (started === null) return null;
+  const duration = durationText(Math.max(now - started, 0));
+  return duration === null ? t('time.started') : t('tasks.runningFor', { duration });
+};
+
+const runningActivityLine = (task: TaskItem, now: number): string | null => {
+  const ago = agoText(task.lastAgentCommentAt, now);
+  return ago === null ? null : t('tasks.runActivity', { ago });
+};
+
+const runningStatusLine = (task: TaskItem, now: number): string | null => {
+  const parts = [runningStartedLine(task, now), runningActivityLine(task, now)]
+    .filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(' · ') : null;
+};
+
+type DirectoryTag = { text: string; title: string };
+
+/** 目录标签 · 项目 · 节点 · 执行者, skipping whatever the task does not carry. */
+const runningMetaLine = (task: TaskItem, directory: DirectoryTag | null): HTMLElement | null => {
+  const project = task.projectTitle?.trim();
+  const node = task.nodeName?.trim();
+  const runtime = task.runtimeName?.trim();
+  const rest = [
+    project || null,
+    node || null,
+    runtime ? t('tasks.byRuntime', { name: runtime }) : null,
+  ].filter((part): part is string => part !== null).join(' · ');
+  if (!directory && rest.length === 0) return null;
+  const meta = el('div', 'rk-meta');
+  if (directory) {
+    const tag = el('span', 'rk-dir', directory.text);
+    tag.title = directory.title;
+    meta.append(tag);
+  }
+  if (rest) meta.append(el('span', 'rk-meta-rest', rest));
+  return meta;
+};
+
+/**
+ * The running variant of taskRow(): what the task is, whether it is still
+ * moving, and the one button people click. 待办 and 已结束 keep taskRow().
+ */
+const runningRow = (
+  row: RunningRow,
+  link: { label: string; onClick: () => void } | null,
+  handlers: TaskHandlers,
+  now: number,
+  directory: DirectoryTag | null,
+): HTMLElement => {
+  const task = row.task;
+  const card = el('div', 'it run');
+  // The fallback chain is the same one the status dot uses: the last thing that
+  // happened is the best sign of whether the task is still alive.
+  const lastActivity = timeOfIso(task.lastAgentCommentAt)
+    ?? timeOfIso(task.claimedAt)
+    ?? timeOfIso(task.createdAt);
+  const stalled = lastActivity !== null && now - lastActivity >= RUNNING_STALL_MS;
+
+  const head = el('div', 'rk-head');
+  head.append(el('span', stalled ? 'sdot warn' : 'sdot'), el('b', 'rk-title', taskRowTitle(task)));
+  const open = handlers['open-session'];
+  if (task.sessionId && open && row.actions.includes('open-session')) {
+    const sessionId = task.sessionId;
+    head.append(button(t('tasks.action.openSession'), '', () => open(task, sessionId)));
+  }
+  card.append(head);
+
+  const labels: RowTag[] = [];
+  // A later round says so before the title did; it is the same round value a
+  // resumed session and a replacement one carry.
+  if (task.attempt !== null && task.attempt > 1) {
+    labels.push({ text: t('tasks.resumedRound', { count: task.attempt }) });
+  }
+  const marker = RUNNING_TAG[row.kind];
+  if (marker) labels.push({ text: t(marker) });
+  if (task.status === 'stale') labels.push({ text: t('tasks.stale'), tone: 'stale' });
+  if (labels.length > 0) {
+    const tags = el('div', 'rk-tags');
+    for (const label of labels) tags.append(el('span', label.tone === 'stale' ? 'tag stale' : 'tag', label.text));
+    card.append(tags);
+  }
+
+  const meta = runningMetaLine(task, directory);
+  if (meta) card.append(meta);
+  const status = runningStatusLine(task, now);
+  if (status) card.append(el('div', stalled ? 'rk-stat warn' : 'rk-stat', status));
+
+  const note = runningNote(row);
+  if (note) card.append(el('div', 'w', note));
+  // create-failed already carries its reason inside the note.
+  const failure = row.kind === 'create-failed' ? null : row.failure;
+  if (failure) card.append(el('div', 'e', t('tasks.handoffFailed', { reason: failure.message })));
+
+  const acts = el('div', 'acts');
+  for (const action of row.actions) {
+    // The one action that belongs in the title row is not repeated below.
+    if (action === 'open-session') continue;
+    const handler = handlers[action];
+    if (!handler) continue;
+    acts.append(button(t(ACTION_LABEL[action]), PRIMARY_ACTIONS.has(action) ? 'pri' : '', () => handler(task, task.sessionId ?? failure?.sessionId ?? null)));
+  }
+  if (link) {
+    const node = el('button', 'link', link.label);
+    node.title = t('tasks.viewRunHint');
+    node.addEventListener('click', link.onClick);
+    acts.append(node);
+  }
+  if (acts.childElementCount > 0) card.append(acts);
+  return card;
 };
 
 type WorkspaceGroupState = { open: boolean; all: boolean };
@@ -1259,7 +1517,7 @@ const tasksView = (
   }
 
   if (view.pending.length > 0) {
-    wrap.append(sectionHead(t('tasks.todo'), view.pending.length));
+    wrap.append(sectionHead(t('tasks.todo'), view.pending.length, false));
     for (const task of view.pending) {
       const meta = [
         task.workflowName ? t('tasks.fromWorkflow', { workflow: task.workflowName }) : null,
@@ -1290,37 +1548,31 @@ const tasksView = (
   }
 
   if (running.length > 0) {
-    wrap.append(sectionHead(t('tasks.running'), running.length));
-    for (const group of groupByDirectory(
+    wrap.append(sectionHead(t('tasks.running'), running.length, true));
+    const groups = groupByDirectory(
       running,
       (row) => row.task.directory,
       (row) => row.task.claimedAt ?? row.task.lastAgentCommentAt,
-    )) {
-      if (group.directory) wrap.append(directoryHead(group.directory));
+    );
+    const tails = directoryTails(groups
+      .map((group) => group.directory)
+      .filter((directory): directory is string => directory !== null));
+    for (const group of groups) {
+      // Without the old directory line this seam is what still says "another
+      // directory starts here", so it is one wrapper per group, not per card.
+      const box = el('div', 'rgroup');
+      const tag = group.directory
+        ? { text: tails.get(group.directory) ?? pathTail(group.directory), title: group.directory }
+        : null;
       for (const row of group.items) {
-        const marker = RUNNING_TAG[row.kind];
-        const ago = agoText(row.task.lastAgentCommentAt, now);
-        const tags: RowTag[] = [];
-        if (marker) tags.push({ text: t(marker) });
-        else if (ago) tags.push({ text: ago });
-        if (row.task.runtimeName) tags.push({ text: t('tasks.takenBy', { name: row.task.runtimeName }) });
-        if (row.task.status === 'stale') tags.push({ text: t('tasks.stale'), tone: 'stale' });
-        // create-failed already carries its reason inside the note.
-        const failure = row.kind === 'create-failed' ? null : row.failure;
         const runUrl = row.task.runUrl;
         const runLink = runUrl ? {
           label: t('tasks.viewRun'),
           onClick: () => { void host.openUrl(runUrl).catch(() => toast(t('tasks.openFailed'), 'error')); },
         } : null;
-        // A later round says so before the title; the round is the same for a
-        // resumed session and a replacement one, so no claim about which.
-        const resumed = row.task.attempt !== null && row.task.attempt > 1
-          ? t('tasks.resumedRound', { count: row.task.attempt })
-          : null;
-        wrap.append(taskRow(
-          row.task, tags, marker ? ago : null, runningNote(row), failure, row.actions, handlers, runLink, null, resumed,
-        ));
+        box.append(runningRow(row, runLink, handlers, now, tag));
       }
+      wrap.append(box);
     }
   }
 
@@ -2162,7 +2414,14 @@ const render = (): void => {
     renderWizard();
     return;
   }
+  // While the region is open nothing repaints: polling is paused, but
+  // refresh()'s finally, runAction(), the check and the stop timer all call
+  // this directly. Switches update the three pieces of feedback in place.
+  if (settingsOpen && root.querySelector('.settings')) return;
   // The whole tree is rebuilt on every poll; keep the reader where they were.
+  const focused = document.activeElement instanceof HTMLElement
+    ? document.activeElement.dataset.focus ?? null
+    : null;
   const scrolled = root.querySelector<HTMLElement>('.panel')?.scrollTop ?? 0;
   root.replaceChildren();
   const panel = el('div', 'panel');
@@ -2183,6 +2442,7 @@ const render = (): void => {
   if (handoff) panel.append(handoffDialog(handoff));
   if (retryTarget) panel.append(retryDirectoryDialog(retryTarget));
   if (reloginConfirm) panel.append(reloginConfirmDialog());
+  if (focused) root.querySelector<HTMLElement>(`[data-focus="${focused}"]`)?.focus();
 };
 
 let readySeen = false;
@@ -2242,6 +2502,7 @@ document.addEventListener('keydown', (event) => {
   if (reloginConfirm) { closeRelogin(); return; }
   if (handoff) { closeHandoff(); return; }
   if (retryTarget) closeRetry();
+  if (settingsOpen) collapseSettings(true);
 });
 
 document.addEventListener('click', (event) => {

@@ -71,5 +71,5 @@ export const sectionSpacingAfter = (row: SessionSidebarRow, nextRow: SessionSide
   // inside its project, so its sessions read as a group of their own.
   const startsSection = nextRow?.kind === 'activity-header' || nextRow?.kind === 'project-header' || nextRow?.kind === 'xuangene-header';
   if (startsSection) return 'pb-2';
-  return (nextRow?.kind === 'group-header' || nextRow?.kind === 'xuangene-group') && row.kind !== 'project-header' ? 'pb-1.5' : undefined;
+  return nextRow?.kind === 'group-header' && row.kind !== 'project-header' ? 'pb-1.5' : undefined;
 };

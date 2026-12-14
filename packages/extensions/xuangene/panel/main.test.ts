@@ -35,7 +35,7 @@ const pendingTask = (directory: string | null) => ({
 /** Only the show-payload fields a handoff case needs to override. */
 type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -80,6 +80,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   const requests: string[] = [];
   const posts: string[] = [];
   const opened: string[] = [];
+  const toasts: string[] = [];
   let logOpens = 0;
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
   const reply = (message: GuestMessage, payload?: HostResultPayload) => {
@@ -110,6 +111,11 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         reply(message);
         return;
       }
+      if (message.type === 'toast') {
+        toasts.push(message.payload.message);
+        reply(message);
+        return;
+      }
       if (message.type === 'list-models') {
         reply(message, { models: options.models ?? [], current: null });
         return;
@@ -136,6 +142,12 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
             ? { storage: true, op, found: true, value: storageValues.get(key) }
             : { storage: true, op, found: false });
         } else {
+          if (op === 'set' && options.storageFail) {
+            if ('id' in message) {
+              send({ channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id, ok: false, code: 'STORAGE_FAILED', error: 'nope' });
+            }
+            return;
+          }
           if (op === 'set') {
             storageValues.set(message.payload.key, message.payload.value);
             storageSets.push({ key: message.payload.key, value: message.payload.value, scope: message.payload.scope });
@@ -149,6 +161,16 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         requests.push(path);
         const isPost = message.payload.method === 'POST';
         if (isPost) posts.push(path);
+        if (isPost && path.startsWith('/autostart/')) {
+          const fail = options.autostartOk === false;
+          if (!fail && statusPayload) {
+            statusPayload = { ...statusPayload, autostart: { state: path === '/autostart/enable' ? 'enabled' : 'disabled' } };
+          }
+          reply(message, fail
+            ? { status: 500, body: JSON.stringify({ ok: false, code: 'autostart-failed' }) }
+            : { status: 200, body: JSON.stringify({ ok: true }) });
+          return;
+        }
         if (isPost && (path === '/install' || path === '/reinstall' || path === '/setup' || path === '/update')) {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, jobId: 'job_new' }) });
           return;
@@ -216,6 +238,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     requests,
     posts,
     opened,
+    toasts,
     storageSets,
     get logOpens() { return logOpens; },
     setJob: (next: JsonRow) => { jobPayload = next; },
@@ -509,6 +532,251 @@ describe('handoff directory picker', () => {
 
     expect(panel.document.body.textContent).toContain('第 3 轮 · 已续跑');
     expect(panel.document.body.textContent).not.toContain('已自动');
+  });
+
+  const minutesAgo = (minutes: number): string => (
+    new Date(Date.now() - minutes * 60_000).toISOString()
+  );
+
+  type RunningTaskFixture = {
+    taskId: string;
+    issueTitle: string;
+    issueNumber: number | null;
+    sessionId: string | null;
+    directory: string | null;
+    createdAt: string | null;
+    claimedAt: string | null;
+    lastAgentCommentAt: string | null;
+    project: { id: string; title: string } | null;
+    status: string;
+    attempt: number | null;
+    promptDispatched: boolean;
+    nodeName: string | null;
+    runtimeName: string | null;
+    runUrl: string | null;
+  };
+
+  const runningTask = (overrides: Partial<RunningTaskFixture> = {}): RunningTaskFixture => ({
+    taskId: 'tsk_card',
+    issueTitle: '模块接口',
+    issueNumber: 159,
+    sessionId: 'ses_card',
+    directory: T5,
+    createdAt: minutesAgo(60),
+    claimedAt: minutesAgo(12),
+    lastAgentCommentAt: null,
+    project: null,
+    status: 'running',
+    attempt: 1,
+    promptDispatched: true,
+    nodeName: null,
+    runtimeName: null,
+    runUrl: null,
+    ...overrides,
+  });
+
+  test('运行中卡片：标题行依次是状态点、标题、打开会话按钮', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ lastAgentCommentAt: minutesAgo(1) })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const row = panel.document.querySelector('.it.run');
+    expect(row).not.toBeNull();
+    const head = row?.querySelector('.rk-head');
+    if (!head) throw new Error('expected a running title row');
+    expect([...head.children].map((node) => node.className)).toEqual(['sdot', 'rk-title', 'btn']);
+    expect(head.querySelector('b')?.textContent).toBe('#159 模块接口');
+
+    const open = head.querySelector('button');
+    expect(open?.textContent).toBe('打开会话');
+    open?.dispatchEvent(new Event('click'));
+    await tick();
+    expect(panel.opened).toEqual(['ses_card']);
+  });
+
+  test('运行中卡片：归属行显示项目、节点与执行者', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({
+        project: { id: 'p1', title: '历史故事项目' }, nodeName: '模块', runtimeName: '犇马-01',
+      })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-dir')?.textContent).toBe('testCode\\t5');
+    expect(panel.document.querySelector('.it.run .rk-meta-rest')?.textContent)
+      .toBe('历史故事项目 · 模块 · 由 犇马-01 执行');
+  });
+
+  test('运行中卡片：归属三项都没有时没有这一行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], running: [runningTask({ directory: null })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-meta')).toBeNull();
+  });
+
+  test('运行中卡片：状态行是已运行加最近一次活动', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ lastAgentCommentAt: minutesAgo(1) })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-stat')?.textContent)
+      .toBe('已运行 12 分钟 · 1 分钟前有活动');
+  });
+
+  test('运行中卡片：不足一分钟说刚刚开始，没有活动时间就只说已运行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ claimedAt: minutesAgo(0.4), lastAgentCommentAt: null })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-stat')?.textContent).toBe('刚刚开始');
+  });
+
+  test('运行中卡片：没有任何时间时不显示状态行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ createdAt: null, claimedAt: null, lastAgentCommentAt: null })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-stat')).toBeNull();
+  });
+
+  test('运行中卡片：最近一次活动达到十分钟时状态点为橙色', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ lastAgentCommentAt: minutesAgo(11) })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-head .sdot')?.className).toBe('sdot warn');
+  });
+
+  test('运行中卡片：刚有活动时状态点为绿色', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ lastAgentCommentAt: minutesAgo(1) })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it.run .rk-head .sdot')?.className).toBe('sdot');
+  });
+
+  test('分区标题：圆点、标题、数量、一条通栏细线', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], running: [runningTask()], pending: [pendingTask(T5)],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const heads = [...panel.document.querySelectorAll<HTMLElement>('.sh')];
+    expect(heads.map((head) => head.textContent)).toEqual(['待办1', '运行中1']);
+    // 待办 is not running: its dot stays grey.
+    expect(heads[0]?.querySelector('.sdot')?.className).toBe('sdot quiet');
+    expect(heads[1]?.querySelector('.sdot')?.className).toBe('sdot');
+    for (const head of heads) expect(head.querySelector('.rule')).not.toBeNull();
+    // Still a plain block, not something that can hide the cards.
+    expect(heads[1]?.tagName).toBe('DIV');
+    expect(heads[1]?.querySelector('button')).toBeNull();
+  });
+
+  test('目录变成归属行里的小标签，显示末尾两段并保留完整路径', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], running: [runningTask()],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const tag = panel.document.querySelector<HTMLElement>('.rk-meta .rk-dir');
+    expect(tag?.textContent).toBe('testCode\\t5');
+    expect(tag?.title).toBe(T5);
+    // The old directory line is gone.
+    expect(panel.document.querySelector('.grp')).toBeNull();
+  });
+
+  test('两个目录的末尾两段重名时，往前加一段区分', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [
+        runningTask({ directory: 'D:\\work\\shared\\t5' }),
+        runningTask({ directory: 'E:\\other\\shared\\t5', taskId: 'tsk_card_2' }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect([...panel.document.querySelectorAll<HTMLElement>('.rk-dir')].map((tag) => tag.textContent))
+      .toEqual(['work\\shared\\t5', 'other\\shared\\t5']);
+  });
+
+  test('任务按目录分组，组与组之间单独一层间距', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [
+        runningTask(),
+        runningTask({ directory: 'D:\\cq\\work\\code\\testCode\\t6', taskId: 'tsk_card_2' }),
+      ],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect([...panel.document.querySelectorAll<HTMLElement>('.rgroup')]
+      .map((group) => group.querySelectorAll('.it.run').length)).toEqual([1, 1]);
+  });
+
+  test('归属行把目录标签放在项目名称之前', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ project: { id: 'prj_1', title: '历史故事项目' } })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const meta = panel.document.querySelector<HTMLElement>('.it.run .rk-meta');
+    expect([...(meta?.children ?? [])].map((child) => child.className))
+      .toEqual(['rk-dir', 'rk-meta-rest']);
+    expect(meta?.querySelector('.rk-meta-rest')?.textContent).toBe('历史故事项目');
+  });
+
+  test('运行中卡片：运行链接改名并带悬停提示', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ runUrl: 'https://kf.example/run/1' })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const link = panel.document.querySelector<HTMLElement>('.it.run .link');
+    expect(link?.textContent).toBe('在璇玑平台查看运行 ↗');
+    expect(link?.title).toBe('在浏览器中打开璇玑平台，查看这次任务在工作流里的运行情况');
+  });
+
+  test('运行中卡片：轮次、失联标签和首轮未送达的说明都还在', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      running: [runningTask({ attempt: 3, status: 'stale', promptDispatched: false })],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const row = panel.document.querySelector('.it.run');
+    const text = row?.textContent ?? '';
+    expect(text).toContain('第 3 轮 · 已续跑');
+    expect(text).toContain('可能已失联');
+    expect(text).toContain('换一个有效目录重试');
+    // No session worth opening, so the title row has no button.
+    expect(row?.querySelector('.rk-head button')).toBeNull();
+  });
+
+  test('待办行不受运行中卡片改版影响', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], pending: [pendingTask(T5)],
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.document.querySelector('.it .rk-head')).toBeNull();
+    expect(panel.document.querySelector('.it .t b')?.textContent).toBe('目录测试');
   });
 
   const reworkPending = (overrides: { attempt?: number | null; resumeSessionId?: string | null } = {}) => ({
@@ -1200,92 +1468,260 @@ const downloadStatus = {
   autostart: { state: 'enabled' },
 };
 
-describe('自动更新设置条', () => {
-  test('默认开启：开关打开，说明已是最新', async () => {
+const settingsButton = (document: Document): HTMLButtonElement => {
+  const found = [...document.querySelectorAll<HTMLButtonElement>('.svc .btn')].find((node) => node.textContent === '设置');
+  if (!found) throw new Error('Missing settings button');
+  return found;
+};
+
+const switchBoxes = (document: Document): HTMLInputElement[] =>
+  [...document.querySelectorAll<HTMLInputElement>('.svc .set .sw')];
+
+const openSettings = async (panel: Awaited<ReturnType<typeof mountPanel>>): Promise<HTMLElement> => {
+  settingsButton(panel.document).click();
+  for (let index = 0; index < 4; index++) await tick();
+  return mustFind<HTMLElement>(panel.document, '.svc .settings');
+};
+
+const consequenceText = (document: Document): string =>
+  document.querySelector('.svc .consequences')?.textContent ?? '';
+
+describe('CLI 设置区', () => {
+  test('两个开关都开启：卡片没有开关字样、没有小圆点，操作行以「设置」收尾', async () => {
     const panel = await mountPanel({
       state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true },
     });
     for (let index = 0; index < 8; index++) await tick();
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
 
-    const row = mustFind<HTMLElement>(panel.document, '.pset');
-    expect(row.textContent).toContain('自动更新');
-    expect(mustFind<HTMLInputElement>(row, '.sw').checked).toBe(true);
-    expect(row.textContent).toContain('只在没有任务运行时升级 · 已是最新');
+    expect(card.textContent).not.toContain('自动更新');
+    expect(card.textContent).not.toContain('开机自启');
+    expect(card.querySelector('.pip')).toBe(null);
+    expect(card.querySelector('.consequences')).toBe(null);
+    expect(rowActions(card)).toEqual(['重启', '停止', '日志', '设置']);
+
+    const settings = settingsButton(panel.document);
+    expect(settings.getAttribute('aria-expanded')).toBe('false');
+    expect(settings.getAttribute('aria-controls')).toBe('xg-cli-settings');
+    expect(card.querySelector('.settings')).toBe(null);
   });
 
-  test('关掉开关写入 device 设置，并显示手动更新', async () => {
+  test('点设置原地展开两行开关与自动保存说明，再点收起', async () => {
     const panel = await mountPanel({
       state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true },
     });
     for (let index = 0; index < 8; index++) await tick();
 
-    const box = mustFind<HTMLInputElement>(panel.document, '.pset .sw');
+    const region = await openSettings(panel);
+    expect(region.id).toBe('xg-cli-settings');
+    expect(region.getAttribute('role')).toBe('group');
+    expect(region.getAttribute('aria-label')).toBe('自动更新与开机自启');
+    expect([...region.querySelectorAll('.set .lbl')].map((node) => node.textContent))
+      .toEqual(['自动更新', '开机自启']);
+    expect(region.querySelectorAll('.set .sw')).toHaveLength(2);
+    expect(region.textContent).toContain('只在没有任务运行时升级到新版本，不会打断正在进行的任务');
+    expect(region.textContent).toContain('登录系统后自动启动璇玑 CLI');
+    expect(region.textContent).toContain('改动立即生效并自动保存');
+
+    const settings = settingsButton(panel.document);
+    expect(settings.getAttribute('aria-expanded')).toBe('true');
+    expect(settings.classList.contains('on')).toBe(true);
+
+    settings.click();
+    for (let index = 0; index < 4; index++) await tick();
+    expect(panel.document.querySelector('.svc .settings')).toBe(null);
+    expect(settingsButton(panel.document).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  test('设置按钮之后紧跟设置区的开关（Tab 顺序），Esc 收起并回到设置按钮', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true },
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    await openSettings(panel);
+    const document = panel.document;
+
+    const focusables = [...mustFind<HTMLElement>(document, '.svc').querySelectorAll<HTMLElement>('button, input')];
+    const settingsIndex = focusables.indexOf(settingsButton(document));
+    expect(focusables[settingsIndex + 1]).toBe(switchBoxes(document)[0]);
+
+    switchBoxes(document)[0]?.focus();
+    document.dispatchEvent(new panel.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    for (let index = 0; index < 4; index++) await tick();
+
+    expect(document.querySelector('.svc .settings')).toBe(null);
+    expect(document.activeElement).toBe(settingsButton(document));
+  });
+
+  test('关掉自动更新：写 device 设置，不重建面板，后果行和小圆点立刻出现', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true },
+    });
+    const region = await openSettings(panel);
+    const document = panel.document;
+    const box = switchBoxes(document)[0];
+    box.focus();
+    box.checked = false;
+    box.dispatchEvent(new panel.window.Event('change'));
+
+    // Straight after the change: same region node, focus kept, consequence on.
+    expect(document.querySelector('.svc .settings')).toBe(region);
+    expect(document.activeElement).toBe(box);
+    expect(consequenceText(document)).toContain('自动更新已关闭，新版本不会自动安装');
+    expect(settingsButton(document).querySelector('.pip')).not.toBe(null);
+
+    for (let index = 0; index < 6; index++) await tick();
+    expect(panel.storageSets).toEqual([
+      { key: 'settings:auto-update', value: { enabled: false }, scope: 'device' },
+    ]);
+    expect(document.querySelector('.svc .settings')).toBe(region);
+  });
+
+  test('自动更新写不进去：开关回到原状态并出提示', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true }, storageFail: true,
+    });
+    await openSettings(panel);
+    const document = panel.document;
+    const box = switchBoxes(document)[0];
     box.checked = false;
     box.dispatchEvent(new panel.window.Event('change'));
     for (let index = 0; index < 6; index++) await tick();
 
-    expect(panel.storageSets).toEqual([
-      { key: 'settings:auto-update', value: { enabled: false }, scope: 'device' },
-    ]);
-    expect(mustFind<HTMLElement>(panel.document, '.pset').textContent).toContain('已关闭 · 手动更新');
+    expect(switchBoxes(document)[0]?.checked).toBe(true);
+    expect(consequenceText(document)).toBe('');
+    expect(settingsButton(document).querySelector('.pip')).toBe(null);
+    expect(panel.toasts).toContain('设置自动更新失败');
   });
 
-  test('可更新且有运行任务：写明任务数与等待升级', async () => {
+  test('关掉开机自启：调用接口，卡片写明重启后不再接收任务', async () => {
     const panel = await mountPanel({
-      state: 'ready', projects: [], features: { deviceStorage: true },
-      status: { ...downloadStatus, running: { ...downloadStatus.running, tasks: 2 } },
-      release: { ok: true, update_available: true, latest: '1.1.15' },
+      state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true },
     });
+    await openSettings(panel);
+    const document = panel.document;
+    const box = switchBoxes(document)[1];
+    box.checked = false;
+    box.dispatchEvent(new panel.window.Event('change'));
     for (let index = 0; index < 8; index++) await tick();
 
-    expect(mustFind<HTMLElement>(panel.document, '.pset').textContent)
-      .toContain('有 2 个任务运行中 · 结束后自动升级到 v1.1.15');
+    expect(panel.posts).toContain('/autostart/disable');
+    expect(consequenceText(document)).toContain('开机自启已关闭，重启电脑后不会自动接收任务');
+    expect(switchBoxes(document)[1]?.checked).toBe(false);
+    expect(settingsButton(document).querySelector('.pip')).not.toBe(null);
   });
 
-  test('包管理器安装的 CLI：开关禁用并说明原因', async () => {
+  test('开机自启保存失败：开关回到原状态', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true }, autostartOk: false,
+    });
+    await openSettings(panel);
+    const document = panel.document;
+    const box = switchBoxes(document)[1];
+    box.checked = false;
+    box.dispatchEvent(new panel.window.Event('change'));
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(panel.posts).toContain('/autostart/disable');
+    expect(switchBoxes(document)[1]?.checked).toBe(true);
+    expect(consequenceText(document)).toBe('');
+  });
+
+  test('开机自启不可用：卡片写原因并带小圆点，设置区里开关灰且写原因', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { deviceStorage: true },
+      status: { ...downloadStatus, autostart: { state: 'unsupported', detail: 'cli-too-old' } },
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+    expect(consequenceText(document)).toContain('开机自启不可用：当前 CLI 版本不支持');
+    expect(settingsButton(document).querySelector('.pip')).not.toBe(null);
+
+    const region = await openSettings(panel);
+    const row = [...region.querySelectorAll<HTMLElement>('.set')][1];
+    if (!row) throw new Error('Missing autostart row');
+    expect(mustFind<HTMLInputElement>(row, '.sw').disabled).toBe(true);
+    expect(row.textContent).toContain('当前 CLI 版本不支持');
+  });
+
+  test('两个开关都关掉时，两条后果各占一行', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { deviceStorage: true },
+      status: { ...downloadStatus, autostart: { state: 'disabled' } },
+    });
+    for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
+    expect(consequenceText(document)).toContain('开机自启已关闭');
+
+    await openSettings(panel);
+    const box = switchBoxes(document)[0];
+    box.checked = false;
+    box.dispatchEvent(new panel.window.Event('change'));
+
+    const lines = [...document.querySelectorAll('.svc .consequences .warn')].map((node) => node.textContent);
+    expect(lines).toEqual(['自动更新已关闭，新版本不会自动安装', '开机自启已关闭，重启电脑后不会自动接收任务']);
+    expect(settingsButton(document).querySelector('.pip')).not.toBe(null);
+  });
+
+  test('自动更新不适用：卡片上既没有后果行也没有小圆点，只在设置区说明', async () => {
     const panel = await mountPanel({
       state: 'ready', projects: [], features: { deviceStorage: true },
       status: { ...downloadStatus, binary: { ...downloadStatus.binary, managedBy: 'package' } },
     });
     for (let index = 0; index < 8; index++) await tick();
+    const document = panel.document;
 
-    const row = mustFind<HTMLElement>(panel.document, '.pset');
+    expect(document.querySelector('.svc .consequences')).toBe(null);
+    expect(settingsButton(document).querySelector('.pip')).toBe(null);
+    const region = await openSettings(panel);
+    const row = [...region.querySelectorAll<HTMLElement>('.set')][0];
+    if (!row) throw new Error('Missing auto-update row');
     expect(mustFind<HTMLInputElement>(row, '.sw').disabled).toBe(true);
     expect(row.textContent).toContain('仅支持本扩展下载安装的 CLI');
   });
 
-  test('还没检查过版本：显示规则，不冒充已是最新', async () => {
+  test('安装或更新进行中，后果行照常显示，操作行（含设置）隐藏', async () => {
     const panel = await mountPanel({
-      state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true }, releasePending: true,
+      state: 'ready', projects: [], features: { deviceStorage: true },
+      status: {
+        ...runningStatus,
+        autostart: { state: 'disabled' },
+        busy: { id: 'job_2', kind: 'update', state: 'running', phase: 'update' },
+      },
+      job: { ok: true, state: 'running', phase: 'update' },
     });
     for (let index = 0; index < 8; index++) await tick();
 
-    const text = mustFind<HTMLElement>(panel.document, '.pset').textContent ?? '';
-    expect(text).toContain('只在没有任务运行时升级');
-    expect(text).not.toContain('已是最新');
+    const card = mustFind<HTMLElement>(panel.document, '.svc');
+    expect(consequenceText(panel.document)).toContain('开机自启已关闭，重启电脑后不会自动接收任务');
+    expect(card.querySelector('.settings')).toBe(null);
+    expect([...card.querySelectorAll('.btn')].some((node) => node.textContent === '设置')).toBe(false);
   });
 
-  test('版本检查失败：显示规则，不冒充已是最新', async () => {
+  test('展开期间点操作按钮：先收起设置区，再执行动作', async () => {
     const panel = await mountPanel({
       state: 'ready', projects: [], status: downloadStatus, features: { deviceStorage: true },
-      release: { ok: false, code: 'release-check-failed' },
     });
-    for (let index = 0; index < 8; index++) await tick();
+    await openSettings(panel);
+    const document = panel.document;
+    const logs = [...document.querySelectorAll<HTMLButtonElement>('.svc .btn')].find((node) => node.textContent === '日志');
+    if (!logs) throw new Error('Missing log button');
+    logs.click();
+    for (let index = 0; index < 4; index++) await tick();
 
-    const text = mustFind<HTMLElement>(panel.document, '.pset').textContent ?? '';
-    expect(text).toContain('只在没有任务运行时升级');
-    expect(text).not.toContain('已是最新');
+    expect(document.querySelector('.svc .settings')).toBe(null);
+    expect(panel.logOpens).toBe(1);
   });
 });
 
 describe('服务卡', () => {
-  test('五种状态各只有一张卡，版本与自启在卡里，任务区在卡之后', async () => {
+  test('五种状态各只有一张卡，版本在卡里，开关收在设置后，任务区在卡之后', async () => {
     const cases = [
-      { status: runningStatus, word: '运行中', version: true, toggle: true, actions: ['重启', '停止', '日志'] },
-      { status: stoppedStatus, word: '已停止', version: true, toggle: true, actions: ['启动', '重新登录…', '日志'] },
-      { status: notInstalledStatus, word: '未安装', version: false, toggle: false, actions: ['一键安装'] },
-      { status: { ok: false, code: 'daemon-timeout' }, word: '无响应', version: false, toggle: false, actions: ['重启', '日志'] },
-      { status: { ok: false, code: 'status-failed' }, word: '出错', version: false, toggle: false, actions: ['重试', '重启', '日志'] },
+      { status: runningStatus, word: '运行中', version: true, gear: true, actions: ['重启', '停止', '日志', '设置'] },
+      { status: stoppedStatus, word: '已停止', version: true, gear: true, actions: ['启动', '重新登录…', '日志', '设置'] },
+      { status: notInstalledStatus, word: '未安装', version: false, gear: false, actions: ['一键安装'] },
+      { status: { ok: false, code: 'daemon-timeout' }, word: '无响应', version: false, gear: false, actions: ['重启', '日志'] },
+      { status: { ok: false, code: 'status-failed' }, word: '出错', version: false, gear: false, actions: ['重试', '重启', '日志'] },
     ];
 
     for (const item of cases) {
@@ -1304,8 +1740,10 @@ describe('服务卡', () => {
       expect(document.body.textContent).not.toContain('已连接');
 
       expect((card.textContent.match(/1\.1\.7/g) ?? []).length).toBe(item.version ? 1 : 0);
-      expect(card.querySelector('.sw') !== null).toBe(item.toggle);
+      expect(card.querySelector('.sw')).toBeNull();
       expect(rowActions(card)).toEqual(item.actions);
+      // No readable status means no consequence row, whatever the switches say.
+      if (!item.status.ok) expect(card.querySelector('.consequences')).toBeNull();
 
       if (item.version) {
         const rows = card.querySelectorAll('.row.wrap');
@@ -1314,6 +1752,11 @@ describe('服务卡', () => {
         // The right edge holds only the login switch; the check lives in the sentence.
         expect(secondRow.querySelectorAll('.acts.right button')).toHaveLength(0);
         expect(secondRow.querySelector('.facts .link')).not.toBeNull();
+      }
+
+      if (item.gear) {
+        const region = await openSettings(panel);
+        expect(region.querySelectorAll('.set .sw')).toHaveLength(2);
       }
 
       const children = [...mustFind<HTMLElement>(document, '.panel').children];
