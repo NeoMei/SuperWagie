@@ -5,6 +5,53 @@ import { parseWorkflowScript, plannedPhases } from './script.js';
 const script = (body, meta = "{ name: 'audit-routes', description: 'Audit every route', phases: ['Find', 'Audit'] }") => `export const meta = ${meta}\n${body}`;
 
 describe('parseWorkflowScript', () => {
+  it('reads nested literals and preserves the body after comments', () => {
+    const parsed = parseWorkflowScript(`export const meta = /* header */ {
+      "name": 'sample', description: \`A } and \\u007b\`, // }
+      phases: ['Check',], concurrency: 2, extra: null,
+      args: { offset: { type: 'number', default: -1.25e2, required: true, description: undefined, }, },
+      triggers: [{ event: 'example/check', args: { dry: false, }, },],
+    } /* end */;return args.offset`);
+    expect(parsed.meta).toEqual({
+      name: 'sample', description: 'A } and {', phases: ['Check'],
+    });
+    expect(parsed.body).toBe('return args.offset');
+  });
+
+  it.each([
+    'extra: "value".toUpperCase()',
+    'extra: other',
+    'extra: `value ${1}`',
+    '["extra"]: 1',
+    '...{}',
+    'get extra() { return 1 }',
+    'extra() {}',
+    'extra: [{ value: this.constructor }]',
+    'extra: [...[]]',
+    'extra: /pattern/',
+    'extra: (globalThis.marker = true)',
+    'extra: 1 + 2',
+    'extra: undefined, extra: fn()',
+  ])('rejects non-static metadata even in ignored fields: %s', (field) => {
+    expect(() => parseWorkflowScript(script('return 1', `{ name: 'x', description: 'd', ${field} }`))).toThrow(/plain object literal/);
+  });
+
+  it('never executes metadata, leading code, suffix expressions, or workflow bodies during parsing', () => {
+    const marker = Symbol.for('workflow-static-meta-test-marker');
+    const effect = `globalThis[Symbol.for('workflow-static-meta-test-marker')] = true`;
+    try {
+      expect(() => parseWorkflowScript(script('', `{ name: 'x', description: 'd', extra: this.constructor.constructor('return 1') }`))).toThrow(/static/);
+      expect(() => parseWorkflowScript(script('', `{ name: 'x', description: 'd', extra: (${effect}) }`))).toThrow(/static/);
+      expect(() => parseWorkflowScript(`${effect};\n${script('')}`)).toThrow(/must start/);
+      expect(() => parseWorkflowScript(`${script('')}(${effect})`)).toThrow(/static/);
+      const valid = parseWorkflowScript(script(`${effect}; return 1`));
+      expect(valid.body).toBe(`${effect}; return 1`);
+      expect(globalThis[marker]).toBeUndefined();
+    } finally {
+      delete globalThis[marker];
+    }
+  });
+
   it('splits meta from the body', () => {
     const parsed = parseWorkflowScript(script("phase('Find')\nconst files = await agent('List files')\nreturn files"));
     expect(parsed.meta).toEqual({ name: 'audit-routes', description: 'Audit every route', phases: ['Find', 'Audit'] });
