@@ -230,6 +230,26 @@ describe('ingest queue (reference mode)', () => {
     expect(stats).not.toHaveProperty('uploading');
   });
 
+  it('counts live parses but leaves paused queues dormant until resume', async () => {
+    const { store, client } = await setup();
+    let enabled = false;
+    const queue = createIngestQueue({ client, store, getLibraries: () => [{ id: 'l1', enabled }] });
+    const documents = store.all();
+    documents.inflight = { id: 'inflight', libraryId: 'l1', state: 'parsing', knowledgeId: 'k-old' };
+    await store.writeDocuments(documents);
+    expect(await queue.getStats()).toMatchObject({ queued: 0, parsing: 1 });
+    await queue.processOnce();
+    expect(store.document('inflight').state).toBe('ready');
+    expect(store.document('d1').state).toBe('queued');
+    expect(client.registers).toHaveLength(0);
+    expect(await queue.getStats()).toMatchObject({ queued: 0, parsing: 0 });
+    enabled = true;
+    expect(await queue.getStats()).toMatchObject({ queued: 1, parsing: 0 });
+    await queue.processOnce();
+    expect(store.document('d1').state).toBe('ready');
+    expect(client.registers).toHaveLength(1);
+  });
+
   it('caps in-flight registrations per pass and skips disabled libraries', async () => {
     const root = await tempDir();
     const documents = {};

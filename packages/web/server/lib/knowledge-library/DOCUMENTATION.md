@@ -207,6 +207,13 @@ reparse and polling behind `ingest.js` means a different contract — a copy,
 a mount, a different fork — replaces one adapter; libraries, the ledger,
 search, the panel and the agent tool do not change.
 
+### Pausing a folder
+
+Pausing preserves pending and queued documents in the ledger. Only runnable
+queued documents count towards the ingest timer. Work already submitted for
+parsing continues to be polled. The panel shows all failures and limits retry
+actions to enabled folders. Resuming reconciles the folder and wakes the queue.
+
 ### Why both a watcher and a sweep
 
 `fs.watch` drops events (editor atomic saves, platform quirks) and is not

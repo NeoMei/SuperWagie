@@ -295,7 +295,13 @@ export function createIngestQueue({
     async getStats() {
       const documents = Object.values(await store.readDocuments());
       const stats = { queued: 0, parsing: 0, ready: 0, failed: 0, skipped: 0, missing: 0 };
+      // A paused queue is durable, but cannot advance until the library resumes.
+      // Already submitted parses still need polling.
+      const paused = documents.some((document) => document.state === 'queued')
+        ? new Set(((await getLibraries()) ?? []).filter((library) => library.enabled === false).map((library) => library.id))
+        : null;
       for (const document of documents) {
+        if (document.state === 'queued' && paused?.has(document.libraryId)) continue;
         if (document.state in stats) stats[document.state] += 1;
       }
       return stats;

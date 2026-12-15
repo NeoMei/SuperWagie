@@ -82,7 +82,8 @@ const PROGRESS_POLL_MS = 2_000;
 const GallerySummary = React.lazy(() => import('@/components/chat/MarkdownRendererImpl')
   .then((module) => ({ default: module.MarkdownContent })));
 
-const ACTIVE_STATES = new Set(['pending', 'queued', 'parsing']);
+const isIndexingDocument = (state: KnowledgeLibraryDocument['state'], enabled: boolean) =>
+  state === 'parsing' || (enabled && (state === 'pending' || state === 'queued'));
 
 const stateKeyOf = (state: KnowledgeLibraryDocument['state']): I18nKey => {
   switch (state) {
@@ -136,8 +137,8 @@ const dotClassOf = (state: KnowledgeLibraryDocument['state']): string => {
   return 'bg-[var(--warning)]';
 };
 
-const DocumentStateDot = ({ state }: { state: KnowledgeLibraryDocument['state'] }) => {
-  const blink = useWaitingBlink(ACTIVE_STATES.has(state));
+const DocumentStateDot = ({ state, enabled }: { state: KnowledgeLibraryDocument['state']; enabled: boolean }) => {
+  const blink = useWaitingBlink(isIndexingDocument(state, enabled));
   return <span className={cn('size-1.5 shrink-0 rounded-full', dotClassOf(state), blink)} aria-hidden />;
 };
 
@@ -312,20 +313,33 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
     return () => { controller.abort(); clearTimeout(timer); };
   }, [visible, ocrStatus, refresh]);
 
-  // While the backend is starting or something is queued, read again; a settled
-  // library is read once. Keep existing user-visible error messages intact.
+  const { readyCount, activeCount, failedCount, retryableCount, missingCount } = React.useMemo(() => {
+    const enabledIds = new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id));
+    const counts = { readyCount: 0, activeCount: 0, failedCount: 0, retryableCount: 0, missingCount: 0 };
+    for (const document of documents) {
+      const enabled = enabledIds.has(document.libraryId);
+      if (isIndexingDocument(document.state, enabled)) counts.activeCount += 1;
+      if (document.state === 'ready') counts.readyCount += 1;
+      if (document.state === 'missing') counts.missingCount += 1;
+      if (document.state === 'failed') {
+        counts.failedCount += 1;
+        if (enabled) counts.retryableCount += 1;
+      }
+    }
+    return counts;
+  }, [documents, libraries]);
+  const indexing = activeCount > 0 || status?.backend.state === 'starting';
+
+  // Each fresh document snapshot schedules the next progress check while work can advance.
   React.useEffect(() => {
-    if (!visible) return;
-    const progressing = status?.backend.state === 'starting'
-      || documents.some((document) => ACTIVE_STATES.has(document.state));
-    if (!progressing) return;
+    if (!visible || !indexing) return;
     const controller = new AbortController();
     const timer = setTimeout(() => void refresh(controller.signal).catch(() => {}), PROGRESS_POLL_MS);
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [visible, status?.backend.state, documents, refresh]);
+  }, [visible, indexing, documents, refresh]);
 
   const submitSearch = React.useCallback(() => {
     const trimmed = query.trim();
@@ -497,11 +511,6 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
     return map;
   }, [documents]);
 
-  const enabledLibraryIds = React.useMemo(
-    () => new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id)),
-    [libraries],
-  );
-
   const backfillLibraries = React.useMemo(() => libraries
     .filter((library) => library.enabled !== false)
     .map((library) => ({
@@ -511,12 +520,7 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
     }))
     .filter((entry) => entry.count > 0), [byLibrary, libraries]);
 
-  const backfillCandidateCount = React.useMemo(
-    () => documents.filter(
-      (document) => enabledLibraryIds.has(document.libraryId) && (document.state === 'ready' || document.state === 'failed'),
-    ).length,
-    [documents, enabledLibraryIds],
-  );
+  const backfillCandidateCount = backfillLibraries.reduce((total, library) => total + library.count, 0);
 
   const backfillWiki = React.useCallback(async (target?: { id: string; name: string; count: number }) => {
     const count = target ? target.count : backfillCandidateCount;
@@ -541,9 +545,6 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
   const unavailable = status !== null && (!libraryEnabled || status.backend.state !== 'running');
   const canManageLibraries = Boolean(supported && keyConnected && libraryEnabled && !unavailable && provisioned);
   const searching = submittedQuery.length > 0;
-  const readyCount = documents.filter((document) => document.state === 'ready').length;
-  const activeCount = documents.filter((document) => ACTIVE_STATES.has(document.state)).length;
-  const indexing = activeCount > 0 || status?.backend.state === 'starting';
   const showRetry = supported && status !== null && libraryEnabled && status.backend.state !== 'running';
   const showOpenSettings = supported && status !== null && (!keyConnected || (libraryEnabled && status.backend.state === 'running' && !provisioned));
 
@@ -561,8 +562,6 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
   const statusError = status?.backend.error || status?.error;
   const errorText = error ? t(errorKeyOf(error), { code: error })
     : statusError ? t('knowledgeLibrary.status.failed', { code: statusError }) : null;
-  const failedCount = documents.filter((document) => document.state === 'failed').length;
-  const missingCount = documents.filter((document) => document.state === 'missing').length;
   const statsLine = libraryEnabled && status?.stats
     ? t('knowledgeLibrary.panel.stats', {
         libraries: status.stats.libraries,
@@ -712,7 +711,7 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
       {statsLine ? (
         <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
           <p className="typography-meta text-muted-foreground">{statsLine}</p>
-          {tab === 'documents' && canManageLibraries && failedCount > 0 ? (
+          {tab === 'documents' && canManageLibraries && retryableCount > 0 ? (
             <Button
               type="button"
               variant="outline"
@@ -721,7 +720,7 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
               disabled={busy}
               onClick={() => void run(async () => { await retryFailedKnowledgeDocuments(); })}
             >
-              {t('knowledgeLibrary.panel.actions.retryFailed', { count: failedCount })}
+              {t('knowledgeLibrary.panel.actions.retryFailed', { count: retryableCount })}
             </Button>
           ) : null}
           {tab === 'documents' && canManageLibraries && missingCount > 0 ? (
@@ -883,9 +882,13 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
                           type="button"
                           onClick={() => openDocument(document.absPath)}
                           className="flex min-w-0 flex-1 items-center gap-2 text-start"
-                          title={document.lastError?.message || t(stateKeyOf(document.state))}
+                          title={document.lastError?.message || t(
+                            library.enabled === false && (document.state === 'queued' || document.state === 'pending')
+                              ? 'knowledgeLibrary.panel.actions.resume'
+                              : stateKeyOf(document.state),
+                          )}
                         >
-                          <DocumentStateDot state={document.state} />
+                          <DocumentStateDot state={document.state} enabled={library.enabled !== false} />
                           <span className="min-w-0 truncate typography-meta">{document.relPath.slice(document.relPath.lastIndexOf('/') + 1)}</span>
                           {folderOf(document.relPath) ? (
                             <span className="ms-auto min-w-0 truncate typography-meta text-muted-foreground">
@@ -898,7 +901,7 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
                             type="button"
                             size="xs"
                             variant="ghost"
-                            disabled={busy}
+                            disabled={busy || library.enabled === false}
                             onClick={() => void run(() => retryKnowledgeDocument(document.id))}
                           >
                             {t('knowledgeLibrary.panel.actions.retryDocument')}

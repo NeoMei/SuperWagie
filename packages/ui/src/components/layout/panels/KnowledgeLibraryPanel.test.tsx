@@ -434,13 +434,14 @@ test('keeps folder tree while typing, shows empty folder and recovery actions, a
         supported: true, enabled: true, provisioned: true, keyConnected: true,
         backend: { state: 'running', port: 8877 },
         error: 'model_sync_failed',
-        stats: { libraries: 2, files: 2, indexable: 2, skipped: 0 },
+        stats: { libraries: 3, files: 4, indexable: 4, skipped: 0 },
         wiki: { supported: true, enabled: true, synthesisModelConfigured: true },
       });
     }
     if (path.endsWith('/api/knowledge-library/libraries')) {
       return Response.json({
         libraries: [
+          { id: 'lib-paused', root: '/paused', name: 'Paused', slug: 'paused', enabled: false },
           { id: 'lib-empty', root: '/empty', name: 'EmptyDir', slug: 'empty', enabled: true },
           { id: 'lib-docs', root: '/docs', name: 'DocsDir', slug: 'docs', enabled: true },
         ],
@@ -448,8 +449,10 @@ test('keeps folder tree while typing, shows empty folder and recovery actions, a
     }
     if (path.endsWith('/api/knowledge-library/documents')) {
       return Response.json({
-        total: 2,
+        total: 4,
         documents: [
+          { id: 'p1', libraryId: 'lib-paused', relPath: 'later.md', absPath: '/paused/later.md', size: 4, state: 'queued' },
+          { id: 'p2', libraryId: 'lib-paused', relPath: 'bad.md', absPath: '/paused/bad.md', size: 4, state: 'failed' },
           { id: 'd1', libraryId: 'lib-docs', relPath: 'bad.pdf', absPath: '/docs/bad.pdf', size: 100, state: 'failed' },
           { id: 'd2', libraryId: 'lib-docs', relPath: 'gone.md', absPath: '/docs/gone.md', size: 10, state: 'missing' },
         ],
@@ -485,6 +488,11 @@ test('keeps folder tree while typing, shows empty folder and recovery actions, a
     await act(async () => { await Promise.resolve(); });
 
     expect(host.textContent).toContain('model_sync_failed');
+    expect(host.textContent).toContain('已索引 0/4');
+    expect(host.textContent).toContain('失败 2');
+    const retries = [...host.querySelectorAll('button')].filter((button) => button.textContent === '重试');
+    expect(retries.map((button) => button.disabled)).toEqual([true, false]);
+    expect(host.querySelector('[data-spinner]')).toBeNull();
     expect(host.textContent).toContain('此目录暂无可索引文档。');
 
     const search = host.querySelector('input');
