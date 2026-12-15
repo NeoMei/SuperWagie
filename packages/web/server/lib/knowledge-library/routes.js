@@ -280,6 +280,11 @@ export const registerKnowledgeLibraryRoutes = (app, { runtime }) => {
   }));
 
   app.post('/api/knowledge-library/wiki/backfill', json, guarded(async (req, res) => {
+    // Express skips non-JSON bodies. Never interpret an ignored scope as "all".
+    const hasPayload = req.headers['transfer-encoding'] || Number(req.headers['content-length']) > 0;
+    if (Object.keys(req.query).length || (hasPayload && !req.is('application/json'))) {
+      return sendError(res, 'invalid_request');
+    }
     const parsed = backfillWikiSchema.safeParse(req.body);
     if (!parsed.success) return sendError(res, 'invalid_request');
     const result = await runtime.backfillWiki(parsed.data ?? {});

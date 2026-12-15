@@ -225,8 +225,23 @@ describe('knowledge library routes', () => {
     expect(runtime.calls).toEqual([]);
   });
 
+  it('rejects an unparsed Wiki scope instead of falling back to every folder', async () => {
+    const runtime = createRuntime();
+    await request(appWith(runtime)).post('/api/knowledge-library/wiki/backfill')
+      .type('text').send('{"libraryId":"l1"}').expect(400, { error: 'invalid_request' });
+    expect(runtime.calls).toEqual([]);
+  });
+
+  it('rejects a scope passed in the query string before starting a Wiki job', async () => {
+    const runtime = createRuntime();
+    await request(appWith(runtime)).post('/api/knowledge-library/wiki/backfill?libraryId=l1')
+      .send({}).expect(400, { error: 'invalid_request' });
+    expect(runtime.calls).toEqual([]);
+  });
+
   it('queues on-demand wiki backfill for all documents or a single library', async () => {
     const runtime = createRuntime();
+    await request(appWith(runtime)).post('/api/knowledge-library/wiki/backfill').expect(200, { queued: 3 });
     await request(appWith(runtime)).post('/api/knowledge-library/wiki/backfill').send({}).expect(200, { queued: 3 });
     await request(appWith(runtime)).post('/api/knowledge-library/wiki/backfill').send({ libraryId: 'l1' }).expect(200, { queued: 3 });
     expect(runtime.calls).toContainEqual(['backfillWiki', {}]);

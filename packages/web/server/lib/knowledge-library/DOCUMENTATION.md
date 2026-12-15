@@ -167,7 +167,9 @@ A backfill can reparse every document and use paid models. A stored synthesis
 model ID alone cannot establish that the worker still has the model. If the
 worker cannot return its current list, the request fails before changing the
 ledger. Only an omitted scope or an empty options object selects all libraries.
-Unknown option names are errors so a typo cannot broaden the operation.
+The scope belongs in a JSON object. Unknown option names, query parameters
+and non-JSON payloads fail before the job can start. An ignored filter must
+never expand a single folder request to the entire library.
 
 ### Why gallery source links use backend knowledge IDs
 
