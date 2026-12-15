@@ -549,7 +549,8 @@ describe('Git network operations', () => {
       await fs.writeFile(path.join(storage, oid), data);
       await fixture.git('reset', '--hard', 'HEAD^');
       await fs.writeFile(path.join(fixture.parent, '.netrc'), 'machine 127.0.0.1 login ambient password ambient-secret\n');
-      await fixture.git('config', 'url.https://ungranted.invalid/.insteadOf', endpoint);
+      const ambientGitConfig = path.join(fixture.parent, '.gitconfig');
+      await fs.writeFile(ambientGitConfig, `[url "https://ungranted.invalid/"]\n\tinsteadOf = ${endpoint}\n`);
       let refPublished = false;
       let uploadDirectory;
       const credentialResolver = { resolve: vi.fn(async ({ endpoint: allowedEndpoint, credentialId }) => ({
@@ -563,7 +564,7 @@ describe('Git network operations', () => {
           expect(rawEndpoint).toBe(endpoint);
           return { endpoint, endpointFingerprint: fingerprintRemoteUrl(endpoint), transportMode: 'managed', credentialId: 'lfs-only', transportRevision: 'transport_one' };
         },
-        runtimeIdentity: { id: 'fixture', platform: 'web' }, inheritedEnv: { ...fixture.env, LFS_DEBUG_HTTP: '1', GIT_LFS_SKIP_PUSH: '1' },
+        runtimeIdentity: { id: 'fixture', platform: 'web' }, inheritedEnv: { ...fixture.env, GIT_CONFIG_GLOBAL: ambientGitConfig, LFS_DEBUG_HTTP: '1', GIT_LFS_SKIP_PUSH: '1' },
         timeoutMs: 15_000,
         spawnImpl: (binary, args, options) => {
           if (args.includes('push') && !args.includes('lfs')) {
