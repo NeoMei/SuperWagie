@@ -74,7 +74,7 @@ import { isSplashColor, redactHostsConfigForRemote } from './remote-page-policy.
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
 import { normalizeNotificationInput, readTrimmedString, resolveHostEntryForRuntimeKey, runtimeKeyForDeepLinkHost, stampForwardedNotification } from './notification-host-routing.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
-import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame } from './packaged-runtime-config.mjs';
+import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, windowCredentials } from './packaged-runtime-config.mjs';
 import { settleMainProcessCompileCache } from './compile-cache.mjs';
 import { probeDirectHostWithRetry } from './host-probe-policy.mjs';
 import { probeElectronHostWithDeadline } from './electron-host-probe.mjs';
@@ -783,8 +783,7 @@ const shouldUseSameOriginDevProxy = (uiUrl, apiBaseUrl) => (
 
 const buildRendererRuntimeConfig = (uiUrl, runtimeConfig = {}) => {
   const apiBaseUrl = typeof runtimeConfig.apiBaseUrl === 'string' ? runtimeConfig.apiBaseUrl : (state.apiBaseUrl || '');
-  const clientToken = typeof runtimeConfig.clientToken === 'string' ? runtimeConfig.clientToken : (state.clientToken || '');
-  const requestHeaders = sanitizeRuntimeRequestHeaders(runtimeConfig.requestHeaders || state.requestHeaders || {});
+  const { clientToken, requestHeaders } = windowCredentials(runtimeConfig, state);
   // Relay-capable hosts have no injectable HTTP base: the renderer reads this
   // host id, probes the direct leg, and falls back to the E2EE tunnel itself.
   const relayHostId = typeof runtimeConfig.relayHostId === 'string' ? runtimeConfig.relayHostId : '';
@@ -994,7 +993,7 @@ const resolveStoredClientTokenForUrl = (targetUrl, config = readDesktopHostsConf
     const hostUrl = normalizeHostUrl(host?.url || '');
     const apiUrl = normalizeHostUrl(host?.apiUrl || host?.url || '');
     if (normalizedTarget === hostUrl || normalizedTarget === apiUrl) {
-      return sanitizeClientTokenForStorage(host?.clientToken);
+      return sanitizeClientTokenForStorage(host?.clientToken) || '';
     }
   }
   return '';
@@ -3127,7 +3126,7 @@ const openMainWindow = async () => {
     // relay descriptor + token from desktopHosts and calling
     // switchRuntimeEndpoint({ relay }).
     const localApiBaseUrl = state.sidecarUrl || state.apiBaseUrl || state.localOrigin || '';
-    const localToken = resolveStoredClientTokenForUrl(localApiBaseUrl, config) || state.clientToken || '';
+    const localToken = resolveStoredClientTokenForUrl(localApiBaseUrl, config);
     return activateMainWindow(localUiUrl, state.localOrigin, state.bootOutcome, {
       apiBaseUrl: localApiBaseUrl,
       clientToken: localToken,
@@ -3135,7 +3134,7 @@ const openMainWindow = async () => {
     });
   }
   const apiBaseUrl = host?.apiUrl || host?.url || state.sidecarUrl || state.apiBaseUrl || '';
-  const clientToken = host?.clientToken || resolveStoredClientTokenForUrl(apiBaseUrl, config) || state.clientToken || '';
+  const clientToken = host ? sanitizeClientTokenForStorage(host.clientToken) || '' : resolveStoredClientTokenForUrl(apiBaseUrl, config);
   const requestHeaders = sanitizeRuntimeRequestHeaders(host?.requestHeaders || {});
   const targetUrl = host?.url && apiBaseUrl && !state.unreachableHosts.has(apiBaseUrl)
     ? (shouldUsePackagedUi() ? buildPackagedUiUrl('/index.html') : host.url)
@@ -3289,17 +3288,10 @@ const miniChatSessionWindowKey = (runtimeConfig, sessionId) => {
 };
 
 const getWindowRuntimeConfig = (browserWindow) => {
-  const fallback = {
-    apiBaseUrl: state.apiBaseUrl || state.localOrigin || state.sidecarUrl || '',
-    clientToken: state.clientToken || '',
-    requestHeaders: state.requestHeaders || {},
-  };
-  if (!browserWindow || browserWindow.isDestroyed()) return fallback;
-  const config = browserWindow.__ocRuntimeConfig;
+  const config = browserWindow && !browserWindow.isDestroyed() ? browserWindow.__ocRuntimeConfig : undefined;
   return {
-    apiBaseUrl: typeof config?.apiBaseUrl === 'string' ? config.apiBaseUrl : fallback.apiBaseUrl,
-    clientToken: typeof config?.clientToken === 'string' ? config.clientToken : fallback.clientToken,
-    requestHeaders: sanitizeRuntimeRequestHeaders(config?.requestHeaders || fallback.requestHeaders),
+    apiBaseUrl: config?.apiBaseUrl ?? (state.apiBaseUrl || state.localOrigin || state.sidecarUrl || ''),
+    ...windowCredentials(config, state),
   };
 };
 
@@ -3316,8 +3308,7 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
     }
     : {
       apiBaseUrl: normalizeHostUrl(runtimeConfig.apiBaseUrl || state.apiBaseUrl || state.localOrigin || state.sidecarUrl || ''),
-      clientToken: sanitizeClientTokenForStorage(runtimeConfig.clientToken || state.clientToken || ''),
-      requestHeaders: sanitizeRuntimeRequestHeaders(runtimeConfig.requestHeaders || state.requestHeaders || {}),
+      ...windowCredentials(runtimeConfig, state),
       relayHostId: '',
     };
   const sessionWindowKey = mode === 'session' && sessionId ? miniChatSessionWindowKey(effectiveRuntimeConfig, sessionId) : '';
@@ -3510,11 +3501,11 @@ const resolveMiniChatRuntimeConfig = (browserWindow, args = {}) => {
 
   const providedToken = sanitizeClientTokenForStorage(args.clientToken);
   const storedToken = targetUrl ? resolveStoredClientTokenForUrl(targetUrl) : '';
-  const windowToken = targetUrl && sameOrigin(windowConfig.apiBaseUrl, targetUrl) ? windowConfig.clientToken : '';
-  const windowHeaders = targetUrl && sameOrigin(windowConfig.apiBaseUrl, targetUrl) ? windowConfig.requestHeaders : {};
+  const sameTarget = targetUrl && normalizeHostUrl(windowConfig.apiBaseUrl) === targetUrl;
+  const windowHeaders = sameTarget ? windowConfig.requestHeaders : {};
   return {
     apiBaseUrl: targetUrl,
-    clientToken: providedToken || windowToken || storedToken || '',
+    clientToken: args.clientToken === undefined ? (sameTarget ? windowConfig.clientToken : storedToken) : providedToken || '',
     requestHeaders: sanitizeRuntimeRequestHeaders(args.requestHeaders || windowHeaders || {}),
     relayHostId: '',
   };
@@ -5482,8 +5473,9 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
         throw new Error('Invalid URL');
       }
       const config = readDesktopHostsConfig();
-      const providedToken = typeof args.clientToken === 'string' ? args.clientToken : '';
-      const clientToken = sanitizeClientTokenForStorage(providedToken) || resolveStoredClientTokenForUrl(targetUrl, config);
+      const clientToken = args.clientToken === undefined
+        ? resolveStoredClientTokenForUrl(targetUrl, config)
+        : sanitizeClientTokenForStorage(args.clientToken) || '';
       const requestHeaders = sanitizeRuntimeRequestHeaders(args.requestHeaders || config.hosts.find((host) => normalizeHostUrl(host.apiUrl || host.url) === targetUrl)?.requestHeaders || {});
       let windowUrl = targetUrl;
       const runtimeConfig = { apiBaseUrl: targetUrl, clientToken, requestHeaders };
