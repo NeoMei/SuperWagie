@@ -290,18 +290,44 @@ export const listKnowledgeLibraries = async (signal?: AbortSignal): Promise<Know
   return body.libraries;
 };
 
+const documentPageSchema = z.object({ total: z.number().int().nonnegative(), documents: z.array(documentSchema) });
+
 export const listKnowledgeDocuments = async (
   { libraryId, signal }: { libraryId?: string; signal?: AbortSignal } = {},
 ): Promise<KnowledgeLibraryDocument[]> => {
   const params = new URLSearchParams({ limit: '5000' });
   if (libraryId) params.set('libraryId', libraryId);
-  const query = `?${params.toString()}`;
-  const body = await getJson(
-    `/api/knowledge-library/documents${query}`,
-    z.object({ total: z.number(), documents: z.array(documentSchema) }),
-    signal,
-  );
-  return body.documents;
+  const currentRuntime = captureRuntimeInstance();
+  const directory = useDirectoryStore.getState().currentDirectory;
+  const readPage = async () => {
+    signal?.throwIfAborted();
+    const page = await getJson(`/api/knowledge-library/documents?${params}`, documentPageSchema, signal);
+    signal?.throwIfAborted();
+    if (!currentRuntime() || useDirectoryStore.getState().currentDirectory !== directory) {
+      throw new DOMException('Library scope changed', 'AbortError');
+    }
+    return page;
+  };
+
+  // The panel and settings use this inventory to confirm batch sizes. A partial
+  // list would understate the number of files the server can process.
+  const { total, documents } = await readPage();
+  if (documents.length === total) return documents;
+  const ids = new Set(documents.map((document) => document.id));
+  if (!ids.size || ids.size !== documents.length || ids.size > total) throw new KnowledgeLibraryError('bad_response');
+  while (documents.length < total) {
+    params.set('offset', String(documents.length));
+    const page = await readPage();
+    if (page.total !== total || !page.documents.length || documents.length + page.documents.length > total) {
+      throw new KnowledgeLibraryError('bad_response');
+    }
+    for (const document of page.documents) {
+      if (ids.has(document.id)) throw new KnowledgeLibraryError('bad_response');
+      ids.add(document.id);
+      documents.push(document);
+    }
+  }
+  return documents;
 };
 
 type ProductOcrCommand = { action: 'preview' | 'resume' } | { action: 'confirm'; approvalId: string };
