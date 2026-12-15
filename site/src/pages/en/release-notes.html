@@ -1,7 +1,16 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.189 · 15 December 2026</p>
+    <p class="lead">Current stable release 2.7.190 · 16 December 2026</p>
+    <h2>2.7.190 · More reliable library retries, scans, and document counts</h2>
+    <ul>
+      <li>Retrying a document now keeps its original reference when possible. If the embedding service reports an authentication or billing failure, the current attempt stops. Retry after fixing the credentials or balance.</li>
+      <li>Scans distinguish unreadable folders from missing files. Cleanup rechecks for restored files, and failed index removal keeps the local record available for retry.</li>
+      <li>Failed documents and Wiki candidates beyond the first 5,000 records now count toward totals. Queued items in paused folders no longer appear to be indexing.</li>
+      <li>Wiki backfill checks folder scope and model availability before starting. Invalid parameters can no longer trigger a library-wide backfill.</li>
+      <li>On macOS, speech synthesis stops and temporary files are removed when the client disconnects.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.190">View the full 2.7.190 release information</a></p>
     <h2>2.7.189 · Tianshu sign-in, project memory, and experience distillation fixes</h2>
     <ul>
       <li>Fixed the Tianshu workspace panel appearing signed out when SuperWagie is already signed in: extended handoff timeouts, prevented fallback responses from locking user sync state, and added automatic and manual handoff recovery when reopening, refreshing, or landing on a login page.</li>
