@@ -42,6 +42,10 @@ The user-facing feature over the embedded knowledge backend:
 - Private memory-index operations share the authorized KB transport and SQLite
   service. Document Wiki and graph policy never gate typed memory-node writes.
   Memory source eligibility remains the conversation owner's responsibility.
+- The panel and settings use the full visible document inventory for batch
+  counts. The client reads up to 5,000 entries per request. A repeated page,
+  missing page or change in the total during pagination invalidates the read.
+  Never combine pages across directories or runtime instances.
 - A document's identity is `(libraryId, relPath)`. The backend knowledge id
   is an attribute that survives a content change, never the identity.
 - Only documents in the `ready` state are returned by search, listed as
@@ -186,7 +190,7 @@ never expand a single folder request to the entire library.
 Files in different libraries or directories can share a name. Joining the
 image's knowledge ID to the ready ledger preserves its exact local source and
 leaves a stale or external source visibly unavailable. The response includes
-the ledger paths so source links also work beyond the panel's document list limit.
+the ledger paths so source links do not depend on the panel's document list.
 
 ### Why one knowledge base and folder paths, not one per library
 
