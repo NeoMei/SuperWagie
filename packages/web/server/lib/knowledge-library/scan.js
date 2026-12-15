@@ -120,7 +120,7 @@ export function summarizeLibrary(files) {
   };
 }
 
-export async function walkLibrary(root, { fsPromises = fsp } = {}) {
+export async function walkLibrary(root, { fsPromises = fsp, onUnreadable } = {}) {
   const files = [];
 
   const walk = async (directory, prefix) => {
@@ -128,7 +128,10 @@ export async function walkLibrary(root, { fsPromises = fsp } = {}) {
     try {
       entries = await fsPromises.readdir(directory, { withFileTypes: true });
     } catch (error) {
-      if (prefix && ['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR'].includes(error?.code)) return;
+      if (prefix && ['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR'].includes(error?.code)) {
+        onUnreadable?.(prefix);
+        return;
+      }
       throw error;
     }
     entries.sort((left, right) => left.name.localeCompare(right.name));
@@ -149,9 +152,13 @@ export async function walkLibrary(root, { fsPromises = fsp } = {}) {
       try {
         stat = await fsPromises.lstat(absPath);
       } catch (error) {
-        if (['EACCES', 'EPERM', 'ENOENT'].includes(error?.code)) continue;
+        if (['EACCES', 'EPERM', 'ENOENT'].includes(error?.code)) {
+          onUnreadable?.(relPath);
+          continue;
+        }
         throw error;
       }
+      if (!stat.isFile()) continue;
       files.push({ relPath, absPath, size: stat.size, mtimeMs: stat.mtimeMs });
     }
   };
