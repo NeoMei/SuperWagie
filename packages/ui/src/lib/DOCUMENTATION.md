@@ -40,6 +40,12 @@ mobile connection orchestration own their respective authentication flows.
 - A credential provider returning null uses the fallback bearer captured when
   credential preparation began. URL-token minting rejects a changed auth
   generation before dispatch and rejects stale responses from issued requests.
+- `authenticatedAsset`, `assetWithUrlToken`, `sse`, and `websocket` attach a
+  URL auth token only to URLs the active runtime owns: its API origin, its
+  realtime or local proxy origin, and the page origin. Absolute URLs on any
+  other or opaque origin, protocol-relative URLs, and dot-segment escapes that
+  resolve to another origin or `//` path are returned unchanged so external
+  hosts cannot learn the token.
 - This transport adds no background work.
 - Optional session knowledge preparation has a six-second UI deadline, outside
   the owning server runtime's five-second budget. Expiry aborts the request and
