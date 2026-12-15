@@ -26,8 +26,10 @@ remains authoritative. BYOK agents retain the existing execution path.
 ## Ownership
 
 - `script.js`: parses a script into `meta` (`name`, `description`, `phases`)
-  and the body, and checks that the body compiles. Errors are written for the
-  agent that wrote the script.
+  and the body, and checks that the body compiles. `meta` is parsed as a static
+  object literal with fixed keys and literal values, never evaluated through
+  `vm.runInNewContext`, so listing saved workflows never executes repository
+  code. Errors are written for the agent that wrote the script.
 - `sandbox.js`: runs a body in a worker thread, inside a vm context that sees
   only `agent()`, `parallel()`, `pipeline()`, `phase()`, `log()` and `args`.
 - `agent-session.js`: one workflow agent is one OpenCode child session of the
