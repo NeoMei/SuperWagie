@@ -162,6 +162,8 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
   const spawns = [];
   const updates = [];
   const reparses = [];
+  const deletes = [];
+  const reparseBodies = [];
   const parser = {};
   let child = null;
   let kills = 0;
@@ -234,9 +236,14 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
     const reparseMatch = /^\/api\/v1\/knowledge\/([^/]+)\/reparse$/.exec(route);
     if (reparseMatch && options.method === 'POST') {
       reparses.push(decodeURIComponent(reparseMatch[1]));
+      reparseBodies.push(JSON.parse(options.body));
       return json({ success: true });
     }
     const knowledgeMatch = /^\/api\/v1\/knowledge\/([^/]+)$/.exec(route);
+    if (knowledgeMatch && options.method === 'DELETE') {
+      deletes.push(knowledgeMatch[1]);
+      return json({ success: true });
+    }
     if (knowledgeMatch && (options.method ?? 'GET') === 'GET') {
       return json({ data: { id: decodeURIComponent(knowledgeMatch[1]), parse_status: 'completed', pending_subtasks_count: 0 } });
     }
@@ -295,7 +302,7 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
     return modelConfiguration.saveBinding(purpose, { revision: configuration.revision, binding: { connectionId: connection.id, model, parameters: {} } });
   };
   return {
-    runtime, modelConfiguration, enterpriseEnv, models, spawns, updates, reparses, store, dictionaryPath, parser, settings,
+    runtime, modelConfiguration, enterpriseEnv, models, spawns, updates, reparses, deletes, reparseBodies, store, dictionaryPath, parser, settings,
     settingsReads: () => settingsReads,
     connectOcr: () => connectPurpose('ocr', 'https://llmrouter.quukk.com/v1', 'fixture-account-key', 'PaddleOCR-VL-1.8'),
     connectVision: (baseUrl = 'https://api.deepseek.com/v1', apiKey = 'fixture-vision-key') => connectPurpose('vision', baseUrl, apiKey, 'deepseek-flash'),
@@ -899,6 +906,61 @@ describe('wiki enablement defaults and toggle', () => {
     const enabled = await f.runtime.setWikiEnabled(true);
     expect(enabled).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
     expect((await f.runtime.getStatus()).wiki).toEqual({ supported: true, enabled: true, synthesisModelConfigured: true });
+  });
+
+  it('queues a large failed batch without deleting references or starting work for paused libraries', async () => {
+    const f = await setupConfiguredBackend();
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-retry-'));
+    cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
+    await f.store.writeLibraries([
+      { id: 'active', root, enabled: true },
+      { id: 'paused', root: path.join(root, 'paused'), enabled: false },
+    ]);
+    const failed = (id, libraryId) => ({
+      id, libraryId, relPath: id, absPath: path.join(root, id), state: 'failed', knowledgeId: 'k-' + id,
+    });
+    const documents = Object.fromEntries(Array.from({ length: 1311 }, (_, index) => {
+      const id = index + '.md';
+      return [id, failed(id, 'active')];
+    }));
+    documents.paused = failed('paused', 'paused');
+    await f.store.writeDocuments(documents);
+    await f.runtime.start();
+
+    await expect(f.runtime.retryFailed()).resolves.toEqual({ queued: 1311 });
+    await f.runtime.listDocuments({ limit: 1 });
+    expect(f.deletes).toHaveLength(0);
+    const ledger = await f.store.readDocuments();
+    expect(ledger.paused).toEqual(documents.paused);
+    expect(ledger['1310.md']).toMatchObject({ state: 'queued', knowledgeId: 'k-1310.md' });
+  });
+
+  it.each(['single', 'batch', 'wiki', 'rebuild'])('keeps failed references and resets stale parser choices on %s retry', async (action) => {
+    const f = await setupConfiguredBackend();
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-retry-'));
+    cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
+    const absPath = path.join(root, 'a.md');
+    await fs.writeFile(absPath, 'same');
+    const { size, mtimeMs } = await fs.stat(absPath);
+    await f.store.writeLibraries([{ id: 'lib', root, enabled: true }]);
+    await f.store.writeDocuments({
+      d: { id: 'd', libraryId: 'lib', relPath: 'a.md', absPath, size, mtimeMs, state: 'failed', knowledgeId: 'k-original',
+        parseStatus: 'failed', lastError: { code: 'parse_failed' }, sha256: createHash('sha256').update('same').digest('hex') },
+    });
+    await f.runtime.start();
+    if (action === 'single') await f.runtime.retryDocument('d');
+    if (action === 'batch') await f.runtime.retryFailed();
+    if (action === 'wiki') {
+      await f.runtime.setWikiEnabled(true);
+      await f.runtime.backfillWiki();
+    }
+    if (action === 'rebuild') await f.runtime.rebuild();
+    expect(f.deletes).toHaveLength(0);
+    await vi.waitFor(async () => expect((await f.store.readDocuments()).d).toMatchObject({
+      state: 'ready', knowledgeId: 'k-original', parseStatus: 'completed',
+    }));
+    expect(f.reparses).toEqual(['k-original']);
+    expect(f.reparseBodies).toEqual([{ process_config: {} }]);
   });
 
   it('reparses unchanged documents on demand via backfillWiki (all or single library) and rebuild', async () => {
