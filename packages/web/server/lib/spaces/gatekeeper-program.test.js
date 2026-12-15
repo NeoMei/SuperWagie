@@ -1427,7 +1427,7 @@ describe('the gatekeeper program and its bind address', () => {
   const startWith = (bind, ports = ['0', '0', '0']) => new Promise((resolve) => {
     const child = spawn(process.execPath, [PROGRAM, bind, ...ports.map(String)], { stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
-    const finish = (outcome) => { resolve({ ...outcome, output, stop: () => child.kill() }); };
+    const finish = (outcome) => { resolve({ ...outcome, output, pid: child.pid, stop: () => child.kill() }); };
     child.stdout.on('data', (chunk) => { output += chunk; if (output.includes('gatekeeper: corridor')) finish({ exited: null }); });
     child.stderr.on('data', (chunk) => { output += chunk; });
     child.on('exit', (code) => finish({ exited: code }));
@@ -1457,8 +1457,20 @@ describe('the gatekeeper program and its bind address', () => {
       expect(await tryConnect('127.0.0.1', ports[0])).toBe('connected');
       expect(await tryConnect('127.0.0.1', ports[1])).toBe('connected');
       // Another address of the same machine does not: the program did not listen everywhere.
-      expect(await tryConnect(other, ports[0])).toBe('ECONNREFUSED');
-      expect(await tryConnect(other, ports[1])).toBe('ECONNREFUSED');
+      const results = await Promise.all(ports.slice(0, 2).map((port) => tryConnect(other, port)));
+      if (process.platform === 'darwin' && results.includes('timeout')) {
+        // A Mac can silently drop the probes. A timeout alone proves nothing,
+        // so require the kernel's complete listener list for this child.
+        for (const result of results) expect(['ECONNREFUSED', 'timeout']).toContain(result);
+        const listeners = spawnSync('/usr/sbin/lsof', [
+          '-nP', '-a', '-p', String(started.pid), '-iTCP', '-sTCP:LISTEN', '-Fn',
+        ], { encoding: 'utf8', timeout: 5_000 });
+        expect(listeners.status).toBe(0);
+        const names = listeners.stdout.split('\n').filter((line) => line.startsWith('n'));
+        expect(names.sort()).toEqual(ports.map((port) => 'n127.0.0.1:' + port).sort());
+      } else {
+        expect(results).toEqual(['ECONNREFUSED', 'ECONNREFUSED']);
+      }
     } finally {
       started.stop();
     }
