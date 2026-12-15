@@ -200,6 +200,13 @@ The fork's reference records are idempotent per `(knowledge base, path)` and
 would open a window where a citation points at nothing and would change the
 knowledge id, which is exactly what citations and the ledger key on.
 
+Explicit retries, rebuilds and Wiki backfills also keep the knowledge ID.
+A null digest forces a new parse with an empty process configuration so the
+worker uses current parser defaults. The queue reads the source first and
+only registers a replacement if the worker confirms the record is absent.
+A failed batch therefore needs one ledger write to queue, with no preliminary
+delete calls. The existing concurrency limit still applies to parsing.
+
 ### Why the ingester is the only module that knows how a file enters the index
 
 Reference ingest is a contract with a forked backend. Keeping registration,

@@ -196,8 +196,10 @@ export function createIngestQueue({
 
     const callBackend = async () => {
       if (document.knowledgeId) {
-        // Changed content: reparse in place, keeping the knowledge id.
-        await client.reparseKnowledge(document.knowledgeId, document.productOcrCall ? {} : undefined);
+        // An explicit retry uses today's parser defaults. Omitting process_config
+        // would reuse the failed attempt's overrides, including one-shot OCR.
+        const resetParser = document.productOcrCall || document.sha256 === null;
+        await client.reparseKnowledge(document.knowledgeId, resetParser ? {} : undefined);
         delete document.productOcrCall;
         return;
       }

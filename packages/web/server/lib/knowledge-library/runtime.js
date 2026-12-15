@@ -1258,11 +1258,19 @@ export function createKnowledgeLibraryRuntime({
     };
   };
 
+  const queueReindex = (document) => {
+    // A null digest forces a fresh parse even when the file is unchanged.
+    document.sha256 = null;
+    document.parseStatus = undefined;
+    document.lastError = undefined;
+    document.attempts = 0;
+    document.state = 'queued';
+  };
+
   const retryDocument = async (id, execution) => {
     const documents = await store.readDocuments();
     const document = documents[id];
     if (!document || isManaged(document)) return { error: 'not_found' };
-    if (document.managedBilling) await requireManagedOwner(document, execution);
     if (document.managedBilling) {
       await requireManagedOwner(document, execution);
       const recovered = await recoverManagedDocument(document, execution);
@@ -1270,20 +1278,8 @@ export function createKnowledgeLibraryRuntime({
       delete document.lastError; await store.writeDocuments(documents); return { ok: true };
     }
     await assertUnmanagedModels();
-    // A retry is a fresh index, not a reparse of the same record: a parse can
-    // fail because the backend's parser configuration changed, and reparse
-    // keeps the task's original engine choice. Dropping the record makes the
-    // next pass register the file again with the current configuration.
-    if (document.knowledgeId && client) {
-      await client.deleteKnowledge(document.knowledgeId).catch(() => {});
-    }
-    document.knowledgeId = null;
-    delete document.productOcrCall;
-    document.sha256 = null;
-    document.parseStatus = undefined;
-    document.state = 'queued';
-    document.attempts = 0;
-    document.lastError = undefined;
+    if (document.state === 'parsing' || document.state === 'queued') return { ok: true };
+    queueReindex(document);
     await store.writeDocuments(documents);
     startIngestLoop();
     return { ok: true };
@@ -1316,38 +1312,32 @@ export function createKnowledgeLibraryRuntime({
     return { ok: true };
   };
 
-  /**
-   * Retry every failed document in one ledger write. Calling the single
-   * retry for each one races the ingest pass and the other retries: each is a
-   * read-modify-write of the whole map, so the last writer wins and most
-   * retries disappear. One write cannot lose them.
-   */
-  const retryFailed = async () => {
-    await assertUnmanagedModels();
+  // Commit the selection once. The bounded ingest queue handles backend IO.
+  const queueReindexBatch = async ({ includeReady = false, libraryId } = {}) => {
     const libraries = await store.readLibraries();
-    const enabledLibraries = new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id));
+    const enabledLibraries = new Set(libraries
+      .filter((library) => library.enabled !== false && !isManaged(library) && !library.managedBilling)
+      .map((library) => library.id));
     const documents = await store.readDocuments();
     let queued = 0;
     for (const document of Object.values(documents)) {
-      if (document.state !== 'failed' || isManaged(document) || document.managedBilling) continue;
-      if (!enabledLibraries.has(document.libraryId)) continue;
-      if (document.knowledgeId && client) {
-        await client.deleteKnowledge(document.knowledgeId).catch(() => {});
-      }
-      document.knowledgeId = null;
-      delete document.productOcrCall;
-      document.sha256 = null;
-      document.parseStatus = undefined;
-      document.state = 'queued';
-      document.attempts = 0;
-      document.lastError = undefined;
+      if (isManaged(document) || document.managedBilling || !enabledLibraries.has(document.libraryId)) continue;
+      if (libraryId && document.libraryId !== libraryId) continue;
+      if (document.state !== 'failed' && !(includeReady && document.state === 'ready')) continue;
+      queueReindex(document);
       queued += 1;
     }
     if (queued > 0) {
       await store.writeDocuments(documents);
       startIngestLoop();
+      notify({ type: 'documents' });
     }
     return { queued };
+  };
+
+  const retryFailed = async () => {
+    await assertUnmanagedModels();
+    return queueReindexBatch();
   };
 
   const cleanMissing = async () => {
@@ -1620,34 +1610,7 @@ export function createKnowledgeLibraryRuntime({
     if (!currentWiki || currentWiki.enabled == null) return { error: 'backend_unavailable' };
     if (currentWiki.enabled === false) return { error: 'wiki_disabled' };
     if (!currentWiki.synthesisModelConfigured) return { error: 'wiki_synthesis_model_missing' };
-    const libraries = await store.readLibraries();
-    const enabledLibraries = new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id));
-    const documents = await store.readDocuments();
-    let queued = 0;
-    for (const document of Object.values(documents)) {
-      if (isManaged(document) || document.managedBilling) continue;
-      if (!enabledLibraries.has(document.libraryId)) continue;
-      if (targetLibraryId && document.libraryId !== targetLibraryId) continue;
-      if (document.state === 'ready' || document.state === 'failed') {
-        if (document.state === 'failed' && document.knowledgeId) {
-          await client.deleteKnowledge(document.knowledgeId).catch(() => {});
-          document.knowledgeId = null;
-          delete document.productOcrCall;
-        }
-        document.sha256 = null;
-        document.parseStatus = undefined;
-        document.lastError = undefined;
-        document.attempts = 0;
-        document.state = 'queued';
-        queued += 1;
-      }
-    }
-    if (queued > 0) {
-      await store.writeDocuments(documents);
-      startIngestLoop();
-      notify({ type: 'documents' });
-    }
-    return { queued };
+    return queueReindexBatch({ includeReady: true, libraryId: targetLibraryId });
   });
 
   const setWikiEnabled = (nextEnabled) => consumeBackend(async () => {
@@ -2148,26 +2111,7 @@ export function createKnowledgeLibraryRuntime({
 
   const rebuild = async () => {
     await assertUnmanagedModels();
-    const libraries = await store.readLibraries();
-    const enabledLibraries = new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id));
-    const documents = await store.readDocuments();
-    for (const document of Object.values(documents)) {
-      if (isManaged(document) || document.managedBilling) continue;
-      if (!enabledLibraries.has(document.libraryId)) continue;
-      if (document.state === 'ready' || document.state === 'failed') {
-        if (document.state === 'failed' && document.knowledgeId && client) {
-          await client.deleteKnowledge(document.knowledgeId).catch(() => {});
-          document.knowledgeId = null;
-          delete document.productOcrCall;
-        }
-        document.sha256 = null;
-        document.parseStatus = undefined;
-        document.lastError = undefined;
-        document.attempts = 0;
-        document.state = 'queued';
-      }
-    }
-    await store.writeDocuments(documents);
+    await queueReindexBatch({ includeReady: true });
     await rescan();
     return { ok: true };
   };
