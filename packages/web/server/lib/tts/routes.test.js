@@ -92,6 +92,47 @@ exit 2
     }
   });
 
+  it.skipIf(process.platform !== 'darwin')('stops local synthesis and removes its private files when the reader disconnects', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'say-cancel-test-'));
+    const logPath = path.join(directory, 'started');
+    await writeFile(path.join(directory, 'say'), `#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = -f ]; then printf '%s\\n%s' "$$" "$2" > "$SAY_TEST_PATH_LOG"; break; fi
+  shift
+done
+exec sleep 8
+`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${directory}:${process.env.PATH}`);
+    vi.stubEnv('SAY_TEST_PATH_LOG', logPath);
+    const server = createApp().listen(0, '127.0.0.1');
+    const controller = new AbortController();
+    try {
+      await new Promise((resolve) => server.once('listening', resolve));
+      const response = fetch(`http://127.0.0.1:${server.address().port}/api/tts/say/speak`, {
+        method: 'POST', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'Cancel this local speech request' }),
+      }).catch((error) => error.name);
+      const [pid, input] = await vi.waitFor(async () => {
+        const started = (await readFile(logPath, 'utf8')).split('\n');
+        expect(started[1]).toBeTruthy();
+        return started;
+      }, { timeout: 3000 });
+      expect(await readFile(input, 'utf8')).toBe('Cancel this local speech request');
+      controller.abort();
+      expect(await response).toBe('AbortError');
+      await vi.waitFor(async () => {
+        expect(() => process.kill(Number(pid), 0)).toThrow();
+        await expect(readFile(input)).rejects.toMatchObject({ code: 'ENOENT' });
+      }, { timeout: 2000 });
+    } finally {
+      controller.abort();
+      server.close();
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('waits for the authoritative macOS say capability', async () => {
     let resolveCapability;
     const capability = new Promise((resolve) => {
