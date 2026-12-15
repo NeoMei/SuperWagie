@@ -1362,7 +1362,7 @@ describe('UniHub model transport', () => {
     await runtime.materializePlugin();
     const child = runtime.createChildEnv();
     expect(child.OPENCHAMBER_UNIHUB_PROXY_URL).toMatch(/^http:[\/]+127\.0\.0\.1:/);
-    expect(Object.keys(runtime.providerConfig().unihub.models)).toHaveLength(22);
+    expect(Object.keys(runtime.providerConfig().unihub.models)).toHaveLength(23);
   });
 
   it('surfaces a confirmed funding refusal and only dispatches a new prompt when the user retries', async () => {
