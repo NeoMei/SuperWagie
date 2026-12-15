@@ -79,6 +79,15 @@ overlay keeps the memory implementation reviewable in this repository and refuse
 changed upstream hooks before applying it. The developer's cached source stays
 outside tests; focused integration tests use a temporary copy.
 
+### Document embedding rejections
+
+The same build overlay checks two additional hooks in the pinned document
+indexer. The vector batch and the document task both stop retrying on a typed
+HTTP 401 or 402, or HTTP 400 with the structured provider error code
+`Arrearage`. The worker records the original failure so a user can retry after
+fixing access. Normal backoff remains in place for rate limits, outages and
+unrecognized errors. The managed transport keeps its separate dispatch rules.
+
 ### Why scoped cosine queries scan the eligible sqlite-vec rows
 
 Node scope includes dynamic JSON payload fields. A SQL join applies the complete
@@ -124,6 +133,7 @@ After applying the overlay to a temporary backend source copy:
 
 ```sh
 go test -tags sqlite_fts5 ./internal/memoryindex
+go test -tags sqlite_fts5 ./internal/application/service/retriever -run TestEmbeddingAccessRejection
 go test -tags sqlite_fts5 ./internal/router -run TestMemoryIndexRouteAuthorizationAndWikiIndependence
 ```
 

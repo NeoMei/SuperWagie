@@ -25,6 +25,8 @@ test('memory overlay builds use an independent copy and preserve the verified so
   const files = {
     '.gitignore': 'ignored-build-data\n',
     'go.mod': 'module github.com/Tencent/WeKnora\n',
+    'internal/application/service/retriever/keywords_vector_hybrid_indexer.go': '  embeddings, err = embedder.BatchEmbedWithPool(ctx, embedder, contentList)\n',
+    'internal/application/service/knowledge_process.go': '  willRetry := summaryTaskWillRetry(ctx)\n',
     'internal/router/router.go': 'package router\nimport (\n "github.com/Tencent/WeKnora/internal/handler"\n)\ntype Params struct {\n KBHandler *handler.KnowledgeBaseHandler\n}\nfunc register() {\n RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)\n}\n',
     'internal/container/container.go': 'package container\nimport (\n "github.com/Tencent/WeKnora/internal/handler"\n)\nfunc provide() {\n must(container.Provide(handler.NewKnowledgeBaseHandler))\n}\n',
   };
