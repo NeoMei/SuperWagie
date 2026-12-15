@@ -90,6 +90,7 @@ const setup = async ({ fsPromises, images = [], wikiPages = [], wikiPageDetails 
   const past = new Date(Date.now() - 60_000);
   await fs.utimes(path.join(libraryRoot, 'a.md'), past, past);
 
+  const deleteResponses = [];
   const settings = {
     knowledgeLibraryEnabled: true,
     embeddedKnowledgePort: backend.port,
@@ -105,11 +106,17 @@ const setup = async ({ fsPromises, images = [], wikiPages = [], wikiPageDetails 
     resolveBinaryPath: () => '/bin/true',
     fsPromises,
     ...(resolveModelBinding ? { resolveModelBinding } : {}),
-    fetchImpl: fetch,
+    fetchImpl: (url, options) => {
+      if (options?.method === 'DELETE' && deleteResponses.length) {
+        backend.calls.push({ method: 'DELETE', url: new URL(url).pathname });
+        return Promise.resolve(Response.json({}, { status: deleteResponses.shift() }));
+      }
+      return fetch(url, options);
+    },
   });
   cleanups.push(() => runtime.stop());
   cleanups.push(() => new Promise((resolve) => backend.server.close(resolve)));
-  return { runtime, backend, libraryRoot, settings, dataDir };
+  return { runtime, backend, libraryRoot, settings, dataDir, deleteResponses };
 };
 
 describe('local library lookup', () => {
@@ -813,6 +820,56 @@ describe('knowledge library runtime end to end', () => {
     // The file still exists on disk, but a rescan must not bring it back.
     await runtime.rescan(added.library.id);
     expect((await runtime.listDocuments({ libraryId: added.library.id })).documents).toEqual([]);
+  });
+
+  it('keeps a document and its scan eligibility until the index can be removed', async () => {
+    const { runtime, dataDir, libraryRoot } = await setup();
+    const store = createKnowledgeLibraryStore({ dataDir });
+    const library = { id: 'lib', root: libraryRoot, enabled: true };
+    const document = { id: 'd', libraryId: 'lib', relPath: 'a.md', knowledgeId: 'k1', state: 'ready' };
+    await store.writeLibraries([library]);
+    await store.writeDocuments({ d: document });
+
+    await expect(runtime.removeDocument('d')).rejects.toMatchObject({ code: 'backend_unavailable' });
+    expect(await store.readLibraries()).toEqual([library]);
+    expect(await store.readDocuments()).toEqual({ d: document });
+    await runtime.start();
+    await expect(runtime.removeDocument('d')).resolves.toEqual({ ok: true });
+    expect((await store.readLibraries())[0].ignoredPaths).toEqual(['a.md']);
+    expect(await store.readDocuments()).toEqual({});
+  });
+
+  it('can finish a requested folder purge after a partial backend failure', async () => {
+    const { runtime, dataDir, libraryRoot, backend, deleteResponses } = await setup();
+    deleteResponses.push(200, 503, 404, 200);
+    await runtime.start();
+    const store = createKnowledgeLibraryStore({ dataDir });
+    const library = { id: 'lib', root: libraryRoot, enabled: false };
+    const rows = {
+      first: { id: 'first', libraryId: 'lib', knowledgeId: 'k1', state: 'ready' },
+      second: { id: 'second', libraryId: 'lib', knowledgeId: 'k2', state: 'ready' },
+    };
+    await store.writeLibraries([library]);
+    await store.writeDocuments(rows);
+    const purge = () => runtime.removeLibrary('lib', { deleteRemote: true });
+    await expect(purge()).rejects.toMatchObject({ status: 503 });
+    expect(await store.readLibraries()).toEqual([library]);
+    expect(await store.readDocuments()).toEqual(rows);
+    await expect(purge()).resolves.toEqual({ ok: true });
+    expect(await store.readLibraries()).toEqual([]);
+    expect(await store.readDocuments()).toEqual({});
+    const deletions = backend.calls.filter((call) => call.method === 'DELETE').map((call) => call.url);
+    expect(deletions).toEqual(['k1', 'k2', 'k1', 'k2'].map((id) => '/api/v1/knowledge/' + id));
+  });
+
+  it('can detach a folder without deleting its index even when offline', async () => {
+    const { runtime, dataDir, libraryRoot } = await setup();
+    const store = createKnowledgeLibraryStore({ dataDir });
+    await store.writeLibraries([{ id: 'lib', root: libraryRoot, enabled: false }]);
+    await store.writeDocuments({ d: { id: 'd', libraryId: 'lib', knowledgeId: 'k1', state: 'ready' } });
+    await expect(runtime.removeLibrary('lib')).resolves.toEqual({ ok: true });
+    expect(await store.readLibraries()).toEqual([]);
+    expect(await store.readDocuments()).toEqual({});
   });
 
   it('holds a freshly written file until it settles, then indexes it', async () => {

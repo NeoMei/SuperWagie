@@ -69,6 +69,11 @@ The user-facing feature over the embedded knowledge backend:
   `<library slug>/<directories>`, which is what makes the tree.
 - Removing a library deletes its ledger rows, and deletes backend records
   only when the caller asks. It never touches files on disk.
+- Removing one file excludes it from future scans only after deleting its
+  index. For a folder with remote deletion selected, keep the library and its
+  ledger until all requested deletes finish. A retry accepts 404 for entries
+  already removed. An unavailable backend or any other delete error leaves
+  the IDs available to retry. Local-only folder removal still works offline.
 - A file that disappears from disk becomes `missing`; nothing deletes
   records implicitly, and `clean-missing` is the explicit action.
 - Secrets (API key, account password) never leave the server; status answers

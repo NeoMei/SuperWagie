@@ -1022,6 +1022,17 @@ export function createKnowledgeLibraryRuntime({
     return { library };
   };
 
+  const deleteDocumentIndex = async (document) => {
+    if (!document.knowledgeId) return;
+    if (!client) throw new ProvisionError('backend_unavailable', 'The knowledge backend is unavailable');
+    try {
+      await client.deleteKnowledge(document.knowledgeId);
+    } catch (error) {
+      // A retry can revisit entries already deleted in a partial folder purge.
+      if (error.status !== 404) throw error;
+    }
+  };
+
   const removeLibrary = async (id, { deleteRemote = false, execution } = {}) => {
     const libraries = await store.readLibraries();
     const library = libraries.find((entry) => entry.id === id);
@@ -1031,11 +1042,8 @@ export function createKnowledgeLibraryRuntime({
     const documents = await store.readDocuments();
     const owned = Object.values(documents).filter((document) => document.libraryId === id);
     for (const document of owned) if (document.managedWorkId && !(await managedWork.revisionState(execution.identity, document.managedWorkId, execution.context)).committed) throw new ProvisionError('knowledge_work_outcome_unknown', 'The previous indexing result is unresolved');
-    if (deleteRemote && client) {
-      for (const document of owned) {
-        if (!document.knowledgeId) continue;
-        await client.deleteKnowledge(document.knowledgeId).catch(() => {});
-      }
+    if (deleteRemote) {
+      for (const document of owned) await deleteDocumentIndex(document);
     }
     for (const document of owned) delete documents[document.id];
     await store.writeDocuments(documents);
@@ -1307,9 +1315,7 @@ export function createKnowledgeLibraryRuntime({
     if (!document || isManaged(document)) return { error: 'not_found' };
     if (document.managedBilling) await requireManagedOwner(document, execution);
     if (document.managedWorkId && !(await managedWork.revisionState(execution.identity, document.managedWorkId, execution.context)).committed) throw new ProvisionError('knowledge_work_outcome_unknown', 'The previous indexing result is unresolved');
-    if (document.knowledgeId && client) {
-      await client.deleteKnowledge(document.knowledgeId).catch(() => {});
-    }
+    await deleteDocumentIndex(document);
     delete documents[id];
 
     // The source file stays on disk; remember the path so a rescan does not
