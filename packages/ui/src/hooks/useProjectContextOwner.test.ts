@@ -87,6 +87,35 @@ describe('resolveProjectContextOwner', () => {
 
     expect(owner).toBeNull();
   });
+
+  test('resolves a new-session project draft to its selected project instead of the stale active project', () => {
+    const second = { id: 'second', path: '/workspace/second', label: 'Second' };
+    const ownerById = resolveProjectContextOwner({
+      projects: [...projects, second],
+      worktreesByProject: new Map(),
+      directory: null,
+      activeProjectId: 'openchamber',
+      chatDraftOpen: true,
+      chatDraftTarget: 'project',
+      chatDraftProjectId: 'second',
+      chatDraftDirectory: null,
+      chatsRoot: '/Users/test/.config/openchamber/chats',
+    });
+    expect(ownerById).toEqual({ id: 'second', path: '/workspace/second' });
+
+    const ownerByDir = resolveProjectContextOwner({
+      projects: [...projects, second],
+      worktreesByProject: new Map(),
+      directory: null,
+      activeProjectId: 'openchamber',
+      chatDraftOpen: true,
+      chatDraftTarget: 'project',
+      chatDraftProjectId: null,
+      chatDraftDirectory: '/workspace/second/packages/app',
+      chatsRoot: '/Users/test/.config/openchamber/chats',
+    });
+    expect(ownerByDir).toEqual({ id: 'second', path: '/workspace/second' });
+  });
 });
 
 describe('resolvePlanRequestOwner', () => {

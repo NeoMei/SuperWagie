@@ -14,6 +14,7 @@
 import React from 'react';
 
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
@@ -41,6 +42,17 @@ export const useAgentMemorySync = (directory: string | null): void => {
       return;
     }
     void load(projectPath, { maxAgeMs: AGENT_MEMORY_FRESH_MS });
+  }, [enabled, load, projectPath]);
+
+  // Reload after runtime endpoint resets, which wipe the store while keeping
+  // the same `projectPath`.
+  React.useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    return subscribeRuntimeEndpointChanged(() => {
+      void load(projectPath);
+    });
   }, [enabled, load, projectPath]);
 
   // The agent writes memory mid-turn through its own tool, so the index for the

@@ -230,3 +230,37 @@ test('falls back to iframe on non-Electron web hosts', async () => {
     expect(iframe?.getAttribute('src')).toContain('https://agentwiki.quukk.com/unihub?seamless_handoff=');
   });
 });
+
+test('recovers AgentWiki login on reload after an initial direct fallback without locking synced user', async () => {
+  await withDomHarness({ electron: true }, async ({ headerSlot, container }) => {
+    const webview = container.querySelector('webview');
+    expect(webview).not.toBeNull();
+
+    const loadedUrls: string[] = [];
+    const reloadCalls: number[] = [];
+    Object.assign(webview!, {
+      loadURL: (url: string) => { loadedUrls.push(url); },
+      reload: () => { reloadCalls.push(1); },
+      getURL: () => 'https://agentwiki.quukk.com/?intent=workspace#login',
+    });
+
+    // Simulate landing on AgentWiki login page, then user clicking Reload in toolbar
+    const buttons = Array.from(headerSlot.querySelectorAll('button'));
+    const reloadButton = buttons.find((b) => b.getAttribute('title') === '刷新' || b.getAttribute('title') === 'Reload');
+    expect(reloadButton).toBeDefined();
+
+    // First clear synced state by notifying sign-out, then sign-in or reload on unauthenticated URL
+    await act(async () => {
+      notifyPlatformAccountState({ status: 'signed-out' }, getRuntimeKey());
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    await act(async () => {
+      reloadButton?.click();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+
+    expect(loadedUrls.some((u) => u.includes('seamless_handoff='))).toBe(true);
+    expect(reloadCalls).toHaveLength(0);
+  });
+});

@@ -283,15 +283,26 @@ export const MemorySection: React.FC<{
 
   const globalEntries = useAgentMemoryStore((state) => state.global);
   const projectEntries = useAgentMemoryStore((state) => selectProjectMemoryForPath(state, projectPath));
+  const memoryLoading = useAgentMemoryStore((state) => state.loading);
+  const loadedProjectPath = useAgentMemoryStore((state) => state.projectPath);
+  const projectReady = !memoryLoading && loadedProjectPath === projectPath;
   // Opens on the scope that has something to show. Starting on an empty
   // Project scope read as "no memory at all" while About you had entries.
-  // Once the user picks a scope, it stays theirs.
+  // Once the user picks a scope, it stays theirs for the current project.
   const scopePickedRef = React.useRef(false);
+  const lastProjectPathRef = React.useRef(projectPath);
   React.useEffect(() => {
-    if (scopePickedRef.current) return;
+    if (lastProjectPathRef.current !== projectPath) {
+      lastProjectPathRef.current = projectPath;
+      scopePickedRef.current = false;
+      setScope('project');
+    }
+  }, [projectPath]);
+  React.useEffect(() => {
+    if (scopePickedRef.current || !projectReady) return;
     if (scope === 'project' && projectEntries.length === 0 && globalEntries.length > 0) setScope('global');
-    if (scope === 'global' && globalEntries.length === 0 && projectEntries.length > 0) setScope('project');
-  }, [globalEntries.length, projectEntries.length, scope]);
+    if (scope === 'global' && projectEntries.length > 0) setScope('project');
+  }, [globalEntries.length, projectEntries.length, projectReady, scope]);
   const globalFailed = useAgentMemoryStore((state) => state.globalFailed);
   const projectFailed = useAgentMemoryStore((state) => state.projectFailed);
   const deleteEntry = useAgentMemoryStore((state) => state.deleteEntry);

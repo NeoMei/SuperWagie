@@ -27,7 +27,8 @@ export const registerConversationMemoryRoutes = (app, { runtime }) => {
   app.post('/api/conversation-memory/tidy/undo', json, run((req) => runtime.tidy.undo(tidyScope.extend({ revisionIds: ids }).strict().parse(req.body))));
   app.post('/api/conversation-memory/tidy/export/preview', json, run((req) => runtime.tidy.exportPreview(tidyScope.extend({ items: z.array(z.object({ id: z.string().min(1).max(1024), kind: z.enum(['manual', 'inference']) }).strict()).min(1).max(30) }).strict().parse(req.body))));
   app.post('/api/conversation-memory/tidy/export/confirm', json, run((req) => runtime.tidy.exportConfirm(tidyScope.extend({ exportId: z.string().uuid(), confirmed: z.literal(true) }).strict().parse(req.body))));
-  app.get('/api/conversation-memory/status', run(() => runtime.status()));
+  const statusQuerySchema = z.object({ directory: directorySchema.optional() }).strict();
+  app.get('/api/conversation-memory/status', run((req) => runtime.status(statusQuerySchema.parse(req.query))));
   app.put('/api/conversation-memory/settings', json, run((req) => runtime.setEnabled(z.object({ enabled: z.boolean() }).strict().parse(req.body).enabled)));
   app.get('/api/conversation-memory/entries', run((req) => runtime.listEntries(listSchema.parse(req.query))));
   app.post('/api/conversation-memory/capture', json, run((req) => runtime.capture(sourceSchema.parse(req.body))));

@@ -91,8 +91,12 @@ const jsonRequest = (method: 'POST' | 'PUT', body: { enabled: boolean } | { sess
   signal,
 });
 
-export const readConversationMemoryStatus = (signal?: AbortSignal): Promise<ConversationMemoryStatus> =>
-  request('/api/conversation-memory/status', statusSchema, { signal });
+export const readConversationMemoryStatus = (signal?: AbortSignal, directory?: string | null): Promise<ConversationMemoryStatus> => {
+  const path = directory
+    ? `/api/conversation-memory/status?${new URLSearchParams({ directory })}`
+    : '/api/conversation-memory/status';
+  return request(path, statusSchema, { signal });
+};
 
 export const updateConversationMemorySettings = (enabled: boolean, signal?: AbortSignal): Promise<ConversationMemoryStatus> =>
   request('/api/conversation-memory/settings', statusSchema, jsonRequest('PUT', { enabled }, signal));

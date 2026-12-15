@@ -17,6 +17,8 @@ interface ProjectContextOwnerInput {
   activeProjectId: string | null;
   chatDraftOpen: boolean;
   chatDraftTarget: 'chat' | 'project';
+  chatDraftProjectId?: string | null;
+  chatDraftDirectory?: string | null;
   /** The server-named chats root; null until known. */
   chatsRoot: string | null;
 }
@@ -28,10 +30,13 @@ export const resolveProjectContextOwner = ({
   activeProjectId,
   chatDraftOpen,
   chatDraftTarget,
+  chatDraftProjectId = null,
+  chatDraftDirectory = null,
   chatsRoot: knownChatsRoot,
 }: ProjectContextOwnerInput): ProjectRef | null => {
-  const chatsRoot = getChatsRootFromDirectory(directory) ?? knownChatsRoot;
-  const normalizedDirectory = normalizePath(directory);
+  const effectiveDirectory = directory ?? (chatDraftOpen && chatDraftTarget === 'project' ? chatDraftDirectory : null);
+  const chatsRoot = getChatsRootFromDirectory(effectiveDirectory) ?? knownChatsRoot;
+  const normalizedDirectory = normalizePath(effectiveDirectory);
   const normalizedChatsRoot = normalizePath(chatsRoot);
   const ownsChats = chatDraftOpen
     ? chatDraftTarget === 'chat'
@@ -43,7 +48,7 @@ export const resolveProjectContextOwner = ({
     return { id: CHAT_DRAFT_PROJECT_ID, path: chatsRoot };
   }
 
-  const sessionProject = resolveProjectForSessionDirectory(projects, worktreesByProject, directory);
+  const sessionProject = resolveProjectForSessionDirectory(projects, worktreesByProject, effectiveDirectory);
   if (sessionProject) {
     return { id: sessionProject.id, path: sessionProject.path };
   }
@@ -57,7 +62,10 @@ export const resolveProjectContextOwner = ({
     return null;
   }
 
-  const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
+  const fallbackProjectId = chatDraftOpen && chatDraftTarget === 'project' && chatDraftProjectId
+    ? chatDraftProjectId
+    : activeProjectId;
+  const activeProject = projects.find((project) => project.id === fallbackProjectId) ?? null;
   return activeProject ? { id: activeProject.id, path: activeProject.path } : null;
 };
 
@@ -91,6 +99,8 @@ export const useProjectContextOwner = (directory: string | null): ProjectRef | n
   const worktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const chatDraftOpen = useSessionUIStore((state) => state.newSessionDraft.open);
   const chatDraftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
+  const chatDraftProjectId = useSessionUIStore((state) => state.newSessionDraft.selectedProjectId);
+  const chatDraftDirectory = useSessionUIStore((state) => state.newSessionDraft.directoryOverride);
 
   return React.useMemo(() => resolveProjectContextOwner({
     projects,
@@ -99,10 +109,14 @@ export const useProjectContextOwner = (directory: string | null): ProjectRef | n
     activeProjectId,
     chatDraftOpen,
     chatDraftTarget,
+    chatDraftProjectId,
+    chatDraftDirectory,
     chatsRoot,
   }), [
     activeProjectId,
+    chatDraftDirectory,
     chatDraftOpen,
+    chatDraftProjectId,
     chatDraftTarget,
     chatsRoot,
     directory,

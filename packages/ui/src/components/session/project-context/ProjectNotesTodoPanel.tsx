@@ -267,6 +267,19 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     return observeProjectContext(projectRef);
   }, [projectRef, visible]);
 
+  // Ensure the agent-memory store matches the owner this panel displays.
+  // `useAgentMemorySync` tracks the active directory store, which can diverge
+  // from the session's owner during project switches or session moves.
+  React.useEffect(() => {
+    if (!memoryEnabled || !visible) {
+      return;
+    }
+    const targetPath = projectRef?.path ?? null;
+    const state = useAgentMemoryStore.getState();
+    const needsLoad = !state.loaded || state.projectPath !== targetPath || state.projectFailed;
+    void state.load(targetPath, needsLoad ? undefined : { maxAgeMs: 60_000 });
+  }, [memoryEnabled, projectRef?.path, visible]);
+
   // Surface a load failure once. The store keeps whatever it already had, so
   // the panel never blanks out over an unreachable server.
   const reportedErrorRef = React.useRef<string | null>(null);

@@ -91,6 +91,29 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['facts'])
         self.assertEqual(result['cards'][0]['sourceMessageIds'], ['m1'])
 
+    async def test_fenced_json_block_succeeds_for_chat_and_working_extraction(self):
+        fenced_chat = '```json\n{"memory":[{"content":"Use bun test per file","tags":["testing"],"owner":"user"}],"basic_info":{}}\n```'
+        host = Host([fenced_chat])
+        source = segment(); source['messages'] = [source['messages'][0]]; source['messageIds'] = ['m1']
+        result = await HyEngine(host).organize({'segment': source, 'context': context()})
+        self.assertEqual(result['scene'], 'chat')
+        self.assertTrue(result['facts'])
+        self.assertTrue(result['cards'])
+
+        fenced_working = '```json\n{"experiences":[{"task":"Editable PPT export","search_keys":["WPS"],"solution":"Export through WPS","boundary_envs":"PPTX","confidence":0.9}],"facts":[{"statement":"WPS export preserved editable text","subject":"PPT export","details":"2 tests passed"}]}\n```'
+        fenced_reconcile = '```json\n{"ops":[{"action":"ADD","draft_idx":0}]}\n```'
+        working_host = Host([fenced_working, fenced_reconcile])
+        working_result = await HyEngine(working_host).organize({'segment': segment(), 'context': context()})
+        self.assertTrue(working_result['experiences'])
+        self.assertTrue(working_result['facts'])
+
+    async def test_truncated_fenced_json_is_still_rejected(self):
+        truncated = '```json\n{"memory":[{"content":"incomplete'
+        host = Host([truncated])
+        source = segment(); source['messages'] = [source['messages'][0]]; source['messageIds'] = ['m1']
+        with self.assertRaisesRegex(ValueError, 'hy_chat_llm_error'):
+            await HyEngine(host).organize({'segment': source, 'context': context()})
+
 class S2Tests(unittest.IsolatedAsyncioTestCase):
     async def test_source_backed_candidate_experience_is_eligible_without_activation(self):
         host = Host()

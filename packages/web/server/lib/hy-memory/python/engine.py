@@ -1,6 +1,7 @@
 """Run the pinned Hy algorithms under a host-approved request scope."""
 import copy
 import json
+import re
 import sys
 from pathlib import Path
 from datetime import datetime, timezone
@@ -35,6 +36,17 @@ AGENT_CODE_MAP = {
     'L1_UPSERT_FAILED': 'hy_chat_persist_failed',
     'AGENT_FAILED': 'hy_chat_agent_failed',
 }
+
+
+_JSON_FENCE_RE = re.compile(r'^\s*```(?:json|JSON)?\s*\r?\n([\s\S]*?)\r?\n\s*```\s*$')
+
+
+def _unwrap_json_fence(text):
+    """Unwrap a single complete Markdown code fence without repairing broken JSON."""
+    if not isinstance(text, str):
+        return text
+    match = _JSON_FENCE_RE.match(text)
+    return match.group(1) if match else text
 
 
 class HyEngine:
@@ -113,11 +125,13 @@ class HyEngine:
                 if method == 'host.generate' and payload.get('auditStage') in ('coding_extract', 'extract', 'reconcile', 'coding_reconcile', 'coding_fact_reconcile', 'coding_judge'):
                     # Hy's parser repairs model JSON. The integration requires a
                     # complete result before it may authorize any mutation.
-                    data = json.loads(result.get('content', result.get('text', '')))
+                    # Vendored prompts ask for a ```json fenced block, so unwrap
+                    # one complete fence while still rejecting truncated/invalid JSON.
+                    data = json.loads(_unwrap_json_fence(result.get('content', result.get('text', ''))))
                     if payload.get('auditStage') == 'coding_extract' and (not isinstance(data, dict) or any(not isinstance(data.get(k, []), list) or len(data.get(k, [])) > 16 for k in ('experiences', 'facts'))):
                         raise ValueError('hy_model_output_invalid')
                 if method == 'host.generate':
-                    text = result.get('content', result.get('text', ''))
+                    text = _unwrap_json_fence(result.get('content', result.get('text', '')))
                     try:
                         data = json.loads(text)
                     except (ValueError, TypeError):
