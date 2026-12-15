@@ -82,7 +82,7 @@ export const xuangeneTaskMenuEntries = (task: XgSidebarTask): XuangeneTaskMenuEn
   return entries;
 };
 
-export type XgSidebarDirectory = { directory: string; tasks: XgSidebarTask[] };
+type XgSidebarDirectory = { directory: string; tasks: XgSidebarTask[] };
 
 export type XgSidebarProject = {
   /** null = 未关联项目, always listed last. */
@@ -134,7 +134,7 @@ export const xuangeneTickPlan = (service: XgServiceState): (
 );
 
 /** Windows paths differ by case and separator but point at one directory. */
-export const normalizeXuangeneDirectory = (directory: string): string => (
+const normalizeXuangeneDirectory = (directory: string): string => (
   directory.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 );
 
@@ -306,7 +306,7 @@ export const xuangeneGroupTasks = (group: XgSidebarGroup): XgSidebarTask[] => (
 );
 
 /** One directory of the flattened sidebar, whatever group or project listed its tasks. */
-export type XgSidebarFolder = {
+type XgSidebarFolder = {
   /** The collapse key; case and separators that name one directory share it. */
   key: string;
   /** The directory as the first task listed it; empty for tasks without one. */

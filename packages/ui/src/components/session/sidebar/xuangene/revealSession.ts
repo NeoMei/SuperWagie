@@ -5,13 +5,13 @@ import {
   xuangeneFolderKey, xuangeneGroupTasks, type XgParsedTasks,
 } from './xuangeneSidebarModel';
 
-export type XuangeneRevealRequest = {
+type XuangeneRevealRequest = {
   sessionId: string;
   /** Bumped per request; two asks scroll and highlight twice. */
   seq: number;
 };
 
-export type XuangeneRevealTarget = {
+type XuangeneRevealTarget = {
   taskId: string;
   /** The virtual list's row key. */
   rowKey: string;
