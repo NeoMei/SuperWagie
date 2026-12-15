@@ -66,7 +66,7 @@ describe('computer-use runtime manager and MCP bridge', () => {
     const bskBin = makeFakeExecutable(path.join(bskBundledDir, process.platform === 'win32' ? 'bsk.exe' : 'bsk'));
     fs.writeFileSync(path.join(bskBundledDir, 'manifest.json'), JSON.stringify({ version: '0.6.0' }));
 
-    let cuaRunning = false;
+    let cuaPid = null;
     let bskRunning = false;
     let cuaSpawns = 0;
     const spawnedChildren = [];
@@ -80,12 +80,12 @@ describe('computer-use runtime manager and MCP bridge', () => {
       child.stderr = new EventEmitter();
       child.kill = () => {
         child.exitCode = 0;
-        if (cmd === cuaBin) cuaRunning = false;
+        if (cmd === cuaBin && cuaPid === child.pid) cuaPid = null;
         if (cmd === bskBin) bskRunning = false;
       };
       if (cmd === cuaBin && args[0] === 'serve') {
         cuaSpawns += 1;
-        cuaRunning = true;
+        cuaPid = child.pid;
       }
       if (cmd === bskBin && args[0] === 'daemon' && args[1] === 'start') {
         bskRunning = true;
@@ -96,10 +96,10 @@ describe('computer-use runtime manager and MCP bridge', () => {
 
     const fakeExecFile = async (cmd, args) => {
       if (cmd === cuaBin && args[0] === 'status') {
-        return { stdout: cuaRunning ? '{"running":true,"pid":41000}' : 'not running', stderr: '' };
+        return { stdout: cuaPid ? JSON.stringify({ running: true, pid: cuaPid }) : 'not running', stderr: '' };
       }
       if (cmd === cuaBin && args[0] === 'stop') {
-        cuaRunning = false;
+        cuaPid = null;
         return { stdout: 'stopped', stderr: '' };
       }
       if (cmd === cuaBin && args[0] === 'doctor') {
@@ -171,8 +171,10 @@ describe('computer-use runtime manager and MCP bridge', () => {
     await runtime.initializeAtStartup();
 
     expect(cuaSpawns).toBe(1);
-    expect(spawnedChildren[0].args).toContain('--embedded');
-    expect(spawnedChildren[0].args).toContain('com.quukk.superwagie');
+    // The two daemons start concurrently. Either can spawn first.
+    const driver = spawnedChildren.find(({ cmd }) => cmd === cuaBin);
+    expect(driver?.args).toContain('--embedded');
+    expect(driver?.args).toContain('com.quukk.superwagie');
     expect(mcp.entries.get(CUA_MCP_NAME)?.command).toContain('--embedded');
     expect(mcp.entries.get(CUA_MCP_NAME)?.environment?.CUA_DRIVER_RS_TELEMETRY_ENABLED).toBe('0');
     expect(mcp.entries.get(BROWSERSKILL_MCP_NAME)?.environment?.BSK_HOME).toBe(path.join(profileDir, '.bsk'));
@@ -221,7 +223,7 @@ describe('computer-use runtime manager and MCP bridge', () => {
     await runtime.handleGuestDeactivated({ guestId: BROWSERSKILL_GUEST_ID });
     expect(mcp.entries.has(CUA_MCP_NAME)).toBe(false);
     expect(mcp.entries.has(BROWSERSKILL_MCP_NAME)).toBe(false);
-    expect(cuaRunning).toBe(false);
+    expect(cuaPid).toBeNull();
     expect(bskRunning).toBe(false);
   });
 
