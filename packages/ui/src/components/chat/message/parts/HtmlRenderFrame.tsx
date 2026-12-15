@@ -49,7 +49,6 @@ import {
     htmlRenderThemeMessage,
     readHtmlRenderFrameMessage,
     type HtmlRenderAnswerState,
-    type HtmlRenderKeyChord,
     type HtmlRenderSubmission,
     type HtmlRenderTheme,
 } from './htmlRender';
@@ -96,18 +95,6 @@ const rememberHeight = (id: string, height: number) => {
         if (oldest !== undefined) rememberedHeights.delete(oldest);
     }
 };
-
-/**
- * Replays a chord the page passed on as if it had been pressed on the frame
- * element, so the app's shortcut handling sees an ordinary key outside any
- * text field. The matching keyup follows at once: the real one fires inside
- * the page, and the app tracks held keys for its digit shortcuts.
- */
-function replayKeyChord(frame: HTMLIFrameElement, chord: HtmlRenderKeyChord) {
-    for (const type of ['keydown', 'keyup'] as const) {
-        frame.dispatchEvent(new KeyboardEvent(type, { ...chord, bubbles: true, cancelable: true, composed: true }));
-    }
-}
 
 const NO_ANSWER: HtmlRenderAnswerState = { waiting: false, answer: null };
 const NO_RECT = { top: 0, left: 0, width: 0, height: 0 };
@@ -245,7 +232,6 @@ function HtmlRenderDocument({ partId, html, title, className, style, contained =
                 onContentHeight?.(message.height);
             }
             if (message?.kind === 'open-link') void openExternalUrl(message.url);
-            if (message?.kind === 'key') replayKeyChord(frame, message.chord);
             if (message?.kind === 'scroll') dispatchFrameScroll(frame, message.direction);
             if (message?.kind === 'submit') {
                 const reply = (error?: string) => frame.contentWindow?.postMessage(htmlRenderSubmitReply(message.id, error), '*');

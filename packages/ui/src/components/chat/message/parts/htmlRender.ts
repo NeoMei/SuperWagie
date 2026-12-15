@@ -38,7 +38,6 @@ const MESSAGE_PREFIX = 'openchamber:html-render:';
 const THEME_MESSAGE = `${MESSAGE_PREFIX}theme`;
 const SIZE_MESSAGE = `${MESSAGE_PREFIX}size`;
 const OPEN_LINK_MESSAGE = `${MESSAGE_PREFIX}open-link`;
-const KEY_MESSAGE = `${MESSAGE_PREFIX}key`;
 const ANSWER_STATE_MESSAGE = `${MESSAGE_PREFIX}answer-state`;
 const SELECTION_MESSAGE = `${MESSAGE_PREFIX}selection`;
 // Escape pressed in the page while it has a reported selection: the host
@@ -435,9 +434,6 @@ const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("oc-html-ren
     + `i=window.innerHeight-r.clientHeight;v=Math.ceil(v);if(i&&!(i===G&&v===window.innerHeight))v+=i;G=i;r.style.overflowY=v>window.innerHeight+1?"auto":"hidden";if(v===h)return;h=v;window.parent.postMessage({type:${JSON.stringify(SIZE_MESSAGE)},height:v},"*");};window.addEventListener("resize",z);`
     + `if(window.ResizeObserver){var o=new ResizeObserver(z);o.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)o.observe(document.body);});}`
     + `document.addEventListener("DOMContentLoaded",z);window.addEventListener("load",z);`
-    + `window.addEventListener("keydown",function(e){var t=e.composedPath()[0],f;if(!e.isTrusted||e.isComposing||!(e.metaKey||e.ctrlKey)||/^[acvxyz]$/i.test(e.key)&&!e.altKey||t&&(t.isContentEditable||/^(?:INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;`
-    + `f=function(v){window.removeEventListener("keydown",f);if(v!==e||e.defaultPrevented)return;window.parent.postMessage({type:${JSON.stringify(KEY_MESSAGE)},key:e.key,code:e.code,metaKey:e.metaKey,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,altKey:e.altKey,repeat:e.repeat},"*");};`
-    + `window.addEventListener("keydown",f);setTimeout(function(){window.removeEventListener("keydown",f);});},true);`
     + `var SL="",ST=0,SD=0,SF=function(f){clearTimeout(ST);ST=0;var s=window.getSelection(),t=s?s.toString().trim().slice(0,${HTML_RENDER_SELECTION_MAX_LENGTH}):"",r={top:0,left:0,width:0,height:0},b,a=null;`
     + `if(t&&s.rangeCount){b=s.getRangeAt(0).getBoundingClientRect();r={top:b.top,left:b.left,width:b.width,height:b.height};a=AK(s.getRangeAt(0));}else t="";`
     + `if(t===SL&&!(f&&t))return;SL=t;window.parent.postMessage({type:${JSON.stringify(SELECTION_MESSAGE)},text:t,rect:r,anchor:a},"*");};`
@@ -586,19 +582,6 @@ export const htmlRenderMarksMessage = (marks: readonly HtmlRenderMark[]) => ({
 
 export const htmlRenderRevealMessage = (anchor: ChatQuoteAnchor) => ({ type: REVEAL_MESSAGE, anchor: pageAnchor(anchor) });
 
-const keyChordSchema = z.object({
-    key: z.string().min(1).max(32),
-    code: z.string().max(32),
-    metaKey: z.boolean(),
-    ctrlKey: z.boolean(),
-    shiftKey: z.boolean(),
-    altKey: z.boolean(),
-    repeat: z.boolean(),
-});
-
-/** A key a page passed on; the host replays it as a keydown of its own. */
-export type HtmlRenderKeyChord = z.infer<typeof keyChordSchema>;
-
 /** What a page sent with `openchamber.submit`. */
 export interface HtmlRenderSubmission {
     summary: string;
@@ -623,7 +606,6 @@ const pageAnchorSchema = z.object({
 type HtmlRenderFrameMessage =
     | { kind: 'size'; height: number }
     | { kind: 'open-link'; url: string }
-    | { kind: 'key'; chord: HtmlRenderKeyChord }
     | { kind: 'submit'; id: JsonRpcId; submission: HtmlRenderSubmission }
     // An empty text means the selection is gone. No anchor: the selection
     // could not be anchored (it reaches outside the body, or is too long).
@@ -644,7 +626,6 @@ export interface HtmlRenderMark {
 const frameMessageSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal(SIZE_MESSAGE), height: z.number().positive() }),
     z.object({ type: z.literal(OPEN_LINK_MESSAGE), url: z.string().regex(/^https?:\/\//i) }),
-    keyChordSchema.extend({ type: z.literal(KEY_MESSAGE) }),
     z.object({
         type: z.literal(SELECTION_MESSAGE),
         text: z.string().max(HTML_RENDER_SELECTION_MAX_LENGTH),
@@ -698,10 +679,7 @@ export function readHtmlRenderFrameMessage(event: Pick<MessageEvent, 'data'>): H
     if (message.type === SELECTION_ESCAPE_MESSAGE) return { kind: 'selection-escape' };
     if (message.type === MARK_CLICK_MESSAGE) return { kind: 'mark-click', id: message.id, rect: message.rect };
     if (message.type === SCROLL_MESSAGE) return { kind: 'scroll', direction: message.direction };
-    // Only a chord with Cmd or Ctrl: the page never passes plain typing on,
-    // and a page that tried to must not reach the app's single-key handling.
-    if (!message.metaKey && !message.ctrlKey) return null;
-    return { kind: 'key', chord: keyChordSchema.parse(message) };
+    return null;
 }
 
 export const clampHtmlRenderHeight = (height: number): number => (
