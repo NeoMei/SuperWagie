@@ -4,7 +4,7 @@ import { createRemovalTombstones } from './inlineCommentRemovals';
 import { resolveCommentTarget } from './inlineCommentTarget';
 import { fetchLastAssistantMessageText } from './notificationMessage';
 import { findMessagePageItem } from '@openchamber/ui/lib/opencode/messagePaging';
-import { BridgeRequestError, onCommand, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
+import { BridgeRequestError, onCommand, onHostMessage, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
 import { vscodeStreamPerfCount, vscodeStreamPerfMeasure, vscodeStreamPerfObserve } from './api/streamPerf';
 import { extractBodyBase64, extractBodyText, extractJsonBody, hasInitBody } from './requestBodyTransport';
 import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
@@ -100,7 +100,7 @@ const handleConnectionMessage = (event: MessageEvent) => {
   }
 };
 
-window.addEventListener('message', handleConnectionMessage);
+onHostMessage(handleConnectionMessage);
 window.addEventListener('openchamber:connection-status', () => {
   maybeHideLoadingOverlay();
 });
@@ -1460,8 +1460,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
             }
           };
 
-          window.addEventListener('message', onMessage);
-          unsubscribe = () => window.removeEventListener('message', onMessage);
+          unsubscribe = onHostMessage(onMessage);
 
           if (signal) {
             const onAbort = () => {
