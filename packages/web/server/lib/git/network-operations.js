@@ -31,7 +31,7 @@ const SSH_WRAPPER_PATH = fileURLToPath(new URL('./ssh-wrapper.js', import.meta.u
 export const managedSshCommand = (privateKeyPath) =>
   `OPENCHAMBER_GIT_SSH_KEY=${shellQuote(privateKeyPath)} ${helperShellCommand(SSH_WRAPPER_PATH)}`;
 const MANAGED_ENV_NAMES = new Set([
-  'GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'GIT_CONFIG_COUNT',
+  'GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'GIT_CONFIG_COUNT', 'GIT_ALLOW_PROTOCOL',
   'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
   'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_SSH_VARIANT',
   'GIT_PROXY_COMMAND', 'SSH_AUTH_SOCK', 'OPENCHAMBER_GIT_SSH_KEY',
@@ -530,7 +530,7 @@ export function createNetworkOperations({
   const enumerateManagedConfigKeysImpl = enumerateManagedConfigKeys ?? (async (plan, controls, deadline, env) => {
     const result = await run({
       cwd: plan.directory ?? pathImpl.dirname(plan.destination),
-      args: ['config', '--includes', '--name-only', '--get-regexp', plan.transportMode === 'anonymous' ? '^(http|credential|url)\\.' : '^(http|credential)\\.'],
+      args: ['config', '--includes', '--name-only', '--get-regexp', '^(http|credential|url)\\.'],
       requireCompleteOutput: true,
       env,
       controls,
@@ -721,28 +721,16 @@ export function createNetworkOperations({
     if (anonymous && (plan.credentialId !== undefined || !['fetch', 'pull', 'clone'].includes(plan.target.operation))) {
       throw operationError('INVALID_REQUEST', 'Anonymous Git transport is read-only and credential-free', 400);
     }
-    if (anonymous && normalizeGitRemoteEndpoint(plan.rawEndpoint).protocol !== 'https') {
-      throw operationError('RUNTIME_UNSUPPORTED', 'Anonymous Git transport requires HTTPS', 501);
-    }
     if (plan.transportMode === 'system') return {
       env: { ...inheritedEnv }, configArgs: [], revoke: async () => {}, secrets: [],
     };
-    let credential;
-    try {
-      if (!anonymous) credential = await awaitPhase(() => credentialResolver.resolve({
-        mode: 'managed',
-        credentialId: plan.credentialId,
-        endpoint: normalizeGitRemoteEndpoint(plan.rawEndpoint),
-        operationId: plan.operationId,
-        deadline,
-        controls,
-      }), controls, deadline);
-    } catch (error) {
-      if (error?.cancelled || error?.timedOut || error?.code === 'CANCELLED' || error?.code === 'TIMEOUT') throw error;
-      throw operationError('AUTHENTICATION_REQUIRED', 'Managed Git credential is unavailable', 409);
+    const endpoint = normalizeGitRemoteEndpoint(plan.rawEndpoint);
+    if (anonymous && endpoint.protocol !== 'https') {
+      throw operationError('RUNTIME_UNSUPPORTED', 'Anonymous Git transport requires HTTPS', 501);
     }
     const env = await managedGitEnvironment();
-    if (anonymous || credential.transport === 'https') {
+    env.GIT_ALLOW_PROTOCOL = endpoint.protocol === 'http' ? 'https:http' : endpoint.protocol === 'ssh' ? 'ssh' : 'https';
+    if (endpoint.protocol !== 'ssh') {
       // Git's Curl transport also consults netrc outside Git configuration;
       // an ambient ~/.netrc entry must not authenticate as another account
       // than the selected one. SSH keeps HOME for known_hosts.
@@ -751,24 +739,38 @@ export function createNetworkOperations({
       }
       env.HOME = env.USERPROFILE = env.XDG_CONFIG_HOME = platform === 'win32' ? 'NUL' : '/dev/null';
     }
+    const configuredKeys = await awaitPhase(
+      () => enumerateManagedConfigKeysImpl(plan, controls, deadline, env), controls, deadline,
+    );
+    if (configuredKeys.some((key) => /^url\./i.test(key))) {
+      throw operationError('RUNTIME_UNSUPPORTED', 'This transport does not support repository URL rewrites', 501);
+    }
+    let credential;
+    try {
+      if (!anonymous) credential = await awaitPhase(() => credentialResolver.resolve({
+        mode: 'managed',
+        credentialId: plan.credentialId,
+        endpoint,
+        operationId: plan.operationId,
+        deadline,
+        controls,
+      }), controls, deadline);
+    } catch (error) {
+      if (error?.cancelled || error?.timedOut || error?.code === 'CANCELLED' || error?.code === 'TIMEOUT') throw error;
+      throw operationError('AUTHENTICATION_REQUIRED', 'Managed Git credential is unavailable', 409);
+    }
     if (anonymous) {
-      env.GIT_ALLOW_PROTOCOL = 'https';
       env.GIT_NO_LAZY_FETCH = '1';
       env.GIT_LFS_SKIP_SMUDGE = '1';
     }
     const configArgs = [
+      '-c', 'protocol.ext.allow=never',
       '-c', 'core.askPass=',
       '-c', 'credential.helper=',
       '-c', 'http.followRedirects=false',
       '-c', `core.hooksPath=${platform === 'win32' ? 'NUL' : '/dev/null'}`,
     ];
     if (anonymous || credential.transport === 'https') {
-      const configuredKeys = await awaitPhase(
-        () => enumerateManagedConfigKeysImpl(plan, controls, deadline, env), controls, deadline,
-      );
-      if (anonymous && configuredKeys.some((key) => /^url\./i.test(key))) {
-        throw operationError('RUNTIME_UNSUPPORTED', 'Anonymous transport does not support repository URL rewrites', 501);
-      }
       if (plan.target.operation === 'contributor-fetch') await revalidateContributorSource(plan, controls, deadline);
       else if (plan.target.operation !== 'clone') await revalidate(plan, controls, deadline);
       const endpointHttpConfig = `http.${plan.rawEndpoint}`;
@@ -1933,7 +1935,7 @@ export function createNetworkOperations({
       }
       const code = cleanupFailed ? 'UNKNOWN' : [
         'STALE_REPOSITORY', 'STALE_BINDING', 'STALE_CONFIG', 'REMOTE_CHANGED',
-        'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'GIT_LFS_CLIENT_MISSING', 'INVALID_REQUEST', 'UNKNOWN',
+        'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'GIT_LFS_CLIENT_MISSING', 'INVALID_REQUEST', 'RUNTIME_UNSUPPORTED', 'UNKNOWN',
       ].includes(error.code) ? error.code : 'TRANSPORT_FAILED';
       const publicFailure = publicError(code, cleanupFailed ? 'Git sync operation cleanup failed'
         : `${lfsUploaded ? 'LFS objects were uploaded, but Git ref publication failed. ' : ''}${redacted}`);
