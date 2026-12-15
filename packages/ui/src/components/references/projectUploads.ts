@@ -33,11 +33,26 @@ type ProjectUploadUrls = {
     link: (path: string) => string;
 };
 
+const UPLOAD_PREFIX_RE = /^\/uploads\/([0-9a-f]{32})\//;
+
+const isSafeUploadPath = (path: string): boolean => {
+    const match = UPLOAD_PREFIX_RE.exec(path);
+    if (!match) return false;
+    try {
+        const parsed = new URL(path, 'http://openchamber.local');
+        if (parsed.origin !== 'http://openchamber.local') return false;
+        const prefix = `/uploads/${match[1]}/`;
+        return parsed.pathname.startsWith(prefix) && parsed.pathname.length > prefix.length;
+    } catch {
+        return false;
+    }
+};
+
 /** The same Markdown with every upload path outside code pointed at `urls`. */
 export const rewriteProjectUploads = (markdown: string, urls: ProjectUploadUrls): string => {
     const rewrite = (text: string) => text
-        .replace(MEDIA_UPLOAD_RE, (_match, lead: string, path: string) => `${lead}${urls.media(path)}`)
-        .replace(LINKED_UPLOAD_RE, (_match, lead: string, path: string) => `${lead}${urls.link(path)}`);
+        .replace(MEDIA_UPLOAD_RE, (match, lead: string, path: string) => (isSafeUploadPath(path) ? `${lead}${urls.media(path)}` : match))
+        .replace(LINKED_UPLOAD_RE, (match, lead: string, path: string) => (isSafeUploadPath(path) ? `${lead}${urls.link(path)}` : match));
     let result = '';
     let last = 0;
     for (const code of markdown.matchAll(CODE_RE)) {
