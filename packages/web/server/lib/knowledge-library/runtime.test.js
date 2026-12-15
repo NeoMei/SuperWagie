@@ -166,6 +166,7 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
   let child = null;
   let kills = 0;
   let rejectModelUpdates = false;
+  let modelListFailure = null;
   let activeHosts = 'dashscope.aliyuncs.com';
   let searchBarrier = null;
   let searchEntered = null;
@@ -189,6 +190,8 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
         models.push(created);
         return json({ data: created });
       }
+      if (modelListFailure === 'unavailable') return json({ error: 'offline' }, 503);
+      if (modelListFailure === 'malformed') return json({ data: {} });
       return json({ data: models });
     }
     const modelRoute = /^\/api\/v1\/models\/([^/]+)(\/credentials)?$/.exec(route);
@@ -301,6 +304,7 @@ const setupConfiguredBackend = async ({ adopted = false, provisioned = true, dic
     connectVision: (baseUrl = 'https://api.deepseek.com/v1', apiKey = 'fixture-vision-key') => connectPurpose('vision', baseUrl, apiKey, 'deepseek-flash'),
     connectEmbedding: () => connectPurpose('embedding', 'https://embed.fixture.example/v1', 'fixture-embedding-key', 'fixture-embedding'),
     kills: () => kills,
+    failModelList: (failure) => { modelListFailure = failure; },
     rejectModelUpdates: () => { rejectModelUpdates = true; },
     failNextSpawn: () => { spawnFailure = new Error('Fixture spawn failed'); },
     adoptOnNextRestart: () => { adoptOnRestart = true; },
@@ -886,6 +890,26 @@ describe('wiki enablement defaults and toggle', () => {
       enabled: true,
       synthesisModelConfigured: true,
     });
+  });
+
+  it.each(['unavailable', 'malformed'])('refuses Wiki backfill when the current model list is %s', async (failure) => {
+    const f = await setupConfiguredBackend();
+    await f.runtime.start();
+    await f.runtime.setWikiEnabled(true);
+    const doc = { id: 'd', libraryId: 'l', state: 'ready', knowledgeId: 'k', relPath: 'one.md' };
+    await f.store.writeLibraries([{ id: 'l', root: '/fixture', enabled: true }]);
+    await f.store.writeDocuments({ d: doc });
+    const app = express();
+    registerKnowledgeLibraryRoutes(app, { runtime: f.runtime });
+    f.failModelList(failure);
+    await request(app).post('/api/knowledge-library/wiki/backfill').send({}).expect(503, { error: 'backend_unavailable' });
+    expect(await f.store.readDocuments()).toEqual({ d: doc });
+    expect(f.reparses).toEqual([]);
+    f.failModelList(null);
+    await expect(f.runtime.backfillWiki({ libraryId: 'unrelated' })).resolves.toEqual({ queued: 0 });
+    expect((await f.runtime.getStatus()).wiki.synthesisModelConfigured).toBe(true);
+    f.models.splice(1);
+    await expect(f.runtime.backfillWiki()).resolves.toEqual({ error: 'wiki_synthesis_model_missing' });
   });
 
   it('toggles wiki on and off via setWikiEnabled while preserving chunking config and reporting status', async () => {

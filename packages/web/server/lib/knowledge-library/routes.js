@@ -20,7 +20,7 @@ const productOcrCommand = z.discriminatedUnion('action', [
   z.object({ action: z.literal('resume') }).strict(),
 ]);
 const updateLibrarySchema = z.object({ enabled: z.boolean() });
-const backfillWikiSchema = z.object({ libraryId: z.string().trim().min(1).optional() }).optional();
+const backfillWikiSchema = z.strictObject({ libraryId: z.string().trim().min(1).optional() }).optional();
 const searchSchema = z.object({
   query: z.string().trim().min(1),
   libraryId: z.string().trim().min(1).optional(),

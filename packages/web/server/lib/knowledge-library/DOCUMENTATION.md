@@ -161,6 +161,14 @@ cannot exist on a user's Mac. Packaged backends carry a hash-verified
 An adjacent directory missing any required dictionary fails before spawning.
 Custom backends without that directory retain their own dictionary setup.
 
+### Why Wiki backfill checks the current model list
+
+A backfill can reparse every document and use paid models. A stored synthesis
+model ID alone cannot establish that the worker still has the model. If the
+worker cannot return its current list, the request fails before changing the
+ledger. Only an omitted scope or an empty options object selects all libraries.
+Unknown option names are errors so a typo cannot broaden the operation.
+
 ### Why gallery source links use backend knowledge IDs
 
 Files in different libraries or directories can share a name. Joining the

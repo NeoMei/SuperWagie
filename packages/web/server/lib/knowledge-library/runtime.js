@@ -1544,24 +1544,20 @@ export function createKnowledgeLibraryRuntime({
     if (supervisor?.getState() !== 'running' || !provisioned()) return null;
     try {
       const { kbId, admin } = await loginNativeAdmin();
-      let models = null;
       const base = await admin.getKnowledgeBase(kbId);
-      try {
-        const listed = await admin.listModels();
-        if (Array.isArray(listed)) models = listed;
-      } catch {
-        models = null;
-      }
       const strategy = base?.config?.indexing_strategy ?? base?.indexing_strategy;
       const wikiConfig = base?.config?.wiki_config ?? base?.wiki_config;
       const parsedWikiFlag = z.boolean().safeParse(strategy?.wiki_enabled);
       const wikiEnabled = parsedWikiFlag.success ? parsedWikiFlag.data : null;
       const configuredId = wikiConfig?.synthesis_model_id || base?.summary_model_id || '';
-      const hasModel = Boolean(configuredId && (models === null || models.some((m) => m?.id === configuredId)));
+      const models = configuredId ? await admin.listModels() : [];
+      if (!Array.isArray(models)) return null;
+      const hasModel = Boolean(configuredId && models.some((model) => model?.id === configuredId));
       wikiState = { supported: true, enabled: wikiEnabled, synthesisModelConfigured: hasModel };
       return wikiState;
     } catch {
-      return wikiState;
+      // The panel may retain its last view. A new backfill needs a fresh read.
+      return null;
     }
   };
 
