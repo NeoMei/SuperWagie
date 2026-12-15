@@ -1,7 +1,16 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.190 · 16 December 2026</p>
+    <p class="lead">Current stable release 2.7.191 · 16 December 2026</p>
+    <h2>2.7.191 · Chat image and copy fixes, active terminal stability, and security hardening</h2>
+    <ul>
+      <li>Local Markdown images with Chinese or other non-ASCII filenames now authorize and render properly while preserving URL delimiter boundaries.</li>
+      <li>Copying a stopped or failed assistant reply now prefers the generated answer text when present.</li>
+      <li>Clicking the already active terminal tab keeps the live stream connected.</li>
+      <li>Runtime URL tokens stay on runtime-owned origins and upload path checks block traversal escapes; raw HTML, SVG, XML, and script responses enforce strict sandbox and attachment headers with preview grants locked to their canonical read root; chat HTML frames no longer replay keyboard shortcuts to the host.</li>
+      <li>Workflow metadata uses static parsing without VM evaluation, extension script serving removes TypeScript sibling fallback, locked enterprise relay URLs are enforced before writing settings or claiming hosts, managed Git transports reject repository URL rewrites and restrict protocols before credential resolution, Electron default runtime credentials stay scoped to default-runtime windows, and VS Code webview messages verify host origin and source.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.191">View the full 2.7.191 release information</a></p>
     <h2>2.7.190 · More reliable library retries, scans, and document counts</h2>
     <ul>
       <li>Retrying a document now keeps its original reference when possible. If the embedding service reports an authentication or billing failure, the current attempt stops. Retry after fixing the credentials or balance.</li>
