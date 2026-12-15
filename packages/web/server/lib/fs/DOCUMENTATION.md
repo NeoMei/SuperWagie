@@ -200,28 +200,31 @@ overwrite the file. Normal editing continues to use `write`.
 
 ## Raw document response policy
 
-Raw responses set `X-Content-Type-Options: nosniff`. HTML, SVG and XML also carry
-the preview route's sandbox policy, allowing authored scripts/forms while
-omitting `allow-same-origin`. The policy is appended as a separate CSP policy,
-so existing directives remain enforced and cannot override the document
-sandbox. Empty, range and whole-file responses use the same policy. Raw bytes
-are unchanged. PDF, media and font MIME types and range semantics remain intact.
-Download headers use a printable escaped ASCII fallback and RFC 5987 encoding
-of the original filename, without changing the filesystem name.
+Raw responses set `X-Content-Type-Options: nosniff`. Raw HTML and XHTML
+download as attachments (`Content-Disposition: attachment`). Raw HTML, XHTML,
+XML, SVG and JavaScript responses carry strict `Content-Security-Policy:
+sandbox` appended as a separate CSP policy, so existing directives remain
+enforced and cannot override the document sandbox. SVG stays embeddable as an
+image without an attachment header. Empty, range and whole-file responses use
+the same policy. Raw bytes are unchanged. PDF, media and font MIME types and
+range semantics remain intact. Download headers use an ASCII fallback stripped
+of control characters, quotes and backslashes alongside RFC 5987 encoding of
+the original filename.
 
-Managed preview pages use their canonical parent as the script-readable CORS
-root whether the request uses a configured path or its confirmed canonical alias.
-One unavailable managed root does not block classification of another authorized
-root. Embedding unrelated managed files without CORS remains intentional;
-`readRoot` governs script-readable bytes, not total embedding authority.
+Preview grants (`GET /api/fs/preview/<grant>/<absolute path>`) enforce
+canonical `realpath` containment inside `grant.readRoot` for every request and
+do not grant access to other managed roots. A boundary violation, symlink
+escape, or invalid grant returns 403 so CORS alone is never relied on to
+protect bytes outside the grant's read root.
 
-### Why raw documents share the preview sandbox
+### Why raw documents use strict sandbox and HTML downloads as attachment
 
-Raw URLs can become top-level browser documents as well as fetched assets. The
-existing preview allowance set keeps authored scripts in an opaque origin;
-forcing attachment would change SVG embedding and preview behavior. Header tests
-verify emitted policy and original bytes. Browser rendering and navigation need
-their own acceptance checks.
+Raw URLs can become top-level browser documents as well as fetched assets.
+Allowing scripts on raw HTML/XML/SVG/JS responses expands top-level script
+execution beyond the preview grant boundary, while strict `sandbox` keeps
+rendered documents scriptless and forcing `attachment` on raw HTML/XHTML keeps
+SVG image embedding intact. Header tests verify emitted policy and original
+bytes. Browser rendering and navigation need their own acceptance checks.
 
 ## XLSX copy editing pilot
 

@@ -3,6 +3,7 @@ import { createRealpathCache } from '../path-realpath-cache.js';
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
 import { injectPreviewBridge } from './preview-bridge.js';
+import { setPreviewHeaders, setRawFileHeaders } from './file-response-headers.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
 import { createGitCheckIgnoreTimeoutMs } from './search.js';
 import { inspectXlsxCopy, saveXlsxCopy } from './xlsx-copy.js';
@@ -117,7 +118,6 @@ const pruneOutsideFileGrants = () => {
 
 const PREVIEW_GRANT_IDLE_TTL_MS = 10 * 60 * 1000;
 const PREVIEW_GRANT_MAX_ENTRIES = 256;
-const PREVIEW_SANDBOX_POLICY = 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads';
 
 /**
  * Grants for HTML previews. A grant names the workspace base the page's files
@@ -1410,33 +1410,8 @@ export const registerFsRoutes = (app, dependencies) => {
       }
 
       const ext = path.extname(canonicalPath).toLowerCase();
-      const mimeType = FILE_MIME_MAP[ext] || 'application/octet-stream';
-
-      const download = req.query.download === 'true';
-      if (download) {
-        const fileName = path.basename(canonicalPath);
-        // RFC 5987: use filename*= for non-ASCII filenames, with ASCII-only
-        // filename= as fallback for older clients.
-        const asciiOnly = fileName.replace(/[^\u0020-\u007E]/g, '');
-        const fallback = (asciiOnly || 'file').replace(/["\\]/g, '\\$&');
-        // Percent-encode the raw UTF-8 bytes for filename*=
-        const encoded = encodeURIComponent(fileName).replace(/['()*]/g, (character) =>
-          `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
-        res.setHeader('Content-Disposition', `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`);
-      }
-
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Referrer-Policy', 'no-referrer');
-      res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      if (mimeType === 'text/html' || mimeType === 'image/svg+xml' || mimeType === 'application/xml') {
-        // Separate CSP policies are enforced together. Appending a policy also
-        // keeps an existing sandbox directive from overriding this sandbox.
-        const existingPolicy = res.getHeader('Content-Security-Policy');
-        res.setHeader('Content-Security-Policy', existingPolicy
-          ? [existingPolicy].flat().concat(PREVIEW_SANDBOX_POLICY).join(', ')
-          : PREVIEW_SANDBOX_POLICY);
-      }
+      const mimeType = ext === '.xhtml' ? 'application/xhtml+xml' : FILE_MIME_MAP[ext] || 'application/octet-stream';
+      setRawFileHeaders(res, mimeType, path.basename(canonicalPath), req.query.download === 'true');
 
       // The file is streamed from disk, never read whole: the audio and video
       // players ask for a span on every seek, and a recording or a PDF can be
@@ -1562,13 +1537,16 @@ export const registerFsRoutes = (app, dependencies) => {
         path,
         os,
         normalizeDirectoryPath,
-        managedRoots,
+        managedRoots: [],
       });
       if (!resolved.ok) {
-        return res.status(400).json({ error: resolved.error });
+        return res.status(403).json({ error: 'File is outside preview read root' });
       }
 
       const canonicalPath = await fsPromises.realpath(resolved.resolved);
+      if (!isPathWithinRoot(canonicalPath, grant.readRoot, path, os)) {
+        return res.status(403).json({ error: 'File is outside preview read root' });
+      }
 
       const stats = await fsPromises.stat(canonicalPath);
       if (!stats.isFile()) {
@@ -1583,16 +1561,7 @@ export const registerFsRoutes = (app, dependencies) => {
       const bytes = await fsPromises.readFile(canonicalPath);
       // Lets the Files view annotate the page; see preview-bridge.js.
       const content = mimeType === 'text/html' ? injectPreviewBridge(bytes) : bytes;
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      // Opened directly in a tab, the page is still an opaque-origin sandbox.
-      res.setHeader('Content-Security-Policy', PREVIEW_SANDBOX_POLICY);
-      // Embedding (img, stylesheet, classic script) needs no CORS. Reading a
-      // file's bytes from script (fetch, fonts, module scripts) is CORS, and
-      // the opaque page may do that only inside its read root.
-      if (isPathWithinRoot(canonicalPath, grant.readRoot, path, os) && !res.getHeader('Access-Control-Allow-Origin')) {
-        res.setHeader('Access-Control-Allow-Origin', 'null');
-      }
+      setPreviewHeaders(res);
       return res.type(mimeType).send(content);
     } catch (error) {
       const err = error;
