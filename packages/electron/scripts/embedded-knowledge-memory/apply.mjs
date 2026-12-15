@@ -61,11 +61,25 @@ export function applyMemoryIndexOverlay(sourceDirectory) {
     /must\(container\.Provide\(memoryindex\.NewHandler\)\)/,
     '$&\n$1must(container.Provide(memoryindex.NewHandler))', 'handler injection');
 
+  // Batch backoff and document task retries both handle the same embedding error.
+  const service = path.join(root, 'internal/application/service');
+  const indexerFile = path.join(service, 'retriever/keywords_vector_hybrid_indexer.go');
+  const processFile = path.join(service, 'knowledge_process.go');
+  const indexer = insertHook(fs.readFileSync(indexerFile, 'utf8'),
+    /^([ \t]*)embeddings, err = embedder\.BatchEmbedWithPool\(ctx, embedder, contentList\)\r?$/m,
+    /if IsEmbeddingAccessError\(err\) \{/,
+    '$&\n$1if IsEmbeddingAccessError(err) {\n$1\treturn nil, err\n$1}', 'embedding batch retries');
+  const processing = insertHook(fs.readFileSync(processFile, 'utf8'),
+    /willRetry := summaryTaskWillRetry\(ctx\)/,
+    /willRetry := !retriever\.IsEmbeddingAccessError\(err\) && summaryTaskWillRetry\(ctx\)/,
+    'willRetry := !retriever.IsEmbeddingAccessError(err) && summaryTaskWillRetry(ctx)', 'document indexing retries');
+
   // Validate all upstream anchors before changing any source in the build copy.
-  const writes = [[routerFile, router], [containerFile, container],
+  const writes = [[routerFile, router], [containerFile, container], [indexerFile, indexer], [processFile, processing],
     [path.join(root, 'cmd/sw-embedding-transport/main.go'), fs.readFileSync(path.join(overlayRoot, 'cmd/main.go'))]];
   for (const name of goFiles()) {
-    const folder = name.startsWith('routes_memory_index') ? 'router' : 'memoryindex';
+    const folder = name.startsWith('retriever/') ? 'application/service'
+      : name.startsWith('routes_memory_index') ? 'router' : 'memoryindex';
     writes.push([path.join(root, 'internal', folder, name), fs.readFileSync(path.join(overlayRoot, 'go', name))]);
   }
   for (const [file, content] of writes) {
