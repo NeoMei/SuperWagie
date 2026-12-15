@@ -26,6 +26,7 @@ const respond = (res, status, body) => {
  */
 const startFakeBackend = async ({ images = [], wikiPages = [], wikiPageDetails = {}, knowledgeDetails = {} } = {}) => {
   const calls = [];
+  let rejectDelete = false;
   const server = http.createServer((req, res) => {
     calls.push({ method: req.method, url: req.url });
     if (req.url === '/health') return respond(res, 200, { status: 'ok' });
@@ -47,7 +48,10 @@ const startFakeBackend = async ({ images = [], wikiPages = [], wikiPageDetails =
       const detail = knowledgeDetails[id];
       return detail ? respond(res, 200, { data: detail }) : respond(res, 404, { error: 'not found' });
     }
-    if (req.url === '/api/v1/knowledge/k1' && req.method === 'DELETE') return respond(res, 200, { success: true });
+    if (req.url === '/api/v1/knowledge/k1' && req.method === 'DELETE') {
+      if (rejectDelete) return respond(res, 503, { error: 'unavailable' });
+      return respond(res, 200, { success: true });
+    }
     if (req.url.startsWith('/api/v1/chunks/k1')) {
       return respond(res, 200, { data: [{ seq_id: 2, content: 'beta' }, { seq_id: 1, content: 'alpha' }] });
     }
@@ -59,7 +63,7 @@ const startFakeBackend = async ({ images = [], wikiPages = [], wikiPageDetails =
     return respond(res, 404, { error: 'unexpected ' + req.url });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { server, calls, port: server.address().port };
+  return { server, calls, port: server.address().port, rejectDeletes: (value) => { rejectDelete = value; } };
 };
 
 const waitFor = async (predicate, timeoutMs = 5_000) => {
@@ -77,7 +81,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-const setup = async ({ images = [], wikiPages = [], wikiPageDetails = {}, knowledgeDetails = {}, resolveModelBinding } = {}) => {
+const setup = async ({ fsPromises, images = [], wikiPages = [], wikiPageDetails = {}, knowledgeDetails = {}, resolveModelBinding } = {}) => {
   const backend = await startFakeBackend({ images, wikiPages, wikiPageDetails, knowledgeDetails });
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-runtime-'));
   const libraryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'sw-kb-files-'));
@@ -99,6 +103,7 @@ const setup = async ({ images = [], wikiPages = [], wikiPageDetails = {}, knowle
     readSettings: async () => settings,
     saveSettings: async (patch) => Object.assign(settings, patch),
     resolveBinaryPath: () => '/bin/true',
+    fsPromises,
     ...(resolveModelBinding ? { resolveModelBinding } : {}),
     fetchImpl: fetch,
   });
@@ -719,6 +724,70 @@ describe('knowledge library runtime end to end', () => {
     expect(removed).toEqual({ ok: true });
     expect(await runtime.readLibraries()).toEqual([]);
     expect((await runtime.listDocuments()).documents).toEqual([]);
+  });
+
+  it('preserves unreadable paths, reports an incomplete rescan and still reconciles readable siblings', async () => {
+    const denied = new Set();
+    const check = (file) => {
+      if (denied.has(file)) throw Object.assign(new Error('Access denied'), { code: 'EACCES' });
+    };
+    const { runtime, libraryRoot, dataDir } = await setup({ fsPromises: {
+      ...fs,
+      readdir: async (dir, options) => { check(dir); return fs.readdir(dir, options); },
+      lstat: async (file) => { check(file); return fs.lstat(file); },
+    } });
+    const store = createKnowledgeLibraryStore({ dataDir });
+    const library = { id: 'lib', root: libraryRoot, enabled: true };
+    const blocked = path.join(libraryRoot, 'sub');
+    await fs.mkdir(blocked);
+    denied.add(blocked);
+    denied.add(path.join(libraryRoot, 'a.md'));
+    const record = (relPath) => ({ id: relPath, libraryId: 'lib', relPath, absPath: path.join(libraryRoot, relPath), state: 'ready' });
+    const records = ['sub/child/b.md', 'a.md', 'submarine/gone.md'].map(record);
+    await store.writeLibraries([library]);
+    await store.writeDocuments(Object.fromEntries(records.map((row) => [row.id, row])));
+    await runtime.start();
+    const app = express();
+    registerKnowledgeLibraryRoutes(app, { runtime });
+    await request(app).post('/api/knowledge-library/libraries/lib/rescan').expect(400, { error: 'path_unreadable' });
+    const ledger = await store.readDocuments();
+    expect(ledger['sub/child/b.md']).toEqual(records[0]);
+    expect(ledger['a.md']).toEqual(records[1]);
+    expect(ledger['submarine/gone.md'].state).toBe('missing');
+    denied.clear();
+    await runtime.rescan();
+    expect((await store.readDocuments())['sub/child/b.md'].state).toBe('missing');
+  });
+
+  it('reports an unavailable root while still scanning the other libraries', async () => {
+    const { runtime, libraryRoot, dataDir } = await setup();
+    const store = createKnowledgeLibraryStore({ dataDir });
+    await store.writeLibraries([
+      { id: 'offline', root: path.join(libraryRoot, 'absent'), enabled: true },
+      { id: 'live', root: libraryRoot, enabled: true },
+    ]);
+    await runtime.start();
+    await expect(runtime.rescan()).resolves.toEqual({ error: 'path_unreadable' });
+    expect((await runtime.listDocuments()).documents).toMatchObject([{ libraryId: 'live', relPath: 'a.md' }]);
+  });
+
+  it('checks missing files again at cleanup and preserves the backend ID on a failed deletion', async () => {
+    const { runtime, libraryRoot, dataDir, backend } = await setup();
+    const store = createKnowledgeLibraryStore({ dataDir });
+    await store.writeLibraries([{ id: 'lib', root: libraryRoot, enabled: true }]);
+    const missing = { id: 'd', libraryId: 'lib', relPath: 'a.md', absPath: path.join(libraryRoot, 'a.md'), state: 'missing', knowledgeId: 'k1' };
+    await store.writeDocuments({ d: missing });
+    await runtime.start();
+    await expect(runtime.cleanMissing()).resolves.toEqual({ removed: 0 });
+    expect(backend.calls.filter(({ method }) => method === 'DELETE')).toHaveLength(0);
+    await fs.rm(missing.absPath);
+    await store.writeDocuments({ d: missing, stale: { ...missing, id: 'stale', knowledgeId: 'gone' } });
+    backend.rejectDeletes(true);
+    await expect(runtime.cleanMissing()).rejects.toMatchObject({ status: 503 });
+    expect(await store.readDocuments()).toEqual({ d: missing });
+    backend.rejectDeletes(false);
+    await expect(runtime.cleanMissing()).resolves.toEqual({ removed: 1 });
+    expect(await store.readDocuments()).toEqual({});
   });
 
   it('removes one file from the library and keeps it out of the next scan', async () => {

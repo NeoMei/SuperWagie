@@ -786,10 +786,10 @@ export function createKnowledgeLibraryRuntime({
     return { canonicalRoot, canonicalManaged };
   };
 
-  const ordinaryFiles = async (root) => {
+  const ordinaryFiles = async (root, onUnreadable) => {
     const { canonicalRoot, canonicalManaged } = await managedPathsForRoot(root);
     if (isWithin(canonicalManaged, canonicalRoot)) return [];
-    return (await walkLibrary(root, { fsPromises: fsImpl }))
+    return (await walkLibrary(root, { fsPromises: fsImpl, onUnreadable }))
       .filter((file) => !isWithin(canonicalManaged, path.join(canonicalRoot, file.relPath)));
   };
 
@@ -1071,9 +1071,10 @@ export function createKnowledgeLibraryRuntime({
   const reconcileLibraryOnce = async (library) => {
     await assertUnmanagedModels();
     if (library.enabled === false || isManaged(library) || library.managedBilling) return { scanned: 0 };
+    const unreadable = new Set();
     let files;
     try {
-      files = await ordinaryFiles(library.root);
+      files = await ordinaryFiles(library.root, (relPath) => unreadable.add(relPath));
     } catch (error) {
       log.warn?.('[KnowledgeLibrary] could not read library', library.root, error?.message ?? error);
       return { error: 'path_unreadable' };
@@ -1152,7 +1153,17 @@ export function createKnowledgeLibraryRuntime({
     }
 
     for (const [relPath, document] of existing) {
-      if (!seen.has(relPath)) document.state = 'missing';
+      if (seen.has(relPath)) continue;
+      // A skipped subtree says nothing about its previous contents.
+      let candidate = relPath;
+      while (!unreadable.has(candidate)) {
+        const slash = candidate.lastIndexOf('/');
+        if (slash < 0) {
+          document.state = 'missing';
+          break;
+        }
+        candidate = candidate.slice(0, slash);
+      }
     }
 
     await store.writeDocuments(documents);
@@ -1168,24 +1179,25 @@ export function createKnowledgeLibraryRuntime({
       retry?.unref?.();
     }
 
-    const stats = {
-      files: files.length,
-      indexable: indexableCount,
-      skipped: skippedCount,
-      scannedAt: now(),
-    };
-    const nextLibraries = (await store.readLibraries()).map((entry) =>
-      entry.id === library.id ? { ...entry, lastScanAt: now(), stats } : entry,
-    );
-    await store.writeLibraries(nextLibraries);
-    librariesRef = nextLibraries;
+    if (unreadable.size === 0) {
+      const stats = { files: files.length, indexable: indexableCount, skipped: skippedCount, scannedAt: now() };
+      const nextLibraries = (await store.readLibraries()).map((entry) =>
+        entry.id === library.id ? { ...entry, lastScanAt: stats.scannedAt, stats } : entry,
+      );
+      await store.writeLibraries(nextLibraries);
+      librariesRef = nextLibraries;
+    }
 
     startIngestLoop();
     notify({ type: 'documents' });
-    return { scanned: files.length };
+    return unreadable.size ? { error: 'path_unreadable' } : { scanned: files.length };
   };
 
-  const reconcileLibrary = (library) => consumeBackend(() => reconcileLibraryOnce(library));
+  const reconcileLibrary = (library) => consumeBackend(() => {
+    // The watcher may have queued this scan behind a pause or a removal.
+    const current = librariesRef.find((entry) => entry.id === library.id);
+    if (current) return reconcileLibraryOnce(current);
+  });
 
   const rescan = async (libraryId, execution) => {
     if ((await resolveModelBinding('embedding'))?.protocol === 'managed-media') {
@@ -1205,8 +1217,12 @@ export function createKnowledgeLibraryRuntime({
     const library = libraryId ? libraries.find((entry) => entry.id === libraryId) : null;
     if (libraryId && !library) return { error: 'not_found' };
     const targets = library ? [library] : libraries;
-    for (const target of targets) await reconcileLibraryOnce(target);
-    return { ok: true };
+    let failure;
+    for (const target of targets) {
+      const result = await reconcileLibraryOnce(target);
+      if (result.error) failure = result;
+    }
+    return failure ?? { ok: true };
   };
 
   const visibleDocuments = async (projectId, execution) => {
@@ -1342,15 +1358,41 @@ export function createKnowledgeLibraryRuntime({
 
   const cleanMissing = async () => {
     const documents = await store.readDocuments();
+    const roots = new Map((await store.readLibraries()).map((library) => [library.id, library.root]));
     let removed = 0;
+    let failure;
     for (const [id, document] of Object.entries(documents)) {
       if (document.state !== 'missing' || isManaged(document) || document.managedBilling) continue;
-      if (document.knowledgeId && client) await client.deleteKnowledge(document.knowledgeId).catch(() => {});
+      // The file may have returned, or the volume may have gone offline since
+      // the scan. Only a confirmed absence under an accessible root is safe.
+      try {
+        await fsImpl.lstat(document.absPath);
+        continue;
+      } catch (error) {
+        if (error.code !== 'ENOENT' || (await validateRoot(roots.get(document.libraryId))).error) {
+          failure = new ProvisionError('path_unreadable', 'Cannot verify a missing document');
+          continue;
+        }
+      }
+      if (document.knowledgeId) {
+        try {
+          if (!client) throw new ProvisionError('backend_unavailable', 'The knowledge backend is unavailable');
+          await client.deleteKnowledge(document.knowledgeId);
+        } catch (error) {
+          if (error.status !== 404) {
+            failure = error;
+            continue;
+          }
+        }
+      }
       delete documents[id];
       removed += 1;
     }
-    await store.writeDocuments(documents);
-    notify({ type: 'documents' });
+    if (removed > 0) {
+      await store.writeDocuments(documents);
+      notify({ type: 'documents' });
+    }
+    if (failure) throw failure;
     return { removed };
   };
 

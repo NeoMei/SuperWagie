@@ -75,6 +75,11 @@ The user-facing feature over the embedded knowledge backend:
   carry presence, not values.
 - A library root is validated before every scan. A vanished or unreadable
   root fails that library closed and never reads as mass deletion.
+  Incomplete scans keep previous rows under unreadable paths and the last
+  complete scan totals. Readable siblings and other libraries still reconcile.
+  An explicit rescan reports the incomplete read as `path_unreadable`.
+  Missing-file cleanup verifies absence and root access again. A failed
+  backend delete keeps the reference for retry. A confirmed 404 completes it.
 - Ordinary folder preview reads metadata only. It returns file counts plus
   broad token and time ranges without parsing files or calling a model. Managed
   TXT preview also freezes the bounded file bytes for exact confirmation.
