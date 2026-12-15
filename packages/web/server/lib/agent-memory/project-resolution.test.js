@@ -45,6 +45,19 @@ describe('resolving a session directory to its project', () => {
     expect(await resolve(WORKTREE)).toBe(createProjectIdFromPath(WORKTREE));
   });
 
+  test('a subdirectory of a registered subproject stays under that subproject rather than drifting to the outer git root', async () => {
+    const monorepoRoot = '/Users/x/projects/monorepo';
+    const subproject = '/Users/x/projects/monorepo/apps/web';
+    const sibling = '/Users/x/projects/monorepo/apps/web-admin';
+    const resolve = createResolver({
+      listProjectPaths: async () => [subproject],
+      resolvePrimaryWorktreeRoot: async () => ({ root: monorepoRoot }),
+    });
+
+    expect(await resolve(`${subproject}/src/components`)).toBe(createProjectIdFromPath(subproject));
+    expect(await resolve(sibling)).toBe(createProjectIdFromPath(monorepoRoot));
+  });
+
   test('a directory outside any repository keys by itself', async () => {
     const resolve = createResolver();
 

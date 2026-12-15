@@ -33,10 +33,12 @@ export const createMemoryProjectResolver = (dependencies) => {
       return '';
     }
 
-    const managedRoot = managedRoots.find((root) => {
-      const relative = path.relative(root, resolved);
+    const isWithin = (root, candidate) => {
+      const relative = path.relative(root, candidate);
       return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-    });
+    };
+
+    const managedRoot = managedRoots.find((root) => isWithin(root, resolved));
     if (managedRoot) {
       return createProjectIdFromPath(managedRoot);
     }
@@ -51,6 +53,15 @@ export const createMemoryProjectResolver = (dependencies) => {
     }
     if (configured.includes(resolved)) {
       return createProjectIdFromPath(resolved);
+    }
+    let bestConfiguredPrefix = '';
+    for (const candidate of configured) {
+      if (isWithin(candidate, resolved) && candidate.length > bestConfiguredPrefix.length) {
+        bestConfiguredPrefix = candidate;
+      }
+    }
+    if (bestConfiguredPrefix) {
+      return createProjectIdFromPath(bestConfiguredPrefix);
     }
 
     let primaryRoot = '';

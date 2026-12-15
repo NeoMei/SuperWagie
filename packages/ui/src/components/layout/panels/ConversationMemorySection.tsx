@@ -14,6 +14,7 @@ import {
   SettingsStackedField,
 } from '@/components/sections/shared/SettingsSection';
 import { useIsVSCodeRuntime } from '@/hooks/useRuntimeAPIs';
+import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { useDirectoryStore, isDirectoryUnknown } from '@/stores/useDirectoryStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import {
@@ -89,7 +90,10 @@ export const ConversationMemoryPanelSection: React.FC<{ visible?: boolean }> = (
   const sessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
   const isHomeReady = useDirectoryStore((state) => state.isHomeReady);
-  const directory = sessionDirectory || (isDirectoryUnknown({ currentDirectory, isHomeReady }) ? null : currentDirectory);
+  const owner = useProjectContextOwner(sessionDirectory);
+  const directory = owner?.path
+    ?? sessionDirectory
+    ?? (isDirectoryUnknown({ currentDirectory, isHomeReady }) ? null : currentDirectory);
   return <ConversationMemorySection directory={directory} sessionId={sessionId} visible={visible} />;
 };
 
@@ -122,7 +126,7 @@ const ConversationMemoryContent: React.FC<ConversationMemorySectionProps> = ({ d
     if (signal.aborted || mutating.current) return;
     const readRevision = ++revision.current;
     const [nextStatus, nextEntries] = await Promise.allSettled([
-      withConversationMemoryTimeout(readConversationMemoryStatus(signal), signal),
+      withConversationMemoryTimeout(readConversationMemoryStatus(signal, !settings ? directory : null), signal),
       !settings && directory
         ? withConversationMemoryTimeout(listConversationMemoryEntries({ directory, query, signal }), signal)
         : Promise.resolve([]),
@@ -384,11 +388,11 @@ const ConversationMemoryContent: React.FC<ConversationMemorySectionProps> = ({ d
         aria-label={t('conversationMemory.search')} placeholder={t('conversationMemory.search')}
         onChange={(event) => setQuery(event.target.value)} />
     </SettingsStackedField>
-    <p className={`min-h-5 truncate typography-meta ${failure ? 'text-[var(--status-error-text)]' : 'text-muted-foreground'}`} aria-live="polite" title={feedback}>{feedback || '\u00a0'}</p>
+    <p className={`min-h-5 break-words typography-meta ${failure ? 'text-[var(--status-error-text)]' : 'text-muted-foreground'}`} aria-live="polite" title={feedback}>{feedback || '\u00a0'}</p>
     <div className="space-y-2">
       {!directory ? <p className={SETTINGS_HELPER_CLASS}>{t('conversationMemory.noDirectory')}</p>
         : !loaded ? <p className={SETTINGS_HELPER_CLASS}>{t('conversationMemory.loading')}</p>
-        : normalEntries.length === 0 && !failure ? <p className={SETTINGS_HELPER_CLASS}>{t(query.trim() ? 'conversationMemory.noMatches' : 'conversationMemory.empty')}</p> : null}
+        : normalEntries.length === 0 && !(failure && query.trim()) ? <p className={SETTINGS_HELPER_CLASS}>{t(query.trim() ? 'conversationMemory.noMatches' : 'conversationMemory.empty')}</p> : null}
       {normalEntries.map((entry) => <div key={entry.id} className="py-1">
         <Button type="button" variant="ghost" size="sm" className="max-w-full justify-start" aria-expanded={expanded === entry.id}
           onClick={() => setExpanded((current) => current === entry.id ? null : entry.id)}>

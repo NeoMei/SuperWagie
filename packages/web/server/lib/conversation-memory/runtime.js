@@ -95,15 +95,20 @@ export const createConversationMemoryRuntime = ({
   const clearTransientError = (sequence, owner = null) => {
     if (transientError && transientError.sequence <= sequence && transientError.owner === owner) transientError = null;
   };
-  const currentFailureCode = (state) => {
-    const job = [...state.jobs, ...state.syntheses].find((item) => (item.state === 'failed' || item.state === 'unknown') && !TERMINAL_UNRETRYABLE_ERRORS.has(item.error));
+  const jobProjectId = (item) => item?.segment?.projectId ?? item?.projectId ?? null;
+  const matchesProject = (item, projectId) => !projectId || jobProjectId(item) === projectId;
+  const currentFailureCode = (state, projectId = null) => {
+    const job = [...state.jobs, ...state.syntheses].find((item) => matchesProject(item, projectId)
+      && (item.state === 'failed' || item.state === 'unknown') && !TERMINAL_UNRETRYABLE_ERRORS.has(item.error));
     if (job) return job.error ?? 'memory_job_failed';
-    const entry = state.entries.find((item) => ['active', 'candidate'].includes(item.status)
+    const entry = state.entries.find((item) => (!projectId || item.projectId === projectId)
+      && ['active', 'candidate'].includes(item.status)
       && (item.indexState === 'failed' || item.error || item.cleanupPending && item.error));
     if (entry) return entry.error ?? 'indexing_failed';
-    const projection = state.engine.projections.find((item) => item.state === 'failed');
+    const projection = state.engine.projections.find((item) => (!projectId || item.projectId === projectId) && item.state === 'failed');
     if (projection) return projection.error ?? 'hy_commit_failed';
     for (const record of state.engine.records) {
+      if (projectId && record.projectId && record.projectId !== projectId) continue;
       if (record.collection === 'hy-withdrawal') {
         const parsed = withdrawalFailureSchema.safeParse(record.value);
         if (parsed.success && parsed.data.state === 'pending' && parsed.data.error) return parsed.data.error;
@@ -757,10 +762,15 @@ export const createConversationMemoryRuntime = ({
       ]);
     } finally { clearTimeout(timer); controller.abort(); }
   };
-  const currentStatus = async () => {
+  const currentStatus = async (projectId = null) => {
     const state = await store.read();
+    const scopedJobs = projectId ? state.jobs.filter((job) => matchesProject(job, projectId)) : state.jobs;
+    const scopedSyntheses = projectId ? state.syntheses.filter((job) => matchesProject(job, projectId)) : state.syntheses;
+    const scopedEntries = projectId ? state.entries.filter((entry) => entry.projectId === projectId) : state.entries;
+    const scopedRecords = projectId ? state.engine.records.filter((record) => !record.projectId || record.projectId === projectId) : state.engine.records;
+    const scopedPending = projectId ? state.pending.filter((item) => !item.projectId || item.projectId === projectId) : state.pending;
     const deferredStatusSchema = z.object({ deferredStatus: z.object({ pending: z.number().int().nonnegative(), rejected: z.number().int().nonnegative() }).passthrough().optional() }).passthrough();
-    const deferred = state.syntheses.reduce((counts, job) => {
+    const deferred = scopedSyntheses.reduce((counts, job) => {
       const receipt = deferredStatusSchema.safeParse(job.generated);
       if (receipt.success && receipt.data.deferredStatus) { counts.pending += receipt.data.deferredStatus.pending; counts.rejected += receipt.data.deferredStatus.rejected; }
       return counts;
@@ -768,14 +778,14 @@ export const createConversationMemoryRuntime = ({
     const result = {
       enabled: state.enabled,
       state: !state.enabled ? 'off' : !initialized || stopped || isBlocked() || knowledgeLibrary.isReady?.() === false ? 'unavailable' : draining ? 'processing' : 'ready',
-      pending: state.pending.length + [...state.jobs, ...state.syntheses].filter((job) => ['queued', 'extracting', 'indexing'].includes(job.state)).length + deferred.pending,
-      failed: [...state.jobs, ...state.syntheses].filter((job) => job.state === 'failed').length + state.entries.filter((entry) => entry.cleanupPending && entry.error).length
-        + state.engine.records.filter((record) => record.collection === 'hy-withdrawal' && record.value.state === 'pending' && record.value.error).length,
-      unknown: [...state.jobs, ...state.syntheses].filter((job) => job.state === 'unknown').length,
-      entries: state.entries.filter((entry) => ['active', 'candidate'].includes(entry.status)).length,
-      lastError: isBlocked() ? 'enterprise_mode' : currentFailureCode(state) ?? startError ?? couplingError ?? transientError?.code ?? null,
-      candidates: state.entries.filter((entry) => entry.status === 'candidate').length,
-      blocked: [...state.jobs, ...state.syntheses].filter((job) => job.state === 'failed' && /enterprise|policy|configuration|scope_unavailable|not_installed/.test(job.error ?? '')).length,
+      pending: scopedPending.length + [...scopedJobs, ...scopedSyntheses].filter((job) => ['queued', 'extracting', 'indexing'].includes(job.state)).length + deferred.pending,
+      failed: [...scopedJobs, ...scopedSyntheses].filter((job) => job.state === 'failed').length + scopedEntries.filter((entry) => entry.cleanupPending && entry.error).length
+        + scopedRecords.filter((record) => record.collection === 'hy-withdrawal' && record.value.state === 'pending' && record.value.error).length,
+      unknown: [...scopedJobs, ...scopedSyntheses].filter((job) => job.state === 'unknown').length,
+      entries: scopedEntries.filter((entry) => ['active', 'candidate'].includes(entry.status)).length,
+      lastError: isBlocked() ? 'enterprise_mode' : currentFailureCode(state, projectId) ?? startError ?? couplingError ?? transientError?.code ?? null,
+      candidates: scopedEntries.filter((entry) => entry.status === 'candidate').length,
+      blocked: [...scopedJobs, ...scopedSyntheses].filter((job) => job.state === 'failed' && /enterprise|policy|configuration|scope_unavailable|not_installed/.test(job.error ?? '')).length,
       deferred,
     };
     if (organizer) result.engine = { name: 'hy-memory', version: '2.0.8', ...organizer.status() };
@@ -903,7 +913,7 @@ export const createConversationMemoryRuntime = ({
     }
     return Promise.all([core, startupMigration]).then(() => {});
   };
-  const status = async () => {
+  const status = async ({ directory } = {}) => {
     let timer;
     try {
       await Promise.race([
@@ -911,7 +921,8 @@ export const createConversationMemoryRuntime = ({
         new Promise((resolve) => { timer = setTimeout(resolve, startupTimeoutMs); timer.unref?.(); }),
       ]);
     } finally { clearTimeout(timer); }
-    return currentStatus();
+    const projectId = directory ? await resolveProjectId(directory).catch(() => null) : null;
+    return currentStatus(projectId || null);
   };
   const tidy = createHyMemoryTidy({ store, requireScope, now, verifySources: (input) => verifyEntrySources({ ...input, reconcile: false }) });
 

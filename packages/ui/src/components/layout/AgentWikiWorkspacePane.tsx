@@ -260,6 +260,43 @@ const buildInPageSnapshotScript = (): string => `
 })()
 `;
 
+const HANDOFF_REQUEST_TIMEOUT_MS = 15_000;
+const AUTO_HANDOFF_COOLDOWN_MS = 10_000;
+const MAX_CONSECUTIVE_AUTO_HANDOFFS = 2;
+
+function isAgentWikiUnauthenticatedUrl(rawUrl: string, webOrigin: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.origin !== webOrigin) return false;
+    if (parsed.pathname === '/login') return true;
+    if (parsed.pathname === '/' || parsed.pathname === '') {
+      return parsed.hash.toLowerCase().includes('login')
+        || parsed.searchParams.get('intent') === 'workspace'
+        || parsed.searchParams.has('returnTo')
+        || parsed.search === '';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function resolveHandoffReturnTo(rawUrl: string, webOrigin: string): string {
+  try {
+    const current = new URL(rawUrl);
+    if (
+      current.origin === webOrigin
+      && !current.pathname.startsWith('/unihub')
+      && !isAgentWikiUnauthenticatedUrl(rawUrl, webOrigin)
+    ) {
+      return `${current.pathname}${current.search}${current.hash}` || '/dashboard';
+    }
+  } catch {
+    // Fall back to dashboard.
+  }
+  return '/dashboard';
+}
+
 async function requestWebHandoff(origin: string, returnTo = '/dashboard'): Promise<HandoffResponse> {
   const fallback: HandoffResponse = { status: 'direct', centralUserId: null, url: `${origin}${returnTo}` };
   try {
@@ -268,7 +305,7 @@ async function requestWebHandoff(origin: string, returnTo = '/dashboard'): Promi
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ origin, returnTo }),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(HANDOFF_REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
       return fallback;
@@ -295,18 +332,16 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const syncedCentralUserRef = React.useRef<string | null>(null);
   const activeUrlRef = React.useRef<string>(`${webOrigin}/dashboard`);
+  const handoffInFlightRef = React.useRef(false);
+  const initialHandoffResolvedRef = React.useRef(false);
+  const lastAutoHandoffAtRef = React.useRef(0);
+  const consecutiveAutoHandoffsRef = React.useRef(0);
+  const wasVisibleRef = React.useRef(visible);
 
   const attachWebview = React.useCallback((node: WebviewElement | null) => {
     webviewRef.current = node;
     setWebviewElement(node);
   }, []);
-
-  const navigation = useWebviewNavigation(webviewElement, {
-    initialUrl: initialSrc ?? '',
-    onUrlChange: React.useCallback((nextUrl: string) => {
-      if (nextUrl) activeUrlRef.current = nextUrl;
-    }, []),
-  });
 
   const navigateWorkspace = React.useCallback((targetUrl: string) => {
     activeUrlRef.current = targetUrl;
@@ -326,45 +361,117 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     }
   }, [chromium]);
 
+  const attemptHandoffRecovery = React.useCallback(async (reason: 'auto' | 'manual'): Promise<boolean> => {
+    if (handoffInFlightRef.current) return false;
+    const now = Date.now();
+    if (reason === 'auto') {
+      if (consecutiveAutoHandoffsRef.current >= MAX_CONSECUTIVE_AUTO_HANDOFFS) return false;
+      if (now - lastAutoHandoffAtRef.current < AUTO_HANDOFF_COOLDOWN_MS) return false;
+      lastAutoHandoffAtRef.current = now;
+      consecutiveAutoHandoffsRef.current += 1;
+    } else {
+      consecutiveAutoHandoffsRef.current = 0;
+    }
+    handoffInFlightRef.current = true;
+    try {
+      const returnTo = resolveHandoffReturnTo(activeUrlRef.current, webOrigin);
+      const handoff = await requestWebHandoff(webOrigin, returnTo);
+      if (handoff.status === 'handoff') {
+        syncedCentralUserRef.current = handoff.centralUserId;
+        navigateWorkspace(handoff.url);
+        return true;
+      }
+      if (handoff.status === 'signed-out') {
+        syncedCentralUserRef.current = null;
+      }
+      return false;
+    } finally {
+      handoffInFlightRef.current = false;
+    }
+  }, [navigateWorkspace, webOrigin]);
+
+  const handleNavigationUrlChange = React.useCallback((nextUrl: string) => {
+    if (!nextUrl) return;
+    activeUrlRef.current = nextUrl;
+    if (!initialHandoffResolvedRef.current) return;
+    if (isAgentWikiUnauthenticatedUrl(nextUrl, webOrigin)) {
+      // If a stale persisted AgentWiki token triggered a 401 redirect back to
+      // the login landing page (which also clears localStorage), issuing a
+      // fresh handoff recovers the session automatically on the next navigation.
+      void attemptHandoffRecovery('auto');
+      return;
+    }
+    try {
+      const parsed = new URL(nextUrl);
+      if (parsed.origin === webOrigin && !parsed.pathname.startsWith('/unihub')) {
+        consecutiveAutoHandoffsRef.current = 0;
+      }
+    } catch {
+      // Ignore malformed URLs.
+    }
+  }, [attemptHandoffRecovery, webOrigin]);
+
+  const navigation = useWebviewNavigation(webviewElement, {
+    initialUrl: initialSrc ?? '',
+    onUrlChange: handleNavigationUrlChange,
+  });
+
   // Resolve initial URL with automatic SuperWagie UniHub handoff (or direct persistent session).
   React.useEffect(() => {
     let cancelled = false;
+    handoffInFlightRef.current = true;
     void requestWebHandoff(webOrigin, '/dashboard').then((handoff) => {
+      handoffInFlightRef.current = false;
       if (cancelled) return;
-      if (handoff.centralUserId) {
+      initialHandoffResolvedRef.current = true;
+      if (handoff.status === 'handoff' && handoff.centralUserId) {
         syncedCentralUserRef.current = handoff.centralUserId;
+      } else if (handoff.status === 'signed-out') {
+        syncedCentralUserRef.current = null;
       }
       activeUrlRef.current = handoff.url;
       if (chromium) {
-        setInitialSrc((prev) => prev ?? handoff.url);
+        if (webviewRef.current) {
+          if (handoff.status === 'handoff') navigateWorkspace(handoff.url);
+        } else {
+          setInitialSrc((prev) => (prev === null || handoff.status === 'handoff' ? handoff.url : prev));
+        }
       } else {
-        setIframeSrc((prev) => prev ?? handoff.url);
+        setIframeSrc((prev) => (prev === null || handoff.status === 'handoff' ? handoff.url : prev));
       }
     });
     return () => {
       cancelled = true;
+      handoffInFlightRef.current = false;
     };
-  }, [chromium, webOrigin]);
+  }, [chromium, navigateWorkspace, webOrigin]);
+
+  // Re-attempt seamless handoff when reopening the kept-alive panel if it is
+  // currently unauthenticated or never completed a handoff.
+  React.useEffect(() => {
+    const becameVisible = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!becameVisible || !initialHandoffResolvedRef.current) return;
+    if (isAgentWikiUnauthenticatedUrl(activeUrlRef.current, webOrigin) || syncedCentralUserRef.current === null) {
+      consecutiveAutoHandoffsRef.current = 0;
+      lastAutoHandoffAtRef.current = 0;
+      void attemptHandoffRecovery('auto');
+    }
+  }, [attemptHandoffRecovery, visible, webOrigin]);
 
   // Keep embedded AgentWiki signed into the same UniHub account when SuperWagie's user signs in or switches.
   React.useEffect(() => subscribePlatformAccountState((state) => {
     if (state.status !== 'signed-in') {
       syncedCentralUserRef.current = null;
+      consecutiveAutoHandoffsRef.current = 0;
       return;
     }
     if (syncedCentralUserRef.current === state.user.id) return;
-    syncedCentralUserRef.current = state.user.id;
-    let returnTo = '/dashboard';
-    try {
-      const current = new URL(activeUrlRef.current);
-      if (current.origin === webOrigin && !current.pathname.startsWith('/unihub')) {
-        returnTo = `${current.pathname}${current.search}${current.hash}` || '/dashboard';
-      }
-    } catch {
-      returnTo = '/dashboard';
-    }
+    const returnTo = resolveHandoffReturnTo(activeUrlRef.current, webOrigin);
     void requestWebHandoff(webOrigin, returnTo).then((handoff) => {
       if (handoff.status === 'handoff') {
+        syncedCentralUserRef.current = handoff.centralUserId ?? state.user.id;
+        consecutiveAutoHandoffsRef.current = 0;
         navigateWorkspace(handoff.url);
       }
     });
@@ -801,16 +908,37 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
 
   const handleReload = React.useCallback(() => {
     if (!chromium) {
+      if (isAgentWikiUnauthenticatedUrl(currentUrl, webOrigin) || syncedCentralUserRef.current === null) {
+        void attemptHandoffRecovery('manual').then((recovered) => {
+          if (!recovered) setIframeReloadNonce((n) => n + 1);
+        });
+        return;
+      }
       setIframeReloadNonce((n) => n + 1);
       return;
     }
     try {
-      if (isLoading) webviewRef.current?.stop();
-      else webviewRef.current?.reload();
+      if (isLoading) {
+        webviewRef.current?.stop();
+        return;
+      }
+      if (isAgentWikiUnauthenticatedUrl(currentUrl, webOrigin) || syncedCentralUserRef.current === null) {
+        void attemptHandoffRecovery('manual').then((recovered) => {
+          if (!recovered) {
+            try {
+              webviewRef.current?.reload();
+            } catch {
+              // Not attached yet.
+            }
+          }
+        });
+        return;
+      }
+      webviewRef.current?.reload();
     } catch {
       // Not attached yet.
     }
-  }, [chromium, isLoading]);
+  }, [attemptHandoffRecovery, chromium, currentUrl, isLoading, webOrigin]);
 
   return (
     <div className={cn('relative flex h-full w-full min-h-0 min-w-0 flex-col bg-background', !visible && 'invisible pointer-events-none')}>

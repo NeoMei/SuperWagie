@@ -14,6 +14,7 @@ import { ensureDesktopClientIdentity } from '@/lib/desktopClientIdentity';
 import { PlatformAccountAuth } from '@/components/sections/platform-account/PlatformAccountAuth';
 import { platformAccountErrorKey } from '@/components/sections/platform-account/platformAccountErrors';
 import {
+  notifyPlatformAccountState,
   readPlatformIdentitySession,
   logoutPlatformAccount,
   PlatformAccountError,
@@ -114,6 +115,9 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
         const resolved = workspaceState(next);
         if (resolved.status !== 'expired') hasMountedAuthenticatedApp.current = resolved.status === 'signed-in';
         setState(resolved);
+        if (resolved.status === 'expired' || resolved.status === 'signed-out') {
+          notifyPlatformAccountState(resolved, runtimeKey);
+        }
       }
     } catch (cause) {
       if (current()) {
@@ -131,6 +135,9 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
           ? { status: expiredSession ? 'expired' : 'signed-out' }
           : platformUnreachable ? { status: 'signed-out' } : null;
         setState((current) => platformUnreachable && current?.status === 'disabled' ? current : retainDeviceMode(failedState, current));
+        if (recoverableSession && failedState) {
+          notifyPlatformAccountState(failedState, runtimeKey);
+        }
         setError(platformAccountErrorKey(cause instanceof PlatformAccountError ? cause : null, 'platformAccount.failed'));
       }
     } finally {

@@ -643,7 +643,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
         },
         body: JSON.stringify({ accessToken: session.grant.accessToken }),
         redirect: 'error',
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(10000),
       });
       if (response.ok) {
         const parsedPayload = agentwikiHandoffReady.safeParse(await response.json().catch(() => null));
