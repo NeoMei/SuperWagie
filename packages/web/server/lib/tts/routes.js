@@ -328,18 +328,25 @@ export function registerTtsRoutes(app, { sayTTSCapability, resolveModelBinding =
 
       // A private directory isolates concurrent requests and keeps text out of
       // the process argument list; execFile never interprets voice as shell.
+      if (res.destroyed) return;
       const tempDir = await mkdtemp(path.join(os.tmpdir(), 'openchamber-say-'));
+      const synthesis = new AbortController();
+      const stopSynthesis = () => synthesis.abort();
+      res.once('close', stopSynthesis);
       let audioBuffer;
       try {
         const inputFile = path.join(tempDir, 'input.txt');
         const outputFile = path.join(tempDir, 'output.m4a');
         await writeFile(inputFile, text.trim(), { mode: 0o600 });
-        await promisify(execFile)('say', ['-v', voice, '-r', String(rate), '-o', outputFile, '--data-format=aac', '-f', inputFile]);
+        if (res.destroyed) return;
+        await promisify(execFile)('say', ['-v', voice, '-r', String(rate), '-o', outputFile, '--data-format=aac', '-f', inputFile], { signal: synthesis.signal });
         audioBuffer = await readFile(outputFile);
       } finally {
+        res.off('close', stopSynthesis);
         await rm(tempDir, { recursive: true, force: true });
       }
       
+      if (res.destroyed) return;
       // Send audio response
       res.setHeader('Content-Type', 'audio/mp4');
       res.setHeader('X-Speech-Voice', speechVoiceHeaderValue(voice));
@@ -348,6 +355,7 @@ export function registerTtsRoutes(app, { sayTTSCapability, resolveModelBinding =
       res.send(audioBuffer);
       
     } catch (error) {
+      if (res.destroyed) return;
       console.error('[TTS-Say] Error:', error);
       res.status(500).json({
         error: error instanceof Error ? error.message : 'Say command failed'
