@@ -154,8 +154,16 @@ try {
     const selection = await rendererFetch('/api/platform-account/account', { method: 'PUT', body: JSON.stringify({ accountId: fixture.accountId }) });
     assert.equal(selection.status, 200);
   }
+  // Page.reload can return while the old document or a second login redirect is still visible.
+  checkpoint('authenticated workspace reload');
+  const previousDocument = await until(() => evaluateValue(cdp, 'performance.timeOrigin'));
   await cdp.send('Page.reload', {}, { timeoutMs: 10_000 });
-  receipt.authenticatedAppMounted = await until(() => evaluateValue(cdp, `Boolean([...(document.querySelector('#root')?.children??[])].some(element=>Object.keys(element).some(key=>key.startsWith('__reactFiber')))&&document.body?.innerText.length>10&&!document.getElementById('initial-loading')&&!document.querySelector('#platform-account-gate-title')&&!document.querySelector('input[type="password"]'))`));
+  receipt.authenticatedAppMounted = await until(() => evaluateValue(cdp, `Boolean(
+    performance.timeOrigin !== ${previousDocument}
+    && document.readyState === 'complete'
+    && document.querySelector('#root [data-workspace-chat="true"]')
+    && !document.querySelector('#initial-loading, #platform-account-gate-title, input[type="password"]')
+  )`));
   const sdk = OpenCode.make({ baseUrl: 'http://packaged-runtime.invalid', fetch: async (input, init) => {
     const request = new Request(input, init), url = new URL(request.url);
     const options = { method: request.method };
