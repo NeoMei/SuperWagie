@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import crypto from 'node:crypto';
+import express from 'express';
 import { WebSocketServer } from 'ws';
 
 import { createRelayService } from './service.js';
@@ -119,6 +120,37 @@ describe('relay service identity reset', () => {
 });
 
 describe('relay service passive hosting', () => {
+  it('rejects a different relay before writing settings or claiming the host', async () => {
+    const { service, hostLock, getSettings } = makeService();
+    const before = getSettings();
+    const app = express();
+    const server = app.listen(0, '127.0.0.1');
+    service.registerRoutes(app, server);
+    try {
+      await new Promise((resolve) => server.once('listening', resolve));
+      const enable = () => fetch(`http://127.0.0.1:${server.address().port}/api/openchamber/relay/enable`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ relayUrl: storedRelay.url }),
+      });
+      vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+      vi.stubEnv('OPENCHAMBER_RELAY_URL', pinnedRelay.url);
+      const denied = await enable();
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({ code: 'enterprise_mode' });
+      expect(getSettings()).toBe(before);
+      expect(hostLock.forceClaim).not.toHaveBeenCalled();
+      vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '0');
+      vi.stubEnv('OPENCHAMBER_RELAY_URL', '');
+      expect((await enable()).status).toBe(200);
+      expect(getSettings().privateRelay.relayUrl).toBe(storedRelay.url);
+    } finally {
+      vi.unstubAllEnvs();
+      service.stop();
+      server.close();
+    }
+  });
+
   it('never claims or starts the host passively when passive hosting is disabled', async () => {
     const { service, hostLock } = makeService({ allowPassiveHost: false });
     try {

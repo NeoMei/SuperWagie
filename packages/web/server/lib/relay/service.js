@@ -211,8 +211,16 @@ export const createRelayService = ({
       }
     }
     const identity = await identityRuntime.getRelayIdentity();
+    const policy = readEnterprisePolicy();
+    const override = policy.relayUrl && isValidRelayUrl(policy.relayUrl) ? policy.relayUrl.trim() : null;
+    if (policy.enterpriseMode && !override) {
+      stop();
+      status = { state: 'disabled', lastError: RELAY_BLOCKED_ERROR, connectedClients: 0 };
+      return;
+    }
+    const effectiveRelayUrl = override ?? relayUrl;
     hostClient = startRelayHost({
-      relayUrl,
+      relayUrl: effectiveRelayUrl,
       identity,
       getLocalPort,
       logger,
@@ -221,7 +229,7 @@ export const createRelayService = ({
       },
     });
     status = hostClient.getStatus();
-    ensureClaimWatch(relayUrl);
+    ensureClaimWatch(effectiveRelayUrl);
   };
 
   const stop = () => {
@@ -365,7 +373,11 @@ export const createRelayService = ({
       }
       try {
         const current = await readConfig();
-        const relayUrl = typeof req.body?.relayUrl === 'string' ? normalizeRelayUrl(req.body.relayUrl) : current.relayUrl;
+        const rawRelayUrl = typeof req.body?.relayUrl === 'string' ? req.body.relayUrl : undefined;
+        if (current.relayUrlLocked && rawRelayUrl !== undefined && rawRelayUrl.trim() !== current.relayUrl) {
+          return res.status(403).json({ error: 'The relay URL is pinned by policy.', code: 'enterprise_mode' });
+        }
+        const relayUrl = rawRelayUrl !== undefined ? normalizeRelayUrl(rawRelayUrl) : current.relayUrl;
         await writeConfig({ enabled: true, relayUrl });
         if (hostClient) stop();
         // Explicit user action: take the machine's host claim like pairing does.
