@@ -194,6 +194,14 @@ const renderPageSources = (message) => {
   return sources;
 };
 
+const decodeComparablePath = (value) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
 const fetchMessage = async ({ sessionId, messageId, directory, buildOpenCodeUrl, getOpenCodeAuthHeaders }) => {
   const url = new URL(buildOpenCodeUrl(
     `/api/session/${encodeURIComponent(sessionId)}/message/${encodeURIComponent(messageId)}`,
@@ -275,8 +283,8 @@ export const registerMarkdownImageGrantRoutes = (app, dependencies) => {
           const checked = new Map(images.map((image) => [image.source, image]));
           check = (source) => checked.get(source) ?? { status: 'error' };
         } else {
-          const referenced = new Set([...markdownImageSources(message), ...renderPageSources(message)]);
-          check = (source) => (referenced.has(source) ? inspect(source) : { status: 'error' });
+          const referenced = new Set([...markdownImageSources(message), ...renderPageSources(message)].map(decodeComparablePath));
+          check = (source) => (referenced.has(decodeComparablePath(source)) ? inspect(source) : { status: 'error' });
         }
         const results = [];
         for (const source of sources) {
