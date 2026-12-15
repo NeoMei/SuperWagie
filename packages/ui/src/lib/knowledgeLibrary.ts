@@ -122,6 +122,34 @@ export type KnowledgeLibraryDocument = z.infer<typeof documentSchema>;
 export type KnowledgeLibrarySearchResult = z.infer<typeof searchResultSchema>;
 export type KnowledgeLibraryStatus = z.infer<typeof statusSchema>;
 
+// Pausing stops new submissions. A parse already accepted by the worker can still finish.
+export const isIndexingDocument = (state: KnowledgeLibraryDocument['state'], enabled: boolean) =>
+  state === 'parsing' || (enabled && (state === 'pending' || state === 'queued'));
+
+export const summarizeKnowledgeDocuments = (
+  documents: readonly KnowledgeLibraryDocument[],
+  libraries: readonly KnowledgeLibraryLibrary[],
+) => {
+  const enabledIds = new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id));
+  const counts = {
+    readyCount: 0, activeCount: 0, failedCount: 0, retryableCount: 0,
+    skippedCount: 0, missingCount: 0, backfillCandidateCount: 0,
+  };
+  for (const document of documents) {
+    const enabled = enabledIds.has(document.libraryId);
+    if (isIndexingDocument(document.state, enabled)) counts.activeCount += 1;
+    if (document.state === 'ready') counts.readyCount += 1;
+    if (document.state === 'skipped') counts.skippedCount += 1;
+    if (document.state === 'missing') counts.missingCount += 1;
+    if (document.state === 'failed') {
+      counts.failedCount += 1;
+      if (enabled) counts.retryableCount += 1;
+    }
+    if (enabled && (document.state === 'ready' || document.state === 'failed')) counts.backfillCandidateCount += 1;
+  }
+  return counts;
+};
+
 /** The server's stable error code, so the page can name the failure. */
 export class KnowledgeLibraryError extends Error {
   readonly code: string;

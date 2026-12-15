@@ -29,6 +29,7 @@ import {
   backfillKnowledgeLibraryWiki,
   canOpenKnowledgeLibraryPanel,
   cleanMissingKnowledgeDocuments,
+  isIndexingDocument,
   KnowledgeLibraryError,
   listKnowledgeDocuments,
   listKnowledgeLibraries,
@@ -44,6 +45,7 @@ import {
   retryFailedKnowledgeDocuments,
   setKnowledgeLibraryWatching,
   setKnowledgeLibraryWikiEnabled,
+  summarizeKnowledgeDocuments,
   type KnowledgeLibraryDocument,
   type KnowledgeLibraryLibrary,
   type KnowledgeLibraryPreview,
@@ -61,7 +63,6 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 // The backend is a child process: starting, retrying, indexing and first-run
 // provisioning take a moment, so status is polled while active work runs.
 const STATUS_POLL_MS = 2_000;
-const ACTIVE_DOCUMENT_STATES = new Set<KnowledgeLibraryDocument['state']>(['pending', 'queued', 'parsing']);
 
 type StatusView = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; status: KnowledgeLibraryStatus };
 type Action =
@@ -161,7 +162,10 @@ const KnowledgeLibraryBackendSettings: React.FC<{ panelDirectory: string | null 
       let hasActiveDocuments = false;
       if (nextDocuments.status === 'fulfilled') {
         setDocuments(nextDocuments.value);
-        hasActiveDocuments = nextDocuments.value.some((doc) => ACTIVE_DOCUMENT_STATES.has(doc.state));
+        const enabledIds = nextLibraries.status === 'fulfilled'
+          ? new Set(nextLibraries.value.filter((library) => library.enabled !== false).map((library) => library.id))
+          : null;
+        hasActiveDocuments = nextDocuments.value.some((doc) => isIndexingDocument(doc.state, enabledIds?.has(doc.libraryId) ?? true));
       }
       return { status: nextStatus, hasActiveDocuments };
     } catch {
@@ -353,35 +357,17 @@ const KnowledgeLibraryBackendSettings: React.FC<{ panelDirectory: string | null 
     return map;
   }, [documents]);
 
-  const enabledLibraryIds = React.useMemo(
-    () => new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id)),
-    [libraries],
+  const summary = React.useMemo(
+    () => documents.length > 0 ? summarizeKnowledgeDocuments(documents, libraries) : null,
+    [documents, libraries],
   );
-
-  const readyCount = documents.length > 0
-    ? documents.filter((doc) => doc.state === 'ready').length
-    : (status?.indexing?.ready ?? 0);
-  const activeCount = documents.length > 0
-    ? documents.filter((doc) => ACTIVE_DOCUMENT_STATES.has(doc.state)).length
-    : ((status?.indexing?.queued ?? 0) + (status?.indexing?.parsing ?? 0));
-  const failedCount = documents.length > 0
-    ? documents.filter((doc) => doc.state === 'failed').length
-    : (status?.indexing?.failed ?? 0);
-  const skippedCount = documents.length > 0
-    ? documents.filter((doc) => doc.state === 'skipped').length
-    : (status?.indexing?.skipped ?? status?.stats?.skipped ?? 0);
-  const missingCount = documents.length > 0
-    ? documents.filter((doc) => doc.state === 'missing').length
-    : (status?.indexing?.missing ?? 0);
-
-  const backfillCandidateCount = React.useMemo(() => {
-    if (documents.length > 0) {
-      return documents.filter(
-        (doc) => enabledLibraryIds.has(doc.libraryId) && (doc.state === 'ready' || doc.state === 'failed'),
-      ).length;
-    }
-    return readyCount + failedCount;
-  }, [documents, enabledLibraryIds, failedCount, readyCount]);
+  const readyCount = summary?.readyCount ?? status?.indexing?.ready ?? 0;
+  const activeCount = summary?.activeCount ?? ((status?.indexing?.queued ?? 0) + (status?.indexing?.parsing ?? 0));
+  const failedCount = summary?.failedCount ?? status?.indexing?.failed ?? 0;
+  const skippedCount = summary?.skippedCount ?? status?.indexing?.skipped ?? status?.stats?.skipped ?? 0;
+  const missingCount = summary?.missingCount ?? status?.indexing?.missing ?? 0;
+  const retryableCount = summary?.retryableCount ?? failedCount;
+  const backfillCandidateCount = summary?.backfillCandidateCount ?? (readyCount + failedCount);
 
   const handleBackfillWiki = React.useCallback(async () => {
     if (backfillCandidateCount <= 0) return;
@@ -791,10 +777,10 @@ const KnowledgeLibraryBackendSettings: React.FC<{ panelDirectory: string | null 
               type="button"
               variant="outline"
               size="sm"
-              disabled={!canManageLibraries || failedCount === 0 || busy !== null}
+              disabled={!canManageLibraries || retryableCount === 0 || busy !== null}
               onClick={() => void run('retryFailed', async () => { await retryFailedKnowledgeDocuments(); })}
             >
-              {t('knowledgeLibrary.panel.actions.retryFailed', { count: failedCount })}
+              {t('knowledgeLibrary.panel.actions.retryFailed', { count: retryableCount })}
             </Button>
             <Button
               type="button"

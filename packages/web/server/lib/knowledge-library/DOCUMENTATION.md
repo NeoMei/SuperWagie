@@ -211,8 +211,8 @@ search, the panel and the agent tool do not change.
 
 Pausing preserves pending and queued documents in the ledger. Only runnable
 queued documents count towards the ingest timer. Work already submitted for
-parsing continues to be polled. The panel shows all failures and limits retry
-actions to enabled folders. Resuming reconciles the folder and wakes the queue.
+parsing continues to be polled. The panel and settings show all failures
+and limit retry actions to enabled folders. Resuming reconciles the folder and wakes the queue.
 
 ### Why both a watcher and a sweep
 

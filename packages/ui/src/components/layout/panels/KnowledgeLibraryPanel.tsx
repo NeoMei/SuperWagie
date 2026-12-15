@@ -17,6 +17,7 @@ import {
   addKnowledgeLibrary,
   backfillKnowledgeLibraryWiki,
   cleanMissingKnowledgeDocuments,
+  isIndexingDocument,
   KnowledgeLibraryError,
   listKnowledgeDocuments,
   listKnowledgeImagesPage,
@@ -38,6 +39,7 @@ import {
   searchKnowledgeLibrary,
   setKnowledgeLibraryWatching,
   setKnowledgeLibraryWikiEnabled,
+  summarizeKnowledgeDocuments,
   useKnowledgeLibraryTabIntentStore,
   type KnowledgeLibraryDocument,
   type KnowledgeLibraryImage,
@@ -81,9 +83,6 @@ const PROGRESS_POLL_MS = 2_000;
 // when a preview opens, without subscribing it to the active chat.
 const GallerySummary = React.lazy(() => import('@/components/chat/MarkdownRendererImpl')
   .then((module) => ({ default: module.MarkdownContent })));
-
-const isIndexingDocument = (state: KnowledgeLibraryDocument['state'], enabled: boolean) =>
-  state === 'parsing' || (enabled && (state === 'pending' || state === 'queued'));
 
 const stateKeyOf = (state: KnowledgeLibraryDocument['state']): I18nKey => {
   switch (state) {
@@ -313,21 +312,10 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
     return () => { controller.abort(); clearTimeout(timer); };
   }, [visible, ocrStatus, refresh]);
 
-  const { readyCount, activeCount, failedCount, retryableCount, missingCount } = React.useMemo(() => {
-    const enabledIds = new Set(libraries.filter((library) => library.enabled !== false).map((library) => library.id));
-    const counts = { readyCount: 0, activeCount: 0, failedCount: 0, retryableCount: 0, missingCount: 0 };
-    for (const document of documents) {
-      const enabled = enabledIds.has(document.libraryId);
-      if (isIndexingDocument(document.state, enabled)) counts.activeCount += 1;
-      if (document.state === 'ready') counts.readyCount += 1;
-      if (document.state === 'missing') counts.missingCount += 1;
-      if (document.state === 'failed') {
-        counts.failedCount += 1;
-        if (enabled) counts.retryableCount += 1;
-      }
-    }
-    return counts;
-  }, [documents, libraries]);
+  const { readyCount, activeCount, failedCount, retryableCount, missingCount, backfillCandidateCount } = React.useMemo(
+    () => summarizeKnowledgeDocuments(documents, libraries),
+    [documents, libraries],
+  );
   const indexing = activeCount > 0 || status?.backend.state === 'starting';
 
   // Each fresh document snapshot schedules the next progress check while work can advance.
@@ -519,8 +507,6 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
       count: (byLibrary.get(library.id) ?? []).filter((doc) => doc.state === 'ready' || doc.state === 'failed').length,
     }))
     .filter((entry) => entry.count > 0), [byLibrary, libraries]);
-
-  const backfillCandidateCount = backfillLibraries.reduce((total, library) => total + library.count, 0);
 
   const backfillWiki = React.useCallback(async (target?: { id: string; name: string; count: number }) => {
     const count = target ? target.count : backfillCandidateCount;

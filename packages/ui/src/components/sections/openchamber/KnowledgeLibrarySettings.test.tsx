@@ -214,6 +214,23 @@ describe('KnowledgeLibrarySettings', () => {
     expect(useUIStore.getState().agentLibraryToolEnabled).toBe(false);
   });
 
+  test('counts only submitted work in paused folders and restores waiting files on resume', async () => {
+    await renderStatus(
+      { provisioned: true, backend: { state: 'running', port: 17808 } },
+      {
+        libraries: [{ id: 'lib_1', name: 'Notes', slug: 'notes', root: '/notes', enabled: false }],
+        documents: [
+          { id: 'a', libraryId: 'lib_1', relPath: 'a.md', absPath: '/notes/a.md', size: 1, state: 'queued' },
+          { id: 'b', libraryId: 'lib_1', relPath: 'b.md', absPath: '/notes/b.md', size: 1, state: 'pending' },
+          { id: 'c', libraryId: 'lib_1', relPath: 'c.md', absPath: '/notes/c.md', size: 1, state: 'parsing' },
+        ],
+      },
+    );
+    expect(host.textContent).toContain('Running · indexing 1');
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Resume watching"]')?.click());
+    expect(host.textContent).toContain('Running · indexing 3');
+  });
+
   test('manages indexed folders, Wiki backfill, and maintenance actions with confirmations', async () => {
     await renderStatus(
       {
@@ -247,6 +264,13 @@ describe('KnowledgeLibrarySettings', () => {
     expect(calls.some((call) => call.method === 'PATCH' && call.path.endsWith('/libraries/lib_1') && call.body === '{"enabled":false}')).toBe(true);
     expect(host.textContent).toContain('Paused');
 
+    const pausedRetry = [...host.querySelectorAll('button')].find((btn) => btn.textContent === 'Retry failed (0)');
+    expect(pausedRetry?.disabled).toBe(true);
+    expect(calls.some((call) => call.path.endsWith('/documents/retry-failed'))).toBe(false);
+
+    const resumeButton = host.querySelector<HTMLButtonElement>('button[aria-label="Resume watching"]');
+    await act(async () => resumeButton?.click());
+
     // Retry failed and clean missing records.
     const retryFailedBtn = [...host.querySelectorAll('button')].find((btn) => btn.textContent?.includes('Retry failed (1)'));
     const cleanMissingBtn = [...host.querySelectorAll('button')].find((btn) => btn.textContent?.includes('Clean missing (1)'));
@@ -254,10 +278,6 @@ describe('KnowledgeLibrarySettings', () => {
     await act(async () => cleanMissingBtn?.click());
     expect(calls.some((call) => call.path.endsWith('/documents/retry-failed'))).toBe(true);
     expect(calls.some((call) => call.path.endsWith('/clean-missing'))).toBe(true);
-
-    // Resume folder watching so existing documents are eligible for Wiki backfill.
-    const resumeButton = host.querySelector<HTMLButtonElement>('button[aria-label="Resume watching"]');
-    await act(async () => resumeButton?.click());
 
     // Trigger Wiki backfill with confirmation dialog.
     const backfillBtn = [...host.querySelectorAll('button')].find((btn) => btn.textContent === 'Generate Wiki');
