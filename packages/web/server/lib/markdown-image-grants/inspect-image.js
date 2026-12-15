@@ -10,7 +10,7 @@ const isWithin = (target, root, path) => {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 };
 
-const parseFileSource = (source) => {
+export const parseFileSource = (source) => {
   if (/^file:\/\//i.test(source)) {
     try {
       const url = new URL(source);

@@ -3,7 +3,7 @@ import { mintOutsideFileGrant } from '../fs/routes.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { fitRenderPageImages, renderPageImageSources } from '../openchamber-control/render-page.js';
 import { isString } from '../shared/guards.js';
-import { inspectLocalImage } from './inspect-image.js';
+import { inspectLocalImage, parseFileSource } from './inspect-image.js';
 
 const asString = (value) => typeof value === 'string' ? value.trim() : '';
 
@@ -194,14 +194,6 @@ const renderPageSources = (message) => {
   return sources;
 };
 
-const decodeComparablePath = (value) => {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-};
-
 const fetchMessage = async ({ sessionId, messageId, directory, buildOpenCodeUrl, getOpenCodeAuthHeaders }) => {
   const url = new URL(buildOpenCodeUrl(
     `/api/session/${encodeURIComponent(sessionId)}/message/${encodeURIComponent(messageId)}`,
@@ -283,8 +275,15 @@ export const registerMarkdownImageGrantRoutes = (app, dependencies) => {
           const checked = new Map(images.map((image) => [image.source, image]));
           check = (source) => checked.get(source) ?? { status: 'error' };
         } else {
-          const referenced = new Set([...markdownImageSources(message), ...renderPageSources(message)].map(decodeComparablePath));
-          check = (source) => (referenced.has(decodeComparablePath(source)) ? inspect(source) : { status: 'error' });
+          const referenced = new Set(
+            [...markdownImageSources(message), ...renderPageSources(message)]
+              .map(parseFileSource)
+              .filter(Boolean),
+          );
+          check = (source) => {
+            const comparable = parseFileSource(source);
+            return comparable && referenced.has(comparable) ? inspect(source) : { status: 'error' };
+          };
         }
         const results = [];
         for (const source of sources) {

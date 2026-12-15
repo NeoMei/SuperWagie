@@ -185,6 +185,28 @@ describe('session image assets', () => {
     expect(response.body.results).toEqual([expect.objectContaining({ source: encoded, status: 'ready' })]);
   });
 
+  it('preserves URL delimiters so encoded # or ? cannot authorize a different file', async () => {
+    const fixture = await createFixture({ sources: [] });
+    const privatePath = path.join(fixture.outsideRoot, 'private.png');
+    await fs.writeFile(privatePath, PNG);
+    const encodedHash = `${privatePath}%23preview`;
+    const encodedQuery = `${privatePath}%3Fv=1`;
+    fixture.fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      id: 'msg_1',
+      type: 'assistant',
+      content: [{ type: 'text', text: `![hash](${encodedHash})\n![query](${encodedQuery})` }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    const literalHash = `${privatePath}#preview`;
+    const literalQuery = `${privatePath}?v=1`;
+    const response = await prepare(fixture.app, fixture.directory, [literalHash, literalQuery]);
+
+    expect(response.body.results).toEqual([
+      { source: literalHash, status: 'error' },
+      { source: literalQuery, status: 'error' },
+    ]);
+  });
+
   it('authorizes reference-style image syntax using its resolved destination', async () => {
     const source = 'reference.png';
     const fixture = await createFixture({
