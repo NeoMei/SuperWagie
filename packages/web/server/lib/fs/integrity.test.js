@@ -303,7 +303,7 @@ describe('filesystem integrity', () => {
     if (name === '中文') expect(header).toContain('filename="file"');
   });
 
-  it.each(['html', 'svg', 'xml'])('sandboxes original raw %s bytes for full, empty and range responses', async ext => {
+  it.each(['html', 'htm', 'xhtml', 'svg', 'xml', 'js', 'mjs'])('sandboxes original raw %s bytes for full, empty and range responses', async ext => {
     const target = await put(`document.${ext}`, '<root>harmless</root>');
     const api = register();
     for (const range of [undefined, 'bytes=0-5']) {
@@ -313,13 +313,18 @@ describe('filesystem integrity', () => {
       expect(res.getHeader('x-content-type-options')).toBe('nosniff');
       const csp = res.getHeader('content-security-policy');
       expect(csp).toContain("frame-ancestors 'self'");
-      expect(csp).toContain('sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads');
+      expect(csp.split(', ')).toContain('sandbox');
       expect(csp).not.toContain('allow-same-origin');
+      if (['html', 'htm', 'xhtml'].includes(ext)) {
+        expect(res.getHeader('content-disposition')).toMatch(/^attachment;/);
+      } else {
+        expect(res.getHeader('content-disposition')).toBeUndefined();
+      }
     }
     await fs.writeFile(target, '');
     const empty = await api.raw(target);
     expect(empty.bytes.length).toBe(0);
-    expect(empty.getHeader('content-security-policy')).toContain('sandbox');
+    expect(empty.getHeader('content-security-policy')).toBe('sandbox');
     expect(empty.getHeader('x-content-type-options')).toBe('nosniff');
   });
 
@@ -338,11 +343,11 @@ describe('filesystem integrity', () => {
     const result = await register().raw(target, { csp: "frame-ancestors 'self'; sandbox allow-same-origin" });
     expect(result.getHeader('content-security-policy').split(', ')).toEqual([
       "frame-ancestors 'self'; sandbox allow-same-origin",
-      'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads',
+      'sandbox',
     ]);
   });
 
-  it('scopes lexical and canonical managed page aliases to their parent for script reads', async () => {
+  it('scopes lexical and canonical managed page aliases to their parent and denies outside reads with 403', async () => {
     const managed = path.join(root, 'managed');
     const alias = path.join(root, 'managed-alias');
     await fs.mkdir(path.join(managed, 'page'), { recursive: true });
@@ -361,7 +366,7 @@ describe('filesystem integrity', () => {
       expect(parent.getHeader('access-control-allow-origin')).toBe('null');
       for (const name of ['neighbor.txt', 'page/link.txt']) {
         const sibling = await api.serve(grant, path.join(base, name));
-        expect(sibling.statusCode).toBe(200);
+        expect(sibling.statusCode).toBe(403);
         expect(sibling.getHeader('access-control-allow-origin')).toBeUndefined();
       }
     }
@@ -382,7 +387,7 @@ describe('filesystem integrity', () => {
     const minted = await api.post('preview', { path: path.join(managed, 'page/index.html') });
     expect(minted.statusCode).toBe(200);
     const neighbor = await api.serve(minted.body.grant, path.join(managed, 'neighbor.txt'));
-    expect(neighbor.statusCode).toBe(200);
+    expect(neighbor.statusCode).toBe(403);
     expect(neighbor.getHeader('access-control-allow-origin')).toBeUndefined();
   });
 });
