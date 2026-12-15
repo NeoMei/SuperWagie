@@ -82,7 +82,6 @@ const isGuestFrameContentType = (contentType) => (
 );
 
 /**
- * A `.js` URL can be served from a sibling `.ts` that the host compiles.
  * `hasRuntime` means the guest declared panel.entry or background.entry.
  * Tools-only packages can serve assets, never HTML or JS.
  */
@@ -92,20 +91,7 @@ export const resolveGuestServedFile = async (packageRoot, relativePath, { hasRun
   if (contentType && !hasRuntime && isGuestFrameContentType(contentType)) {
     return null;
   }
-  if (filePath && contentType) {
-    return { filePath, contentType };
-  }
-  if (!hasRuntime || !relativePath.endsWith('.js')) {
-    return null;
-  }
-  const tsPath = await resolveGuestAssetPath(packageRoot, `${relativePath.slice(0, -3)}.ts`);
-  if (!tsPath) {
-    return null;
-  }
-  return {
-    filePath: `${tsPath.slice(0, -3)}.js`,
-    contentType: MIME_BY_EXT['.js'],
-  };
+  return filePath && contentType ? { filePath, contentType } : null;
 };
 
 export const resolveGuestPackageRoot = async (rawPath) => {
