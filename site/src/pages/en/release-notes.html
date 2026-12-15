@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.187 · 13 December 2026</p>
+    <p class="lead">Current stable release 2.7.189 · 15 December 2026</p>
+    <h2>2.7.189 · Tianshu sign-in, project memory, and experience distillation fixes</h2>
+    <ul>
+      <li>Fixed the Tianshu workspace panel appearing signed out when SuperWagie is already signed in: extended handoff timeouts, prevented fallback responses from locking user sync state, and added automatic and manual handoff recovery when reopening, refreshing, or landing on a login page.</li>
+      <li>Fixed missing entries in the project memory panel: aligned project ownership across drafts and active sessions, actively loaded the displayed project's memories, prevented transient loading from latching to global scope, and matched registered subprojects by longest path prefix on the server.</li>
+      <li>Fixed project experience distillation failing on fenced Markdown JSON replies, and scoped status and error banners to the active project directory.</li>
+      <li>Includes recent improvements: DeepSeek Flash in the default UniHub model list and refined Xuangene sidebar task grouping.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.7.189">View the full 2.7.189 release information</a></p>
     <h2>2.7.187 · BrowserSkill connection and diagnostic fixes</h2>
     <ul>
       <li>Open Settings → Browser Control to see connected browsers and their extension versions. Unnamed profiles show the browser name. Setup links collapse once connected.</li>
