@@ -251,3 +251,34 @@ describe('attachment draft ownership', () => {
         }
     });
 });
+
+test('withdrawn messages follow their original composer and append to a saved draft in order', () => {
+    const probe = renderComposer();
+    try {
+        probe.render(fork);
+        act(() => {
+            useInputStore.getState().appendWithdrawnPrompt(source, 'first', true);
+            useInputStore.getState().appendWithdrawnPrompt(source, 'second', true);
+        });
+        expect(probe.result.text).toBe('');
+        expect(readChatDraft(source).text).toBe('source draft @source.ts\n\nfirst\n\nsecond');
+        probe.render(source);
+        expect(probe.result.text).toBe('source draft @source.ts\n\nfirst\n\nsecond');
+        expect(readChatDraft(source).confirmedMentions).toEqual(new Set(['source.ts']));
+        expect(useInputStore.getState().withdrawnPrompts.size).toBe(0);
+    } finally {
+        probe.teardown();
+    }
+});
+
+test('a persisted withdrawal is not appended twice on first opening the target', () => {
+    const probe = renderComposer();
+    try {
+        writeChatDraft(fork, 'saved', []);
+        act(() => useInputStore.getState().appendWithdrawnPrompt(fork, 'restored', true));
+        probe.render(fork);
+        expect(probe.result.text).toBe('saved\n\nrestored');
+    } finally {
+        probe.teardown();
+    }
+});

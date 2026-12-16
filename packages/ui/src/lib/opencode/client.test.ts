@@ -561,6 +561,15 @@ describe("sendMessage", () => {
     ])
   })
 
+  test("the inbox read retains resolved skill names for follow-up queue delivery", async () => {
+    responses.push(json({ data: [{
+      type: "user", id: "msg_skill", sessionID: "ses_1", time: { created: 1 }, delivery: "steer",
+      payload: { text: "$audit", skills: [{ id: "code-audit", name: "audit" }] },
+    }] }))
+    const inbox = await opencodeClient.getSessionInbox("ses_1", "/repo")
+    expect(inbox[0]).toMatchObject({ skills: ["audit"], info: { id: "msg_skill", pending: true } })
+  })
+
   test("context ids travel with the synthetic messages and sort below the prompt id", async () => {
     responses.push(json({ id: "a" }), json({ id: "b" }), json({ id: "c" }))
     const id = await opencodeClient.sendMessage({
@@ -570,8 +579,8 @@ describe("sendMessage", () => {
       context: [{ id: "msg_given", text: "first" }, { text: "second" }],
     })
     const [first, second] = requests.slice(0, 2).map((request) => request.body)
-    expect(first).toMatchObject({ id: "msg_given", text: "first" })
-    expect(second).toMatchObject({ text: "second" })
+    expect(first).toMatchObject({ id: "msg_given", text: "first", metadata: { openchamberPromptID: id } })
+    expect(second).toMatchObject({ text: "second", metadata: { openchamberPromptID: id } })
     const mintedID = z.object({ id: z.string().startsWith("msg_") }).parse(second).id
     expect(mintedID < id).toBe(true)
   })

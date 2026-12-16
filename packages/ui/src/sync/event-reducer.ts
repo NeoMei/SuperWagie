@@ -235,8 +235,8 @@ function applyMessagePatch(message: Message, patch: MessagePatch): Message {
   }
   if (patch.time?.created !== undefined) {
     const next = { ...message, time: { ...message.time, created: patch.time.created } }
-    // Only delivery out of the inbox moves a synthetic message's time.
-    if (next.role === "synthetic") delete next.pending
+    // Delivery out of the inbox moves the message to its final time.
+    if (next.role === "synthetic" || next.role === "user") delete next.pending
     return next
   }
   return message

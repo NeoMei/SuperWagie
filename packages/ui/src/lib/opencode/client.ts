@@ -547,6 +547,7 @@ export type MessagePage = {
  * move) paint nothing and are left out.
  */
 export type PendingInboxMessage = {
+  skills?: string[]
   info: UserMessage | SyntheticMessage
   parts: Part[] | null
 }
@@ -1248,7 +1249,9 @@ class OpencodeService {
     )
     return items.flatMap((item) => {
       const projected = projectInboxMessage(item, { sessionID: id, messageID: item.id, created: item.time.created })
-      return projected ? [projected] : []
+      if (!projected) return []
+      const skills = item.type === "user" ? item.payload.skills?.map((skill) => skill.name) : undefined
+      return [skills?.length ? { ...projected, skills } : projected]
     })
   }
 
@@ -1282,10 +1285,24 @@ class OpencodeService {
     return false
   }
 
+  async cancelInboxItem(sessionID: string, inboxID: string, directory: string): Promise<void> {
+    await call("session.inbox.cancel", () => this.clientFor(directory).session.inbox.cancel({ sessionID, inboxID }))
+  }
+
   async getSessionMessage(id: string, messageID: string, directory?: string | null): Promise<{ info: Message; parts: Part[] }> {
     const info = await call("session.message.get", () => this.clientFor(directory).session.message.get({ sessionID: id, messageID }))
     const [projected] = projectMessages([info], id)
     return { info: projected.message, parts: projected.parts }
+  }
+
+  /** A missing session, transport error or unknown 404 cannot establish message absence. */
+  async getSessionMessageIfPresent(id: string, messageID: string, directory: string) {
+    try {
+      return await this.getSessionMessage(id, messageID, directory)
+    } catch (error) {
+      if (error instanceof OpencodeApiError && error.tag === "MessageNotFoundError") return null
+      throw error
+    }
   }
 
   async getToolContentMessage(id: string, messageID: string, directory: string): Promise<{ info: Message; parts: Part[] }> {
@@ -1573,7 +1590,9 @@ class OpencodeService {
           id: item.id,
           text: item.text,
           description: item.description,
-          metadata: item.metadata ? toJsonRecord(item.metadata) : undefined,
+          // Background notices can be interleaved with composer context.
+          // Record ownership before admission so it survives a cold inbox read.
+          metadata: { ...toJsonRecord(item.metadata ?? {}), openchamberPromptID: messageId },
           delivery: params.delivery,
           resume: false,
         }),

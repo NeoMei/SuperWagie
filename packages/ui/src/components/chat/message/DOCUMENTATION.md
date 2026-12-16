@@ -21,6 +21,10 @@ Tool and reasoning parts and standalone attachments remain in the conversation.
 
 ## Invariants
 
+- A pending user prompt in the full chat offers edit, send after the current
+  reply and delete through the desktop menu and the touch sheet. History
+  actions return on delivery. Mini chat and peek exclude withdrawal controls.
+
 - A repository or tracker URL in user text becomes an inline chip only when it names a linked context item already carried by that message. The display normalizer keeps that association without changing stored parts; only matched items leave the attachment row. Links in code retain their attachment, and chip clicks use the existing tracker routing and permission boundaries.
 - Quote previews and editors keep their complete card and controls within the
   viewport with a 12 px horizontal margin. Empty comments, unbroken text,

@@ -199,3 +199,39 @@ test('copy prefers answer text over a stop or error notice and falls back when e
         }
     });
 });
+
+test('a server echo replaces history controls until the pending prompt is delivered', async () => {
+    await withDom(async (host) => {
+        const root = createRoot(host);
+        const render = async (pending: boolean) => {
+            const info: Message = {
+                id: 'msg_user', role: 'user', sessionID: 'ses_copy', time: { created: 1000 },
+                ...(pending && { pending: true }),
+            };
+            const parts: Part[] = [{ type: 'text', id: 'p-1', sessionID: info.sessionID, messageID: info.id, text: 'Follow up' }];
+            await act(async () => {
+                root.render(
+                    <RuntimeAPIContext.Provider value={runtime}>
+                        <I18nProvider>
+                            <SyncProvider sdk={sdk} directory="">
+                                <ChatMessage message={{ info, parts }} />
+                            </SyncProvider>
+                        </I18nProvider>
+                    </RuntimeAPIContext.Provider>
+                );
+            });
+        };
+        const historyAction = () => host.querySelector('button[aria-label="Revert to this message"],button[aria-label="回退到这条消息"]');
+        try {
+            await render(false);
+            expect(historyAction()).not.toBeNull();
+            await render(true);
+            expect(historyAction()).toBeNull();
+            expect(host.querySelector('button[aria-label="More actions"],button[aria-label="更多操作"]')).not.toBeNull();
+            await render(false);
+            expect(historyAction()).not.toBeNull();
+        } finally {
+            await act(async () => root.unmount());
+        }
+    });
+});

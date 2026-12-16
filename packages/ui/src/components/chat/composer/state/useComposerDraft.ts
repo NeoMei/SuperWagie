@@ -377,6 +377,16 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         }
     }, [confirmedMentionsRef, messageRef, persistEnabled, setMessage]);
 
+    // A withdrawal belongs to the rendered draft, even when navigation or a
+    // pinned chat changes which composer currently has focus.
+    const draftKey = identity ? getChatDraftIdentityKey(identity) : null;
+    const withdrawn = useInputStore((state) => draftKey ? state.withdrawnPrompts.get(draftKey) : undefined);
+    React.useEffect(() => {
+        if (!draftKey || !withdrawn) return;
+        const prompt = useInputStore.getState().takeWithdrawnPrompt(draftKey);
+        if (prompt && prompt.persistedText !== messageRef.current) restoreDraft(identity, prompt.text, new Set());
+    }, [draftKey, identity, messageRef, restoreDraft, withdrawn]);
+
     const handoffDraft = React.useCallback((target: ChatDraftIdentity | null, draft: string | null) => {
         const targetKey = target ? getChatDraftIdentityKey(target) : null;
         if (targetKey && draft !== null) draftMemoryRef.current.set(targetKey, { text: draft, confirmedMentions: new Set() });

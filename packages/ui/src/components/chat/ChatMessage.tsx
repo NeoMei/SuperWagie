@@ -10,6 +10,7 @@ import { MessageFreshnessDetector } from '@/lib/messageFreshness';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useContextStore } from '@/stores/contextStore';
+import { runPendingSteerAction } from '@/sync/pending-steer-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useDeviceInfo } from '@/lib/device';
@@ -575,15 +576,29 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const canSelectMessage = Boolean(messageSelection && hasTextContent && !assistantErrorText);
     const selectionModeActive = Boolean(messageSelection?.ids);
     const startMessageSelection = messageSelection?.start;
+    const canWithdraw = chatSurfaceMode === 'default' && message.info.role === 'user' && message.info.pending === true;
     const messageActions = React.useMemo<MessageExtraAction[] | undefined>(() => {
-        if (!canSelectMessage || selectionModeActive || !startMessageSelection) return guestMessageActions;
-        return [{
-            id: 'select-messages',
-            label: t('chat.messageSelection.start'),
-            icon: <Icon name="checkbox-multiple" className="size-3.5" />,
-            onSelect: () => startMessageSelection(message.info.id),
-        }, ...(guestMessageActions ?? [])];
-    }, [canSelectMessage, guestMessageActions, message.info.id, selectionModeActive, startMessageSelection, t]);
+        const actions: MessageExtraAction[] = [];
+        if (canWithdraw) {
+            const withdraw = (action: 'edit' | 'queue' | 'delete') => () => {
+                void runPendingSteerAction(action, sessionId, message.info.id, t);
+            };
+            actions.push(
+                { id: 'steer-edit', label: t('chat.pendingSteer.action.edit'), icon: <Icon name="edit" className="size-3.5" />, onSelect: withdraw('edit') },
+                { id: 'steer-queue', label: t('chat.pendingSteer.action.sendAfterReply'), icon: <Icon name="time" className="size-3.5" />, onSelect: withdraw('queue') },
+                { id: 'steer-delete', label: t('chat.pendingSteer.action.delete'), icon: <Icon name="delete-bin" className="size-3.5" />, onSelect: withdraw('delete') },
+            );
+        }
+        if (canSelectMessage && !selectionModeActive && startMessageSelection) {
+            actions.push({
+                id: 'select-messages',
+                label: t('chat.messageSelection.start'),
+                icon: <Icon name="checkbox-multiple" className="size-3.5" />,
+                onSelect: () => startMessageSelection(message.info.id),
+            });
+        }
+        return actions.length ? [...actions, ...(guestMessageActions ?? [])] : guestMessageActions;
+    }, [canSelectMessage, canWithdraw, guestMessageActions, message.info.id, selectionModeActive, sessionId, startMessageSelection, t]);
 
     // NEW: Fork handler
     const handleFork = React.useCallback(() => {
@@ -716,11 +731,11 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                                 copiedMessage={copiedMessage}
                                                 showReasoningTraces={showReasoningTraces}
                                                 agentMention={agentMention}
-                                                onRevert={handleRevert}
-                                                onFork={isUser ? handleFork : undefined}
+                                                onRevert={canWithdraw ? undefined : handleRevert}
+                                                onFork={isUser && !canWithdraw ? handleFork : undefined}
                                                 contextPinned={isPinnedIntoContext}
                                                 contextPinPending={pinPending}
-                                                onToggleContextPin={canPinIntoContext && messageCreatedAt ? handleToggleContextPin : undefined}
+                                                onToggleContextPin={!canWithdraw && canPinIntoContext && messageCreatedAt ? handleToggleContextPin : undefined}
                                                 errorMessage={assistantErrorText}
                                                 errorResponseBody={assistantErrorResponseBody}
                                                 extraActions={messageActions}
@@ -752,11 +767,11 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                         copiedMessage={copiedMessage}
                                         showReasoningTraces={showReasoningTraces}
                                         agentMention={agentMention}
-                                        onRevert={handleRevert}
-                                        onFork={isUser ? handleFork : undefined}
+                                        onRevert={canWithdraw ? undefined : handleRevert}
+                                        onFork={isUser && !canWithdraw ? handleFork : undefined}
                                         contextPinned={isPinnedIntoContext}
                                         contextPinPending={pinPending}
-                                        onToggleContextPin={canPinIntoContext && messageCreatedAt ? handleToggleContextPin : undefined}
+                                        onToggleContextPin={!canWithdraw && canPinIntoContext && messageCreatedAt ? handleToggleContextPin : undefined}
                                         errorMessage={assistantErrorText}
                                         errorResponseBody={assistantErrorResponseBody}
                                         userMessagePart="actions"
