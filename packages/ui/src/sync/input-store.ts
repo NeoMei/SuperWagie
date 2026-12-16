@@ -190,6 +190,10 @@ export type VSCodeActiveEditorFile = {
 }
 
 export type InputState = {
+  /** Withdrawals may finish after navigation, or several may finish in the same render. */
+  withdrawnPrompts: Map<string, string>
+  appendWithdrawnPrompt: (draftKey: string, text: string) => void
+  takeWithdrawnPrompt: (draftKey: string) => string | undefined
   pendingComposerRestore: {
     target: ChatDraftIdentity
     text: string
@@ -260,6 +264,19 @@ export type InputState = {
 }
 
 export const useInputStore = create<InputState>()((set, get) => ({
+  withdrawnPrompts: new Map(),
+  appendWithdrawnPrompt: (draftKey, text) => {
+    const prompts = new Map(get().withdrawnPrompts)
+    const previous = prompts.get(draftKey)
+    prompts.set(draftKey, previous ? previous + "\n\n" + text : text)
+    set({ withdrawnPrompts: prompts })
+  },
+  takeWithdrawnPrompt: (draftKey) => {
+    const prompts = new Map(get().withdrawnPrompts)
+    const text = prompts.get(draftKey)
+    if (prompts.delete(draftKey)) set({ withdrawnPrompts: prompts })
+    return text
+  },
   pendingComposerRestore: null,
   consumePendingComposerRestore: (target) => {
     const pending = get().pendingComposerRestore
@@ -513,29 +530,33 @@ export const useInputStore = create<InputState>()((set, get) => ({
     set({ activeEditorFile: file })
   },
 
-  addRestoredAttachment: ({ url, mimeType, filename }) => {
-    const basename = attachmentBasename(filename)
-    const agentPath = basename !== filename && !INTAKE_REDACTED_FILENAME.test(filename) ? filename : undefined
-    const referencePath = restoredFileReferencePath(url, mimeType, agentPath)
-    const id = `restored-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    // Use "local" source so the file renders in AttachedFilesList.
-    // Reference notes recover the fresh attachment identity used by mention
-    // deduplication and history. Other files keep the URL for ImagePreview.
-    // The local source preserves the data URL unchanged on send.
-    const attached: AttachedFile = {
-      id,
-      file: new File([], basename, { type: mimeType }),
-      dataUrl: url,
-      mimeType,
-      filename: basename,
-      agentPath,
-      size: getDataUrlByteSize(url),
-      source: "local",
-      serverPath: referencePath ?? url,
-    }
+  addRestoredAttachment: (file) => {
+    const attached = restoredAttachedFile(file)
     set((s) => ({ attachedFiles: [...s.attachedFiles, attached] }))
   },
 }))
+
+export function restoredAttachedFile({ url, mimeType, filename }: { url: string; mimeType: string; filename: string }): AttachedFile {
+  const basename = attachmentBasename(filename)
+  const agentPath = basename !== filename && !INTAKE_REDACTED_FILENAME.test(filename) ? filename : undefined
+  const referencePath = restoredFileReferencePath(url, mimeType, agentPath)
+  const id = `restored-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  // Use "local" source so the file renders in AttachedFilesList.
+  // Reference notes recover the fresh attachment identity used by mention
+  // deduplication and history. Other files keep the URL for ImagePreview.
+  // The local source preserves the data URL unchanged on send.
+  return {
+    id,
+    file: new File([], basename, { type: mimeType }),
+    dataUrl: url,
+    mimeType,
+    filename: basename,
+    agentPath,
+    size: getDataUrlByteSize(url),
+    source: "local",
+    serverPath: referencePath ?? url,
+  }
+}
 
 const NO_ATTACHMENTS: AttachedFile[] = []
 
@@ -566,5 +587,6 @@ subscribeChatDraftDeletion((identity) => {
   const input = useInputStore.getState()
   input.setAttachedFiles([], identity)
   const draftKey = getChatDraftIdentityKey(identity)
+  input.takeWithdrawnPrompt(draftKey)
   if (input.getPendingSyntheticParts(draftKey)) input.setPendingSyntheticParts(null, draftKey)
 })

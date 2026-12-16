@@ -1282,6 +1282,10 @@ class OpencodeService {
     return false
   }
 
+  async cancelInboxItem(sessionID: string, inboxID: string, directory: string): Promise<void> {
+    await call("session.inbox.cancel", () => this.clientFor(directory).session.inbox.cancel({ sessionID, inboxID }))
+  }
+
   async getSessionMessage(id: string, messageID: string, directory?: string | null): Promise<{ info: Message; parts: Part[] }> {
     const info = await call("session.message.get", () => this.clientFor(directory).session.message.get({ sessionID: id, messageID }))
     const [projected] = projectMessages([info], id)

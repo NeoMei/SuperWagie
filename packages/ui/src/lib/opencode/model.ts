@@ -180,6 +180,8 @@ type MessageBase = {
 export type UserMessage = MessageBase & {
   role: "user"
   time: { created: number }
+  /** Set only by an inbox echo or read. Local optimistic sends cannot be withdrawn. */
+  pending?: true
 }
 
 export type AssistantFinish = "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"

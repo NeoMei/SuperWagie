@@ -1279,6 +1279,7 @@ describe("SessionMessageLoader before OpenCode is ready", () => {
       "inbox_user",
       "inbox_synthetic",
     ])
+    expect(state?.message[target.sessionID]?.[1]).toMatchObject({ pending: true })
     const userParts = state?.part.inbox_user ?? []
     expect(userParts).toHaveLength(1)
     expect(userParts[0]).toMatchObject({ type: "text", text: "new password" })
@@ -1358,7 +1359,7 @@ describe("SessionMessageLoader before OpenCode is ready", () => {
     childStores.disposeAll()
   })
 
-  test("does not repaint an inbox item a live event already added", async () => {
+  test("an inbox echo upgrades the optimistic prompt in place without duplicating it", async () => {
     const record = createRecord("session-inbox-dedupe", "msg_history", 1)
     const pending: InboxFixture = {
       id: "inbox_live",
@@ -1380,8 +1381,49 @@ describe("SessionMessageLoader before OpenCode is ready", () => {
 
     const ids = childStores.getChild(target.directory)?.getState().message[target.sessionID]?.map((message) => message.id) ?? []
     expect(ids.filter((id) => id === pending.id)).toHaveLength(1)
+    const state = childStores.getChild(target.directory)?.getState()
+    expect(state?.message[target.sessionID]?.find((message) => message.id === pending.id)).toMatchObject({ pending: true })
+    expect(state?.part[pending.id]?.[0]).toMatchObject({ text: "steered" })
     loader.dispose()
     childStores.disposeAll()
+  })
+
+  test("a live withdrawal retires the optimistic send before the next history merge", async () => {
+    const target = { directory: "/repo", sessionID: "ses_removed" }
+    const { loader, childStores } = createLoader(async () => response([]), async () => [])
+    try {
+      await loader.ensure(target)
+      const message: UserMessage = { id: "msg_local", role: "user", sessionID: target.sessionID, time: { created: 2 } }
+      loader.optimisticAdd({ ...target, message, parts: [] })
+      loader.noteInboxMutation(target, message.id, null)
+      const store = childStores.ensureChild(target.directory)
+      store.setState({ message: { [target.sessionID]: [] } })
+      await loader.refreshTail(target, 30)
+      expect(store.getState().message[target.sessionID]).toEqual([])
+    } finally {
+      loader.dispose()
+      childStores.disposeAll()
+    }
+  })
+
+  test("a missed delivery clears actions and a missed cancellation drops the pending prompt", async () => {
+    const target = { directory: "/inbox-gap", sessionID: "session-gap" }
+    const history = [createRecord(target.sessionID, "msg_history", 1)]
+    let inbox: InboxFixture[] = ["delivered", "cancelled"].map((id) => ({
+      id, sessionID: target.sessionID, time: { created: 2 }, type: "user", payload: { text: id, files: [] }, delivery: "steer",
+    }))
+    const { childStores, loader } = createLoader(async () => response(history), async () => inbox)
+    try {
+      await loader.ensure(target, { reason: "navigation" })
+      history.push(createRecord(target.sessionID, "delivered", 3))
+      inbox = []
+      await loader.refreshTail(target, 100)
+      const messages = childStores.getChild(target.directory)?.getState().message[target.sessionID]
+      expect(messages).toEqual(history.map(({ info }) => info))
+    } finally {
+      loader.dispose()
+      childStores.disposeAll()
+    }
   })
 
   test("removes a previously seeded synthetic item absent from the refreshed inbox", async () => {

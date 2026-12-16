@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
-import { clearChatDraft, readChatDraft, writeChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { clearChatDraft, getChatDraftIdentityKey, readChatDraft, writeChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { useInputStore } from '@/sync/input-store';
 import { useComposerDraft } from '../useComposerDraft';
@@ -250,4 +250,23 @@ describe('attachment draft ownership', () => {
             composer.teardown();
         }
     });
+});
+
+test('withdrawn messages follow their original composer and append to a saved draft in order', () => {
+    const probe = renderComposer();
+    try {
+        probe.render(fork);
+        act(() => {
+            const key = getChatDraftIdentityKey(source);
+            useInputStore.getState().appendWithdrawnPrompt(key, 'first');
+            useInputStore.getState().appendWithdrawnPrompt(key, 'second');
+        });
+        expect(probe.result.text).toBe('');
+        probe.render(source);
+        expect(probe.result.text).toBe('source draft @source.ts\n\nfirst\n\nsecond');
+        expect(readChatDraft(source).confirmedMentions).toEqual(new Set(['source.ts']));
+        expect(useInputStore.getState().withdrawnPrompts.size).toBe(0);
+    } finally {
+        probe.teardown();
+    }
 });

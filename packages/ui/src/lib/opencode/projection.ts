@@ -292,6 +292,7 @@ export function projectInboxMessage(
         sessionID: owner.sessionID,
         role: "user",
         time: { created: owner.created },
+        pending: true,
         metadata: item.payload.metadata,
       }),
       parts: projectUserParts(item.payload, owner),

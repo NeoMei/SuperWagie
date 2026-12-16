@@ -138,7 +138,7 @@ describe("translateWireEvent", () => {
     })
     expect(events[0]).toEqual({
       type: "message.updated",
-      properties: { info: { id: "msg_u", sessionID: "ses_1", role: "user", time: { created: 1000 }, metadata: { source: "chat" } } },
+      properties: { info: { id: "msg_u", sessionID: "ses_1", role: "user", time: { created: 1000 }, pending: true, metadata: { source: "chat" } } },
     })
     expect(events[1]).toMatchObject({
       type: "message.parts.replaced",

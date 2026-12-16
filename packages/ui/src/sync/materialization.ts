@@ -330,7 +330,8 @@ export function materializeSessionSnapshots(
     // History holds only delivered messages, so a record there supersedes the
     // pending one a missed `session.inbox.delivered` left behind, at its
     // delivery time.
-    const delivered = existing.role === "synthetic" && existing.pending === true && incoming?.role === "synthetic"
+    const delivered = (existing.role === "synthetic" || existing.role === "user")
+      && existing.pending === true && incoming?.role === existing.role && !incoming.pending
     // A completion the server reports supersedes a turn this client still
     // holds open, and the local interruption mark (`interruptedTurnToolParts`)
     // it may have put on it. Any other existing record wins over the snapshot.

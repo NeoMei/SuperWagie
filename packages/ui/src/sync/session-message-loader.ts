@@ -898,7 +898,12 @@ export class SessionMessageLoader {
   noteInboxMutation(target: SessionMessageTarget, messageID: string, deliveredAt: number | null): void {
     const normalized = this.normalizeTarget(target)
     if (!normalized) return
-    for (const journal of this.inboxReads.get(this.keyFor(normalized)) ?? []) journal.set(messageID, deliveredAt)
+    const key = this.keyFor(normalized)
+    // A later history merge must never resurrect a withdrawn optimistic send.
+    const entry = this.entries.get(key)
+    entry?.optimistic.delete(messageID)
+    entry?.inboxSeededIDs.delete(messageID)
+    for (const journal of this.inboxReads.get(key) ?? []) journal.set(messageID, deliveredAt)
   }
 
   private normalizeTarget(target: SessionMessageTarget): SessionMessageTarget | null {
@@ -1136,8 +1141,8 @@ export class SessionMessageLoader {
       const previous = new Set(beforeRead)
       const staleIDs = new Set<string>()
       const messages = (current.message[target.sessionID] ?? []).filter((message) => {
-        const stale = message.role === "synthetic" && message.pending === true
-          && entry.inboxSeededIDs.has(message.id) && !incomingIDs.has(message.id) && previous.has(message)
+        const stale = (message.role === "synthetic" || message.role === "user") && message.pending === true
+          && !incomingIDs.has(message.id) && previous.has(message)
         if (stale) staleIDs.add(message.id)
         return !stale
       })
@@ -1146,21 +1151,25 @@ export class SessionMessageLoader {
       let changed = staleIDs.size > 0
       for (const id of staleIDs) {
         entry.inboxSeededIDs.delete(id)
+        entry.optimistic.delete(id)
         delete parts[id]
       }
       for (const { info, parts: itemParts } of items) {
-        // A live event (or an earlier seed) already painted this item.
-        if (held.has(info.id)) continue
         const mutation = journal.get(info.id)
         if (mutation === null) continue
+        if (held.has(info.id)) {
+          // An inbox read can be the first echo after a gap. Upgrade only
+          // the exact optimistic record, never an intervening live delivery.
+          const local = entry.optimistic.get(info.id)?.message
+          const index = local && mutation === undefined ? messages.indexOf(local) : -1
+          if (index < 0) continue
+          messages.splice(index, 1)
+          entry.optimistic.delete(info.id)
+        }
         let message = info
         if (mutation !== undefined) {
-          if (info.role === "synthetic") {
-            const { pending: _pending, ...delivered } = info
-            message = { ...delivered, time: { ...info.time, created: mutation } }
-          } else {
-            message = { ...info, time: { ...info.time, created: mutation } }
-          }
+          const { pending: _pending, ...delivered } = info
+          message = { ...delivered, time: { ...info.time, created: mutation } }
         } else {
           entry.inboxSeededIDs.add(info.id)
         }
