@@ -103,9 +103,11 @@ default while preventing its delayed callback from covering a chosen chat.
   drops the walkthrough on VS Code and below `WALKTHROUGH_MIN_WIDTH`, hides the Tracker
   unless a source-control account is connected (signed in from Settings →
   Integrations) or an item is open in it, and hides `has-content` surfaces
-  until a tab of their mode exists. Git and Changes start hidden when no
-  visibility preference is saved. An explicit saved list, including an empty
-  list from "Show all", is preserved; the configure dialog can show both again.
+  until a tab of their mode exists. Git, Tracker, Changes, Browser, Xuangene,
+  ClawMessenger, and AgentWiki start hidden by default (persisted stores below
+  v29 adopt this default while keeping any other hidden entries). At v29, an
+  explicit saved list, including an empty list from "Show all", is preserved;
+  the configure dialog can show any of them again.
   Both consumers use it so the digit shown
   on a rail badge always maps to the same surface the shortcut opens.
 

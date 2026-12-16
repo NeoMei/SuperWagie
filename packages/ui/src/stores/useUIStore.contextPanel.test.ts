@@ -1097,7 +1097,32 @@ describe('useUIStore per-surface panel widths', () => {
 });
 
 describe('useUIStore contextRailOrder', () => {
-  test('starts with help first and Git and Changes hidden, and allows showing both', () => {
+  const defaultHiddenSurfaces = [
+    'git',
+    'pr',
+    'diff',
+    'browser',
+    'plugin:openchamber-builtin-xuangene',
+    'plugin:openchamber-builtin-clawmessenger',
+    'plugin:openchamber-builtin-agentwiki',
+  ] as const;
+
+  const builtInGuestSurfaces = ([
+    'plugin:openchamber-builtin-xuangene',
+    'plugin:openchamber-builtin-clawmessenger',
+    'plugin:openchamber-builtin-agentwiki',
+  ] as const).map((id) => ({
+    id,
+    mode: id,
+    icon: 'window' as const,
+    label: id,
+    labelKey: 'contextRail.surface.plugin' as const,
+    descriptionKey: 'contextRail.surface.plugin.description' as const,
+    availability: 'always' as const,
+    width: 'regular' as const,
+  }));
+
+  test('starts with help first and the default hidden rail surfaces off, and allows showing each', () => {
     const initial = useUIStore.getInitialState();
     useUIStore.setState({ contextRailOrder: initial.contextRailOrder, contextRailHiddenSurfaces: initial.contextRailHiddenSurfaces });
     const visibleIds = () => getVisibleContextRailSurfaces({
@@ -1108,19 +1133,29 @@ describe('useUIStore contextRailOrder', () => {
       tabs: [],
       sourceControlConnected: true,
       workflowsShown: false,
+      extras: builtInGuestSurfaces,
     }).map((surface) => surface.id);
     expect(visibleIds()[0]).toBe('product-help');
-    expect(visibleIds()).not.toContain('git');
-    expect(visibleIds()).not.toContain('diff');
-    useUIStore.getState().setContextRailSurfaceVisible('git', true);
-    useUIStore.getState().setContextRailSurfaceVisible('diff', true);
-    expect(visibleIds()).toContain('git');
-    expect(visibleIds()).toContain('diff');
+    for (const surfaceId of defaultHiddenSurfaces) {
+      expect(visibleIds()).not.toContain(surfaceId);
+    }
+    for (const surfaceId of defaultHiddenSurfaces) {
+      useUIStore.getState().setContextRailSurfaceVisible(surfaceId, true);
+    }
+    for (const surfaceId of defaultHiddenSurfaces) {
+      expect(visibleIds()).toContain(surfaceId);
+    }
   });
 
-  for (const version of [20, originalPersistOptions.version]) {
-    for (const hidden of [undefined, [], ['notes']]) {
-      test(`restores rail visibility at version ${version} with ${JSON.stringify(hidden)}`, async () => {
+  for (const version of [20, 28]) {
+    for (const [hidden, expected] of [
+      [undefined, [...defaultHiddenSurfaces]],
+      [[], [...defaultHiddenSurfaces]],
+      [['git', 'diff'], [...defaultHiddenSurfaces]],
+      [['notes'], [...defaultHiddenSurfaces, 'notes']],
+      [[42, '', '  ', 'notes'], [...defaultHiddenSurfaces, 'notes']],
+    ] as const) {
+      test(`migrates rail visibility at version ${version} with ${JSON.stringify(hidden)}`, async () => {
         useUIStore.persist.setOptions({ storage: {
           getItem: () => ({ version, state: hidden === undefined ? {} : { contextRailHiddenSurfaces: hidden } }),
           setItem: () => undefined,
@@ -1129,12 +1164,29 @@ describe('useUIStore contextRailOrder', () => {
         try {
           useUIStore.setState(useUIStore.getInitialState(), true);
           await useUIStore.persist.rehydrate();
-          expect(useUIStore.getState().contextRailHiddenSurfaces).toEqual(hidden ?? ['git', 'diff']);
+          expect(useUIStore.getState().contextRailHiddenSurfaces).toEqual(expected);
         } finally {
           useUIStore.persist.setOptions(originalPersistOptions);
         }
       });
     }
+  }
+
+  for (const hidden of [undefined, [], ['notes']]) {
+    test(`restores rail visibility at version ${originalPersistOptions.version} with ${JSON.stringify(hidden)}`, async () => {
+      useUIStore.persist.setOptions({ storage: {
+        getItem: () => ({ version: originalPersistOptions.version, state: hidden === undefined ? {} : { contextRailHiddenSurfaces: hidden } }),
+        setItem: () => undefined,
+        removeItem: () => undefined,
+      } });
+      try {
+        useUIStore.setState(useUIStore.getInitialState(), true);
+        await useUIStore.persist.rehydrate();
+        expect(useUIStore.getState().contextRailHiddenSurfaces).toEqual(hidden ?? [...defaultHiddenSurfaces]);
+      } finally {
+        useUIStore.persist.setOptions(originalPersistOptions);
+      }
+    });
   }
 
   test('setContextRailOrder drops empty and duplicate ids', () => {
