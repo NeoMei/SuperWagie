@@ -2,7 +2,7 @@
   "name": "openchamber",
   "displayName": "OpenChamber",
   "description": "%extension.description%",
-  "version": "2.7.192",
+  "version": "2.7.193",
   "publisher": "fedaykindev",
   "private": true,
   "repository": {
