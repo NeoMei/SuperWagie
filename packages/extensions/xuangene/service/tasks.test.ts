@@ -245,6 +245,32 @@ describe('delivery argv', () => {
     expect(interpretRun(run({ timedOut: true })))
       .toEqual({ ok: false, code: 'cli-timeout', message: 'task command timed out' });
   });
+
+  test('golden：冻结四种 argv 形状与参数顺序', () => {
+    expect(taskDeliveriesArgs('ws_2')).toEqual([
+      'task', 'deliveries', '--workspace-id', 'ws_2', '--output', 'json',
+    ]);
+    expect(taskDeliveryAckArgs({
+      messageId: 'msg_1', workspaceId: 'ws_2', leaseToken: 'lease_1', status: 'delivered',
+    })).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'delivered', '--output', 'json',
+    ]);
+    expect(taskDeliveryAckArgs({
+      messageId: 'msg_1', workspaceId: 'ws_2', leaseToken: 'lease_1',
+      status: 'failed', retryable: true, code: 'NOT_OWNED',
+    })).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'failed', '--retryable=true', '--code', 'NOT_OWNED', '--output', 'json',
+    ]);
+    expect(taskDeliveryAckArgs({
+      messageId: 'msg_1', workspaceId: 'ws_2', leaseToken: 'lease_1',
+      status: 'failed', retryable: false, code: 'NOT_FOUND',
+    })).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'failed', '--retryable=false', '--code', 'NOT_FOUND', '--output', 'json',
+    ]);
+  });
 });
 
 describe('statDirectory', () => {
