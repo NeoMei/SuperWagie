@@ -10,6 +10,9 @@ import { taskData } from '../panel/tasks.ts';
 import {
   createAutoResume, type BindInput, type BindOutcome, type ClaimOutcome, type PromptOutcome, type ResumeEffects,
 } from './resume.ts';
+import {
+  createDeliveries, deliveriesFromReply, type DeliveryAck, type DeliveryEffects,
+} from './deliveries.ts';
 import { createAutoUpdate, type AutoUpdateEffects } from './update.ts';
 
 const host = connectHost();
@@ -109,6 +112,38 @@ const bind: ResumeEffects['bind'] = async (input: BindInput): Promise<BindOutcom
 
 const auto = createAutoResume({ readTasks, claim, directoryUsable, prompt, startSession, bind });
 
+const readDeliveries: DeliveryEffects['readDeliveries'] = async () => {
+  try {
+    const result = await host.serviceRequest({ method: 'GET', path: '/deliveries' });
+    return deliveriesFromReply(jsonRow(result.body ? parseJson(result.body) : null));
+  } catch {
+    return null;
+  }
+};
+
+const ackDelivery: DeliveryEffects['ack'] = async (input: DeliveryAck) => {
+  const body: JsonRow = {
+    messageId: input.messageId,
+    workspaceId: input.workspaceId,
+    leaseToken: input.leaseToken,
+    status: input.status,
+  };
+  if (input.status === 'failed') {
+    if (input.code) body.code = input.code;
+    if (input.error) body.error = input.error;
+    if (input.retryable !== undefined) body.retryable = input.retryable;
+  }
+  await postJson('/deliveries/ack', body);
+};
+
+const autoDeliveries = createDeliveries({
+  readDeliveries,
+  // runtimeKey and directory stay omitted: the host resolves the session from
+  // its id alone, including sessions in a directory other than the current one.
+  prompt: (sessionId, text) => host.sessionPrompt({ sessionId, text }),
+  ack: ackDelivery,
+});
+
 const UPDATE_FIRST_MS = 60_000;
 const UPDATE_EVERY_MS = 30 * 60_000;
 const UPDATE_JOB_POLL_MS = 5_000;
@@ -159,7 +194,11 @@ const autoUpdateEffects: AutoUpdateEffects = {
 const autoUpdate = createAutoUpdate(autoUpdateEffects);
 
 const POLL_MS = 30_000;
+const DELIVERY_FIRST_MS = 4_000;
+const DELIVERY_EVERY_MS = 12_000;
 let timer: ReturnType<typeof setInterval> | null = null;
+let deliveryTimer: ReturnType<typeof setTimeout> | null = null;
+let deliveryLoop: ReturnType<typeof setInterval> | null = null;
 let updateTimer: ReturnType<typeof setTimeout> | null = null;
 let updateLoop: ReturnType<typeof setInterval> | null = null;
 
@@ -167,6 +206,17 @@ host.onReady(() => {
   if (timer !== null) return;
   void auto.runOnce();
   timer = setInterval(() => { void auto.runOnce(); }, POLL_MS);
+});
+
+// The 12s delivery loop starts at 4s, so its ticks (4 + 12k) never coincide
+// with the 30s resume poll or the 60s+30min update loop (multiples of 6).
+host.onReady(() => {
+  if (deliveryTimer !== null || deliveryLoop !== null) return;
+  deliveryTimer = setTimeout(() => {
+    deliveryTimer = null;
+    void autoDeliveries.runOnce();
+    deliveryLoop = setInterval(() => { void autoDeliveries.runOnce(); }, DELIVERY_EVERY_MS);
+  }, DELIVERY_FIRST_MS);
 });
 
 // A separately timed loop: the resume poll is 30s, the release check is not.
@@ -184,6 +234,10 @@ host.onReady(() => {
 window.addEventListener('pagehide', () => {
   if (timer !== null) clearInterval(timer);
   timer = null;
+  if (deliveryTimer !== null) clearTimeout(deliveryTimer);
+  deliveryTimer = null;
+  if (deliveryLoop !== null) clearInterval(deliveryLoop);
+  deliveryLoop = null;
   if (updateTimer !== null) clearTimeout(updateTimer);
   updateTimer = null;
   if (updateLoop !== null) clearInterval(updateLoop);
