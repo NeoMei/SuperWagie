@@ -8,7 +8,7 @@ import type { AttachIssueRequest } from '@openchamber/sdk'
 import type { ContextPartMetadata } from '@/lib/messages/contextParts'
 import type { AttachedFile } from "@/stores/types/sessionTypes"
 import { getOfficeAttachmentMime, prepareAttachmentFiles, type OfficeAttachmentMode } from "./attachment-files"
-import { getChatDraftIdentityKey, subscribeChatDraftDeletion, type ChatDraftIdentity } from "@/lib/chatDraftPersistence"
+import { getChatDraftIdentityKey, readChatDraft, subscribeChatDraftDeletion, writeChatDraft, type ChatDraftIdentity } from "@/lib/chatDraftPersistence"
 import { pathForDroppedFile } from "@/lib/desktop"
 import { attachmentBasename } from "@/lib/attachmentIdentity"
 import { formatFileSize } from "@/lib/fileSize"
@@ -189,11 +189,13 @@ export type VSCodeActiveEditorFile = {
   selection: { startLine: number; endLine: number; text: string } | null
 }
 
+type WithdrawnPrompt = { text: string; persistedText?: string }
+
 export type InputState = {
   /** Withdrawals may finish after navigation, or several may finish in the same render. */
-  withdrawnPrompts: Map<string, string>
-  appendWithdrawnPrompt: (draftKey: string, text: string) => void
-  takeWithdrawnPrompt: (draftKey: string) => string | undefined
+  withdrawnPrompts: Map<string, WithdrawnPrompt>
+  appendWithdrawnPrompt: (target: ChatDraftIdentity, text: string, persist: boolean) => void
+  takeWithdrawnPrompt: (draftKey: string) => WithdrawnPrompt | undefined
   pendingComposerRestore: {
     target: ChatDraftIdentity
     text: string
@@ -265,10 +267,19 @@ export type InputState = {
 
 export const useInputStore = create<InputState>()((set, get) => ({
   withdrawnPrompts: new Map(),
-  appendWithdrawnPrompt: (draftKey, text) => {
+  appendWithdrawnPrompt: (target, text, persist) => {
+    const draftKey = getChatDraftIdentityKey(target)
     const prompts = new Map(get().withdrawnPrompts)
     const previous = prompts.get(draftKey)
-    prompts.set(draftKey, previous ? previous + "\n\n" + text : text)
+    const prompt: WithdrawnPrompt = { text: previous ? previous.text + "\n\n" + text : text }
+    // A closed composer might never remount before a reload. Save now, and
+    // let a mounted editor merge against its newer, possibly unsaved text.
+    if (persist) {
+      const saved = readChatDraft(target)
+      prompt.persistedText = saved.text ? saved.text + "\n\n" + text : text
+      writeChatDraft(target, prompt.persistedText, saved.confirmedMentions)
+    }
+    prompts.set(draftKey, prompt)
     set({ withdrawnPrompts: prompts })
   },
   takeWithdrawnPrompt: (draftKey) => {

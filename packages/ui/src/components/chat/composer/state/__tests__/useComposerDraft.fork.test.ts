@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
-import { clearChatDraft, getChatDraftIdentityKey, readChatDraft, writeChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { clearChatDraft, readChatDraft, writeChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { useInputStore } from '@/sync/input-store';
 import { useComposerDraft } from '../useComposerDraft';
@@ -257,15 +257,27 @@ test('withdrawn messages follow their original composer and append to a saved dr
     try {
         probe.render(fork);
         act(() => {
-            const key = getChatDraftIdentityKey(source);
-            useInputStore.getState().appendWithdrawnPrompt(key, 'first');
-            useInputStore.getState().appendWithdrawnPrompt(key, 'second');
+            useInputStore.getState().appendWithdrawnPrompt(source, 'first', true);
+            useInputStore.getState().appendWithdrawnPrompt(source, 'second', true);
         });
         expect(probe.result.text).toBe('');
+        expect(readChatDraft(source).text).toBe('source draft @source.ts\n\nfirst\n\nsecond');
         probe.render(source);
         expect(probe.result.text).toBe('source draft @source.ts\n\nfirst\n\nsecond');
         expect(readChatDraft(source).confirmedMentions).toEqual(new Set(['source.ts']));
         expect(useInputStore.getState().withdrawnPrompts.size).toBe(0);
+    } finally {
+        probe.teardown();
+    }
+});
+
+test('a persisted withdrawal is not appended twice on first opening the target', () => {
+    const probe = renderComposer();
+    try {
+        writeChatDraft(fork, 'saved', []);
+        act(() => useInputStore.getState().appendWithdrawnPrompt(fork, 'restored', true));
+        probe.render(fork);
+        expect(probe.result.text).toBe('saved\n\nrestored');
     } finally {
         probe.teardown();
     }

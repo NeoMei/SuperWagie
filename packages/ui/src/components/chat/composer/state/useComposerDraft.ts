@@ -383,9 +383,9 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
     const withdrawn = useInputStore((state) => draftKey ? state.withdrawnPrompts.get(draftKey) : undefined);
     React.useEffect(() => {
         if (!draftKey || !withdrawn) return;
-        const text = useInputStore.getState().takeWithdrawnPrompt(draftKey);
-        if (text) restoreDraft(identity, text, new Set());
-    }, [draftKey, identity, restoreDraft, withdrawn]);
+        const prompt = useInputStore.getState().takeWithdrawnPrompt(draftKey);
+        if (prompt && prompt.persistedText !== messageRef.current) restoreDraft(identity, prompt.text, new Set());
+    }, [draftKey, identity, messageRef, restoreDraft, withdrawn]);
 
     const handoffDraft = React.useCallback((target: ChatDraftIdentity | null, draft: string | null) => {
         const targetKey = target ? getChatDraftIdentityKey(target) : null;

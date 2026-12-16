@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test"
 import { toast } from "sonner"
-import { getChatDraftIdentityKey } from "@/lib/chatDraftPersistence"
+import { clearChatDraft, getChatDraftIdentityKey, readChatDraft } from "@/lib/chatDraftPersistence"
 import { opencodeClient, normalizeOpencodeError, type PendingInboxMessage } from "@/lib/opencode/client"
 import type { Message, Part, Session, UserMessage } from "@/lib/opencode/model"
 import { getRuntimeKey, switchRuntimeEndpoint } from "@/lib/runtime-switch"
 import { useMessageQueueStore } from "@/stores/messageQueueStore"
+import { useUIStore } from "@/stores/useUIStore"
 import { ChildStoreManager } from "./child-store"
 import { getDraftAttachedFiles, useInputStore } from "./input-store"
 import { runPendingSteerAction } from "./pending-steer-actions"
@@ -25,17 +26,19 @@ const parts: Part[] = [
   { messageID: messageId, sessionID: sessionId, id: "p2", type: "file", filename: "a.txt", mime: "text/plain", url: "data:text/plain;base64,YQ==" },
   { messageID: messageId, sessionID: sessionId, id: "p3", type: "agent", name: "plan" },
 ]
-const context: Message = { id: "msg_context", sessionID: sessionId, role: "synthetic", time: { created: 1 }, pending: true, text: "review" }
+const context: Message = { id: "msg_context", sessionID: sessionId, role: "synthetic", time: { created: 1 }, pending: true, text: "review", metadata: { openchamberPromptID: messageId } }
 const missing = () => { throw normalizeOpencodeError("session.message.get", { _tag: "MessageNotFoundError" }) }
 const run = (action: "edit" | "delete" | "queue") => runPendingSteerAction(action, sessionId, messageId, (key) => key)
 let stores: ChildStoreManager
 let inbox: PendingInboxMessage[]
-const draft = () => useInputStore.getState().withdrawnPrompts.get(draftKey)
+const draft = () => useInputStore.getState().withdrawnPrompts.get(draftKey)?.text
 
 beforeEach(() => {
+  clearChatDraft(target)
+  useUIStore.setState({ persistChatDraft: true })
   stores = new ChildStoreManager()
   setActionRefs(stores, () => directory)
-  inbox = [{ info: context, parts: null }, { info, parts }]
+  inbox = [{ info: context, parts: null }, { info, parts, skills: ["audit"] }]
   stores.ensureChild(directory).setState({ session: [session], message: { [sessionId]: [context, info] } })
   useInputStore.setState({ withdrawnPrompts: new Map(), pinnedSyntheticParts: new Map(), attachmentDrafts: new Map() })
   spyOn(opencodeClient, "getSessionInbox").mockImplementation(async () => inbox)
@@ -70,7 +73,7 @@ test("defer keeps the session model, attachment, mention and context and ignores
   expect(add).toHaveBeenCalledTimes(1)
   expect(add.mock.calls[0][0]).toEqual(target)
   expect(add.mock.calls[0][1]).toMatchObject({
-    text: "do this", content: "@plan do this", agentMention: "plan",
+    skills: ["audit"], text: "do this", content: "@plan do this", agentMention: "plan",
     attachments: [{ filename: "a.txt" }],
     context: [{ kind: "synthetic", text: "review" }],
     sendConfig: { providerID: "provider", modelID: "model", keepSessionModel: true, keepSessionAgent: true },
@@ -79,7 +82,9 @@ test("defer keeps the session model, attachment, mention and context and ignores
 })
 
 test("delete leaves unrelated and delivered messages alone", async () => {
-  inbox = [{ info, parts }]
+  const notice: Message = { ...context, id: "msg_notice", metadata: { stopped: true } }
+  stores.ensureChild(directory).setState({ message: { [sessionId]: [notice, info] } })
+  inbox = [{ info: notice, parts: null }, { info, parts }]
   await run("delete")
   expect(opencodeClient.cancelInboxItem).toHaveBeenCalledTimes(1)
   expect(opencodeClient.cancelInboxItem).toHaveBeenCalledWith(sessionId, messageId, directory)
@@ -141,6 +146,13 @@ test("a queue write failure recovers to the original draft", async () => {
   expect(toast.error).toHaveBeenCalledWith("chat.pendingSteer.toast.queueFailed")
   expect(draft()).toBe("@plan do this")
   expect(getDraftAttachedFiles(target)).toHaveLength(1)
+})
+
+test("the draft persistence preference applies even without a mounted composer", async () => {
+  useUIStore.setState({ persistChatDraft: false })
+  await run("edit")
+  expect(draft()).toBe("@plan do this")
+  expect(readChatDraft(target).text).toBe("")
 })
 
 test("a runtime switch during the inbox read prevents every write", async () => {

@@ -44,9 +44,11 @@ type InboxFixture = InboxMessageItem & { id: string; sessionID: string; time: { 
 const createLoader = (
   getPage: (input: PageRequest) => Promise<MessagePage>,
   getInbox?: (sessionID: string, directory?: string | null) => Promise<readonly InboxFixture[]>,
+  getSessionMessageIfPresent: SessionMessagePageSource["getSessionMessageIfPresent"] = async () => null,
 ) => {
   const childStores = new ChildStoreManager()
   const sdk: SessionMessagePageSource = {
+    getSessionMessageIfPresent,
     getSessionMessages: (
       sessionID: string,
       options?: { limit?: number; cursor?: string },
@@ -1420,6 +1422,30 @@ describe("SessionMessageLoader before OpenCode is ready", () => {
       await loader.refreshTail(target, 100)
       const messages = childStores.getChild(target.directory)?.getState().message[target.sessionID]
       expect(messages).toEqual(history.map(({ info }) => info))
+    } finally {
+      loader.dispose()
+      childStores.disposeAll()
+    }
+  })
+
+  test("checks delivery between snapshots and retains the prompt when confirmation is unavailable", async () => {
+    const target = { directory: "/inbox-race", sessionID: "ses_race" }
+    let inbox: InboxFixture[] = ["admitted", "unknown"].map((id) => ({
+      id, sessionID: target.sessionID, type: "user", delivery: "steer", time: { created: 3 }, payload: { text: id },
+    }))
+    const delivered = createRecord(target.sessionID, "admitted", 5)
+    const { loader, childStores } = createLoader(async () => response([]), async () => inbox, async (_, id) => {
+      if (id === "unknown") throw new Error("offline")
+      return delivered
+    })
+    try {
+      await loader.ensure(target)
+      inbox = []
+      await loader.refreshTail(target, 30)
+      const state = childStores.getChild(target.directory)?.getState()
+      expect(state?.message[target.sessionID]?.[0]).toMatchObject({ id: "unknown", pending: true })
+      expect(state?.message[target.sessionID]?.[1]).toEqual(delivered.info)
+      expect(state?.part.admitted).toEqual(delivered.parts)
     } finally {
       loader.dispose()
       childStores.disposeAll()

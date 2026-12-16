@@ -116,7 +116,7 @@ type LoadPerformanceDetails = {
 }
 
 /**
- * The loader only needs one page call. Narrowing the dependency to that call
+ * The loader reads history and reconciles pending inbox rows. This interface
  * keeps the adapter (`opencodeClient`) the single place that knows how the
  * server encodes messages, and keeps tests free of a whole SDK double.
  */
@@ -126,6 +126,8 @@ export type SessionMessagePageSource = {
     options?: { limit?: number; cursor?: string; order?: "asc" | "desc"; partShells?: boolean },
     directory?: string | null,
   ): Promise<MessagePage>
+  /** Only a confirmed absence is null. Unavailable reads reject. */
+  getSessionMessageIfPresent?(id: string, messageId: string, directory: string): Promise<{ info: Message; parts: Part[] } | null>
   /**
    * Pending inbox items for one session, when the runtime can read them. A
    * cold load uses this to repaint messages the live `session.inbox.*` events
@@ -1125,8 +1127,23 @@ export class SessionMessageLoader {
     readers.add(journal)
     this.inboxReads.set(key, readers)
     let items: readonly PendingInboxMessage[]
+    const reconciled = new Map<Message, { info: Message; parts: Part[] } | null>()
     try {
       items = await read(target.sessionID, target.directory)
+      // Delivery can fall between the history page and this inbox snapshot.
+      // Read just the disappeared records while live mutations are journaled.
+      const incomingIDs = new Set(items.map(({ info }) => info.id))
+      for (const message of beforeRead) {
+        if (!isCurrent()) return
+        if ((message.role !== "user" && message.role !== "synthetic") || !message.pending
+          || incomingIDs.has(message.id) || journal.has(message.id) || !this.sdk.getSessionMessageIfPresent) continue
+        try {
+          const record = await this.sdk.getSessionMessageIfPresent(target.sessionID, message.id, target.directory)
+          if (!record || (record.info.id === message.id && record.info.role === message.role)) reconciled.set(message, record)
+        } catch {
+          // A failed read is not evidence of cancellation.
+        }
+      }
     } catch {
       return
     } finally {
@@ -1137,23 +1154,26 @@ export class SessionMessageLoader {
     entry.inboxSeeded = true
     try {
       const current = store.getState()
-      const incomingIDs = new Set(items.map(({ info }) => info.id))
-      const previous = new Set(beforeRead)
-      const staleIDs = new Set<string>()
-      const messages = (current.message[target.sessionID] ?? []).filter((message) => {
-        const stale = (message.role === "synthetic" || message.role === "user") && message.pending === true
-          && !incomingIDs.has(message.id) && previous.has(message)
-        if (stale) staleIDs.add(message.id)
-        return !stale
-      })
-      const held = new Set(messages.map((message) => message.id))
       const parts = { ...current.part }
-      let changed = staleIDs.size > 0
-      for (const id of staleIDs) {
-        entry.inboxSeededIDs.delete(id)
-        entry.optimistic.delete(id)
-        delete parts[id]
+      let changed = false
+      const messages: Message[] = []
+      for (const message of current.message[target.sessionID] ?? []) {
+        const record = reconciled.get(message)
+        if (record === undefined || journal.has(message.id)) {
+          messages.push(message)
+          continue
+        }
+        changed = true
+        entry.inboxSeededIDs.delete(message.id)
+        entry.optimistic.delete(message.id)
+        if (record) {
+          messages.push(record.info)
+          parts[message.id] = record.parts
+        } else {
+          delete parts[message.id]
+        }
       }
+      const held = new Set(messages.map((message) => message.id))
       for (const { info, parts: itemParts } of items) {
         const mutation = journal.get(info.id)
         if (mutation === null) continue

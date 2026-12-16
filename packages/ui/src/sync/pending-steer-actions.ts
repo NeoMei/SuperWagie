@@ -1,10 +1,11 @@
 import { toast } from "sonner"
 import { createChatDraftIdentity, getChatDraftIdentityKey } from "@/lib/chatDraftPersistence"
 import type { useI18n } from "@/lib/i18n"
-import { OpencodeApiError, opencodeClient } from "@/lib/opencode/client"
-import type { Message, Part } from "@/lib/opencode/model"
+import { opencodeClient } from "@/lib/opencode/client"
+import type { Part } from "@/lib/opencode/model"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { createMessageQueueTarget, isServerOwnedMessageQueue, useMessageQueueStore } from "@/stores/messageQueueStore"
+import { useUIStore } from "@/stores/useUIStore"
 import { restoredAttachedFile, useInputStore } from "./input-store"
 import { dirStoreForSession, getSessionLastAssistantModel } from "./session-actions"
 
@@ -18,23 +19,13 @@ async function withdraw(sessionId: string, messageId: string, directory: string,
   await opencodeClient.cancelInboxItem(sessionId, messageId, directory)
   for (let attempt = 0; attempt < 2 && current(); attempt++) {
     try {
-      await opencodeClient.getSessionMessage(sessionId, messageId, directory)
-      return "delivered"
-    } catch (error) {
-      if (error instanceof OpencodeApiError && error.tag === "MessageNotFoundError") return "withdrawn"
+      const delivered = await opencodeClient.getSessionMessageIfPresent(sessionId, messageId, directory)
+      return delivered ? "delivered" : "withdrawn"
+    } catch {
+      // One retry, then leave any decision to resend with the user.
     }
   }
   return "unknown"
-}
-
-function pendingContext(messages: readonly Message[], messageId: string) {
-  const context: { id: string; text: string }[] = []
-  for (let index = messages.findIndex((message) => message.id === messageId) - 1; index >= 0; index--) {
-    const item = messages[index]
-    if (item.role !== "synthetic" || !item.pending) break
-    context.unshift({ id: item.id, text: item.text })
-  }
-  return context
 }
 
 function promptSnapshot(parts: readonly Part[]) {
@@ -83,7 +74,10 @@ export async function runPendingSteerAction(action: Action, sessionId: string, m
       toast.info(t("chat.pendingSteer.toast.noLongerPending"))
       return
     }
-    const context = pendingContext(messages, messageId).filter(({ id }) => inbox.some(({ info }) => info.id === id))
+    const context = inbox.flatMap(({ info }) =>
+      info.role === "synthetic" && info.metadata?.openchamberPromptID === messageId
+        ? [{ id: info.id, text: info.text }] : [],
+    )
     const prompt = action === "delete" ? null : promptSnapshot(held.parts ?? [])
     const outcome = await withdraw(sessionId, messageId, directory, current)
     if (outcome === "delivered") {
@@ -99,7 +93,7 @@ export async function runPendingSteerAction(action: Action, sessionId: string, m
         const previous = input.getPendingSyntheticParts(draftKey) ?? []
         input.setPendingSyntheticParts([...previous, ...context.map(({ text }) => ({ text, synthetic: true }))], draftKey)
       }
-      if (prompt.content) input.appendWithdrawnPrompt(draftKey, prompt.content)
+      if (prompt.content) input.appendWithdrawnPrompt(identity, prompt.content, useUIStore.getState().persistChatDraft)
     }
     // Never auto-send if delivery or the withdrawal of attached context is uncertain.
     let confirmed = outcome === "withdrawn"
@@ -119,7 +113,7 @@ export async function runPendingSteerAction(action: Action, sessionId: string, m
     }
     try {
       await useMessageQueueStore.getState().addToQueue(target, {
-        ...prompt, sendConfig,
+        ...prompt, sendConfig, skills: held.skills,
         context: context.map(({ text }) => ({ kind: "synthetic", text })),
       })
     } catch {
