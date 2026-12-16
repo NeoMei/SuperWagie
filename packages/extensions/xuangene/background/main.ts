@@ -117,7 +117,7 @@ const readDeliveries: DeliveryEffects['readDeliveries'] = async () => {
     const result = await host.serviceRequest({ method: 'GET', path: '/deliveries' });
     return deliveriesFromReply(jsonRow(result.body ? parseJson(result.body) : null));
   } catch {
-    return null;
+    return { kind: 'skip' };
   }
 };
 
