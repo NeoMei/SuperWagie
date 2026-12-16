@@ -233,6 +233,36 @@ export const createTaskReplyCache = (ttlMs: number): TaskReplyCache => {
   };
 };
 
+/**
+ * Team-message delivery pull. Workspaces are isolated: one failing or slow CLI
+ * only drops that workspace's batch; the others still deliver and ack. A
+ * dropped workspace's leases expire on the server and are offered again.
+ */
+export const collectWorkspaceDeliveries = async (
+  workspaces: WorkspaceRef[],
+  run: (workspaceId: string) => Promise<TaskReply>,
+): Promise<TaskReply> => {
+  if (workspaces.length === 0) {
+    return { ok: false, code: 'workspace-list-empty', message: 'no workspace to read deliveries from' };
+  }
+  const slots = Array.from({ length: workspaces.length }, (): JsonValue[] => []);
+  const failures: TaskFailure[] = [];
+  await runPool(workspaces, async (workspace, index) => {
+    const reply = await run(workspace.id);
+    if (!reply.ok) {
+      failures.push(reply);
+      return;
+    }
+    const payload = jsonRow(reply.payload);
+    const list = payload?.deliveries;
+    if (Array.isArray(list)) slots[index] = list;
+  });
+  if (failures.length === workspaces.length) {
+    return failures[0] ?? { ok: false, code: 'deliveries-failed', message: 'no workspace could be read' };
+  }
+  return { ok: true, payload: { deliveries: slots.flat() } };
+};
+
 export const DEFAULT_MAX_CHARS = 2000;
 /**
  * Truncation belongs to the side that does it: pass the number through so the
@@ -280,5 +310,54 @@ export const taskBindArgs = (input: BindRequest): string[] | null => {
     `--prompt-dispatched=${input.promptDispatched === true}`,
   ]);
   if (input.rebind) args.push('--rebind');
+  return args;
+};
+
+export type DeliveryAckStatus = 'delivered' | 'failed';
+
+export type DeliveryAckRequest = {
+  messageId: string;
+  workspaceId: string;
+  leaseToken: string;
+  status: DeliveryAckStatus;
+  /** failed only; delivered must omit it. */
+  retryable?: boolean;
+  code?: string | null;
+  error?: string | null;
+};
+
+/**
+ * `--workspace-id` is mandatory for both delivery commands: a delivery is
+ * leased under the workspace it came from, and the ack must name that same one.
+ */
+export const taskDeliveriesArgs = (workspaceId: string): string[] | null => {
+  const workspace = workspaceId.trim();
+  if (!workspace) return null;
+  return ['task', 'deliveries', '--workspace-id', workspace, '--output', 'json'];
+};
+
+export const taskDeliveryAckArgs = (input: DeliveryAckRequest): string[] | null => {
+  const messageId = input.messageId.trim();
+  const workspaceId = input.workspaceId.trim();
+  const leaseToken = input.leaseToken.trim();
+  if (!messageId || !workspaceId || !leaseToken) return null;
+  const code = input.code?.trim() ?? '';
+  const error = input.error?.trim() ?? '';
+  const base = ['task', 'delivery-ack', messageId, '--workspace-id', workspaceId, '--lease-token', leaseToken];
+  if (input.status === 'delivered') {
+    if (input.retryable !== undefined || code || error) return null;
+    return [...base, '--status', 'delivered', '--output', 'json'];
+  }
+  if (input.status !== 'failed') return null;
+  if (input.retryable !== true && input.retryable !== false) return null;
+  if (code && !/^[A-Z0-9_]{1,64}$/.test(code)) return null;
+  // Permanent failures must name a code; retryable ones without a code must
+  // carry the host error text so the server can keep something readable.
+  if (!input.retryable && !code) return null;
+  if (input.retryable && !code && !error) return null;
+  const args = [...base, '--status', 'failed', `--retryable=${input.retryable}`];
+  if (code) args.push('--code', code);
+  if (error) args.push('--error', error);
+  args.push('--output', 'json');
   return args;
 };

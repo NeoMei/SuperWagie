@@ -20,9 +20,10 @@ import {
 } from './status.ts';
 import { CLI_UPDATE_TIMEOUT_MS, cliUpdate } from './update.ts';
 import {
-  collectWorkspaceTasks, createTaskReplyCache, interpretRun, interpretWorkspaceList, maxCharsFrom, statDirectory,
-  taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs, workspaceListArgs,
-  type BindRequest, type TaskReply, type WorkspaceProbe,
+  collectWorkspaceDeliveries, collectWorkspaceTasks, createTaskReplyCache, interpretRun, interpretWorkspaceList,
+  maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs, taskDeliveriesArgs, taskDeliveryAckArgs, taskListArgs,
+  taskShowArgs, workspaceListArgs,
+  type BindRequest, type DeliveryAckRequest, type TaskReply, type WorkspaceProbe,
 } from './tasks.ts';
 
 // Windows refuses to rename a directory that some process uses as its cwd, and
@@ -486,6 +487,27 @@ const tasksReply = async (): Promise<TaskReply> => {
   return tasksCache.get(fingerprint, aggregateTasks);
 };
 
+/**
+ * Deliveries use the same 5-minute `workspace list` cache as `/tasks`, then one
+ * `task deliveries` per workspace. It deliberately has no `/tasks`-style cache:
+ * every tick must claim fresh work.
+ */
+const aggregateDeliveries = async (): Promise<TaskReply> => {
+  const binary = resolveBinary();
+  if (!binary) return { ok: false, code: 'cli-not-installed', message: 'no xuangene binary to run task commands' };
+  const managedBy = await managedByOf(binary);
+  const probe = await workspaceProbe(binary, managedBy, await binaryFingerprint(binary));
+  if (probe.kind === 'too-old') {
+    return { ok: false, code: 'cli-too-old', message: 'task commands are unavailable' };
+  }
+  if (probe.kind === 'failed') return probe.reply;
+  return collectWorkspaceDeliveries(probe.workspaces, (workspaceId) => {
+    const args = taskDeliveriesArgs(workspaceId);
+    if (!args) return Promise.resolve({ ok: false, code: 'usage', message: 'workspaceId is required' });
+    return taskCall(args);
+  });
+};
+
 const workspaceIdOf = (value: JsonRow | null): string | null => jsonText(value?.workspaceId)?.trim() || null;
 
 /** Absent means the CLI default; the number itself is never rewritten. */
@@ -505,6 +527,24 @@ const readBody = async (req: http.IncomingMessage): Promise<JsonRow | null> => {
 };
 
 const taskIdOf = (body: JsonRow | null): string => jsonText(body?.taskId)?.trim() ?? '';
+
+const deliveryAckOf = (body: JsonRow | null): DeliveryAckRequest | null => {
+  const messageId = jsonText(body?.messageId)?.trim() ?? '';
+  const workspaceId = jsonText(body?.workspaceId)?.trim() ?? '';
+  const leaseToken = jsonText(body?.leaseToken)?.trim() ?? '';
+  if (!messageId || !workspaceId || !leaseToken) return null;
+  const status = jsonText(body?.status);
+  if (status === 'delivered') return { messageId, workspaceId, leaseToken, status };
+  if (status !== 'failed') return null;
+  const retryable = body?.retryable;
+  if (retryable !== true && retryable !== false) return null;
+  const request: DeliveryAckRequest = { messageId, workspaceId, leaseToken, status, retryable };
+  const code = jsonText(body?.code)?.trim();
+  if (code) request.code = code;
+  const error = jsonText(body?.error)?.trim();
+  if (error) request.error = error;
+  return request;
+};
 
 const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
   if (req.headers.authorization !== `Bearer ${token}`) {
@@ -542,6 +582,21 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (route === 'GET /release/check') { json(res, 200, await releaseCheck()); return; }
 
   if (route === 'GET /tasks') { json(res, 200, await tasksReply()); return; }
+
+  if (route === 'GET /deliveries') { json(res, 200, await aggregateDeliveries()); return; }
+
+  if (route === 'POST /deliveries/ack') {
+    const request = deliveryAckOf(await readBody(req));
+    const args = request ? taskDeliveryAckArgs(request) : null;
+    if (!args) {
+      json(res, 400, {
+        ok: false, code: 'usage', message: 'messageId, workspaceId, leaseToken, status and retryable are required',
+      });
+      return;
+    }
+    json(res, 200, await taskCall(args));
+    return;
+  }
 
   if (route === 'GET /task/show') {
     const taskId = (url.searchParams.get('taskId') ?? '').trim();

@@ -2,8 +2,9 @@ import { describe, expect, test } from 'bun:test';
 
 import type { RunResult } from './cli.ts';
 import {
-  collectWorkspaceTasks, createTaskReplyCache, interpretRun, interpretWorkspaceList, maxCharsFrom, statDirectory,
-  taskBindArgs, taskClaimArgs, taskListArgs, taskShowArgs, workspaceListArgs, type TaskReply,
+  collectWorkspaceDeliveries, collectWorkspaceTasks, createTaskReplyCache, interpretRun, interpretWorkspaceList,
+  maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs, taskDeliveriesArgs, taskDeliveryAckArgs, taskListArgs,
+  taskShowArgs, workspaceListArgs, type TaskReply,
 } from './tasks.ts';
 import { jsonRow, type JsonRow } from '../shared/json.ts';
 
@@ -163,6 +164,115 @@ describe('task argv', () => {
   });
 });
 
+describe('delivery argv', () => {
+  const ack = (overrides: Partial<Parameters<typeof taskDeliveryAckArgs>[0]> = {}) => taskDeliveryAckArgs({
+    messageId: 'msg_1',
+    workspaceId: 'ws_2',
+    leaseToken: 'lease_1',
+    status: 'delivered',
+    ...overrides,
+  });
+
+  test('deliveries 必带 --workspace-id，空工作区本地拒绝', () => {
+    expect(taskDeliveriesArgs('ws_2'))
+      .toEqual(['task', 'deliveries', '--workspace-id', 'ws_2', '--output', 'json']);
+    expect(taskDeliveriesArgs(' ws_2 '))
+      .toEqual(['task', 'deliveries', '--workspace-id', 'ws_2', '--output', 'json']);
+    expect(taskDeliveriesArgs('')).toBeNull();
+    expect(taskDeliveriesArgs('   ')).toBeNull();
+  });
+
+  test('ack delivered 只带 --status delivered，不带 retryable/code/error', () => {
+    expect(ack()).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'delivered', '--output', 'json',
+    ]);
+    expect(ack({ retryable: false })).toBeNull();
+    expect(ack({ code: 'NOT_FOUND' })).toBeNull();
+    expect(ack({ error: 'x' })).toBeNull();
+  });
+
+  test('ack failed 必带 retryable 的显式布尔值', () => {
+    expect(ack({ status: 'failed', code: 'NOT_FOUND' })).toBeNull();
+    expect(ack({ status: 'failed', retryable: false, code: 'NOT_FOUND' })).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'failed', '--retryable=false', '--code', 'NOT_FOUND', '--output', 'json',
+    ]);
+  });
+
+  test('failed + retryable=false 必须带合法非空 code', () => {
+    expect(ack({ status: 'failed', retryable: false })).toBeNull();
+    expect(ack({ status: 'failed', retryable: false, code: '  ' })).toBeNull();
+    expect(ack({ status: 'failed', retryable: false, code: 'bad-code' })).toBeNull();
+    expect(ack({ status: 'failed', retryable: false, code: 'lower' })).toBeNull();
+    expect(ack({ status: 'failed', retryable: false, code: 'X'.repeat(65) })).toBeNull();
+    for (const code of ['NOT_FOUND', 'NO_MODEL', 'LOCATION_MISSING', 'NOT_OWNED', 'HOST_ERROR']) {
+      expect(ack({ status: 'failed', retryable: false, code })).toEqual([
+        'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+        '--status', 'failed', '--retryable=false', '--code', code, '--output', 'json',
+      ]);
+    }
+  });
+
+  test('failed + retryable=true：code 可空但必须带 error；有 code 时可不带 error', () => {
+    expect(ack({ status: 'failed', retryable: true })).toBeNull();
+    expect(ack({ status: 'failed', retryable: true, code: '', error: '  ' })).toBeNull();
+    expect(ack({ status: 'failed', retryable: true, error: 'host down' })).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'failed', '--retryable=true', '--error', 'host down', '--output', 'json',
+    ]);
+    expect(ack({ status: 'failed', retryable: true, code: 'NOT_OWNED' })).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'failed', '--retryable=true', '--code', 'NOT_OWNED', '--output', 'json',
+    ]);
+    expect(ack({ status: 'failed', retryable: true, code: 'NOT_OWNED', error: 'not owned' })).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'failed', '--retryable=true', '--code', 'NOT_OWNED', '--error', 'not owned', '--output', 'json',
+    ]);
+  });
+
+  test('ack 必带 messageId、workspaceId、leaseToken', () => {
+    expect(ack({ messageId: ' ' })).toBeNull();
+    expect(ack({ workspaceId: '' })).toBeNull();
+    expect(ack({ leaseToken: ' ' })).toBeNull();
+  });
+
+  test('旧 CLI、daemon 未就绪、超时都是失败码而非抛错', () => {
+    expect(interpretRun(run({ code: 1, stderr: 'Error: unknown command "deliveries" for "xuangene"\n' })))
+      .toEqual({ ok: false, code: 'cli-too-old', message: 'task commands are unavailable' });
+    expect(interpretRun(run({ code: 4, stderr: 'dial tcp: refused\n' })))
+      .toEqual({ ok: false, code: 'daemon-unavailable', message: 'daemon is not ready' });
+    expect(interpretRun(run({ timedOut: true })))
+      .toEqual({ ok: false, code: 'cli-timeout', message: 'task command timed out' });
+  });
+
+  test('golden：冻结四种 argv 形状与参数顺序', () => {
+    expect(taskDeliveriesArgs('ws_2')).toEqual([
+      'task', 'deliveries', '--workspace-id', 'ws_2', '--output', 'json',
+    ]);
+    expect(taskDeliveryAckArgs({
+      messageId: 'msg_1', workspaceId: 'ws_2', leaseToken: 'lease_1', status: 'delivered',
+    })).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'delivered', '--output', 'json',
+    ]);
+    expect(taskDeliveryAckArgs({
+      messageId: 'msg_1', workspaceId: 'ws_2', leaseToken: 'lease_1',
+      status: 'failed', retryable: true, code: 'NOT_OWNED',
+    })).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'failed', '--retryable=true', '--code', 'NOT_OWNED', '--output', 'json',
+    ]);
+    expect(taskDeliveryAckArgs({
+      messageId: 'msg_1', workspaceId: 'ws_2', leaseToken: 'lease_1',
+      status: 'failed', retryable: false, code: 'NOT_FOUND',
+    })).toEqual([
+      'task', 'delivery-ack', 'msg_1', '--workspace-id', 'ws_2', '--lease-token', 'lease_1',
+      '--status', 'failed', '--retryable=false', '--code', 'NOT_FOUND', '--output', 'json',
+    ]);
+  });
+});
+
 describe('statDirectory', () => {
   const answer = (value: { isDirectory: () => boolean; isFile: () => boolean }) => async () => value;
   const refuse = (code: string) => async () => { throw Object.assign(new Error(code), { code }); };
@@ -290,6 +400,66 @@ describe('collectWorkspaceTasks', () => {
   test('没有工作区可用是失败，不是空列表', async () => {
     expect(await collectWorkspaceTasks([], async () => tasks('ws_1')))
       .toEqual({ ok: false, code: 'workspace-list-empty', message: 'no workspace to read tasks from' });
+  });
+});
+
+describe('collectWorkspaceDeliveries', () => {
+  const workspaces = [
+    { id: 'ws_1', name: '崔强的空间', slug: 'deimos' },
+    { id: 'ws_2', name: 'inceribali', slug: 'incri' },
+  ];
+  const raw = (messageId: string, workspaceId: string): JsonRow => ({
+    messageId,
+    workspaceId,
+    leaseToken: `lease_${messageId}`,
+    taskId: 'tsk_1',
+    sessionId: 'ses_1',
+    directory: 'D:\\work',
+    agentId: 'node_1',
+    agentName: '研发工程师',
+    injectText: `text ${messageId}`,
+    createdAt: '2026-12-16T00:00:00Z',
+  });
+  const deliveries = (rows: JsonRow[]) => ({ ok: true as const, payload: { deliveries: rows } });
+
+  test('每个工作区各调一次，按 workspace list 顺序合并', async () => {
+    const calls: string[] = [];
+    const reply = await collectWorkspaceDeliveries(workspaces, async (workspaceId) => {
+      calls.push(workspaceId);
+      return deliveries([raw(workspaceId === 'ws_1' ? 'msg_1' : 'msg_2', workspaceId)]);
+    });
+    expect(calls.sort()).toEqual(['ws_1', 'ws_2']);
+    expect(reply).toEqual({
+      ok: true,
+      payload: { deliveries: [raw('msg_1', 'ws_1'), raw('msg_2', 'ws_2')] },
+    });
+  });
+
+  test('某工作区失败或超时只跳过它，其他工作区的投递照常返回', async () => {
+    const reply = await collectWorkspaceDeliveries(
+      [...workspaces, { id: 'ws_3', name: '第三空间', slug: null }],
+      async (workspaceId) => {
+        if (workspaceId === 'ws_1') return { ok: false as const, code: 'cli-timeout', message: 'task command timed out' };
+        if (workspaceId === 'ws_2') return { ok: false as const, code: 'daemon-unavailable', message: 'daemon is not ready' };
+        return deliveries([raw('msg_3', 'ws_3')]);
+      },
+    );
+    expect(reply).toEqual({ ok: true, payload: { deliveries: [raw('msg_3', 'ws_3')] } });
+  });
+
+  test('成功但无 deliveries 的工作区按空处理', async () => {
+    const reply = await collectWorkspaceDeliveries(workspaces, async (workspaceId) => (
+      workspaceId === 'ws_1' ? deliveries([raw('msg_1', 'ws_1')]) : { ok: true as const, payload: {} }
+    ));
+    expect(reply).toEqual({ ok: true, payload: { deliveries: [raw('msg_1', 'ws_1')] } });
+  });
+
+  test('全部失败返回失败；空工作区列表也失败', async () => {
+    expect(await collectWorkspaceDeliveries(workspaces, async () => (
+      { ok: false as const, code: 'cli-too-old', message: 'task commands are unavailable' }
+    ))).toEqual({ ok: false, code: 'cli-too-old', message: 'task commands are unavailable' });
+    expect(await collectWorkspaceDeliveries([], async () => deliveries([])))
+      .toEqual({ ok: false, code: 'workspace-list-empty', message: 'no workspace to read deliveries from' });
   });
 });
 
