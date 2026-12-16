@@ -223,6 +223,11 @@
       "target": [
         "nsis"
       ],
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ]
+      },
       "verifyUpdateCodeSignature": false,
       "artifactName": "SuperWagie-${version}-win-${arch}.${ext}"
     },
