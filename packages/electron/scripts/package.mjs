@@ -1,8 +1,15 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
+
+const require = createRequire(import.meta.url);
+const {
+  hasWindowsTarget,
+  buildElectronBuilderWindowsSigningArgs,
+} = require('./windows-signing.cjs');
 
 const env = { ...process.env };
 const adhoc = process.argv.includes('--adhoc');
@@ -25,9 +32,18 @@ if (process.platform === 'darwin') {
   }
 }
 
-if (process.platform === 'win32' && !env.CSC_LINK && !env.WINDOWS_CSC_LINK) {
-  env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
-  console.log('[electron] Windows code signing disabled; building unsigned installer.');
+if (hasWindowsTarget(process.platform, builderArgs)) {
+  const windowsSigningHook = fileURLToPath(new URL('./windows-signing.cjs', import.meta.url));
+  const { config: windowsSigning, builderArgs: windowsSigningArgs } = buildElectronBuilderWindowsSigningArgs(env, windowsSigningHook);
+  if (windowsSigning.mode === 'esigner') {
+    builderArgs.push(...windowsSigningArgs);
+    console.log('[electron] Windows code signing enabled (SSL.com eSigner).');
+  } else if (windowsSigning.mode === 'csc') {
+    console.log('[electron] Windows code signing enabled (certificate link).');
+  } else {
+    env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+    console.log('[electron] Windows code signing disabled; building unsigned installer.');
+  }
 }
 
 const bunBinaryCandidates = [
