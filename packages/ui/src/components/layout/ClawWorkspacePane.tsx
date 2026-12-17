@@ -1,6 +1,8 @@
 import React from 'react';
 
+import { useWebviewNavigation } from '@/components/browser/useWebviewNavigation';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
+import { subscribePlatformAccountState } from '@/lib/platformAccount';
 import { cn } from '@/lib/utils';
 
 /**
@@ -11,27 +13,67 @@ import { cn } from '@/lib/utils';
  * the only way to show the app inside this panel slot.
  *
  * The webview shares the built-in browser's persistent partition, so a login
- * established in either place carries over. When the app's secret is present,
- * the local service mints a one-time `login_ticket` URL so the page signs in
- * automatically; otherwise we fall back to the plain URL.
+ * established in either place carries over. The local service mints a fresh
+ * login URL from 犇马's current UniHub session (assertion, legacy ticket, or
+ * UniHub OAuth): we use it on first load, when the webview lands on a signed-out
+ * 虾说 page (e.g. after the in-app logout redirect to `/`), and when 犇马's
+ * platform account changes, so the embedded app is logged back in automatically
+ * instead of showing a signed-out screen inside 犇马.
  */
 const CLAW_GUEST_ID = 'openchamber-builtin-clawmessenger';
 const WEB_URL = 'https://agentsbb.quukk.com';
 const BROWSER_PARTITION = 'persist:openchamber-browser';
+const AUTO_RELOGIN_COOLDOWN_MS = 10_000;
+const MAX_CONSECUTIVE_AUTO_RELOGINS = 2;
 
-type LoginUrlResult = { ok: true; url: string } | { ok: false; code?: string };
+type LoginUrlResult = { ok: true; url: string; sub?: string } | { ok: false; code?: string };
 
-const resolveLoginUrl = async (): Promise<string> => {
+type ResolvedLoginUrl = { url: string; sub: string | null };
+
+const resolveLoginUrl = async (): Promise<ResolvedLoginUrl | null> => {
   try {
     const proxy = await proxyGuestServiceRequest(CLAW_GUEST_ID, { method: 'GET', path: '/login-url' });
     if (proxy.ok) {
       const parsed = JSON.parse(proxy.result.body) as LoginUrlResult;
-      if (parsed?.ok && typeof parsed.url === 'string' && parsed.url) return parsed.url;
+      if (parsed?.ok && typeof parsed.url === 'string' && parsed.url) {
+        return { url: parsed.url, sub: typeof parsed.sub === 'string' ? parsed.sub : null };
+      }
     }
   } catch {
-    // Fall through to the plain URL.
+    // Service unavailable.
   }
-  return WEB_URL;
+  return null;
+};
+
+const normalizedPath = (url: URL): string => url.pathname.replace(/\/+$/, '') || '/';
+
+/** True when the webview is showing the signed-in 虾说 workbench. */
+export const isXiashuoAppUrl = (rawUrl: string, webBase = WEB_URL): boolean => {
+  try {
+    const url = new URL(rawUrl);
+    const base = new URL(webBase);
+    return url.origin === base.origin && normalizedPath(url) === '/app';
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * True when the webview landed on a signed-out 虾说 page: the marketing home
+ * (`/`) after the in-app logout redirect, or a login route. The transient
+ * `/?login_ticket=...` landing used by LoginTicketBootstrap is not signed-out.
+ */
+export const isXiashuoSignedOutUrl = (rawUrl: string, webBase = WEB_URL): boolean => {
+  try {
+    const url = new URL(rawUrl);
+    const base = new URL(webBase);
+    if (url.origin !== base.origin) return false;
+    if (url.searchParams.get('login_ticket')) return false;
+    const path = normalizedPath(url);
+    return path === '/' || path === '/login';
+  } catch {
+    return false;
+  }
 };
 
 type ClawWorkspacePaneProps = {
@@ -44,19 +86,116 @@ type ClawWorkspacePaneProps = {
 export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspacePaneProps) => {
   const [mintedSrc, setMintedSrc] = React.useState<string | null>(null);
   const src = url || mintedSrc;
+  const [webviewElement, setWebviewElement] = React.useState<WebviewElement | null>(null);
   const webviewRef = React.useRef<WebviewElement | null>(null);
+  const activeUrlRef = React.useRef<string>(url || '');
+  const reloginInFlightRef = React.useRef(false);
+  const lastAutoReloginAtRef = React.useRef(0);
+  const consecutiveAutoReloginsRef = React.useRef(0);
+  const syncedUserIdRef = React.useRef<string | null>(null);
+  const initialResolvedRef = React.useRef(false);
+
   const attachWebview = React.useCallback((node: WebviewElement | null) => {
     webviewRef.current = node;
+    setWebviewElement(node);
   }, []);
 
+  const navigateWorkspace = React.useCallback((targetUrl: string) => {
+    activeUrlRef.current = targetUrl;
+    const webview = webviewRef.current;
+    if (!webview) {
+      setMintedSrc(targetUrl);
+      return;
+    }
+    try {
+      webview.loadURL(targetUrl);
+    } catch {
+      setMintedSrc(targetUrl);
+    }
+  }, []);
+
+  const attemptRelogin = React.useCallback(async (reason: 'auto' | 'manual'): Promise<boolean> => {
+    if (reloginInFlightRef.current) return false;
+    const now = Date.now();
+    if (reason === 'auto') {
+      if (consecutiveAutoReloginsRef.current >= MAX_CONSECUTIVE_AUTO_RELOGINS) return false;
+      if (now - lastAutoReloginAtRef.current < AUTO_RELOGIN_COOLDOWN_MS) return false;
+      lastAutoReloginAtRef.current = now;
+      consecutiveAutoReloginsRef.current += 1;
+    } else {
+      consecutiveAutoReloginsRef.current = 0;
+    }
+    reloginInFlightRef.current = true;
+    try {
+      const resolved = await resolveLoginUrl();
+      if (!resolved) return false;
+      if (resolved.sub) syncedUserIdRef.current = resolved.sub;
+      navigateWorkspace(resolved.url);
+      return true;
+    } finally {
+      reloginInFlightRef.current = false;
+    }
+  }, [navigateWorkspace]);
+
+  const handleNavigationUrlChange = React.useCallback((nextUrl: string) => {
+    if (!nextUrl) return;
+    activeUrlRef.current = nextUrl;
+    if (!initialResolvedRef.current) return;
+    if (isXiashuoAppUrl(nextUrl)) {
+      consecutiveAutoReloginsRef.current = 0;
+      return;
+    }
+    if (isXiashuoSignedOutUrl(nextUrl)) {
+      // The 虾说 SPA redirects to `/` after an in-app logout. Mint a fresh
+      // login URL for the 犇马 user and navigate back into the workbench.
+      void attemptRelogin('auto');
+    }
+  }, [attemptRelogin]);
+
+  useWebviewNavigation(webviewElement, {
+    initialUrl: src ?? '',
+    onUrlChange: handleNavigationUrlChange,
+  });
+
+  // Initial URL: mint a login URL from the local service (assertion / ticket / OAuth).
   React.useEffect(() => {
-    if (url) return;
+    if (url) {
+      initialResolvedRef.current = true;
+      activeUrlRef.current = url;
+      return;
+    }
     let cancelled = false;
-    void resolveLoginUrl().then((next) => {
-      if (!cancelled) setMintedSrc(next);
+    void resolveLoginUrl().then((resolved) => {
+      if (cancelled) return;
+      initialResolvedRef.current = true;
+      if (!resolved) {
+        activeUrlRef.current = WEB_URL;
+        setMintedSrc(WEB_URL);
+        return;
+      }
+      if (resolved.sub) syncedUserIdRef.current = resolved.sub;
+      activeUrlRef.current = resolved.url;
+      setMintedSrc(resolved.url);
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [url]);
+
+  // Keep the embedded 虾说 app signed into 犇马's current UniHub account when
+  // that account signs in, signs out, or switches.
+  React.useEffect(() => subscribePlatformAccountState((state) => {
+    if (state.status !== 'signed-in') {
+      syncedUserIdRef.current = null;
+      consecutiveAutoReloginsRef.current = 0;
+      return;
+    }
+    if (syncedUserIdRef.current === state.user.id) return;
+    syncedUserIdRef.current = state.user.id;
+    if (!initialResolvedRef.current) return;
+    consecutiveAutoReloginsRef.current = 0;
+    void attemptRelogin('manual');
+  }), [attemptRelogin]);
 
   return (
     <div className={cn('relative h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
@@ -72,3 +211,4 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     </div>
   );
 };
+
