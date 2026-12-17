@@ -2,7 +2,6 @@ import React from 'react';
 
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { cn } from '@/lib/utils';
-import { useUIStore } from '@/stores/useUIStore';
 
 /**
  * The ClawMessenger workbench panel renders the real agentsbb web app in a
@@ -45,7 +44,6 @@ type ClawWorkspacePaneProps = {
 export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspacePaneProps) => {
   const [mintedSrc, setMintedSrc] = React.useState<string | null>(null);
   const src = url || mintedSrc;
-  const closeClawWorkspace = useUIStore((state) => state.closeClawWorkspace);
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const attachWebview = React.useCallback((node: WebviewElement | null) => {
     webviewRef.current = node;
@@ -70,16 +68,6 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
           allowpopups
           style={{ width: '100%', height: '100%', border: 'none' }}
         />
-      ) : null}
-      {url ? (
-        <button
-          type="button"
-          title="Back to ClawMessenger launcher"
-          onClick={closeClawWorkspace}
-          className="absolute end-2 top-2 z-10 rounded-md border border-border bg-background/90 px-2 py-1 text-xs text-foreground shadow-sm hover:bg-muted"
-        >
-          ← 虾说启动卡
-        </button>
       ) : null}
     </div>
   );
