@@ -1562,6 +1562,16 @@ const openFileTab = (state: UIStore, directory: string, filePath: string, previe
   }
 };
 
+const DEFAULT_CONTEXT_RAIL_HIDDEN_SURFACES = [
+  'git',
+  'pr',
+  'diff',
+  'browser',
+  'plugin:openchamber-builtin-xuangene',
+  'plugin:openchamber-builtin-clawmessenger',
+  'plugin:openchamber-builtin-agentwiki',
+] as const;
+
 export const useUIStore = create<UIStore>()(
   devtools(
     persist(
@@ -1575,7 +1585,7 @@ export const useUIStore = create<UIStore>()(
         sidebarWidth: LEFT_SIDEBAR_DEFAULT_WIDTH,
         contextPanelByDirectory: {},
         contextRailOrder: [],
-        contextRailHiddenSurfaces: ['git', 'diff'],
+        contextRailHiddenSurfaces: [...DEFAULT_CONTEXT_RAIL_HIDDEN_SURFACES],
         mobileWorkspaceTabOrder: [],
         mobileWorkspaceHiddenTabs: [],
         mobileWorkStatusHiddenSections: ['subagents'],
@@ -3606,7 +3616,7 @@ export const useUIStore = create<UIStore>()(
       {
         name: 'ui-store',
         storage: createDeferredSafeJSONStorage(),
-        version: 28,
+        version: 29,
         merge: (persistedState, currentState) => {
           const merged = Object.assign({}, currentState, persistedState);
           const helpPanel = merged.contextPanelByDirectory?.[PRODUCT_HELP_PANEL_KEY];
@@ -3884,9 +3894,15 @@ export const useUIStore = create<UIStore>()(
             state.autoSaveEnabled = true;
           }
 
-          state.contextRailHiddenSurfaces = Array.isArray(state.contextRailHiddenSurfaces)
-            ? (state.contextRailHiddenSurfaces as unknown[]).filter((id): id is string => typeof id === 'string' && id.trim() !== '')
-            : ['git', 'diff'];
+          const sanitizedHiddenSurfaces = Array.isArray(state.contextRailHiddenSurfaces)
+            ? state.contextRailHiddenSurfaces.filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+            : [...DEFAULT_CONTEXT_RAIL_HIDDEN_SURFACES];
+          // v28 -> v29: hide Git, Tracker, Changes, Browser, Xuangene,
+          // ClawMessenger, and AgentWiki on the rail by default while keeping
+          // any other surfaces the user already hid. Later toggles persist at v29.
+          state.contextRailHiddenSurfaces = version < 29
+            ? [...new Set([...DEFAULT_CONTEXT_RAIL_HIDDEN_SURFACES, ...sanitizedHiddenSurfaces])]
+            : sanitizedHiddenSurfaces;
           state.contextRailOrder = Array.isArray(state.contextRailOrder)
             ? (state.contextRailOrder as unknown[]).filter((id): id is string => typeof id === 'string' && id.trim() !== '')
             : [];

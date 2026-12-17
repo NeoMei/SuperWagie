@@ -7,6 +7,11 @@ on:
         description: Git ref to build
         required: true
         default: v2.7.1
+      require_signing:
+        description: Fail if Windows Authenticode signing credentials are not configured
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -353,18 +358,82 @@ jobs:
           ELECTRON_BUILDER_ARCH: ${{ matrix.arch }}
         run: node ./scripts/rebuild-native.mjs
 
+      - name: Cache SSL.com CodeSignTool
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/superwagie-codesigntool
+          key: superwagie-codesigntool-v1.3.2-f14b1e1e
+
+      - name: Prepare SSL.com CodeSignTool
+        id: windows_signing
+        shell: pwsh
+        env:
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+          ESIGNER_PUBLISHER_NAME: ${{ vars.ESIGNER_PUBLISHER_NAME }}
+          SUPERWAGIE_WINDOWS_REQUIRE_SIGNING: ${{ inputs.require_signing == true && '1' || vars.SUPERWAGIE_WINDOWS_REQUIRE_SIGNING }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $require = @('1', 'true', 'yes') -contains ($env:SUPERWAGIE_WINDOWS_REQUIRE_SIGNING ?? '').Trim().ToLowerInvariant()
+          $hasAny = @(
+            $env:ESIGNER_USERNAME,
+            $env:ESIGNER_PASSWORD,
+            $env:ESIGNER_CREDENTIAL_ID,
+            $env:ESIGNER_TOTP_SECRET,
+            $env:ESIGNER_PUBLISHER_NAME
+          ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+          if (-not $require -and $hasAny.Count -eq 0) {
+            'enabled=false' | Add-Content $env:GITHUB_OUTPUT
+            Write-Host 'Windows Authenticode signing is not configured; skipping CodeSignTool setup.'
+            exit 0
+          }
+          $toolRoot = Join-Path $env:RUNNER_TEMP 'superwagie-codesigntool'
+          $archive = Join-Path $toolRoot 'CodeSignTool-v1.3.2.zip'
+          $extractDir = Join-Path $toolRoot 'v1.3.2'
+          New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+          if (!(Test-Path $archive)) {
+            Invoke-WebRequest 'https://github.com/SSLcom/CodeSignTool/releases/download/v1.3.2/CodeSignTool-v1.3.2.zip' -OutFile $archive
+          }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'f14b1e1ef14bfa1fd00279c363aab0debbf5dcfba0e4bcdce5d22bb771de0e3a') {
+            throw 'The pinned SSL.com CodeSignTool checksum does not match'
+          }
+          if (!(Test-Path (Join-Path $extractDir 'jar/code_sign_tool-1.3.2.jar'))) {
+            & 7z x $archive "-o$extractDir" -y | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'SSL.com CodeSignTool extraction failed' }
+          }
+          "CODE_SIGN_TOOL_PATH=$extractDir" | Add-Content $env:GITHUB_ENV
+          'enabled=true' | Add-Content $env:GITHUB_OUTPUT
+
       - name: Build Windows app
         working-directory: packages/electron
         shell: bash
         env:
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
           OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL: ${{ vars.OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL }}
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+          ESIGNER_PUBLISHER_NAME: ${{ vars.ESIGNER_PUBLISHER_NAME }}
+          SUPERWAGIE_WINDOWS_REQUIRE_SIGNING: ${{ inputs.require_signing == true && '1' || vars.SUPERWAGIE_WINDOWS_REQUIRE_SIGNING }}
         run: |
           bun run prepare:presentation
           bun run prepare:computer-use -- --target=win32-${{ matrix.arch }}
           node ./scripts/package.mjs --win --${{ matrix.arch }} --publish=never
           bun run verify:opencode-cli:packaged
           node ./scripts/windows-update-feeds.mjs ./dist
+
+      - name: Verify Windows Authenticode signatures
+        if: steps.windows_signing.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          ESIGNER_PUBLISHER_NAME: ${{ vars.ESIGNER_PUBLISHER_NAME }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & packages/electron/scripts/verify-windows-signature.ps1 -DistDir packages/electron/dist -PackageJsonPath packages/electron/package.json
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Authenticode signature verification failed' }
 
       - name: Verify packaged resources against staged files
         id: packaged_resources

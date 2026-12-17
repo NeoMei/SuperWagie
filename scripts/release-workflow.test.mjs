@@ -430,3 +430,32 @@ test('Intel local copies require a successful frozen build and a matching draft 
   assert.match(command, /assert\.deepEqual\(stableIdentity\(\), stableBefore/);
   assert.doesNotMatch(command, /release.*(?:create|edit|delete)|latest\.json|latest-x64\.yml/);
 });
+
+test('Windows release and build workflows wire SSL.com eSigner before update feeds and verify Authenticode signatures', () => {
+  for (const [file, job] of [
+    ['windows-build.yml', 'build-windows'],
+    ['release.yml', 'build-desktop-electron-windows'],
+  ]) {
+    const config = yaml.parse(fs.readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8'));
+    const steps = config.jobs[job].steps;
+    const prepareIndex = steps.findIndex((step) => step.name === 'Prepare SSL.com CodeSignTool');
+    const buildIndex = steps.findIndex((step) => step.name === 'Build Windows app');
+    const verifyIndex = steps.findIndex((step) => step.name === 'Verify Windows Authenticode signatures');
+
+    assert.ok(prepareIndex > 0 && buildIndex > prepareIndex && verifyIndex > buildIndex, file);
+    assert.equal(steps[prepareIndex].id, 'windows_signing', file);
+    assert.match(steps[prepareIndex].run, /f14b1e1ef14bfa1fd00279c363aab0debbf5dcfba0e4bcdce5d22bb771de0e3a/, file);
+
+    for (const secretName of ['ESIGNER_USERNAME', 'ESIGNER_PASSWORD', 'ESIGNER_CREDENTIAL_ID', 'ESIGNER_TOTP_SECRET']) {
+      assert.equal(steps[buildIndex].env[secretName], `\${{ secrets.${secretName} }}`, `${file} missing ${secretName}`);
+    }
+    assert.equal(steps[buildIndex].env.ESIGNER_PUBLISHER_NAME, '${{ vars.ESIGNER_PUBLISHER_NAME }}', file);
+    assert.ok(
+      steps[buildIndex].run.indexOf('node ./scripts/package.mjs') <
+        steps[buildIndex].run.indexOf('node ./scripts/windows-update-feeds.mjs'),
+      `${file} must sign during package.mjs before hashing update feeds`,
+    );
+    assert.equal(steps[verifyIndex].if, "steps.windows_signing.outputs.enabled == 'true'", file);
+    assert.match(steps[verifyIndex].run, /verify-windows-signature\.ps1/, file);
+  }
+});

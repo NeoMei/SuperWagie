@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/electron",
-  "version": "2.7.192",
+  "version": "2.7.193",
   "private": true,
   "description": "Desktop client for SuperWagie",
   "author": "QUUKK",
@@ -223,6 +223,11 @@
       "target": [
         "nsis"
       ],
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ]
+      },
       "verifyUpdateCodeSignature": false,
       "artifactName": "SuperWagie-${version}-win-${arch}.${ext}"
     },

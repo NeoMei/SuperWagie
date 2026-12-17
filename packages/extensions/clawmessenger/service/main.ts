@@ -452,7 +452,11 @@ const loginUrl = async (): Promise<Json> => {
     if (assertSecret) {
       return { ok: false, code: 'no-platform-user', detail: 'openchamber platform session unavailable' };
     }
-    return { ok: false, code: 'no-app-secret' };
+    // No shared secret provisioned: both 犇马 and 虾说 authenticate against
+    // UniHub, so send the user through 虾说's UniHub OAuth entry. The panel's
+    // persistent webview partition keeps the resulting session, so this is a
+    // one-time interactive login; later opens land directly on the workspace.
+    return { ok: true, url: `${WEB_BASE}/api/auth/unihub/start`, mode: 'unihub-oauth' };
   }
   try {
     const res = await fetch(`${WEB_BASE}/api/claw/app/web-login-ticket`, {
