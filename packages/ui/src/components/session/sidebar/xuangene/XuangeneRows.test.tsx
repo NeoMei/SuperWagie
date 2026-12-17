@@ -63,6 +63,11 @@ mock.module('@/components/session/SessionActivityDuration', () => ({
   },
 }));
 
+let currentSessionId: string | null = null;
+mock.module('@/sync/session-ui-store', () => ({
+  useSessionUIStore: <T,>(selector: (state: { currentSessionId: string | null }) => T): T => selector({ currentSessionId }),
+}));
+
 const { I18nProvider } = await import('@/lib/i18n');
 const { useI18nStore } = await import('@/lib/i18n/store');
 const { XuangeneFolderRow, XuangeneHeaderRow, XuangeneTaskRow } = await import('./XuangeneRows');
@@ -154,6 +159,7 @@ describe('XuangeneRows', () => {
     durationRunning.length = 0;
     turnActivity = null;
     turnStartedAt = undefined;
+    currentSessionId = null;
     clipboardOk = true;
     host = document.createElement('div');
     document.body.append(host);
@@ -440,6 +446,56 @@ describe('XuangeneRows', () => {
     if (!del) throw new Error('expected the delete entry');
     await act(async () => { del.click(); });
     expect(calls).toEqual(['delete']);
+  });
+
+  test('a task row is selected from currentSessionId with the normal row selection style', async () => {
+    currentSessionId = 'ses_1';
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    const button = host.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    expect(button.getAttribute('aria-current')).toBe('page');
+    expect(button.className).toContain('bg-interactive-selection/70');
+    expect(button.className).toContain('text-interactive-selection-foreground');
+    expect(button.className).not.toContain('hover:bg-interactive-hover/60');
+    expect(button.firstElementChild?.className ?? '').toContain('text-interactive-selection-foreground');
+
+    currentSessionId = 'ses_other';
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    const other = host.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    expect(other.getAttribute('aria-current')).toBe(null);
+    expect(other.className).not.toContain('bg-interactive-selection/70');
+    expect(other.className).toContain('hover:bg-interactive-hover/60');
+  });
+
+  test('clicking a task row opens it while selection keeps coming from currentSessionId', async () => {
+    const opened: string[] = [];
+    currentSessionId = null;
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => opened.push('open')} onOpenPanel={() => {}} />);
+    const button = host.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    await act(async () => { button.click(); });
+    expect(opened).toEqual(['open']);
+    expect(host.querySelector<HTMLElement>('[title="修一下登录页"]')!.getAttribute('aria-current')).toBe(null);
+
+    currentSessionId = 'ses_1';
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => opened.push('open')} onOpenPanel={() => {}} />);
+    expect(host.querySelector<HTMLElement>('[title="修一下登录页"]')!.getAttribute('aria-current')).toBe('page');
+  });
+
+  test('a selected revealed row keeps the warning highlight', async () => {
+    currentSessionId = 'ses_1';
+    await render(<XuangeneTaskRow task={task()} clickable highlighted onOpen={() => {}} onOpenPanel={() => {}} />);
+    const wrapper = host.querySelector<HTMLElement>('[data-xuangene-highlight="true"]')!;
+    expect(wrapper.className).toContain('var(--status-warning)');
+    const button = wrapper.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    expect(button.getAttribute('aria-current')).toBe('page');
+    expect(button.className).toContain('bg-interactive-selection/70');
+  });
+
+  test('a row without a session is never selected even when no session is open', async () => {
+    currentSessionId = null;
+    await render(<XuangeneTaskRow task={task({ sessionId: null })} clickable={false} onOpen={() => {}} onOpenPanel={() => {}} />);
+    const row = host.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    expect(row.getAttribute('aria-current')).toBe(null);
+    expect(row.className).not.toContain('bg-interactive-selection/70');
   });
 
   test('a left click still opens the session, and a finished row ignores it', async () => {

@@ -13,6 +13,7 @@ import { openExternalUrl } from '@/lib/url';
 import { cn, getRevealLabelKey } from '@/lib/utils';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
 import { useSessionActivityStartedAt } from '@/sync/session-activity-timing';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { sessionTreeTextInset } from '../sessions/sessionTreeGeometry';
 import {
   XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
@@ -200,6 +201,7 @@ export const XuangeneTaskRow: React.FC<{
   highlighted?: boolean;
 }> = ({ task, clickable, onOpen, onOpenFolder, onDelete, onOpenPanel, workspaceLabel, highlighted }) => {
   const { t } = useI18n();
+  const selected = useSessionUIStore((state) => task.sessionId !== null && state.currentSessionId === task.sessionId);
   const menuEntries = xuangeneTaskMenuEntries(task);
   const deleteEntry = menuEntries.find((entry) => entry.id === 'delete');
   // A finished task reports its own end time unless its session started a new
@@ -216,13 +218,15 @@ export const XuangeneTaskRow: React.FC<{
     return <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{t('sessions.sidebar.xuangene.claiming')}</span>;
   };
   const content = <>
-    <span className={cn('min-w-0 truncate text-[13px]', clickable ? 'text-foreground' : 'text-muted-foreground')}>{task.title}</span>
+    <span className={cn('min-w-0 truncate text-[13px]', selected ? 'text-interactive-selection-foreground' : clickable ? 'text-foreground' : 'text-muted-foreground')}>{task.title}</span>
     {workspaceLabel ? <span className="max-w-24 shrink-0 truncate text-[10px] text-muted-foreground">{workspaceLabel}</span> : null}
     {renderTail()}
   </>;
   const className = cn(
     'flex w-full min-w-0 items-center gap-1.5 rounded-md py-1 pe-2.5 text-start',
-    clickable && 'hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+    clickable && !selected && 'hover:bg-interactive-hover/60',
+    clickable && 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+    selected && 'bg-interactive-selection/70 text-interactive-selection-foreground',
   );
   const copy = (value: string, doneKey: Parameters<typeof t>[0], failedKey: Parameters<typeof t>[0]) => {
     void copyTextToClipboard(value).then((result) => {
@@ -237,8 +241,8 @@ export const XuangeneTaskRow: React.FC<{
   };
   const sessionId = task.sessionId;
   const trigger = clickable
-    ? <button type="button" onClick={onOpen} className={className} title={task.title} style={{ paddingInlineStart: sessionTreeTextInset(0) }} />
-    : <div className={className} title={task.title} style={{ paddingInlineStart: sessionTreeTextInset(0) }} />;
+    ? <button type="button" onClick={onOpen} aria-current={selected ? 'page' : undefined} className={className} title={task.title} style={{ paddingInlineStart: sessionTreeTextInset(0) }} />
+    : <div aria-current={selected ? 'page' : undefined} className={className} title={task.title} style={{ paddingInlineStart: sessionTreeTextInset(0) }} />;
   return <div
     className={cn(
       'group/xg relative min-w-0 rounded-md',
