@@ -50,6 +50,10 @@ let turnActivity: 'running' | 'workflow' | 'subagent' | 'shell' | null = null;
 mock.module('@/sync/global-session-status', () => ({
   useSessionTurnActivity: () => turnActivity,
 }));
+let turnStartedAt: number | undefined;
+mock.module('@/sync/session-activity-timing', () => ({
+  useSessionActivityStartedAt: () => turnStartedAt,
+}));
 
 const durationRunning: boolean[] = [];
 mock.module('@/components/session/SessionActivityDuration', () => ({
@@ -149,6 +153,7 @@ describe('XuangeneRows', () => {
     toasts.length = 0;
     durationRunning.length = 0;
     turnActivity = null;
+    turnStartedAt = undefined;
     clipboardOk = true;
     host = document.createElement('div');
     document.body.append(host);
@@ -291,9 +296,11 @@ describe('XuangeneRows', () => {
     expect(host.textContent).toContain('Picking up');
   });
 
-  test('a finished row shows its time and never the live counter, even while the session still runs', async () => {
+  test('a finished row wrapping up its turn still shows its time and never the live counter', async () => {
     const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const completedAt = Date.parse(minuteAgo);
     turnActivity = 'running';
+    turnStartedAt = completedAt - 30_000;
     await render(<XuangeneTaskRow
       task={task({ bucket: 'completed', time: minuteAgo })}
       clickable={false}
@@ -303,6 +310,18 @@ describe('XuangeneRows', () => {
     expect(host.textContent).toContain('1m ago');
     expect(host.querySelector('[data-testid="session-duration"]')).toBe(null);
 
+    // A start within the clock tolerance is still treated as the wrap-up.
+    turnStartedAt = completedAt + 4_000;
+    await render(<XuangeneTaskRow
+      task={task({ bucket: 'completed', time: minuteAgo })}
+      clickable={false}
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    expect(host.textContent).toContain('1m ago');
+    expect(host.querySelector('[data-testid="session-duration"]')).toBe(null);
+
+    turnStartedAt = completedAt - 30_000;
     await render(<XuangeneTaskRow
       task={task({ bucket: 'completed', time: minuteAgo, status: 'stopped' })}
       clickable={false}
@@ -310,6 +329,39 @@ describe('XuangeneRows', () => {
       onOpenPanel={() => {}}
     />);
     expect(host.textContent).toContain('Stopped · 1m ago');
+  });
+
+  test('a finished row whose session got a new turn after completion shows the live counter', async () => {
+    const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const completedAt = Date.parse(minuteAgo);
+    turnActivity = 'running';
+    turnStartedAt = completedAt + 15_000;
+    await render(<XuangeneTaskRow
+      task={task({ bucket: 'completed', time: minuteAgo })}
+      clickable={false}
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    expect(host.textContent).not.toContain('1m ago');
+    expect(host.querySelector('[data-session-activity-indicator]')?.getAttribute('data-session-activity-indicator')).toBe('running');
+    expect(host.querySelector('[data-testid="session-duration"]')).not.toBe(null);
+    expect(durationRunning).toEqual([true]);
+    // The completion time stays available on hover.
+    expect(host.querySelector('[title="1m ago"]')).not.toBe(null);
+  });
+
+  test('a finished row whose session is idle only shows its time, even with a later start', async () => {
+    const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+    turnStartedAt = Date.parse(minuteAgo) + 15_000;
+    await render(<XuangeneTaskRow
+      task={task({ bucket: 'completed', time: minuteAgo })}
+      clickable={false}
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    expect(host.textContent).toContain('1m ago');
+    expect(host.querySelector('[data-session-activity-indicator]')).toBe(null);
+    expect(host.querySelector('[data-testid="session-duration"]')).toBe(null);
   });
 
   test('a clickable task row offers open, both copies and the workbench', async () => {

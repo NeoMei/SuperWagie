@@ -12,6 +12,7 @@ import { useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { cn, getRevealLabelKey } from '@/lib/utils';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
+import { useSessionActivityStartedAt } from '@/sync/session-activity-timing';
 import { sessionTreeTextInset } from '../sessions/sessionTreeGeometry';
 import {
   XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
@@ -150,13 +151,39 @@ export const XuangeneFolderRow: React.FC<{
  * background command is still in its turn, and the counter must not settle.
  * Idle sessions render nothing: no counter and no state of their own.
  */
-const XuangeneTaskActivity: React.FC<{ sessionId: string }> = ({ sessionId }) => {
+const XuangeneTaskActivity: React.FC<{ sessionId: string; title?: string }> = ({ sessionId, title }) => {
   const activity = useSessionTurnActivity(sessionId);
   if (activity === null) return null;
-  return <span className="ms-auto flex shrink-0 items-center gap-1 text-[11px] text-[var(--status-info)]">
+  return <span title={title} className="ms-auto flex shrink-0 items-center gap-1 text-[11px] text-[var(--status-info)]">
     <SessionActivityIndicator state={activity} />
     <SessionActivityDuration sessionId={sessionId} running className="typography-micro" />
   </span>;
+};
+
+// Clocks between the platform's completion stamp and this device's turn start
+// can differ; a turn must begin clearly after completion to count as new work.
+const COMPLETED_TURN_START_SLACK_MS = 5_000;
+
+/**
+ * A finished row normally shows its end time, even while the session wraps up
+ * the turn that finished it. A turn that began after the task completed is a
+ * new turn (a delivered collaboration message); that one gets the live counter,
+ * with the end time kept in the hover title.
+ */
+const XuangeneCompletedTaskTail: React.FC<{
+  sessionId: string | null;
+  completedAt: number;
+  meta: string;
+}> = ({ sessionId, completedAt, meta }) => {
+  const activity = useSessionTurnActivity(sessionId ?? '');
+  const startedAt = useSessionActivityStartedAt(sessionId ?? '');
+  const newTurn = sessionId !== null
+    && activity !== null
+    && Number.isFinite(completedAt)
+    && startedAt !== undefined
+    && startedAt > completedAt + COMPLETED_TURN_START_SLACK_MS;
+  if (newTurn) return <XuangeneTaskActivity sessionId={sessionId} title={meta || undefined} />;
+  return meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null;
 };
 
 /** A task row is navigation, a menu, or both; no destructive action lives here. */
@@ -175,12 +202,15 @@ export const XuangeneTaskRow: React.FC<{
   const { t } = useI18n();
   const menuEntries = xuangeneTaskMenuEntries(task);
   const deleteEntry = menuEntries.find((entry) => entry.id === 'delete');
-  // A finished task reports its own end time, even while its session is still
-  // wrapping up; only unfinished work gets the live counter.
+  // A finished task reports its own end time unless its session started a new
+  // turn after completing (e.g. a delivered collaboration message).
   const renderTail = (): React.ReactNode => {
     if (task.bucket === 'completed') {
-      const meta = xuangeneTaskMeta(task, t);
-      return meta ? <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{meta}</span> : null;
+      return <XuangeneCompletedTaskTail
+        sessionId={task.sessionId}
+        completedAt={task.time ? Date.parse(task.time) : Number.NaN}
+        meta={xuangeneTaskMeta(task, t)}
+      />;
     }
     if (task.sessionId !== null) return <XuangeneTaskActivity sessionId={task.sessionId} />;
     return <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{t('sessions.sidebar.xuangene.claiming')}</span>;
