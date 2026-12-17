@@ -4,7 +4,7 @@ import type { Session } from "@/lib/opencode/model"
 import { ChildStoreManager } from "../child-store"
 import { createEventRoutingIndex, handleEvent } from "../sync-context"
 import { getRuntimeKey } from "@/lib/runtime-switch"
-import { replaceGlobalSessionStatusById, useGlobalSessionStatusStore } from "../global-session-status"
+import { getSessionTurnActivity, replaceGlobalSessionStatusById, useGlobalSessionStatusStore } from "../global-session-status"
 import { useNotificationStore } from "../notification-store"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 
@@ -81,6 +81,7 @@ describe("events for directories without a store", () => {
 
     expect(open.getState().session_status.ses_far).toBeUndefined()
     expect(useGlobalSessionStatusStore.getState().statusById.get("ses_far")).toEqual({ status: { type: "busy" }, directory: "/far" })
+    expect(getSessionTurnActivity("ses_far")).toBe("running")
   })
 
   test("a directory-less event for an unknown session still uses the single-store fallback", () => {

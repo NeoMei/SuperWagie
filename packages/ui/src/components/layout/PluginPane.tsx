@@ -113,6 +113,7 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { CREATION_GUEST_ID, creationIntentFromWorkUrl, isCreationIntent } from '@/lib/creation';
 import { readGuestWorkspace, observeGuestWorkspace, openGuestSession } from '@/lib/guests/workspace';
 import { observeGuestShells, readGuestShellOutput } from '@/lib/guests/shells';
+import { observeGuestSessionActivities } from '@/lib/guests/session-activities';
 import { guestStorageOperation } from '@/lib/guests/storage';
 import { getGuestPopoverController, guestPopoverOwnerBlocked, positionGuestPopover, type GuestPopoverActivation, type GuestPopoverPosition } from '@/lib/guests/popovers';
 import { createGuestStatusControls, type GuestStatusControlBinding } from '@/lib/guests/status-controls';
@@ -287,7 +288,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   // A frame in a docked panel paints the panel's colour, not the chat's.
   const pageColors = usePageColors();
   const ready = React.useMemo<HostReadyContext>(() => {
-    const features: NonNullable<HostReadyContext['features']> = { serviceBytes: true };
+    const features: NonNullable<HostReadyContext['features']> = { serviceBytes: true, sessionActivities: true };
     if (!headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime() && guest?.source === 'bundled'
       && (guest.id === 'openchamber-builtin-creation' || guest.id === 'openchamber-builtin-workbench')
       && (surface === 'panel' || surface === 'page')) features.resultCards = true;
@@ -728,6 +729,17 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           }));
         },
         shellsUnsubscribe: (id) => { subscriptions.get(id)?.(); subscriptions.delete(id); },
+        sessionActivitiesSubscribe: ({ subscriptionId, sessionIds }) => {
+          requireSessions();
+          subscriptions.get(subscriptionId)?.();
+          subscriptions.delete(subscriptionId);
+          if (subscriptions.size >= 32) throw new HostRequestError('HOST_REJECTED', 'At most 32 workspace subscriptions per frame.');
+          subscriptions.set(subscriptionId, observeGuestSessionActivities(sessionIds, (snapshot) => {
+            if (ownsFrame() && guestMay(guestRef.current, 'sessions')) postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION,
+              type: 'session-activities', payload: { subscriptionId, snapshot } });
+          }));
+        },
+        sessionActivitiesUnsubscribe: (id) => { subscriptions.get(id)?.(); subscriptions.delete(id); },
         shellOutput: async ({ shellId, cursor, tailBytes }) => {
           requireShells();
           return readGuestShellOutput(shellId, cursor, tailBytes);

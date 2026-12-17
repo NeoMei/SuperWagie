@@ -209,6 +209,8 @@ const messages = {
 
   'tasks.todo': { 'zh-CN': '待办', en: 'Todo' },
   'tasks.running': { 'zh-CN': '运行中', en: 'Running' },
+  'tasks.completedTag': { 'zh-CN': '已完成', en: 'Completed' },
+  'tasks.sessionWorking': { 'zh-CN': '会话处理中', en: 'Session working' },
   'tasks.fromNode': { 'zh-CN': '来自节点 {node}', en: 'From node {node}' },
   'tasks.lastReply': { 'zh-CN': '最后回传 {ago}', en: 'Last reply {ago}' },
   'tasks.handoffFailed': { 'zh-CN': '上次接手失败：{reason}', en: 'Previous handoff failed: {reason}' },

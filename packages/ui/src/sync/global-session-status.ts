@@ -153,11 +153,28 @@ export const resolveSessionTurnActivity = (
   return status ?? (waitingOnShell ? 'shell' : null);
 };
 
+const sessionStatusOf = (
+  sessionId: string,
+  activeSessionIds: ReadonlySet<string>,
+): 'running' | 'subagent' | null => {
+  if (activeSessionIds.has(sessionId)) return 'running';
+  return hasActiveSubagent(sessionId, activeSessionIds) ? 'subagent' : null;
+};
+
+/** The one place status/workflow/shell inputs become a turn activity; the hook and guest bridge share it. */
+export const getSessionTurnActivity = (sessionId: string): SessionTurnActivity | null => {
+  const statusState = useGlobalSessionStatusStore.getState();
+  return resolveSessionTurnActivity(
+    sessionStatusOf(sessionId, statusState.activeSessionIds),
+    useWorkflowActivityStore.getState().runningSessionIds.has(sessionId),
+    useBackgroundShellsStore.getState().sessionIds.has(sessionId),
+  );
+};
+
 export const useSessionTurnActivity = (sessionId: string): SessionTurnActivity | null => {
-  const status = useGlobalSessionStatusStore((state): 'running' | 'subagent' | null => {
-    if (state.activeSessionIds.has(sessionId)) return 'running';
-    return hasActiveSubagent(sessionId, state.activeSessionIds) ? 'subagent' : null;
-  });
+  // Return the subscribed values rather than calling getSessionTurnActivity:
+  // the React Compiler caches that call by sessionId and would freeze the row.
+  const status = useGlobalSessionStatusStore((state) => sessionStatusOf(sessionId, state.activeSessionIds));
   const workflowRunning = useWorkflowActivityStore((state) => state.runningSessionIds.has(sessionId));
   const waitingOnShell = useBackgroundShellsStore((state) => state.sessionIds.has(sessionId));
   return resolveSessionTurnActivity(status, workflowRunning, waitingOnShell);

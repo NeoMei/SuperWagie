@@ -90,6 +90,7 @@ import {
   isStartSessionResult,
 } from './contract.ts';
 import { GUEST_SHELL_ID_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX, type GuestRunningShellsSnapshot, type GuestShellOutputResult, type GuestShellStopResult, type GuestShellsScope } from './shells.ts';
+import { GUEST_SESSION_ACTIVITIES_MAX, type GuestSessionActivitiesSnapshot } from './session-activity.ts';
 
 export type HostFrame = {
   addEventListener: Window['addEventListener'];
@@ -117,6 +118,12 @@ export type HostClient = {
   onWorktrees: (projectId: string, listener: (snapshot: GuestWorktreesSnapshot) => void) => Promise<() => void>;
   onSessions: (projectId: string, listener: (snapshot: GuestSessionsSnapshot) => void) => Promise<() => void>;
   onRunningShells: (scope: GuestShellsScope, listener: (snapshot: GuestRunningShellsSnapshot) => void) => Promise<() => void>;
+  /**
+   * Watch which of these sessions have an open turn (and what keeps it open),
+   * regardless of whether its directory was ever opened or its project registered.
+   * A host without `ready.features.sessionActivities` rejects with `UNSUPPORTED`.
+   */
+  onSessionActivities: (sessionIds: readonly string[], listener: (snapshot: GuestSessionActivitiesSnapshot) => void) => Promise<() => void>;
   readShellOutput: (shellId: string, options?: { cursor?: number; tailBytes?: number }) => Promise<GuestShellOutputResult>;
   stopShell: (shellId: string) => Promise<GuestShellStopResult>;
   openSession: (sessionId: string) => Promise<void>;
@@ -394,6 +401,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   const pending = new Map<string, Pending>();
   const workspaceListeners = new Map<string, (snapshot: GuestWorkspaceSnapshot) => void>();
   const shellsListeners = new Map<string, (snapshot: GuestRunningShellsSnapshot) => void>();
+  const activityListeners = new Map<string, (snapshot: GuestSessionActivitiesSnapshot) => void>();
   let disposed = false;
   const ids = { value: 0 };
   let lastReady: HostReadyContext | null = null;
@@ -447,6 +455,12 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
 
     if (message.type === 'shells') {
       const listener = shellsListeners.get(message.payload.subscriptionId);
+      if (listener) emit([listener], message.payload.snapshot);
+      return;
+    }
+
+    if (message.type === 'session-activities') {
+      const listener = activityListeners.get(message.payload.subscriptionId);
       if (listener) emit([listener], message.payload.snapshot);
       return;
     }
@@ -764,6 +778,28 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       post({ ...envelope, type: 'shells-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
     };
   };
+  const subscribeSessionActivities = async (sessionIds: readonly string[], listener: (snapshot: GuestSessionActivitiesSnapshot) => void): Promise<() => void> => {
+    if (lastReady?.features?.sessionActivities !== true) {
+      throw new HostRequestError('UNSUPPORTED', 'This host cannot report session activities.');
+    }
+    if (sessionIds.length === 0 || sessionIds.length > GUEST_SESSION_ACTIVITIES_MAX) {
+      throw new HostRequestError('HOST_REJECTED', `Session ids must contain 1 to ${GUEST_SESSION_ACTIVITIES_MAX} entries.`);
+    }
+    for (const sessionId of sessionIds) requireIdentity(sessionId);
+    const subscriptionId = nextId(ids);
+    activityListeners.set(subscriptionId, listener);
+    try {
+      await request({ ...envelope, type: 'session-activities-subscribe', id: nextId(ids), payload: { subscriptionId, sessionIds: [...sessionIds] } });
+    } catch (error) {
+      activityListeners.delete(subscriptionId);
+      if (!disposed) post({ ...envelope, type: 'session-activities-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
+      throw error;
+    }
+    return () => {
+      if (!activityListeners.delete(subscriptionId) || disposed) return;
+      post({ ...envelope, type: 'session-activities-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
+    };
+  };
   const storage = async (payload: GuestStorageRequest): Promise<GuestStorageResult> => {
     if ('key' in payload && (payload.key.length === 0 || payload.key.length > GUEST_STORAGE_KEY_MAX)) {
       throw new HostRequestError('HOST_REJECTED', 'Storage key must contain 1 to 128 characters.');
@@ -822,6 +858,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     onWorktrees: (projectId, listener) => subscribeWorkspace({ kind: 'worktrees', projectId }, (snapshot) => { if (snapshot.kind === 'worktrees') listener(snapshot); }),
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
     onRunningShells: (scope, listener) => subscribeShells(scope, listener),
+    onSessionActivities: (sessionIds, listener) => subscribeSessionActivities(sessionIds, listener),
     readShellOutput: async (shellId, options) => {
       requireIdentity(shellId, GUEST_SHELL_ID_MAX);
       const cursor = options?.cursor;
@@ -1399,6 +1436,10 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         post({ ...envelope, type: 'shells-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       }
       shellsListeners.clear();
+      for (const subscriptionId of activityListeners.keys()) {
+        post({ ...envelope, type: 'session-activities-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
+      }
+      activityListeners.clear();
       disposed = true;
       resolveHandler = null;
       actionHandler = null;

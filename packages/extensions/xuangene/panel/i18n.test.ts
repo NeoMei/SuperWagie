@@ -101,6 +101,18 @@ describe('setPanelLocale', () => {
     }
   });
 
+  test('已完成会话标签与状态行中英齐全', () => {
+    expect(t('tasks.completedTag')).toBe('已完成');
+    expect(t('tasks.sessionWorking')).toBe('会话处理中');
+    for (const key of ['tasks.completedTag', 'tasks.sessionWorking'] as const) {
+      const zh = t(key);
+      expect(setPanelLocale('en')).toBe(true);
+      expect(t(key)).not.toBe(zh);
+      expect(t(key).length).toBeGreaterThan(0);
+      expect(setPanelLocale('zh-CN')).toBe(true);
+    }
+  });
+
   test('项目与工作空间标签中英齐全，且两种语言不是同一句', () => {
     for (const key of ['tasks.noProject', 'tasks.untitledProject', 'tasks.projectGroup', 'tasks.workspacePrefix', 'tasks.workspaceUntitled'] as const) {
       const zh = t(key, { name: 'N' });

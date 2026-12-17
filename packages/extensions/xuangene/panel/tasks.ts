@@ -429,7 +429,8 @@ export const shortenPath = (path: string, max = 40): string => {
   return `${head}${PATH_ELLIPSIS}${separator}${pathTail(path)}`;
 };
 
-export type RunningKind = 'confirmed' | 'preparing' | 'unconfirmed-session' | 'unconfirmed-none' | 'create-failed' | 'prompt-missing';
+import type { GuestSessionTurnActivity } from '@openchamber/sdk';
+export type RunningKind = 'confirmed' | 'preparing' | 'unconfirmed-session' | 'unconfirmed-none' | 'create-failed' | 'prompt-missing' | 'completed-busy';
 
 export type TaskAction = 'open-session' | 'retry-confirm' | 'return-todo' | 'retry-handoff' | 'retry-directory' | 'take';
 
@@ -512,6 +513,45 @@ export const runningRows = (
     }
   }
   return entries;
+};
+
+/**
+ * Completed tasks whose session is still active: a collaboration message woke
+ * the session up again, so it belongs in 运行中 with only its open-session
+ * button. A session already shown by running/claimed is not repeated.
+ */
+export const completedBusyRows = (
+  view: TaskBuckets,
+  activities: Readonly<Record<string, GuestSessionTurnActivity>>,
+): RunningRow[] => {
+  const shown = new Set<string>();
+  for (const task of [...view.running, ...view.claimed]) {
+    if (task.sessionId) shown.add(task.sessionId);
+  }
+  const entries: RunningRow[] = [];
+  for (const task of newestFirst(view.completed, (item) => item.completedAt)) {
+    const sessionId = task.sessionId;
+    if (!sessionId || shown.has(sessionId) || !Object.hasOwn(activities, sessionId)) continue;
+    shown.add(sessionId);
+    entries.push({ task, kind: 'completed-busy', failure: null, actions: ['open-session'] });
+  }
+  return entries;
+};
+
+/** Session ids to watch: completed rows' sessions, newest completedAt first, capped. */
+export const watchedSessionIds = (view: TaskBuckets, limit: number): string[] => {
+  const shown = new Set<string>();
+  for (const task of [...view.running, ...view.claimed]) {
+    if (task.sessionId) shown.add(task.sessionId);
+  }
+  const ids: string[] = [];
+  for (const task of newestFirst(view.completed, (item) => item.completedAt)) {
+    if (!task.sessionId || shown.has(task.sessionId)) continue;
+    shown.add(task.sessionId);
+    ids.push(task.sessionId);
+    if (ids.length >= limit) break;
+  }
+  return ids;
 };
 
 export type Ago =

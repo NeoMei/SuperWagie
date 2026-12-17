@@ -73,6 +73,8 @@ var GUEST_SHELL_ID_MAX = 128;
 var GUEST_SHELLS_MAX = 200;
 var GUEST_SHELL_OUTPUT_TAIL_MAX = 65536;
 var GUEST_SHELL_END_STATUSES = ["exited", "timeout", "killed", "stopped", "unknown"];
+// packages/sdk/src/session-activity.ts
+var GUEST_SESSION_ACTIVITIES_MAX = 256;
 // packages/sdk/src/status-controls.ts
 var GUEST_STATUS_CONTROLS_MAX = 4;
 var GUEST_STATUS_CONTROL_ID = /^[a-z][a-z0-9-]{0,39}$/;
@@ -6438,6 +6440,7 @@ var fileStatKindSet = new Set(GUEST_FILE_STAT_KINDS);
 var HOST_PUSH_TYPES = new Set([
   "workspace",
   "shells",
+  "session-activities",
   "ready",
   "directory",
   "open-task",
@@ -6692,7 +6695,8 @@ var readyPayloadSchema = object({
     nativeDirectoryPicker: literal(true).optional(),
     modelPicker: literal(true).optional(),
     taskDetail: literal(true).optional(),
-    serviceBytes: literal(true).optional()
+    serviceBytes: literal(true).optional(),
+    sessionActivities: literal(true).optional()
   }).optional()
 });
 var hostResultSchema = object({
@@ -6754,12 +6758,23 @@ var guestRunningShellsSnapshotSchema = object({
   shells: array(guestRunningShellSchema).max(GUEST_SHELLS_MAX),
   ended: array(guestEndedShellSchema).max(GUEST_SHELLS_MAX)
 }).strict();
+var guestSessionTurnActivitySchema = _enum(["running", "workflow", "subagent", "shell"]);
+var guestSessionActivitiesSnapshotSchema = object({
+  kind: literal("session-activities"),
+  activities: record(string2().min(1).max(1024), guestSessionTurnActivitySchema)
+}).strict();
+var guestSessionActivitySessionIdsSchema = array(string2().min(1).max(1024)).min(1).max(GUEST_SESSION_ACTIVITIES_MAX);
 var hostMessageSchema = union([
   object({ ...envelope, type: literal("workspace"), payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestWorkspaceSnapshotSchema }) }),
   object({
     ...envelope,
     type: literal("shells"),
     payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestRunningShellsSnapshotSchema })
+  }),
+  object({
+    ...envelope,
+    type: literal("session-activities"),
+    payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestSessionActivitiesSnapshotSchema })
   }),
   object({
     ...envelope,
@@ -6892,6 +6907,8 @@ var guestMessageSchema = discriminatedUnion("type", [
   object({ ...envelope, type: literal("workspace-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }) }),
   object({ ...envelope, type: literal("shells-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), scope: guestShellsScopeSchema }).strict() }),
   object({ ...envelope, type: literal("shells-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }).strict() }),
+  object({ ...envelope, type: literal("session-activities-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), sessionIds: guestSessionActivitySessionIdsSchema }).strict() }),
+  object({ ...envelope, type: literal("session-activities-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }).strict() }),
   object({ ...envelope, type: literal("shell-output"), id: string2().min(1), payload: object({ shellId: string2().min(1).max(GUEST_SHELL_ID_MAX), cursor: number2().int().nonnegative().optional(), tailBytes: number2().int().positive().max(GUEST_SHELL_OUTPUT_TAIL_MAX).optional() }).strict() }),
   object({ ...envelope, type: literal("shell-stop"), id: string2().min(1), payload: object({ shellId: string2().min(1).max(GUEST_SHELL_ID_MAX) }).strict() }),
   object({ ...envelope, type: literal("storage"), id: string2().min(1), payload: guestStorageRequestSchema }),

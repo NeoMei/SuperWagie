@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
-import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, GuestTaskDetail, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
+import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, GuestSessionActivitiesSnapshot, GuestTaskDetail, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
 import { jsonRow, type JsonRow, type JsonValue } from '../shared/json.ts';
 import type { RoleItem } from './tasks.ts';
 
@@ -35,7 +35,7 @@ const pendingTask = (directory: string | null) => ({
 /** Only the show-payload fields a handoff case needs to override. */
 type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' } }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' } }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -75,6 +75,11 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   for (const [key, value] of Object.entries(options.storage ?? {})) storageValues.set(key, value);
   const storageSets: Array<{ key: string; value: JsonValue; scope: string | undefined }> = [];
   let subscription = '';
+  let activitySubscription = '';
+  let activityIds: string[] = [];
+  let activities: GuestSessionActivitiesSnapshot['activities'] = { ...(options.activities ?? {}) };
+  const activitySubscribes: string[][] = [];
+  const activityUnsubscribes: string[] = [];
   const started: StartSessionRequest[] = [];
   const details: GuestTaskDetail[] = [];
   const requests: string[] = [];
@@ -93,9 +98,36 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     send({ channel: 'openchamber.sdk', v: 1, type: 'workspace', payload: { subscriptionId: subscription, snapshot: { kind: 'projects', state, projects } } });
   };
 
+  const publishActivities = () => {
+    if (!activitySubscription) return;
+    const snapshot: GuestSessionActivitiesSnapshot['activities'] = {};
+    for (const id of activityIds) {
+      const activity = activities[id];
+      if (activity) snapshot[id] = activity;
+    }
+    send({ channel: 'openchamber.sdk', v: 1, type: 'session-activities', payload: { subscriptionId: activitySubscription, snapshot: { kind: 'session-activities', activities: snapshot } } });
+  };
+
   spyOn(parent, 'postMessage').mockImplementation((data) => {
     const message = guestMessageSchema.parse(data);
     queueMicrotask(() => {
+      if (message.type === 'session-activities-subscribe') {
+        activitySubscription = message.payload.subscriptionId;
+        activityIds = [...message.payload.sessionIds];
+        activitySubscribes.push([...message.payload.sessionIds]);
+        reply(message);
+        publishActivities();
+        return;
+      }
+      if (message.type === 'session-activities-unsubscribe') {
+        activityUnsubscribes.push(message.payload.subscriptionId);
+        if (activitySubscription === message.payload.subscriptionId) {
+          activitySubscription = '';
+          activityIds = [];
+        }
+        reply(message);
+        return;
+      }
       if (message.type === 'workspace-subscribe' && message.payload.query.kind === 'projects') {
         subscription = message.payload.subscriptionId;
         reply(message);
@@ -269,6 +301,10 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       publishProjects();
     },
     setTasks: (workspaces: unknown[]) => { tasksPayload = { workspaces }; },
+    setActivities: (next: GuestSessionActivitiesSnapshot['activities']) => { activities = { ...next }; publishActivities(); },
+    activitySubscribes,
+    activityUnsubscribes,
+    get activityIds() { return [...activityIds]; },
     setLocale: (locale: string) => send({ channel: 'openchamber.sdk', v: 1, type: 'ready', payload: { ...context, locale } }),
   };
 };
@@ -2265,5 +2301,174 @@ describe('安装向导', () => {
     await settle();
     expect(document.querySelector('[data-role="relogin-confirm"]')).toBeNull();
     expect(panel.posts).not.toContain('/setup');
+  });
+});
+
+describe('已完成任务的会话仍在处理中', () => {
+  const doneTask = (overrides: Partial<{
+    taskId: string; issueTitle: string; sessionId: string | null; status: string;
+    completedAt: string; attempt: number; lastAgentCommentAt: string; runUrl: string;
+  }> = {}) => ({
+    taskId: 'tsk_done',
+    issueTitle: '协作任务',
+    directory: T5,
+    sessionId: 'ses_done',
+    status: 'completed',
+    createdAt: '2026-12-02T00:00:00Z',
+    completedAt: '2026-12-02T03:00:00Z',
+    ...overrides,
+  });
+
+  test('宿主支持时订阅已完成会话并按活动显示已完成运行中卡片', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { sessionActivities: true },
+      tasks: [doneTask({ status: 'stale', attempt: 2, lastAgentCommentAt: '2026-12-01T00:00:00Z', runUrl: 'https://example.invalid/run/1' })],
+      activities: { ses_done: 'running' },
+    });
+    await settle();
+    const document = panel.document;
+
+    expect(panel.activitySubscribes).toEqual([['ses_done']]);
+    expect(panel.activityIds).toEqual(['ses_done']);
+    const card = mustFind<HTMLElement>(document, '.it.run');
+    expect(card.querySelector('.rk-title')?.textContent).toBe('协作任务');
+    expect(card.querySelector('.rk-tags')?.textContent).toBe('已完成');
+    expect(card.querySelector('.rk-stat')?.textContent).toBe('会话处理中');
+    expect(card.querySelector('.rk-head .sdot')?.className).toBe('sdot');
+    expect(card.textContent).not.toContain('已运行');
+    expect(card.textContent).not.toContain('可能已失联');
+    expect([...card.querySelectorAll('.rk-head button')].map((button) => button.textContent)).toEqual(['打开会话']);
+    expect([...card.querySelectorAll('.acts button')].map((button) => button.textContent)).toEqual(['在璇玑平台查看运行 ↗']);
+    const head = [...document.querySelectorAll('.sh')].find((node) => node.textContent?.includes('运行中'));
+    expect(head?.querySelector('.n')?.textContent).toBe('1');
+  });
+
+  test('点击打开会话使用该已完成任务的 sessionId', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { sessionActivities: true },
+      tasks: [doneTask()], activities: { ses_done: 'running' },
+    });
+    await settle();
+    mustFind<HTMLButtonElement>(panel.document, '.it.run .rk-head button').click();
+    await settle();
+    expect(panel.opened).toEqual(['ses_done']);
+  });
+
+  test('没有活动快照时空闲与缺失会话不显示', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { sessionActivities: true },
+      tasks: [doneTask(), doneTask({ taskId: 'tsk_other', sessionId: 'ses_other', completedAt: '2026-12-02T02:00:00Z' })],
+    });
+    await settle();
+    expect(panel.activitySubscribes).toEqual([['ses_done', 'ses_other']]);
+    expect(panel.document.querySelector('.it.run')).toBeNull();
+
+    panel.setActivities({ ses_unknown: 'running' });
+    await settle();
+    expect(panel.document.querySelector('.it.run')).toBeNull();
+
+    panel.setActivities({ ses_other: 'shell' });
+    await settle();
+    expect(panel.document.querySelectorAll('.it.run')).toHaveLength(1);
+    expect(panel.document.querySelector('.it.run .rk-title')?.textContent).toBe('协作任务');
+  });
+
+  test('活动记录不变不重绘，变化才重绘', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { sessionActivities: true },
+      tasks: [doneTask()], activities: { ses_done: 'running' },
+    });
+    await settle();
+    const card = mustFind<HTMLElement>(panel.document, '.it.run');
+
+    panel.setActivities({ ses_done: 'running' });
+    await settle();
+    expect(panel.document.querySelector('.it.run')).toBe(card);
+
+    panel.setActivities({ ses_done: 'workflow' });
+    await settle();
+    const next = mustFind<HTMLElement>(panel.document, '.it.run');
+    expect(next).not.toBe(card);
+  });
+
+  test('多个已完成会话按 completedAt 新到旧，活动消失后移出运行中', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { sessionActivities: true },
+      tasks: [
+        doneTask({ taskId: 't_old', issueTitle: '旧任务', sessionId: 'ses_old', completedAt: '2026-12-02T01:00:00Z' }),
+        doneTask({ taskId: 't_new', issueTitle: '新任务', sessionId: 'ses_new', completedAt: '2026-12-02T05:00:00Z' }),
+      ],
+      activities: { ses_old: 'running', ses_new: 'running' },
+    });
+    await settle();
+    expect(panel.activitySubscribes[0]?.[0]).toBe('ses_new');
+    const titles = [...panel.document.querySelectorAll('.it.run .rk-title')].map((node) => node.textContent);
+    expect(titles).toEqual(['新任务', '旧任务']);
+
+    panel.setActivities({ ses_new: 'running' });
+    await settle();
+    expect([...panel.document.querySelectorAll('.it.run .rk-title')].map((node) => node.textContent)).toEqual(['新任务']);
+  });
+
+  test('同一目录内 running 行始终在 completed-busy 前面', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { sessionActivities: true },
+      tasks: [doneTask({ taskId: 't_new', issueTitle: '新完成', sessionId: 'ses_new', completedAt: '2026-12-02T05:00:00Z' })],
+      running: [{
+        taskId: 'tsk_card', issueTitle: '正在跑', sessionId: 'ses_card', directory: T5,
+        createdAt: '2026-12-02T00:00:00Z', claimedAt: '2026-12-02T01:00:00Z', lastAgentCommentAt: null,
+        status: 'running', attempt: 1, promptDispatched: true,
+      }],
+      activities: { ses_new: 'running' },
+    });
+    await settle();
+    const titles = [...panel.document.querySelectorAll('.rgroup .it.run .rk-title')].map((node) => node.textContent);
+    expect(titles).toEqual(['正在跑', '新完成']);
+  });
+
+  test('running 或 claimed 已展示的会话不重复订阅、不重复显示', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { sessionActivities: true },
+      tasks: [doneTask({ sessionId: 'ses_card', issueTitle: '已完成重复' })],
+      running: [{
+        taskId: 'tsk_card', issueTitle: '正在跑', sessionId: 'ses_card', directory: T5,
+        createdAt: '2026-12-02T00:00:00Z', claimedAt: '2026-12-02T02:50:00Z', lastAgentCommentAt: null,
+        status: 'running', attempt: 1, promptDispatched: true,
+      }],
+      activities: { ses_card: 'running' },
+    });
+    await settle();
+    expect(panel.activitySubscribes).toEqual([]);
+    expect([...panel.document.querySelectorAll('.it.run .rk-title')].map((node) => node.textContent)).toEqual(['正在跑']);
+  });
+
+  test('旧宿主不宣告 sessionActivities 时不订阅、不显示', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], tasks: [doneTask()], activities: { ses_done: 'running' },
+    });
+    await settle();
+    expect(panel.activitySubscribes).toEqual([]);
+    expect(panel.document.querySelector('.it.run')).toBeNull();
+    expect(panel.document.body.textContent).not.toContain('会话处理中');
+  });
+
+  test('隐藏释放订阅与活动，恢复可见后重新订阅', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], features: { sessionActivities: true },
+      tasks: [doneTask()], activities: { ses_done: 'running' },
+    });
+    await settle();
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'hidden', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle();
+    expect(panel.activityUnsubscribes).toHaveLength(1);
+    expect(panel.activityIds).toEqual([]);
+
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'visible', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle();
+    expect(panel.activitySubscribes).toHaveLength(2);
+    expect(panel.activityIds).toEqual(['ses_done']);
+    expect(panel.document.querySelector('.it.run .rk-stat')?.textContent).toBe('会话处理中');
   });
 });

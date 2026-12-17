@@ -17,6 +17,7 @@ import {
 } from './contract.ts';
 import { GUEST_SERVICE_BYTES_MAX, type GuestServiceBytesResult } from './service-bytes.ts';
 import { GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
+import { GUEST_SESSION_ACTIVITIES_MAX } from './session-activity.ts';
 
 type Listener = (event: Event) => void;
 
@@ -1343,6 +1344,61 @@ describe('connectHost resolve and badge', () => {
     await expect(host.readShellOutput('sh_1', { tailBytes: 0 })).rejects.toMatchObject({ code: 'HOST_REJECTED' });
     await expect(host.readShellOutput('sh_1', { tailBytes: GUEST_SHELL_OUTPUT_TAIL_MAX + 1 })).rejects.toMatchObject({ code: 'HOST_REJECTED' });
     expect(guest.posted).toHaveLength(1);
+    host.dispose();
+  });
+
+  test('session activities require the advertised feature before posting anything', async () => {
+    const guest = createFrame();
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    guest.dispatch(new MessageEvent('message', { data: ready }));
+    await expect(host.onSessionActivities(['ses_1'], () => {})).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    expect(guest.posted.filter((message) => message.type === 'session-activities-subscribe' || message.type === 'session-activities-unsubscribe')).toEqual([]);
+    host.dispose();
+  });
+
+  test('session activities subscribe, push, stop, and validate identifiers', async () => {
+    const guest = createFrame();
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    guest.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, features: { sessionActivities: true } } } }));
+    const seen: string[][] = [];
+    const pending = host.onSessionActivities(['ses_1', 'ses_2'], (snapshot) => seen.push(Object.keys(snapshot.activities)));
+    const call = guest.posted.at(-1);
+    if (call?.type !== 'session-activities-subscribe') throw new Error('Expected subscription');
+    expect(call.payload.sessionIds).toEqual(['ses_1', 'ses_2']);
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'session-activities', payload: { subscriptionId: call.payload.subscriptionId, snapshot: { kind: 'session-activities', activities: { ses_1: 'workflow' } } } } }));
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: call.id, ok: true } }));
+    const stop = await pending;
+    expect(seen).toEqual([['ses_1']]);
+    stop();
+    expect(guest.posted.at(-1)).toMatchObject({ type: 'session-activities-unsubscribe', payload: { subscriptionId: call.payload.subscriptionId } });
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'session-activities', payload: { subscriptionId: call.payload.subscriptionId, snapshot: { kind: 'session-activities', activities: {} } } } }));
+    expect(seen).toEqual([['ses_1']]);
+
+    const beforeInvalid = guest.posted.length;
+    await expect(host.onSessionActivities([], () => {})).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    await expect(host.onSessionActivities([' '], () => {})).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    await expect(host.onSessionActivities(Array.from({ length: GUEST_SESSION_ACTIVITIES_MAX + 1 }, (_, index) => `s${index}`), () => {})).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    expect(guest.posted).toHaveLength(beforeInvalid);
+
+    const alive = host.onSessionActivities(['ses_1'], () => {});
+    const aliveCall = guest.posted.at(-1);
+    if (aliveCall?.type !== 'session-activities-subscribe') throw new Error('Expected subscription');
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: aliveCall.id, ok: true } }));
+    await alive;
+    host.dispose();
+    expect(guest.posted.at(-1)).toMatchObject({ type: 'session-activities-unsubscribe', payload: { subscriptionId: aliveCall.payload.subscriptionId } });
+  });
+
+  test('a failed session activities subscribe removes the listener and releases the host side', async () => {
+    const guest = createFrame();
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    guest.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, features: { sessionActivities: true } } } }));
+    const pending = host.onSessionActivities(['ses_1'], () => {});
+    const call = guest.posted.at(-1);
+    if (call?.type !== 'session-activities-subscribe') throw new Error('Expected subscription');
+    guest.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: call.id, ok: false, code: 'HOST_REJECTED', error: 'no' } }));
+    await expect(pending).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    expect(guest.posted.at(-1)).toMatchObject({ type: 'session-activities-unsubscribe', payload: { subscriptionId: call.payload.subscriptionId } });
     host.dispose();
   });
 });

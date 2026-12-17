@@ -8,6 +8,7 @@ import {
   type GuestWorkspaceSnapshot,
   type GuestWorkspaceSubscription,
   type GuestShellsSubscription,
+  type GuestSessionActivitiesSubscription,
   type GuestShellOutputRequest,
   type GuestShellOutputResult,
   type GuestShellStopResult,
@@ -67,6 +68,8 @@ type HostBridgeEffects = {
   workspaceUnsubscribe: (subscriptionId: string) => void;
   shellsSubscribe: (subscription: GuestShellsSubscription) => void;
   shellsUnsubscribe: (subscriptionId: string) => void;
+  sessionActivitiesSubscribe: (subscription: GuestSessionActivitiesSubscription) => void;
+  sessionActivitiesUnsubscribe: (subscriptionId: string) => void;
   shellOutput: (request: GuestShellOutputRequest) => Promise<GuestShellOutputResult>;
   shellStop: (request: { shellId: string }) => Promise<GuestShellStopResult>;
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
@@ -317,6 +320,8 @@ export const answerGuestMessage = async (
     case 'workspace-unsubscribe': effects.workspaceUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
     case 'shells-subscribe': effects.shellsSubscribe(message.payload); return okResult(message.id);
     case 'shells-unsubscribe': effects.shellsUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
+    case 'session-activities-subscribe': effects.sessionActivitiesSubscribe(message.payload); return okResult(message.id);
+    case 'session-activities-unsubscribe': effects.sessionActivitiesUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
     case 'shell-output': return okResult(message.id, await effects.shellOutput(message.payload));
     case 'shell-stop': return okResult(message.id, await effects.shellStop(message.payload));
     case 'storage': return okResult(message.id, await effects.storage(message.payload));
