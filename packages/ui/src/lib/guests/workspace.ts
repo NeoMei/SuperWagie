@@ -3,7 +3,7 @@ import { useSessionLiveToolStore } from '@/sync/session-live-tool';
 import { HostRequestError, type GuestLoadState, type GuestSessionRecord, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestWorktree } from '@openchamber/sdk';
 import type { Session } from '@/lib/opencode/model';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { ensureGlobalSessionsLoaded, refreshGlobalSessions, resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
@@ -210,9 +210,33 @@ export const observeGuestWorkspace = (query: GuestWorkspaceQuery, guestId: strin
   return () => { current.listeners.delete(listener); if (current.listeners.size === 0) current.dispose(); };
 };
 
-export const openGuestSession = (sessionId: string): void => {
-  const session = getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId);
-  if (!session?.directory) throw new HostRequestError('NO_SESSION', 'Session is not available.');
-  useSessionUIStore.getState().setCurrentSession(sessionId, session.directory);
+const loadedSessionDirectory = (sessionId: string): string | null => {
+  const state = useGlobalSessionsStore.getState();
+  const session = getAllSyncSessionMap().get(sessionId)
+    ?? state.activeSessions.find((entry) => entry.id === sessionId)
+    ?? state.archivedSessions.find((entry) => entry.id === sessionId);
+  if (!session) return null;
+  return normalizePath(resolveGlobalSessionDirectory(session) ?? session.directory ?? null);
+};
+
+export const openGuestSession = async (sessionId: string): Promise<void> => {
+  let directory = loadedSessionDirectory(sessionId);
+  if (!directory) {
+    await ensureGlobalSessionsLoaded();
+    directory = loadedSessionDirectory(sessionId);
+    if (!directory) {
+      let status = useGlobalSessionsStore.getState().status;
+      if (status === 'ready') {
+        await refreshGlobalSessions();
+        directory = loadedSessionDirectory(sessionId);
+        status = useGlobalSessionsStore.getState().status;
+      }
+      if (!directory && status !== 'ready') {
+        throw new HostRequestError('REQUEST_FAILED', 'Sessions could not be loaded.');
+      }
+    }
+  }
+  if (!directory) throw new HostRequestError('NOT_FOUND', 'Session is not available.');
+  useSessionUIStore.getState().setCurrentSession(sessionId, directory);
   useUIStore.getState().closeMainSurfaces();
 };

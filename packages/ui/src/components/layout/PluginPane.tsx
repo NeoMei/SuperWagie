@@ -756,11 +756,11 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (surface !== 'status' || !onStatusControlsRef.current) throw new HostRequestError('UNSUPPORTED', 'This frame has no status header.');
           statusControls.set(controls);
         },
-        openSession: (id) => {
+        openSession: async (id) => {
           requireSessions();
-          // Synchronous: throwing is the only failure, so a return means the
-          // session is open and the sidebar may show it.
-          openGuestSession(id);
+          // A known session opens without waiting; an unknown one waits for
+          // the global list before revealing it in the sidebar.
+          await openGuestSession(id);
           if (guestIdRef.current === XUANGENE_GUEST_ID) revealXuangeneSession(id);
         },
         toast: (request) => {

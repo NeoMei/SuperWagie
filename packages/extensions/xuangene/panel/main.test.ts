@@ -35,7 +35,7 @@ const pendingTask = (directory: string | null) => ({
 /** Only the show-payload fields a handoff case needs to override. */
 type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' } }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -81,6 +81,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   const posts: string[] = [];
   const opened: string[] = [];
   const toasts: string[] = [];
+  let heldOpenSession: Extract<GuestMessage, { type: 'open-session' }> | null = null;
   let logOpens = 0;
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
   const reply = (message: GuestMessage, payload?: HostResultPayload) => {
@@ -131,6 +132,14 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       }
       if (message.type === 'open-session') {
         opened.push(message.payload.sessionId);
+        if (options.openSession === 'hold') {
+          heldOpenSession = message;
+          return;
+        }
+        if (options.openSession && options.openSession !== 'hold') {
+          send({ channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id, ok: false, code: options.openSession.code, error: 'open failed' });
+          return;
+        }
         reply(message);
         return;
       }
@@ -240,6 +249,11 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     opened,
     toasts,
     storageSets,
+    releaseOpenSession: () => {
+      const held = heldOpenSession;
+      heldOpenSession = null;
+      if (held) reply(held);
+    },
     get logOpens() { return logOpens; },
     setJob: (next: JsonRow) => { jobPayload = next; },
     setStatus: (next: JsonRow, release?: JsonRow) => {
@@ -594,6 +608,69 @@ describe('handoff directory picker', () => {
     open?.dispatchEvent(new Event('click'));
     await tick();
     expect(panel.opened).toEqual(['ses_card']);
+  });
+
+  test('运行中卡片：打开会话等待时禁用按钮并显示正在打开，完成后恢复', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], running: [runningTask()], openSession: 'hold',
+    });
+    for (let index = 0; index < 8; index++) await tick();
+
+    const buttonOf = () => panel.document.querySelector<HTMLButtonElement>('.it.run .rk-head button');
+    buttonOf()?.dispatchEvent(new Event('click'));
+    await tick();
+    expect(panel.opened).toEqual(['ses_card']);
+    expect(buttonOf()?.disabled).toBe(true);
+    expect(buttonOf()?.textContent).toBe('正在打开…');
+
+    panel.releaseOpenSession();
+    for (let index = 0; index < 4; index++) await tick();
+    expect(buttonOf()?.disabled).toBe(false);
+    expect(buttonOf()?.textContent).toBe('打开会话');
+  });
+
+  test('运行中卡片：HOST_UNAVAILABLE 是 frame 已销毁，不提示失败也不 warn', async () => {
+    const warn = spyOn(console, 'warn');
+    try {
+      const panel = await mountPanel({
+        state: 'ready', projects: [], running: [runningTask()], openSession: { code: 'HOST_UNAVAILABLE' },
+      });
+      for (let index = 0; index < 8; index++) await tick();
+
+      panel.document.querySelector<HTMLButtonElement>('.it.run .rk-head button')?.dispatchEvent(new Event('click'));
+      for (let index = 0; index < 4; index++) await tick();
+      expect(panel.toasts).toEqual([]);
+      expect(warn.mock.calls.some((args) => args[0] === 'openSession failed')).toBe(false);
+      expect(panel.document.querySelector<HTMLButtonElement>('.it.run .rk-head button')?.disabled).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('运行中卡片：找不到会话时提示可能已删除或属于其他运行环境', async () => {
+    for (const code of ['NO_SESSION', 'NOT_FOUND'] as const) {
+      const panel = await mountPanel({
+        state: 'ready', projects: [], running: [runningTask()], openSession: { code },
+      });
+      for (let index = 0; index < 8; index++) await tick();
+
+      panel.document.querySelector<HTMLButtonElement>('.it.run .rk-head button')?.dispatchEvent(new Event('click'));
+      for (let index = 0; index < 4; index++) await tick();
+      expect(panel.toasts).toEqual(['找不到这个会话，可能已删除或属于其他运行环境']);
+    }
+  });
+
+  test('运行中卡片：其他打开失败仍提示稍后再试', async () => {
+    for (const code of ['REQUEST_FAILED', 'HOST_REJECTED'] as const) {
+      const panel = await mountPanel({
+        state: 'ready', projects: [], running: [runningTask()], openSession: { code },
+      });
+      for (let index = 0; index < 8; index++) await tick();
+
+      panel.document.querySelector<HTMLButtonElement>('.it.run .rk-head button')?.dispatchEvent(new Event('click'));
+      for (let index = 0; index < 4; index++) await tick();
+      expect(panel.toasts).toEqual(['会话没打开，稍后再试']);
+    }
   });
 
   test('运行中卡片：归属行显示项目、节点与执行者', async () => {

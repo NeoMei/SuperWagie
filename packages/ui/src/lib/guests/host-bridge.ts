@@ -72,7 +72,7 @@ type HostBridgeEffects = {
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setResultCards: (request: GuestResultCardsRequest) => void;
   setStatusControls: (controls: GuestStatusControl[]) => void;
-  openSession: (sessionId: string) => void;
+  openSession: (sessionId: string) => Promise<void>;
   toast: (request: ToastRequest) => void;
   openUrl: (url: string) => Promise<boolean>;
   /** Open a context panel surface; the pane owns directory and runtime support. */
@@ -322,7 +322,7 @@ export const answerGuestMessage = async (
     case 'storage': return okResult(message.id, await effects.storage(message.payload));
     case 'result-cards': effects.setResultCards(message.payload); return okResult(message.id);
     case 'status-controls': effects.setStatusControls(message.payload.controls); return okResult(message.id);
-    case 'open-session': effects.openSession(message.payload.sessionId); return okResult(message.id);
+    case 'open-session': await effects.openSession(message.payload.sessionId); return okResult(message.id);
     // No answer: the pane handles these itself. File editor traffic belongs to
     // its file channel, not to a request/result pair.
     case 'hello':

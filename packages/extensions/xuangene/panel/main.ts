@@ -1,4 +1,4 @@
-import { connectHost, type GuestLoadState, type GuestModelOption, type GuestProject, type HostReadyContext } from '@openchamber/sdk';
+import { connectHost, HostRequestError, type GuestLoadState, type GuestModelOption, type GuestProject, type HostReadyContext } from '@openchamber/sdk';
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
 import { readAutoUpdate, writeAutoUpdate } from '../shared/auto-update.ts';
@@ -309,6 +309,7 @@ let cancelArmed = false;
 type TaskState = { list: TaskBuckets | null };
 const taskState: TaskState = { list: null };
 const preparingTasks = new Set<string>();
+const openingTasks = new Set<string>();
 const failuresById = new Map<string, TaskFailure>();
 const failureStore = createFailureStore(host.storage);
 let handoff: HandoffView | null = null;
@@ -1238,7 +1239,10 @@ const runningRow = (
   const open = handlers['open-session'];
   if (task.sessionId && open && row.actions.includes('open-session')) {
     const sessionId = task.sessionId;
-    head.append(button(t('tasks.action.openSession'), '', () => open(task, sessionId)));
+    const opening = openingTasks.has(task.taskId);
+    const node = button(t(opening ? 'tasks.action.openingSession' : 'tasks.action.openSession'), '', () => open(task, sessionId));
+    node.disabled = opening;
+    head.append(node);
   }
   card.append(head);
 
@@ -2392,13 +2396,28 @@ const renderWizard = (): void => {
   wizardNode = mask;
 };
 
-const taskHandlers = {
-  'open-session': (_task: TaskItem, sessionId: string | null) => {
-    if (!sessionId) return;
-    void host.openSession(sessionId).catch((error) => {
+const openSessionTask = async (task: TaskItem, sessionId: string): Promise<void> => {
+  openingTasks.add(task.taskId);
+  render();
+  try {
+    await host.openSession(sessionId);
+  } catch (error) {
+    const code = error instanceof HostRequestError ? error.code : null;
+    // Opening another directory disposes this frame; the host still opened the session.
+    if (code !== 'HOST_UNAVAILABLE') {
       console.warn('openSession failed', error);
-      toast(t('tasks.openSessionFailed'), 'error');
-    });
+      toast(t(code === 'NO_SESSION' || code === 'NOT_FOUND' ? 'tasks.openSessionNotFound' : 'tasks.openSessionFailed'), 'error');
+    }
+  } finally {
+    openingTasks.delete(task.taskId);
+    render();
+  }
+};
+
+const taskHandlers = {
+  'open-session': (task: TaskItem, sessionId: string | null) => {
+    if (!sessionId || openingTasks.has(task.taskId)) return;
+    void openSessionTask(task, sessionId);
   },
   take: (task: TaskItem) => { void openHandoff(task.taskId, null, task.workspaceId); },
   'retry-handoff': (task: TaskItem) => { void openHandoff(task.taskId, null, task.workspaceId); },

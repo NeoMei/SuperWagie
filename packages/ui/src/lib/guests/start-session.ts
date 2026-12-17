@@ -592,7 +592,7 @@ export const startGuestSession = async (args: {
       toast.error(args.t('contextPanel.plugin.startSession.failed'));
       return null;
     }
-    if (creationSkill && navigation === 'open') openGuestSession(result.sessionId);
+    if (creationSkill && navigation === 'open') void openGuestSession(result.sessionId).catch(() => {});
     if (result.sent === 'no-model') toast.error(args.t('contextPanel.plugin.startSession.noModel'));
     else if (result.sent === 'failed') toast.error(args.t('contextPanel.plugin.startSession.sendFailed'));
     else toast.success(args.t('contextPanel.plugin.startSession.created'));

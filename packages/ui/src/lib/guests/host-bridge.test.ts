@@ -31,7 +31,7 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   storage: overrides.storage ?? (async () => ({ storage: true, op: 'keys', keys: [] })),
   setResultCards: overrides.setResultCards ?? (() => {}),
   setStatusControls: overrides.setStatusControls ?? (() => {}),
-  openSession: overrides.openSession ?? (() => {}),
+  openSession: overrides.openSession ?? (async () => {}),
   toast: overrides.toast ?? (() => {}),
   openUrl: overrides.openUrl ?? (async () => true),
   openSurface: overrides.openSurface ?? (() => ({ ok: true })),
@@ -84,6 +84,26 @@ describe('answerGuestMessage', () => {
     }));
     expect(bases).toEqual(['refs/heads/main']);
     expect(result).toMatchObject({ id: 'compare-1', ok: false, code: 'NOT_FOUND' });
+  });
+
+  test('awaits open-session and forwards its error code', async () => {
+    const openMessage: GuestMessage = {
+      channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'open-session', id: 'open-1',
+      payload: { sessionId: 'ses-1' },
+    };
+    let resolveOpen: () => void = () => {};
+    let settled = false;
+    const opened = answerGuestMessage(openMessage, effects({
+      openSession: () => new Promise<void>((resolve) => { resolveOpen = resolve; }),
+    })).then((result) => { settled = true; return result; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    resolveOpen();
+    expect(await opened).toMatchObject({ type: 'result', id: 'open-1', ok: true });
+    const failed = await answerGuestMessage(openMessage, effects({
+      openSession: async () => { throw new HostRequestError('NOT_FOUND', 'Session is not available.'); },
+    }));
+    expect(failed).toMatchObject({ type: 'result', id: 'open-1', ok: false, code: 'NOT_FOUND' });
   });
 
   test('publishes status controls through the frame owner and reports unsupported owners', async () => {

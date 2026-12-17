@@ -69,6 +69,8 @@ describe('setPanelLocale', () => {
   test('定稿文案逐字：建会话失败那行、任务不在本机', () => {
     expect(t('tasks.createFailedReason', { reason: 'R' })).toBe('建会话失败，也没能放回：R');
     expect(t('tasks.openSessionFailed')).toBe('会话没打开，稍后再试');
+    expect(t('tasks.openSessionNotFound')).toBe('找不到这个会话，可能已删除或属于其他运行环境');
+    expect(t('tasks.action.openingSession')).toBe('正在打开…');
     expect(t('handoff.taskGone')).toBe('这个任务已经不在当前机器上了，刷新一下');
     expect(t('handoff.conflictStopped')).toBe('工作流已停止，这个任务不用再接手了');
     expect(t('handoff.conflictRunning')).toContain('运行中');
@@ -86,6 +88,17 @@ describe('setPanelLocale', () => {
   test('占位符按传入值替换，缺值保留占位符', () => {
     expect(t('err.code', { code: 'busy' })).toContain('busy');
     expect(t('toast.withDetail', { message: 'M', detail: 'D' })).toContain('M');
+  });
+
+  test('打开会话的新文案中英齐全', () => {
+    for (const key of ['tasks.openSessionNotFound', 'tasks.action.openingSession'] as const) {
+      const zh = t(key);
+      expect(zh.length).toBeGreaterThan(0);
+      expect(setPanelLocale('en')).toBe(true);
+      expect(t(key)).not.toBe(zh);
+      expect(t(key).length).toBeGreaterThan(0);
+      expect(setPanelLocale('zh-CN')).toBe(true);
+    }
   });
 
   test('项目与工作空间标签中英齐全，且两种语言不是同一句', () => {
