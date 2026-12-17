@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   agoFrom,
+  completedBusyRows,
   directoryCandidates,
   directoryTails,
   groupByDirectory,
@@ -18,6 +19,7 @@ import {
   taskTitle,
   taskRowTitle,
   taskShowPath,
+  watchedSessionIds,
   HANDOFF_MAX_CHARS,
   type TaskBuckets,
   type TaskItem,
@@ -418,6 +420,54 @@ describe('runningRows 的四种 claimed 标记', () => {
     const task = item({ taskId: 'tsk_01', sessionId: 'ses_1' });
     const rows = runningRows(buckets({ claimed: [task] }), new Set(['tsk_01']), new Map([['tsk_01', failure()]]));
     expect(rows[0]?.kind).toBe('preparing');
+  });
+});
+
+describe('completedBusyRows', () => {
+  test('已完成但会话仍在活动：按 completedAt 新到旧追加，跳过无会话与已展示的会话', () => {
+    const active = item({ taskId: 't_active', sessionId: 'ses_active', completedAt: '2026-12-01T10:00:00Z' });
+    const older = item({ taskId: 't_old', sessionId: 'ses_old', completedAt: '2026-12-01T08:00:00Z' });
+    const noSession = item({ taskId: 't_none', sessionId: null, completedAt: '2026-12-01T11:00:00Z' });
+    const claimedSame = item({ taskId: 't_claimed', sessionId: 'ses_claimed', completedAt: '2026-12-01T12:00:00Z' });
+    const duplicate = item({ taskId: 't_dup', sessionId: 'ses_active', completedAt: '2026-12-01T09:00:00Z' });
+    const view = buckets({
+      completed: [active, older, noSession, duplicate],
+      claimed: [item({ taskId: 't_claim_row', sessionId: 'ses_claimed' })],
+      running: [item({ taskId: 't_run_row', sessionId: 'ses_running' })],
+    });
+    const rows = completedBusyRows(view, {
+      ses_active: 'running',
+      ses_old: 'shell',
+      ses_claimed: 'running',
+      ses_running: 'running',
+    });
+    expect(rows.map((row) => row.task.taskId)).toEqual(['t_active', 't_old']);
+    expect(rows.every((row) => row.kind === 'completed-busy' && row.task.sessionId !== null)).toBe(true);
+    expect(rows[0]?.actions).toEqual(['open-session']);
+  });
+
+  test('空闲会话不在 activities 里就忽略', () => {
+    const view = buckets({ completed: [item({ taskId: 't_idle', sessionId: 'ses_idle' })] });
+    expect(completedBusyRows(view, {})).toEqual([]);
+  });
+});
+
+describe('watchedSessionIds', () => {
+  test('按 completedAt 取最近的，去重并排除 running/claimed 已展示的会话', () => {
+    const view = buckets({
+      running: [item({ taskId: 'r', sessionId: 'ses_r' })],
+      claimed: [item({ taskId: 'c', sessionId: 'ses_c' })],
+      completed: [
+        item({ taskId: 'a', sessionId: 'ses_a', completedAt: '2026-12-01T10:00:00Z' }),
+        item({ taskId: 'b', sessionId: 'ses_b', completedAt: '2026-12-01T11:00:00Z' }),
+        item({ taskId: 'b2', sessionId: 'ses_b', completedAt: '2026-12-01T09:00:00Z' }),
+        item({ taskId: 'r2', sessionId: 'ses_r', completedAt: '2026-12-01T12:00:00Z' }),
+        item({ taskId: 'c2', sessionId: 'ses_c', completedAt: '2026-12-01T13:00:00Z' }),
+        item({ taskId: 'n', sessionId: null, completedAt: '2026-12-01T14:00:00Z' }),
+      ],
+    });
+    expect(watchedSessionIds(view, 1)).toEqual(['ses_b']);
+    expect(watchedSessionIds(view, 10)).toEqual(['ses_b', 'ses_a']);
   });
 });
 

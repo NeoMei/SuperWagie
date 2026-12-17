@@ -44,6 +44,9 @@ mock.module('@/components/ui', () => ({ toast: { success() {}, error() {} } }));
 // The header row shares its module with the session rows, which read live
 // session state; this test only needs the mark, so keep those stores unloaded.
 mock.module('@/sync/global-session-status', () => ({ useSessionTurnActivity: () => null }));
+mock.module('@/sync/session-ui-store', () => ({
+  useSessionUIStore: <T,>(selector: (state: { currentSessionId: string | null }) => T): T => selector({ currentSessionId: null }),
+}));
 mock.module('@/components/session/SessionActivityDuration', () => ({ SessionActivityDuration: () => null }));
 
 const { I18nProvider } = await import('@/lib/i18n');

@@ -20,6 +20,12 @@ export {
   GUEST_SHELLS_MAX,
   GUEST_SHELL_OUTPUT_TAIL_MAX,
 } from './shells.ts';
+export type {
+  GuestSessionTurnActivity,
+  GuestSessionActivitiesSnapshot,
+  GuestSessionActivitiesSubscription,
+} from './session-activity.ts';
+export { GUEST_SESSION_ACTIVITIES_MAX } from './session-activity.ts';
 export { GUEST_STATUS_CONTROLS_MAX, GUEST_STATUS_CONTROL_ID, GUEST_STATUS_CONTROL_LABEL_MAX, GUEST_STATUS_CONTROL_OPTIONS_MAX, GUEST_STATUS_CONTROL_VALUE_MAX } from './status-controls.ts';
 export type { GuestStatusControl, GuestStatusControlEvent, GuestStatusControlOption } from './status-controls.ts';
 export {
@@ -327,6 +333,8 @@ export type {
   GuestShellsSubscribeMessage,
   GuestShellsUnsubscribeMessage,
   GuestShellStopMessage,
+  GuestSessionActivitiesSubscribeMessage,
+  GuestSessionActivitiesUnsubscribeMessage,
   GuestAttachMessage,
   GuestClipboardWriteMessage,
   GuestCloseMessage,
@@ -362,6 +370,7 @@ export type {
   HostResultMessage,
   HostSessionLifecycleMessage,
   HostSessionMessage,
+  HostSessionActivitiesMessage,
   HostSettingsMessage,
   HostShellsMessage,
   HostTheme,

@@ -1,4 +1,4 @@
-import { connectHost, type GuestLoadState, type GuestModelOption, type GuestProject, type HostReadyContext } from '@openchamber/sdk';
+import { connectHost, GUEST_SESSION_ACTIVITIES_MAX, HostRequestError, type GuestLoadState, type GuestModelOption, type GuestProject, type GuestSessionActivitiesSnapshot, type GuestSessionTurnActivity, type HostReadyContext } from '@openchamber/sdk';
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
 import { readAutoUpdate, writeAutoUpdate } from '../shared/auto-update.ts';
@@ -10,8 +10,8 @@ import {
 } from './model.ts';
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
-  directoryCandidates, directoryTails, groupByDirectory, hasNewPending, normalizeDirectory, normalizeTaskList, pendingWork,
-  pathTail, runningRows, taskAvailability, taskData, taskRowTitle, taskTitle,
+  completedBusyRows, directoryCandidates, directoryTails, groupByDirectory, hasNewPending, normalizeDirectory, normalizeTaskList, pendingWork,
+  pathTail, runningRows, taskAvailability, taskData, taskRowTitle, taskTitle, watchedSessionIds,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem, type WorkspaceView,
 } from './tasks.ts';
@@ -309,6 +309,7 @@ let cancelArmed = false;
 type TaskState = { list: TaskBuckets | null };
 const taskState: TaskState = { list: null };
 const preparingTasks = new Set<string>();
+const openingTasks = new Set<string>();
 const failuresById = new Map<string, TaskFailure>();
 const failureStore = createFailureStore(host.storage);
 let handoff: HandoffView | null = null;
@@ -393,6 +394,56 @@ const screenOwned = (): boolean => (
   document.visibilityState === 'hidden' || settingsOpen || handoff !== null || retryTarget !== null || reloginConfirm || wizardOpen
 );
 
+// Turn activity of completed tasks' sessions: a collaboration message can wake
+// the session again, so the panel watches those ids while it is visible.
+let canWatchSessionActivity = false;
+let activities: Readonly<Record<string, GuestSessionTurnActivity>> = {};
+let releaseSessionActivities: (() => void) | null = null;
+let watchedSessionKey: string | null = null;
+let activityGeneration = 0;
+
+const sameActivityRecord = (
+  left: Readonly<Record<string, GuestSessionTurnActivity>>,
+  right: Readonly<Record<string, GuestSessionTurnActivity>>,
+): boolean => {
+  const leftKeys = Object.keys(left);
+  return leftKeys.length === Object.keys(right).length
+    && leftKeys.every((key) => Object.hasOwn(right, key) && left[key] === right[key]);
+};
+
+const stopSessionActivities = (): void => {
+  activityGeneration += 1;
+  releaseSessionActivities?.();
+  releaseSessionActivities = null;
+  watchedSessionKey = null;
+  activities = {};
+};
+
+const syncSessionActivities = (view: TaskBuckets): void => {
+  if (!canWatchSessionActivity || screenOwned()) return;
+  const ids = watchedSessionIds(view, GUEST_SESSION_ACTIVITIES_MAX);
+  const key = JSON.stringify([...ids].sort());
+  if (key === watchedSessionKey) return;
+  const generation = ++activityGeneration;
+  releaseSessionActivities?.();
+  releaseSessionActivities = null;
+  watchedSessionKey = key;
+  activities = {};
+  if (ids.length === 0) return;
+  void host.onSessionActivities(ids, (snapshot: GuestSessionActivitiesSnapshot) => {
+    if (generation !== activityGeneration) return;
+    if (sameActivityRecord(activities, snapshot.activities)) return;
+    activities = snapshot.activities;
+    if (!screenOwned()) render();
+  }).then((release) => {
+    if (generation !== activityGeneration) { release(); return; }
+    releaseSessionActivities = release;
+  }).catch(() => {
+    // A failed subscribe retries on the next task read.
+    if (generation === activityGeneration) watchedSessionKey = null;
+  });
+};
+
 const loadTasks = async (): Promise<void> => {
   // A dialog must never repaint under itself: its inputs would lose focus.
   if (tasksInflight || screenOwned()) return;
@@ -418,6 +469,7 @@ const loadTasks = async (): Promise<void> => {
     tasksCode = null;
     const view = normalizeTaskList(taskData(payload));
     taskState.list = view;
+    syncSessionActivities(view);
     // A task that was not in the last read is an arrival: fold the workflow
     // card so the queue stays above the fold. The first read only sets the
     // baseline (the card starts open and its queue was already visible).
@@ -1068,6 +1120,7 @@ const RUNNING_TAG = {
   'unconfirmed-none': 'tasks.unconfirmedNone',
   'create-failed': 'tasks.createFailed',
   'prompt-missing': 'tasks.promptMissingTag',
+  'completed-busy': 'tasks.completedTag',
 } satisfies Record<RunningKind, MessageKey | null>;
 
 const ACTION_LABEL = {
@@ -1225,32 +1278,36 @@ const runningRow = (
   directory: DirectoryTag | null,
 ): HTMLElement => {
   const task = row.task;
+  const completedBusy = row.kind === 'completed-busy';
   const card = el('div', 'it run');
   // The fallback chain is the same one the status dot uses: the last thing that
   // happened is the best sign of whether the task is still alive.
   const lastActivity = timeOfIso(task.lastAgentCommentAt)
     ?? timeOfIso(task.claimedAt)
     ?? timeOfIso(task.createdAt);
-  const stalled = lastActivity !== null && now - lastActivity >= RUNNING_STALL_MS;
+  const stalled = !completedBusy && lastActivity !== null && now - lastActivity >= RUNNING_STALL_MS;
 
   const head = el('div', 'rk-head');
   head.append(el('span', stalled ? 'sdot warn' : 'sdot'), el('b', 'rk-title', taskRowTitle(task)));
   const open = handlers['open-session'];
   if (task.sessionId && open && row.actions.includes('open-session')) {
     const sessionId = task.sessionId;
-    head.append(button(t('tasks.action.openSession'), '', () => open(task, sessionId)));
+    const opening = openingTasks.has(task.taskId);
+    const node = button(t(opening ? 'tasks.action.openingSession' : 'tasks.action.openSession'), '', () => open(task, sessionId));
+    node.disabled = opening;
+    head.append(node);
   }
   card.append(head);
 
   const labels: RowTag[] = [];
   // A later round says so before the title did; it is the same round value a
   // resumed session and a replacement one carry.
-  if (task.attempt !== null && task.attempt > 1) {
+  if (!completedBusy && task.attempt !== null && task.attempt > 1) {
     labels.push({ text: t('tasks.resumedRound', { count: task.attempt }) });
   }
   const marker = RUNNING_TAG[row.kind];
   if (marker) labels.push({ text: t(marker) });
-  if (task.status === 'stale') labels.push({ text: t('tasks.stale'), tone: 'stale' });
+  if (!completedBusy && task.status === 'stale') labels.push({ text: t('tasks.stale'), tone: 'stale' });
   if (labels.length > 0) {
     const tags = el('div', 'rk-tags');
     for (const label of labels) tags.append(el('span', label.tone === 'stale' ? 'tag stale' : 'tag', label.text));
@@ -1259,7 +1316,7 @@ const runningRow = (
 
   const meta = runningMetaLine(task, directory);
   if (meta) card.append(meta);
-  const status = runningStatusLine(task, now);
+  const status = completedBusy ? t('tasks.sessionWorking') : runningStatusLine(task, now);
   if (status) card.append(el('div', stalled ? 'rk-stat warn' : 'rk-stat', status));
 
   const note = runningNote(row);
@@ -1491,6 +1548,7 @@ const tasksView = (
   preparing: ReadonlySet<string>,
   directories: ReadonlyMap<string, boolean>,
   handlers: TaskHandlers,
+  sessionActivities: Readonly<Record<string, GuestSessionTurnActivity>>,
 ): HTMLElement => {
   const wrap = el('div');
   const availability = taskAvailability(view);
@@ -1505,7 +1563,7 @@ const tasksView = (
     wrap.append(el('div', 'banner', t(key)));
   }
   const now = Date.now();
-  const running = runningRows(view, preparing, failures);
+  const running = [...runningRows(view, preparing, failures), ...completedBusyRows(view, sessionActivities)];
 
   // Who this machine is does not depend on the queue: the card stays while
   // tasks are waiting, and an empty queue is its own one-line fact below it.
@@ -1552,8 +1610,15 @@ const tasksView = (
     const groups = groupByDirectory(
       running,
       (row) => row.task.directory,
-      (row) => row.task.claimedAt ?? row.task.lastAgentCommentAt,
-    );
+      (row) => (row.kind === 'completed-busy' ? row.task.completedAt : row.task.claimedAt ?? row.task.lastAgentCommentAt),
+    ).map((group) => ({
+      ...group,
+      // Same directory: real running rows stay above completed-busy rows.
+      items: [
+        ...group.items.filter((row) => row.kind !== 'completed-busy'),
+        ...group.items.filter((row) => row.kind === 'completed-busy'),
+      ],
+    }));
     const tails = directoryTails(groups
       .map((group) => group.directory)
       .filter((directory): directory is string => directory !== null));
@@ -2392,13 +2457,28 @@ const renderWizard = (): void => {
   wizardNode = mask;
 };
 
-const taskHandlers = {
-  'open-session': (_task: TaskItem, sessionId: string | null) => {
-    if (!sessionId) return;
-    void host.openSession(sessionId).catch((error) => {
+const openSessionTask = async (task: TaskItem, sessionId: string): Promise<void> => {
+  openingTasks.add(task.taskId);
+  render();
+  try {
+    await host.openSession(sessionId);
+  } catch (error) {
+    const code = error instanceof HostRequestError ? error.code : null;
+    // Opening another directory disposes this frame; the host still opened the session.
+    if (code !== 'HOST_UNAVAILABLE') {
       console.warn('openSession failed', error);
-      toast(t('tasks.openSessionFailed'), 'error');
-    });
+      toast(t(code === 'NO_SESSION' || code === 'NOT_FOUND' ? 'tasks.openSessionNotFound' : 'tasks.openSessionFailed'), 'error');
+    }
+  } finally {
+    openingTasks.delete(task.taskId);
+    render();
+  }
+};
+
+const taskHandlers = {
+  'open-session': (task: TaskItem, sessionId: string | null) => {
+    if (!sessionId || openingTasks.has(task.taskId)) return;
+    void openSessionTask(task, sessionId);
   },
   take: (task: TaskItem) => { void openHandoff(task.taskId, null, task.workspaceId); },
   'retry-handoff': (task: TaskItem) => { void openHandoff(task.taskId, null, task.workspaceId); },
@@ -2432,7 +2512,7 @@ const render = (): void => {
     panel.append(serviceCard(status));
     const problem = tasksProblem();
     if (problem) panel.append(el('div', 'error', problem));
-    if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, pendingDirectories, taskHandlers));
+    if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, pendingDirectories, taskHandlers, activities));
     if (confirmingStop) panel.append(el('div', 'hint', t('card.stopWarning')));
   }
 
@@ -2463,6 +2543,8 @@ host.onReady((context: HostReadyContext) => {
   canPickDirectory = context.features?.nativeDirectoryPicker === true;
   canPickModels = context.features?.modelPicker === true;
   canOpenTaskDetail = context.features?.taskDetail === true;
+  canWatchSessionActivity = context.features?.sessionActivities === true;
+  if (!canWatchSessionActivity) stopSessionActivities();
   applyHostReady(context, document.documentElement);
   const languageChanged = setPanelLocale(context.locale);
   document.documentElement.lang = panelLocale();
@@ -2470,6 +2552,7 @@ host.onReady((context: HostReadyContext) => {
   if (readySeen) {
     // A repeated ready with the same language must not rebuild the DOM; the
     // panel polls by itself and a rebuild would only flicker.
+    if (taskState.list) syncSessionActivities(taskState.list);
     if (languageChanged) render();
     return;
   }
@@ -2486,9 +2569,11 @@ document.addEventListener('visibilitychange', () => {
     // A hidden panel must not keep polling the job either.
     clearTimeout(jobTimer);
     jobTimer = 0;
+    stopSessionActivities();
     return;
   }
   if (!screenOwned()) {
+    if (taskState.list) syncSessionActivities(taskState.list);
     void refresh();
   }
   // The job may have finished while hidden, and refresh alone would leave a
@@ -2520,6 +2605,7 @@ window.addEventListener('pagehide', () => {
   clearTimeout(tasksTimer);
   clearTimeout(confirmTimer);
   clearTimeout(jobTimer);
+  stopSessionActivities();
   host.dispose();
 });
 

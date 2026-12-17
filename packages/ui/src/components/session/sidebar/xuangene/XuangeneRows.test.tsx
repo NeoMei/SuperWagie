@@ -50,6 +50,10 @@ let turnActivity: 'running' | 'workflow' | 'subagent' | 'shell' | null = null;
 mock.module('@/sync/global-session-status', () => ({
   useSessionTurnActivity: () => turnActivity,
 }));
+let turnStartedAt: number | undefined;
+mock.module('@/sync/session-activity-timing', () => ({
+  useSessionActivityStartedAt: () => turnStartedAt,
+}));
 
 const durationRunning: boolean[] = [];
 mock.module('@/components/session/SessionActivityDuration', () => ({
@@ -57,6 +61,11 @@ mock.module('@/components/session/SessionActivityDuration', () => ({
     durationRunning.push(props.running);
     return React.createElement('span', { 'data-testid': 'session-duration' });
   },
+}));
+
+let currentSessionId: string | null = null;
+mock.module('@/sync/session-ui-store', () => ({
+  useSessionUIStore: <T,>(selector: (state: { currentSessionId: string | null }) => T): T => selector({ currentSessionId }),
 }));
 
 const { I18nProvider } = await import('@/lib/i18n');
@@ -149,6 +158,8 @@ describe('XuangeneRows', () => {
     toasts.length = 0;
     durationRunning.length = 0;
     turnActivity = null;
+    turnStartedAt = undefined;
+    currentSessionId = null;
     clipboardOk = true;
     host = document.createElement('div');
     document.body.append(host);
@@ -291,9 +302,11 @@ describe('XuangeneRows', () => {
     expect(host.textContent).toContain('Picking up');
   });
 
-  test('a finished row shows its time and never the live counter, even while the session still runs', async () => {
+  test('a finished row wrapping up its turn still shows its time and never the live counter', async () => {
     const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const completedAt = Date.parse(minuteAgo);
     turnActivity = 'running';
+    turnStartedAt = completedAt - 30_000;
     await render(<XuangeneTaskRow
       task={task({ bucket: 'completed', time: minuteAgo })}
       clickable={false}
@@ -303,6 +316,18 @@ describe('XuangeneRows', () => {
     expect(host.textContent).toContain('1m ago');
     expect(host.querySelector('[data-testid="session-duration"]')).toBe(null);
 
+    // A start within the clock tolerance is still treated as the wrap-up.
+    turnStartedAt = completedAt + 4_000;
+    await render(<XuangeneTaskRow
+      task={task({ bucket: 'completed', time: minuteAgo })}
+      clickable={false}
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    expect(host.textContent).toContain('1m ago');
+    expect(host.querySelector('[data-testid="session-duration"]')).toBe(null);
+
+    turnStartedAt = completedAt - 30_000;
     await render(<XuangeneTaskRow
       task={task({ bucket: 'completed', time: minuteAgo, status: 'stopped' })}
       clickable={false}
@@ -310,6 +335,39 @@ describe('XuangeneRows', () => {
       onOpenPanel={() => {}}
     />);
     expect(host.textContent).toContain('Stopped · 1m ago');
+  });
+
+  test('a finished row whose session got a new turn after completion shows the live counter', async () => {
+    const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const completedAt = Date.parse(minuteAgo);
+    turnActivity = 'running';
+    turnStartedAt = completedAt + 15_000;
+    await render(<XuangeneTaskRow
+      task={task({ bucket: 'completed', time: minuteAgo })}
+      clickable={false}
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    expect(host.textContent).not.toContain('1m ago');
+    expect(host.querySelector('[data-session-activity-indicator]')?.getAttribute('data-session-activity-indicator')).toBe('running');
+    expect(host.querySelector('[data-testid="session-duration"]')).not.toBe(null);
+    expect(durationRunning).toEqual([true]);
+    // The completion time stays available on hover.
+    expect(host.querySelector('[title="1m ago"]')).not.toBe(null);
+  });
+
+  test('a finished row whose session is idle only shows its time, even with a later start', async () => {
+    const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+    turnStartedAt = Date.parse(minuteAgo) + 15_000;
+    await render(<XuangeneTaskRow
+      task={task({ bucket: 'completed', time: minuteAgo })}
+      clickable={false}
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    expect(host.textContent).toContain('1m ago');
+    expect(host.querySelector('[data-session-activity-indicator]')).toBe(null);
+    expect(host.querySelector('[data-testid="session-duration"]')).toBe(null);
   });
 
   test('a clickable task row offers open, both copies and the workbench', async () => {
@@ -388,6 +446,56 @@ describe('XuangeneRows', () => {
     if (!del) throw new Error('expected the delete entry');
     await act(async () => { del.click(); });
     expect(calls).toEqual(['delete']);
+  });
+
+  test('a task row is selected from currentSessionId with the normal row selection style', async () => {
+    currentSessionId = 'ses_1';
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    const button = host.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    expect(button.getAttribute('aria-current')).toBe('page');
+    expect(button.className).toContain('bg-interactive-selection/70');
+    expect(button.className).toContain('text-interactive-selection-foreground');
+    expect(button.className).not.toContain('hover:bg-interactive-hover/60');
+    expect(button.firstElementChild?.className ?? '').toContain('text-interactive-selection-foreground');
+
+    currentSessionId = 'ses_other';
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => {}} onOpenPanel={() => {}} />);
+    const other = host.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    expect(other.getAttribute('aria-current')).toBe(null);
+    expect(other.className).not.toContain('bg-interactive-selection/70');
+    expect(other.className).toContain('hover:bg-interactive-hover/60');
+  });
+
+  test('clicking a task row opens it while selection keeps coming from currentSessionId', async () => {
+    const opened: string[] = [];
+    currentSessionId = null;
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => opened.push('open')} onOpenPanel={() => {}} />);
+    const button = host.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    await act(async () => { button.click(); });
+    expect(opened).toEqual(['open']);
+    expect(host.querySelector<HTMLElement>('[title="修一下登录页"]')!.getAttribute('aria-current')).toBe(null);
+
+    currentSessionId = 'ses_1';
+    await render(<XuangeneTaskRow task={task()} clickable onOpen={() => opened.push('open')} onOpenPanel={() => {}} />);
+    expect(host.querySelector<HTMLElement>('[title="修一下登录页"]')!.getAttribute('aria-current')).toBe('page');
+  });
+
+  test('a selected revealed row keeps the warning highlight', async () => {
+    currentSessionId = 'ses_1';
+    await render(<XuangeneTaskRow task={task()} clickable highlighted onOpen={() => {}} onOpenPanel={() => {}} />);
+    const wrapper = host.querySelector<HTMLElement>('[data-xuangene-highlight="true"]')!;
+    expect(wrapper.className).toContain('var(--status-warning)');
+    const button = wrapper.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    expect(button.getAttribute('aria-current')).toBe('page');
+    expect(button.className).toContain('bg-interactive-selection/70');
+  });
+
+  test('a row without a session is never selected even when no session is open', async () => {
+    currentSessionId = null;
+    await render(<XuangeneTaskRow task={task({ sessionId: null })} clickable={false} onOpen={() => {}} onOpenPanel={() => {}} />);
+    const row = host.querySelector<HTMLElement>('[title="修一下登录页"]')!;
+    expect(row.getAttribute('aria-current')).toBe(null);
+    expect(row.className).not.toContain('bg-interactive-selection/70');
   });
 
   test('a left click still opens the session, and a finished row ignores it', async () => {

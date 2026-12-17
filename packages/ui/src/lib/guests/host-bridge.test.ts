@@ -26,12 +26,14 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   workspaceUnsubscribe: overrides.workspaceUnsubscribe ?? (() => {}),
   shellsSubscribe: overrides.shellsSubscribe ?? (() => {}),
   shellsUnsubscribe: overrides.shellsUnsubscribe ?? (() => {}),
+  sessionActivitiesSubscribe: overrides.sessionActivitiesSubscribe ?? (() => {}),
+  sessionActivitiesUnsubscribe: overrides.sessionActivitiesUnsubscribe ?? (() => {}),
   shellOutput: overrides.shellOutput ?? (async () => ({ output: '', cursor: 0, skipped: false })),
   shellStop: overrides.shellStop ?? (async () => ({ stopped: true })),
   storage: overrides.storage ?? (async () => ({ storage: true, op: 'keys', keys: [] })),
   setResultCards: overrides.setResultCards ?? (() => {}),
   setStatusControls: overrides.setStatusControls ?? (() => {}),
-  openSession: overrides.openSession ?? (() => {}),
+  openSession: overrides.openSession ?? (async () => {}),
   toast: overrides.toast ?? (() => {}),
   openUrl: overrides.openUrl ?? (async () => true),
   openSurface: overrides.openSurface ?? (() => ({ ok: true })),
@@ -84,6 +86,26 @@ describe('answerGuestMessage', () => {
     }));
     expect(bases).toEqual(['refs/heads/main']);
     expect(result).toMatchObject({ id: 'compare-1', ok: false, code: 'NOT_FOUND' });
+  });
+
+  test('awaits open-session and forwards its error code', async () => {
+    const openMessage: GuestMessage = {
+      channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'open-session', id: 'open-1',
+      payload: { sessionId: 'ses-1' },
+    };
+    let resolveOpen: () => void = () => {};
+    let settled = false;
+    const opened = answerGuestMessage(openMessage, effects({
+      openSession: () => new Promise<void>((resolve) => { resolveOpen = resolve; }),
+    })).then((result) => { settled = true; return result; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    resolveOpen();
+    expect(await opened).toMatchObject({ type: 'result', id: 'open-1', ok: true });
+    const failed = await answerGuestMessage(openMessage, effects({
+      openSession: async () => { throw new HostRequestError('NOT_FOUND', 'Session is not available.'); },
+    }));
+    expect(failed).toMatchObject({ type: 'result', id: 'open-1', ok: false, code: 'NOT_FOUND' });
   });
 
   test('publishes status controls through the frame owner and reports unsupported owners', async () => {
@@ -745,6 +767,29 @@ describe('answerGuestMessage', () => {
     expect(missingOutput).toMatchObject({ ok: false, code: 'NOT_FOUND' });
     const missingStop = await answerGuestMessage(stopMessage, effects({ shellStop: async () => { throw new HostRequestError('NOT_FOUND', 'That shell is not running.'); } }));
     expect(missingStop).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+  });
+
+  test('routes session activity subscriptions and unsubscriptions', async () => {
+    let subscriptionId = '';
+    let ids: string[] = [];
+    const subscribe: GuestMessage = {
+      channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'session-activities-subscribe', id: 'oc-sa-1',
+      payload: { subscriptionId: 'sa1', sessionIds: ['ses_1', 'ses_2'] },
+    };
+    await answerGuestMessage(subscribe, effects({ sessionActivitiesSubscribe: (subscription) => {
+      subscriptionId = subscription.subscriptionId;
+      ids = subscription.sessionIds;
+    } }));
+    expect(subscriptionId).toBe('sa1');
+    expect(ids).toEqual(['ses_1', 'ses_2']);
+
+    let stopped = '';
+    const unsubscribe: GuestMessage = {
+      channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'session-activities-unsubscribe', id: 'oc-sa-2',
+      payload: { subscriptionId: 'sa1' },
+    };
+    await answerGuestMessage(unsubscribe, effects({ sessionActivitiesUnsubscribe: (id) => { stopped = id; } }));
+    expect(stopped).toBe('sa1');
   });
 });
 

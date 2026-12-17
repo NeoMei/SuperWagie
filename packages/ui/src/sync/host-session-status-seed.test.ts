@@ -4,6 +4,7 @@ import type { Session } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import {
   applyGlobalSessionStatusEvent,
+  getSessionTurnActivity,
   replaceGlobalSessionStatusById,
   setSessionParentResolver,
   useGlobalSessionStatusStore,
@@ -144,6 +145,7 @@ describe('seedGlobalSessionStatusFromHost', () => {
     expect(state.statusById.get('busy-elsewhere')).toEqual({ status: { type: 'busy' }, directory: '/unopened' });
     expect(state.statusById.has('settled-here')).toBe(false);
     expect([...state.activeSessionIds]).toEqual(['busy-elsewhere']);
+    expect(getSessionTurnActivity('busy-elsewhere')).toBe('running');
   });
 
   // Regression (#5259): the phone counts a turn from when it began on the host.

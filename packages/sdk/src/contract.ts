@@ -3,6 +3,7 @@ import type { GuestResultCardsRequest } from './result-cards.ts';
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSnapshotResultPayload } from './file-editor.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
+import type { GuestSessionActivitiesSnapshot, GuestSessionActivitiesSubscription } from './session-activity.ts';
 import type { GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
@@ -331,6 +332,8 @@ export type HostReadyContext = {
     /** The host can show a task's description at full size in its own dialog. */
     taskDetail?: true;
     serviceBytes?: true;
+    /** The host can report turn activity for arbitrary session ids (`onSessionActivities`). */
+    sessionActivities?: true;
   };
 };
 
@@ -790,10 +793,12 @@ export type HostResultMessage = Envelope & { type: 'result'; id: string } & (
 );
 
 export type HostShellsMessage = Envelope & { type: 'shells'; payload: { subscriptionId: string; snapshot: GuestRunningShellsSnapshot } };
+export type HostSessionActivitiesMessage = Envelope & { type: 'session-activities'; payload: { subscriptionId: string; snapshot: GuestSessionActivitiesSnapshot } };
 
 export type HostMessage =
   | (Envelope & { type: 'workspace'; payload: GuestWorkspaceUpdate })
   | HostShellsMessage
+  | HostSessionActivitiesMessage
   | HostReadyMessage
   | HostDirectoryMessage
 | HostOpenTaskMessage
@@ -874,6 +879,8 @@ export type GuestShellsSubscribeMessage = GuestCall<'shells-subscribe', GuestShe
 export type GuestShellsUnsubscribeMessage = GuestCall<'shells-unsubscribe', { subscriptionId: string }>;
 export type GuestShellOutputMessage = GuestCall<'shell-output', GuestShellOutputRequest>;
 export type GuestShellStopMessage = GuestCall<'shell-stop', { shellId: string }>;
+export type GuestSessionActivitiesSubscribeMessage = GuestCall<'session-activities-subscribe', GuestSessionActivitiesSubscription>;
+export type GuestSessionActivitiesUnsubscribeMessage = GuestCall<'session-activities-unsubscribe', { subscriptionId: string }>;
 
 export type GuestMessage =
   | GuestCall<'result-cards', GuestResultCardsRequest>
@@ -884,6 +891,8 @@ export type GuestMessage =
   | GuestShellsUnsubscribeMessage
   | GuestShellOutputMessage
   | GuestShellStopMessage
+  | GuestSessionActivitiesSubscribeMessage
+  | GuestSessionActivitiesUnsubscribeMessage
   | GuestCall<'storage', GuestStorageRequest>
   | GuestCall<'open-session', { sessionId: string }>
   | GuestHelloMessage
@@ -970,6 +979,7 @@ export const isGenerateResult = (
 const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
   'workspace',
   'shells',
+  'session-activities',
   'ready', 'directory', 'open-task', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',

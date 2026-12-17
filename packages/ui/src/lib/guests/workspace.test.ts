@@ -10,7 +10,7 @@ import { ChildStoreManager } from '@/sync/child-store';
 import { setSyncRefs } from '@/sync/sync-refs';
 import { createRuntimeOpencodeClient } from '@/lib/opencode/client';
 import { applyGlobalSessionStatusEvent, replaceGlobalSessionStatusById } from '@/sync/global-session-status';
-import { readGuestWorkspace, observeGuestWorkspace } from './workspace';
+import { readGuestWorkspace, observeGuestWorkspace, openGuestSession } from './workspace';
 import { guestMay } from './capabilities';
 
 const session = (id: string, directory: string): Session => ({
@@ -181,5 +181,157 @@ describe('extension workspace projection', () => {
     child.setState({ permission: {}, form: { 'b-session': [{ id: 'form', sessionID: 'b-session', title: 'Pick one', fields: [{ key: 'answer', type: 'boolean' }] }] } });
     expect(readB().sessions[0].activity).toBe('waiting-question');
     expect('messages' in readB().sessions[0]).toBe(false);
+  });
+  test('openGuestSession opens a known session without waiting for a list load', async () => {
+    let loads = 0;
+    const originalLoad = useGlobalSessionsStore.getState().loadSessions;
+    useGlobalSessionsStore.setState({
+      loadSessions: async () => {
+        loads += 1;
+        const state = useGlobalSessionsStore.getState();
+        return { activeSessions: state.activeSessions, archivedSessions: state.archivedSessions };
+      },
+    });
+    const setCurrent = spyOn(useSessionUIStore.getState(), 'setCurrentSession');
+    const close = spyOn(useUIStore.getState(), 'closeMainSurfaces');
+    try {
+      const opening = openGuestSession('a-session');
+      expect(setCurrent).toHaveBeenCalledWith('a-session', '/a');
+      expect(close).toHaveBeenCalled();
+      await opening;
+      expect(loads).toBe(0);
+    } finally {
+      setCurrent.mockRestore();
+      close.mockRestore();
+      useGlobalSessionsStore.setState({ loadSessions: originalLoad });
+    }
+  });
+  test('openGuestSession waits for the global list on cold start and opens an archived session', async () => {
+    const archived = session('archived-session', '/a');
+    const originalLoad = useGlobalSessionsStore.getState().loadSessions;
+    useGlobalSessionsStore.setState({
+      activeSessions: [],
+      archivedSessions: [],
+      entityById: new Map(),
+      hasLoaded: false,
+      status: 'idle',
+      loadSessions: async () => {
+        useGlobalSessionsStore.getState().applySnapshot([], [archived], 'ready');
+        return { activeSessions: [], archivedSessions: [archived] };
+      },
+    });
+    const setCurrent = spyOn(useSessionUIStore.getState(), 'setCurrentSession');
+    const close = spyOn(useUIStore.getState(), 'closeMainSurfaces');
+    try {
+      await openGuestSession('archived-session');
+      expect(setCurrent).toHaveBeenCalledWith('archived-session', '/a');
+      expect(close).toHaveBeenCalled();
+    } finally {
+      setCurrent.mockRestore();
+      close.mockRestore();
+      useGlobalSessionsStore.setState({ loadSessions: originalLoad });
+    }
+  });
+  test('openGuestSession refreshes once when a ready list misses the session', async () => {
+    const late = session('late-session', '/b');
+    let loads = 0;
+    const originalLoad = useGlobalSessionsStore.getState().loadSessions;
+    useGlobalSessionsStore.setState({
+      loadSessions: async () => {
+        loads += 1;
+        useGlobalSessionsStore.getState().applySnapshot([late], [], 'ready');
+        return { activeSessions: [late], archivedSessions: [] };
+      },
+    });
+    const setCurrent = spyOn(useSessionUIStore.getState(), 'setCurrentSession');
+    const close = spyOn(useUIStore.getState(), 'closeMainSurfaces');
+    try {
+      await openGuestSession('late-session');
+      expect(loads).toBe(1);
+      expect(setCurrent).toHaveBeenCalledWith('late-session', '/b');
+      expect(close).toHaveBeenCalled();
+    } finally {
+      setCurrent.mockRestore();
+      close.mockRestore();
+      useGlobalSessionsStore.setState({ loadSessions: originalLoad });
+    }
+  });
+  test('openGuestSession reports NOT_FOUND only after a ready list and refresh both miss', async () => {
+    let loads = 0;
+    const originalLoad = useGlobalSessionsStore.getState().loadSessions;
+    useGlobalSessionsStore.setState({
+      loadSessions: async () => {
+        loads += 1;
+        const state = useGlobalSessionsStore.getState();
+        return { activeSessions: state.activeSessions, archivedSessions: state.archivedSessions };
+      },
+    });
+    try {
+      await expect(openGuestSession('gone-session')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      expect(loads).toBe(1);
+    } finally {
+      useGlobalSessionsStore.setState({ loadSessions: originalLoad });
+    }
+  });
+  test('openGuestSession reports REQUEST_FAILED when the list load fails', async () => {
+    const originalLoad = useGlobalSessionsStore.getState().loadSessions;
+    useGlobalSessionsStore.setState({
+      activeSessions: [],
+      archivedSessions: [],
+      entityById: new Map(),
+      hasLoaded: false,
+      status: 'idle',
+      loadSessions: async () => {
+        useGlobalSessionsStore.setState({ status: 'error' });
+        return { activeSessions: [], archivedSessions: [] };
+      },
+    });
+    try {
+      await expect(openGuestSession('unknown-session')).rejects.toMatchObject({ code: 'REQUEST_FAILED' });
+    } finally {
+      useGlobalSessionsStore.setState({ loadSessions: originalLoad });
+    }
+  });
+  test('openGuestSession falls back to the project worktree when a session has no directory', async () => {
+    const worktreeSession: Session & { project: { worktree: string } } = {
+      ...session('wt-session', ''),
+      project: { worktree: '/repo-tree' },
+    };
+    const originalLoad = useGlobalSessionsStore.getState().loadSessions;
+    useGlobalSessionsStore.setState({
+      activeSessions: [worktreeSession],
+      archivedSessions: [],
+      entityById: new Map([[worktreeSession.id, worktreeSession]]),
+      hasLoaded: true,
+      status: 'ready',
+      loadSessions: async () => ({ activeSessions: [worktreeSession], archivedSessions: [] }),
+    });
+    const setCurrent = spyOn(useSessionUIStore.getState(), 'setCurrentSession');
+    const close = spyOn(useUIStore.getState(), 'closeMainSurfaces');
+    try {
+      await openGuestSession('wt-session');
+      expect(setCurrent).toHaveBeenCalledWith('wt-session', '/repo-tree');
+    } finally {
+      setCurrent.mockRestore();
+      close.mockRestore();
+      useGlobalSessionsStore.setState({ loadSessions: originalLoad });
+    }
+  });
+  test('openGuestSession does not open a matching session without a directory', async () => {
+    const directoryless = { ...session('no-dir', ''), directory: '' };
+    const originalLoad = useGlobalSessionsStore.getState().loadSessions;
+    useGlobalSessionsStore.setState({
+      activeSessions: [directoryless],
+      archivedSessions: [],
+      entityById: new Map([[directoryless.id, directoryless]]),
+      hasLoaded: true,
+      status: 'ready',
+      loadSessions: async () => ({ activeSessions: [directoryless], archivedSessions: [] }),
+    });
+    try {
+      await expect(openGuestSession('no-dir')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    } finally {
+      useGlobalSessionsStore.setState({ loadSessions: originalLoad });
+    }
   });
 });

@@ -209,6 +209,8 @@ const messages = {
 
   'tasks.todo': { 'zh-CN': '待办', en: 'Todo' },
   'tasks.running': { 'zh-CN': '运行中', en: 'Running' },
+  'tasks.completedTag': { 'zh-CN': '已完成', en: 'Completed' },
+  'tasks.sessionWorking': { 'zh-CN': '会话处理中', en: 'Session working' },
   'tasks.fromNode': { 'zh-CN': '来自节点 {node}', en: 'From node {node}' },
   'tasks.lastReply': { 'zh-CN': '最后回传 {ago}', en: 'Last reply {ago}' },
   'tasks.handoffFailed': { 'zh-CN': '上次接手失败：{reason}', en: 'Previous handoff failed: {reason}' },
@@ -229,6 +231,7 @@ const messages = {
   'tasks.action.take': { 'zh-CN': '接手', en: 'Take over' },
   'tasks.action.retryConfirm': { 'zh-CN': '重试确认', en: 'Retry confirm' },
   'tasks.action.openSession': { 'zh-CN': '打开会话', en: 'Open session' },
+  'tasks.action.openingSession': { 'zh-CN': '正在打开…', en: 'Opening…' },
   'tasks.action.open': { 'zh-CN': '打开', en: 'Open' },
   'tasks.action.returnTodo': { 'zh-CN': '放回待办', en: 'Return to todo' },
   'tasks.action.retryHandoff': { 'zh-CN': '重新接手', en: 'Try again' },
@@ -266,6 +269,10 @@ const messages = {
   'tasks.openSessionFailed': {
     'zh-CN': '会话没打开，稍后再试',
     en: 'The session did not open; try again.',
+  },
+  'tasks.openSessionNotFound': {
+    'zh-CN': '找不到这个会话，可能已删除或属于其他运行环境',
+    en: 'This session could not be found; it may have been deleted or belong to another runtime.',
   },
   'tasks.roles': { 'zh-CN': '关联工作流', en: 'Linked workflows' },
   'tasks.rolesEmpty': {
