@@ -425,7 +425,7 @@ const signAssertion = (secret: string, user: PlatformUser): string => {
     email: user.email,
     name: user.name,
     iat: now,
-    exp: now + 30,
+    exp: now + 120,
     nonce: crypto.randomBytes(16).toString('base64url'),
   };
   const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
@@ -482,6 +482,82 @@ const loginUrl = async (): Promise<Json> => {
     return { ok: true, url };
   } catch (error) {
     return { ok: false, code: 'ticket-error', detail: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+// --- 犇马面板内配对授权 ----------------------------------------------------
+// `agentsbb pair` prints https://agentsbb.quukk.com/pair?code=XXXXXXXX and the
+// web verify page binds to whichever account its browser session holds, which
+// can differ from the account signed in to 犇马. The panel instead authorizes
+// in place: its local service signs a benma assertion for the current platform
+// (unihub) user and calls the pairing APIs with X-Benma-Assertion, so the
+// device always binds to 犇马's account without any browser round-trip.
+const PAIR_CODE_PATTERN = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/;
+
+const pairAssertion = async (): Promise<{ assertion: string } | { error: Json }> => {
+  const secret = await readAssertSecret();
+  if (!secret) return { error: { ok: false, code: 'no-assert-secret' } };
+  const user = await readPlatformUser();
+  if (!user) return { error: { ok: false, code: 'no-platform-user' } };
+  return { assertion: signAssertion(secret, user) };
+};
+
+const pairInfo = async (rawCode: string): Promise<Json> => {
+  const code = rawCode.trim().toUpperCase();
+  if (!PAIR_CODE_PATTERN.test(code)) return { ok: false, code: 'bad-code' };
+  const signed = await pairAssertion();
+  if ('error' in signed) return signed.error;
+  try {
+    const res = await fetch(`${ASSERT_WEB_BASE}/api/claw/pairing/code/${code}`, {
+      headers: { Accept: 'application/json', 'X-Benma-Assertion': signed.assertion },
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = row(await res.json().catch(() => ({})));
+    if (!res.ok || Number(body.code) !== 200) {
+      return {
+        ok: false,
+        code: 'pair-info-failed',
+        status: res.status,
+        message: str(body.message),
+        detail: body.data ?? null,
+      };
+    }
+    return { ok: true, data: body.data ?? null };
+  } catch (error) {
+    return { ok: false, code: 'pair-info-failed', detail: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+const pairBind = async (payload: Row): Promise<Json> => {
+  const code = str(payload.code).trim().toUpperCase();
+  if (!PAIR_CODE_PATTERN.test(code)) return { ok: false, code: 'bad-code' };
+  const agents = Array.isArray(payload.agents) ? payload.agents.map((value) => str(value)).filter(Boolean) : [];
+  if (agents.length === 0) return { ok: false, code: 'no-agents' };
+  const force = payload.force === true;
+  const signed = await pairAssertion();
+  if ('error' in signed) return signed.error;
+  try {
+    const res = await fetch(`${ASSERT_WEB_BASE}/api/claw/pairing/code/${code}/bind`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'X-Benma-Assertion': signed.assertion,
+      },
+      body: JSON.stringify({ agents, force }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = row(await res.json().catch(() => ({})));
+    if (res.ok && Number(body.code) === 200) return { ok: true, data: body.data ?? null };
+    return {
+      ok: false,
+      code: res.status === 409 ? 'conflict' : 'pair-bind-failed',
+      status: res.status,
+      message: str(body.message),
+      detail: body.data ?? null,
+    };
+  } catch (error) {
+    return { ok: false, code: 'pair-bind-failed', detail: error instanceof Error ? error.message : String(error) };
   }
 };
 
@@ -565,6 +641,23 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (route === 'GET /login-url') {
     send(res, 200, await loginUrl());
+    return;
+  }
+  if (route === 'GET /pair-info') {
+    send(res, 200, await pairInfo(url.searchParams.get('code') ?? ''));
+    return;
+  }
+  if (route === 'POST /pair-bind') {
+    let body: Row = {};
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const text = Buffer.concat(chunks).toString('utf8');
+      if (text) body = row(JSON.parse(text) as Json);
+    } catch {
+      // Invalid JSON: fall through with an empty body -> bad-code.
+    }
+    send(res, 200, await pairBind(body));
     return;
   }
   if (route === 'POST /open') {
