@@ -8,6 +8,7 @@ export const createOpenCodeWatcherRuntime = (deps) => {
     getOpenCodeAuthHeaders,
     onPayload,
     onConnect = null,
+    onDisconnect = null,
     fetchImpl = fetch,
     upstreamStallTimeoutMs,
     upstreamReconnectDelayMs = 1000,
@@ -33,6 +34,15 @@ export const createOpenCodeWatcherRuntime = (deps) => {
     void Promise.resolve().then(onConnect).catch((error) => {
       console.warn('[PushWatcher] reading running sessions failed:', error?.message ?? error);
     });
+  };
+
+  const notifyDisconnected = () => {
+    if (!onDisconnect) return;
+    try {
+      onDisconnect();
+    } catch (error) {
+      console.warn('[PushWatcher] disconnect handler failed:', error?.message ?? error);
+    }
   };
 
   const unwrapGlobalEventPayload = (eventData) => {
@@ -76,7 +86,12 @@ export const createOpenCodeWatcherRuntime = (deps) => {
           notifyConnected();
           return;
         }
+        if (status.type === 'disconnect') {
+          notifyDisconnected();
+          return;
+        }
         if (status.type === 'error' || status.type === 'initial-error') {
+          notifyDisconnected();
           console.warn('[PushWatcher] disconnected', status.error?.error?.message ?? status.error?.message ?? status.error);
         }
       });
@@ -97,6 +112,12 @@ export const createOpenCodeWatcherRuntime = (deps) => {
         console.log('[PushWatcher] connected');
         notifyConnected();
       },
+      onDisconnect() {
+        if (signal.aborted) {
+          return;
+        }
+        notifyDisconnected();
+      },
       onEvent(event) {
         const payload = unwrapGlobalEventPayload(event.payload);
         if (!payload || typeof payload !== 'object') {
@@ -108,6 +129,7 @@ export const createOpenCodeWatcherRuntime = (deps) => {
         if (signal.aborted) {
           return;
         }
+        notifyDisconnected();
         console.warn('[PushWatcher] disconnected', error?.error?.message ?? error?.message ?? error);
       },
     });

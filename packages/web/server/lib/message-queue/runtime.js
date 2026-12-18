@@ -15,6 +15,7 @@ import fs from 'fs';
 import path from 'path';
 import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import { prepareAttachmentDelivery } from '../opencode/attachment-delivery.js';
 import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
@@ -221,7 +222,7 @@ export const parseQueuedItemInput = (value) => {
   item.sendConfig = sendConfig ?? {};
   if (goal) item.goal = goal;
   if (provenance) {
-    item.scheduledTask = { projectId, taskId };
+    item.scheduledTask = provenance.scheduled === true ? { projectId, taskId, scheduled: true } : { projectId, taskId };
     const agent = asNonEmptyString(raw.sendConfig?.agent);
     if (agent) item.sendConfig.agent = agent;
   }
@@ -266,7 +267,7 @@ const toPublicItem = (item) => {
   }
   publicItem.sendConfig = { ...item.sendConfig };
   if (item.goal) publicItem.goal = { ...item.goal };
-  if (item.scheduledTask) publicItem.scheduledTask = { ...item.scheduledTask };
+  if (item.scheduledTask) publicItem.scheduledTask = { projectId: item.scheduledTask.projectId, taskId: item.scheduledTask.taskId };
   return publicItem;
 };
 
@@ -343,6 +344,8 @@ export function createMessageQueueRuntime({
   let loadPromise = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  const hub = createHubSubscription();
+  const isOpenCodeConnected = () => globalEventHub.isConnected?.() ?? true;
 
   // An unfinished assistant message older than this marker is a run that died
   // with the previous server, not a streaming turn: no completion event will
@@ -840,7 +843,7 @@ export function createMessageQueueRuntime({
   };
 
   const armDispatch = (sessionId, delayMs = dispatchQuietMs) => {
-    if (stopped || !queues.has(sessionId)) return;
+    if (stopped || !queues.has(sessionId) || !isOpenCodeConnected()) return;
     clearTimer(sessionId);
     const timer = setTimeout(() => {
       timers.delete(sessionId);
@@ -861,7 +864,7 @@ export function createMessageQueueRuntime({
   };
 
   async function tick(sessionId) {
-    if (stopped) return;
+    if (stopped || !isOpenCodeConnected()) return;
     const queue = queues.get(sessionId);
     if (!queue || queue.items.length === 0 || sending.has(sessionId)) return;
 
@@ -973,9 +976,11 @@ export function createMessageQueueRuntime({
     }
   }
 
-  const reconcileAll = () => {
+  const reconcileAll = ({ resetBackoff = false } = {}) => {
+    if (stopped || !isOpenCodeConnected()) return;
+    if (resetBackoff) failures.clear();
     for (const sessionId of queues.keys()) {
-      if (!timers.has(sessionId)) armDispatch(sessionId, dispatchQuietMs);
+      if (resetBackoff || !timers.has(sessionId)) armDispatch(sessionId, dispatchQuietMs);
     }
   };
 
@@ -1189,15 +1194,10 @@ export function createMessageQueueRuntime({
     }
   };
 
-  const processEvent = (event) => {
-    // The hub translates v2 wire events into the server's vocabulary once.
-    for (const payload of event?.translated?.() ?? []) processPayload(payload);
-  };
-
   const start = () => {
-    const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
-    const unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
-      if (status?.type === 'connect') reconcileAll();
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: processPayload,
+      onConnect: () => reconcileAll({ resetBackoff: true }),
     });
     void load()
       .then(() => {
@@ -1207,14 +1207,12 @@ export function createMessageQueueRuntime({
       .catch((error) => {
         console.warn('[message-queue] failed to load queue file:', error?.message ?? error);
       });
-    return () => {
-      unsubscribeEvent();
-      unsubscribeStatus();
-    };
+    return unsubscribe;
   };
 
   const stop = () => {
     stopped = true;
+    hub.stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
   };

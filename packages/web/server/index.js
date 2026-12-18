@@ -1444,7 +1444,6 @@ const messageQueueRuntime = createMessageQueueRuntime({
   onScheduledTaskResult: (...args) => scheduledTasksRuntime.onScheduledTaskResult(...args),
   dataDir: OPENCHAMBER_DATA_DIR,
 });
-messageQueueRuntime.start();
 
 // Sessions an agent dispatched with `returnResult` report back to it: their
 // final answer lands in the dispatching session and wakes it.
@@ -1456,7 +1455,6 @@ const dispatchResultsRuntime = createDispatchResultsRuntime({
   // Declared further down; only ever called after startup.
   isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
 });
-dispatchResultsRuntime.start();
 
 // Agent workflows: scripts that fan a task out to many agents, run here while
 // the agent that asked stays free. The persisted setting owns opt-in.
@@ -1487,15 +1485,6 @@ const workflowRuntime = workflowAgentSessions
     path,
   })
   : null;
-if (workflowRuntime) {
-  void workflowRuntime.start().catch((error) => {
-    console.warn('[workflows] failed to restore runs:', error?.message ?? error);
-  });
-  // Reports wait for OpenCode, which answers once the event hub connects.
-  globalMessageStreamHub.subscribeStatus((status) => {
-    if (status?.type === 'connect') void workflowRuntime.deliverPending();
-  });
-}
 
 // Full-text search over this server's conversations (user messages and agent
 // replies). Opt-in: off by default, and off means idle. The index is derived
@@ -1627,6 +1616,9 @@ const openCodeWatcherRuntime = createOpenCodeWatcherRuntime({
     const readAt = Date.now();
     const statuses = await createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).fetchActiveSessionStatuses();
     if (statuses) sessionRuntime.adoptRunningSessions(Object.keys(statuses), readAt);
+  },
+  onDisconnect: () => {
+    sessionGoalRuntime.cancelRecovery();
   },
 });
 
@@ -2117,7 +2109,11 @@ const scheduledTasksRuntime = createScheduledTasksRuntime({
   },
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
-  waitForOpenCodeReady,
+  waitForOpenCodeReady: async (timeoutMs = 20_000, intervalMs) => {
+    const deadline = Date.now() + timeoutMs;
+    await waitForOpenCodePort(timeoutMs);
+    await waitForOpenCodeReady(Math.max(1, deadline - Date.now()), intervalMs);
+  },
   sessionKnowledgeRuntime,
   persistSessionGoal: (sessionID, directory, goal) =>
     persistSessionMetadataPatch(sessionID, { openchamber: { goal } }, { directory }),
@@ -3490,6 +3486,18 @@ async function main(options = {}) {
     workflowRuntime,
     computerUseRuntime,
   });
+
+  messageQueueRuntime.start();
+  dispatchResultsRuntime.start();
+  if (workflowRuntime) {
+    void workflowRuntime.start().catch((error) => {
+      console.warn('[workflows] failed to restore runs:', error?.message ?? error);
+    });
+    // Reports wait for OpenCode, which answers once the event hub connects.
+    globalMessageStreamHub.subscribeStatus((status) => {
+      if (status?.type === 'connect') void workflowRuntime.deliverPending();
+    });
+  }
 
   // After bootstrap: the upgrade gate needs the real UI auth controller.
   guestSurfaceRuntime = createGuestSurfaceRuntime({

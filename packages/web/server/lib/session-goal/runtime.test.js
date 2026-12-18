@@ -1426,4 +1426,132 @@ describe('session Goal background job authority', () => {
     expect(seam.persistSessionGoal).not.toHaveBeenCalled();
     expect(emitGoalNotification).not.toHaveBeenCalled();
   });
+
+  describe('recoverActiveGoals transient failure retries', () => {
+    it('retries transient session-list failures with exponential backoff and arms goals once recovered', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const goal = activeGoal();
+      const seam = wired({ openchamber: { goal } });
+      let listAttempts = 0;
+      const fetchMock = vi.fn(async (input) => {
+        const url = new URL(input);
+        if (url.pathname === '/api/session') {
+          listAttempts += 1;
+          if (listAttempts === 1) return new Response('booting', { status: 503 });
+          if (listAttempts === 2) return Response.json({ unexpected: true });
+          return Response.json({
+            data: [{ id: 'ses_1', location: { directory: '/repo' } }],
+            cursor: {},
+          });
+        }
+        return Response.json({ data: {} });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const { runtime } = makeRuntime({
+        ...seam,
+        kickoffQuietMs: 500,
+      });
+
+      try {
+        await runtime.recoverActiveGoals();
+        expect(listAttempts).toBe(1);
+        expect(runtime.hasLiveWork()).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(listAttempts).toBe(2);
+        expect(runtime.hasLiveWork()).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(1_999);
+        expect(listAttempts).toBe(2);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(listAttempts).toBe(3);
+        expect(runtime.hasLiveWork()).toBe(true);
+      } finally {
+        runtime.stop();
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not retry on an authoritative empty session list and stops retrying after max retries', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const seam = wired();
+
+      try {
+        let emptyCalls = 0;
+        vi.stubGlobal('fetch', vi.fn(async () => {
+          emptyCalls += 1;
+          return Response.json({ data: [], cursor: {} });
+        }));
+        const emptyRuntime = makeRuntime(seam).runtime;
+        await emptyRuntime.recoverActiveGoals();
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(emptyCalls).toBe(1);
+        emptyRuntime.stop();
+
+        let failCalls = 0;
+        vi.stubGlobal('fetch', vi.fn(async () => {
+          failCalls += 1;
+          return new Response('unavailable', { status: 503 });
+        }));
+        const boundedRuntime = makeRuntime(seam).runtime;
+        await boundedRuntime.recoverActiveGoals();
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(failCalls).toBe(7);
+        boundedRuntime.stop();
+      } finally {
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('discards an in-flight list on reconnect and cancels pending retries on disconnect and stop', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const seam = wired({ openchamber: { goal: activeGoal() } });
+      const signals = [];
+      let calls = 0;
+      const firstResponse = Promise.withResolvers();
+      vi.stubGlobal('fetch', vi.fn(async (_input, init) => {
+        calls += 1;
+        signals.push(init.signal);
+        if (calls === 1) return firstResponse.promise;
+        return new Response('unavailable', { status: 503 });
+      }));
+      const { runtime } = makeRuntime(seam);
+
+      try {
+        const firstRecovery = runtime.recoverActiveGoals();
+        expect(calls).toBe(1);
+
+        await runtime.recoverActiveGoals();
+        expect(calls).toBe(2);
+        expect(signals[0].aborted).toBe(true);
+        firstResponse.resolve(Response.json({
+          data: [{ id: 'ses_1', location: { directory: '/repo' } }],
+        }));
+        await firstRecovery;
+        expect(runtime.hasLiveWork()).toBe(false);
+
+        // Disconnect cancels pending retry cleanly.
+        runtime.cancelRecovery();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(calls).toBe(2);
+
+        // Stop also cancels pending retry.
+        await runtime.recoverActiveGoals();
+        expect(calls).toBe(3);
+        runtime.stop();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(calls).toBe(3);
+      } finally {
+        runtime.stop();
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+  });
 });

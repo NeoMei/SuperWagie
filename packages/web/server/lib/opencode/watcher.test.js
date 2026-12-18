@@ -310,4 +310,35 @@ describe('createOpenCodeWatcherRuntime', () => {
 
     expect(onConnect).toHaveBeenCalledTimes(2);
   });
+
+  it('invokes onDisconnect when the shared hub disconnects or errors', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const statuses = new Set();
+    const globalEventHub = {
+      start() {},
+      stop() {},
+      isConnected: () => false,
+      subscribeEvent: () => () => {},
+      subscribeStatus(subscriber) {
+        statuses.add(subscriber);
+        return () => statuses.delete(subscriber);
+      },
+    };
+    const onDisconnect = vi.fn();
+    const watcher = createOpenCodeWatcherRuntime({
+      waitForOpenCodePort: async () => {},
+      buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      globalEventHub,
+      onPayload() {},
+      onDisconnect,
+    });
+
+    await watcher.start();
+    for (const subscriber of statuses) subscriber({ type: 'disconnect', reason: 'closed' });
+    for (const subscriber of statuses) subscriber({ type: 'error', error: new Error('lost') });
+    watcher.stop();
+
+    expect(onDisconnect).toHaveBeenCalledTimes(2);
+  });
 });
