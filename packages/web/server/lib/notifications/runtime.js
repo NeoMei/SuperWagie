@@ -170,14 +170,20 @@ export const createNotificationTriggerRuntime = (deps) => {
     return { ...payload, title: genericTitleOf(payload), body: '', data: rest };
   };
 
-  const fanoutPush = ({ phoneBody, ...payload }, options) => {
+  const fanoutPush = async ({ phoneBody, ...payload }, options) => {
     // Presence-aware routing: if any interactive (non-mobile) client — desktop/web/vscode — is
-    // currently visible, it already shows the in-app notification, so skip the native push to the
-    // phone. Gated on the desktop's visibility (reliable), never the phone's own. When we skip we
-    // also skip toApnsGenericPayload, so the badge isn't incremented for an undelivered push.
-    const interactiveVisible = isAnyInteractiveClientVisible?.() === true;
+    // currently visible (or an Electron desktop is actively used when suppression is enabled),
+    // skip the native push to the phone. Gated on the desktop's visibility/activity (reliable),
+    // never the phone's own. When we skip we also skip toApnsGenericPayload, so the badge isn't
+    // incremented for an undelivered push.
+    const suppressWhileActive = options?.suppressMobilePushWhileDesktopActive
+      ?? ((await readSettingsFromDisk?.().catch(() => null))?.suppressMobilePushWhileDesktopActive === true);
+    const interactiveVisible = isAnyInteractiveClientVisible?.(suppressWhileActive) === true;
+    const webOptions = suppressWhileActive
+      ? { ...options, suppressMobilePushWhileDesktopActive: true }
+      : options;
     return Promise.all([
-      Promise.resolve(sendPushToAllUiSessions?.(toWebPushPayload(payload), options)).catch((error) => {
+      Promise.resolve(sendPushToAllUiSessions?.(toWebPushPayload(payload), webOptions)).catch((error) => {
         console.warn('[Push] web-push fanout failed:', error?.message ?? error);
       }),
       interactiveVisible

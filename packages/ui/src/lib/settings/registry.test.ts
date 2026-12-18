@@ -133,6 +133,21 @@ describe('settings registry', () => {
     expect(parseSettingsDocument({ smallModelVariant: 3 })).toEqual({});
   });
 
+  test('keeps mobile push suppression off until the active server sets it', () => {
+    const original = useUIStore.getState();
+    try {
+      expect(useUIStore.getInitialState().suppressMobilePushWhileDesktopActive).toBe(false);
+      expect(parseSettingsDocument({ suppressMobilePushWhileDesktopActive: 'true' })).toEqual({});
+      applySettingsToStores({ suppressMobilePushWhileDesktopActive: true });
+      expect(readAutoSaveSnapshot().suppressMobilePushWhileDesktopActive).toBe(true);
+      expect(useUIStore.persist.getOptions().partialize?.(useUIStore.getState())).toMatchObject({ suppressMobilePushWhileDesktopActive: true });
+      applySettingsToStores({ suppressMobilePushWhileDesktopActive: false });
+      expect(readAutoSaveSnapshot().suppressMobilePushWhileDesktopActive).toBe(false);
+    } finally {
+      useUIStore.setState(original, true);
+    }
+  });
+
   test('accepts only interface languages the UI ships', () => {
     expect(parseSettingsDocument({ locale: 'zh-CN' })).toEqual({ locale: 'zh-CN' });
     expect(parseSettingsDocument({ locale: 'en' })).toEqual({ locale: 'en' });

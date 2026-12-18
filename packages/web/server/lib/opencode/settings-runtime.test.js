@@ -139,6 +139,22 @@ describe('settings runtime', () => {
     }
   });
 
+  it('persists the mobile push suppression switch on the instance', async () => {
+    const { runtime, settingsFilePath, cleanup } = await createRuntime({
+      mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
+    });
+    try {
+      for (const enabled of [true, false]) {
+        await runtime.persistSettings({ suppressMobilePushWhileDesktopActive: enabled }, { surface: 'desktop' });
+        const disk = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+        expect(disk.suppressMobilePushWhileDesktopActive).toBe(enabled);
+        await expect(runtime.readSettingsFromDisk({ surface: 'mobile' })).resolves.toMatchObject({ suppressMobilePushWhileDesktopActive: enabled });
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('keeps projects visible during a read lock and resumes saves from the recovered file', async () => {
     let locked = false;
     const fs = { ...fsPromises, readFile: (file, ...args) => {

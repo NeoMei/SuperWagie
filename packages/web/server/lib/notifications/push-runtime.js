@@ -263,7 +263,9 @@ export const createPushRuntime = (deps) => {
         // when an interactive (desktop/web) client is visible. The phone PWA's own foreground is
         // handled in the service worker (focused-client check), so it won't double-notify.
         // Non-mobile (desktop/web) subscriptions keep the existing any-visible gate.
-        const suppressed = isMobilePlatform(sub.platform) ? isAnyInteractiveClientVisible() : isAnyUiVisible();
+        const suppressed = isMobilePlatform(sub.platform)
+          ? isAnyInteractiveClientVisible(options.suppressMobilePushWhileDesktopActive)
+          : isAnyUiVisible();
         if (suppressed) return;
       }
       await sendPushToSubscription(sub, payload);
@@ -276,14 +278,19 @@ export const createPushRuntime = (deps) => {
   const MOBILE_PLATFORMS = new Set(['ios', 'android']);
   const isMobilePlatform = (platform) => typeof platform === 'string' && MOBILE_PLATFORMS.has(platform);
 
-  const updateUiVisibility = (token, visible, platform) => {
+  const updateUiVisibility = (token, visible, platform, desktopActive) => {
     if (!token) return;
     const now = Date.now();
     const nextVisible = Boolean(visible);
     const existing = uiVisibilityByToken.get(token);
     // Keep the last known platform if this beacon didn't carry one (e.g. a heartbeat).
     const nextPlatform = typeof platform === 'string' && platform ? platform : existing?.platform;
-    uiVisibilityByToken.set(token, { visible: nextVisible, updatedAt: now, platform: nextPlatform });
+    uiVisibilityByToken.set(token, {
+      visible: nextVisible,
+      desktopActive: desktopActive === true,
+      updatedAt: now,
+      platform: nextPlatform,
+    });
   };
 
   const isAnyUiVisible = () => {
@@ -297,19 +304,22 @@ export const createPushRuntime = (deps) => {
     return false;
   };
 
-  // True when at least one NON-mobile client (desktop/web/vscode) is currently visible. Used to
-  // suppress native push to the phone: an active desktop already shows the notification, so the
+  // True when at least one NON-mobile client (desktop/web/vscode) is currently visible,
+  // or when desktop activity suppression is enabled and an Electron desktop reports active OS input.
+  // Used to suppress mobile push: an active desktop already shows the notification, so the
   // phone doesn't need it. Deliberately based on the desktop's visibility (reliable), never the
   // phone's own (a backgrounded WKWebView can't report "hidden" before iOS suspends it).
-  const isAnyInteractiveClientVisible = () => {
+  const isAnyInteractiveClientVisible = (includeDesktopActivity = false) => {
     const now = Date.now();
     pruneUiVisibility(now);
     for (const state of uiVisibilityByToken.values()) {
-      if (
-        state.visible === true &&
-        now - state.updatedAt <= UI_VISIBILITY_TTL_MS &&
-        !isMobilePlatform(state.platform)
-      ) {
+      if (now - state.updatedAt > UI_VISIBILITY_TTL_MS) {
+        continue;
+      }
+      if (state.visible === true && !isMobilePlatform(state.platform)) {
+        return true;
+      }
+      if (includeDesktopActivity && state.platform === 'desktop' && state.desktopActive === true) {
         return true;
       }
     }
