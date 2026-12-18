@@ -12,6 +12,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import updaterPkg from 'electron-updater';
+import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
 import { ElectronSshManager } from './ssh-manager.mjs';
 import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openchamber/web/server/lib/diagnostics/local-files.js';
 import { replaceFileWithRetry } from './windows-file-replace.mjs';
@@ -70,7 +71,7 @@ import {
   wasEarlyWindowClosed,
 } from './early-startup.mjs';
 import { sanitizeRuntimeRequestHeaders } from './runtime-request-headers.mjs';
-import { isSplashColor, redactHostsConfigForRemote } from './remote-page-policy.mjs';
+import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
 import { normalizeNotificationInput, readTrimmedString, resolveHostEntryForRuntimeKey, runtimeKeyForDeepLinkHost, stampForwardedNotification } from './notification-host-routing.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
@@ -5602,6 +5603,9 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
         visible: isNativeWindowVisible(browserWindow),
       };
 
+    case 'desktop_get_system_idle_state':
+      return readSystemIdleState(powerMonitor);
+
     case 'desktop_set_locale': {
       windowMenuShortcuts.setLocale(browserWindow, args?.locale);
       return null;
@@ -6037,30 +6041,6 @@ const isLocalSender = (webContents) => {
     return false;
   }
 };
-
-const COMMANDS_SAFE_FOR_REMOTE = new Set([
-  'desktop_hosts_get',
-  'desktop_host_probe',
-  'desktop_switch_to_local',
-  'desktop_new_window',
-  'desktop_new_window_at_url',
-  'desktop_new_window_for_host',
-  'desktop_set_window_title',
-  'desktop_set_window_theme',
-  'desktop_set_close_tab_target',
-  'desktop_is_window_fullscreen',
-  'desktop_start_window_drag',
-  'desktop_minimize_current_window',
-  'desktop_toggle_current_window_maximized',
-  'desktop_close_current_window',
-  'desktop_get_current_window_state',
-  'desktop_get_app_version',
-  'desktop_get_lan_address',
-  'desktop_capture_page_rect',
-  'desktop_tray_update',
-  // A remote page can only dismiss delivered notifications of a session id it names.
-  'desktop_clear_session_notifications',
-]);
 
 ipcMain.on('openchamber:shortcut-sequence-state', (event, value) => {
   const window = BrowserWindow.fromWebContents(event.sender);
@@ -6641,11 +6621,9 @@ app.whenReady().then(async () => {
   replayDeferredAppEvents();
   scheduleCompileCacheSettle();
 
-  // Notify renderer on OS wake-from-sleep so the SSE event pipeline can
-  // reconnect immediately instead of waiting for the heartbeat watchdog.
-  powerMonitor.on('resume', () => {
-    emitToAllWindows('openchamber:system-resume', { timestamp: Date.now() });
-  });
+  // Notify renderer on OS wake-from-sleep / lock / unlock so SSE reconnects
+  // and mobile push suppression tracks desktop activity accurately.
+  attachSystemIdleMonitor({ powerMonitor, emitToAllWindows });
 }).catch((error) => {
   if (state.quitInProgress) return;
   log.error('[electron] startup failed:', error);

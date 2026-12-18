@@ -47,7 +47,7 @@ export const createWebPushAPI = (): PushAPI => ({
     });
   },
 
-  async setVisibility(payload: { visible: boolean; platform?: string }) {
+  async setVisibility(payload: { visible: boolean; platform?: string; desktopActive?: boolean }) {
     return fetchJson<{ ok: true }>('/api/push/visibility', {
       method: 'POST',
       headers: {

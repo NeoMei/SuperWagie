@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isSplashColor, redactHostsConfigForRemote } from './remote-page-policy.mjs';
+import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 
 describe('isSplashColor', () => {
   test('accepts the colour forms themes produce', () => {
@@ -44,5 +44,12 @@ describe('redactHostsConfigForRemote', () => {
       initialHostChoiceCompleted: true,
       localOrigin: 'http://127.0.0.1:3000',
     });
+  });
+});
+
+describe('COMMANDS_SAFE_FOR_REMOTE', () => {
+  test('lets a remote page read the idle state and the current window state', () => {
+    expect(COMMANDS_SAFE_FOR_REMOTE.has('desktop_get_system_idle_state')).toBe(true);
+    expect(COMMANDS_SAFE_FOR_REMOTE.has('desktop_get_current_window_state')).toBe(true);
   });
 });

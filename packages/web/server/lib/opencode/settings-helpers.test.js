@@ -670,6 +670,17 @@ describe('settings helpers', () => {
     expect(helpers.sanitizeSettingsUpdate({ collapsibleThinkingBlocks: 1 })).toEqual({});
   });
 
+  it('defaults mobile push suppression to false and round-trips both boolean values', () => {
+    const helpers = createTestHelpers();
+    expect(helpers.formatSettingsResponse({}).suppressMobilePushWhileDesktopActive).toBe(false);
+    expect(helpers.sanitizeSettingsUpdate({ suppressMobilePushWhileDesktopActive: 'true' })).not.toHaveProperty('suppressMobilePushWhileDesktopActive');
+    let settings = {};
+    for (const enabled of [true, false]) {
+      settings = helpers.mergePersistedSettings(settings, helpers.sanitizeSettingsUpdate({ suppressMobilePushWhileDesktopActive: enabled }));
+      expect(helpers.formatSettingsResponse(JSON.parse(JSON.stringify(settings))).suppressMobilePushWhileDesktopActive).toBe(enabled);
+    }
+  });
+
   it('shows reasoning by default when the profile has no saved preference', () => {
     const helpers = createTestHelpers();
 
@@ -948,7 +959,7 @@ describe('settings registry gate', () => {
     recentModels: [{ providerID: 'anthropic', modelID: 'claude' }], lastSelectedModel: 'anthropic/claude', recentAgents: ['build'], favoriteAgents: ['build'], recentEfforts: { 'anthropic/claude': ['high'] }, providerOrder: ['anthropic'],
     sessionRecapEnabled: true, sessionSuggestionEnabled: true, sessionWorkEnabled: true, sessionReviewOfferEnabled: true, sessionGoalEnabled: true, sessionGoalChecker: 'small-model', sessionGoalMaxAutoTurns: 50, sessionGoalDefaultBudgetEnabled: true, sessionGoalDefaultBudget: 5,
     summarizeLastMessage: true, summaryThreshold: 100, summaryLength: 50, maxLastMessageLength: 200, showDeletionDialog: true,
-    nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnSubtasks: true, notifyOnCompletion: true, notifyOnError: true, notifyOnQuestion: true, notifyOnTaskArrival: true,
+    nativeNotificationsEnabled: true, notificationMode: 'always', suppressMobilePushWhileDesktopActive: true, notifyOnSubtasks: true, notifyOnCompletion: true, notifyOnError: true, notifyOnQuestion: true, notifyOnTaskArrival: true,
     notificationTemplates: { completion: { title: 't', message: 'm' } }, showOpenCodeUpdateNotifications: true, reportUsage: true,
     usageDisplayMode: 'usage', usageDropdownProviders: ['anthropic'], usageSelectedModels: { anthropic: ['claude'] }, usageCollapsedFamilies: { anthropic: ['f'] },
     usageExpandedFamilies: { anthropic: ['f'] }, usageModelGroups: { anthropic: { customGroups: [{ id: 'g', label: 'G', models: ['claude'], order: 0 }] } },

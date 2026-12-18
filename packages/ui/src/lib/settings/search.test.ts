@@ -24,6 +24,18 @@ const runtimeCtx = {
 };
 
 describe('settings search', () => {
+  test('finds the desktop activity switch on every Notifications page that has it', () => {
+    for (const [context, expected] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isMobile: true }, true],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const results = buildSettingsSearchResults({ query: 'desktop idle', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.some((result) => result.id === 'notifications.desktop-active' && result.page === 'notifications')).toBe(expected);
+    }
+  });
+
   test('control settings resolve by product name on web and desktop only', () => {
     for (const [query, page] of [['Computer Use', 'computer-use'], ['cua', 'computer-use'], ['BrowserSkill', 'browser-control'], ['Browser Control', 'browser-control']]) {
       for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isVSCode: true }, { ...runtimeCtx, isMobile: true }]) {
