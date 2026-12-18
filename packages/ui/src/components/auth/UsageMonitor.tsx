@@ -1,6 +1,7 @@
 import { UsageContext } from './platformServicesContext';
 import React from 'react';
 import { getClientPlatform } from '@/lib/platform';
+import { getDesktopWindowVisibility, isDesktopShell } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { generateUuid } from '@/lib/uuid';
@@ -79,9 +80,13 @@ export function UsageMonitor({ user, children }: React.PropsWithChildren<{ user:
         body: JSON.stringify({ consent: true, platform, version, event, installationId }),
       }).catch(() => undefined);
     };
+    const desktop = isDesktopShell();
+    let shown = !desktop;
+    let left = false;
     const foreground = () => {
-      features.visibility(document.visibilityState === 'visible');
-      if (document.visibilityState !== 'visible' || Date.now() < resumeAfter) return;
+      const visible = shown && !left && document.visibilityState === 'visible';
+      features.visibility(visible);
+      if (!visible || Date.now() < resumeAfter) return;
       report(opened ? 'app_resumed' : 'workspace_opened');
       opened = true;
       resumeAfter = Date.now() + 300_000;
@@ -92,18 +97,40 @@ export function UsageMonitor({ user, children }: React.PropsWithChildren<{ user:
       report('app_error');
     };
     const start = window.setTimeout(foreground, 0);
+    let notified = false;
+    const nativeChange = (event: Event) => {
+      if (!(event instanceof CustomEvent) || (event.detail !== true && event.detail !== false)) return;
+      notified = true;
+      shown = event.detail;
+      foreground();
+    };
+    if (desktop) {
+      // Electron keeps document.visibilityState visible in the tray.
+      window.addEventListener('openchamber:window-visibility', nativeChange);
+      void getDesktopWindowVisibility().then(visible => {
+        if (notified || !permitted()) return;
+        shown = visible === true;
+        foreground();
+      }).catch(() => undefined);
+    }
     const leave = () => {
+      left = true;
       features.visibility(false);
       features.flush();
     };
+    const restore = () => {
+      left = false;
+      foreground();
+    };
     window.addEventListener('pagehide', leave);
-    window.addEventListener('pageshow', foreground);
+    window.addEventListener('pageshow', restore);
     document.addEventListener('visibilitychange', foreground);
     window.addEventListener('error', fault);
     window.addEventListener('unhandledrejection', fault);
     return () => {
       window.removeEventListener('pagehide', leave);
-      window.removeEventListener('pageshow', foreground);
+      window.removeEventListener('pageshow', restore);
+      window.removeEventListener('openchamber:window-visibility', nativeChange);
       features.stop();
       abort.abort();
       window.clearTimeout(start);
