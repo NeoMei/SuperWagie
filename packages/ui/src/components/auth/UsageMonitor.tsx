@@ -65,7 +65,7 @@ export function UsageMonitor({ user, children }: React.PropsWithChildren<{ user:
       if (!permitted()) return false;
       const response = await runtimeFetch('/api/platform-account/monitor', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
-        body: JSON.stringify({ consent: true, platform, version, events, installationId }),
+        keepalive: true, body: JSON.stringify({ consent: true, platform, version, events, installationId }),
       });
       return response.ok;
     });
@@ -80,6 +80,7 @@ export function UsageMonitor({ user, children }: React.PropsWithChildren<{ user:
       }).catch(() => undefined);
     };
     const foreground = () => {
+      features.visibility(document.visibilityState === 'visible');
       if (document.visibilityState !== 'visible' || Date.now() < resumeAfter) return;
       report(opened ? 'app_resumed' : 'workspace_opened');
       opened = true;
@@ -91,12 +92,18 @@ export function UsageMonitor({ user, children }: React.PropsWithChildren<{ user:
       report('app_error');
     };
     const start = window.setTimeout(foreground, 0);
-    window.addEventListener('pagehide', features.flush);
+    const leave = () => {
+      features.visibility(false);
+      features.flush();
+    };
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('pageshow', foreground);
     document.addEventListener('visibilitychange', foreground);
     window.addEventListener('error', fault);
     window.addEventListener('unhandledrejection', fault);
     return () => {
-      window.removeEventListener('pagehide', features.flush);
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('pageshow', foreground);
       features.stop();
       abort.abort();
       window.clearTimeout(start);

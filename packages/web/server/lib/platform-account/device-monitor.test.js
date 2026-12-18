@@ -36,6 +36,7 @@ describe('SuperWagie monitoring', () => {
     const event = calls.find(c => c.path.endsWith('/events'));
     expect(event.auth).toBeUndefined();
     expect(event.body.appId).toBe(appId);
+    expect(event.body.events.map(item => item.name)).toEqual(['workspace_opened', 'app_started']);
     expect(Object.keys(event.body.events[0]).sort()).toEqual(['at', 'id', 'name']);
     expect(JSON.stringify(event.body)).not.toContain('private-session');
   });
@@ -53,6 +54,22 @@ describe('SuperWagie monitoring', () => {
     expect(batch[1].auth).toBeUndefined();
     expect(batch[1].body.events).toEqual(events.map(item => ({ ...item, id: expect.any(String) })));
     expect(new Set(batch[1].body.events.map(item => item.id)).size).toBe(3);
+  });
+  it('keeps hosted app use separate from website visits and limits foreground seconds', async () => {
+    const { calls, monitor } = fixture();
+    const { consent, installationId, version } = input;
+    const item = { name: 'app_foreground', at: Date.now(), seconds: 67 };
+    const batch = { consent, installationId, version, platform: 'web', events: [item] };
+    for (const invalid of [{ seconds: 0 }, { seconds: 86401 }, { seconds: 1.5 }, { name: 'model_switched' }]) {
+      await expect(monitor(owner, { ...batch, events: [{ ...item, ...invalid }] }, () => true, signal))
+        .rejects.toMatchObject({ status: 400 });
+    }
+    await monitor(owner, batch, () => true, signal);
+    await monitor(owner, { ...input, event: 'app_resumed' }, () => true, signal);
+    const [usage, resume] = calls.filter(c => c.path.endsWith('/events'));
+    expect(usage.body.platform).toBe('webapp');
+    expect(usage.body.events).toEqual([{ ...item, id: expect.any(String) }]);
+    expect(resume.body.events.map(e => e.name)).toEqual(['app_resumed']);
   });
   it('rejects mixed or oversized batches, arbitrary fields and requests outside an active device scope', async () => {
     const { calls, monitor, env } = fixture();

@@ -14,10 +14,12 @@ const identity = z.strictObject({
 });
 const report = z.union([
   identity.extend({ event: z.enum(['workspace_opened', 'app_resumed', 'app_error']) }),
-  identity.extend({ events: z.array(z.strictObject({
+  identity.extend({ events: z.array(z.union([z.strictObject({
     name: z.enum(['session_created', 'message_sent', 'model_switched']),
     at: z.number().int().positive(),
-  })).min(1).max(20) }),
+  }), z.strictObject({
+    name: z.literal('app_foreground'), at: z.number().int().positive(), seconds: z.number().int().min(1).max(86400),
+  })])).min(1).max(20) }),
 ]);
 const lease = z.object({ appId: z.literal(application), token: z.string().min(1), expiresAt: z.iso.datetime() });
 
@@ -44,10 +46,13 @@ export function createDeviceMonitor({ origin, appId, fetchImpl, now, env }) {
     const activity = async () => {
       const received = now();
       const events = 'events' in parsed.data ? parsed.data.events : [{ name: parsed.data.event, at: received }];
+      // The first visible signed-in workspace starts a session. A resume never starts another.
+      if (event === 'workspace_opened') events.push({ name: 'app_started', at: received });
       const result = await post('/api/monitoring/events', {
-        appId, platform, version, anonymousId: installationId, key: publicKey,
-        events: events.map(({ name, at }) => ({
+        appId, platform: platform === 'web' ? 'webapp' : platform, version, anonymousId: installationId, key: publicKey,
+        events: events.map(({ name, at, seconds }) => ({
           id: randomUUID(), name, at: Math.abs(received - at) <= 3600000 ? at : received,
+          ...(name === 'app_foreground' && { seconds }),
         })),
       });
       await result.body?.cancel();

@@ -1,5 +1,32 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { captureFeatureCounter, startFeatureCounts } from './featureUsage';
+
+test('counts complete visible intervals once and excludes time in the background', () => {
+  const seconds: number[] = [];
+  const now = spyOn(performance, 'now');
+  const current = startFeatureCounts(async events => {
+    for (const event of events) if (event.name === 'app_foreground') seconds.push(event.seconds);
+    return true;
+  });
+  try {
+    now.mockReturnValue(1000);
+    current.visibility(true);
+    now.mockReturnValue(3000);
+    current.visibility(true);
+    current.visibility(false);
+    current.visibility(false);
+    now.mockReturnValue(50000);
+    current.visibility(true);
+    now.mockReturnValue(55500);
+    current.visibility(false);
+    expect(seconds).toEqual([]);
+    current.flush();
+    expect(seconds).toEqual([2, 5]);
+  } finally {
+    now.mockRestore();
+    current.stop();
+  }
+});
 
 test('one batch at a time, at most a hundred events in memory and no events from a previous login', async () => {
   const sizes: number[] = [];

@@ -1,5 +1,5 @@
 type Feature = 'session_created' | 'message_sent' | 'model_switched';
-type Count = { name: Feature; at: number };
+type Count = { name: Feature; at: number } | { name: 'app_foreground'; at: number; seconds: number };
 type Counter = (name: Feature) => void;
 
 // Capture before an async action. A late completion belongs to the original
@@ -43,5 +43,19 @@ export function startFeatureCounts(submit: (events: Count[]) => Promise<boolean>
     clearTimeout(timer);
     pending.length = 0;
   };
-  return { flush, stop };
+  let visibleSince: number | undefined;
+  const visibility = (visible: boolean) => {
+    if (active !== count) return;
+    if (visible) {
+      visibleSince ??= performance.now();
+      return;
+    }
+    if (visibleSince === undefined) return;
+    const seconds = Math.floor((performance.now() - visibleSince) / 1000);
+    visibleSince = undefined;
+    if (seconds < 1 || seconds > 86400 || pending.length >= 100) return;
+    pending.push({ name: 'app_foreground', at: Date.now(), seconds });
+    schedule();
+  };
+  return { flush, stop, visibility };
 }
