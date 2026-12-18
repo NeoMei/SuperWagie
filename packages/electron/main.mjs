@@ -113,11 +113,11 @@ import {
 import { reconcileAppImageDesktopEntry } from './linux-desktop-entry.mjs';
 import { unsupportedAppSpecificOpenError, validateLocalPath } from './path-open-utils.mjs';
 import { keepSessionCookies } from './browser-panel-cookies.mjs';
+import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import {
   browserPanelPermissionAuditDetails,
   browserPanelWindowOpenTarget,
   plainChromeUserAgent,
-  shouldAllowBrowserPanelCertificateError,
   shouldAllowBrowserPanelPermission,
 } from './browser-panel-security.mjs';
 import { isSpaceId, spaceIdOfPreviewPartition, spacePreviewPartition, spacePreviewProxyConfig } from './space-preview.mjs';
@@ -1162,6 +1162,7 @@ const focusEmulatedPanelContents = new WeakSet();
  */
 const panelSessions = new Set();
 const isPanelSession = (candidate) => panelSessions.has(candidate);
+const browserPanelChallenges = createBrowserPanelChallenges({ app, isPanelSession, canAnswer: (host) => isLocalSender(host) });
 
 const hardenPanelSession = (panelSession) => {
   if (panelSessions.has(panelSession)) return;
@@ -1204,15 +1205,6 @@ const hardenBrowserPanelSession = () => {
   hardenPanelSession(panelSession);
   // Only the user's session: a space's pages open everything in place anyway.
   panelSession.registerPreloadScript({ type: 'frame', filePath: resolveBrowserPanelPreloadPath() });
-
-  app.on('certificate-error', (event, contents, url, error, _certificate, callback) => {
-    if (isPanelSession(contents.session) && shouldAllowBrowserPanelCertificateError({ url, error })) {
-      event.preventDefault();
-      callback(true);
-      return;
-    }
-    callback(false);
-  });
 };
 
 /**
@@ -4364,6 +4356,7 @@ const closeAllDevTunnels = () => {
 };
 
 const handleInvoke = async (browserWindow, command, args = {}) => {
+  if (browserPanelChallenges.handles(command)) return browserPanelChallenges.invoke(browserWindow, command, args);
   switch (command) {
     case 'desktop_collect_local_diagnostics':
       {

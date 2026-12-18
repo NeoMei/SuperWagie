@@ -63,6 +63,7 @@ import { BrowserEmptyState } from './BrowserEmptyState';
 import { useAnnotationAttach, useAnnotationOverlayLabels } from './useAnnotationAttach';
 import { readEventPayload, useWebviewNavigation } from './useWebviewNavigation';
 import { isStageShown, useWebviewFocusGuard, type HoldPageFocus } from './useWebviewFocusGuard';
+import { BrowserAuthPrompt } from './BrowserAuthPrompt';
 
 export type BrowserPaneProps = {
   initialUrl: string;
@@ -1059,6 +1060,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
             <div className="h-full w-1/3 bg-[var(--primary)]" />
           </div>
         ) : null}
+        <BrowserAuthPrompt webview={webviewElement} visible={visible} />
       </div>
     </div>
   );
