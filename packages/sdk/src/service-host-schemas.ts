@@ -1,9 +1,18 @@
 import { z } from 'zod';
 
+import { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX } from './notify.ts';
 import {
   SERVICE_EVENT_TOPIC_MAX,
   SERVICE_STATUS_MESSAGE_MAX,
+  type ServiceHostCalls,
 } from './service-host.ts';
+
+const notifyInput = z.object({
+  title: z.string().trim().min(1).max(GUEST_NOTIFY_TITLE_MAX),
+  body: z.string().trim().min(1).max(GUEST_NOTIFY_BODY_MAX).optional(),
+  tag: z.string().trim().min(1).max(GUEST_NOTIFY_TAG_MAX).optional(),
+  showWhenFocused: z.boolean().optional(),
+}).strict() satisfies z.ZodType<ServiceHostCalls['notifications.send']['input']>;
 
 export const serviceHostCallSchema = z.discriminatedUnion('method', [
   z.object({
@@ -16,6 +25,7 @@ export const serviceHostCallSchema = z.discriminatedUnion('method', [
     method: z.literal('status.set'),
     input: z.object({ needsConfiguration: z.string().trim().min(1).max(SERVICE_STATUS_MESSAGE_MAX).nullable() }).strict(),
   }).strict(),
+  z.object({ method: z.literal('notifications.send'), input: notifyInput }).strict(),
 ]);
 
 export type ServiceHostCall = z.output<typeof serviceHostCallSchema>;

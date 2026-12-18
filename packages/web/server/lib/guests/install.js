@@ -62,6 +62,7 @@ const persistGuest = async (guest, root, source, persistPath, { replace = false,
         path: root,
         capabilityGrants: stored.capabilityGrants?.[guest.id] ?? [],
         enabled: !stored.disabledGuests?.[guest.id],
+        notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
         storageId: stored.storageIds?.[guest.id],
       }),
     };
@@ -417,11 +418,13 @@ export const uninstallGuest = async (id, persistPath, { preserveStorageId = fals
     delete capabilityScopes[id];
     const disabledGuests = { ...(stored.disabledGuests ?? {}) };
     delete disabledGuests[id];
+    const notifyEnabledGuests = { ...(stored.notifyEnabledGuests ?? {}) };
+    delete notifyEnabledGuests[id];
     const serviceSocketOverrides = { ...(stored.serviceSocketOverrides ?? {}) };
     delete serviceSocketOverrides[id];
     const storageIds = { ...(stored.storageIds ?? {}) };
     if (!preserveStorageId) delete storageIds[id];
-    return { ...stored, paths: kept, sources, gitOrigins, capabilityGrants, capabilityScopes, disabledGuests, serviceSocketOverrides, storageIds };
+    return { ...stored, paths: kept, sources, gitOrigins, capabilityGrants, capabilityScopes, disabledGuests, notifyEnabledGuests, serviceSocketOverrides, storageIds };
   });
   if (removedRoot === undefined) {
     return { ok: false, code: 'not-found' };

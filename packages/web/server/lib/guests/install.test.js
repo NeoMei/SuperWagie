@@ -16,7 +16,7 @@ import {
   parseInstallRequest,
   uninstallGuest,
 } from './install.js';
-import { guestCopiesDir, readExtensionStore } from './persist.js';
+import { guestCopiesDir, readExtensionStore, setGuestNotifyEnabled } from './persist.js';
 import { runGuestStorage } from './storage.js';
 
 const writeGuest = async (root, id) => {
@@ -100,15 +100,30 @@ describe('installGuestFromPath', () => {
     const badId = await installGuestFromPath(badIdRoot, persistPath);
     expect(badId).toEqual({ ok: false, code: 'invalid-manifest' });
 
+    const [beforeRemove] = await listInstalledGuests({ persistPath });
+    expect(await setGuestNotifyEnabled(persistPath, { ...beforeRemove, storageId: 'not-a-uuid' }, true)).toBe(false);
+    expect(await setGuestNotifyEnabled(persistPath, beforeRemove, true)).toBe(true);
+    expect((await readExtensionStore(persistPath)).notifyEnabledGuests?.['clone-hello']).toBe(true);
+    expect(await uninstallGuest('clone-hello', persistPath, { preserveStorageId: true })).toEqual({ ok: true });
+    expect((await readExtensionStore(persistPath)).notifyEnabledGuests?.['clone-hello']).toBeUndefined();
+    expect(await setGuestNotifyEnabled(persistPath, beforeRemove, true)).toBe(false);
+    expect((await installGuestFromPath(otherRoot, persistPath)).ok).toBe(true);
+    const [beforeUninstall] = await listInstalledGuests({ persistPath });
+    expect(await setGuestNotifyEnabled(persistPath, beforeUninstall, true)).toBe(true);
+
     const removed = await uninstallGuest('clone-hello', persistPath);
     expect(removed).toEqual({ ok: true });
     const after = await listInstalledGuests({ persistPath });
     expect(after.some((guest) => guest.id === 'clone-hello')).toBe(false);
     expect((await readExtensionStore(persistPath)).storageIds?.['clone-hello']).toBeUndefined();
+    expect((await readExtensionStore(persistPath)).notifyEnabledGuests?.['clone-hello']).toBeUndefined();
 
     const reinstalled = await installGuestFromPath(otherRoot, persistPath);
     expect(reinstalled.ok).toBe(true);
+    expect(reinstalled.ok && reinstalled.guest.notifyEnabled).toBeUndefined();
     expect((await readExtensionStore(persistPath)).storageIds['clone-hello']).not.toBe(firstStorageId);
+    expect(await setGuestNotifyEnabled(persistPath, beforeUninstall, true)).toBe(false);
+    expect((await listInstalledGuests({ persistPath }))[0].notifyEnabled).toBe(false);
 
     const missing = await uninstallGuest('hello', persistPath);
     expect(missing).toEqual({ ok: false, code: 'not-found' });

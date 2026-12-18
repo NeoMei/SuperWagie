@@ -1,6 +1,7 @@
 import type { GuestResultCardsRequest } from './result-cards.ts';
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
+import { guestNotifyCalls, type GuestNotifyClient } from './notify.ts';
 import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import { isGuestStatusControls } from './status-controls.ts';
@@ -322,7 +323,7 @@ export type HostClient = {
   /** This file cannot be opened here; the host shows its source instead. */
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestLocaleClient & GuestPageDirtyClient & GuestWorkflowsClient;
+} & GuestLocaleClient & GuestPageDirtyClient & GuestWorkflowsClient & GuestNotifyClient;
 
 // Structural, not `instanceof KeyboardEvent`: the frame's own realm owns that
 // constructor, and non-browser runtimes have none.
@@ -1250,6 +1251,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       id: nextId(ids),
       payload: clampAttachRequest(payload),
     }),
+    ...guestNotifyCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.notify === true),
     close: () => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,

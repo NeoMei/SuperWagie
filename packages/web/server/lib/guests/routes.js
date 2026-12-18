@@ -1,5 +1,5 @@
 import express from 'express';
-import { guestStorageRequestSchema } from '@openchamber/sdk/schemas';
+import { guestNotifyRequestSchema, guestStorageRequestSchema } from '@openchamber/sdk/schemas';
 import { runGuestStorage } from './storage.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -14,6 +14,7 @@ import {
   GUEST_FILE_CONTENT_MAX,
   GUEST_FILE_PATH_MAX,
   guestFramePolicy,
+  isGuestApproved,
   isGuestRequestPath,
   requestedGuestCapabilities,
   resolveIntegrationAuth,
@@ -37,7 +38,7 @@ import { injectGuestDocumentStyles } from './html-styles.js';
 import { installGuest, installGuestFromZipBuffer, parseInstallRequest, uninstallGuest } from './install.js';
 import { guestUploadMaxBytes, readGuestUploadBody } from './upload.js';
 import { checkAllGuestUpdates, updateGuest, withGuestUpdate } from './updates.js';
-import { extensionsPersistPath, readExtensionStore, setCapabilityGrants } from './persist.js';
+import { extensionsPersistPath, readExtensionStore, setCapabilityGrants, setGuestNotifyEnabled } from './persist.js';
 import { guestGrantScope, sameCredentialTarget } from './grant-scope.js';
 import { dropGuestTokens, forgetGuestAuth, getGuestAuth, guestAuthPersistPath, patchGuestAuth } from './auth-store.js';
 import {
@@ -245,6 +246,7 @@ export const registerGuestRoutes = (app, {
   // The tracker registry: a host-auth guest borrows its tracker's sign-in.
   trackers = null,
   workflowReads = null,
+  guestNotifier = null,
 }) => {
   const persistPath = extensionsPersistPath(openchamberDataDir);
   const authPath = guestAuthPersistPath(openchamberDataDir);
@@ -992,6 +994,59 @@ export const registerGuestRoutes = (app, {
     } catch (error) {
       console.error('Failed to update guest enabled state:', error);
       res.status(500).json({ error: 'Failed to update guest enabled state' });
+    }
+  });
+
+  app.put('/api/guests/:id/notify-enabled', json16, async (req, res) => {
+    try {
+      const guest = await loadGuest(req.params.id);
+      if (!guest) {
+        return res.status(404).json({ error: 'not-found' });
+      }
+      const parsed = enabledBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'invalid-request' });
+      }
+      const requested = requestedGuestCapabilities(guest);
+      if (parsed.data.enabled && (!requested.includes('notify') || !isGuestApproved({ requested, granted: guest.capabilityGrants }))) {
+        return res.status(403).json({ error: 'NOT_GRANTED' });
+      }
+      if (!await setGuestNotifyEnabled(persistPath, guest, parsed.data.enabled)) {
+        return res.status(404).json({ error: 'not-found' });
+      }
+      const next = await loadGuest(guest.id);
+      if (!next) {
+        return res.status(404).json({ error: 'not-found' });
+      }
+      return res.json({ guest: toPublicGuest(next) });
+    } catch (error) {
+      console.error('Failed to update guest notification preference:', error);
+      return res.status(500).json({ error: 'Failed to update guest notification preference' });
+    }
+  });
+
+  app.post('/api/guests/:id/notify', json16, async (req, res) => {
+    try {
+      const guest = await loadGuest(req.params.id);
+      if (!guest) {
+        return res.status(404).json({ error: 'not-found' });
+      }
+      if (!guestNotifier) {
+        return res.status(503).json({ error: 'HOST_UNAVAILABLE', message: 'Extension notifications are unavailable.' });
+      }
+      const parsed = guestNotifyRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'HOST_REJECTED', message: parsed.error.issues[0]?.message ?? 'Invalid notification.' });
+      }
+      const outcome = await guestNotifier.send(guest.id, parsed.data);
+      if (!outcome.ok) {
+        if (outcome.retryAfter) res.setHeader('Retry-After', String(outcome.retryAfter));
+        return res.status(outcome.status).json({ error: outcome.code, message: outcome.message });
+      }
+      return res.json({ ok: true, result: outcome.result });
+    } catch (error) {
+      console.error('Failed to send guest notification:', error instanceof Error ? error.name : 'error');
+      return res.status(500).json({ error: 'Failed to send guest notification' });
     }
   });
 

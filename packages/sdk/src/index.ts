@@ -616,3 +616,13 @@ export {
   type GuestPageDirtyMessage,
   type PageDirtyState,
 } from './page-dirty.ts';
+export {
+  GUEST_NOTIFY_BODY_MAX,
+  GUEST_NOTIFY_TAG_MAX,
+  GUEST_NOTIFY_TITLE_MAX,
+  isGuestNotifyResult,
+  type GuestNotifyDisabledReason,
+  type GuestNotifyMessage,
+  type GuestNotifyRequest,
+  type GuestNotifyResult,
+} from './notify.ts';

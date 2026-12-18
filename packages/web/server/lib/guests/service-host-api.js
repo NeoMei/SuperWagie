@@ -25,6 +25,7 @@ export const createServiceHostApi = ({
   readLocale = () => readGuestServiceLocale(),
   emitToFrames,
   setConfigurationNote,
+  notify,
   guestIdOfToken = guestIdOfServiceToken,
   now = Date.now,
 }) => {
@@ -44,13 +45,16 @@ export const createServiceHostApi = ({
   const mayChangeStatus = budget(SERVICE_STATUS_CHANGES_PER_MINUTE, 60 * 1000);
   const serviceEnded = () => fail(401, 'HANDLE_UNKNOWN', 'This service is no longer running.');
   const disabled = () => fail(403, 'DISABLED', 'The extension is paused or not approved.');
+  const needs = (guest, capability) => (guest.capabilityGrants?.includes(capability) === true
+    ? null
+    : fail(403, 'NOT_GRANTED', `The extension is not allowed to use ${capability}.`));
 
   const approvedGuest = async (id) => {
     const guest = (await listGuests()).find((row) => row.id === id);
     return guest && guest.enabled !== false && isGuestApproved({ requested: requestedGuestCapabilities(guest), granted: guest.capabilityGrants ?? [] }) ? guest : null;
   };
 
-  const run = async (guest, { method, input }) => {
+  const run = async (guest, bearer, { method, input }) => {
     switch (method) {
       case 'panels.emit': {
         const chars = JSON.stringify(input.data ?? null).length;
@@ -73,6 +77,19 @@ export const createServiceHostApi = ({
         }
         setConfigurationNote(guest.id, input.needsConfiguration);
         return ok({ saved: true });
+      case 'notifications.send': {
+        const refused = needs(guest, 'notify');
+        if (refused) return refused;
+        if (!requestedGuestCapabilities(guest).includes('notify')) {
+          return fail(403, 'NOT_GRANTED', 'Sending notifications needs notify in contributes.capabilities.');
+        }
+        if (!notify) return fail(503, 'HOST_UNAVAILABLE', 'Extension notifications are unavailable.');
+        const outcome = await notify.send(guest.id, input, {
+          verifyActive: () => guestIdOfToken(bearer) === guest.id,
+        });
+        if (!outcome.ok) return fail(outcome.status, outcome.code, outcome.message);
+        return ok(outcome.result);
+      }
     }
     return fail(400, 'BAD_REQUEST', 'Unknown call.');
   };
@@ -85,7 +102,7 @@ export const createServiceHostApi = ({
     const guest = await approvedGuest(guestId);
     if (!guest) return disabled();
     try {
-      return await run(guest, parsed.data);
+      return await run(guest, bearer, parsed.data);
     } catch (error) {
       console.warn('[service-host] a service host call failed:', error instanceof Error ? error.message : error);
       return fail(500, 'HOST_FAILED', 'The host could not complete the call.');
@@ -99,7 +116,7 @@ export const createServiceHostApi = ({
   return { register, serve, refusal };
 };
 
-export const registerServiceHostApi = ({ dataDir, broadcast }) => {
+export const registerServiceHostApi = ({ dataDir, broadcast, notify }) => {
   return createServiceHostApi({
     listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(dataDir) }),
     readSettings: async (guest) => (await getGuestAuth(guest.id, guestAuthPersistPath(dataDir)))?.settings ?? {},
@@ -107,5 +124,6 @@ export const registerServiceHostApi = ({ dataDir, broadcast }) => {
     setConfigurationNote: (guestId, message) => {
       if (setGuestConfigurationNote(guestId, message)) broadcast({ type: 'openchamber:guests-changed', properties: {} });
     },
+    notify,
   }).register();
 };

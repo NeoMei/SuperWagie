@@ -54,6 +54,7 @@ import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { canAdvertiseDirectoryPicker, guestMay, isGuestActive, NOT_GRANTED_MESSAGE } from '@/lib/guests/capabilities';
 import { guestFileOperation } from '@/lib/guests/files';
 import { guestGenerate } from '@/lib/guests/generate';
+import { guestNotifyEffect } from '@/lib/guests/notify';
 import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/lib/guests/generate-results';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useGuestPreviewStore } from '@/stores/useGuestPreviewStore';
@@ -297,6 +298,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     if (canUsePageDirtyGuard) features.pageDirtyGuard = true;
     // A hidden frame is nobody's panel: it neither takes kept answers nor leaves any.
     if (!headless) features.lateGenerateResults = true;
+    if (!isVSCodeRuntime()) features.notify = true;
     return {
     theme: {
       mode: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light',
@@ -1159,6 +1161,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
             },
           );
         },
+        ...guestNotifyEffect(() => ({ guestId: guestIdRef.current, enabled: guestEnabledRef.current, guest: guestRef.current })),
         setBadge: (count) => {
           if (!guestEnabledRef.current) return;
           useGuestBadgeStore.getState().setBadge(guestIdRef.current, count);

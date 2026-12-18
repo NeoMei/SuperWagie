@@ -348,6 +348,9 @@ export const toPublicGuest = (guest) => {
     path: guest.path ?? null,
     enabled: guest.enabled !== false,
   };
+  if (guest.notifyEnabled === true) {
+    row.notifyEnabled = true;
+  }
   if (guest.enterpriseBlocked?.length) {
     row.enterpriseBlocked = [...guest.enterpriseBlocked];
   }
@@ -542,6 +545,7 @@ const listInstalledGuestsUncached = async ({ persistPath, stored } = {}) => {
         ...withSource(guest, 'bundled', null),
         capabilityGrants: requestedGuestCapabilities(guest),
         enabled: !stored.disabledGuests?.[guest.id],
+        notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
         socketBindings,
         storageDescriptor: { id: guest.id, storedPath: null, builtIn: true },
       });
@@ -585,6 +589,7 @@ const listInstalledGuestsUncached = async ({ persistPath, stored } = {}) => {
         guestGrantScope(guest),
       ),
       enabled: !stored.disabledGuests?.[guest.id],
+      notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
       socketBindings,
       storageDescriptor: { id: guest.id, storedPath, builtIn: false },
     });

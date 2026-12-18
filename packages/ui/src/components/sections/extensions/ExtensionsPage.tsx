@@ -344,7 +344,8 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
   const iconSrc = useGuestIconSrc(guest);
   const permissions = servicePermissionList(guest);
   const location = guest.path || guest.id;
-  const hasPermissions = Boolean(permissions) || Boolean(guest.service);
+  const hasNotifyPermission = guest.capabilities.requested.includes('notify') && guest.capabilities.granted.includes('notify');
+  const hasPermissions = Boolean(permissions) || Boolean(guest.service) || hasNotifyPermission;
 
   return (
     <SettingsPageLayout
@@ -464,6 +465,12 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
           {guest.service ? (
             // A security warning: stays visible.
             <p className="typography-meta text-[var(--status-warning)]">{t('settings.extensions.service.warning')}</p>
+          ) : null}
+          {hasNotifyPermission ? (
+            <div>
+              <p className="typography-ui-label text-foreground">{t('settings.extensions.capability.notify')}</p>
+              <p className={SETTINGS_HELPER_CLASS}>{t('settings.extensions.capability.notify.detail')}</p>
+            </div>
           ) : null}
           {state.enabled
             ? (guest.service?.socketBindings ?? []).map((binding) => (

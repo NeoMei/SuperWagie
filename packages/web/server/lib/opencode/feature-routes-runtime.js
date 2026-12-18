@@ -291,6 +291,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       workflowRuntime = null,
       guestWorkflowScope = null,
       computerUseRuntime = null,
+      guestNotifier = null,
     } = routeDependencies;
 
     registerSettingsUtilityRoutes(app, {
@@ -786,6 +787,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       workflowReads: workflowRuntime && guestWorkflowScope
         ? { ...guestWorkflowScope, list: workflowRuntime.list, resolveSessionDirectory: openChamberControlService.resolveSessionDirectory }
         : null,
+      guestNotifier,
     });
     // The providers extensions served before the restart, before any request reads the list.
     await extensionSourceControlProviders.reconcile().catch((error) => {

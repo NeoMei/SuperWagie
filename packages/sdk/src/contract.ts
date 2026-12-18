@@ -2,6 +2,7 @@ import type { GuestResultCardsRequest } from './result-cards.ts';
 
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSnapshotResultPayload } from './file-editor.ts';
+import type { GuestNotifyFeatures, GuestNotifyMessage, GuestNotifyResult } from './notify.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
 import type { GuestSessionActivitiesSnapshot, GuestSessionActivitiesSubscription } from './session-activity.ts';
 import type { GuestWorkflowMessage, GuestWorkflowRunsSnapshot, HostWorkflowRunsMessage } from './workflows.ts';
@@ -264,7 +265,8 @@ export type HostResultPayload =
   | GuestThumbnailResult
   | GenerateResult
   | GuestPickDirectoryResult
-  | GuestListModelsResult;
+  | GuestListModelsResult
+  | GuestNotifyResult;
 
 export const isPickDirectoryResult = (
   value: HostResultPayload | undefined,
@@ -320,7 +322,7 @@ export type HostReadyContext = {
   /** Present only in the host-created child frame for an active popover. */
   popover?: GuestPopoverContext;
   /** Optional capabilities advertised by a newer host. Absent remains compatible with older hosts. */
-  features?: GuestPageDirtyFeatures & {
+  features?: GuestPageDirtyFeatures & GuestNotifyFeatures & {
     projectDialog?: true;
     deviceStorage?: true;
     statusControls?: true;
@@ -588,6 +590,7 @@ export const HOST_REQUEST_ERROR_CODES = [
   'DENIED',
   'NO_MODEL',
   'MODEL_FAILED',
+  'TOO_MANY_NOTIFICATIONS',
   'UNSUPPORTED',
 ] as const;
 
@@ -902,6 +905,7 @@ export type GuestMessage =
   | GuestCall<'open-session', { sessionId: string }>
   | GuestHelloMessage
   | GuestToastMessage
+  | GuestNotifyMessage
   | GuestOpenUrlMessage
   | GuestOpenSurfaceMessage
   | GuestOpenPageMessage

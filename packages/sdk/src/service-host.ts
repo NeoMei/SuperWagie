@@ -1,4 +1,5 @@
 import type { JsonValue } from './contract.ts';
+import type { GuestNotifyRequest, GuestNotifyResult } from './notify.ts';
 
 export const SERVICE_HOST_PATH = '/service/call';
 export const OPENCHAMBER_HOST_CALLBACK_URL_ENV = 'OPENCHAMBER_HOST_CALLBACK_URL';
@@ -28,12 +29,13 @@ export type ServiceHostCalls = {
   'settings.read': { input: Record<string, never>; result: { settings: Record<string, string> } };
   'locale.read': { input: Record<string, never>; result: { locale: string } };
   'status.set': { input: { needsConfiguration: string | null }; result: { saved: true } };
+  'notifications.send': { input: GuestNotifyRequest; result: GuestNotifyResult };
 };
 
 export type ServiceHostMethod = keyof ServiceHostCalls;
 
 export const SERVICE_HOST_METHODS = [
-  'panels.emit', 'settings.read', 'locale.read', 'status.set',
+  'panels.emit', 'settings.read', 'locale.read', 'status.set', 'notifications.send',
 ] as const satisfies readonly ServiceHostMethod[];
 
 export class ServiceHostError extends Error {
@@ -55,6 +57,7 @@ export type ServiceHost = {
   readSettings: () => Promise<Record<string, string>>;
   readLocale?: () => Promise<string>;
   needsConfiguration: (message: string | null) => Promise<{ saved: true }>;
+  notify: (input: GuestNotifyRequest) => Promise<GuestNotifyResult>;
 };
 
 export const createServiceHost = ({ env }: { env: ServiceHostEnv }): ServiceHost => {
@@ -86,5 +89,6 @@ export const createServiceHost = ({ env }: { env: ServiceHostEnv }): ServiceHost
     readSettings: () => call('settings.read', {}).then(({ settings }) => settings),
     readLocale: () => call('locale.read', {}).then(({ locale }) => locale),
     needsConfiguration: (message) => call('status.set', { needsConfiguration: message }),
+    notify: (input) => call('notifications.send', input),
   };
 };
