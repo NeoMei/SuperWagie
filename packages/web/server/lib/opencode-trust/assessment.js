@@ -57,12 +57,17 @@ const commandSetting = z.union([
   z.looseObject({ command: z.array(z.string()).optional() }),
   z.boolean().transform(() => null),
 ]);
+const mcpCommandSetting = z.union([
+  z.looseObject({ command: z.union([z.array(z.string()), z.string()]).optional() }),
+  z.boolean().transform(() => null),
+]);
 const commandMap = z.record(z.string(), commandSetting);
+const mcpCommandMap = z.record(z.string(), mcpCommandSetting);
 const optionalCommandMap = z.union([commandMap, z.boolean().transform(() => ({}))]).default({});
 const mcpSettings = z.object({
-  servers: commandMap.default({}),
+  servers: mcpCommandMap.default({}),
   timeout: z.union([z.number(), z.object({ startup: z.number().optional(), catalog: z.number().optional(), execution: z.number().optional() })]).optional(),
-}).catchall(commandSetting).transform(({ servers, timeout, ...legacy }) => ({ ...legacy, ...servers }));
+}).catchall(mcpCommandSetting).transform(({ servers, timeout, ...legacy }) => ({ ...legacy, ...servers }));
 const trustConfig = permissionConfig.extend({
   plugin: z.array(pluginSetting).default([]),
   plugins: z.array(pluginSetting).default([]),
@@ -205,29 +210,55 @@ const relativeEsmFile = (specifier, parent) => {
   }
 };
 
+const hashFileStream = async (io, file) => {
+  if (!io.open) {
+    return hash(await io.readFile(file));
+  }
+  const digest = createHash('sha256');
+  const handle = await io.open(file, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    while (true) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      digest.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    await handle.close();
+  }
+  return digest.digest('hex');
+};
+
 const pluginDigest = async (io, target) => {
   const seen = new Set();
   const contents = [];
-  let bytes = 0;
   const base = path.dirname(target);
-  const visit = async (candidate) => {
+  const visit = async (candidate, fromDirectoryWalk = false) => {
     const resolved = await optional(() => io.realpath(candidate));
     if (!resolved || seen.has(resolved)) return;
-    seen.add(resolved);
-    if (seen.size > 500) throw new Error('OpenCode plugin directory is too large to assess');
-    const info = await io.stat(resolved);
+    const info = await optional(() => io.stat(resolved));
+    if (!info) return;
     if (info.isDirectory()) {
+      if (fromDirectoryWalk) {
+        const linkInfo = await optional(() => io.lstat(candidate));
+        if (linkInfo?.isSymbolicLink()) return;
+      }
+      seen.add(resolved);
       for (const entry of await sortedEntries(io, candidate)) {
-        if (!ignored.has(entry.name)) await visit(path.join(candidate, entry.name));
+        if (entry.name === '.git') continue;
+        await visit(path.join(candidate, entry.name), true);
       }
       return;
     }
     if (!info.isFile()) return;
-    bytes += info.size;
-    if (bytes > 16 * 1024 * 1024) throw new Error('OpenCode plugin content is too large to assess');
+    seen.add(resolved);
+    const isScript = scriptExtension.test(resolved) || scriptExtension.test(candidate);
+    if (!isScript) {
+      contents.push([path.relative(base, candidate), await hashFileStream(io, resolved)]);
+      return;
+    }
     const data = await io.readFile(resolved);
     contents.push([path.relative(base, candidate), hash(data)]);
-    if (!scriptExtension.test(resolved) && !scriptExtension.test(candidate)) return;
     for (const match of data.toString('utf8').matchAll(/\b(?:from|import|require)\s*\(?\s*(['"])([^'"\n]+)\1/g)) {
       const spec = match[2];
       if (!localPlugin(spec)) continue;
