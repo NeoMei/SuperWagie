@@ -22,6 +22,12 @@ export function requireProviderArray(value, message) {
   return value;
 }
 
+export const sameRepositoryName = (left, right) => left.owner.toLowerCase() === right.owner.toLowerCase()
+  && left.repo.toLowerCase() === right.repo.toLowerCase();
+
+export const isNetworkRepository = (entry, repository) => sameRepositoryName(entry, repository)
+  || (entry.renamedFrom !== undefined && sameRepositoryName(entry.renamedFrom, repository));
+
 /** A repository network (`resolveRepoNetwork`) whose origin entry is the primary repository. */
 export function requireGitHubRepoNetwork(value, primaryRepo) {
   if (value === null) return value;
@@ -35,8 +41,10 @@ export function requireGitHubRepoNetwork(value, primaryRepo) {
       throw invalidProviderPayload('GitHub returned invalid fork metadata');
     }
   }
-  if (primaryRepo && !network.some((repo) => repo.source === 'origin'
-    && repo.owner === primaryRepo.owner && repo.repo === primaryRepo.repo)) {
+  if (primaryRepo && !network.some((repo) => {
+    const remote = repo.renamedFrom ?? repo;
+    return repo.source === 'origin' && remote.owner === primaryRepo.owner && remote.repo === primaryRepo.repo;
+  })) {
     throw invalidProviderPayload('GitHub returned invalid fork metadata');
   }
   return network;

@@ -1,3 +1,4 @@
+import { cloneSubmoduleCheckout } from './submodule-checkout-clone.js';
 import { isString } from '../shared/guards.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,8 +17,13 @@ import { parseSubmoduleManifest, SUBMODULE_DISCOVERY_LIMITS } from './submodule-
 import { discoverLfs, parseTreeObjects, scanLfsFiles, scanLfsPushObjects, resolveLfsPushConfig, LFS_DISCOVERY_LIMITS } from './lfs-discovery.js';
 import { resolveGitRelativeEndpoint } from './discovery-endpoint.js';
 import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
+import { normalizeGitOutputPath } from './output-path.js';
+import { directoryReachability } from '../directory-reachability/index.js';
 
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+const SUBMODULE_REFERENCE_LOOKUP_MS = 1_000;
+const SUBMODULE_REFERENCE_WORKTREE_LIMIT = 16;
+const GIT_COMMON_DIR_ARGS = ['rev-parse', '--path-format=absolute', '--git-common-dir'];
 const CLEANUP_TIMEOUT_MS = 5_000;
 const DEFAULT_OUTPUT_BYTES = 64 * 1024;
 const SSH_WRAPPER_PATH = fileURLToPath(new URL('./ssh-wrapper.js', import.meta.url));
@@ -46,6 +52,7 @@ const SHA_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 // The details are often a Git process result, whose `code` is the exit
 // status; the operation's own code and status are applied over them.
 const operationError = (code, message, status = 500, details = {}) => Object.assign(new Error(message), details, { code, status });
+const rethrow = (error) => { throw error; };
 const publicError = (code, message) => ({ code, message });
 // `ls-tree -l` adds each object's size before the tab; the submodule parser
 // reads gitlinks in the short form, so their size column (always `-`) goes.
@@ -1043,6 +1050,64 @@ export function createNetworkOperations({
     return { authority, auxiliaryPlan, context };
   };
 
+  const auxiliaryTransfer = async (transfer, hydrationPlan, controls, args, context, deadline, { ownAudit = false } = {}) => {
+    const execute = () => commandResult(transfer.auxiliaryPlan, controls, args, context, deadline, { transfer: true });
+    if (!auditStore || !ownAudit) return execute();
+    const { authority, auxiliaryPlan } = transfer;
+    const endpointFingerprint = fingerprintRemoteUrl(auxiliaryPlan.rawEndpoint);
+    const kind = auxiliaryPlan.auxiliaryKind;
+    const recordId = `git:${hydrationPlan.operationId}:auxiliary:${crypto.randomUUID()}`;
+    const claimed = await awaitPhase(() => auditStore.plan({
+      id: recordId, initiator: 'user', executorKind: 'openchamber-server-git', runtime: runtimeIdentity,
+      repositoryId: hydrationPlan.repositoryAuthority?.repositoryId ?? null, providerAccountId: null,
+      target: { kind: 'git-network', operation: 'checkout-hydration', remotes: [], auxiliaries: [{ kind, endpointFingerprint }] },
+      transportReference: { kind: 'auxiliary', entries: [{ kind, endpointFingerprint, transport: auditTransportPart(authority) }] },
+    }), controls, deadline);
+    if (claimed?.status === 'existing') throw operationError('UNKNOWN', 'Git auxiliary audit identity is already in use', 409);
+    let failure;
+    try {
+      await awaitMutation(() => auditStore.start(recordId), controls, deadline);
+      const current = await currentAuxiliaryAuthority(hydrationPlan, kind, auxiliaryPlan.rawEndpoint, controls, deadline);
+      if (!sameAuxiliaryAuthority(authority, current)) throw operationError('REMOTE_CHANGED', 'Git auxiliary endpoint grant changed', 409);
+      return await execute();
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      try {
+        await awaitPhase(() => auditStore.finish(recordId, {
+          state: failure ? failure?.cancelled || failure?.timedOut ? 'cancelled' : 'failed' : 'succeeded',
+          errorCode: failure ? hydrationError(failure).error.code : null,
+          steps: failure ? ['validated'] : ['validated', 'transferred'],
+        }), undefined, Date.now() + CLEANUP_TIMEOUT_MS);
+      } catch {
+        if (!failure) rethrow(operationError('UNKNOWN', 'Git auxiliary audit completion failed', 500));
+      }
+    }
+  };
+
+  const readWorktreeRecords = async (gitCommonDirectory, { limit = Infinity } = {}) => {
+    const administration = pathImpl.join(gitCommonDirectory, 'worktrees');
+    if (await directoryReachability.isUnreachable(administration)) return [];
+    const entries = await fsImpl.readdir(administration, { withFileTypes: true }).catch((error) => {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return [];
+      throw error;
+    });
+    const records = await Promise.all(entries.slice(0, limit).map(async (entry) => {
+      const gitDirectory = pathImpl.join(administration, entry.name);
+      if (entry.isSymbolicLink() && await directoryReachability.isUnreachable(gitDirectory)) return null;
+      const backlink = await fsImpl.readFile(pathImpl.join(gitDirectory, 'gitdir'), 'utf8').catch((error) => {
+        if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return '';
+        throw error;
+      });
+      const link = normalizeGitOutputPath(backlink.trim(), platform);
+      if (!link) return null;
+      const gitFile = pathImpl.isAbsolute(link) ? link : pathImpl.resolve(gitDirectory, link);
+      return { worktree: gitFile.replace(/[\\/]\.git$/, '') };
+    }));
+    return records.filter((record) => record !== null).sort((left, right) => (left.worktree < right.worktree ? -1 : 1));
+  };
+
   const prepareHydrationPlans = async (plans, deadline) => {
     if (plans.internalPlan.target?.operation !== 'checkout-hydration') return plans;
     const authorities = [];
@@ -1282,6 +1347,50 @@ export function createNetworkOperations({
     const lfs = [];
     let moduleCount = 0;
     const childPlan = (directory) => ({ ...hydrationPlan, directory, authorityDirectory: hydrationPlan.directory });
+    const commonDirectories = new Map();
+    const commonDirectoryOf = (directory, lookupDeadline) => {
+      let pending = commonDirectories.get(directory);
+      if (!pending) {
+        pending = localGit(directory, GIT_COMMON_DIR_ARGS, controls, lookupDeadline).then((output) => {
+          const answer = normalizeGitOutputPath(output.replace(/^--path-format=absolute\r?\n/, '').replace(/\r?\n$/, ''), platform);
+          if (!answer) return null;
+          return pathImpl.isAbsolute(answer) ? answer : pathImpl.resolve(directory, answer);
+        }, () => null);
+        commonDirectories.set(directory, pending);
+      }
+      return pending;
+    };
+    let superprojectRoots = null;
+    const superprojectWorktrees = (lookupDeadline) => {
+      superprojectRoots ??= (async () => {
+        const common = await commonDirectoryOf(hydrationPlan.directory, lookupDeadline);
+        if (!common) return [];
+        const roots = pathImpl.basename(common) === '.git' ? [pathImpl.dirname(common)] : [];
+        const records = await awaitPhase(() => readWorktreeRecords(common, {
+          limit: SUBMODULE_REFERENCE_WORKTREE_LIMIT,
+        }), controls, lookupDeadline).catch(() => []);
+        return [...new Set([...roots, ...records.map(({ worktree }) => worktree)])]
+          .filter((root) => root !== hydrationPlan.directory);
+      })();
+      return superprojectRoots;
+    };
+    const existingSubmoduleStore = async (directory, name, resultPath) => {
+      const lookupDeadline = Math.min(deadline, Date.now() + SUBMODULE_REFERENCE_LOOKUP_MS);
+      const common = await commonDirectoryOf(directory, lookupDeadline);
+      if (common && name.split(/[\\/]/).every((part) => part && part !== '..' && part !== '.'
+        && (platform !== 'win32' || !/[:]|[. ]$/.test(part)))) {
+        const shared = pathImpl.join(common, 'modules', name);
+        if (await awaitPhase(() => fsImpl.lstat(pathImpl.join(shared, 'objects')), controls, lookupDeadline)
+          .then((stats) => stats.isDirectory(), () => false)) return shared;
+      }
+      const roots = await superprojectWorktrees(lookupDeadline);
+      return Promise.any(roots.map((root) => awaitPhase(async () => {
+        if (await directoryReachability.check(root) !== 'available' || phaseError(controls, lookupDeadline)) throw new Error();
+        const location = await inspectSubmoduleDirectory(root, resultPath);
+        if (!location.ownsRepository) throw new Error();
+        return location.path;
+      }, controls, lookupDeadline))).catch(() => null);
+    };
     const visit = async (directory, parentEndpoint, parentRemoteName, prefix, depth) => {
       if (depth > SUBMODULE_DISCOVERY_LIMITS.maxRecursionDepth) {
         throw Object.assign(new Error('Submodule recursion exceeds its depth limit'), { code: 'SUBMODULE_DISCOVERY_LIMIT_EXCEEDED' });
@@ -1322,46 +1431,15 @@ export function createNetworkOperations({
           if (childHead && childHead !== module.gitlink) {
             throw Object.assign(new Error('Existing submodule checkout does not match its gitlink'), { code: 'INVALID_SUBMODULE_GITLINK' });
           }
-          if (!childHead) {
-            const transfer = await auxiliaryTransport(childPlan(directory), 'submodule', endpoint.endpoint, controls, deadline);
-            if (transfer.authority.transportMode === 'managed') await controls.markStepCompleted('authenticated');
-            let keepChild = childExists;
-            let childIdentity;
-            let childBirthtimeHolds = false;
-            try {
-              if (!childExists) {
-                await ensureSubmoduleParentDirectories(directory, module.path, controls, deadline);
-                await awaitMutation(() => fsImpl.mkdir(childDirectory), controls, deadline, async () => {
-                  const stats = await fsImpl.lstat(childDirectory);
-                  if (stats.isSymbolicLink() || !stats.isDirectory()) {
-                    throw operationError('CONFLICT', 'Submodule checkout path ownership changed', 409);
-                  }
-                  childBirthtimeHolds = await birthtimeHoldsStill(fsImpl, pathImpl, childDirectory);
-                  childIdentity = directoryIdentity(await fsImpl.lstat(childDirectory), childBirthtimeHolds);
-                });
-              }
-              await commandResult(transfer.auxiliaryPlan, controls, [
-                'clone', '--no-checkout', '--no-tags', '--', endpoint.endpoint, childDirectory,
-              ], { ...transfer.context, env: { ...transfer.context.env, GIT_LFS_SKIP_SMUDGE: '1' } }, deadline, { transfer: true });
-              await controls.markStepCompleted('transferred');
-              await localGit(childDirectory, ['checkout', '--force', '--detach', module.gitlink], controls, deadline, { disableLfsFilters: true });
-              childHead = (await localGit(childDirectory, ['rev-parse', '--verify', 'HEAD'], controls, deadline)).trim().toLowerCase();
-              if (childHead !== module.gitlink) {
-                throw Object.assign(new Error('Submodule checkout does not match its gitlink'), { code: 'INVALID_SUBMODULE_GITLINK' });
-              }
-              keepChild = true;
-            } finally {
-              const cleanupFailed = await safeRevoke(transfer.context, hydrationPlan.operationId);
-              if (!keepChild && childIdentity) {
-                const cleanup = await quarantineAndClean(childDirectory, hydrationPlan.operationId, async (moved) => {
-                  const stats = await fsImpl.lstat(moved);
-                  return stats.isDirectory() && directoryIdentity(stats, childBirthtimeHolds) === childIdentity;
-                });
-                if (!cleanup.removed) throw operationError('UNKNOWN', 'Submodule checkout cleanup failed', 500);
-              }
-              if (cleanupFailed) throw operationError('UNKNOWN', 'Submodule credential cleanup failed', 500);
-            }
-          }
+          if (!childHead) await cloneSubmoduleCheckout({
+            operationId: hydrationPlan.operationId, directory, childDirectory, childExists, gitlink: module.gitlink,
+            rawEndpoint: endpoint.endpoint, controls, deadline, fsImpl, pathImpl, localGit,
+            openTransport: (from) => auxiliaryTransport(childPlan(from), 'submodule', endpoint.endpoint, controls, deadline),
+            transferGit: (transfer, args, context, until, options) => auxiliaryTransfer(transfer, hydrationPlan, controls, args, context, until, options),
+            ensureParentDirectories: () => ensureSubmoduleParentDirectories(directory, module.path, controls, deadline),
+            findReferenceStore: () => existingSubmoduleStore(directory, module.name, resultPath),
+            sameAuxiliaryAuthority, safeRevoke, quarantineAndClean, birthtimeHoldsStill, directoryIdentity, operationError, rethrow, phaseError, awaitPhase, awaitMutation,
+          });
           submodules.push({ path: resultPath, status: 'succeeded', endpoint: publicEndpoint });
           await visit(childDirectory, endpoint.endpoint, 'origin', resultPath, depth + 1);
         } catch (error) {

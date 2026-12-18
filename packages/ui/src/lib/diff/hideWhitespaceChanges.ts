@@ -9,6 +9,7 @@ const MAX_ALIGNMENT_CELLS = 1_000_000;
 type HunkBlock = ContextContent | ChangeContent;
 
 const filteredDiffs = new WeakMap<FileDiffMetadata, FileDiffMetadata>();
+const filteredDiffsWithContext = new WeakMap<FileDiffMetadata, FileDiffMetadata>();
 
 /**
  * The same diff with whitespace-only line changes turned into context, as
@@ -17,8 +18,12 @@ const filteredDiffs = new WeakMap<FileDiffMetadata, FileDiffMetadata>();
  * that only re-indented code disappears. Returns the input object when no
  * line changed by whitespace alone.
  */
-export const hideWhitespaceChanges = (fileDiff: FileDiffMetadata): FileDiffMetadata => {
-  const cached = filteredDiffs.get(fileDiff);
+export const hideWhitespaceChanges = (
+  fileDiff: FileDiffMetadata,
+  { keepContext = false }: { keepContext?: boolean } = {},
+): FileDiffMetadata => {
+  const cache = keepContext ? filteredDiffsWithContext : filteredDiffs;
+  const cached = cache.get(fileDiff);
   if (cached) return cached;
 
   let hidden = false;
@@ -34,11 +39,12 @@ export const hideWhitespaceChanges = (fileDiff: FileDiffMetadata): FileDiffMetad
       if (refined.length > 1 || refined[0]?.type === 'context') hidden = true;
       for (const block of refined) pushBlock(blocks, block);
     }
-    hunks.push(...recutHunk(hunk, blocks));
+    if (keepContext) hunks.push(buildHunk(hunk, blocks, true));
+    else hunks.push(...recutHunk(hunk, blocks));
   }
 
-  const result = hidden ? withHunks(fileDiff, hunks) : fileDiff;
-  filteredDiffs.set(fileDiff, result);
+  const result = hidden ? withHunks(fileDiff, hunks, keepContext) : fileDiff;
+  cache.set(fileDiff, result);
   return result;
 };
 
@@ -263,7 +269,7 @@ const sideStartBoundary = (start: number, count: number): number => start - (cou
 const sideStart = (boundary: number, count: number): number => boundary + (count === 0 ? 0 : 1);
 
 /** Places the hunks the way the patch parser does: gaps, row offsets, totals. */
-const withHunks = (fileDiff: FileDiffMetadata, hunks: Hunk[]): FileDiffMetadata => {
+const withHunks = (fileDiff: FileDiffMetadata, hunks: Hunk[], keepContext: boolean): FileDiffMetadata => {
   let splitLineCount = 0;
   let unifiedLineCount = 0;
   let lastHunkEnd = 0;
@@ -287,7 +293,7 @@ const withHunks = (fileDiff: FileDiffMetadata, hunks: Hunk[]): FileDiffMetadata 
     ...(fileDiff.isPartial ? compactPartialLines(fileDiff, hunks) : { hunks }),
     splitLineCount,
     unifiedLineCount,
-    cacheKey: fileDiff.cacheKey === undefined ? undefined : `${fileDiff.cacheKey}:hide-whitespace`,
+    cacheKey: fileDiff.cacheKey === undefined ? undefined : `${fileDiff.cacheKey}:hide-whitespace${keepContext ? ':keep-context' : ''}`,
   };
 };
 
