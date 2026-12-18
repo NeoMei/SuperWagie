@@ -8,6 +8,7 @@ export const createOpenCodeWatcherRuntime = (deps) => {
     getOpenCodeAuthHeaders,
     onPayload,
     onConnect = null,
+    onDisconnect = null,
     fetchImpl = fetch,
     upstreamStallTimeoutMs,
     upstreamReconnectDelayMs = 1000,
@@ -78,6 +79,7 @@ export const createOpenCodeWatcherRuntime = (deps) => {
         }
         if (status.type === 'error' || status.type === 'initial-error') {
           console.warn('[PushWatcher] disconnected', status.error?.error?.message ?? status.error?.message ?? status.error);
+          onDisconnect?.();
         }
       });
       globalEventHub.start();
@@ -109,6 +111,7 @@ export const createOpenCodeWatcherRuntime = (deps) => {
           return;
         }
         console.warn('[PushWatcher] disconnected', error?.error?.message ?? error?.message ?? error);
+        onDisconnect?.();
       },
     });
 

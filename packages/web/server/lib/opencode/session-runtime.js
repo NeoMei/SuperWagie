@@ -1,3 +1,5 @@
+import { isString } from '../shared/guards.js';
+
 const SESSION_COOLDOWN_DURATION_MS = 2000;
 const SESSION_STATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const SESSION_ACTIVITY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -40,7 +42,7 @@ const extractSessionStatusUpdate = (payload) => {
 
 const readRequestId = (value) => (typeof value === 'string' && value.trim() ? value.trim() : '');
 
-export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, broadcastEvent, readTurnStart = null }) => {
+export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, broadcastEvent, onWorkChanged, readTurnStart = null }) => {
   const sessionActivityPhases = new Map();
   const sessionActivityCooldowns = new Map();
   const sessionStates = new Map();
@@ -65,25 +67,37 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
   // come from this server's own render.page calls, not from OpenCode, and
   // leave when the call stops waiting (`trackWaitingPage`).
   const pendingRequestsBySession = new Map();
-  let activeSessionCount = 0;
+  const activeSessionIds = new Set();
+  const isolatedSessionIds = new Set();
+  const deletedAt = new Map();
+  let pendingReadChanges;
+
+  const noteRequestChange = (sessionId, requestId) => {
+    pendingReadChanges?.get(sessionId)?.add(requestId);
+  };
 
   const getOrCreatePendingRequests = (sessionId) => {
     let entry = pendingRequestsBySession.get(sessionId);
     if (!entry) {
       entry = { permissions: new Map(), forms: new Map(), pages: new Map() };
       pendingRequestsBySession.set(sessionId, entry);
+      if (!isolatedSessionIds.has(sessionId)) onWorkChanged?.();
     }
     return entry;
   };
 
   const settlePendingRequest = (kind, sessionId, requestId) => {
+    if (kind !== 'pages') noteRequestChange(sessionId, requestId);
     const entry = pendingRequestsBySession.get(sessionId);
     if (!entry) return;
     // OpenCode may omit the request ID on a reply; the session then has no
     // pending request of that kind we can still vouch for.
     if (requestId) entry[kind].delete(requestId);
     else entry[kind].clear();
-    if (entry.permissions.size === 0 && entry.forms.size === 0 && entry.pages.size === 0) pendingRequestsBySession.delete(sessionId);
+    if (entry.permissions.size === 0 && entry.forms.size === 0 && entry.pages.size === 0) {
+      pendingRequestsBySession.delete(sessionId);
+      if (!isolatedSessionIds.has(sessionId)) onWorkChanged?.();
+    }
   };
 
   /** A page that started (`waiting`) or stopped (`settled`) waiting for the user's answer. */
@@ -99,13 +113,15 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
     if (change.type === 'settled') settlePendingRequest('pages', sessionId, callId);
   };
 
-  const processBlockingRequestPayload = (payload) => {
-    if (!payload || typeof payload.type !== 'string') return;
+  const processBlockingRequestPayload = (payload, { spaceId = null } = {}) => {
+    if (!payload || !isString(payload.type)) return;
     const properties = payload.properties && typeof payload.properties === 'object' ? payload.properties : {};
     if (payload.type === 'permission.asked') {
       const sessionId = readRequestId(properties.sessionID);
       const requestId = readRequestId(properties.id);
       if (!sessionId || !requestId) return;
+      if (spaceId) isolatedSessionIds.add(sessionId);
+      noteRequestChange(sessionId, requestId);
       getOrCreatePendingRequests(sessionId).permissions.set(requestId, properties);
       return;
     }
@@ -117,6 +133,8 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
       const sessionId = readRequestId(form.sessionID) || readRequestId(properties.sessionID);
       const requestId = readRequestId(form.id);
       if (!sessionId || !requestId) return;
+      if (spaceId) isolatedSessionIds.add(sessionId);
+      noteRequestChange(sessionId, requestId);
       getOrCreatePendingRequests(sessionId).forms.set(requestId, form);
       return;
     }
@@ -132,9 +150,14 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
       const info = properties.info && typeof properties.info === 'object' ? properties.info : {};
       const sessionId = readRequestId(properties.sessionID) || readRequestId(info.id);
       if (sessionId) {
+        deletedAt.set(sessionId, Date.now());
+        if (activeSessionIds.has(sessionId)) setSessionActivityPhase(sessionId, 'idle');
+        sessionStates.delete(sessionId);
+        isolatedSessionIds.delete(sessionId);
         pendingRequestsBySession.delete(sessionId);
         turnStarts.delete(sessionId);
         turnStartReads.delete(sessionId);
+        onWorkChanged?.();
       }
     }
   };
@@ -169,7 +192,9 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
     const wasActive = current?.phase === 'busy';
     const isActive = phase === 'busy';
     if (wasActive !== isActive) {
-      activeSessionCount = Math.max(0, activeSessionCount + (isActive ? 1 : -1));
+      if (isActive) activeSessionIds.add(sessionId);
+      else activeSessionIds.delete(sessionId);
+      onWorkChanged?.();
     }
     sessionActivityPhases.set(sessionId, { phase, updatedAt: Date.now() });
 
@@ -324,14 +349,70 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
     return result;
   };
 
-  const getActiveSessionCount = () => activeSessionCount;
+  const getActiveSessionCount = () => activeSessionIds.size;
+
+  const hasActiveLocalSessionIn = (ids) => {
+    for (const id of ids) {
+      if (activeSessionIds.has(id) && !isolatedSessionIds.has(id)) return true;
+    }
+    return false;
+  };
+
+  const canContinueLocalSession = (id) =>
+    !isolatedSessionIds.has(id) && !deletedAt.has(id) && !pendingRequestsBySession.has(id);
+
+  const hasRunnableSession = (unconfirmed) => {
+    for (const id of activeSessionIds) {
+      if (!unconfirmed?.has(id) && canContinueLocalSession(id)) return true;
+    }
+    return false;
+  };
+
+  const reconcileLocalPendingRequests = async (read, signal) => {
+    const ids = [...activeSessionIds].filter((id) => !isolatedSessionIds.has(id));
+    const formsOnly = new Set();
+    for (const [id, requests] of pendingRequestsBySession) {
+      if (!activeSessionIds.has(id) && !isolatedSessionIds.has(id) && requests.forms.size) formsOnly.add(id);
+    }
+    ids.push(...formsOnly);
+    const changes = new Map(ids.map((id) => [id, new Set()]));
+    pendingReadChanges = changes;
+    try {
+      const snapshot = await read(ids, signal, formsOnly);
+      if (signal.aborted || pendingReadChanges !== changes) return null;
+      const unconfirmed = new Set();
+      for (const [sessionId, changedIds] of changes) {
+        if (deletedAt.has(sessionId) || isolatedSessionIds.has(sessionId)) continue;
+        const active = activeSessionIds.has(sessionId);
+        const requests = snapshot.get(sessionId);
+        if (!requests || changedIds.has('')) {
+          if (active || pendingRequestsBySession.get(sessionId)?.forms.size) unconfirmed.add(sessionId);
+          continue;
+        }
+        for (const kind of ['permissions', 'forms']) {
+          if (kind === 'permissions' && (!active || formsOnly.has(sessionId))) continue;
+          const held = new Map(requests[kind].map((request) => [readRequestId(request.id), request]));
+          for (const id of pendingRequestsBySession.get(sessionId)?.[kind].keys() ?? []) {
+            if (!held.has(id) && !changedIds.has(id)) settlePendingRequest(kind, sessionId, id);
+          }
+          for (const [id, request] of held) {
+            if (id && !changedIds.has(id)) getOrCreatePendingRequests(sessionId)[kind].set(id, request);
+          }
+        }
+      }
+      return unconfirmed;
+    } finally {
+      if (pendingReadChanges === changes) pendingReadChanges = undefined;
+    }
+  };
 
   const resetAllSessionActivityToIdle = () => {
     for (const timer of sessionActivityCooldowns.values()) {
       clearTimeout(timer);
     }
     sessionActivityCooldowns.clear();
-    activeSessionCount = 0;
+    activeSessionIds.clear();
+    onWorkChanged?.();
     const now = Date.now();
     for (const [sessionId] of sessionActivityPhases) {
       sessionActivityPhases.set(sessionId, { phase: 'idle', updatedAt: now });
@@ -379,6 +460,9 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
 
   const cleanupOldSessionStates = () => {
     const now = Date.now();
+    for (const [id, at] of deletedAt) {
+      if (now - at > SESSION_STATE_MAX_AGE_MS) deletedAt.delete(id);
+    }
     for (const [sessionId, data] of sessionStates) {
       if (now - data.lastUpdateAt > SESSION_STATE_MAX_AGE_MS) {
         sessionStates.delete(sessionId);
@@ -394,16 +478,17 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
       if (timer) clearTimeout(timer);
       sessionActivityCooldowns.delete(sessionId);
       sessionActivityPhases.delete(sessionId);
-      if (data.phase === 'busy') activeSessionCount = Math.max(0, activeSessionCount - 1);
+      if (activeSessionIds.delete(sessionId)) onWorkChanged?.();
     }
   };
 
   const cleanupInterval = setInterval(cleanupOldSessionStates, SESSION_STATE_CLEANUP_INTERVAL_MS);
 
-  const processOpenCodeSsePayload = (payload) => {
-    processBlockingRequestPayload(payload);
+  const processOpenCodeSsePayload = (payload, { spaceId = null } = {}) => {
+    processBlockingRequestPayload(payload, { spaceId });
     const update = extractSessionStatusUpdate(payload);
     if (!update) return;
+    if (spaceId) isolatedSessionIds.add(update.sessionId);
 
     if (update.type === 'busy' || update.type === 'retry') {
       // Recorded before the status update, so its broadcast carries the start.
@@ -415,6 +500,7 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
     } else if (update.type === 'idle') {
       endTurn(update.sessionId);
       setSessionActivityPhase(update.sessionId, 'cooldown');
+      settlePendingRequest('permissions', update.sessionId, '');
     }
 
     updateSessionState(update.sessionId, update.type, update.eventId || `sse-${Date.now()}`, {
@@ -437,12 +523,23 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
    * read is left to that newer status: its turn may have ended meanwhile.
    */
   const adoptRunningSessions = (sessionIds, readAt) => {
+    const running = new Set();
     for (const sessionId of sessionIds) {
-      if (!sessionId || typeof sessionId !== 'string') continue;
+      if (!sessionId || !isString(sessionId) || (deletedAt.get(sessionId) ?? -Infinity) >= readAt) continue;
+      running.add(sessionId);
       if ((sessionStates.get(sessionId)?.lastUpdateAt ?? 0) >= readAt) continue;
       const status = sessionStates.get(sessionId)?.status;
       if (status !== 'busy' && status !== 'retry') updateSessionState(sessionId, 'busy', `server-adopted-${Date.now()}`);
+      else setSessionActivityPhase(sessionId, 'busy');
       if (!turnStarts.get(sessionId)?.running) readBackTurnStart(sessionId);
+    }
+    for (const [sessionId, state] of [...sessionStates]) {
+      if (state.status !== 'busy' && state.status !== 'retry') continue;
+      if (isolatedSessionIds.has(sessionId) || running.has(sessionId) || state.lastUpdateAt >= readAt) continue;
+      endTurn(sessionId);
+      setSessionActivityPhase(sessionId, 'cooldown');
+      settlePendingRequest('permissions', sessionId, '');
+      updateSessionState(sessionId, 'idle', `server-settled-${Date.now()}`);
     }
   };
 
@@ -457,7 +554,10 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
     pendingRequestsBySession.clear();
     turnStarts.clear();
     turnStartReads.clear();
-    activeSessionCount = 0;
+    activeSessionIds.clear();
+    isolatedSessionIds.clear();
+    deletedAt.clear();
+    pendingReadChanges = undefined;
   };
 
   return {
@@ -466,6 +566,10 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
     getRunningTurnStart,
     getSessionActivitySnapshot,
     getActiveSessionCount,
+    hasRunnableSession,
+    canContinueLocalSession,
+    hasActiveLocalSessionIn,
+    reconcileLocalPendingRequests,
     getSessionStateSnapshot,
     getPendingBlockingRequestsSnapshot,
     trackWaitingPage,

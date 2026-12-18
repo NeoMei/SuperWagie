@@ -32,8 +32,13 @@ const backgroundJobsSchema = z.array(z.object({
   time: z.object({ started: z.number() }),
 }));
 
-export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs = 10_000, fetchImpl = fetch, supportsBackgroundJobs = true }) => {
-  const openCodeGet = async (fetchPath, query, signal = AbortSignal.timeout(timeoutMs)) => {
+export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs = 10_000, fetchImpl = fetch, supportsBackgroundJobs = true, signal: parentSignal }) => {
+  const requestSignal = () => {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    return parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
+  };
+
+  const openCodeGet = async (fetchPath, query, signal = requestSignal()) => {
     const base = buildOpenCodeUrl(fetchPath, '');
     const search = new URLSearchParams(query || {}).toString();
     const response = await fetchImpl(search ? `${base}?${search}` : base, {
@@ -97,7 +102,7 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
    */
   const hasWorkingDescendants = async (sessionId, statuses) => {
     const parents = new Map();
-    const signal = AbortSignal.timeout(timeoutMs);
+    const signal = requestSignal();
     let unknown = false;
     for (const activeId of Object.keys(statuses)) {
       if (activeId === sessionId) continue;
@@ -142,7 +147,7 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
         'x-opencode-directory': encodeURIComponent(directory),
         ...getOpenCodeAuthHeaders(),
       },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: requestSignal(),
     }).catch(() => null);
     if (!response?.ok) return null;
     const parsed = runningShellsSchema.safeParse(unwrapOpenCodeResponse(await response.json().catch(() => null)));
@@ -157,14 +162,13 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
   // job.list (2.2.6+) is global and includes the requested session's descendants.
   // Only a bare unsupported-route 404 permits legacy activity reads. A tagged
   // missing session, ambiguous response or transport failure remains unknown.
-  const fetchRunningBackgroundJobs = async (sessionId) => {
+  const fetchBackgroundJobsByQuery = async (query) => {
     if (!supportsBackgroundJobs) return undefined;
     const base = buildOpenCodeUrl('/api/experimental/job', '');
-    const query = new URLSearchParams({ sessionID: sessionId, descendants: 'true', status: 'running' });
     const response = await fetchImpl(`${base}?${query}`, {
       method: 'GET',
       headers: { Accept: 'application/json', ...getOpenCodeAuthHeaders() },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: requestSignal(),
     }).catch(() => null);
     if (!response) return null;
     const text = await response.text().catch(() => null);
@@ -179,10 +183,23 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
     }
     const parsed = backgroundJobsSchema.safeParse(unwrapOpenCodeResponse(body));
     if (!parsed.success) return null;
-    return parsed.data.filter((job) => job.status === 'running').map((job) => ({
-      kind: job.kind, sessionID: job.sessionID, command: job.command, startedAt: job.time.started,
-    }));
+    return parsed.data;
   };
 
-  return { fetchActiveSessionStatuses, fetchChildSessionIds, hasWorkingChildren, hasWorkingDescendants, fetchRunningShells, fetchRunningBackgroundJobs };
+  const mapRunningJobs = (jobs, { includeSubagents = true } = {}) => {
+    if (!jobs) return jobs;
+    return jobs
+      .filter((job) => job.status === 'running' && (includeSubagents || job.kind !== 'subagent'))
+      .map((job) => ({
+        kind: job.kind, sessionID: job.sessionID, command: job.command, startedAt: job.time.started,
+      }));
+  };
+
+  const fetchRunningBackgroundJobs = async (sessionId) =>
+    mapRunningJobs(await fetchBackgroundJobsByQuery(new URLSearchParams({ sessionID: sessionId, descendants: 'true', status: 'running' })));
+
+  const fetchAllRunningBackgroundJobs = async ({ includeSubagents = true } = {}) =>
+    mapRunningJobs(await fetchBackgroundJobsByQuery(new URLSearchParams({ status: 'running' })), { includeSubagents });
+
+  return { fetchActiveSessionStatuses, fetchChildSessionIds, hasWorkingChildren, hasWorkingDescendants, fetchRunningShells, fetchRunningBackgroundJobs, fetchAllRunningBackgroundJobs };
 };

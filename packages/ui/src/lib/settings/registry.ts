@@ -737,6 +737,7 @@ export const DESKTOP_SHELL_KEYS = [
   'desktopHosts',
   'desktopDefaultHostId',
   'desktopInstallId',
+  'desktopKeepAwakeMode',
   'desktopLocalPort',
   'desktopSshInstances',
   'desktopWindowState',

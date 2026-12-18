@@ -19,6 +19,7 @@ export interface WebUiServerController {
   isReady: () => boolean;
   getManagedOpenCodePreflight: () => Promise<boolean>;
   restartOpenCode: () => Promise<void>;
+  subscribeDesktopWork?: (listener: (working: boolean | null) => void) => () => void;
   stop: (options?: { exitProcess?: boolean }) => Promise<void>;
 }
 

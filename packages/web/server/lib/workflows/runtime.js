@@ -182,6 +182,7 @@ export const createWorkflowRuntime = ({
   agentSessions,
   postSynthetic,
   broadcast = () => {},
+  onWorkChanged = () => {},
   isEnabled = async () => true,
   fsPromises,
   path,
@@ -201,6 +202,33 @@ export const createWorkflowRuntime = ({
 }) => {
   // Run id -> { controller, terminate, sessions: Set<sessionId> } while it runs.
   const active = new Map();
+  let reportsInFlight = 0;
+
+  const trackWork = async (execution, run) => {
+    const call = { state: 'local' };
+    execution.callWork.add(call);
+    onWorkChanged();
+    try {
+      return await run((state) => {
+        call.state = state;
+        onWorkChanged();
+      });
+    } finally {
+      execution.callWork.delete(call);
+      onWorkChanged();
+    }
+  };
+
+  const hasRunnableWork = (canContinueSession) => {
+    if (reportsInFlight > 0) return true;
+    for (const execution of active.values()) {
+      if (execution.runnable || execution.stopReason) return true;
+      for (const { state } of execution.callWork) {
+        if (state === 'local' || (state !== 'blocked' && canContinueSession(state.localSessionId))) return true;
+      }
+    }
+    return false;
+  };
   // Agent session id -> { schema, submitted, value } for an agent asked for a
   // schema answer, from its session's creation until its call settles.
   const answerSlots = new Map();
@@ -398,7 +426,7 @@ export const createWorkflowRuntime = ({
   };
 
   /** One agent() call: replayed from the last attempt when it asked the same, else run. */
-  const runAgent = async (run, execution, { prompt, options: rawOptions, phase }) => {
+  const runAgent = async (run, execution, { prompt, options: rawOptions, phase }, reportWork) => {
     const options = readAgentOptions(rawOptions);
     const base = callKey(prompt, options);
     const occurrence = (execution.occurrences.get(base) ?? 0) + 1;
@@ -437,7 +465,9 @@ export const createWorkflowRuntime = ({
     const { signal } = execution.controller;
     let release;
     try {
+      reportWork('blocked');
       release = await execution.limiter.acquire(signal);
+      reportWork('local');
       // Counted when an agent starts, across attempts: a call still queued
       // when the run stopped spent nothing, and resuming does not reset it.
       const started = run.agentsStarted ?? 0;
@@ -474,6 +504,7 @@ export const createWorkflowRuntime = ({
           if (shutdownSignal.signal.aborted) return;
           record.sessionId = id;
           execution.sessions.add(id);
+          reportWork({ localSessionId: id });
           if (slot) answerSlots.set(id, slot);
           // At once, not throttled: the chat leaves workflow agents out of its
           // subagent rows by this id, and it must know before the agent works.
@@ -484,6 +515,7 @@ export const createWorkflowRuntime = ({
         },
       }), null);
       if (!agentResult) throw new WorkflowAgentStopped();
+      reportWork('local');
       const { sessionId, outcome } = agentResult;
       let current = outcome;
       let value = current.text;
@@ -509,12 +541,14 @@ export const createWorkflowRuntime = ({
           break;
         }
         log(run, `${label}: no answer matching the schema (${mismatch}); asking again, try ${attempt + 1} of ${SCHEMA_ATTEMPTS}`);
+        reportWork({ localSessionId: sessionId });
         current = await shutdownBounded(() => agentSessions.followUp({
           directory: run.directory,
           sessionId,
           text: `No accepted answer yet: ${mismatch}. Hand it over with the ${WORKFLOW_ANSWER_TOOL} tool, or end your turn with only the JSON value.`,
           signal,
         }), null);
+        reportWork('local');
         if (!current) throw new WorkflowAgentStopped();
       }
       execution.sessions.delete(sessionId);
@@ -540,6 +574,7 @@ export const createWorkflowRuntime = ({
       if (!stopped) log(run, `${label} failed: ${record.error}`);
       return null;
     } finally {
+      reportWork('local');
       release?.();
       if (record.sessionId) {
         answerSlots.delete(record.sessionId);
@@ -592,6 +627,8 @@ export const createWorkflowRuntime = ({
       limiter: createLimiter(maxConcurrentAgents),
       sessions: new Set(),
       inflight: new Set(),
+      runnable: true,
+      callWork: new Set(),
       completed,
       consumed: new Set(),
       occurrences: new Map(),
@@ -600,6 +637,7 @@ export const createWorkflowRuntime = ({
       finalized: Promise.withResolvers(),
     };
     active.set(run.id, execution);
+    onWorkChanged();
     Object.assign(run, { state: 'running', attempt: run.attempt + 1, startedAt: now(), agents: [], currentPhase: null, ownerPid: pid });
     delete run.endedAt;
     delete run.error;
@@ -623,10 +661,14 @@ export const createWorkflowRuntime = ({
         args: run.args,
         filename: `${run.name}.workflow.js`,
         onAgent: (call) => {
-          const running = runAgent(run, execution, call);
+          const running = trackWork(execution, (report) => runAgent(run, execution, call, report));
           execution.inflight.add(running);
           void running.then(() => execution.inflight.delete(running), () => execution.inflight.delete(running));
           return running;
+        },
+        onRunnableChange: (runnable) => {
+          execution.runnable = runnable;
+          onWorkChanged();
         },
         onPhase: (title) => {
           run.currentPhase = title;
@@ -648,7 +690,10 @@ export const createWorkflowRuntime = ({
     }
 
     let finalizationError;
+    let shouldDeliverReport = false;
     try {
+      execution.runnable = true;
+      onWorkChanged();
       // Agents the script did not wait for, or that were running when it was
       // stopped, end with the run; the report counts them as stopped.
       execution.controller.abort();
@@ -659,14 +704,24 @@ export const createWorkflowRuntime = ({
         if (!execution.consumed.has(key)) run.agents.push(agent);
       }
       await settleRun(run, ending.state, ending);
+      reportsInFlight += 1;
+      shouldDeliverReport = true;
     } catch (error) {
       finalizationError = error;
       throw error;
     } finally {
       active.delete(run.id);
+      onWorkChanged();
       execution.finalized.resolve(finalizationError);
     }
-    await deliverReport(run);
+    if (shouldDeliverReport) {
+      try {
+        await deliverReport(run);
+      } finally {
+        reportsInFlight -= 1;
+        onWorkChanged();
+      }
+    }
   };
 
   const startInBackground = (run) => {
@@ -764,6 +819,7 @@ export const createWorkflowRuntime = ({
       throw new OpenChamberControlError(`The run is ${run.state}, not running`, 409);
     }
     execution.stopReason ??= sessionId ? 'The agent stopped the workflow.' : 'The user stopped the workflow.';
+    onWorkChanged();
     // Before the sandbox exists, execute() honours the reason once it does.
     execution.sandbox?.terminate();
     return { runId: run.id, state: 'stopping' };
@@ -1031,5 +1087,5 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  return { executeAction, approve, decline, stop, resume, remove, list, listByDirectory, listSaved, startSaved, detail, agentDetail, start, deliverPending, shutdown };
+  return { executeAction, approve, decline, stop, resume, remove, list, listByDirectory, listSaved, startSaved, detail, agentDetail, start, deliverPending, hasRunnableWork, shutdown };
 };

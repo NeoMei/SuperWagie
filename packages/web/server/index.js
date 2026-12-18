@@ -128,6 +128,7 @@ import { configureProjectStartCommandSource, openCodeProjectStartCommandSource }
 import { createOpenCodeWatcherRuntime } from './lib/opencode/watcher.js';
 import { createTurnStartReader } from './lib/opencode/turn-start.js';
 import { createSessionActivityProbe } from './lib/opencode/session-activity.js';
+import { createDesktopActivity } from './lib/desktop-host/work.js';
 import { createSessionAssistRuntime } from './lib/session-assist/runtime.js';
 import { createSessionGoalRuntime } from './lib/session-goal/runtime.js';
 import { createContextObligatoryRuntime } from './lib/context-obligatory/runtime.js';
@@ -739,6 +740,7 @@ const updateSessionMetadataWith = async (sessionID, decide, { directory = '' } =
 
 const sessionRuntime = createSessionRuntime({
   writeSseEvent,
+  onWorkChanged: () => desktopWork.changed(),
   getNotificationClients: () => uiNotificationClients,
   broadcastEvent: broadcastGlobalUiEvent,
   // Called, not captured: the OpenCode URL and auth helpers are declared further down.
@@ -1482,6 +1484,7 @@ const workflowRuntime = workflowAgentSessions
     postSynthetic: workflowAgentSessions.postSynthetic,
     // Declared further down; only ever called after startup.
     broadcast: (event) => broadcastOpenChamberUiEvent(event),
+    onWorkChanged: () => desktopWork.changed(),
     isEnabled: isWorkflowToolEnabled,
     fsPromises,
     path,
@@ -1606,27 +1609,49 @@ const conversationMemoryRuntime = createConversationMemoryRuntime({
   },
 });
 
+const isLocalOpenCode = () => {
+  if (!isExternalOpenCode && !ENV_SKIP_OPENCODE_START) return true;
+  const origin = ENV_CONFIGURED_OPENCODE_HOST?.origin || openCodeBaseUrl || null;
+  if (!origin) return true;
+  try {
+    return isLoopbackBindHost(new URL(origin).hostname);
+  } catch {
+    return false;
+  }
+};
+
+const desktopWork = createDesktopActivity({
+  buildOpenCodeUrl,
+  getOpenCodeAuthHeaders,
+  hub: globalMessageStreamHub,
+  isLocalOpenCode,
+  client: openCodeSessionClient,
+  sessions: sessionRuntime,
+  workflows: workflowRuntime,
+});
+
 const openCodeWatcherRuntime = createOpenCodeWatcherRuntime({
   waitForOpenCodePort: (...args) => waitForOpenCodePort(...args),
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   parseSseDataPayload: (...args) => parseSseDataPayload(...args),
   globalEventHub: globalMessageStreamHub,
+  onDisconnect: () => {
+    desktopWork.disconnect();
+  },
   onPayload: (payload, { spaceId }) => {
     maybeCacheSessionInfoFromEvent(payload, { spaceId });
     void maybeSendPushForTrigger(payload, { spaceId });
-    sessionRuntime.processOpenCodeSsePayload(payload);
+    sessionRuntime.processOpenCodeSsePayload(payload, { spaceId });
   },
   // Turns already running when the stream (re)connects sent no start this
   // server saw; OpenCode's running list names them.
-  onConnect: async () => {
+  onConnect: () => {
     platformAccountRuntime?.wakeUsageActivity();
     void sessionGoalRuntime.recoverActiveGoals().catch((error) => {
       console.warn('[session-goal] recovery after connect failed:', error?.message || error);
     });
-    const readAt = Date.now();
-    const statuses = await createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).fetchActiveSessionStatuses();
-    if (statuses) sessionRuntime.adoptRunningSessions(Object.keys(statuses), readAt);
+    return desktopWork.connect();
   },
 });
 
@@ -3127,6 +3152,11 @@ async function main(options = {}) {
     skipBodyParsing: (req) => spacesHost?.skipsBodyParsing(req) === true,
   });
   uiAuthController = bootstrapResult.uiAuthController;
+  desktopWork.registerRoute(app, {
+    hasDesktopRuntimeConfig: Boolean(getDesktopRuntimeConfig),
+    isAuthorized: (req, res) => isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController }),
+    isDirectLocal: (req) => !tunnelAuthController?.classifyRequestScope || tunnelAuthController.classifyRequestScope(req) === 'local',
+  });
 
   if (platformServicesEnabled) {
     registerPlatformAccountRoutes(app, {
@@ -3657,6 +3687,7 @@ async function main(options = {}) {
     },
     stop: (shutdownOptions = {}) => gracefulShutdown({ exitProcess: shutdownOptions.exitProcess ?? false }),
   };
+  if (getDesktopRuntimeConfig) controller.subscribeDesktopWork = desktopWork.subscribe;
   if (options.nativeOfficialSelections === true) controller.nativeOfficialSelections = nativeOfficialSelections;
   return controller;
 }
