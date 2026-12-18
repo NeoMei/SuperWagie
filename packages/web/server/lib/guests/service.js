@@ -22,6 +22,7 @@ import {
   releaseGuestService,
 } from './service-registry.js';
 import { resolveServiceSocketEnv } from './sockets.js';
+import { waitForOrphanSweep } from '../opencode/managed-process-registry.js';
 
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const SERVICE_READY_TIMEOUT_MS = 15_000;
@@ -53,30 +54,46 @@ const stoppingByGuest = new Map();
 
 // Requests retain their lifecycle object across awaits. A later host start
 // cannot reopen admission for work that belonged to the previous host.
-let hostLifecycle = { accepting: true, registryDir: null, orphansReaped: Promise.resolve() };
+let hostLifecycle = { accepting: true, stopping: new AbortController(), registryDir: null, orphansReaped: Promise.resolve() };
 
 /**
  * Opens service admission for a new host. With `registryDir` every spawn is
  * recorded there (`service-registry.js`), and the services a host that died
  * without stopping them left running are stopped before this host spawns one.
- * @param {{ registryDir?: string | null }} [options]
+ * @param {{ registryDir?: string | null, orphanSignal?: AbortSignal | Promise<AbortSignal> }} [options]
  */
-export const beginGuestServiceHost = ({ registryDir = null } = {}) => {
+export const beginGuestServiceHost = ({ registryDir = null, orphanSignal } = {}) => {
   if (runtimes.size || startingByGuest.size || stoppingByGuest.size) {
     throw new Error('Guest services must finish stopping before a new host starts.');
   }
   hostLifecycle.accepting = false;
+  hostLifecycle.stopping.abort();
+  const stopping = new AbortController();
   hostLifecycle = {
     accepting: true,
+    stopping,
     registryDir,
     orphansReaped: registryDir
-      ? reapOrphanedGuestServices(registryDir, { log: (message) => console.log(message) })
+      ? waitForOrphanSweep(stopping.signal, async () => {
+        const startupSignal = await orphanSignal;
+        const signal = startupSignal ? AbortSignal.any([startupSignal, stopping.signal]) : stopping.signal;
+        if (signal.aborted) return;
+        await reapOrphanedGuestServices(registryDir, { log: (message) => console.log(message), signal });
+      }, () => {})
       : Promise.resolve(),
   };
 };
 
+export const beginGuestServiceHostWithDeferredSweep = (options = {}) => {
+  let startSweep = () => {};
+  const orphanSignal = new Promise((resolve) => { startSweep = resolve; });
+  beginGuestServiceHost({ ...options, orphanSignal });
+  return startSweep;
+};
+
 export const beginGuestServiceShutdown = () => {
   hostLifecycle.accepting = false;
+  hostLifecycle.stopping.abort();
 };
 
 const assertGuestHostActive = (lifecycle) => {
@@ -369,11 +386,13 @@ const recordServiceProcess = (registryDir, child, service) => {
   const { pid } = child;
   // A spawn that failed has no pid and never emits `exit`.
   if (!registryDir || !Number.isInteger(pid)) return Promise.resolve();
-  const recorded = recordGuestService(registryDir, { pid, ...service });
+  const recorded = recordGuestService(registryDir, { pid, execPath: child.spawnfile, child, ...service });
   const exited = new Promise((resolve) => {
     child.once('exit', resolve);
   });
-  return Promise.all([recorded, exited]).then(() => releaseGuestService(registryDir, pid));
+  return Promise.all([recorded, exited]).then(async ([filePath]) => {
+    if (filePath) await releaseGuestService(filePath);
+  });
 };
 
 /**

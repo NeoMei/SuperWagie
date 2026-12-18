@@ -1,4 +1,5 @@
 import { recordStartupPerformance } from './startup-performance.js';
+import { orphanSweepSignal } from './managed-process-registry.js';
 
 export const createStartupPipelineRuntime = (dependencies) => {
   const {
@@ -39,6 +40,7 @@ export const createStartupPipelineRuntime = (dependencies) => {
       setupProxy,
       scheduleOpenCodeApiDetection,
       bootstrapOpenCodeAtStartup,
+      startGuestOrphanSweep = () => {},
       onListenerReady = null,
       staticRoutesRuntime,
       process,
@@ -149,7 +151,14 @@ export const createStartupPipelineRuntime = (dependencies) => {
     tunnelRuntimeContext.setActivePort(startupResult.activePort);
     if (onListenerReady) await onListenerReady();
     scheduleOpenCodeApiDetection();
-    void bootstrapOpenCodeAtStartup();
+    let orphanSignal;
+    void bootstrapOpenCodeAtStartup(() => {
+      if (!orphanSignal) {
+        orphanSignal = orphanSweepSignal();
+        startGuestOrphanSweep(orphanSignal);
+      }
+      return orphanSignal;
+    });
 
     serverStartupRuntime.attachProcessHandlers({ attachSignals });
 

@@ -659,7 +659,7 @@ async function allocateManagedOpenCodePort(): Promise<number> {
 }
 
 export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCodeManager {
-  let server: ReturnType<typeof spawnManagedOpenCodeServer> | null = null;
+  let server: Awaited<ReturnType<typeof spawnManagedOpenCodeServer>> | null = null;
   // The environment the managed server was launched with: the only place the
   // values of the variables OpenCode takes provider keys from can be read back.
   let serverEnv: NodeJS.ProcessEnv | null = null;
@@ -851,19 +851,6 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     startupAbort = startup;
     if (server) await stopInternal();
 
-    // Before spawning our own server, reap any OpenCode process WE spawned in a
-    // prior run that was orphaned by a crash/host-kill. Verified + scoped to our
-    // own pids, so it never touches a live instance's or the user's own server.
-    if (!reapedOrphansOnce) {
-      reapedOrphansOnce = true;
-      try {
-        const { reaped } = await reapOrphanedProcesses({ log: (msg) => console.log(msg) });
-        if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
-      } catch (error) {
-        console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
-      }
-    }
-
     setStatus('connecting');
     cliMissing = false;
     cliPath = null;
@@ -873,6 +860,21 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     managedApiUrlOverride = null;
 
     try {
+      // Before spawning our own server, reap any OpenCode process WE spawned in a
+      // prior run that was orphaned by a crash/host-kill. Verified + scoped to our
+      // own pids, so it never touches a live instance's or the user's own server.
+      if (!reapedOrphansOnce) {
+        try {
+          const { reaped } = await reapOrphanedProcesses({ log: (msg) => console.log(msg), signal: startup.signal });
+          if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
+        } catch (error) {
+          startup.signal.throwIfAborted();
+          console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
+        }
+        startup.signal.throwIfAborted();
+        reapedOrphansOnce = true;
+      }
+
       applyLoginShellEnvSnapshot();
 
       const configuredCli = validateConfiguredOpencodeBinaryForManagedStart();
@@ -902,7 +904,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
       const port = await allocateManagedOpenCodePort();
       startup.signal.throwIfAborted();
       serverEnv = applyProviderEnvAliases({ ...process.env });
-      server = spawnManagedOpenCodeServer(serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
+      server = await spawnManagedOpenCodeServer(serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
       await server.ready;
 
       if (server && server.url) {
