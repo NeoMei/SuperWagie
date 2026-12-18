@@ -60,7 +60,7 @@ function TooltipLabelWithShortcut({ label, shortcut }: { label: React.ReactNode;
  * trigger goes inside it. `className` is what the span needs from its row, such
  * as `shrink-0`. A button repeated on every row of a list uses `row-tooltip.tsx`.
  */
-function ButtonTooltip({ label, side, sideOffset = 6, className, children }: {
+export function ButtonTooltip({ label, side, sideOffset = 6, className, children }: {
   label: React.ReactNode;
   side?: 'top' | 'bottom';
   sideOffset?: number;

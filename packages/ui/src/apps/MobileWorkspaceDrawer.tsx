@@ -9,7 +9,10 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
 import { TerminalView } from '@/components/views/TerminalView';
 import { useI18n } from '@/lib/i18n';
-import { orderMobileWorkspaceTabs, stripMobileWorkspaceTabs, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
+import { orderMobileWorkspaceTabs, stripMobileWorkspaceTabs, withLeadTab, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
+import { LeadContextPanel } from '@/components/chat/column/LeadDigestRow';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { MobileWorkspacePanel } from './MobileWorkspacePanel';
 import type { ProjectRef } from '@/lib/projectContextApi';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
@@ -45,14 +48,16 @@ export const MobileWorkspaceDrawer: React.FC<{
   open: boolean;
   onClose: () => void;
   tab: MobileWorkspaceTab;
+  lead?: boolean;
   onTabChange: (tab: MobileWorkspaceTab) => void;
   /** When set, the Changes tab opens directly into the per-file diff. */
   pendingChangesDiff: { path: string; staged: boolean } | null;
   /** Notes tab: opens a plan fullscreen (layered above the drawer). */
   onOpenPlan: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
   variant?: 'drawer' | 'panel';
-}> = ({ open, onClose, tab, onTabChange, pendingChangesDiff, onOpenPlan, variant = 'drawer' }) => {
+}> = ({ open, onClose, tab, lead, onTabChange, pendingChangesDiff, onOpenPlan, variant = 'drawer' }) => {
   const { t, direction } = useI18n();
+  const directory = useEffectiveDirectory();
   const rootRef = React.useRef<HTMLElement | null>(null);
   const drawerRef = React.useRef<HTMLElement>(null);
   const [entered, setEntered] = React.useState(false);
@@ -147,10 +152,12 @@ export const MobileWorkspaceDrawer: React.FC<{
     terminal: { id: 'terminal', label: t('mobile.menu.terminal'), icon: <Icon name="terminal" className="h-3.5 w-3.5" /> },
     official: { id: 'official', label: t('mobile.official.title'), icon: <Icon name="file-text" className="h-3.5 w-3.5" /> },
     notes: { id: 'notes', label: t('contextRail.surface.notes'), icon: <Icon name="sticky-note" className="h-3.5 w-3.5" /> },
+    lead: { id: 'lead', label: t('overview.title'), icon: <Icon name="lead" className="h-3.5 w-3.5" /> },
   } satisfies Record<MobileWorkspaceTab, SortableTabsStripItem>;
   // The user's tabs in their order (Settings > General), plus a hidden one
   // while something opened it.
-  const stripTabs = stripMobileWorkspaceTabs(tabOrder, hiddenTabs, tab);
+  const orderedTabs = stripMobileWorkspaceTabs(tabOrder, hiddenTabs, tab);
+  const stripTabs = lead ? withLeadTab(orderedTabs) : orderedTabs;
   const tabItems = stripTabs.map((id) => tabDefinitions[id]);
   const soleTab = tabItems.length === 1 ? tabItems[0] : null;
   // A long press on a tab drags it; the new order covers hidden tabs too.
@@ -268,6 +275,15 @@ export const MobileWorkspaceDrawer: React.FC<{
           <div className={cn('h-full', tab !== 'notes' && 'hidden')}>
             <ErrorBoundary>
               <ProjectContextPanel visible={open && tab === 'notes'} onActionComplete={onClose} onOpenPlan={onOpenPlan} />
+            </ErrorBoundary>
+          </div>
+        ) : null}
+        {(variant === 'panel' ? open : visible) && tab === 'lead' && lead ? (
+          <div className="h-full">
+            <ErrorBoundary>
+              <MobileWorkspacePanel onLeave={onClose}>
+                <LeadContextPanel directory={directory || null} />
+              </MobileWorkspacePanel>
             </ErrorBoundary>
           </div>
         ) : null}

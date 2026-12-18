@@ -3839,9 +3839,13 @@ const EMPTY_PARTS_BY_MESSAGE: Record<string, Part[]> = {}
  * currently streaming one — without tearing between them when the stream
  * moves to the next message.
  */
-export function useSessionPartsForMessages(messageIDs: readonly string[], directory?: string): Record<string, Part[]> {
+export function useSessionPartsForMessages(
+  messageIDs: readonly string[],
+  directory?: string,
+  compare?: (shown: Record<string, Part[]>, next: Record<string, Part[]>, lastRead: Record<string, Part[]>) => boolean,
+): Record<string, Part[]> {
   const store = useDirectoryStore(directory)
-  const cacheRef = React.useRef<{ ids: readonly string[]; parts: Record<string, Part[]> } | null>(null)
+  const cacheRef = React.useRef<{ ids: readonly string[]; parts: Record<string, Part[]>; lastRead: Record<string, Part[]> } | null>(null)
   const getSnapshot = useCallback(() => {
     if (messageIDs.length === 0) return EMPTY_PARTS_BY_MESSAGE
     const state = store.getState()
@@ -3849,15 +3853,19 @@ export function useSessionPartsForMessages(messageIDs: readonly string[], direct
     if (
       cached
       && cached.ids === messageIDs
-      && messageIDs.every((id) => (state.part[id] ?? EMPTY_PARTS) === (cached.parts[id] ?? EMPTY_PARTS))
+      && messageIDs.every((id) => (state.part[id] ?? EMPTY_PARTS) === (cached.lastRead[id] ?? EMPTY_PARTS))
     ) {
       return cached.parts
     }
-    const parts: Record<string, Part[]> = {}
-    for (const id of messageIDs) parts[id] = state.part[id] ?? EMPTY_PARTS
-    cacheRef.current = { ids: messageIDs, parts }
-    return parts
-  }, [messageIDs, store])
+    const next: Record<string, Part[]> = {}
+    for (const id of messageIDs) next[id] = state.part[id] ?? EMPTY_PARTS
+    if (cached && cached.ids === messageIDs && compare?.(cached.parts, next, cached.lastRead)) {
+      cacheRef.current = { ids: messageIDs, parts: cached.parts, lastRead: next }
+      return cached.parts
+    }
+    cacheRef.current = { ids: messageIDs, parts: next, lastRead: next }
+    return next
+  }, [compare, messageIDs, store])
   const subscribe = useCallback((notify: () => void) => {
     if (messageIDs.length === 0) return () => undefined
     return store.subscribe((state, previous) => {

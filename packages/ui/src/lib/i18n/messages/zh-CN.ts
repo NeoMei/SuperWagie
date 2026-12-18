@@ -47,6 +47,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
+import { leadI18n } from './lead.i18n';
 
 const baseDict = {
   'mobile.official.desktopSelectionOnly': '请在这台主机运行的桌面应用中选择资料。',
@@ -4266,4 +4267,4 @@ const baseDict = {
   'references.pasted.close': '关闭',
 };
 
-export const dict: Record<I18nKey, string> = { ...baseDict, ...chatStreamI18n["zh-CN"] };
+export const dict: Record<I18nKey, string> = { ...baseDict, ...chatStreamI18n["zh-CN"], ...leadI18n["zh-CN"] };

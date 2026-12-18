@@ -82,3 +82,14 @@ export const KIT_SHARED_CSS = `.oc-box{box-sizing:border-box;padding:${rem(0.625
     + '.oc-track,.oc-bar{background-color:color-mix(in srgb,var(--foreground) 6%,transparent)}'
     + `.oc-bar{display:block;height:${rem(0.375)};border-radius:999px;overflow:hidden}`
     + '.oc-bar::before{content:"";display:block;width:var(--value,0%);max-width:100%;height:100%;border-radius:inherit;background-color:var(--color,var(--oc-series-1))}';
+
+const KIT_STYLE_ID = 'oc-visual-kit-styles';
+
+export function ensureKitStyles(): void {
+    const doc = globalThis.document;
+    if (!doc || doc.getElementById(KIT_STYLE_ID)) return;
+    const style = doc.createElement('style');
+    style.id = KIT_STYLE_ID;
+    style.textContent = KIT_SHARED_CSS;
+    doc.head.appendChild(style);
+}

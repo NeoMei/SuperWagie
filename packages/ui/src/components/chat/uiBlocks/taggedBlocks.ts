@@ -1,9 +1,25 @@
+import { fromMarkdown } from 'mdast-util-from-markdown';
+
 const OPEN_TAG = '<openui-lang>';
 const CLOSE_TAG = '</openui-lang>';
 const OPEN_LINE = /^ {0,3}<openui-lang>/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 // A fence named after the library instead of its language.
 const SHORT_FENCE = /^( {0,3}(?:`{3,}|~{3,}))[ \t]*openui[ \t\r]*$/;
+
+export function replyBlockFences(text: string, valid: (source: string) => boolean): string {
+  const markdown = fenceUiBlocks(text);
+  const blocks: string[] = [];
+  for (const node of fromMarkdown(markdown).children) {
+    if (node.type !== 'code' || node.lang !== 'openui-lang' || node.meta || !node.position) continue;
+    const source = markdown.slice(node.position.start.offset, node.position.end.offset);
+    const marker = FENCE.exec(source)?.[1];
+    const last = /^ {0,3}(`+|~+)[ \t]*$/.exec(source.slice(source.lastIndexOf('\n') + 1))?.[1];
+    if (!marker || !last || last.length < marker.length || last[0] !== marker[0]) continue;
+    if (valid(node.value)) blocks.push(source);
+  }
+  return blocks.join('\n\n');
+}
 
 /**
  * Turns the ways models mislabel a UI block into an `openui-lang` fence; the

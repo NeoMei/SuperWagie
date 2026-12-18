@@ -27,6 +27,8 @@ function contextPreview(payload: ContextPartPayload): string {
             return payload.title;
         case 'session-message':
             return payload.excerpt;
+        case 'lead-return':
+            return '';
     }
 }
 

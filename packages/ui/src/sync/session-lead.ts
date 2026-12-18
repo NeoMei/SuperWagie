@@ -4,18 +4,20 @@ import { z } from 'zod';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { leadI18n } from '@/lib/i18n/messages/lead.i18n';
-import type { Session } from '@/lib/opencode/model';
+import { opencodeClient } from '@/lib/opencode/client';
+import { ascendingId } from '@/lib/opencode/ids';
+import type { Metadata } from '@/lib/opencode/model';
+import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { LEAD_REPLY_KEY, leadReplyText, type LeadReply } from '@/lib/sessionLead';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
-import { createSession } from './session-actions';
-import { useSessionUIStore } from './session-ui-store';
+import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { answeredQuestionKey, LEAD_ANSWER_METADATA_KEY, leadReplyText, withDismissedSuggestions, type LeadReply } from '@/lib/sessionLead';
+import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { commitStagedRevert, createSession, patchSessionMetadata } from './session-actions';
 
 const endpoint = (id: string) => `/api/openchamber/sessions/${encodeURIComponent(id)}/lead`;
 const errorSchema = z.object({ error: z.string() });
 const capabilitySchema = z.object({ enabled: z.boolean() });
-const briefSchema = z.object({ brief: z.string().nullable() });
+const answerReconciliationSchema = z.union([z.object({ confirmed: z.literal(true) }), z.object({ answered: z.array(z.string()) })]);
 const capabilities = new Map<string, Promise<boolean>>();
 
 export function useLeadStrings() {
@@ -66,26 +68,106 @@ export async function createProjectLead(directory: string): Promise<void> {
   await mutateLead(session.id, session.directory, { action: 'mark' });
 }
 
-export async function readLeadBrief(sessionId: string, directory: string, signal: AbortSignal): Promise<string | null> {
-  const response = await runtimeFetch(endpoint(sessionId), { directory, signal });
-  if (!response.ok) throw new Error(`Could not read the brief (${response.status})`);
-  return briefSchema.parse(await response.json()).brief;
+type LeadActionInput = Record<string, string | number | boolean | null | readonly string[] | LeadReply>;
+
+function requestLeadAction(action: string, input: LeadActionInput, directory?: string): Promise<Response> {
+  return runtimeFetch('/api/openchamber/control', {
+    method: 'POST',
+    directory,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action, input }),
+  });
 }
 
-export async function sendLeadReply(session: Session, updatedAt: number, reply: LeadReply): Promise<void> {
+async function postLeadAction(action: string, input: LeadActionInput, directory?: string): Promise<void> {
+  const response = await requestLeadAction(action, input, directory);
+  if (response.ok) return;
+  const body = errorSchema.safeParse(await response.json().catch(() => null));
+  throw new Error(body.data?.error ?? `${action} failed with ${response.status}`);
+}
+
+function retryAnswerRollback(spaceId: string | null, reconcile: () => Promise<boolean | null>) {
+  let running = false;
+  let pending = false;
+  const stop = () => {
+    pending = false;
+    unsubscribe();
+    unsubscribeRuntime();
+  };
+  const retry = () => {
+    if (running) {
+      pending = true;
+      return;
+    }
+    running = true;
+    pending = false;
+    void reconcile().then((settled) => {
+      running = false;
+      if (settled !== null) stop();
+      else if (pending) retry();
+    });
+  };
+  const unsubscribe = subscribeOpenchamberEvents((event) => {
+    if (event.type === 'event-stream-ready'
+      || (event.type === 'space-queue-stream' && event.spaceId === spaceId)) retry();
+  });
+  const unsubscribeRuntime = subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+    if (runtimeKey !== previousRuntimeKey) stop();
+  });
+}
+
+export async function sendLeadReply(sessionId: string, directory: string, reply: LeadReply): Promise<void> {
   const runtimeKey = getRuntimeKey();
-  const model = session.model;
-  if (!model || !session.directory || isSpaceDirectory(session.directory)) throw new Error('The session model or directory is unavailable');
-  let admitted = false;
-  await useSessionUIStore.getState().sendMessage(
-    leadReplyText(reply), model.providerID, model.id, session.agent,
-    undefined, undefined, undefined, model.variant, 'normal', {
-      target: { sessionId: session.id, directory: session.directory, runtimeKey },
-      userInitiated: true,
-      queuedGoal: null,
-      metadata: { [LEAD_REPLY_KEY]: { updatedAt, ...reply } },
-      onPromptAdmitted: () => { admitted = true; },
-    },
-  );
-  if (!admitted) throw new Error('The reply was not admitted as a prompt');
+  const isCurrentVisit = captureRuntimeInstance();
+  const answered = reply.answers.flatMap(({ id, at }) => (id && at !== undefined ? [answeredQuestionKey({ id, at })] : []));
+  const messageId = ascendingId('msg');
+  try {
+    await postLeadAction('lead.answer', { sessionId, messageId, add: answered, reply }, directory);
+    if (!isCurrentVisit()) throw new Error('Runtime changed before sending the answer');
+    await commitStagedRevert(sessionId, directory);
+    if (!isCurrentVisit()) throw new Error('Runtime changed before sending the answer');
+    await opencodeClient.resumeWithSyntheticInput({
+      runtimeKey,
+      id: messageId,
+      sessionId,
+      directory,
+      text: leadReplyText(reply),
+      metadata: { [LEAD_ANSWER_METADATA_KEY]: reply },
+    });
+  } catch (error) {
+    if (isCurrentVisit()) {
+      const reconcile = async () => {
+        const response = await requestLeadAction('lead.answer', { sessionId, messageId, remove: answered }, directory).catch(() => null);
+        if (!response || response.status >= 500) return null;
+        if (!response.ok) return false;
+        const result = answerReconciliationSchema.safeParse(await response.json().catch(() => null));
+        return result.success ? 'confirmed' in result.data : null;
+      };
+      const confirmed = await reconcile();
+      if (confirmed) return;
+      const spaceId = spaceIdOfDirectory(directory);
+      if (confirmed === null && spaceId && isCurrentVisit()) retryAnswerRollback(spaceId, reconcile);
+    }
+    throw error;
+  }
+  if (isCurrentVisit()) await postLeadAction('lead.answer', { sessionId, messageId, confirm: true }, directory).catch(() => undefined);
+}
+
+const leadPatches = new Map<string, Promise<void>>();
+
+function patchLead(sessionId: string, directory: string, change: (metadata: Metadata) => Metadata): Promise<void> {
+  const runtimeKey = getRuntimeKey();
+  const run = (leadPatches.get(sessionId) ?? Promise.resolve())
+    .then(() => patchSessionMetadata(sessionId, directory, change, runtimeKey))
+    .then(() => undefined);
+  const settled = run.catch(() => undefined);
+  leadPatches.set(sessionId, settled);
+  void settled.then(() => {
+    if (leadPatches.get(sessionId) === settled) leadPatches.delete(sessionId);
+  });
+  return run;
+}
+
+export function dismissLeadSuggestions(sessionId: string, directory: string, items: readonly string[]): Promise<void> {
+  return patchLead(sessionId, directory, (metadata) => withDismissedSuggestions(metadata, items));
 }

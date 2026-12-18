@@ -46,6 +46,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
+import { leadI18n } from './lead.i18n';
 
 const baseDict = {
   'mobile.official.desktopSelectionOnly': 'Select material in the desktop app running on this host.',
@@ -4274,6 +4275,6 @@ const baseDict = {
   'references.pasted.close': 'Close',
 } as const;
 
-export const dict = { ...baseDict, ...chatStreamI18n.en } as const;
+export const dict = { ...baseDict, ...chatStreamI18n.en, ...leadI18n.en } as const;
 
 export type I18nKey = keyof typeof dict;

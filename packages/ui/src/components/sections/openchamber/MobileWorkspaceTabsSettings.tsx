@@ -2,7 +2,7 @@ import React from 'react';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { SettingsSortableVisibilityList } from '@/components/sections/shared/SettingsSortableVisibilityList';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { orderMobileWorkspaceTabs, shownMobileWorkspaceTabs, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
+import { orderMobileWorkspaceTabs, shownMobileWorkspaceTabs, type BuiltInMobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
 import { useUIStore } from '@/stores/useUIStore';
 
 const TAB_LABEL_KEYS = {
@@ -12,7 +12,7 @@ const TAB_LABEL_KEYS = {
   terminal: 'mobile.menu.terminal',
   notes: 'contextRail.surface.notes',
   official: 'mobile.official.title',
-} satisfies Record<MobileWorkspaceTab, I18nKey>;
+} satisfies Record<BuiltInMobileWorkspaceTab, I18nKey>;
 
 /**
  * Order and visibility of the phone's workspace panel tabs. Stored per

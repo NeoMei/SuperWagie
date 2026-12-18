@@ -56,7 +56,7 @@ export type { ContextPanelMode };
 export const clampContextEditorTreeWidth = (width: number): number =>
   Math.min(480, Math.max(200, Math.round(width)));
 
-const contextPanelModeSchema = z.enum(['diff', 'walkthrough', 'file', 'context', 'chat', 'browser', 'git', 'pr', 'notes', 'terminal', 'product-help', 'workflows']);
+const contextPanelModeSchema = z.enum(['diff', 'walkthrough', 'file', 'context', 'chat', 'browser', 'git', 'pr', 'notes', 'terminal', 'product-help', 'workflows', 'lead']);
 // Older builds also stored per-surface widths and heights. The zone-size schema
 // below accepts those records and the newer per-zone representation.
 const persistedPanelWidthsSchema = z.object({

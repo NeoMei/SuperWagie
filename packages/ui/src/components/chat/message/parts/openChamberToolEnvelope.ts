@@ -350,6 +350,126 @@ export const workflowResultSchema = z.union([
 export const workflowStoppedSchema = z.object({ runId: z.string(), state: z.string(), reused: z.number().optional().catch(undefined) });
 export const workflowSavedSchema = z.object({ name: z.string(), path: z.string() });
 
+export const leadBriefReadSchema = z.object({ brief: z.string(), strands: z.array(z.object({ id: z.string(), text: z.string() })).catch([]), length: z.number().optional().catch(undefined), limit: z.number(), empty: z.boolean().catch(false), file: text });
+export const leadBriefSavedSchema = z.object({ saved: z.literal(true), length: z.number(), limit: z.number(), file: text });
+
+const digestOptionSchema = z.union([z.string().transform((label) => ({ label, effect: undefined })), z.object({ label: z.string(), effect: text })]);
+const digestQuestionSchema = z.object({
+  id: z.string(),
+  close: z.boolean().optional().catch(undefined),
+  title: text,
+  question: text,
+  options: z.array(digestOptionSchema).optional().catch(undefined),
+  recommended: text,
+});
+const digestTrackSchema = z.object({ id: z.string(), close: z.boolean().optional().catch(undefined), title: text, line: text });
+
+const leadDigestSavedBeforeCardsSchema = z.object({
+  saved: z.literal(true),
+  digest: z.object({
+    needsYou: z.array(z.object({ question: z.string(), options: z.array(z.string()).catch([]), recommended: text })),
+    now: z.array(z.string()),
+    news: z.array(z.string()),
+    suggestions: z.array(z.string()),
+  }).refine((digest) => digest.needsYou.length + digest.now.length + digest.news.length + digest.suggestions.length > 0),
+  droppedFromSuggestions: z.array(z.string()).catch([]),
+});
+
+const leadDigestWrittenSchema = z.object({
+  saved: z.literal(true),
+  questions: z.array(z.string()),
+  tracks: z.array(z.string()),
+  news: z.number(),
+  answeredRemoved: z.array(z.string()).catch([]),
+  droppedFromSuggestions: z.array(z.string()).catch([]),
+});
+
+const leadDigestReadSchema = z.object({
+  empty: z.literal(false),
+  digest: z.object({
+    questions: z.array(digestQuestionSchema).catch([]),
+    tracks: z.array(digestTrackSchema).catch([]),
+    news: z.array(z.object({ text: z.string() })).catch([]),
+    suggestions: z.array(z.string()).catch([]),
+  }),
+});
+
+export const leadDigestSchema = z.union([leadDigestSavedBeforeCardsSchema, leadDigestWrittenSchema, leadDigestReadSchema]);
+
+type LeadDigestQuestionView = { id: string; closed: boolean; title: string; question: string; options: Array<{ label: string; effect?: string | undefined }>; recommended: string | undefined };
+type LeadDigestTrackView = { id: string; closed: boolean; title: string; line: string };
+type LeadDigestView = {
+  questions: LeadDigestQuestionView[];
+  tracks: LeadDigestTrackView[];
+  news: string[];
+  suggestions: string[];
+  answeredRemoved: string[];
+  dropped: string[];
+};
+
+const digestListInput = <Item extends z.ZodType>(item: Item) => z.union([
+  z.array(item),
+  z.string().transform((raw) => {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('[')) return trimmed ? trimmed.split(/\r?\n/) : [];
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }).pipe(z.array(item)),
+]).nullish().catch(undefined);
+
+const leadDigestFields = z.object({
+  questions: digestListInput(digestQuestionSchema),
+  tracks: digestListInput(digestTrackSchema),
+  news: digestListInput(z.string()),
+  suggestions: digestListInput(z.string()),
+});
+const leadDigestCallSchema = leadDigestFields.extend({ parameters: leadDigestFields.optional().catch(undefined) }).catch({});
+
+const digestQuestionView = ({ id, close, title, question, options, recommended }: z.infer<typeof digestQuestionSchema>): LeadDigestQuestionView => ({
+  id, closed: close === true, title: title ?? '', question: question ?? '', options: options ?? [], recommended,
+});
+const digestTrackView = ({ id, close, title, line }: z.infer<typeof digestTrackSchema>): LeadDigestTrackView => ({ id, closed: close === true, title: title ?? '', line: line ?? '' });
+
+export const readLeadDigestView = (answer: z.infer<typeof leadDigestSchema>, input: ToolInput | undefined): LeadDigestView => {
+  if ('saved' in answer && 'digest' in answer) {
+    const { needsYou, now, news, suggestions } = answer.digest;
+    return {
+      questions: needsYou.map(({ question, options, recommended }) => ({ id: question, closed: false, title: question, question: '', options: options.map((label) => ({ label })), recommended })),
+      tracks: now.map((line, index) => ({ id: String(index), closed: false, title: '', line })),
+      news, suggestions, answeredRemoved: [], dropped: answer.droppedFromSuggestions,
+    };
+  }
+  if ('empty' in answer) {
+    const { questions, tracks, news, suggestions } = answer.digest;
+    return { questions: questions.map(digestQuestionView), tracks: tracks.map(digestTrackView), news: news.map((item) => item.text), suggestions, answeredRemoved: [], dropped: [] };
+  }
+  const call = leadDigestCallSchema.parse(input ?? {});
+  const nested = call.parameters;
+  return {
+    questions: (nested?.questions ?? call.questions ?? []).map(digestQuestionView),
+    tracks: (nested?.tracks ?? call.tracks ?? []).map(digestTrackView),
+    news: nested?.news ?? call.news ?? [],
+    suggestions: nested?.suggestions ?? call.suggestions ?? [],
+    answeredRemoved: answer.answeredRemoved,
+    dropped: answer.droppedFromSuggestions,
+  };
+};
+
+const briefEditSchema = z.object({ find: z.string(), replace: z.string() });
+const briefEditsSchema = z.union([z.array(briefEditSchema), jsonText.pipe(z.array(briefEditSchema))]).optional().catch(undefined);
+const briefStrandSchema = z.object({ id: z.string(), text, close: z.boolean().optional().catch(undefined) });
+const briefStrandsSchema = z.union([z.array(briefStrandSchema), jsonText.pipe(z.array(briefStrandSchema))]).optional().catch(undefined);
+const leadBriefFields = z.object({ brief: text, edits: briefEditsSchema, strands: briefStrandsSchema });
+const leadBriefCallSchema = leadBriefFields.extend({ parameters: leadBriefFields.optional().catch(undefined) }).catch({});
+
+export const readLeadBriefCall = (input: ToolInput | undefined) => {
+  const parsed = leadBriefCallSchema.parse(input ?? {});
+  return { brief: parsed.parameters?.brief ?? parsed.brief, edits: parsed.parameters?.edits ?? parsed.edits ?? [], strands: parsed.parameters?.strands ?? parsed.strands ?? [] };
+};
+
 const VIEW_SCHEMAS: ReadonlyMap<string, z.ZodType> = new Map<string, z.ZodType>([
   ['session.link', linkedSchema],
   ['session.unlink', unlinkedSchema],
@@ -404,6 +524,8 @@ const VIEW_SCHEMAS: ReadonlyMap<string, z.ZodType> = new Map<string, z.ZodType>(
   ['workflow.stop', workflowStoppedSchema],
   ['workflow.resume', workflowStoppedSchema],
   ['workflow.save', workflowSavedSchema],
+  ['lead.brief', z.union([leadBriefSavedSchema, leadBriefReadSchema])],
+  ['lead.digest', leadDigestSchema],
 ]);
 
 /**
@@ -547,6 +669,8 @@ const OPENCHAMBER_ACTION_VERB_KEYS = {
   'workflow.resume': 'chat.toolPart.openchamber.action.workflowResume',
   'workflow.save': 'chat.toolPart.openchamber.action.workflowSave',
   'workflow.list': 'chat.toolPart.openchamber.action.workflowList',
+  'lead.brief': 'chat.toolPart.openchamber.action.leadBrief',
+  'lead.digest': 'chat.toolPart.openchamber.action.leadDigest',
 } as const;
 
 const VERB_KEYS = new Map(Object.entries(OPENCHAMBER_ACTION_VERB_KEYS));

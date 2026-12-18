@@ -1,5 +1,9 @@
-import { isLeadSession } from '@/lib/sessionLead';
+import { leadConversation, leadPublications, mayHaveReplyBlock, withLeadStream } from '@/lib/leadConversation';
+import { useLeadView, useSeekLeadConversation } from '@/hooks/useLeadView';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { compareLeadStream } from './column/leadStream';
 import { LeadDigestRow } from './column/LeadDigestRow';
+import { useLeadReplyBlocks } from './uiBlocks/useLeadReplyBlocks';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import type { Message, Part, Session } from '@/lib/opencode/model';
@@ -104,8 +108,12 @@ import {
     useScopedBlockingForms,
     useParentSession,
     useSession,
+    useSessionPartsForMessages,
+    useSessionSelector,
     useSessionStartTimes,
 } from '@/sync/sync-context';
+
+const selectLeadPublished = (session?: Session) => (session ? leadPublications(session.metadata) ?? null : undefined);
 import { useSync } from '@/sync/use-sync';
 import { useI18n } from '@/lib/i18n';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -994,15 +1002,55 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         suspendPartUpdates: Boolean(suspendedMessageId),
         suspendPartUpdatesForMessageId: suspendedMessageId,
     });
-    const sessionMessages = React.useMemo(() => {
+    const allMessages = React.useMemo(() => {
         if (!currentSessionId) return EMPTY_MESSAGES;
         return isPageWaiting ? holdPendingSynthetic(sessionMessageRecords) : sessionMessageRecords;
     }, [currentSessionId, isPageWaiting, sessionMessageRecords]);
+    const { conversation: leadConversationActive } = useLeadView(currentSessionId, effectiveSessionDirectory);
+    const livePublished = useSessionSelector(leadConversationActive ? currentSessionId : null, effectiveSessionDirectory, selectLeadPublished);
+    const published = useGlobalSessionsStore((state) => (
+        livePublished === undefined && leadConversationActive && currentSessionId
+            ? leadPublications(state.entityById.get(currentSessionId)?.metadata)
+            : livePublished ?? undefined
+    ));
+    const historyBlocks = React.useMemo(() => leadConversationActive && allMessages.some((record) => (
+        record.info.role === 'assistant' && record.info.id !== suspendedMessageId && record.parts.some(mayHaveReplyBlock)
+    )), [leadConversationActive, allMessages, suspendedMessageId]);
+    const leadStreamId = leadConversationActive && active ? suspendedMessageId : null;
+    const historyReader = useLeadReplyBlocks(historyBlocks);
+    const leadBase = React.useMemo(() => (
+        leadConversationActive ? leadConversation(allMessages, published, historyReader, leadStreamId) : null
+    ), [leadConversationActive, allMessages, published, historyReader, leadStreamId]);
+    const leadStreamBackground = leadBase?.stream?.background;
+    const leadStreamFull = leadBase?.stream?.full;
+    const leadStreamSource = React.useMemo(() => (
+        leadStreamId && leadStreamBackground !== undefined
+            ? { ids: [leadStreamId], compare: leadStreamFull ? undefined : compareLeadStream(leadStreamId, leadStreamBackground) }
+            : { ids: [] }
+    ), [leadStreamId, leadStreamBackground, leadStreamFull]);
+    const leadStreamingParts = useSessionPartsForMessages(leadStreamSource.ids, effectiveSessionDirectory, leadStreamSource.compare);
+    const leadStreamParts = leadStreamId ? leadStreamingParts[leadStreamId] : undefined;
+    const needsStreamBlocks = React.useMemo(() => !!leadStreamBackground && !!leadStreamParts?.some(mayHaveReplyBlock), [leadStreamBackground, leadStreamParts]);
+    const streamReader = useLeadReplyBlocks(needsStreamBlocks && !historyBlocks);
+    const leadBlocks = historyReader ?? streamReader;
+    const leadProjection = React.useMemo(() => (
+        leadBase && leadStreamParts ? withLeadStream(leadBase, leadStreamParts, leadBlocks) : leadBase
+    ), [leadBase, leadStreamParts, leadBlocks]);
+    const sessionMessages = leadProjection?.messages ?? allMessages;
     const authSessionExpired = useAuthSessionStore((store) => store.state !== 'ok');
     const wasAuthExpiredRef = React.useRef(false);
     const sessionMessageLoadState = useSessionMessageLoadState(
         currentSessionId ?? '',
         effectiveSessionDirectory,
+    );
+    useSeekLeadConversation(
+        currentSessionId,
+        effectiveSessionDirectory,
+        active && leadProjection?.hasHuman === false
+            && sessionMessageLoadState.status === 'ready' && !sessionMessageLoadState.error && !sessionMessageLoadState.complete
+            ? sessionMessageLoadState.cursor
+            : undefined,
+        messageLoader,
     );
     const [firstVisiblePerformance] = React.useState(createFirstVisibleSessionPerformanceTracker);
 
@@ -1023,8 +1071,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
 
     const hasUnreconciledFormTool = React.useMemo(
         () => !sessionForms.some((form) => form.sessionID === currentSessionId)
-            && hasActiveFormToolInCurrentTurn(sessionMessages),
-        [currentSessionId, sessionMessages, sessionForms],
+            && hasActiveFormToolInCurrentTurn(allMessages),
+        [currentSessionId, allMessages, sessionForms],
     );
 
     React.useEffect(() => {
@@ -1057,8 +1105,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
 
         // The last record can be a synthetic/skill/shell/switch message; the
         // turn is still running only per the last conversation message.
-        return isIncompleteAssistantTurn(getLastConversationRecord(sessionMessages)?.info);
-    }, [currentSessionId, sessionMessages, sessionPermissions.length, sessionForms.length, sessionStatusForCurrent, statusSnapshotReady]);
+        return isIncompleteAssistantTurn(getLastConversationRecord(allMessages)?.info);
+    }, [currentSessionId, allMessages, sessionPermissions.length, sessionForms.length, sessionStatusForCurrent, statusSnapshotReady]);
 
     const latestCompletedReply = React.useMemo(
         () => findLatestCompletedReply(sessionMessages),
@@ -1097,11 +1145,11 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     const historyMeta = React.useMemo(() => {
         if (!currentSessionId) return null;
         return {
-            limit: sessionMessages.length,
+            limit: allMessages.length,
             complete: sessionMessageLoadState.complete || !sessionMessageLoadState.cursor,
             loading: sessionMessageLoadState.status === 'loading',
         };
-    }, [currentSessionId, sessionMessageLoadState.complete, sessionMessageLoadState.cursor, sessionMessageLoadState.status, sessionMessages.length]);
+    }, [currentSessionId, sessionMessageLoadState.complete, sessionMessageLoadState.cursor, sessionMessageLoadState.status, allMessages.length]);
 
     const { isMobile } = useDeviceInfo();
     const isVSCode = isVSCodeRuntime();
@@ -1739,7 +1787,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             return <DraftWelcome exiting={draftPresentationExiting} />;
         }
 
-        const showHydrationSkeleton = isSessionHydrating && sessionMessages.length === 0 && !sessionIsWorking;
+        const showHydrationSkeleton = isSessionHydrating && allMessages.length === 0 && !sessionIsWorking;
         if (showHydrationSkeleton) {
             if (sessionMessageLoadState.status === 'error') {
                 return (
@@ -1784,7 +1832,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             );
         }
 
-        if (sessionMessages.length === 0 && !sessionIsWorking) {
+        if (allMessages.length === 0 && !sessionIsWorking) {
             return (
                 <div
                     className={cn(
@@ -1817,10 +1865,10 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             messageListRef={messageListRef}
             renderedMessages={timelineController.renderedMessages}
             isLoadingOlder={timelineController.isLoadingOlder}
-            sessionIsWorking={sessionIsWorking}
-            streamingMessageId={streamingMessageId}
-            activeStreamingPhase={activeStreamingPhase}
-            retryOverlay={retryOverlay}
+            sessionIsWorking={sessionIsWorking && !leadProjection?.background}
+            streamingMessageId={leadProjection?.background ? null : streamingMessageId}
+            activeStreamingPhase={leadProjection?.background ? null : activeStreamingPhase}
+            retryOverlay={leadProjection?.background ? null : retryOverlay}
             scrollToBottom={resumeToLatestInstant}
             onScrollbarDrag={onManualNavigation}
             captureOutgoingPosition={captureOutgoingPosition}
@@ -1875,10 +1923,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
 			className="relative flex min-w-0 flex-1 flex-col h-full bg-background"
 		>
 			{returnToParentButton}
-			{currentSession && isLeadSession(currentSession) && !isDesktopExpandedInput ? (
-				<LeadDigestRow key={currentSessionKey ?? currentSession.id} session={currentSession}
-					canReply={active && !isVSCode && !promptReadOnly && !sessionIsWorking && statusSnapshotReady && Boolean(currentSession.model)}
-					showBrief={!isVSCode && !currentSession.time.archived} />
+			{!pinned && !draftOpen && !isDesktopExpandedInput ? (
+				<LeadDigestRow key={currentSessionId ?? ''} sessionId={currentSessionId} directory={effectiveSessionDirectory} compact={useCompactDraftLayout} visible={active} />
 			) : null}
 			{sessionSurface}
 			{chatSearch.open && currentSessionId && messageSearchEnabled ? (
@@ -1917,7 +1963,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                     <div className="oc-composer-riders absolute bottom-full inset-x-0" data-composer-riders="true">
                         <ScrollToBottomButton
                             visible={timelineController.showScrollToBottom}
-                            working={sessionIsWorking}
+                            working={sessionIsWorking && !leadProjection?.background}
                             onClick={navigation.resumeToLatest}
                         />
                         {/* Same anchor and column as the pill, so the status

@@ -1,3 +1,5 @@
+import { createContext } from 'react';
+
 /**
  * The tabs of the phone's workspace drawer (and the tablet's workspace panel),
  * in their default order. The user's order and hidden set are stored per
@@ -7,10 +9,14 @@
  */
 const MOBILE_WORKSPACE_TABS = ['status', 'changes', 'files', 'terminal', 'notes', 'official'] as const;
 
-export type MobileWorkspaceTab = (typeof MOBILE_WORKSPACE_TABS)[number];
+export type BuiltInMobileWorkspaceTab = (typeof MOBILE_WORKSPACE_TABS)[number];
 
-const isMobileWorkspaceTab = (id: string): id is MobileWorkspaceTab =>
-  (MOBILE_WORKSPACE_TABS as readonly string[]).includes(id);
+export type MobileWorkspaceTab = BuiltInMobileWorkspaceTab | 'lead';
+
+export const MobileWorkspaceContext = createContext<MobileWorkspaceTab | null | undefined>(undefined);
+
+const isOrderedMobileWorkspaceTab = (id: string): id is BuiltInMobileWorkspaceTab =>
+  MOBILE_WORKSPACE_TABS.some((tab) => tab === id);
 
 /**
  * Every tab in the user's order. A tab the saved order does not name goes
@@ -18,8 +24,8 @@ const isMobileWorkspaceTab = (id: string): id is MobileWorkspaceTab =>
  * (Status) is first for people who reordered the others too. Saved orders are
  * always complete, so in practice only a tab a release added is missing.
  */
-export const orderMobileWorkspaceTabs = (order: readonly string[]): MobileWorkspaceTab[] => {
-  const ordered = order.filter(isMobileWorkspaceTab).filter((id, index, all) => all.indexOf(id) === index);
+export const orderMobileWorkspaceTabs = (order: readonly string[]): BuiltInMobileWorkspaceTab[] => {
+  const ordered = order.filter(isOrderedMobileWorkspaceTab).filter((id, index, all) => all.indexOf(id) === index);
   MOBILE_WORKSPACE_TABS.forEach((id, index) => {
     if (ordered.includes(id)) return;
     const followers = MOBILE_WORKSPACE_TABS.slice(index + 1)
@@ -34,7 +40,7 @@ export const orderMobileWorkspaceTabs = (order: readonly string[]): MobileWorksp
  * The tabs the user keeps, in order. Never empty: a saved set that hides every
  * tab (written by hand or by an older build) shows them all.
  */
-export const shownMobileWorkspaceTabs = (order: readonly string[], hidden: readonly string[]): MobileWorkspaceTab[] => {
+export const shownMobileWorkspaceTabs = (order: readonly string[], hidden: readonly string[]): BuiltInMobileWorkspaceTab[] => {
   const all = orderMobileWorkspaceTabs(order);
   const shown = all.filter((id) => !hidden.includes(id));
   return shown.length > 0 ? shown : all;
@@ -50,8 +56,29 @@ export const stripMobileWorkspaceTabs = (
   order: readonly string[],
   hidden: readonly string[],
   active: MobileWorkspaceTab,
-): MobileWorkspaceTab[] => {
+): BuiltInMobileWorkspaceTab[] => {
   const shown = shownMobileWorkspaceTabs(order, hidden);
-  if (shown.includes(active)) return shown;
+  if (active === 'lead' || shown.includes(active)) return shown;
   return orderMobileWorkspaceTabs(order).filter((id) => id === active || shown.includes(id));
+};
+
+export const withLeadTab = (tabs: readonly MobileWorkspaceTab[]): MobileWorkspaceTab[] => {
+  const next: MobileWorkspaceTab[] = tabs.filter((id) => id !== 'lead');
+  next.splice(next.indexOf('status') + 1, 0, 'lead');
+  return next;
+};
+
+type MobileWorkspaceRequest = { tab: MobileWorkspaceTab };
+
+let opener: ((request: MobileWorkspaceRequest) => void) | null = null;
+
+export const connectMobileWorkspaceOpener = (handler: (request: MobileWorkspaceRequest) => void): (() => void) => {
+  opener = handler;
+  return () => {
+    if (opener === handler) opener = null;
+  };
+};
+
+export const openMobileWorkspace = (request: MobileWorkspaceRequest): void => {
+  opener?.(request);
 };
