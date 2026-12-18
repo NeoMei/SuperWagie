@@ -16,6 +16,7 @@ import { readProjectStartCommand } from '../opencode/project-start-command.js';
 import { normalizeGitOutputPath, resolveGitOutputPath } from './output-path.js';
 import { overlayEnvironment } from '../environment/variables.js';
 import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from './repository-root.js';
+import { createStashOperations } from './stash.js';
 import { randomUUID } from 'crypto';
 
 const fsp = fs.promises;
@@ -4228,44 +4229,24 @@ async function collectDiffs(directory, files = []) {
 }
 
 /** @public */
-export async function listStashes(directory) {
-  const { git } = await createRepositoryGitContext(directory);
-  const output = await git.raw(['stash', 'list', '--format=%gd%x1f%gs%x1f%cr%x1f%H']);
-  return String(output || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [ref = '', message = '', relativeTime = '', hash = ''] = line.split('\x1f');
-      return { ref, message, relativeTime, hash };
-    })
-    .filter((entry) => entry.ref);
-}
+export const {
+  listStashes,
+  listStashesWithActions,
+  countStashFiles,
+  stashApply,
+  stashDrop,
+  stashPop,
+} = createStashOperations(
+  createRepositoryGitContext,
+  async (directory, args) => {
+    const directoryPath = normalizeDirectoryPath(directory);
+    return spawn(getGitBinary(), ['-C', directoryPath, ...args], {
+      env: await buildGitEnv(directoryPath),
+      windowsHide: true,
+    });
+  },
+);
 
-/** @public */
-export async function countStashFiles(directory, refs = []) {
-  const { git } = await createRepositoryGitContext(directory);
-  const uniqueRefs = Array.from(new Set((Array.isArray(refs) ? refs : []).map((ref) => String(ref || '').trim()).filter(Boolean)));
-  const counts = {};
-  const concurrency = 4;
-  let cursor = 0;
-
-  const worker = async () => {
-    while (cursor < uniqueRefs.length) {
-      const ref = uniqueRefs[cursor++];
-      if (!ref) continue;
-      try {
-        const names = await git.raw(['stash', 'show', '--include-untracked', '--name-only', '-z', ref]);
-        counts[ref] = names.split('\0').filter(Boolean).length;
-      } catch {
-        counts[ref] = 0;
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(concurrency, uniqueRefs.length) }, () => worker()));
-  return counts;
-}
 /** @public */
 export async function stashPush(directory, options = {}) {
   const { git } = await createRepositoryGitContext(directory);
@@ -4283,35 +4264,6 @@ export async function stashPush(directory, options = {}) {
     message,
     output: String(output || '').trim(),
   };
-}
-
-/** @public */
-export async function stashApply(directory, options = {}) {
-  const { git } = await createRepositoryGitContext(directory);
-  const ref = typeof options.ref === 'string' && options.ref.trim() ? options.ref.trim() : 'stash@{0}';
-  // Prefer --index so the staged/unstaged split captured in the stash is restored
-  // faithfully. Fall back to a plain apply when the index can't be reinstated
-  // cleanly (e.g. conflicts), which is the prior behavior.
-  await git.raw(['stash', 'apply', '--index', ref]).catch(async () => {
-    await git.raw(['stash', 'apply', ref]);
-  });
-  return { success: true, ref };
-}
-
-/** @public */
-export async function stashDrop(directory, options = {}) {
-  const { git } = await createRepositoryGitContext(directory);
-  const ref = typeof options.ref === 'string' && options.ref.trim() ? options.ref.trim() : 'stash@{0}';
-  await git.raw(['stash', 'drop', ref]);
-  return { success: true, ref };
-}
-
-/** @public */
-export async function stashPop(directory, options = {}) {
-  const ref = typeof options.ref === 'string' && options.ref.trim() ? options.ref.trim() : 'stash@{0}';
-  await stashApply(directory, { ref });
-  await stashDrop(directory, { ref });
-  return { success: true, ref };
 }
 
 async function stageFile(directory, filePath) {

@@ -24,6 +24,7 @@ import {
 import type { GitStatus } from '@/lib/api/types';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { useI18n } from '@/lib/i18n';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 
@@ -100,6 +101,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   const [collapsedGroups, setCollapsedGroups] = React.useState<Set<string>>(new Set());
   const [expandedDirectories, setExpandedDirectories] = React.useState<Set<string>>(new Set());
   const [revertAllOpen, setRevertAllOpen] = React.useState(false);
+  const revertAllVisitRef = React.useRef<(() => boolean) | null>(null);
   const [pendingDirectoryRevert, setPendingDirectoryRevert] = React.useState<PendingDirectoryRevert | null>(null);
   const revertFileConfirm = useConfirmDialog();
   const { confirm: confirmRevertFile } = revertFileConfirm;
@@ -309,7 +311,9 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     : false;
 
   const handleConfirmRevertAll = React.useCallback(async () => {
-    if (!onRevertAll || isRevertingAll || allChangePaths.length === 0) {
+    const isCurrentVisit = revertAllVisitRef.current;
+    if (!onRevertAll || isRevertingAll || allChangePaths.length === 0 || isCurrentVisit?.() === false) {
+      setRevertAllOpen(false);
       return;
     }
     await onRevertAll(allChangePaths);
@@ -455,7 +459,10 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setRevertAllOpen(true)}
+              onClick={() => {
+                revertAllVisitRef.current = captureRuntimeInstance();
+                setRevertAllOpen(true);
+              }}
               disabled={isRevertingAll}
               className="gap-1.5 text-[var(--status-error)] hover:bg-[var(--status-error)]/10 hover:text-[var(--status-error)]"
             >

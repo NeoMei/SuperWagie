@@ -11,6 +11,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 
 interface DirtyBranchSwitchDialogProps {
   open: boolean;
@@ -60,11 +61,12 @@ export const DirtyBranchSwitchDialog: React.FC<DirtyBranchSwitchDialogProps> = (
 
   const handleGenerate = async () => {
     setPendingAction('generate');
+    const isCurrentRuntime = captureRuntimeInstance();
     try {
       const generated = await onGenerateMessage();
-      if (generated) setCommitMessage(generated);
+      if (generated && isCurrentRuntime()) setCommitMessage(generated);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('gitView.dirtySwitch.actionFailed'));
+      if (isCurrentRuntime()) toast.error(err instanceof Error ? err.message : t('gitView.dirtySwitch.actionFailed'));
     } finally {
       setPendingAction(null);
     }
@@ -74,10 +76,12 @@ export const DirtyBranchSwitchDialog: React.FC<DirtyBranchSwitchDialogProps> = (
   // through the same pipeline as the commit panel, and the commit proceeds.
   const handleCommitAndSwitch = async () => {
     setPendingAction('commit');
+    const isCurrentRuntime = captureRuntimeInstance();
     try {
       let message = commitMessage.trim();
       if (!message) {
         message = (await onGenerateMessage()).trim();
+        if (!isCurrentRuntime()) return;
         if (!message) {
           toast.error(t('gitView.toast.enterCommitMessage'));
           return;
@@ -86,7 +90,7 @@ export const DirtyBranchSwitchDialog: React.FC<DirtyBranchSwitchDialogProps> = (
       }
       await onCommitAndSwitch(message, pushAfter);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('gitView.dirtySwitch.actionFailed'));
+      if (isCurrentRuntime()) toast.error(err instanceof Error ? err.message : t('gitView.dirtySwitch.actionFailed'));
     } finally {
       setPendingAction(null);
     }
@@ -94,10 +98,11 @@ export const DirtyBranchSwitchDialog: React.FC<DirtyBranchSwitchDialogProps> = (
 
   const handleRevertAndSwitch = async () => {
     setPendingAction('revert');
+    const isCurrentRuntime = captureRuntimeInstance();
     try {
       await onRevertAndSwitch();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('gitView.dirtySwitch.actionFailed'));
+      if (isCurrentRuntime()) toast.error(err instanceof Error ? err.message : t('gitView.dirtySwitch.actionFailed'));
     } finally {
       setPendingAction(null);
     }

@@ -1246,7 +1246,7 @@ export interface GitAPI {
   removeTransportBinding?(intent: GitTransportBindingRemovalIntent): Promise<GitTransportBindingRemovalResult>;
   /** Exact-endpoint checkout grants are configured by the runtime that owns Git execution. */
   configureAuxiliaryBinding?(intent: GitAuxiliaryBindingIntent): Promise<GitAuxiliaryBindingResult>;
-  listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[] }>;
+  listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[]; hashActions?: import('./gitStash').GitStashHashActions }>;
   countGitStashFiles(directory: string, refs: string[]): Promise<{ counts: Record<string, number> }>;
   stashGitChanges(directory: string, options?: { message?: string }): Promise<{ success: boolean; created: boolean; message: string; output: string }>;
   applyGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }>;

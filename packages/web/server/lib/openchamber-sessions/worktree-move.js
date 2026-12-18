@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { asNonEmptyString } from '../shared/guards.js';
-import { OpenChamberControlError, asControlError } from '../openchamber-control/error.js';
+import { OpenChamberControlError, asControlError, controlErrorFields } from '../openchamber-control/error.js';
 
 /**
  * Moves a running session into a new worktree of its repository: the agent's
@@ -43,7 +43,6 @@ import { OpenChamberControlError, asControlError } from '../openchamber-control/
 export const createSessionWorktreeMover = (dependencies) => {
   const {
     createWorktree,
-    removeWorktree,
     waitForWorktreeReady,
     resolveStartDirectory,
     hydrateCheckout,
@@ -116,23 +115,13 @@ export const createSessionWorktreeMover = (dependencies) => {
   };
 
   const dropStash = async (directory, stash) => {
-    const entry = await findStash(directory, (candidate) => candidate.hash === stash.hash);
-    if (entry) await stashDrop(directory, { ref: entry.ref });
+    try {
+      await stashDrop(directory, { ref: stash.hash });
+    } catch (error) {
+      if (controlErrorFields(error)?.code === 'STASH_NOT_LISTED') return;
+      throw error;
+    }
   };
-
-  /** Put the stashed changes back into the source checkout and drop the stash. */
-  const restoreChanges = async (source, stash) => {
-    await stashApply(source, { ref: stash.hash });
-    await dropStash(source, stash);
-  };
-
-  // A branch that existed before the move stays; only one the move made goes with the worktree.
-  const removeCreatedWorktree = (root, worktree, deleteLocalBranch) => removeWorktree(root, {
-    directory: worktree.path,
-    deleteLocalBranch,
-  }, { bootstrapStore }).catch((error) => {
-    warn(`Failed to remove worktree ${worktree.path} after a failed session move:`, error);
-  });
 
   /**
    * `existingBranch` checks out a branch that already exists, local or remote
@@ -169,9 +158,7 @@ export const createSessionWorktreeMover = (dependencies) => {
     const { root } = await resolvePrimaryWorktreeRoot(source);
     let startRef = null;
     let worktreeInput;
-    let ownsBranch = true;
     if (existingBranch) {
-      ownsBranch = !(await getBranches(root, { remote: 'local' })).all.includes(existingBranch);
       // A remote branch gets a local branch that tracks it; a local one keeps its own tracking.
       worktreeInput = { mode: 'existing', name, existingBranch, setUpstream: true };
     } else {
@@ -198,25 +185,36 @@ export const createSessionWorktreeMover = (dependencies) => {
       if (paths.length > 0) stash = await carryChanges({ source, destination: worktree.path, sessionId, name, paths });
       await moveSession(sessionId, start.directory);
     } catch (error) {
-      await removeCreatedWorktree(root, worktree, ownsBranch);
       const failure = asControlError(error, 'Failed to move the session into the worktree');
+      const keptWorktree = `The worktree was kept at ${worktree.path} to preserve any files created there.`;
       const pending = stash ?? failure.stash ?? null;
+      let dropFailure = null;
       if (pending) {
         try {
-          await restoreChanges(source, pending);
+          await stashApply(source, { ref: pending.hash });
         } catch (restoreError) {
           throw new OpenChamberControlError(
-            `${failure.message}. The uncommitted changes are kept in git stash ${pending.hash} (${pending.message}); restoring them failed: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+            `${failure.message}. ${keptWorktree} The uncommitted changes are kept in git stash ${pending.hash} (${pending.message}); restoring them failed: ${(restoreError instanceof Error ? restoreError.message : String(restoreError)).trim()}`,
             500,
           );
         }
+        dropFailure = await dropStash(source, pending).then(() => null, (dropError) => (dropError instanceof Error ? dropError.message : String(dropError)).trim());
       }
+      if (pending && dropFailure) {
+        throw new OpenChamberControlError(
+          `${failure.message}. ${keptWorktree} The uncommitted changes are back in ${source}, but their stash ${pending.hash} (${pending.message}) could not be dropped: ${dropFailure}`,
+          failure.statusCode,
+        );
+      }
+      failure.message = `${failure.message}. ${keptWorktree}`;
       throw failure;
     }
 
+    let stashNotDropped;
     if (stash) {
       await dropStash(root, stash).catch((error) => {
-        warn(`The moved changes are applied, but their stash ${stash.ref} could not be dropped:`, error);
+        warn(`The moved changes are applied, but their stash ${stash.hash} (${stash.message}) could not be dropped:`, error);
+        stashNotDropped = `The changes moved, but their stash ${stash.hash} (${stash.message}) could not be dropped: ${(error instanceof Error ? error.message : String(error)).trim()}`;
       });
     }
 
@@ -229,6 +227,7 @@ export const createSessionWorktreeMover = (dependencies) => {
       // What the agent named; anything else uncommitted stayed where it was.
       carried: paths,
     };
+    if (stashNotDropped) result.stashNotDropped = stashNotDropped;
     if (start.fallback) result.startDirectoryFallback = start.fallback;
     return result;
   };

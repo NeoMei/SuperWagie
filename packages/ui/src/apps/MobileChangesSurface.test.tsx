@@ -4,6 +4,7 @@ import { Window } from 'happy-dom';
 import { OpenCode, type FileDiffInfo } from '@opencode/client';
 import { SyncProvider } from '@/sync/sync-context';
 import { opencodeClient } from '@/lib/opencode/client';
+import { markAmbiguousTransportFailure } from '@/lib/relay/transport-error';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { GitLogEntry, GitStatus } from '@/lib/api/types';
 import type {
@@ -779,5 +780,252 @@ test('keeps the nested repository picker reachable once the working list resolve
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
     }
+  }
+}, 30_000);
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+};
+
+const mountWorkingChanges = async (
+  changed: GitStatus['files'],
+  revert: (init: RequestInit | undefined, url: URL) => Promise<Response>,
+  onStatus?: () => Promise<void>,
+) => {
+  const dom = new Window({ url: 'http://localhost' });
+  dom.happyDOM.setWindowSize({ width: 390, height: 844 });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  const globals = {
+    window: dom, document: dom.document, navigator: dom.navigator, location: dom.location, localStorage: dom.localStorage,
+    Element: dom.Element, HTMLElement: dom.HTMLElement, HTMLInputElement: dom.HTMLInputElement, Node: dom.Node,
+    customElements: dom.customElements, CSSStyleSheet: dom.CSSStyleSheet,
+    Event: dom.Event, CustomEvent: dom.CustomEvent, KeyboardEvent: dom.KeyboardEvent, MouseEvent: dom.MouseEvent,
+    MutationObserver: dom.MutationObserver, ResizeObserver: dom.ResizeObserver,
+    getComputedStyle: dom.getComputedStyle.bind(dom), requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+    cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.pathname === '/api/fs/home' || url.pathname === '/api/session-folders') return new Promise<Response>(() => {});
+    switch (url.pathname) {
+      case '/api/git/remotes': return Response.json([]);
+      case '/api/git/remote-url': return Response.json({ url: null });
+      case '/api/git/branches': return Response.json({ all: ['feature', 'main'], current: 'feature', branches: {}, defaultBranches: { origin: 'main' } });
+      case '/api/git/status':
+        await onStatus?.();
+        return Response.json({ current: 'feature', tracking: null, ahead: 0, behind: 0, files: [], isClean: true, diffStats: { staged: {}, working: {} } });
+      case '/api/git/file-diff': return Response.json({ path: url.searchParams.get('path'), original: '', modified: '', isBinary: true });
+      case '/api/git/revert': return revert(init, url);
+      case '/api/source-control/binding': return Response.json({ revision: 1, repository: { supported: true, repositoryId: 'repo', configRevision: 'rev', bare: false, remotes: [] }, binding: null });
+      default: throw new Error(`Unexpected request ${url.pathname}`);
+    }
+  }, originalFetch);
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
+  const { githubLikeDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
+  const servedGitHub = githubLikeDescriptor();
+  useSourceControlProviderRegistry.setState({ ordered: [servedGitHub], byId: new Map([[servedGitHub.id, servedGitHub]]), status: 'ready', holdsList: true });
+  const { MobileChangesPane } = await import('./MobileChangesSurface');
+  const apis = createWebAPIs();
+  const dirtyStatus: GitStatus = {
+    current: 'feature', tracking: null, ahead: 0, behind: 0, isClean: false,
+    files: changed,
+    diffStats: { staged: {}, working: {} },
+  };
+  useGitStore.getState().setActiveDirectory('/repo');
+  const previous = useGitStore.getState().getDirectoryState('/repo');
+  if (!previous) throw new Error('Missing repository state');
+  const now = Date.now();
+  const directories = new Map(useGitStore.getState().directories);
+  directories.set('/repo', {
+    ...previous, status: dirtyStatus, isGitRepo: true, isLoadingStatus: false,
+    branches: { all: ['feature', 'main'], current: 'feature', branches: {}, defaultBranches: { origin: 'main' } },
+    log: { all: [], latest: null, total: 0 }, identity: { userName: 'Test Author', userEmail: 'test@example.com' },
+    lastStatusFetch: now, lastBranchesFetch: now, lastLogFetch: now, lastIdentityFetch: now, lastRepoCheckAt: now,
+  });
+  useGitStore.setState({ directories });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(<SyncProvider sdk={SYNC_SDK} directory="/repo"><I18nProvider><RuntimeAPIContext.Provider value={apis}>
+      <MobileChangesPane rootDirectory="/repo"
+        repository={{ rootIsGitRepo: true, gitDirectory: '/repo', nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null }}
+        visible />
+    </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
+  });
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      globalThis.fetch = originalFetch;
+      await dom.happyDOM.abort();
+      for (const [name, descriptor] of originals) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+      }
+    },
+  };
+};
+
+// The phone can switch away and come back while its first reverts are still
+// out. The queued paths stay unsent, and once the reverts already sent have
+// answered, the first server's status is read again so the pane is usable,
+// also when reselecting the repository starts a background read meanwhile.
+for (const losesReply of [false, true]) test(`returning during Revert All leaves the first server usable ${losesReply ? 'after the relay reply is lost' : 'after the replies arrive'}`, async () => {
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const files = Array.from({ length: 8 }, (_, index) => `src/file-${index}.ts`);
+  const homeKey = getRuntimeKey();
+  const revertOrigins: string[] = [];
+  const reverts = deferred<void>();
+  const status = deferred<void>();
+  const changed = files.map((path) => ({ path, index: ' ', working_dir: 'M' }));
+  let holdStatus = false;
+  let heldStatusReads = 0;
+  const { container, unmount } = await mountWorkingChanges(changed, async (_init, url) => {
+    revertOrigins.push(url.origin);
+    await reverts.promise;
+    if (losesReply) throw markAmbiguousTransportFailure(new Error('relay tunnel closed'));
+    return Response.json({ success: true });
+  }, async () => {
+    if (!holdStatus) return;
+    heldStatusReads += 1;
+    await status.promise;
+  });
+  const checkouts: string[] = [];
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.pathname === '/api/git/checkout') checkouts.push(url.origin);
+    if (losesReply && url.pathname === '/api/git/status') {
+      if (!url.searchParams.has('afterIndexWrites')) {
+        return Response.json({ current: 'feature', tracking: null, ahead: 0, behind: 0, files: changed, isClean: false });
+      }
+      expect(url.origin).toBe('http://localhost');
+      heldStatusReads += 1;
+      await status.promise;
+    }
+    return serve(input, init);
+  }, serve);
+  const git = createWebAPIs().git;
+  const loading = () => useGitStore.getState().directories.get('/repo')?.isLoadingStatus;
+  const control = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === text);
+  const untilUsable = async () => {
+    for (let frame = 0; frame < 100 && loading(); frame += 1) {
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+    }
+    expect(control('feature')?.disabled).toBe(false);
+  };
+  try {
+    await untilUsable();
+    const revertAll = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Revert all');
+    if (!revertAll) throw new Error('Missing Revert all');
+    await act(async () => { revertAll.click(); });
+    const confirm = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Revert all');
+    if (!confirm) throw new Error('Missing Revert all confirmation');
+    await act(async () => { confirm.click(); });
+    expect(revertOrigins).toEqual(['http://localhost', 'http://localhost']);
+    await act(async () => {
+      switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:phone-away', clientToken: null });
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    });
+    expect(getRuntimeKey()).toBe(homeKey);
+    const readStatus = () => useGitStore.getState().fetchStatus('/repo', git, { force: true });
+    if (losesReply) {
+      await act(async () => { await readStatus(); });
+      expect(useGitStore.getState().getDirectoryState('/repo')?.status?.files).toHaveLength(files.length);
+    } else {
+      holdStatus = true;
+      await act(async () => { void readStatus(); });
+      expect(heldStatusReads).toBe(1);
+      expect(loading()).toBe(true);
+    }
+    await act(async () => { reverts.resolve(); });
+    expect(heldStatusReads).toBe(losesReply ? 1 : 2);
+    // Reselecting the repository starts the repository list's forced silent read, which takes over from the repair read.
+    await act(async () => { void useGitStore.getState().fetchStatus('/repo', git, { silent: true, throwOnError: true, force: true }); });
+    await act(async () => { status.resolve(); });
+    await untilUsable();
+    expect(loading()).toBe(false);
+    expect(container.querySelector('button[aria-label^="Revert changes in "]')).toBeNull();
+    expect(revertOrigins).toEqual(['http://localhost', 'http://localhost']);
+    expect(checkouts).toEqual([]);
+  } finally {
+    status.resolve();
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null }); });
+    await unmount();
+  }
+}, 30_000);
+
+const lateSteps = [
+  { step: "Revert and switch's reverts", held: '/api/git/revert', action: 'Revert and switch' },
+  { step: "Revert and switch's checkout", held: '/api/git/checkout', action: 'Revert and switch' },
+  { step: "Revert and switch's failed checkout", held: '/api/git/checkout', action: 'Revert and switch', fails: true },
+  { step: "Commit and switch's commit", held: '/api/git/commit', action: 'Commit and switch' },
+  { step: "Commit and switch's status refresh", held: '/api/git/status', action: 'Commit and switch' },
+] as const;
+for (const { step, held, action, ...outcome } of lateSteps) test(`an answer to ${step} after a server switch sends the new server nothing and shows no result`, async () => {
+  const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { toast } = await import('@/components/ui');
+  const files = Array.from({ length: 8 }, (_, index) => `src/file-${index}.ts`);
+  const answer = deferred<void>();
+  let heldCalls = 0;
+  const { container, unmount } = await mountWorkingChanges(files.map((path) => ({ path, index: ' ', working_dir: 'M' })), async () => Response.json({ success: true }));
+  const requests: URL[] = [];
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    requests.push(url);
+    if (url.pathname === held) {
+      heldCalls += 1;
+      await answer.promise;
+    }
+    if (url.pathname === '/api/git/checkout') return 'fails' in outcome ? Response.json({ error: 'Checkout failed' }, { status: 500 }) : Response.json({ success: true, branch: 'main' });
+    if (url.pathname === '/api/git/commit') return Response.json({ success: true, commit: 'abc', branch: 'feature', summary: { changes: 8, insertions: 8, deletions: 0 } });
+    return serve(input, init);
+  }, serve);
+  const shown = [spyOn(toast, 'success').mockImplementation(() => 'toast'), spyOn(toast, 'error').mockImplementation(() => 'toast')];
+  const dialogButton = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((button) => (button.textContent?.trim() || button.getAttribute('aria-label')) === label);
+  try {
+    const branchButton = [...container.querySelectorAll<HTMLElement>('button')].find((button) => button.textContent?.trim() === 'feature');
+    if (!branchButton) throw new Error('Missing branch selector');
+    await act(async () => { branchButton.click(); });
+    const mainRow = [...document.querySelectorAll<HTMLElement>('button, [role="option"]')].find((row) => row.textContent?.trim() === 'main');
+    if (!mainRow) throw new Error('Missing main branch row');
+    await act(async () => { mainRow.click(); });
+    if (action === 'Commit and switch') {
+      const message = document.querySelector<HTMLInputElement>('[role="dialog"] input');
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(message, 'Save changes');
+        message?.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    const confirm = dialogButton(action);
+    if (!confirm) throw new Error(`Missing ${action}`);
+    await act(async () => { confirm.click(); });
+    expect(heldCalls).toBeGreaterThan(0);
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:other', clientToken: null }); });
+    const toastsBefore = shown.map((spy) => spy.mock.calls.length);
+    const sent = requests.length;
+    await act(async () => { answer.resolve(); });
+    expect(requests.slice(sent).filter((url) => url.origin === 'http://other-server.test' && url.pathname.startsWith('/api/git/')).map((url) => url.pathname)).toEqual([]);
+    expect(shown.flatMap((spy, index) => spy.mock.calls.slice(toastsBefore[index]))).toEqual([]);
+  } finally {
+    shown.forEach((spy) => spy.mockRestore());
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null }); });
+    await unmount();
   }
 }, 30_000);
