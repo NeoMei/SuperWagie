@@ -58,6 +58,7 @@ export const registerServerStatusRoutes = (app, dependencies) => {
     openchamberVersion,
     runtimeName,
     serverStartedAt,
+    containerInstanceId,
     gracefulShutdown,
     getHealthSnapshot,
     // Port this OpenChamber instance serves on and the tunnel public URL (if
@@ -398,6 +399,7 @@ export const registerServerStatusRoutes = (app, dependencies) => {
       runtime: runtimeName,
       pid: process.pid,
       startedAt: serverStartedAt,
+      containerInstanceId,
     };
     if (await isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController }).catch(() => false)) {
       info.port = getServerPort();

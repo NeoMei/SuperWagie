@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
 import { getRunDir } from './cli-paths.js';
+import { isString } from '../../server/lib/shared/guards.js';
 
 async function getPidFilePath(port) {
   return path.join(getRunDir(), `openchamber-${port}.pid`);
@@ -57,8 +58,8 @@ function writeInstanceOptions(instanceFilePath, options, onNotice) {
       port: options.port,
       host: typeof options.host === 'string' && options.host.length > 0 ? options.host : undefined,
       launchMode: options.launchMode === 'foreground' ? 'foreground' : 'daemon',
-      uiPassword: typeof options.uiPassword === 'string' ? options.uiPassword : undefined,
-      hasUiPassword: typeof options.uiPassword === 'string',
+      uiPassword: isString(options.uiPassword) ? options.uiPassword : undefined,
+      hasUiPassword: options.hasUiPassword === true || isString(options.uiPassword),
       apiOnly: options.apiOnly === true,
       startedAt: Number.isFinite(options.startedAt) ? options.startedAt : Date.now(),
     };

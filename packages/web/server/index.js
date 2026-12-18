@@ -17,6 +17,7 @@ import os from 'os';
 import crypto from 'crypto';
 import http2 from 'node:http2';
 import { createUiAuth } from './lib/ui-auth/ui-auth.js';
+import { resolveStartupUiPassword } from './lib/ui-auth/ui-password-file.js';
 import { createTunnelAuth } from './lib/opencode/tunnel-auth.js';
 import { createManagedTunnelConfigRuntime } from './lib/tunnels/managed-config.js';
 import { createTunnelProviderRegistry } from './lib/tunnels/registry.js';
@@ -121,6 +122,7 @@ import {
   markManagedOpenCodeRuntimeFailed,
 } from './lib/opencode/bundled-runtime.js';
 import { createBootstrapRuntime } from './lib/opencode/bootstrap-runtime.js';
+import { publishDockerHealthTarget } from './lib/opencode/docker-health-target.js';
 import { createSessionRuntime } from './lib/opencode/session-runtime.js';
 import { configureOpenCodeRuntimeProviders, resetOpenCodeRuntimeProviders } from './lib/small-model/client.js';
 import { configureOpenCodeCredentials, openCodeCredentialSource, readOpenCodeCredentials } from './lib/opencode/auth.js';
@@ -2532,6 +2534,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
 const gracefulShutdown = (...args) => gracefulShutdownRuntime.gracefulShutdown(...args);
 
 async function main(options = {}) {
+  const uiPassword = await resolveStartupUiPassword(options, process.env.OPENCHAMBER_UI_PASSWORD);
   beginGuestServiceHost({ registryDir: guestServiceRegistryDir(OPENCHAMBER_DATA_DIR) });
   // Again at start: the desktop shell merges the login shell's environment,
   // where proxy variables often live, after this module first loaded.
@@ -2788,14 +2791,8 @@ async function main(options = {}) {
     }
     return urls;
   };
-  const uiPassword = typeof options.uiPassword === 'string'
-    ? options.uiPassword
-    : (typeof process.env.OPENCHAMBER_UI_PASSWORD === 'string' ? process.env.OPENCHAMBER_UI_PASSWORD : null);
-  if (
-    isNetworkExposedBindHost(effectiveBindHost)
-    && !(typeof uiPassword === 'string' && uiPassword.trim().length > 0)
-    && !isUnsafeUnauthenticatedLanAllowed(process.env)
-  ) {
+  const unauthenticatedLan = isNetworkExposedBindHost(effectiveBindHost) && !uiPassword?.trim();
+  if (unauthenticatedLan && !isUnsafeUnauthenticatedLanAllowed(process.env)) {
     throw new Error(getUnauthenticatedLanErrorMessage(effectiveBindHost));
   }
   // Enterprise mode keeps the server on this machine unless the administrator
@@ -2998,6 +2995,7 @@ async function main(options = {}) {
   }));
   expressApp = app;
   server = http.createServer(app);
+  const containerInstanceId = publishDockerHealthTarget(server, process.env.OPENCHAMBER_DOCKER_HEALTH_TARGET);
   gracefulShutdownRuntime.trackServerConnections(server);
   // A policy placed while the server runs cannot rebind it, so connections
   // from other machines are dropped until the next start binds loopback.
@@ -3015,6 +3013,7 @@ async function main(options = {}) {
     openchamberVersion: OPENCHAMBER_VERSION,
     runtimeName: process.env.OPENCHAMBER_RUNTIME || 'web',
     serverStartedAt,
+    containerInstanceId,
     gracefulShutdown,
     readOpenCodeLoad: () => readOpenCodeLoad({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
     getHealthSnapshot: () => {
@@ -3554,7 +3553,8 @@ async function main(options = {}) {
     TUNNEL_MODE_QUICK,
     TUNNEL_MODE_MANAGED_LOCAL,
     TUNNEL_MODE_MANAGED_REMOTE,
-    host,
+    bindHost: effectiveBindHost,
+    unauthenticatedLan,
     port,
     startupTunnelRequest,
     onTunnelReady,

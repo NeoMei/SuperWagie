@@ -42,6 +42,7 @@ export interface StartWebUiServerOptions {
   attachSignals?: boolean;
   exitOnShutdown?: boolean;
   uiPassword?: string | null;
+  uiPasswordFile?: string;
   desktopUpdater?: DesktopUpdater;
   nativeOfficialSelections?: boolean;
   /** Trusted HTTPS origin of the isolated product model service. */
