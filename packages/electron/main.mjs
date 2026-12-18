@@ -96,7 +96,7 @@ import {
   selectQuakeToggleAction,
 } from './quake-mode.mjs';
 import { createContextMenuLabels, menuLabel, normalizeMenuLocale, roleMenuItem } from './menu-locales.mjs';
-import { createCopyLinkMenuHook } from './context-menu-clipboard.mjs';
+import { contextMenuItems, createCopyLinkMenuHook, createPasteAndMatchStyleMenuHook } from './context-menu-clipboard.mjs';
 import { parseLoopbackUpdaterUrl, resolveUpdaterFeed } from './updater-feed.mjs';
 import {
   buildLinuxInstalledApps,
@@ -5881,10 +5881,9 @@ contextMenu({
     ClipboardItem: electron.ClipboardItem,
     onError: () => log.warn('[context-menu] Failed to copy link to clipboard'),
   }),
+  append: createPasteAndMatchStyleMenuHook(),
   showInspectElement: isDev,
-  showSaveImageAs: true,
-  showCopyImage: true,
-  showCopyLink: true,
+  ...contextMenuItems,
 });
 
 const loadUrlInsideWebContents = (contents, rawUrl) => {

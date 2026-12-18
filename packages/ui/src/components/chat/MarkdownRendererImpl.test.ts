@@ -479,6 +479,8 @@ test('native copy uses the selected Markdown and current plain-text setting', as
   copy();
   expect(copied.get('text/plain')).toBe('**chosen**');
   expect(copied.get('text/html')).toContain('<strong>chosen</strong>');
+  // The composer reads this marker to paste copied message content as its Markdown source; an inline selection gets a span so it stays inline elsewhere.
+  expect(copied.get('text/html')).toBe('<span data-openchamber-copy=""><strong>chosen</strong></span>');
   await act(() => useUIStore.setState({ copyMessagesAsPlainText: true }));
   copy();
   expect(copied.get('text/plain')).toBe('chosen');
@@ -554,6 +556,59 @@ test('desktop prose menu follows the copy setting and prevents the menu fallback
       expect(write.mock.calls.at(-1)).toEqual([plain ? 'menu' : '**menu**']);
     }
   } finally { write.mockRestore(); await act(() => useUIStore.setState({ copyMessagesAsPlainText: false })); document.getSelection()?.removeAllRanges(); }
+});
+
+const richClipboardWrites = async <T>(run: () => Promise<T>): Promise<Record<string, string>[]> => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
+  class FakeClipboardItem {
+    constructor(readonly items: Record<string, Blob>) {}
+    static supports = () => false;
+  }
+  Object.defineProperty(globalThis, 'ClipboardItem', { value: FakeClipboardItem, configurable: true, writable: true });
+  const written: Record<string, Blob>[] = [];
+  const write = spyOn(navigator.clipboard, 'write').mockImplementation(async (items) => {
+    for (const item of items) if (item instanceof FakeClipboardItem) written.push(item.items);
+  });
+  try {
+    await run();
+    return await Promise.all(written.map(async (items) => Object.fromEntries(await Promise.all(
+      Object.entries(items).map(async ([type, blob]): Promise<[string, string]> => [type, await blob.text()]),
+    ))));
+  } finally {
+    write.mockRestore();
+    if (original) Object.defineProperty(globalThis, 'ClipboardItem', original);
+    else Reflect.deleteProperty(globalThis, 'ClipboardItem');
+  }
+};
+
+test('desktop menu copy marks rich HTML: a span for an inline selection, a div for blocks', async () => {
+  await render('**menu** copy\n\n- one\n- two');
+  const strong = host.querySelector('strong');
+  const list = host.querySelector('ul');
+  if (!strong || !list) throw new Error('Missing prose');
+  const select = (node: Element) => {
+    const range = document.createRange(); range.selectNode(node);
+    document.getSelection()?.removeAllRanges(); document.getSelection()?.addRange(range);
+  };
+  try {
+    select(strong);
+    const [inline] = await richClipboardWrites(async () => { window.dispatchEvent(new Event('openchamber:copy', { cancelable: true })); await Promise.resolve(); });
+    expect(inline?.['text/html']).toBe('<span data-openchamber-copy=""><strong>menu</strong></span>');
+    select(list);
+    const [block] = await richClipboardWrites(async () => { window.dispatchEvent(new Event('openchamber:copy', { cancelable: true })); await Promise.resolve(); });
+    expect(block?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
+    expect(block?.['text/html']).toContain('>one</li>');
+  } finally { document.getSelection()?.removeAllRanges(); }
+});
+
+test('renderMarkdownForExport copy marks its HTML with a block wrapper', async () => {
+  const { renderMarkdownForExport } = await import('./markdown/renderMarkdownForExport');
+  let exported: HTMLElement | undefined;
+  await act(async () => {
+    exported = await renderMarkdownForExport('Some **bold** text', { purpose: 'copy' });
+  });
+  expect(exported?.innerHTML.startsWith('<div data-openchamber-copy="">')).toBe(true);
+  expect(exported?.innerHTML).toContain('<strong>bold</strong>');
 });
 
 test('wrap settings update the actual Markdown root without replacing content', async () => {

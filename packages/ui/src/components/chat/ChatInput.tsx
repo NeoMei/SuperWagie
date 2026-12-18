@@ -86,6 +86,9 @@ import { useHardwareKeyboard } from '@/lib/hardwareKeyboard';
 import { isCapacitorApp } from '@/lib/platform';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { setNativeImagePasteEnabled, subscribeToNativeImagePastes } from '@/lib/nativeImagePaste';
+import { appOwnOrigins } from '@/lib/router/appOrigins';
+import { findSessionLinks } from '@/lib/sessionLinks';
+import { richTextFromClipboard } from './composer/richTextPaste';
 import { getCycledPrimaryAgentName, type MobileControlsPanel } from './mobileControlsUtils';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
@@ -3171,6 +3174,15 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // was a React synthetic event, whose clipboardData is never null.
         const e = { ...event, clipboardData, preventDefault: () => event.preventDefault() };
 
+        const clipboardPlainText = e.clipboardData.getData('text');
+        const sessionLinksEnabled = !isVSCodeRuntime() && inputMode === 'normal';
+        const richText = inputMode === 'normal'
+            ? richTextFromClipboard(e.clipboardData, {
+                isReferenceLink: (url) => sessionLinksEnabled && findSessionLinks(url, appOwnOrigins()).length > 0,
+            })
+            : null;
+        const pastedText = richText ?? clipboardPlainText;
+
         // Pasting a URL over a selection wraps it as a markdown link:
         // [selected text](pasted url).
         if (inputMode === 'normal' && (currentSessionId || newSessionDraftOpen)) {
@@ -3178,8 +3190,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             const selStart = ta?.getSelection().start ?? -1;
             const selEnd = ta?.getSelection().end ?? -1;
             if (ta && selEnd > selStart) {
-                const clipboardText = e.clipboardData.getData('text');
-                const url = clipboardText.trim();
+                const url = clipboardPlainText.trim();
                 const selected = message.slice(selStart, selEnd);
                 if (shouldWrapSelectionAsLink(url, selected)) {
                     e.preventDefault();
@@ -3213,7 +3224,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
         const imageFiles = Array.from(imageMap.values());
         const otherFiles = Array.from(otherFileMap.values());
-        const pastedText = e.clipboardData.getData('text');
         const sessionReady = Boolean(currentSessionId || newSessionDraftOpen);
 
         let conversion: LargeTextPasteCandidate | null = null;
@@ -3246,6 +3256,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 pastedReferences.manager.readPaste(pastedText);
                 if (pastedText.includes('@')) {
                     markFileMentionPasteSuppression();
+                }
+                const editor = composerRef.current;
+                if (richText !== null && editor && richText !== clipboardPlainText.replace(/\r\n?/g, '\n')) {
+                    e.preventDefault();
+                    editor.insertText(richText, { paste: true });
                 }
                 return;
             }
