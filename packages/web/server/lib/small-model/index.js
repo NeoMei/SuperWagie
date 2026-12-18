@@ -11,6 +11,7 @@ import {
   getConfiguredSmallModelRef,
   getDefaultModelInfo,
   getSmallModelClient,
+  isModelMissingFromGlobalCatalog,
   listModelInfos,
   listProviderInfos,
 } from './client.js';
@@ -405,6 +406,23 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
       } catch (error) {
         if (generationOptions.deadline.aborted) throw deadlineError(error);
         if (!isCatalogNotReady(error, resolved)) throw error;
+        if (
+          attempt === 1
+          && directory
+          && modelInfo
+          && isModelNotFoundError(error)
+          && await isModelMissingFromGlobalCatalog(directory, resolved.providerID, resolved.modelID, generationOptions.signal)
+        ) {
+          throw Object.assign(
+            new Error(
+              `Model unavailable: ${resolved.providerID}/${resolved.modelID} is only configured in this project. `
+              + `Move the "${resolved.providerID}" provider to your global OpenCode config (~/.config/opencode/opencode.json) `
+              + 'or switch to the bundled OpenCode server.',
+            ),
+            { statusCode: 503, code: 'small-model-unavailable' },
+          );
+        }
+        if (generationOptions.deadline.aborted) throw deadlineError(error);
         // OpenCode 2 can resolve a cold catalog before its models arrive.
         // This rejection precedes provider dispatch; other failures must not retry.
         if (attempt < unavailableRetryDelaysMs.length) {

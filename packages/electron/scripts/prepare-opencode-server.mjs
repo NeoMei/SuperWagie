@@ -103,6 +103,45 @@ const claudeAgentSdkPlugin = (sdkEntry) => ({
   },
 });
 
+const GENERATE_SERVICES_ANCHOR = 'const services = locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }));';
+const GENERATE_TEXT_ANCHOR = 'Effect.fn("server.generate.text")';
+const GENERATE_HANDLERS_RETURN_ANCHOR = 'return handlers.handle("generate.text", text)';
+
+const generateLocationPlugin = (rewritten) => ({
+  name: 'opencode-generate-location',
+  setup(build) {
+    build.onLoad({ filter: /[/\\]@opencode[/\\]server[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      if (!code.includes(GENERATE_SERVICES_ANCHOR) || !code.includes(GENERATE_TEXT_ANCHOR)) return undefined;
+      const start = code.indexOf(GENERATE_SERVICES_ANCHOR);
+      const end = code.indexOf(GENERATE_HANDLERS_RETURN_ANCHOR, start);
+      if (end === -1) throw new Error('Cannot find GenerateHandler return statement');
+      const body = code.slice(start + GENERATE_SERVICES_ANCHOR.length, end);
+      if (!body.includes('Effect.provide(services)')) {
+        throw new Error('Cannot find Effect.provide(services) inside GenerateHandler');
+      }
+      const locationHelper = `${GENERATE_SERVICES_ANCHOR}
+  const __ocProvideGenerateLocation = (effect) => Effect.gen(function* () {
+    const req = yield* __ocGenerateHttpServerRequest.HttpServerRequest;
+    const queryDir = new URL(req.url, "http://localhost").searchParams.get("location[directory]");
+    const rawHeader = req.headers["x-opencode-directory"];
+    let headerDir = "";
+    if (typeof rawHeader === "string" && rawHeader) {
+      try { headerDir = decodeURIComponent(rawHeader); } catch { headerDir = rawHeader; }
+    }
+    const dir = (queryDir || headerDir).trim();
+    const target = dir ? locations.get(Location.Ref.make({ directory: AbsolutePath.make(dir) })) : services;
+    return yield* effect.pipe(Effect.provide(target));
+  });`;
+      rewritten.add(args.path);
+      return {
+        loader: 'js',
+        contents: `import { HttpServerRequest as __ocGenerateHttpServerRequest } from "effect/http";\n${code.slice(0, start)}${locationHelper}${body.replaceAll('Effect.provide(services)', '__ocProvideGenerateLocation')}${code.slice(end)}`,
+      };
+    });
+  },
+});
+
 const nativeLoaderPlugin = {
   name: 'opencode-native-loaders',
   setup(build) {
@@ -195,6 +234,7 @@ const main = async () => {
   const claudeAgentSdkEntry = path.join(claudeAgentSdkDir, readManifest(claudeAgentSdkDir).exports['.'].default);
 
   const mcpIdentity = createOpenCodeMcpIdentityPlugin({ clientVersion: appVersion });
+  const generateLocations = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -209,13 +249,14 @@ const main = async () => {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
     },
-    plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), nativeLoaderPlugin, mcpIdentity.plugin],
+    plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), generateLocationPlugin(generateLocations), nativeLoaderPlugin, mcpIdentity.plugin],
   });
   if (!result.success) {
     for (const message of result.logs) console.error(message);
     throw new Error('Bundling the OpenCode server failed');
   }
   mcpIdentity.assertAllApplied();
+  if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');
 
   const manifest = {};
   for (const [key, target] of Object.entries(nativeTargets(platform, arch))) {
