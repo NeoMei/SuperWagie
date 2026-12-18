@@ -1178,7 +1178,8 @@ headers }` or v1 `{ npm, options }`. The stored entry is always a
 - `registerSettingsUtilityRoutes(app, dependencies)`: registers small settings utility endpoints:
   - `GET /api/config/themes`
   - `POST /api/config/reload` — restarts OpenCode on request. Config edits no longer need it; it stays for the changes that cannot be hot-applied (OpenCode binary, port, managed/external switch) and as a manual recovery. Managed OpenCode restarts and returns `requiresReload: true`. External OpenCode returns `requiresManualRestart: true` (changes are already on disk; the connected server must be restarted outside OpenChamber).
-- `registerCommonRequestMiddleware(app, dependencies)`: registers shared request middleware stack:
+- `registerCommonRequestMiddleware(app, dependencies)`: registers shared request middleware stack before server status routes, sign-in, body parsing, and forwarding:
+  - rejects cross-origin and opaque-origin (`Origin: null`) state-changing HTTP requests (`POST`, `PUT`, `PATCH`, `DELETE`, etc.) unless the request matches the client CORS allowlist, is same-origin with `Host` / `X-Forwarded-Host`, hits an exact inbound webhook route (`/api/hooks/<id>`), or carries a verified client bearer token via `dependencies.authenticateBearerToken`
   - conditional JSON body parser behavior for `/api/*` vs non-API requests
   - URL-encoded parser setup
   - request logging middleware
