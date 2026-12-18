@@ -63,6 +63,7 @@ const waitForOpenCodeApiUrl = async (manager: OpenCodeManager): Promise<string> 
 
   const ready = manager.getApiUrl();
   if (manager.getStatus() === 'connected' && ready) return ready;
+  if (manager.getStatus() === 'error') throw new Error(manager.getDebugInfo().lastError || localize('OpenChamber: OpenCode is not ready'));
 
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
