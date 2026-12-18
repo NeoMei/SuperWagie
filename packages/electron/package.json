@@ -7,7 +7,7 @@
   "type": "module",
   "main": "./dist-bundle/entry.mjs",
   "opencodeCli": {
-    "version": "2.5.1"
+    "version": "2.6.3"
   },
   "dependencies": {
     "@openchamber/web": "workspace:*",
@@ -19,10 +19,10 @@
   "devDependencies": {
     "@effect/platform-node": "4.1.0",
     "@electron/rebuild": "^4.2.0",
-    "@opencode/plugin": "2.5.1",
-    "@opencode/schema": "2.5.1",
-    "@opencode/server": "2.5.1",
-    "@opencode/util": "2.5.1",
+    "@opencode/plugin": "2.6.3",
+    "@opencode/schema": "2.6.3",
+    "@opencode/server": "2.6.3",
+    "@opencode/util": "2.6.3",
     "effect": "4.1.0",
     "electron": "^44.9.3",
     "electron-builder": "^26.0.0",

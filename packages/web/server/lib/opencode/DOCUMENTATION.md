@@ -22,7 +22,7 @@ This module provides OpenCode server integration utilities for the web server ru
 ## Standard engine API contract
 
 The standard runtime pins the official client, schema and packaged CLI to
-2.5.1. External and standalone engines must be 2.2.4 or newer within 2.x;
+2.6.3. External and standalone engines must be 2.2.4 or newer within 2.x;
 `compatibility.js` owns this minimum and the VS Code CLI preflight uses the
 same predicate. The frozen Intel local source retains its separate 2.1.4
 engine and compatibility guard until it is ported independently.
@@ -76,7 +76,7 @@ than the packaged CLI and then the bundled CLI remain bounded compatibility
 fallbacks. A missing server and CLI fails managed startup with
 `OPENCODE_BINARY_MISSING`; it never falls through to a system installation.
 
-The bundled server is staged from the pinned `@opencode/server@2.5.1` package
+The bundled server is staged from the pinned `@opencode/server@2.6.3` package
 and its platform-native assets. Its launch entry owns the server-only contract
 and carries SuperWagie's MCP client identity rewrites, so Desktop keeps using
 the bundled server and skips automatic downloads of unbranded official
@@ -85,6 +85,13 @@ SuperWagie releases advance the bundled OpenCode version together with the app.
 The existing CLI staging and managed CLI updater remain active only for legacy
 CLI-only packages without `resources/opencode-server`. Administrator and
 explicit Settings bindings keep their existing priority.
+
+For legacy CLI-only packages, the desktop updater compares against the packaged
+version and launches the verified platform executable in server mode when it is
+newer. It confirms both the selected executable and the running server's version
+before reporting success. A cache entry marked by the former launcher's
+selection mismatch gets one retry during the update check. Other startup
+failures remain quarantined.
 
 ### Why compatibility engines stay with their package
 
