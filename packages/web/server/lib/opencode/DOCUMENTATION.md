@@ -568,7 +568,10 @@ The runtime maintains active-session count incrementally from idempotent activit
   - `bootstrapOpenCodeAtStartup()`
   - `startHealthMonitoring(healthCheckIntervalMs)`
   - `waitForPortRelease(port, timeoutMs, hostname?)`
-  - `killProcessOnPort(port)`
+
+### Why stopping OpenCode never frees its port by force
+
+A restart or shutdown stops the managed OpenCode through its own handle: its process group on macOS and Linux, or its stdin lease and process tree on Windows. A port lookup cannot establish ownership. It can include an OpenCode client or a program that took the port after OpenCode stopped. Restart and shutdown wait for the port to become free and log a timeout if it stays taken. A restart can allocate a new port automatically; a fixed `OPENCODE_PORT` reports a port conflict.
 
 Managed OpenCode launch also merges the environment returned by the agent-tool
 runtime and the opt-in system prompt optimizer, each appending its `file://`

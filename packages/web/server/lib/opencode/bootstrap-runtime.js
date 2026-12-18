@@ -85,7 +85,6 @@ export const createBootstrapRuntime = (dependencies) => {
     }
 
     registerServerStatusRoutes(app, {
-      express,
       process,
       openchamberVersion,
       runtimeName,

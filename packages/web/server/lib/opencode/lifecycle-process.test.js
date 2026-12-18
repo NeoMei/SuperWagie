@@ -1,6 +1,10 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs/promises';
+import { connect, createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { describe, expect, it } from 'vitest';
 import { createOpenCodeLifecycleRuntime } from './lifecycle.js';
 
@@ -8,7 +12,7 @@ const alive = (pid) => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
 
-const createRuntime = (waitForReady, state) => createOpenCodeLifecycleRuntime({
+const createRuntime = (waitForReady, state, overrides = {}) => createOpenCodeLifecycleRuntime({
   state,
   env: { ENV_CONFIGURED_OPENCODE_PORT: 45678, ENV_CONFIGURED_OPENCODE_HOSTNAME: '127.0.0.1' },
   syncToHmrState() {}, syncFromHmrState() {},
@@ -17,10 +21,12 @@ const createRuntime = (waitForReady, state) => createOpenCodeLifecycleRuntime({
   applyOpencodeBinaryFromSettings: async () => {},
   ensureLocalOpenCodeServerPassword: async () => 'fixture-only',
   resolveManagedOpenCodeLaunchSpec: (binary) => ({ binary, args: [] }),
+  topUpV1SessionMigration: () => ({ status: 'skipped', missing: 0, revisited: 0, reason: 'no-database' }),
   normalizeApiPrefix: (value) => value,
   setOpenCodePort() {}, setDetectedOpenCodeApiPrefix() {},
   waitForReady,
   managedStartupTimeoutMs: 1500,
+  ...overrides,
 });
 
 describe('managed process lifecycle with real children', () => {
@@ -87,4 +93,101 @@ describe('managed process lifecycle with real children', () => {
       }
     }, 15_000);
   }
+});
+
+describe.skipIf(process.platform === 'win32')('managed OpenCode restart', () => {
+  it.each(['connected client', 'replacement listener'])('leaves a %s on the fixed port running', async (peerKind) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-port-'));
+    const worker = path.join(root, 'opencode-fixture.cjs');
+    await fs.writeFile(worker, `
+      const port = Number(process.argv.at(-1));
+      require('node:net').createServer().listen(port, '127.0.0.1', () => console.log('server listening on http://127.0.0.1:' + port));
+    `);
+    const within = () => ({ signal: AbortSignal.timeout(5_000) });
+    const state = { openCodeWorkingDirectory: root, openCodePort: null };
+    const reservation = createServer();
+    let peer;
+    let peerExit;
+    let peerLines;
+    try {
+      reservation.listen(0, '127.0.0.1');
+      await once(reservation, 'listening', within());
+      const port = reservation.address().port;
+      await new Promise((resolve, reject) => reservation.close((error) => error ? reject(error) : resolve()));
+      const runtime = createRuntime(async () => true, state, {
+        env: { ENV_CONFIGURED_OPENCODE_PORT: port, ENV_CONFIGURED_OPENCODE_HOSTNAME: '127.0.0.1' },
+        resolveManagedOpenCodeLaunchSpec: () => ({ binary: process.execPath, args: [worker] }),
+        setOpenCodePort: (value) => { state.openCodePort = value; },
+      });
+      const managed = await runtime.startOpenCode();
+      const listener = peerKind === 'replacement listener';
+      const startPeer = async () => {
+        peer = spawn(process.execPath, ['-e', `
+          const net = require('node:net');
+          const options = { port: ${port}, host: '127.0.0.1' };
+          const splitWrite = (stream, message, finish) => {
+            stream.write(message.slice(0, 1));
+            setTimeout(() => finish.call(stream, message.slice(1)), 20);
+          };
+          const ready = () => {
+            process.stdin.on('data', () => splitWrite(process.stdout, process.pid + '\\n', process.stdout.write));
+            splitWrite(process.stdout, 'ready\\n', process.stdout.write);
+          };
+          if (${listener}) net.createServer((socket) => splitWrite(socket, String(process.pid), socket.end)).listen(options, ready);
+          else net.connect({ ...options, allowHalfOpen: true }, ready);
+        `], { stdio: ['pipe', 'pipe', 'inherit'] });
+        peer.stdin.on('error', () => {});
+        peerExit = new Promise((resolve) => peer.once('close', resolve));
+        peerLines = createInterface({ input: peer.stdout });
+        expect((await once(peerLines, 'line', within()))[0]).toBe('ready');
+        await checkPeer();
+      };
+      const checkPeer = async () => {
+        expect(alive(peer.pid)).toBe(true);
+        const response = once(peerLines, 'line', within());
+        peer.stdin.write('\n');
+        expect((await response)[0]).toBe(String(peer.pid));
+        if (listener) {
+          const socket = connect({ port, host: '127.0.0.1', ...within() });
+          try {
+            socket.setEncoding('utf8');
+            let reply = '';
+            for await (const chunk of socket) reply += chunk;
+            expect(reply).toBe(String(peer.pid));
+          } finally {
+            socket.destroy();
+          }
+        }
+      };
+
+      if (listener) {
+        await expect(runtime.restartOpenCode('test-port-conflict', { whileStopped: startPeer })).rejects.toThrow('EADDRINUSE');
+      } else {
+        // Keep the socket half-open so the old by-port sweep would find this client.
+        await startPeer();
+        await runtime.restartOpenCode();
+        expect(state.openCodeProcess.pid).not.toBe(managed.pid);
+      }
+      expect(alive(managed.pid)).toBe(false);
+      await checkPeer();
+      // Keep the additional evidence where lsof is installed. All other errors are test failures.
+      try {
+        const matches = execFileSync('lsof', ['-ti', `:${port}`], { encoding: 'utf8' });
+        expect(matches.split('\n')).toContain(String(peer.pid));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    } finally {
+      state.isShuttingDown = true;
+      reservation.close();
+      peerLines?.close();
+      peer?.kill('SIGKILL');
+      try {
+        await peerExit;
+        await state.openCodeProcess?.close();
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    }
+  }, 30_000);
 });
