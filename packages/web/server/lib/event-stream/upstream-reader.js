@@ -146,6 +146,8 @@ export function createUpstreamSseReader({
 
         let abortReason = null;
         let stallTimer = null;
+        let response = null;
+        let reader = null;
         const clearStallTimer = () => {
           if (stallTimer) {
             clearTimeout(stallTimer);
@@ -178,29 +180,30 @@ export function createUpstreamSseReader({
           }
 
           resetStallTimer();
-          const response = await fetchImpl(url.toString(), {
+          const fetchedResponse = await fetchImpl(url.toString(), {
             headers,
             signal: controller.signal,
           });
 
-          if (!response?.ok || !response.body) {
+          if (!fetchedResponse?.ok || !fetchedResponse.body) {
             clearStallTimer();
             consecutiveReconnectFailures += 1;
             onError?.({
               type: 'upstream_unavailable',
-              status: response?.status ?? 0,
-              response,
+              status: fetchedResponse?.status ?? 0,
+              response: fetchedResponse,
             });
-            await cancelResponseBody(response);
+            await cancelResponseBody(fetchedResponse);
             await waitBeforeReconnect(nextReconnectDelay());
             continue;
           }
 
+          response = fetchedResponse;
           consecutiveReconnectFailures = 0;
           onConnect?.({ response, lastEventId });
 
           const decoder = new TextDecoder();
-          const reader = response.body.getReader();
+          reader = fetchedResponse.body.getReader();
           let buffer = '';
 
           resetStallTimer();
@@ -265,6 +268,11 @@ export function createUpstreamSseReader({
           signal?.removeEventListener('abort', abortActive);
           if (activeController === controller) {
             activeController = null;
+          }
+          if (reader) {
+            await reader.cancel?.().catch(() => {});
+          } else if (response) {
+            await cancelResponseBody(response);
           }
           onDisconnect?.({ reason: abortReason ?? (stopped || signal?.aborted ? 'stopped' : 'closed') });
         }
