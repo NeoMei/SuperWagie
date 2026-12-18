@@ -3,6 +3,7 @@ import { ThemeImportStorageError } from './theme-runtime.js';
 import { registerThemeCatalogRoutes } from './theme-catalog.js';
 import { collectLocalFileDiagnostics } from '../diagnostics/local-files.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
+import { createSessionStatusHandler } from '../ui-auth/session-status-response.js';
 
 // Install before any routes or body parsers so early 4xx responses are covered too.
 export const registerHttpResponseDiagnostics = (app, journal = serverDiagnosticJournal) => {
@@ -709,23 +710,7 @@ export const registerAuthAndAccessRoutes = (app, dependencies) => {
     return uiAuthController.requireAuth(req, res, next);
   };
 
-  app.get('/auth/session', async (req, res) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      const tunnelSession = tunnelAuthController.getTunnelSessionFromRequest(req);
-      if (tunnelSession) {
-        return res.json({ authenticated: true, scope: 'tunnel' });
-      }
-      tunnelAuthController.clearTunnelSessionCookie(req, res);
-      return res.status(401).json({ authenticated: false, locked: true, tunnelLocked: true });
-    }
-
-    try {
-      await uiAuthController.handleSessionStatus(req, res);
-    } catch {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
+  app.get('/auth/session', createSessionStatusHandler(tunnelAuthController, uiAuthController));
 
   app.post('/auth/session', (req, res) => {
     const requestScope = tunnelAuthController.classifyRequestScope(req);
