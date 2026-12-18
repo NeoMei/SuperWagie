@@ -1,9 +1,112 @@
+import type { Nodes } from 'mdast';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+
 const OPEN_TAG = '<openui-lang>';
 const CLOSE_TAG = '</openui-lang>';
 const OPEN_LINE = /^ {0,3}<openui-lang>/;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-// A fence named after the library instead of its language.
-const SHORT_FENCE = /^( {0,3}(?:`{3,}|~{3,}))[ \t]*openui[ \t\r]*$/;
+const FENCE_MARKER = /^(`{3,}|~{3,})/;
+const LANGUAGE_LINE = /^\s*openui-lang\s*$/;
+const RECOVERED_BODY_LABEL = 'oc-recovered-body-label';
+const UI_PROGRAM = /root[ \t]*=[ \t]*Stack[ \t]*\(/;
+const UI_PROGRAM_LINE = new RegExp(`^\\s*${UI_PROGRAM.source}`);
+const BARE_OPENER = /^ {0,3}(?:`{3,}|~{3,})[ \t\r]*$/m;
+
+type ProgramCheck = (source: string) => boolean;
+let programCheck: ProgramCheck | null = null;
+
+export const loadProgramCheck = (): Promise<ProgramCheck> => programCheck
+  ? Promise.resolve(programCheck)
+  : import('./catalog').then(({ parseUiBlock }) => {
+    programCheck = (source) => parseUiBlock(source, true).kind === 'ready';
+    return programCheck;
+  });
+
+export const needsProgramCheck = (text: string): boolean => !programCheck && BARE_OPENER.test(text) && UI_PROGRAM.test(text);
+
+function startsUiProgram(lines: string[], allowHashComments = false): boolean {
+  for (const line of lines) {
+    const statement = line.trim();
+    if (!statement || statement.startsWith('//') || (allowHashComments && statement.startsWith('#'))) continue;
+    return UI_PROGRAM_LINE.test(line);
+  }
+  return false;
+}
+
+function lineOf(starts: number[], offset: number): number {
+  let line = 0;
+  while (line + 1 < starts.length && starts[line + 1] <= offset) line += 1;
+  return line;
+}
+
+function bodyLabelIndex(lines: string[]): number {
+  const firstContent = lines.findIndex((line) => line.trim() !== '');
+  return firstContent >= 0 && LANGUAGE_LINE.test(lines[firstContent]) ? firstContent : -1;
+}
+
+export function replyUiBlockProgram(code: string, meta: string | null | undefined): string {
+  if (meta !== RECOVERED_BODY_LABEL) return code;
+  const lines = code.split('\n');
+  const index = bodyLabelIndex(lines);
+  if (index < 0) return code;
+  lines.splice(index, 1);
+  return lines.join('\n');
+}
+
+function fenceOpeners(text: string, lines: string[], preserveReplySource: boolean) {
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    starts.push(offset);
+    offset += line.length + 1;
+  }
+  const insideCode = new Set<number>();
+  const openers = new Map<number, string>();
+  const languageLines = new Set<number>();
+  const visit = (node: Nodes, topLevel: boolean) => {
+    if (node.type === 'code') {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start === undefined || end === undefined) return;
+      const first = lineOf(starts, start);
+      const last = lineOf(starts, end);
+      for (let line = first; line <= last; line += 1) insideCode.add(line);
+      const column = start - starts[first];
+      const marker = FENCE_MARKER.exec(lines[first].slice(column))?.[1];
+      if (!marker) return;
+      const opener = `${lines[first].slice(0, column)}${marker}openui-lang`;
+      if (node.lang === 'openui' && !node.meta) {
+        openers.set(first, opener);
+        return;
+      }
+      if (node.lang === 'openui-lang' && node.meta === RECOVERED_BODY_LABEL) {
+        openers.set(first, opener);
+        return;
+      }
+      if (node.lang || node.meta || !topLevel) return;
+
+      const body = node.value.includes('openui-lang') ? node.value.split('\n') : [];
+      const label = bodyLabelIndex(body);
+      if (label >= 0 && startsUiProgram(body.slice(label + 1), true)) {
+        openers.set(first, preserveReplySource ? `${opener} ${RECOVERED_BODY_LABEL}` : opener);
+        if (!preserveReplySource) languageLines.add(first + 1 + label);
+      } else if (recoversBareProgram(node.value, marker, last > first ? lines[last] : null)) {
+        openers.set(first, opener);
+      }
+      return;
+    }
+    if ('children' in node) for (const child of node.children) visit(child, node.type === 'root');
+  };
+  visit(fromMarkdown(text), false);
+  return { insideCode, openers, languageLines };
+}
+
+function recoversBareProgram(source: string, marker: string, lastLine: string | null): boolean {
+  const close = lastLine?.trim().replace(/\r$/, '');
+  const closed = !!close && close[0] === marker[0] && close.length >= marker.length && /^(`+|~+)$/.test(close);
+  return closed ? !!programCheck?.(source) : startsUiProgram(source.split('\n'));
+}
+
+export const fenceReplyUiBlocks = (text: string): string => fenceUiBlocks(text, true);
 
 /**
  * Turns the ways models mislabel a UI block into an `openui-lang` fence; the
@@ -15,11 +118,14 @@ const SHORT_FENCE = /^( {0,3}(?:`{3,}|~{3,}))[ \t]*openui[ \t\r]*$/;
  *   stays text. An unclosed tag becomes an unclosed fence, which draws as a
  *   streaming block.
  * - A fence opened as `openui`, the library's name.
+ * - A top-level unlabeled fence with `openui-lang` on its first body line or a
+ *   valid OpenUI program.
  */
-export function fenceUiBlocks(text: string): string {
-  if (!text.includes('openui')) return text;
+export function fenceUiBlocks(text: string, preserveReplySource = false): string {
+  if (!text.includes('openui') && !UI_PROGRAM.test(text)) return text;
+  const lines = text.split('\n');
+  const { insideCode, openers, languageLines } = fenceOpeners(text, lines, preserveReplySource);
   const out: string[] = [];
-  let outerFence: string | null = null;
   let inTag = false;
 
   const takeBody = (line: string) => {
@@ -36,24 +142,19 @@ export function fenceUiBlocks(text: string): string {
     inTag = false;
   };
 
-  for (const line of text.split('\n')) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
     if (inTag) {
       takeBody(line);
       continue;
     }
-    const fence = FENCE.exec(line)?.[1];
-    if (outerFence) {
-      if (fence && fence[0] === outerFence[0] && fence.length >= outerFence.length && !line.trim().slice(fence.length)) outerFence = null;
-      out.push(line);
+    if (languageLines.has(index)) continue;
+    const opener = openers.get(index);
+    if (opener) {
+      out.push(opener);
       continue;
     }
-    if (fence) {
-      outerFence = fence;
-      const short = SHORT_FENCE.exec(line);
-      out.push(short ? `${short[1]}openui-lang` : line);
-      continue;
-    }
-    if (!OPEN_LINE.test(line)) {
+    if (insideCode.has(index) || !OPEN_LINE.test(line)) {
       out.push(line);
       continue;
     }

@@ -25,7 +25,8 @@ import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-sw
 import { FadeInOnReveal } from './message/FadeInOnReveal';
 import type { ToolPopupContent } from './message/types';
 import { getMarkdownCjk, getMarkdownProcessingOptions, markdownMath, remarkLiteralText } from './markdown/streamdownPlugins';
-import { fenceUiBlocks } from './uiBlocks/taggedBlocks';
+import { fenceReplyUiBlocks } from './uiBlocks/taggedBlocks';
+import { useProgramCheck } from './uiBlocks/useUiBlockComponent';
 import { MarkdownMediaProvider, type MarkdownDocumentAssets } from './markdown/MarkdownMediaContext';
 import {
   MarkdownImage,
@@ -520,10 +521,11 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({
   if (renderMode.identity !== identity) {
     setRenderMode({ identity, mode: initialMode });
   }
+  useProgramCheck(variant === 'assistant' ? content : '');
   const body = (
     <MarkdownContent
       key={identity}
-      content={variant === 'assistant' ? fenceUiBlocks(content) : content}
+      content={variant === 'assistant' ? fenceReplyUiBlocks(content) : content}
       singleTilde={false}
       uiBlocks={variant === 'assistant'}
       mode={renderMode.identity === identity ? renderMode.mode : initialMode}

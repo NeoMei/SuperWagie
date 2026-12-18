@@ -27,6 +27,8 @@ type RawAssetUrl = {
 
 type RefreshUrlToken = (apiBaseUrl: string) => Promise<string>;
 
+export const RAW_ASSET_READ_FAILED = 'filesView.error.readFileFailed';
+
 const rawAssetUrl = (request: Pick<RawAssetRequest, 'path' | 'directory' | 'outsideWorkspace'>): string => (
   getRuntimeUrlResolver().authenticatedAsset('/api/fs/raw', {
     path: request.path,
@@ -38,7 +40,6 @@ const rawAssetUrl = (request: Pick<RawAssetRequest, 'path' | 'directory' | 'outs
 export const useRawAssetUrl = (
   request: RawAssetRequest | null,
   reportError: (message: string | null) => void,
-  errorFallback: string,
   refreshUrlToken: RefreshUrlToken = refreshRuntimeUrlAuthToken,
 ): RawAssetUrl => {
   const runtime = request?.runtime ?? '';
@@ -65,7 +66,7 @@ export const useRawAssetUrl = (
         reportError(null);
       } catch (error) {
         if (cancelled) return;
-        reportError(error instanceof Error ? error.message : errorFallback);
+        reportError(error instanceof Error ? error.message : RAW_ASSET_READ_FAILED);
         setHeld({ key, url: rawAssetUrl({ path, directory, outsideWorkspace }) });
       }
     };
@@ -73,7 +74,7 @@ export const useRawAssetUrl = (
     return () => {
       cancelled = true;
     };
-  }, [key, mint, reportError, errorFallback, path, directory, outsideWorkspace]);
+  }, [key, mint, reportError, path, directory, outsideWorkspace]);
 
   const renew = React.useCallback(async (): Promise<string> => {
     const url = await mint();

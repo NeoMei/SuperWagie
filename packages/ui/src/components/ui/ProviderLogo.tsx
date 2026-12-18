@@ -28,29 +28,29 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
     fallback,
     tint = false,
 }) => {
-    const { src, onError: handleInternalError, hasLogo } = useProviderLogo(providerId);
     const customIcon = useUIStore((state) => state.customProviderIcons[providerId]);
+    const chosenIcon = customIcon && !ignoreCustomIcon ? customIcon : null;
+    const { src, onError: handleInternalError, isBundled } = useProviderLogo(providerId, !chosenIcon);
     const fallbackIcon = getProviderLogoFallbackIcon(providerId);
+    const fallbackMark = fallback !== undefined
+        ? <>{fallback}</>
+        : fallbackIcon ? <Icon name={fallbackIcon} className={cn('text-muted-foreground', className)} /> : null;
 
     const handleError = React.useCallback(() => {
         handleInternalError();
         externalOnError?.();
     }, [handleInternalError, externalOnError]);
 
-    if (customIcon && !ignoreCustomIcon) {
-        return <Icon name={customProviderIconName(customIcon)} className={cn('text-muted-foreground', className)} />;
+    if (chosenIcon) {
+        return <Icon name={customProviderIconName(chosenIcon)} className={cn('text-muted-foreground', className)} />;
     }
 
-    if (!hasLogo || !src) {
-        if (fallback !== undefined) return <>{fallback}</>;
-        return fallbackIcon ? <Icon name={fallbackIcon} className={cn('text-muted-foreground', className)} /> : null;
-    }
+    if (!src) return fallbackMark;
 
     if (tint) {
         return (
             <>
-                {/* A mask has no error event; the matching CORS image preserves fallback handling. */}
-                <img src={src} alt="" aria-hidden hidden crossOrigin="anonymous" onError={handleError} />
+                {isBundled ? <img key={src} src={src} alt="" aria-hidden hidden crossOrigin="anonymous" onError={handleError} /> : null}
                 <span
                     role={alt === '' ? undefined : 'img'}
                     aria-label={alt === '' ? undefined : alt ?? `${providerId} logo`}
@@ -69,6 +69,7 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
 
     return (
         <img
+            key={src}
             src={src}
             alt={alt ?? `${providerId} logo`}
             aria-hidden={alt === '' ? true : undefined}
@@ -77,7 +78,7 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
             decoding="async"
             fetchPriority="high"
             draggable={false}
-            onError={handleError}
+            onError={isBundled ? handleError : externalOnError}
         />
     );
 };
