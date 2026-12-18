@@ -113,10 +113,12 @@ import {
 import { reconcileAppImageDesktopEntry } from './linux-desktop-entry.mjs';
 import { unsupportedAppSpecificOpenError, validateLocalPath } from './path-open-utils.mjs';
 import { keepSessionCookies } from './browser-panel-cookies.mjs';
+import { createBrowserPanelCapture } from './browser-panel-capture.mjs';
 import {
   browserPanelPermissionAuditDetails,
   browserPanelWindowOpenTarget,
   plainChromeUserAgent,
+  resolveBrowserPanelContents as requireBrowserPanelContents,
   shouldAllowBrowserPanelCertificateError,
   shouldAllowBrowserPanelPermission,
 } from './browser-panel-security.mjs';
@@ -1141,16 +1143,11 @@ const FAVICON_MIME_TYPES = new Set([
  * window's contents. Membership of the panel's own session is the proof: only
  * views created with that partition have it, and nothing else in the app does.
  */
-const resolveBrowserPanelContents = (rawId) => {
-  const id = Number.isFinite(rawId) ? Math.trunc(rawId) : null;
-  if (id === null || id < 0) throw new Error('webContentsId is required');
-  const target = webContents.fromId(id);
-  if (!target || target.isDestroyed()) throw new Error('WebContents not found');
-  if (!isPanelSession(target.session)) {
-    throw new Error('That view is not a browser panel page');
-  }
-  return target;
-};
+const resolveBrowserPanelContents = (rawId) => requireBrowserPanelContents(rawId, (id) => webContents.fromId(id), isPanelSession);
+
+const browserPanelCapture = createBrowserPanelCapture({
+  measureCapture: (base64) => nativeImage.createFromBuffer(Buffer.from(base64, 'base64')).getSize(),
+});
 
 /** Panel pages the agent has worked in; their debugger session holds focus emulation. */
 const focusEmulatedPanelContents = new WeakSet();
@@ -4789,14 +4786,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
 
     case 'desktop_browser_capture_page': {
       const wc = resolveBrowserPanelContents(args.webContentsId);
-      const image = await wc.capturePage();
-      const buffer = image.toJPEG(82);
-      return {
-        mime: 'image/jpeg',
-        base64: buffer.toString('base64'),
-        width: image.getSize().width,
-        height: image.getSize().height,
-      };
+      return browserPanelCapture.captureViewport(wc, args.fullViewport === true);
     }
 
     case 'desktop_capture_page_rect': {

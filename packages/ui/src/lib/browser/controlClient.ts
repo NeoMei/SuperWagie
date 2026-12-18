@@ -162,14 +162,30 @@ const claimRequest = async (requestId: string): Promise<boolean> => {
   }
 };
 
-const postResult = async (requestId: string, outcome: { ok: boolean; data?: unknown; error?: string }): Promise<void> => {
+type ActionOutcome = { ok: boolean; data?: unknown; error?: string };
+
+const postResult = async ({ requestId, action }: BrowserControlRequest, outcome: ActionOutcome): Promise<void> => {
   try {
-    const response = await runtimeFetch('/api/browser-control/result', {
+    const captureRoute = action === 'browser.capture' && outcome.ok;
+    const post = (path: string, result: ActionOutcome) => runtimeFetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requestId, ...outcome }),
+      body: JSON.stringify({ requestId, ...result }),
     });
-    if (!response.ok) {
+    let response: Response | null;
+    try {
+      response = await post(captureRoute ? '/api/browser-control/capture-result' : '/api/browser-control/result', outcome);
+    } catch (error) {
+      if (!captureRoute) throw error;
+      response = null;
+    }
+    if (!response?.ok && captureRoute) {
+      const deliveryError = response
+        ? `The server rejected the browser screenshot (HTTP ${response.status}). No screenshot was saved.`
+        : 'The browser screenshot could not be delivered.';
+      response = await post('/api/browser-control/result', { ok: false, error: deliveryError });
+    }
+    if (response && !response.ok) {
       console.warn(
         `[browser-control] the server rejected the result for ${requestId} (HTTP ${response.status}); `
         + 'the agent will see this action time out',
@@ -345,8 +361,8 @@ const noSessionCloseError = (): string => (
  * same per-client fact the event stream declared to the server; otherwise the
  * agent only learns a page is display-only when its next action fails.
  */
-const answer = (request: BrowserControlRequest, outcome: { ok: boolean; data?: unknown; error?: string }): Promise<void> => (
-  postResult(request.requestId, request.action === 'browser.open' && outcome.ok
+const answer = (request: BrowserControlRequest, outcome: ActionOutcome): Promise<void> => (
+  postResult(request, request.action === 'browser.open' && outcome.ok
     ? { ...outcome, data: Object.assign({}, outcome.data, { drivable: canDriveBrowserPage() }) }
     : outcome)
 );
@@ -561,7 +577,7 @@ const runAction = async (
   caller: Caller,
   action: string,
   parameters: BrowserControlRequest['parameters'],
-): Promise<{ ok: boolean; data?: unknown; error?: string }> => {
+): Promise<ActionOutcome> => {
   try {
     const data = await controller.run(action, parameters);
     if (action === 'browser.snapshot' && Object(data) === data) {
