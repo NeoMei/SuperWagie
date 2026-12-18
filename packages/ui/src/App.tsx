@@ -5,6 +5,7 @@ import { AppStartupOverlay } from '@/components/ui/AppStartupOverlay';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
 import { XiashuoPairDialog } from '@/components/chat/XiashuoPairDialog';
+import { XiashuoAddAgentDialog } from '@/components/chat/XiashuoAddAgentDialog';
 import { SharedTrustConfirmDialog } from '@/components/projects/SharedTrustConfirmDialog';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { FireworksProvider } from '@/contexts/FireworksContext';
@@ -927,6 +928,7 @@ function App({ apis }: AppProps) {
                   <XuangeneLogDialog />
                   <AppLinkConfirmDialog />
                   <XiashuoPairDialog />
+                  <XiashuoAddAgentDialog />
                   <SharedTrustConfirmDialog />
                   <OpenCodeTrustDialog />
                   <ConfigUpdateOverlay />

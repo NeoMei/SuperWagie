@@ -1,6 +1,7 @@
 import React from 'react';
 
-import { useWebviewNavigation } from '@/components/browser/useWebviewNavigation';
+import { readEventPayload, useWebviewNavigation } from '@/components/browser/useWebviewNavigation';
+import { openXiashuoAddAgentDialog } from '@/components/chat/xiashuoAddAgentDialogStore';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { subscribePlatformAccountState } from '@/lib/platformAccount';
 import { cn } from '@/lib/utils';
@@ -25,6 +26,38 @@ const WEB_URL = 'https://agentsbb.quukk.com';
 const BROWSER_PARTITION = 'persist:openchamber-browser';
 const AUTO_RELOGIN_COOLDOWN_MS = 10_000;
 const MAX_CONSECUTIVE_AUTO_RELOGINS = 2;
+// 犇马 special handling for 虾说's 「添加智能体」 menu: instead of opening the
+// pairing-code guide drawer, the host lets the user pick local agent platforms
+// and binds them directly. The webview is sandboxed without a preload bridge,
+// so an injected capture listener intercepts that click and reports back with
+// a tagged console message.
+const BENMA_ADD_AGENT_REQUEST = '__OC_BENMA_ADD_AGENT__';
+const ADD_AGENT_HOOK_SCRIPT = [
+  '(() => {',
+  '  if (window.__ocBenmaAddAgentHook) return;',
+  '  window.__ocBenmaAddAgentHook = true;',
+  "  const labels = new Set(['添加智能体', 'Add agent', 'Add Agent']);",
+  '  const findTarget = (node) => {',
+  "    let el = node && node.nodeType === 1 ? node : (node && node.parentElement) || null;",
+  '    for (let depth = 0; el && depth < 4; depth += 1, el = el.parentElement) {',
+  "      if (el.tagName === 'BUTTON' || el.tagName === 'A' || el.getAttribute('role') === 'menuitem') {",
+  "        const text = String(el.textContent || '').trim();",
+  '        if (labels.has(text)) return el;',
+  '      }',
+  '    }',
+  '    return null;',
+  '  };',
+  "  document.addEventListener('click', (event) => {",
+  '    const target = findTarget(event.target);',
+  '    if (!target) return;',
+  '    event.preventDefault();',
+  '    event.stopPropagation();',
+  '    event.stopImmediatePropagation();',
+  "    try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch {}",
+  '    console.log(' + JSON.stringify(BENMA_ADD_AGENT_REQUEST) + ');',
+  '  }, true);',
+  '})();',
+].join('\n');
 
 type LoginUrlResult = { ok: true; url: string; sub?: string } | { ok: false; code?: string };
 
@@ -196,6 +229,35 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     consecutiveAutoReloginsRef.current = 0;
     void attemptRelogin('manual');
   }), [attemptRelogin]);
+
+  // 犇马 special handling for 虾说's 「添加智能体」 entry (see ADD_AGENT_HOOK_SCRIPT).
+  React.useEffect(() => {
+    const webview = webviewElement;
+    if (!webview) return;
+    const injectHook = (): void => {
+      try {
+        void webview.executeJavaScript(ADD_AGENT_HOOK_SCRIPT).catch(() => {});
+      } catch {
+        // Webview not attached yet.
+      }
+    };
+    const onDomReady = (): void => { injectHook(); };
+    const onConsoleMessage = (event: Event): void => {
+      const detail = readEventPayload<{ message?: string }>(event);
+      if (String(detail.message ?? '') === BENMA_ADD_AGENT_REQUEST) openXiashuoAddAgentDialog();
+    };
+    webview.addEventListener('dom-ready', onDomReady);
+    webview.addEventListener('console-message', onConsoleMessage);
+    try {
+      if (!webview.isLoading()) injectHook();
+    } catch {
+      // Not attached yet.
+    }
+    return () => {
+      webview.removeEventListener('dom-ready', onDomReady);
+      webview.removeEventListener('console-message', onConsoleMessage);
+    };
+  }, [webviewElement]);
 
   return (
     <div className={cn('relative h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
