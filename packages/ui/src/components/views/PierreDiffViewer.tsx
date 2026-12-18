@@ -43,6 +43,12 @@ import { getDiffLinesText } from '@/lib/diff/selectedDiffLines';
 import { findWordAtOffset } from '@/lib/diff/findWord';
 import type { DiffFindSide } from '@/lib/diff/diffFind';
 import { PIERRE_DIFF_TINT_CSS } from '@/lib/shiki/pierreDiffTint';
+import {
+  FIND_CURRENT_ATTR,
+  getDiffShadowRoot,
+  rowMatchesSide,
+  scrollDiffInstanceToLine,
+} from './pierreDiffScroll';
 import { DiffStickyScrollbar } from './DiffStickyScrollbar';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 
@@ -152,7 +158,6 @@ export interface PierreDiffViewerHandle {
 }
 
 const FIND_MARK_ATTR = 'data-oc-find-mark';
-const FIND_CURRENT_ATTR = 'data-oc-find-current';
 const FIND_STYLE_ATTR = 'data-oc-find-style';
 
 // Injected into the diff's shadow root, so it must not rely on Tailwind. The
@@ -688,11 +693,6 @@ const waitForDiffReady = (
   };
 };
 
-const getDiffShadowRoot = (container: HTMLElement | null): ShadowRoot | null => {
-  const host = container?.querySelector('diffs-container');
-  return host?.shadowRoot ?? null;
-};
-
 const clearFindHighlights = (root: ShadowRoot): void => {
   const parents = new Set<Node>();
   root.querySelectorAll(`mark[${FIND_MARK_ATTR}]`).forEach((mark) => {
@@ -702,45 +702,6 @@ const clearFindHighlights = (root: ShadowRoot): void => {
     parents.add(parent);
   });
   parents.forEach((parent) => parent.normalize());
-};
-
-const rowMatchesSide = (row: Element, side: DiffFindSide): boolean => {
-  const lineType = row.getAttribute('data-line-type');
-  if (lineType === 'deletion' || lineType === 'change-deletion') return side === 'deletions';
-  if (lineType === 'addition' || lineType === 'change-addition') return side === 'additions';
-  // A context row. Split view renders one in each column, numbered on that
-  // column's side, so a row only answers for its own column; the unified
-  // column numbers context rows on the additions side.
-  const column = row.closest('[data-deletions], [data-additions]');
-  if (!column) return side === 'additions';
-  return column.hasAttribute('data-deletions') ? side === 'deletions' : side === 'additions';
-};
-
-/** A line inside a hunk is always rendered; gaps and trailing context may not be. */
-const isWithinHunk = (fileDiff: FileDiffMetadata | undefined, lineNumber: number, side: DiffFindSide): boolean => {
-  if (!fileDiff) return false;
-  return fileDiff.hunks.some((hunk) => side === 'additions'
-    ? lineNumber >= hunk.additionStart && lineNumber < hunk.additionStart + hunk.additionCount
-    : lineNumber >= hunk.deletionStart && lineNumber < hunk.deletionStart + hunk.deletionCount);
-};
-
-/**
- * The library's renderability oracle is additions-only, so a deletions line in
- * a collapsed gap is translated to the additions line sharing its row region
- * (the old/new offset is constant across an unchanged gap). Returns undefined
- * when the line is not in a gap.
- */
-const deletionGapToAdditionLine = (hunks: FileDiffMetadata['hunks'], deletionLine: number): number | undefined => {
-  for (let index = 0; index <= hunks.length; index += 1) {
-    const next = hunks[index];
-    const prev = hunks[index - 1];
-    const gapStart = prev ? prev.deletionStart + prev.deletionCount : 1;
-    const gapEnd = next ? next.deletionStart : Number.POSITIVE_INFINITY;
-    if (deletionLine < gapStart || deletionLine >= gapEnd) continue;
-    const anchor = next ?? prev;
-    return anchor ? deletionLine + (anchor.additionStart - anchor.deletionStart) : undefined;
-  }
-  return undefined;
 };
 
 // A row's text nodes in order — the offset space `wrapRowSpan` and matches share.
@@ -1537,58 +1498,14 @@ const PierreDiffViewerBody: React.FC<
   const fileDiff = useDiffSwapAfterHighlight(incomingFileDiff, workerPool);
 
   const scrollToLine = useCallback((target: { lineNumber: number; side: DiffFindSide; align?: 'start' | 'center' }): boolean => {
-    const instance = diffInstanceRef.current;
-    const { lineNumber, side, align = 'start' } = target;
-    if (!instance || lineNumber < 1) return false;
-
-    // `isLineRenderable` wraps the library's additions-only oracle, so a
-    // deletions gap line is translated to its additions counterpart first.
-    const oracleLine = side === 'additions'
-      ? lineNumber
-      : deletionGapToAdditionLine(fileDiff?.hunks ?? [], lineNumber);
-
-    const isRenderable = (): boolean => {
-      if (isWithinHunk(fileDiff, lineNumber, side)) return true;
-      // A partial diff has no file contents, so collapsed gaps never hydrate.
-      if (fileDiff?.isPartial) return false;
-      return oracleLine !== undefined && instance.isLineRenderable(oracleLine);
-    };
-
-    // The rendered row is the authority on where the line is: it is centered
-    // directly. A virtualized diff may not have rendered it yet, so the
-    // virtualizer is first moved to the line's estimated position (its cached
-    // geometry can be stale right after the file expanded), and the next
-    // attempt centers the row it renders there.
-    const scrollNow = (): boolean => {
-      const root = getDiffShadowRoot(diffContainerRef.current);
-      for (const row of root?.querySelectorAll(`[data-line="${lineNumber}"]`) ?? []) {
-        if (!(row instanceof HTMLElement) || !rowMatchesSide(row, side)) continue;
-        // The active mark when it is painted: aligning the whole row would
-        // also scroll a wide line sideways, under the line numbers.
-        const target = row.querySelector(`mark[${FIND_CURRENT_ATTR}]`) ?? row;
-        target.scrollIntoView({ block: align === 'center' ? 'center' : 'start', inline: 'nearest' });
-        return true;
-      }
-      if (!(instance instanceof VirtualizedFileDiff)) return false;
-      const position = instance.getLinePosition(lineNumber, side);
-      const virtualizer = instanceVirtualizerRef.current ?? sharedVirtualizerRef.current?.virtualizer ?? null;
-      if (!position || !virtualizer) return false;
-      const scrollRoot = virtualizer.getRoot();
-      const viewportHeight = scrollRoot instanceof Document ? globalThis.innerHeight : (scrollRoot?.getBoundingClientRect().height ?? 0);
-      const base = (instance.top ?? 0) + position.top;
-      // Re-read the scroll height the virtualizer clamps against: it predates
-      // a file that just expanded.
-      virtualizer.markDOMDirty();
-      virtualizer.scrollTo({ top: base - Math.max(0, (viewportHeight - position.height) / 2), behavior: 'auto' });
-      return false;
-    };
-
-    if (isRenderable()) return scrollNow();
-    // A collapsed gap is not rendered until expanded; revealLine is
-    // additions-indexed and only works for a full diff. Either way the line is
-    // not on screen yet, so the caller tries again on a later frame.
-    if (!fileDiff?.isPartial && oracleLine !== undefined) instance.revealLine(oracleLine);
-    return false;
+    return scrollDiffInstanceToLine({
+      instance: diffInstanceRef.current,
+      fileDiff,
+      container: diffContainerRef.current,
+      instanceVirtualizer: instanceVirtualizerRef.current,
+      sharedVirtualizer: sharedVirtualizerRef.current?.virtualizer ?? null,
+      target,
+    });
   }, [fileDiff]);
 
   React.useImperativeHandle(handleRef, () => ({ scrollToLine, setFindHighlights }), [scrollToLine, setFindHighlights]);
