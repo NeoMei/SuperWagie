@@ -1,4 +1,9 @@
 import { describe, expect, test, beforeEach, afterEach, mock } from "bun:test"
+import { execFileSync } from "node:child_process"
+import fsPromises from "node:fs/promises"
+import os from "node:os"
+import nodePath from "node:path"
+import { checkRevertRestorePaths } from "../../../web/server/lib/fs/reverted-folders.js"
 import type { PermissionRequest } from "@/types/permission"
 import type { FormRequest } from "@/lib/opencode/model"
 import type { InputState } from "./input-store"
@@ -21,6 +26,8 @@ const sessionMessageRecords = new Map<string, Array<{ info: Message; parts: Part
 let cursorMessagePages: Array<{ items: Array<{ info: Message; parts: Part[] }>; cursor: { next?: string } }> | null = null
 const sessionRecords = new Map<string, Session>()
 const failingRevertSessionIds = new Set<string>()
+const restorePaths = new Map<string, string[]>()
+let restoreWorkspaceFiles: ((sessionId: string) => Promise<void>) | undefined
 let beforeStageRevert: (() => Promise<void>) | undefined
 let beforeHistoryRead: (() => Promise<void>) | undefined
 let sessionDeleteError: unknown | null = null
@@ -133,6 +140,10 @@ mock.module("@/lib/opencode/client", () => ({
       replyCalls.push({ method: "session.abort", params: { sessionID: sessionId, directory } })
       return true
     }),
+    readRevertRestorePaths: mock(async (sessionId: string, _messageId: string | null, directory?: string | null) => ({
+      directory: directory ?? "",
+      files: restorePaths.get(sessionId) ?? [],
+    })),
     stageRevert: mock(async (sessionId: string, messageId: string, options?: { directory?: string | null }) => {
       replyCalls.push({
         method: "session.revert.stage",
@@ -140,6 +151,7 @@ mock.module("@/lib/opencode/client", () => ({
       })
       await beforeStageRevert?.()
       if (failingRevertSessionIds.has(sessionId)) throw new Error("session.revert.stage failed (500): rejected")
+      await restoreWorkspaceFiles?.(sessionId)
       // Mirror the server: staging records the marker on the session, which is
       // what the action re-reads through `getSession` afterwards.
       const record = sessionRecords.get(sessionId)
@@ -356,7 +368,14 @@ mock.module("@/stores/useGlobalSessionsStore", () => ({
 }))
 
 mock.module("@/lib/runtime-fetch", () => ({
-  runtimeFetch: async (path: string, init?: { body?: string }) => {
+  runtimeFetch: async (path: string, init?: { body?: string; directory?: string }) => {
+    if (path === "/api/fs/reverted-folders/check-restore" && init?.directory) {
+      const files = JSON.parse(String(init.body)).files
+      return Response.json(await checkRevertRestorePaths(init.directory, files, { fsPromises, path: nodePath }))
+    }
+    if (path === "/api/fs/reverted-folders/remove") {
+      return Response.json({ removed: [] })
+    }
     const payload = JSON.parse(String(init?.body ?? "{}"))
     openchamberRouteRequests.push({ path, body: payload })
     beforeArchiveRouteResolve?.(path)
@@ -2651,6 +2670,74 @@ describe("revertToMessage passes session directory", () => {
       attachedFiles: [],
     })
   })
+
+  const operations = ["checkout", "remove", "link in one plan", "link across plans", "no collision"] as const
+  for (const operation of operations) {
+    test(`checks every session before a snapshot restore: ${operation}`, () => checkSnapshotRestore(operation))
+  }
+
+  async function checkSnapshotRestore(operation: typeof operations[number]) {
+    const root = await fsPromises.realpath(await fsPromises.mkdtemp(nodePath.join(os.tmpdir(), "openchamber-revert-")))
+    try {
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
+      git("init", "-q")
+      const tracked = nodePath.join(root, "tracked.txt")
+      const exportsPath = nodePath.join(root, "exports")
+      await fsPromises.writeFile(tracked, "snapshot version")
+      await fsPromises.writeFile(exportsPath, "snapshot export file")
+      git("add", "tracked.txt", "exports")
+      const snapshotWithExport = git("write-tree")
+      git("rm", "--cached", "-f", "exports")
+      const snapshotWithoutExport = git("write-tree")
+      await fsPromises.unlink(exportsPath)
+      await fsPromises.mkdir(exportsPath)
+      await fsPromises.writeFile(nodePath.join(root, ".gitignore"), "exports/\n")
+      await fsPromises.writeFile(nodePath.join(root, "exports/report.csv"), "user export")
+      await fsPromises.writeFile(tracked, "current edit")
+      const parent = { ...sessionFixture("parent"), directory: root }
+      const child = { ...sessionFixture("child"), parentID: parent.id, directory: root }
+      const subfolder = nodePath.join(root, "app")
+      await fsPromises.mkdir(subfolder)
+      const peer = { ...sessionFixture("peer"), parentID: parent.id, directory: subfolder }
+      const prompt = (sessionID: string): Message => ({ id: `${sessionID}-prompt`, sessionID, role: "user", time: { created: 2 } })
+      const store = createStore({}, { session: [parent, child, peer], message: { [parent.id]: [prompt(parent.id)] } })
+      for (const session of [parent, child, peer]) {
+        sessionRecords.set(session.id, session)
+        sessionMessageRecords.set(session.id, [{ info: prompt(session.id), parts: [] }])
+      }
+      restorePaths.set(child.id, ["tracked.txt"])
+      if (operation === "checkout") restorePaths.set(parent.id, ["exports"])
+      if (operation === "remove") restorePaths.set(peer.id, ["exports"])
+      if (operation === "link in one plan") restorePaths.set(child.id, ["tracked.txt", "alias", "alias/report.csv"])
+      if (operation === "link across plans") {
+        restorePaths.set(child.id, ["tracked.txt", "alias"])
+        restorePaths.set(peer.id, ["alias/report.csv"])
+      }
+      restoreWorkspaceFiles = async (sessionId) => {
+        if (sessionId === child.id) git("checkout", snapshotWithoutExport, "--", "tracked.txt")
+        if (operation === "checkout" && sessionId === parent.id) git("checkout", snapshotWithExport, "--", "exports")
+        if (operation === "remove" && sessionId === peer.id) await fsPromises.rm(exportsPath, { recursive: true })
+      }
+      const { setActionRefs, revertToMessage } = await import("./session-actions")
+      setActionRefs(createChildStores([[root, store]]), () => root)
+
+      const reverting = revertToMessage(parent.id, prompt(parent.id).id)
+      if (operation === "no collision") {
+        await reverting
+        expect(await fsPromises.readFile(tracked, "utf8")).toBe("snapshot version")
+      } else {
+        const error = operation.startsWith("link") ? "an overlapping restore path could introduce a link" : "Cannot restore exports"
+        await expect(reverting).rejects.toThrow(error)
+        expect(replyCalls.filter((call) => call.method === "session.revert.stage")).toEqual([])
+        expect(await fsPromises.readFile(tracked, "utf8")).toBe("current edit")
+      }
+      expect(await fsPromises.readFile(nodePath.join(root, "exports/report.csv"), "utf8")).toBe("user export")
+    } finally {
+      restorePaths.clear()
+      restoreWorkspaceFiles = undefined
+      await fsPromises.rm(root, { recursive: true, force: true })
+    }
+  }
 
   test("holds a new prompt until staging settles, and preserves it when staging fails", async () => {
     for (const fail of [false, true]) {

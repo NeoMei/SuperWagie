@@ -369,9 +369,30 @@ describe('OpenCode lifecycle', () => {
       ]);
       expect(spawnMock.mock.calls[0][2].env).not.toHaveProperty('OPENCODE_PRINT_LOGS');
       expect(JSON.stringify(journal.snapshot())).not.toMatch(/secret|private/);
+      expect(runtime.sharesLocalFilesystem()).toBe(true);
     } finally {
       await runtime.testState.openCodeProcess.close();
     }
+  });
+
+  it('does not treat a configured loopback OpenCode as sharing the filesystem', async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ version: '2.5.1', pid: 42, urls: [], paths: { tmp: '/tmp' } }),
+    }));
+    const runtime = createRuntime({
+      env: {
+        ENV_CONFIGURED_OPENCODE_HOST: { origin: 'http://localhost:4095', port: 4095 },
+        ENV_EFFECTIVE_PORT: 4095,
+        ENV_SKIP_OPENCODE_START: true,
+      },
+      reapManagedOrphanedProcesses: vi.fn(async () => ({ reaped: 0 })),
+    });
+
+    await runtime.bootstrapOpenCodeAtStartup();
+
+    expect(runtime.testState.isOpenCodeReady).toBe(true);
+    expect(runtime.sharesLocalFilesystem()).toBe(false);
   });
 
   it('records an authoritative ready terminal event for external startup', async () => {
