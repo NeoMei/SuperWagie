@@ -53,6 +53,7 @@ export default {
   id: ${JSON.stringify(PLUGIN_ID)},
   setup: async (ctx) => {
     await ctx.session.hook("retry", async (event) => {
+      if (event.agent === "openchamber-private-review") return
       // UniHub and product-named billing providers (SuperWagie) own credit
       // billing and cannot silently switch to another payer/provider.
       if (
@@ -102,6 +103,11 @@ export default {
           if (answer.action === "activate-credential") {
             await ctx.credential.activate({ credentialID: answer.credentialID })
           } else {
+            const session = await ctx.session.get({ sessionID: event.sessionID })
+            if ((session?.data ?? session)?.metadata?.openchamber?.poolId) {
+              await settle(false)
+              return
+            }
             await ctx.session.switchModel({ sessionID: event.sessionID, model: answer.model })
           }
         } catch {

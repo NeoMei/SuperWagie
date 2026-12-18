@@ -7,8 +7,36 @@
  * is simply unknown again.
  */
 import { z } from 'zod';
+import { isRecord } from './shared/guards.js';
 
 const DEFAULT_LIMIT = 5000;
+
+export const OPERATOR_CHILD_KIND = 'operator-child';
+
+const remoteOwnerSchema = z.object({
+  hub: z.string().min(1),
+  hubLabel: z.string(),
+  sessionId: z.string().min(1),
+  chosenByAuto: z.literal(true).optional(),
+});
+
+const operatorChildSchema = z.object({
+  metadata: z.object({
+    openchamber: z.object({
+      kind: z.literal(OPERATOR_CHILD_KIND),
+      parentID: z.string().min(1).optional().catch(undefined),
+      remoteOwner: remoteOwnerSchema.optional().catch(undefined),
+    }),
+  }),
+});
+
+export const childOwnerOf = (record) => {
+  if (!isRecord(record) || !isRecord(record.metadata) || !isRecord(record.metadata.openchamber)) return null;
+  if (record.metadata.openchamber.kind !== OPERATOR_CHILD_KIND) return null;
+  const link = operatorChildSchema.safeParse(record).data?.metadata.openchamber;
+  if (link?.remoteOwner) return { kind: 'remote', ...link.remoteOwner };
+  return link?.parentID ? { kind: 'local', sessionId: link.parentID } : null;
+};
 
 const createdSchema = z.object({
   type: z.literal('session.created'),

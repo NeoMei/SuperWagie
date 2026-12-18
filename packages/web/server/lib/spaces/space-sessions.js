@@ -143,6 +143,7 @@ export function createSpaceSessionIndex({ logger = console } = {}) {
     if (!idSchema.safeParse(id).success) return;
     hostIds.delete(id);
     hostIds.set(id, true);
+    claims.delete(id);
     if (hostIds.size > HOST_ID_MEMORY) hostIds.delete(hostIds.keys().next().value);
   };
   const isHostSessionId = (id) => hostIds.has(id);
@@ -184,7 +185,7 @@ export function createSpaceSessionIndex({ logger = console } = {}) {
     acceptSpaceList(spaceId, records, { complete }) {
       const filtered = filterSpaceSessionRecords({ spaceId, records, isHostSessionId, claimedBy });
       logDropped(spaceId, filtered.dropped);
-      releaseClaims(spaceId);
+      if (complete) releaseClaims(spaceId);
       for (const record of filtered.records) claims.set(record.id, spaceId);
       const entry = entryOf(spaceId);
       entry.records = filtered.records;
@@ -220,6 +221,7 @@ export function createSpaceSessionIndex({ logger = console } = {}) {
           return false;
         }
         if (payload.type === 'session.created') claims.set(sessionID, spaceId);
+        else if (payload.type === 'session.deleted' && owner === spaceId) claims.delete(sessionID);
       }
       return true;
     },

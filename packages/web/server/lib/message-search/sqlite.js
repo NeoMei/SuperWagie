@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
  */
 let opener;
 
-const wrap = (db, prepare) => {
+const wrap = (db, prepare, immediate = false) => {
   const statements = new Map();
   const statement = (sql) => {
     let prepared = statements.get(sql);
@@ -29,7 +29,7 @@ const wrap = (db, prepare) => {
       statement(sql).run(...params);
     },
     transaction: (work) => {
-      db.exec('BEGIN');
+      db.exec(immediate ? 'BEGIN IMMEDIATE' : 'BEGIN');
       try {
         const result = work();
         db.exec('COMMIT');
@@ -53,9 +53,9 @@ export const loadSqliteOpener = () => {
   try {
     const { DatabaseSync } = process.getBuiltinModule?.('node:sqlite') ?? require('node:sqlite');
     new DatabaseSync(':memory:').close();
-    opener = (dbPath) => {
+    opener = (dbPath, options) => {
       const db = new DatabaseSync(dbPath);
-      return wrap(db, (sql) => db.prepare(sql));
+      return wrap(db, (sql) => db.prepare(sql), options?.immediate);
     };
     return opener;
   } catch {
@@ -64,9 +64,9 @@ export const loadSqliteOpener = () => {
   try {
     const { Database } = require('bun:sqlite');
     new Database(':memory:').close();
-    opener = (dbPath) => {
+    opener = (dbPath, options) => {
       const db = new Database(dbPath);
-      return wrap(db, (sql) => db.query(sql));
+      return wrap(db, (sql) => db.query(sql), options?.immediate);
     };
   } catch {
     // No sqlite runtime at all.

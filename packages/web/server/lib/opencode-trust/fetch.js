@@ -18,6 +18,13 @@ const originOf = (buildOpenCodeUrl) => {
 };
 const asResponse = ({ status, body }) => Response.json(body, { status });
 const registryKey = Symbol.for('openchamber.opencode-trust.fetch-registry');
+const sentNotices = new WeakMap();
+
+export const noticeWhenSent = (init, notice) => {
+  sentNotices.set(init, notice);
+  return init;
+};
+
 const requestUrl = (input) => {
   try { return new URL(input instanceof Request ? input.url : input); } catch { return null; }
 };
@@ -25,9 +32,13 @@ const requestUrl = (input) => {
 export const createOpenCodeTrustFetch = ({ openCodeTrust, buildOpenCodeUrl, getOpenCodeAuthHeaders, fallbackDirectory, prepareDirectory, fetchImpl }) => {
   const resolveSessionDirectory = createTrustSessionDirectoryResolver({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl });
   return async (input, init) => {
+    const send = () => {
+      if (init) sentNotices.get(init)?.();
+      return fetchImpl(input, init);
+    };
     const url = requestUrl(input);
     const origin = originOf(buildOpenCodeUrl);
-    if (!url || url.origin !== origin || !url.pathname.startsWith('/api/')) return fetchImpl(input, init);
+    if (!url || url.origin !== origin || !url.pathname.startsWith('/api/')) return send();
     const request = input instanceof Request ? input : null;
     const method = init?.method ?? request?.method ?? 'GET';
     const headers = new Headers(init?.headers ?? request?.headers);
@@ -44,7 +55,7 @@ export const createOpenCodeTrustFetch = ({ openCodeTrust, buildOpenCodeUrl, getO
     if (originOf(buildOpenCodeUrl) !== origin) {
       return asResponse({ status: 503, body: { error: 'The OpenCode endpoint changed during the folder check' } });
     }
-    return fetchImpl(input, init);
+    return send();
   };
 };
 

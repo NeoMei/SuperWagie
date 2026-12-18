@@ -1,3 +1,5 @@
+import { reviewSetup } from './review-plugin.js';
+
 const PLUGIN_ID = 'openchamber-session-title';
 
 // Same title style as the regeneration prompt in
@@ -32,6 +34,7 @@ export default {
         agent.system = TITLE_SYSTEM_PROMPT
       })
     })
+${reviewSetup('({ url: process.env.OPENCHAMBER_AGENT_TOOL_URL, token: process.env.OPENCHAMBER_AGENT_TOOL_TOKEN })')}
   },
 }
 `;

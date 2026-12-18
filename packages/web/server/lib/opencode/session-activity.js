@@ -24,13 +24,19 @@ const runningShellsSchema = z.array(z.object({
   metadata: z.object({ sessionID: z.string().optional() }).nullish(),
   time: z.object({ started: z.number() }),
 }));
+const IMAGE_JOB_LIFETIME_MS = 31 * 60 * 1000;
 const backgroundJobsSchema = z.array(z.object({
+  id: z.string().optional(),
   kind: z.string().min(1),
   sessionID: z.string().min(1),
   status: z.enum(['running', 'completed', 'error', 'cancelled']),
   command: z.string().optional(),
+  childSessionID: z.string().optional(),
   time: z.object({ started: z.number() }),
 }));
+
+export const isRunningJob = (job, now = Date.now()) => job.status === 'running'
+  && (job.kind !== 'image' || now - job.startedAt < IMAGE_JOB_LIFETIME_MS);
 
 export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs = 10_000, fetchImpl = fetch, supportsBackgroundJobs = true }) => {
   const openCodeGet = async (fetchPath, query, signal = AbortSignal.timeout(timeoutMs)) => {
@@ -180,9 +186,46 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
     const parsed = backgroundJobsSchema.safeParse(unwrapOpenCodeResponse(body));
     if (!parsed.success) return null;
     return parsed.data.filter((job) => job.status === 'running').map((job) => ({
-      kind: job.kind, sessionID: job.sessionID, command: job.command, startedAt: job.time.started,
+      id: job.id, kind: job.kind, sessionID: job.sessionID, command: job.command, childSessionID: job.childSessionID, startedAt: job.time.started,
     }));
   };
 
-  return { fetchActiveSessionStatuses, fetchChildSessionIds, hasWorkingChildren, hasWorkingDescendants, fetchRunningShells, fetchRunningBackgroundJobs };
+  const fetchAllRunningBackgroundJobs = async ({ includeSubagents = true } = {}) => {
+    if (!supportsBackgroundJobs) return undefined;
+    const base = buildOpenCodeUrl('/api/experimental/job', '');
+    const query = new URLSearchParams({ status: 'running' });
+    const response = await fetchImpl(`${base}?${query}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json', ...getOpenCodeAuthHeaders() },
+      signal: AbortSignal.timeout(timeoutMs),
+    }).catch(() => null);
+    if (!response) return null;
+    const text = await response.text().catch(() => null);
+    if (text === null) return null;
+    if (response.status === 404 && (!text.trim() || text.trim() === 'Not Found')) return undefined;
+    if (!response.ok) return null;
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    const parsed = backgroundJobsSchema.safeParse(unwrapOpenCodeResponse(body));
+    if (!parsed.success) return null;
+    const now = Date.now();
+    const mapped = parsed.data
+      .map((job) => ({
+        id: job.id ?? '',
+        kind: job.kind,
+        status: job.status,
+        sessionID: job.sessionID,
+        command: job.command,
+        childSessionID: job.childSessionID,
+        startedAt: job.time.started,
+      }))
+      .filter((job) => isRunningJob(job, now) && (includeSubagents || job.kind !== 'subagent'));
+    return mapped;
+  };
+
+  return { fetchActiveSessionStatuses, fetchChildSessionIds, hasWorkingChildren, hasWorkingDescendants, fetchRunningShells, fetchRunningBackgroundJobs, fetchAllRunningBackgroundJobs };
 };

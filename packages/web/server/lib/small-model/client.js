@@ -1,5 +1,13 @@
 import { OpenCode } from '@opencode/client';
-import { asNonEmptyString } from '../shared/guards.js';
+import { asNonEmptyString, isRecord } from '../shared/guards.js';
+
+const isTrustRefusal = (value) => isRecord(value) && (value.code === 'opencode_trust_refused' || value.status === 403 && value.body?.code === 'opencode_trust_refused');
+
+export function getTrustRefusal(cause) {
+  if (isTrustRefusal(cause)) return cause;
+  if (isRecord(cause) && isTrustRefusal(cause.cause)) return cause.cause;
+  return null;
+}
 
 // The running OpenCode instance is the only transport this module has. It is
 // wired once from `server/index.js`, and re-read on every call because the

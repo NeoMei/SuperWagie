@@ -206,8 +206,9 @@ export const createArchiveStore = ({
     return { applied: targets, failedIds: [] };
   };
 
-  const getAll = async () => {
-    await load();
+  const getAll = async ({ requireComplete = false } = {}) => {
+    const result = await load();
+    if (requireComplete && !result.ok) throw new Error('Could not read the legacy session archive overlay');
     return snapshot();
   };
 
