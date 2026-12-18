@@ -22,7 +22,7 @@ This module provides OpenCode server integration utilities for the web server ru
 ## Standard engine API contract
 
 The standard runtime pins the official client, schema and packaged CLI to
-2.5.1. External and standalone engines must be 2.2.4 or newer within 2.x;
+2.6.3. External and standalone engines must be 2.2.4 or newer within 2.x;
 `compatibility.js` owns this minimum and the VS Code CLI preflight uses the
 same predicate. The frozen Intel local source retains its separate 2.1.4
 engine and compatibility guard until it is ported independently.
@@ -76,7 +76,7 @@ than the packaged CLI and then the bundled CLI remain bounded compatibility
 fallbacks. A missing server and CLI fails managed startup with
 `OPENCODE_BINARY_MISSING`; it never falls through to a system installation.
 
-The bundled server is staged from the pinned `@opencode/server@2.5.1` package
+The bundled server is staged from the pinned `@opencode/server@2.6.3` package
 and its platform-native assets. Its launch entry owns the server-only contract
 and carries SuperWagie's MCP client identity rewrites, so Desktop keeps using
 the bundled server and skips automatic downloads of unbranded official
@@ -85,6 +85,13 @@ SuperWagie releases advance the bundled OpenCode version together with the app.
 The existing CLI staging and managed CLI updater remain active only for legacy
 CLI-only packages without `resources/opencode-server`. Administrator and
 explicit Settings bindings keep their existing priority.
+
+For legacy CLI-only packages, the desktop updater compares against the packaged
+version and launches the verified platform executable in server mode when it is
+newer. It confirms both the selected executable and the running server's version
+before reporting success. A cache entry marked by the former launcher's
+selection mismatch gets one retry during the update check. Other startup
+failures remain quarantined.
 
 ### Why compatibility engines stay with their package
 
@@ -566,7 +573,10 @@ The runtime maintains active-session count incrementally from idempotent activit
   - `bootstrapOpenCodeAtStartup()`
   - `startHealthMonitoring(healthCheckIntervalMs)`
   - `waitForPortRelease(port, timeoutMs, hostname?)`
-  - `killProcessOnPort(port)`
+
+### Why stopping OpenCode never frees its port by force
+
+A restart or shutdown stops the managed OpenCode through its own handle: its process group on macOS and Linux, or its stdin lease and process tree on Windows. A port lookup cannot establish ownership. It can include an OpenCode client or a program that took the port after OpenCode stopped. Restart and shutdown wait for the port to become free and log a timeout if it stays taken. A restart can allocate a new port automatically; a fixed `OPENCODE_PORT` reports a port conflict.
 
 Managed OpenCode launch also merges the environment returned by the agent-tool
 runtime and the opt-in system prompt optimizer, each appending its `file://`
@@ -1171,7 +1181,8 @@ headers }` or v1 `{ npm, options }`. The stored entry is always a
 - `registerSettingsUtilityRoutes(app, dependencies)`: registers small settings utility endpoints:
   - `GET /api/config/themes`
   - `POST /api/config/reload` — restarts OpenCode on request. Config edits no longer need it; it stays for the changes that cannot be hot-applied (OpenCode binary, port, managed/external switch) and as a manual recovery. Managed OpenCode restarts and returns `requiresReload: true`. External OpenCode returns `requiresManualRestart: true` (changes are already on disk; the connected server must be restarted outside OpenChamber).
-- `registerCommonRequestMiddleware(app, dependencies)`: registers shared request middleware stack:
+- `registerCommonRequestMiddleware(app, dependencies)`: registers shared request middleware stack before server status routes, sign-in, body parsing, and forwarding:
+  - rejects cross-origin and opaque-origin (`Origin: null`) state-changing HTTP requests (`POST`, `PUT`, `PATCH`, `DELETE`, etc.) unless the request matches the client CORS allowlist, is same-origin with `Host` / `X-Forwarded-Host`, hits an exact inbound webhook route (`/api/hooks/<id>`), or carries a verified client bearer token via `dependencies.authenticateBearerToken`
   - conditional JSON body parser behavior for `/api/*` vs non-API requests
   - URL-encoded parser setup
   - request logging middleware

@@ -546,9 +546,9 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         return result.ok;
     }, [earlierAssistantText, messageTextContent]);
 
-    const handleRevert = React.useCallback(() => {
+    const handleRevert = React.useCallback((options?: { files?: boolean }) => {
         if (!sessionId || !message.info.id) return;
-        useSessionUIStore.getState().revertToMessage(sessionId, message.info.id);
+        void useSessionUIStore.getState().revertToMessage(sessionId, message.info.id, options).catch(() => undefined);
     }, [sessionId, message.info.id]);
 
     // Extension actions for this role. The record is read at click time so a

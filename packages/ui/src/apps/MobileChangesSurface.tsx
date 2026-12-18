@@ -22,6 +22,9 @@ import { branchPathRevisions, isBranchScopeAvailable, isBranchScopeDefinitelyUna
 import { CommitSection } from '@/components/views/git/CommitSection';
 import { ConflictDialog } from '@/components/views/git/ConflictDialog';
 import { DirtyBranchSwitchDialog } from '@/components/views/git/DirtyBranchSwitchDialog';
+import { captureGitActionRuntime } from '@/components/views/git/gitActionRuntime';
+import { checkoutAndReport, commitAndSwitchBranch, revertAndSwitchBranch } from '@/components/views/git/switchBranch';
+import { isAmbiguousTransportFailure } from '@/lib/relay/transport-error';
 import { SyncActions } from '@/components/views/git/SyncActions';
 import { ContributorDestinationDialog } from '@/components/views/git/ContributorDestinationDialog';
 import { useContributorDestinationChooser } from '@/components/views/git/contributorDestination';
@@ -97,7 +100,6 @@ import { PendingGitOperationError } from '@/lib/source-control/git-operation-rec
 import { useGitPublishChooser } from '@/components/views/git/useGitPublishChooser';
 import { PublishDialog } from '@/components/views/git/PublishDialog';
 import { settleGitFileReverts } from './mobileChangesOperations';
-import { commitAndSwitchBranch } from './mobileDirtySwitch';
 import { normalizePath } from '@/lib/pathNormalization';
 
 type SyncAction = 'fetch' | 'pull' | 'sync' | 'publish' | null;
@@ -593,7 +595,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     return changeEntries.find((entry) => entry.path === route.path) ?? null;
   }, [changeEntries, route]);
 
-  const refreshStatusAndBranches = React.useCallback(async (showErrors = true) => {
+  const refreshStatusAndBranches = React.useCallback(async (showErrors = true, isCurrentVisit?: () => boolean) => {
     if (!currentDirectory) return;
     try {
       await Promise.all([
@@ -601,7 +603,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         fetchBranches(currentDirectory, git),
       ]);
     } catch (error) {
-      if (showErrors) {
+      if (showErrors && isCurrentVisit?.() !== false) {
         toast.error(error instanceof Error ? error.message : t('gitView.toast.refreshRepositoryFailed'));
       }
     }
@@ -620,16 +622,15 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     [branches],
   );
 
-  const performCheckout = React.useCallback(async (branch: string) => {
+  const performCheckout = React.useCallback(async (branch: string, isCurrentVisit: () => boolean = () => true) => {
     if (!currentDirectory) return;
-    const normalized = branch.replace(/^remotes\//, '');
-    try {
-      const result = await git.checkoutBranch(currentDirectory, normalized);
-      toast.success(t('gitView.toast.checkedOut', { name: result.branch || normalized }));
-      await refreshStatusAndBranches();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('gitView.toast.checkoutFailed', { name: normalized }));
-    }
+    await checkoutAndReport(currentDirectory, branch.replace(/^remotes\//, ''), {
+      git,
+      toast,
+      t,
+      isCurrentVisit,
+      refresh: () => refreshStatusAndBranches(true, isCurrentVisit),
+    });
   }, [currentDirectory, git, refreshStatusAndBranches, t]);
 
   const handleCheckoutBranch = React.useCallback((branch: string) => {
@@ -859,15 +860,29 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   const handleRevertAll = React.useCallback(async (paths: string[]) => {
     if (!currentDirectory || paths.length === 0 || isRevertingAll) return;
     const uniquePaths = Array.from(new Set(paths));
+    const { isCurrentVisit, reconcileIfReturned } = captureGitActionRuntime(currentDirectory, git);
+    let reverted = false;
     setIsRevertingAll(true);
     setRevertingPaths(new Set(uniquePaths));
     try {
       const result = await settleGitFileReverts(
         uniquePaths,
-        (filePath) => git.revertGitFile(currentDirectory, filePath),
+        async (filePath) => {
+          if (!isCurrentVisit()) return;
+          await git.revertGitFile(currentDirectory, filePath);
+          reverted = true;
+        },
         REVERT_PATHS_CONCURRENCY,
       );
+      if (!isCurrentVisit()) {
+        if (reverted || result.failures.some(({ error }) => isAmbiguousTransportFailure(error))) reconcileIfReturned();
+        return;
+      }
       await refreshStatusAndBranches(false);
+      if (!isCurrentVisit()) {
+        if (reverted) reconcileIfReturned();
+        return;
+      }
       if (result.failures.length === 0) {
         toast.success(uniquePaths.length === 1
           ? t('gitView.toast.revertedFilesSingle', { count: uniquePaths.length })
@@ -881,7 +896,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           : t('gitView.toast.revertedSomePlural', { success: successCount, failed: result.failures.length }));
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('gitView.toast.revertFailed'));
+      if (isCurrentVisit()) toast.error(error instanceof Error ? error.message : t('gitView.toast.revertFailed'));
     } finally {
       setRevertingPaths(new Set());
       setIsRevertingAll(false);
@@ -1495,14 +1510,18 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         targetBranch={pendingDirtySwitchBranch ?? ''}
         changedFileCount={status?.files?.length ?? 0}
         onCommitAndSwitch={(message, pushAfter) => commitAndSwitchBranch(message, pushAfter, {
-          targetBranch: pendingDirtySwitchBranch,
+          branch: pendingDirtySwitchBranch,
           directory: currentDirectory,
           sourceBranch: status?.current ?? null,
           git,
-          publishChooser,
+          push: async (_directory, _branch, isCurrentVisit) => {
+            const executePush = await publishChooser.prepare('push', { isCurrentVisit });
+            await executePush();
+            return t('gitView.publish.succeeded');
+          },
           toast,
           t,
-          refreshStatusAndBranches,
+          refresh: (isCurrentVisit) => refreshStatusAndBranches(true, isCurrentVisit),
           closeDialog: () => setPendingDirtySwitchBranch(null),
           performCheckout,
         })}
@@ -1512,18 +1531,16 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           const { message } = await generateCommitMessage(currentDirectory, paths);
           return message.subject?.trim() ?? '';
         }}
-        onRevertAndSwitch={async () => {
-          const branch = pendingDirtySwitchBranch;
-          if (!branch || !currentDirectory) return;
-          await handleRevertAll((status?.files ?? []).map((file) => file.path));
-          const fresh = await git.getGitStatus(currentDirectory);
-          if (!fresh.isClean && (fresh.files?.length ?? 0) > 0) {
-            toast.error(t('gitView.dirtySwitch.revertIncomplete'));
-            return;
-          }
-          setPendingDirtySwitchBranch(null);
-          await performCheckout(branch);
-        }}
+        onRevertAndSwitch={() => revertAndSwitchBranch({
+          branch: pendingDirtySwitchBranch,
+          directory: currentDirectory,
+          revertAll: () => handleRevertAll((status?.files ?? []).map((file) => file.path)),
+          git,
+          toast,
+          t,
+          closeDialog: () => setPendingDirtySwitchBranch(null),
+          performCheckout,
+        })}
       />
     </div>
   );

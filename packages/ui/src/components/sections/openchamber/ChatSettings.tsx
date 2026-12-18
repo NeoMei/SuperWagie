@@ -31,9 +31,11 @@ import { useInputHistoryStore } from '@/stores/useInputHistoryStore';
 import { useMessageQueueStore, type FollowUpBehavior } from '@/stores/messageQueueStore';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { useUIStore, type LargeTextPasteBehavior } from '@/stores/useUIStore';
+import { ChatImageSettingsSection } from './ChatImageSettings';
 
 import { MessageSearchSettings } from './MessageSearchSettings';
-import { SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
+import { SelectionQuickRepliesField } from './SelectionQuickRepliesField';
+import { SessionGoalAuditTimeoutField, SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
 import { useChatSettingsTabStore, type ChatSettingsTab } from './chatSettingsTabs';
 
 type ChipOption<T extends string> = { id: T; labelKey: I18nKey };
@@ -327,6 +329,8 @@ const MessagesTab: React.FC = () => {
         </div>
       </SettingsSection>
 
+      <ChatImageSettingsSection />
+
       {isVSCode ? null : <MessageSearchSettings />}
     </>
   );
@@ -349,8 +353,8 @@ const ComposerTab: React.FC = () => {
   const setLargeTextPasteBehavior = useUIStore((state) => state.setLargeTextPasteBehavior);
   const allowPromptingSubagentSessions = useUIStore((state) => state.allowPromptingSubagentSessions);
   const setAllowPromptingSubagentSessions = useUIStore((state) => state.setAllowPromptingSubagentSessions);
-  const savePastedImagesAsFiles = useUIStore((state) => state.savePastedImagesAsFiles);
-  const setSavePastedImagesAsFiles = useUIStore((state) => state.setSavePastedImagesAsFiles);
+  const attachmentSaveMode = useUIStore((state) => state.attachmentSaveMode);
+  const setAttachmentSaveMode = useUIStore((state) => state.setAttachmentSaveMode);
   const inputSpellcheckEnabled = useUIStore((state) => state.inputSpellcheckEnabled);
   const setInputSpellcheckEnabled = useUIStore((state) => state.setInputSpellcheckEnabled);
   const inputHistoryScope = useInputHistoryStore((state) => state.scope);
@@ -384,6 +388,7 @@ const ComposerTab: React.FC = () => {
   return (
     <>
       <SettingsSection title={t('settings.layout.chat.section.sending')} divider={false} settingsItem="chat.composer" contentClassName="space-y-5">
+        <SelectionQuickRepliesField />
         <div>
           {/* Phones send with the keyboard's own button, so there is no send key to pick. */}
           {isMobile ? null : (
@@ -442,6 +447,22 @@ const ComposerTab: React.FC = () => {
             ))}
           </SettingsRadioGroup>
         </SettingsControlGroup>
+        <SettingsControlGroup
+          title={t('settings.openchamber.visual.field.attachmentSaveMode')}
+          settingsItem="chat.attachment-save-mode"
+        >
+          <SettingsRadioGroup aria-label={t('settings.openchamber.visual.field.attachmentSaveMode')}>
+            {(['none', 'pasted-images', 'all'] as const).map((mode) => (
+              <SettingsRadioOption
+                key={mode}
+                selected={attachmentSaveMode === mode}
+                onSelect={() => setAttachmentSaveMode(mode)}
+                label={t(`settings.openchamber.visual.field.attachmentSaveMode.${mode}`)}
+                description={mode === 'all' ? t('settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo') : undefined}
+              />
+            ))}
+          </SettingsRadioGroup>
+        </SettingsControlGroup>
         <div className={SETTINGS_OPTION_STACK_CLASS}>
           <SettingsCheckboxRow
             checked={allowPromptingSubagentSessions}
@@ -449,14 +470,6 @@ const ComposerTab: React.FC = () => {
             label={t('settings.openchamber.visual.field.allowPromptingSubagentSessions')}
             ariaLabel={t('settings.openchamber.visual.field.allowPromptingSubagentSessionsAria')}
             settingsItem="chat.subagent-read-only-banner"
-          />
-          <SettingsCheckboxRow
-            checked={savePastedImagesAsFiles}
-            onChange={setSavePastedImagesAsFiles}
-            label={t('settings.openchamber.visual.field.savePastedImagesAsFiles')}
-            ariaLabel={t('settings.openchamber.visual.field.savePastedImagesAsFiles')}
-            info={t('settings.openchamber.visual.field.savePastedImagesAsFilesInfo')}
-            settingsItem="chat.save-pasted-images"
           />
         </div>
       </SettingsSection>
@@ -606,6 +619,7 @@ const AssistanceTab: React.FC = () => {
           <div>
             <SessionGoalCheckerField disabled={!sessionGoalEnabled} />
             <SessionGoalMaxTurnsField disabled={!sessionGoalEnabled} />
+            <SessionGoalAuditTimeoutField disabled={!sessionGoalEnabled} />
             <SettingsFieldRow
               label={(
                 <SettingsCheckboxRow

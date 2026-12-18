@@ -10,6 +10,7 @@ import { I18nProvider } from '@/lib/i18n';
 import { SyncProvider } from '@/sync/sync-context';
 import { useUIStore } from '@/stores/useUIStore';
 import type { Part } from '@/lib/opencode/model';
+import type { ToolPopupContent } from './types';
 import { normalizeUserDisplayParts } from './normalizeUserDisplayParts';
 import { githubLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
@@ -51,10 +52,10 @@ const quote = (index: number): Part => ({
     metadata: { [CONTEXT_METADATA_KEY]: { kind: 'chat-quote', quote: `Passage ${index}`, text: `Comment ${index}` } },
 });
 const parts = [quote(1), quote(2), quote(3), quote(4)];
-const body = (options: { isUser?: boolean; onFork?: () => void; parts?: Part[] } = {}) => <RuntimeAPIContext.Provider value={runtime}><I18nProvider><SyncProvider sdk={sdk} directory="">
+const body = (options: { isUser?: boolean; onFork?: () => void; parts?: Part[]; onShowPopup?: (content: ToolPopupContent) => void } = {}) => <RuntimeAPIContext.Provider value={runtime}><I18nProvider><SyncProvider sdk={sdk} directory="">
     <MessageBody messageId="prompt" parts={options.parts ?? parts} isUser={options.isUser ?? true} isMessageCompleted
         messageFinish="stop" isMobile={false} copiedCode={null} onCopyCode={() => {}} expandedTools={new Set()}
-        onToggleTool={() => {}} onShowPopup={() => {}} streamPhase="completed" allowAnimation={false}
+        onToggleTool={() => {}} onShowPopup={options.onShowPopup ?? (() => {})} streamPhase="completed" allowAnimation={false}
         hasTextContent={options.isUser === false} onFork={options.onFork} userMessagePart={options.onFork ? 'actions' : 'bubble'}
         footerModelName="Model" footerProviderID="superwagie" footerAgentName="build" footerVariant="high"
         messageCreatedAt={1000} messageCompletedAt={5000}
@@ -187,6 +188,57 @@ for (const mode of ['plain', 'markdown'] as const) test(`a sent ${mode} prompt d
         } finally {
             await act(async () => root.unmount());
             useSourceControlProviderRegistry.setState(previousProviders);
+        }
+    });
+});
+
+for (const mode of ['plain', 'markdown'] as const) test(`a sent ${mode} prompt shows a cited file once as an inline chip and opens its contents`, async () => {
+    await withDom(async (host) => {
+        useUIStore.setState({ userMessageRenderingMode: mode, collapsibleUserMessages: false });
+        const popups: ToolPopupContent[] = [];
+        const noteContent = 'hello from note';
+        const notePart: Part = {
+            type: 'file', id: 'file-note', sessionID: 'session', messageID: 'prompt',
+            filename: 'note.txt', mime: 'text/plain',
+            url: `data:text/plain;base64,${Buffer.from(noteContent).toString('base64')}`,
+        };
+        const codeOnlyPart: Part = {
+            type: 'file', id: 'file-code', sessionID: 'session', messageID: 'prompt',
+            filename: 'code.txt', mime: 'text/plain',
+            url: `data:text/plain;base64,${Buffer.from('in code').toString('base64')}`,
+        };
+        const uncitedPart: Part = {
+            type: 'file', id: 'file-other', sessionID: 'session', messageID: 'prompt',
+            filename: 'other.txt', mime: 'text/plain',
+            url: `data:text/plain;base64,${Buffer.from('other').toString('base64')}`,
+        };
+        const textPart: Part = {
+            type: 'text', id: 'text-1', sessionID: 'session', messageID: 'prompt',
+            text: 'Check [note.txt] and literal `[code.txt]` please.',
+        };
+        const root = createRoot(host);
+        try {
+            if (mode === 'markdown') {
+                const { loadMarkdownRendererModule } = await import('../markdownRendererLoader');
+                await loadMarkdownRendererModule();
+            }
+            await act(async () => root.render(body({
+                parts: [textPart, notePart, codeOnlyPart, uncitedPart],
+                onShowPopup: (popup) => popups.push(popup),
+            })));
+            await act(async () => { await Promise.resolve(); });
+
+            const noteChips = host.querySelectorAll<HTMLElement>('[data-attachment-open="note.txt"]');
+            expect(noteChips.length).toBe(1);
+            expect(host.querySelector('[data-attachment-tile-part="file-note"]')).toBeNull();
+            expect(host.querySelector('[data-attachment-tile-part="file-code"]')).not.toBeNull();
+            expect(host.querySelector('[data-attachment-tile-part="file-other"]')).not.toBeNull();
+
+            await act(async () => { noteChips[0]?.click(); });
+            expect(popups).toHaveLength(1);
+            expect(popups[0]).toMatchObject({ title: 'note.txt', content: noteContent });
+        } finally {
+            await act(async () => root.unmount());
         }
     });
 });

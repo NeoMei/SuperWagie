@@ -25,6 +25,7 @@ import { chatQuoteAnchorSchema, type ChatQuoteAnchor } from '@/lib/chatQuoteAnch
 import { appendTerminalContexts } from './terminalContext';
 import { describeDiffCommentOrigin, diffCommentOriginSchema, type DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import { getRelativeFilePath, isAbsoluteFilePath, isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
+import { leadReturnText, type LeadReturn } from '@/lib/leadReturn';
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 
 export const CONTEXT_METADATA_KEY = 'openchamberContext';
@@ -225,6 +226,9 @@ type SessionMessageContext = {
     excerpt: string;
 };
 
+/** Summary attached when the user returns to a lead session after background turns. */
+type LeadReturnContext = { kind: 'lead-return' } & LeadReturn;
+
 export type ContextPartPayload =
     | CodeCommentContext
     | TerminalContextPayload
@@ -240,7 +244,8 @@ export type ContextPartPayload =
     | GuestIssueContext
     | GuestPrContext
     | SessionContext
-    | SessionMessageContext;
+    | SessionMessageContext
+    | LeadReturnContext;
 
 type OpenCodeCommentMetadata = {
     path: string;
@@ -340,6 +345,8 @@ export function formatContextText(payload: ContextPartPayload): string {
             // Linked items carry context text built when they were attached;
             // there is no default text to derive here.
             return '';
+        case 'lead-return':
+            return leadReturnText(payload);
     }
 }
 
@@ -548,6 +555,13 @@ const canonicalContextPayloadSchema = z.discriminatedUnion('kind', [
         sessionTitle: z.string(),
         excerpt: z.string(),
     }),
+    z.object({
+        kind: z.literal('lead-return'),
+        awayMinutes: z.number().finite().nonnegative(),
+        turns: z.number().int().positive(),
+        atLeast: z.boolean(),
+        questions: z.number().int().nonnegative(),
+    }),
 ]);
 const contextPayloadSchema = z.union([
     canonicalContextPayloadSchema,
@@ -732,6 +746,7 @@ export function draftFromContextPayload(
         case 'guest-pr':
         case 'session':
         case 'session-message':
+        case 'lead-return':
             return null;
     }
 }

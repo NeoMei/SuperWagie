@@ -161,6 +161,20 @@ test(`a ${surface} frame opens host navigation under the chat directory`, async 
     const lastReady = [...received].reverse().find((message) => message.type === 'ready');
     if (!lastReady || lastReady.type !== 'ready') throw new Error('Missing host ready context');
     expect(lastReady.payload.features?.projectDialog).toBe(surface === 'page' ? true : undefined);
+
+    // A repeated hello from the same frame is refused, and a retired frame
+    // after secondary navigation receives no further host responses.
+    const readyCount = received.filter((message) => message.type === 'ready').length;
+    await send({ channel: 'openchamber.sdk', v: 1, type: 'hello' });
+    expect(received.filter((message) => message.type === 'ready')).toHaveLength(readyCount);
+
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { source: frameWindow, data: 'oc:guest-retired' }));
+    });
+    const countBeforeRetired = received.length;
+    await send({ channel: 'openchamber.sdk', v: 1, type: 'hello' });
+    await send({ channel: 'openchamber.sdk', v: 1, type: 'open-surface', id: 'after-navigation', payload: { surfaceId: 'chat' } });
+    expect(received).toHaveLength(countBeforeRetired);
   } finally {
     await act(async () => root.unmount());
     const eventSocketCount = eventSockets.length;

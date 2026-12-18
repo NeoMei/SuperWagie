@@ -132,6 +132,8 @@ type BrowserProviderResetEvent = { type: 'browser-provider-reset' } & z.infer<ty
  * event cannot go stale between being sent and being handled.
  */
 type SourceControlProvidersChangedEvent = { type: 'source-control-providers-changed' };
+type GuestsChangedEvent = { type: 'guests-changed' };
+type GuestPluginOptionsChangedEvent = { type: 'guest-plugin-options-changed'; guestId: string };
 
 /**
  * A usage limit stopped a session and the server moved on: the provider to
@@ -238,9 +240,14 @@ const isControlStreamSyncEvent = (event: SyncEvent): event is ControlStreamSyncE
 type TrackedItemsChangedEvent = { type: 'tracked-items-changed'; records: z.infer<typeof trackedItemRecordsSchema> };
 
 const eventStreamReadySchema = z.object({ connectionId: z.string().min(1).optional() });
+const guestPluginOptionsChangedSchema = z.object({ guestId: z.string().min(1) });
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
+const spaceIdSchema = z.string().regex(/^[0-9a-f]{12}$/);
 // The host follows one isolated space's queue or permission modes again.
-const spaceStreamConnectedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
+const spaceStreamConnectedSchema = z.object({ spaceId: spaceIdSchema, status: z.literal('connected') });
+const terminalSessionsChangedSchema = z.object({
+  spaceId: spaceIdSchema.optional(),
+});
 
 const notificationPropertiesSchema = z.object({
   title: z.string().optional(),
@@ -253,12 +260,15 @@ const notificationPropertiesSchema = z.object({
   showWhenFocused: z.boolean().optional(),
 });
 
+const sessionChangedSchema = z.object({ sessionId: z.string().min(1) });
+
 type OpenChamberEvent =
   | { type: 'notification-withdrawn'; tag: string }
-  | { type: 'terminal-sessions-changed' }
+  | { type: 'terminal-sessions-changed'; spaceId: string | null }
   | { type: 'notification'; payload: z.infer<typeof notificationPropertiesSchema> }
   /** `connectionId` names this connection on the server; absent from servers before tracked items. */
   | { type: 'event-stream-ready'; connectionId: string | null }
+  | { type: 'watch-changed' | 'lead-overview-changed' | 'lead-brief-changed'; sessionId: string }
   | TrackedItemsChangedEvent
   /** An agent turn finished in `directory`; its branches may have a new pull request. */
   | { type: 'source-control-activity'; directory: string }
@@ -284,6 +294,8 @@ type OpenChamberEvent =
   | PlanOpenRequestEvent
   | BrowserProviderResetEvent
   | SourceControlProvidersChangedEvent
+  | GuestsChangedEvent
+  | GuestPluginOptionsChangedEvent
   | LimitFailoverEvent
   | ProjectContextChangedEvent
   | SessionFoldersChangedEvent
@@ -458,7 +470,10 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
-    for (const listener of listeners) listener({ type: 'terminal-sessions-changed' });
+    const parsed = terminalSessionsChangedSchema.safeParse(envelope.properties ?? {});
+    if (!parsed.success) return;
+    const spaceId = parsed.data.spaceId ?? null;
+    for (const listener of listeners) listener({ type: 'terminal-sessions-changed', spaceId });
     return;
   }
   if (envelope.type === 'openchamber:notification') {
@@ -541,7 +556,27 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
+  if (envelope.type === 'openchamber:watch-changed' || envelope.type === 'openchamber:lead-overview-changed' || envelope.type === 'openchamber:lead-brief-changed') {
+    const parsed = sessionChangedSchema.safeParse(envelope.properties);
+    const type = envelope.type === 'openchamber:watch-changed' ? 'watch-changed'
+      : envelope.type === 'openchamber:lead-brief-changed' ? 'lead-brief-changed' : 'lead-overview-changed';
+    if (parsed.success) for (const listener of listeners) listener({ type, ...parsed.data });
+    return;
+  }
+
   if (envelope.type === 'openchamber:heartbeat') {
+    return;
+  }
+
+  if (envelope.type === 'openchamber:guests-changed') {
+    for (const listener of listeners) listener({ type: 'guests-changed' });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:guest-plugin-options-changed') {
+    const parsed = guestPluginOptionsChangedSchema.safeParse(envelope.properties);
+    if (!parsed.success) return;
+    for (const listener of listeners) listener({ type: 'guest-plugin-options-changed', guestId: parsed.data.guestId });
     return;
   }
 

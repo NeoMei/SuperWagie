@@ -408,6 +408,32 @@ describe('scheduled task items', () => {
     await second.runtime.flush();
   });
 
+  it('passes a timer item to the paused-task send guard after restart', async () => {
+    const first = createRuntime();
+    first.openCode.state.active = { [SESSION]: { type: 'running' } };
+    await first.runtime.enqueue(SESSION, DIRECTORY, scheduled('project-1', {
+      scheduledTask: { projectId: 'project-1', taskId: 'task-1', scheduled: true },
+    }));
+    first.runtime.stop();
+    await first.runtime.flush();
+
+    const second = createRuntime({
+      dataDir: first.dataDir,
+      beforeScheduledTaskSend: async (_session, _directory, queuedItem) => {
+        if (queuedItem.scheduledTask.scheduled) throw Object.assign(new Error('Scheduled task is paused'), { statusCode: 409 });
+      },
+    });
+    await second.runtime.load();
+    second.runtime.start();
+    try {
+      await vi.waitFor(() => expect(second.runtime.sessionSnapshot(SESSION).items).toEqual([]));
+      expect(second.openCode.state.sent).toEqual([]);
+    } finally {
+      second.runtime.stop();
+      await second.runtime.flush();
+    }
+  });
+
   it.each([404, 409])('drops a target refusal %s without holding ordinary items behind it', async (statusCode) => {
     const results = [];
     const { runtime, openCode } = createRuntime({
@@ -1460,5 +1486,68 @@ describe('message queue runtime', () => {
       `/api/session/${SESSION}/prompt`,
     ]);
     expect(openCode.state.sent[0].body).toEqual({ sessionId: SESSION, directory: DIRECTORY, query: 'follow up' });
+  });
+
+  it('does not tick persisted queues before OpenCode connects, and clears backoff timers on hub connect', async () => {
+    const dataDir = makeDataDir();
+    const openCode = createOpenCode();
+    let connected = false;
+    let statusHandler = () => {};
+    const hub = {
+      isConnected: () => connected,
+      subscribeEvent: () => () => {},
+      subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+    };
+
+    const seed = createMessageQueueRuntime({
+      globalEventHub: { subscribeEvent: () => () => {}, subscribeStatus: () => () => {} },
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir,
+      fetchImpl: openCode.fetchImpl,
+      dispatchQuietMs: 60_000,
+    });
+    await seed.enqueue(SESSION, DIRECTORY, item());
+    seed.stop();
+    await seed.flush();
+
+    openCode.fetchImpl.mockClear();
+    openCode.state.failNext = /\/model$/;
+    const runtime = createMessageQueueRuntime({
+      globalEventHub: hub,
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir,
+      fetchImpl: openCode.fetchImpl,
+      dispatchQuietMs: 0,
+      retryDelayMs: () => 60_000,
+    });
+    runtime.start();
+    await runtime.load();
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+
+    expect(openCode.fetchImpl).not.toHaveBeenCalled();
+
+    // A timer armed by connect must not tick if the hub disconnects before it runs.
+    connected = true;
+    statusHandler({ type: 'connect' });
+    connected = false;
+    await settle();
+    expect(openCode.fetchImpl).not.toHaveBeenCalled();
+
+    // The next connect attempts delivery, fails model switch, and arms a 60s backoff timer.
+    connected = true;
+    statusHandler({ type: 'connect' });
+    await vi.waitFor(() => expect(
+      openCode.fetchImpl.mock.calls.filter(([url, init]) => init?.method === 'POST' && new URL(url).pathname.endsWith('/model'))
+    ).toHaveLength(1));
+    await settle();
+    expect(openCode.state.sent).toEqual([]);
+
+    // Reconnect clears the 60s backoff timer and resets transient failure backoff immediately.
+    statusHandler({ type: 'connect' });
+    await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(1));
+    runtime.stop();
+    await runtime.flush();
   });
 });

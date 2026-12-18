@@ -16,7 +16,10 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { REWIND_MODES } from './rewindModes';
 import { ReasoningTimelineBlock } from './parts/ReasoningPart';
 import ToolPart from './parts/ToolPart';
 import { CommandActivityGroup } from './parts/CommandActivityGroup';
@@ -188,8 +191,9 @@ const NOTICE_ACTION_BUTTON_CLASS = 'h-6 w-6 text-muted-foreground bg-transparent
  */
 const SubagentRunActions: React.FC<{ message: SyntheticMessage; canFork: boolean; alwaysVisible: boolean }> = ({ message, canFork, alwaysVisible }) => {
     const { t } = useI18n();
-    const handleRevert = React.useCallback(() => {
-        void useSessionUIStore.getState().revertToMessage(message.sessionID, message.id);
+    const [rewindSheetOpen, setRewindSheetOpen] = React.useState(false);
+    const handleRevert = React.useCallback((options: { files: boolean }) => {
+        void useSessionUIStore.getState().revertToMessage(message.sessionID, message.id, options).catch(() => undefined);
     }, [message.id, message.sessionID]);
     const handleFork = React.useCallback(() => {
         void useSessionUIStore.getState().forkFromMessage(message.sessionID, message.id);
@@ -201,24 +205,82 @@ const SubagentRunActions: React.FC<{ message: SyntheticMessage; canFork: boolean
                 'flex items-center justify-end gap-1.5',
                 alwaysVisible
                     ? 'opacity-100'
-                    : 'pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:pointer-events-auto group-hover/subagent-run:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+                    : 'pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:pointer-events-auto group-hover/subagent-run:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100',
             )}
         >
-            <Tooltip>
-                <TooltipTrigger asChild>
+            {alwaysVisible ? (
+                <>
                     <Button
                         type="button"
                         variant="ghost"
                         size="icon"
                         className={NOTICE_ACTION_BUTTON_CLASS}
                         aria-label={t('chat.messageBody.actions.revertAria')}
-                        onClick={handleRevert}
+                        onClick={() => setRewindSheetOpen(true)}
                     >
                         <Icon name="arrow-go-back" className="h-3 w-3" />
                     </Button>
-                </TooltipTrigger>
-                <TooltipContent sideOffset={6}>{t('chat.messageBody.actions.revert')}</TooltipContent>
-            </Tooltip>
+                    <MobileOverlayPanel
+                        open={rewindSheetOpen}
+                        onClose={() => setRewindSheetOpen(false)}
+                        title={t('chat.messageBody.actions.revert')}
+                    >
+                        <div className="flex flex-col">
+                            {REWIND_MODES.map(({ label, files }) => (
+                                <div className="flex min-h-[31px] items-center gap-1 rounded-md [@media(pointer:coarse)]:min-h-11" key={label}>
+                                    <button
+                                        type="button"
+                                        className="flex min-w-0 flex-1 items-center gap-2.5 self-stretch rounded-md px-2 text-start typography-meta font-medium touch-manipulation focus:outline-none active:bg-interactive-hover"
+                                        onClick={() => {
+                                            setRewindSheetOpen(false);
+                                            handleRevert({ files });
+                                        }}
+                                    >
+                                        <span className="flex size-4 flex-shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-4">
+                                            <Icon name="arrow-go-back" className="h-4 w-4" />
+                                        </span>
+                                        <span className="min-w-0 flex-1 truncate">{t(label)}</span>
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    </MobileOverlayPanel>
+                </>
+            ) : (
+                <DropdownMenu>
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className={NOTICE_ACTION_BUTTON_CLASS}
+                                    aria-label={t('chat.messageBody.actions.revertAria')}
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                >
+                                    <Icon name="arrow-go-back" className="h-3 w-3" />
+                                </Button>
+                            </DropdownMenuTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent sideOffset={6}>{t('chat.messageBody.actions.revert')}</TooltipContent>
+                    </Tooltip>
+                    <DropdownMenuContent align="end" onPointerDown={(event) => event.stopPropagation()}>
+                        {REWIND_MODES.map(({ label, files }) => (
+                            <DropdownMenuItem
+                                key={label}
+                                className="typography-meta"
+                                onSelect={() => handleRevert({ files })}
+                            >
+                                <span className="flex size-4 shrink-0 items-center justify-center">
+                                    <Icon name="arrow-go-back" className="h-4 w-4" />
+                                </span>
+                                {t(label)}
+                            </DropdownMenuItem>
+                        ))}
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            )}
             {canFork ? (
                 <Tooltip>
                     <TooltipTrigger asChild>

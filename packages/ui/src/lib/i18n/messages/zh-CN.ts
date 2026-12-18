@@ -15,7 +15,9 @@ import { linearPanelI18n } from './linear-panel.i18n';
 import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
@@ -24,6 +26,7 @@ import { usageStatsI18n } from './usage-stats.i18n';
 import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
+import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { xuangeneSidebarI18n } from './xuangene-sidebar.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -47,6 +50,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
+import { selectionApprovalI18n } from './selection-approval.i18n';
+import { leadI18n } from './lead.i18n';
 
 const baseDict = {
   'mobile.official.desktopSelectionOnly': '请在这台主机运行的桌面应用中选择资料。',
@@ -308,7 +313,9 @@ const baseDict = {
   ...routingI18n['zh-CN'],
   ...pluginPanelI18n['zh-CN'],
   ...surfacePanelI18n['zh-CN'],
+  ...browserAuthI18n['zh-CN'],
   ...fileArtifactsI18n['zh-CN'],
+  ...imageViewerI18n['zh-CN'],
   ...fileContentSearchI18n['zh-CN'],
   ...fileEditorAidsI18n['zh-CN'],
   ...htmlRenderI18n['zh-CN'],
@@ -317,6 +324,7 @@ const baseDict = {
   ...webSearchI18n['zh-CN'],
   ...sessionWarmingI18n['zh-CN'],
   ...sidebarWorkI18n['zh-CN'],
+  ...sidebarSectionsI18n['zh-CN'],
   ...xuangeneSidebarI18n['zh-CN'],
   ...worktreeArchiveI18n['zh-CN'],
   ...overviewI18n['zh-CN'],
@@ -340,6 +348,7 @@ const baseDict = {
   ...workflowsI18n['zh-CN'],
   ...sessionReferencesI18n['zh-CN'],
   ...guestStatusViewI18n['zh-CN'],
+  ...selectionApprovalI18n['zh-CN'],
   'terminalView.actions.attachSelection': '附加所选输出',
   'terminalView.actions.copySelection': '复制所选输出',
   'terminalView.toast.selectionCopied': '已复制输出',
@@ -384,6 +393,9 @@ const baseDict = {
   'chat.chatInput.mrCheckContext': '失败的流水线作业',
   'chat.chatInput.prCheckContextRemove': '移除 PR 检查上下文',
   'common.loading': '加载中...',
+  'common.image.loading': '正在加载图片',
+  'common.image.loadFailed': '图片加载失败',
+  'common.image.retry': '重试',
   'common.unavailable': '不可用',
   'common.undo': '撤销',
   'common.language.english': '英语',
@@ -1002,17 +1014,17 @@ const baseDict = {
   'sessions.sidebar.group.pr.mergeState': '合并状态：{state}',
   'sessions.sidebar.group.pr.status.merged': '已合并',
   'sessions.sidebar.group.pr.status.readyToMerge': '可合并',
-  'sessions.sidebar.group.pr.status.open': 'PR 已打开',
-  'sessions.sidebar.group.mr.status.open': 'MR 已打开',
-  'sessions.sidebar.group.pr.status.mergeConflicts': '存在合并冲突',
-  'sessions.sidebar.group.pr.status.mergeBlocked': '合并被阻止',
-  'sessions.sidebar.group.pr.status.checksFailing': '检查未通过',
-  'sessions.sidebar.group.pr.status.checksRunning': '检查进行中',
-  'sessions.sidebar.group.issue.status.open': 'Issue 已打开',
+  'sessions.sidebar.group.pr.status.open': '打开',
+  'sessions.sidebar.group.mr.status.open': '打开',
+  'sessions.sidebar.group.pr.status.mergeConflicts': '冲突',
+  'sessions.sidebar.group.pr.status.mergeBlocked': '已阻止',
+  'sessions.sidebar.group.pr.status.checksFailing': '失败',
+  'sessions.sidebar.group.pr.status.checksRunning': '进行中',
+  'sessions.sidebar.group.issue.status.open': '打开',
   'sessions.sidebar.group.issue.status.completed': '已完成',
-  'sessions.sidebar.group.issue.status.notPlanned': '不计划处理',
-  'sessions.sidebar.group.pr.status.draft': '草稿 PR',
-  'sessions.sidebar.group.mr.status.draft': '草稿 MR',
+  'sessions.sidebar.group.issue.status.notPlanned': '未计划',
+  'sessions.sidebar.group.pr.status.draft': '草稿',
+  'sessions.sidebar.group.mr.status.draft': '草稿',
   'sessions.sidebar.group.pr.status.closed': '已关闭',
   'sessions.sidebar.group.empty.noArchivedSessions': '暂无已归档会话。',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': '该工作区暂无会话。',
@@ -1324,10 +1336,13 @@ const baseDict = {
   'gitView.stashes.actions.pop': '弹出',
   'gitView.stashes.actions.stashCurrent': '储藏当前更改',
   'gitView.stashes.actions.stashCurrentWithCount': '储藏 {count} 个文件',
-  'gitView.stashes.confirm.drop': '删除 {ref}？',
+  'gitView.stashes.confirm.drop': '删除 {name}？',
   'gitView.stashes.description': '保存、恢复并清理此仓库中的 Git 储藏。',
   'gitView.stashes.empty.list': '暂无储藏。',
   'gitView.stashes.empty.search': '没有匹配的储藏。',
+  'gitView.stashes.hashActions.multipleStashes': '列出多个储藏时，删除和弹出不可用。应用仍可恢复更改并保留储藏。',
+  'gitView.stashes.hashActions.gitTooOld': '删除和弹出需要 Git 2.33.1 或更高版本；当前 Git 为 {version}。应用仍可恢复更改并保留储藏。',
+  'gitView.stashes.hashActions.gitVersionUnknown': '无法读取 Git 版本，因此删除和弹出不可用。需要 Git 2.33.1 或更高版本；应用仍可恢复更改并保留储藏。',
   'gitView.stashes.includeUntrackedHint': '未跟踪文件会自动包含在内。',
   'gitView.stashes.fileCount': '{count} 个文件',
   'gitView.stashes.fileCountLoading': '正在统计文件...',
@@ -2173,6 +2188,7 @@ const baseDict = {
   'inlineComment.actions.editComment': '编辑评论',
   'inlineComment.actions.deleteComment': '删除评论',
   'inlineComment.toast.selectSessionToSave': '请选择会话以保存评论',
+  'inlineComment.toast.noRoom': '无法保存评论：未发送的评论已占满可用空间。请在此会话或其他会话中发送或删除部分评论，然后重试。',
   'header.services.openWithCurrent': '打开实例、用量和 MCP（当前：{current}）',
   'header.services.open': '打开服务、用量和 MCP',
   'header.services.title': '服务',
@@ -2532,12 +2548,10 @@ const baseDict = {
   'chat.timeline.empty.session': '当前会话还没有消息',
   'chat.timeline.noTextContent': '[无文本内容]',
   'chat.timeline.actions.title': '操作',
-  'chat.timeline.actions.revertFromHere': '从此处回退',
   'chat.timeline.actions.forkFromHere': '从此处分叉',
   'chat.timeline.actions.previousTurn': '上一轮',
   'chat.timeline.actions.latest': '最新',
   'chat.timeline.help.clickMessage': '点击消息可滚动到会话中的对应位置',
-  'chat.timeline.help.undoToPoint': '回退到该点（消息文本会填充到输入框）',
   'chat.timeline.help.createSessionFromHere': '从此处开始创建新会话',
   'chat.statusRow.todo.status.inProgress': '进行中',
   'chat.statusRow.todo.status.pending': '待处理',
@@ -2562,6 +2576,12 @@ const baseDict = {
   'chat.revert.toast.undo': '已撤回至 {preview}',
   'chat.revert.toast.redo': '已重做',
   'chat.revert.toast.restored': '已恢复全部消息',
+  'chat.revert.actions.conversationOnly': '仅回退对话',
+  'chat.revert.actions.conversationAndFiles': '回退对话和文件',
+  'chat.revert.toast.stagedFiles': '此会话或子代理已有待处理的文件回退。请先恢复文件或发送新消息，再仅回退对话。',
+  'chat.revert.toast.cascade': '此次回退会影响子代理，无法安全地同时回退多个对话。',
+  'chat.revert.toast.unsupported': '当前服务端不支持仅回退对话。',
+  'chat.revert.toast.failed': '无法回退到该消息',
   'chat.toast.opencodeRestartInterrupted.title': '聊天已中断',
   'chat.toast.opencodeRestartInterrupted.description': '内核在回复仍在生成时重启了。发送一条消息以继续。',
   'chat.toast.opencodeRestartInterrupted.openSession': '打开会话',
@@ -2717,6 +2737,8 @@ const baseDict = {
   'chat.messageBody.toast.copied': '已复制到剪贴板',
   'chat.messageBody.actions.savingImage': '正在保存图片...',
   'chat.messageBody.actions.saveAsImage': '保存为图片',
+  'chat.messageBody.actions.copyAsImage': '复制为图片',
+  'chat.messageBody.actions.saveAndCopyAsImage': '保存并复制图片',
   'chat.messageBody.actions.saveAsPlan': '保存为计划',
   'chat.messageBody.actions.startNewSession': '基于此回答开始新会话',
   'chat.messageBody.actions.startNewMultiRun': '基于此回答开始新的多运行',
@@ -2743,6 +2765,10 @@ const baseDict = {
   'chat.messageBody.toast.savePlanFailed': '保存计划失败',
   'chat.messageBody.toast.planSaved': '计划已保存',
   'chat.messageBody.toast.imageSaved': '图片已保存',
+  'chat.messageBody.toast.imageCopied': '图片已复制',
+  'chat.messageBody.toast.imageSavedAndCopied': '图片已保存并复制',
+  'chat.messageBody.toast.imageCopyFailed': '无法将图片复制到剪贴板',
+  'chat.messageBody.toast.imageSavedCopyFailed': '图片已保存，但复制到剪贴板失败',
   'chat.messageBody.toast.generateImageFailed': '生成图片失败',
   'chat.chatInput.actions.commands': '命令',
   'chat.chatInput.actions.attachOfficeOriginals': '附加 Office 原文件',
@@ -3996,6 +4022,7 @@ const baseDict = {
   'chat.permissionCard.alwaysAllow': '始终允许',
   'chat.permissionCard.alwaysAllowPatterns': '始终：{patterns}',
   'chat.permissionCard.deny': '拒绝',
+  'chat.permissionCard.denyReasonPlaceholder': '告诉智能体该怎么做（可选）',
   'chat.permissionCard.replaceAll': '替换所有匹配项',
   'chat.compaction.running': '正在压缩对话',
   'chat.compaction.completed': '对话已压缩',
@@ -4266,4 +4293,4 @@ const baseDict = {
   'references.pasted.close': '关闭',
 };
 
-export const dict: Record<I18nKey, string> = { ...baseDict, ...chatStreamI18n["zh-CN"] };
+export const dict: Record<I18nKey, string> = { ...baseDict, ...chatStreamI18n["zh-CN"], ...leadI18n["zh-CN"] };

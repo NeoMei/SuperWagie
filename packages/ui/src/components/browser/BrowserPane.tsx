@@ -24,7 +24,6 @@ import {
   cancelAnnotationSession,
   runAnnotationSession,
   type AnnotationHost,
-  type PageCapture,
 } from '@/lib/browser/annotationSession';
 import { resolveAnnotationOverlayTheme } from '@/lib/browser/overlayTheme';
 import { registerBrowserController } from '@/lib/browser/controlClient';
@@ -50,6 +49,8 @@ import {
   buildTypeScript,
 } from '@/lib/browser/pageActions';
 import { BrowserToolbar } from './BrowserToolbar';
+import { captureAgentWebview, captureWebview, GUEST_TRANSFORM, revealStage, waitForTwoFrames, type ActiveCapture } from './webviewCapture';
+import { useBrowserCaptureViewport, useCancelCaptureOnVisibilityChange } from '@/hooks/useBrowserCaptureLifecycle';
 import { BrowserDeviceBar, type BrowserColorScheme } from './BrowserDeviceBar';
 import {
   FILL_VIEWPORT,
@@ -63,6 +64,7 @@ import { BrowserEmptyState } from './BrowserEmptyState';
 import { useAnnotationAttach, useAnnotationOverlayLabels } from './useAnnotationAttach';
 import { readEventPayload, useWebviewNavigation } from './useWebviewNavigation';
 import { isStageShown, useWebviewFocusGuard, type HoldPageFocus } from './useWebviewFocusGuard';
+import { BrowserAuthPrompt } from './BrowserAuthPrompt';
 
 export type BrowserPaneProps = {
   initialUrl: string;
@@ -141,36 +143,17 @@ const GATEWAY_WAIT_MS = 20_000;
 /** How long an agent action waits for a freshly mounted view to get a page. */
 const VIEW_READY_TIMEOUT_MS = 15_000;
 
-/**
- * Puts a stage where the compositor draws it but the user cannot see it, for a
- * screenshot, and returns what undoes that. A stage already on screen is left
- * alone. Style overrides only: moving the node would reload its webview.
- */
-const revealStageForCapture = (stage: HTMLElement | null): (() => void) => {
-  if (!stage || isStageShown(stage)) return () => {};
-  const rect = stage.getBoundingClientRect();
-  const previousStyle = stage.style.cssText;
-  Object.assign(stage.style, {
-    position: 'fixed',
-    top: `${rect.top}px`,
-    left: `${Math.max(0, Math.min(rect.left, window.innerWidth - rect.width))}px`,
-    width: `${rect.width}px`,
-    height: `${rect.height}px`,
-    visibility: 'visible',
-    opacity: '0',
-    pointerEvents: 'none',
-  });
-  return () => { stage.style.cssText = previousStyle; };
-};
-
 const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabsDirectory, siteDirectory: directory, tabID, ownerSessionId, visible }) => {
   const { t } = useI18n();
   const { currentTheme } = useThemeSystem();
   const webviewRef = React.useRef<WebviewElement | null>(null);
+  const activeCaptureRef = React.useRef<ActiveCapture | null>(null);
+  useCancelCaptureOnVisibilityChange(visible, activeCaptureRef);
   // Tracked in state as well as a ref: effects that attach listeners must re-run
   // when the view appears, which a stable ref cannot tell them.
   const [webviewElement, setWebviewElement] = React.useState<WebviewElement | null>(null);
   const attachWebview = React.useCallback((node: WebviewElement | null) => {
+    activeCaptureRef.current?.controller.abort();
     webviewRef.current = node;
     setWebviewElement(node);
   }, []);
@@ -198,8 +181,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
   const [viewport, setViewport] = React.useState<BrowserViewport>(FILL_VIEWPORT);
   // Read inside agent actions, which are not re-created when the viewport
   // changes and would otherwise report whatever it was when they were built.
-  const viewportRef = React.useRef(viewport);
-  viewportRef.current = viewport;
+  const viewportRef = useBrowserCaptureViewport(viewport, activeCaptureRef);
   /**
    * Errors and warnings the page logged, reported with the next snapshot.
    *
@@ -338,13 +320,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
       if (!webview) throw new Error('Browser view is not available');
       return webview.executeJavaScript(code, userGesture);
     },
-    capturePage: async (): Promise<PageCapture | null> => {
-      const webview = webviewRef.current;
-      if (!webview) return null;
-      const webContentsId = webview.getWebContentsId();
-      if (!Number.isFinite(webContentsId)) return null;
-      return await invokeDesktopCommand<PageCapture>('desktop_browser_capture_page', { webContentsId });
-    },
+    capturePage: () => captureWebview(webviewRef.current),
   }), []);
 
   const handleAnnotate = React.useCallback(() => {
@@ -475,32 +451,35 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     }
 
     if (action === 'browser.capture') {
-      // Agents work the browser in the background, but Chromium keeps no
-      // composited surface for a webview that is hidden, clipped away by a
-      // closed panel, or outside the window, so capturePage() fails with
-      // UnknownVizError. A fully transparent one is still composited: for the
-      // capture, the stage is pinned inside the window at its own size and
-      // made visible at zero opacity. The panel itself never moves.
-      const restoreStage = revealStageForCapture(stageRef.current);
+      if (webviewRef.current !== webview) throw new Error('The browser panel is not ready');
+      const controller = new AbortController();
+      const captureViewport = viewportRef.current;
+      const fixedViewport = captureViewport.kind !== 'fill';
+      activeCaptureRef.current = { controller, fixedViewport };
+      const stage = stageRef.current;
       try {
-        await new Promise<void>((resolve) => {
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        const capture = await captureAgentWebview({
+          webview,
+          fixedViewport,
+          showPreview: stage !== null && isStageShown(stage),
+          signal: controller.signal,
+          prepareStage: () => revealStage(stage, 'capture'),
+          waitForFrames: () => waitForTwoFrames(controller.signal),
+          waitForQuiet: async () => {
+            await waitForIdle();
+          },
         });
-        // Wait for a settled page first: a screenshot of a half-painted layout is
-        // worse than none, because it looks like a finished one.
-        await waitForIdle();
-        const capture = await annotationHost.capturePage();
-        if (!capture) throw new Error('The page could not be captured');
+        controller.signal.throwIfAborted();
         let title = '';
         try { title = webview.getTitle() || ''; } catch { title = ''; }
         return {
           ...capture,
           url: toDisplayUrl(webview.getURL()),
           title,
-          viewport: viewportSummary(viewportRef.current),
+          viewport: viewportSummary(captureViewport),
         };
       } finally {
-        restoreStage();
+        activeCaptureRef.current = null;
       }
     }
 
@@ -625,7 +604,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
       await waitForIdle();
     }
     return result;
-  }, [annotationHost, loadUrl, waitForIdle, waitForView]);
+  }, [loadUrl, waitForIdle, waitForView]);
 
   // The agent works this page while the user types elsewhere in the app.
   const guardAgentAction = useWebviewFocusGuard(webviewElement, stageRef);
@@ -949,6 +928,11 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
 
   const failed = navigation.status.kind === 'failed' && !isWaitingForServer ? navigation.status : null;
   const layout = fitViewport(viewport, stageSize);
+  const previewStyle: (React.CSSProperties & { '--browser-preview-transform': string }) | undefined = layout ? {
+    width: layout.width,
+    height: layout.height,
+    '--browser-preview-transform': `scale(${layout.scale})`,
+  } : undefined;
 
   return (
     <div className="absolute inset-0 flex flex-col bg-background">
@@ -1001,24 +985,29 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         )}
       >
         {initialSrc !== null && sessionReady ? (
-          <webview
-            ref={attachWebview}
-            src={initialSrc}
-            partition={browserPartitionOf(directory)}
-            allowpopups
-            style={layout
-              ? {
-                // Laid out at the chosen size and scaled visually: the page must
-                // measure itself at the width being tested, not at the panel's.
-                width: `${layout.width}px`,
-                height: `${layout.height}px`,
-                transform: `scale(${layout.scale})`,
-                border: 'none',
-                flex: 'none',
-                boxShadow: '0 2px 18px rgba(0,0,0,.28)',
-              }
-              : { width: '100%', height: '100%', border: 'none' }}
-          />
+          <div
+            className={layout ? 'relative flex flex-none' : 'contents'}
+            style={previewStyle}
+          >
+            <webview
+              ref={attachWebview}
+              src={initialSrc}
+              partition={browserPartitionOf(directory)}
+              allowpopups
+              style={layout
+                ? {
+                  // Laid out at the chosen size and scaled visually: the page must
+                  // measure itself at the width being tested, not at the panel's.
+                  width: `${layout.width}px`,
+                  height: `${layout.height}px`,
+                  transform: GUEST_TRANSFORM,
+                  border: 'none',
+                  flex: 'none',
+                  boxShadow: '0 2px 18px rgba(0,0,0,.28)',
+                }
+                : { width: '100%', height: '100%', border: 'none' }}
+            />
+          </div>
         ) : null}
         {initialSrc !== null && !startUrl && !navigation.url && !isLoading ? (
           <BrowserEmptyState onOpen={loadUrlFromUser} directory={directory} visible={visible} />
@@ -1059,6 +1048,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
             <div className="h-full w-1/3 bg-[var(--primary)]" />
           </div>
         ) : null}
+        <BrowserAuthPrompt webview={webviewElement} visible={visible} />
       </div>
     </div>
   );

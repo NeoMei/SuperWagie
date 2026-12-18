@@ -7,6 +7,17 @@ export interface AgentMentionInfo {
     token: string;
 }
 
+export interface PopupImageSource {
+    url: string;
+    blob?: Blob;
+    mimeType?: string;
+    filename?: string;
+    size?: number;
+    load?: (signal?: AbortSignal) => Promise<Blob>;
+    /** True when the picture requires authenticated byte fetching rather than a direct <img src>. */
+    protected?: boolean;
+}
+
 export interface ToolPopupContent {
     open: boolean;
     title: string;
@@ -15,17 +26,8 @@ export interface ToolPopupContent {
     isDiff?: boolean;
     diffHunks?: Array<Record<string, unknown>>;
     metadata?: Record<string, unknown>;
-    image?: {
-        url: string;
-        mimeType?: string;
-        filename?: string;
-        size?: number;
-        gallery?: Array<{
-            url: string;
-            mimeType?: string;
-            filename?: string;
-            size?: number;
-        }>;
+    image?: PopupImageSource & {
+        gallery?: PopupImageSource[];
         index?: number;
     };
     pdf?: { dataUrl: string };
@@ -36,3 +38,5 @@ export interface ToolPopupContent {
         source?: string;
     };
 }
+
+export type ShowToolPopup = (content: ToolPopupContent, returnFocus?: HTMLElement) => void;

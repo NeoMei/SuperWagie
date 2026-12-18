@@ -79,6 +79,27 @@ describe('bridge git special runtime', () => {
     expect(sdkClient.experimental.generate.text.mock.calls[0][0].prompt).toContain('+new line');
   });
 
+  it('puts the diff of the selected file in the prompt, not the diff of the file without its trailing space', async () => {
+    gitService.getGitStatus.mockImplementation(async () => ({ files: [{ path: 'note ', index: ' ', working_dir: 'M' }] }));
+    gitService.getGitLog.mockImplementation(async () => ({ all: [] }));
+    gitService.getGitDiff.mockImplementation(async (_directory, filePath) => ({ kind: 'diff', diff: `diff --git a/${filePath} b/${filePath}\n+${filePath === 'note ' ? 'spaced' : 'plain'} line`, submodule: null }));
+    sdkClient.experimental.generate.text.mockImplementation(async () => ({ text: '{"subject":"feat: add a note","highlights":[]}' }));
+
+    await handleSpecialGitBridgeMessage({
+      id: 'c-space',
+      type: 'api:git/commit-message',
+      payload: { directory: '/repo', files: ['note '] },
+    }, { manager: { getApiUrl: () => 'http://opencode.test', getOpenCodeAuthHeaders: () => ({}) } }, {
+      readSettings: () => ({}),
+      execGit: mock(),
+      readPromptOverrides: () => ({}),
+    });
+
+    const prompt = sdkClient.experimental.generate.text.mock.calls[0][0].prompt;
+    expect(prompt).toContain('+spaced line');
+    expect(prompt).not.toContain('+plain line');
+  });
+
   it('reads the prompts of the directory it commits in and uses an empty instructions override as written', async () => {
     gitService.getGitStatus.mockImplementation(async () => ({ files: [{ path: 'src/a.ts', index: ' ', working_dir: 'M' }] }));
     gitService.getGitLog.mockImplementation(async () => ({ all: [] }));

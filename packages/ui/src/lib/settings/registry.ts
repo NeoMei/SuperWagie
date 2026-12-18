@@ -18,6 +18,7 @@
  *   only ever lived in the local store are in `LOCAL_DEVICE_KEYS`.
  */
 import type { ProjectEntry, TerminalShell } from '@/lib/api/types';
+import { parseAttachmentSaveMode } from './attachmentSaveMode';
 import type { DesktopWindowControlsPosition, DesktopWindowControlsStyle } from '@/lib/desktop';
 import { getDirectoryShowHidden, setDirectoryShowHidden } from '@/lib/directoryShowHidden';
 import type { DraftStarterRef } from '@/lib/draftStarters';
@@ -27,6 +28,7 @@ import { isMonoFontOption, isUiFontOption, type MonoFontOption, type UiFontOptio
 import { normalizeLocale } from '@/lib/i18n/runtime';
 import { useI18nStore } from '@/lib/i18n/store';
 import { isInputHistoryLimit, isInputHistoryScope, type InputHistoryScope } from '@/lib/inputHistoryScope';
+import { selectionQuickRepliesFromApprovalText, selectionQuickRepliesSchema, type SelectionQuickReply } from '@/lib/selectionQuickReplies';
 import { LIVE_BROWSER_TABS_MAX, LIVE_BROWSER_TABS_MIN } from '@/lib/browser/liveTabs';
 import { normalizeMobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import { isTerminalShell } from '@/lib/terminalShell';
@@ -34,8 +36,15 @@ import { sanitizeWorkStatusHiddenSections, sanitizeWorkStatusSectionOrder } from
 import { useInputHistoryStore } from '@/stores/useInputHistoryStore';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
-import { useUIStore, type FileEditorKeymap, type LargeTextPasteBehavior } from '@/stores/useUIStore';
-import { isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import { useUIStore, type FileEditorKeymap, type ImageExportTarget, type LargeTextPasteBehavior } from '@/stores/useUIStore';
+import { isSessionGoalAuditTimeoutSeconds, isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import {
+  hiddenSidebarSectionsSchema,
+  SIDEBAR_SESSION_BATCH_MAX,
+  SIDEBAR_SESSION_BATCH_MIN,
+  sidebarPinListsSchema,
+  sidebarSectionsSchema,
+} from '@/lib/sidebarSections';
 import { z } from 'zod';
 import {
   fromSchema,
@@ -107,6 +116,7 @@ type SettingsUiBinding<T> = {
   write(value: T, snapshot: SettingsSiblingView): void;
   /** Send changes of the backing store to the server (store-subscribing auto-save). */
   autoSave: boolean;
+  initial?(): T;
 };
 
 type SettingsFieldSpec<T> = {
@@ -117,6 +127,7 @@ type SettingsFieldSpec<T> = {
   perSurface?: true;
   /** Surfaces that have this field; absent means all. */
   surfaces?: readonly SettingsSurface[];
+  defaultOnRead?: true;
   /** Workspace pointers: adopted only on a bootstrap-grade sync (see `SettingsSyncedDetail`). */
   adopt?: 'bootstrap-only';
   /** Computed by the writer from other fields; never edited directly. */
@@ -140,6 +151,7 @@ const uiStore = <K extends keyof UIStoreState>(
   read: () => useUIStore.getState()[key],
   write,
   autoSave: options.autoSave ?? true,
+  initial: () => useUIStore.getInitialState()[key],
 });
 
 const setUi = <K extends keyof UIStoreState>(key: K) => (value: UIStoreState[K]): void => {
@@ -188,10 +200,16 @@ const parseInputHistoryScope: SettingsParser<InputHistoryScope> = fromSchema(z.s
 const parseInputHistoryLimit: SettingsParser<number> = fromSchema(z.number().refine(isInputHistoryLimit));
 const parseMobileKeyboardModeValue = mapParser(parseTrimmedString, (value) => normalizeMobileKeyboardMode(value, undefined));
 const parseDraftStarters: SettingsParser<DraftStarterRef[]> = mapParser(fromSchema(z.array(z.unknown())), sanitizeStarterRefs);
+const parseSelectionQuickReplies: SettingsParser<SelectionQuickReply[]> = (value, raw) => {
+  const parsed = selectionQuickRepliesSchema.safeParse(value);
+  if (parsed.success && (parsed.data.length > 0 || (Array.isArray(value) && value.length === 0))) return parsed.data;
+  return selectionQuickRepliesFromApprovalText(raw.selectionApprovalText);
+};
 // Unknown ids are dropped rather than kept: they would hide nothing and
 // accumulate forever as sections get renamed.
 const parseWorkStatusHiddenSections: SettingsParser<string[]> = mapParser(fromSchema(z.array(z.unknown())), (value) => sanitizeWorkStatusHiddenSections(value));
 const parseLargeTextPasteBehavior: SettingsParser<LargeTextPasteBehavior> = parseOneOf(['ask', 'attach', 'inline', 'inline-double-paste']);
+const parseImageExportTarget: SettingsParser<ImageExportTarget> = parseOneOf(['file', 'clipboard', 'both']);
 const parseFileEditorKeymap: SettingsParser<FileEditorKeymap> = parseOneOf(['default', 'vim']);
 
 /**
@@ -238,6 +256,11 @@ export const SETTINGS_REGISTRY = {
   homeDirectory: field({ scope: 'instance', parse: parseNonEmptyString }),
   opencodeBinary: field({ scope: 'instance', parse: parseTrimmedString }),
   projects: field<ProjectEntry[]>({ scope: 'instance', parse: parseProjects }),
+  projectMembershipRevision: field<number>({
+    scope: 'instance',
+    computed: true,
+    parse: fromSchema(z.number().refine((value) => Number.isSafeInteger(value) && value >= 0)),
+  }),
   activeProjectId: field({ scope: 'instance', adopt: 'bootstrap-only', parse: parseNonEmptyString }),
   securityScopedBookmarks: field({ scope: 'instance', surfaces: ['desktop'], parse: parseStringList }),
   pinnedDirectories: field({ scope: 'instance', parse: parseStringSet }),
@@ -412,11 +435,41 @@ export const SETTINGS_REGISTRY = {
   sidebarListSessionGrouping: field({ scope: 'profile', perSurface: true, parse: parseOneOf(['project', 'time']), ui: sessionDisplayField('listSessionGrouping') }),
   sidebarGrouping: field({ scope: 'profile', perSurface: true, parse: parseOneOf(['project', 'time']), ui: sessionDisplayField('sidebarGrouping') }),
   sidebarKeepWorkInPlace: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('keepWorkInPlace') }),
+  sidebarKeepPinnedInPlace: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('keepPinnedInPlace') }),
+  sidebarSessionBatchSize: field({ scope: 'profile', parse: parseIntegerInRange(SIDEBAR_SESSION_BATCH_MIN, SIDEBAR_SESSION_BATCH_MAX), ui: sessionDisplayField('sessionBatchSize') }),
   sidebarProjectSortOrder: field({ scope: 'profile', parse: parseOneOf(['manual', 'a-z', 'z-a', 'date-added', 'recent']), ui: sessionDisplayField('projectSortOrder') }),
   sidebarShowChatsSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showChatsSection') }),
   sidebarShowWorkSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showWorkSection') }),
   sidebarShowPinnedSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showPinnedSection') }),
   sidebarDetailedZoneRows: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('detailedZoneRows') }),
+  sidebarSections: field({
+    scope: 'profile',
+    parse: fromSchema(sidebarSectionsSchema),
+    ui: {
+      read: () => useSessionDisplayStore.getState().sections,
+      write: (value) => useSessionDisplayStore.getState().setSections(value),
+      autoSave: false,
+    },
+  }),
+  sidebarPinLists: field({
+    scope: 'profile',
+    parse: fromSchema(sidebarPinListsSchema),
+    ui: {
+      read: () => useSessionDisplayStore.getState().pinLists,
+      write: (value) => useSessionDisplayStore.getState().setPinLists(value),
+      autoSave: false,
+    },
+  }),
+  sidebarHiddenSections: field({
+    scope: 'profile',
+    perSurface: true,
+    parse: fromSchema(hiddenSidebarSectionsSchema),
+    ui: {
+      read: () => useSessionDisplayStore.getState().hiddenSections,
+      write: (value) => useSessionDisplayStore.getState().setHiddenSections(value),
+      autoSave: false,
+    },
+  }),
 
   // ── Work status ──
   workStatusSectionOrder: field({
@@ -470,6 +523,9 @@ export const SETTINGS_REGISTRY = {
   codeBlockLineWrap: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('codeBlockLineWrap', (v) => useUIStore.getState().setCodeBlockLineWrap(v)) }),
   tableCellWrap: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('tableCellWrap', (v) => useUIStore.getState().setTableCellWrap(v)) }),
   copyMessagesAsPlainText: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('copyMessagesAsPlainText', (v) => useUIStore.getState().setCopyMessagesAsPlainText(v)) }),
+  imageExportTarget: field({ scope: 'profile', parse: parseImageExportTarget, ui: uiStore('imageExportTarget', (v) => useUIStore.getState().setImageExportTarget(v)) }),
+  selectionApprovalText: field({ scope: 'profile', parse: parseTextUpTo(1000) }),
+  selectionQuickReplies: field<SelectionQuickReply[]>({ scope: 'profile', parse: parseSelectionQuickReplies, ui: uiStore('selectionQuickReplies', (v) => useUIStore.getState().setSelectionQuickReplies(v)) }),
   showTurnChangedFiles: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('showTurnChangedFiles', (v) => useUIStore.getState().setShowTurnChangedFiles(v)) }),
   toolJsonViewMode: field({ scope: 'profile', parse: parseOneOf(['summary', 'formatted', 'raw']), ui: uiStore('toolJsonViewMode', (v) => useUIStore.getState().setToolJsonViewMode(v)) }),
   timeFormatPreference: field({ scope: 'profile', parse: parseOneOf(['auto', '12h', '24h']), ui: uiStore('timeFormatPreference', (v) => useUIStore.getState().setTimeFormatPreference(v)) }),
@@ -510,7 +566,7 @@ export const SETTINGS_REGISTRY = {
   enterToSendConfigured: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('enterToSendConfigured', (v) => useUIStore.getState().setEnterToSendConfigured(v)) }),
   mobileReturnKeySends: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('mobileReturnKeySends', (v) => useUIStore.getState().setMobileReturnKeySends(v)) }),
   largeTextPasteBehavior: field({ scope: 'profile', parse: parseLargeTextPasteBehavior, ui: uiStore('largeTextPasteBehavior', (v) => useUIStore.getState().setLargeTextPasteBehavior(v)) }),
-  savePastedImagesAsFiles: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('savePastedImagesAsFiles', (v) => useUIStore.getState().setSavePastedImagesAsFiles(v)) }),
+  attachmentSaveMode: field({ scope: 'profile', parse: parseAttachmentSaveMode, ui: uiStore('attachmentSaveMode', (v) => useUIStore.getState().setAttachmentSaveMode(v)) }),
   followUpBehavior: field({
     scope: 'profile',
     parse: parseFollowUpBehavior,
@@ -608,6 +664,20 @@ export const SETTINGS_REGISTRY = {
     parse: fromSchema(z.number().refine(isSessionGoalMaxAutoTurns)),
     ui: uiStore('sessionGoalMaxAutoTurns', (v) => useUIStore.getState().setSessionGoalMaxAutoTurns(v)),
   }),
+  sessionGoalAuditTimeout: field({
+    scope: 'profile',
+    surfaces: ['web', 'desktop', 'mobile'],
+    defaultOnRead: true,
+    parse: parseOneOf(['default', 'custom']),
+    ui: uiStore('sessionGoalAuditTimeout', (v) => useUIStore.getState().setSessionGoalAuditTimeout(v)),
+  }),
+  sessionGoalAuditTimeoutSeconds: field({
+    scope: 'profile',
+    surfaces: ['web', 'desktop', 'mobile'],
+    defaultOnRead: true,
+    parse: fromSchema(z.number().refine(isSessionGoalAuditTimeoutSeconds)),
+    ui: uiStore('sessionGoalAuditTimeoutSeconds', (v) => useUIStore.getState().setSessionGoalAuditTimeoutSeconds(v)),
+  }),
   sessionGoalDefaultBudgetEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionGoalDefaultBudgetEnabled', (v) => useUIStore.getState().setSessionGoalDefaultBudgetEnabled(v)) }),
   sessionGoalDefaultBudget: field({ scope: 'profile', parse: parsePositiveInteger, ui: uiStore('sessionGoalDefaultBudget', (v) => useUIStore.getState().setSessionGoalDefaultBudget(v)) }),
   summarizeLastMessage: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('summarizeLastMessage', (v) => useUIStore.getState().setSummarizeLastMessage(v)) }),
@@ -619,6 +689,7 @@ export const SETTINGS_REGISTRY = {
   // ── Notifications (profile) ──
   nativeNotificationsEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('nativeNotificationsEnabled', (v) => useUIStore.getState().setNativeNotificationsEnabled(v)) }),
   notificationMode: field({ scope: 'profile', parse: parseOneOf(['always', 'hidden-only']), ui: uiStore('notificationMode', (v) => useUIStore.getState().setNotificationMode(v)) }),
+  suppressMobilePushWhileDesktopActive: field({ scope: 'instance', surfaces: ['web', 'desktop', 'mobile'], parse: parseBoolean, ui: uiStore('suppressMobilePushWhileDesktopActive', (v) => useUIStore.getState().setSuppressMobilePushWhileDesktopActive(v)) }),
   notifyOnSubtasks: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('notifyOnSubtasks', (v) => useUIStore.getState().setNotifyOnSubtasks(v)) }),
   notifyOnCompletion: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('notifyOnCompletion', (v) => useUIStore.getState().setNotifyOnCompletion(v)) }),
   notifyOnTaskArrival: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('notifyOnTaskArrival', (v) => useUIStore.getState().setNotifyOnTaskArrival(v)) }),
@@ -737,6 +808,7 @@ export const DESKTOP_SHELL_KEYS = [
   'desktopHosts',
   'desktopDefaultHostId',
   'desktopInstallId',
+  'desktopKeepAwakeMode',
   'desktopLocalPort',
   'desktopSshInstances',
   'desktopWindowState',
@@ -792,11 +864,12 @@ const isSameValue = (left: SettingsValue, right: SettingsValue): boolean => {
  * snapshot omits is left alone ("missing is not default"); a field whose
  * store already holds the value is not written again.
  */
-export const applySettingsToStores = (snapshot: DesktopSettings): void => {
+export const applySettingsToStores = (snapshot: DesktopSettings, source?: 'read'): void => {
   for (const key of SETTINGS_KEYS) {
     const spec = specOf(key);
     if (!spec.ui) continue;
-    const value = snapshot[key];
+    const useInitial = source === 'read' && spec.defaultOnRead;
+    const value = snapshot[key] === undefined && useInitial ? spec.ui.initial?.() : snapshot[key];
     if (value === undefined) continue;
     if (isSameValue(spec.ui.read(), value)) continue;
     spec.ui.write(value, snapshot);

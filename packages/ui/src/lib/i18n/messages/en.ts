@@ -14,7 +14,9 @@ import { linearPanelI18n } from './linear-panel.i18n';
 import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
@@ -23,6 +25,7 @@ import { usageStatsI18n } from './usage-stats.i18n';
 import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
+import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { xuangeneSidebarI18n } from './xuangene-sidebar.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -46,6 +49,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
+import { selectionApprovalI18n } from './selection-approval.i18n';
+import { leadI18n } from './lead.i18n';
 
 const baseDict = {
   'mobile.official.desktopSelectionOnly': 'Select material in the desktop app running on this host.',
@@ -316,7 +321,9 @@ const baseDict = {
   ...routingI18n.en,
   ...pluginPanelI18n.en,
   ...surfacePanelI18n.en,
+  ...browserAuthI18n.en,
   ...fileArtifactsI18n.en,
+  ...imageViewerI18n.en,
   ...fileContentSearchI18n.en,
   ...fileEditorAidsI18n.en,
   ...htmlRenderI18n.en,
@@ -325,6 +332,7 @@ const baseDict = {
   ...webSearchI18n.en,
   ...sessionWarmingI18n.en,
   ...sidebarWorkI18n.en,
+  ...sidebarSectionsI18n.en,
   ...xuangeneSidebarI18n.en,
   ...worktreeArchiveI18n.en,
   ...overviewI18n.en,
@@ -348,6 +356,7 @@ const baseDict = {
   ...workflowsI18n['en'],
   ...sessionReferencesI18n['en'],
   ...guestStatusViewI18n['en'],
+  ...selectionApprovalI18n['en'],
   'terminalView.actions.attachSelection': 'Attach selected output',
   'terminalView.actions.copySelection': 'Copy selected output',
   'terminalView.toast.selectionCopied': 'Output copied',
@@ -392,6 +401,9 @@ const baseDict = {
   'chat.chatInput.mrCheckContext': 'Failed pipeline jobs',
   'chat.chatInput.prCheckContextRemove': 'Remove PR checks context',
   'common.loading': 'Loading...',
+  'common.image.loading': 'Loading image',
+  'common.image.loadFailed': "Image couldn't load",
+  'common.image.retry': 'Retry',
   'common.unavailable': 'Unavailable',
   'common.undo': 'Undo',
   'common.language.english': 'English',
@@ -1009,18 +1021,18 @@ const baseDict = {
   'sessions.sidebar.group.pr.mergeable': 'Mergeable',
   'sessions.sidebar.group.pr.mergeState': 'Merge state: {state}',
   'sessions.sidebar.group.pr.status.merged': 'Merged',
-  'sessions.sidebar.group.pr.status.readyToMerge': 'Ready to merge',
-  'sessions.sidebar.group.pr.status.open': 'PR open',
-  'sessions.sidebar.group.mr.status.open': 'MR open',
-  'sessions.sidebar.group.pr.status.mergeConflicts': 'Merge conflicts',
-  'sessions.sidebar.group.pr.status.mergeBlocked': 'Merge blocked',
-  'sessions.sidebar.group.pr.status.checksFailing': 'Checks failing',
-  'sessions.sidebar.group.pr.status.checksRunning': 'Checks running',
-  'sessions.sidebar.group.issue.status.open': 'Issue open',
+  'sessions.sidebar.group.pr.status.readyToMerge': 'Ready',
+  'sessions.sidebar.group.pr.status.open': 'Open',
+  'sessions.sidebar.group.mr.status.open': 'Open',
+  'sessions.sidebar.group.pr.status.mergeConflicts': 'Conflicts',
+  'sessions.sidebar.group.pr.status.mergeBlocked': 'Blocked',
+  'sessions.sidebar.group.pr.status.checksFailing': 'Failing',
+  'sessions.sidebar.group.pr.status.checksRunning': 'Running',
+  'sessions.sidebar.group.issue.status.open': 'Open',
   'sessions.sidebar.group.issue.status.completed': 'Completed',
-  'sessions.sidebar.group.issue.status.notPlanned': 'Not planned',
-  'sessions.sidebar.group.pr.status.draft': 'Draft PR',
-  'sessions.sidebar.group.mr.status.draft': 'Draft MR',
+  'sessions.sidebar.group.issue.status.notPlanned': 'Unplanned',
+  'sessions.sidebar.group.pr.status.draft': 'Draft',
+  'sessions.sidebar.group.mr.status.draft': 'Draft',
   'sessions.sidebar.group.pr.status.closed': 'Closed',
   'sessions.sidebar.group.empty.noArchivedSessions': 'No archived sessions yet.',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': 'No sessions in this workspace yet.',
@@ -1332,10 +1344,13 @@ const baseDict = {
   'gitView.stashes.actions.pop': 'Pop',
   'gitView.stashes.actions.stashCurrent': 'Stash current changes',
   'gitView.stashes.actions.stashCurrentWithCount': 'Stash {count} files',
-  'gitView.stashes.confirm.drop': 'Drop {ref}?',
+  'gitView.stashes.confirm.drop': 'Drop {name}?',
   'gitView.stashes.description': 'Save, restore, and clean up Git stashes for this repository.',
   'gitView.stashes.empty.list': 'No stashes yet.',
   'gitView.stashes.empty.search': 'No matching stashes.',
+  'gitView.stashes.hashActions.multipleStashes': 'Drop and Pop are unavailable while more than one stash is listed. Apply still restores the changes and keeps the stash.',
+  'gitView.stashes.hashActions.gitTooOld': 'Drop and Pop need Git 2.33.1 or later; this Git is {version}. Apply still restores the changes and keeps the stash.',
+  'gitView.stashes.hashActions.gitVersionUnknown': 'Drop and Pop are unavailable because the Git version could not be read. Git 2.33.1 or later is needed; Apply still restores the changes and keeps the stash.',
   'gitView.stashes.includeUntrackedHint': 'Untracked files are included automatically.',
   'gitView.stashes.fileCount': '{count} files',
   'gitView.stashes.fileCountLoading': 'counting files...',
@@ -2216,6 +2231,7 @@ const baseDict = {
   'inlineComment.actions.editComment': 'Edit comment',
   'inlineComment.actions.deleteComment': 'Delete comment',
   'inlineComment.toast.selectSessionToSave': 'Select a session to save comment',
+  'inlineComment.toast.noRoom': 'Couldn\'t save the comment: unsent comments have used up the available space. Send or delete some, in this session or another, then try again.',
   'header.services.openWithCurrent': 'Open instance, usage and MCP (current: {current})',
   'header.services.open': 'Open services, usage and MCP',
   'header.services.title': 'Services',
@@ -2575,12 +2591,10 @@ const baseDict = {
   'chat.timeline.empty.session': 'No messages in this session yet',
   'chat.timeline.noTextContent': '[No text content]',
   'chat.timeline.actions.title': 'Actions',
-  'chat.timeline.actions.revertFromHere': 'Revert from here',
   'chat.timeline.actions.forkFromHere': 'Fork from here',
   'chat.timeline.actions.previousTurn': 'Previous turn',
   'chat.timeline.actions.latest': 'Latest',
   'chat.timeline.help.clickMessage': 'Click on a message to scroll to it in the conversation',
-  'chat.timeline.help.undoToPoint': 'Undo to this point (message text will populate input)',
   'chat.timeline.help.createSessionFromHere': 'Create a new session starting from here',
   'chat.statusRow.todo.status.inProgress': 'In progress',
   'chat.statusRow.todo.status.pending': 'Pending',
@@ -2605,6 +2619,12 @@ const baseDict = {
   'chat.revert.toast.undo': 'Reverted to {preview}',
   'chat.revert.toast.redo': 'Redone',
   'chat.revert.toast.restored': 'Restored all messages',
+  'chat.revert.actions.conversationOnly': 'Rewind conversation only',
+  'chat.revert.actions.conversationAndFiles': 'Rewind conversation and files',
+  'chat.revert.toast.stagedFiles': 'A file rewind is already staged in this session or a subagent. Restore it or send a new message before rewinding the conversation only.',
+  'chat.revert.toast.cascade': 'This rewind affects subagents. Several conversations cannot be safely rewound together.',
+  'chat.revert.toast.unsupported': 'Conversation-only rewind is unavailable on this server.',
+  'chat.revert.toast.failed': "Couldn't revert to that message",
   'chat.toast.opencodeRestartInterrupted.title': 'Chat interrupted',
   'chat.toast.opencodeRestartInterrupted.description': 'Engine restarted while a response was still running. Send a message to continue.',
   'chat.toast.opencodeRestartInterrupted.openSession': 'Open session',
@@ -2760,6 +2780,8 @@ const baseDict = {
   'chat.messageBody.toast.copied': 'Copied to clipboard',
   'chat.messageBody.actions.savingImage': 'Saving image...',
   'chat.messageBody.actions.saveAsImage': 'Save as image',
+  'chat.messageBody.actions.copyAsImage': 'Copy as image',
+  'chat.messageBody.actions.saveAndCopyAsImage': 'Save and copy image',
   'chat.messageBody.actions.saveAsPlan': 'Save as plan',
   'chat.messageBody.actions.startNewSession': 'Start new session from this answer',
   'chat.messageBody.actions.startNewMultiRun': 'Start new multi-run from this answer',
@@ -2786,6 +2808,10 @@ const baseDict = {
   'chat.messageBody.toast.savePlanFailed': 'Failed to save plan',
   'chat.messageBody.toast.planSaved': 'Plan saved',
   'chat.messageBody.toast.imageSaved': 'Image saved',
+  'chat.messageBody.toast.imageCopied': 'Image copied',
+  'chat.messageBody.toast.imageSavedAndCopied': 'Image saved and copied',
+  'chat.messageBody.toast.imageCopyFailed': 'Could not copy the image to the clipboard',
+  'chat.messageBody.toast.imageSavedCopyFailed': 'Image saved, but copying it to the clipboard failed',
   'chat.messageBody.toast.generateImageFailed': 'Failed to generate image',
   'chat.chatInput.actions.commands': 'Commands',
   'chat.chatInput.actions.attachOfficeOriginals': 'Attach Office originals',
@@ -3983,6 +4009,7 @@ const baseDict = {
   'chat.permissionCard.alwaysAllow': 'Always allow',
   'chat.permissionCard.alwaysAllowPatterns': 'Always: {patterns}',
   'chat.permissionCard.deny': 'Deny',
+  'chat.permissionCard.denyReasonPlaceholder': 'Tell the agent what to do instead (optional)',
   'chat.permissionCard.replaceAll': 'Replaces every occurrence',
   'chat.compaction.running': 'Compacting the conversation',
   'chat.compaction.completed': 'Conversation compacted',
@@ -4274,6 +4301,6 @@ const baseDict = {
   'references.pasted.close': 'Close',
 } as const;
 
-export const dict = { ...baseDict, ...chatStreamI18n.en } as const;
+export const dict = { ...baseDict, ...chatStreamI18n.en, ...leadI18n.en } as const;
 
 export type I18nKey = keyof typeof dict;

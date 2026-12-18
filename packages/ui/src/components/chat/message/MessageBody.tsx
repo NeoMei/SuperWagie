@@ -4,6 +4,7 @@ import React from 'react';
 import type { FilePart, Part } from '@/lib/opencode/model';
 
 import { useReferenceLinkChips } from './parts/referenceLinkChips';
+import { useAttachmentTileVisibility } from './parts/useAttachmentTileVisibility';
 import { readContextPart } from '@/lib/messages/contextParts';
 import { sessionMentionChipsOf } from './parts/sessionMentionChips';
 import UserTextPart from './parts/UserTextPart';
@@ -60,6 +61,7 @@ import { toast } from '@/components/ui';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Icon } from "@/components/icon/Icon";
 import { formatTimestampForDisplay } from './timeFormat';
+import { REWIND_MODES } from './rewindModes';
 import { StaticToolRow } from './parts/ProgressiveGroup';
 import { isExpandableTool } from './parts/toolRenderUtils';
 import { ShownPartCard, ShownToolCard } from './parts/ShownToolCard';
@@ -85,6 +87,7 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { useAgentColors } from '@/hooks/useAgentColors';
 import { WorktreeRequiresGitRepositoryError } from '@/lib/worktrees/worktreeCreate';
 import { buildTurnImageExportSource, captureAndSaveMessageImage, resolveMessageImageExportWidth } from './imageExport';
+import { imageDeliveryToast, imageExportActionKey, useImageExportTarget } from './imageExportTarget';
 import { hasTextSelectionInside } from '@/lib/textSelection';
 
 
@@ -278,7 +281,7 @@ interface MessageBodyProps {
     showReasoningTraces?: boolean;
     agentMention?: AgentMentionInfo;
     turnGroupingContext?: TurnGroupingContext;
-    onRevert?: () => void;
+    onRevert?: (options?: { files?: boolean }) => void;
     onFork?: () => void;
     errorMessage?: string;
     /** Raw provider response behind `errorMessage`, shown as collapsed details. */
@@ -388,7 +391,7 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
     copiedMessage?: boolean;
     onShowPopup: (content: ToolPopupContent) => void;
     agentMention?: AgentMentionInfo;
-    onRevert?: () => void;
+    onRevert?: (options?: { files?: boolean }) => void;
     onFork?: () => void;
     contextPinned?: boolean;
     contextPinPending?: boolean;
@@ -444,7 +447,7 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
     const userContentParts = React.useMemo(() => {
         return parts.filter((part) => {
             if (part.type === 'text') {
-                return !isEmptyTextPart(part);
+                return !isEmptyTextPart(part) && readContextPart(part)?.kind !== 'lead-return';
             }
             return false;
         });
@@ -462,11 +465,12 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
         readContextPart(part) ? [] : [extractTextContent(part)]
     )), [userContentParts]);
     const referenceLinkChips = useReferenceLinkChips(userTexts, parts);
+    const { textContainerRef, covered } = useAttachmentTileVisibility(parts);
     const attachmentRowParts = React.useMemo(() => {
-        if (referenceLinkChips.size === 0) return parts;
-        const inline = new Set([...referenceLinkChips.values()].map(({ part }) => part));
-        return parts.filter((part) => !inline.has(part));
-    }, [parts, referenceLinkChips]);
+        if (!referenceLinkChips.size && !covered.size) return parts;
+        const inline = new Set<Part>([...referenceLinkChips.values()].map(({ part }) => part));
+        return parts.filter((part) => !inline.has(part) && (part.type !== 'file' || !covered.has(part)));
+    }, [parts, referenceLinkChips, covered]);
     const attachmentFilenames = React.useMemo(() => parts.flatMap((part) => (
         part.type === 'file' && part.filename ? [attachmentBasename(part.filename)] : []
     )), [parts]);
@@ -564,19 +568,21 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
             });
         }
         if (onRevert) {
-            actions.push({
-                id: 'revert',
-                label: t('chat.messageBody.actions.revert'),
-                icon: <Icon name="arrow-go-back" className="h-4 w-4" />,
-                onSelect: () => { onRevert(); },
-            });
+            for (const { label, files } of REWIND_MODES) {
+                actions.push({
+                    id: `revert:${label}`,
+                    label: t(label),
+                    icon: <Icon name="arrow-go-back" className="h-4 w-4" />,
+                    onSelect: () => { onRevert({ files }); },
+                });
+            }
         }
         for (const extra of extraActions ?? []) {
             actions.push({ id: extra.id, label: extra.label, icon: extra.icon, onSelect: extra.onSelect });
         }
         return actions;
     }, [canCopyMessage, contextPinPending, contextPinned, effectiveOnFork, extraActions, hasCopyableText, onCopyMessage, onRevert, onToggleContextPin, t]);
-    const userMenuActions = userSheetActions.filter((action) => action.id !== 'copy' && action.id !== 'revert');
+    const userMenuActions = userSheetActions.filter((action) => action.id !== 'copy' && !action.id.startsWith('revert:'));
     const timestamp = React.useMemo(() => {
         void locale;
         if (typeof messageCreatedAt !== 'number' || messageCreatedAt <= 0) return null;
@@ -662,25 +668,39 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
                 ) : (
                     <>
                     {onRevert && (
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
-                                    aria-label={t('chat.messageBody.actions.revertAria')}
-                                    onPointerDown={(event) => event.stopPropagation()}
-                                    onClick={(event) => {
-                                        event.stopPropagation();
-                                        onRevert();
-                                    }}
-                                >
-                                    <Icon name="arrow-go-back" className="h-3 w-3" />
-                                </Button>
-                            </TooltipTrigger>
-                            <TooltipContent sideOffset={6}>{t('chat.messageBody.actions.revert')}</TooltipContent>
-                        </Tooltip>
+                        <DropdownMenu>
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                                            aria-label={t('chat.messageBody.actions.revertAria')}
+                                            onPointerDown={(event) => event.stopPropagation()}
+                                        >
+                                            <Icon name="arrow-go-back" className="h-3 w-3" />
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                </TooltipTrigger>
+                                <TooltipContent sideOffset={6}>{t('chat.messageBody.actions.revert')}</TooltipContent>
+                            </Tooltip>
+                            <DropdownMenuContent align="end" onPointerDown={(event) => event.stopPropagation()}>
+                                {REWIND_MODES.map(({ label, files }) => (
+                                    <DropdownMenuItem
+                                        key={label}
+                                        className="typography-meta"
+                                        onSelect={() => onRevert({ files })}
+                                    >
+                                        <span className="flex size-4 shrink-0 items-center justify-center">
+                                            <Icon name="arrow-go-back" className="h-4 w-4" />
+                                        </span>
+                                        {t(label)}
+                                    </DropdownMenuItem>
+                                ))}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                     )}
                     {canCopyMessage && hasCopyableText && (
                         <Tooltip>
@@ -777,7 +797,7 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
                 there: `overflow-hidden` already makes the text a scroll
                 container, and `overscroll-contain` on it stopped the wheel
                 over any prompt from reaching the chat. */}
-            <div className="leading-relaxed text-foreground/90 text-base overflow-hidden scrollbar-none in-data-[turn-sticky-header]:max-h-[40dvh] in-data-[turn-sticky-header]:overflow-y-auto in-data-[turn-sticky-header]:overscroll-contain">
+            <div ref={textContainerRef} className="leading-relaxed text-foreground/90 text-base overflow-hidden scrollbar-none in-data-[turn-sticky-header]:max-h-[40dvh] in-data-[turn-sticky-header]:overflow-y-auto in-data-[turn-sticky-header]:overscroll-contain">
                 {/* Positional keys, not part ids: the server echo of a just-sent
                     message swaps the optimistic part id, and id-based keys would
                     remount the text subtree (blank frame + height jump). */}
@@ -1050,6 +1070,8 @@ const AssistantMessageActionButtons = React.memo(({
 }: AssistantMessageActionButtonsProps) => {
     const { t } = useI18n();
     const chatSurfaceMode = useChatSurfaceMode();
+    const imageExportTarget = useImageExportTarget();
+    const imageLabel = t(imageExportActionKey(imageExportTarget));
     const { isPlaying: isTTSPlaying, play: playTTS, stop: stopTTS } = useMessageTTS(ttsReadingKey);
     const showMessageTTSButtons = useConfigStore((state) => state.showMessageTTSButtons);
     const voiceProvider = useConfigStore((state) => state.voiceProvider);
@@ -1164,6 +1186,7 @@ const AssistantMessageActionButtons = React.memo(({
                         size="icon"
                         variant="ghost"
                         disabled={isSharing || !hasCopyableText}
+                        aria-label={imageLabel}
                         className={cn(
                             'h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring',
                             (!hasCopyableText || isSharing) && 'opacity-50'
@@ -1176,11 +1199,11 @@ const AssistantMessageActionButtons = React.memo(({
                         {isSharing ? (
                             <Icon name="loader-4" className="h-3 w-3 animate-spin" />
                         ) : (
-                            <Icon name="image-download" className="h-3 w-3" />
+                            <Icon name={imageExportTarget === 'clipboard' ? 'file-copy' : 'image-download'} className="h-3 w-3" />
                         )}
                     </Button>
                 </TooltipTrigger>
-                <TooltipContent sideOffset={6}>{isSharing ? t('chat.messageBody.actions.savingImage') : t('chat.messageBody.actions.saveAsImage')}</TooltipContent>
+                <TooltipContent sideOffset={6}>{isSharing && imageExportTarget === 'file' ? t('chat.messageBody.actions.savingImage') : imageLabel}</TooltipContent>
             </Tooltip> : null}
             {chatSurfaceMode !== 'mini-chat' && showMessageTTSButtons && hasCopyableText && (
                 <Tooltip>
@@ -1245,6 +1268,7 @@ const AssistantMessageBody = React.memo(({
 }: Omit<MessageBodyProps, 'isUser'>) => {
     const { t, locale } = useI18n();
     const chatSurfaceMode = useChatSurfaceMode();
+    const imageExportTarget = useImageExportTarget();
     const streamPhase = _streamPhase;
     void _allowAnimation;
     const messageContentRef = React.useRef<HTMLDivElement>(null);
@@ -1469,15 +1493,20 @@ const AssistantMessageBody = React.memo(({
 
             try {
                 const width = resolveMessageImageExportWidth(messageContentRef.current ?? sourceElement);
-                if (await captureAndSaveMessageImage(sourceElement, { width, fileName: `message-${messageId}.png`, vscode: vscodeApi })) {
-                    toast.success(t('chat.messageBody.toast.imageSaved'));
-                }
+                const delivery = await captureAndSaveMessageImage(sourceElement, {
+                    width,
+                    fileName: `message-${messageId}.png`,
+                    vscode: vscodeApi,
+                    target: imageExportTarget,
+                });
+                const outcome = delivery ? imageDeliveryToast(delivery) : null;
+                if (outcome) toast[outcome.tone](t(outcome.key));
             } catch (error) {
                 console.error('Failed to generate image:', error);
                 toast.error(t('chat.messageBody.toast.generateImageFailed'));
             }
         },
-        [messageId, t, vscodeApi]
+        [imageExportTarget, messageId, t, vscodeApi]
     );
 
     // Re-render every part so folded text and settled highlighting are included.
@@ -1918,8 +1947,8 @@ const AssistantMessageBody = React.memo(({
         if (!isMiniChatSurface) {
             actions.push({
                 id: 'share-image',
-                label: t('chat.messageBody.actions.saveAsImage'),
-                icon: <Icon name="image-download" className="h-3.5 w-3.5" />,
+                label: t(imageExportActionKey(imageExportTarget)),
+                icon: <Icon name={imageExportTarget === 'clipboard' ? 'file-copy' : 'image-download'} className="h-3.5 w-3.5" />,
                 disabled: !hasCopyableText,
                 onSelect: () => { void shareTurnAsImage(); },
             });
@@ -1979,7 +2008,7 @@ const AssistantMessageBody = React.memo(({
             }
         }
         return actions;
-    }, [assistantPlanText, canUseProjectPlanActions, contextPinPending, contextPinned, currentProjectRef, extraActions, handleForkClick, handleForkFromHere, handleSaveAsPlanClick, hasCopyableText, isFooterTTSPlaying, isMiniChatSurface, isReviewSessionView, onCopyFooter, onCopyLink, onToggleContextPin, playFooterTTS, reviewTransferAction, shareTurnAsImage, showMessageTTSButtons, stopFooterTTS, t]);
+    }, [assistantPlanText, canUseProjectPlanActions, contextPinPending, contextPinned, currentProjectRef, extraActions, handleForkClick, handleForkFromHere, handleSaveAsPlanClick, hasCopyableText, imageExportTarget, isFooterTTSPlaying, isMiniChatSurface, isReviewSessionView, onCopyFooter, onCopyLink, onToggleContextPin, playFooterTTS, reviewTransferAction, shareTurnAsImage, showMessageTTSButtons, stopFooterTTS, t]);
 
     const footerMenuActions = footerSheetActions.filter((action) => !action.onPointerRow);
 

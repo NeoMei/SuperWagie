@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { spawnDarwinLeasedProcess } from '../../web/server/lib/opencode/darwin-process-lease.js';
 
 type ProcessExit = { code: number | null; signal: NodeJS.Signals | null; error: Error | null };
 
@@ -49,22 +50,28 @@ const taskkillTree = (child: ChildProcess) => (pid: number) => new Promise<void>
 });
 
 type OwnedProcessOptions = Pick<SpawnOptions, 'cwd' | 'env'> & {
+  input?: string;
   // Windows only: the child exits on its own once its stdin closes (OpenCode's
   // `serve --stdio` lease). Termination closes stdin first and tree-kills only
   // if the child is still running after this many milliseconds.
   stdinLeaseGraceMs?: number;
+  darwinLease?: boolean;
+  darwinDirect?: boolean;
 };
 
 // Each background command gets its own POSIX group. Never signal the extension
 // host's group, which can also contain unrelated extensions and editor work.
 export function spawnOwnedProcess(binary: string, args: string[], options: OwnedProcessOptions) {
-  const { stdinLeaseGraceMs, ...spawnOptions } = options;
+  const { stdinLeaseGraceMs, input, darwinLease, darwinDirect, ...spawnOptions } = options;
   const shared = { ...spawnOptions, windowsHide: true, detached: process.platform !== 'win32' };
-  const child = stdinLeaseGraceMs === undefined
-    ? spawn(binary, args, { ...shared, stdio: ['ignore', 'pipe', 'pipe'] })
-    : spawn(binary, args, { ...shared, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = darwinLease
+    ? spawnDarwinLeasedProcess(binary, args, spawnOptions)
+    : stdinLeaseGraceMs === undefined && input === undefined
+      ? spawn(binary, args, { ...shared, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn(binary, args, { ...shared, stdio: ['pipe', 'pipe', 'pipe'] });
   // Closing the lease after the child already exited must not throw EPIPE.
   child.stdin?.on('error', () => {});
+  if (input !== undefined) child.stdin?.end(input);
   let spawnError: Error | null = null;
   const closed = new Promise<ProcessExit>((resolve) => {
     child.once('error', (error) => { spawnError = error; });
@@ -83,8 +90,16 @@ export function spawnOwnedProcess(binary: string, args: string[], options: Owned
     if (termination) return termination;
     termination = (async () => {
       if (!child.pid) { await closed; return; }
+      if (darwinLease) {
+        child.stdin?.end();
+        if (!await waitForClose(3500)) throw new Error('Managed OpenCode lease did not close');
+        return;
+      }
       if (process.platform === 'win32') {
         await stopWindowsProcessTree(child, closed, { stdinLeaseGraceMs, killTree: taskkillTree(child) });
+      } else if (darwinDirect) {
+        if (isRunning(child)) child.kill('SIGTERM');
+        if (!await waitForClose(1500) && isRunning(child)) child.kill('SIGKILL');
       } else {
         signalGroup('SIGTERM');
         await waitForClose(1000);

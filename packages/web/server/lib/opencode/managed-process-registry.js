@@ -1,110 +1,117 @@
 // Managed OpenCode process registry + orphan reaper.
 //
-// OpenChamber spawns the OpenCode server as an EXTERNAL child binary (on Unix
-// with `detached: true`, so it leads its own process group). That binary can
-// therefore outlive its parent if the parent is hard-killed/crashes/`Ctrl+C`ed
-// before graceful teardown runs — leaving an orphaned `opencode serve` that
-// then contends on the shared SQLite DB and slows everything down.
-//
-// We cannot tie an arbitrary external binary to the parent's death portably
-// (Electron's `utilityProcess` would, but it only runs JS entrypoints, not a
-// standalone binary). So we use the same pattern OpenCode's own CLI daemon uses
-// for its detached server: an on-disk record of the pids WE spawned, plus a
-// startup reaper that kills ONLY our own, verified, genuinely-orphaned
-// processes — never a process a live instance (another desktop window, a VS
-// Code host, the user's standalone `opencode`) is actively using.
-//
-// Storage: ONE FILE PER SPAWNED PROCESS in a registry directory, named
-// `<childPid>.json`. Multiple runtimes (web/desktop/VS Code) and multiple
-// windows all run concurrently; a single shared JSON file would be corrupted by
-// the read-modify-write race (last writer wins, clobbering another instance's
-// entry). Per-process files mean every instance only ever writes/deletes its
-// OWN file, so there is no write contention at all.
-//
-// Safety model (why this never kills the wrong thing):
-//   1. The reaper only ever considers pids THIS product recorded. The user's
-//      standalone CLI server, the official desktop app, and the TUI are never
-//      recorded, so they are never even candidates.
-//   2. Before killing, it re-verifies the live pid is still an `opencode serve`
-//      matching the recorded port (guards against the OS recycling a dead pid
-//      onto an unrelated process).
-//   3. It kills only when the spawning owner is provably gone — the child has
-//      been reparented to init/pid 1, or the recorded owner pid is dead. A
-//      child still owned by a live instance is left untouched.
-//
-// All filesystem and child-process operations here are ASYNCHRONOUS. The web
-// server runs in-process inside the Electron main event loop (and other hosts),
-// so any `spawnSync`/`*Sync` FS call blocks the single event loop — which also
-// serves UI asset requests and realtime SSE traffic. The startup reaper can
-// iterate several registry entries and, on Windows, each one spawns `tasklist`
-// (100-500ms) and possibly `taskkill`; doing that synchronously stalls the
-// whole process and is what caused the 1.13.3 `openchamber-ui://` lag
-// regression (#1841). `execFile`/`fsp.*` keep the event loop responsive while
-// the reaper waits on the kernel.
-//
-// The VS Code extension cannot import this module (it does not bundle the web
-// package); it carries a parity implementation that reads/writes the SAME dir.
+// Each managed launch writes a per-launch record (`<pid>-<launchId>.json`)
+// scoped to its registry directory. Cleanup stops only leftovers the registry
+// can prove it started: Linux verifies boot ID + `/proc/<pid>/stat` start time
+// before each signal, Windows verifies process sequence identity on the live
+// handle, and macOS without a native probe relies on per-launch stdin leases
+// and never guesses at unverifiable PIDs.
 
+import { readFileSync } from 'node:fs';
 import fsp from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { z } from 'zod';
+
+import { isRecord, isString } from '../shared/guards.js';
+import { captureWindowsLaunch, reapWindowsLaunch, windowsLaunchProofSchema } from './windows-process-identity.js';
 
 const defaultExecFileAsync = promisify(execFile);
 
 const resolveRegistryDir = () => {
   const override = process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
-  if (override && override.trim()) return override.trim();
+  if (isString(override) && override.trim()) return override.trim();
   return path.join(os.homedir(), '.config', 'openchamber', 'managed-opencode');
 };
 
-const entryFilePath = (pid) => path.join(resolveRegistryDir(), `${pid}.json`);
+export const readLinuxProcessIdentity = (pid) => {
+  try {
+    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    const start = fields[19];
+    return start ? { id: `${boot}:${start}`, exited: fields[0] === 'Z' || fields[0] === 'X' } : null;
+  } catch {
+    return null;
+  }
+};
+
+const matchesBirth = (birth, identity) => Boolean(birth) && !birth.exited && birth.id === identity;
+
+const isProcessPid = (value) => Number.isInteger(value) && value > 1 && value <= 0x7fffffff;
+const isStoredEntry = (value) => isRecord(value) && isProcessPid(value.pid);
+const launchIdSchema = z.uuid();
+
+const launchRecordName = (entry) => {
+  const suffix = launchIdSchema.safeParse(entry.launchId).data ?? Date.parse(String(entry.startedAt));
+  return `${entry.pid}-${suffix}.json`;
+};
 
 const isPidAlive = (pid) => {
-  if (!Number.isInteger(pid)) return false;
+  if (!isProcessPid(pid)) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    // EPERM = process exists but we lack permission to signal it → still alive.
-    return error?.code === 'EPERM';
+    return !(isRecord(error) && error.code === 'ESRCH');
   }
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export const orphanSweepSignal = (signal) => {
+  const budget = AbortSignal.timeout(10_000);
+  return signal ? AbortSignal.any([signal, budget]) : budget;
+};
+
+export async function waitForOrphanSweep(signal, run, snapshot) {
+  if (signal.aborted) return snapshot();
+  let onAbort = () => {};
+  const interrupted = new Promise((resolve) => {
+    onAbort = () => resolve(snapshot());
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([run(), interrupted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 const commandIdentifiesOurServer = (command, entry) => {
-  if (typeof command !== 'string') return false;
+  if (!isString(command)) return false;
   const lower = command.toLowerCase();
   if (!lower.includes('opencode') || !lower.includes('serve')) return false;
-  // Tie to the exact server we registered when we know its port, so a recycled
-  // pid running a *different* opencode server is never mistaken for ours.
   if (Number.isInteger(entry.port) && !command.includes(String(entry.port))) return false;
   return true;
 };
 
-/**
- * Build the registry API over injectable filesystem and child-process
- * dependencies. Production callers use the default instance exported below;
- * tests pass their own `fs`/`execFileAsync` instead of mocking node builtins.
- */
-export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = defaultExecFileAsync } = {}) => {
-  const writeEntryFile = async (entry) => {
-    const dir = resolveRegistryDir();
+export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsync = defaultExecFileAsync } = {}) => {
+  const resolveDir = () => path.resolve(directory ?? resolveRegistryDir());
+  const entryFilePath = (dir, pid) => path.join(dir, `${pid}.json`);
+  const recordFilePath = (dir, entry) => path.join(dir, launchRecordName(entry));
+  const registered = new Map();
+
+  const writeEntryFile = async (dir, entry, signal) => {
+    const filePath = recordFilePath(dir, entry);
+    const tmp = `${filePath}.tmp-${process.pid}`;
     try {
+      signal?.throwIfAborted();
       await fs.mkdir(dir, { recursive: true });
-      const filePath = path.join(dir, `${entry.pid}.json`);
-      const tmp = `${filePath}.tmp-${process.pid}`;
-      await fs.writeFile(tmp, JSON.stringify(entry, null, 2));
+      await fs.writeFile(tmp, JSON.stringify(entry, null, 2), signal ? { signal } : undefined);
+      signal?.throwIfAborted();
       await fs.rename(tmp, filePath);
+      return true;
     } catch {
-      // Best-effort: a failed registry write must never break spawn/shutdown.
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      return false;
     }
   };
 
-  const readAllEntries = async () => {
-    const dir = resolveRegistryDir();
+  const readAllEntries = async (dir, signal) => {
     let names = [];
     try {
       names = await fs.readdir(dir);
@@ -113,182 +120,202 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
     }
     const out = [];
     for (const name of names.filter((value) => value.endsWith('.json'))) {
+      if (signal?.aborted) break;
       const filePath = path.join(dir, name);
       try {
-        const entry = JSON.parse(await fs.readFile(filePath, 'utf8'));
-        if (entry && Number.isInteger(entry.pid)) {
-          out.push({ entry, filePath });
+        const raw = await fs.readFile(filePath, signal ? { encoding: 'utf8', signal } : 'utf8');
+        if (signal?.aborted) break;
+        const entry = JSON.parse(raw);
+        if (isStoredEntry(entry)) {
+          if (entry.scope === dir && (filePath === entryFilePath(dir, entry.pid) || filePath === recordFilePath(dir, entry))) {
+            out.push({ entry, filePath, raw });
+          }
         } else {
           await fs.rm(filePath, { force: true });
         }
-      } catch {
-        // Corrupt/partial file — drop it.
-        try {
-          await fs.rm(filePath, { force: true });
-        } catch {
-          // ignore
-        }
+      } catch (error) {
+        if (error instanceof SyntaxError) await fs.rm(filePath, { force: true }).catch(() => {});
       }
     }
     return out;
   };
 
-  /** Record an OpenCode process WE spawned so a future run can reap it if orphaned. */
-  const registerManagedProcess = async ({ pid, ownerPid, port, binary, runtime } = {}) => {
-    if (!Number.isInteger(pid)) return;
-    await writeEntryFile({
+  const readBirth = async (pid) => (process.platform === 'linux' ? readLinuxProcessIdentity(pid) : null);
+
+  const registerManagedProcess = async ({ child, pid = child?.pid, ownerPid, port, binary, runtime, darwinLease, darwinDirect } = {}) => {
+    if (!isProcessPid(pid) || (child && child.pid !== pid)) return;
+    const dir = resolveDir();
+    const owner = isProcessPid(ownerPid) ? ownerPid : process.pid;
+    const windowsLaunch = process.platform === 'win32' ? await captureWindowsLaunch(child, pid, owner) : null;
+    const birth = await readBirth(pid);
+    const identity = birth && !birth.exited && (!child || (child.exitCode === null && child.signalCode === null)) ? birth.id : null;
+    const entry = {
       pid,
-      ownerPid: Number.isInteger(ownerPid) ? ownerPid : process.pid,
+      scope: dir,
+      ownerPid: owner,
       port: Number.isInteger(port) ? port : null,
-      binary: typeof binary === 'string' ? binary : null,
-      runtime: typeof runtime === 'string' ? runtime : 'web',
+      binary: isString(binary) ? binary : null,
+      runtime: isString(runtime) ? runtime : 'web',
       startedAt: new Date().toISOString(),
-    });
+      launchId: randomUUID(),
+      identity,
+    };
+    if (darwinLease === true) entry.darwinLease = true;
+    if (darwinDirect === true) entry.darwinDirect = true;
+    if (windowsLaunch) {
+      entry.identity = windowsLaunch.identity;
+      entry.ownerIdentity = windowsLaunch.ownerIdentity;
+    }
+    if (await writeEntryFile(dir, entry)) registered.set(child ?? pid, recordFilePath(dir, entry));
   };
 
-  /** Drop a pid from the registry (after we have killed/closed it ourselves). */
-  const unregisterManagedProcess = async (pid) => {
-    if (!Number.isInteger(pid)) return;
+  const removeEntryFile = async (filePath) => {
     try {
-      await fs.rm(entryFilePath(pid), { force: true });
+      await fs.rm(filePath, { force: true });
     } catch {
-      // Best-effort: dropping a missing file is not an error.
+      void 0;
     }
   };
 
-  // Returns { ppid, command } for a live pid on Unix, or null if it can't be read.
+  const unregisterManagedProcess = async (pid, child) => {
+    if (!isProcessPid(pid)) return;
+    const key = child ?? pid;
+    const filePath = registered.get(key);
+    if (!filePath) return;
+    registered.delete(key);
+    return removeEntryFile(filePath);
+  };
+
   const readUnixProcInfo = async (pid) => {
     try {
-      const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'ppid=,command='], {
+      const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'ppid=,pgid=,command='], {
         encoding: 'utf8',
         timeout: 3000,
         windowsHide: true,
       });
       const line = (stdout || '').trim();
       if (!line) return null;
-      const match = line.match(/^\s*(\d+)\s+(.*)$/);
+      const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
       if (!match) return null;
-      return { ppid: Number.parseInt(match[1], 10), command: match[2] };
+      return { ppid: Number(match[1]), pgid: Number(match[2]), command: match[3] };
     } catch {
       return null;
     }
   };
 
-  // Windows image name for a pid (e.g. "opencode.exe"), or null.
-  const readWindowsImageName = async (pid) => {
-    try {
-      const { stdout } = await execFileAsync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
-        encoding: 'utf8',
-        timeout: 3000,
-        windowsHide: true,
-      });
-      return (stdout || '').trim() || null;
-    } catch {
-      return null;
-    }
-  };
-
-  const killOrphan = async (pid) => {
-    if (process.platform === 'win32') {
-      try {
-        await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-          stdio: 'ignore',
-          timeout: 5000,
-          windowsHide: true,
-        });
-      } catch {
-        // Best-effort: a failed kill is not fatal (startup reaper is a backstop).
-      }
-      return;
-    }
-
-    const signalTree = (signal) => {
-      try {
-        process.kill(-pid, signal);
-      } catch {
-        // process group may already be gone
+  const killOrphan = async (pid, isAlive, groupLeader = true) => {
+    const signalTree = async (signal) => {
+      if (!await isAlive()) return false;
+      if (groupLeader) {
+        try {
+          process.kill(-pid, signal);
+        } catch {
+          void 0;
+        }
+        if (!await isAlive()) return true;
       }
       try {
         process.kill(pid, signal);
       } catch {
-        // pid may already be gone
+        void 0;
       }
+      return true;
     };
 
-    signalTree('SIGTERM');
-    for (let waited = 0; waited < 1500 && isPidAlive(pid); waited += 150) {
+    if (!await signalTree('SIGTERM')) return false;
+    for (let waited = 0; waited < 1500 && await isAlive(); waited += 150) {
       await sleep(150);
     }
-    if (isPidAlive(pid)) {
-      signalTree('SIGKILL');
+    if (await isAlive()) {
+      await signalTree('SIGKILL');
       await sleep(300);
     }
+    return true;
   };
 
-  // Decide+act on a single registry entry. Returns true if it was reaped.
-  const processEntry = async (entry, { log }) => {
-    // Dead pid → nothing to do (caller drops the file).
+  const processEntry = async (entry, { log, signal, dir }) => {
     if (!isPidAlive(entry.pid)) return false;
 
-    const ownerGone = Number.isInteger(entry.ownerPid) && !isPidAlive(entry.ownerPid);
+    const ownerGone = isProcessPid(entry.ownerPid) && !isPidAlive(entry.ownerPid);
+
+    if (process.platform === 'darwin' && entry.darwinLease === true && ownerGone) {
+      while (!signal?.aborted && isPidAlive(entry.pid)) await sleep(100);
+      return false;
+    }
 
     if (process.platform === 'win32') {
-      const image = await readWindowsImageName(entry.pid);
-      const looksLikeOpencode = typeof image === 'string' && image.toLowerCase().includes('opencode');
-      // Windows lacks reliable reparent-to-1 semantics (job objects usually kill
-      // children with the parent), so we reap only when the owner is provably dead
-      // AND the image still looks like opencode.
-      if (looksLikeOpencode && ownerGone) {
-        await killOrphan(entry.pid);
-        log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (owner ${entry.ownerPid} gone)`);
+      const result = await reapWindowsLaunch(entry.pid, windowsLaunchProofSchema.safeParse(entry).data, signal);
+      if (result === 'stopped') {
+        log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid}`);
         return true;
+      }
+      if (result === 'unknown' && ownerGone && !signal?.aborted) {
+        log?.(`[lifecycle] left pid ${entry.pid} alone: cannot verify the recorded OpenCode process instance`);
+      }
+      return false;
+    }
+    if (process.platform !== 'linux') {
+      if (ownerGone) {
+        log?.(`[lifecycle] left pid ${entry.pid} alone: cannot verify the recorded OpenCode process instance${Number.isInteger(entry.port) ? ` on port ${entry.port}` : ''}`);
       }
       return false;
     }
 
+    const { identity } = entry;
+    if (!isString(identity)) return false;
+    const startedByUs = async () => !signal?.aborted && matchesBirth(await readBirth(entry.pid), identity) && !signal?.aborted;
+    if (!await startedByUs()) return false;
+
     const info = await readUnixProcInfo(entry.pid);
-    // Can't verify identity (or it's not our server) → leave it alone.
     if (!info || !commandIdentifiesOurServer(info.command, entry)) return false;
 
     const orphaned = info.ppid === 1 || ownerGone;
-    if (!orphaned) return false; // still owned by a live instance
+    if (!orphaned) return false;
 
-    await killOrphan(entry.pid);
-    log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (reparented/owner gone)`);
+    if (!await killOrphan(entry.pid, startedByUs, info.pgid === entry.pid)) return false;
+    if (isPidAlive(entry.pid)) {
+      const birth = await readBirth(entry.pid);
+      if (!birth || matchesBirth(birth, identity)) return false;
+    }
+    log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (owner ${entry.ownerPid}, registry ${dir}, reaper ${process.pid})`);
     return true;
   };
 
-  /**
-   * Kill any genuinely-orphaned OpenCode processes WE previously spawned, and
-   * prune their registry files. Safe to call at startup before spawning a new
-   * server. Returns { inspected, reaped }.
-   */
-  const reapOrphanedProcesses = async ({ log } = {}) => {
-    const records = await readAllEntries();
-    if (records.length === 0) return { inspected: 0, reaped: 0 };
-
+  const reapOrphanedProcesses = async (options = {}) => {
+    const { log } = options;
+    const dir = resolveDir();
+    const signal = orphanSweepSignal(options.signal);
+    let inspected = 0;
     let reaped = 0;
-    for (const { entry, filePath } of records) {
-      let drop = false;
-      try {
-        const wasReaped = await processEntry(entry, { log });
-        if (wasReaped) reaped += 1;
-        // Drop the file when the process is gone (reaped now, or already dead);
-        // keep it only while the process is still alive and owned by a live owner.
-        drop = wasReaped || !isPidAlive(entry.pid);
-      } catch (error) {
-        log?.(`[lifecycle] reap check failed for pid ${entry.pid}: ${error?.message ?? error}`);
-      }
-      if (drop) {
+    const snapshot = () => ({ inspected, reaped });
+    return waitForOrphanSweep(signal, async () => {
+      const records = await readAllEntries(dir, signal);
+      for (const { entry, filePath, raw } of records) {
+        if (signal.aborted) break;
+        inspected += 1;
+        let drop = false;
         try {
-          await fs.rm(filePath, { force: true });
-        } catch {
-          // best-effort
+          const wasReaped = await processEntry(entry, { log, signal, dir });
+          if (signal.aborted) break;
+          if (wasReaped) reaped += 1;
+          const unverifiedDarwinCleanup = process.platform === 'darwin'
+            && (entry.darwinLease === true || entry.darwinDirect === true);
+          drop = !unverifiedDarwinCleanup && (wasReaped || !isPidAlive(entry.pid));
+        } catch (error) {
+          log?.(`[lifecycle] reap check failed for pid ${entry.pid}: ${(isRecord(error) ? error.message : undefined) ?? error}`);
+        }
+        if (drop) {
+          try {
+            if (await fs.readFile(filePath, { encoding: 'utf8', signal }) === raw && !signal.aborted) {
+              await fs.rm(filePath, { force: true });
+            }
+          } catch {
+            void 0;
+          }
         }
       }
-    }
-
-    return { inspected: records.length, reaped };
+      return snapshot();
+    }, snapshot);
   };
 
   return { registerManagedProcess, unregisterManagedProcess, reapOrphanedProcesses };

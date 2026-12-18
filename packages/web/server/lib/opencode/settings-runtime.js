@@ -1,6 +1,7 @@
 import { isWindowsDirectoryOffline, readProjectPath } from '../directory-reachability/index.js';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
 import { parseJsonFileText } from '../shared/json-values.js';
+import { projectMembershipPaths, readProjectMembershipChanges } from './settings-projects.js';
 import {
   buildPreferencesFields,
   flattenPreferences,
@@ -15,6 +16,8 @@ import {
   seedPreferencesFrom,
   serializePreferencesDocument,
 } from './settings-files.js';
+import { publishSettingsFile } from './settings-publication.js';
+import { cleanupOrphanedSettingsTempFiles } from './settings-temp-cleanup.js';
 
 // An empty field means "no custom text": the notification uses the default for
 // the interface language (see notifications/template-locales.js), and the
@@ -740,37 +743,16 @@ export const createSettingsRuntime = (deps) => {
     }
   };
 
-  const cleanupOrphanedSettingsTempFiles = async (directory) => {
-    try {
-      const entries = await fsPromises.readdir(directory, { withFileTypes: true });
-      const cleanupTasks = entries
-        .filter((entry) => entry.isFile() && (entry.name.startsWith('settings.json.tmp-') || entry.name.startsWith('preferences.json.tmp-')))
-        .map((entry) => fsPromises.rm(path.join(directory, entry.name), { force: true }).catch(() => {}));
-      await Promise.all(cleanupTasks);
-    } catch {
-      // Best-effort cleanup: errors reading directory must not fail settings operations
-    }
-  };
-
   const writeJsonFileAtomic = async (filePath, text, beforeWrite) => {
-    const directory = path.dirname(filePath);
-    // Tighten only a directory this write created (mkdir's mode is umasked):
-    // an existing one keeps the permissions and ACLs an administrator gave it.
-    const created = await fsPromises.mkdir(directory, { recursive: true, mode: 0o700 });
-    if (created && process.platform !== 'win32') await fsPromises.chmod(directory, 0o700);
-    // Atomic write: Electron main and ssh-manager read these files via plain
-    // readFile + JSON.parse and silently coerce parse errors to {}. A
-    // partial read during a non-atomic writeFile would make their next
-    // read-modify-write wipe the file.
-    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     try {
-      await fsPromises.writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 });
-      if (process.platform !== 'win32') await fsPromises.chmod(tmp, 0o600);
-      await replaceFile(tmp, filePath, beforeWrite);
-      if (filePath === SETTINGS_FILE_PATH) lastInstanceText = text;
-      if (process.platform !== 'win32') await fsPromises.chmod(filePath, 0o600);
+      await publishSettingsFile(filePath, text, {
+        fsPromises,
+        replaceFile: (tmp, target) => replaceFile(tmp, target, beforeWrite),
+        afterReplace: () => {
+          if (filePath === SETTINGS_FILE_PATH) lastInstanceText = text;
+        },
+      });
     } catch (error) {
-      await fsPromises.rm(tmp, { force: true }).catch(() => {});
       console.warn(`Failed to write ${path.basename(filePath)}:`, error);
       throw error;
     }
@@ -1145,7 +1127,12 @@ export const createSettingsRuntime = (deps) => {
   const readSettingsFromDiskMigrated = async ({ surface = null } = {}) => {
     if (!hasCleanedOrphanedTempFiles) {
       hasCleanedOrphanedTempFiles = true;
-      await cleanupOrphanedSettingsTempFiles(path.dirname(SETTINGS_FILE_PATH));
+      await cleanupOrphanedSettingsTempFiles({
+        fsPromises,
+        path,
+        settingsFilePath: SETTINGS_FILE_PATH,
+        preferencesFilePath: PREFERENCES_FILE_PATH,
+      });
     }
     const { settings: current, stale, text } = await readMergedSettings();
     if (stale) return normalizeSettingsSurface(surface) ? readSettingsFromDisk({ surface }) : current;
@@ -1178,7 +1165,8 @@ export const createSettingsRuntime = (deps) => {
       // client tokens, tunnel tokens) that must never reach the log file.
       console.log('[persistSettings] Updating fields:', Object.keys(changes || {}).join(', ') || '(none)');
       const { settings: current, text } = await readMergedSettings({ surface, seedPreferences: !beforeWrite, forWrite: true });
-      await refreshCanonicalPaths?.(current, changes);
+      await refreshCanonicalPaths?.(current, changes, { projects: projectMembershipPaths(changes) });
+      const projectMembership = readProjectMembershipChanges(changes);
       const sanitized = sanitizeSettingsUpdate(changes);
       // Managed storage ownership is a server fact, never a client setting.
       // Only the knowledge provisioner may establish it; public writes cannot
@@ -1196,7 +1184,7 @@ export const createSettingsRuntime = (deps) => {
           delete sanitized[key];
         }
       }
-      let next = mergePersistedSettings(current, sanitized);
+      let next = mergePersistedSettings(current, sanitized, projectMembership);
 
       const normalizedState = normalizeSettingsPaths(next);
       if (normalizedState.changed) {
@@ -1260,6 +1248,9 @@ export const createSettingsRuntime = (deps) => {
       }
 
       const changedKeys = Object.keys(sanitized);
+      if ((projectMembership.removedProjectIds.length > 0 || Object.keys(projectMembership.projectRemovals).length > 0) && !changedKeys.includes('projects')) {
+        changedKeys.push('projects');
+      }
       await writeSettingsToDisk(next, { surface, changedKeys, beforeWrite, expectedText: text });
       // OpenChamber's own OpenCode plugins live in a config file OpenCode
       // watches, so flipping one of these switches takes effect in the running

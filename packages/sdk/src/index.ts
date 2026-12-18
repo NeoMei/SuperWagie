@@ -26,6 +26,24 @@ export type {
   GuestSessionActivitiesSubscription,
 } from './session-activity.ts';
 export { GUEST_SESSION_ACTIVITIES_MAX } from './session-activity.ts';
+export {
+  GUEST_WORKFLOW_AGENTS_MAX,
+  GUEST_WORKFLOW_DESCRIPTION_MAX,
+  GUEST_WORKFLOW_NAME_MAX,
+  GUEST_WORKFLOW_PHASES_MAX,
+  GUEST_WORKFLOW_PHASE_TITLE_MAX,
+  GUEST_WORKFLOW_RUNS_MAX,
+} from './workflows.ts';
+export type {
+  GuestWorkflowAgent,
+  GuestWorkflowRun,
+  GuestWorkflowRunRequest,
+  GuestWorkflowRunsListOptions,
+  GuestWorkflowRunsListRequest,
+  GuestWorkflowRunsSnapshot,
+  GuestWorkflowRunsSubscription,
+  HostWorkflowRunsMessage,
+} from './workflows.ts';
 export { GUEST_STATUS_CONTROLS_MAX, GUEST_STATUS_CONTROL_ID, GUEST_STATUS_CONTROL_LABEL_MAX, GUEST_STATUS_CONTROL_OPTIONS_MAX, GUEST_STATUS_CONTROL_VALUE_MAX } from './status-controls.ts';
 export type { GuestStatusControl, GuestStatusControlEvent, GuestStatusControlOption } from './status-controls.ts';
 export {
@@ -202,6 +220,27 @@ export type {
 } from './file-editor.ts';
 export { connectHost, HostRequestError } from './host.ts';
 export type { HostClient, HostClientOptions, HostFrame } from './host.ts';
+export type { GuestLocaleClient } from './host-ready.ts';
+export {
+  OPENCHAMBER_HOST_CALLBACK_URL_ENV,
+  OPENCHAMBER_LOCALE_ENV,
+  OPENCHAMBER_LOCALE_HEADER,
+  SERVICE_EVENT_DATA_MAX,
+  SERVICE_EVENT_RATE_MAX,
+  SERVICE_EVENT_TOPIC_MAX,
+  SERVICE_HOST_METHODS,
+  SERVICE_HOST_PATH,
+  SERVICE_HOST_TIMEOUT_MS,
+  SERVICE_STATUS_MESSAGE_MAX,
+  ServiceHostError,
+  createServiceHost,
+  isOpenChamberLocale,
+} from './service-host.ts';
+export type {
+  ServiceHost,
+  ServiceHostCalls,
+  ServiceHostMethod,
+} from './service-host.ts';
 export {
   GUEST_POPOVER_COORDINATE_MAX,
   GUEST_POPOVER_DATA_DEPTH_MAX,
@@ -216,6 +255,42 @@ export {
   isGuestPopoverRequest,
 } from './popover.ts';
 export type { GuestPopoverAnchor, GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest, GuestPopoverSide } from './popover.ts';
+export {
+  GUEST_OPENCODE_PLUGIN_OPTION_CHOICES_MAX,
+  GUEST_OPENCODE_PLUGIN_OPTION_CHOICE_VALUE_MAX,
+  GUEST_OPENCODE_PLUGIN_OPTION_DESCRIPTION_MAX,
+  GUEST_OPENCODE_PLUGIN_OPTION_ID,
+  GUEST_OPENCODE_PLUGIN_OPTION_LABEL_MAX,
+  GUEST_OPENCODE_PLUGIN_OPTION_PLACEHOLDER_MAX,
+  GUEST_OPENCODE_PLUGIN_OPTION_TYPES,
+  GUEST_OPENCODE_PLUGIN_OPTIONS_BYTES_MAX,
+  GUEST_OPENCODE_PLUGIN_OPTIONS_MAX,
+  GUEST_OPENCODE_PLUGIN_OPTION_SUBSTITUTION,
+  isOpenCodePluginOptionsObject,
+  isOpenCodePluginOptionsResult,
+  isOpenCodePluginOptionsUpdate,
+  isSafePluginOptionKey,
+  resolveOpenCodePluginDefaults,
+  resolveOpenCodePluginEntry,
+  resolveOpenCodePluginOptionFields,
+  type GuestOpenCodePluginOptionsClient,
+  type GuestOpenCodePluginOptionsFeatures,
+  type GuestOpenCodePluginOptionsGetMessage,
+  type GuestOpenCodePluginOptionsMessage,
+  type GuestOpenCodePluginOptionsSetMessage,
+  type GuestOpenCodePluginOptionsSetOptions,
+  type GuestOpenCodePluginOptionsSnapshot,
+  type GuestOpenCodePluginOptionsUpdate,
+  type HostOpenCodePluginOptionsMessage,
+  type OpenCodePluginContribution,
+  type OpenCodePluginContributionObject,
+  type OpenCodePluginOptionChoice,
+  type OpenCodePluginOptionField,
+  type OpenCodePluginOptionsObject,
+  type OpenCodePluginOptionsResult,
+  type OpenCodePluginOptionType,
+  type OpenCodePluginOptionValue,
+} from './opencode-plugin.ts';
 export { GUEST_SERVICE_BYTES_MAX, GUEST_SERVICE_BYTES_TIMEOUT_MS, isGuestRequestResult, isGuestServiceBytesResult, type GuestServiceBytesResult, type GuestServiceRequest } from './service-bytes.ts';
 export {
   clampAttachRequest,
@@ -569,3 +644,21 @@ export type {
 
 export type { GuestResultCard, GuestResultCardsRequest } from './result-cards.ts';
 export { GUEST_RESULT_CARDS_MAX } from './result-cards.ts';
+export {
+  GUEST_PAGE_DIRTY_REASON_MAX,
+  normalizePageDirtyReason,
+  normalizePageDirtyState,
+  type GuestPageDirtyFeatures,
+  type GuestPageDirtyMessage,
+  type PageDirtyState,
+} from './page-dirty.ts';
+export {
+  GUEST_NOTIFY_BODY_MAX,
+  GUEST_NOTIFY_TAG_MAX,
+  GUEST_NOTIFY_TITLE_MAX,
+  isGuestNotifyResult,
+  type GuestNotifyDisabledReason,
+  type GuestNotifyMessage,
+  type GuestNotifyRequest,
+  type GuestNotifyResult,
+} from './notify.ts';

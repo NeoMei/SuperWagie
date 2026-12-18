@@ -58,6 +58,7 @@ import {
     type OpenChamberEnvelope,
 } from './openChamberToolEnvelope';
 import { GeneratedImages } from './GeneratedImages';
+import { LeadToolOutput } from './LeadToolOutput';
 import { RawToggleContext, usePanelsAvailable } from './toolResultContext';
 import { Actions, Field, List, ListRow, Section, SessionLinkRow, Warning, WebLinkRow, type OpenActionInput } from './ToolResultParts';
 import type { ToolPopupContent } from '../types';
@@ -118,13 +119,13 @@ const MovedBody: React.FC<{ data: unknown; call: OpenChamberCallInput }> = ({ da
     const { t } = useI18n();
     const parsed = movedSchema.safeParse(data);
     if (!parsed.success) return null;
-    const { worktree, directory } = parsed.data;
-    const carried = call.carry ?? [];
+    const { worktree, directory, stashNotDropped } = parsed.data;
     return (
         <>
             {worktree?.branch ? <Field label={t('chat.toolPart.openchamber.field.branch')}>{worktree.branch}</Field> : null}
             {worktree?.path ?? directory ? <Field label={t('chat.toolPart.openchamber.field.folder')}>{worktree?.path ?? directory}</Field> : null}
-            {carried.length > 0 ? <Field label={t('chat.toolPart.openchamber.field.carried')}>{carried.join(', ')}</Field> : null}
+            {call.carry?.length ? <Field label={t('chat.toolPart.openchamber.field.carried')}>{call.carry.join(', ')}</Field> : null}
+            <Warning text={stashNotDropped} />
             <Actions />
         </>
     );
@@ -761,7 +762,7 @@ const useOpenWorkflowRun = (isMobile: boolean, sessionId: string, runId: string 
     const panels = usePanelsAvailable(isMobile);
     const directory = useWorkflowRun(sessionId, runId ?? '')?.directory;
     return panels && directory && runId
-        ? { label: t('chat.toolPart.openchamber.open.workflow'), icon: 'flow-chart', onOpen: () => openWorkflowRunInPanel(directory, sessionId, runId) }
+        ? { label: t('chat.toolPart.openchamber.open.workflow'), icon: 'flow-chart', onOpen: () => void openWorkflowRunInPanel(directory, sessionId, runId) }
         : null;
 };
 
@@ -897,9 +898,13 @@ export const OpenChamberToolOutput: React.FC<{
     /** The switch to the raw answer; every view ends its actions row with it. */
     rawToggle: React.ReactNode;
 }> = ({ envelope, part, input, directory, isMobile, onShowPopup, rawToggle }) => (
-    <RawToggleContext.Provider value={rawToggle}>
-        <OpenChamberView envelope={envelope} part={part} input={input} directory={directory} isMobile={isMobile} onShowPopup={onShowPopup} />
-    </RawToggleContext.Provider>
+    envelope.action === 'lead.brief' || envelope.action === 'lead.digest'
+        ? <LeadToolOutput envelope={envelope} input={input} directory={directory} isMobile={isMobile} rawToggle={rawToggle} />
+        : (
+            <RawToggleContext.Provider value={rawToggle}>
+                <OpenChamberView envelope={envelope} part={part} input={input} directory={directory} isMobile={isMobile} onShowPopup={onShowPopup} />
+            </RawToggleContext.Provider>
+        )
 );
 
 const OpenChamberView: React.FC<{

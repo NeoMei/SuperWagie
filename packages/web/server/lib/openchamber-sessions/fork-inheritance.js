@@ -1,4 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+
+const REPORT_TOOL = 'openchamber_report';
 
 /**
  * What a fork made through the OpenChamber sessions API (CLI, scheduled tasks)
@@ -52,6 +55,36 @@ export const sourceOwnedLinksPatch = (metadata) => {
     patch.goal = { status: 'paused', statusReason: 'paused in fork' };
   }
   return Object.keys(patch).length > 0 ? patch : null;
+};
+
+const namespaceRecordSchema = z.object({ openchamber: z.record(z.string(), z.unknown()) });
+const withoutParentEntries = (child, parent) => child.filter((entry) => !parent.some((owned) => isDeepStrictEqual(owned, entry)));
+
+export const inheritedFromParentPatch = (parentMetadata) => (current) => {
+  const parent = namespaceRecordSchema.safeParse(parentMetadata).data?.openchamber ?? {};
+  const child = namespaceRecordSchema.safeParse(current).data?.openchamber;
+  if (!child) return null;
+  const patch = {};
+  for (const [key, value] of Object.entries(child)) {
+    const owned = parent[key];
+    if (key === 'lead' || key === 'report') {
+      patch[key] = null;
+    } else if (Array.isArray(value) && Array.isArray(owned)) {
+      const kept = withoutParentEntries(value, owned);
+      if (kept.length < value.length) patch[key] = kept.length > 0 ? kept : null;
+    } else if (Object.hasOwn(parent, key) && isDeepStrictEqual(value, owned)) {
+      patch[key] = null;
+    }
+  }
+  return Object.keys(patch).length > 0 ? { openchamber: patch } : null;
+};
+
+export const dropInheritedReportRule = async (client, sessionID) => {
+  const rules = (await client.session.get({ sessionID })).permissions ?? [];
+  const kept = rules.filter((rule) => !(rule.action === REPORT_TOOL && rule.effect === 'allow'));
+  if (kept.length === rules.length) return false;
+  await client.session.update({ sessionID, permissions: kept });
+  return true;
 };
 
 const fileBackedGoal = (metadata) => {

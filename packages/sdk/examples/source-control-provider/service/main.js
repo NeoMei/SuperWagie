@@ -75,16 +75,57 @@ var GUEST_SHELL_OUTPUT_TAIL_MAX = 65536;
 var GUEST_SHELL_END_STATUSES = ["exited", "timeout", "killed", "stopped", "unknown"];
 // packages/sdk/src/session-activity.ts
 var GUEST_SESSION_ACTIVITIES_MAX = 256;
+// packages/sdk/src/workflows.ts
+var GUEST_WORKFLOW_RUNS_MAX = 100;
+var GUEST_WORKFLOW_AGENTS_MAX = 100;
+var GUEST_WORKFLOW_PHASES_MAX = 100;
+var GUEST_WORKFLOW_ID_MAX = 1024;
+var GUEST_WORKFLOW_NAME_MAX = 64;
+var GUEST_WORKFLOW_DESCRIPTION_MAX = 500;
+var GUEST_WORKFLOW_PHASE_TITLE_MAX = 120;
+var GUEST_WORKFLOW_RUN_STATES = ["awaiting-approval", "running", "waiting", "completed", "failed", "stopped", "declined"];
+var GUEST_WORKFLOW_AGENT_STATES = ["queued", "running", "completed", "failed", "stopped"];
 // packages/sdk/src/status-controls.ts
 var GUEST_STATUS_CONTROLS_MAX = 4;
 var GUEST_STATUS_CONTROL_ID = /^[a-z][a-z0-9-]{0,39}$/;
 var GUEST_STATUS_CONTROL_LABEL_MAX = 60;
 var GUEST_STATUS_CONTROL_OPTIONS_MAX = 16;
 var GUEST_STATUS_CONTROL_VALUE_MAX = 80;
+// packages/sdk/src/manifest.ts
+var isSafeAssetPath = (value) => {
+  if (value.includes("\x00") || value.includes("\\") || value.startsWith("/") || value.includes("://")) {
+    return false;
+  }
+  const segments = value.split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+    return false;
+  }
+  return /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(value);
+};
 // packages/sdk/src/file-editor.ts
 var GUEST_FILE_EDITOR_CONTENT_MAX = 20000000;
 var GUEST_FILE_EDITOR_VERSION_MAX = 256;
 var patternExpressions = new Map;
+// packages/sdk/src/notify.ts
+var GUEST_NOTIFY_TITLE_MAX = 120;
+var GUEST_NOTIFY_BODY_MAX = 500;
+var GUEST_NOTIFY_TAG_MAX = 128;
+
+// packages/sdk/src/opencode-plugin.ts
+var GUEST_OPENCODE_PLUGIN_OPTIONS_MAX = 32;
+var GUEST_OPENCODE_PLUGIN_OPTION_ID = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+var GUEST_OPENCODE_PLUGIN_OPTION_LABEL_MAX = 64;
+var GUEST_OPENCODE_PLUGIN_OPTION_DESCRIPTION_MAX = 240;
+var GUEST_OPENCODE_PLUGIN_OPTION_PLACEHOLDER_MAX = 128;
+var GUEST_OPENCODE_PLUGIN_OPTION_CHOICES_MAX = 32;
+var GUEST_OPENCODE_PLUGIN_OPTION_CHOICE_VALUE_MAX = 128;
+var GUEST_OPENCODE_PLUGIN_OPTION_TYPES = ["string", "number", "boolean", "select"];
+var GUEST_OPENCODE_PLUGIN_OPTIONS_BYTES_MAX = 65536;
+var GUEST_OPENCODE_PLUGIN_OPTION_SUBSTITUTION = /\{(?:file|env):/;
+var RESERVED_OPTION_KEYS = new Set(["prototype", "constructor"]);
+var isStringPrimitive = (value) => value !== null && value !== undefined && Object(value) !== value && String(value) === value;
+var isSafePluginOptionKey = (key) => isStringPrimitive(key) && GUEST_OPENCODE_PLUGIN_OPTION_ID.test(key) && !RESERVED_OPTION_KEYS.has(key);
+
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -6187,6 +6228,123 @@ var guestResultCardsSchema = object({
   }).strict()).max(GUEST_RESULT_CARDS_MAX)
 }).strict();
 
+// packages/sdk/src/opencode-plugin-schemas.ts
+var isStringDefault = (value) => String(value) === value;
+var isNumberDefault = (value) => Number.isFinite(value);
+var isBooleanDefault = (value) => value === true || value === false;
+var SUBSTITUTION_MESSAGE = "cannot contain {file:…} or {env:…}, which OpenCode replaces when it loads the config.";
+var isLiteralOptionText = (value) => !GUEST_OPENCODE_PLUGIN_OPTION_SUBSTITUTION.test(value);
+var optionChoiceSchema = object({
+  value: string2().trim().min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_CHOICE_VALUE_MAX).refine(isLiteralOptionText, { message: `choice value ${SUBSTITUTION_MESSAGE}` }),
+  label: string2().trim().min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_LABEL_MAX)
+}).strict();
+var openCodePluginOptionFieldSchema = object({
+  id: string2().trim().regex(GUEST_OPENCODE_PLUGIN_OPTION_ID).refine(isSafePluginOptionKey, {
+    message: "option id is reserved."
+  }),
+  label: string2().trim().min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_LABEL_MAX),
+  type: _enum(GUEST_OPENCODE_PLUGIN_OPTION_TYPES),
+  description: string2().trim().min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_DESCRIPTION_MAX).optional(),
+  placeholder: string2().trim().min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_PLACEHOLDER_MAX).optional(),
+  default: union([string2().max(4096), number2().finite(), boolean2()]).optional(),
+  secret: literal(true).optional(),
+  min: number2().finite().optional(),
+  max: number2().finite().optional(),
+  step: number2().finite().positive().optional(),
+  choices: array(optionChoiceSchema).min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_CHOICES_MAX).optional()
+}).strict().superRefine((field, ctx) => {
+  if (field.secret === true) {
+    if (field.type !== "string") {
+      ctx.addIssue({ code: "custom", path: ["secret"], message: "secret is only allowed on string options." });
+    }
+    if (field.default !== undefined) {
+      ctx.addIssue({ code: "custom", path: ["default"], message: "secret options cannot declare a default value." });
+    }
+  }
+  if (field.placeholder !== undefined && field.type !== "string" && field.type !== "number") {
+    ctx.addIssue({ code: "custom", path: ["placeholder"], message: "placeholder is only allowed on string and number options." });
+  }
+  if (field.type !== "number") {
+    if (field.min !== undefined)
+      ctx.addIssue({ code: "custom", path: ["min"], message: "min is only allowed on number options." });
+    if (field.max !== undefined)
+      ctx.addIssue({ code: "custom", path: ["max"], message: "max is only allowed on number options." });
+    if (field.step !== undefined)
+      ctx.addIssue({ code: "custom", path: ["step"], message: "step is only allowed on number options." });
+  } else if (field.min !== undefined && field.max !== undefined && field.min > field.max) {
+    ctx.addIssue({ code: "custom", path: ["min"], message: "min cannot be greater than max." });
+  }
+  if (field.type === "select") {
+    if (!field.choices || field.choices.length === 0) {
+      ctx.addIssue({ code: "custom", path: ["choices"], message: "select options need at least one choice." });
+    } else if (new Set(field.choices.map((choice) => choice.value)).size !== field.choices.length) {
+      ctx.addIssue({ code: "custom", path: ["choices"], message: "select choice values must be unique." });
+    }
+  } else if (field.choices !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["choices"], message: "choices is only allowed on select options." });
+  }
+  if (field.default !== undefined) {
+    if (field.type === "string" && !isStringDefault(field.default)) {
+      ctx.addIssue({ code: "custom", path: ["default"], message: "default must be a string for string options." });
+    } else if (isStringDefault(field.default) && !isLiteralOptionText(field.default)) {
+      ctx.addIssue({ code: "custom", path: ["default"], message: `default ${SUBSTITUTION_MESSAGE}` });
+    }
+    if (field.type === "boolean" && !isBooleanDefault(field.default)) {
+      ctx.addIssue({ code: "custom", path: ["default"], message: "default must be a boolean for boolean options." });
+    }
+    if (field.type === "number") {
+      if (!isNumberDefault(field.default)) {
+        ctx.addIssue({ code: "custom", path: ["default"], message: "default must be a number for number options." });
+      } else {
+        if (field.min !== undefined && field.default < field.min) {
+          ctx.addIssue({ code: "custom", path: ["default"], message: "default cannot be less than min." });
+        }
+        if (field.max !== undefined && field.default > field.max) {
+          ctx.addIssue({ code: "custom", path: ["default"], message: "default cannot be greater than max." });
+        }
+      }
+    }
+    if (field.type === "select") {
+      if (!isStringDefault(field.default) || !field.choices?.some((choice) => choice.value === field.default)) {
+        ctx.addIssue({ code: "custom", path: ["default"], message: "default must match one of the select choices." });
+      }
+    }
+  }
+});
+var openCodePluginContributionObjectSchema = object({
+  entry: string2().trim().refine(isSafeAssetPath, {
+    message: "entry must be a relative folder path inside the package."
+  }),
+  options: array(openCodePluginOptionFieldSchema).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX).refine((fields) => new Set(fields.map((field) => field.id)).size === fields.length, {
+    message: "option ids must be unique."
+  }).optional()
+}).strict();
+var openCodePluginContributionSchema = union([
+  string2().trim().refine(isSafeAssetPath),
+  openCodePluginContributionObjectSchema
+]);
+var openCodePluginOptionsObjectSchema = record(string2().refine(isSafePluginOptionKey, { message: "option key is invalid." }), union([string2(), number2().finite(), boolean2()])).refine((options) => Object.keys(options).length <= GUEST_OPENCODE_PLUGIN_OPTIONS_MAX, {
+  message: `Plugin options hold at most ${GUEST_OPENCODE_PLUGIN_OPTIONS_MAX} fields.`
+}).refine((options) => new TextEncoder().encode(JSON.stringify(options)).byteLength <= GUEST_OPENCODE_PLUGIN_OPTIONS_BYTES_MAX, {
+  message: "Plugin options exceed 64 KiB."
+});
+var openCodePluginOptionsSetPayloadSchema = object({
+  options: openCodePluginOptionsObjectSchema.optional(),
+  unset: array(string2().refine(isSafePluginOptionKey, { message: "option key is invalid." })).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX).optional(),
+  replace: boolean2().optional()
+}).strict();
+var openCodePluginOptionsSnapshotSchema = object({
+  options: openCodePluginOptionsObjectSchema,
+  secretsSet: array(string2().refine(isSafePluginOptionKey)).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX),
+  applied: boolean2().optional()
+}).strict();
+var openCodePluginOptionsResultSchema = object({
+  kind: literal("opencode-plugin-options"),
+  options: openCodePluginOptionsObjectSchema,
+  secretsSet: array(string2().refine(isSafePluginOptionKey)).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX),
+  applied: boolean2().optional()
+}).strict();
+
 // packages/sdk/src/workspace-schemas.ts
 var identity = string2().trim().min(1).max(1024);
 var state = _enum(["loading", "ready", "error"]);
@@ -6416,6 +6574,7 @@ var HOST_REQUEST_ERROR_CODES = [
   "DENIED",
   "NO_MODEL",
   "MODEL_FAILED",
+  "TOO_MANY_NOTIFICATIONS",
   "UNSUPPORTED"
 ];
 var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];
@@ -6441,12 +6600,14 @@ var HOST_PUSH_TYPES = new Set([
   "workspace",
   "shells",
   "session-activities",
+  "workflow-runs",
   "ready",
   "directory",
   "open-task",
   "session",
   "connection",
   "settings",
+  "opencode-plugin-options",
   "session-lifecycle",
   "item",
   "resolve",
@@ -6486,10 +6647,64 @@ var serviceTransferResponseHeadSchema = object({
   status: number2().int().min(100).max(599)
 });
 
+// packages/sdk/src/workflows-schemas.ts
+var envelope = {
+  channel: literal(OPENCHAMBER_SDK_CHANNEL),
+  v: literal(OPENCHAMBER_SDK_API_VERSION)
+};
+var workflowId = string2().min(1).max(GUEST_WORKFLOW_ID_MAX).refine((value) => Boolean(value.trim()));
+var workflowSession = object({ sessionId: workflowId }).strict();
+var subscription = object({ subscriptionId: string2().min(1).max(128) }).strict();
+var phaseTitle = string2().max(GUEST_WORKFLOW_PHASE_TITLE_MAX);
+var workflowRunsSnapshot = object({
+  kind: literal("workflow-runs"),
+  sessionId: workflowId,
+  state: _enum(["loading", "ready", "error", "unavailable"]),
+  runsTotal: number2().int().nonnegative(),
+  complete: boolean2(),
+  runs: array(object({
+    id: workflowId,
+    sessionId: workflowId,
+    name: string2().max(GUEST_WORKFLOW_NAME_MAX),
+    description: string2().max(GUEST_WORKFLOW_DESCRIPTION_MAX),
+    state: _enum(GUEST_WORKFLOW_RUN_STATES),
+    attempt: number2(),
+    createdAt: number2(),
+    startedAt: number2().nullable(),
+    endedAt: number2().nullable(),
+    currentPhase: phaseTitle.nullable(),
+    phases: array(phaseTitle).max(GUEST_WORKFLOW_PHASES_MAX),
+    agentsTotal: number2().int().nonnegative(),
+    agents: array(object({
+      index: number2().int().nonnegative().max(GUEST_WORKFLOW_AGENTS_MAX - 1),
+      phase: phaseTitle.nullable(),
+      state: _enum(GUEST_WORKFLOW_AGENT_STATES),
+      sessionId: string2().nullable(),
+      startedAt: number2().nullable(),
+      endedAt: number2().nullable()
+    })).max(GUEST_WORKFLOW_AGENTS_MAX)
+  })).max(GUEST_WORKFLOW_RUNS_MAX)
+}).refine(({ sessionId, state, runs, runsTotal, complete }) => runsTotal >= runs.length && runs.every((run) => run.sessionId === sessionId && run.agentsTotal >= run.agents.length) && (!complete || state === "ready" && runsTotal === runs.length && runs.every((run) => run.agentsTotal === run.agents.length)));
+var hostWorkflowRunsMessage = object({
+  ...envelope,
+  type: literal("workflow-runs"),
+  payload: subscription.extend({ snapshot: workflowRunsSnapshot, terminal: literal(true).optional() })
+});
+var call = { ...envelope, id: string2().min(1) };
+var guestWorkflowMessages = [
+  object({ ...call, type: literal("workflow-runs-list"), payload: workflowSession.extend({ runsOffset: number2().int().nonnegative().optional() }) }),
+  object({ ...call, type: literal("workflow-runs-subscribe"), payload: subscription.extend({ sessionId: workflowId }) }),
+  object({ ...call, type: literal("workflow-runs-unsubscribe"), payload: subscription }),
+  object({ ...call, type: literal("workflow-run-open"), payload: workflowSession.extend({ runId: workflowId }) })
+];
+
+// packages/sdk/src/page-dirty.ts
+var GUEST_PAGE_DIRTY_REASON_MAX = 200;
+
 // packages/sdk/src/protocol.ts
 var fileBytesSchema = _instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= GUEST_FILE_EDITOR_CONTENT_MAX);
 var fileTextSchema = string2().max(GUEST_FILE_EDITOR_CONTENT_MAX);
-var envelope = {
+var envelope2 = {
   channel: literal(OPENCHAMBER_SDK_CHANNEL),
   v: literal(OPENCHAMBER_SDK_API_VERSION)
 };
@@ -6612,7 +6827,18 @@ var listModelsResultPayloadSchema = object({
   })),
   current: string2().min(1).nullable()
 });
+var guestNotifyRequestSchema = object({
+  title: string2().trim().min(1).max(GUEST_NOTIFY_TITLE_MAX),
+  body: string2().trim().min(1).max(GUEST_NOTIFY_BODY_MAX).optional(),
+  tag: string2().trim().min(1).max(GUEST_NOTIFY_TAG_MAX).optional(),
+  showWhenFocused: boolean2().optional()
+}).strict();
+var guestNotifyResultSchema = discriminatedUnion("delivered", [
+  object({ delivered: literal(true) }).strict(),
+  object({ delivered: literal(false), reason: literal("extension-disabled") }).strict()
+]);
 var hostResultPayloadSchema = union([
+  openCodePluginOptionsResultSchema,
   guestStorageResultSchema,
   guestWorkspaceSnapshotSchema,
   shellOutputResultPayloadSchema,
@@ -6630,7 +6856,9 @@ var hostResultPayloadSchema = union([
   object({ dataUrl: string2().nullable() }),
   generateResultPayloadSchema,
   pickDirectoryResultPayloadSchema,
-  listModelsResultPayloadSchema
+  listModelsResultPayloadSchema,
+  workflowRunsSnapshot,
+  guestNotifyResultSchema
 ]);
 var attachPayloadSchema = object({
   providerId: string2().trim().regex(ATTACH_PROVIDER_ID),
@@ -6696,11 +6924,14 @@ var readyPayloadSchema = object({
     modelPicker: literal(true).optional(),
     taskDetail: literal(true).optional(),
     serviceBytes: literal(true).optional(),
-    sessionActivities: literal(true).optional()
+    sessionActivities: literal(true).optional(),
+    pageDirtyGuard: literal(true).optional(),
+    notify: literal(true).optional(),
+    opencodePluginOptions: literal(true).optional()
   }).optional()
 });
 var hostResultSchema = object({
-  ...envelope,
+  ...envelope2,
   type: literal("result"),
   id: string2().min(1),
   ok: boolean2(),
@@ -6765,31 +6996,32 @@ var guestSessionActivitiesSnapshotSchema = object({
 }).strict();
 var guestSessionActivitySessionIdsSchema = array(string2().min(1).max(1024)).min(1).max(GUEST_SESSION_ACTIVITIES_MAX);
 var hostMessageSchema = union([
-  object({ ...envelope, type: literal("workspace"), payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestWorkspaceSnapshotSchema }) }),
+  object({ ...envelope2, type: literal("workspace"), payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestWorkspaceSnapshotSchema }) }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("shells"),
     payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestRunningShellsSnapshotSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("session-activities"),
     payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestSessionActivitiesSnapshotSchema })
   }),
+  hostWorkflowRunsMessage,
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("ready"),
     payload: readyPayloadSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("directory"),
     payload: object({
       directory: string2().nullable()
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-task"),
     payload: object({
       taskId: string2().trim().min(1).max(200),
@@ -6798,28 +7030,33 @@ var hostMessageSchema = union([
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("session"),
     payload: object({
       session: sessionSnapshotSchema
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("connection"),
     payload: object({
       connection: guestConnectionSchema
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("settings"),
     payload: object({
       settings: guestSettingsSchema
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
+    type: literal("opencode-plugin-options"),
+    payload: openCodePluginOptionsSnapshotSchema
+  }),
+  object({
+    ...envelope2,
     type: literal("session-lifecycle"),
     payload: object({
       sessionId: string2().min(1),
@@ -6827,20 +7064,20 @@ var hostMessageSchema = union([
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("item"),
     payload: object({
       item: guestItemSchema
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("status-control-event"),
     payload: guestStatusControlEventSchema
   }),
-  object({ ...envelope, type: literal("popover-closed"), payload: guestPopoverClosedEventSchema }),
+  object({ ...envelope2, type: literal("popover-closed"), payload: guestPopoverClosedEventSchema }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("resolve"),
     id: string2().min(1),
     payload: object({
@@ -6850,13 +7087,13 @@ var hostMessageSchema = union([
   }),
   hostResultSchema,
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("action"),
     id: string2().min(1),
     payload: union([messageItemSchema, sessionItemSchema])
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-open"),
     payload: union([
       object({
@@ -6876,17 +7113,17 @@ var hostMessageSchema = union([
     ])
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-snapshot"),
     id: string2().min(1),
     payload: object({ purpose: _enum(["save", "handoff"]) })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-saved"),
     payload: object({ version: string2().max(GUEST_FILE_EDITOR_VERSION_MAX) })
   }),
-  object({ ...envelope, type: literal("generate-late"), payload: lateGenerateResultSchema })
+  object({ ...envelope2, type: literal("generate-late"), payload: lateGenerateResultSchema })
 ]);
 var filePathSchema = string2().min(1).max(GUEST_FILE_PATH_MAX).refine(isGuestFilePath);
 var openWalkthroughRequestSchema = strictObject({
@@ -6894,7 +7131,7 @@ var openWalkthroughRequestSchema = strictObject({
 });
 var guestMessageSchema = discriminatedUnion("type", [
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("action-result"),
     id: string2().min(1),
     payload: discriminatedUnion("ok", [
@@ -6902,32 +7139,33 @@ var guestMessageSchema = discriminatedUnion("type", [
       object({ ok: literal(false), error: string2().trim().min(1).max(GUEST_RESOLVE_ERROR_MAX) })
     ])
   }),
-  object({ ...envelope, type: literal("workspace-read"), id: string2().min(1), payload: guestWorkspaceQuerySchema }),
-  object({ ...envelope, type: literal("workspace-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), query: guestWorkspaceQuerySchema }) }),
-  object({ ...envelope, type: literal("workspace-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }) }),
-  object({ ...envelope, type: literal("shells-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), scope: guestShellsScopeSchema }).strict() }),
-  object({ ...envelope, type: literal("shells-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }).strict() }),
-  object({ ...envelope, type: literal("session-activities-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), sessionIds: guestSessionActivitySessionIdsSchema }).strict() }),
-  object({ ...envelope, type: literal("session-activities-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }).strict() }),
-  object({ ...envelope, type: literal("shell-output"), id: string2().min(1), payload: object({ shellId: string2().min(1).max(GUEST_SHELL_ID_MAX), cursor: number2().int().nonnegative().optional(), tailBytes: number2().int().positive().max(GUEST_SHELL_OUTPUT_TAIL_MAX).optional() }).strict() }),
-  object({ ...envelope, type: literal("shell-stop"), id: string2().min(1), payload: object({ shellId: string2().min(1).max(GUEST_SHELL_ID_MAX) }).strict() }),
-  object({ ...envelope, type: literal("storage"), id: string2().min(1), payload: guestStorageRequestSchema }),
+  object({ ...envelope2, type: literal("workspace-read"), id: string2().min(1), payload: guestWorkspaceQuerySchema }),
+  object({ ...envelope2, type: literal("workspace-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), query: guestWorkspaceQuerySchema }) }),
+  object({ ...envelope2, type: literal("workspace-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }) }),
+  object({ ...envelope2, type: literal("shells-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), scope: guestShellsScopeSchema }).strict() }),
+  object({ ...envelope2, type: literal("shells-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }).strict() }),
+  object({ ...envelope2, type: literal("session-activities-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), sessionIds: guestSessionActivitySessionIdsSchema }).strict() }),
+  object({ ...envelope2, type: literal("session-activities-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }).strict() }),
+  ...guestWorkflowMessages,
+  object({ ...envelope2, type: literal("shell-output"), id: string2().min(1), payload: object({ shellId: string2().min(1).max(GUEST_SHELL_ID_MAX), cursor: number2().int().nonnegative().optional(), tailBytes: number2().int().positive().max(GUEST_SHELL_OUTPUT_TAIL_MAX).optional() }).strict() }),
+  object({ ...envelope2, type: literal("shell-stop"), id: string2().min(1), payload: object({ shellId: string2().min(1).max(GUEST_SHELL_ID_MAX) }).strict() }),
+  object({ ...envelope2, type: literal("storage"), id: string2().min(1), payload: guestStorageRequestSchema }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("status-controls"),
     id: string2().min(1),
     payload: object({ controls: guestStatusControlsSchema }).strict()
   }),
-  object({ ...envelope, type: literal("popover-open"), id: string2().min(1), payload: guestPopoverRequestSchema }),
-  object({ ...envelope, type: literal("popover-close"), id: string2().min(1), payload: object({ id: string2().min(1).max(80), reason: _enum(["closed", "escape"]).optional() }).strict() }),
-  object({ ...envelope, type: literal("popover-anchor"), id: string2().min(1), payload: object({ id: string2().min(1).max(80), active: boolean2() }).strict() }),
-  object({ ...envelope, type: literal("open-session"), id: string2().min(1), payload: object({ sessionId: string2().min(1).max(1024) }) }),
+  object({ ...envelope2, type: literal("popover-open"), id: string2().min(1), payload: guestPopoverRequestSchema }),
+  object({ ...envelope2, type: literal("popover-close"), id: string2().min(1), payload: object({ id: string2().min(1).max(80), reason: _enum(["closed", "escape"]).optional() }).strict() }),
+  object({ ...envelope2, type: literal("popover-anchor"), id: string2().min(1), payload: object({ id: string2().min(1).max(80), active: boolean2() }).strict() }),
+  object({ ...envelope2, type: literal("open-session"), id: string2().min(1), payload: object({ sessionId: string2().min(1).max(1024) }) }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("hello")
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("toast"),
     id: string2().min(1),
     payload: object({
@@ -6938,8 +7176,9 @@ var guestMessageSchema = discriminatedUnion("type", [
       persistent: boolean2().optional()
     })
   }),
+  object({ ...envelope2, type: literal("notify"), id: string2().min(1), payload: guestNotifyRequestSchema }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-url"),
     id: string2().min(1),
     payload: object({
@@ -6947,7 +7186,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-surface"),
     id: string2().min(1),
     payload: object({
@@ -6955,22 +7194,22 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-project-dialog"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("pick-directory"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("list-models"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-task-detail"),
     id: string2().min(1),
     payload: object({
@@ -6980,12 +7219,12 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-logs"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-page"),
     id: string2().min(1),
     payload: object({
@@ -6994,7 +7233,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("preview-file"),
     id: string2().min(1),
     payload: object({
@@ -7002,19 +7241,19 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-file"),
     id: string2().min(1),
     payload: object({ path: filePathSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("thumbnail-file"),
     id: string2().min(1),
     payload: object({ path: filePathSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("clipboard-write"),
     id: string2().min(1),
     payload: object({
@@ -7022,7 +7261,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("compose"),
     id: string2().min(1),
     payload: object({
@@ -7031,13 +7270,13 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("attach"),
     id: string2().min(1),
     payload: attachPayloadSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("start-session"),
     id: string2().min(1),
     payload: attachPayloadSchema.extend({
@@ -7052,7 +7291,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("prompt"),
     id: string2().min(1),
     payload: object({
@@ -7061,7 +7300,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("session-prompt"),
     id: string2().min(1),
     payload: object({
@@ -7071,28 +7310,28 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("session-link"),
     id: string2().min(1),
     payload: attachPayloadSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("close"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("oauth-start"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("oauth-disconnect"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("request"),
     id: string2().min(1),
     payload: object({
@@ -7103,24 +7342,24 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("service-request"),
     id: string2().min(1),
     payload: serviceRequestPayloadSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("service-status"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-read"),
     id: string2().min(1),
     payload: object({ path: filePathSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-write"),
     id: string2().min(1),
     payload: object({
@@ -7129,25 +7368,25 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-list"),
     id: string2().min(1),
     payload: object({ path: filePathSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-stat"),
     id: string2().min(1),
     payload: object({ path: filePathSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("generate"),
     id: string2().min(1),
     payload: generateRequestSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("badge"),
     id: string2().min(1),
     payload: object({
@@ -7155,7 +7394,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-commit"),
     id: string2().min(1),
     payload: object({
@@ -7163,19 +7402,19 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-walkthrough"),
     id: string2().min(1),
     payload: openWalkthroughRequestSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("result-cards"),
     id: string2().min(1),
     payload: guestResultCardsSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("resize"),
     id: string2().min(1),
     payload: object({
@@ -7183,7 +7422,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("resolve-result"),
     id: string2().min(1),
     payload: union([
@@ -7192,7 +7431,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     ])
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-snapshot-result"),
     id: string2().min(1),
     payload: union([
@@ -7206,13 +7445,23 @@ var guestMessageSchema = discriminatedUnion("type", [
     ])
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-change"),
     payload: object({ dirty: boolean2(), edited: boolean2() })
   }),
-  object({ ...envelope, type: literal("file-save") }),
-  object({ ...envelope, type: literal("file-unsupported") }),
-  object({ ...envelope, type: literal("generate-late-listen") })
+  object({ ...envelope2, type: literal("file-save") }),
+  object({ ...envelope2, type: literal("file-unsupported") }),
+  object({
+    ...envelope2,
+    type: literal("page-dirty"),
+    payload: object({
+      dirty: boolean2(),
+      reason: string2().trim().min(1).max(GUEST_PAGE_DIRTY_REASON_MAX).optional()
+    }).strict()
+  }),
+  object({ ...envelope2, type: literal("generate-late-listen") }),
+  object({ ...envelope2, type: literal("opencode-plugin-options-get"), id: string2().min(1) }),
+  object({ ...envelope2, type: literal("opencode-plugin-options-set"), id: string2().min(1), payload: openCodePluginOptionsSetPayloadSchema })
 ]);
 // packages/sdk/src/service-providers.ts
 var BROWSER_CONTROL_ACTIONS = [

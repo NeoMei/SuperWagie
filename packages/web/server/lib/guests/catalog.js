@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolvePageEntry, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicService, toPublicSourceControl, toPublicIntegration, hostMeetsOpenChamberEngine, openChamberEngineMinimum } from '@openchamber/sdk';
+import { hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolveOpenCodePluginEntry, resolveOpenCodePluginOptionFields, resolvePageEntry, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicService, toPublicSourceControl, toPublicIntegration, hostMeetsOpenChamberEngine, openChamberEngineMinimum } from '@openchamber/sdk';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
 
 import { listRelativeGuestScriptHrefs, resolveGuestHtmlRelativePath } from './html-tokens.js';
@@ -9,8 +9,10 @@ import { effectiveGrants, guestGrantScope } from './grant-scope.js';
 import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { readEnterprisePolicy } from '../enterprise-mode.js';
 import { ensureGuestStorageIds, onExtensionStoreWrite, readExtensionStore } from './persist.js';
+import { pinLegacyInstallations } from './installation-owners.js';
 import { buildPublicSocketBindings } from './sockets.js';
 import { isReservedBuiltInId, readBuiltInRegistry } from './builtins.js';
+import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
 
 const builtInsByStore = new Map();
 
@@ -307,6 +309,13 @@ export const inspectGuestPackage = async (packageRoot, { openchamberVersion, ski
   if (parsed.manifest.contributes.sourceControl) {
     guest.sourceControl = parsed.manifest.contributes.sourceControl;
   }
+  if (parsed.manifest.contributes.opencodePlugin) {
+    const pluginEntry = resolveOpenCodePluginEntry(parsed.manifest.contributes.opencodePlugin);
+    if (!pluginEntry || !await resolveOpenCodePluginFolder(fs, packageRoot, pluginEntry)) {
+      return { ok: false, code: 'invalid-opencode-plugin' };
+    }
+    guest.opencodePlugin = parsed.manifest.contributes.opencodePlugin;
+  }
   return { ok: true, guest };
 };
 
@@ -326,6 +335,17 @@ export const hasGuestFrame = (guest) => Boolean(
   guest.entry || guest.backgroundEntry || guest.statusEntry || (Array.isArray(guest.fileEditors) && guest.fileEditors.length > 0),
 );
 
+/** @type {Map<string, string>} */
+const configurationNotes = new Map();
+
+export const setGuestConfigurationNote = (guestId, message) => {
+  const previous = configurationNotes.get(guestId) ?? null;
+  if (previous === message) return false;
+  if (message === null) configurationNotes.delete(guestId);
+  else configurationNotes.set(guestId, message);
+  return true;
+};
+
 /** Catalog JSON. Drops packageRoot. Keeps attach only when true. `entry` is absent for a page-less guest. */
 export const toPublicGuest = (guest) => {
   const row = {
@@ -336,6 +356,9 @@ export const toPublicGuest = (guest) => {
     path: guest.path ?? null,
     enabled: guest.enabled !== false,
   };
+  if (guest.notifyEnabled === true) {
+    row.notifyEnabled = true;
+  }
   if (guest.enterpriseBlocked?.length) {
     row.enterpriseBlocked = [...guest.enterpriseBlocked];
   }
@@ -426,6 +449,23 @@ export const toPublicGuest = (guest) => {
   if (guest.sourceControl) {
     row.sourceControl = toPublicSourceControl(guest.sourceControl);
   }
+  if (guest.opencodePlugin) {
+    row.opencodePlugin = true;
+    const optionFields = resolveOpenCodePluginOptionFields(guest.opencodePlugin);
+    if (optionFields.length > 0) {
+      row.opencodePluginOptions = optionFields.map((field) => {
+        const copy = { ...field };
+        if (field.choices) {
+          copy.choices = field.choices.map((choice) => ({ ...choice }));
+        }
+        return copy;
+      });
+    }
+  }
+  const configurationNote = configurationNotes.get(guest.id);
+  if (configurationNote) {
+    row.needsConfiguration = configurationNote;
+  }
   return row;
 };
 
@@ -487,19 +527,23 @@ export const listInstalledGuests = async ({ persistPath } = {}) => {
   if (cached && cached.expiresAt > Date.now()) {
     return withEnterprisePolicy(cached.guests);
   }
+  let stored = await readExtensionStore(persistPath);
+  if (stored.paths.some((root) => !stored.installedIds?.[root])) {
+    await pinLegacyInstallations(persistPath);
+    stored = await readExtensionStore(persistPath);
+  }
   const version = persistPath ? catalogVersionOf(persistPath) : 0;
-  const guests = await listInstalledGuestsUncached({ persistPath });
+  const guests = await listInstalledGuestsUncached({ persistPath, stored });
   if (persistPath && catalogVersionOf(persistPath) === version) {
     catalogCache.set(persistPath, { guests, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS });
   }
   return withEnterprisePolicy(guests);
 };
 
-const listInstalledGuestsUncached = async ({ persistPath } = {}) => {
+const listInstalledGuestsUncached = async ({ persistPath, stored } = {}) => {
   const guests = [];
   const seen = new Set();
 
-  const stored = await readExtensionStore(persistPath);
   const builtIns = builtInsByStore.get(persistPath);
   if (builtIns) {
     for (const entry of builtIns.extensions) {
@@ -522,12 +566,17 @@ const listInstalledGuestsUncached = async ({ persistPath } = {}) => {
         ...withSource(guest, 'bundled', null),
         capabilityGrants: requestedGuestCapabilities(guest),
         enabled: !stored.disabledGuests?.[guest.id],
+        notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
         socketBindings,
         storageDescriptor: { id: guest.id, storedPath: null, builtIn: true },
       });
     }
   }
   for (const storedPath of stored.paths) {
+    const installedId = stored.installedIds?.[storedPath];
+    if (!installedId) {
+      continue;
+    }
     const root = await resolveGuestPackageRoot(storedPath);
     if (!root) {
       continue;
@@ -535,7 +584,7 @@ const listInstalledGuestsUncached = async ({ persistPath } = {}) => {
     // Already-installed packages stay listed even if engines.openchamber is newer
     // than this host. Install is the gate.
     const guest = await loadGuestFromPackageRoot(root, { skipEngineCheck: true });
-    if (!guest || seen.has(guest.id) || isReservedBuiltInId(guest.id)) {
+    if (!guest || guest.id !== installedId || seen.has(guest.id) || isReservedBuiltInId(guest.id)) {
       continue;
     }
     seen.add(guest.id);
@@ -561,6 +610,7 @@ const listInstalledGuestsUncached = async ({ persistPath } = {}) => {
         guestGrantScope(guest),
       ),
       enabled: !stored.disabledGuests?.[guest.id],
+      notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
       socketBindings,
       storageDescriptor: { id: guest.id, storedPath, builtIn: false },
     });

@@ -69,16 +69,7 @@ const pickEffectiveDirectory = ({
     return fallbackDirectory ?? undefined;
 };
 
-/**
- * Hook that resolves the effective working directory for tabs (Git, Diff, Files, Terminal).
- *
- * This ensures that tabs show content from the correct project directory
- * even when a draft session is being created.
- */
-export const useEffectiveDirectory = (): string | undefined => {
-    // Inside a chat column the session is the column's: a chat pinned in the
-    // side panel resolves its own session's directory, not the main chat's.
-    const currentSessionId = useChatSessionSelection().sessionId;
+const useDirectoryOfSession = (currentSessionId: string | null): string | undefined => {
     const newSessionDraft = useSessionUIStore((s) => s.newSessionDraft);
     const currentSessionDirectory = useSessionDirectory(currentSessionId);
     const worktreeAttachment = useSessionWorktreeStore((s) => currentSessionId ? s.getAttachment(currentSessionId) : undefined);
@@ -95,6 +86,25 @@ export const useEffectiveDirectory = (): string | undefined => {
         fallbackDirectory,
         chatsRoot,
     });
+};
+
+/**
+ * Hook that resolves the effective working directory for tabs (Git, Diff, Files, Terminal).
+ *
+ * This ensures that tabs show content from the correct project directory
+ * even when a draft session is being created.
+ */
+export const useEffectiveDirectory = (): string | undefined => {
+    // Inside a chat column the session is the column's: a chat pinned in the
+    // side panel resolves its own session's directory, not the main chat's.
+    const currentSessionId = useChatSessionSelection().sessionId;
+    return useDirectoryOfSession(currentSessionId);
+};
+
+/** The main window's visible directory, ignoring any pinned chat column scope. */
+export const useVisibleDirectory = (): string | undefined => {
+    const currentSessionId = useSessionUIStore((s) => s.currentSessionId);
+    return useDirectoryOfSession(currentSessionId);
 };
 
 /**

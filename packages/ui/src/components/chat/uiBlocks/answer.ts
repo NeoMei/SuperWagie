@@ -1,7 +1,7 @@
 import { z } from 'zod';
+import { fieldValue, type uiBlockAnswerRecord } from '@/lib/uiBlockReply';
 import type { BlockField } from './catalog';
 
-const fieldValue = z.union([z.string(), z.array(z.string())]);
 export type UiBlockFieldValue = z.infer<typeof fieldValue>;
 
 /** What a block sends when the user presses a Button: its label and every field's value. */
@@ -16,32 +16,7 @@ export const uiBlockAnswerData = z.object({
 export type UiBlockAnswerData = z.infer<typeof uiBlockAnswerData>;
 export type UiBlockAnswer = { summary: string; data: UiBlockAnswerData };
 
-/** A decision's answer: the pressed button, the user's note on it, or both. */
-const pick = z.object({ button: z.string().optional(), value: z.string().optional(), note: z.string().optional() });
-
-/**
- * What a block in a reply sends once the user has chosen: one pick per
- * decision (a decision is the buttons that share a value), the fields, and
- * the decisions the user left without a choice when they sent early.
- */
-const uiBlockReplyAnswerData = z.object({
-  picks: z.array(pick),
-  values: z.record(z.string(), fieldValue),
-  skipped: z.array(z.string()),
-});
-export type UiBlockReplyAnswerData = z.infer<typeof uiBlockReplyAnswerData>;
-
-/**
- * Where the answer to a reply's block is kept: the metadata of the synthetic
- * input that carried it to the agent. `messageId` and `block` find the block
- * again, so it shows the choices after a reload.
- */
-export const UI_BLOCK_ANSWER_METADATA_KEY = 'openchamberUiBlockAnswer';
-export const uiBlockAnswerRecord = z.object({
-  messageId: z.string(),
-  block: z.string(),
-  answer: uiBlockReplyAnswerData,
-});
+export type UiBlockReplyAnswerData = z.infer<typeof uiBlockAnswerRecord>['answer'];
 
 /** A short stable key for one block's source within its message. */
 export function uiBlockKey(source: string): string {

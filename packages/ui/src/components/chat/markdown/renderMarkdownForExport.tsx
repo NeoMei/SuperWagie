@@ -6,6 +6,7 @@ import { MarkdownContent } from '../MarkdownRendererImpl';
 import { prepareExportHighlight } from './streamdownCode';
 import { I18nProvider } from '@/lib/i18n';
 import { normalizeMarkdownCopyContent } from './selectionMarkdown';
+import { markCopiedContent } from './copyMarker';
 
 /** Offline rendering shares the screen parser, policies and components. */
 export async function renderMarkdownForExport(text: string, options: { purpose: 'copy' | 'image'; syntaxStyle?: string | null }): Promise<HTMLElement> {
@@ -33,7 +34,10 @@ export async function renderMarkdownForExport(text: string, options: { purpose: 
     if (!content) throw new Error('Markdown export did not produce content');
     const clone = content.cloneNode(true);
     if (!(clone instanceof HTMLElement)) throw new Error('Markdown export root is invalid');
-    if (options.purpose === 'copy') normalizeMarkdownCopyContent(clone);
+    if (options.purpose === 'copy') {
+      normalizeMarkdownCopyContent(clone);
+      markCopiedContent(clone);
+    }
     if (options.syntaxStyle) clone.style.cssText += `;${options.syntaxStyle}`;
     return clone;
   } finally {

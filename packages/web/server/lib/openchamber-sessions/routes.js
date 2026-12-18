@@ -7,7 +7,6 @@ import {
   getPathsWithoutChanges as getPathsWithoutChangesDefault,
   getWorktreeBootstrapStatus as getWorktreeBootstrapStatusDefault,
   listStashes as listStashesDefault,
-  removeWorktree as removeWorktreeDefault,
   resolvePrimaryWorktreeRoot,
   resolveWorktreeTopLevel as resolveWorktreeTopLevelDefault,
   stashApply as stashApplyDefault,
@@ -20,7 +19,8 @@ import { parseModelSelection } from '../opencode/config-v2.js';
 import { expandSnippets } from '../opencode/snippets.js';
 import { AUTO_MODEL_REF, isAutoModel } from '../routing/defaults.js';
 import { parseScheduledCommandPrompt } from '../scheduled-tasks/runtime.js';
-import { createSessionLead, isAdmissionManagedProvider } from '../session-lead/runtime.js';
+import { isAdmissionManagedProvider } from '../session-lead/runtime.js';
+import { createSessionLead } from '../session-lead/legacy.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import { OpenChamberControlError, asControlError } from '../openchamber-control/error.js';
 import { readObjective, writeObjective } from '../session-goal/objectives.js';
@@ -522,7 +522,6 @@ export const createOpenChamberSessionService = (dependencies) => {
     getWorktreeBootstrapStatus = getWorktreeBootstrapStatusDefault,
     waitForActiveWorktreeBootstrap = waitForActiveWorktreeBootstrapDefault,
     // What moving a session into a new worktree needs from git beyond creation.
-    removeWorktree = removeWorktreeDefault,
     getBranches = getBranchesDefault,
     stashPush = stashPushDefault,
     getPathsWithoutChanges = getPathsWithoutChangesDefault,
@@ -875,6 +874,7 @@ export const createOpenChamberSessionService = (dependencies) => {
     }
 
     let dispatchedAsCommand = false;
+    let landedMessageID = null;
     if (parsedCommand) {
       try {
         await client.session.command({
@@ -889,7 +889,6 @@ export const createOpenChamberSessionService = (dependencies) => {
       }
     }
     if (!dispatchedAsCommand) {
-      let landedMessageID = null;
       try {
         const promptInput = { sessionID, text: expandedPrompt };
         if (promptedBySessionId) {
@@ -923,7 +922,9 @@ export const createOpenChamberSessionService = (dependencies) => {
       }
     }
 
-    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand };
+    const dispatched = { model, agent, variant, promptDispatched: true, dispatchedAsCommand };
+    if (landedMessageID) dispatched.assignmentId = landedMessageID;
+    return dispatched;
   };
 
   const broadcastMetadata = (sessionID, metadata) => {
@@ -1194,6 +1195,7 @@ export const createOpenChamberSessionService = (dependencies) => {
     };
     // Set when the project's folder could not be used and the session started at the worktree root.
     if (startDirectoryFallback) result.startDirectoryFallback = startDirectoryFallback;
+    if (dispatch.assignmentId) result.assignmentId = dispatch.assignmentId;
 
     try {
       emitSessionCreatedEvent?.({
@@ -1309,6 +1311,7 @@ export const createOpenChamberSessionService = (dependencies) => {
         ...(goalInput.enabled ? { goalEnabled: true } : {}),
         ...(goalInput.tokenBudget ? { goalTokenBudget: goalInput.tokenBudget } : {}),
       };
+      if (dispatch.assignmentId) result.assignmentId = dispatch.assignmentId;
 
       if (action === 'fork') {
         try {
@@ -1353,7 +1356,6 @@ export const createOpenChamberSessionService = (dependencies) => {
 
   const worktreeMover = createSessionWorktreeMover({
     createWorktree,
-    removeWorktree,
     getBranches,
     stashPush,
     getPathsWithoutChanges,

@@ -59,6 +59,11 @@ import {
   GUEST_FILE_EDITOR_TITLE_MAX,
   isFileEditorPattern,
 } from './file-editor.ts';
+import {
+  openCodePluginContributionSchema,
+  openCodePluginIssueMessage,
+  type ManifestIssue,
+} from './opencode-plugin-schemas.ts';
 
 const isPanelIcon = (value: string): boolean => (
   PANEL_ID.test(value) || isGuestPackageSvgIcon(value)
@@ -496,7 +501,7 @@ const contributesSchema = z.object({
     defaultExpanded: z.boolean().optional(),
     requiresProject: z.boolean().optional(),
   }).refine((section) => section.entry !== undefined || section.source !== undefined)]).optional(),
-  capabilities: z.array(z.enum(DECLARED_GUEST_CAPABILITIES)).max(8).optional(),
+  capabilities: z.array(z.enum(DECLARED_GUEST_CAPABILITIES)).max(DECLARED_GUEST_CAPABILITIES.length).optional(),
   integration: integrationSchema.optional(),
   service: serviceSchema.optional(),
   filesystem: z.array(
@@ -510,6 +515,7 @@ const contributesSchema = z.object({
   tools: toolsSchema.optional(),
   fileEditors: fileEditorsSchema.optional(),
   sourceControl: sourceControlSchema.optional(),
+  opencodePlugin: openCodePluginContributionSchema.optional(),
 });
 
 /**
@@ -654,7 +660,7 @@ const fail = (code: ParseManifestErrorCode, message: string): ParseManifestFailu
 const fieldPath = (issuePath: ReadonlyArray<PropertyKey>): string => (issuePath[0] === 'openchamber' ? issuePath.slice(1) : issuePath)
   .reduce<string>((field, segment) => (Number.isInteger(segment) ? `${field}[${String(segment)}]` : `${field ? `${field}.` : ''}${String(segment)}`), '');
 
-const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: string; message: string }): ParseManifestFailure => {
+const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
   // Paths are reported relative to the `openchamber` block whether the
   // document was a bare manifest or a package.json envelope.
   const segments = issue.path.map(String);
@@ -771,6 +777,9 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
     return fail('invalid-service', issue.code === 'custom'
       ? `${field}: ${issue.message}`
       : `${field} is invalid: see "contributes.sourceControl" in GUEST_SERVICES.md for every field.`);
+  }
+  if (path === 'contributes.opencodePlugin' || path.startsWith('contributes.opencodePlugin.')) {
+    return fail('invalid-opencode-plugin', openCodePluginIssueMessage(issue, fieldPath));
   }
   if (path.startsWith('contributes.service')) {
     return fail('invalid-service', issue.code === 'custom'

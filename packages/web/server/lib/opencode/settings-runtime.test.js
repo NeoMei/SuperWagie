@@ -4,6 +4,7 @@ import fsPromises from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
+import { isRecord, isString } from '../shared/guards.js';
 import { createSettingsRuntime } from './settings-runtime.js';
 
 const createRuntime = async ({
@@ -15,9 +16,12 @@ const createRuntime = async ({
   chatRoots = undefined,
   isDirectoryOffline,
   fs = fsPromises,
+  settingsFilePath: providedSettingsFilePath = undefined,
 } = {}) => {
-  const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-runtime-'));
-  const settingsFilePath = path.join(tempRoot, 'settings.json');
+  const tempRoot = providedSettingsFilePath
+    ? path.dirname(providedSettingsFilePath)
+    : await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-runtime-'));
+  const settingsFilePath = providedSettingsFilePath ?? path.join(tempRoot, 'settings.json');
   const runtime = createSettingsRuntime({
     fsPromises: fs,
     isDirectoryOffline,
@@ -54,6 +58,37 @@ const createRuntime = async ({
 };
 
 describe('settings runtime', () => {
+  it.each([[true, 'pasted-images'], [false, 'none']])(
+    'migrates an attachment preference stored only in preferences.json (%s)',
+    async (legacy, mode) => {
+      const { runtime, settingsFilePath, tempRoot, cleanup } = await createRuntime({
+        mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
+      });
+      try {
+        const preferences = path.join(tempRoot, 'preferences.json');
+        await fsPromises.writeFile(settingsFilePath, '{}');
+        await fsPromises.writeFile(preferences, JSON.stringify({
+          version: 1, fields: { savePastedImagesAsFiles: { value: legacy, updatedAt: 42 } },
+        }));
+        expect((await runtime.readSettingsFromDisk()).attachmentSaveMode).toBe(mode);
+        await runtime.persistSettings({ lastDirectory: '/unrelated' });
+        expect((await runtime.readSettingsFromDisk()).attachmentSaveMode).toBe(mode);
+        const saved = JSON.parse(await fsPromises.readFile(preferences, 'utf8'));
+        expect(saved.fields.attachmentSaveMode).toEqual({ value: mode, updatedAt: 42 });
+        expect(saved.fields.savePastedImagesAsFiles).toEqual({ value: legacy, updatedAt: 42 });
+        const instance = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+        expect(instance).not.toHaveProperty('attachmentSaveMode');
+        expect(instance.savePastedImagesAsFiles).toBe(legacy);
+        await runtime.persistSettings({ attachmentSaveMode: 'all' });
+        expect((await runtime.readSettingsFromDisk()).attachmentSaveMode).toBe('all');
+        const rollback = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+        expect(rollback.savePastedImagesAsFiles).toBe(true);
+        expect(rollback).not.toHaveProperty('saveAllAttachmentsAsFiles');
+      } finally {
+        await cleanup();
+      }
+    },
+  );
   it('retries deferred orphan recovery once after all candidate projects reconnect', async () => {
     let offline = true;
     const readdir = vi.fn(fsPromises.readdir);
@@ -103,6 +138,22 @@ describe('settings runtime', () => {
       expect(await runtime.readSettingsFromDiskMigrated()).toMatchObject({
         projects: [offlineProject, project(tempRoot)], activeProjectId: offlineProject.id,
       });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('persists the mobile push suppression switch on the instance', async () => {
+    const { runtime, settingsFilePath, cleanup } = await createRuntime({
+      mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
+    });
+    try {
+      for (const enabled of [true, false]) {
+        await runtime.persistSettings({ suppressMobilePushWhileDesktopActive: enabled }, { surface: 'desktop' });
+        const disk = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+        expect(disk.suppressMobilePushWhileDesktopActive).toBe(enabled);
+        await expect(runtime.readSettingsFromDisk({ surface: 'mobile' })).resolves.toMatchObject({ suppressMobilePushWhileDesktopActive: enabled });
+      }
     } finally {
       await cleanup();
     }
@@ -726,16 +777,19 @@ describe('settings runtime', () => {
   });
 
   it('cleans up orphaned settings.json.tmp files during startup migration', async () => {
-    const { runtime, settingsFilePath, tempRoot, cleanup } = await createRuntime();
+    const { runtime, settingsFilePath, cleanup } = await createRuntime();
     try {
       const settingsDir = path.dirname(settingsFilePath);
-      const orphan1 = path.join(settingsDir, 'settings.json.tmp-1234-11111-abc');
-      const orphan2 = path.join(settingsDir, 'settings.json.tmp-5678-22222-def');
+      const oldTimestamp = Date.now() - 120_000;
+      const orphan1 = path.join(settingsDir, `settings.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174000`);
+      const orphan2 = path.join(settingsDir, `settings.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174111`);
       const unrelated = path.join(settingsDir, 'other-file.json');
 
       await fsPromises.writeFile(orphan1, '{"broken": true}', 'utf8');
       await fsPromises.writeFile(orphan2, '{"broken": true}', 'utf8');
       await fsPromises.writeFile(unrelated, '{"keep": true}', 'utf8');
+      await fsPromises.utimes(orphan1, oldTimestamp / 1000, oldTimestamp / 1000);
+      await fsPromises.utimes(orphan2, oldTimestamp / 1000, oldTimestamp / 1000);
       await fsPromises.writeFile(settingsFilePath, '{"theme": "light"}', 'utf8');
 
       await runtime.readSettingsFromDiskMigrated();
@@ -743,10 +797,138 @@ describe('settings runtime', () => {
       const files = await fsPromises.readdir(settingsDir);
       expect(files).toContain('settings.json');
       expect(files).toContain('other-file.json');
-      expect(files).not.toContain('settings.json.tmp-1234-11111-abc');
-      expect(files).not.toContain('settings.json.tmp-5678-22222-def');
+      expect(files).not.toContain(path.basename(orphan1));
+      expect(files).not.toContain(path.basename(orphan2));
     } finally {
       await cleanup();
+    }
+  });
+
+  it('does not remove the temporary file of a save another server is making', async () => {
+    const { runtime, tempRoot, cleanup } = await createRuntime({
+      mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
+    });
+    try {
+      const oldTimestamp = Date.now() - 120_000;
+      const active = path.join(tempRoot, `settings.json.tmp-${process.pid}-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174000`);
+      const abandoned = path.join(tempRoot, `settings.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174111`);
+      await Promise.all([active, abandoned].map((file) => fsPromises.writeFile(file, '{}')));
+      await fsPromises.utimes(active, oldTimestamp / 1000, oldTimestamp / 1000);
+      await fsPromises.utimes(abandoned, oldTimestamp / 1000, oldTimestamp / 1000);
+      await runtime.readSettingsFromDiskMigrated();
+      expect((await fsPromises.readdir(tempRoot)).filter((name) => name.includes('.tmp-'))).toEqual([path.basename(active)]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('preserves symbolic links for settings.json and preferences.json across saves', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-symlink-'));
+    try {
+      const sharedDir = path.join(tempRoot, 'shared');
+      const localDir = path.join(tempRoot, 'local');
+      await fsPromises.mkdir(sharedDir, { recursive: true });
+      await fsPromises.mkdir(localDir, { recursive: true });
+
+      const sharedSettingsPath = path.join(sharedDir, 'settings.json');
+      const sharedPreferencesPath = path.join(sharedDir, 'preferences.json');
+      const localSettingsPath = path.join(localDir, 'settings.json');
+      const localPreferencesPath = path.join(localDir, 'preferences.json');
+
+      await fsPromises.writeFile(sharedSettingsPath, JSON.stringify({ themeVariant: 'light' }));
+      await fsPromises.writeFile(sharedPreferencesPath, JSON.stringify({
+        version: 1,
+        fields: { themeVariant: { value: 'light', updatedAt: 1 } },
+      }));
+
+      try {
+        await fsPromises.symlink(sharedSettingsPath, localSettingsPath, 'file');
+        await fsPromises.symlink(sharedPreferencesPath, localPreferencesPath, 'file');
+      } catch (error) {
+        if (error != null && Object(error) === error && error.code === 'EPERM') {
+          return;
+        }
+        throw error;
+      }
+
+      const { runtime } = await createRuntime({
+        settingsFilePath: localSettingsPath,
+        mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
+      });
+      const saved = await runtime.persistSettings({ themeVariant: 'dark' });
+
+      expect(saved.themeVariant).toBe('dark');
+      expect((await fsPromises.lstat(localSettingsPath)).isSymbolicLink()).toBe(true);
+      expect((await fsPromises.lstat(localPreferencesPath)).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(await fsPromises.readFile(sharedSettingsPath, 'utf8')).themeVariant).toBe('dark');
+      expect(JSON.parse(await fsPromises.readFile(sharedPreferencesPath, 'utf8')).fields.themeVariant.value).toBe('dark');
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('cleans abandoned temp files in the shared directory of symlinked settings files', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-symlink-cleanup-'));
+    try {
+      const sharedDir = path.join(tempRoot, 'shared');
+      const localDir = path.join(tempRoot, 'local');
+      await fsPromises.mkdir(sharedDir, { recursive: true });
+      await fsPromises.mkdir(localDir, { recursive: true });
+
+      const sharedSettingsPath = path.join(sharedDir, 'openchamber-settings.json');
+      const sharedPreferencesPath = path.join(sharedDir, 'openchamber-preferences.json');
+      const localSettingsPath = path.join(localDir, 'settings.json');
+      const localPreferencesPath = path.join(localDir, 'preferences.json');
+      const settingsText = JSON.stringify({ themeVariant: 'light' });
+      const preferencesText = JSON.stringify({
+        version: 1,
+        fields: { themeVariant: { value: 'light', updatedAt: 1 } },
+      });
+
+      await fsPromises.writeFile(sharedSettingsPath, settingsText);
+      await fsPromises.writeFile(sharedPreferencesPath, preferencesText);
+
+      try {
+        await fsPromises.symlink(sharedSettingsPath, localSettingsPath, 'file');
+        await fsPromises.symlink(sharedPreferencesPath, localPreferencesPath, 'file');
+      } catch (error) {
+        if (error != null && Object(error) === error && error.code === 'EPERM') {
+          return;
+        }
+        throw error;
+      }
+
+      const oldTimestamp = Date.now() - 120_000;
+      const abandonedSettingsTemp = path.join(sharedDir, `openchamber-settings.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174000`);
+      const abandonedPreferencesTemp = path.join(sharedDir, `openchamber-preferences.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174111`);
+      const manualBackup = path.join(sharedDir, 'openchamber-settings.json.tmp-manual-backup');
+      const wrongBasenameTemp = path.join(sharedDir, `settings.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174222`);
+      await Promise.all([abandonedSettingsTemp, abandonedPreferencesTemp, manualBackup, wrongBasenameTemp].map((file) => fsPromises.writeFile(file, '{"broken": true}')));
+      for (const file of [abandonedSettingsTemp, abandonedPreferencesTemp, manualBackup, wrongBasenameTemp]) {
+        await fsPromises.utimes(file, oldTimestamp / 1000, oldTimestamp / 1000);
+      }
+
+      const { runtime } = await createRuntime({
+        settingsFilePath: localSettingsPath,
+        mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
+      });
+      await runtime.readSettingsFromDiskMigrated();
+
+      const files = await fsPromises.readdir(sharedDir);
+      expect(files).not.toContain(path.basename(abandonedSettingsTemp));
+      expect(files).not.toContain(path.basename(abandonedPreferencesTemp));
+      expect(files).toContain(path.basename(manualBackup));
+      expect(files).toContain(path.basename(wrongBasenameTemp));
+      expect((await fsPromises.lstat(localSettingsPath)).isSymbolicLink()).toBe(true);
+      expect((await fsPromises.lstat(localPreferencesPath)).isSymbolicLink()).toBe(true);
+      expect(await fsPromises.realpath(localSettingsPath)).toBe(await fsPromises.realpath(sharedSettingsPath));
+      expect(await fsPromises.realpath(localPreferencesPath)).toBe(await fsPromises.realpath(sharedPreferencesPath));
+      expect((await fsPromises.lstat(sharedSettingsPath)).isFile()).toBe(true);
+      expect((await fsPromises.lstat(sharedPreferencesPath)).isFile()).toBe(true);
+      expect(JSON.parse(await fsPromises.readFile(sharedSettingsPath, 'utf8')).themeVariant).toBe('light');
+      expect(JSON.parse(await fsPromises.readFile(sharedPreferencesPath, 'utf8')).fields.themeVariant.value).toBe('light');
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
     }
   });
 
@@ -1092,6 +1274,199 @@ describe('settings runtime: notification templates', () => {
       expect(persisted.fontSize).toBe(110);
     } finally {
       await cleanup();
+    }
+  });
+});
+
+describe('settings runtime with the real sanitizer', () => {
+  const createRealSanitizerRuntime = async (settingsFilePath, extra = {}, projectHelpers = {}) => {
+    const { createSettingsHelpers } = await import('./settings-helpers.js');
+    const sanitizeProjects = projectHelpers.sanitizeProjects ?? ((projects) => (Array.isArray(projects) ? projects : undefined));
+    const helpers = createSettingsHelpers({
+      isWorkflowSupported: () => true,
+      normalizePathForPersistence: (value) => value,
+      normalizeDirectoryPath: (value) => value,
+      normalizeTunnelBootstrapTtlMs: (value) => value,
+      normalizeTunnelSessionTtlMs: (value) => value,
+      normalizeTunnelProvider: (value) => value,
+      normalizeTunnelMode: (value) => value,
+      normalizeOptionalPath: (value) => value,
+      normalizeManagedRemoteTunnelHostname: (value) => value,
+      normalizeManagedRemoteTunnelPresets: () => undefined,
+      normalizeManagedRemoteTunnelPresetTokens: () => undefined,
+      normalizeStringArray: (input) => (Array.isArray(input) ? input : []),
+      sanitizeModelRefs: () => undefined,
+      sanitizeSkillCatalogs: () => undefined,
+      sanitizeProjects,
+    });
+    return createSettingsRuntime({
+      fsPromises,
+      path,
+      crypto,
+      SETTINGS_FILE_PATH: settingsFilePath,
+      sanitizeProjects,
+      refreshCanonicalPaths: projectHelpers.refreshCanonicalPaths,
+      sanitizeSettingsUpdate: helpers.sanitizeSettingsUpdate,
+      mergePersistedSettings: helpers.mergePersistedSettings,
+      normalizeSettingsPaths: (settings) => ({ settings, changed: false }),
+      normalizeStringArray: (values) => (Array.isArray(values) ? values : []),
+      formatSettingsResponse: helpers.formatSettingsResponse,
+      resolveDirectoryCandidate: (value) => value,
+      normalizeManagedRemoteTunnelHostname: (value) => value,
+      normalizeManagedRemoteTunnelPresets: (value) => value,
+      normalizeManagedRemoteTunnelPresetTokens: (value) => value,
+      syncManagedRemoteTunnelConfigWithPresets: async () => {},
+      upsertManagedRemoteTunnelToken: async () => {},
+      ...extra,
+    });
+  };
+
+  it('removes a stored canonical project when a stale client sends a differently spelled path-derived id', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-project-path-remove-'));
+    try {
+      const canonical = new Map();
+      const canonicalPathOf = (value) => (value.startsWith('/tmp/') ? `/private${value}` : value);
+      const refreshCanonicalPaths = async (...documents) => {
+        for (const document of documents) {
+          const projects = Array.isArray(document?.projects) ? document.projects : [];
+          for (const entry of projects) {
+            if (!isRecord(entry) || !isString(entry.path)) continue;
+            canonical.set(entry.path, canonical.get(entry.path) ?? canonicalPathOf(entry.path));
+          }
+        }
+      };
+      const sanitizeProjects = (projects) => {
+        if (!Array.isArray(projects)) return undefined;
+        return projects.map((entry) => {
+          if (!isRecord(entry) || !isString(entry.path)) return entry;
+          const resolved = canonical.get(entry.path) ?? entry.path;
+          return resolved === entry.path ? entry : { ...entry, path: resolved };
+        });
+      };
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const runtime = await createRealSanitizerRuntime(settingsFilePath, {}, { sanitizeProjects, refreshCanonicalPaths });
+      const alphaPath = '/private/tmp/work/alpha';
+      const alphaId = createProjectIdFromPath(alphaPath);
+      const betaPath = '/work/beta';
+      const betaId = createProjectIdFromPath(betaPath);
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({
+        projects: [{ id: alphaId, path: alphaPath }, { id: betaId, path: betaPath }],
+        activeProjectId: alphaId,
+      }));
+      const saved = await runtime.persistSettings({ removedProjectIds: [createProjectIdFromPath('/tmp/work/alpha')] });
+      expect(saved.projects.map((entry) => entry.id)).toEqual([betaId]);
+      expect(JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8')).projects.map((entry) => entry.id)).toEqual([betaId]);
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps projects added elsewhere through stale fold, reorder, rename, active, concurrent, and explicit remove saves', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-project-merge-'));
+    try {
+      const makeProject = async (name) => {
+        const dir = path.join(tempRoot, name);
+        await fsPromises.mkdir(dir);
+        return { id: createProjectIdFromPath(dir), path: dir, label: name };
+      };
+      const [alpha, beta, gamma, delta] = await Promise.all(['alpha', 'beta', 'gamma', 'delta'].map(makeProject));
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const runtime = await createRealSanitizerRuntime(settingsFilePath);
+
+      await runtime.persistSettings({ projects: [alpha, beta], activeProjectId: alpha.id });
+      await runtime.persistSettings({ projects: [alpha, beta, gamma], activeProjectId: gamma.id });
+
+      // Stale client B still holds [alpha, beta] and folds alpha, reorders, renames, and switches activeProjectId.
+      const afterFold = await runtime.persistSettings({
+        projects: [{ ...alpha, sidebarCollapsed: true }, beta],
+      });
+      expect(afterFold.projects.map((entry) => entry.label)).toEqual(['alpha', 'beta', 'gamma']);
+      expect(afterFold.projects[0].sidebarCollapsed).toBe(true);
+
+      const afterReorderAndRename = await runtime.persistSettings({
+        projects: [{ ...beta, label: 'Beta 2' }, { ...alpha, sidebarCollapsed: true }],
+        activeProjectId: beta.id,
+      });
+      expect(afterReorderAndRename.projects.map((entry) => entry.id)).toEqual([beta.id, alpha.id, gamma.id]);
+      expect(afterReorderAndRename.projects[0].label).toBe('Beta 2');
+      expect(afterReorderAndRename.activeProjectId).toBe(beta.id);
+
+      // Concurrent add (delta) and stale fold on alpha keep both.
+      await Promise.all([
+        runtime.persistSettings({ projects: [beta, alpha, gamma, delta] }),
+        runtime.persistSettings({ projects: [{ ...alpha, sidebarCollapsed: false }, beta] }),
+      ]);
+      const afterConcurrent = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+      expect(afterConcurrent.projects.map((entry) => entry.id).sort()).toEqual([alpha.id, beta.id, gamma.id, delta.id].sort());
+      expect(afterConcurrent.projects.find((entry) => entry.id === alpha.id)?.sidebarCollapsed).toBe(false);
+
+      // Stale client explicitly removes alpha while unaware of gamma and delta.
+      const afterStaleRemove = await runtime.persistSettings({
+        projects: [beta],
+        activeProjectId: beta.id,
+        removedProjectIds: [alpha.id],
+      });
+      expect(afterStaleRemove.projects.map((entry) => entry.id)).toEqual([beta.id, gamma.id, delta.id]);
+      expect(JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'))).not.toHaveProperty('removedProjectIds');
+
+      const staleSave = await runtime.persistSettings({ projects: [{ ...beta, label: 'Stale Beta edit' }, alpha] });
+      expect(staleSave.projects.map((entry) => entry.id)).toEqual([beta.id, gamma.id, delta.id]);
+      expect(staleSave.projects[0].label).toBe('Stale Beta edit');
+      const version = staleSave.projectMembershipRevision;
+      const readded = await runtime.persistSettings({
+        projects: [alpha],
+        projectAdditions: { [alpha.id]: version },
+      });
+      expect(readded.projects.find((entry) => entry.id === alpha.id)).toMatchObject({
+        path: alpha.path, membershipVersion: version,
+      });
+      const delayedRemoval = await runtime.persistSettings({
+        projects: [beta], removedProjectIds: [alpha.id], projectRemovals: { [alpha.id]: 0 },
+      });
+      expect(delayedRemoval.projects.some((entry) => entry.id === alpha.id)).toBe(true);
+      const legacyRemoval = await runtime.persistSettings({ removedProjectIds: [alpha.id] });
+      expect(legacyRemoval.projects.some((entry) => entry.id === alpha.id)).toBe(true);
+      const currentRemoval = await runtime.persistSettings({
+        removedProjectIds: [alpha.id], projectRemovals: { [alpha.id]: version },
+      });
+      expect(currentRemoval.projects.some((entry) => entry.id === alpha.id)).toBe(false);
+      const replayedAdd = await runtime.persistSettings({
+        projects: [alpha], projectAdditions: { [alpha.id]: version },
+      });
+      expect(replayedAdd.projects.some((entry) => entry.id === alpha.id)).toBe(false);
+      const membershipState = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+      expect(membershipState.projectRemovalVersions[alpha.id]).toBe(version + 1);
+      expect(membershipState).not.toHaveProperty('projectAdditions');
+      expect(membershipState).not.toHaveProperty('projectRemovals');
+
+      // Removal-only save without a projects array still deletes and moves activeProjectId.
+      const afterRemoveOnly = await runtime.persistSettings({ removedProjectIds: [beta.id] });
+      expect(afterRemoveOnly.projects.map((entry) => entry.id)).toEqual([gamma.id, delta.id]);
+      expect(afterRemoveOnly.activeProjectId).toBe(gamma.id);
+
+      // Removing the remaining projects clears activeProjectId.
+      const afterRemoveLast = await runtime.persistSettings({
+        projects: [],
+        removedProjectIds: [gamma.id, delta.id],
+        lastDirectory: '',
+      });
+      expect(afterRemoveLast.projects).toEqual([]);
+      expect(afterRemoveLast.activeProjectId).toBeUndefined();
+
+      // Removing a project whose on-disk settings.json still holds an unmigrated legacy ID deletes it on the first try.
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({
+        projects: [{ id: 'legacy-alpha', path: alpha.path, label: 'alpha' }, beta],
+        activeProjectId: 'legacy-alpha',
+      }));
+      const afterRemoveLegacy = await runtime.persistSettings({
+        projects: [beta],
+        activeProjectId: beta.id,
+        removedProjectIds: [alpha.id],
+      });
+      expect(afterRemoveLegacy.projects.map((entry) => entry.id)).toEqual([beta.id]);
+      expect(JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8')).projects.map((entry) => entry.id)).toEqual([beta.id]);
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
     }
   });
 });

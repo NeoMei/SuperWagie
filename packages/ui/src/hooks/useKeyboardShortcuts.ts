@@ -1,13 +1,15 @@
 import React from 'react';
 import { useNativeShortcutSync } from './useNativeShortcutSync';
 import { isVimEditorEventTarget } from '@/lib/editorFocus';
-import { isTerminalEventTarget } from '@/lib/terminalFocus';
+import { isTerminalAltGraphText } from '@/lib/ghostty/keyboardOwnership';
+import { getTerminalFocusOwner, isTerminalEventTarget } from '@/lib/terminalFocus';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { activateAdjacentSessionTab, activateSessionTabByIndex, closeSessionTabAndActivateNeighbour } from '@/lib/sessionTabs';
 import { navigateSessionHistory } from '@/lib/sessionNavigationHistory';
 import { useSelectionStore } from '@/sync/selection-store';
 import * as sessionActions from '@/sync/session-actions';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { shownContextModes, zoneOfMode } from '@/lib/workspace/zones';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useCurrentSessionActivity } from '@/hooks/useSessionActivity';
@@ -49,6 +51,7 @@ import {
   getActiveSelectionToolbarVersion,
   hasActiveSelectionToolbar,
   invokeActiveSelectionAddToChat,
+  readTerminalSelectionAttachment,
 } from '@/lib/addSelectionToChat';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { canUseDigitShortcut, hasActiveBtwComposer, hasOpenDropdown, isEditableEventTarget, shouldStopDropdownImeEscape } from './keyboard-shortcut-dom';
@@ -89,6 +92,7 @@ export const useKeyboardShortcuts = () => {
   const selectionToolbarDispatcherRef = React.useRef<ShortcutDispatcher | null>(null);
   const selectionToolbarVersionRef = React.useRef(-1);
   const heldKeysRef = React.useRef<Set<string>>(new Set());
+  const terminalSelectionKeysRef = React.useRef(new Map<string, EventTarget>());
   const inputRedirectRef = React.useRef<ComposerInputRedirect | null>(null);
   if (!inputRedirectRef.current) inputRedirectRef.current = createComposerInputRedirect();
   const inputRedirect = inputRedirectRef.current;
@@ -228,18 +232,22 @@ export const useKeyboardShortcuts = () => {
       }
     },
     new_chat: () => {
-      useUIStore.getState().setSessionSwitcherOpen(false);
-      openNewSessionDraft(currentSessionId && currentDirectory
-        ? { directoryOverride: currentDirectory }
-        : undefined);
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        openNewSessionDraft(currentSessionId && currentDirectory
+          ? { directoryOverride: currentDirectory }
+          : undefined);
+      });
     },
     new_chat_worktree: () => {
-      useUIStore.getState().setSessionSwitcherOpen(false);
-      if (!isVSCodeRuntime()) {
-        createWorktreeSession();
-        return;
-      }
-      openNewSessionDraft();
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        if (!isVSCodeRuntime()) {
+          createWorktreeSession();
+          return;
+        }
+        openNewSessionDraft();
+      });
     },
     cycle_theme: () => {
       const modes: Array<'light' | 'dark' | 'system'> = ['light', 'dark', 'system'];
@@ -251,7 +259,12 @@ export const useKeyboardShortcuts = () => {
       });
     },
     open_settings: handleSettingsShortcut,
-    add_selection_to_chat: () => addSelectionToChat({ focusWhenEmpty: false }),
+    add_selection_to_chat: (event) => {
+      if (getTerminalFocusOwner(event.target) !== 'main') return addSelectionToChat({ focusWhenEmpty: false });
+      const attach = readTerminalSelectionAttachment(event.target);
+      if (!attach) return false;
+      attach();
+    },
     toggle_sidebar: () => {
       const state = useUIStore.getState();
       if (state.isMobile) state.setSessionSwitcherOpen(!state.isSessionSwitcherOpen);
@@ -393,17 +406,53 @@ export const useKeyboardShortcuts = () => {
       const handler = shortcutRegistry.get(actionId);
       return handler ? handler(event) !== false : false;
     };
+    const terminalSelectionKeys = terminalSelectionKeysRef.current;
+    const getBinding = (actionId: ShortcutActionId) => getEffectiveShortcutCombo(
+      actionId,
+      useUIStore.getState().shortcutOverrides,
+    );
+    const terminalSelectionDispatcher = new ShortcutDispatcher({
+      registry: shortcutRegistry,
+      getBinding,
+      actionIds: ['add_selection_to_chat'],
+      canStartSequence: (event) => readTerminalSelectionAttachment(event.target) !== null,
+    });
     const handleTerminalShortcutCapture = (event: KeyboardEvent) => {
-      if (!isTerminalEventTarget(event.target)) return;
-      const getBinding = (actionId: ShortcutActionId) => getEffectiveShortcutCombo(
-        actionId,
-        useUIStore.getState().shortcutOverrides,
-      );
+      const owner = getTerminalFocusOwner(event.target);
+      const target = event.target;
+      const terminalSelectionEligible = owner === 'main'
+        && target !== null && target === document.activeElement
+        && !event.defaultPrevented
+        && !isIMECompositionEvent(event)
+        && !isTerminalAltGraphText(event)
+        && !shortcutRegistry.isSuspended()
+        && !hasActiveSelectionToolbar();
+      const prefixTarget = terminalSelectionDispatcher.getActivePrefixTarget();
+      const completingSequence = terminalSelectionEligible && prefixTarget === event.target;
+      if (prefixTarget && !completingSequence) {
+        terminalSelectionDispatcher.clear();
+      }
+      if (!owner) return;
       const actionId = eventMatchesShortcut(event, getBinding('toggle_terminal')) ? 'toggle_terminal'
         : eventMatchesShortcut(event, getBinding('toggle_terminal_expanded')) ? 'toggle_terminal_expanded' : null;
       if (actionId && invokeRegistered(actionId, event)) {
         event.preventDefault();
         event.stopPropagation();
+        return;
+      }
+      if (terminalSelectionEligible) {
+        if (completingSequence && event.key === 'Escape' && !readTerminalSelectionAttachment(event.target)) {
+          terminalSelectionDispatcher.clear();
+          return;
+        }
+        const handled = completingSequence
+          ? terminalSelectionDispatcher.dispatchActivePrefix(event)
+          : terminalSelectionDispatcher.dispatch(event);
+        if (handled) {
+          terminalSelectionKeys.set(event.code, target);
+          event.preventDefault();
+          return;
+        }
       }
     };
     const handleSelectionToolbarKeyDownCapture = (event: KeyboardEvent) => {
@@ -435,7 +484,7 @@ export const useKeyboardShortcuts = () => {
       }
     };
     const handleEscapeKeyDownCapture = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || (event.defaultPrevented && isTerminalEventTarget(event.target))) return;
       if (dispatcher.handleEscape()) {
         event.preventDefault();
         return;
@@ -629,18 +678,39 @@ export const useKeyboardShortcuts = () => {
         });
       });
     };
+    const handlePrefixPress = () => {
+      terminalSelectionDispatcher.clear();
+    };
+    const handleTerminalPrefixFocus = (event: FocusEvent) => {
+      const prefixTarget = terminalSelectionDispatcher.getActivePrefixTarget();
+      if (prefixTarget && prefixTarget !== event.target) terminalSelectionDispatcher.clear();
+    };
     const handleKeyHoldDown = (event: KeyboardEvent) => {
+      if (!event.repeat) terminalSelectionKeys.delete(event.code);
+      if (terminalSelectionKeys.has(event.code)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       heldKeysRef.current.add(event.key.toLowerCase());
       heldKeysRef.current.add(resolveShortcutEventKey(event).toLowerCase());
     };
     const handleKeyUp = (event: KeyboardEvent) => {
       heldKeysRef.current.delete(event.key.toLowerCase());
       heldKeysRef.current.delete(resolveShortcutEventKey(event).toLowerCase());
+      const selectionKeyTarget = terminalSelectionKeys.get(event.code);
+      terminalSelectionKeys.delete(event.code);
+      if (selectionKeyTarget && selectionKeyTarget !== event.target) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
     };
     const handleBlur = () => {
       heldKeysRef.current.clear();
+      terminalSelectionKeys.clear();
       dispatcher.handleBlur();
       selectionToolbarDispatcher.handleBlur();
+      terminalSelectionDispatcher.handleBlur();
     };
     window.addEventListener('keydown', handleKeyHoldDown, true);
     window.addEventListener('keydown', handleSelectionToolbarKeyDownCapture, true);
@@ -652,12 +722,16 @@ export const useKeyboardShortcuts = () => {
     window.addEventListener('keydown', handleAbortEscapeKeyDown);
     window.addEventListener('blur', handleBlur);
     window.addEventListener('pointerdown', inputRedirect.rememberColumn, true);
+    window.addEventListener('pointerdown', handlePrefixPress, true);
     window.addEventListener('focusin', inputRedirect.rememberColumn, true);
+    window.addEventListener('focusin', handleTerminalPrefixFocus, true);
     window.addEventListener('paste', handlePaste);
     window.addEventListener('focus', handleWindowFocus);
     return () => {
       window.removeEventListener('pointerdown', inputRedirect.rememberColumn, true);
+      window.removeEventListener('pointerdown', handlePrefixPress, true);
       window.removeEventListener('focusin', inputRedirect.rememberColumn, true);
+      window.removeEventListener('focusin', handleTerminalPrefixFocus, true);
       window.removeEventListener('paste', handlePaste);
       window.removeEventListener('focus', handleWindowFocus);
       if (windowFocusFrame !== null) cancelAnimationFrame(windowFocusFrame);
@@ -674,4 +748,9 @@ export const useKeyboardShortcuts = () => {
   }, [armAbortPrompt, currentSessionId, dispatcher, effectiveDirectory, inputRedirect, resetAbortPriming, selectionToolbarDispatcher, sessionPhase]);
 
   React.useEffect(() => () => resetAbortPriming(), [resetAbortPriming]);
+
+  const isImagePreviewOpen = useUIStore((state) => state.isImagePreviewOpen);
+  React.useEffect(() => {
+    if (isImagePreviewOpen) resetAbortPriming();
+  }, [isImagePreviewOpen, resetAbortPriming]);
 };

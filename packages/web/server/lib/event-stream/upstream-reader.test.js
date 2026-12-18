@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { ReadableStream as NodeReadableStream } from 'node:stream/web';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createUpstreamSseReader } from './upstream-reader.js';
 
@@ -12,6 +13,7 @@ function createSseResponse({ blocks = [], signal, holdOpen = false }) {
     body: {
       getReader() {
         return {
+          async cancel() {},
           async read() {
             if (index < blocks.length) {
               return { value: encoder.encode(blocks[index++]), done: false };
@@ -463,5 +465,69 @@ describe('createUpstreamSseReader', () => {
     });
     await reader.start();
     expect(events).toEqual(['evt-1', 'evt-2']);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    { callback: 'onConnect', source: 'fetch', Stream: ReadableStream },
+    { callback: 'onEvent', source: 'fetch', Stream: ReadableStream },
+    { callback: 'onEvent', source: 'Node', Stream: NodeReadableStream },
+  ])('cancels the $source response before reconnecting when $callback throws', async ({ callback, source, Stream }) => {
+    vi.useFakeTimers();
+    const steps = [];
+    const errors = [];
+    const cancellation = Promise.withResolvers();
+    let cancellationStarted = false;
+    const body = new Stream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"type":"fixture.first"}\n\n'));
+      },
+      async cancel() {
+        cancellationStarted = true;
+        await cancellation.promise;
+        steps.push('cancelled first response');
+      },
+    });
+    const firstResponse = source === 'fetch' ? new Response(body) : { ok: true, status: 200, body };
+    const fail = () => { throw new Error('injected consumer failure'); };
+    const reader = createUpstreamSseReader({
+      buildUrl: () => 'http://127.0.0.1:4096/api/event',
+      reconnectDelayMs: 0,
+      stallTimeoutMs: 0,
+      fetchImpl: vi.fn()
+        .mockResolvedValueOnce(firstResponse)
+        .mockImplementation(async () => {
+          steps.push('reconnected');
+          return new Response('data: {"type":"fixture.fresh"}\n\n');
+        }),
+      onConnect({ response }) {
+        if (callback === 'onConnect' && response === firstResponse) fail();
+      },
+      onDisconnect({ reason }) {
+        if (reason === 'closed') steps.push('disconnected');
+      },
+      onError(error) {
+        errors.push(error);
+      },
+      onEvent({ payload }) {
+        if (payload.type === 'fixture.first') fail();
+        steps.push(payload.type);
+        reader.stop();
+      },
+    });
+
+    const running = reader.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cancellationStarted).toBe(true);
+    expect(steps).toEqual([]);
+    cancellation.resolve();
+    await vi.runAllTimersAsync();
+    await running;
+
+    expect(errors).toEqual([expect.objectContaining({ type: 'stream_error' })]);
+    expect(steps).toEqual(['cancelled first response', 'disconnected', 'reconnected', 'fixture.fresh']);
   });
 });

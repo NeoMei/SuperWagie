@@ -206,8 +206,8 @@ const getStatusMutationRevision = (runtimeKey: string, directory: string): numbe
 // mutation revision so a status request admitted before the mutation can
 // neither be joined by a post-mutation refresh nor commit its stale payload
 // over the refreshed state.
-subscribeGitStatusInvalidations((directory) => {
-  bumpStatusMutationRevision(getRuntimeKey(), directory);
+subscribeGitStatusInvalidations((directory, runtimeKey = getRuntimeKey()) => {
+  bumpStatusMutationRevision(runtimeKey, directory);
 });
 
 const getDiffFetchGeneration = (directory: string): number =>
@@ -778,7 +778,7 @@ export const useGitStore = create<GitStore>()(
 
         const token = startRequest(directory, 'status', true);
         const fetchPromise = (async () => {
-          const { silent = false } = options;
+          const loadingToken = options.silent ? null : startRequest(directory, 'visible status');
           const { directories } = get();
           let dirState = directories.get(directory);
 
@@ -786,7 +786,7 @@ export const useGitStore = create<GitStore>()(
             dirState = createEmptyDirectoryState();
           }
 
-          if (!silent) {
+          if (loadingToken) {
             const newDirectories = new Map(get().directories);
             const d = newDirectories.get(directory) ?? createEmptyDirectoryState();
             newDirectories.set(directory, { ...d, isLoadingStatus: true });
@@ -818,7 +818,6 @@ export const useGitStore = create<GitStore>()(
                 ...currentDirState,
                 isGitRepo: false,
                 status: null,
-                isLoadingStatus: false,
                 lastRepoCheckAt: now,
                 lastStatusFetch: now,
               });
@@ -912,7 +911,7 @@ export const useGitStore = create<GitStore>()(
               throw error;
             }
           } finally {
-            if (!silent && isRequestCurrent(token, directory)) {
+            if (loadingToken && isRequestCurrent(loadingToken, directory)) {
               const newDirectories = new Map(get().directories);
               const d = newDirectories.get(directory) ?? createEmptyDirectoryState();
               newDirectories.set(directory, { ...d, isLoadingStatus: false });

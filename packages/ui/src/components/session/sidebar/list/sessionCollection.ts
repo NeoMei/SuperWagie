@@ -2,6 +2,7 @@ import React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import { useLiveSessionsExcluding } from '@/sync/sync-context';
 import {
+  compareSessionsByLifecycleOrder,
   EMPTY_SESSION_ORDER_RANKS,
   orderSessionsByLifecycleScopes,
   useSessionOrderingStore,
@@ -226,6 +227,11 @@ const orderSidebarSessionStructure = (
     const siblings = childrenMap.get(parentID) ?? [];
     siblings.push(session);
     childrenMap.set(parentID, siblings);
+  }
+  for (const siblings of childrenMap.values()) {
+    const firstParentID = siblings[0]?.parentID;
+    if (siblings.every((session) => session.parentID === firstParentID)) continue;
+    siblings.sort((left, right) => compareSessionsByLifecycleOrder(left, right, pinnedSessionIds, sessionOrderRanks, true));
   }
   return {
     chatSessions: orderedSessions.filter((session) => structure.chatSessionIds.has(session.id)),

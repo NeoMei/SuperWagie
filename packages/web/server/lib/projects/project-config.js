@@ -1,6 +1,7 @@
 import { DateTime, IANAZone } from 'luxon';
 import { CronExpressionParser } from 'cron-parser';
 
+import { isRecord } from '../shared/guards.js';
 import { projectConfigFileStemOf, projectPathFromId } from './project-id.js';
 import {
   DEFAULT_PLANS_DIR,
@@ -268,41 +269,59 @@ const normalizeExecution = (value, targetSessionId) => {
 };
 
 const normalizeState = (value, fallback) => {
-  const source = value && typeof value === 'object' ? value : fallback || {};
-  const lastRunAt = typeof source.lastRunAt === 'number' && Number.isFinite(source.lastRunAt)
+  const source = isRecord(value) ? value : fallback || {};
+  const lastRunAt = Number.isFinite(source.lastRunAt)
     ? Math.max(0, Math.round(source.lastRunAt))
     : undefined;
-  const lastDurationMs = typeof source.lastDurationMs === 'number' && Number.isFinite(source.lastDurationMs)
+  const lastDurationMs = Number.isFinite(source.lastDurationMs)
     ? Math.max(0, Math.round(source.lastDurationMs))
     : undefined;
-  const nextRunAt = typeof source.nextRunAt === 'number' && Number.isFinite(source.nextRunAt)
+  const nextRunAt = Number.isFinite(source.nextRunAt)
     ? Math.max(0, Math.round(source.nextRunAt))
     : undefined;
   // Absolute ms of the schedule occurrence last claimed for dispatch. Used so
   // two OpenChamber server instances sharing this config cannot both start a
   // run for the same daily/weekly/cron/once slot (see issue #2710).
-  const lastScheduledFor = typeof source.lastScheduledFor === 'number' && Number.isFinite(source.lastScheduledFor)
+  const lastScheduledFor = Number.isFinite(source.lastScheduledFor)
     ? Math.max(0, Math.round(source.lastScheduledFor))
+    : undefined;
+  const owner = isRecord(source.runningOwner) ? source.runningOwner : null;
+  const ownerPid = owner && Number.isFinite(owner.pid) && Number.isSafeInteger(owner.pid) && owner.pid > 0
+    ? owner.pid
+    : undefined;
+  const ownerInstance = owner ? asNonEmptyString(owner.instance) : null;
+  const runningOwner = ownerPid !== undefined
+    ? (ownerInstance ? { pid: ownerPid, instance: ownerInstance } : { pid: ownerPid })
     : undefined;
   const lastSessionId = asNonEmptyString(source.lastSessionId);
   const lastErrorRaw = asNonEmptyString(source.lastError);
   const lastError = lastErrorRaw ? clampLength(lastErrorRaw, MAX_LAST_ERROR_LENGTH) : undefined;
 
-  return {
-    createdAt: typeof source.createdAt === 'number' && Number.isFinite(source.createdAt)
+  const state = {
+    createdAt: Number.isFinite(source.createdAt)
       ? Math.max(0, Math.round(source.createdAt))
       : Date.now(),
-    updatedAt: typeof source.updatedAt === 'number' && Number.isFinite(source.updatedAt)
+    updatedAt: Number.isFinite(source.updatedAt)
       ? Math.max(0, Math.round(source.updatedAt))
       : Date.now(),
     lastStatus: normalizeStatus(source.lastStatus),
-    ...(typeof lastRunAt === 'number' ? { lastRunAt } : {}),
-    ...(typeof lastDurationMs === 'number' ? { lastDurationMs } : {}),
-    ...(typeof nextRunAt === 'number' ? { nextRunAt } : {}),
-    ...(typeof lastScheduledFor === 'number' ? { lastScheduledFor } : {}),
-    ...(lastSessionId ? { lastSessionId } : {}),
-    ...(lastError ? { lastError } : {}),
   };
+  if (lastRunAt !== undefined) state.lastRunAt = lastRunAt;
+  if (lastDurationMs !== undefined) state.lastDurationMs = lastDurationMs;
+  if (nextRunAt !== undefined) state.nextRunAt = nextRunAt;
+  if (lastScheduledFor !== undefined) state.lastScheduledFor = lastScheduledFor;
+  if (state.lastStatus === 'running' && runningOwner) state.runningOwner = runningOwner;
+  if (lastSessionId) state.lastSessionId = lastSessionId;
+  if (lastError) state.lastError = lastError;
+  return state;
+};
+
+const keepServerOwnedState = (state, stored) => {
+  if (stored && (stored.lastStatus === 'running' || state.lastStatus === 'running')) {
+    return { ...stored, updatedAt: state.updatedAt };
+  }
+  const { runningOwner: _ignored, ...rest } = state;
+  return rest;
 };
 
 const normalizeTaskForStorage = (value, options) => {
@@ -598,12 +617,14 @@ export const createProjectConfigRuntime = (deps) => {
   // included. A state-only update counts as untouched — only its `state` is
   // swapped onto the stored record. Callers keep working with (and returning)
   // the normalized tasks; only the bytes on disk differ.
-  const toStoredTasks = (config, tasks, { replacedIDs = new Set(), stateUpdatedID = null } = {}) => (
+  const toStoredTasks = (config, tasks, { replacedIDs = new Set(), stateUpdatedID = null, consumedOnce = false } = {}) => (
     tasks.map((task) => {
       if (replacedIDs.has(task.id)) return task;
       const stored = config.rawTasksByID.get(task.id);
       if (!stored) return task;
-      return task.id === stateUpdatedID ? { ...stored, state: task.state } : stored;
+      if (task.id !== stateUpdatedID) return stored;
+      if (consumedOnce) return { ...stored, enabled: false, state: task.state };
+      return { ...stored, state: task.state };
     })
   );
 
@@ -691,6 +712,7 @@ export const createProjectConfigRuntime = (deps) => {
         existingTask,
         allowCreate: true,
       });
+      normalizedTask.state = keepServerOwnedState(normalizedTask.state, existingTask?.state);
 
       const nextTasks = current.scheduledTasks.slice();
       const created = !existingTask;
@@ -739,49 +761,6 @@ export const createProjectConfigRuntime = (deps) => {
     });
   };
 
-  const updateScheduledTaskState = async (projectID, taskID, statePatch) => {
-    return withProjectWriteLock(projectID, async () => {
-      const normalizedTaskID = asNonEmptyString(taskID);
-      if (!normalizedTaskID) {
-        throw new Error('taskId is required');
-      }
-
-      const current = await readProjectConfigFromDisk(projectID);
-      const taskIndex = current.scheduledTasks.findIndex((task) => task.id === normalizedTaskID);
-      if (taskIndex === -1) {
-        return { task: null, tasks: current.scheduledTasks, updated: false };
-      }
-
-      const currentTask = current.scheduledTasks[taskIndex];
-      const patchObject = statePatch && typeof statePatch === 'object' ? statePatch : {};
-      const nextTask = {
-        ...currentTask,
-        state: normalizeState(
-          {
-            ...currentTask.state,
-            ...patchObject,
-            updatedAt: Date.now(),
-          },
-          currentTask.state,
-        ),
-      };
-
-      const nextTasks = current.scheduledTasks.slice();
-      nextTasks[taskIndex] = nextTask;
-
-      await writeProjectConfigToDisk(projectID, {
-        version: PROJECT_CONFIG_VERSION,
-        scheduledTasks: toStoredTasks(current, nextTasks, { stateUpdatedID: nextTask.id }),
-      });
-
-      return {
-        task: nextTask,
-        tasks: nextTasks,
-        updated: true,
-      };
-    });
-  };
-
   /**
    * Conditionally patch task runtime state under the project write lock.
    * `predicate(currentTask)` is evaluated after the latest on-disk read; when
@@ -789,13 +768,13 @@ export const createProjectConfigRuntime = (deps) => {
    * Used by the scheduled-tasks runtime to claim a single schedule occurrence
    * across concurrent OpenChamber server instances.
    */
-  const updateScheduledTaskStateIf = async (projectID, taskID, predicate, statePatch) => {
+  const updateScheduledTaskStateIf = async (projectID, taskID, predicate, statePatch, options) => {
     return withProjectWriteLock(projectID, async () => {
       const normalizedTaskID = asNonEmptyString(taskID);
       if (!normalizedTaskID) {
         throw new Error('taskId is required');
       }
-      if (typeof predicate !== 'function') {
+      if (!predicate || !predicate.call) {
         throw new Error('predicate is required');
       }
 
@@ -814,25 +793,26 @@ export const createProjectConfigRuntime = (deps) => {
         };
       }
 
-      const patchObject = statePatch && typeof statePatch === 'object' ? statePatch : {};
+      const consumedOnce = currentTask.enabled && currentTask.schedule.kind === 'once' && options?.consumeOnce?.(currentTask) === true;
+      const patchObject = isRecord(statePatch) ? statePatch : {};
+      const stateInput = {
+        ...currentTask.state,
+        ...patchObject,
+        updatedAt: Date.now(),
+      };
+      if (consumedOnce) stateInput.nextRunAt = undefined;
       const nextTask = {
         ...currentTask,
-        state: normalizeState(
-          {
-            ...currentTask.state,
-            ...patchObject,
-            updatedAt: Date.now(),
-          },
-          currentTask.state,
-        ),
+        state: normalizeState(stateInput, currentTask.state),
       };
+      if (consumedOnce) nextTask.enabled = false;
 
       const nextTasks = current.scheduledTasks.slice();
       nextTasks[taskIndex] = nextTask;
 
       await writeProjectConfigToDisk(projectID, {
         version: PROJECT_CONFIG_VERSION,
-        scheduledTasks: toStoredTasks(current, nextTasks, { stateUpdatedID: nextTask.id }),
+        scheduledTasks: toStoredTasks(current, nextTasks, { stateUpdatedID: nextTask.id, consumedOnce }),
       });
 
       return {
@@ -842,6 +822,9 @@ export const createProjectConfigRuntime = (deps) => {
       };
     });
   };
+
+  const updateScheduledTaskState = (projectID, taskID, statePatch) =>
+    updateScheduledTaskStateIf(projectID, taskID, () => true, statePatch);
 
   /**
    * Reconcile discovered `.agents/loops` definitions with the persisted JSON

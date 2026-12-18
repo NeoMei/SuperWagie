@@ -10,6 +10,7 @@ const GUEST_SOURCES = ['path', 'zip', 'git'];
 
 const storeSchema = z.object({
   paths: z.array(z.string().min(1).refine((entry) => !entry.includes('\0'))),
+  installedIds: z.record(z.string(), z.string().min(1)).optional(),
   sources: z.record(z.string(), z.enum(GUEST_SOURCES)).optional(),
   // Where a git install came from, keyed by install path. Entries are checked
   // one at a time on read so a malformed one drops out instead of hiding the
@@ -25,6 +26,7 @@ const storeSchema = z.object({
   // that capability. Entries are checked one at a time on read.
   capabilityScopes: z.record(z.string(), z.unknown()).optional(),
   disabledGuests: z.record(z.string(), z.literal(true)).optional(),
+  notifyEnabledGuests: z.record(z.string(), z.literal(true)).optional(),
   serviceSocketOverrides: z.record(
     z.string(),
     z.record(z.string(), z.string().min(1).refine((entry) => !entry.includes('\0'))),
@@ -156,6 +158,8 @@ export const readExtensionStore = async (persistPath) => {
       disabledGuests: parsed.disabledGuests ?? {},
       serviceSocketOverrides: parsed.serviceSocketOverrides ?? {},
     };
+    if (parsed.installedIds) store.installedIds = parsed.installedIds;
+    if (parsed.notifyEnabledGuests) store.notifyEnabledGuests = parsed.notifyEnabledGuests;
     if (parsed.storageIds) store.storageIds = knownStorageIdsOnly(parsed.storageIds);
     return store;
   } catch (error) {
@@ -170,11 +174,13 @@ const writeExtensionStoreUnlocked = async (
   persistPath,
   {
     paths,
+    installedIds = {},
     sources = {},
     gitOrigins = {},
     capabilityGrants = {},
     capabilityScopes = {},
     disabledGuests = {},
+    notifyEnabledGuests = {},
     serviceSocketOverrides = {},
     storageIds = {},
   },
@@ -213,6 +219,12 @@ const writeExtensionStoreUnlocked = async (
       disabled[id] = true;
     }
   }
+  const notifyEnabled = {};
+  for (const [id, isNotifyEnabled] of Object.entries(notifyEnabledGuests)) {
+    if (isNotifyEnabled) {
+      notifyEnabled[id] = true;
+    }
+  }
   /** @type {Record<string, Record<string, string>>} */
   const socketOverrides = {};
   for (const [guestId, bySocket] of Object.entries(serviceSocketOverrides)) {
@@ -228,6 +240,10 @@ const writeExtensionStoreUnlocked = async (
     }
   }
   const payload = { paths };
+  const owners = Object.fromEntries(Object.entries(installedIds).filter(([root]) => paths.includes(root)));
+  if (Object.keys(owners).length > 0) {
+    payload.installedIds = owners;
+  }
   if (Object.keys(cleaned).length > 0) {
     payload.sources = cleaned;
   }
@@ -242,6 +258,9 @@ const writeExtensionStoreUnlocked = async (
   }
   if (Object.keys(disabled).length > 0) {
     payload.disabledGuests = disabled;
+  }
+  if (Object.keys(notifyEnabled).length > 0) {
+    payload.notifyEnabledGuests = notifyEnabled;
   }
   if (Object.keys(socketOverrides).length > 0) {
     payload.serviceSocketOverrides = socketOverrides;
@@ -374,3 +393,24 @@ export const setCapabilityGrants = (guestId, persistPath, granted, scope = null)
   }
   return { ...current, capabilityGrants, capabilityScopes };
 });
+
+export const setGuestNotifyEnabled = async (persistPath, guest, enabled) => {
+  const identity = z.string().uuid().safeParse(guest.storageId);
+  if (!identity.success) return false;
+  let saved = false;
+  await updateExtensionStore(persistPath, (current) => {
+    if (current.storageIds?.[guest.id] !== identity.data) return null;
+    if (
+      guest.source !== 'bundled'
+      && (!guest.path || !current.paths.some((entry) => realOrResolved(entry) === realOrResolved(guest.path)))
+    ) {
+      return null;
+    }
+    const notifyEnabledGuests = { ...current.notifyEnabledGuests };
+    if (enabled) notifyEnabledGuests[guest.id] = true;
+    else delete notifyEnabledGuests[guest.id];
+    saved = true;
+    return { ...current, notifyEnabledGuests };
+  });
+  return saved;
+};

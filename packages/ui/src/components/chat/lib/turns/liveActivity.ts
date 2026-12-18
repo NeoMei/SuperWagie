@@ -1,4 +1,5 @@
 import { isInvisibleText } from '@/lib/invisibleText';
+import { isLeadProjection, keepsLeadPages } from '@/lib/leadConversation';
 import { getLastConversationRecord, type TextPart, type ToolPart } from '@/lib/opencode/model';
 import { isShownInPlace, openChamberToolCall, renderedPage } from '@/lib/opencode/tools';
 import { isSessionNoticePart } from '@/lib/opencode/session-notices';
@@ -35,6 +36,7 @@ export function getLiveFinalMessage(messages: readonly ChatMessageEntry[]): Chat
  * notice shows it above the answer.
  */
 export function hasLiveActivity(turn: TurnRecord, showReasoning: boolean): boolean {
+    if (turn.assistantMessages.length === 1 && isLeadProjection(turn.assistantMessages[0].info)) return false;
     return turn.activityParts.some((activity) => (
         (activity.part.type === 'tool' && !isStandaloneTool(activity.part.tool) && !isSessionNoticePart(activity.part))
         || (showReasoning && activity.kind === 'reasoning')
@@ -82,7 +84,7 @@ export function getShownPages(messages: readonly ChatMessageEntry[], finalMessag
         for (const part of message.parts) {
             if (part.type === 'tool') {
                 const inView = isShownInPlace(part.tool, part.state) && !isSettledAsk(part);
-                if (inView || continuesShownText(part, shown.at(-1))) shown.push(part);
+                if (inView || (keepsLeadPages(message.info) && renderedPage(part.tool, part.state)) || continuesShownText(part, shown.at(-1))) shown.push(part);
             } else if (part.type === 'text' && message !== finalMessage && (keepText ? !isInvisibleText(part.text) : UI_BLOCK_FENCE.test(fenceUiBlocks(part.text)))) {
                 shown.push(part);
             }

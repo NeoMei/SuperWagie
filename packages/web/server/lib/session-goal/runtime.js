@@ -14,34 +14,18 @@
 // Event-driven like session-assist. The one scan is `recoverActiveGoals` after
 // (re)connecting to OpenCode, over the newest root sessions only.
 
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
-import { z } from 'zod';
 import { asNonEmptyString } from '../shared/guards.js';
 
 import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { GOAL_OBJECTIVE_CHAR_LIMIT, readObjective } from './objectives.js';
-import {
-  buildJevAuditRequest,
-  buildSmallModelAuditPrompt,
-  decideProgress,
-  readJevAnswers,
-  readSmallModelAnswers,
-} from './audit.js';
-import { readMergedSettingsSync } from '../opencode/settings-files.js';
+import { readAuditTimeoutMs, readGoalSettingsFile } from './audit-timeout.js';
+import { createGoalAudit } from './audit-runner.js';
+import { createGoalRecovery } from './recovery.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 
-const OPENCHAMBER_SETTINGS_FILE = path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'settings.json',
-);
-
 const readGoalSettings = () => {
-  const settings = readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });
+  const settings = readGoalSettingsFile();
   return {
     enabled: settings.sessionGoalEnabled !== false,
     // Who checks progress: the small model unless the user picked Jev here.
@@ -63,14 +47,6 @@ const ACTIVITY_RECHECK_MS = 15_000;
 // A background command the agent started this round is waited for this long;
 // past it the turn is audited as it stands.
 const BACKGROUND_SHELL_WAIT_MS = 30 * 60 * 1000;
-// Recovery after (re)connecting to OpenCode looks at the most recently updated
-// root sessions: a goal that was mid-round when the server stopped is among them.
-const RECOVERY_SESSION_LIMIT = 50;
-const recoverySessionSchema = z.object({
-  id: z.string().min(1),
-  parentID: z.string().nullish(),
-  location: z.object({ directory: z.string().optional() }).optional(),
-});
 // A goal set while the session is already idle should kick off promptly.
 const KICKOFF_QUIET_MS = 3_000;
 // An explicit Resume should nudge immediately — the tick's quiescence check
@@ -386,9 +362,11 @@ export const createSessionGoalRuntime = ({
   kickoffQuietMs = KICKOFF_QUIET_MS,
   recheckMs = ACTIVITY_RECHECK_MS,
   getMaxAutoTurns = () => readGoalSettings().maxAutoTurns,
+  getAuditTimeoutMs = readAuditTimeoutMs,
   persistSessionGoal = null,
   readSessionMetadata = null,
 }) => {
+  const runAudit = createGoalAudit({ classifierEndpoint, getAuditTimeoutMs, getChecker, getSmallModelService, jev });
   const timers = new Map();
   const inflight = new Set();
   const sessionReadFailures = new Map();
@@ -396,6 +374,11 @@ export const createSessionGoalRuntime = ({
   const continuationAttempts = new Map();
   const abortPauses = new Map();
   let stopped = false;
+
+  const dropContinuationAttempt = (sessionId) => {
+    continuationAttempts.get(sessionId)?.audit?.abort();
+    continuationAttempts.delete(sessionId);
+  };
 
   const clearTimer = (sessionId) => {
     const existing = timers.get(sessionId);
@@ -405,22 +388,25 @@ export const createSessionGoalRuntime = ({
     }
   };
 
-  const openCodeFetch = async (fetchPath, { directory, method = 'GET', body, query } = {}) => {
+  const openCodeFetch = async (fetchPath, { directory, method = 'GET', body, query, signal } = {}) => {
     const base = buildOpenCodeUrl(fetchPath, '');
     const params = new URLSearchParams(query || {});
     if (directory) params.set('directory', directory);
     const search = params.toString();
     const url = search ? `${base}?${search}` : base;
-    const response = await fetch(url, {
+    const headers = { Accept: 'application/json', ...getOpenCodeAuthHeaders() };
+    const requestInit = {
       method,
-      headers: {
-        Accept: 'application/json',
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-        ...getOpenCodeAuthHeaders(),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
+      headers,
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)])
+        : AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    };
+    if (body) {
+      headers['Content-Type'] = 'application/json';
+      requestInit.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, requestInit);
     if (method === 'POST' && fetchPath.endsWith('/prompt')) {
       await assertPromptResponse(response, 'session.prompt');
     } else if (!response.ok) {
@@ -500,83 +486,6 @@ export const createSessionGoalRuntime = ({
         console.warn('[session-goal] notification failed:', error?.message || error);
       }
     }
-  };
-
-  const checkWithJev = async ({ objective, answer, sessionId }) => {
-    const endpoint = await classifierEndpoint();
-    if (!endpoint || !jev) return null;
-    try {
-      const { answers } = await jev.ask(buildJevAuditRequest({ objective, answer }), endpoint);
-      const scores = readJevAnswers(answers);
-      if (!scores) {
-        console.warn('[session-goal] progress check: Jev left a question unanswered', { sessionId });
-        return null;
-      }
-      return { scores, evaluationProviderID: '', evaluationModelID: endpoint.model };
-    } catch (error) {
-      console.warn('[session-goal] progress check: Jev failed:', error?.message || error);
-      return null;
-    }
-  };
-
-  const checkWithSmallModel = async ({ objective, answer, directory, lastAssistantInfo }) => {
-    let service;
-    try {
-      service = await getSmallModelService();
-    } catch {
-      return null;
-    }
-    try {
-      const generated = await service.generateSmallModelText({
-        // Background feature: conversation content stays on the session's own
-        // provider unless the user explicitly picked a small model (settings
-        // override / opencode config); naming the provider is what keeps it.
-        prompt: buildSmallModelAuditPrompt({ objective, answer }),
-        directory,
-        sessionID: typeof lastAssistantInfo?.sessionID === 'string' ? lastAssistantInfo.sessionID : undefined,
-        preferredProviderID: typeof lastAssistantInfo?.providerID === 'string' ? lastAssistantInfo.providerID : undefined,
-        preferredModelID: typeof lastAssistantInfo?.modelID === 'string' ? lastAssistantInfo.modelID : undefined,
-      });
-      const scores = readSmallModelAnswers(generated?.text);
-      if (!scores) {
-        console.warn('[session-goal] progress check: small model reply is not the asked-for JSON', {
-          sessionId: lastAssistantInfo?.sessionID ?? null,
-          provider: generated?.providerID ?? null,
-          model: generated?.modelID ?? null,
-          outputChars: String(generated?.text ?? '').length,
-        });
-        return null;
-      }
-      return { scores, evaluationProviderID: generated.providerID, evaluationModelID: generated.modelID };
-    } catch (error) {
-      // No authenticated small model (404) or a transient failure.
-      if (Number(error?.statusCode) !== 404) {
-        console.warn('[session-goal] progress check: small model failed:', error?.message || error);
-      }
-      return null;
-    }
-  };
-
-  /**
-   * One progress check of the latest turn. The classification model answers
-   * when the user left it on and a provider can run it; the small model
-   * answers otherwise, and also when Jev fails this time. Null means no check
-   * could run.
-   */
-  const runAudit = async ({ goal, assistantText, directory, lastAssistantInfo }) => {
-    const input = { objective: goal.objective, answer: assistantText };
-    const sessionId = lastAssistantInfo?.sessionID ?? null;
-    const checked = (getChecker() === 'classifier' ? await checkWithJev({ ...input, sessionId }) : null)
-      ?? await checkWithSmallModel({ ...input, directory, lastAssistantInfo });
-    if (!checked) return null;
-    const verdict = decideProgress(checked.scores);
-    console.log('[session-goal:diagnostic] progress check', {
-      sessionId,
-      model: checked.evaluationModelID || null,
-      scores: checked.scores,
-      verdict,
-    });
-    return { verdict, evaluationProviderID: checked.evaluationProviderID, evaluationModelID: checked.evaluationModelID };
   };
 
   // v2 keeps the model and agent on the session itself, so a plain prompt
@@ -891,8 +800,20 @@ export const createSessionGoalRuntime = ({
     let audit = null;
     let auditFailStreak = goal.auditFailStreak;
     if (!(lastAssistantInfo.summary === true || abortedTail || lengthTail)) {
-      audit = await runAudit({ goal: { ...goal, objective: effectiveObjective }, assistantText, directory, lastAssistantInfo: executionInfo ?? lastAssistantInfo });
-      if (!canContinue()) return;
+      const controller = new AbortController();
+      continuationAttempt.audit = controller;
+      try {
+        audit = await runAudit({
+          objective: effectiveObjective,
+          assistantText,
+          directory,
+          lastAssistantInfo: executionInfo ?? lastAssistantInfo,
+          lifecycle: controller.signal,
+        });
+        if (!canContinue() || controller.signal.aborted) return;
+      } finally {
+        delete continuationAttempt.audit;
+      }
 
       // No check could run: tolerate one consecutive failure (transient
       // hiccup), then stop the goal instead of continuing blind. Blocked is
@@ -1058,9 +979,11 @@ export const createSessionGoalRuntime = ({
       forgetAbortPause(sessionId);
     }
     const pendingContinuation = continuationAttempts.get(sessionId);
+    const hasActiveAudit = Boolean(pendingContinuation?.audit);
     if (pendingContinuation && (!goal || goal.status !== 'active'
-      || goal.id !== pendingContinuation.goalId || goal.statusReason === 'resumed')) {
-      continuationAttempts.delete(sessionId);
+      || goal.id !== pendingContinuation.goalId || goal.statusReason === 'resumed'
+      || hasActiveAudit)) {
+      dropContinuationAttempt(sessionId);
     }
     if (!goal || goal.status !== 'active') {
       sessionReadFailures.delete(sessionId);
@@ -1070,7 +993,7 @@ export const createSessionGoalRuntime = ({
     // A mid-goal edit leaves a tick that is reading the session alone: that
     // tick holds the only pending work, and cancelling it would leave the
     // goal active without a timer.
-    if (goal.turnsUsed !== 0 && goal.statusReason !== 'resumed') return;
+    if (goal.turnsUsed !== 0 && goal.statusReason !== 'resumed' && !hasActiveAudit) return;
     sessionReadFailures.delete(sessionId);
     clearTimer(sessionId);
 
@@ -1085,42 +1008,14 @@ export const createSessionGoalRuntime = ({
     armTimer(sessionId, resolved, goal.statusReason === 'resumed' ? RESUME_KICKOFF_MS : kickoffQuietMs);
   };
 
-  /**
-   * After (re)connecting to OpenCode: a goal whose idle event fell in a gap
-   * (the server was down or the event stream dropped) has no timer and would
-   * wait for the user's next message. Arm a kickoff for every active goal
-   * among the most recently updated root sessions; the tick re-reads the goal
-   * from the store and checks the session is really idle. `GET /api/session`
-   * is global and starts no location.
-   */
-  const recoverActiveGoals = async () => {
-    if (stopped || !isWired() || !isEnabled()) return;
-    const page = await openCodeFetch('/api/session', {
-      query: { parentID: 'null', archived: 'false', order: 'desc', limit: String(RECOVERY_SESSION_LIMIT) },
-    }).catch((error) => {
-      console.warn('[session-goal] recovery: session list failed:', error?.message || error);
-      return null;
-    });
-    const sessions = Array.isArray(page?.data) ? page.data : [];
-    for (const candidate of sessions.slice(0, RECOVERY_SESSION_LIMIT)) {
-      if (stopped) return;
-      const parsed = recoverySessionSchema.safeParse(candidate);
-      if (!parsed.success || parsed.data.parentID) continue;
-      const session = parsed.data;
-      const sessionId = session.id;
-      if (timers.has(sessionId) || inflight.has(sessionId)) continue;
-      let goal;
-      try { goal = await readGoal(sessionId); }
-      catch (error) {
-        console.warn(`[session-goal] recovery: metadata read failed for ${sessionId}:`, error?.message || error);
-        continue;
-      }
-      if (stopped || !isWired() || !isEnabled()) return;
-      if (goal?.status !== 'active' || timers.has(sessionId) || inflight.has(sessionId)) continue;
-      const directory = session.location?.directory ?? '';
-      armTimer(sessionId, directory, kickoffQuietMs);
-    }
-  };
+  const recovery = createGoalRecovery({
+    fetchSessions: (query, signal) => openCodeFetch('/api/session', { query, signal }),
+    canRun: () => !stopped && isWired() && isEnabled(),
+    isTracked: (sessionId) => timers.has(sessionId) || inflight.has(sessionId),
+    isActiveGoal: async (sessionId) => (await readGoal(sessionId))?.status === 'active',
+    arm: (sessionId, directory) => armTimer(sessionId, directory, kickoffQuietMs),
+    warn: (message, cause) => console.warn(message, cause?.message || cause),
+  });
 
   let parkedNoticeLogged = false;
   const processPayload = (payload, directoryHint = '') => {
@@ -1137,7 +1032,7 @@ export const createSessionGoalRuntime = ({
     if (aborted) {
       const { sessionId } = aborted;
       const pending = continuationAttempts.get(sessionId);
-      continuationAttempts.delete(sessionId);
+      dropContinuationAttempt(sessionId);
       sessionReadFailures.delete(sessionId);
       clearTimer(sessionId);
       pauseAfterAbort(sessionId, directoryHint, pending?.goalId);
@@ -1146,6 +1041,7 @@ export const createSessionGoalRuntime = ({
 
     const status = extractSessionStatus(payload);
     if (status) {
+      dropContinuationAttempt(status.sessionId);
       sessionReadFailures.delete(status.sessionId);
       if (status.type === 'idle') {
         armTimer(status.sessionId, status.directory || directoryHint, idleQuietMs);
@@ -1178,6 +1074,8 @@ export const createSessionGoalRuntime = ({
 
   const stop = () => {
     stopped = true;
+    for (const attempt of continuationAttempts.values()) attempt.audit?.abort();
+    recovery.cancel();
     continuationAttempts.clear();
     for (const sessionId of abortPauses.keys()) forgetAbortPause(sessionId);
     for (const { timer } of timers.values()) {
@@ -1187,5 +1085,12 @@ export const createSessionGoalRuntime = ({
     sessionReadFailures.clear();
   };
 
-  return { processPayload, notifyGoalChanged, recoverActiveGoals, stop };
+  return {
+    processPayload,
+    notifyGoalChanged,
+    recoverActiveGoals: recovery.recover,
+    cancelRecovery: recovery.cancel,
+    hasLiveWork: () => inflight.size > 0 || timers.size > 0,
+    stop,
+  };
 };

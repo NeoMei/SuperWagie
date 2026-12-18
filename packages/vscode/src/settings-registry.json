@@ -37,6 +37,10 @@
     "projects": {
       "scope": "instance"
     },
+    "projectMembershipRevision": {
+      "scope": "instance",
+      "computed": true
+    },
     "activeProjectId": {
       "scope": "instance",
       "adopt": "bootstrap-only"
@@ -383,6 +387,13 @@
       "scope": "profile",
       "perSurface": true
     },
+    "sidebarKeepPinnedInPlace": {
+      "scope": "profile",
+      "perSurface": true
+    },
+    "sidebarSessionBatchSize": {
+      "scope": "profile"
+    },
     "sidebarProjectSortOrder": {
       "scope": "profile"
     },
@@ -399,6 +410,16 @@
       "perSurface": true
     },
     "sidebarDetailedZoneRows": {
+      "scope": "profile",
+      "perSurface": true
+    },
+    "sidebarSections": {
+      "scope": "profile"
+    },
+    "sidebarPinLists": {
+      "scope": "profile"
+    },
+    "sidebarHiddenSections": {
       "scope": "profile",
       "perSurface": true
     },
@@ -470,6 +491,15 @@
       "scope": "profile"
     },
     "copyMessagesAsPlainText": {
+      "scope": "profile"
+    },
+    "imageExportTarget": {
+      "scope": "profile"
+    },
+    "selectionApprovalText": {
+      "scope": "profile"
+    },
+    "selectionQuickReplies": {
       "scope": "profile"
     },
     "showTurnChangedFiles": {
@@ -586,7 +616,7 @@
     "largeTextPasteBehavior": {
       "scope": "profile"
     },
-    "savePastedImagesAsFiles": {
+    "attachmentSaveMode": {
       "scope": "profile"
     },
     "followUpBehavior": {
@@ -750,6 +780,22 @@
         "mobile"
       ]
     },
+    "sessionGoalAuditTimeout": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
+    "sessionGoalAuditTimeoutSeconds": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
     "sessionGoalDefaultBudgetEnabled": {
       "scope": "profile"
     },
@@ -776,6 +822,14 @@
     },
     "notificationMode": {
       "scope": "profile"
+    },
+    "suppressMobilePushWhileDesktopActive": {
+      "scope": "instance",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
     },
     "notifyOnSubtasks": {
       "scope": "profile"
@@ -1030,6 +1084,13 @@
       ]
     },
     "desktopInstallId": {
+      "scope": "instance",
+      "owner": "desktop-shell",
+      "surfaces": [
+        "desktop"
+      ]
+    },
+    "desktopKeepAwakeMode": {
       "scope": "instance",
       "owner": "desktop-shell",
       "surfaces": [

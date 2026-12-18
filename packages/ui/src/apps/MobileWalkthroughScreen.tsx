@@ -15,6 +15,9 @@ import { WalkthroughToc } from '@/components/views/walkthrough/WalkthroughToc';
 import { useWalkthroughReview } from '@/components/views/walkthrough/useWalkthroughReview';
 import { useI18n } from '@/lib/i18n';
 import type { WalkthroughTarget } from '@/lib/walkthrough/types';
+import { useWalkthroughCommitDraftMigration } from '@/hooks/useWalkthroughCommitDraftMigration';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { walkthroughLegacyPaths } from '@/lib/walkthrough/model';
 import { diffCommentOriginFromTarget } from '@/lib/diffCommentOrigin';
 
 const HEADER_BUTTON_CLASS = 'flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none';
@@ -39,7 +42,13 @@ export const MobileWalkthroughScreen: React.FC<{
   const { t } = useI18n();
   const review = useWalkthroughReview({ directory, target, visible, needsSourceSelection: false, revision });
   const { view } = review;
-  const commentOrigin = React.useMemo(() => diffCommentOriginFromTarget(target), [target]);
+  const commitHash = review.entry.result?.source.kind === 'commit' ? review.entry.result.source.hash : null;
+  const legacyPaths = React.useMemo(
+    () => walkthroughLegacyPaths(review.entry.result?.hunks ?? []),
+    [review.entry.result?.hunks],
+  );
+  useWalkthroughCommitDraftMigration(directory, getRuntimeKey(), commitHash, legacyPaths);
+  const commentOrigin = React.useMemo(() => diffCommentOriginFromTarget(target, directory), [directory, target]);
   const [optionsOpen, setOptionsOpen] = React.useState(false);
   // The walkthrough being read, by when it was generated: a new one starts
   // again from its contents.
@@ -114,6 +123,7 @@ export const MobileWalkthroughScreen: React.FC<{
             renderSideBySide={false}
             wrapLines
             commentOrigin={commentOrigin}
+            commentDirectory={directory}
           />
         ) : view ? (
           <WalkthroughToc

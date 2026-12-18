@@ -4,6 +4,8 @@ import { Window } from 'happy-dom';
 import { Worker as NodeWorker } from 'node:worker_threads';
 import type { WorkerRequest, WorkerResponse } from '@pierre/diffs/worker';
 import type { GitStatus } from '@/lib/api/types';
+import { findMatchesInFileDiff, type DiffFindSide } from '@/lib/diff/diffFind';
+import { scrollDiffInstanceToLine } from './pierreDiffScroll';
 
 const WorkerEventTarget = globalThis.EventTarget;
 const WorkerMessageEvent = globalThis.MessageEvent;
@@ -86,6 +88,63 @@ const installFixtureDom = () => {
   };
   return { dom, restore };
 };
+
+export async function exerciseFindCollapsedContext(side: DiffFindSide) {
+  const { dom, restore } = installFixtureDom();
+  const { DEFAULT_THEMES, FileDiff, parseDiffFromFile, preloadHighlighter } = await import('@pierre/diffs');
+  const fileName = 'file.txt';
+  const common = Array.from({ length: 90 }, (_, index) => `context ${index + 1}\n`).join('');
+  const oldFile = { name: fileName, contents: 'removed\n'.repeat(80) + common };
+  const newFile = { name: fileName, contents: common };
+  const fileDiff = parseDiffFromFile(oldFile, newFile, { context: 3 });
+  const searchableDiff = parseDiffFromFile(oldFile, newFile, { context: 90 });
+  // Hold renderer updates so Find can retry before the expanded row reaches the DOM.
+  const instance = new FileDiff({
+    diffStyle: 'split', theme: DEFAULT_THEMES, themeType: 'light', disableErrorHandling: true,
+  }, undefined, () => {});
+  const containerWrapper = document.createElement('div');
+  document.body.append(containerWrapper);
+  const aligned: Array<{ row: object; options: ScrollIntoViewOptions | boolean | undefined }> = [];
+  dom.HTMLElement.prototype.scrollIntoView = function (options) {
+    aligned.push({ row: this, options });
+  };
+  try {
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ['text'] });
+    const match = findMatchesInFileDiff(searchableDiff, fileName, 'context 50', { layout: 'side-by-side' })
+      .find((entry) => entry.side === side);
+    if (!match) throw new Error('Missing Find target');
+    const render = () => instance.render({ fileDiff, containerWrapper });
+    const target = () => containerWrapper.querySelector('diffs-container')?.shadowRoot
+      ?.querySelector(`[data-${side}] [data-content] [data-line="${match.lineNumber}"]`);
+    const jump = () => scrollDiffInstanceToLine({
+      instance,
+      fileDiff,
+      container: containerWrapper,
+      instanceVirtualizer: null,
+      sharedVirtualizer: null,
+      target: { ...match, align: 'center' },
+    });
+
+    render();
+    expect(containerWrapper.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-content] [data-line]')).toBeTruthy();
+    expect(target()).toBeNull();
+    expect(jump()).toBe(false);
+    expect(target()).toBeNull();
+    expect(jump()).toBe(false);
+    expect(aligned).toHaveLength(0);
+
+    render();
+    expect(target()?.textContent).toBe('context 50');
+    expect(jump()).toBe(true);
+    expect(aligned).toHaveLength(1);
+    expect(aligned[0]?.row).toBe(target());
+    expect(aligned[0]?.options).toEqual({ block: 'center', inline: 'nearest' });
+  } finally {
+    instance.cleanUp();
+    containerWrapper.remove();
+    await restore();
+  }
+}
 
 export async function exerciseDiffHunkActions(snapshotCase?: 'cold' | 'cached' | 'cold-single', layout: 'inline' | 'side-by-side' = 'inline', wrapLines = false) {
   const { dom, restore } = installFixtureDom();

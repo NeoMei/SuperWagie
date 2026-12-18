@@ -4,7 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { readPinnedOpenCodeServerVersion, verifyOpenCodeServer } from './opencode-server-staging.mjs';
+import {
+  bundledOpenCodeSourceFingerprint,
+  isBundledOpenCodeServerCurrent,
+  readPinnedOpenCodeServerVersion,
+  verifyOpenCodeServer,
+} from './opencode-server-staging.mjs';
 
 const writeElf = (filePath, architecture) => {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -97,5 +102,27 @@ test('refuses a staging without its ripgrep', () => {
     assert.throws(() => verifyOpenCodeServer(dir, target), /missing its ripgrep/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a same-version bundle is stale when its build recipe changed', () => {
+  const electronRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-bundle-revision-'));
+  try {
+    const artifact = path.join(electronRoot, 'resources', 'opencode-server');
+    fs.mkdirSync(path.join(artifact, 'assets'), { recursive: true });
+    fs.mkdirSync(path.join(electronRoot, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(electronRoot, 'scripts', 'prepare-opencode-server.mjs'), '// original recipe');
+    fs.writeFileSync(path.join(electronRoot, 'package.json'), JSON.stringify({ devDependencies: { '@opencode/server': '2.5.1' } }));
+    fs.writeFileSync(path.join(artifact, 'serve.mjs'), '');
+    const manifestPath = path.join(artifact, 'assets', 'manifest.json');
+    const baseManifest = { version: '2.5.1', platform: process.platform, arch: process.arch };
+    fs.writeFileSync(manifestPath, JSON.stringify(baseManifest));
+    assert.equal(isBundledOpenCodeServerCurrent(electronRoot), false);
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...baseManifest, sourceFingerprint: bundledOpenCodeSourceFingerprint(electronRoot) }));
+    assert.equal(isBundledOpenCodeServerCurrent(electronRoot), true);
+    fs.writeFileSync(path.join(electronRoot, 'scripts', 'prepare-opencode-server.mjs'), '// patched recipe');
+    assert.equal(isBundledOpenCodeServerCurrent(electronRoot), false);
+  } finally {
+    fs.rmSync(electronRoot, { recursive: true, force: true });
   }
 });

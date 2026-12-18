@@ -6,6 +6,7 @@ import {
   GUEST_FILE_EDITORS_MAX,
   GUEST_FILE_EDITOR_PATTERNS_MAX,
   GUEST_FILE_EDITOR_TITLE_MAX,
+  GUEST_OPENCODE_PLUGIN_OPTIONS_MAX,
   GUEST_SERVICE_PROVIDES,
   GUEST_STATUS_SECTION_HEIGHT_MAX,
   GUEST_STATUS_SECTION_HEIGHT_MIN,
@@ -20,7 +21,7 @@ import {
   isGuestRequestPath,
 } from '@openchamber/sdk';
 import { z } from 'zod';
-import { guestToolCardSchema } from '@openchamber/sdk/schemas';
+import { guestToolCardSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
 
 import type { GuestCatalog, InstalledGuest } from './types.ts';
 
@@ -145,6 +146,8 @@ const installedGuestSchema = z.object({
   commands: z.array(guestCommandSchema).max(GUEST_COMMANDS_MAX).optional(),
   tools: z.array(guestToolSchema).max(GUEST_TOOLS_MAX).optional(),
   fileEditors: z.array(guestFileEditorSchema).max(GUEST_FILE_EDITORS_MAX).optional(),
+  opencodePlugin: z.literal(true).optional().catch(undefined),
+  opencodePluginOptions: z.array(openCodePluginOptionFieldSchema).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX).optional().catch(undefined),
   capabilities: z.object({
     requested: z.array(z.enum(GUEST_CAPABILITIES)),
     granted: z.array(z.enum(GUEST_CAPABILITIES)),
@@ -153,6 +156,7 @@ const installedGuestSchema = z.object({
   source: z.enum(['bundled', 'path', 'zip', 'git']).optional(),
   path: z.string().nullable().optional(),
   enabled: z.boolean().optional(),
+  notifyEnabled: z.boolean().optional(),
   origin: z.object({
     url: z.string().trim().min(1),
     ref: z.string().trim().min(1).optional(),
@@ -160,8 +164,15 @@ const installedGuestSchema = z.object({
   update: guestUpdateSchema.optional(),
 });
 
+const openCodePluginsSchema = z.object({
+  delivery: z.enum(['file', 'restart', 'none', 'remote']),
+  globalConfigPath: z.string().nullable(),
+  inGlobalConfig: z.array(z.string()),
+});
+
 const catalogSchema = z.object({
   guests: z.array(z.unknown()),
+  opencodePlugins: openCodePluginsSchema.optional().catch(undefined),
 });
 
 // What Settings can still show of a row it cannot read, so the user can
@@ -181,7 +192,7 @@ export const parseGuestCatalogJson = (json: string): GuestCatalog | null => {
   try {
     const parsed = catalogSchema.safeParse(JSON.parse(json));
     if (!parsed.success) return null;
-    const catalog: GuestCatalog = { guests: [], unreadable: [] };
+    const catalog: GuestCatalog = { guests: [], unreadable: [], opencodePlugins: parsed.data.opencodePlugins ?? null };
     for (const row of parsed.data.guests) {
       const guest = installedGuestSchema.safeParse(row);
       if (guest.success) {

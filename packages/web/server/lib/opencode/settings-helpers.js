@@ -4,9 +4,14 @@ import { createRequire } from 'node:module';
 import { isAgentMemoryFeatureAvailable } from '../agent-memory/feature-flag.js';
 import { isOverviewFeatureAvailable } from '../overview/feature-flag.js';
 import { isPermissionMode } from '../permission-auto-accept/modes.js';
-import { asNonEmptyString } from '../shared/guards.js';
+import { asNonEmptyString, isBoolean, isString } from '../shared/guards.js';
+import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSettings } from './settings-sidebar.js';
 import { idleStopSchema } from '../spaces/idle-stop.js';
 import { sshHostSchema } from '../spaces/places/ssh-host.js';
+import { removeMigratedAttachmentSettings, sanitizeAttachmentSaveMode } from './attachment-save-mode.js';
+import { sanitizeChatEnumSettings } from './settings-chat-enums.js';
+import { sanitizeSelectionQuickReplies } from './settings-selection-quick-replies.js';
+import { mergePersistedProjects, withProjectMembership } from './settings-projects.js';
 
 // Generated from packages/ui/src/lib/settings/registry.ts by
 // `bun run settings-registry:generate`; `registry.test.ts` fails when stale.
@@ -402,6 +407,7 @@ export const createSettingsHelpers = (dependencies) => {
     if (candidate.sidebarDetailedZoneRows === true || candidate.sidebarDetailedZoneRows === false) {
       result.sidebarDetailedZoneRows = candidate.sidebarDetailedZoneRows;
     }
+    sanitizeSidebarSettings(candidate, result);
 
     if (Array.isArray(candidate.securityScopedBookmarks)) {
       result.securityScopedBookmarks = normalizeStringArray(candidate.securityScopedBookmarks);
@@ -437,6 +443,7 @@ export const createSettingsHelpers = (dependencies) => {
     if (typeof candidate.draftStartersScheduleTaskAdded === 'boolean') {
       result.draftStartersScheduleTaskAdded = candidate.draftStartersScheduleTaskAdded;
     }
+    sanitizeSelectionQuickReplies(candidate, result);
 
 
     if (typeof candidate.uiFont === 'string' && candidate.uiFont.length > 0) {
@@ -485,6 +492,8 @@ export const createSettingsHelpers = (dependencies) => {
     if (typeof candidate.tableCellWrap === 'boolean') {
       result.tableCellWrap = candidate.tableCellWrap;
     }
+    const legacyApprovalText = z.string().transform((value) => value.slice(0, 1000)).safeParse(candidate.selectionApprovalText);
+    if (legacyApprovalText.success) result.selectionApprovalText = legacyApprovalText.data;
     if (typeof candidate.copyMessagesAsPlainText === 'boolean') {
       result.copyMessagesAsPlainText = candidate.copyMessagesAsPlainText;
     }
@@ -518,27 +527,14 @@ export const createSettingsHelpers = (dependencies) => {
     if (typeof candidate.allowPromptingSubagentSessions === 'boolean') {
       result.allowPromptingSubagentSessions = candidate.allowPromptingSubagentSessions;
     }
-    if (candidate.savePastedImagesAsFiles === true || candidate.savePastedImagesAsFiles === false) {
-      result.savePastedImagesAsFiles = candidate.savePastedImagesAsFiles;
-    }
+    Object.assign(result, sanitizeAttachmentSaveMode(candidate));
     if (typeof candidate.showOpenCodeRestartConfirm === 'boolean') {
       result.showOpenCodeRestartConfirm = candidate.showOpenCodeRestartConfirm;
     }
     if (typeof candidate.sessionTabsEnabled === 'boolean') {
       result.sessionTabsEnabled = candidate.sessionTabsEnabled;
     }
-    if (typeof candidate.largeTextPasteBehavior === 'string') {
-      const mode = candidate.largeTextPasteBehavior.trim();
-      if (mode === 'ask' || mode === 'attach' || mode === 'inline' || mode === 'inline-double-paste') {
-        result.largeTextPasteBehavior = mode;
-      }
-    }
-    if (typeof candidate.fileEditorKeymap === 'string') {
-      const mode = candidate.fileEditorKeymap.trim();
-      if (mode === 'default' || mode === 'vim') {
-        result.fileEditorKeymap = mode;
-      }
-    }
+    Object.assign(result, sanitizeChatEnumSettings(candidate));
     if (typeof candidate.fileEditorVimMappings === 'string') {
       result.fileEditorVimMappings = candidate.fileEditorVimMappings.slice(0, 10_000);
     }
@@ -565,6 +561,14 @@ export const createSettingsHelpers = (dependencies) => {
     }
     if (Number.isInteger(candidate.sessionGoalMaxAutoTurns) && candidate.sessionGoalMaxAutoTurns >= 1 && candidate.sessionGoalMaxAutoTurns <= 200) {
       result.sessionGoalMaxAutoTurns = candidate.sessionGoalMaxAutoTurns;
+    }
+    if (candidate.sessionGoalAuditTimeout === 'default' || candidate.sessionGoalAuditTimeout === 'custom') {
+      result.sessionGoalAuditTimeout = candidate.sessionGoalAuditTimeout;
+    }
+    if (Number.isInteger(candidate.sessionGoalAuditTimeoutSeconds)
+      && candidate.sessionGoalAuditTimeoutSeconds >= 1
+      && candidate.sessionGoalAuditTimeoutSeconds <= 3600) {
+      result.sessionGoalAuditTimeoutSeconds = candidate.sessionGoalAuditTimeoutSeconds;
     }
     if (typeof candidate.sessionGoalDefaultBudgetEnabled === 'boolean') {
       result.sessionGoalDefaultBudgetEnabled = candidate.sessionGoalDefaultBudgetEnabled;
@@ -604,6 +608,9 @@ export const createSettingsHelpers = (dependencies) => {
     }
     if (typeof candidate.notifyOnTaskArrival === 'boolean') {
       result.notifyOnTaskArrival = candidate.notifyOnTaskArrival;
+    }
+    if (isBoolean(candidate.suppressMobilePushWhileDesktopActive)) {
+      result.suppressMobilePushWhileDesktopActive = candidate.suppressMobilePushWhileDesktopActive;
     }
     if (candidate.notificationTemplates && typeof candidate.notificationTemplates === 'object') {
       result.notificationTemplates = candidate.notificationTemplates;
@@ -1191,23 +1198,29 @@ export const createSettingsHelpers = (dependencies) => {
     return result;
   };
 
-  const mergePersistedSettings = (current, changes) => {
+  const mergePersistedSettings = (current, changes, options) => {
     const baseBookmarks = Array.isArray(changes.securityScopedBookmarks)
       ? changes.securityScopedBookmarks
-      : Array.isArray(current.securityScopedBookmarks)
-        ? current.securityScopedBookmarks
-        : [];
+      : (Array.isArray(current.securityScopedBookmarks) ? current.securityScopedBookmarks : []);
 
     const next = {
       ...current,
       ...changes,
       securityScopedBookmarks: Array.from(
         new Set(
-          baseBookmarks.filter((entry) => typeof entry === 'string' && entry.length > 0)
+          baseBookmarks.filter((entry) => isString(entry) && entry.length > 0)
         )
       ),
     };
+    removeMigratedAttachmentSettings(next);
+    if (Array.isArray(changes.sidebarSections) && Array.isArray(current.sidebarSections)) {
+      next.sidebarSections = keepOmittedBuiltinSections(
+        sanitizeSidebarSections(current.sidebarSections),
+        changes.sidebarSections,
+      );
+    }
 
+    mergePersistedProjects(current, next, changes, sanitizeProjects, options);
     return next;
   };
 
@@ -1226,7 +1239,7 @@ export const createSettingsHelpers = (dependencies) => {
     const inputHistoryLimit = sanitized.inputHistoryLimit ?? DEFAULT_INPUT_HISTORY_LIMIT;
 
     return {
-      ...sanitized,
+      ...withProjectMembership(sanitized, settings),
       hasManagedRemoteTunnelToken,
       hasDesktopUiPassword,
       // Native memory availability comes from the connected server.
@@ -1243,6 +1256,7 @@ export const createSettingsHelpers = (dependencies) => {
       mobileKeyboardMode,
       inputHistoryScope,
       inputHistoryLimit,
+      suppressMobilePushWhileDesktopActive: sanitized.suppressMobilePushWhileDesktopActive ?? false,
       securityScopedBookmarks: bookmarks,
       pinnedDirectories: normalizeStringArray(settings.pinnedDirectories),
       ...(process.env.OPENCHAMBER_RUNTIME === 'desktop'

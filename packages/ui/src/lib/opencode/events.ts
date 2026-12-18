@@ -955,7 +955,14 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
 
     default: {
       // Exhaustiveness: only ignored plugin/space/internal wire frames reach here.
-      const remaining: `rpc.${string}` | `experimental.space.${string}` | "env_secret.updated" | "session.tool.durable" = event.type
+      const remaining:
+        | `rpc.${string}`
+        | `experimental.space.${string}`
+        | "env_secret.updated"
+        | "session.tool.durable"
+        | "session.asset.added"
+        | "session.asset.updated"
+        | "session.asset.removed" = event.type
       void remaining
       return []
     }

@@ -43,6 +43,8 @@ interface ProjectContextEntry {
   sharedPlansDir: string | null;
   /** True once an authoritative load has succeeded at least once. */
   loaded: boolean;
+  /** True once an authoritative plan snapshot has been loaded for this project. */
+  plansLoaded?: boolean;
   loading: boolean;
   /** Last load or save failure. Never clears cached data on its own. */
   error: string | null;
@@ -92,6 +94,7 @@ export const EMPTY_PROJECT_CONTEXT_ENTRY: ProjectContextEntry = {
   plans: [],
   sharedPlansDir: null,
   loaded: false,
+  plansLoaded: false,
   loading: false,
   error: null,
 };
@@ -215,6 +218,7 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
               plans: flags.plans || flags.revisions.plans !== revisions.plans ? committed.plans : data.plans,
               sharedPlansDir: data.sharedPlansDir,
               loaded: true,
+              plansLoaded: true,
               error: null,
             });
           } catch (error) {
@@ -411,7 +415,7 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
 
       try {
         const { plan, context } = await enqueueWrite(projectId, 'plans', () => createProjectPlan(project, value));
-        patchEntry(projectId, { plans: context.plans, loaded: true, error: null });
+        patchEntry(projectId, { plans: context.plans, loaded: true, plansLoaded: true, error: null });
         return plan;
       } catch (error) {
         patchEntry(projectId, { error: errorMessage(error, 'Failed to create plan') });

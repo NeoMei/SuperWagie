@@ -277,18 +277,51 @@ function resolveAgainstCurrent(walkthrough, hunkIndex) {
   };
 }
 
-const serializeHunks = (files) => files.flatMap((file) => file.hunks.map((hunk) => ({
-  id: hunk.id,
-  path: file.path,
-  oldPath: file.oldPath || null,
-  status: file.status,
-  scope: file.scope,
-  header: hunk.header,
-  newStart: hunk.newStart,
-  added: hunk.added,
-  deleted: hunk.deleted,
-  patch: hunk.patch,
-})));
+const serializeHunks = (files) => {
+  const pathOwners = new Map();
+  const keyOwners = new Map();
+  const movedKeys = new Set();
+  for (const file of files) {
+    if (file.oldPath || file.status === 'renamed') movedKeys.add(file.key);
+    for (const filePath of [file.path, file.oldPath, file.legacyPath]) {
+      if (!filePath) continue;
+      const owners = pathOwners.get(filePath) ?? new Set();
+      owners.add(file.key);
+      pathOwners.set(filePath, owners);
+    }
+    const paths = keyOwners.get(file.key) ?? new Set();
+    paths.add(file.path);
+    keyOwners.set(file.key, paths);
+  }
+
+  return files.flatMap((file) => {
+    const legacyPath = file.legacyPath === file.key
+      && file.key.includes('\\')
+      && file.key !== file.path
+      && file.path !== `"${file.key}"`
+      && !file.path.includes('\ufffd')
+      && !movedKeys.has(file.key)
+      && pathOwners.get(file.key)?.size === 1
+      && pathOwners.get(file.path)?.size === 1
+      && keyOwners.get(file.key)?.size === 1
+      ? file.key
+      : undefined;
+    return file.hunks.map((hunk) => ({
+      id: hunk.id,
+      path: file.path,
+      fileKey: file.key,
+      legacyPath,
+      oldPath: file.oldPath || null,
+      status: file.status,
+      scope: file.scope,
+      header: hunk.header,
+      newStart: hunk.newStart,
+      added: hunk.added,
+      deleted: hunk.deleted,
+      patch: hunk.patch,
+    }));
+  });
+};
 
 /**
  * Read the last walkthrough for a source, resolved against the current diff.

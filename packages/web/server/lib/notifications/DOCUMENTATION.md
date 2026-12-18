@@ -71,8 +71,9 @@ This module provides notification message preparation utilities for the web serv
   - `addOrUpdatePushSubscription(uiSessionToken, subscription, userAgent)`
   - `removePushSubscription(uiSessionToken, endpoint)`
   - `sendPushToAllUiSessions(payload, options?)`
-  - `updateUiVisibility(token, visible)`
+  - `updateUiVisibility(token, visible, platform?, desktopActive?)`
   - `isAnyUiVisible()`
+  - `isAnyInteractiveClientVisible(includeDesktopActivity?)`
   - `isUiVisible(token)`
 
 ### APNs runtime API (apns-runtime.js)
@@ -207,3 +208,7 @@ Connected browser clients close only the matching tag and runtime's retained `No
 ### Why withdrawal has its own event
 
 A notification event asks a client to display an alert. Reusing that payload for withdrawal could display a blank alert in an older client. The separate event is ignored by older clients and names only the target tag, while each runtime reports the retraction it can actually perform.
+
+### Why desktop activity suppresses mobile push without suppressing desktop banners
+
+A desktop window can sit unfocused while the user is actively working in another app on the same computer. The Electron shell adds its OS idle state to the visibility heartbeat as `desktopActive`. `isAnyInteractiveClientVisible(true)` treats an active desktop client as present even while its window is unfocused, so mobile push stays quiet when `suppressMobilePushWhileDesktopActive` is enabled. `isAnyUiVisible()` and `isUiVisible(token)` deliberately keep reading the window's own visibility: desktop native notifications and open-window toasts must still reach an unfocused but active desktop.

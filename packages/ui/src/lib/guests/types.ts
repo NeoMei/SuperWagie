@@ -6,6 +6,7 @@ import type {
   GuestCommandContribution,
   GuestSurfaceDock,
   GuestToolContribution,
+  OpenCodePluginOptionField,
   PublicService,
   PublicGuestCapabilities,
   PublicIntegration,
@@ -64,6 +65,8 @@ export type InstalledGuest = {
   tools?: GuestToolContribution[];
   /** Declared `contributes.fileEditors`; the Files view opens matching files in them only for an active guest. */
   fileEditors?: FileEditorContribution[];
+  opencodePlugin?: true;
+  opencodePluginOptions?: OpenCodePluginOptionField[];
   /** What the package asks for and what the user approved at install. */
   capabilities: PublicGuestCapabilities;
   /** Capabilities enterprise mode refuses this package: it is not from a repository the administrator allowed. */
@@ -72,6 +75,8 @@ export type InstalledGuest = {
   path?: string | null;
   /** False when the user disabled the extension. Omitted/true means enabled. */
   enabled?: boolean;
+  /** True when the user enabled notifications for this extension in Settings → Notifications. */
+  notifyEnabled?: boolean;
   /** Where a git install came from; the `ref` is the pinned branch or tag when the URL had `#ref`. */
   origin?: GuestGitOrigin;
   /** Set when the server's last update check found a newer `version` at `origin`. Git installs only. */
@@ -81,7 +86,15 @@ export type InstalledGuest = {
 /** A catalog row this build could not read; `id` and `name` are null when they were unreadable too. */
 export type UnreadableGuest = { id: string | null; name: string | null; builtIn: boolean };
 
-export type GuestCatalog = { guests: InstalledGuest[]; unreadable: UnreadableGuest[] };
+export type OpenCodePluginDeliveryState = 'file' | 'restart' | 'none' | 'remote';
+
+export type OpenCodePlugins = {
+  delivery: OpenCodePluginDeliveryState;
+  globalConfigPath: string | null;
+  inGlobalConfig: string[];
+};
+
+export type GuestCatalog = { guests: InstalledGuest[]; unreadable: UnreadableGuest[]; opencodePlugins: OpenCodePlugins | null };
 
 export type GuestGitOrigin = { url: string; ref?: string };
 

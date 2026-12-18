@@ -63,8 +63,8 @@ async function createSurface(userAgent: string, sized = false) {
     onResize() {},
   });
   const field = surface.input;
-  const key = (type: 'keydown' | 'keyup', init: { key: string; code: string; keyCode: number }) => {
-    const event = new KeyboardEvent(type, { ...init, cancelable: true });
+  const key = (type: 'keydown' | 'keyup', init: KeyboardEventInit & { key: string; code: string; keyCode: number }) => {
+    const event = new KeyboardEvent(type, { ...init, bubbles: true, cancelable: true });
     field.dispatchEvent(event);
     return event;
   };
@@ -367,5 +367,31 @@ describe('composition geometry', () => {
     terminal.scrollToBottom();
     await flush();
     expect(terminal.preedit.style.visibility).toBe('');
+  });
+});
+
+describe('shell shortcut boundaries', () => {
+  test('a captured app shortcut sends no press, repeat or release to a Kitty program', async () => {
+    const { field, sent, key, write } = await createSurface(MAC_UA);
+    Object.defineProperty(navigator, 'platform', { value: 'Linux x86_64', configurable: true });
+    const chord = { key: 'l', code: 'KeyL', keyCode: 76, ctrlKey: true };
+    write('\x1b[>11u');
+
+    const capture = (event: KeyboardEvent) => event.preventDefault();
+    field.parentElement!.addEventListener('keydown', capture, { capture: true, once: true });
+    key('keydown', chord);
+    key('keydown', { ...chord, repeat: true });
+    key('keyup', chord);
+    expect(sent).toEqual([]);
+
+    key('keydown', chord);
+    key('keyup', chord);
+    expect(sent).toEqual(['\x1b[108;5u', '\x1b[108;5:3u']);
+    sent.length = 0;
+
+    write('\x1b[<u');
+    key('keydown', chord);
+    key('keyup', chord);
+    expect(sent).toEqual(['\x0c']);
   });
 });

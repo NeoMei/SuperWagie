@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { removeGuestStorage } from './storage.js';
+import { forgetGuestPluginOptions, guestPluginOptionsPersistPathFromExtensions } from './opencode-plugin-options.js';
 import https from 'node:https';
 import path from 'node:path';
 import { z } from 'zod';
@@ -22,6 +23,7 @@ import {
   readExtensionStore,
   updateExtensionStore,
 } from './persist.js';
+import { isMissingOwner } from './installation-owners.js';
 
 const MAX_ZIP_BYTES = 20 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
@@ -40,9 +42,15 @@ export const parseInstallRequest = (body) => {
 
 const persistGuest = async (guest, root, source, persistPath, { replace = false, origin = null } = {}) => {
   if (isReservedBuiltInId(guest.id)) return { ok: false, code: 'reserved-id' };
+  const existing = await listInstalledGuests({ persistPath });
   const stored = await readExtensionStore(persistPath);
   const storedRoots = await Promise.all(stored.paths.map((entry) => resolveGuestPackageRoot(entry)));
-  if (storedRoots.some((entry) => entry === root)) {
+  const registeredIndex = storedRoots.findIndex((entry) => entry === root);
+  if (registeredIndex >= 0) {
+    const registeredPath = stored.paths[registeredIndex];
+    if (stored.installedIds?.[registeredPath] !== guest.id) {
+      return { ok: false, code: 'id-taken', id: guest.id };
+    }
     if (!replace) {
       return { ok: false, code: 'already-installed', id: guest.id };
     }
@@ -55,19 +63,20 @@ const persistGuest = async (guest, root, source, persistPath, { replace = false,
         path: root,
         capabilityGrants: stored.capabilityGrants?.[guest.id] ?? [],
         enabled: !stored.disabledGuests?.[guest.id],
+        notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
         storageId: stored.storageIds?.[guest.id],
       }),
     };
   }
-  const existing = await listInstalledGuests({ persistPath });
-  const clash = existing.find((entry) => entry.id === guest.id);
+  const clash = existing.some((entry) => entry.id === guest.id)
+    || Object.values(stored.installedIds ?? {}).includes(guest.id);
   if (clash) {
     if (!replace) {
       return { ok: false, code: 'id-taken', id: guest.id };
     }
     const removed = await uninstallGuest(guest.id, persistPath, { preserveStorageId: true });
     if (!removed.ok) {
-      return removed;
+      return removed.code === 'not-found' ? { ok: false, code: 'id-taken', id: guest.id } : removed;
     }
   }
   let storageId;
@@ -76,6 +85,7 @@ const persistGuest = async (guest, root, source, persistPath, { replace = false,
     return {
       ...after,
       paths: after.paths.includes(root) ? after.paths : [...after.paths, root],
+      installedIds: { ...after.installedIds, [root]: guest.id },
       sources: { ...after.sources, [root]: source },
       gitOrigins: origin ? { ...after.gitOrigins, [root]: origin } : after.gitOrigins,
       storageIds: { ...after.storageIds, [guest.id]: storageId },
@@ -83,7 +93,7 @@ const persistGuest = async (guest, root, source, persistPath, { replace = false,
   });
   return {
     ok: true,
-    replaced: Boolean(clash),
+    replaced: clash,
     guest: toPublicGuest({ ...guest, source, path: root, capabilityGrants: [], enabled: true, storageId }),
   };
 };
@@ -375,24 +385,22 @@ export const installGuest = async (request, persistPath, { openchamberVersion, g
   return installGuestFromPath(request.path, persistPath, { openchamberVersion, replace });
 };
 
-export const uninstallGuest = async (id, persistPath, { preserveStorageId = false } = {}) => {
+export const uninstallGuest = async (id, persistPath, { preserveStorageId = false, pluginSecretVault } = {}) => {
   const existing = await listInstalledGuests({ persistPath });
   const guest = existing.find((entry) => entry.id === id);
-  if (!guest) {
-    return { ok: false, code: 'not-found' };
-  }
-  if (guest.source === 'bundled') {
+  if (guest?.source === 'bundled') {
     return { ok: false, code: 'bundled' };
   }
 
-  let removedRoot = null;
+  let removedRoot;
   await updateExtensionStore(persistPath, async (stored) => {
     const kept = [];
     const sources = {};
     const gitOrigins = {};
     for (const entry of stored.paths) {
-      const root = await resolveGuestPackageRoot(entry);
-      if (root === guest.packageRoot) {
+      const ownsId = stored.installedIds?.[entry] === id;
+      const root = ownsId && guest ? await resolveGuestPackageRoot(entry) : null;
+      if (ownsId && (root ? root === guest?.packageRoot : await isMissingOwner(entry))) {
         removedRoot = root;
         continue;
       }
@@ -404,20 +412,29 @@ export const uninstallGuest = async (id, persistPath, { preserveStorageId = fals
         gitOrigins[entry] = stored.gitOrigins[entry];
       }
     }
+    if (removedRoot === undefined) return stored;
     const capabilityGrants = { ...(stored.capabilityGrants ?? {}) };
     delete capabilityGrants[id];
     const capabilityScopes = { ...(stored.capabilityScopes ?? {}) };
     delete capabilityScopes[id];
     const disabledGuests = { ...(stored.disabledGuests ?? {}) };
     delete disabledGuests[id];
+    const notifyEnabledGuests = { ...(stored.notifyEnabledGuests ?? {}) };
+    delete notifyEnabledGuests[id];
     const serviceSocketOverrides = { ...(stored.serviceSocketOverrides ?? {}) };
     delete serviceSocketOverrides[id];
     const storageIds = { ...(stored.storageIds ?? {}) };
     if (!preserveStorageId) delete storageIds[id];
-    return { paths: kept, sources, gitOrigins, capabilityGrants, capabilityScopes, disabledGuests, serviceSocketOverrides, storageIds };
+    return { ...stored, paths: kept, sources, gitOrigins, capabilityGrants, capabilityScopes, disabledGuests, notifyEnabledGuests, serviceSocketOverrides, storageIds };
   });
+  if (removedRoot === undefined) {
+    return { ok: false, code: 'not-found' };
+  }
   await stopGuestService(id);
   await removeGuestStorage(persistPath, id);
+  if (!preserveStorageId) {
+    await forgetGuestPluginOptions(id, guestPluginOptionsPersistPathFromExtensions(persistPath), pluginSecretVault);
+  }
   if (removedRoot && isCopiedGuestRoot(removedRoot, persistPath)) {
     await fs.rm(removedRoot, { recursive: true, force: true });
   }

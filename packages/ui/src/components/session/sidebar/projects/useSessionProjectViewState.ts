@@ -1,6 +1,7 @@
 import React from 'react';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { z } from 'zod';
 import { useGroupOrdering } from './useGroupOrdering';
@@ -194,12 +195,17 @@ export const useSessionProjectViewState = ({
     });
   }, []);
 
+  const allActivityKeys = (): string[] => [
+    ...SIDEBAR_ACTIVITY_KEYS,
+    ...useSessionDisplayStore.getState().sections.flatMap((entry) => (entry.kind === 'custom' ? [`section:${entry.id}`] : [])),
+  ];
+
   const collapseAll = React.useCallback(() => {
     ignoreIntersectionUntil.current = Date.now() + 150;
     groupCollapseDirty.current = true;
     activityCollapseDirty.current = true;
     setCollapsedGroups(new Set());
-    setCollapsedActivities((current) => new Set([...current, ...SIDEBAR_ACTIVITY_KEYS]));
+    setCollapsedActivities((current) => new Set([...current, ...allActivityKeys()]));
     setCollapsedProjects(() => {
       const allIds = new Set(projects.map((project) => project.id));
       try {
@@ -219,7 +225,7 @@ export const useSessionProjectViewState = ({
     setCollapsedGroups(new Set());
     setCollapsedActivities((current) => {
       const next = new Set(current);
-      for (const key of SIDEBAR_ACTIVITY_KEYS) next.delete(key);
+      for (const key of allActivityKeys()) next.delete(key);
       return next;
     });
     setCollapsedProjects(() => {

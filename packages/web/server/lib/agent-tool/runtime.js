@@ -27,7 +27,11 @@ import {
   OPENCHAMBER_WORKFLOW_ANSWER_ACTION_DEFINITIONS,
   OPENCHAMBER_WORKFLOW_ANSWER_ACTIONS,
   WORKFLOW_ANSWER_TOOL,
+  CONTROL_ONLY_PARAMETER_PROPERTIES,
 } from '../openchamber-control/actions.js';
+import { LEAD_COMPACTION_HOOK, refusalThrownInScript } from '../session-lead/agent-tool-plugin.js';
+import { leadFieldError } from '../session-lead/actions.js';
+import { callContext } from './call-context.js';
 import { MAX_AGENTS_PER_RUN, MAX_CONCURRENT_AGENTS } from '../workflows/runtime.js';
 import {
   RENDER_PAGE_CLOSED_IN_CHAT_NOTE,
@@ -185,13 +189,16 @@ const pickParameters = (names) => Object.fromEntries(
   Object.entries(ALL_PARAMETER_PROPERTIES).filter(([name]) => names.includes(name)),
 );
 
-const CONTROL_PARAMETER_PROPERTIES = pickParameters(
-  Object.keys(ALL_PARAMETER_PROPERTIES).filter((name) => (
-    !WEB_PARAMETER_NAMES.includes(name)
-    && !MEMORY_ONLY_PARAMETER_NAMES.includes(name)
-    && !SCHEDULE_ONLY_PARAMETER_NAMES.includes(name)
-  )),
-);
+const CONTROL_PARAMETER_PROPERTIES = {
+  ...pickParameters(
+    Object.keys(ALL_PARAMETER_PROPERTIES).filter((name) => (
+      !WEB_PARAMETER_NAMES.includes(name)
+      && !MEMORY_ONLY_PARAMETER_NAMES.includes(name)
+      && !SCHEDULE_ONLY_PARAMETER_NAMES.includes(name)
+    )),
+  ),
+  ...CONTROL_ONLY_PARAMETER_PROPERTIES,
+};
 const SCHEDULE_PARAMETER_PROPERTIES = {
   ...pickParameters(SCHEDULE_PARAMETER_NAMES),
   ...SCHEDULE_PARAMETER_OVERRIDES,
@@ -621,7 +628,7 @@ ${reviveDependsOn}${actionSchema.normalize}${normalizeBooleans}        const act
         // No output schema is declared, so a result must never carry an output
         // field: OpenCode rejects that with "Tool result declared output
         // without an output schema". The envelope travels as text content.
-        const failure = (payload) => ({
+${name === 'openchamber' ? refusalThrownInScript : ''}        const failure = (payload) => ${name === 'openchamber' ? 'refusedInScript(payload) ?? ' : ''}({
           content: JSON.stringify(payload),
           metadata: { openchamber: { schemaVersion: ${TOOL_SCHEMA_VERSION}, action: args.action, description: title, ok: false } },
         })
@@ -640,7 +647,7 @@ ${answers ? ANSWER_WAIT_SETUP : ''}
             // session id goes over instead and OpenChamber resolves the
             // directory on its own side. The signal fires when the session is
             // aborted, so the OpenChamber side stops the action too.
-            body: JSON.stringify({ input: args, sessionID: context.sessionID, callID: context.id, tool: ${JSON.stringify(name)} }),
+            body: JSON.stringify({ input: args, sessionID: context.sessionID, messageID: context.messageID, callID: context.id, tool: ${JSON.stringify(name)} }),
             signal: ${answers ? 'waitSignal' : 'context.signal'},${answers ? ANSWER_FETCH_TIMEOUT : ''}
           })
           const content = (await response.text()).trimStart()
@@ -810,7 +817,7 @@ export default {
 ${entries.join('')}    })${includeRender || includeSecret ? `
     await ctx.session.hook("prompt", (event) => {
       for (const controller of pagesWaitingForChat.get(event.sessionID) ?? []) controller.abort()
-    })` : ''}
+    })` : ''}${includeControl ? LEAD_COMPACTION_HOOK : ''}
   },
 }
 `;
@@ -906,7 +913,9 @@ export const createAgentToolRuntime = (dependencies) => {
     if (!ACTIONS.has(action)) {
       return createResult({ ok: false, action, error: { message: `Unsupported SuperWagie action: ${action}`, kind: 'usage' } });
     }
-    const usageError = nonBooleanParameterError(payload.input ?? {}) ?? agentOnlyUsageError(action, payload.input ?? {});
+    const usageError = nonBooleanParameterError(payload.input ?? {})
+      ?? agentOnlyUsageError(action, payload.input ?? {})
+      ?? leadFieldError(action, payload.input ?? {});
     if (usageError) {
       return createResult({ ok: false, action, error: { message: usageError, kind: 'usage' } });
     }
@@ -924,6 +933,8 @@ export const createAgentToolRuntime = (dependencies) => {
       return createResult({ ok: false, action, error: { message: 'Lead actions require an authenticated SuperWagie tool call', kind: 'usage' } });
     }
     const requiresSessionDirectory = leadAction
+      || action.startsWith('watch.')
+      || action.startsWith('pool.')
       || action === 'secret.run'
       || OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action)
       || OPENCHAMBER_LIBRARY_ACTIONS.includes(action);
@@ -937,14 +948,8 @@ export const createAgentToolRuntime = (dependencies) => {
     try {
       // The calling session scopes browser actions to that session's page.
       const contextSessionId = requiresSessionDirectory ? sessionID : asNonEmptyString(payload.contextSessionId) ?? sessionID;
-      // The call id lets a page that waits for an answer be found again
-      // when the user answers it.
-      const contextCallId = asNonEmptyString(payload.callID);
-      const actionOptions = { ...executionOptions };
+      const actionOptions = callContext(action, payload, contextSessionId, executionOptions);
       if (leadAction) actionOptions.authenticatedAgent = true;
-      if (contextSessionId) actionOptions.contextSessionId = contextSessionId;
-      if (contextCallId) actionOptions.contextCallId = contextCallId;
-      if (asNonEmptyString(payload.tool) === 'openchamber_secret') actionOptions.authorized = true;
       const data = await executeAction(action, { ...payload.input, action }, contextDirectory, actionOptions);
       return createResult({ ok: true, action, data });
     } catch (error) {

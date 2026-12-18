@@ -18,6 +18,7 @@ const errorSchema = z.object({
     'id-taken',
     'already-installed',
     'missing-build',
+    'invalid-opencode-plugin',
     'host-too-old',
     'bundled',
     'reserved-id',
@@ -39,6 +40,7 @@ export type InstallGuestErrorCode =
   | 'id-taken'
   | 'already-installed'
   | 'missing-build'
+  | 'invalid-opencode-plugin'
   | 'host-too-old'
   | 'bundled'
   | 'reserved-id'
@@ -206,6 +208,19 @@ export const uninstallGuest = async (id: string): Promise<UninstallGuestResult> 
 export const setGuestEnabled = async (id: string, enabled: boolean): Promise<boolean> => {
   try {
     const response = await runtimeFetch(`/api/guests/${id}/enabled`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+};
+
+export const setGuestNotifyEnabled = async (id: string, enabled: boolean): Promise<boolean> => {
+  try {
+    const response = await runtimeFetch(`/api/guests/${encodeURIComponent(id)}/notify-enabled`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled }),

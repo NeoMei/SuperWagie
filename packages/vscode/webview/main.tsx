@@ -7,6 +7,7 @@ import { findMessagePageItem } from '@openchamber/ui/lib/opencode/messagePaging'
 import { BridgeRequestError, onCommand, onHostMessage, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
 import { vscodeStreamPerfCount, vscodeStreamPerfMeasure, vscodeStreamPerfObserve } from './api/streamPerf';
 import { extractBodyBase64, extractBodyText, extractJsonBody, hasInitBody } from './requestBodyTransport';
+import { skillRequest } from './skillRequest';
 import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
 import { opencodeClient } from '@openchamber/ui/lib/opencode/client';
 import { sanitizeHeadersForBrowser } from '@openchamber/ui/lib/runtime-fetch';
@@ -723,6 +724,20 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
 
+  if (method === 'POST' && (pathname === '/api/fs/reverted-folders/remove' || pathname === '/api/fs/reverted-folders/check-restore')) {
+    const action = pathname.endsWith('/remove') ? 'api:fs:reverted-folders:remove' : 'api:fs:reverted-folders:check-restore';
+    const body = await extractJsonBody(input, init, method);
+    try {
+      const data = await sendBridgeMessage(action, { ...body, directory: url.searchParams.get('directory') });
+      return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    } catch (error) {
+      return new Response(JSON.stringify({ error: error instanceof Error ? error.message : 'Request failed' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
   if (pathname.startsWith('/api/vscode/pick-files')) {
     const data = await sendBridgeMessage('api:files/pick');
     return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -997,12 +1012,10 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname.startsWith('/api/config/skills/')) {
-    const encodedName = pathname.slice('/api/config/skills/'.length);
-    const name = decodeURIComponent(encodedName);
-    const verb = method;
     const body = await extractJsonBody(input, init, method);
     try {
-      const data = await sendBridgeMessage('api:config/skills', { method: verb, name, body });
+      const request = skillRequest(url, method, body, getRequestDirectoryHint(url, input, init));
+      const data = await sendBridgeMessage('api:config/skills', request);
       return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1189,11 +1202,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname === '/api/opencode/health' && method === 'GET') {
-    const connectionStatus = window.__OPENCHAMBER_CONNECTION__?.status;
-    return new Response(JSON.stringify({ healthy: connectionStatus === 'connected' }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    return jsonResponse(await sendBridgeMessageWithOptions('api:opencode/health', undefined, { signal: signal ?? undefined }));
   }
 
   if (pathname === '/api/opencode/compatibility' && method === 'GET') {
@@ -1519,7 +1529,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     return response;
   }
 
-  if (targetUrl && targetUrl.hostname.includes('models.dev')) {
+  if (targetUrl?.origin === 'https://models.dev' && pathname === '/api.json' && method === 'GET') {
     try {
       const data = await sendBridgeMessage('api:models/metadata');
       return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });

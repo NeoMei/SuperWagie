@@ -2,6 +2,7 @@ import {
   GUEST_REQUEST_RESPONSE_MAX,
   GUEST_SERVICE_BYTES_MAX,
   GUEST_SERVICE_BYTES_TIMEOUT_MS,
+  OPENCHAMBER_LOCALE_HEADER,
 } from '@openchamber/sdk';
 import {
   decodeServiceTransfer,
@@ -10,12 +11,18 @@ import {
   serviceTransferRequestHeadSchema,
 } from '@openchamber/sdk/schemas';
 
+import { isString } from '../shared/guards.js';
 import { GuestServiceError, proxyGuestServiceBytes, stopEpochOf } from './service.js';
 import { readGuestUploadBody } from './upload.js';
 
 export const sendServiceRequestFailure = (res, error) => {
   const status = ['SERVICE_FAILED', 'REQUEST_FAILED', 'RESPONSE_TOO_LARGE'].includes(error.code) ? 502 : 400;
   return res.status(status).json({ error: error.code, message: error.message });
+};
+
+export const withRequesterLocale = (req, headers) => {
+  const { locale } = req.query;
+  return isString(locale) ? { ...headers, [OPENCHAMBER_LOCALE_HEADER]: locale } : headers;
 };
 
 export const registerGuestServiceTransferRoute = (app, {
@@ -63,7 +70,7 @@ export const registerGuestServiceTransferRoute = (app, {
         timeoutMs: GUEST_SERVICE_BYTES_TIMEOUT_MS,
         signal: gone.signal,
         responseMax: wantsBytes ? GUEST_SERVICE_BYTES_MAX : GUEST_REQUEST_RESPONSE_MAX,
-        headers: head.viewerId ? surfaceViewerHeaders(guest.id, head.viewerId) ?? undefined : undefined,
+        headers: withRequesterLocale(req, head.viewerId ? surfaceViewerHeaders(guest.id, head.viewerId) ?? undefined : undefined),
       });
       res.status(200).type('application/octet-stream');
       for (const part of encodeServiceTransfer({ status: result.status })) res.write(part);

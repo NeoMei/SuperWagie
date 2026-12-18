@@ -85,6 +85,33 @@ test('settings reads retain projects while the shared file is unreadable and wri
   expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ ...saved, customInstanceKey: 'recovered' });
 });
 
+test('a VS Code read migrates the old attachment preference and an unrelated save preserves it', async () => {
+  const directory = path.join(scratchConfigRoot, '.config', 'openchamber');
+  const file = path.join(directory, 'settings.json');
+  const preferences = path.join(directory, 'preferences.json');
+  fs.mkdirSync(directory, { recursive: true });
+  for (const [legacy, mode] of [[true, 'pasted-images'], [false, 'none']]) {
+    fs.writeFileSync(file, '{}');
+    fs.writeFileSync(preferences, JSON.stringify({
+      version: 1, fields: { savePastedImagesAsFiles: { value: legacy, updatedAt: 42 } },
+    }));
+    expect(readSettings().attachmentSaveMode).toBe(mode);
+    await persistSettings({ fontSize: 123 });
+    expect(readSettings().attachmentSaveMode).toBe(mode);
+    const saved = JSON.parse(fs.readFileSync(preferences, 'utf8'));
+    expect(saved.fields.attachmentSaveMode).toEqual({ value: mode, updatedAt: 42 });
+    expect(saved.fields.savePastedImagesAsFiles).toEqual({ value: legacy, updatedAt: 42 });
+    const instance = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(instance).not.toHaveProperty('attachmentSaveMode');
+    expect(instance.savePastedImagesAsFiles).toBe(legacy);
+    await persistSettings({ attachmentSaveMode: 'all' });
+    expect(readSettings().attachmentSaveMode).toBe('all');
+    const rollback = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(rollback.savePastedImagesAsFiles).toBe(true);
+    expect(rollback).not.toHaveProperty('saveAllAttachmentsAsFiles');
+  }
+});
+
 describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
   test('reads the v2 `path` field, keeps the v1 `location` fallback, and drops unlocated items', async () => {
     const projectRoot = path.join(os.tmpdir(), `oc-vscode-skills-${Date.now()}`);

@@ -148,7 +148,7 @@ test('a status frame keeps subscriptions and storage alive while project changes
     const frame = container.querySelector<HTMLIFrameElement>('iframe');
     if (!frame) throw new Error('Status frame did not mount');
     expect(container.textContent).toContain('Recent commits');
-    expect(frame.src.includes('/api/guest-files/grant-test/status/index.html')).toBe(true);
+    expect(frame.srcdoc.includes('/api/guest-files/grant-test/status/index.html')).toBe(true);
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     const box = frame.parentElement;
     if (!box) throw new Error('Frame box missing');
@@ -205,7 +205,7 @@ test('a status frame keeps subscriptions and storage alive while project changes
     const childMessages = iframeMessages.get(child);
     if (!childMessages) throw new Error('Popover message collector is missing');
     expect(childSource).not.toBe(source);
-    expect(child.src.includes('/api/guest-files/grant-test/status/index.html')).toBe(true);
+    expect(child.srcdoc.includes('/api/guest-files/grant-test/status/index.html')).toBe(true);
     expect(child.getAttribute('sandbox')).toBe('allow-scripts');
 
     // Pointer previews do not steal the owner's focus when their child loads.
@@ -400,6 +400,9 @@ test('a status frame keeps subscriptions and storage alive while project changes
       spyOn(owner, 'getBoundingClientRect').mockReturnValue(new dom.DOMRect(20, 30, 300, 140));
       await act(async () => {
         owner.focus();
+        window.dispatchEvent(new MessageEvent('message', { source: owner.contentWindow, data: {
+          channel: 'openchamber.sdk', v: 1, type: 'hello',
+        } }));
         window.dispatchEvent(new MessageEvent('message', { source: owner.contentWindow, data: {
           channel: 'openchamber.sdk', v: 1, type: 'popover-open', id: 'open-revocable',
           payload: { id: 'revocable', anchor: { x: 1, y: 1, width: 20, height: 20 }, width: 240, height: 120, data: null },

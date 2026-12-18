@@ -65,6 +65,8 @@ import { listSnippets, getSnippet, createSnippet, updateSnippet, deleteSnippet, 
 import {
   listPluginEntries,
   getPluginEntry,
+  readGlobalPluginEntries,
+  addGlobalPluginEntry,
   createPluginEntry,
   updatePluginEntry,
   deletePluginEntry,
@@ -234,7 +236,11 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       createFsSearchRuntime,
       openchamberDataDir,
       onGuestDeactivated,
+      getOpenCodePluginDelivery = () => 'file',
+      getOpenCodePluginSecretSupport,
+      refreshManagedConfig,
       surfaceViewerHeaders,
+      openCodeSharesFilesystem,
       openchamberUserConfigRoot,
       managedChatsRoot,
       normalizeDirectoryPath,
@@ -288,7 +294,9 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       openchamberVersion,
       // Absent in builds without workflows; their routes are then not served.
       workflowRuntime = null,
+      guestWorkflowScope = null,
       computerUseRuntime = null,
+      guestNotifier = null,
     } = routeDependencies;
 
     registerSettingsUtilityRoutes(app, {
@@ -764,6 +772,16 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       refreshOpenCodeAfterConfigChange,
       opencodeConfigDir: OPENCODE_CONFIG_DIR,
     });
+    const broadcastGuestEvent = (event) => {
+      const clients = getOpenChamberEventClients();
+      for (const client of clients) {
+        try {
+          writeSseEvent(client, event);
+        } catch {
+          clients.delete(client);
+        }
+      }
+    };
     registerGuestRoutes(app, {
       openchamberDataDir, openchamberVersion, resolveGitBinaryForSpawn, resolveOptionalProjectDirectory, getSmallModelService,
       // One failing listener never skips the other: a browser role that
@@ -771,16 +789,31 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       onGuestDeactivated: settleGuestDeactivationListeners([
         { name: 'hand back an extension role', listener: onGuestDeactivated },
         { name: 'withdraw an extension Git host', listener: (event) => extensionSourceControlProviders.deactivated(event) },
+        ...(refreshManagedConfig ? [{ name: 'refresh managed OpenCode plugin config', listener: () => refreshManagedConfig() }] : []),
         ...(computerUseRuntime ? [{ name: 'stop a computer-use runtime', listener: (event) => computerUseRuntime.handleGuestDeactivated(event) }] : []),
       ]),
       onGuestActivated: async (event) => {
         await Promise.allSettled([
           extensionSourceControlProviders.reconcile(),
+          ...(refreshManagedConfig ? [refreshManagedConfig()] : []),
           ...(computerUseRuntime ? [computerUseRuntime.handleGuestActivated(event)] : []),
         ]);
       },
+      onGuestsChanged: () => broadcastGuestEvent({ type: 'openchamber:guests-changed', properties: {} }),
+      onPluginOptionsChanged: (guestId) => broadcastGuestEvent({ type: 'openchamber:guest-plugin-options-changed', properties: { guestId } }),
       surfaceViewerHeaders, trackers,
+      opencodePlugins: {
+        delivery: getOpenCodePluginDelivery,
+        supportsSecrets: getOpenCodePluginSecretSupport,
+        readGlobalEntries: readGlobalPluginEntries,
+        addGlobalEntry: addGlobalPluginEntry,
+        refreshManagedConfig,
+      },
       scheduledTaskService, creationProjectService, weatherService, projectContextRuntime, agentWikiMcpBridge, computerUseRuntime,
+      workflowReads: workflowRuntime && guestWorkflowScope
+        ? { ...guestWorkflowScope, list: workflowRuntime.list, resolveSessionDirectory: openChamberControlService.resolveSessionDirectory }
+        : null,
+      guestNotifier,
     });
     // The providers extensions served before the restart, before any request reads the list.
     await extensionSourceControlProviders.reconcile().catch((error) => {
@@ -900,6 +933,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       buildAugmentedPath,
       resolveGitBinaryForSpawn,
       resolveRipgrepBinary,
+      openCodeSharesFilesystem,
       openchamberUserConfigRoot,
       cloneRepository: networkOperations.cloneRepository,
       managedChatsRoot,

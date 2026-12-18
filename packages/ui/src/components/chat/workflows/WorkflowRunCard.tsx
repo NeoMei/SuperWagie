@@ -59,7 +59,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
         {panelAvailable ? (
           <button
             type="button"
-            onClick={() => openWorkflowRunInPanel(run.directory, run.parentSessionId, run.id)}
+            onClick={() => void openWorkflowRunInPanel(run.directory, run.parentSessionId, run.id)}
             title={t('chat.workStatus.workflow.openRun', { name: run.name })}
             className="min-w-0 truncate text-start typography-ui-label text-foreground/80 hover:text-foreground"
             dir="auto"

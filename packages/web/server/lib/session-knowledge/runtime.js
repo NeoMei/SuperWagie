@@ -14,6 +14,8 @@
  * carry the same context as the ones a tab sends to.
  */
 import { isRecord } from '../shared/guards.js';
+import { LEAD_GUIDANCE, leadBriefEntry } from '../session-lead/guidance.js';
+import { readLead } from '../session-lead/metadata.js';
 
 const PINS_METADATA_KEY = 'project_context_pins';
 
@@ -27,6 +29,8 @@ export const KNOWLEDGE_ENTRY_KEYS = {
   pinned: 'openchamber.pinned',
   memory: 'openchamber.memory',
   guidance: 'openchamber.guidance',
+  lead: 'openchamber.lead',
+  leadBrief: 'openchamber.lead-brief',
 };
 
 /** Budget for each entry; anything past it is cut, loudly. */
@@ -131,7 +135,7 @@ export const DIRECT_TOOLS_GUIDANCE = "The openchamber tools (openchamber, opench
  * where a page helps most. The limits matter as much as the cases: a page for
  * two numbers is worse than a sentence.
  */
-export const RENDER_PAGE_GUIDANCE = "The openchamber_render tool draws a chart, table, diagram or interface mockup inline in the chat."
+const SHOW_PAGE_GUIDANCE = "The openchamber_render tool draws a chart, table, diagram or interface mockup inline in the chat."
   + " Use it when the answer is mostly data or structure the user would otherwise picture:"
   + " numbers across several items (sizes, counts, timings, costs, test results), shares of a whole,"
   + " a trend, options compared on several criteria, a timeline, how components connect;"
@@ -139,8 +143,14 @@ export const RENDER_PAGE_GUIDANCE = "The openchamber_render tool draws a chart, 
   + " Skip it for a few numbers, a short list, code, or when the user asked for plain text."
   + " At most one page per answer."
   + " A mockup of the user's own project takes its look from that project's code (theme tokens, CSS variables, styles), not from SuperWagie's theme."
-  + " Draw a page that only shows right before your final reply, and keep the reply to what the page does not show."
+  + " Draw a page that only shows right before your final reply, and keep the reply to what the page does not show.";
+
+export const RENDER_PAGE_GUIDANCE = SHOW_PAGE_GUIDANCE
   + " For a choice a page shows better than text, such as layouts or designs, ask on a page with awaitAnswer and continue from the answer.";
+
+export const LEAD_ASKING_GUIDANCE = 'Asking the user: a decision goes on a lead.digest question card, never in a block of your reply or the question tool.'
+  + ' When the answer needs what a card cannot hold, such as a visual comparison or typed fields, use openchamber_render with answerLater:'
+  + ' the call returns at once, so reports keep reaching you while the page is open.';
 
 /**
  * Titles only for memory, never bodies: an index carrying full text grows
@@ -237,12 +247,13 @@ export const WORKFLOW_GUIDANCE = 'The openchamber_workflow tool runs a script th
   + ' or needs results cross-checked at that scale, say so and offer a workflow; never start one unasked.'
   + ' A single feature, a few steps or a short loop over files you can do yourself never gets one.';
 
-const buildGuidance = ({ linking, rendering, workflows, directTools }) => [
+const buildGuidance = ({ linking, rendering, workflows, directTools, lead = false }) => [
   linking ? SESSION_LINK_GUIDANCE : '',
   linking ? WORK_NAME_GUIDANCE : '',
-  rendering ? RENDER_PAGE_GUIDANCE : '',
-  workflows ? WORKFLOW_GUIDANCE : '',
-  (linking || rendering || workflows) && directTools ? DIRECT_TOOLS_GUIDANCE : '',
+  rendering ? (lead ? LEAD_ASKING_GUIDANCE : '') : '',
+  rendering ? (lead ? SHOW_PAGE_GUIDANCE : RENDER_PAGE_GUIDANCE) : '',
+  workflows && !lead ? WORKFLOW_GUIDANCE : '',
+  (linking || rendering || (workflows && !lead)) && directTools ? DIRECT_TOOLS_GUIDANCE : '',
 ].filter(Boolean).join('\n\n');
 
 /**
@@ -250,17 +261,24 @@ const buildGuidance = ({ linking, rendering, workflows, directTools }) => [
  * away; a key left out keeps what the session holds, which is what a branch
  * that could not be read means.
  */
-export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, rendering = false, workflows = false, directTools = true, checkout = null }) => {
+export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, rendering = false, workflows = false, directTools = true, checkout = null, lead = undefined }) => {
   const entries = {
     [KNOWLEDGE_ENTRY_KEYS.product]: PRODUCT_TERMINOLOGY,
     [KNOWLEDGE_ENTRY_KEYS.pinned]: truncate(buildPinnedBlock({ notes, plans })),
     [KNOWLEDGE_ENTRY_KEYS.memory]: truncate(buildMemoryBlock(memory)),
-    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, rendering, workflows, directTools }),
+    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, rendering, workflows, directTools, lead: linking && Boolean(lead) }),
   };
   // The branch is told while the agent has the tool, whose worktree move is
   // the one thing it can do about a busy branch.
   if (!linking) entries[KNOWLEDGE_ENTRY_KEYS.checkout] = '';
   else if (checkout) entries[KNOWLEDGE_ENTRY_KEYS.checkout] = describeCheckout(checkout);
+  if (!linking || lead === null) {
+    entries[KNOWLEDGE_ENTRY_KEYS.lead] = '';
+    entries[KNOWLEDGE_ENTRY_KEYS.leadBrief] = '';
+  } else if (lead) {
+    entries[KNOWLEDGE_ENTRY_KEYS.lead] = LEAD_GUIDANCE;
+    if (lead.brief !== undefined) entries[KNOWLEDGE_ENTRY_KEYS.leadBrief] = leadBriefEntry(lead.brief);
+  }
   return entries;
 };
 
@@ -288,6 +306,7 @@ export const createSessionKnowledgeRuntime = (dependencies) => {
     // Pins live in OpenChamber's own session metadata store.
     readSessionMetadata = null,
     persistSessionMetadata = null,
+    readLeadBrief = null,
     // The session's instruction entries in OpenCode: `put(sessionId,
     // directory, key, text, signal)` and `remove(sessionId, directory, key,
     // signal)`. Both are idempotent there, so writing an unchanged value tells
@@ -460,6 +479,19 @@ export const createSessionKnowledgeRuntime = (dependencies) => {
     void next.finally(() => { if (recallWrites.get(sessionId) === next) recallWrites.delete(sessionId); }).catch(() => {});
     return next;
   };
+  const readLeadContext = async (sessionId, session) => {
+    if (!session) return undefined;
+    if (!readLead(session.metadata)) return null;
+    if (!readLeadBrief) return { brief: undefined };
+    return { brief: await readLeadBrief(sessionId).catch(() => undefined) };
+  };
+
+  const syncLeadBrief = async (sessionId, directory, brief) => {
+    if (!instructionEntries) return false;
+    await instructionEntries.put(sessionId, directory, KNOWLEDGE_ENTRY_KEYS.leadBrief, leadBriefEntry(brief));
+    return true;
+  };
+
   const sync = async (sessionId, directory, query = '', { signal: callerSignal } = {}) => {
     if (!instructionEntries || !sessionId || callerSignal?.aborted) return false;
     const controller = new AbortController();
@@ -476,7 +508,11 @@ export const createSessionKnowledgeRuntime = (dependencies) => {
       try {
         const session = await readStoredSession(sessionId).catch(() => null);
         if (signal.aborted) return false;
-        const entries = buildKnowledgeEntries(await collect(directory, readPins(session)));
+        const [collected, lead] = await Promise.all([
+          collect(directory, readPins(session)),
+          readLeadContext(sessionId, session),
+        ]);
+        const entries = buildKnowledgeEntries({ ...collected, lead });
         if (signal.aborted) return false;
         let recalled = '';
         if (recallConversationMemory && query.trim()) {
@@ -527,6 +563,7 @@ export const createSessionKnowledgeRuntime = (dependencies) => {
     collectSummary,
     collectSummaryForSession,
     sync,
+    syncLeadBrief,
     readPins,
     setPin,
   };

@@ -13,6 +13,7 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { useUIStore } from '@/stores/useUIStore';
 import { useI18n } from '@/lib/i18n';
 import { useMarkdownPresentation } from './MarkdownPresentationContext';
+import { useTableCellContent } from './TableCellContent';
 import { cn } from '@/lib/utils';
 
 type TableFormat = 'csv' | 'tsv' | 'md';
@@ -29,7 +30,8 @@ export function MarkdownTableCell({ node, style, ...props }: React.ComponentProp
   const cellStyle: React.CSSProperties & { '--oc-table-code-wrap': string } = {
     ...style, '--oc-table-code-wrap': capped ? 'normal' : 'nowrap',
   };
-  return <Cell {...props} node={node} style={cellStyle} />;
+  const content = useTableCellContent(node, props.children);
+  return <Cell {...props} node={node} style={cellStyle}>{content}</Cell>;
 }
 
 // Keep short columns at their natural width and share only the remaining space.

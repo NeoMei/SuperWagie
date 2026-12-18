@@ -18,6 +18,7 @@ type BuiltInContextSurfaceId =
   | 'library'
   | 'product-help'
   | 'workflows'
+  | 'lead'
   | 'chat';
 
 export type ContextSurfaceId = BuiltInContextSurfaceId | `plugin:${string}`;
@@ -169,6 +170,15 @@ export const CONTEXT_SURFACES: readonly ContextSurfaceDescriptor[] = [
     availability: 'always',
   },
   {
+    id: 'lead',
+    descriptionKey: 'contextRail.surface.lead.description',
+    width: 'regular',
+    mode: 'lead',
+    icon: 'lead',
+    labelKey: 'overview.title',
+    availability: 'always',
+  },
+  {
     id: 'chat',
     descriptionKey: 'contextRail.surface.chat.description',
     width: 'regular',
@@ -244,6 +254,8 @@ type VisibleRailSurfacesOptions = {
   sourceControlConnected: boolean;
   /** Workflows rail visibility follows active workflow state. */
   workflowsShown: boolean;
+  /** Lead Overview rail icon shows only while viewing a lead session. */
+  leadShown?: boolean;
   /** Knowledge Library rail stays hidden until an embedding/account key is connected. */
   libraryShown?: boolean;
   /** Installed guest panels. Empty on VS Code and when the catalog has not
@@ -287,6 +299,9 @@ export const getVisibleContextRailSurfaces = (options: VisibleRailSurfacesOption
       return false;
     }
     if (surface.id === 'workflows' && (options.isVSCode || !options.workflowsShown)) {
+      return false;
+    }
+    if (surface.id === 'lead' && (options.isVSCode || !options.leadShown)) {
       return false;
     }
     if (surface.id === 'library' && (options.isVSCode

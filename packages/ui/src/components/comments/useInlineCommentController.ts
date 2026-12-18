@@ -1,8 +1,10 @@
 import React from 'react';
 import { toast } from '@/components/ui';
 import {
+  diffDraftFileKey,
   EMPTY_INLINE_COMMENT_DRAFTS,
   getInlineCommentDraftKey,
+  isUnresolvedDiffDraft,
   useInlineCommentDraftStore,
   type InlineCommentDraft,
   type InlineCommentSource,
@@ -25,6 +27,8 @@ type StoreRange = {
   endLine: number;
   side?: 'original' | 'modified';
 };
+
+export const WalkthroughCommentFileContext = React.createContext<string | null | undefined>(undefined);
 
 interface UseInlineCommentControllerOptions<TRange extends LineRangeBase> {
   source: InlineCommentSource;
@@ -95,6 +99,13 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
     if (!sessionKey || !draftDirectory) return null;
     return { directory: draftDirectory, sessionKey };
   }, [draftDirectory, sessionKey]);
+  const walkthroughFileKey = React.useContext(WalkthroughCommentFileContext);
+  const diffDirectory = origin?.directory ?? target?.directory;
+  const diffFileKey = source === 'diff'
+    ? walkthroughFileKey === undefined && fileLabel && diffDirectory
+      ? diffDraftFileKey(diffDirectory, fileLabel)
+      : walkthroughFileKey ?? undefined
+    : undefined;
   const targetKey = target
     ? getInlineCommentDraftKey(getRuntimeKey(), target.directory, target.sessionKey)
     : null;
@@ -108,11 +119,15 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
   const drafts = React.useMemo(() => {
     if (!target || !fileLabel) return [];
     return sessionDrafts.filter((draft) => (
-      draft.source === source && draft.fileLabel === fileLabel && diffCommentOriginKey(draft.origin) === originKey
+      draft.source === source && (
+        draft.diffFileKey !== undefined
+          ? draft.diffFileKey === diffFileKey
+          : draft.fileLabel === fileLabel && !isUnresolvedDiffDraft(draft)
+      ) && diffCommentOriginKey(draft.origin) === originKey
       && (draft.staged === undefined || draft.staged === Boolean(staged))
       && (draft.repositoryPath === undefined || draft.repositoryPath === repositoryPath)
     ));
-  }, [fileLabel, originKey, repositoryPath, sessionDrafts, source, staged, target]);
+  }, [diffFileKey, fileLabel, originKey, repositoryPath, sessionDrafts, source, staged, target]);
 
   const reset = React.useCallback(() => {
     setSelection(null);
@@ -149,6 +164,12 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
       return;
     }
 
+    if (editingDraftId && (!drafts.some((draft) => draft.id === editingDraftId)
+      || !useInlineCommentDraftStore.getState().getDrafts(target).some((draft) => draft.id === editingDraftId))) {
+      reset();
+      return;
+    }
+
     const normalizedRange = normalizeLineRange(targetRange);
     const normalizedStoreRange = normalizeStoreRange(toStoreRange(normalizedRange));
     const code = getCodeForRange(normalizedRange);
@@ -157,6 +178,7 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
     if (editingDraftId) {
       updateDraft(target, editingDraftId, {
         fileLabel,
+        diffFileKey,
         startLine: normalizedStoreRange.startLine,
         endLine: normalizedStoreRange.endLine,
         side: normalizedStoreRange.side,
@@ -171,6 +193,7 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
       addDraft(target, {
         source,
         fileLabel,
+        diffFileKey,
         startLine: normalizedStoreRange.startLine,
         endLine: normalizedStoreRange.endLine,
         side: normalizedStoreRange.side,
@@ -187,7 +210,7 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
     if (isNewComment) {
       requestAnimationFrame(focusChatInput);
     }
-  }, [addDraft, editingDraftId, fileLabel, getCodeForRange, language, origin, repositoryPath, reset, selection, source, staged, t, target, toStoreRange, updateDraft]);
+  }, [addDraft, diffFileKey, drafts, editingDraftId, fileLabel, getCodeForRange, language, origin, repositoryPath, reset, selection, source, staged, t, target, toStoreRange, updateDraft]);
 
   return {
     sessionKey,

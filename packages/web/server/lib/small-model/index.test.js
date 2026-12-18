@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { GUEST_GENERATE_PROMPT_MAX, GUEST_GENERATE_SYSTEM_MAX, GUEST_GENERATE_TIMEOUT_MS } from '@openchamber/sdk';
+import { isString } from '../shared/guards.js';
 
 // The settings override is read straight from disk, so without this the suite
 // would resolve whatever small model the developer running it has configured.
@@ -19,6 +20,8 @@ const { configureOpenCodeRuntimeProviders, resetOpenCodeRuntimeProviders } = awa
 // shapes the running server sees — no module substitution involved.
 const state = {
   models: [],
+  modelsByDirectory: null,
+  plugins: [{ id: 'core' }],
   providers: [],
   defaultModel: null,
   // The model OpenCode's `title` agent carries from config, or null for none.
@@ -69,7 +72,13 @@ beforeAll(async () => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(payload));
     };
-    if (url.pathname === '/api/model') return send({ location: LOCATION, data: state.models });
+    if (url.pathname === '/api/plugin') return send({ location: LOCATION, data: state.plugins });
+    if (url.pathname === '/api/model') {
+      const rawDir = req.headers['x-opencode-directory'];
+      const dir = isString(rawDir) ? decodeURIComponent(rawDir) : '';
+      const models = state.modelsByDirectory?.[dir] ?? state.models;
+      return send({ location: LOCATION, data: models });
+    }
     if (url.pathname === '/api/model/default') return send({ location: LOCATION, data: state.defaultModel });
     if (url.pathname === '/api/provider') return send({ location: LOCATION, data: state.providers });
     if (url.pathname === '/api/agent/title') {
@@ -110,6 +119,8 @@ afterAll(() => {
 
 beforeEach(() => {
   state.models = [MODEL()];
+  state.modelsByDirectory = null;
+  state.plugins = [{ id: 'core' }];
   state.providers = [{ id: 'anthropic', name: 'Anthropic', activation: 'auto', package: 'x' }];
   state.defaultModel = MODEL();
   state.titleModel = null;
@@ -177,6 +188,66 @@ describe('generateSmallModelText', () => {
     expect(state.requests.filter((entry) => entry.path === '/api/experimental/generate/text')).toHaveLength(4);
   });
 
+  it('fails fast with guidance when a custom provider exists only in the project catalog', async () => {
+    const globalDir = process.env.XDG_CONFIG_HOME
+      ? path.join(process.env.XDG_CONFIG_HOME, 'opencode')
+      : path.join(os.homedir(), '.config', 'opencode');
+    const customModel = MODEL({ id: 'claude-sonnet-5-5', modelID: 'claude-sonnet-5-5', providerID: 'bonzai' });
+    state.modelsByDirectory = {
+      '/proj': [MODEL(), customModel],
+      [globalDir]: [MODEL()],
+    };
+    const missing = {
+      _tag: 'ModelNotFoundError',
+      providerID: 'bonzai',
+      modelID: 'claude-sonnet-5-5',
+      message: 'Model not found: bonzai/claude-sonnet-5-5',
+    };
+    state.generateErrors = [missing, missing];
+    await expect(generateSmallModelText({ prompt: 'walkthrough', directory: '/proj', model: 'bonzai/claude-sonnet-5-5' }))
+      .rejects.toMatchObject({
+        statusCode: 503,
+        code: 'small-model-unavailable',
+        message: expect.stringContaining('only configured in this project'),
+      });
+    expect(state.requests.filter((entry) => entry.path === '/api/experimental/generate/text')).toHaveLength(2);
+  });
+
+  it('recovers on retry when a project-only model reloads transiently', async () => {
+    const globalDir = process.env.XDG_CONFIG_HOME
+      ? path.join(process.env.XDG_CONFIG_HOME, 'opencode')
+      : path.join(os.homedir(), '.config', 'opencode');
+    const customModel = MODEL({ id: 'claude-sonnet-5-5', modelID: 'claude-sonnet-5-5', providerID: 'bonzai' });
+    state.modelsByDirectory = {
+      '/proj': [MODEL(), customModel],
+      [globalDir]: [MODEL()],
+    };
+    state.generateErrors = [{
+      _tag: 'ModelNotFoundError',
+      providerID: 'bonzai',
+      modelID: 'claude-sonnet-5-5',
+      message: 'Model not found: bonzai/claude-sonnet-5-5',
+    }];
+    const result = await generateSmallModelText({ prompt: 'walkthrough', directory: '/proj', model: 'bonzai/claude-sonnet-5-5' });
+    expect(result.text).toBe('generated');
+    expect(state.requests.filter((entry) => entry.path === '/api/experimental/generate/text')).toHaveLength(2);
+  });
+
+  it('still retries a cold global catalog when the model is present in the global catalog', async () => {
+    const globalDir = process.env.XDG_CONFIG_HOME
+      ? path.join(process.env.XDG_CONFIG_HOME, 'opencode')
+      : path.join(os.homedir(), '.config', 'opencode');
+    const zaiModel = MODEL({ id: 'glm-5.3-flash', modelID: 'glm-5.3-flash', providerID: 'zai-coding-plan' });
+    state.modelsByDirectory = {
+      '/proj': [MODEL(), zaiModel],
+      [globalDir]: [MODEL(), zaiModel],
+    };
+    state.generateErrors = [unavailable];
+    const result = await generateSmallModelText({ ...options, directory: '/proj' });
+    expect(result.text).toBe('generated');
+    expect(state.requests.filter((entry) => entry.path === '/api/experimental/generate/text')).toHaveLength(2);
+  });
+
   it('does not retry other invalid requests', async () => {
     state.generateErrors = [{ _tag: 'InvalidRequestError', message: 'Invalid prompt' }];
     await expect(generateSmallModelText(options)).rejects.toMatchObject({ message: 'Invalid prompt' });
@@ -220,6 +291,14 @@ describe('generateSmallModelText', () => {
         code: 'generation-timeout',
         message: expect.stringContaining('anthropic/claude-haiku-4-5 did not finish within the 1s budget for this prompt size'),
       });
+  });
+
+  it('completes a request with a custom budget through the OpenCode client', async () => {
+    state.generateDelayMs = 20;
+    const signal = AbortSignal.timeout(360_000);
+    await expect(generateSmallModelText({ prompt: 'hi', directory: '/proj', timeoutMs: 360_000, signal }))
+      .resolves.toMatchObject({ text: 'generated' });
+    expect(state.requests.filter((entry) => entry.path === '/api/experimental/generate/text')).toHaveLength(1);
   });
 
   it('sends the prompt to /api/experimental/generate/text on the resolved model', async () => {

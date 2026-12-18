@@ -1,204 +1,396 @@
 import React from 'react';
-import { Icon } from '@/components/icon/Icon';
+
+import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { useI18n } from '@/lib/i18n';
-import type { Message, Session } from '@/lib/opencode/model';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
-import { leadDigest, leadParentId, leadReplyReceipts, type LeadDigest } from '@/lib/sessionLead';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { MobileWorkspaceContext, openMobileWorkspace } from '@/lib/mobileWorkspaceTabs';
+import { useLeaveWorkStatus } from '../work-status/leaveWorkStatus';
+import { shownContextModes } from '@/lib/workspace/zones';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
+import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
+import { PanelViewHeader } from '@/components/layout/PanelViewHeader';
+import { LeadSettings } from './LeadResults';
+import { useOverview } from './useOverview';
+import { LeadScope } from './LeadScope';
+import { useLeadView } from '@/hooks/useLeadView';
+import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
+import { useI18n } from '@/lib/i18n';
+import { answeredQuestionKey, getLeadDigest, type LeadQuestion, type LeadReply } from '@/lib/sessionLead';
+import { cn } from '@/lib/utils';
+import type { Session } from '@/lib/opencode/model';
+import { dismissLeadSuggestions, sendLeadReply } from '@/sync/session-lead';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { readLeadBrief, sendLeadReply, useLeadStrings } from '@/sync/session-lead';
-import { useSessionMessagesSelector } from '@/sync/sync-context';
+import { useSessionSelector } from '@/sync/sync-context';
+import { isDecided, sendsOnLastChoice, type DigestDraft, type QuestionDraft } from './leadDigestDraft';
+import { saveDraft, useLeadDraft, useLeadVisible, useVisibleDigest } from '@/hooks/useLeadOverview';
+import { AnsweredQuestionCard, LeadQuestionCard } from './LeadQuestionCard';
+import { useLeadReplies } from './leadReplies';
+import { LeadTrackRow } from './LeadTrackRow';
+import { useLeadChildren, type LeadChild } from './leadTracks';
 
-const sameReceipts = (left: ReadonlySet<string>, right: ReadonlySet<string>) => (
-  left.size === right.size && [...left].every((key) => right.has(key))
+type Translate = ReturnType<typeof useI18n>['t'];
+
+const MINUTE_MS = 60_000;
+
+const relativeTime = (t: Translate, at: number, now: number): string => {
+  const minutes = Math.floor(Math.max(0, now - at) / MINUTE_MS);
+  if (minutes < 1) return t('common.relative.justNow');
+  if (minutes < 60) return t('common.relative.minutesAgoShort', { count: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t('common.relative.hoursAgoShort', { count: hours });
+  return t('common.relative.daysAgoShort', { count: Math.floor(hours / 24) });
+};
+
+const SectionTitle: React.FC<{ waiting?: boolean; children: React.ReactNode }> = ({ waiting = false, children }) => (
+  <h3 className={cn('typography-micro font-medium', waiting ? 'text-status-warning' : 'text-muted-foreground')}>{children}</h3>
 );
 
-type BriefState = { type: 'loading' } | { type: 'error' } | { type: 'loaded'; text: string | null };
+const ItemText: React.FC<{ text: string }> = ({ text }) => (
+  <SimpleMarkdownRenderer content={text} className="typography-meta text-foreground [&_p]:my-0" enableFileReferences={false} />
+);
 
-function LeadBrief({ session, revision }: { session: Session; revision?: number }) {
-  const labels = useLeadStrings();
+type Draft = Pick<DigestDraft, 'answers' | 'suggestions'>;
+type SentCard = { item: LeadQuestion; draft: QuestionDraft };
+
+const withEntry = <V,>(map: ReadonlyMap<string, V>, key: string, value: V | undefined): Map<string, V> => {
+  const next = new Map(map);
+  if (value === undefined) next.delete(key);
+  else next.set(key, value);
+  return next;
+};
+
+const merged = <V,>(left: ReadonlyMap<string, V>, right: ReadonlyMap<string, V>) => (right.size === 0 ? left : new Map([...left, ...right]));
+
+const SuggestionItem: React.FC<{
+  item: string;
+  sent: boolean | undefined;
+  draft: boolean | undefined;
+  disabled: boolean;
+  onDecide: (accepted: boolean) => void;
+}> = ({ item, sent, draft, disabled, onDecide }) => {
   const { t } = useI18n();
-  const [open, setOpen] = React.useState(false);
-  const [brief, setBrief] = React.useState<BriefState | null>(null);
-  const { id, directory } = session;
-  React.useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    const current = captureRuntimeInstance();
-    setBrief({ type: 'loading' });
-    void readLeadBrief(id, directory, controller.signal).then(
-      (text) => { if (current() && !controller.signal.aborted) setBrief({ type: 'loaded', text }); },
-      () => { if (current() && !controller.signal.aborted) setBrief({ type: 'error' }); },
-    );
-    return () => controller.abort();
-  }, [open, id, directory, revision]);
+  return (
+    <li className="flex flex-wrap items-start gap-2" data-lead-suggestion="">
+      <div className="min-w-0 flex-[1_1_10rem] py-0.5"><ItemText text={item} /></div>
+      {sent !== undefined ? (
+        <span className="shrink-0 py-0.5 typography-micro text-muted-foreground">{t(sent ? 'chat.leadDigest.accepted' : 'chat.leadDigest.declined')}</span>
+      ) : (
+        <div className="flex shrink-0 items-center gap-1">
+          <Button size="xs" variant={draft === true ? 'default' : 'chip'} aria-pressed={draft === true} disabled={disabled} onClick={() => onDecide(true)}>
+            {t('chat.leadDigest.accept')}
+          </Button>
+          <Button size="xs" variant={draft === false ? 'default' : 'chip'} aria-pressed={draft === false} disabled={disabled} onClick={() => onDecide(false)}>
+            {t('chat.leadDigest.decline')}
+          </Button>
+        </div>
+      )}
+    </li>
+  );
+};
 
+const selectMetadata = (session: Session | undefined) => session?.metadata;
+
+const digestByMetadata = new WeakMap<NonNullable<Session['metadata']>, ReturnType<typeof getLeadDigest>>();
+function digestFor(metadata: Session['metadata']) {
+  if (!metadata) return null;
+  if (!digestByMetadata.has(metadata)) digestByMetadata.set(metadata, getLeadDigest({ metadata }));
+  return digestByMetadata.get(metadata) ?? null;
+}
+
+function useDigest(sessionId: string, directory: string, owner: string, active = true) {
+  const metadata = useSessionSelector(active ? sessionId : null, directory, selectMetadata);
+  const listed = useGlobalSessionsStore((state) => (!active || metadata ? undefined : state.entityById.get(sessionId)?.metadata));
+  const digest = active ? digestFor(metadata ?? listed) : null;
+  const replies = useLeadReplies(active ? sessionId : '', directory, digest?.updatedAt ?? Number.POSITIVE_INFINITY);
+  const { current, sending, isSending } = useLeadDraft(owner, active && (metadata || listed) ? digest : undefined);
+  const openQuestions = digest?.questions.filter((item) => (
+    !current.sentAnswers.has(answeredQuestionKey(item)) && !replies.answered.has(answeredQuestionKey(item)) && !replies.answered.has(item.id) && !replies.answered.has(item.title)
+  )) ?? [];
+  return useVisibleDigest(active, { digest, current, sending, isSending, replies, openQuestions });
+}
+
+type LeadProps = { sessionId: string; directory: string; owner: string };
+
+export function LeadContextPanel({ directory }: { directory: string | null }) {
+  const sessionId = useSessionUIStore((state) => state.currentSessionId);
+  const { key } = useLeadView(sessionId, directory ?? undefined);
+  if (!key || !sessionId || !directory) return null;
+  return <div className="flex h-full min-h-0 flex-col"><LeadPanel key={key} owner={key} sessionId={sessionId} directory={directory} /></div>;
+}
+
+const LEAD_TABS = [
+  { id: 'overview', icon: 'lead', labelKey: 'overview.title' },
+] as const;
+const DRAWER_TABS = [
+  { id: 'overview', icon: 'stack', labelKey: 'chat.questionCard.summaryTab' },
+] as const;
+
+const selectTitle = (session: Session | undefined) => session?.title;
+
+function LeadPanel({ onNavigate, ...props }: LeadProps & { onNavigate?: () => void }) {
+  const { t } = useI18n();
+  const leaveWorkspace = useLeaveWorkStatus();
+  const title = useSessionSelector(props.sessionId, props.directory, selectTitle);
+  const state = useDigest(props.sessionId, props.directory, props.owner, useLeadVisible());
+  const overview = useOverview({
+    ...props,
+    agents: false,
+    digestAt: state.digest?.updatedAt,
+    sent: state.current.sentAnswers.size + state.current.sentSuggestions.size,
+  });
+  const tabs = (
+    <PanelViewHeader tabs={leaveWorkspace ? DRAWER_TABS : LEAD_TABS} selected="overview" label={t('sessions.sidebar.session.leadMark')}
+      leading={!leaveWorkspace && title ? <span dir="auto" title={title} className="workflows-header__run-name hidden min-w-24 max-w-[40%] truncate typography-meta font-medium @min-[34rem]:block">{title}</span> : null}
+      onSelect={() => undefined}>
+      <LeadSettings overview={overview} />
+    </PanelViewHeader>
+  );
   return (
     <>
-      <Button variant="ghost" size="xs" aria-pressed={open} onClick={() => setOpen((value) => !value)}>{labels.brief}</Button>
-      {open ? (
-        <div className="oc-tile-inset max-h-52 basis-full overflow-auto whitespace-pre-wrap break-words p-2 typography-meta" dir="auto">
-          {brief?.type === 'loaded' ? brief.text || labels.emptyBrief
-            : brief?.type === 'error' ? labels.briefFailed : t('common.loading')}
-        </div>
-      ) : null}
+      {onNavigate ? <div className="flex min-w-0 shrink-0 ps-2 pe-12 py-2">{tabs}</div> : <ContextPanelHeaderToolbar>{tabs}</ContextPanelHeaderToolbar>}
+      <Overview {...props} summaryTab={!!leaveWorkspace} state={state} overview={overview} onNavigate={onNavigate ?? leaveWorkspace ?? undefined} />
     </>
   );
 }
 
-function DigestFeedback({ session, digest, canReply }: { session: Session; digest: LeadDigest; canReply: boolean }) {
-  const text = useLeadStrings();
-  const formId = React.useId();
-  const sendingRef = React.useRef(false);
-  const [sending, setSending] = React.useState(false);
-  const [answers, setAnswers] = React.useState(new Map<string, string>());
-  const [decisions, setDecisions] = React.useState(new Map<string, boolean>());
-  const [sent, setSent] = React.useState<ReadonlySet<string>>(() => new Set());
-  const receipts = useSessionMessagesSelector(
-    session.id, session.directory,
-    React.useCallback((messages: Message[]) => leadReplyReceipts(messages, digest.updatedAt), [digest.updatedAt]),
-    sameReceipts,
-  );
-  const disabled = !canReply || sending;
-  const needsYou = digest.needsYou.filter(({ question }) => !sent.has(`question:${question}`) && !receipts.has(`question:${question}`));
-  const suggestions = digest.suggestions.filter((item) => !sent.has(`suggestion:${item}`) && !receipts.has(`suggestion:${item}`));
-  const replies = needsYou.flatMap(({ question }) => {
-    const answer = answers.get(question)?.trim();
-    return answer ? [{ question, answer }] : [];
-  });
-  const picks = suggestions.flatMap((item) => {
-    const accepted = decisions.get(item);
-    return accepted === undefined ? [] : [{ item, accepted }];
-  });
-  if (needsYou.length + suggestions.length === 0) return null;
+export function LeadDigestRow({ sessionId, directory, compact, visible = true }: { sessionId: string | null; directory: string | undefined; compact?: boolean; visible?: boolean }) {
+  const { key, activity, toggle } = useLeadView(sessionId, directory);
+  return key && sessionId && directory
+    ? <LeadEntry key={key} owner={key} sessionId={sessionId} directory={directory} compact={compact} visible={visible} activity={activity} toggle={toggle} />
+    : null;
+}
 
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (disabled || sendingRef.current) return;
-    if (!replies.length && !picks.length) return;
-    const current = captureRuntimeInstance();
-    sendingRef.current = true;
-    setSending(true);
-    try {
-      await sendLeadReply(session, digest.updatedAt, { answers: replies, suggestions: picks });
-      if (current()) setSent((previous) => new Set([
-        ...previous,
-        ...replies.map(({ question }) => `question:${question}`),
-        ...picks.map(({ item }) => `suggestion:${item}`),
-      ]));
-    } catch (error) {
-      if (current()) toast.error(text['chat.leadDigest.sendFailed'], { description: error instanceof Error ? error.message : undefined });
-    } finally {
-      sendingRef.current = false;
-      if (current()) setSending(false);
-    }
+const stripButton = 'h-full min-w-0 cursor-pointer px-1.5 text-muted-foreground hover:text-foreground aria-pressed:text-foreground focus-visible:bg-none! focus-visible:underline underline-offset-4';
+
+function LeadEntry({ compact, activity, toggle, visible, ...props }: LeadProps & { compact?: boolean; visible: boolean; activity: boolean; toggle: () => void }) {
+  const { t } = useI18n();
+  const { sessionId, directory, owner } = props;
+  const mobile = useUIStore((state) => state.isMobile);
+  const workspace = React.useContext(MobileWorkspaceContext);
+  const standalone = workspace === undefined && (compact || mobile || isVSCodeRuntime());
+  const [dialog, setDialog] = React.useState(false);
+  const { openQuestions } = useDigest(sessionId, directory, owner, visible && !dialog);
+  const dir = normalizeContextPanelDirectoryKey(directory);
+  const panelOpen = useUIStore((state) => !standalone && shownContextModes(state.contextPanelByDirectory[dir], state.contextSurfaceZones).has('lead'));
+  const open = standalone ? dialog : (workspace === undefined ? panelOpen : workspace === 'lead');
+  const openOverview = () => {
+    if (workspace !== undefined) openMobileWorkspace({ tab: 'lead' });
+    else if (standalone) setDialog(true);
+    else if (!panelOpen) useUIStore.getState().openContextSurface(dir, 'lead');
+  };
+  const waiting = openQuestions.length;
+  const needsYou = waiting === 1 ? t('chat.leadDigest.needsYouOne') : t('chat.leadDigest.needsYouMany', { count: waiting });
+  return (
+    <>
+      <div className={cn('relative z-20 flex min-w-0 shrink-0 items-center justify-between gap-1 px-2.5 typography-meta', mobile ? 'h-9' : 'h-7')}>
+        <button type="button" data-lead-digest="" aria-expanded={open} onClick={openOverview}
+          className={cn(stripButton, 'flex items-center gap-1.5')}>
+          <span className="truncate">{t('sessions.sidebar.run.menu.openOverview')}</span>
+          {waiting > 0 ? <span className="shrink-0 typography-micro text-status-warning" title={needsYou}>
+            <span aria-hidden="true">{waiting}</span><span className="sr-only">{needsYou}</span>
+          </span> : null}
+        </button>
+        <div className="flex h-full shrink-0 items-center whitespace-nowrap">
+          <button type="button" data-lead-chat="" className={stripButton} aria-pressed={!activity} onClick={activity ? toggle : undefined}>
+            {t('layout.mainTab.chat')}
+          </button>
+          <span aria-hidden="true" className="text-muted-foreground">/</span>
+          <button type="button" data-lead-activity="" className={stripButton} aria-pressed={activity} onClick={!activity ? toggle : undefined}>
+            {t('references.picker.preview.activity')}
+          </button>
+        </div>
+      </div>
+      {standalone ? <Dialog open={dialog} onOpenChange={setDialog}>
+        <DialogContent className="h-[85dvh] gap-0 overflow-hidden p-0" initialFocus={false}>
+          <DialogTitle className="sr-only">{t('overview.title')}</DialogTitle>
+          {dialog ? <LeadPanel {...props} onNavigate={() => setDialog(false)} /> : null}
+        </DialogContent>
+      </Dialog> : null}
+    </>
+  );
+}
+
+const Overview = ({ sessionId, directory, owner, onNavigate, state, overview, summaryTab }: LeadProps & {
+  summaryTab: boolean;
+  onNavigate?: () => void;
+  state: ReturnType<typeof useDigest>;
+  overview: ReturnType<typeof useOverview>;
+}) => {
+  const { t } = useI18n();
+  const { digest, current, sending, isSending, replies, openQuestions } = state;
+  const { tracks, childIds } = React.useMemo(() => {
+    const directions = new Set(overview.data?.directions?.map(({ id }) => id));
+    const tracks = digest?.tracks.filter((track) => !directions.has(track.id)) ?? [];
+    const childIds = [...new Set([...tracks, ...(digest?.questions ?? [])].flatMap((item) => (item.sessionId ? [item.sessionId] : [])))];
+    return { tracks, childIds };
+  }, [digest, overview.data?.directions]);
+  const childrenById = useLeadChildren(childIds);
+  const now = useMinuteTickerNow(true);
+  const [sentCards, setSentCards] = React.useState<readonly SentCard[]>([]);
+  const draft: Draft = current;
+  const setDraft = (next: Draft) => saveDraft(owner, { ...current, ...next }, false);
+  const sentSuggestions = merged(replies.suggestions, current.sentSuggestions);
+
+  const suggestions = digest?.suggestions ?? [];
+  const openSuggestions = suggestions.filter((item) => !sentSuggestions.has(item));
+  const news = digest?.news.filter((item) => replies.lastOwnAt === null || item.at > replies.lastOwnAt) ?? [];
+  const replyOf = (next: Draft): LeadReply => ({
+    answers: openQuestions.flatMap((item) => {
+      const { id, at, title } = item;
+      const entry = next.answers.get(answeredQuestionKey(item));
+      const note = entry?.note.trim();
+      if (!entry?.pick && !note) return [];
+      const answer: LeadReply['answers'][number] = { id, at, question: title };
+      if (entry?.pick) answer.answer = entry.pick;
+      if (note) answer.note = note;
+      return [answer];
+    }),
+    suggestions: openSuggestions.flatMap((item) => {
+      const accepted = next.suggestions.get(item);
+      return accepted === undefined ? [] : [{ item, accepted }];
+    }),
+  });
+  const reply = replyOf(draft);
+  const staged = reply.answers.length + reply.suggestions.length;
+
+  const send = (next: Draft) => {
+    const toSend = replyOf(next);
+    if (isSending() || toSend.answers.length + toSend.suggestions.length === 0) return;
+    const answeredCards = openQuestions.filter((item) => toSend.answers.some(({ id }) => id === item.id));
+    const answeredKeys = answeredCards.map(answeredQuestionKey);
+    const latest = { ...current, ...next };
+    saveDraft(owner, latest, true);
+    const runtime = getRuntimeKey();
+    void sendLeadReply(sessionId, directory, toSend).then(() => {
+      saveDraft(owner, {
+        ...latest,
+        sentAnswers: new Set([...latest.sentAnswers, ...answeredKeys]),
+        sentSuggestions: new Map([...latest.sentSuggestions, ...toSend.suggestions.map(({ item, accepted }) => [item, accepted] as const)]),
+      }, false);
+      setSentCards((previous) => [...previous, ...answeredCards.map((item) => {
+        const answer = next.answers.get(answeredQuestionKey(item));
+        return { item, draft: { note: answer?.note ?? '', pick: answer?.pick, noteOnly: answer?.pick === undefined } };
+      })]);
+      const declined = toSend.suggestions.filter((entry) => !entry.accepted).map((entry) => entry.item);
+      if (declined.length > 0 && runtime === getRuntimeKey()) {
+        void dismissLeadSuggestions(sessionId, directory, declined).catch(() => toast.error(t('chat.leadDigest.dismissFailed')));
+      }
+    }, () => {
+      saveDraft(owner, latest, false);
+      toast.error(t('chat.leadDigest.sendFailed'));
+    });
+  };
+  const decide = (next: Draft) => {
+    setDraft(next);
+    if (sendsOnLastChoice(next, openQuestions.map(answeredQuestionKey), openSuggestions)) send(next);
+  };
+  const pick = (key: string, option: string) => {
+    const previous = draft.answers.get(key);
+    decide({ ...draft, answers: withEntry(draft.answers, key, { note: previous?.note ?? '', pick: option }) });
+  };
+  const answerWithNote = (key: string) => {
+    const note = draft.answers.get(key)?.note ?? '';
+    if (note.trim()) decide({ ...draft, answers: withEntry(draft.answers, key, { note, noteOnly: true }) });
+  };
+  const reopen = (key: string) => {
+    const note = draft.answers.get(key)?.note ?? '';
+    setDraft({ ...draft, answers: withEntry(draft.answers, key, { note, noteOpen: note !== '' }) });
+  };
+  const writeNote = (key: string, change: { note?: string; noteOpen?: boolean }) => setDraft({
+    ...draft,
+    answers: withEntry(draft.answers, key, { note: '', ...draft.answers.get(key), ...change }),
+  });
+  const judge = (item: string, accepted: boolean) => decide({
+    ...draft,
+    suggestions: withEntry(draft.suggestions, item, draft.suggestions.get(item) === accepted ? undefined : accepted),
+  });
+  const openChild = (child: LeadChild) => {
+    onNavigate?.();
+    useSessionUIStore.getState().setCurrentSession(child.session.id, child.session.directory ?? null);
   };
 
-  return (
-    <form className="flex flex-col gap-2" onSubmit={(event) => void submit(event)}>
-      {needsYou.length > 0 ? (
-        <section className="flex flex-col gap-2" aria-label={text['chat.leadDigest.needsYou']}>
-          <h3 className="font-medium text-muted-foreground">{text['chat.leadDigest.needsYou']}</h3>
-          {needsYou.map((item, index) => (
-            <div className="flex flex-col gap-1" key={item.question}>
-              <label dir="auto" htmlFor={`${formId}-${index}`}>{item.question}</label>
-              {item.options.length ? (
-                <div className="flex flex-wrap gap-1">
-                  {item.options.map((option) => (
-                    <Button key={option} size="xs" variant="chip" type="button" disabled={disabled}
-                      aria-pressed={answers.get(item.question) === option}
-                      onClick={() => setAnswers((current) => new Map(current).set(item.question, option))}>
-                      {option}
-                      {item.recommended === option ? <span className="opacity-70">{text['chat.leadDigest.recommended']}</span> : null}
-                    </Button>
-                  ))}
-                </div>
-              ) : null}
-              <Input id={`${formId}-${index}`} inputSize="compact" maxLength={2_000} disabled={disabled} dir="auto"
-                placeholder={text['chat.leadDigest.ownAnswer']} value={answers.get(item.question) ?? ''}
-                onChange={(event) => { const value = event.target.value; setAnswers((current) => new Map(current).set(item.question, value)); }} />
-            </div>
-          ))}
+  const questions = (
+    <>
+      {openQuestions.length + sentCards.length > 0 ? (
+        <section className="flex flex-col gap-1.5">
+          <SectionTitle waiting={openQuestions.length > 0}>{t('chat.leadDigest.needsYou')}</SectionTitle>
+          <ul className="flex flex-col gap-2">
+            {openQuestions.map((item) => {
+              const key = answeredQuestionKey(item);
+              const answer = draft.answers.get(key);
+              if (answer && isDecided(answer)) {
+                return <AnsweredQuestionCard key={key} item={item} draft={answer} disabled={sending} onChange={() => reopen(key)} />;
+              }
+              return (
+                <LeadQuestionCard
+                  key={key}
+                  item={item}
+                  origin={item.sessionId ? childrenById.get(item.sessionId)?.session.title : undefined}
+                  age={relativeTime(t, item.at, now)}
+                  draft={answer}
+                  disabled={sending}
+                  onPick={(option) => pick(key, option)}
+                  onNote={(note) => writeNote(key, { note })}
+                  onOpenNote={() => writeNote(key, { noteOpen: true })}
+                  onAnswerWithNote={() => answerWithNote(key)}
+                />
+              );
+            })}
+            {sentCards.map(({ item, draft: answer }) => (
+              <AnsweredQuestionCard key={answeredQuestionKey(item)} item={item} draft={answer} disabled />
+            ))}
+          </ul>
         </section>
       ) : null}
       {suggestions.length > 0 ? (
         <section className="flex flex-col gap-1">
-          <h3 className="font-medium text-muted-foreground">{text['chat.leadDigest.suggestions']}</h3>
-          {suggestions.map((item) => (
-            <div key={item} className="flex flex-wrap items-center justify-between gap-1">
-              <span dir="auto">{item}</span>
-              <div className="flex gap-1" role="group" aria-label={item}>
-                {([true, false] as const).map((accepted) => (
-                  <Button key={String(accepted)} size="xs" variant="chip" type="button" disabled={disabled}
-                    aria-pressed={decisions.get(item) === accepted}
-                    onClick={() => setDecisions((current) => new Map(current).set(item, accepted))}>
-                    {text[accepted ? 'chat.leadDigest.accept' : 'chat.leadDigest.decline']}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          ))}
+          <SectionTitle>{t('chat.leadDigest.suggestions')}</SectionTitle>
+          <ul className="flex flex-col gap-1.5">
+            {suggestions.map((item) => (
+              <SuggestionItem
+                key={item}
+                item={item}
+                sent={sentSuggestions.get(item)}
+                draft={draft.suggestions.get(item)}
+                disabled={sending}
+                onDecide={(accepted) => judge(item, accepted)}
+              />
+            ))}
+          </ul>
         </section>
       ) : null}
-      <Button className="self-end" size="xs" type="submit"
-        disabled={disabled || (!picks.length && !replies.length)}>
-        {text['chat.leadDigest.send']}
+    </>
+  );
+  const sendButton = staged > 0 || sending ? (
+    <div className="flex shrink-0 justify-end border-t border-[var(--interactive-border)] px-4 py-2">
+      <Button size="sm" disabled={staged === 0 || sending} onClick={() => send(draft)}>
+        {t('chat.leadDigest.send')}
       </Button>
-    </form>
-  );
-}
-
-function AssociatedWork({ session }: { session: Session }) {
-  const text = useLeadStrings();
-  const scoped = useGlobalSessionsStore((state) => state.sessionsByDirectory.get(session.directory));
-  const associated = scoped?.filter((item) => !item.time.archived && leadParentId(item) === session.id) ?? [];
-  if (!associated.length) return null;
-  return (
-    <section className="flex flex-col items-start gap-1">
-      <h3 className="font-medium text-muted-foreground">{text.associatedWork}</h3>
-      {associated.map((item) => (
-        <Button key={item.id} size="xs" variant="ghost" onClick={() => useSessionUIStore.getState().setCurrentSession(item.id, item.directory)}>
-          <span className="truncate" dir="auto">{item.title}</span>
-        </Button>
-      ))}
-    </section>
-  );
-}
-
-export function LeadDigestRow({ session, canReply, showBrief }: { session: Session; canReply: boolean; showBrief: boolean }) {
-  const text = useLeadStrings();
-  const digest = leadDigest(session);
-  return (
-    <div className="chat-input-column my-2 shrink-0">
-      <details className="oc-tile max-h-[40vh] overflow-y-auto p-2 typography-meta">
-        <summary className="cursor-pointer font-medium">
-          <Icon name="team" className="mx-1 inline size-3.5 align-text-bottom" />
-          {text['sessions.sidebar.session.leadMark']}
-          {digest?.needsYou.length ? <span className="ms-2 text-status-warning">{text['chat.leadDigest.needsYou']}</span> : null}
-        </summary>
-        <div className="mt-2 flex flex-col gap-2">
-          {showBrief ? <div className="flex flex-wrap items-center gap-1"><LeadBrief session={session} revision={digest?.updatedAt} /></div> : null}
-          <AssociatedWork session={session} />
-          {digest ? (
-            <>
-              {([['now', 'chat.leadDigest.now'], ['news', 'chat.leadDigest.news']] as const).map(([section, title]) => (
-                digest[section].length > 0 ? (
-                  <section key={section}>
-                    <h3 className="font-medium text-muted-foreground">{text[title]}</h3>
-                    <ul className="list-disc ps-4">
-                      {digest[section].map((item, index) => <li dir="auto" key={index}>{item}</li>)}
-                    </ul>
-                  </section>
-                ) : null
-              ))}
-              <DigestFeedback key={digest.updatedAt} session={session} digest={digest} canReply={canReply} />
-            </>
-          ) : null}
-        </div>
-      </details>
     </div>
+  ) : null;
+  return (
+    <LeadScope sessionId={sessionId} directory={directory} overview={overview} onNavigate={onNavigate} count={openQuestions.length}
+      questions={questions} send={sendButton} news={news} summaryTab={summaryTab}>
+      {tracks.length > 0 ? (
+        <section className="flex flex-col gap-1">
+          <SectionTitle>{t('chat.leadDigest.now')}</SectionTitle>
+          <ul className="-mx-2 flex flex-col">
+            {tracks.map((track) => (
+              <LeadTrackRow
+                key={track.id}
+                track={track}
+                child={track.sessionId ? childrenById.get(track.sessionId) : undefined}
+                now={now}
+                onOpen={openChild}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </LeadScope>
   );
-}
+};

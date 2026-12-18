@@ -19,6 +19,7 @@ export interface WebUiServerController {
   isReady: () => boolean;
   getManagedOpenCodePreflight: () => Promise<boolean>;
   restartOpenCode: () => Promise<void>;
+  subscribeDesktopWork?: (listener: (working: boolean | null) => void) => () => void;
   stop: (options?: { exitProcess?: boolean }) => Promise<void>;
 }
 
@@ -42,6 +43,7 @@ export interface StartWebUiServerOptions {
   attachSignals?: boolean;
   exitOnShutdown?: boolean;
   uiPassword?: string | null;
+  uiPasswordFile?: string;
   desktopUpdater?: DesktopUpdater;
   nativeOfficialSelections?: boolean;
   /** Trusted HTTPS origin of the isolated product model service. */

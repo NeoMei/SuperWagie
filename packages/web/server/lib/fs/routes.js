@@ -5,7 +5,8 @@ import { resolveByteRange } from './byte-range.js';
 import { injectPreviewBridge } from './preview-bridge.js';
 import { setPreviewHeaders, setRawFileHeaders } from './file-response-headers.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
-import { createGitCheckIgnoreTimeoutMs } from './search.js';
+import { createGitCheckIgnoreTimeoutMs, listGitIgnoredNames, listUntrackedFolders } from './search.js';
+import { checkRevertRestorePaths, removeRevertedFolders, revertRestorePathsSchema, revertedFoldersBodySchema } from './reverted-folders.js';
 import { inspectXlsxCopy, saveXlsxCopy } from './xlsx-copy.js';
 import {
   CONTENT_SEARCH_DEFAULT_LIMIT,
@@ -14,6 +15,7 @@ import {
   createContentSearchRuntime,
 } from './content-search.js';
 import { isBoolean, isPlainObject, isString } from '../shared/guards.js';
+import { spawn as nodeSpawn } from 'node:child_process';
 import nodeFsPromises from 'node:fs/promises';
 import nodePath from 'node:path';
 
@@ -698,11 +700,12 @@ export const registerFsRoutes = (app, dependencies) => {
     os,
     path,
     fsPromises,
-    spawn,
+    spawn = nodeSpawn,
     platform = process.platform,
     crypto,
     normalizeDirectoryPath,
     resolveProjectDirectory,
+    openCodeSharesFilesystem = () => false,
     buildAugmentedPath,
     resolveGitBinaryForSpawn,
     // Content search needs ripgrep; without a resolver the route answers 501.
@@ -1903,6 +1906,33 @@ export const registerFsRoutes = (app, dependencies) => {
     }
   });
 
+  app.post('/api/fs/reverted-folders/check-restore', async (req, res) => {
+    const input = revertRestorePathsSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'files are required' });
+    if (!openCodeSharesFilesystem()) return res.status(501).json({ error: 'Cannot verify that OpenCode shares this filesystem' });
+    const project = await resolveProjectDirectory(req);
+    if (!project.directory) return res.status(400).json({ error: project.error || 'Directory is required' });
+
+    return res.json(await checkRevertRestorePaths(project.directory, input.data.files, { fsPromises, path }));
+  });
+
+  app.post('/api/fs/reverted-folders/remove', async (req, res) => {
+    const input = revertedFoldersBodySchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'files and turns are required' });
+    const project = await resolveProjectDirectory(req);
+    if (!project.directory) return res.status(400).json({ error: project.error || 'Directory is required' });
+
+    const removed = await removeRevertedFolders(
+      { directory: project.directory, files: input.data.files, turns: input.data.turns },
+      {
+        fsPromises,
+        path,
+        listUntrackedFolders: (directory) => listUntrackedFolders(spawn, resolveGitBinaryForSpawn(), directory, gitCheckIgnoreTimeoutMs),
+      },
+    );
+    return res.json({ removed });
+  });
+
   app.post('/api/fs/rename', async (req, res) => {
     const { oldPath, newPath } = req.body || {};
     if (!oldPath || typeof oldPath !== 'string') {
@@ -2214,45 +2244,9 @@ export const registerFsRoutes = (app, dependencies) => {
         try {
           const pathsToCheck = dirents.map((d) => d.name);
           if (pathsToCheck.length > 0) {
-            try {
-              const result = await new Promise((resolve) => {
-                const child = spawn(resolveGitBinaryForSpawn(), ['check-ignore', '--', ...pathsToCheck], {
-                  cwd: resolvedPath,
-                  windowsHide: true,
-                  // Diagnostics are unused here. An unread pipe can block Git forever.
-                  stdio: ['ignore', 'pipe', 'ignore'],
-                });
-
-                let stdout = '';
-                let settled = false;
-                let timeout = null;
-                const finish = (value) => {
-                  if (settled) return;
-                  settled = true;
-                  if (timeout) clearTimeout(timeout);
-                  resolve(value);
-                };
-
-                if (gitCheckIgnoreTimeoutMs > 0) {
-                  timeout = setTimeout(() => {
-                    try {
-                      child.kill('SIGKILL');
-                    } catch {
-                    }
-                    finish('');
-                  }, gitCheckIgnoreTimeoutMs);
-                }
-
-                child.stdout.on('data', (data) => { stdout += data.toString(); });
-                child.on('close', () => finish(stdout));
-                child.on('error', () => finish(''));
-              });
-
-              result.split('\n').filter(Boolean).forEach((name) => {
-                const fullPath = path.join(resolvedPath, name.trim());
-                ignoredPaths.add(fullPath);
-              });
-            } catch {
+            const ignoredNames = await listGitIgnoredNames(spawn, resolveGitBinaryForSpawn(), resolvedPath, pathsToCheck, gitCheckIgnoreTimeoutMs);
+            for (const name of ignoredNames) {
+              ignoredPaths.add(path.join(resolvedPath, name));
             }
           }
         } catch {

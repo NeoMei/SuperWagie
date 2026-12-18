@@ -1,4 +1,5 @@
 import { recordStartupPerformance } from './startup-performance.js';
+import { orphanSweepSignal } from './managed-process-registry.js';
 
 export const createStartupPipelineRuntime = (dependencies) => {
   const {
@@ -39,6 +40,7 @@ export const createStartupPipelineRuntime = (dependencies) => {
       setupProxy,
       scheduleOpenCodeApiDetection,
       bootstrapOpenCodeAtStartup,
+      startGuestOrphanSweep = () => {},
       onListenerReady = null,
       staticRoutesRuntime,
       process,
@@ -54,7 +56,8 @@ export const createStartupPipelineRuntime = (dependencies) => {
       TUNNEL_MODE_QUICK,
       TUNNEL_MODE_MANAGED_LOCAL,
       TUNNEL_MODE_MANAGED_REMOTE,
-      host,
+      bindHost,
+      unauthenticatedLan,
       port,
       startupTunnelRequest,
       onTunnelReady,
@@ -135,10 +138,10 @@ export const createStartupPipelineRuntime = (dependencies) => {
       TUNNEL_MODE_MANAGED_REMOTE,
     });
 
-    const bindHost = serverStartupRuntime.resolveBindHost(host);
     const startupResult = await serverStartupRuntime.startListeningAndMaybeTunnel({
       port,
       bindHost,
+      unauthenticatedLan,
       startupTunnelRequest,
       onTunnelReady,
     });
@@ -148,7 +151,14 @@ export const createStartupPipelineRuntime = (dependencies) => {
     tunnelRuntimeContext.setActivePort(startupResult.activePort);
     if (onListenerReady) await onListenerReady();
     scheduleOpenCodeApiDetection();
-    void bootstrapOpenCodeAtStartup();
+    let orphanSignal;
+    void bootstrapOpenCodeAtStartup(() => {
+      if (!orphanSignal) {
+        orphanSignal = orphanSweepSignal();
+        startGuestOrphanSweep(orphanSignal);
+      }
+      return orphanSignal;
+    });
 
     serverStartupRuntime.attachProcessHandlers({ attachSignals });
 

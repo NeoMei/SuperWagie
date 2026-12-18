@@ -24,3 +24,26 @@ export const createCopyLinkMenuHook = ({ clipboard, ClipboardItem, onError }) =>
   };
   return [];
 };
+
+export const contextMenuItems = {
+  showSaveImageAs: true,
+  showCopyImage: true,
+  showCopyLink: true,
+  showPasteAndMatchStyle: true,
+};
+
+export const createPasteAndMatchStyleMenuHook = () => (defaultActions, properties, win) => {
+  // electron-context-menu 4.1.2 does not ship a built-in pasteAndMatchStyle item;
+  // once upgraded to v5+, defaultActions.pasteAndMatchStyle is present and handled via contextMenuItems.
+  if (defaultActions.pasteAndMatchStyle || !properties.isEditable) return [];
+  return [{
+    id: 'pasteAndMatchStyle',
+    label: 'Paste and &Match Style',
+    enabled: Boolean(properties.editFlags?.canPaste),
+    visible: true,
+    click() {
+      const target = win?.webContents ?? win;
+      target?.pasteAndMatchStyle?.();
+    },
+  }];
+};

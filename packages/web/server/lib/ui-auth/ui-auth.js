@@ -12,6 +12,7 @@ import path from 'path';
 import os from 'os';
 import { createUiPasskeys } from './ui-passkeys.js';
 import { sessionCookieNameForRequest } from './session-cookie.js';
+import { sendSessionStatus } from './session-status-response.js';
 import { sourceControlProviderDescriptors } from '../source-control/provider-descriptors.js';
 
 const SESSION_COOKIE_NAME = 'oc_ui_session';
@@ -271,7 +272,7 @@ const parseCookies = (cookieHeader) => {
   }, {});
 };
 
-const getBearerTokenFromRequest = (req) => {
+export const getBearerTokenFromRequest = (req) => {
   const header = req?.headers?.authorization;
   const value = Array.isArray(header) ? header[0] : header;
   if (typeof value === 'string') {
@@ -680,11 +681,11 @@ export const createUiAuth = ({
         if (requireClientAuth) {
           const clientAuth = await authenticateClientRequest(req);
           if (clientAuth) {
-            return res.json({ authenticated: true, disabled: true, scope: 'client' });
+            return sendSessionStatus(res, 200, { authenticated: true, disabled: true, scope: 'client' });
           }
-          return res.status(401).json({ authenticated: false, locked: true, clientAuthRequired: true });
+          return sendSessionStatus(res, 401, { authenticated: false, locked: true, clientAuthRequired: true });
         }
-        res.json({ authenticated: true, disabled: true });
+        sendSessionStatus(res, 200, { authenticated: true, disabled: true });
       },
       handleSessionCreate: (_req, res) => {
         res.status(400).json({ error: 'UI password not configured' });
@@ -899,24 +900,20 @@ export const createUiAuth = ({
     if (hasBearer) {
       const clientAuth = await authenticateClientRequest(req, { allowUrlToken: false });
       if (clientAuth) {
-        res.json({ authenticated: true, scope: 'client' });
-        return;
+        return sendSessionStatus(res, 200, { authenticated: true, scope: 'client' });
       }
-      res.status(401).json({ authenticated: false, locked: true });
-      return;
+      return sendSessionStatus(res, 401, { authenticated: false, locked: true });
     }
     const token = getTokenFromRequest(req);
     if (await isSessionValid(token)) {
-      res.json({ authenticated: true });
-      return;
+      return sendSessionStatus(res, 200, { authenticated: true });
     }
     const clientAuth = await authenticateClientRequest(req);
     if (clientAuth) {
-      res.json({ authenticated: true, scope: 'client' });
-      return;
+      return sendSessionStatus(res, 200, { authenticated: true, scope: 'client' });
     }
     clearSessionCookie(req, res);
-    res.status(401).json({ authenticated: false, locked: true });
+    sendSessionStatus(res, 401, { authenticated: false, locked: true });
   };
 
   const resolveAuthenticatedSessionToken = async (req, { allowUrlToken = true } = {}) => {

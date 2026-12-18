@@ -302,14 +302,15 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     const isActive = status !== 'idle';
 
     const confirmWith = (action: 'insert' | 'send') => {
-        pendingActionRef.current = action;
-        // Record-and-send keeps the composer open until the submit settles:
-        // the transcript arrives asynchronously and the dictation-end collapse
-        // used to fold the composer into the pill mid-send.
-        if (action === 'send') {
-            onSendStartRef.current?.();
-        }
-        void confirmDictation();
+        void confirmDictation(() => {
+            pendingActionRef.current = action;
+            // Record-and-send keeps the composer open until the submit settles:
+            // the transcript arrives asynchronously and the dictation-end collapse
+            // used to fold the composer into the pill mid-send.
+            if (action === 'send') {
+                onSendStartRef.current?.();
+            }
+        });
     };
 
     const retry = () => {

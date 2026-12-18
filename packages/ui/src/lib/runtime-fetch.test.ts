@@ -1,12 +1,52 @@
 import { describe, expect, test } from 'bun:test';
+import { changeConversationRevert } from '@/lib/opencode/conversation-revert';
 import { createRuntimeOpencodeClient } from '@/lib/opencode/client';
 import { addRuntimeProxyHeaders, buildRuntimeFetchUrl, isLatin1Safe, installRuntimeFetchBridge, runtimeFetch, sanitizeHeadersForBrowser } from './runtime-fetch';
 import { clearRuntimeAuthCredentialProvider, setRuntimeAuthCredentialProvider, setRuntimeBearerToken } from './runtime-auth';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from './runtime-url';
 
-import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from './runtime-switch';
+import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from './runtime-switch';
 
 const originalFetch = globalThis.fetch;
+
+for (const change of ['another server', 'away and back', 'same server address'] as const) {
+  test(`a Git request preparing credentials across a change to ${change} keeps its visit`, async () => {
+    const original = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
+    const resolver = getRuntimeUrlResolver();
+    const sent: string[] = [];
+    let release = () => {};
+    const credentials = new Promise<null>((resolve) => { release = () => resolve(null); });
+    globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+      sent.push(String(input));
+      return Response.json({});
+    }, originalFetch);
+    const first = { apiBaseUrl: 'https://git-a.example', runtimeKey: 'git-a' };
+    try {
+      switchRuntimeEndpoint(first);
+      setRuntimeAuthCredentialProvider(() => credentials);
+      const route = '/api/git/network-operations/test/execute';
+      const execution = runtimeFetch(route, { method: 'POST', isCurrentVisit: captureRuntimeInstance() });
+      if (change === 'same server address') {
+        switchRuntimeEndpoint({ ...first, apiBaseUrl: 'https://git-a-new.example' });
+        release();
+        expect((await execution).ok).toBe(true);
+        expect(sent.filter((url) => url.endsWith(route))).toEqual([`https://git-a-new.example${route}`]);
+      } else {
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://git-b.example', runtimeKey: 'git-b' });
+        if (change === 'away and back') switchRuntimeEndpoint(first);
+        release();
+        await expect(execution).rejects.toThrow('The server changed before the request was sent.');
+        expect(sent.filter((url) => url.endsWith(route))).toEqual([]);
+      }
+    } finally {
+      release();
+      switchRuntimeEndpoint(original);
+      clearRuntimeAuthCredentialProvider();
+      setRuntimeUrlResolver(resolver);
+      globalThis.fetch = originalFetch;
+    }
+  });
+}
 
 describe('buildRuntimeFetchUrl', () => {
   test('preserves same-origin paths by default', () => {
@@ -771,5 +811,30 @@ test('the installed bridge dispatches mutations with the destination and credent
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     }
+  }
+});
+
+for (const [status, body, message] of [
+  [404, null, 'This server cannot guarantee a conversation-only rewind'],
+  [409, { code: 'openchamber:staged-file-revert' }, 'A file rewind is already staged'],
+  [409, { code: 'other-conflict' }, 'Conversation rewind failed (409)'],
+  [500, { code: 'openchamber:staged-file-revert' }, 'Conversation rewind failed (500)'],
+] as const) test(`conversation-only rewind handles ${status}: ${message}`, async () => {
+  const previous = getRuntimeUrlResolver();
+  const calls: { path: string; directory: string | null; body: string }[] = [];
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://runtime.example' });
+    globalThis.fetch = async (input, init) => {
+      const url = input instanceof URL ? input : new URL(input instanceof Request ? input.url : input);
+      const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+      const requestBody = input instanceof Request ? await input.clone().text() : String(init?.body ?? '');
+      calls.push({ path: url.pathname, directory: headers.get('x-opencode-directory'), body: requestBody });
+      return Response.json(body, { status });
+    };
+    await expect(changeConversationRevert('ses_1', { messageID: 'msg_1' }, '/project')).rejects.toThrow(message);
+    expect(calls).toEqual([{ path: '/api/session/ses_1/revert/conversation-only', directory: '%2Fproject', body: '{"messageID":"msg_1"}' }]);
+  } finally {
+    setRuntimeUrlResolver(previous);
+    globalThis.fetch = originalFetch;
   }
 });

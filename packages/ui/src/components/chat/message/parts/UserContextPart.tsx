@@ -259,7 +259,8 @@ const UserContextPart: React.FC<{
         case 'guest-pr':
         case 'session':
         case 'session-message':
-            // Rendered as link attachments by normalizeUserDisplayParts.
+        case 'lead-return':
+            // Rendered as link attachments by normalizeUserDisplayParts, or hidden for lead-return.
             return null;
     }
 };

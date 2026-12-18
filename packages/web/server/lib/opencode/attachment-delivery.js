@@ -33,7 +33,7 @@ const modalityOf = ({ uri, name }) => {
 export const prepareAttachmentDelivery = async (client, model, files, inputModalities) => {
   const parts = files.map((file) => {
     const comma = file.uri.indexOf(',');
-    const saveCopy = file.saveCopy || (file.uri.startsWith('data:image/') && comma >= 0 && file.uri.slice(0, comma).includes(copyParameter));
+    const saveCopy = file.saveCopy || (file.uri.startsWith('data:') && comma >= 0 && file.uri.slice(0, comma).includes(copyParameter));
     const uri = saveCopy && comma >= 0 ? file.uri.slice(0, comma).replace(copyParameter, '') + file.uri.slice(comma) : file.uri;
     return { file, uri, saveCopy, modality: modalityOf({ ...file, uri }) };
   });

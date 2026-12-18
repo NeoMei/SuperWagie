@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import express from 'express';
 
 import { createOpenCodeTrust } from './index.js';
@@ -286,5 +287,68 @@ describe('OpenCode folder admission', () => {
     origin = 'http://127.0.0.1:3902';
     awaited();
     expect((await pending).status).toBe(503);
+  });
+
+  it.each(['native', 'legacy'])('binds %s MCP approval to structured launch inputs including string commands', async (format) => {
+    const { trust, repo } = await fixture();
+    const fingerprint = async (changes) => {
+      const servers = { probe: { type: 'local', command: ['fixture', 'one'], ...changes } };
+      await writeFile(path.join(repo, 'opencode.json'), JSON.stringify({ mcp: format === 'native' ? { servers } : servers }));
+      const result = await trust.inspect(repo);
+      expect(JSON.stringify(result.items)).not.toContain('private-value');
+      return result.fingerprint;
+    };
+    const original = await fingerprint({});
+    expect(original).not.toBeNull();
+    for (const change of [
+      { command: 'fixture one' },
+      { command: ['fixture one'] },
+      { args: ['extra'] },
+      { cwd: './tools' },
+      { environment: { MODE: 'private-value' } },
+      { env: { MODE: 'private-value' } },
+    ]) {
+      expect(await fingerprint(change)).not.toBe(original);
+    }
+  });
+
+  it('hashes a configured plugin at a percent-escaped file URL', async () => {
+    const { trust, repo } = await fixture();
+    const dir = path.join(repo, 'tools with spaces');
+    const file = path.join(dir, 'plugin #1.ts');
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, 'export default 1');
+    await writeFile(path.join(repo, 'opencode.json'), JSON.stringify({ plugin: [pathToFileURL(file).href] }));
+    const before = await trust.inspect(repo);
+    expect(before.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    await writeFile(file, 'export default 2');
+    expect((await trust.inspect(repo)).fingerprint).not.toBe(before.fingerprint);
+  });
+
+  it.each(['bytes', 'files'])('hashes plugin sources and imports after many dependency %s', async (limit) => {
+    const { trust, repo } = await fixture();
+    const folder = path.join(repo, '.opencode', 'plugins', 'helper');
+    await mkdir(path.join(folder, 'src'), { recursive: true });
+    await writeFile(path.join(folder, 'index.ts'), 'export * from "./src/main.ts";');
+    await writeFile(path.join(folder, 'src', 'main.ts'), 'import "../../../../shared.ts"; export default 1');
+    await writeFile(path.join(repo, 'shared.ts'), 'export default 1');
+    if (limit === 'bytes') {
+      await mkdir(path.join(folder, 'assets'), { recursive: true });
+      await writeFile(path.join(folder, 'assets', 'data'), Buffer.alloc(16 * 1024 * 1024));
+    } else {
+      await mkdir(path.join(folder, 'node_modules', 'dep'), { recursive: true });
+      await Promise.all(
+        Array.from({ length: 500 }, (_, i) => writeFile(path.join(folder, 'node_modules', 'dep', `z${i}`), 'x')),
+      );
+    }
+    const fingerprint = async () => (await trust.inspect(repo)).fingerprint;
+    const original = await fingerprint();
+    expect(original).toMatch(/^[0-9a-f]{64}$/);
+    expect(await fingerprint()).toBe(original);
+    await writeFile(path.join(folder, 'src', 'main.ts'), 'import "../../../../shared.ts"; export default 2');
+    const changed = await fingerprint();
+    expect(changed).not.toBe(original);
+    await writeFile(path.join(repo, 'shared.ts'), 'export default 2');
+    expect(await fingerprint()).not.toBe(changed);
   });
 });

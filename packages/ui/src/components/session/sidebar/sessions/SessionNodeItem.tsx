@@ -28,8 +28,10 @@ import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isVSCo
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { isSessionPinned } from '@/lib/sessionPins';
-import { toggleSessionPin } from '@/sync/session-pins';
+import { getSessionPinList, isSessionPinned } from '@/lib/sessionPins';
+import { setSessionPinList, toggleSessionPin } from '@/sync/session-pins';
+import { DEFAULT_PIN_LIST } from '@/lib/sidebarSections';
+import { PinToMenu } from '../sections/PinToMenu';
 import { Icon } from "@/components/icon/Icon";
 import { buildExportFilename, downloadAsMarkdown, formatSessionAsMarkdown, getExportRevealLabelKey, revealExportedMarkdown, saveAsMarkdownDesktop } from '@/lib/exportSession';
 import type { ChildSessionExport } from '@/lib/exportSession';
@@ -1314,19 +1316,36 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         {t('sessions.sidebar.session.menu.copyId')}
       </Item>
       </SessionMenuItemHint>
-      <SessionMenuItemHint hint={isPinnedSession ? t('sessions.sidebar.session.menuHint.unpin') : t('sessions.sidebar.session.menuHint.pin')}>
-      <Item
-        onClick={() => {
-          if (!sessionDirectory) return;
-          const failedKey = isPinnedSession ? 'sessions.sidebar.session.pin.unpinFailed' : 'sessions.sidebar.session.pin.pinFailed';
-          toggleSessionPin({ directory: sessionDirectory, sessionId: session.id }).catch(() => toast.error(t(failedKey)));
-        }}
-        className="[&>svg]:me-1"
-      >
-        {isPinnedSession ? <Icon name="unpin" className="me-1 h-4 w-4" /> : <Icon name="pushpin" className="me-1 h-4 w-4" />}
-        {isPinnedSession ? t('sessions.sidebar.session.menu.unpin') : t('sessions.sidebar.session.menu.pin')}
-      </Item>
-      </SessionMenuItemHint>
+      {!isVSCode && !archivedBucket && !resolvedSession.parentID && sessionDirectory ? (
+        <PinToMenu
+          slots={{ Item, Separator, Sub, SubTrigger, SubContent }}
+          current={getSessionPinList(resolvedSession) ?? (isPinnedSession ? DEFAULT_PIN_LIST : null)}
+          triggerClassName="[&>svg]:me-1"
+          itemClassName="[&>svg]:me-1"
+          onPin={(list) => {
+            setSessionPinList({ directory: sessionDirectory, sessionId: session.id }, true, list)
+              .catch(() => toast.error(t('sessions.sidebar.session.pin.pinFailed')));
+          }}
+          onUnpin={() => {
+            setSessionPinList({ directory: sessionDirectory, sessionId: session.id }, false, null)
+              .catch(() => toast.error(t('sessions.sidebar.session.pin.unpinFailed')));
+          }}
+        />
+      ) : (
+        <SessionMenuItemHint hint={isPinnedSession ? t('sessions.sidebar.session.menuHint.unpin') : t('sessions.sidebar.session.menuHint.pin')}>
+        <Item
+          onClick={() => {
+            if (!sessionDirectory) return;
+            const failedKey = isPinnedSession ? 'sessions.sidebar.session.pin.unpinFailed' : 'sessions.sidebar.session.pin.pinFailed';
+            toggleSessionPin({ directory: sessionDirectory, sessionId: session.id }).catch(() => toast.error(t(failedKey)));
+          }}
+          className="[&>svg]:me-1"
+        >
+          {isPinnedSession ? <Icon name="unpin" className="me-1 h-4 w-4" /> : <Icon name="pushpin" className="me-1 h-4 w-4" />}
+          {isPinnedSession ? t('sessions.sidebar.session.menu.unpin') : t('sessions.sidebar.session.menu.pin')}
+        </Item>
+        </SessionMenuItemHint>
+      )}
       {canTrackWork ? (
         <SessionMenuItemHint hint={isInWork ? t('sessions.sidebar.session.menuHint.markDone') : t('sessions.sidebar.session.menuHint.track')}>
         <Item onClick={() => { void toggleSessionWork(); }} className="[&>svg]:me-1">

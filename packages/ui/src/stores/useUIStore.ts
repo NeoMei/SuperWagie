@@ -1,5 +1,11 @@
 import { create } from 'zustand';
-import { DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS, isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import {
+  DEFAULT_SESSION_GOAL_AUDIT_TIMEOUT_SECONDS,
+  DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS,
+  isSessionGoalAuditTimeoutSeconds,
+  isSessionGoalMaxAutoTurns,
+  type SessionGoalAuditTimeout,
+} from '@/lib/sessionGoalTurnLimit';
 import { z } from 'zod';
 import { devtools, persist } from 'zustand/middleware';
 import type { SidebarSection } from '@/constants/sidebar';
@@ -16,6 +22,7 @@ import { directoryMayHaveActiveProjectAction, useTerminalStore } from '@/stores/
 import { useFilesViewTabsStore } from './useFilesViewTabsStore';
 import { rebaseMovedPath } from '@/lib/filePathMoves';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { clearGuestPageDirtyForGuest, connectOpenGuestPageReader, guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { type CreationIntent } from '@/lib/creation';
 import { noteBrowserTabOpenedWithAddress, requestBrowserTabLoad } from '@/lib/browser/devServerWait';
 import { clampLiveBrowserTabs, LIVE_BROWSER_TABS_DEFAULT } from '@/lib/browser/liveTabs';
@@ -27,6 +34,7 @@ import {
   getZoneView,
   resolveZoneActiveTabId,
   keepZoneViewsOnTabs,
+  shownContextModes,
   zonePlacementSchema,
   zoneViewsSchema,
   settleZones,
@@ -40,8 +48,17 @@ import {
   type ContextZoneView,
   type MovedZoneViews,
 } from '@/lib/workspace/zones';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { isWorkflowEnabled } from '@/lib/workflows/availability';
+import { useWorkflowPanelStore } from '@/lib/workflows/panel-selection';
 import { sanitizeWorkStatusSectionOrder, type WorkStatusPanelSectionId } from '@/components/chat/work-status/sections';
 import type { ReviewDiffDestination } from '@/lib/messages/contextParts';
+import { parseAttachmentSaveMode } from '@/lib/settings/attachmentSaveMode';
+import {
+  DEFAULT_SELECTION_QUICK_REPLIES,
+  selectionQuickRepliesFromApprovalText,
+  type SelectionQuickReply,
+} from '@/lib/selectionQuickReplies';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
 export type ReviewDiffRequest = {
@@ -56,7 +73,7 @@ export type { ContextPanelMode };
 export const clampContextEditorTreeWidth = (width: number): number =>
   Math.min(480, Math.max(200, Math.round(width)));
 
-const contextPanelModeSchema = z.enum(['diff', 'walkthrough', 'file', 'context', 'chat', 'browser', 'git', 'pr', 'notes', 'terminal', 'product-help', 'workflows']);
+const contextPanelModeSchema = z.enum(['diff', 'walkthrough', 'file', 'context', 'chat', 'browser', 'git', 'pr', 'notes', 'terminal', 'product-help', 'workflows', 'lead']);
 // Older builds also stored per-surface widths and heights. The zone-size schema
 // below accepts those records and the newer per-zone representation.
 const persistedPanelWidthsSchema = z.object({
@@ -85,6 +102,8 @@ type DesktopWindowControlsPosition = 'left' | 'right';
 type DesktopWindowControlsStyle = 'classic' | 'traffic-lights';
 export type FileEditorKeymap = 'default' | 'vim';
 export type LargeTextPasteBehavior = 'ask' | 'attach' | 'inline' | 'inline-double-paste';
+export type AttachmentSaveMode = 'none' | 'pasted-images' | 'all';
+export type ImageExportTarget = 'file' | 'clipboard' | 'both';
 export type SessionGoalChecker = 'classifier' | 'small-model';
 
 const DEFAULT_LARGE_TEXT_PASTE_BEHAVIOR: LargeTextPasteBehavior = 'ask';
@@ -1057,6 +1076,8 @@ interface UIStore {
   sessionGoalChecker: SessionGoalChecker;
   /** Automatic continuations a goal may take before it stops for the user (1–200). */
   sessionGoalMaxAutoTurns: number;
+  sessionGoalAuditTimeout: SessionGoalAuditTimeout;
+  sessionGoalAuditTimeoutSeconds: number;
   sessionGoalDefaultBudgetEnabled: boolean;
   sessionGoalDefaultBudget: number;
   collapsibleThinkingBlocks: boolean;
@@ -1142,6 +1163,7 @@ interface UIStore {
   isImagePreviewOpen: boolean;
   nativeNotificationsEnabled: boolean;
   notificationMode: 'always' | 'hidden-only';
+  suppressMobilePushWhileDesktopActive: boolean;
   notifyOnSubtasks: boolean;
   // Desktop dock badge showing the count of sessions with unseen activity (macOS).
   dockBadgeEnabled: boolean;
@@ -1237,6 +1259,8 @@ interface UIStore {
   codeBlockLineWrap: boolean;
   tableCellWrap: boolean;
   copyMessagesAsPlainText: boolean;
+  imageExportTarget: ImageExportTarget;
+  selectionQuickReplies: SelectionQuickReply[];
   showToolFileIcons: boolean;
   showTurnChangedFiles: boolean;
   timeFormatPreference: TimeFormatPreference;
@@ -1250,7 +1274,7 @@ interface UIStore {
   promptNavigatorEnabled: boolean;
   showSplitAssistantMessageActions: boolean;
   allowPromptingSubagentSessions: boolean;
-  savePastedImagesAsFiles: boolean;
+  attachmentSaveMode: AttachmentSaveMode;
   isExpandedInput: boolean;
   reportUsage: boolean;
   shortcutOverrides: Record<string, ShortcutCombo>;
@@ -1269,6 +1293,7 @@ interface UIStore {
   setContextEditorTreeWidth: (width: number) => void;
   openContextSurface: (directory: string, mode: ContextPanelMode) => void;
   openContextPanelTab: (directory: string, tab: ContextPanelTabDescriptor, options?: { reveal?: boolean }) => void;
+  openWorkflowRunInPanel: (directory: string, selectionKey: string, runId: string) => boolean;
   /**
    * Opens an issue, pull or merge request or tracker item in the panel's
    * Tracker surface, one tab per item (`key` names the item, whatever page of
@@ -1360,6 +1385,7 @@ interface UIStore {
   setSourceBoardOpen: (open: boolean) => void;
   setOverviewOpen: (open: boolean) => void;
   setOpenGuestPage: (id: string | null) => void;
+  forceCloseGuestPage: (expectedId?: string) => void;
   /** Open the creation page with one of its four entries chosen. */
   openCreation: (kind: CreationIntent) => void;
   setWorktreesPageProjectId: (projectId: string | null) => void;
@@ -1390,6 +1416,8 @@ interface UIStore {
   setSessionGoalEnabled: (value: boolean) => void;
   setSessionGoalChecker: (value: SessionGoalChecker) => void;
   setSessionGoalMaxAutoTurns: (value: number) => void;
+  setSessionGoalAuditTimeout: (value: SessionGoalAuditTimeout) => void;
+  setSessionGoalAuditTimeoutSeconds: (value: number) => void;
   setSessionGoalDefaultBudgetEnabled: (value: boolean) => void;
   setSessionGoalDefaultBudget: (value: number) => void;
   setCollapsibleThinkingBlocks: (value: boolean) => void;
@@ -1469,6 +1497,7 @@ interface UIStore {
   setNotificationMode: (mode: 'always' | 'hidden-only') => void;
   setShowTerminalQuickKeysOnDesktop: (value: boolean) => void;
   setSessionTabsEnabled: (value: boolean) => void;
+  setSuppressMobilePushWhileDesktopActive: (value: boolean) => void;
   setNotifyOnSubtasks: (value: boolean) => void;
   setDockBadgeEnabled: (value: boolean) => void;
   setAlwaysShowScrollbars: (value: boolean) => void;
@@ -1519,6 +1548,8 @@ interface UIStore {
   setCodeBlockLineWrap: (value: boolean) => void;
   setTableCellWrap: (value: boolean) => void;
   setCopyMessagesAsPlainText: (value: boolean) => void;
+  setImageExportTarget: (value: ImageExportTarget) => void;
+  setSelectionQuickReplies: (value: SelectionQuickReply[]) => void;
   setShowToolFileIcons: (value: boolean) => void;
   setShowTurnChangedFiles: (value: boolean) => void;
   setTimeFormatPreference: (value: TimeFormatPreference) => void;
@@ -1532,7 +1563,7 @@ interface UIStore {
   setPromptNavigatorEnabled: (value: boolean) => void;
   setShowSplitAssistantMessageActions: (value: boolean) => void;
   setAllowPromptingSubagentSessions: (value: boolean) => void;
-  setSavePastedImagesAsFiles: (value: boolean) => void;
+  setAttachmentSaveMode: (value: AttachmentSaveMode) => void;
   viewPagerPage: 'left' | 'center' | 'right';
   setViewPagerPage: (page: 'left' | 'center' | 'right') => void;
   toggleExpandedInput: () => void;
@@ -1657,6 +1688,8 @@ export const useUIStore = create<UIStore>()(
         sessionGoalEnabled: true,
         sessionGoalChecker: 'small-model',
         sessionGoalMaxAutoTurns: DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS,
+        sessionGoalAuditTimeout: 'default',
+        sessionGoalAuditTimeoutSeconds: DEFAULT_SESSION_GOAL_AUDIT_TIMEOUT_SECONDS,
         sessionGoalDefaultBudgetEnabled: false,
         sessionGoalDefaultBudget: 200_000,
         collapsibleThinkingBlocks: true,
@@ -1716,6 +1749,7 @@ export const useUIStore = create<UIStore>()(
         isImagePreviewOpen: false,
         nativeNotificationsEnabled: false,
         notificationMode: 'hidden-only',
+        suppressMobilePushWhileDesktopActive: false,
         notifyOnSubtasks: true,
         dockBadgeEnabled: true,
         alwaysShowScrollbars: false,
@@ -1775,6 +1809,8 @@ export const useUIStore = create<UIStore>()(
         codeBlockLineWrap: true,
         tableCellWrap: true,
         copyMessagesAsPlainText: true,
+        imageExportTarget: 'file',
+        selectionQuickReplies: [...DEFAULT_SELECTION_QUICK_REPLIES],
         showToolFileIcons: true,
         showTurnChangedFiles: false,
         timeFormatPreference: 'auto',
@@ -1788,7 +1824,7 @@ export const useUIStore = create<UIStore>()(
         promptNavigatorEnabled: true,
         showSplitAssistantMessageActions: false,
         allowPromptingSubagentSessions: false,
-        savePastedImagesAsFiles: false,
+        attachmentSaveMode: 'none',
         draftStartersVisible: true,
         isExpandedInput: false,
         reportUsage: true,
@@ -1920,6 +1956,17 @@ export const useUIStore = create<UIStore>()(
           }
 
           state.openContextPanelTab(normalizedDirectory, { mode });
+        },
+
+        openWorkflowRunInPanel: (directory, selectionKey, runId) => {
+          if (!isWorkflowEnabled(get())) return false;
+          const key = normalizeDirectoryPath(directory.trim());
+          if (!key || isMobileSurfaceRuntime()) return false;
+          get().openContextPanelTab(directory, { mode: 'workflows' });
+          const state = get();
+          if (!shownContextModes(state.contextPanelByDirectory[key], state.contextSurfaceZones).has('workflows')) return false;
+          useWorkflowPanelStore.getState().select(selectionKey, runId);
+          return true;
         },
 
         openContextPanelTab: (directory, tab, options) => {
@@ -2629,73 +2676,124 @@ export const useUIStore = create<UIStore>()(
         },
 
         setScheduledTasksDialogOpen: (open) => {
-          set(open
-            ? { isScheduledTasksDialogOpen: true, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null }
-            : { isScheduledTasksDialogOpen: false });
+          if (!open) {
+            set({ isScheduledTasksDialogOpen: false });
+            return;
+          }
+          guardGuestPageLeave(() => {
+            set({ isScheduledTasksDialogOpen: true, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null });
+          });
         },
 
         setArchivePageOpen: (open, search = '') => {
-          set(open
-            ? { isArchivePageOpen: true, archivePageSearch: search, archivePageOpenCount: get().archivePageOpenCount + 1, isUsageStatsPageOpen: false, isIntegrationsCatalogOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null }
-            : { isArchivePageOpen: false });
+          if (!open) {
+            set({ isArchivePageOpen: false });
+            return;
+          }
+          guardGuestPageLeave(() => {
+            set({ isArchivePageOpen: true, archivePageSearch: search, archivePageOpenCount: get().archivePageOpenCount + 1, isUsageStatsPageOpen: false, isIntegrationsCatalogOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null });
+          });
         },
 
         setIntegrationsCatalogOpen: (open) => {
-          set(open
-            ? { isIntegrationsCatalogOpen: true, isArchivePageOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null }
-            : { isIntegrationsCatalogOpen: false });
+          if (!open) {
+            set({ isIntegrationsCatalogOpen: false });
+            return;
+          }
+          guardGuestPageLeave(() => {
+            set({ isIntegrationsCatalogOpen: true, isArchivePageOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null });
+          });
         },
 
         setUsageStatsPageOpen: (open) => {
-          set(open
-            ? { isUsageStatsPageOpen: true, isSourceBoardOpen: false, isOverviewOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null }
-            : { isUsageStatsPageOpen: false });
+          if (!open) {
+            set({ isUsageStatsPageOpen: false });
+            return;
+          }
+          guardGuestPageLeave(() => {
+            set({ isUsageStatsPageOpen: true, isSourceBoardOpen: false, isOverviewOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null });
+          });
         },
 
         setSourceBoardOpen: (open) => {
-          set(open
-            ? { isSourceBoardOpen: true, isOverviewOpen: false, isUsageStatsPageOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null }
-            : { isSourceBoardOpen: false });
+          if (!open) {
+            set({ isSourceBoardOpen: false });
+            return;
+          }
+          guardGuestPageLeave(() => {
+            set({ isSourceBoardOpen: true, isOverviewOpen: false, isUsageStatsPageOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null });
+          });
         },
 
         setOverviewOpen: (open) => {
           // Without the feature there is no page to open, whatever asks for it.
           if (open && !get().overviewFeatureAvailable) return;
-          set(open
-            ? { isOverviewOpen: true, isSourceBoardOpen: false, isUsageStatsPageOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null }
-            : { isOverviewOpen: false });
+          if (!open) {
+            set({ isOverviewOpen: false });
+            return;
+          }
+          guardGuestPageLeave(() => {
+            set({ isOverviewOpen: true, isSourceBoardOpen: false, isUsageStatsPageOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isScheduledTasksDialogOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null });
+          });
         },
 
         setWorktreesPageProjectId: (projectId) => {
-          set(projectId
-            ? { worktreesPageProjectId: projectId, spacesPageProjectId: null, isScheduledTasksDialogOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, runOverviewKey: null, openGuestPageId: null }
-            : { worktreesPageProjectId: null });
+          if (!projectId) {
+            set({ worktreesPageProjectId: null });
+            return;
+          }
+          guardGuestPageLeave(() => {
+            set({ worktreesPageProjectId: projectId, spacesPageProjectId: null, isScheduledTasksDialogOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, runOverviewKey: null, openGuestPageId: null });
+          });
         },
 
         setSpacesPageProjectId: (projectId) => {
-          set(projectId
-            ? { spacesPageProjectId: projectId, worktreesPageProjectId: null, isScheduledTasksDialogOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, runOverviewKey: null, openGuestPageId: null }
-            : { spacesPageProjectId: null });
+          if (!projectId) {
+            set({ spacesPageProjectId: null });
+            return;
+          }
+          guardGuestPageLeave(() => {
+            set({ spacesPageProjectId: projectId, worktreesPageProjectId: null, isScheduledTasksDialogOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, runOverviewKey: null, openGuestPageId: null });
+          });
         },
 
         setOpenGuestPage: (id) => {
-          set(id ? { openGuestPageId: id, creationIntent: null, isScheduledTasksDialogOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null }
-            : { openGuestPageId: null, creationIntent: null });
+          const current = get().openGuestPageId;
+          if (current === id) return;
+          const apply = () => {
+            set(id ? { openGuestPageId: id, creationIntent: null, isScheduledTasksDialogOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null }
+              : { openGuestPageId: null, creationIntent: null });
+          };
+          if (current !== null) {
+            guardGuestPageLeave(apply);
+            return;
+          }
+          apply();
+        },
+
+        forceCloseGuestPage: (expectedId) => {
+          const current = get().openGuestPageId;
+          if (!current) return;
+          if (expectedId !== undefined && current !== expectedId) return;
+          clearGuestPageDirtyForGuest(current);
+          set({ openGuestPageId: null, creationIntent: null });
         },
 
         openCreation: (kind) => {
-          set({
-            openGuestPageId: null,
-            creationIntent: kind,
-            isScheduledTasksDialogOpen: false,
-            isArchivePageOpen: false,
-            isIntegrationsCatalogOpen: false,
-            isUsageStatsPageOpen: false,
-            isSourceBoardOpen: false,
-            isOverviewOpen: false,
-            worktreesPageProjectId: null,
-            spacesPageProjectId: null,
-            runOverviewKey: null,
+          guardGuestPageLeave(() => {
+            set({
+              openGuestPageId: null,
+              creationIntent: kind,
+              isScheduledTasksDialogOpen: false,
+              isArchivePageOpen: false,
+              isIntegrationsCatalogOpen: false,
+              isUsageStatsPageOpen: false,
+              isSourceBoardOpen: false,
+              isOverviewOpen: false,
+              worktreesPageProjectId: null,
+              spacesPageProjectId: null,
+              runOverviewKey: null,
+            });
           });
         },
 
@@ -2704,18 +2802,25 @@ export const useUIStore = create<UIStore>()(
           if (!state.isScheduledTasksDialogOpen && !state.isArchivePageOpen && !state.isIntegrationsCatalogOpen && !state.isUsageStatsPageOpen && !state.isSourceBoardOpen && !state.isOverviewOpen && !state.worktreesPageProjectId && !state.spacesPageProjectId && !state.runOverviewKey && !state.openGuestPageId) {
             return;
           }
-          set({
-            isScheduledTasksDialogOpen: false,
-            isArchivePageOpen: false,
-            isIntegrationsCatalogOpen: false,
-            isUsageStatsPageOpen: false,
-            isSourceBoardOpen: false,
-            isOverviewOpen: false,
-            worktreesPageProjectId: null,
-            spacesPageProjectId: null,
-            runOverviewKey: null,
-            openGuestPageId: null,
-          });
+          const apply = () => {
+            set({
+              isScheduledTasksDialogOpen: false,
+              isArchivePageOpen: false,
+              isIntegrationsCatalogOpen: false,
+              isUsageStatsPageOpen: false,
+              isSourceBoardOpen: false,
+              isOverviewOpen: false,
+              worktreesPageProjectId: null,
+              spacesPageProjectId: null,
+              runOverviewKey: null,
+              openGuestPageId: null,
+            });
+          };
+          if (state.openGuestPageId !== null) {
+            guardGuestPageLeave(apply);
+            return;
+          }
+          apply();
         },
 
         setSettingsDialogOpen: (open) => {
@@ -2817,6 +2922,15 @@ export const useUIStore = create<UIStore>()(
         setSessionGoalMaxAutoTurns: (value) => {
           if (!isSessionGoalMaxAutoTurns(value)) return;
           set({ sessionGoalMaxAutoTurns: value });
+        },
+
+        setSessionGoalAuditTimeout: (value) => {
+          set({ sessionGoalAuditTimeout: value });
+        },
+
+        setSessionGoalAuditTimeoutSeconds: (value) => {
+          if (!isSessionGoalAuditTimeoutSeconds(value)) return;
+          set({ sessionGoalAuditTimeoutSeconds: value });
         },
 
         setSessionGoalDefaultBudgetEnabled: (value) => {
@@ -3331,9 +3445,13 @@ export const useUIStore = create<UIStore>()(
         // The run overview is one of the mutually exclusive full-page surfaces:
         // opening it closes the other surfaces and vice versa.
         setRunOverviewKey: (runKey) => {
-          set(runKey
-            ? { runOverviewKey: runKey, isSessionSwitcherOpen: false, isScheduledTasksDialogOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, openGuestPageId: null }
-            : { runOverviewKey: null });
+          if (!runKey) {
+            set({ runOverviewKey: null });
+            return;
+          }
+          guardGuestPageLeave(() => {
+            set({ runOverviewKey: runKey, isSessionSwitcherOpen: false, isScheduledTasksDialogOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, openGuestPageId: null });
+          });
         },
 
         requestParallelComposer: (prompt = '') => {
@@ -3378,6 +3496,10 @@ export const useUIStore = create<UIStore>()(
 
         setSessionTabsEnabled: (value) => {
           set({ sessionTabsEnabled: value });
+        },
+
+        setSuppressMobilePushWhileDesktopActive: (value) => {
+          set({ suppressMobilePushWhileDesktopActive: value });
         },
 
         setNotifyOnSubtasks: (value) => {
@@ -3522,6 +3644,12 @@ export const useUIStore = create<UIStore>()(
         setCopyMessagesAsPlainText: (value) => {
           set({ copyMessagesAsPlainText: value });
         },
+        setImageExportTarget: (value) => {
+          set({ imageExportTarget: value });
+        },
+        setSelectionQuickReplies: (value) => {
+          set({ selectionQuickReplies: value });
+        },
         setShowToolFileIcons: (value) => {
           set({ showToolFileIcons: value });
         },
@@ -3563,8 +3691,8 @@ export const useUIStore = create<UIStore>()(
         setAllowPromptingSubagentSessions: (value) => {
           set({ allowPromptingSubagentSessions: value });
         },
-        setSavePastedImagesAsFiles: (value) => {
-          set({ savePastedImagesAsFiles: value });
+        setAttachmentSaveMode: (value) => {
+          set({ attachmentSaveMode: value });
         },
         setReportUsage: (value) => {
           set({ reportUsage: value });
@@ -3616,7 +3744,7 @@ export const useUIStore = create<UIStore>()(
       {
         name: 'ui-store',
         storage: createDeferredSafeJSONStorage(),
-        version: 29,
+        version: 31,
         merge: (persistedState, currentState) => {
           const merged = Object.assign({}, currentState, persistedState);
           const helpPanel = merged.contextPanelByDirectory?.[PRODUCT_HELP_PANEL_KEY];
@@ -3634,6 +3762,20 @@ export const useUIStore = create<UIStore>()(
             return persistedState;
           }
           const state = persistedState as Record<string, unknown>;
+
+          // v29 -> v30: migrate boolean savePastedImagesAsFiles to attachmentSaveMode.
+          if (version < 30) {
+            state.attachmentSaveMode = parseAttachmentSaveMode(state.attachmentSaveMode, state) ?? 'none';
+            delete state.savePastedImagesAsFiles;
+            delete state.saveAllAttachmentsAsFiles;
+          }
+
+          // v30 -> v31: migrate selectionApprovalText to selectionQuickReplies.
+          if (version < 31) {
+            const replies = selectionQuickRepliesFromApprovalText(state.selectionApprovalText);
+            if (replies && state.selectionQuickReplies === undefined) state.selectionQuickReplies = replies;
+            delete state.selectionApprovalText;
+          }
 
           // v27 -> v28: restore the upstream information flow after the
           // custom execution-fold default. Synced explicit preferences still
@@ -3890,6 +4032,12 @@ export const useUIStore = create<UIStore>()(
             state.toolJsonViewMode = 'summary';
           }
 
+          if (state.imageExportTarget !== 'file'
+            && state.imageExportTarget !== 'clipboard'
+            && state.imageExportTarget !== 'both') {
+            state.imageExportTarget = 'file';
+          }
+
           if (typeof state.autoSaveEnabled !== 'boolean') {
             state.autoSaveEnabled = true;
           }
@@ -3958,6 +4106,8 @@ export const useUIStore = create<UIStore>()(
           sessionGoalEnabled: state.sessionGoalEnabled,
           sessionGoalChecker: state.sessionGoalChecker,
           sessionGoalMaxAutoTurns: state.sessionGoalMaxAutoTurns,
+          sessionGoalAuditTimeout: state.sessionGoalAuditTimeout,
+          sessionGoalAuditTimeoutSeconds: state.sessionGoalAuditTimeoutSeconds,
           sessionGoalDefaultBudgetEnabled: state.sessionGoalDefaultBudgetEnabled,
           sessionGoalDefaultBudget: state.sessionGoalDefaultBudget,
           collapsibleThinkingBlocks: state.collapsibleThinkingBlocks,
@@ -4013,6 +4163,7 @@ export const useUIStore = create<UIStore>()(
           showTerminalQuickKeysOnDesktop: state.showTerminalQuickKeysOnDesktop,
           sessionTabsEnabled: state.sessionTabsEnabled,
           persistChatDraft: state.persistChatDraft,
+          suppressMobilePushWhileDesktopActive: state.suppressMobilePushWhileDesktopActive,
           notifyOnSubtasks: state.notifyOnSubtasks,
           dockBadgeEnabled: state.dockBadgeEnabled,
           alwaysShowScrollbars: state.alwaysShowScrollbars,
@@ -4051,6 +4202,8 @@ export const useUIStore = create<UIStore>()(
           codeBlockLineWrap: state.codeBlockLineWrap,
           tableCellWrap: state.tableCellWrap,
           copyMessagesAsPlainText: state.copyMessagesAsPlainText,
+          imageExportTarget: state.imageExportTarget,
+          selectionQuickReplies: state.selectionQuickReplies,
           showToolFileIcons: state.showToolFileIcons,
           showTurnChangedFiles: state.showTurnChangedFiles,
           timeFormatPreference: state.timeFormatPreference,
@@ -4065,7 +4218,7 @@ export const useUIStore = create<UIStore>()(
           promptNavigatorEnabled: state.promptNavigatorEnabled,
           showSplitAssistantMessageActions: state.showSplitAssistantMessageActions,
           allowPromptingSubagentSessions: state.allowPromptingSubagentSessions,
-          savePastedImagesAsFiles: state.savePastedImagesAsFiles,
+          attachmentSaveMode: state.attachmentSaveMode,
           draftStartersVisible: state.draftStartersVisible,
           shortcutOverrides: state.shortcutOverrides,
           fileEditorKeymap: state.fileEditorKeymap,
@@ -4077,4 +4230,11 @@ export const useUIStore = create<UIStore>()(
       name: 'ui-store'
     }
   )
+);
+
+connectOpenGuestPageReader(
+  () => useUIStore.getState().openGuestPageId,
+  (listener) => useUIStore.subscribe((state, prev) => {
+    if (state.openGuestPageId !== prev.openGuestPageId) listener();
+  }),
 );

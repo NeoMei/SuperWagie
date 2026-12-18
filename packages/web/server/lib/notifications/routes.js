@@ -198,7 +198,8 @@ export const registerNotificationRoutes = (app, dependencies) => {
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const platform = typeof body.platform === 'string' ? body.platform : undefined;
-    updateUiVisibility(uiToken, body.visible === true, platform);
+    const desktopActive = body.desktopActive === true || body.desktopActive === false ? body.desktopActive : undefined;
+    updateUiVisibility(uiToken, body.visible === true, platform, desktopActive);
     return res.json({ ok: true });
   });
 

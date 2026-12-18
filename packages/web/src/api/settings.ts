@@ -1,4 +1,4 @@
-import type { SettingsAPI, SettingsLoadResult, SettingsPayload } from '@openchamber/ui/lib/api/types';
+import type { SettingsAPI, SettingsLoadResult, SettingsPayload, SettingsUpdatePayload } from '@openchamber/ui/lib/api/types';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
 import { SETTINGS_SURFACE_QUERY, getSettingsSurface } from '@openchamber/ui/lib/settings/surface';
 
@@ -33,7 +33,7 @@ export const createWebSettingsAPI = (): SettingsAPI => ({
     };
   },
 
-  async save(changes: Partial<SettingsPayload>): Promise<SettingsPayload> {
+  async save(changes: SettingsUpdatePayload): Promise<SettingsPayload> {
     const response = await runtimeFetch(settingsEndpoint(), {
       method: 'PUT',
       headers: {

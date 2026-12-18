@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  browserPanelCertificateExceptionSite,
   browserPanelPermissionAuditDetails,
   browserPanelWindowOpenTarget,
   plainChromeUserAgent,
@@ -138,4 +139,27 @@ test('plainChromeUserAgent drops the app and Electron tokens', () => {
   );
   const chrome = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
   assert.equal(plainChromeUserAgent(chrome), chrome);
+});
+
+test('browserPanelCertificateExceptionSite accepts only HTTPS IP literals for overridable certificate errors', () => {
+  assert.equal(browserPanelCertificateExceptionSite({
+    url: 'https://192.168.1.10/',
+    error: 'net::ERR_CERT_AUTHORITY_INVALID',
+  }), '192.168.1.10:443');
+  assert.equal(browserPanelCertificateExceptionSite({
+    url: 'https://[fd00::1]:8443/app',
+    error: 'net::ERR_CERT_COMMON_NAME_INVALID',
+  }), '[fd00::1]:8443');
+  assert.equal(browserPanelCertificateExceptionSite({
+    url: 'https://router.lan/',
+    error: 'net::ERR_CERT_AUTHORITY_INVALID',
+  }), null);
+  assert.equal(browserPanelCertificateExceptionSite({
+    url: 'https://192.168.1.10/',
+    error: 'net::ERR_CERT_REVOKED',
+  }), null);
+  assert.equal(browserPanelCertificateExceptionSite({
+    url: 'http://192.168.1.10/',
+    error: 'net::ERR_CERT_AUTHORITY_INVALID',
+  }), null);
 });

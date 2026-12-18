@@ -1,5 +1,6 @@
 import { getRemoteUrl } from '../../git/index.js';
 import { isTrustedGitHubHostOrStored } from '../host-trust.js';
+import { sameRepositoryName } from '../mappers.js';
 
 export const parseGitHubRemoteUrl = (raw) => {
   // Coerce at the I/O boundary: git always passes a string remote, but callers
@@ -58,3 +59,10 @@ export async function resolveGitHubRepoFromDirectory(directory, remoteName = 'or
     remoteUrl,
   };
 }
+
+export const canonicalRepository = (repo, metadata) => {
+  const owner = metadata?.owner?.login;
+  const name = metadata?.name;
+  if (!owner || !name || sameRepositoryName(repo, { owner, repo: name })) return repo;
+  return { ...repo, owner, repo: name, url: metadata.html_url || `https://${repo.host || 'github.com'}/${owner}/${name}` };
+};

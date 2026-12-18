@@ -275,3 +275,28 @@ test('a local TypeScript plugin outside node_modules keeps its package format', 
     assertLoads(entry, 'loaded from a local CommonJS TypeScript plugin');
   });
 });
+
+test('an installed plugin receives the bundled effect and effect/Effect modules', () => {
+  withRoot('oc-plugin-effect-', (root) => {
+    const entry = installPlugin(
+      root,
+      'opencode-effect-provider',
+      'index.ts',
+      "import { Effect } from 'effect';\nimport * as EffectSub from 'effect/Effect';\nexport const marker: string = String(typeof Effect.succeed === 'function' && EffectSub.succeed === Effect.succeed);\n",
+    );
+    assertLoads(entry, 'true');
+  });
+});
+
+test('a local plugin loaded via prepareSource receives bundled effect modules', () => {
+  withRoot('oc-plugin-effect-local-', (root) => {
+    const entry = writePackage(
+      path.join(root, 'local-effect'),
+      'local-effect',
+      'module',
+      'index.ts',
+      "import { Effect, Schema } from 'effect';\nimport * as EffectSub from 'effect/Effect';\nexport const marker: string = String(typeof Effect.succeed === 'function' && EffectSub.succeed === Effect.succeed && Boolean(Schema));\n",
+    );
+    assertLoads(entry, 'true', 'local');
+  });
+});

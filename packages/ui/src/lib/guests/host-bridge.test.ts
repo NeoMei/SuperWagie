@@ -30,11 +30,16 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   sessionActivitiesUnsubscribe: overrides.sessionActivitiesUnsubscribe ?? (() => {}),
   shellOutput: overrides.shellOutput ?? (async () => ({ output: '', cursor: 0, skipped: false })),
   shellStop: overrides.shellStop ?? (async () => ({ stopped: true })),
+  workflowRunsList: overrides.workflowRunsList ?? (async ({ sessionId }) => ({ kind: 'workflow-runs', sessionId, state: 'loading', runs: [], runsTotal: 0, complete: false })),
+  workflowRunsSubscribe: overrides.workflowRunsSubscribe ?? (() => {}),
+  workflowRunsUnsubscribe: overrides.workflowRunsUnsubscribe ?? (() => {}),
+  workflowRunOpen: overrides.workflowRunOpen ?? (async () => {}),
   storage: overrides.storage ?? (async () => ({ storage: true, op: 'keys', keys: [] })),
   setResultCards: overrides.setResultCards ?? (() => {}),
   setStatusControls: overrides.setStatusControls ?? (() => {}),
   openSession: overrides.openSession ?? (async () => {}),
   toast: overrides.toast ?? (() => {}),
+  notify: overrides.notify ?? (async () => ({ ok: true, result: { delivered: true } })),
   openUrl: overrides.openUrl ?? (async () => true),
   openSurface: overrides.openSurface ?? (() => ({ ok: true })),
   openProjectDialog: overrides.openProjectDialog ?? (() => ({ ok: true })),
@@ -72,6 +77,45 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
 });
 
 describe('answerGuestMessage', () => {
+  test('forwards notify calls and maps delivery status and host errors', async () => {
+    const delivered = await answerGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'notify',
+      id: 'oc-n1',
+      payload: { title: 'Reset in 24h', body: '12% left', tag: 'codex-reset' },
+    }, effects({
+      notify: async () => ({ ok: true, result: { delivered: true } }),
+    }));
+    expect(delivered).toEqual({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-n1',
+      ok: true,
+      payload: { delivered: true },
+    });
+
+    const limited = await answerGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'notify',
+      id: 'oc-n2',
+      payload: { title: 'Too fast' },
+    }, effects({
+      notify: async () => ({ ok: false, code: 'TOO_MANY_NOTIFICATIONS', message: 'Slow down.' }),
+    }));
+    expect(limited).toEqual({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-n2',
+      ok: false,
+      code: 'TOO_MANY_NOTIFICATIONS',
+      error: 'Slow down.',
+    });
+  });
+
   test('routes only the base through the host-owned walkthrough effect', async () => {
     const message: GuestMessage = {
       channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'open-walkthrough', id: 'compare-1',

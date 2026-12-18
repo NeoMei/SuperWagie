@@ -26,8 +26,37 @@ const EVENT_PATH = '/api/event';
 const CONTROL_PATH = '/api/openchamber/events';
 const NOTIFICATIONS_PATH = '/api/notifications/stream';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
+const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
+const LEAD_OVERVIEW_CHANGED = 'openchamber:lead-overview-changed';
 const MODES_UPDATED = 'openchamber:permission-auto-accept.updated';
 const LEFT_FOR_USER = 'openchamber:permission-auto-accept.left-for-user';
+const UPSTREAM_NOTICE_INTERVAL_MS = 1_000;
+
+const createNoticePacer = (send) => {
+  const windows = new Map();
+  const note = (key) => {
+    const open = windows.get(key);
+    if (open) {
+      open.again = true;
+      return;
+    }
+    send(key);
+    const window = {
+      again: false,
+      timer: setTimeout(() => {
+        windows.delete(key);
+        if (window.again) note(key);
+      }, UPSTREAM_NOTICE_INTERVAL_MS),
+    };
+    window.timer.unref?.();
+    windows.set(key, window);
+  };
+  const close = () => {
+    for (const { timer } of windows.values()) clearTimeout(timer);
+    windows.clear();
+  };
+  return { note, close };
+};
 // Both streams inside are quiet but for a heartbeat, every 25 and 20 seconds, so a quiet minute
 // is a dead stream; the reader's default of 20 seconds would drop and remake a healthy idle one.
 const SPACE_STATE_STALL_TIMEOUT_MS = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS;
@@ -44,6 +73,7 @@ export const reconnectDelayAfter = (failures) => Math.min(RECONNECT_CAP_MS, RECO
 const liveStatusSchema = z.object({ status: z.enum(['busy', 'idle']) });
 const statusSchema = z.object({ sessions: z.record(z.string(), z.unknown()).default({}) }).passthrough();
 const eventPayloadSchema = z.object({ location: z.object({ directory: z.string() }).passthrough().optional() }).passthrough();
+const leadOverviewChangedSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
 // A queue change inside, rebuilt from these fields only; the items are the space's own, carried for display.
 // The permission modes of the space's sessions and a request left for the user, rebuilt the same way.
 const modesUpdateSchema = z.object({
@@ -94,6 +124,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
   const sources = new Map();
 
   const inject = (spaceId, payload, directory) => hub.injectEvent({ payload, directory, spaceId });
+  const terminalNotices = createNoticePacer((spaceId) => broadcastUiEvent?.({ type: TERMINAL_SESSIONS_CHANGED, properties: { spaceId } }));
 
   const announce = (spaceId, status, wasReady) => {
     inject(spaceId, { type: 'openchamber:space-stream', properties: { spaceId, status, wasReady, timestamp: now() } }, 'global');
@@ -163,8 +194,25 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     if (broadcastUiEvent) {
       source.stateReaders.push(startStateReader(spaceId, controller.signal, {
         path: CONTROL_PATH,
-        announce: () => broadcastUiEvent({ type: 'openchamber:space-queue-stream', properties: { spaceId, status: 'connected' } }),
-        forward: (payload) => { if (payload?.type === QUEUE_UPDATED) forwardQueueUpdate(spaceId, payload); },
+        announce: () => {
+          broadcastUiEvent({ type: 'openchamber:space-queue-stream', properties: { spaceId, status: 'connected' } });
+          terminalNotices.note(spaceId);
+        },
+        forward: (payload) => {
+          if (payload?.type === QUEUE_UPDATED) forwardQueueUpdate(spaceId, payload);
+          else if (payload?.type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(spaceId);
+          else if (payload?.type === LEAD_OVERVIEW_CHANGED) {
+            const parsed = leadOverviewChangedSchema.safeParse(payload);
+            if (!parsed.success) return;
+            const { sessionId } = parsed.data.properties;
+            if (!speaksFor(spaceId, 'a lead overview change', sessionId)) return;
+            if (index.claimedBy(sessionId) !== spaceId) {
+              logger.warn?.(`[spaces] dropped a lead overview change of space ${spaceId}: space_session_unclaimed`);
+              return;
+            }
+            broadcastUiEvent({ type: LEAD_OVERVIEW_CHANGED, properties: { sessionId, spaceId } });
+          }
+        },
       }));
     }
     if (broadcastGlobalUiEvent) {
@@ -256,6 +304,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     for (const reader of source.stateReaders) reader.stop();
   };
 
+  let followedSpaces = new Set();
   return {
     /**
      * Follows the list of spaces: a connection for each new one, none for one that is gone. A
@@ -264,7 +313,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
      */
     sync(spaceIds, { paused = new Set() } = {}) {
       const wanted = new Set(spaceIds);
-      for (const spaceId of Array.from(sources.keys())) {
+      for (const spaceId of followedSpaces) {
         if (!wanted.has(spaceId)) {
           stop(spaceId);
           index.forget(spaceId);
@@ -272,6 +321,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
           stop(spaceId);
         }
       }
+      followedSpaces = wanted;
       for (const spaceId of wanted) {
         if (!paused.has(spaceId)) start(spaceId);
       }
@@ -280,6 +330,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     has: (spaceId) => sources.has(spaceId),
     close() {
       for (const spaceId of Array.from(sources.keys())) stop(spaceId);
+      terminalNotices.close();
     },
   };
 }

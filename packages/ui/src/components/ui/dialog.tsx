@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 import { useI18n } from '@/lib/i18n'
 import { Icon } from "@/components/icon/Icon";
 import { DockedPanelSurfaceContext } from "@/hooks/usePageColors";
+import { OverlayContainerContext } from "./overlay-container";
 
 let openDialogCount = 0;
 
@@ -39,7 +40,8 @@ function DialogTrigger({
 function DialogPortal({
   ...props
 }: React.ComponentProps<typeof BaseDialog.Portal>) {
-  return <BaseDialog.Portal {...props} />
+  const container = React.useContext(OverlayContainerContext)
+  return <BaseDialog.Portal container={container ?? undefined} {...props} />
 }
 
 const DialogOverlay = React.forwardRef<
@@ -77,6 +79,7 @@ type DialogContentProps = Omit<React.ComponentProps<typeof BaseDialog.Popup>, "c
   showCloseButton?: boolean
   backdropProps?: React.ComponentProps<typeof DialogOverlay>
   layerClassName?: string
+  fullWindow?: boolean
   children?: React.ReactNode
 }
 
@@ -92,6 +95,7 @@ function DialogContent({
   showCloseButton = true,
   backdropProps,
   layerClassName,
+  fullWindow = false,
   ref,
   initialFocus,
   ...props
@@ -126,7 +130,8 @@ function DialogContent({
             // The canvas tone, like the Settings window: in themes whose
             // elevated surface is lighter, a dialog would otherwise read as a
             // grey slab over the dimmed app.
-            "oc-window-corners relative pointer-events-auto outline-none bg-background flex flex-col w-full max-w-lg max-h-full gap-4 border p-5 oc-modal-shadow overflow-y-auto pwa-dialog-content origin-center",
+            "relative pointer-events-auto outline-none bg-background flex flex-col w-full max-w-lg max-h-full gap-4 border p-5 oc-modal-shadow overflow-y-auto origin-center",
+            !fullWindow && "oc-window-corners pwa-dialog-content",
             "transition-all duration-150 ease-out",
             "data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.98]",
             "data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.98]",

@@ -1,10 +1,10 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, mock, spyOn, test } from 'bun:test';
 
 import { adoptRelayTunnel, getActiveRelayTunnel } from '@/lib/relay/runtime-tunnel';
 import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
-import { autoConnectLastInstance, createMobilePasswordOperationTracker, isActiveRuntimeConnection, loadMobileConnections, migrateLegacyInlineTokenRecords, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
+import { autoConnectLastInstance, createMobilePasswordOperationTracker, isActiveRuntimeConnection, loadMobileConnections, migrateLegacyInlineTokenRecords, reprobeActiveConnection, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
@@ -591,6 +591,63 @@ describe('relay probe while the runtime is on the relay', () => {
       expect(outcome).toEqual({ status: 'unreachable', label: 'Relay' });
     } finally {
       restoreRelayGlobals();
+    }
+  });
+});
+
+describe('mobile direct serverId verification', () => {
+  test('auto-connect and warm resume verify the saved serverId on unauthenticated /health before sending a bearer', async () => {
+    installTestWindow();
+    const url = 'https://runtime.example';
+    let reportedServerId: string | undefined = 'other';
+    const requests: Array<[string, string | null, RequestRedirect | undefined]> = [];
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const parsed = new URL(String(input));
+      if (parsed.pathname === '/health' || parsed.pathname === '/auth/session') {
+        requests.push([parsed.pathname, new Headers(init?.headers).get('Authorization'), init?.redirect]);
+      }
+      return Response.json(parsed.pathname === '/health' ? { serverId: reportedServerId } : { authenticated: true });
+    });
+
+    try {
+      await upsertMobileConnection({
+        serverId: 'saved-id',
+        label: 'Saved',
+        candidates: [{ kind: 'direct', url }],
+        clientToken: 'secret-token',
+      });
+
+      // Mismatched serverId refuses before /auth/session and never sends bearer on /health.
+      expect((await autoConnectLastInstance()).status).toBe('unreachable');
+      expect(requests.splice(0)).toEqual([['/health', null, 'error']]);
+
+      // Missing serverId also refuses when a saved serverId is expected.
+      reportedServerId = undefined;
+      expect((await autoConnectLastInstance()).status).toBe('unreachable');
+      expect(requests.splice(0)).toEqual([['/health', null, 'error']]);
+
+      // Matching serverId connects and sends bearer only to /auth/session.
+      reportedServerId = 'saved-id';
+      expect((await autoConnectLastInstance()).status).toBe('connected');
+      expect(requests.splice(0)).toEqual([
+        ['/health', null, 'error'],
+        ['/auth/session', 'Bearer secret-token', 'error'],
+      ]);
+
+      // Warm resume (reprobeActiveConnection) checks unauthenticated /health before bearer too.
+      reportedServerId = 'other';
+      expect(await reprobeActiveConnection()).toBe('unreachable');
+      expect(requests.splice(0)).toEqual([['/health', null, 'error']]);
+
+      reportedServerId = 'saved-id';
+      expect(await reprobeActiveConnection()).toBe('unchanged');
+      expect(requests.splice(0)).toEqual([
+        ['/health', null, 'error'],
+        ['/auth/session', 'Bearer secret-token', 'error'],
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+      restoreGlobals();
     }
   });
 });

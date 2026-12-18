@@ -19,13 +19,15 @@ import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { Icon } from '@/components/icon/Icon';
 import { useUIStore } from '@/stores/useUIStore';
 import { getMarkdownSelectionText, normalizeMarkdownCopyContent } from './markdown/selectionMarkdown';
+import { markCopiedContent } from './markdown/copyMarker';
 import { cloneSelectionContent } from './markdown/selectionRange';
 import { copyMarkdownToClipboard, copyTextToClipboard } from '@/lib/clipboard';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { FadeInOnReveal } from './message/FadeInOnReveal';
 import type { ToolPopupContent } from './message/types';
 import { getMarkdownCjk, getMarkdownProcessingOptions, markdownMath, remarkLiteralText } from './markdown/streamdownPlugins';
-import { fenceUiBlocks } from './uiBlocks/taggedBlocks';
+import { fenceReplyUiBlocks } from './uiBlocks/taggedBlocks';
+import { useProgramCheck } from './uiBlocks/useUiBlockComponent';
 import { MarkdownMediaProvider, type MarkdownDocumentAssets } from './markdown/MarkdownMediaContext';
 import {
   MarkdownImage,
@@ -245,6 +247,7 @@ function selectedCopyPayload(element: HTMLElement): { text: string; html: string
   const holder = element.ownerDocument.createElement('div');
   holder.appendChild(cloneSelectionContent(range));
   normalizeMarkdownCopyContent(holder);
+  markCopiedContent(holder);
   return { text, html: holder.innerHTML };
 }
 
@@ -520,10 +523,11 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({
   if (renderMode.identity !== identity) {
     setRenderMode({ identity, mode: initialMode });
   }
+  useProgramCheck(variant === 'assistant' ? content : '');
   const body = (
     <MarkdownContent
       key={identity}
-      content={variant === 'assistant' ? fenceUiBlocks(content) : content}
+      content={variant === 'assistant' ? fenceReplyUiBlocks(content) : content}
       singleTilde={false}
       uiBlocks={variant === 'assistant'}
       mode={renderMode.identity === identity ? renderMode.mode : initialMode}

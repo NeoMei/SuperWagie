@@ -10,7 +10,7 @@ import {
 } from '@/components/sections/shared/SettingsSection';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
-import { useProviderLogo } from '@/hooks/useProviderLogo';
+import { providerLogoSources } from '@/hooks/useProviderLogo';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -83,7 +83,8 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   ));
   const seededEditProviderIdRef = React.useRef<string | null>(null);
   const logoProviderId = form.providerID.trim() || 'custom';
-  const { hasLogo: providerHasLogo } = useProviderLogo(logoProviderId);
+  const { localLogoSrc, remoteLogoSrc } = providerLogoSources(logoProviderId);
+  const providerHasLogo = Boolean(localLogoSrc || remoteLogoSrc);
 
   React.useEffect(() => {
     if (!initialValues) {

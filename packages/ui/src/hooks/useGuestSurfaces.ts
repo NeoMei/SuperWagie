@@ -6,6 +6,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { guestActionEntries, type GuestActionEntry } from '@/lib/guests/actions';
 import { isGuestActive } from '@/lib/guests/capabilities';
+import { useIsGuestPageDirty } from '@/lib/guests/page-dirty';
 import { localizeBuiltInGuest } from '@/lib/guests/built-in-copy';
 import { useI18n } from '@/lib/i18n';
 import { guestCommandEntries, type GuestCommandEntry } from '@/lib/guests/commands';
@@ -73,6 +74,23 @@ export const useGuestPages = () => {
     if (isVSCodeRuntime() || isMobileSurfaceRuntime()) return [];
     return guests.filter((guest) => guest.pageEntry && isGuestActive(guest));
   }, [guests]);
+};
+
+export const useOpenGuestPage = (openGuestPageId: string | null): InstalledGuest | null => {
+  const scopedPages = useGuestPages();
+  const allGuests = useGuestsStore((state) => state.guests);
+  const dirty = useIsGuestPageDirty(openGuestPageId);
+  const { t } = useI18n();
+  return React.useMemo(() => {
+    if (!openGuestPageId || isVSCodeRuntime() || isMobileSurfaceRuntime()) return null;
+    const scoped = scopedPages.find((guest) => guest.id === openGuestPageId);
+    if (scoped) return scoped;
+    if (!dirty) return null;
+    const fallback = allGuests.find((guest) => guest.id === openGuestPageId);
+    return fallback && fallback.pageEntry && isGuestActive(fallback)
+      ? localizeBuiltInGuest(fallback, t)
+      : null;
+  }, [allGuests, dirty, openGuestPageId, scopedPages, t]);
 };
 
 const EMPTY_STATUS_SECTIONS: InstalledGuest[] = [];

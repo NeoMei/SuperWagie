@@ -10,6 +10,7 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { useGitStore, useGitAllBranches, useGitRepoStatusMap } from '@/stores/useGitStore';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -56,6 +57,7 @@ import {
 } from './sidebar/sessionWorktreeMenu';
 import { resolveProjectRef } from '@/lib/worktreeSessionCreator';
 import { SessionContentSearch } from './SessionContentSearch';
+import { NewPinListDialog } from './sidebar/sections/NewPinListDialog';
 
 const PROJECT_ACTIVE_SESSION_STORAGE_KEY = 'oc.sessions.activeSessionByProject';
 const activeSessionByProjectSchema = z.record(z.string(), z.string().min(1).catch(''));
@@ -180,11 +182,13 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const openNewSessionDraftFromTree = React.useCallback<typeof openNewSessionDraft>((options) => {
     // Starting a draft always leaves any full-page surface, even when a
     // draft was already open (no store transition fires in that case).
-    useUIStore.getState().closeMainSurfaces();
-    openNewSessionDraft(options);
-    if (isVSCode) {
-      window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
-    }
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      openNewSessionDraft(options);
+      if (isVSCode) {
+        window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
+      }
+    });
   }, [isVSCode, openNewSessionDraft]);
   const updateStore = useUpdateStore(useShallow((s) => ({
     checkForUpdates: s.checkForUpdates,
@@ -784,13 +788,17 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         open={newWorktreeDialogOpen}
         onOpenChange={setNewWorktreeDialogOpen}
         onWorktreeCreated={(worktreePath) => {
-          useUIStore.getState().closeMainSurfaces();
-          if (mobileVariant) {
-            setSessionSwitcherOpen(false);
-          }
-          openNewSessionDraft({ directoryOverride: worktreePath, preserveDirectoryOverride: true });
+          guardGuestPageLeave(() => {
+            useUIStore.getState().closeMainSurfaces();
+            if (mobileVariant) {
+              setSessionSwitcherOpen(false);
+            }
+            openNewSessionDraft({ directoryOverride: worktreePath, preserveDirectoryOverride: true });
+          });
         }}
       />
+
+      <NewPinListDialog />
 
     </div>
     </TooltipProvider>

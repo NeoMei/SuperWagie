@@ -25,6 +25,7 @@
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 
+import { isNetworkRepository } from './mappers.js';
 import { checkContextSchema, isGraphqlRateLimitError, parseSummaryRefs, summarizeCheckContexts, toDiscussionState } from './pr-summaries.js';
 
 const REFERENCE_PAGE_SIZE = 30;
@@ -820,7 +821,7 @@ export function parseReferenceLookup(text, repos, kind = 'issue') {
   }
   const url = trimmed.match(/^(?:https?:\/\/)?github\.com\/([^/\s]+)\/([^/\s]+)\/(issues|pull|discussions)\/(\d+)(?:[/?#]\S*)?$/i);
   if (url && (url[3].toLowerCase() === 'discussions') === (family === 'discussion')) {
-    const target = repos.filter((entry) => repoKey(entry.owner, entry.repo) === repoKey(url[1], url[2]));
+    const target = repos.filter((entry) => isNetworkRepository(entry, { owner: url[1], repo: url[2] }));
     return { number: Number(url[4]), repos: target, family };
   }
   return null;

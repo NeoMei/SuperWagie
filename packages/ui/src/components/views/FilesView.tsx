@@ -110,7 +110,8 @@ import { imageNeighborsOf } from './files/imageNeighbors';
 
 import { useMarkdownLocalAssets } from './files/previews/useMarkdownLocalAssets';
 import { useHtmlPreviewUrl } from './files/useHtmlPreviewUrl';
-import { useRawAssetUrl } from './files/useRawAssetUrl';
+import { usePdfAssetUpdate } from './files/usePdfAssetUpdate';
+import { RAW_ASSET_READ_FAILED, useRawAssetUrl } from './files/useRawAssetUrl';
 import { useHtmlPreviewAnnotation } from './files/useHtmlPreviewAnnotation';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
@@ -2522,6 +2523,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
   // without isDirty in its dependency array (avoids interval restart on every edit/save).
   const isDirtyRef = React.useRef(isDirty);
   isDirtyRef.current = isDirty;
+  const keepsPdfPreviewRef = React.useRef(false);
 
   React.useEffect(() => subscribeToFileContentInvalidation(({ runtimeKey, paths }) => {
     const selectedPath = selectedFile?.path;
@@ -2596,6 +2598,12 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
           }
 
           const sawMissing = missingSeenPathRef.current === selectedPath;
+          if (keepsPdfPreviewRef.current && sawMissing && !showsFailure) {
+            missingSeenPathRef.current = null;
+            lastLoadedFileStatRef.current = latestStat;
+            setFileContentRevision((revision) => revision + 1);
+            return;
+          }
           const step = openFilePollStep({ stat: 'found', showsFailure, sawMissing, hasUnsavedChanges: hasUnsavedChanges(), moving: false });
           if (step === 'reload') {
             lastLoadedFileStatRef.current = null;
@@ -2648,6 +2656,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
             return;
           }
           missingSeenPathRef.current = selectedPath;
+          if (keepsPdfPreviewRef.current && lastLoadedFileStatRef.current?.path === selectedPath) return;
           lastLoadedFileStatRef.current = null;
           setFileContent('');
           setDraftContent('');
@@ -3893,6 +3902,15 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
 
   // PDFs, audio, video and fonts are handed to the browser as a URL it owns
   // (iframe, media element, FontFace), so they need the scoped URL token.
+  const pdfFileKey = isSelectedPdf && selectedFile?.path
+    ? JSON.stringify([runtimeKey, root, selectedFile.path])
+    : null;
+  const {
+    rawAssetRevision,
+    updateAvailable: pdfUpdateAvailable,
+    deferred: defersPdfUpdate,
+    reload: reloadPdfAsset,
+  } = usePdfAssetUpdate(pdfFileKey, String(fileContentRevision), Boolean(fileError));
   const usesRawAssetUrl = isSelectedPdf || isSelectedMedia || isSelectedFont;
   const rawAssetRequest = React.useMemo(
     () => (selectedFile?.path && usesRawAssetUrl
@@ -3900,11 +3918,11 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
         runtime: runtimeKey,
         path: selectedFile.path,
         directory: root || '',
-        revision: String(fileContentRevision),
+        revision: rawAssetRevision,
         outsideWorkspace: selectedFileReadOptions.allowOutsideWorkspace,
       }
       : null),
-    [runtimeKey, selectedFile?.path, usesRawAssetUrl, root, fileContentRevision, selectedFileReadOptions.allowOutsideWorkspace],
+    [runtimeKey, selectedFile?.path, usesRawAssetUrl, root, rawAssetRevision, selectedFileReadOptions.allowOutsideWorkspace],
   );
 
   const htmlPreviewRequest = React.useMemo(
@@ -3919,8 +3937,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
     [selectedFile?.path, isHtml, htmlViewMode, runtime.isVSCode, root, fileContentRevision, selectedFileReadOptions.allowOutsideWorkspace],
   );
 
-  const assetAuthErrorFallback = t('filesView.error.readFileFailed');
-  const htmlPreview = useHtmlPreviewUrl(htmlPreviewRequest, assetAuthErrorFallback);
+  const htmlPreview = useHtmlPreviewUrl(htmlPreviewRequest, t('filesView.error.readFileFailed'));
   const htmlPreviewFrameRef = React.useRef<HTMLIFrameElement | null>(null);
   const htmlPreviewAnnotation = useHtmlPreviewAnnotation({
     frameRef: htmlPreviewFrameRef,
@@ -3933,7 +3950,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
     if (htmlPreview.status === 'error') setFileError(htmlPreview.message);
     else if (htmlPreview.status === 'ready') setFileError(null);
   }, [htmlPreview, setFileError]);
-  const rawAsset = useRawAssetUrl(rawAssetRequest, setFileError, assetAuthErrorFallback);
+  const rawAsset = useRawAssetUrl(rawAssetRequest, setFileError);
   const isPdfAssetAuthLoading = rawAsset.loading;
 
   const imageSrc = selectedFile?.path && isSelectedImage
@@ -3943,16 +3960,28 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
     : '';
 
   const pdfSrc = rawAsset.src;
+  keepsPdfPreviewRef.current = defersPdfUpdate && Boolean(pdfSrc);
 
   const renderPdfPreview = React.useCallback((file: FileNode) => (
-    <div className="h-full overflow-hidden bg-[var(--surface-background)]">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--surface-background)]">
+      {pdfUpdateAvailable ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 bg-[var(--status-info-background)] px-3 py-1">
+          <span role="status" className="typography-meta min-w-0 text-[var(--status-info-text)]">
+            {t('filesView.artifact.pdf.updated')}
+          </span>
+          <Button type="button" variant="outline" size="xs" className="min-h-9 shrink-0" onClick={reloadPdfAsset}>
+            {t('filesView.artifact.pdf.reload')}
+          </Button>
+        </div>
+      ) : null}
       <iframe
+        key="viewer"
         src={pdfSrc}
-        className="h-full w-full border-0"
+        className="min-h-0 w-full flex-1 border-0"
         title={file.name}
       />
     </div>
-  ), [pdfSrc]);
+  ), [pdfSrc, pdfUpdateAvailable, reloadPdfAsset, t]);
 
   const downloadButton = selectedFile && files.downloadFile ? (
     <Button
@@ -5295,7 +5324,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
               )
           ) : fileError ? (
             <div className="flex flex-col items-start gap-3 p-3 typography-ui text-[color:var(--status-error)]">
-              <div>{fileError}</div>
+              <div>{fileError === RAW_ASSET_READ_FAILED ? t('filesView.error.readFileFailed') : fileError}</div>
               <Button variant="outline" size="sm" onClick={() => { setFailedFilePath(null); setLoadedFilePath(null); setFileError(null); setFileContentRevision((value) => value + 1); }}>{t('filesView.artifact.office.retry')}</Button>
             </div>
 ) : showCanvas ? (
@@ -5650,7 +5679,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
               )
           ) : fileError ? (
             <div className="flex flex-col items-start gap-3 p-4 typography-ui text-[color:var(--status-error)]">
-              <div>{fileError}</div>
+              <div>{fileError === RAW_ASSET_READ_FAILED ? t('filesView.error.readFileFailed') : fileError}</div>
               <Button variant="outline" size="sm" onClick={() => { setFailedFilePath(null); setLoadedFilePath(null); setFileError(null); setFileContentRevision((value) => value + 1); }}>{t('filesView.artifact.office.retry')}</Button>
             </div>
 ) : showCanvas ? (

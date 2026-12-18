@@ -10,11 +10,14 @@ import * as os from 'os';
 import * as fs from 'fs';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { execGit as executeGit } from './bridge-git-process-runtime';
+import { execGit as executeGit, startInteractiveGit } from './bridge-git-process-runtime';
+import { createStashOperations } from '../../web/server/lib/git/stash.js';
 import { readConfig } from './opencodeConfig';
 import { readProjectStartCommand } from '../../web/server/lib/opencode/project-start-command.js';
 import { resolveWorktreeDirectory } from './worktree-directory';
 import { readSubmoduleState, resolveGitPathTarget, type GitPathUnavailable, type GitSubmoduleState } from './gitPathDiff';
+import * as gitFileCommands from './gitFileCommands';
+import { extractPatchTargetPath } from './gitHunkTarget';
 import { parseGitRemoteListing, type GitRemote } from './gitRemoteListing';
 import type { API as GitAPI, Repository, GitExtension, Status } from './git.d';
 
@@ -448,7 +451,7 @@ function mapStatus(status: Status): string {
 }
 
 function getRepositoryRelativePath(repo: Repository, uri: vscode.Uri): string {
-  return path.relative(repo.rootUri.fsPath, uri.fsPath).replace(/\\/g, '/');
+  return path.relative(repo.rootUri.fsPath, uri.fsPath).split(path.sep).join('/');
 }
 
 /**
@@ -2553,27 +2556,7 @@ export async function snapshotWorktree(directory: string, input: { ref?: string 
  * Get diff for a status path. A path that no longer resolves, or a nested
  * repository, is reported as unavailable rather than as an empty diff.
  */
-export async function getGitDiff(
-  directory: string, 
-  filePath: string, 
-  staged = false,
-  contextLines?: number
-): Promise<{ kind: 'diff'; diff: string; submodule: GitSubmoduleState | null } | GitPathUnavailable> {
-  const target = await resolveGitPathTarget(execGit, directory, filePath);
-  if (target.kind === 'unavailable') return target;
-
-  const args = ['diff'];
-  if (staged) args.push('--cached');
-  if (typeof contextLines === 'number') args.push(`-U${contextLines}`);
-  args.push('--', target.repoPath);
-
-  const result = await execGit(args, directory);
-  if (result.exitCode !== 0) {
-    throw new Error(result.stderr.trim() || 'Failed to get Git diff');
-  }
-  const submodule = target.kind === 'submodule' ? await readSubmoduleState(execGit, directory, target) : null;
-  return { kind: 'diff', diff: result.stdout, submodule };
-}
+export const getGitDiff = (directory: string, filePath: string, staged?: boolean, contextLines?: number) => gitFileCommands.getGitDiff(execGit, directory, filePath, staged, contextLines);
 
 /**
  * Get diff between two refs for a file (base...head).
@@ -2704,94 +2687,9 @@ export async function getGitFileDiff(
 /**
  * Revert a file to its last committed state
  */
-export async function revertGitFile(
-  directory: string,
-  filePath: string,
-  options: { scope?: 'all' | 'working' } = {},
-): Promise<void> {
-  const scope = options.scope === 'working' ? 'working' : 'all';
-  const tracked = await execGit(['ls-files', '--error-unmatch', '--', filePath], directory);
-  if (tracked.exitCode !== 0) {
-    const clean = await execGit(['clean', '-f', '-d', '--', filePath], directory);
-    if (clean.exitCode !== 0) {
-      const root = path.resolve(directory);
-      const target = path.resolve(directory, filePath);
-      if (target !== root && !target.startsWith(root + path.sep)) {
-        throw new Error(`Path is outside repository: ${filePath}`);
-      }
-      await fs.promises.rm(target, { recursive: true, force: true });
-    }
-    return;
-  }
-
-  if (scope === 'all') {
-    const unstage = await execGit(['restore', '--staged', '--', filePath], directory);
-    if (unstage.exitCode !== 0) {
-      await execGit(['reset', 'HEAD', '--', filePath], directory);
-    }
-  }
-
-  const restore = await execGit(['restore', '--', filePath], directory);
-  if (restore.exitCode === 0) {
-    return;
-  }
-
-  const fallback = await execGit(['checkout', '--', filePath], directory);
-  if (fallback.exitCode !== 0) {
-    throw new Error(fallback.stderr || restore.stderr || 'Failed to revert git file');
-  }
-}
-
-export async function stageGitFiles(directory: string, filePaths: string[]): Promise<void> {
-  const paths = filePaths.map((path) => path.trim()).filter(Boolean);
-
-  if (paths.length === 0) {
-    throw new Error('path is required');
-  }
-  const result = await execGit(['add', '--', ...paths], directory);
-  if (result.exitCode === 0) {
-    return;
-  }
-
-  const isPathspecError =
-    /pathspec/.test(result.stderr) && /did not match any files/.test(result.stderr);
-  if (!isPathspecError) {
-    throw new Error(result.stderr || 'Failed to stage git file');
-  }
-
-  // During rapid stage/unstage toggling the optimistic UI can request staging a
-  // path that a prior queued mutation already staged (most visibly a deletion,
-  // whose file is gone from the working tree). `git add` aborts the whole batch on
-  // a single unmatched pathspec, so retry per-path and skip the ones already in
-  // their target state rather than failing the entire "stage all".
-  for (const path of paths) {
-    const perPath = await execGit(['add', '--', path], directory);
-    if (perPath.exitCode === 0) {
-      continue;
-    }
-    const perPathIsPathspecError =
-      /pathspec/.test(perPath.stderr) && /did not match any files/.test(perPath.stderr);
-    if (!perPathIsPathspecError) {
-      throw new Error(perPath.stderr || 'Failed to stage git file');
-    }
-  }
-}
-
-export async function unstageGitFiles(directory: string, filePaths: string[]): Promise<void> {
-  const paths = filePaths.map((path) => path.trim()).filter(Boolean);
-
-  if (paths.length === 0) {
-    throw new Error('path is required');
-  }
-  const result = await execGit(['restore', '--staged', '--', ...paths], directory);
-  if (result.exitCode === 0) {
-    return;
-  }
-  const fallback = await execGit(['reset', 'HEAD', '--', ...paths], directory);
-  if (fallback.exitCode !== 0) {
-    throw new Error(fallback.stderr || result.stderr || 'Failed to unstage git file');
-  }
-}
+export const revertGitFile = (directory: string, filePath: string, options?: { scope?: 'all' | 'working' }) => gitFileCommands.revertGitFile(execGit, directory, filePath, options);
+export const stageGitFiles = (directory: string, filePaths: string[]) => gitFileCommands.stageGitFiles(execGit, directory, filePaths);
+export const unstageGitFiles = (directory: string, filePaths: string[]) => gitFileCommands.unstageGitFiles(execGit, directory, filePaths);
 
 const HUNK_ACTION_ARGS: Record<'stage' | 'unstage' | 'discard', string[]> = {
   stage: ['--cached'],
@@ -2799,56 +2697,10 @@ const HUNK_ACTION_ARGS: Record<'stage' | 'unstage' | 'discard', string[]> = {
   discard: ['--reverse'],
 };
 
-const parsePatchPathToken = (line: string): string | null => {
-  const value = String(line || '').replace(/^(?:-{3}|\+{3})\s+/, '');
-  if (!value || value === '/dev/null') {
-    return null;
-  }
-
-  if (value.startsWith('"')) {
-    let token = '"';
-    let escaped = false;
-    for (let index = 1; index < value.length; index += 1) {
-      const char = value[index];
-      token += char;
-      if (escaped) {
-        escaped = false;
-      } else if (char === '\\') {
-        escaped = true;
-      } else if (char === '"') {
-        break;
-      }
-    }
-
-    try {
-      return JSON.parse(token) as string;
-    } catch {
-      return token.slice(1, token.endsWith('"') ? -1 : undefined);
-    }
-  }
-
-  return value.split('\t', 1)[0] || null;
-};
-
-const normalizePatchTargetPath = (value: string | null): string | null => {
-  if (!value || value === '/dev/null') {
-    return null;
-  }
-  return value.replace(/^[ab]\//, '').replace(/\\/g, '/');
-};
-
-const extractPatchTargetPath = (patch: string): string | null => {
-  const matches = [...patch.matchAll(/^(?:-{3}|\+{3})\s+.+$/gm)];
-  const realTargets = matches
-    .map((match) => normalizePatchTargetPath(parsePatchPathToken(match[0] ?? '')))
-    .filter((value): value is string => Boolean(value));
-  return realTargets[0] || null;
-};
-
 const getRepoRelativePath = async (directory: string, filePath: string): Promise<string> => {
-  const normalizedFilePath = normalizePath(filePath).replace(/\\/g, '/');
+  const normalizedFilePath = path.normalize(filePath);
   if (!path.isAbsolute(normalizedFilePath)) {
-    return normalizedFilePath.replace(/^\.?\//, '');
+    return normalizedFilePath.split(path.sep).join('/');
   }
 
   const rootResult = await execGit(['rev-parse', '--show-toplevel'], directory);
@@ -2856,8 +2708,8 @@ const getRepoRelativePath = async (directory: string, filePath: string): Promise
     throw new Error(rootResult.stderr || 'Failed to resolve repository root');
   }
 
-  const repoRoot = normalizePath(rootResult.stdout.trim());
-  return path.relative(repoRoot, normalizedFilePath).replace(/\\/g, '/');
+  const repoRoot = rootResult.stdout.replace(/\r?\n$/, '');
+  return path.relative(repoRoot, normalizedFilePath).split(path.sep).join('/');
 };
 
 /**
@@ -2885,7 +2737,7 @@ export async function applyGitHunk(
 
   const repoRelativePath = await getRepoRelativePath(directory, filePath);
   const targetPath = extractPatchTargetPath(patch);
-  if (targetPath && targetPath !== repoRelativePath && targetPath !== filePath.replace(/\\/g, '/')) {
+  if (!targetPath || targetPath !== repoRelativePath) {
     throw new Error('patch target path does not match the requested file');
   }
 
@@ -3280,14 +3132,23 @@ export async function gitPull(
   };
 }
 
-export async function listGitStashes(directory: string): Promise<Array<{ ref: string; message: string; relativeTime: string; hash: string }>> {
-  const result = await execGit(['stash', 'list', '--format=%gd%x1f%gs%x1f%cr%x1f%H'], directory);
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'Failed to list stashes');
-  return result.stdout.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
-    const [ref = '', message = '', relativeTime = '', hash = ''] = line.split('\x1f');
-    return { ref, message, relativeTime, hash };
-  }).filter((entry) => entry.ref);
-}
+export const {
+  listStashesWithActions: listGitStashes,
+  stashApply: applyGitStash,
+  stashDrop: dropGitStash,
+  stashPop: popGitStash,
+} = createStashOperations(
+  async (directory) => ({
+    git: {
+      raw: async (args: string[]) => {
+        const result = await execGit(args, directory);
+        if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || 'Git stash operation failed');
+        return result.stdout;
+      },
+    },
+  }),
+  (directory, args) => startInteractiveGit(gitApi?.git.path || 'git', args, normalizePath(directory)),
+);
 
 export async function countGitStashFiles(directory: string, refs: string[]): Promise<Record<string, number>> {
   const uniqueRefs = Array.from(new Set(refs.map((ref) => String(ref || '').trim()).filter(Boolean)));
@@ -3314,34 +3175,6 @@ export async function stashGitChanges(directory: string, options: { message?: st
   if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'Failed to stash changes');
   const output = result.stdout.trim() || result.stderr.trim();
   return { success: true, created: !/no local changes/i.test(output), message, output };
-}
-
-export async function applyGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> {
-  const ref = options.ref || 'stash@{0}';
-  // Prefer --index so the staged/unstaged split captured in the stash is restored
-  // faithfully. Fall back to a plain apply when the index can't be reinstated
-  // cleanly (e.g. conflicts), which is the prior behavior.
-  const withIndex = await execGit(['stash', 'apply', '--index', ref], directory);
-  if (withIndex.exitCode === 0) {
-    return { success: true, ref };
-  }
-  const result = await execGit(['stash', 'apply', ref], directory);
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || 'Failed to apply stash');
-  return { success: true, ref };
-}
-
-export async function dropGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> {
-  const ref = options.ref || 'stash@{0}';
-  const result = await execGit(['stash', 'drop', ref], directory);
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || 'Failed to drop stash');
-  return { success: true, ref };
-}
-
-export async function popGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> {
-  const ref = options.ref || 'stash@{0}';
-  await applyGitStash(directory, { ref });
-  await dropGitStash(directory, { ref });
-  return { success: true, ref };
 }
 
 /**

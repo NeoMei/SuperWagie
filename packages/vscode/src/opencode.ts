@@ -5,8 +5,9 @@ import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as net from 'net';
-import { spawnSync } from 'child_process';
+import { execFile, spawnSync } from 'child_process';
 import { randomBytes } from 'crypto';
+import { promisify } from 'node:util';
 import { normalizeWindowsDriveLetter } from './pathUtils';
 import { resolveWorkingDirectoryChange } from './workingDirectoryChange';
 import { reapOrphanedProcesses } from './opencodeProcessRegistry';
@@ -19,6 +20,7 @@ import { spawnManagedOpenCodeProcess } from './managed-opencode-process';
 import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
 import { isExecutable, isKnownOpenCodeDesktopAppPath, isMacOpenCodeAppBundlePath, resolveDetectedOpencodeCliPath } from './opencodeCliDiscovery';
 import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
+import { probeExternalOpenCode } from './opencode-ready';
 
 const t = vscode.l10n.t;
 
@@ -26,6 +28,7 @@ const READY_CHECK_TIMEOUT_MS = 30000;
 // VS Code gives `deactivate` 5 seconds before the extension host exits. The
 // tree kill after this grace has to fit in what is left.
 const WINDOWS_OPENCODE_STDIN_SHUTDOWN_GRACE_MS = 3000;
+const execute = promisify(execFile);
 
 // Reuse a single output channel across restarts instead of creating (and
 // leaking) a new one on every waitForReady call.
@@ -72,7 +75,8 @@ type SetWorkingDirectoryResult =
 export interface OpenCodeManager {
   start(workdir?: string): Promise<void>;
   stop(): Promise<void>;
-  restart(): Promise<void>;
+  restart(): Promise<boolean>;
+  probeHealth(): Promise<boolean>;
   upgradeCli(): Promise<void>;
   installV2(): Promise<void>;
   getCompatibility(): Promise<OpenCodeCompatibility>;
@@ -576,16 +580,19 @@ function assertSupportedOpenCodeBinary(binary: string): void {
   getManagerOutputChannel().appendLine(`OpenCode CLI version check passed: ${check.version} (${binary})`);
 }
 
-function runOpenCodeServiceCommand(binary: string, args: string[]): string | null {
+async function runOpenCodeServiceCommand(binary: string, args: string[], signal: AbortSignal): Promise<string | null> {
   const launch = resolveWindowsLaunchSpec(binary, ['service', ...args]);
-  const result = spawnSync(launch.binary, launch.args, {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: 10000,
-    windowsHide: true,
-  });
-  if (result.error || result.status !== 0) return null;
-  return (result.stdout || '').trim() || null;
+  try {
+    const { stdout } = await execute(launch.binary, launch.args, {
+      signal,
+      timeout: 10000,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    return stdout.trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -594,12 +601,12 @@ function runOpenCodeServiceCommand(binary: string, args: string[]): string | nul
  * environment. Given only when `apiUrl` points at that very service, so the
  * credential is never sent to another server.
  */
-function readOpenCodeServicePassword(apiUrl: string): string | null {
+async function readOpenCodeServicePassword(apiUrl: string, signal: AbortSignal): Promise<string | null> {
   const binary = resolveOpencodeCliPath();
   if (!binary) return null;
-  const serviceUrl = runOpenCodeServiceCommand(binary, ['status']);
+  const serviceUrl = await runOpenCodeServiceCommand(binary, ['status'], signal);
   if (!serviceUrl || !isSameOpenCodeServer(serviceUrl, apiUrl)) return null;
-  const password = runOpenCodeServiceCommand(binary, ['get', 'password']);
+  const password = await runOpenCodeServiceCommand(binary, ['get', 'password'], signal);
   return password && isValidOpenCodePassword(password) ? password : null;
 }
 
@@ -652,7 +659,7 @@ async function allocateManagedOpenCodePort(): Promise<number> {
 }
 
 export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCodeManager {
-  let server: ReturnType<typeof spawnManagedOpenCodeServer> | null = null;
+  let server: Awaited<ReturnType<typeof spawnManagedOpenCodeServer>> | null = null;
   // The environment the managed server was launched with: the only place the
   // values of the variables OpenCode takes provider keys from can be read back.
   let serverEnv: NodeJS.ProcessEnv | null = null;
@@ -690,6 +697,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
   let cliPath: string | null = null;
 
   let pendingOperation: Promise<void> | null = null;
+  let externalProbe: { controller: AbortController; result: Promise<boolean> } | null = null;
 
   const config = vscode.workspace.getConfiguration('openchamber');
   const configuredApiUrl = config.get<string>('apiUrl') || '';
@@ -722,6 +730,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     if (useConfiguredUrl && configuredApiUrl) {
       return configuredApiUrl.replace(/\/+$/, '');
     }
+    if (server?.exited) return null;
     if (managedApiUrlOverride) {
       return managedApiUrlOverride.replace(/\/+$/, '');
     }
@@ -741,6 +750,39 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     }
     return { Authorization: buildOpenCodeAuthHeader(password) };
   };
+
+  function probeHealth(): Promise<boolean> {
+    if (status === 'disconnected' || startupAbort || (!useConfiguredUrl && (!managedApiUrlOverride || server?.exited))) {
+      return Promise.resolve(status === 'connected');
+    }
+    if (externalProbe) return externalProbe.result;
+    const controller = new AbortController();
+    const refreshServiceAuth = async (signal: AbortSignal) => {
+      if (!useConfiguredUrl || userProvidedEnvPassword || readEnvOpenCodePassword()) return null;
+      const password = await readOpenCodeServicePassword(configuredApiUrl, signal);
+      if (signal.aborted || !password || password === servicePassword) return null;
+      servicePassword = password;
+      return getOpenCodeAuthHeaders();
+    };
+    const running = server;
+    const probe = probeExternalOpenCode(
+      managedApiUrlOverride ?? configuredApiUrl,
+      getOpenCodeAuthHeaders(),
+      controller.signal,
+      refreshServiceAuth,
+    ).then((detectedVersion) => {
+      if (controller.signal.aborted || server !== running || running?.exited) return false;
+      version = detectedVersion;
+      if (detectedVersion && isSupportedOpenCodeVersion(detectedVersion)) setStatus('connected');
+      else setStatus('error', detectedVersion ? t('OpenChamber: OpenCode is not ready') : undefined);
+      return detectedVersion !== null;
+    });
+    const result = probe.finally(() => {
+      if (externalProbe?.controller === controller) externalProbe = null;
+    });
+    externalProbe = { controller, result };
+    return result;
+  }
 
   const setManagedPasswordState = (
     password: string,
@@ -792,38 +834,22 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     }
 
     if (useConfiguredUrl && configuredApiUrl) {
-      setStatus('connecting');
       if (!userProvidedEnvPassword && !readEnvOpenCodePassword()) {
         applyLoginShellEnvSnapshot();
-        servicePassword = readOpenCodeServicePassword(configuredApiUrl);
       }
-      setStatus('connected');
+      await probeHealth();
       return;
     }
 
-    // If server already running, don't spawn another
-    if (server) {
-      if (status !== 'connected') {
-        setStatus('connected');
-      }
+    // If server already running, probe health instead of assuming it still answers
+    if (server && !server.exited) {
+      await probeHealth();
       return;
     }
 
     const startup = new AbortController();
     startupAbort = startup;
-
-    // Before spawning our own server, reap any OpenCode process WE spawned in a
-    // prior run that was orphaned by a crash/host-kill. Verified + scoped to our
-    // own pids, so it never touches a live instance's or the user's own server.
-    if (!reapedOrphansOnce) {
-      reapedOrphansOnce = true;
-      try {
-        const { reaped } = await reapOrphanedProcesses({ log: (msg) => console.log(msg) });
-        if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
-      } catch (error) {
-        console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
-      }
-    }
+    if (server) await stopInternal();
 
     setStatus('connecting');
     cliMissing = false;
@@ -834,6 +860,21 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     managedApiUrlOverride = null;
 
     try {
+      // Before spawning our own server, reap any OpenCode process WE spawned in a
+      // prior run that was orphaned by a crash/host-kill. Verified + scoped to our
+      // own pids, so it never touches a live instance's or the user's own server.
+      if (!reapedOrphansOnce) {
+        try {
+          const { reaped } = await reapOrphanedProcesses({ log: (msg) => console.log(msg), signal: startup.signal });
+          if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
+        } catch (error) {
+          startup.signal.throwIfAborted();
+          console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
+        }
+        startup.signal.throwIfAborted();
+        reapedOrphansOnce = true;
+      }
+
       applyLoginShellEnvSnapshot();
 
       const configuredCli = validateConfiguredOpencodeBinaryForManagedStart();
@@ -863,7 +904,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
       const port = await allocateManagedOpenCodePort();
       startup.signal.throwIfAborted();
       serverEnv = applyProviderEnvAliases({ ...process.env });
-      server = spawnManagedOpenCodeServer(serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
+      server = await spawnManagedOpenCodeServer(serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
       await server.ready;
 
       if (server && server.url) {
@@ -877,6 +918,12 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
           detectedPort = resolvePortFromUrl(ready.baseUrl);
           version = ready.version;
           setStatus('connected');
+          const running = server;
+          void running.unexpectedExit.then((exit) => {
+            if (!exit || server !== running) return;
+            lastExitCode = exit.code;
+            setStatus('error');
+          });
         } else {
           throw new Error('Server started but health check failed');
         }
@@ -917,6 +964,8 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
   }
 
   async function stopInternal(): Promise<void> {
+    externalProbe?.controller.abort();
+    externalProbe = null;
     if (server) {
       await server.close();
       server = null;
@@ -937,13 +986,14 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     await startInternal(restartDirectory, { rotateManaged: true });
   }
 
-  async function enqueueOperation(operation: () => Promise<void>): Promise<void> {
+  async function enqueueOperation<T>(operation: () => Promise<T>): Promise<T> {
     const pending = (pendingOperation ?? Promise.resolve()).catch(() => {}).then(operation);
-    pendingOperation = pending;
+    const settled = pending.then(() => undefined, () => undefined);
+    pendingOperation = settled;
     try {
-      await pending;
+      return await pending;
     } finally {
-      if (pendingOperation === pending) pendingOperation = null;
+      if (pendingOperation === settled) pendingOperation = null;
     }
   }
 
@@ -959,15 +1009,17 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
   function stop(): Promise<void> {
     lifecycleRevision += 1;
     startupAbort?.abort();
+    externalProbe?.controller.abort();
     return enqueueOperation(stopInternal);
   }
 
-  function restart(): Promise<void> {
+  function restart(): Promise<boolean> {
     const revision = lifecycleRevision;
-    return enqueueOperation(async () => {
-      if (revision !== lifecycleRevision) return;
+    return enqueueOperation(async (): Promise<boolean> => {
+      if (revision !== lifecycleRevision) return false;
       lastStartAttempts = 1;
       await restartInternal(revision);
+      return revision === lifecycleRevision && status === 'connected';
     });
   }
 
@@ -1000,6 +1052,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     start,
     stop,
     restart,
+    probeHealth,
     getCompatibility: async () => {
       if (useConfiguredUrl) {
         const detected = await readExternalOpenCodeVersion(configuredApiUrl, getOpenCodeAuthHeaders()).catch(() => null);

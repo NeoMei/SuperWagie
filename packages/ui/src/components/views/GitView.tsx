@@ -66,6 +66,10 @@ import { HistorySection } from './git/HistorySection';
 import { ConflictDialog } from './git/ConflictDialog';
 import { StashDialog } from './git/StashDialog';
 import { DirtyBranchSwitchDialog } from './git/DirtyBranchSwitchDialog';
+import { captureGitActionRuntime } from './git/gitActionRuntime';
+import { createRetryStash, type RetryStash } from './git/retryStash';
+import { checkoutAndReport, commitAndSwitchBranch, revertAndSwitchBranch } from './git/switchBranch';
+import { isAmbiguousTransportFailure } from '@/lib/relay/transport-error';
 import { InProgressOperationBanner } from './git/InProgressOperationBanner';
 import { BranchIntegrationSection, type OperationLogEntry } from './git/BranchIntegrationSection';
 import {
@@ -1035,7 +1039,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
   }, [isActive, clearDiffCache, gitDirectory, fetchStatus, git]);
 
   const refreshStatusAndBranches = React.useCallback(
-    async (showErrors = true) => {
+    async (showErrors = true, isCurrentVisit?: () => boolean) => {
       if (!gitDirectory) return;
 
       try {
@@ -1044,7 +1048,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
           fetchBranches(gitDirectory, git),
         ]);
       } catch (err) {
-        if (showErrors) {
+        if (showErrors && isCurrentVisit?.() !== false) {
           const message =
             err instanceof Error ? err.message : t('gitView.toast.refreshRepositoryFailed');
           toast.error(message);
@@ -1494,21 +1498,22 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
     await performCheckout(normalized);
   };
 
-  const performCheckout = async (branch: string) => {
+  const performCheckout = async (branch: string, isCurrentVisit = () => true) => {
     if (!gitDirectory) return;
-    const normalized = branch;
-    try {
-      // Picking a remote-tracking branch checks out the local branch that
-      // tracks it, so report the branch the repository actually landed on.
-      const result = await git.checkoutBranch(gitDirectory, normalized);
-      toast.success(t('gitView.toast.checkedOut', { name: result?.branch || normalized }));
-      await refreshStatusAndBranches();
-      await refreshLog();
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : t('gitView.toast.checkoutFailed', { name: normalized });
-      toast.error(message);
-    }
+    await checkoutAndReport(gitDirectory, branch, {
+      git,
+      toast,
+      t,
+      isCurrentVisit,
+      refresh: async (checkedOut) => {
+        if (!checkedOut) {
+          void fetchBranches(gitDirectory, git);
+          return;
+        }
+        await refreshStatusAndBranches(true, isCurrentVisit);
+        if (isCurrentVisit()) await refreshLog();
+      },
+    });
   };
 
   /**
@@ -1787,6 +1792,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
 
       const stagedPaths = new Set(stagedChangeEntries.map((entry) => entry.path));
       const touchesStagedIndex = scope === 'all' && uniquePaths.some((path) => stagedPaths.has(path));
+      const action = setGlobalReverting ? captureGitActionRuntime(gitDirectory, git) : null;
 
       if (setGlobalReverting) {
         setIsRevertingAll(true);
@@ -1798,24 +1804,36 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
       });
 
       const failed: Array<{ path: string; message: string }> = [];
+      let needsReconciliation = false;
 
       try {
         await mapWithConcurrency(uniquePaths, REVERT_PATHS_CONCURRENCY, async (filePath) => {
+          if (action?.isCurrentVisit() === false) return;
           try {
             await git.revertGitFile(gitDirectory, filePath, { scope });
+            needsReconciliation = true;
           } catch (err) {
+            needsReconciliation ||= isAmbiguousTransportFailure(err);
             failed.push({
               path: filePath,
               message: err instanceof Error ? err.message : t('gitView.toast.revertFailed'),
             });
           }
         });
+        if (action?.isCurrentVisit() === false) {
+          if (needsReconciliation) action.reconcileIfReturned();
+          return;
+        }
 
         if (touchesStagedIndex && failed.length < uniquePaths.length) {
           bumpIndexRevision(gitDirectory);
         }
 
         await refreshStatusAndBranches(false);
+        if (action?.isCurrentVisit() === false) {
+          if (needsReconciliation) action.reconcileIfReturned();
+          return;
+        }
 
         if (failed.length === 0) {
           toast.success(
@@ -2207,36 +2225,45 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
     async (restoreAfter: boolean) => {
       if (!gitDirectory) return;
 
+      const directory = gitDirectory;
       const currentBranch = status?.current;
       const operation = stashDialogOperation;
       const branch = stashDialogBranch;
       const branchLabel = stashDialogBranchLabel || branch;
       const hadStagedChanges = (status?.files ?? []).some(isStagedStatusFile);
-
-      // Stash changes
+      const retry = createRetryStash(git, directory, operation, branchLabel);
+      let stash: RetryStash;
       try {
-        await git.stash(gitDirectory, {
-          message: `Auto-stash before ${operation} with ${branchLabel}`,
-          includeUntracked: true,
-        });
-        if (hadStagedChanges) {
-          bumpIndexRevision(gitDirectory);
-        }
+        stash = await retry.push(restoreAfter);
+        if (hadStagedChanges) bumpIndexRevision(directory);
       } catch (stashErr) {
-        const msg = stashErr instanceof Error ? stashErr.message : 'Failed to stash changes';
-        toast.error(msg);
+        toast.error(stashErr instanceof Error ? stashErr.message : 'Failed to stash changes');
+        if (await retry.mayHaveStashed()) toast.info(t('gitView.toast.restoreStashManually'));
         return;
       }
 
       let operationSucceeded = false;
-      let hasConflict = false;
+      let restoreAttempted = false;
+      const restoreStash = async (hash: string) => {
+        restoreAttempted = true;
+        try {
+          const drop = await retry.restore(hash);
+          if (drop.dropped) return true;
+          toast.warning(t('gitView.toast.stashedRestored'), {
+            description: drop.error instanceof Error ? drop.error.message : t('gitView.stashes.toast.dropFailed'),
+          });
+        } catch (applyErr) {
+          toast.error(applyErr instanceof Error ? applyErr.message : t('gitView.toast.restoreStashFailed'));
+        } finally {
+          bumpIndexRevision(directory);
+        }
+        return false;
+      };
 
       try {
-        // Perform the operation
         if (operation === 'merge') {
-          const result = await git.merge(gitDirectory, { branch });
+          const result = await git.merge(directory, { branch });
           if (result.conflict) {
-            hasConflict = true;
             setConflictFiles(result.conflictFiles ?? []);
             setConflictOperation('merge');
             setConflictDialogOpen(true);
@@ -2245,9 +2272,8 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
             toast.success(t('gitView.toast.mergedIntoBranch', { branch: branchLabel, currentBranch: currentBranch || '' }));
           }
         } else {
-          const result = await git.rebase(gitDirectory, { onto: branch });
+          const result = await git.rebase(directory, { onto: branch });
           if (result.conflict) {
-            hasConflict = true;
             setConflictFiles(result.conflictFiles ?? []);
             setConflictOperation('rebase');
             setConflictDialogOpen(true);
@@ -2257,33 +2283,17 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
           }
         }
 
-        // Restore stashed changes if requested and operation succeeded
-        if (restoreAfter && operationSucceeded) {
-          try {
-            await git.stashPop(gitDirectory);
-            bumpIndexRevision(gitDirectory);
-            toast.success(t('gitView.toast.stashedRestored'));
-          } catch (popErr) {
-            const popMessage = popErr instanceof Error ? popErr.message : t('gitView.toast.restoreStashFailed');
-            toast.error(popMessage);
-          }
-        } else if (restoreAfter && hasConflict) {
-          toast.info(t('gitView.toast.restoreStashManually'));
+        if (restoreAfter && operationSucceeded && stash.pending && stash.hash && await restoreStash(stash.hash)) {
+          toast.success(t('gitView.toast.stashedRestored'));
         }
 
         await refreshStatusAndBranches();
         await refreshLog();
       } catch (err) {
-        // If the operation failed (not due to conflicts), try to restore stash
-        if (restoreAfter) {
-          try {
-            await git.stashPop(gitDirectory);
-            bumpIndexRevision(gitDirectory);
-          } catch {
-            // Ignore stash pop errors in this case
-          }
-        }
+        if (restoreAfter && !restoreAttempted && stash.pending && stash.hash) await restoreStash(stash.hash);
         throw err;
+      } finally {
+        if (restoreAfter && !restoreAttempted && stash.pending) toast.info(t('gitView.toast.restoreStashManually'));
       }
     },
     [bumpIndexRevision, gitDirectory, git, status, stashDialogOperation, stashDialogBranch, stashDialogBranchLabel, refreshStatusAndBranches, refreshLog, t]
@@ -2759,55 +2769,39 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
         onOpenChange={(open) => { if (!open) setPendingDirtySwitchBranch(null); }}
         targetBranch={pendingDirtySwitchBranch ?? ''}
         changedFileCount={status?.files?.length ?? 0}
-        onCommitAndSwitch={async (message, pushAfter) => {
-          const branch = pendingDirtySwitchBranch;
-          if (!branch || !gitDirectory) return;
-          const sourceBranch = status?.current ?? null;
-          await git.createGitCommit(gitDirectory, message, { addAll: true });
-          bumpIndexRevision(gitDirectory);
-          let pushedRemoteName: string | null = null;
-          if (pushAfter) {
+        onCommitAndSwitch={(message, pushAfter) => commitAndSwitchBranch(message, pushAfter, {
+          branch: pendingDirtySwitchBranch,
+          directory: gitDirectory,
+          sourceBranch: status?.current ?? null,
+          git,
+          push: async (directory, sourceBranch, isCurrentVisit) => {
+            if (!sourceBranch) throw new Error(t('mobile.changes.noRemote'));
             const knownRemoteNames = binding.read?.repository.remotes.map((entry) => entry.name)
               ?? remotes.map((entry) => entry.name);
-            const target = sourceBranch
-              ? dirtySwitchPushTarget(sourceBranch, status?.tracking, knownRemoteNames, binding.contexts[0]?.primaryRemote ?? knownRemoteNames[0] ?? null)
-              : null;
-            try {
-              if (!target || !sourceBranch) throw new Error(t('mobile.changes.noRemote'));
-              await runContributorAwarePush({
-                directory: gitDirectory,
-                branch: sourceBranch,
-                remoteName: target.remoteName,
-                sourceControl,
-                git,
-                choose: contributorDestination.choose,
-                destinationRef: target.destinationRef,
-              });
-              pushedRemoteName = target.remoteName;
-            } catch (error) {
-              // The commit stands, so nothing is lost — but the switch is
-              // cancelled: the user must see the failed push on the branch it
-              // belongs to instead of discovering it later from elsewhere.
-              console.error('Push after commit failed:', error);
-              toast.error(t('gitView.dirtySwitch.pushFailed'));
-              await refreshStatusAndBranches();
-              await refreshLog();
-              setPendingDirtySwitchBranch(null);
-              return;
-            }
-          }
-          // Without a push the commit stays local on the branch being left;
-          // after the switch nothing on screen would say so, so the toast must.
-          toast.success(pushedRemoteName
-            ? t('gitView.toast.pushedToUpstream', { name: pushedRemoteName })
-            : sourceBranch
-              ? t('gitView.dirtySwitch.committedNotPushed', { branch: sourceBranch })
-              : t('gitView.toast.commitCreated'));
-          await refreshStatusAndBranches();
-          await refreshLog();
-          setPendingDirtySwitchBranch(null);
-          await performCheckout(branch);
-        }}
+            const target = dirtySwitchPushTarget(sourceBranch, status?.tracking, knownRemoteNames, binding.contexts[0]?.primaryRemote ?? knownRemoteNames[0] ?? null);
+            if (!target) throw new Error(t('mobile.changes.noRemote'));
+            await runContributorAwarePush({
+              directory,
+              branch: sourceBranch,
+              remoteName: target.remoteName,
+              sourceControl,
+              git,
+              choose: contributorDestination.choose,
+              destinationRef: target.destinationRef,
+              isCurrentVisit,
+            });
+            return t('gitView.toast.pushedToUpstream', { name: target.remoteName });
+          },
+          afterCommit: bumpIndexRevision,
+          toast,
+          t,
+          refresh: async (isCurrentVisit) => {
+            await refreshStatusAndBranches(true, isCurrentVisit);
+            if (isCurrentVisit()) await refreshLog();
+          },
+          closeDialog: () => setPendingDirtySwitchBranch(null),
+          performCheckout,
+        })}
         onGenerateMessage={async () => {
           if (!gitDirectory) return '';
           const paths = (status?.files ?? []).map((file) => file.path).sort();
@@ -2822,22 +2816,16 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
           }
           return subject;
         }}
-        onRevertAndSwitch={async () => {
-          const branch = pendingDirtySwitchBranch;
-          if (!branch || !gitDirectory) return;
-          const paths = (status?.files ?? []).map((file) => file.path);
-          await handleRevertPaths(paths, true, 'all');
-          // The revert reports its own partial failures; the checkout happens
-          // only once the tree is verifiably clean, so a half-reverted tree is
-          // never switched over.
-          const fresh = await git.getGitStatus(gitDirectory);
-          if (!fresh.isClean && (fresh.files?.length ?? 0) > 0) {
-            toast.error(t('gitView.dirtySwitch.revertIncomplete'));
-            return;
-          }
-          setPendingDirtySwitchBranch(null);
-          await performCheckout(branch);
-        }}
+        onRevertAndSwitch={() => revertAndSwitchBranch({
+          branch: pendingDirtySwitchBranch,
+          directory: gitDirectory,
+          revertAll: () => handleRevertPaths((status?.files ?? []).map((file) => file.path), true, 'all'),
+          git,
+          toast,
+          t,
+          closeDialog: () => setPendingDirtySwitchBranch(null),
+          performCheckout,
+        })}
       />
 
       <StashDialog

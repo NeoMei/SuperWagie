@@ -43,6 +43,7 @@ describe('parseGuestCatalogJson', () => {
         { id: null, name: null, builtIn: true },
         { id: null, name: null, builtIn: false },
       ],
+      opencodePlugins: null,
     });
   });
 
@@ -313,6 +314,7 @@ describe('parseGuestCatalogJson', () => {
     expect(parseGuestCatalogJson('{"guests":[{"id":"Nope"}]}')).toEqual({
       guests: [],
       unreadable: [{ id: null, name: null, builtIn: false }],
+      opencodePlugins: null,
     });
   });
 });

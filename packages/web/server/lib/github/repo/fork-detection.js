@@ -1,4 +1,4 @@
-import { resolveGitHubRepoFromDirectory } from './index.js';
+import { canonicalRepository, resolveGitHubRepoFromDirectory } from './index.js';
 import { getOctokitCacheIdentity } from '../octokit.js';
 
 const REPO_METADATA_TTL_MS = 5 * 60_000;
@@ -95,8 +95,12 @@ export async function resolveRepoNetwork(octokit, directory, remoteName = 'origi
   }
   if (!metadata) return [{ ...repo, source: 'origin' }];
 
-  const result = [{ ...repo, source: 'origin' }];
-  const seenKeys = new Set([normalizeRepoKey(repo.owner, repo.repo, repo.host)]);
+  const canonical = canonicalRepository(repo, metadata);
+  const origin = canonical === repo
+    ? { ...repo, source: 'origin' }
+    : { ...canonical, source: 'origin', renamedFrom: { owner: repo.owner, repo: repo.repo } };
+  const result = [origin];
+  const seenKeys = new Set([normalizeRepoKey(canonical.owner, canonical.repo, repo.host)]);
 
   const parent = metadata?.parent;
   if (parent?.owner?.login && parent?.name) {
@@ -128,8 +132,8 @@ export async function resolveRepoNetwork(octokit, directory, remoteName = 'origi
     }
   }
 
-  // If no parent/source found, repo is not a fork
-  if (result.length === 1) return null;
+  // If no parent/source found and not renamed, repo has no network
+  if (result.length === 1 && !origin.renamedFrom) return null;
 
   return result;
 }

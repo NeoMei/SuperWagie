@@ -1,5 +1,16 @@
+import os from 'node:os';
+import path from 'node:path';
 import { OpenCode } from '@opencode/client';
-import { asNonEmptyString } from '../shared/guards.js';
+import { asNonEmptyString, isRecord, isString } from '../shared/guards.js';
+import { fetchWithRequestTimeout } from '../shared/request-timeout.js';
+
+const isTrustRefusal = (value) => isRecord(value) && (value.code === 'opencode_trust_refused' || value.status === 403 && value.body?.code === 'opencode_trust_refused');
+
+export function getTrustRefusal(cause) {
+  if (isTrustRefusal(cause)) return cause;
+  if (isRecord(cause) && isTrustRefusal(cause.cause)) return cause.cause;
+  return null;
+}
 
 // The running OpenCode instance is the only transport this module has. It is
 // wired once from `server/index.js`, and re-read on every call because the
@@ -34,7 +45,7 @@ const stripTrailingSlash = (value) => value.replace(/\/+$/, '');
  * Built per call on purpose: `OpenCode.make` only closes over a base URL and
  * headers, and both change when OpenCode restarts.
  */
-export function getSmallModelClient(directory) {
+export function getSmallModelClient(directory, request) {
   if (!connection) return null;
   let baseUrl;
   try {
@@ -46,18 +57,27 @@ export function getSmallModelClient(directory) {
   const headers = { ...connection.getOpenCodeAuthHeaders() };
   // Model and provider lists are read through a location; without a directory
   // OpenCode would start its own working directory, MCP servers included.
-  const requested = typeof directory === 'string' ? directory.trim() : '';
+  const requested = isString(directory) ? directory.trim() : '';
   if (requested) headers['x-opencode-directory'] = encodeURIComponent(requested);
   const { getDefaultDirectory } = connection;
-  if (requested || !getDefaultDirectory) return OpenCode.make({ baseUrl, headers });
+  const needsCustomFetch = Boolean((!requested && getDefaultDirectory) || request?.signal || request?.timeoutMs !== undefined);
+  if (!needsCustomFetch) return OpenCode.make({ baseUrl, headers });
   return OpenCode.make({
     baseUrl,
     headers,
     fetch: async (input, init) => {
-      const scope = await getDefaultDirectory();
+      const scope = requested || await getDefaultDirectory?.() || null;
       const scopedHeaders = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
       if (scope) scopedHeaders.set('x-opencode-directory', encodeURIComponent(scope));
-      return globalThis.fetch(input, { ...init, headers: scopedHeaders });
+      const signal = request?.signal && init?.signal
+        ? AbortSignal.any([request.signal, init.signal])
+        : request?.signal ?? init?.signal;
+      signal?.throwIfAborted();
+      const { body, ...rest } = init ?? {};
+      const fetchOptions = { ...rest, headers: scopedHeaders };
+      if (body !== undefined) fetchOptions.body = body;
+      if (signal) fetchOptions.signal = signal;
+      return fetchWithRequestTimeout(globalThis.fetch, input, fetchOptions, request?.timeoutMs);
     },
   });
 }
@@ -153,4 +173,55 @@ export function findModelInfo(models, providerID, modelID) {
   return ofProvider.find((model) => model.id === modelID)
     ?? ofProvider.find((model) => model.modelID === modelID)
     ?? null;
+}
+
+const PLUGIN_POLL_MS = 25;
+const PLUGIN_WAIT_LIMIT_MS = 5_000;
+
+const sleepWithSignal = (ms, signal) => new Promise((resolve) => {
+  const done = () => {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', done);
+    resolve();
+  };
+  const timer = setTimeout(done, ms);
+  signal.addEventListener('abort', done, { once: true });
+});
+
+const waitForLocationPlugins = async (client, signal) => {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), PLUGIN_WAIT_LIMIT_MS);
+  const bounded = signal ? AbortSignal.any([signal, limit.signal]) : limit.signal;
+  try {
+    while (!bounded.aborted) {
+      let plugins;
+      try {
+        plugins = unwrap(await client.plugin.list(undefined, { signal: bounded }));
+      } catch {
+        return false;
+      }
+      if (plugins.length > 0) return true;
+      await sleepWithSignal(PLUGIN_POLL_MS, bounded);
+    }
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+export async function isModelMissingFromGlobalCatalog(directory, providerID, modelID, signal) {
+  const globalDir = process.env.XDG_CONFIG_HOME
+    ? path.join(process.env.XDG_CONFIG_HOME, 'opencode')
+    : path.join(os.homedir(), '.config', 'opencode');
+  if (path.resolve(directory) === path.resolve(globalDir)) return false;
+  const globalClient = getSmallModelClient(globalDir);
+  if (!globalClient) return false;
+  try {
+    if (!(await waitForLocationPlugins(globalClient, signal))) return false;
+    const models = unwrap(await globalClient.model.list(undefined, signal ? { signal } : undefined));
+    if (models.length === 0) return false;
+    return findModelInfo(models, providerID, modelID) === null;
+  } catch {
+    return false;
+  }
 }

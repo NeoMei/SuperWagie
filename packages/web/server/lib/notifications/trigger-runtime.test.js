@@ -11,8 +11,10 @@ import { notificationEventTag } from './event-identity.js';
  * agent and model from the start, a user abort announces nothing, and an
  * active goal (which lives in OpenChamber's own metadata) silences the push.
  */
-const makeRuntime = ({ metadata = {}, settings = {} } = {}) => {
+const makeRuntime = ({ metadata = {}, settings = {}, isAnyInteractiveClientVisible = () => true } = {}) => {
   const emitDesktopNotification = vi.fn(() => true);
+  const sendPushToAllUiSessions = vi.fn(async () => undefined);
+  const sendApnsToAllUiSessions = vi.fn(async () => undefined);
   const runtime = createNotificationTriggerRuntime({
     readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true, ...settings }),
     prepareNotificationLastMessage: async ({ message }) => message,
@@ -23,14 +25,14 @@ const makeRuntime = ({ metadata = {}, settings = {} } = {}) => {
     shouldApplyResolvedTemplateMessage: () => false,
     emitDesktopNotification,
     broadcastUiNotification: vi.fn(),
-    sendPushToAllUiSessions: vi.fn(async () => undefined),
-    sendApnsToAllUiSessions: vi.fn(async () => undefined),
-    isAnyInteractiveClientVisible: () => true,
+    sendPushToAllUiSessions,
+    sendApnsToAllUiSessions,
+    isAnyInteractiveClientVisible,
     buildOpenCodeUrl: (path) => `http://opencode.test${path}`,
     getOpenCodeAuthHeaders: () => ({}),
     readSessionMetadata: async () => metadata,
   });
-  return { runtime, emitDesktopNotification };
+  return { runtime, emitDesktopNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions };
 };
 
 const stepStarted = (sessionID, id) => ({
@@ -76,6 +78,24 @@ describe('ready notification on v2 step events', () => {
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
     }
+  });
+
+  it('still shows the desktop banner in hidden-only mode when an unfocused active desktop silences phones', async () => {
+    const { runtime, emitDesktopNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions } = makeRuntime({
+      settings: { notificationMode: 'hidden-only', suppressMobilePushWhileDesktopActive: true },
+      isAnyInteractiveClientVisible: (includeDesktopActivity) => includeDesktopActivity,
+    });
+
+    await runtime.maybeSendPushForTrigger(stepStarted('ses_1', 'msg_1'));
+    await runtime.maybeSendPushForTrigger(stepEnded('ses_1', 'msg_1'));
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_1'));
+
+    expect(emitDesktopNotification).toHaveBeenCalledWith(expect.objectContaining({ kind: 'ready', requireHidden: true }));
+    expect(sendApnsToAllUiSessions).not.toHaveBeenCalled();
+    expect(sendPushToAllUiSessions).toHaveBeenCalledWith(
+      expect.objectContaining({ tag: 'ready-ses_1' }),
+      expect.objectContaining({ requireNoSse: true, suppressMobilePushWhileDesktopActive: true }),
+    );
   });
 
   it('announces the turn end with the agent and model of its last step', async () => {

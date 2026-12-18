@@ -26,6 +26,16 @@ const BINARY_FILE = /\.(7z|bin|docx?|epub|gz|odp|ods|odt|pptx?|rar|tar|xls[xm]?|
 const NON_INLINE_MEDIA = /\.(aac|avif|avi|bmp|flac|heic|heif|m4a|m4v|mkv|mov|mp[34]|mpeg|mpg|ogg|opus|tiff?|wav|webm|wma)$/i;
 const pathIsUsable = (path: string): boolean => isLikelyAbsolutePath(path) && !/[<>\p{Cc}]/u.test(path);
 
+const findLocalPathCitationRanges = (text: string, filenames: ReadonlySet<string>) => {
+    if (!text.includes('](') || filenames.size === 0) return [];
+    return Array.from(text.matchAll(/\[([^\]\n]+)\]\((?:<([^>\r\n]+)>|([^()\s]+))\)/g)).flatMap((match) => {
+        const filename = match[1];
+        const path = match[2] ?? match[3];
+        if (!/^(?:\/|[A-Za-z]:\/)/.test(path) || !filenames.has(filename.toLowerCase())) return [];
+        return [{ start: match.index, end: match.index + match[0].length, filename }];
+    });
+};
+
 const attachmentModality = (file: DeliverySource) => {
     if (file.dataUrl.startsWith('file:')) {
         if (/\.pdf$/i.test(file.filename)) return 'pdf';
@@ -58,14 +68,15 @@ export async function prepareAttachmentDelivery<T extends DeliverySource>(input:
     text: string;
     attachments: readonly T[];
     inputModalities: readonly string[] | undefined;
+    saveAll?: boolean;
     isCurrent: () => boolean;
     write: (files: TempFile[]) => Promise<TempFileResult[]>;
 }): Promise<AttachmentPreparation<T>> {
-    const { text, attachments, inputModalities, isCurrent, write } = input;
+    const { text, attachments, inputModalities, saveAll = false, isCurrent, write } = input;
     if (!isCurrent()) return { status: 'retired' };
     const supported = inputModalities && new Set(inputModalities.map((value) => value.trim().toLowerCase()));
     const pathOnly = new Set(attachments.filter((file) => shouldUsePath(file, supported)));
-    const saved = attachments.filter((file) => pathOnly.has(file) || file.saveCopy);
+    const saved = attachments.filter((file) => pathOnly.has(file) || file.saveCopy || (saveAll && file.dataUrl.startsWith('data:')));
     if (saved.length === 0) return { status: 'ready', text, attachments: [...attachments] };
 
     const filenames: string[] = [];
@@ -112,11 +123,12 @@ export async function prepareAttachmentDelivery<T extends DeliverySource>(input:
         else links.set(key, link);
     }
     if (failures.length > 0) return { status: 'failed', filenames: failures };
+    const linkKeys = new Set(links.keys());
     const ranges = [
-        ...findAttachmentCitationRanges(text, [...links.keys()]).map(({ start, end }) => ({
+        ...findAttachmentCitationRanges(text, [...linkKeys]).map(({ start, end }) => ({
             start, end, filename: text.slice(start + 1, end - 1).trim(),
         })),
-        ...findLocalImagePathCitationRanges(text),
+        ...findLocalPathCitationRanges(text, linkKeys),
     ].sort((left, right) => right.start - left.start);
     const cited = new Set<string>();
     let result = text;

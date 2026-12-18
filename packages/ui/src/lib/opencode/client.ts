@@ -71,6 +71,7 @@ import { runningShellFromWire, shellCancellationNote, type RunningShell, type Sh
 import { subagentCancellationNote } from "./subagent-run"
 import { toJsonRecord } from "./json"
 import { readMessageThroughAncestors } from "./message-ownership"
+import { readRevertRestorePaths } from "./revert-restore-paths"
 import {
   deniesAnyProvider,
   mergeConfigDocuments,
@@ -733,13 +734,14 @@ export type SyntheticContextInput = {
 const pageCursor = (cursor: { previous?: string | null; next?: string | null }) =>
   compact({ previous: cursor.previous ?? undefined, next: cursor.next ?? undefined })
 
-const dedupeById = <T extends { id: string }>(lists: T[][]): T[] => {
+const dedupeSessionRequests = <T extends { id: string; sessionID: string }>(lists: T[][]): T[] => {
   const merged: T[] = []
   const seen = new Set<string>()
   for (const list of lists) {
     for (const item of list) {
-      if (!item?.id || seen.has(item.id)) continue
-      seen.add(item.id)
+      const key = `${item?.sessionID}\0${item?.id}`
+      if (!item?.id || seen.has(key)) continue
+      seen.add(key)
       merged.push(item)
     }
   }
@@ -1783,6 +1785,7 @@ class OpencodeService {
    * file changes roll back. The next prompt commits it on the server;
    * {@link clearRevert} puts everything back.
    */
+  readRevertRestorePaths = readRevertRestorePaths
   async stageRevert(sessionId: string, messageId: string, options?: { files?: boolean; directory?: string | null }): Promise<SessionRevert> {
     return call("session.revert.stage", () =>
       this.clientFor(options?.directory).session.revert.stage({
@@ -1999,7 +2002,7 @@ class OpencodeService {
         ),
       ),
     )
-    return dedupeById(lists)
+    return dedupeSessionRequests(lists)
   }
 
   // -------------------------------------------------------------------------
@@ -2026,7 +2029,7 @@ class OpencodeService {
         ),
       ),
     )
-    return dedupeById(lists)
+    return dedupeSessionRequests(lists)
   }
 
   // -------------------------------------------------------------------------

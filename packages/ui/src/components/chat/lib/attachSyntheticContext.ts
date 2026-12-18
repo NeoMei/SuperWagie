@@ -27,6 +27,7 @@
  */
 
 import type { Part, TextPart } from '@/lib/opencode/model';
+import { isLeadBoundary } from '@/lib/leadConversation';
 import { readContextPart } from '@/lib/messages/contextParts';
 import { readSessionNotice, sessionNoticePart, type SessionNotice, type SessionNoticePlacement } from '@/lib/opencode/session-notices';
 
@@ -165,7 +166,7 @@ export const attachSyntheticContext = (messages: ChatMessageEntry[]): ChatMessag
         const role = message.info.role;
         const noticeIndex = splitAtNotice(message.info, index);
 
-        if (isBackgroundReportEntry(message.info)) {
+        if (isLeadBoundary(message.info) || isBackgroundReportEntry(message.info)) {
             endRun();
             pendingContext = [];
             openUser = null;

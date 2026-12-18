@@ -17,6 +17,9 @@ async function fixture(t, scenario, env = {}) {
   fs.mkdirSync(path.join(root, 'scripts'));
   fs.copyFileSync(path.join(scripts, 'electron-dev.mjs'), path.join(root, 'packages/electron/scripts/electron-dev.mjs'));
   fs.copyFileSync(path.join(scripts, 'hmr-ports.mjs'), path.join(root, 'packages/electron/scripts/hmr-ports.mjs'));
+  fs.copyFileSync(path.join(scripts, 'opencode-server-staging.mjs'), path.join(root, 'packages/electron/scripts/opencode-server-staging.mjs'));
+  fs.copyFileSync(path.join(scripts, 'binary-architecture.mjs'), path.join(root, 'packages/electron/scripts/binary-architecture.mjs'));
+  fs.copyFileSync(path.join(scripts, 'windows-executable.mjs'), path.join(root, 'packages/electron/scripts/windows-executable.mjs'));
   fs.copyFileSync(path.join(scripts, '../electron-dev-mode.mjs'), path.join(root, 'packages/electron/electron-dev-mode.mjs'));
   fs.writeFileSync(path.join(root, 'packages/electron/scripts/ensure-electron.mjs'), '');
   const runtimeDir = 'packages/web/server/lib/opencode';

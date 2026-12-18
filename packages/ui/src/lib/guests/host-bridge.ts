@@ -12,13 +12,20 @@ import {
   type GuestShellOutputRequest,
   type GuestShellOutputResult,
   type GuestShellStopResult,
+  type GuestWorkflowRunRequest,
+  type GuestWorkflowRunsListRequest,
+  type GuestWorkflowRunsSnapshot,
+  type GuestWorkflowRunsSubscription,
   GUEST_SESSION_AGENT_MAX,
   GUEST_SESSION_MODEL_MAX,
   OPENCHAMBER_SDK_API_VERSION,
   OPENCHAMBER_SDK_CHANNEL,
   type AttachIssueRequest,
   type GuestItem,
+  type GuestOpenCodePluginOptionsSnapshot,
+  type GuestOpenCodePluginOptionsUpdate,
   type GuestPopoverRequest,
+  type OpenCodePluginOptionsResult,
   type PromptRequest,
   type PromptResult,
   type SessionLifecycleEvent,
@@ -43,10 +50,12 @@ import {
   type SessionSnapshot,
   type StartSessionResult,
   type ToastRequest,
+  type GuestNotifyRequest,
 } from '@openchamber/sdk';
 
 import type { GuestFileProxyResult, GuestFileRequest } from '@/lib/guests/files';
 import type { GuestGenerateProxyResult } from '@/lib/guests/generate';
+import type { GuestNotifyProxyResult } from '@/lib/guests/notify';
 import type { GuestOpenCommitResult } from '@/lib/guests/open-commit';
 import type { GuestOpenWalkthroughResult } from '@/lib/guests/open-walkthrough';
 import type { GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
@@ -72,11 +81,16 @@ type HostBridgeEffects = {
   sessionActivitiesUnsubscribe: (subscriptionId: string) => void;
   shellOutput: (request: GuestShellOutputRequest) => Promise<GuestShellOutputResult>;
   shellStop: (request: { shellId: string }) => Promise<GuestShellStopResult>;
+  workflowRunsList: (request: GuestWorkflowRunsListRequest) => Promise<GuestWorkflowRunsSnapshot>;
+  workflowRunsSubscribe: (subscription: GuestWorkflowRunsSubscription) => void;
+  workflowRunsUnsubscribe: (subscriptionId: string) => void;
+  workflowRunOpen: (request: GuestWorkflowRunRequest) => Promise<void>;
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setResultCards: (request: GuestResultCardsRequest) => void;
   setStatusControls: (controls: GuestStatusControl[]) => void;
   openSession: (sessionId: string) => Promise<void>;
   toast: (request: ToastRequest) => void;
+  notify: (request: GuestNotifyRequest) => Promise<GuestNotifyProxyResult>;
   openUrl: (url: string) => Promise<boolean>;
   /** Open a context panel surface; the pane owns directory and runtime support. */
   openSurface: (mode: ContextPanelMode) => GuestOpenSurfaceResult;
@@ -140,6 +154,14 @@ type HostBridgeEffects = {
   openPopover?: (request: GuestPopoverRequest) => void;
   closePopover?: (id: string, reason: 'closed' | 'escape' | undefined) => void;
   setPopoverAnchorActive?: (id: string, active: boolean) => void;
+  getOpenCodePluginOptions?: () => Promise<
+    | { ok: true; result: OpenCodePluginOptionsResult }
+    | { ok: false; code: HostRequestErrorCode; message: string }
+  >;
+  setOpenCodePluginOptions?: (update: GuestOpenCodePluginOptionsUpdate) => Promise<
+    | { ok: true; result: OpenCodePluginOptionsResult }
+    | { ok: false; code: HostRequestErrorCode; message: string }
+  >;
 };
 
 export const buildReadyMessage = (payload: HostReadyContext): HostMessage => ({
@@ -186,6 +208,13 @@ export const buildSettingsMessage = (settings: GuestSettings): HostMessage => ({
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'settings',
   payload: { settings },
+});
+
+export const buildOpenCodePluginOptionsMessage = (payload: GuestOpenCodePluginOptionsSnapshot): HostMessage => ({
+  channel: OPENCHAMBER_SDK_CHANNEL,
+  v: OPENCHAMBER_SDK_API_VERSION,
+  type: 'opencode-plugin-options',
+  payload,
 });
 
 export const buildItemMessage = (item: GuestItem | null): HostMessage => ({
@@ -324,6 +353,10 @@ export const answerGuestMessage = async (
     case 'session-activities-unsubscribe': effects.sessionActivitiesUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
     case 'shell-output': return okResult(message.id, await effects.shellOutput(message.payload));
     case 'shell-stop': return okResult(message.id, await effects.shellStop(message.payload));
+    case 'workflow-runs-list': return okResult(message.id, await effects.workflowRunsList(message.payload));
+    case 'workflow-runs-subscribe': effects.workflowRunsSubscribe(message.payload); return okResult(message.id);
+    case 'workflow-runs-unsubscribe': effects.workflowRunsUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
+    case 'workflow-run-open': await effects.workflowRunOpen(message.payload); return okResult(message.id);
     case 'storage': return okResult(message.id, await effects.storage(message.payload));
     case 'result-cards': effects.setResultCards(message.payload); return okResult(message.id);
     case 'status-controls': effects.setStatusControls(message.payload.controls); return okResult(message.id);
@@ -336,11 +369,18 @@ export const answerGuestMessage = async (
     case 'file-change':
     case 'file-save':
     case 'file-unsupported':
+    case 'page-dirty':
     case 'generate-late-listen':
       return null;
     case 'toast':
       effects.toast(message.payload);
       return okResult(message.id);
+    case 'notify': {
+      const outcome = await effects.notify(message.payload);
+      return outcome.ok
+        ? okResult(message.id, outcome.result)
+        : errorResult(message.id, outcome.message, outcome.code);
+    }
     case 'open-url': {
       if (!isHttpUrl(message.payload.url)) {
         return errorResult(message.id, 'URL must be http or https.');
@@ -515,6 +555,20 @@ export const answerGuestMessage = async (
       if (!effects.setPopoverAnchorActive) return errorResult(message.id, 'This host does not support popovers.', 'UNSUPPORTED');
       effects.setPopoverAnchorActive(message.payload.id, message.payload.active);
       return okResult(message.id);
+    case 'opencode-plugin-options-get': {
+      if (!effects.getOpenCodePluginOptions) {
+        return errorResult(message.id, 'This host does not support plugin options.', 'UNSUPPORTED');
+      }
+      const result = await effects.getOpenCodePluginOptions();
+      return result.ok ? okResult(message.id, result.result) : errorResult(message.id, result.message, result.code);
+    }
+    case 'opencode-plugin-options-set': {
+      if (!effects.setOpenCodePluginOptions) {
+        return errorResult(message.id, 'This host does not support plugin options.', 'UNSUPPORTED');
+      }
+      const result = await effects.setOpenCodePluginOptions(message.payload);
+      return result.ok ? okResult(message.id, result.result) : errorResult(message.id, result.message, result.code);
+    }
   }
   } catch (error) {
     if (!('id' in message)) return null;

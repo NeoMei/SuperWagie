@@ -1,4 +1,6 @@
 import React from 'react';
+import { useOverlayContainer } from '@/hooks/useOverlayContainer';
+import { OverlayContainerContext } from './overlay-container';
 
 type Entry = {
   key: string;
@@ -63,8 +65,17 @@ function RetainedEntries({ cacheKey, capacity, children }: KeepAliveProps) {
   });
 
   return ordered.map((entry) => (
-    <React.Activity key={entry.key} mode={entry.key === cacheKey ? 'visible' : 'hidden'}>
+    <RetainedEntry key={entry.key} visible={entry.key === cacheKey}>
       {entry.children}
-    </React.Activity>
+    </RetainedEntry>
   ));
+}
+
+function RetainedEntry({ visible, children }: { visible: boolean; children: React.ReactNode }) {
+  const overlays = useOverlayContainer(visible);
+  return (
+    <OverlayContainerContext.Provider value={overlays}>
+      <React.Activity mode={visible ? 'visible' : 'hidden'}>{children}</React.Activity>
+    </OverlayContainerContext.Provider>
+  );
 }

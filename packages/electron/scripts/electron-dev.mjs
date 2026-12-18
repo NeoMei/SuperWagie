@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolveElectronDevMode, resolveElectronDevEnvironment } from '../electron-dev-mode.mjs';
 import { findAvailablePort } from './hmr-ports.mjs';
+import { isBundledOpenCodeServerCurrent } from './opencode-server-staging.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -58,6 +59,9 @@ function resolveBundledOpenCodeServerEnv() {
         + 'Run `bun run --cwd packages/electron prepare:opencode-server` to stage it.',
     );
     return {};
+  }
+  if (!isBundledOpenCodeServerCurrent(electronDir)) {
+    throw new Error('The staged OpenCode server is out of date. Run `bun run --cwd packages/electron prepare:opencode-server`.');
   }
   return { OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: bundledOpenCodeServerDir };
 }

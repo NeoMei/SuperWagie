@@ -20,6 +20,7 @@ import {
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { selectSkillPoliciesForDirectory, selectSkillsForDirectory, useSkillsStore, type DiscoveredSkill } from '@/stores/useSkillsStore';
 import { getSkillSwitchState } from '@/stores/skillSwitch';
+import { skillDeletionTarget } from './skillLocations';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useShallow } from 'zustand/react/shallow';
 import { cn } from '@/lib/utils';
@@ -129,13 +130,15 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
     if (!deleteDialogSkill) {
       return;
     }
-    if (isBuiltInSkill(deleteDialogSkill)) {
+    if (isBuiltInSkill(deleteDialogSkill) || !skills.some((skill) => skill.path === deleteDialogSkill.path
+      && skill.name === deleteDialogSkill.name && skill.scope === deleteDialogSkill.scope && skill.source === deleteDialogSkill.source)) {
       setDeleteDialogSkill(null);
       return;
     }
 
     setIsDeletePending(true);
-    const success = await deleteSkill(deleteDialogSkill.name, settingsDirectory);
+    const target = skillDeletionTarget(deleteDialogSkill, settingsDirectory);
+    const success = target && await deleteSkill(target.name, target.directory, target.location);
     if (!ownsDialog()) return;
     setIsDeletePending(false);
     if (success) {

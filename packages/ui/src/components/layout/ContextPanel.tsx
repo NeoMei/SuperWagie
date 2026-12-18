@@ -26,6 +26,7 @@ import { useProductHelpGuidanceStore } from '@/lib/product-help/guidance-store';
 import { areTitleMapsEqual, buildSessionTitleMap, EMPTY_SESSION_TITLE_MAP, getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
 import { ProjectContextPanel } from './RightSidebarTabs';
 import { WorkflowsPanel } from '@/components/chat/workflows/WorkflowsPanel';
+import { LeadContextPanel } from '@/components/chat/column/LeadDigestRow';
 import { KnowledgeLibraryPanel } from './panels/KnowledgeLibraryPanel';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRepositoryReferenceProvider } from '@/components/references/referenceSources';
@@ -57,7 +58,7 @@ import { CONTEXT_SURFACE_WIDTHS, getContextSurfaceDefaultWidth } from '@/lib/sur
 import { beginLayoutAnimation, cancelWhenLayoutSettled, holdLayoutAnimation, LAYOUT_ANIMATION_EASING, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { WORK_STATUS_COLUMN_WIDTH } from '@/components/chat/work-status/useWorkStatusVisibility';
-import { setWorkStatusHost, useRightSlotStore } from './rightSlot';
+import { isZoneCoveredByPage, setWorkStatusHost, useRightSlotStore } from './rightSlot';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
 import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
@@ -139,6 +140,7 @@ const getModeLabel = (
   if (mode === 'walkthrough') return t('contextPanel.mode.walkthrough');
   if (mode === 'browser') return t('contextPanel.mode.browser');
   if (mode === 'workflows') return t('contextPanel.mode.workflows');
+  if (mode === 'lead') return t('contextPanel.mode.lead');
   if (mode === 'git') return t('layout.rightSidebar.git');
   if (mode === 'pr') return t('contextPanel.mode.pr');
   if (mode === 'notes') return t('contextRail.surface.notes');
@@ -312,6 +314,10 @@ const getTabIcon = (
     return <Icon name="flow-chart" className="h-3.5 w-3.5" />;
   }
 
+  if (tab.mode === 'lead') {
+    return <Icon name="lead" className="h-3.5 w-3.5" />;
+  }
+
   return undefined;
 };
 
@@ -371,7 +377,7 @@ const HEADER_DRAG_EXCLUDED = 'button, a, input, textarea, select, label, [role="
 // Surfaces rendered by the zone itself and remounted on every switch; the
 // rest stay alive in ContextSurfacePanes.
 const isRemountedSurface = (mode: ContextPanelMode): boolean => (
-  mode === 'context' || mode === 'git' || mode === 'pr' || mode === 'notes' || mode === 'library' || mode === 'product-help' || mode === 'workflows'
+  mode === 'context' || mode === 'git' || mode === 'pr' || mode === 'notes' || mode === 'library' || mode === 'product-help' || mode === 'workflows' || mode === 'lead'
 );
 
 const CONTEXT_PANEL_DEFAULT_HEIGHT = 320;
@@ -490,7 +496,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   const chatCovered = useRightSlotStore((state) => state.chatCovered);
   // Product help stays beside full-page destinations so its instructions and
   // End guide control remain reachable when the assistant is docked below.
-  const coveredByPage = zone === 'bottom' && chatCovered && activeTab?.mode !== 'product-help';
+  const coveredByPage = isZoneCoveredByPage(zone, chatCovered) && activeTab?.mode !== 'product-help';
   const isOpen = Boolean(zoneView.isOpen && activeTab) && !coveredByPage;
   const hasOpenEditorFile = React.useMemo(
     () => tabs.some((tab) => tab.mode === 'file' && tab.targetPath),
@@ -865,6 +871,8 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
                 ? <React.Suspense fallback={null}><ContextPanelHeaderSlotProvider value={headerSlotEl}><ProductHelpPanel visible={isOpen} /></ContextPanelHeaderSlotProvider></React.Suspense>
             : activeTab?.mode === 'workflows'
                 ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><WorkflowsPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider>
+            : activeTab?.mode === 'lead'
+                ? (isOpen ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><LeadContextPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider> : null)
         : null;
 
   const isFileTabActive = activeTab?.mode === 'file';

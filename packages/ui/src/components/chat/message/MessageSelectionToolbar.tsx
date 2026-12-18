@@ -7,6 +7,7 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import type { ChatMessageEntry } from '../lib/turns/types';
+import { imageDeliveryToast, imageExportActionKey, useImageExportTarget } from './imageExportTarget';
 import { messageSelectionSegments } from './selectedMessageContent';
 
 export function MessageSelectionToolbar({ ids, readMessages, scope, sessionId, readColumn, onDismiss, height }: {
@@ -20,6 +21,8 @@ export function MessageSelectionToolbar({ ids, readMessages, scope, sessionId, r
 }) {
     const { t } = useI18n();
     const { vscode } = useRuntimeAPIs();
+    const imageExportTarget = useImageExportTarget();
+    const imageLabel = t(imageExportActionKey(imageExportTarget));
     const [saving, setSaving] = React.useState(false);
     const operation = React.useRef<AbortController | null>(null);
     const abort = React.useCallback(() => {
@@ -63,10 +66,11 @@ export function MessageSelectionToolbar({ ids, readMessages, scope, sessionId, r
             const syntaxStyle = column?.querySelector('[data-markdown-content]')?.getAttribute('style') ?? null;
             const image = await buildTurnImageExportSource(segments, syntaxStyle, isCurrent);
             if (!isCurrent()) return;
-            const saved = await captureAndSaveMessageImage(image, {
-                width, fileName: 'chat-messages.png', vscode, isCurrent, rejectOversized: true,
+            const delivery = await captureAndSaveMessageImage(image, {
+                width, fileName: 'chat-messages.png', vscode, target: imageExportTarget, isCurrent, rejectOversized: true,
             });
-            if (saved && isCurrent()) toast.success(t('chat.messageBody.toast.imageSaved'));
+            const outcome = delivery ? imageDeliveryToast(delivery) : null;
+            if (outcome && isCurrent()) toast[outcome.tone](t(outcome.key));
         } catch {
             if (isCurrent()) toast.error(t(format === 'image'
                 ? 'chat.messageBody.toast.generateImageFailed'
@@ -98,9 +102,9 @@ export function MessageSelectionToolbar({ ids, readMessages, scope, sessionId, r
                     <span className="hidden sm:inline">{t('chat.questionCard.copyMarkdown')}</span>
                 </Button>
                 <Button variant="outline" size="sm" disabled={saving || ids.size === 0} onClick={() => void exportSelected('image')}
-                    aria-label={t('chat.messageBody.actions.saveAsImage')} title={t('chat.messageBody.actions.saveAsImage')}>
-                    <Icon name="image-download" className="size-4" />
-                    <span className="hidden sm:inline">{t('chat.messageBody.actions.saveAsImage')}</span>
+                    aria-label={imageLabel} title={imageLabel}>
+                    <Icon name={imageExportTarget === 'clipboard' ? 'file-copy' : 'image-download'} className="size-4" />
+                    <span className="hidden sm:inline">{imageLabel}</span>
                 </Button>
                 <Button variant="ghost" size="sm" onClick={dismiss}>{t('dialog.common.actions.cancel')}</Button>
             </div>

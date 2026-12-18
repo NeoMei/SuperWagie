@@ -547,6 +547,7 @@ export const ActiveEditorFileSuggestion = memo(() => {
 ActiveEditorFileSuggestion.displayName = 'ActiveEditorFileSuggestion';
 
 interface FilePart {
+  id?: string;
   type: string;
   mime?: string;
   url?: string;
@@ -652,11 +653,12 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
               const issueLinkKind = getIssueLinkKind(file);
               const openTarget = resolveOpenTarget(file);
               return (
-                <Tooltip key={`file-${file.url || file.filename || index}`}>
+                <Tooltip key={file.id ? `file-part-${file.id}` : `file-${file.url || file.filename || index}`}>
                   <TooltipTrigger asChild>
                     {issueLinkKind && openTarget ? (
                       <button
                         type="button"
+                        data-attachment-tile-part={file.id}
                         onClick={() => openAttachment(openTarget)}
                         className="inline-flex items-center bg-muted/30 border border-border/30 typography-meta gap-1 px-2 py-0.5 rounded-lg text-foreground hover:text-primary transition-colors"
                       >
@@ -668,6 +670,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
                     ) : openTarget ? (
                       <button
                         type="button"
+                        data-attachment-tile-part={file.id}
                         onClick={() => openAttachment(openTarget)}
                         className="inline-flex items-center bg-muted/30 border border-border/30 typography-meta gap-1 px-2 py-0.5 rounded-lg text-foreground hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-ring"
                       >
@@ -706,7 +709,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
                 const openTarget = resolveOpenTarget(file);
 
                 return (
-                  <Tooltip key={`img-${file.url || file.filename || index}`}>
+                  <Tooltip key={`img-${index}`}>
                     <TooltipTrigger asChild>
                       <button
                         type="button"
@@ -762,7 +765,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         if (isImage && file.url) {
           return (
             <div
-              key={file.url || `${fileName}-${index}`}
+              key={`attachment-${index}`}
               className="relative aspect-video rounded-lg border border-border/40 bg-muted/10 overflow-hidden group"
             >
               <img
@@ -782,7 +785,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
 
         if (issueLinkKind && file.url) {
           return (
-            <Tooltip key={file.url || `${fileName}-${index}`}>
+            <Tooltip key={`attachment-${index}`}>
               <TooltipTrigger asChild>
                 <button
                   type="button"
@@ -818,7 +821,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
 
         if (opensInDiagramEditor) {
           return (
-            <Tooltip key={file.url || `${fileName}-${index}`}>
+            <Tooltip key={`attachment-${index}`}>
               <TooltipTrigger asChild>
                 <button
                   type="button"
@@ -849,7 +852,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         }
 
         return (
-          <Tooltip key={file.url || `${fileName}-${index}`}>
+          <Tooltip key={`attachment-${index}`}>
             <TooltipTrigger asChild>
               <button
                 type="button"
@@ -887,57 +890,3 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
 });
 
 MessageFilesDisplay.displayName = 'MessageFilesDisplay';
-
-interface ImageGalleryProps {
-  urls: string[];
-  caption?: string;
-  onShowPopup?: (content: ToolPopupContent) => void;
-}
-
-const ImageGallery = memo(({ urls, caption, onShowPopup }: ImageGalleryProps) => {
-  if (urls.length === 0) return null;
-
-  const getGridCols = () => {
-    if (urls.length === 1) return 'grid-cols-1';
-    if (urls.length === 2) return 'grid-cols-2';
-    if (urls.length <= 4) return 'grid-cols-2';
-    return 'grid-cols-3';
-  };
-
-  return (
-    <div className="space-y-2">
-      <div className={cn("grid gap-2", getGridCols())}>
-        {urls.map((url, index) => (
-          <button
-            key={url}
-            type="button"
-            onClick={() => onShowPopup?.({
-              open: true,
-              title: caption || `Image ${index + 1} of ${urls.length}`,
-              content: '',
-              image: {
-                url,
-                gallery: urls.map(u => ({ url: u })),
-                index,
-              },
-            })}
-            className="relative aspect-square rounded-lg border border-border/40 bg-muted/10 overflow-hidden group"
-          >
-            <img
-              src={url}
-              alt={caption || `Image ${index + 1}`}
-              className="h-full w-full object-cover transition-transform group-hover:scale-105"
-              loading="lazy"
-            />
-            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
-          </button>
-        ))}
-      </div>
-      {caption && (
-        <p className="text-sm text-muted-foreground italic">{caption}</p>
-      )}
-    </div>
-  );
-});
-
-ImageGallery.displayName = 'ImageGallery';

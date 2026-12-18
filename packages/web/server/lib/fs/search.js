@@ -1,3 +1,8 @@
+import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
+import { clearedPathspecSettings } from '../git/directory-entry.js';
+import { gitAnswer, listIgnoredPathsWithin } from '../git/ignored-paths.js';
+import { readUntrackedFolders } from './reverted-folders.js';
+
 const FILE_SEARCH_MAX_CONCURRENCY = 5;
 const FILE_SEARCH_MAX_VISITED_FILES = 10_000;
 const FILE_SEARCH_EXCLUDED_DIRS = new Set([
@@ -106,7 +111,7 @@ export const createFsSearchRuntime = ({ fsPromises, path, spawn, resolveGitBinar
   const gitCheckIgnoreTimeoutMs = createGitCheckIgnoreTimeoutMs();
 
   const searchFilesystemFiles = async (rootPath, options) => {
-    const { limit, query, includeHidden, respectGitignore } = options;
+    const { limit, query, includeHidden, respectGitignore, signal } = options;
     const includeHiddenEntries = Boolean(includeHidden);
     const normalizedQuery = query.trim().toLowerCase();
     const matchAll = normalizedQuery.length === 0;
@@ -124,67 +129,35 @@ export const createFsSearchRuntime = ({ fsPromises, path, spawn, resolveGitBinar
       : inspectedFiles >= FILE_SEARCH_MAX_VISITED_FILES);
 
     while (queue.length > 0 && !reachedSearchStop()) {
+      signal?.throwIfAborted();
       const batch = queue.splice(0, FILE_SEARCH_MAX_CONCURRENCY);
 
       const dirResults = await Promise.all(
         batch.map(async (dir) => {
+          signal?.throwIfAborted();
           if (!shouldRespectGitignore) {
             return { dir, dirents: await listDirectoryEntries(dir, fsPromises), ignoredPaths: new Set() };
           }
 
           try {
             const dirents = await listDirectoryEntries(dir, fsPromises);
+            signal?.throwIfAborted();
             const pathsToCheck = dirents.map((dirent) => dirent.name).filter(Boolean);
             if (pathsToCheck.length === 0) {
               return { dir, dirents, ignoredPaths: new Set() };
             }
 
-            const result = await new Promise((resolve) => {
-              const child = spawn(resolveGitBinaryForSpawn(), ['check-ignore', '--', ...pathsToCheck], {
-                cwd: dir,
-                windowsHide: true,
-                // Diagnostics are unused here. An unread pipe can block Git forever.
-                stdio: ['ignore', 'pipe', 'ignore'],
-              });
-
-              let stdout = '';
-              let settled = false;
-              let timeout = null;
-              const finish = (value) => {
-                if (settled) return;
-                settled = true;
-                if (timeout) clearTimeout(timeout);
-                resolve(value);
-              };
-
-              if (gitCheckIgnoreTimeoutMs > 0) {
-                timeout = setTimeout(() => {
-                  try {
-                    child.kill('SIGKILL');
-                  } catch {
-                  }
-                  finish('');
-                }, gitCheckIgnoreTimeoutMs);
-              }
-
-              child.stdout.on('data', (data) => { stdout += data.toString(); });
-              child.on('close', () => finish(stdout));
-              child.on('error', () => finish(''));
-            });
-
-            const ignoredNames = new Set(
-              String(result)
-                .split('\n')
-                .map((name) => name.trim())
-                .filter(Boolean)
-            );
+            const ignoredNames = new Set(await listGitIgnoredNames(spawn, resolveGitBinaryForSpawn(), dir, pathsToCheck, gitCheckIgnoreTimeoutMs, signal));
+            signal?.throwIfAborted();
 
             return { dir, dirents, ignoredPaths: ignoredNames };
-          } catch {
+          } catch (error) {
+            if (signal?.aborted) throw error;
             return { dir, dirents: await listDirectoryEntries(dir, fsPromises), ignoredPaths: new Set() };
           }
         })
       );
+      signal?.throwIfAborted();
 
       for (const { dir: currentDir, dirents, ignoredPaths } of dirResults) {
         for (const dirent of dirents) {
@@ -251,6 +224,8 @@ export const createFsSearchRuntime = ({ fsPromises, path, spawn, resolveGitBinar
       }
     }
 
+    signal?.throwIfAborted();
+
     if (!matchAll) {
       candidates.sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score;
@@ -273,3 +248,63 @@ export const createFsSearchRuntime = ({ fsPromises, path, spawn, resolveGitBinar
     searchFilesystemFiles,
   };
 };
+
+const runGit = (startGit, gitBinary, directory, args, timeoutMs, input, signal, indexFile) => (
+  new Promise((resolve) => {
+    let child;
+    try {
+      signal?.throwIfAborted();
+      child = startGit(gitBinary, gitArgsIn(directory, args), {
+        cwd: GIT_LAUNCH_DIRECTORY,
+        windowsHide: true,
+        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
+        env: { ...process.env, ...clearedPathspecSettings(), GIT_INDEX_FILE: indexFile ?? process.env.GIT_INDEX_FILE },
+        deadline: timeoutMs > 0 ? Date.now() + timeoutMs : undefined,
+      });
+    } catch {
+      resolve(null);
+      return;
+    }
+    const chunks = [];
+    let settled = false;
+    let timeout = null;
+    const finish = (run) => {
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      signal?.removeEventListener('abort', stop);
+      resolve(run);
+    };
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        void 0;
+      }
+      if (indexFile === undefined) finish(null);
+    };
+    if (timeoutMs > 0) {
+      timeout = setTimeout(stop, timeoutMs);
+    }
+    signal?.addEventListener('abort', stop, { once: true });
+    child.stdout?.on('data', (data) => { chunks.push(Buffer.from(data)); });
+    child.on('close', (code) => finish(stopped ? null : { exitCode: code, stdout: Buffer.concat(chunks).toString('utf8') }));
+    child.on('error', () => finish(null));
+    if (input !== undefined) {
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(input);
+    }
+  })
+);
+
+const readGitOutput = (...read) => runGit(...read).then((run) => run && gitAnswer(run));
+
+export const listGitIgnoredNames = (startGit, gitBinary, directory, names, timeoutMs, signal) => (
+  listIgnoredPathsWithin((args, { input, indexFile, timeoutMs: timeLeft, signal: ended }) => runGit(startGit, gitBinary, directory, args, timeLeft, input, ended, indexFile), names, timeoutMs, signal)
+);
+
+export const listUntrackedFolders = (startGit, gitBinary, directory, timeoutMs) => (
+  readUntrackedFolders((args) => readGitOutput(startGit, gitBinary, directory, args, timeoutMs))
+);

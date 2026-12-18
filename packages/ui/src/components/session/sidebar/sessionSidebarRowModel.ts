@@ -16,6 +16,7 @@ import {
   XUANGENE_HEADER_KEY, xuangeneFolders,
   type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
 } from './xuangene/xuangeneSidebarModel';
+import type { VisibleSidebarSection } from './sections/sectionMembership';
 
 export type SessionSidebarActivityItem = {
   node: SessionNode;
@@ -29,11 +30,11 @@ export type SessionSidebarActivityItem = {
 };
 
 // 'timeline' is the List view's one list of every project's sessions when it
-// sorts them by time.
-export type SessionSidebarActivityKey = 'pinned' | 'work' | 'chats' | 'timeline';
+// sorts them by time. 'section:<id>' is a user-defined custom section.
+export type SessionSidebarActivityKey = 'pinned' | 'work' | 'chats' | 'timeline' | `section:${string}`;
 
-/** Activity sections; the display menu's Collapse all / Expand all drive them with the projects. */
-export const SIDEBAR_ACTIVITY_KEYS: readonly SessionSidebarActivityKey[] = ['chats', 'pinned', 'work', 'timeline'];
+/** Builtin activity sections; the display menu's Collapse all / Expand all drive them with custom sections and projects. */
+export const SIDEBAR_ACTIVITY_KEYS: readonly ('chats' | 'pinned' | 'work' | 'timeline')[] = ['chats', 'pinned', 'work', 'timeline'];
 
 // 'project' is a one-line file tree row of the grouped view. Timeline rows
 // have no left gutter and carry their status on the right: 'timeline' is a
@@ -86,7 +87,7 @@ export type SessionSidebarOwnerAuthority = {
 type RowBase = { key: string; estimateSize: number; treeGuides?: readonly SessionTreeGuide[] };
 
 export type SessionSidebarRow =
-  | (RowBase & { kind: 'activity-header'; activityKey: SessionSidebarActivityKey; collapsed: boolean; forceExpanded: boolean })
+  | (RowBase & { kind: 'activity-header'; activityKey: SessionSidebarActivityKey; label?: string; preview?: boolean; collapsed: boolean; forceExpanded: boolean })
   | (RowBase & { kind: 'category-header'; category: WorkCategoryHeaderKey; collapsed: boolean; forceExpanded: boolean })
   | (RowBase & { kind: 'project-header'; section: ProjectSection; collapsed: boolean; forceExpanded: boolean })
   // `empty`: nothing to list under the header, so it offers no chevron.
@@ -99,7 +100,7 @@ export type SessionSidebarRow =
   | (RowBase & { kind: 'run'; run: MultiRunSummary; depth: number; laneNodes: readonly SessionNode[]; blockingSessionIds: readonly string[]; projectId: string | null; projectLabel: string | null; groupDirectory: string | null; renderContext: SessionSidebarRenderContext; expansionKey: string; expanded: boolean; forceExpanded: boolean })
   // The rows below line up with the text of the rows they close: `flat` with
   // gutterless timeline-style rows, otherwise with the tree level `depth`.
-  | (RowBase & { kind: 'empty'; emptyKind: 'sidebar' | 'search' | 'archived'; depth?: number })
+  | (RowBase & { kind: 'empty'; emptyKind: 'sidebar' | 'search' | 'archived' | 'section'; depth?: number })
   | (RowBase & { kind: 'status'; status: SessionSidebarGroupStatus; group: SessionGroup; groupKey: string; depth?: number; flat?: boolean })
   | (RowBase & { kind: 'show-control'; control: 'more' | 'fewer'; containerKey: string; currentCount: number; increment: number; depth?: number; flat?: boolean })
   // Xuangene's task list: one block between the zones and the projects, listing
@@ -200,6 +201,14 @@ export type SessionSidebarRowModelArgs = {
   xuangene?: XgSidebarSection | null;
   /** Collapse store keys for the Xuangene headers and directories. */
   collapsedXuangene?: ReadonlySet<string>;
+  /** Ordered builtin and custom sidebar sections with resolved membership. */
+  sidebarSections?: {
+    visible: readonly VisibleSidebarSection[];
+    customItemsById: ReadonlyMap<string, readonly SessionSidebarActivityItem[]>;
+    customProjectIdsById: ReadonlyMap<string, readonly string[]>;
+    claimedSessionIds: ReadonlySet<string>;
+    claimedProjectIds: ReadonlySet<string>;
+  };
 };
 
 type RunEntry = { run: MultiRunSummary; lanes: SessionNode[] };
@@ -382,9 +391,12 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   const search = args.mode === 'search';
   const pinned = args.pinnedSessionIds instanceof Set ? args.pinnedSessionIds : new Set(args.pinnedSessionIds);
   const inZone = args.zoneSessionIds ?? EMPTY_ZONE_SESSION_IDS;
-  // A pinned session or one in work also stays in its project; only search
-  // lists it once, in its zone, so its count and rows agree.
-  const isMovedToZone = (sessionId: string): boolean => search && inZone.has(sessionId);
+  const claimedSessionIds = args.sidebarSections?.claimedSessionIds ?? EMPTY_ZONE_SESSION_IDS;
+  // A pinned session or one in work also stays in its project unless claimed;
+  // search always lists each session once, in its zone, so its count and rows agree.
+  const isMovedToZone = (sessionId: string): boolean => (
+    search ? inZone.has(sessionId) : claimedSessionIds.has(sessionId)
+  );
   let searchMatchCount = 0;
 
   const authoritativeRoots = [
@@ -701,10 +713,22 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     }
   };
 
-  const appendActivityHeader = (activityKey: SessionSidebarActivityKey): boolean => {
+  const appendActivityHeader = (
+    activityKey: SessionSidebarActivityKey,
+    options?: { label?: string; preview?: boolean },
+  ): boolean => {
     const collapsed = !search && args.collapsedActivities.has(activityKey);
     const rowIndex = rows.length;
-    push({ kind: 'activity-header', key: `activity:${activityKey}:header`, estimateSize: HEADER_ESTIMATE, activityKey, collapsed, forceExpanded: search });
+    push({
+      kind: 'activity-header',
+      key: `activity:${activityKey}:header`,
+      estimateSize: HEADER_ESTIMATE,
+      activityKey,
+      label: options?.label,
+      preview: options?.preview,
+      collapsed,
+      forceExpanded: search,
+    });
     stickyHeaders.push(Object.freeze({ rowIndex, kind: 'activity', id: activityKey }));
     return collapsed;
   };
@@ -784,32 +808,11 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     }
   };
 
-  if (!categoryMode && args.chatGroup) {
-    if (!search || groupSearchMatches(args.chatGroup) > 0) {
-      const collapsed = appendActivityHeader('chats');
-      if (!collapsed) {
-        // Chats are one-line rows in both views, on a short page that pinned
-        // chats do not spend; Tree gives them its state slot.
-        appendGroup(args.chatGroup, 'activity:chats', null, true, {
-          initial: CHATS_INITIAL_LIMIT, increment: CHATS_INCREMENT, pinnedAlwaysVisible: true,
-          renderContext: timelineMode ? 'timeline-chat' : 'tree-chat',
-        });
-      }
-    }
-  }
-
-  // Pinned and In work list sessions of every project together: two-line
-  // rows with the project's icon in List, one-line rows in Tree unless the
-  // user asked for detailed rows. Over the list by time they take its
-  // three-line rows, so the zones and the list below share one row height.
+  // Pinned, In work, and custom time sections list sessions of every project together.
   const zoneRenderContext: SessionSidebarRenderContext = timeList
     ? 'timeline-by-time'
     : timelineMode || args.detailedZoneRows ? 'timeline-mixed' : 'mixed-compact';
 
-  /**
-   * A list that reveals `initial` entries, then `increment` more per Show
-   * more. A run spends one slot; search lists everything.
-   */
   const appendRevealedItems = (
     items: readonly SessionSidebarActivityItem[],
     containerKey: string,
@@ -826,17 +829,11 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     else if (entries.length > initialLimit) push({ kind: 'show-control', key: `${containerKey}:fewer`, estimateSize: STATUS_ESTIMATE, control: 'fewer', containerKey, currentCount: visibleEntries.length, increment, flat: true });
   };
 
-  // Pinned and then In work sit under Chats and above the projects. Xuangene
-  // sits above In work, directly under the last work category. A tree is
-  // listed for its matching subsession too; the ancestors around it are
-  // context, so only real matches count.
   const appendZone = (activityKey: 'pinned' | 'work', items: readonly SessionSidebarActivityItem[]): void => {
     if (items.length === 0) return;
     const collapsed = appendActivityHeader(activityKey);
     if (!collapsed) appendActivityItems(items, `activity:${activityKey}`, zoneRenderContext, (item) => item.searchMatchCount ?? countSessionTreeQueryMatches(item.node, args.normalizedQuery));
   };
-  appendZone('pinned', args.pinnedItems ?? []);
-  if (timelineMode && !categoryMode) appendZone('work', args.workItems ?? []);
 
   // Keep the selected project's picker even when search has no matches there.
   const selectedSection = args.singleProjectMode
@@ -896,20 +893,92 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     }
   };
 
-  if (timeList && !args.singleProjectMode) {
+  const timelineItemsByProject = new Map<string, SessionSidebarActivityItem[]>();
+  if (timelineMode && (!timeList || args.singleProjectMode)) {
+    const excludedZoneIds = timeList
+      ? inZone
+      : args.sidebarSections
+        ? claimedSessionIds
+        : new Set((args.pinnedItems ?? []).map((item) => item.node.session.id));
+    for (const item of args.timelineItems ?? []) {
+      if (!item.projectId || isMovedToZone(item.node.session.id) || excludedZoneIds.has(item.node.session.id)) continue;
+      const list = timelineItemsByProject.get(item.projectId);
+      if (list) list.push(item);
+      else timelineItemsByProject.set(item.projectId, [item]);
+    }
+  }
+
+  const timelineInitialLimit = args.sessionBatchSize ?? SESSIONS_INITIAL_LIMIT;
+  const timelineIncrement = args.sessionBatchSize ?? SESSIONS_INCREMENT;
+
+  const appendTimelineProject = (section: ProjectSection): void => {
+    const projectId = section.project.id;
+    const items = timelineItemsByProject.get(projectId) ?? [];
+    if (search && items.length === 0 && !args.singleProjectMode) return;
+    const collapsed = !search && !args.singleProjectMode && args.collapsedProjects.has(projectId);
+    const rowIndex = rows.length;
+    push({ kind: 'project-header', key: `project:${projectId}:header`, estimateSize: HEADER_ESTIMATE, section, collapsed, forceExpanded: search });
+    stickyHeaders.push(Object.freeze({ rowIndex, kind: 'project', id: projectId }));
+    if (collapsed) return;
+    // A space without chats has no row of its own here, so its group header
+    // stands in for it, with the space's state, until its first chat
+    // (journey step 2: the space shows under its project at once).
+    if (!search && !timeList) {
+      for (const group of section.groups) {
+        if (!group.space || group.sessions.length > 0) continue;
+        const groupKey = `${projectId}:${group.id}`;
+        // While its chats load the space may well have some; a failed load
+        // shows its line, as in the Tree, never an empty space.
+        const status = args.groupStatusByKey.get(groupKey);
+        if (status?.state === 'loading') continue;
+        const empty = (!status || status.state === 'ready')
+          && getSessionFolderScopes(group).every(({ scopeKey }) => (args.foldersMap[scopeKey] ?? EMPTY_FOLDERS).length === 0);
+        // Forced open: it hides nothing and, like every List row, is not dragged.
+        push({ kind: 'group-header', key: `${groupKey}:header`, estimateSize: HEADER_ESTIMATE, group, groupKey, projectId, collapsed: false, forceExpanded: true, empty, allSessions: Object.freeze([]) });
+        if (status && status.state !== 'ready') push({ kind: 'status', key: `${groupKey}:status`, estimateSize: STATUS_ESTIMATE, status, group, groupKey, flat: true });
+      }
+    }
+    if (items.length > 0) {
+      if (timeList) appendActivityItems(items, timelineProjectContainerKey(projectId), 'timeline-by-time');
+      else appendRevealedItems(items, timelineProjectContainerKey(projectId), 'timeline', timelineInitialLimit, timelineIncrement);
+      return;
+    }
+    const mainGroup = section.groups.find((group) => group.isMain);
+    if (!mainGroup) return;
+    const groupKey = `${projectId}:${mainGroup.id}`;
+    const status = args.groupStatusByKey.get(groupKey);
+    if (status && status.state !== 'ready') push({ kind: 'status', key: `${groupKey}:status`, estimateSize: STATUS_ESTIMATE, status, group: mainGroup, groupKey, flat: true });
+  };
+
+  const appendProjectSection = (section: ProjectSection): void => {
+    const descriptors = buildGroupRenderDescriptors(section, { mainWorkspaceOnly: args.showOnlyMainWorkspace });
+    // A project whose only matches moved to a zone shows no empty header.
+    if (search && !descriptors.some((descriptor) => groupSearchMatches(descriptor.group) > 0)) return;
+    const projectCollapsed = !search && !args.singleProjectMode && !args.showOnlyMainWorkspace && args.collapsedProjects.has(section.project.id);
+    if (!args.showOnlyMainWorkspace) {
+      const rowIndex = rows.length;
+      push({ kind: 'project-header', key: `project:${section.project.id}:header`, estimateSize: HEADER_ESTIMATE, section, collapsed: projectCollapsed, forceExpanded: search });
+      stickyHeaders.push(Object.freeze({ rowIndex, kind: 'project', id: section.project.id }));
+    }
+    if (projectCollapsed) return;
+    for (const descriptor of descriptors) appendGroup(descriptor.group, descriptor.groupKey, descriptor.projectId, descriptor.hideGroupLabel);
+  };
+
+  const appendProjectEntry = (section: ProjectSection): void => {
+    if (timelineMode) appendTimelineProject(section);
+    else appendProjectSection(section);
+  };
+
+  const appendTimeListProjects = (): void => {
     // One list of every project's root sessions in lifecycle order, pinned
     // first, under one zone header. It is virtualized, so it reveals all of
-    // them at once. A session the Pinned or In work zone lists is left out
-    // here, so each session shows once.
-    const items = (args.timelineItems ?? []).filter((item) => item.projectId && !inZone.has(item.node.session.id));
+    // them at once. A session listed in a claiming zone is left out here.
+    const excluded = args.sidebarSections ? new Set([...inZone, ...claimedSessionIds]) : inZone;
+    const items = (args.timelineItems ?? []).filter((item) => item.projectId && !excluded.has(item.node.session.id));
     if (!search || items.length > 0) {
       const collapsed = appendActivityHeader('timeline');
       if (!collapsed) appendActivityItems(items, 'activity:timeline', 'timeline-by-time');
     }
-    // The list has no project headers to hold a load status, so it closes
-    // with one line per distinct status of a project it lists nothing for,
-    // as a project header would: one while any loads, and one per failure,
-    // whose Retry reloads that directory or the global list.
     if (!search && !(items.length > 0 && args.collapsedActivities.has('timeline'))) {
       const listedProjects = new Set((args.timelineItems ?? []).map((item) => item.projectId));
       const shown = new Set<string>();
@@ -926,157 +995,207 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         push({ kind: 'status', key: `activity:timeline:status:${groupKey}`, estimateSize: STATUS_ESTIMATE, status, group: mainGroup, groupKey, flat: true });
       }
     }
-  } else if (timelineMode) {
-    // One header per project, in the user's manual order, over its root
-    // sessions from every worktree in lifecycle order. By time, both zones'
-    // sessions stay out; by project, only Pinned stays out.
-    const excludedZoneIds = timeList ? inZone : new Set((args.pinnedItems ?? []).map((item) => item.node.session.id));
-    const itemsByProject = new Map<string, SessionSidebarActivityItem[]>();
-    for (const item of args.timelineItems ?? []) {
-      if (!item.projectId || isMovedToZone(item.node.session.id) || excludedZoneIds.has(item.node.session.id)) continue;
-      const list = itemsByProject.get(item.projectId);
-      if (list) list.push(item);
-      else itemsByProject.set(item.projectId, [item]);
-    }
-    const appendTimelineProject = (section: ProjectSection): void => {
-      const projectId = section.project.id;
-      const items = itemsByProject.get(projectId) ?? [];
-      if (search && items.length === 0 && !args.singleProjectMode) return;
-      const collapsed = !search && !args.singleProjectMode && args.collapsedProjects.has(projectId);
-      const rowIndex = rows.length;
-      push({ kind: 'project-header', key: `project:${projectId}:header`, estimateSize: HEADER_ESTIMATE, section, collapsed, forceExpanded: search });
-      stickyHeaders.push(Object.freeze({ rowIndex, kind: 'project', id: projectId }));
-      if (collapsed) return;
-      // A space without chats has no row of its own here, so its group header
-      // stands in for it, with the space's state, until its first chat
-      // (journey step 2: the space shows under its project at once).
-      if (!search && !timeList) {
-        for (const group of section.groups) {
-          if (!group.space || group.sessions.length > 0) continue;
-          const groupKey = `${projectId}:${group.id}`;
-          // While its chats load the space may well have some; a failed load
-          // shows its line, as in the Tree, never an empty space.
-          const status = args.groupStatusByKey.get(groupKey);
-          if (status?.state === 'loading') continue;
-          const empty = (!status || status.state === 'ready')
-            && getSessionFolderScopes(group).every(({ scopeKey }) => (args.foldersMap[scopeKey] ?? EMPTY_FOLDERS).length === 0);
-          // Forced open: it hides nothing and, like every List row, is not dragged.
-          push({ kind: 'group-header', key: `${groupKey}:header`, estimateSize: HEADER_ESTIMATE, group, groupKey, projectId, collapsed: false, forceExpanded: true, empty, allSessions: Object.freeze([]) });
-          if (status && status.state !== 'ready') push({ kind: 'status', key: `${groupKey}:status`, estimateSize: STATUS_ESTIMATE, status, group, groupKey, flat: true });
-        }
-      }
-      if (items.length > 0) {
-        if (timeList) appendActivityItems(items, timelineProjectContainerKey(projectId), 'timeline-by-time');
-        else appendRevealedItems(items, timelineProjectContainerKey(projectId), 'timeline', SESSIONS_INITIAL_LIMIT, SESSIONS_INCREMENT);
-        return;
-      }
-      const mainGroup = section.groups.find((group) => group.isMain);
-      if (!mainGroup) return;
-      const groupKey = `${projectId}:${mainGroup.id}`;
-      const status = args.groupStatusByKey.get(groupKey);
-      if (status && status.state !== 'ready') push({ kind: 'status', key: `${groupKey}:status`, estimateSize: STATUS_ESTIMATE, status, group: mainGroup, groupKey, flat: true });
-    };
+  };
 
-    if (categoryMode) {
-      const order = new Map(WORK_CATEGORIES.map((category, index) => [category, index]));
-      const sorted = [...args.sections].sort((left, right) => {
-        const leftOrder = order.get(categoryOfProjectPath(left.project.normalizedPath)) ?? 0;
-        const rightOrder = order.get(categoryOfProjectPath(right.project.normalizedPath)) ?? 0;
-        return leftOrder - rightOrder;
+  const groupProjectsByCategory = (sourceSections: readonly ProjectSection[]): Map<WorkCategory, ProjectSection[]> => {
+    const order = new Map(WORK_CATEGORIES.map((category, index) => [category, index]));
+    const sorted = [...sourceSections].sort((left, right) => {
+      const leftOrder = order.get(categoryOfProjectPath(left.project.normalizedPath)) ?? 0;
+      const rightOrder = order.get(categoryOfProjectPath(right.project.normalizedPath)) ?? 0;
+      return leftOrder - rightOrder;
+    });
+    const byCategory = new Map<WorkCategory, ProjectSection[]>();
+    for (const section of sorted) {
+      const category = categoryOfProjectPath(section.project.normalizedPath);
+      const list = byCategory.get(category);
+      if (list) list.push(section);
+      else byCategory.set(category, [section]);
+    }
+    return byCategory;
+  };
+
+  const appendChatsCategory = (): void => {
+    const categoryCollapsed = !search && (args.collapsedCategories?.has('chat') ?? false);
+    const chatGroup = args.chatGroup && (!search || groupSearchMatches(args.chatGroup) > 0) ? args.chatGroup : null;
+    push({ kind: 'category-header', key: 'category:chat', estimateSize: HEADER_ESTIMATE, category: 'chat', collapsed: categoryCollapsed, forceExpanded: search });
+    if (!categoryCollapsed && chatGroup) {
+      appendGroup(chatGroup, 'activity:chats', null, true, {
+        initial: CHATS_INITIAL_LIMIT, increment: CHATS_INCREMENT, pinnedAlwaysVisible: true,
+        renderContext: timelineMode ? 'timeline-chat' : 'tree-chat',
       });
-      const byCategory = new Map<WorkCategory, ProjectSection[]>();
-      for (const section of sorted) {
-        const category = categoryOfProjectPath(section.project.normalizedPath);
-        const list = byCategory.get(category);
-        if (list) list.push(section);
-        else byCategory.set(category, [section]);
-      }
+    }
+  };
+
+  if (args.sidebarSections) {
+    const customConfig = args.sidebarSections;
+    const projectSectionById = new Map(sections.map((section) => [section.project.id, section]));
+    let unclaimedSections = sections.filter((section) => !customConfig.claimedProjectIds.has(section.project.id));
+    if (!timelineMode && args.showOnlyMainWorkspace) {
+      const active = unclaimedSections.find((section) => section.project.id === args.activeProjectId) ?? unclaimedSections[0];
+      unclaimedSections = active ? [active] : [];
+    }
+    const unclaimedByCategory = categoryMode ? groupProjectsByCategory(unclaimedSections) : null;
+    let renderedCreationAndXuangene = false;
+    const appendCreationAndXuangeneOnce = (): void => {
+      if (!categoryMode || renderedCreationAndXuangene) return;
+      renderedCreationAndXuangene = true;
       for (const category of WORK_CATEGORIES) {
+        if (category === 'chat') continue;
         const categoryCollapsed = !search && (args.collapsedCategories?.has(category) ?? false);
-        if (category === 'chat') {
-          const chatGroup = args.chatGroup && (!search || groupSearchMatches(args.chatGroup) > 0) ? args.chatGroup : null;
-          push({ kind: 'category-header', key: 'category:chat', estimateSize: HEADER_ESTIMATE, category, collapsed: categoryCollapsed, forceExpanded: search });
-          if (!categoryCollapsed && chatGroup) {
-            appendGroup(chatGroup, 'activity:chats', null, true, {
+        push({ kind: 'category-header', key: `category:${category}`, estimateSize: HEADER_ESTIMATE, category, collapsed: categoryCollapsed, forceExpanded: search });
+        if (categoryCollapsed) continue;
+        for (const section of unclaimedByCategory?.get(category) ?? []) appendProjectEntry(section);
+      }
+      appendXuangene();
+    };
+    const projectHasSearchMatch = (section: ProjectSection): boolean => (
+      timelineMode
+        ? (timelineItemsByProject.get(section.project.id)?.length ?? 0) > 0
+        : buildGroupRenderDescriptors(section, { mainWorkspaceOnly: args.showOnlyMainWorkspace })
+          .some((descriptor) => groupSearchMatches(descriptor.group) > 0)
+    );
+
+    for (const entry of customConfig.visible) {
+      if (entry.kind === 'chats') {
+        if (categoryMode) {
+          appendChatsCategory();
+        } else if (args.chatGroup && (!search || groupSearchMatches(args.chatGroup) > 0)) {
+          const collapsed = appendActivityHeader('chats');
+          if (!collapsed) {
+            appendGroup(args.chatGroup, 'activity:chats', null, true, {
               initial: CHATS_INITIAL_LIMIT, increment: CHATS_INCREMENT, pinnedAlwaysVisible: true,
-              renderContext: 'timeline-chat',
+              renderContext: timelineMode ? 'timeline-chat' : 'tree-chat',
             });
+          }
+        }
+        continue;
+      }
+      if (entry.kind === 'pinned') {
+        appendZone('pinned', args.pinnedItems ?? []);
+        continue;
+      }
+      if (entry.kind === 'work') {
+        appendCreationAndXuangeneOnce();
+        appendZone('work', args.workItems ?? []);
+        continue;
+      }
+      if (entry.kind === 'custom') {
+        const { section: def, preview } = entry;
+        const activityKey: SessionSidebarActivityKey = `section:${def.id}`;
+        if (def.grouping === 'project') {
+          const ids = customConfig.customProjectIdsById.get(def.id) ?? [];
+          const matched = ids.flatMap((id) => {
+            const found = projectSectionById.get(id);
+            return found && (!search || projectHasSearchMatch(found)) ? [found] : [];
+          });
+          if (matched.length === 0) {
+            if (!search && (!def.hideWhenEmpty || preview)) {
+              const collapsed = appendActivityHeader(activityKey, { label: def.name, preview });
+              if (!collapsed) push({ kind: 'empty', key: `activity:${activityKey}:empty`, estimateSize: STATUS_ESTIMATE, emptyKind: 'section' });
+            }
+            continue;
+          }
+          const collapsed = appendActivityHeader(activityKey, { label: def.name, preview });
+          if (!collapsed) {
+            for (const section of matched) appendProjectEntry(section);
           }
           continue;
         }
+        const items = customConfig.customItemsById.get(def.id) ?? [];
+        if (items.length === 0) {
+          if (!search && (!def.hideWhenEmpty || preview)) {
+            const collapsed = appendActivityHeader(activityKey, { label: def.name, preview });
+            if (!collapsed) push({ kind: 'empty', key: `activity:${activityKey}:empty`, estimateSize: STATUS_ESTIMATE, emptyKind: 'section' });
+          }
+          continue;
+        }
+        const collapsed = appendActivityHeader(activityKey, { label: def.name, preview });
+        if (!collapsed) {
+          appendActivityItems(items, `activity:${activityKey}`, zoneRenderContext, (item) => item.searchMatchCount ?? countSessionTreeQueryMatches(item.node, args.normalizedQuery));
+        }
+        continue;
+      }
+      // entry.kind === 'projects'
+      if (timeList && !args.singleProjectMode) {
+        appendTimeListProjects();
+      } else if (categoryMode) {
+        appendCreationAndXuangeneOnce();
+        const generalProjects = unclaimedByCategory?.get('chat') ?? [];
+        const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
+        push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });
+        if (!projectsCollapsed) for (const section of generalProjects) appendProjectEntry(section);
+      } else {
+        for (const section of unclaimedSections) appendProjectEntry(section);
+      }
+    }
+    appendCreationAndXuangeneOnce();
+  } else {
+    if (!categoryMode && args.chatGroup) {
+      if (!search || groupSearchMatches(args.chatGroup) > 0) {
+        const collapsed = appendActivityHeader('chats');
+        if (!collapsed) {
+          appendGroup(args.chatGroup, 'activity:chats', null, true, {
+            initial: CHATS_INITIAL_LIMIT, increment: CHATS_INCREMENT, pinnedAlwaysVisible: true,
+            renderContext: timelineMode ? 'timeline-chat' : 'tree-chat',
+          });
+        }
+      }
+    }
+    appendZone('pinned', args.pinnedItems ?? []);
+    if (timelineMode && !categoryMode) appendZone('work', args.workItems ?? []);
+
+    if (timeList && !args.singleProjectMode) {
+      appendTimeListProjects();
+    } else if (timelineMode) {
+      if (categoryMode) {
+        const byCategory = groupProjectsByCategory(args.sections);
+        for (const category of WORK_CATEGORIES) {
+          if (category === 'chat') {
+            appendChatsCategory();
+            continue;
+          }
+          const categoryCollapsed = !search && (args.collapsedCategories?.has(category) ?? false);
+          push({ kind: 'category-header', key: `category:${category}`, estimateSize: HEADER_ESTIMATE, category, collapsed: categoryCollapsed, forceExpanded: search });
+          if (categoryCollapsed) continue;
+          for (const section of byCategory.get(category) ?? []) appendTimelineProject(section);
+        }
+        appendXuangene();
+        appendZone('work', args.workItems ?? []);
+        const generalProjects = byCategory.get('chat') ?? [];
+        const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
+        push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });
+        if (!projectsCollapsed) for (const section of generalProjects) appendTimelineProject(section);
+      } else {
+        for (const section of sections) appendTimelineProject(section);
+      }
+    }
+
+    let projectSections = timelineMode ? [] : [...sections];
+    if (args.showOnlyMainWorkspace) {
+      const active = projectSections.find((section) => section.project.id === args.activeProjectId) ?? projectSections[0];
+      projectSections = active ? [active] : [];
+    }
+    if (categoryMode && !timelineMode) {
+      const byCategory = groupProjectsByCategory(projectSections);
+      for (const category of WORK_CATEGORIES) {
+        if (category === 'chat') {
+          appendChatsCategory();
+          continue;
+        }
+        const categoryCollapsed = !search && (args.collapsedCategories?.has(category) ?? false);
         push({ kind: 'category-header', key: `category:${category}`, estimateSize: HEADER_ESTIMATE, category, collapsed: categoryCollapsed, forceExpanded: search });
         if (categoryCollapsed) continue;
-        for (const section of byCategory.get(category) ?? []) appendTimelineProject(section);
+        for (const section of byCategory.get(category) ?? []) appendProjectSection(section);
       }
       appendXuangene();
       appendZone('work', args.workItems ?? []);
       const generalProjects = byCategory.get('chat') ?? [];
       const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
       push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });
-      if (!projectsCollapsed) for (const section of generalProjects) appendTimelineProject(section);
-    } else {
-      for (const section of sections) appendTimelineProject(section);
+      if (!projectsCollapsed) for (const section of generalProjects) appendProjectSection(section);
+    } else if (!timelineMode) {
+      for (const section of projectSections) appendProjectSection(section);
     }
-  }
-
-  let projectSections = timelineMode ? [] : [...sections];
-  if (args.showOnlyMainWorkspace) {
-    const active = projectSections.find((section) => section.project.id === args.activeProjectId) ?? projectSections[0];
-    projectSections = active ? [active] : [];
-  }
-  const appendProjectSection = (section: ProjectSection): void => {
-    const descriptors = buildGroupRenderDescriptors(section, { mainWorkspaceOnly: args.showOnlyMainWorkspace });
-    // A project whose only matches moved to a zone shows no empty header.
-    if (search && !descriptors.some((descriptor) => groupSearchMatches(descriptor.group) > 0)) return;
-    const projectCollapsed = !search && !args.singleProjectMode && !args.showOnlyMainWorkspace && args.collapsedProjects.has(section.project.id);
-    if (!args.showOnlyMainWorkspace) {
-      const rowIndex = rows.length;
-      push({ kind: 'project-header', key: `project:${section.project.id}:header`, estimateSize: HEADER_ESTIMATE, section, collapsed: projectCollapsed, forceExpanded: search });
-      stickyHeaders.push(Object.freeze({ rowIndex, kind: 'project', id: section.project.id }));
-    }
-    if (projectCollapsed) return;
-    for (const descriptor of descriptors) appendGroup(descriptor.group, descriptor.groupKey, descriptor.projectId, descriptor.hideGroupLabel);
-  };
-
-  // The grouped view files every project under one of five work categories:
-  // chat for anything outside the creation root, then the four creation types.
-  // Category headers, including Projects, stay available when empty.
-  if (categoryMode && !timelineMode) {
-    const order = new Map(WORK_CATEGORIES.map((category, index) => [category, index]));
-    const categoryRank = (section: ProjectSection): number => order.get(categoryOfProjectPath(section.project.normalizedPath)) ?? 0;
-    projectSections = [...projectSections].sort((left, right) => categoryRank(left) - categoryRank(right));
-    const byCategory = new Map<WorkCategory, ProjectSection[]>();
-    for (const section of projectSections) {
-      const category = categoryOfProjectPath(section.project.normalizedPath);
-      const list = byCategory.get(category);
-      if (list) list.push(section);
-      else byCategory.set(category, [section]);
-    }
-    for (const category of WORK_CATEGORIES) {
-      const categoryCollapsed = !search && (args.collapsedCategories?.has(category) ?? false);
-      if (category === 'chat') {
-        const chatGroup = args.chatGroup && (!search || groupSearchMatches(args.chatGroup) > 0) ? args.chatGroup : null;
-        push({ kind: 'category-header', key: 'category:chat', estimateSize: HEADER_ESTIMATE, category, collapsed: categoryCollapsed, forceExpanded: search });
-        if (!categoryCollapsed && chatGroup) {
-          appendGroup(chatGroup, 'activity:chats', null, true, {
-            initial: CHATS_INITIAL_LIMIT, increment: CHATS_INCREMENT, pinnedAlwaysVisible: true,
-            renderContext: 'tree-chat',
-          });
-        }
-        continue;
-      }
-      push({ kind: 'category-header', key: `category:${category}`, estimateSize: HEADER_ESTIMATE, category, collapsed: categoryCollapsed, forceExpanded: search });
-      if (categoryCollapsed) continue;
-      for (const section of byCategory.get(category) ?? []) appendProjectSection(section);
-    }
-    appendXuangene();
-    appendZone('work', args.workItems ?? []);
-    const generalProjects = byCategory.get('chat') ?? [];
-    const projectsCollapsed = !search && (args.collapsedCategories?.has('projects') ?? false);
-    push({ kind: 'category-header', key: 'category:projects', estimateSize: HEADER_ESTIMATE, category: 'projects', collapsed: projectsCollapsed, forceExpanded: search });
-    if (!projectsCollapsed) for (const section of generalProjects) appendProjectSection(section);
-  } else if (!timelineMode) {
-    for (const section of projectSections) appendProjectSection(section);
   }
 
   if (rows.length === 0 || (search && args.singleProjectMode && searchMatchCount === 0)) {

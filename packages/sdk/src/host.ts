@@ -1,12 +1,19 @@
 import type { GuestResultCardsRequest } from './result-cards.ts';
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
+import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
+import { guestNotifyCalls, type GuestNotifyClient } from './notify.ts';
+import { guestOpenCodePluginOptionsCalls, type GuestOpenCodePluginOptionsClient } from './opencode-plugin-client.ts';
 import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import { isGuestStatusControls } from './status-controls.ts';
 import type { JsonValue, OpenWalkthroughRequest } from './contract.ts';
 import { openWalkthroughRequestSchema } from './protocol.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
+import { createPageDirtyClient, type GuestPageDirtyClient } from './page-dirty.ts';
 import { guestServiceRequestCall, isGuestRequestResult, type GuestServiceRequestCall } from './service-bytes.ts';
+import { HostRequestError, requireIdentity } from './host-errors.ts';
+export { HostRequestError } from './host-errors.ts';
+import { guestWorkflowsCalls, type GuestWorkflowsClient } from './workflows-client.ts';
 import {
   GUEST_FILE_EDITOR_CONTENT_MAX,
   GUEST_FILE_EDITOR_VERSION_MAX,
@@ -57,7 +64,6 @@ import {
   type GuestRequestResult,
   type GuestSettings,
   type HostReadyContext,
-  type HostRequestErrorCode,
   type HostResultPayload,
   type ResolveRequest,
   type ResolveResultPayload,
@@ -318,7 +324,7 @@ export type HostClient = {
   /** This file cannot be opened here; the host shows its source instead. */
   reportFileUnsupported: () => void;
   dispose: () => void;
-};
+} & GuestLocaleClient & GuestPageDirtyClient & GuestWorkflowsClient & GuestNotifyClient & Partial<GuestOpenCodePluginOptionsClient>;
 
 // Structural, not `instanceof KeyboardEvent`: the frame's own realm owns that
 // constructor, and non-browser runtimes have none.
@@ -327,16 +333,6 @@ const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && '
 const isSaveShortcut = (event: KeyboardEvent): boolean => (
   (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's'
 );
-
-export class HostRequestError extends Error {
-  readonly code: HostRequestErrorCode;
-
-  constructor(code: HostRequestErrorCode, message: string) {
-    super(message);
-    this.name = 'HostRequestError';
-    this.code = code;
-  }
-}
 
 type Pending = {
   resolve: (payload?: HostResultPayload) => void;
@@ -465,9 +461,15 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       return;
     }
 
+    if (message.type === 'workflow-runs') {
+      workflows.push(message);
+      return;
+    }
+
     if (message.type === 'ready') {
       lastReady = message.payload;
       lastLifecycle = lifecycleFromSession(message.payload.session);
+      pageDirty.onReady(message.payload.features?.pageDirtyGuard === true);
       emit(readyListeners, message.payload);
       emit(directoryListeners, message.payload.directory);
       emit(sessionListeners, message.payload.session);
@@ -533,6 +535,11 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         lastReady = { ...lastReady, settings: message.payload.settings };
       }
       emit(settingsListeners, message.payload.settings);
+      return;
+    }
+
+    if (message.type === 'opencode-plugin-options') {
+      opencodePluginOptions.push(message);
       return;
     }
 
@@ -690,9 +697,16 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   const envelope: Pick<GuestMessage, 'channel' | 'v'> = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION };
   // Fire-and-forget notices: nothing to wait for, and nothing to post to
   // without a host frame.
-  const notify = (message: Extract<GuestMessage, { type: 'file-change' | 'file-save' | 'file-unsupported' }>): void => {
+  const notify = (message: Extract<GuestMessage, { type: 'file-change' | 'file-save' | 'file-unsupported' | 'page-dirty' }>): void => {
     if (!disposed && target.parent !== target) post(message);
   };
+  const pageDirty = createPageDirtyClient({
+    envelope,
+    canPost: () => !disposed && target.parent !== target,
+    hasReady: () => lastReady !== null,
+    isSupported: () => lastReady?.features?.pageDirtyGuard === true,
+    post: notify,
+  });
   const requestFileSave = (): void => notify({ ...envelope, type: 'file-save' });
   // Capture phase, so an editor library that binds Cmd/Ctrl+S itself does not
   // swallow the host's save.
@@ -734,9 +748,13 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     popoverFocusActive = false;
     reportPopoverActivity();
   };
-  const requireIdentity = (value: string, maximum = 1024): void => {
-    if (!value.trim() || value.length > maximum) throw new HostRequestError('HOST_REJECTED', `Identity must contain 1 to ${maximum} characters.`);
-  };
+  const opencodePluginOptions = guestOpenCodePluginOptionsCalls({
+    send,
+    emit,
+    nextId: () => nextId(ids),
+    refuse: (code, message) => Promise.reject(new HostRequestError(code, message)),
+    hostSupportsOptions: () => lastReady?.features?.opencodePluginOptions === true,
+  });
   const readWorkspace = async (query: GuestWorkspaceQuery): Promise<GuestWorkspaceSnapshot> => {
     if (query.kind !== 'projects') requireIdentity(query.projectId);
     const result = await send({ ...envelope, type: 'workspace-read', id: nextId(ids), payload: query });
@@ -827,6 +845,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       ? Promise.reject(new HostRequestError('UNSUPPORTED', 'This host does not support popovers.'))
       : request({ ...envelope, type: 'popover-anchor', id: nextId(ids), payload: { id, active } })
   );
+  const workflows = guestWorkflowsCalls({ send, post, emit, nextId: () => nextId(ids), isDisposed: () => disposed });
   target.addEventListener('keydown', onPopoverEscape, true);
   target.addEventListener('pointerover', onPopoverPointerOver);
   target.addEventListener('pointermove', onPopoverPointerOver);
@@ -859,6 +878,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
     onRunningShells: (scope, listener) => subscribeShells(scope, listener),
     onSessionActivities: (sessionIds, listener) => subscribeSessionActivities(sessionIds, listener),
+    ...workflows.calls,
     readShellOutput: async (shellId, options) => {
       requireIdentity(shellId, GUEST_SHELL_ID_MAX);
       const cursor = options?.cursor;
@@ -915,13 +935,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         return result.keys;
       },
     },
-    onReady: (listener) => {
-      readyListeners.add(listener);
-      if (lastReady) listener(lastReady);
-      return () => {
-        readyListeners.delete(listener);
-      };
-    },
+    ...guestReadyCalls(readyListeners, () => lastReady),
+    ...opencodePluginOptions.calls,
     onDirectory: (listener) => {
       directoryListeners.add(listener);
       if (lastReady) listener(lastReady.directory);
@@ -1250,6 +1265,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       id: nextId(ids),
       payload: clampAttachRequest(payload),
     }),
+    ...guestNotifyCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.notify === true),
     close: () => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
@@ -1427,7 +1443,9 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     reportFileChange: (change) => notify({ ...envelope, type: 'file-change', payload: { dirty: change.dirty, edited: change.edited } }),
     requestFileSave,
     reportFileUnsupported: () => notify({ ...envelope, type: 'file-unsupported' }),
+    reportPageDirty: pageDirty.report,
     dispose: () => {
+      pageDirty.dispose();
       for (const subscriptionId of workspaceListeners.keys()) {
         post({ ...envelope, type: 'workspace-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       }
@@ -1440,6 +1458,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         post({ ...envelope, type: 'session-activities-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       }
       activityListeners.clear();
+      workflows.dispose();
+      opencodePluginOptions.dispose();
       disposed = true;
       resolveHandler = null;
       actionHandler = null;

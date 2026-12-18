@@ -280,3 +280,66 @@ describe('htmlRenderTheme', () => {
         expect(buildHtmlRenderDocument('<p>a</p>', { appearance: 'light', variables })).toContain('font-size:var(--oc-text,14px)');
     });
 });
+
+describe('readHtmlRenderFrameMessage open-image', () => {
+    test('accepts base64 raster data:image galleries within bounds', () => {
+        const message = readHtmlRenderFrameMessage({
+            data: {
+                type: 'openchamber:html-render:open-image',
+                images: [
+                    { src: 'data:image/jpeg;base64,/9j/AA==', title: 'One' },
+                    { src: 'data:image/png;base64,AA==', title: 'Two' },
+                    { src: 'data:image/webp;base64,UklGRg==', title: 'Three' },
+                ],
+                index: 1,
+            },
+        });
+        expect(message).toEqual({
+            kind: 'open-image',
+            images: [
+                { src: 'data:image/jpeg;base64,/9j/AA==', title: 'One' },
+                { src: 'data:image/png;base64,AA==', title: 'Two' },
+                { src: 'data:image/webp;base64,UklGRg==', title: 'Three' },
+            ],
+            index: 1,
+        });
+    });
+
+    test('rejects http(s), unsafe schemes, svg/non-base64 data urls, empty galleries, and out-of-range indices', () => {
+        for (const src of [
+            'https://example.test/one.png',
+            'http://localhost:3902/api/fs/raw?path=/etc/passwd',
+            'javascript:alert(1)',
+            'data:text/html,<script>1</script>',
+            'data:image/svg+xml;base64,PHN2Zy8+',
+            'data:image/png,<html><script>alert(1)</script>',
+            'file:///etc/passwd',
+        ]) {
+            expect(readHtmlRenderFrameMessage({
+                data: { type: 'openchamber:html-render:open-image', images: [{ src }], index: 0 },
+            })).toBeNull();
+        }
+        expect(readHtmlRenderFrameMessage({
+            data: { type: 'openchamber:html-render:open-image', images: [], index: 0 },
+        })).toBeNull();
+        expect(readHtmlRenderFrameMessage({
+            data: { type: 'openchamber:html-render:open-image', images: [{ src: 'data:image/png;base64,AA==' }], index: 2 },
+        })).toBeNull();
+    });
+
+    test('rejects galleries exceeding the aggregate size budget before scanning shared references', () => {
+        const shared = { src: `data:image/png;base64,${'A'.repeat(2_000_000)}` };
+        const oversized = Array.from({ length: 30 }, () => shared);
+        const start = performance.now();
+        expect(readHtmlRenderFrameMessage({
+            data: { type: 'openchamber:html-render:open-image', images: oversized, index: 0 },
+        })).toBeNull();
+        expect(performance.now() - start).toBeLessThan(250);
+    });
+
+    test('gates cursor: zoom-in CSS behind html[data-oc-image-preview] so static shared pages stay neutral', () => {
+        const doc = buildHtmlRenderDocument('<img src="data:image/png;base64,AA==" />', theme);
+        expect(doc).toContain('html[data-oc-image-preview]');
+        expect(doc).not.toContain('max-width:100%}:where(img[');
+    });
+});

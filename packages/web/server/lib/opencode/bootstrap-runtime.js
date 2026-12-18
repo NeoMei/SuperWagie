@@ -20,6 +20,7 @@ export const createBootstrapRuntime = (dependencies) => {
       openchamberVersion,
       runtimeName,
       serverStartedAt,
+      containerInstanceId,
       gracefulShutdown,
       getHealthSnapshot,
       readOpenCodeLoad,
@@ -84,12 +85,19 @@ export const createBootstrapRuntime = (dependencies) => {
       console.log('UI password protection enabled for browser sessions');
     }
 
-    registerServerStatusRoutes(app, {
+    registerCommonRequestMiddleware(app, {
       express,
+      verboseRequestLogs,
+      skipBodyParsing,
+      authenticateBearerToken: remoteClientAuthRuntime?.authenticateBearerToken,
+    });
+
+    registerServerStatusRoutes(app, {
       process,
       openchamberVersion,
       runtimeName,
       serverStartedAt,
+      containerInstanceId,
       gracefulShutdown,
       getHealthSnapshot,
       getServerId,
@@ -99,8 +107,6 @@ export const createBootstrapRuntime = (dependencies) => {
       uiAuthController,
       readOpenCodeLoad,
     });
-
-    registerCommonRequestMiddleware(app, { express, verboseRequestLogs, skipBodyParsing });
 
     registerAgentToolRoutes(app, { express, agentToolRuntime });
     limitFailoverRuntime?.registerRoutes(app, express);

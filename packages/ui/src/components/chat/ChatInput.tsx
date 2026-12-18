@@ -86,6 +86,9 @@ import { useHardwareKeyboard } from '@/lib/hardwareKeyboard';
 import { isCapacitorApp } from '@/lib/platform';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { setNativeImagePasteEnabled, subscribeToNativeImagePastes } from '@/lib/nativeImagePaste';
+import { appOwnOrigins } from '@/lib/router/appOrigins';
+import { findSessionLinks } from '@/lib/sessionLinks';
+import { richTextFromClipboard } from './composer/richTextPaste';
 import { getCycledPrimaryAgentName, type MobileControlsPanel } from './mobileControlsUtils';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
@@ -1078,6 +1081,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     });
     const mobileComposerExpanded = mobileShell.expanded;
     const mobileTextareaFocused = mobileShell.focused;
+    const { holdDictationSend, holdSend, onDictationActiveChange } = mobileShell;
     // Issues, PRs and tracker items on the composer, in attach order.
     const [contextPreviewHost, setContextPreviewHost] = React.useState<HTMLDivElement | null>(null);
     const [attachDialogGuestId, setAttachDialogGuestId] = React.useState<string | null>(null);
@@ -1460,7 +1464,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             ? captureComposerSelection(currentSessionId, currentProviderId, currentModelId, currentAgentName)
             : undefined;
         const admission = waitForAttachmentIntake();
-        if (admission && !await admission) return;
+        if (admission) {
+            if (isMobile) holdSend(true);
+            const admitted = await admission.finally(() => {
+                if (isMobile) holdSend(false);
+            });
+            if (!admitted) return;
+        }
         const inputSnapshot = getCurrentInputSnapshot();
         if (!inputSnapshot.hasContent || !currentSessionId || !messageQueueTarget) return;
 
@@ -1514,7 +1524,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             return sanitizedText;
         });
 
-        const attachmentsToQueue = [...composerAttachments, ...mentionAttachments];
+        const saveAllAttachments = useUIStore.getState().attachmentSaveMode === 'all';
+        const attachmentsToQueue = [...composerAttachments, ...mentionAttachments].map((file) => (
+            saveAllAttachments && file.dataUrl.startsWith('data:') && !file.saveCopy
+                ? { ...file, saveCopy: true }
+                : file
+        ));
         const ownsQueueInput = () => {
             const shownDraft = currentChatDraftIdentityRef.current;
             const latestInput = getCurrentInputSnapshot();
@@ -1617,7 +1632,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         selection?.settle();
         void resumeAfterQueue().catch(console.warn);
         recordLinkedReferences(queueSessionId, queueTarget.directory, linked);
-    }, [pastedReferences.manager, isBtwActive, getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, agents, consumeComposerSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, scrollToLatest, clearAttachedFiles, chatDraftIdentity, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, referenceDraftKey, restoreDraft, setLinkedReferences, t, waitForAttachmentIntake]);
+    }, [pastedReferences.manager, isBtwActive, getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, agents, consumeComposerSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, scrollToLatest, clearAttachedFiles, chatDraftIdentity, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, referenceDraftKey, restoreDraft, setLinkedReferences, t, waitForAttachmentIntake, holdSend]);
 
     /** Put the context a queued message was captured with back on the composer chips. */
     const restoreQueuedContext = React.useCallback((context: readonly QueuedContextPart[], content: string) => {
@@ -1754,7 +1769,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             ? captureComposerSelection(currentSessionId, currentProviderId, currentModelId, currentAgentName)
             : undefined;
         const admission = queuedOnly ? null : waitForAttachmentIntake();
-        if (admission && !await admission) return;
+        if (admission) {
+            if (isMobile) holdSend(true);
+            const admitted = await admission.finally(() => {
+                if (isMobile) holdSend(false);
+            });
+            if (!admitted) return;
+        }
         const queuedMessageId = options?.queuedMessageId;
         let delivery: 'steer' | undefined = options?.delivery === 'steer' && sessionPhase !== 'idle' ? 'steer' : undefined;
         const capturedTarget = messageQueueTarget;
@@ -3110,7 +3131,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }, [insertCitationAtSelection, referenceDraftKey, setLinkedReferences]);
     const attachReferences = useAttachReferences(referencePickerDirectory, addLinkedReferences);
 
-    const savePastedImagesAsFiles = useUIStore((state) => state.savePastedImagesAsFiles);
+    const saveImageCopies = useUIStore((state) => state.attachmentSaveMode !== 'none');
     /** Attach bytes to the draft. The send target owns every eventual write. */
     const attachFilesWithCitation = React.useCallback((files: File[], leadingText = '', officeMode: OfficeAttachmentMode = 'extract') => {
         if (leadingText) insertTextAtSelection(leadingText, getFileMentionInputSourceForInsertedText(leadingText));
@@ -3128,7 +3149,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 const imageName = assignedImageNames[index];
                 const anchor = imageName ?? allocateAttachmentAnchor(file.name, usedNames());
                 try {
-                    const attached = await addAttachedFile(file, anchor, imageName, officeMode, savePastedImagesAsFiles && index < imageFiles.length);
+                    const attached = await addAttachedFile(file, anchor, imageName, officeMode, saveImageCopies && index < imageFiles.length);
                     if (!ownsDraft()) return false;
                     if (attached) {
                         insertCitationAtSelection(buildAttachmentCitationText([anchor]), '', true);
@@ -3144,7 +3165,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             }
             return accepted;
         });
-    }, [addAttachedFile, insertCitationAtSelection, insertTextAtSelection, savePastedImagesAsFiles, startAttachmentIntake, t]);
+    }, [addAttachedFile, insertCitationAtSelection, insertTextAtSelection, saveImageCopies, startAttachmentIntake, t]);
 
     const handlePaste = React.useCallback(async (event: ClipboardEvent) => {
         const clipboardData = event.clipboardData;
@@ -3153,6 +3174,15 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // was a React synthetic event, whose clipboardData is never null.
         const e = { ...event, clipboardData, preventDefault: () => event.preventDefault() };
 
+        const clipboardPlainText = e.clipboardData.getData('text');
+        const sessionLinksEnabled = !isVSCodeRuntime() && inputMode === 'normal';
+        const richText = inputMode === 'normal'
+            ? richTextFromClipboard(e.clipboardData, {
+                isReferenceLink: (url) => sessionLinksEnabled && findSessionLinks(url, appOwnOrigins()).length > 0,
+            })
+            : null;
+        const pastedText = richText ?? clipboardPlainText;
+
         // Pasting a URL over a selection wraps it as a markdown link:
         // [selected text](pasted url).
         if (inputMode === 'normal' && (currentSessionId || newSessionDraftOpen)) {
@@ -3160,8 +3190,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             const selStart = ta?.getSelection().start ?? -1;
             const selEnd = ta?.getSelection().end ?? -1;
             if (ta && selEnd > selStart) {
-                const clipboardText = e.clipboardData.getData('text');
-                const url = clipboardText.trim();
+                const url = clipboardPlainText.trim();
                 const selected = message.slice(selStart, selEnd);
                 if (shouldWrapSelectionAsLink(url, selected)) {
                     e.preventDefault();
@@ -3195,7 +3224,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
         const imageFiles = Array.from(imageMap.values());
         const otherFiles = Array.from(otherFileMap.values());
-        const pastedText = e.clipboardData.getData('text');
         const sessionReady = Boolean(currentSessionId || newSessionDraftOpen);
 
         let conversion: LargeTextPasteCandidate | null = null;
@@ -3228,6 +3256,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 pastedReferences.manager.readPaste(pastedText);
                 if (pastedText.includes('@')) {
                     markFileMentionPasteSuppression();
+                }
+                const editor = composerRef.current;
+                if (richText !== null && editor && richText !== clipboardPlainText.replace(/\r\n?/g, '\n')) {
+                    e.preventDefault();
+                    editor.insertText(richText, { paste: true });
                 }
                 return;
             }
@@ -4036,19 +4069,18 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const dictationSendEndRef = React.useRef<(() => void) | null>(null);
     dictationSendEndRef.current = () => {
         dictationSendInFlightRef.current = false;
-        mobileShell.holdDictationSend(false);
+        holdDictationSend(false);
     };
     const handleDictationSendStart = React.useCallback(() => {
         // Only the mobile shell collapses on dictation end, and only its
         // dictation reports when it ends, which is what releases a hold
         // that never reaches a submit.
-        if (isMobile) mobileShell.holdDictationSend(true);
-    }, [isMobile, mobileShell]);
+        if (isMobile) holdDictationSend(true);
+    }, [holdDictationSend, isMobile]);
     // A record-and-send that never reaches a submit (failed or empty
     // transcript, cancel, a transcript kept for another draft) still releases
     // the hold once dictation ends. The transcript callback runs in the same
     // tick the status turns idle, so a real send is already in flight here.
-    const { onDictationActiveChange } = mobileShell;
     const handleDictationActiveChange = React.useCallback((active: boolean) => {
         onDictationActiveChange(active);
         if (!active && !dictationSendInFlightRef.current) dictationSendEndRef.current?.();

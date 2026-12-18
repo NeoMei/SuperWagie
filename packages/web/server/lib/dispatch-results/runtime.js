@@ -18,9 +18,14 @@ import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { isAdmissionManagedProvider } from '../session-lead/runtime.js';
+import { measureAssignment } from './assignment.js';
+import { buildDispatchResultMessage, createMessageId, escapeAttribute } from './message.js';
+
+export { buildDispatchResultMessage, createMessageId, escapeAttribute };
 
 const FILE_NAME = 'dispatch-results.json';
 const FILE_VERSION = 1;
@@ -37,13 +42,6 @@ const RETRY_BASE_DELAY_MS = 2_000;
 const RETRY_MAX_DELAY_MS = 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
 const MESSAGE_PAGE_LIMIT = 50;
-// The answer travels into the parent's context; a session that wrote a book
-// is cut, and the agent can read the rest with session.messages.
-const ANSWER_CHAR_LIMIT = 50_000;
-
-const DISPATCH_RESULT_SOURCE = 'openchamber-session';
-
-const ID_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
 // Boundary schemas: the only place raw JSON (the file, OpenCode answers, hub
 // events) is inspected. Everything below branches on what they return.
@@ -113,25 +111,6 @@ const retryDelay = (failures) => Math.min(RETRY_BASE_DELAY_MS * 2 ** Math.max(fa
 
 const httpError = (message, status) => Object.assign(new Error(message), { status });
 
-/**
- * A message id in OpenCode's own ascending format (`msg_` + time + random),
- * minted once per delivery and persisted before the first attempt. OpenCode
- * refuses a second admission of the same id, so a retry after a crash or a
- * lost response can never deliver the answer twice.
- */
-export const createMessageId = (now) => {
-  const time = (BigInt(now) * 0x1000n + BigInt(Math.floor(Math.random() * 0x1000))).toString(16).padStart(12, '0').slice(-12);
-  let random = '';
-  for (let index = 0; index < 14; index += 1) random += ID_CHARS[Math.floor(Math.random() * ID_CHARS.length)];
-  return `msg_${time}${random}`;
-};
-
-export const escapeAttribute = (value) => value
-  .replace(/&/g, '&amp;')
-  .replace(/"/g, '&quot;')
-  .replace(/</g, '&lt;')
-  .replace(/>/g, '&gt;');
-
 const assistantText = (assistant) => assistant.content
   .map((item) => parse(textContentSchema, item)?.text ?? '')
   .join('')
@@ -176,32 +155,6 @@ export const readDispatchOutcome = (records, dispatchedAt, afterIdleId) => {
   };
 };
 
-const outcomeBody = ({ state, text, errorMessage }, sessionId) => {
-  const answer = text.length > ANSWER_CHAR_LIMIT
-    ? `${text.slice(0, ANSWER_CHAR_LIMIT)}\n\n[Cut at ${ANSWER_CHAR_LIMIT} characters; read the rest with session.messages for ${sessionId}.]`
-    : text;
-  if (state === 'completed') return answer || 'The session finished without a text reply.';
-  if (state === 'error') {
-    const failure = errorMessage ? `The session failed: ${errorMessage}` : 'The session failed.';
-    return answer ? `${failure}\n\nIts last reply:\n${answer}` : failure;
-  }
-  const stopped = 'The session was stopped before it finished.';
-  return answer ? `${stopped}\n\nIts last reply:\n${answer}` : stopped;
-};
-
-/** The synthetic message that carries a dispatched session's result to its parent. */
-export const buildDispatchResultMessage = ({ sessionId, title, outcome }) => {
-  const label = title || 'Dispatched session';
-  const attributes = `sessionID="${escapeAttribute(sessionId)}" state="${outcome.state}" title="${escapeAttribute(label)}"`;
-  const metadata = { source: DISPATCH_RESULT_SOURCE, sessionID: sessionId, state: outcome.state };
-  if (title) metadata.title = title;
-  return {
-    text: `<openchamber-session ${attributes}>\n${outcomeBody(outcome, sessionId)}\n</openchamber-session>`,
-    description: label,
-    metadata,
-  };
-};
-
 // Resolve the first completion following this dispatch's baseline, even when
 // several runs completed before the first successful delivery read.
 const completionForEntry = (records, entry, complete = true) => {
@@ -232,6 +185,7 @@ export function createDispatchResultsRuntime({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   dataDir,
+  watchReports = null,
   // Archive is OpenChamber's: an archived parent records the answer but is not woken.
   isSessionArchived = async () => false,
   fetchImpl = fetch,
@@ -248,6 +202,8 @@ export function createDispatchResultsRuntime({
   let loadPromise = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  const hub = createHubSubscription();
+  const isOpenCodeConnected = () => globalEventHub.isConnected?.() ?? true;
 
   // In memory only: a restart starts every watched session from a fresh tick.
   const timers = new Map(); // watched sessionId → timeout
@@ -403,6 +359,7 @@ export function createDispatchResultsRuntime({
     // lookup wakes: the agent asked for this result.
     const archived = await Promise.resolve(isSessionArchived(entry.parentSessionId)).catch(() => false);
     let resume = archived !== true && entry.resume !== false;
+    if (watchReports && await watchReports.accept(entry.parentSessionId, entry.messageId, message, resume)) return true;
     const target = `/api/session/${encodeURIComponent(entry.parentSessionId)}`;
     let directory = entry.parentDirectory;
     try {
@@ -444,7 +401,7 @@ export function createDispatchResultsRuntime({
   };
 
   const arm = (sessionId, delayMs = quietMs) => {
-    if (stopped || pendingFor(sessionId).length === 0) return;
+    if (stopped || pendingFor(sessionId).length === 0 || !isOpenCodeConnected()) return;
     clearTimer(sessionId);
     const timer = setTimeout(() => {
       timers.delete(sessionId);
@@ -463,7 +420,7 @@ export function createDispatchResultsRuntime({
   };
 
   async function tick(sessionId) {
-    if (stopped || pendingFor(sessionId).length === 0) return;
+    if (stopped || !isOpenCodeConnected() || pendingFor(sessionId).length === 0) return;
     // An idle event that lands while a tick is still reading must not be
     // lost: that tick may have seen the session running a moment earlier.
     if (ticking.has(sessionId)) return arm(sessionId);
@@ -537,6 +494,10 @@ export function createDispatchResultsRuntime({
           title: entry.deliveryTitle ?? (watched.kind === 'ended' ? watched.title : ''),
           outcome: entry.deliveryOutcome ?? outcome,
         });
+        if (watched.kind === 'ended') {
+          const assignment = measureAssignment(watched.records);
+          if (assignment) message.metadata.assignment = assignment;
+        }
         const deliveryEntry = group.find((item) => item.entry.resume === false)?.entry
           ?? group.find((item) => item.entry.resume === true)?.entry ?? entry;
         await deliver(deliveryEntry, message);
@@ -567,9 +528,11 @@ export function createDispatchResultsRuntime({
     }
   }
 
-  const reconcileAll = () => {
+  const reconcileAll = ({ resetRetries = false } = {}) => {
+    if (stopped || !isOpenCodeConnected()) return;
     for (const sessionId of new Set(Array.from(entries.values(), (entry) => entry.sessionId))) {
-      if (!timers.has(sessionId)) arm(sessionId);
+      const hadFailure = resetRetries && failures.delete(sessionId);
+      if (hadFailure || !timers.has(sessionId)) arm(sessionId);
     }
   };
 
@@ -653,14 +616,10 @@ export function createDispatchResultsRuntime({
     }
   };
 
-  const processEvent = (event) => {
-    for (const payload of event?.translated?.() ?? []) processPayload(payload);
-  };
-
   const start = () => {
-    const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
-    const unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
-      if (status?.type === 'connect') reconcileAll();
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: processPayload,
+      onConnect: () => reconcileAll({ resetRetries: true }),
     });
     void load()
       .then(() => {
@@ -670,14 +629,12 @@ export function createDispatchResultsRuntime({
       .catch((error) => {
         console.warn('[dispatch-results] failed to load pending results:', error?.message ?? error);
       });
-    return () => {
-      unsubscribeEvent();
-      unsubscribeStatus();
-    };
+    return unsubscribe;
   };
 
   const stop = () => {
     stopped = true;
+    hub.stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
   };

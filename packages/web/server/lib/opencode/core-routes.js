@@ -3,6 +3,9 @@ import { ThemeImportStorageError } from './theme-runtime.js';
 import { registerThemeCatalogRoutes } from './theme-catalog.js';
 import { collectLocalFileDiagnostics } from '../diagnostics/local-files.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
+import { allowsLocalDevOrigins, isAllowedClientCorsOrigin } from '../security/request-security.js';
+import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
+import { createSessionStatusHandler } from '../ui-auth/session-status-response.js';
 
 // Install before any routes or body parsers so early 4xx responses are covered too.
 export const registerHttpResponseDiagnostics = (app, journal = serverDiagnosticJournal) => {
@@ -53,11 +56,11 @@ export const isRequestAuthorized = async (req, res, { tunnelAuthController, uiAu
 
 export const registerServerStatusRoutes = (app, dependencies) => {
   const {
-    express,
     process,
     openchamberVersion,
     runtimeName,
     serverStartedAt,
+    containerInstanceId,
     gracefulShutdown,
     getHealthSnapshot,
     // Port this OpenChamber instance serves on and the tunnel public URL (if
@@ -129,112 +132,6 @@ export const registerServerStatusRoutes = (app, dependencies) => {
       // Message pages honour `x-openchamber-part-shells` (message-shells.js).
       'api.message-part-shells.v1',
     ],
-  };
-
-  const isDevShutdownAllowed = () => {
-    // Dev-only escape hatch: allow terminating the whole dev process group.
-    // This should never be enabled in production runtimes.
-    return process.env.OPENCHAMBER_DEV_SHUTDOWN === 'true';
-  };
-
-  const isSameOriginRequest = (req) => {
-    const rawOrigin = typeof req.get === 'function' ? req.get('origin') : '';
-    const rawHost = typeof req.get === 'function' ? req.get('host') : '';
-    if (!rawOrigin || !rawHost) {
-      return false;
-    }
-    try {
-      const origin = new URL(rawOrigin);
-      return origin.host === rawHost;
-    } catch {
-      return false;
-    }
-  };
-
-  const resolveProcessGroupId = async (pid) => {
-    if (!pid || typeof pid !== 'number' || !Number.isFinite(pid) || pid <= 0) {
-      return null;
-    }
-    if (process.platform === 'win32') {
-      return null;
-    }
-
-    try {
-      const { execFile } = await import('node:child_process');
-      const { promisify } = await import('node:util');
-      const execFileAsync = promisify(execFile);
-      const result = await execFileAsync('ps', ['-o', 'pgid=', '-p', String(pid)]);
-      const raw = String(result.stdout || '').trim();
-      const pgid = Number.parseInt(raw, 10);
-      return Number.isFinite(pgid) && pgid > 0 ? pgid : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const parseLoopbackPort = (rawUrl) => {
-    if (typeof rawUrl !== 'string') {
-      return null;
-    }
-    let url;
-    try {
-      url = new URL(rawUrl);
-    } catch {
-      return null;
-    }
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      return null;
-    }
-    const host = url.hostname;
-    if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '0.0.0.0') {
-      return null;
-    }
-    const port = url.port ? Number.parseInt(url.port, 10) : (url.protocol === 'https:' ? 443 : 80);
-    if (!Number.isFinite(port) || port <= 0 || port > 65535) {
-      return null;
-    }
-    return port;
-  };
-
-  const killListenPort = async (port) => {
-    if (!Number.isFinite(port) || port <= 0) {
-      return;
-    }
-    if (process.platform === 'win32') {
-      return;
-    }
-
-    try {
-      const { execFile } = await import('node:child_process');
-      const { promisify } = await import('node:util');
-      const execFileAsync = promisify(execFile);
-      const result = await execFileAsync('lsof', ['-nP', '-t', `-iTCP:${Math.trunc(port)}`, '-sTCP:LISTEN'], {
-        timeout: 2500,
-      });
-      const pids = String(result.stdout || '')
-        .split(/\s+/)
-        .map((value) => Number.parseInt(value, 10))
-        .filter((pid) => Number.isFinite(pid) && pid > 0 && pid !== process.pid);
-
-      for (const pid of pids) {
-        try {
-          process.kill(pid, 'SIGTERM');
-        } catch {
-        }
-      }
-      if (pids.length > 0) {
-        setTimeout(() => {
-          for (const pid of pids) {
-            try {
-              process.kill(pid, 'SIGKILL');
-            } catch {
-            }
-          }
-        }, 1200).unref?.();
-      }
-    } catch {
-      // ignore (no lsof, no permission, etc.)
-    }
   };
 
   app.get('/health', async (_req, res) => {
@@ -325,70 +222,6 @@ export const registerServerStatusRoutes = (app, dependencies) => {
     }
   });
 
-  app.post('/api/system/dev-shutdown', express.json({ limit: '64kb' }), async (req, res) => {
-    if (!isDevShutdownAllowed()) {
-      return res.status(403).json({ ok: false, error: 'Dev shutdown is disabled' });
-    }
-    if (!isSameOriginRequest(req)) {
-      return res.status(403).json({ ok: false, error: 'Invalid origin' });
-    }
-
-    res.json({ ok: true });
-
-    // Terminate the entire dev process group so `bun run dev` leaves no orphans.
-    // We still run graceful shutdown to clean up OpenCode, terminals, websockets.
-    try {
-      const rawPreviewUrls = Array.isArray(req.body?.previewUrls) ? req.body.previewUrls : [];
-      const previewPorts = Array.from(new Set(
-        rawPreviewUrls
-          .map((value) => parseLoopbackPort(value))
-          .filter((port) => typeof port === 'number')
-      ));
-      // Attempt to stop preview servers that may have daemonized away from the PTY.
-      // This is dev-only and limited to loopback ports supplied by the UI.
-      await Promise.all(previewPorts.map((port) => killListenPort(port)));
-
-      const pgid = await resolveProcessGroupId(process.pid);
-      const ppid = typeof process.ppid === 'number' ? process.ppid : null;
-      const parentPgid = ppid ? await resolveProcessGroupId(ppid) : null;
-
-      // Kick off shutdown cleanup first.
-      void gracefulShutdown({ exitProcess: false });
-
-      const pgidsToKill = Array.from(new Set([pgid, parentPgid].filter(Boolean)));
-      for (const id of pgidsToKill) {
-        try {
-          process.kill(-id, 'SIGTERM');
-        } catch {
-        }
-      }
-
-      setTimeout(() => {
-        for (const id of pgidsToKill) {
-          try {
-            process.kill(-id, 'SIGKILL');
-          } catch {
-          }
-        }
-      }, 1500).unref?.();
-
-      // Ensure the server process itself exits even if the group kill fails.
-      setTimeout(() => {
-        try {
-          process.exit(0);
-        } catch {
-        }
-      }, 2500).unref?.();
-    } catch (error) {
-      console.error('Dev shutdown request failed:', error?.message || error);
-      // As a last resort, exit.
-      try {
-        process.exit(0);
-      } catch {
-      }
-    }
-  });
-
   app.get('/api/system/info', async (req, res) => {
     // Open before login: the CLI matches `pid` against its pid file to tell
     // its own server from whatever else holds the port. Where this server is
@@ -398,6 +231,7 @@ export const registerServerStatusRoutes = (app, dependencies) => {
       runtime: runtimeName,
       pid: process.pid,
       startedAt: serverStartedAt,
+      containerInstanceId,
     };
     if (await isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController }).catch(() => false)) {
       info.port = getServerPort();
@@ -709,23 +543,7 @@ export const registerAuthAndAccessRoutes = (app, dependencies) => {
     return uiAuthController.requireAuth(req, res, next);
   };
 
-  app.get('/auth/session', async (req, res) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      const tunnelSession = tunnelAuthController.getTunnelSessionFromRequest(req);
-      if (tunnelSession) {
-        return res.json({ authenticated: true, scope: 'tunnel' });
-      }
-      tunnelAuthController.clearTunnelSessionCookie(req, res);
-      return res.status(401).json({ authenticated: false, locked: true, tunnelLocked: true });
-    }
-
-    try {
-      await uiAuthController.handleSessionStatus(req, res);
-    } catch {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
+  app.get('/auth/session', createSessionStatusHandler(tunnelAuthController, uiAuthController));
 
   app.post('/auth/session', (req, res) => {
     const requestScope = tunnelAuthController.classifyRequestScope(req);
@@ -1189,14 +1007,50 @@ export const registerSettingsUtilityRoutes = (app, dependencies) => {
   });
 };
 
+const INBOUND_WEBHOOK_PATH = /^\/api\/hooks\/[A-Za-z0-9_-]{22,128}$/;
+
+const isInboundWebhookRequest = (req) => {
+  const pathname = String(req.originalUrl || req.path || '').split('?', 1)[0];
+  return req.method === 'POST' && INBOUND_WEBHOOK_PATH.test(pathname);
+};
+
+const allowsBrowserWrite = (req, allowLocalDevOrigins) => {
+  if (isAllowedClientCorsOrigin(req, { allowLocalDevOrigins })) return true;
+  if (req.headers['sec-fetch-site'] === 'cross-site') return false;
+  const { origin } = req.headers;
+  if (origin === undefined) return true;
+  const forwarded = req.headers['x-forwarded-host'];
+  const firstForwarded = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const host = firstForwarded?.split(',')[0]?.trim() || req.headers.host;
+  if (!host) return false;
+  const authority = host.toLowerCase();
+  return origin === `https://${authority}` || origin === `http://${authority}`;
+};
+
 export const registerCommonRequestMiddleware = (app, dependencies) => {
   // `skipBodyParsing(req)` names a request whose body must reach its route untouched: a
   // request the isolated-spaces dispatcher streams into a space, where a parsed body would
   // otherwise be consumed here and lost.
-  const { express, verboseRequestLogs = false, skipBodyParsing = () => false } = dependencies;
+  const { express, verboseRequestLogs = false, skipBodyParsing = () => false, authenticateBearerToken } = dependencies;
+  const allowLocalDevOrigins = allowsLocalDevOrigins(process.env);
+
+  app.use(async (req, res, next) => {
+    if (
+      req.method === 'GET'
+      || req.method === 'HEAD'
+      || req.method === 'OPTIONS'
+      || isInboundWebhookRequest(req)
+      || allowsBrowserWrite(req, allowLocalDevOrigins)
+    ) {
+      return next();
+    }
+    const token = getBearerTokenFromRequest(req);
+    if (token && (await authenticateBearerToken?.(token, req))?.ok) return next();
+    return res.status(403).json({ error: 'Cross-origin request denied' });
+  });
 
   app.use((req, res, next) => {
-    if (skipBodyParsing(req)) {
+    if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {
       next();
     } else if (req.path === '/api/config/themes' || req.path.startsWith('/api/config/themes/')) {
       express.json({ limit: '1mb' })(req, res, next);
@@ -1255,7 +1109,7 @@ export const registerCommonRequestMiddleware = (app, dependencies) => {
 
   const urlencoded = express.urlencoded({ extended: true, limit: '50mb' });
   app.use((req, res, next) => {
-    if (skipBodyParsing(req)) {
+    if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {
       next();
       return;
     }

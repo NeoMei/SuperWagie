@@ -1,3 +1,5 @@
+import { poolActions } from '../pools/actions.js';
+
 /**
  * Two capabilities, two tools.
  *
@@ -19,6 +21,11 @@ export const OPENCHAMBER_LIBRARY_ACTIONS = Object.freeze(
 );
 
 export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
+  { action: 'watch.start', title: 'Watch reports or usage', description: 'For this session’s dispatch reports, set childIds for a group or omit for all. Specific beats general, newest match wins. Reuse watchId to replace. Decisions, failures, cancellations and escalations bypass deferral. Mode immediate delivers each result, intervention stores results without a completion wake. Set minutes for batch (group results) or overview (wake even with no news). Read waiting notes in watch.read or overview. Mode quota watches providerId and window for a drop to remainingPercent or a reset, without switching models.' },
+  { action: 'watch.list', title: 'List watches', description: 'Subscriptions of this session, including the next check and latest usage reading' },
+  { action: 'watch.read', title: 'Read watch activity', description: 'Full reports for this session, oldest first. Optional watchId and limit, at most 100. Pass the returned cursor to continue.' },
+  { action: 'watch.stop', title: 'Stop watching', description: 'Stop watchId or all watches in this session. Pending scheduled results arrive together. History remains readable.' },
+  ...poolActions,
   { action: 'projects.list', title: 'List configured projects', description: 'No parameters' },
   { action: 'models.list', title: 'Show model preferences', description: 'Default, favorite and recent models; no parameters' },
   { action: 'models.search', title: 'Search models', description: 'The model catalog, favorites and recent models first; optional query, provider, all, limit, offset' },
@@ -31,8 +38,10 @@ export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
   { action: 'session.messages', title: 'Read session messages', description: 'Text messages and sessionStatus of sessionId' },
   { action: 'session.moveToWorktree', title: 'Move a session into a new worktree', description: 'Move sessionId (default: this session) and its carry files into a new worktree, made the way the New worktree dialog makes one; requires worktree. Nothing moves when carry cannot be applied; directory is ignored' },
   { action: 'session.link', title: 'Link a change or issue to a session', description: 'Add link to sessionId (default: this session); the same link again updates its title. Only the user removes links' },
-  { action: 'lead.brief', title: 'Read or edit the Lead brief', description: 'Lead sessions only. Read with no inputs, replace with brief, or apply edits in order' },
-  { action: 'lead.digest', title: 'Publish the Lead digest', description: 'Lead sessions only. Provide lists in needsYou, now, news and suggestions' },
+  { action: 'lead.publish', title: 'Send the final answer to Chat', description: 'Lead only. Call without arguments as your last tool on a background turn when the answer to a user request is complete, even if other work continues. Write the short result and material limits in your next and final answer. A refusal throws inside a script.' },
+  { action: 'lead.decisions', title: 'Read or record a lead decision', description: 'Lead only. Read newest decisions first, or pass nextBefore as before for older ones. Record your own choice with topic, decision and reason. supersedes replaces a current decision of yours by id. User answers are recorded automatically.' },
+  { action: 'lead.brief', title: "Keep the lead's brief", description: 'Only in a lead session. Without parameters it returns the brief. brief replaces the free text (goal, outcomes, rules) and edits changes parts of it; strands sets or closes strands of work by id. The answer says how full the brief is. A refusal throws inside a script' },
+  { action: 'lead.digest', title: "Update the lead's digest", description: 'Lead only. Update Overview when something changes: set or close questions and tracks by id, append distinct news or replace suggestions. Write in the user’s language. Name the recognizable feature, where it appears, the effect and remaining limits. Resolve team nicknames at the source or state what is unknown. Keep measurements and conditions exact. Omitted sections stay. Without parameters it returns the digest. A refusal throws inside a script' },
   { action: 'lead.dispatch', title: 'Dispatch associated work', description: 'Lead sessions only. Requires prompt and, for a new session, a background-capable provider/model. To continue an associated session, provide sessionId' },
   { action: 'lead.children', title: 'List associated work', description: 'Lead sessions only. No parameters' },
   { action: 'work.name', title: 'Name the task', description: 'Name the task sessionId (default: this session) works on, in title: at most 4 words saying what the task is; rename only when it becomes a different task. Names its worktree, or in the main checkout the session it grew from. Answers the current name; a name the user gave stays. Only while the branch of a worktree is a placeholder SuperWagie generated (its checkout context says so), it also requires branch, the branch named after the task, and renames it; any other branch stays' },
@@ -202,6 +211,85 @@ export const OPENCHAMBER_WORKFLOW_ACTIONS = Object.freeze(
  */
 export const WORKFLOW_ANSWER_TOOL = 'openchamber_workflow_answer';
 
+export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
+  watchId: { type: 'string', description: 'A subscription in this session' },
+  mode: { type: 'string', enum: ['immediate', 'batch', 'intervention', 'overview', 'quota'] },
+  childIds: { type: 'array', items: { type: 'string' }, description: 'IDs of sessions returning reports here' },
+  minutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Required for batch and overview. Quota defaults to 5.' },
+  cursor: { type: 'string', description: 'Continue after this watch.read cursor' },
+  providerId: { type: 'string', description: 'Provider id for quota watch' },
+  window: { type: 'string', description: 'Usage window key from the provider' },
+  remainingPercent: { type: 'number', minimum: 0, maximum: 100 },
+  reset: { type: 'boolean', description: 'Wake on a confirmed usage window reset' },
+  topic: { type: 'string', description: 'lead.decisions: the question settled, up to 200 characters' },
+  decision: { type: 'string', description: 'lead.decisions: what you chose, up to 2000 characters' },
+  reason: { type: 'string', description: 'lead.decisions: why you chose it, up to 2000 characters' },
+  supersedes: { type: 'string', description: 'lead.decisions: id of the decision this replaces' },
+  directionId: { type: 'string', description: 'session.create (ownWork), session.send and session.fork with returnResult: attribute this prompt to an open lead.digest track. lead.decisions: related track id.' },
+  before: { type: 'integer', minimum: 1, description: 'lead.decisions: nextBefore from the previous page' },
+  poolId: { type: 'string', description: 'The pool returned by pool.create' },
+  pool: { type: 'object', description: 'Pool inputs as described by the action', additionalProperties: true },
+  ownWork: { type: 'boolean', description: 'session.create: nest a worker under this session. You handle user questions. Once registered, reports continue across turns. Omit for a session the user will run.' },
+  lead: { type: 'boolean', description: 'session.create: start the session as a lead, one that owns a direction of work and hands it to its own sessions. Only when the user asks for a lead; not with ownWork' },
+  brief: { type: 'string', description: "lead.brief: the brief's free text as markdown: the user's goal and agreed outcomes in their words, and rules. The strands stay; together at most 12000 characters" },
+  edits: {
+    type: 'array',
+    items: { type: 'object', properties: { find: { type: 'string' }, replace: { type: 'string' } }, required: ['find', 'replace'] },
+    description: 'lead.brief: changes to the free text, applied in order, each replacing the exact text find, which must appear once, with replace; nothing is saved when one fails',
+  },
+  strands: {
+    type: 'array',
+    items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, close: { type: 'boolean' } }, required: ['id'] },
+    description: 'lead.brief: strands to change, the others stay; { id, close: true } removes a finished one. id is a short name such as relay-push. { id, text }, at most 600 characters: the expected result, its session, where it stands now',
+  },
+  tracks: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        line: { type: 'string' },
+        sessionId: { type: 'string' },
+        close: { type: 'boolean' },
+        assignmentIds: { type: 'array', items: { type: 'string' }, description: 'Earlier assignmentId values returned by dispatch, including their measured work' },
+        reportIds: { type: 'array', items: { type: 'string' }, description: 'Earlier Overview evidence ids, citations only' },
+        goal: { type: 'string' },
+        sessionIds: { type: 'array', items: { type: 'string' } },
+        poolIds: { type: 'array', items: { type: 'string' } },
+        results: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['id'],
+    },
+    description: 'lead.digest: up to 12 open directions. Set id, title (60 characters), line (current effect and remaining limitation, 200), goal (expected outcome), sessionId or sessionIds and poolIds. Keep IDs and worker statuses out of prose. Append each verified result once. Close with {id, close:true, line, results}, replacing any earlier wait. Keep each id for the same work.',
+  },
+  questions: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string', description: 'What is being decided, at most 120 characters' },
+        directionId: { type: 'string', description: 'Track id this answer belongs to, if any' },
+        about: { type: 'string', description: 'Which part of the product this is and what is being done to it, for a reader who was not in this session; 40 to 800 characters' },
+        question: { type: 'string', description: 'At most 300 characters' },
+        options: {
+          type: 'array',
+          items: { type: 'object', properties: { label: { type: 'string', description: 'At most 60 characters' }, effect: { type: 'string', description: 'What the user will notice if they pick it, at most 200 characters' } }, required: ['label'] },
+          description: '2 to 5',
+        },
+        recommended: { type: 'string', description: 'One of the labels, word for word' },
+        sessionId: { type: 'string', description: 'The child the question came from' },
+        close: { type: 'boolean' },
+      },
+      required: ['id'],
+    },
+    description: 'lead.digest: only decisions the user must make. Name the visible feature and where it is, then explain what each choice changes in the user’s language. Set or replace a card by id; { id, close: true } removes one. Other cards stay, at most 12 open.',
+  },
+  news: { type: 'array', items: { type: 'string' }, description: 'lead.digest: lines to append, one per thing that changed, each at most 400 characters; the newest 30 are kept' },
+  suggestions: { type: 'array', items: { type: 'string' }, description: 'lead.digest: replaces the list; at most 3 lines, work worth doing outside what the user gave you, with why' },
+});
+
 export const OPENCHAMBER_WORKFLOW_ANSWER_ACTION_DEFINITIONS = Object.freeze([
   { action: 'workflow.answer', title: 'Submit a workflow answer', description: 'Only for a workflow agent whose prompt asks for it: answer, a JSON value matching the schema in that prompt. Checked on the spot; a mismatch says what to fix' },
 ]);
@@ -273,8 +361,20 @@ export const resolveAgentToolAction = (requested, toolName) => {
   };
 };
 
+export const OPENCHAMBER_USER_ACTIONS = Object.freeze([
+  'lead.handover',
+  'lead.answer',
+  'lead.avatar',
+  'lead.overview',
+  'lead.readBrief',
+  'lead.poolDetails',
+  'lead.refreshOverview',
+  'lead.strategy',
+]);
+
 /** Everything the callback route will dispatch, whichever tool asked. */
 export const OPENCHAMBER_ALL_ACTIONS = Object.freeze([
+  ...OPENCHAMBER_USER_ACTIONS,
   ...OPENCHAMBER_CONTROL_ACTIONS,
   ...OPENCHAMBER_WEB_ACTIONS,
   ...OPENCHAMBER_MEMORY_ACTIONS,

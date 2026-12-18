@@ -31,6 +31,17 @@ const createApp = ({ listeners = 1 } = {}) => {
 };
 
 describe('browser control result route', () => {
+  it('delivers a full-size capture through its own bounded result route', async () => {
+    const { app, broker, emitted } = createApp();
+    const inflight = broker.request('browser.capture', {});
+    const data = { mime: 'image/jpeg', base64: 'A'.repeat(3 * 1024 * 1024), width: 2880, height: 1800 };
+    const body = { requestId: emitted[0].requestId, ok: true, data };
+
+    await request(app).post('/api/browser-control/result').send(body).expect(413);
+    await request(app).post('/api/browser-control/capture-result').send(body).expect(200, { matched: true });
+    expect(await inflight).toEqual(data);
+  });
+
   it('parses a posted JSON body and resolves the waiting request', async () => {
     const { app, broker, emitted } = createApp();
     const inflight = broker.request('browser.snapshot', {});

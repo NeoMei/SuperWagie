@@ -1,15 +1,16 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { ChangedPathLabel } from '@/components/views/git/ChangedPathLabel';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { groupHunksByFile } from '@/lib/walkthrough/model';
+import { groupHunksByFile, hasReadableName } from '@/lib/walkthrough/model';
 import type { WalkthroughStopView, WalkthroughView } from '@/lib/walkthrough/model';
 import type { WalkthroughHunk, WalkthroughObservationKind, WalkthroughStopImportance } from '@/lib/walkthrough/types';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
-import { useWholeFileComment, WholeFileCommentButton } from '@/components/comments';
+import { useWholeFileComment, WalkthroughCommentFileContext, WholeFileCommentButton } from '@/components/comments';
+import { diffDraftFileKey } from '@/stores/useInlineCommentDraftStore';
 import { cn } from '@/lib/utils';
 import { WalkthroughHunkRun } from './WalkthroughHunkRun';
 import { findRunKey, UNCOVERED_STOP_ID } from './walkthroughFind';
@@ -26,6 +27,7 @@ interface WalkthroughStreamProps {
   wrapLines: boolean;
   /** The diff the walkthrough reads, for comments; absent for uncommitted changes. */
   commentOrigin?: DiffCommentOrigin;
+  commentDirectory?: string;
   /** What the change is about, shown above the first step when the contents column is hidden. */
   summary?: string;
   /** Find-in-walkthrough: opens the uncovered tail each time it moves past 0. */
@@ -154,12 +156,29 @@ const FileHeader = ({ path, commentOrigin }: { path: string; commentOrigin?: Dif
   );
 };
 
+const FileCommentScope = ({ hunk, directory, children }: {
+  hunk: WalkthroughHunk;
+  directory?: string;
+  children: ReactNode;
+}) => {
+  const readable = hasReadableName(hunk);
+  const fileKey = directory && (hunk.fileKey !== undefined || !hunk.path.includes('\\'))
+    ? diffDraftFileKey(directory, readable ? hunk.path : hunk.fileKey ?? hunk.path, readable)
+    : null;
+  return (
+    <WalkthroughCommentFileContext.Provider value={fileKey}>
+      {children}
+    </WalkthroughCommentFileContext.Provider>
+  );
+};
+
 const HunkRuns = ({
   stopId,
   hunks,
   renderSideBySide,
   wrapLines,
   commentOrigin,
+  commentDirectory,
   registerFindViewerRef,
   onFindWordRequest,
 }: {
@@ -168,6 +187,7 @@ const HunkRuns = ({
   renderSideBySide: boolean;
   wrapLines: boolean;
   commentOrigin?: DiffCommentOrigin;
+  commentDirectory?: string;
   registerFindViewerRef?: (runKey: string, handle: PierreDiffViewerHandle | null) => void;
   onFindWordRequest?: (runKey: string, request: DiffFindWordRequest) => void;
 }) => {
@@ -175,21 +195,26 @@ const HunkRuns = ({
 
   return (
     <>
-      {runs.map((run, index) => (
-        <div key={`${run.path}-${index}`}>
-          <FileHeader path={run.path} commentOrigin={commentOrigin} />
-          <WalkthroughHunkRun
-            path={run.path}
-            hunks={run.hunks}
-            renderSideBySide={renderSideBySide}
-            wrapLines={wrapLines}
-            commentOrigin={commentOrigin}
-            runKey={findRunKey(stopId, index, run.hunks)}
-            registerFindViewerRef={registerFindViewerRef}
-            onFindWordRequest={onFindWordRequest}
-          />
-        </div>
-      ))}
+      {runs.map((run, index) => {
+        const runKey = findRunKey(stopId, index, run.hunks);
+        return (
+          <FileCommentScope key={runKey} hunk={run.hunks[0]} directory={commentDirectory}>
+            <div>
+              <FileHeader path={run.path} commentOrigin={commentOrigin} />
+              <WalkthroughHunkRun
+                path={run.path}
+                hunks={run.hunks}
+                renderSideBySide={renderSideBySide}
+                wrapLines={wrapLines}
+                commentOrigin={commentOrigin}
+                runKey={runKey}
+                registerFindViewerRef={registerFindViewerRef}
+                onFindWordRequest={onFindWordRequest}
+              />
+            </div>
+          </FileCommentScope>
+        );
+      })}
     </>
   );
 };
@@ -208,6 +233,7 @@ export const WalkthroughStream = memo(function WalkthroughStream({
   renderSideBySide,
   wrapLines,
   commentOrigin,
+  commentDirectory,
   summary,
   uncoveredOpenRequest = 0,
   registerFindViewerRef,
@@ -309,10 +335,7 @@ export const WalkthroughStream = memo(function WalkthroughStream({
 
   const uncoveredRuns = useMemo(() => groupHunksByFile(view.uncoveredHunks), [view.uncoveredHunks]);
   // The model's line on why a left-out file needs no stop, shown once per file.
-  const routineNotes = useMemo(
-    () => new Map((view.walkthrough.routine ?? []).map((entry) => [entry.path, entry.note])),
-    [view.walkthrough.routine],
-  );
+  const routineNotes = view.routineNotes;
 
   return (
     <div
@@ -342,6 +365,7 @@ export const WalkthroughStream = memo(function WalkthroughStream({
               renderSideBySide={renderSideBySide}
               wrapLines={wrapLines}
               commentOrigin={commentOrigin}
+              commentDirectory={commentDirectory}
               registerFindViewerRef={registerFindViewerRef}
               onFindWordRequest={onFindWordRequest}
             />
@@ -373,24 +397,29 @@ export const WalkthroughStream = memo(function WalkthroughStream({
             </p>
           )}
           {uncoveredOpen
-            && uncoveredRuns.map((run, index) => (
-              <div key={`${run.path}-${index}`}>
-                <FileHeader path={run.path} commentOrigin={commentOrigin} />
-                {routineNotes.has(run.path) && uncoveredRuns.findIndex((other) => other.path === run.path) === index && (
-                  <p className="typography-meta px-4 py-1.5 text-muted-foreground">{routineNotes.get(run.path)}</p>
-                )}
-                <WalkthroughHunkRun
-                  path={run.path}
-                  hunks={run.hunks}
-                  renderSideBySide={renderSideBySide}
-                  wrapLines={wrapLines}
-                  commentOrigin={commentOrigin}
-                  runKey={findRunKey(UNCOVERED_STOP_ID, index, run.hunks)}
-                  registerFindViewerRef={registerFindViewerRef}
-                  onFindWordRequest={onFindWordRequest}
-                />
-              </div>
-            ))}
+            && uncoveredRuns.map((run, index) => {
+              const runKey = findRunKey(UNCOVERED_STOP_ID, index, run.hunks);
+              return (
+                <FileCommentScope key={runKey} hunk={run.hunks[0]} directory={commentDirectory}>
+                  <div>
+                    <FileHeader path={run.path} commentOrigin={commentOrigin} />
+                    {routineNotes?.has(run.identity) && uncoveredRuns.findIndex((other) => other.identity === run.identity) === index && (
+                      <p className="typography-meta px-4 py-1.5 text-muted-foreground">{routineNotes.get(run.identity)}</p>
+                    )}
+                    <WalkthroughHunkRun
+                      path={run.path}
+                      hunks={run.hunks}
+                      renderSideBySide={renderSideBySide}
+                      wrapLines={wrapLines}
+                      commentOrigin={commentOrigin}
+                      runKey={runKey}
+                      registerFindViewerRef={registerFindViewerRef}
+                      onFindWordRequest={onFindWordRequest}
+                    />
+                  </div>
+                </FileCommentScope>
+              );
+            })}
         </section>
       )}
     </div>

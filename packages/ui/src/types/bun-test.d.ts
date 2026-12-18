@@ -14,6 +14,7 @@ declare module "bun:test" {
   export interface ExpectResult<T = never> {
     toEqual(expected: unknown): void;
     toBe(expected: unknown): void;
+    toBeCloseTo(expected: number, numDigits?: number): void;
     toBeTruthy(): void;
     toBeFalsy(): void;
     toBeNull(): void;
@@ -84,6 +85,7 @@ declare module "bun:test" {
     function useFakeTimers(): void;
     function useRealTimers(): void;
     function advanceTimersByTime(ms: number): void;
+    function setSystemTime(date?: Date | number): void;
   }
 }
 

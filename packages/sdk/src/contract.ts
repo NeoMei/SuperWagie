@@ -2,12 +2,21 @@ import type { GuestResultCardsRequest } from './result-cards.ts';
 
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSnapshotResultPayload } from './file-editor.ts';
+import type { GuestNotifyFeatures, GuestNotifyMessage, GuestNotifyResult } from './notify.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
 import type { GuestSessionActivitiesSnapshot, GuestSessionActivitiesSubscription } from './session-activity.ts';
+import type { GuestWorkflowMessage, GuestWorkflowRunsSnapshot, HostWorkflowRunsMessage } from './workflows.ts';
 import type { GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
+import type { GuestPageDirtyFeatures, GuestPageDirtyMessage } from './page-dirty.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
+import type {
+  GuestOpenCodePluginOptionsFeatures,
+  GuestOpenCodePluginOptionsMessage,
+  HostOpenCodePluginOptionsMessage,
+  OpenCodePluginOptionsResult,
+} from './opencode-plugin.ts';
 
 export type HostThemeMode = 'light' | 'dark';
 
@@ -247,6 +256,7 @@ export type LateGenerateResult = { request: GenerateRequest } & (
 export type HostResultPayload =
   | GuestStorageResult
   | GuestWorkspaceSnapshot
+  | GuestWorkflowRunsSnapshot
   | GuestShellOutputResult
   | GuestShellStopResult
   | GuestServiceResult
@@ -260,8 +270,10 @@ export type HostResultPayload =
   | FileStatResult
   | GuestThumbnailResult
   | GenerateResult
+  | OpenCodePluginOptionsResult
   | GuestPickDirectoryResult
-  | GuestListModelsResult;
+  | GuestListModelsResult
+  | GuestNotifyResult;
 
 export const isPickDirectoryResult = (
   value: HostResultPayload | undefined,
@@ -317,7 +329,7 @@ export type HostReadyContext = {
   /** Present only in the host-created child frame for an active popover. */
   popover?: GuestPopoverContext;
   /** Optional capabilities advertised by a newer host. Absent remains compatible with older hosts. */
-  features?: {
+  features?: GuestPageDirtyFeatures & GuestNotifyFeatures & GuestOpenCodePluginOptionsFeatures & {
     projectDialog?: true;
     deviceStorage?: true;
     statusControls?: true;
@@ -585,6 +597,7 @@ export const HOST_REQUEST_ERROR_CODES = [
   'DENIED',
   'NO_MODEL',
   'MODEL_FAILED',
+  'TOO_MANY_NOTIFICATIONS',
   'UNSUPPORTED',
 ] as const;
 
@@ -757,7 +770,7 @@ export const isGuestRequestPath = (value: string): boolean => {
 // untrusted guest; these types are the shared contract and protocol.ts asserts
 // the two agree at compile time.
 
-type Envelope = {
+export type Envelope = {
   channel: typeof OPENCHAMBER_SDK_CHANNEL;
   v: typeof OPENCHAMBER_SDK_API_VERSION;
 };
@@ -799,12 +812,14 @@ export type HostMessage =
   | (Envelope & { type: 'workspace'; payload: GuestWorkspaceUpdate })
   | HostShellsMessage
   | HostSessionActivitiesMessage
+  | HostWorkflowRunsMessage
   | HostReadyMessage
   | HostDirectoryMessage
 | HostOpenTaskMessage
   | HostSessionMessage
   | HostConnectionMessage
   | HostSettingsMessage
+  | HostOpenCodePluginOptionsMessage
   | HostSessionLifecycleMessage
   | HostItemMessage
   | HostStatusControlEventMessage
@@ -817,7 +832,7 @@ export type HostMessage =
   | HostGenerateLateMessage
   | HostResultMessage;
 
-type GuestCall<Type extends string, Payload = never> = Envelope & { type: Type; id: string } & (
+export type GuestCall<Type extends string, Payload = never> = Envelope & { type: Type; id: string } & (
   [Payload] extends [never] ? object : { payload: Payload }
 );
 
@@ -893,10 +908,13 @@ export type GuestMessage =
   | GuestShellStopMessage
   | GuestSessionActivitiesSubscribeMessage
   | GuestSessionActivitiesUnsubscribeMessage
+  | GuestWorkflowMessage
+  | GuestOpenCodePluginOptionsMessage
   | GuestCall<'storage', GuestStorageRequest>
   | GuestCall<'open-session', { sessionId: string }>
   | GuestHelloMessage
   | GuestToastMessage
+  | GuestNotifyMessage
   | GuestOpenUrlMessage
   | GuestOpenSurfaceMessage
   | GuestOpenPageMessage
@@ -940,6 +958,7 @@ export type GuestMessage =
   | GuestFileChangeMessage
   | GuestFileSaveMessage
   | GuestFileUnsupportedMessage
+  | GuestPageDirtyMessage
   | GuestGenerateLateListenMessage;
 
 const serviceStatusSet: ReadonlySet<string> = new Set(SERVICE_STATUS_VALUES);
@@ -980,7 +999,8 @@ const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
   'workspace',
   'shells',
   'session-activities',
-  'ready', 'directory', 'open-task', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action',
+  'workflow-runs',
+  'ready', 'directory', 'open-task', 'session', 'connection', 'settings', 'opencode-plugin-options', 'session-lifecycle', 'item', 'resolve', 'action',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',
   'generate-late',

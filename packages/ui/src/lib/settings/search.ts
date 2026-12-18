@@ -5,6 +5,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import type { TrackerDescriptor } from '@/lib/trackers/types';
 import type { ChangeRequestTerm, SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
+import { canCopyImageToClipboard } from '@/components/chat/message/imageExportTarget';
 import type { SettingsPageSlug, SettingsRuntimeContext } from './metadata';
 import { getSettingsPageMeta } from './metadata';
 
@@ -347,6 +348,13 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
+    id: 'chat.session-goal-audit-timeout',
+    page: 'chat',
+    titleKey: 'settings.openchamber.visual.goal.auditTimeoutLabel',
+    keywords: ['goal', 'progress', 'check', 'timeout', 'wait', 'deadline', 'local model', 'slow'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'chat.session-goal-budget',
     page: 'chat',
     titleKey: 'settings.openchamber.visual.goal.budgetLabel',
@@ -423,6 +431,13 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['copy', 'clipboard', 'plain text', 'markdown', 'selection'],
   },
   {
+    id: 'chat.selection-quick-replies',
+    page: 'chat',
+    titleKey: 'settings.openchamber.visual.field.selectionQuickReplies',
+    descriptionKey: 'settings.openchamber.visual.field.selectionQuickRepliesInfo',
+    keywords: ['quick reply', 'quick replies', 'selection', 'citation', 'comment', 'approval', 'lgtm', 'thumbs up', '👍'],
+  },
+  {
     id: 'chat.inline-assistant-actions',
     page: 'chat',
     titleKey: 'settings.openchamber.visual.field.showSplitAssistantMessageActions',
@@ -442,11 +457,19 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['subagent', 'read only', 'prompt', 'banner'],
   },
   {
-    id: 'chat.save-pasted-images',
+    id: 'chat.image-export',
     page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.savePastedImagesAsFiles',
-    descriptionKey: 'settings.openchamber.visual.field.savePastedImagesAsFilesInfo',
-    keywords: ['image', 'screenshot', 'paste', 'vision', 'text-only', 'model', 'path', 'attachment', 'file', 'link'],
+    titleKey: 'settings.openchamber.visual.field.imageExportTarget',
+    descriptionKey: 'settings.openchamber.visual.field.imageExportTargetInfo',
+    keywords: ['image', 'png', 'save', 'copy', 'clipboard', 'screenshot', 'share'],
+    isAvailable: () => canCopyImageToClipboard(),
+  },
+  {
+    id: 'chat.attachment-save-mode',
+    page: 'chat',
+    titleKey: 'settings.openchamber.visual.field.attachmentSaveMode',
+    descriptionKey: 'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo',
+    keywords: ['attachment', 'file', 'path', 'server', 'upload', 'pdf', 'text', 'image', 'tools', 'screenshot', 'paste', 'vision', 'text-only', 'model', 'link'],
   },
   {
     id: 'chat.tool-file-icons',
@@ -808,7 +831,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'general',
     titleKey: 'settings.openchamber.desktopNetwork.field.keepAwake',
     descriptionKey: 'settings.openchamber.desktopNetwork.field.keepAwakeDescription',
-    keywords: ['desktop', 'sleep', 'awake', 'server', 'mobile', 'phone'],
+    keywords: ['desktop', 'sleep', 'awake', 'power', 'battery', 'plugged', 'working', 'server', 'mobile', 'phone'],
     isAvailable: (ctx) => ctx.isDesktopLocalOrigin,
   },
   {
@@ -1573,10 +1596,26 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['desktop notifications', 'system notifications'],
   },
   {
+    id: 'notifications.desktop-active',
+    page: 'notifications',
+    titleKey: 'settings.notifications.desktopActive.label',
+    descriptionKey: 'settings.notifications.desktopActive.info',
+    keywords: ['mobile push', 'phone', 'desktop idle'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'notifications.events',
     page: 'notifications',
     titleKey: 'settings.notifications.page.events.title',
     keywords: ['completion', 'subtasks', 'errors', 'questions'],
+  },
+  {
+    id: 'notifications.extensions',
+    page: 'notifications',
+    titleKey: 'settings.notifications.extensions.title',
+    descriptionKey: 'settings.notifications.extensions.info',
+    keywords: ['extensions', 'plugins', 'alerts', 'muted'],
+    isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
     id: 'notifications.push',
