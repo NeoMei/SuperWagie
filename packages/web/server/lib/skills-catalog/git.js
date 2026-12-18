@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'util';
 import { createGitCredentialBroker, GIT_CREDENTIAL_NONCE_ENV } from '../git/credential-broker.js';
 import { normalizeGitRemoteEndpoint } from '../git/credential-resolver.js';
+import { PATHSPEC_MODE_ENV_NAMES } from '../git/directory-entry.js';
 import { managedSshCommand } from '../git/network-operations.js';
 
 const execFileAsync = promisify(execFile);
@@ -124,6 +125,8 @@ export async function runGit(args, options = {}) {
       // A selected identity that names no credential never falls back to System Git.
       return { ok: false, stdout: '', stderr: '', message: 'Selected Git identity is unavailable' };
     }
+
+    for (const name of Object.keys(env)) if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) delete env[name];
 
     const { stdout, stderr } = await execFileAsync('git', normalizedArgs, {
       cwd,

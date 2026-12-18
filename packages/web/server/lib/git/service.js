@@ -13,7 +13,11 @@ import crypto from 'node:crypto';
 import { fingerprintRemoteUrl } from '../source-control/url-redaction.js';
 import { readWorktreeDirectorySetting } from '../opencode/shared.js';
 import { readProjectStartCommand } from '../opencode/project-start-command.js';
-import { normalizeGitOutputPath, resolveGitOutputPath } from './output-path.js';
+import { normalizeGitOutputPath, readUtf8Names, resolveGitOutputPath } from './output-path.js';
+import { literalPathspec, PATHSPEC_MODE_ENV_NAMES } from './directory-entry.js';
+import { assertReadableCommittedSide, hasIndexEntry } from './index-snapshot.js';
+import { patchLinePath } from './patch-paths.js';
+import { isRecord } from '../shared/guards.js';
 import { overlayEnvironment } from '../environment/variables.js';
 import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from './repository-root.js';
 import { randomUUID } from 'crypto';
@@ -416,13 +420,14 @@ const directoryEnvironmentForGit = async (directory) => {
   return Object.fromEntries(Object.entries(variables).filter(([name]) => !isKeptOutOfGitOverlay(name)));
 };
 
-const buildGitEnv = async (directory) => {
+export const buildGitEnv = async (directory) => {
   // Git runs the user's hooks, so they must not see what the AppImage launcher
   // added to LD_LIBRARY_PATH and friends (#4177).
   const inherited = stripAppImageLauncherEnv({ ...process.env });
   // Hooks and credential helpers run with the project's tools on PATH.
   const variables = await directoryEnvironmentForGit(directory);
   const env = variables ? overlayEnvironment(inherited, variables) : inherited;
+  for (const name of Object.keys(env)) if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) delete env[name];
   if (process.platform === 'win32') {
     // Node already passes an argument array. MSYS globbing corrupts Git refs
     // such as HEAD^{commit} and branch@{upstream} before Git sees them.
@@ -563,7 +568,7 @@ const withGitIndexMutationQueue = async (directory, task) => {
 
 const normalizeFilePathList = (paths) => Array.from(new Set(
   (Array.isArray(paths) ? paths : [paths])
-    .map((value) => String(value || '').trim())
+    .map((value) => String(value || ''))
     .filter(Boolean)
 ));
 
@@ -672,8 +677,8 @@ const resolveGitFileContext = async (directoryPath, git, filePath, repoRootOverr
     const worktreeEntry = await fsp.lstat(absolutePath).catch(() => null);
     const isSymbolicLink = worktreeEntry?.isSymbolicLink() ?? false;
     const existsInWorktree = worktreeEntry?.isFile() || isSymbolicLink;
-    const indexMode = await readGitEntryMode(repoRoot, ['ls-files', '--stage', '-z', '--', `:(literal)${repoPath}`], repoPath);
-    const headMode = await readGitEntryMode(repoRoot, ['ls-tree', '-z', 'HEAD', '--', repoPath], repoPath);
+    const indexMode = await readGitEntryMode(repoRoot, ['ls-files', '--stage', '-z', '--', literalPathspec(repoPath)], repoPath);
+    const headMode = await readGitEntryMode(repoRoot, ['ls-tree', '-z', 'HEAD', '--', literalPathspec(repoPath)], repoPath);
 
     if (existsInWorktree || indexMode || headMode) {
       return {
@@ -3433,7 +3438,7 @@ async function readDiff({ repoRoot, git }, fileContext, { staged, contextLines }
     }
 
     if (fileContext) {
-      args.push('--', fileContext.repoPath);
+      args.push('--', literalPathspec(fileContext.repoPath));
     }
 
     const diff = await git.raw(args);
@@ -3450,7 +3455,7 @@ async function readDiff({ repoRoot, git }, fileContext, { staged, contextLines }
     }
 
     try {
-      await git.raw(['ls-files', '--error-unmatch', '--', fileContext.repoPath]);
+      await git.raw(['ls-files', '--error-unmatch', '--', literalPathspec(fileContext.repoPath)]);
       return diff;
     } catch {
       if (fileContext.isSymbolicLink) {
@@ -3489,16 +3494,14 @@ async function readDiff({ repoRoot, git }, fileContext, { staged, contextLines }
  */
 export async function listUntrackedPaths(directory) {
   const { repoRoot } = await createRepositoryGitContext(directory);
-  const result = await runGitCommand(repoRoot, [
+  const result = await execFileAsync(getGitBinary(), [
     'ls-files',
     '--others',
     '--exclude-standard',
-  ]);
-  if (!result.success) return [];
-  return String(result.stdout || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
+    '-z',
+  ], { cwd: repoRoot, env: await buildGitEnv(repoRoot), encoding: 'buffer', windowsHide: true, maxBuffer: 20 * 1024 * 1024 }).catch(() => null);
+  if (!result) return [];
+  return readUtf8Names(result.stdout);
 }
 
 /**
@@ -3896,7 +3899,7 @@ const isBinaryDiff = async (directoryPath, filePath, staged) => {
   if (staged) {
     args.push('--cached');
   }
-  args.push('--', filePath);
+  args.push('--', literalPathspec(filePath));
 
   const result = await runGitCommand(directoryPath, args);
   if (parseIsBinaryFromNumstat(result.stdout)) {
@@ -3905,14 +3908,10 @@ const isBinaryDiff = async (directoryPath, filePath, staged) => {
 
   // Fallback for untracked files (diff output is empty): use --no-index against /dev/null
   if (!staged) {
-    const tracked = await runGitCommand(directoryPath, ['ls-files', '--error-unmatch', '--', filePath]).then((r) => r.success);
+    const tracked = await runGitCommand(directoryPath, ['ls-files', '--error-unmatch', '--', literalPathspec(filePath)]).then((r) => r.success);
     if (!tracked) {
       const noIndex = await runGitCommand(directoryPath, ['diff', '--no-index', '--numstat', '--', '/dev/null', filePath]);
       if (parseIsBinaryFromNumstat(noIndex.stdout) || parseIsBinaryFromNumstat(noIndex.stderr) || parseIsBinaryFromNumstat(noIndex.message)) {
-        return true;
-      }
-      const text = `${noIndex.stdout || ''}\n${noIndex.stderr || ''}\n${noIndex.message || ''}`.toLowerCase();
-      if (text.includes('binary files') || text.includes('git binary patch')) {
         return true;
       }
     }
@@ -3960,34 +3959,35 @@ export async function getFileDiff(directory, { path: filePath, staged = false } 
   }
 
   let original = '';
+  let originalReadError;
   try {
     if (isImage) {
       // For images, use git show with raw output and convert to base64
-      try {
-        const { stdout } = await execFileAsync(getGitBinary(), ['show', `HEAD:${repoPath}`], {
-          cwd: repoRoot,
-          encoding: 'buffer',
-          windowsHide: true,
-          maxBuffer: 50 * 1024 * 1024, // 50MB max
-        });
-        if (stdout && stdout.length > 0) {
-          original = `data:${mimeType};base64,${stdout.toString('base64')}`;
-        }
-      } catch {
-        original = '';
+      const { stdout } = await execFileAsync(getGitBinary(), ['show', `HEAD:${repoPath}`, '--'], {
+        cwd: repoRoot,
+        encoding: 'buffer',
+        windowsHide: true,
+        maxBuffer: 50 * 1024 * 1024, // 50MB max
+      });
+      if (stdout && stdout.length > 0) {
+        original = `data:${mimeType};base64,${stdout.toString('base64')}`;
       }
     } else {
-      original = await git.show([`HEAD:${repoPath}`]);
+      original = await git.show([`HEAD:${repoPath}`, '--']);
     }
-  } catch {
-    original = '';
+  } catch (error) {
+    originalReadError = error instanceof Error ? error : new Error(String(error));
+  }
+
+  if (staged && originalReadError) {
+    await assertReadableCommittedSide(git, repoPath, originalReadError);
   }
 
   let modified = '';
   try {
     if (staged) {
       if (isImage) {
-        const { stdout } = await execFileAsync(getGitBinary(), ['show', `:${repoPath}`], {
+        const { stdout } = await execFileAsync(getGitBinary(), ['show', `:${repoPath}`, '--'], {
           cwd: repoRoot,
           encoding: 'buffer',
           windowsHide: true,
@@ -3997,7 +3997,7 @@ export async function getFileDiff(directory, { path: filePath, staged = false } 
           modified = `data:${mimeType};base64,${stdout.toString('base64')}`;
         }
       } else {
-        modified = await git.show([`:${repoPath}`]);
+        modified = await git.show([`:${repoPath}`, '--']);
       }
     } else {
       if (isSymbolicLink) {
@@ -4022,9 +4022,9 @@ export async function getFileDiff(directory, { path: filePath, staged = false } 
       }
     }
   } catch (error) {
-    if (error && typeof error === 'object' && error.code === 'ENOENT') {
-      modified = '';
-    } else {
+    if (staged && !(await hasIndexEntry(git, repoPath))) {
+      if (!originalReadError) await assertReadableCommittedSide(git, repoPath);
+    } else if (staged || !(isRecord(error) && error.code === 'ENOENT')) {
       console.error('Failed to read modified file contents for diff:', error);
       throw error;
     }
@@ -4047,14 +4047,15 @@ export async function revertFile(directory, filePath, options = {}) {
     const { absolutePath, repoPath } = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot);
     const git = await createGit(repoRoot);
 
+    const pathspec = literalPathspec(repoPath);
     const isTracked = await git
-      .raw(['ls-files', '--error-unmatch', '--', repoPath])
+      .raw(['ls-files', '--error-unmatch', '--', pathspec])
       .then(() => true)
       .catch(() => false);
 
     if (!isTracked) {
       try {
-        await git.raw(['clean', '-f', '-d', '--', repoPath]);
+        await git.raw(['clean', '-f', '-d', '--', pathspec]);
         return;
       } catch (cleanError) {
         try {
@@ -4072,17 +4073,17 @@ export async function revertFile(directory, filePath, options = {}) {
 
     if (scope === 'all') {
       try {
-        await git.raw(['restore', '--staged', '--', repoPath]);
+        await git.raw(['restore', '--staged', '--', pathspec]);
       } catch (error) {
-        await git.raw(['reset', 'HEAD', '--', repoPath]).catch(() => {});
+        await git.raw(['reset', 'HEAD', '--', pathspec]).catch(() => {});
       }
     }
 
     try {
-      await git.raw(['restore', '--', repoPath]);
+      await git.raw(['restore', '--', pathspec]);
     } catch (error) {
       try {
-        await git.raw(['checkout', '--', repoPath]);
+        await git.raw(['checkout', '--', pathspec]);
       } catch (fallbackError) {
         console.error('Failed to revert git file:', fallbackError);
         throw fallbackError;
@@ -4097,37 +4098,6 @@ const HUNK_ACTION_FLAGS = {
   discard: ['--reverse'],
 };
 
-const parsePatchPathToken = (line) => {
-  const value = String(line || '').replace(/^(?:-{3}|\+{3})\s+/, '');
-  if (!value || value === '/dev/null') {
-    return null;
-  }
-
-  if (value.startsWith('"')) {
-    let token = '"';
-    let escaped = false;
-    for (let index = 1; index < value.length; index += 1) {
-      const char = value[index];
-      token += char;
-      if (escaped) {
-        escaped = false;
-      } else if (char === '\\') {
-        escaped = true;
-      } else if (char === '"') {
-        break;
-      }
-    }
-
-    try {
-      return JSON.parse(token);
-    } catch {
-      return token.slice(1, token.endsWith('"') ? -1 : undefined);
-    }
-  }
-
-  return value.split('\t', 1)[0] || null;
-};
-
 const normalizePatchTargetPath = (value) => {
   if (!value || value === '/dev/null') {
     return null;
@@ -4140,7 +4110,7 @@ const extractPatchTargetPath = (patch) => {
   const header = firstHunk < 0 ? patch : patch.slice(0, firstHunk);
   const matches = [...header.matchAll(/^(?:-{3}|\+{3})\s+.+$/gm)];
   const realTargets = matches
-    .map((match) => normalizePatchTargetPath(parsePatchPathToken(match[0])))
+    .map((match) => normalizePatchTargetPath(patchLinePath(match[0])))
     .filter(Boolean);
   return realTargets.at(-1) || null;
 };
@@ -4336,7 +4306,7 @@ export async function stageFiles(directory, paths) {
       return fileContext.repoPath;
     }))));
     validateRepositoryFilePaths(repoRoot, repoPaths);
-    await git.raw(['add', '--', ...repoPaths]).catch(async (error) => {
+    await git.raw(['add', '--', ...repoPaths.map(literalPathspec)]).catch(async (error) => {
       const gitErrorText = parseGitErrorText(error);
       const isPathspecError = gitErrorText.includes('pathspec') && gitErrorText.includes('did not match any files');
       if (!isPathspecError) {
@@ -4349,7 +4319,7 @@ export async function stageFiles(directory, paths) {
       // on a single unmatched pathspec, so retry per-path and skip the ones already
       // in their target state rather than failing the entire "stage all".
       for (const repoPath of repoPaths) {
-        await git.raw(['add', '--', repoPath]).catch((perPathError) => {
+        await git.raw(['add', '--', literalPathspec(repoPath)]).catch((perPathError) => {
           const perPathText = parseGitErrorText(perPathError);
           const perPathIsPathspecError =
             perPathText.includes('pathspec') && perPathText.includes('did not match any files');
@@ -4384,8 +4354,9 @@ export async function unstageFiles(directory, paths) {
       return fileContext.repoPath;
     }))));
     validateRepositoryFilePaths(repoRoot, repoPaths);
-    await git.raw(['restore', '--staged', '--', ...repoPaths]).catch(async () => {
-      await git.raw(['reset', 'HEAD', '--', ...repoPaths]);
+    const pathspecs = repoPaths.map(literalPathspec);
+    await git.raw(['restore', '--staged', '--', ...pathspecs]).catch(async () => {
+      await git.raw(['reset', 'HEAD', '--', ...pathspecs]);
     });
   });
 }
@@ -4416,12 +4387,12 @@ export async function commit(directory, message, options = {}) {
     try {
       const requestedFiles = Array.isArray(options.files)
         ? options.files
-          .map((value) => String(value || '').trim())
+          .map((value) => String(value || ''))
           .filter(Boolean)
         : [];
       const requestedStageFiles = Array.isArray(options.stageFiles)
         ? options.stageFiles
-          .map((value) => String(value || '').trim())
+          .map((value) => String(value || ''))
           .filter(Boolean)
         : null;
       let filesToCommit = [];
@@ -6967,8 +6938,8 @@ export async function getLog(directory, options = {}) {
       return { all: entries, latest: entries[0] || null, total: entries.length };
     }
 
-    const filePath = options.file
-      ? (await resolveGitFileContext(directoryPath, directoryGit, options.file, repoRoot)).repoPath
+    const pathspec = options.file
+      ? literalPathspec((await resolveGitFileContext(directoryPath, directoryGit, options.file, repoRoot)).repoPath)
       : undefined;
 
     // Prefer the local ref; fall back to origin/<from> only when the local ref
@@ -6993,10 +6964,10 @@ export async function getLog(directory, options = {}) {
     // simple-git's `to` alone means HEAD..to, which is empty for the current
     // branch. A single requested ref means its reachable history instead.
     const baseLog = options.to && !resolvedFrom
-      ? await git.log([`--max-count=${maxCount}`, options.to, ...(filePath ? ['--', filePath] : [])])
+      ? await git.log([`--max-count=${maxCount}`, options.to, ...(pathspec ? ['--follow', '--', pathspec] : [])])
       // `from..to`, the commits `to` adds; simple-git defaults to `from...to`,
       // which also lists what `from` gained since the two diverged.
-      : await git.log({ maxCount, from: resolvedFrom, to: options.to, file: filePath, symmetric: false });
+      : await git.log({ maxCount, from: resolvedFrom, to: options.to, file: pathspec, symmetric: false });
 
     const logArgs = [
       'log',
@@ -7014,8 +6985,8 @@ export async function getLog(directory, options = {}) {
       logArgs.push(options.to);
     }
 
-    if (filePath) {
-      logArgs.push('--', filePath);
+    if (pathspec) {
+      logArgs.push('--follow', '--', pathspec);
     }
 
     const rawLog = await git.raw(logArgs);

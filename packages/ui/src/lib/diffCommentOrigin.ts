@@ -13,8 +13,8 @@ import type { ChangeRequest, SourceControlProvider } from '@/lib/source-control/
 import type { WalkthroughSource, WalkthroughTarget } from '@/lib/walkthrough/types';
 
 export const diffCommentOriginSchema = z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('commit'), hash: z.string().min(1) }),
-    z.object({ kind: z.literal('branch'), baseRef: z.string().min(1), headRef: z.string().min(1), revision: z.string().min(1).optional() }),
+    z.object({ kind: z.literal('commit'), hash: z.string().min(1), directory: z.string().min(1).optional() }),
+    z.object({ kind: z.literal('branch'), baseRef: z.string().min(1), headRef: z.string().min(1), revision: z.string().min(1).optional(), directory: z.string().min(1).optional() }),
     z.object({
         kind: z.literal('change-request'),
         /** Absent when the surface did not know its host; read as a plain pull request. */
@@ -24,6 +24,7 @@ export const diffCommentOriginSchema = z.discriminatedUnion('kind', [
         repository: z.string().min(1).optional(),
         /** The head commit the diff was read at, when known. */
         revision: z.string().min(1).optional(),
+        directory: z.string().min(1).optional(),
     }),
 ]);
 
@@ -38,21 +39,25 @@ const shortHash = (hash: string) => hash.slice(0, 10);
 export function diffCommentOriginFromSource(
     source: WalkthroughSource | null | undefined,
     changeRequest?: { provider?: SourceControlProvider | null; revision?: string | null },
+    directory?: string,
 ): DiffCommentOrigin | undefined {
     if (!source) return undefined;
     switch (source.kind) {
         case 'working-tree':
             return undefined;
         case 'commit':
-            return { kind: 'commit', hash: source.hash };
+            return directory ? { kind: 'commit', hash: source.hash, directory } : { kind: 'commit', hash: source.hash };
         case 'branch':
-            return { kind: 'branch', baseRef: source.baseRef, headRef: source.headRef };
+            return directory
+                ? { kind: 'branch', baseRef: source.baseRef, headRef: source.headRef, directory }
+                : { kind: 'branch', baseRef: source.baseRef, headRef: source.headRef };
         case 'pr': {
             const origin: DiffCommentOrigin = { kind: 'change-request', number: source.number };
             if (changeRequest?.provider) origin.provider = changeRequest.provider;
             if (source.sourceRepo) origin.repository = `${source.sourceRepo.owner}/${source.sourceRepo.repo}`;
             const revision = source.revision ?? changeRequest?.revision;
             if (revision) origin.revision = revision;
+            if (directory) origin.directory = directory;
             return origin;
         }
     }
@@ -121,8 +126,8 @@ export function fileWithDiffCommentOrigin(file: string, origin: DiffCommentOrigi
 }
 
 /** The origin of what a walkthrough reads. */
-export function diffCommentOriginFromTarget(target: WalkthroughTarget): DiffCommentOrigin | undefined {
+export function diffCommentOriginFromTarget(target: WalkthroughTarget, directory?: string): DiffCommentOrigin | undefined {
     return 'context' in target
-        ? diffCommentOriginFromSource(target.source, { provider: target.context.provider })
-        : diffCommentOriginFromSource(target.source);
+        ? diffCommentOriginFromSource(target.source, { provider: target.context.provider }, directory)
+        : diffCommentOriginFromSource(target.source, undefined, directory);
 }

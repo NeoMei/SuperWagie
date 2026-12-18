@@ -459,17 +459,23 @@ describe('skills catalog bridge', () => {
     }
   });
 
+  const skillFile = (skillDir, description = path.basename(skillDir)) => ({ [`${skillDir}/SKILL.md`]: `---\nname: ${path.basename(skillDir)}\ndescription: ${description}\n---\nBody\n` });
+
   // A local bare repository stands in for github.com/acme/skills, and a `git`
   // wrapper first on PATH records every Git command the scan runs.
-  const createCatalogFixture = () => {
+  const createCatalogFixture = (files = { ...skillFile('skills/alpha'), ...skillFile('skills/beta'), ...skillFile('plugins/bundle/skills/gamma') }, links = {}) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-vscode-skills-catalog-'));
     tempRoots.push(root);
     const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
     const runGit = (cwd, ...args) => execFileSync(realGit, ['-c', 'user.name=lab', '-c', 'user.email=lab@example.com', ...args], { cwd, stdio: 'pipe' });
     const work = path.join(root, 'work');
-    for (const skillDir of ['skills/alpha', 'skills/beta', 'plugins/bundle/skills/gamma']) {
-      fs.mkdirSync(path.join(work, skillDir), { recursive: true });
-      fs.writeFileSync(path.join(work, skillDir, 'SKILL.md'), `---\nname: ${path.basename(skillDir)}\n---\nBody\n`);
+    for (const [file, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(work, file)), { recursive: true });
+      fs.writeFileSync(path.join(work, file), content);
+    }
+    for (const [file, target] of Object.entries(links)) {
+      fs.mkdirSync(path.dirname(path.join(work, file)), { recursive: true });
+      fs.symlinkSync(target, path.join(work, file));
     }
     runGit(work, 'init', '-q');
     runGit(work, 'add', '.');
@@ -526,6 +532,100 @@ describe('skills catalog bridge', () => {
     const commands = gitCommands();
     expect(commands.filter((line) => line.startsWith('clone '))).toHaveLength(1);
     expect(commands.filter((line) => line.includes(' show '))).toEqual([]);
+  });
+
+  describe.if(path.sep === '/')('a folder whose name Git could read as a pattern', () => {
+    const namedFolders = {
+      ...skillFile('skills1/one'),
+      ...skillFile('skills[1]/two'),
+      ...skillFile(':/three'),
+      ...skillFile('\u00fcnicode/four'),
+    };
+    const scan = async (subpath, source = 'acme/skills') => (await handleConfigBridgeMessage({
+      id: 'scan',
+      type: 'api:config/skills:scan',
+      payload: { source, subpath },
+    }, createCtx(os.tmpdir()), deps))?.data;
+
+    test.each([
+      [':', ':/three'],
+      ['\u00fcnicode', '\u00fcnicode/four'],
+      ['skills1/', 'skills1/one'],
+      ['./skills1', 'skills1/one'],
+    ])('scans only the skills of the folder %s from its checkout', async (subpath, skillDir) => {
+      const { gitCommands } = createCatalogFixture(namedFolders);
+      expect((await scan(subpath)).items.map((item) => item.skillDir)).toEqual([skillDir]);
+      expect(gitCommands().filter((line) => line.includes(' show '))).toEqual([]);
+    });
+
+    test('uses the explicit subpath for preview, saved scan and cache, even with a shorthand suffix', async () => {
+      const { root } = createCatalogFixture({ ...skillFile(' team /review'), ...skillFile('team/other') });
+      const source = 'acme/skills/team';
+      expect((await scan(' team ', source)).items.map((item) => item.skillDir)).toEqual([' team /review']);
+      const savedDeps = { ...deps, readSettings: () => ({ skillCatalogs: [
+        { id: 'ordinary', label: 'Ordinary', source },
+        { id: 'spaced', label: 'Spaced', source, subpath: ' team ' },
+        { id: 'spacedAlias', label: 'Spaced alias', source: 'acme/skills', subpath: ' team ' },
+      ] }) };
+      const listed = async (sourceId) => (await handleConfigBridgeMessage({ id: sourceId, type: 'api:config/skills:catalog/source', payload: { sourceId } }, createCtx(root), savedDeps))?.data.items.map((item) => item.skillDir);
+      expect(await listed('ordinary')).toEqual(['team/other']);
+      expect(await listed('spaced')).toEqual([' team /review']);
+      expect(await listed('spacedAlias')).toEqual([' team /review']);
+    });
+
+    test('scans a subpath with a line break from the tree, and reads a SKILL.md under such a folder with git show', async () => {
+      const { gitCommands } = createCatalogFixture({ ...skillFile('a\nb/review', 'Broken'), ...skillFile('a/review', 'Plain') });
+      expect((await scan('a\nb')).items.map((item) => [item.skillDir, item.description])).toEqual([['a\nb/review', 'Broken']]);
+      expect(gitCommands().filter((line) => line.includes('sparse-checkout'))).toEqual([]);
+      const before = gitCommands().length;
+      expect((await scan('')).items.map((item) => [item.skillDir, item.installable])).toEqual([['a\nb/review', false], ['a/review', true]]);
+      expect(gitCommands().slice(before).filter((line) => line.includes(' show HEAD:a'))).toHaveLength(1);
+    });
+
+    test('offers to install the skills the installer accepts, POSIX names included, and never shows what a SKILL.md link points to', async () => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-vscode-skills-outside-'));
+      tempRoots.push(outside);
+      fs.writeFileSync(path.join(outside, 'SKILL.md'), '---\nname: linked\ndescription: Outside secret\n---\n');
+      createCatalogFixture({ ...namedFolders, ...skillFile('dir\\name/five'), ...skillFile('withlink') }, { 'linked/SKILL.md': path.join(outside, 'SKILL.md'), 'withlink/notes.md': '/etc/hosts' });
+      const items = (await scan('')).items;
+      expect(items.find((item) => item.skillDir === 'withlink')?.warnings).toContain('Symlinks are not supported in skills');
+      expect(items.map((item) => [item.skillDir, item.installable, item.description])).toEqual([
+        ['dir\\name/five', true, 'five'],
+        ['\u00fcnicode/four', true, 'four'],
+        ['linked', false, undefined],
+        ['skills1/one', true, 'one'],
+        [':/three', true, 'three'],
+        ['skills[1]/two', true, 'two'],
+        ['withlink', false, 'withlink'],
+      ]);
+    });
+
+    test.each([
+      [':/three', 'three'],
+      ['dir\\name/five', 'five'],
+    ])('installs the exact POSIX folder %s', async (skillDir, skillName) => {
+      createCatalogFixture({ ...namedFolders, ...skillFile('dir\\name/five') });
+      const installed = path.join(process.env.XDG_CONFIG_HOME, 'opencode', 'skills', skillName);
+      tempRoots.push(installed);
+      const response = await handleConfigBridgeMessage({
+        id: 'install',
+        type: 'api:config/skills:install',
+        payload: { source: 'acme/skills', scope: 'user', selections: [{ skillDir }] },
+      }, createCtx(os.tmpdir()), deps);
+      expect(response?.data).toMatchObject({ ok: true, installed: [{ skillName, skillDir }], skipped: [] });
+      expect(fs.readFileSync(path.join(installed, 'SKILL.md'), 'utf8')).toContain(skillName);
+    });
+
+    test('refuses a selection that leads out of the clone before it clones anything', async () => {
+      const { gitCommands } = createCatalogFixture(namedFolders);
+      const response = await handleConfigBridgeMessage({
+        id: 'install',
+        type: 'api:config/skills:install',
+        payload: { source: 'acme/skills', scope: 'user', selections: [{ skillDir: '../outside' }] },
+      }, createCtx(os.tmpdir()), deps);
+      expect(response?.data).toEqual({ ok: false, error: { kind: 'invalidSource', message: 'Invalid skill repository path' } });
+      expect(gitCommands().filter((line) => line.startsWith('clone '))).toEqual([]);
+    });
   });
 
   test('answers an unknown source with an error', async () => {

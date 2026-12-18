@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { parseDiffHeaderPaths, readGitName } from '../git/patch-paths.js';
 
 // Parsing a unified diff into addressable hunks lives here and only here. The
 // model anchors its narrative to hunk ids, the client resolves those ids back
@@ -7,15 +8,16 @@ import crypto from 'crypto';
 // so the client is never given the algorithm, only the results.
 
 const FILE_HEADER = /^diff --git /;
+const LEGACY_FILE_HEADER = /^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/;
 const HUNK_HEADER = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$/;
 
 const shortHash = (value) => crypto.createHash('sha1').update(value).digest('hex').slice(0, 8);
 
-const parsePathsFromFileHeader = (line) => {
-  // `diff --git a/old b/new`, with either side quoted when it contains spaces.
-  const match = /^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/.exec(line);
-  if (!match) return null;
-  return { oldPath: match[1], newPath: match[2] };
+const shown = (side) => (side ? side.name ?? `"${side.key}"` : '');
+
+const renameSide = (lines, marker) => {
+  const line = lines.find((entry) => entry.startsWith(marker));
+  return line === undefined ? undefined : readGitName(line.slice(marker.length));
 };
 
 const statusFromHeaderLines = (lines) => {
@@ -62,7 +64,7 @@ export function parseDiffFiles(patch, scope = 'diff') {
     const suffix = seen === 0 ? '' : `-${seen + 1}`;
 
     current.hunks.push({
-      id: `${scope}:${current.path}:${digest}${suffix}`,
+      id: `${scope}:${current.key}:${digest}${suffix}`,
       header: hunk.header,
       oldStart: hunk.oldStart,
       oldLines: hunk.oldLines,
@@ -76,8 +78,19 @@ export function parseDiffFiles(patch, scope = 'diff') {
     hunk = null;
   };
 
+  const finishHeader = () => {
+    if (!current) return;
+    current.status = statusFromHeaderLines(headerLines);
+    current.headerText = headerLines.join('\n');
+    const from = renameSide(headerLines, 'rename from ') ?? renameSide(headerLines, 'copy from ');
+    const to = renameSide(headerLines, 'rename to ') ?? renameSide(headerLines, 'copy to ');
+    if (!from || !to) return;
+    Object.assign(current, { path: shown(to), key: to.key, oldPath: shown(from) });
+  };
+
   const closeFile = () => {
-    closeHunk();
+    if (hunk) closeHunk();
+    else finishHeader();
     if (!current) return;
     current.binary = current.binary || isBinaryHeader(headerLines);
     delete current.hunkDigests;
@@ -89,10 +102,12 @@ export function parseDiffFiles(patch, scope = 'diff') {
     if (FILE_HEADER.test(line)) {
       closeFile();
       headerLines = [line];
-      const paths = parsePathsFromFileHeader(line);
+      const paths = parseDiffHeaderPaths(line);
       current = {
-        path: paths?.newPath || paths?.oldPath || '',
-        oldPath: paths && paths.oldPath !== paths.newPath ? paths.oldPath : null,
+        path: shown(paths?.to) || shown(paths?.from),
+        key: paths?.to.key || paths?.from.key || '',
+        legacyPath: LEGACY_FILE_HEADER.exec(line)?.[2],
+        oldPath: paths && paths.from.key !== paths.to.key ? shown(paths.from) : null,
         status: 'modified',
         binary: false,
         headerText: line,
@@ -106,9 +121,8 @@ export function parseDiffFiles(patch, scope = 'diff') {
 
     const hunkMatch = HUNK_HEADER.exec(line);
     if (hunkMatch) {
-      closeHunk();
-      current.status = statusFromHeaderLines(headerLines);
-      current.headerText = headerLines.join('\n');
+      if (hunk) closeHunk();
+      else finishHeader();
       hunk = {
         header: line,
         oldStart: Number.parseInt(hunkMatch[1], 10),

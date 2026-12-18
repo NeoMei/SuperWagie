@@ -30,6 +30,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import {
     EMPTY_INLINE_COMMENT_DRAFTS,
     getInlineCommentDraftKey,
+    isUnresolvedDiffDraft,
     useInlineCommentDraftStore,
     type InlineCommentDraft,
     type InlineCommentDraftTarget,
@@ -481,7 +482,7 @@ function ComposerContextChipsView({ draftTarget, colors, previewHost }: Composer
                                 onRevealQuote={quoteHighlights && draft.source === 'chat-quote' && draft.fileLabel
                                     ? () => quoteHighlights.reveal(draft.fileLabel, draft.anchor ?? legacyChatQuoteAnchor(draft.code))
                                     : null}
-                                reviewSource={reviewSourceFor(contextPayloadFromDraft(draft))}
+                                reviewSource={isUnresolvedDiffDraft(draft) ? undefined : reviewSourceFor(contextPayloadFromDraft(draft))}
                                 attachmentFilenames={attachmentFilenames}
                             />
                         ))}

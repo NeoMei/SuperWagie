@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { literalPathspec } from '../../web/server/lib/git/directory-entry.js';
 
 /**
  * Classifies a path from `git status` before diffing it, matching the web
@@ -9,7 +10,7 @@ import * as path from 'path';
  * empty diff that looks like "no changes".
  */
 
-type GitRunner = (args: string[], cwd: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+export type GitRunner = (args: string[], cwd: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
 
 export type GitPathUnavailableReason = 'path_not_found' | 'nested_repository';
 
@@ -48,11 +49,11 @@ const readEntryMode = async (run: GitRunner, cwd: string, args: string[], repoPa
 
 export async function resolveGitPathTarget(run: GitRunner, directory: string, filePath: string): Promise<GitPathTarget> {
   // Status lists nested repositories with a trailing slash.
-  const repoPath = filePath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const repoPath = filePath.split(path.sep).join('/').replace(/\/+$/, '');
   const absolutePath = path.resolve(directory, repoPath);
   const entry = await fs.promises.lstat(absolutePath).catch(() => null);
-  const indexMode = await readEntryMode(run, directory, ['ls-files', '--stage', '-z', '--', `:(literal)${repoPath}`], repoPath);
-  const headMode = await readEntryMode(run, directory, ['ls-tree', '-z', 'HEAD', '--', repoPath], repoPath);
+  const indexMode = await readEntryMode(run, directory, ['ls-files', '--stage', '-z', '--', literalPathspec(repoPath)], repoPath);
+  const headMode = await readEntryMode(run, directory, ['ls-tree', '-z', 'HEAD', '--', literalPathspec(repoPath)], repoPath);
 
   if (indexMode === GITLINK_MODE || headMode === GITLINK_MODE) {
     return { kind: 'submodule', repoPath, absolutePath };
@@ -67,7 +68,7 @@ export async function resolveGitPathTarget(run: GitRunner, directory: string, fi
 }
 
 export async function readSubmoduleState(run: GitRunner, directory: string, target: { repoPath: string; absolutePath: string }): Promise<GitSubmoduleState> {
-  const status = await run(['status', '--porcelain=v2', '-z', '--', `:(literal)${target.repoPath}`], directory);
+  const status = await run(['status', '--porcelain=v2', '-z', '--', literalPathspec(target.repoPath)], directory);
   if (status.exitCode !== 0) {
     throw new Error(status.stderr.trim() || 'Failed to read submodule status');
   }

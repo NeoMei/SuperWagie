@@ -294,7 +294,7 @@ export const generateBridgeCommitMessage = async ({
   execGit: SpecialGitDeps['execGit'];
 }): Promise<GeneratedCommitMessage> => {
   let selectedFiles = Array.isArray(files)
-    ? files.map((file) => file.trim()).filter(Boolean)
+    ? files.filter(Boolean)
     : [];
   const status = await gitService.getGitStatus(directory, { mode: 'light' });
   if (selectedFiles.length === 0) {
