@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { isCapacitorMobileApp } from '@/apps/mobileNativeChrome';
+import { copyImageToClipboard } from '@/lib/clipboard';
 import { shareFileFromNativeApp } from '@/lib/nativeFileShare';
 import type { VSCodeAPI } from '@/lib/api/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import type { ImageExportTarget } from '@/stores/useUIStore';
 
 export const MESSAGE_IMAGE_EXPORT_EXCLUDE_ATTRIBUTE = 'data-message-image-export-exclude';
 
@@ -113,23 +115,94 @@ export const buildTurnImageExportSource = async (
     return source;
 };
 
+export type MessageImageDelivery = {
+    saved: boolean;
+    copied: boolean;
+    canceled: boolean;
+    copyFailed: boolean;
+};
+
+export const imageDeliveryPlan = (target: ImageExportTarget) => ({
+    save: target !== 'clipboard',
+    copy: target !== 'file',
+});
+
 const saveImageResult = z.object({
     saved: z.boolean().optional(),
     canceled: z.boolean().optional(),
     error: z.string().optional(),
 });
 
+const dataUrlToBlob = (dataUrl: string): Blob => {
+    const [header, encoded = ''] = dataUrl.split(',');
+    const binary = atob(encoded);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return new Blob([bytes], { type: header.match(/^data:([^;]+)/)?.[1] ?? 'image/png' });
+};
+
+const saveImageFile = async (
+    dataUrl: string,
+    fileName: string,
+    vscode: VSCodeAPI | undefined,
+): Promise<'saved' | 'canceled'> => {
+    if (isVSCodeRuntime()) {
+        const result = saveImageResult.safeParse(await vscode?.saveImage?.({ fileName, dataUrl }));
+        if (result.success && result.data.saved) return 'saved';
+        if (result.success && result.data.canceled) return 'canceled';
+        throw new Error(result.success ? result.data.error || 'Failed to save image in VS Code' : 'Failed to save image in VS Code');
+    }
+    const blob = dataUrlToBlob(dataUrl);
+    if (isCapacitorMobileApp()) {
+        await shareFileFromNativeApp(new File([blob], fileName, { type: blob.type || 'image/png' }));
+        return 'saved';
+    }
+    // A Blob URL keeps the image data out of Electron's save dialog title.
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.download = fileName;
+    link.href = url;
+    document.body.appendChild(link);
+    try { link.click(); } finally {
+        link.remove();
+        URL.revokeObjectURL(url);
+    }
+    return 'saved';
+};
+
+const deliverMessageImage = async (
+    dataUrl: string,
+    fileName: string,
+    vscode: VSCodeAPI | undefined,
+    target: ImageExportTarget,
+    isCurrent: () => boolean,
+): Promise<MessageImageDelivery | null> => {
+    const plan = imageDeliveryPlan(target);
+    const copyResult = plan.copy ? await copyImageToClipboard(dataUrlToBlob(dataUrl)) : null;
+    if (!isCurrent()) return null;
+    const copied = copyResult?.ok === true;
+    const outcome = plan.save ? await saveImageFile(dataUrl, fileName, vscode) : 'skipped';
+    if (!isCurrent()) return null;
+    return {
+        saved: outcome === 'saved',
+        copied,
+        canceled: outcome === 'canceled',
+        copyFailed: plan.copy && !copied,
+    };
+};
+
 export async function captureAndSaveMessageImage(source: HTMLElement, options: {
     width: number;
     fileName: string;
     vscode?: VSCodeAPI;
+    target: ImageExportTarget;
     isCurrent?: () => boolean;
     rejectOversized?: boolean;
-}): Promise<boolean> {
-    const { width, fileName, vscode, rejectOversized } = options;
+}): Promise<MessageImageDelivery | null> {
+    const { width, fileName, vscode, target, rejectOversized } = options;
     const isCurrent = options.isCurrent ?? (() => true);
     const { toPng } = await import('html-to-image');
-    if (!isCurrent()) return false;
+    if (!isCurrent()) return null;
     const computedStyle = window.getComputedStyle(source);
     const rootStyle = window.getComputedStyle(document.documentElement);
     const backgroundColor = rootStyle.getPropertyValue('--surface-background').trim()
@@ -181,30 +254,8 @@ export async function captureAndSaveMessageImage(source: HTMLElement, options: {
             throw new Error('Selected messages exceed the image size limit');
         }
         const dataUrl = await toPng(wrapper, { quality: 1, width: canvasWidth, height: canvasHeight, pixelRatio, backgroundColor });
-        if (!isCurrent()) return false;
-        if (isVSCodeRuntime()) {
-            const result = saveImageResult.safeParse(await vscode?.saveImage?.({ fileName, dataUrl }));
-            if (result.success && result.data.saved) return true;
-            if (result.success && result.data.canceled) return false;
-            throw new Error(result.success ? result.data.error || 'Failed to save image in VS Code' : 'Failed to save image in VS Code');
-        }
-        const blob = await fetch(dataUrl).then((response) => response.blob());
-        if (!isCurrent()) return false;
-        if (isCapacitorMobileApp()) {
-            await shareFileFromNativeApp(new File([blob], fileName, { type: blob.type || 'image/png' }));
-        } else {
-            // A Blob URL keeps the image data out of Electron's save dialog title.
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.download = fileName;
-            link.href = url;
-            document.body.appendChild(link);
-            try { link.click(); } finally {
-                link.remove();
-                URL.revokeObjectURL(url);
-            }
-        }
-        return true;
+        if (!isCurrent()) return null;
+        return await deliverMessageImage(dataUrl, fileName, vscode, target, isCurrent);
     } finally {
         host.remove();
     }

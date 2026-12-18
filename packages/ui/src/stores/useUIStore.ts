@@ -87,6 +87,7 @@ type DesktopWindowControlsStyle = 'classic' | 'traffic-lights';
 export type FileEditorKeymap = 'default' | 'vim';
 export type LargeTextPasteBehavior = 'ask' | 'attach' | 'inline' | 'inline-double-paste';
 export type AttachmentSaveMode = 'none' | 'pasted-images' | 'all';
+export type ImageExportTarget = 'file' | 'clipboard' | 'both';
 export type SessionGoalChecker = 'classifier' | 'small-model';
 
 const DEFAULT_LARGE_TEXT_PASTE_BEHAVIOR: LargeTextPasteBehavior = 'ask';
@@ -1239,6 +1240,7 @@ interface UIStore {
   codeBlockLineWrap: boolean;
   tableCellWrap: boolean;
   copyMessagesAsPlainText: boolean;
+  imageExportTarget: ImageExportTarget;
   showToolFileIcons: boolean;
   showTurnChangedFiles: boolean;
   timeFormatPreference: TimeFormatPreference;
@@ -1521,6 +1523,7 @@ interface UIStore {
   setCodeBlockLineWrap: (value: boolean) => void;
   setTableCellWrap: (value: boolean) => void;
   setCopyMessagesAsPlainText: (value: boolean) => void;
+  setImageExportTarget: (value: ImageExportTarget) => void;
   setShowToolFileIcons: (value: boolean) => void;
   setShowTurnChangedFiles: (value: boolean) => void;
   setTimeFormatPreference: (value: TimeFormatPreference) => void;
@@ -1777,6 +1780,7 @@ export const useUIStore = create<UIStore>()(
         codeBlockLineWrap: true,
         tableCellWrap: true,
         copyMessagesAsPlainText: true,
+        imageExportTarget: 'file',
         showToolFileIcons: true,
         showTurnChangedFiles: false,
         timeFormatPreference: 'auto',
@@ -3524,6 +3528,9 @@ export const useUIStore = create<UIStore>()(
         setCopyMessagesAsPlainText: (value) => {
           set({ copyMessagesAsPlainText: value });
         },
+        setImageExportTarget: (value) => {
+          set({ imageExportTarget: value });
+        },
         setShowToolFileIcons: (value) => {
           set({ showToolFileIcons: value });
         },
@@ -3899,6 +3906,12 @@ export const useUIStore = create<UIStore>()(
             state.toolJsonViewMode = 'summary';
           }
 
+          if (state.imageExportTarget !== 'file'
+            && state.imageExportTarget !== 'clipboard'
+            && state.imageExportTarget !== 'both') {
+            state.imageExportTarget = 'file';
+          }
+
           if (typeof state.autoSaveEnabled !== 'boolean') {
             state.autoSaveEnabled = true;
           }
@@ -4060,6 +4073,7 @@ export const useUIStore = create<UIStore>()(
           codeBlockLineWrap: state.codeBlockLineWrap,
           tableCellWrap: state.tableCellWrap,
           copyMessagesAsPlainText: state.copyMessagesAsPlainText,
+          imageExportTarget: state.imageExportTarget,
           showToolFileIcons: state.showToolFileIcons,
           showTurnChangedFiles: state.showTurnChangedFiles,
           timeFormatPreference: state.timeFormatPreference,

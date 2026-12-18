@@ -86,6 +86,7 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { useAgentColors } from '@/hooks/useAgentColors';
 import { WorktreeRequiresGitRepositoryError } from '@/lib/worktrees/worktreeCreate';
 import { buildTurnImageExportSource, captureAndSaveMessageImage, resolveMessageImageExportWidth } from './imageExport';
+import { imageDeliveryToast, imageExportActionKey, useImageExportTarget } from './imageExportTarget';
 import { hasTextSelectionInside } from '@/lib/textSelection';
 
 
@@ -1052,6 +1053,8 @@ const AssistantMessageActionButtons = React.memo(({
 }: AssistantMessageActionButtonsProps) => {
     const { t } = useI18n();
     const chatSurfaceMode = useChatSurfaceMode();
+    const imageExportTarget = useImageExportTarget();
+    const imageLabel = t(imageExportActionKey(imageExportTarget));
     const { isPlaying: isTTSPlaying, play: playTTS, stop: stopTTS } = useMessageTTS(ttsReadingKey);
     const showMessageTTSButtons = useConfigStore((state) => state.showMessageTTSButtons);
     const voiceProvider = useConfigStore((state) => state.voiceProvider);
@@ -1166,6 +1169,7 @@ const AssistantMessageActionButtons = React.memo(({
                         size="icon"
                         variant="ghost"
                         disabled={isSharing || !hasCopyableText}
+                        aria-label={imageLabel}
                         className={cn(
                             'h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring',
                             (!hasCopyableText || isSharing) && 'opacity-50'
@@ -1178,11 +1182,11 @@ const AssistantMessageActionButtons = React.memo(({
                         {isSharing ? (
                             <Icon name="loader-4" className="h-3 w-3 animate-spin" />
                         ) : (
-                            <Icon name="image-download" className="h-3 w-3" />
+                            <Icon name={imageExportTarget === 'clipboard' ? 'file-copy' : 'image-download'} className="h-3 w-3" />
                         )}
                     </Button>
                 </TooltipTrigger>
-                <TooltipContent sideOffset={6}>{isSharing ? t('chat.messageBody.actions.savingImage') : t('chat.messageBody.actions.saveAsImage')}</TooltipContent>
+                <TooltipContent sideOffset={6}>{isSharing && imageExportTarget === 'file' ? t('chat.messageBody.actions.savingImage') : imageLabel}</TooltipContent>
             </Tooltip> : null}
             {chatSurfaceMode !== 'mini-chat' && showMessageTTSButtons && hasCopyableText && (
                 <Tooltip>
@@ -1247,6 +1251,7 @@ const AssistantMessageBody = React.memo(({
 }: Omit<MessageBodyProps, 'isUser'>) => {
     const { t, locale } = useI18n();
     const chatSurfaceMode = useChatSurfaceMode();
+    const imageExportTarget = useImageExportTarget();
     const streamPhase = _streamPhase;
     void _allowAnimation;
     const messageContentRef = React.useRef<HTMLDivElement>(null);
@@ -1471,15 +1476,20 @@ const AssistantMessageBody = React.memo(({
 
             try {
                 const width = resolveMessageImageExportWidth(messageContentRef.current ?? sourceElement);
-                if (await captureAndSaveMessageImage(sourceElement, { width, fileName: `message-${messageId}.png`, vscode: vscodeApi })) {
-                    toast.success(t('chat.messageBody.toast.imageSaved'));
-                }
+                const delivery = await captureAndSaveMessageImage(sourceElement, {
+                    width,
+                    fileName: `message-${messageId}.png`,
+                    vscode: vscodeApi,
+                    target: imageExportTarget,
+                });
+                const outcome = delivery ? imageDeliveryToast(delivery) : null;
+                if (outcome) toast[outcome.tone](t(outcome.key));
             } catch (error) {
                 console.error('Failed to generate image:', error);
                 toast.error(t('chat.messageBody.toast.generateImageFailed'));
             }
         },
-        [messageId, t, vscodeApi]
+        [imageExportTarget, messageId, t, vscodeApi]
     );
 
     // Re-render every part so folded text and settled highlighting are included.
@@ -1920,8 +1930,8 @@ const AssistantMessageBody = React.memo(({
         if (!isMiniChatSurface) {
             actions.push({
                 id: 'share-image',
-                label: t('chat.messageBody.actions.saveAsImage'),
-                icon: <Icon name="image-download" className="h-3.5 w-3.5" />,
+                label: t(imageExportActionKey(imageExportTarget)),
+                icon: <Icon name={imageExportTarget === 'clipboard' ? 'file-copy' : 'image-download'} className="h-3.5 w-3.5" />,
                 disabled: !hasCopyableText,
                 onSelect: () => { void shareTurnAsImage(); },
             });
@@ -1981,7 +1991,7 @@ const AssistantMessageBody = React.memo(({
             }
         }
         return actions;
-    }, [assistantPlanText, canUseProjectPlanActions, contextPinPending, contextPinned, currentProjectRef, extraActions, handleForkClick, handleForkFromHere, handleSaveAsPlanClick, hasCopyableText, isFooterTTSPlaying, isMiniChatSurface, isReviewSessionView, onCopyFooter, onCopyLink, onToggleContextPin, playFooterTTS, reviewTransferAction, shareTurnAsImage, showMessageTTSButtons, stopFooterTTS, t]);
+    }, [assistantPlanText, canUseProjectPlanActions, contextPinPending, contextPinned, currentProjectRef, extraActions, handleForkClick, handleForkFromHere, handleSaveAsPlanClick, hasCopyableText, imageExportTarget, isFooterTTSPlaying, isMiniChatSurface, isReviewSessionView, onCopyFooter, onCopyLink, onToggleContextPin, playFooterTTS, reviewTransferAction, shareTurnAsImage, showMessageTTSButtons, stopFooterTTS, t]);
 
     const footerMenuActions = footerSheetActions.filter((action) => !action.onPointerRow);
 
