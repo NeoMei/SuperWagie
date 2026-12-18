@@ -22,7 +22,10 @@ import {
   OPENCHAMBER_SDK_CHANNEL,
   type AttachIssueRequest,
   type GuestItem,
+  type GuestOpenCodePluginOptionsSnapshot,
+  type GuestOpenCodePluginOptionsUpdate,
   type GuestPopoverRequest,
+  type OpenCodePluginOptionsResult,
   type PromptRequest,
   type PromptResult,
   type SessionLifecycleEvent,
@@ -151,6 +154,14 @@ type HostBridgeEffects = {
   openPopover?: (request: GuestPopoverRequest) => void;
   closePopover?: (id: string, reason: 'closed' | 'escape' | undefined) => void;
   setPopoverAnchorActive?: (id: string, active: boolean) => void;
+  getOpenCodePluginOptions?: () => Promise<
+    | { ok: true; result: OpenCodePluginOptionsResult }
+    | { ok: false; code: HostRequestErrorCode; message: string }
+  >;
+  setOpenCodePluginOptions?: (update: GuestOpenCodePluginOptionsUpdate) => Promise<
+    | { ok: true; result: OpenCodePluginOptionsResult }
+    | { ok: false; code: HostRequestErrorCode; message: string }
+  >;
 };
 
 export const buildReadyMessage = (payload: HostReadyContext): HostMessage => ({
@@ -197,6 +208,13 @@ export const buildSettingsMessage = (settings: GuestSettings): HostMessage => ({
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'settings',
   payload: { settings },
+});
+
+export const buildOpenCodePluginOptionsMessage = (payload: GuestOpenCodePluginOptionsSnapshot): HostMessage => ({
+  channel: OPENCHAMBER_SDK_CHANNEL,
+  v: OPENCHAMBER_SDK_API_VERSION,
+  type: 'opencode-plugin-options',
+  payload,
 });
 
 export const buildItemMessage = (item: GuestItem | null): HostMessage => ({
@@ -537,6 +555,20 @@ export const answerGuestMessage = async (
       if (!effects.setPopoverAnchorActive) return errorResult(message.id, 'This host does not support popovers.', 'UNSUPPORTED');
       effects.setPopoverAnchorActive(message.payload.id, message.payload.active);
       return okResult(message.id);
+    case 'opencode-plugin-options-get': {
+      if (!effects.getOpenCodePluginOptions) {
+        return errorResult(message.id, 'This host does not support plugin options.', 'UNSUPPORTED');
+      }
+      const result = await effects.getOpenCodePluginOptions();
+      return result.ok ? okResult(message.id, result.result) : errorResult(message.id, result.message, result.code);
+    }
+    case 'opencode-plugin-options-set': {
+      if (!effects.setOpenCodePluginOptions) {
+        return errorResult(message.id, 'This host does not support plugin options.', 'UNSUPPORTED');
+      }
+      const result = await effects.setOpenCodePluginOptions(message.payload);
+      return result.ok ? okResult(message.id, result.result) : errorResult(message.id, result.message, result.code);
+    }
   }
   } catch (error) {
     if (!('id' in message)) return null;

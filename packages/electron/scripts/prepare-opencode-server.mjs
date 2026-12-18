@@ -5,11 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
-<<<<<<< HEAD
 import { createOpenCodeMcpIdentityPlugin } from './opencode-mcp-identity.mjs';
-=======
 import { bundledOpenCodeSourceFingerprint } from './opencode-server-staging.mjs';
->>>>>>> c03489400 (feat(chat): rewind conversations without changing workspace files)
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const electronRoot = path.resolve(__dirname, '..');
@@ -98,6 +95,28 @@ const copy = (from, to, executable = false) => {
   fs.cpSync(from, to, { recursive: true, filter: (source) => !source.endsWith('.pdb') });
   if (executable && process.platform !== 'win32') fs.chmodSync(to, 0o755);
 };
+
+const PLUGIN_OPTIONS_REVISION_EXPR = 'JSON.stringify([operation, server ? server.version : installed?.revision])';
+const PLUGIN_OPTIONS_REVISION_ANCHOR = `const revision = ${PLUGIN_OPTIONS_REVISION_EXPR};`;
+const PLUGIN_OPTIONS_EFFECT_ANCHOR = 'effect: (host) => plugin.effect({ ...host, options: operation.options })';
+
+const pluginOptionsPlugin = (rewritten, pluginSecretsEntry) => ({
+  name: 'opencode-plugin-options',
+  setup(build) {
+    build.onResolve({ filter: /^openchamber:plugin-secrets$/ }, () => ({ path: pluginSecretsEntry }));
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      if (!code.includes(PLUGIN_OPTIONS_REVISION_ANCHOR) || !code.includes(PLUGIN_OPTIONS_EFFECT_ANCHOR)) return undefined;
+      const resolved = `const __ocPluginOptionsResolved = yield* Effect.promise(() => __ocResolvePluginOptions(operation.target, operation.options));\n  const __ocPluginOptions = __ocPluginOptionsResolved && __ocPluginOptionsResolved.options !== undefined ? __ocPluginOptionsResolved.options : operation.options;\n  const revision = __ocPluginOptionsResolved && __ocPluginOptionsResolved.revision !== undefined ? JSON.stringify([operation, server ? server.version : installed?.revision, __ocPluginOptionsResolved.revision]) : ${PLUGIN_OPTIONS_REVISION_EXPR};`;
+      const next = `import { resolveOpenChamberPluginOptions as __ocResolvePluginOptions } from "openchamber:plugin-secrets";\n${code}`
+        .replace(PLUGIN_OPTIONS_REVISION_ANCHOR, resolved)
+        .replace(PLUGIN_OPTIONS_EFFECT_ANCHOR, 'effect: (host) => plugin.effect({ ...host, options: __ocPluginOptions })');
+      if (next === code) throw new Error('Failed to rewrite OpenCode plugin option resolution');
+      rewritten.add(args.path);
+      return { loader: 'js', contents: next };
+    });
+  },
+});
 
 // external: https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/vite.node.config.ts
 const claudeAgentSdkPlugin = (sdkEntry) => ({
@@ -332,6 +351,7 @@ const main = async () => {
   const mcpIdentity = createOpenCodeMcpIdentityPlugin({ clientVersion: appVersion });
   const generateLocations = new Set();
   const preserveRevertFiles = new Set();
+  const rewrittenPluginOptions = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -349,6 +369,7 @@ const main = async () => {
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
       generateLocationPlugin(generateLocations),
+      pluginOptionsPlugin(rewrittenPluginOptions, path.join(electronRoot, 'opencode-server', 'plugin-secrets.mjs')),
       nativeLoaderPlugin,
       preserveRevertFilesPlugin(preserveRevertFiles),
       mcpIdentity.plugin,
@@ -361,6 +382,9 @@ const main = async () => {
   mcpIdentity.assertAllApplied();
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
+  if (rewrittenPluginOptions.size === 0) {
+    throw new Error('Failed to rewrite OpenCode plugin option resolution');
+  }
 
   const manifest = { sourceFingerprint };
   for (const [key, target] of Object.entries(nativeTargets(platform, arch))) {

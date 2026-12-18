@@ -11,7 +11,17 @@ afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
 });
 
-const createHarness = async ({ settings = {}, env = {}, memoryAvailable = true, workflowAvailable = false } = {}) => {
+const createHarness = async ({
+  settings = {},
+  env = {},
+  memoryAvailable = true,
+  workflowAvailable = false,
+  listExtensionPluginDirectories,
+  listExtensionPlugins,
+  getOpenCodePluginDelivery,
+  getOpenCodePluginSecretSupport,
+  fsPromises = fs,
+} = {}) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-managed-config-'));
   temporaryDirectories.push(root);
   const dataDir = path.join(root, 'run', 'instances', 'fixture');
@@ -34,14 +44,19 @@ const createHarness = async ({ settings = {}, env = {}, memoryAvailable = true, 
   ];
   const current = { settings };
   const runtime = createManagedConfigRuntime({
-    fsPromises: fs,
+    fsPromises,
     path,
     instanceDir: dataDir,
+    dataDir,
     env,
     agentToolRuntime,
     readSettings: () => current.settings,
     isAgentMemoryAvailable: () => memoryAvailable,
     isWorkflowAvailable: () => workflowAvailable,
+    listExtensionPluginDirectories,
+    listExtensionPlugins,
+    getOpenCodePluginDelivery,
+    getOpenCodePluginSecretSupport,
   });
   const readConfigFile = async () => JSON.parse(await fs.readFile(path.join(dataDir, MANAGED_CONFIG_FILE_NAME), 'utf8'));
   return { dataDir, runtime, agentToolRuntime, current, readConfigFile, builtinDirectories };
@@ -325,6 +340,48 @@ describe('managed OpenCode config file', () => {
     present.current.settings = { ...toolsOff, agentWorkflowToolEnabled: false };
     await present.runtime.refreshManagedConfigFile();
     expect(await present.readConfigFile()).toEqual({ plugins: ['-opencode.browser', '-opencode.tool.image-generate', '-opencode.provider.claude-agent', ...present.builtinDirectories] });
+  });
+
+  it('keeps secret markers out of the managed config when the managed OpenCode is not bundled, and passes markers to the bundled one', async () => {
+    const marker = { $openchamberPluginSecret: 1 };
+    const listed = [{ package: '/pkg/plugin', options: { endpoint: 'https://api.example.test', apiKey: marker } }];
+    const env = { OPENCHAMBER_PLUGIN_KEY_FILE: '/run/secrets/plugin-key' };
+    const external = await createHarness({ env, getOpenCodePluginSecretSupport: () => false, listExtensionPlugins: async () => listed });
+    const externalEnv = await external.runtime.buildManagedChildEnv();
+    expect(externalEnv.OPENCHAMBER_PLUGIN_KEY_FILE).toBeUndefined();
+    expect(externalEnv.OPENCHAMBER_PLUGIN_SECRETS_DIR).toBeUndefined();
+    expect((await external.readConfigFile()).plugins).toContainEqual({ package: '/pkg/plugin', options: { endpoint: 'https://api.example.test' } });
+
+    const bundled = await createHarness({ env, getOpenCodePluginSecretSupport: () => true, listExtensionPlugins: async () => listed });
+    const childEnv = await bundled.runtime.buildManagedChildEnv();
+    expect(childEnv.OPENCHAMBER_PLUGIN_KEY_FILE).toBe(env.OPENCHAMBER_PLUGIN_KEY_FILE);
+    expect(childEnv.OPENCHAMBER_PLUGIN_SECRETS_DIR).toBe(bundled.dataDir);
+    expect(JSON.stringify(await bundled.readConfigFile())).not.toContain(env.OPENCHAMBER_PLUGIN_KEY_FILE);
+    expect((await bundled.readConfigFile()).plugins).toContainEqual(listed[0]);
+  });
+
+  it('re-notifies OpenCode after a plugin options save that leaves the plugin list as it was', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const touch = vi.fn(fs.utimes);
+      const { runtime } = await createHarness({
+        getOpenCodePluginDelivery: () => 'file',
+        listExtensionPluginDirectories: async () => ['/pkg/plugin'],
+        fsPromises: { ...fs, utimes: touch },
+      });
+      await runtime.buildManagedChildEnv();
+      await runtime.refreshManagedConfigFile();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(touch).not.toHaveBeenCalled();
+      await runtime.refreshManagedConfigFile({ pluginOptions: true });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(touch.mock.calls.map(([file]) => file)).toEqual([runtime.filePath]);
+      await runtime.refreshManagedConfigFile();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(touch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

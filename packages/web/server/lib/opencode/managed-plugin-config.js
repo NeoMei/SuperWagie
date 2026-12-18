@@ -2,8 +2,12 @@ import { parse as parseJsonc } from 'jsonc-parser';
 
 const isJsonObject = (value) => value !== null && value !== undefined && Object.getPrototypeOf(value) === Object.prototype;
 
+const pluginTarget = (entry) => (isJsonObject(entry) ? entry.package : entry);
+
 const matchesEntry = (value, pluginDirectory) => (
-  value === pluginDirectory || (Array.isArray(value) && value[0] === pluginDirectory)
+  value === pluginDirectory
+  || (Array.isArray(value) && value[0] === pluginDirectory)
+  || (isJsonObject(value) && value.package === pluginDirectory)
 );
 
 /**
@@ -40,7 +44,7 @@ const parseConfigContent = (rawConfig, purpose) => {
   return parsed;
 };
 
-export const appendManagedPlugin = (rawConfig, pluginDirectory, purpose) => {
+export const appendManagedPlugin = (rawConfig, pluginEntry, purpose) => {
   const parsed = parseConfigContent(rawConfig, purpose);
   for (const key of ['plugin', 'plugins']) {
     if (parsed[key] !== undefined && !Array.isArray(parsed[key])) {
@@ -51,10 +55,11 @@ export const appendManagedPlugin = (rawConfig, pluginDirectory, purpose) => {
     ...(Array.isArray(parsed.plugin) ? parsed.plugin : []),
     ...(Array.isArray(parsed.plugins) ? parsed.plugins : []),
   ];
+  const target = pluginTarget(pluginEntry);
   delete parsed.plugin;
   parsed.plugins = [
-    ...configured.filter((value) => !matchesEntry(value, pluginDirectory)),
-    pluginDirectory,
+    ...configured.filter((value) => !matchesEntry(value, target)),
+    pluginEntry,
   ];
   return JSON.stringify(parsed);
 };

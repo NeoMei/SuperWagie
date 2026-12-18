@@ -6,6 +6,7 @@ import {
   SERVICE_STATUS_MESSAGE_MAX,
   type ServiceHostCalls,
 } from './service-host.ts';
+import { openCodePluginOptionsSetPayloadSchema } from './opencode-plugin-schemas.ts';
 
 const notifyInput = z.object({
   title: z.string().trim().min(1).max(GUEST_NOTIFY_TITLE_MAX),
@@ -21,6 +22,8 @@ export const serviceHostCallSchema = z.discriminatedUnion('method', [
   }).strict(),
   z.object({ method: z.literal('settings.read'), input: z.object({}).strict() }).strict(),
   z.object({ method: z.literal('locale.read'), input: z.object({}).strict() }).strict(),
+  z.object({ method: z.literal('opencodePlugin.getOptions'), input: z.object({}).strict() }).strict(),
+  z.object({ method: z.literal('opencodePlugin.setOptions'), input: openCodePluginOptionsSetPayloadSchema }).strict(),
   z.object({
     method: z.literal('status.set'),
     input: z.object({ needsConfiguration: z.string().trim().min(1).max(SERVICE_STATUS_MESSAGE_MAX).nullable() }).strict(),

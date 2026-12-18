@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { appendManagedPermissions, appendManagedPlugin } from './managed-plugin-config.js';
 import { managedPermissionRules } from '../agent-tool/runtime.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
@@ -6,8 +7,17 @@ import { materializeSessionSkillGuidancePlugin } from './session-skill-guidance-
 import { materializeSkillModelPolicyPlugin } from './skill-model-policy-plugin.js';
 import { materializeAgentShellPlugin } from '../environment/agent-shell.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
+import { isString } from '../shared/guards.js';
+import { PLUGIN_SECRETS_DIR_ENV, isPluginSecretMarker } from '../guests/plugin-secret-vault.js';
 
 export const MANAGED_CONFIG_FILE_NAME = 'opencode.managed.json';
+const PLUGIN_RELOAD_GRACE_MS = 5_000;
+
+const withoutPluginSecretMarkers = (entries) => entries.map((entry) => {
+  if (isString(entry)) return entry;
+  const options = Object.fromEntries(Object.entries(entry.options).filter(([, value]) => !isPluginSecretMarker(value)));
+  return Object.keys(options).length > 0 ? { package: entry.package, options } : entry.package;
+});
 
 /**
  * Built-in OpenCode plugins OpenChamber switches off for its managed child.
@@ -70,6 +80,7 @@ export const createManagedConfigRuntime = ({
   fsPromises,
   path,
   instanceDir,
+  dataDir,
   env = process.env,
   agentToolRuntime = null,
   limitFailoverRuntime = null,
@@ -77,10 +88,50 @@ export const createManagedConfigRuntime = ({
   disablePlatformProviders = false,
   allowAccountKeyProviders = false,
   readSettings,
-  isAgentMemoryAvailable,
+  isAgentMemoryAvailable = () => false,
   isWorkflowAvailable = () => false,
+  listExtensionPluginDirectories = async () => [],
+  listExtensionPlugins,
+  getOpenCodePluginDelivery,
+  getOpenCodePluginSecretSupport,
 }) => {
   const filePath = path.join(instanceDir, MANAGED_CONFIG_FILE_NAME);
+  let managedDir = instanceDir;
+  let writing = null;
+  let writeAgain = false;
+  let fileMutations = Promise.resolve();
+  const writtenExtensionPlugins = new Map();
+  let reloadTimer;
+  let pluginOptionsChanged = false;
+  let closed = false;
+
+  const mutateConfigFile = (operation) => {
+    const run = fileMutations.then(operation, operation);
+    fileMutations = run.catch(() => {});
+    return run;
+  };
+
+  const cancelPluginReload = () => {
+    if (!reloadTimer) return;
+    clearTimeout(reloadTimer);
+    reloadTimer = undefined;
+  };
+
+  const schedulePluginReload = (targetDir) => {
+    cancelPluginReload();
+    if (closed || getOpenCodePluginDelivery?.() !== 'file') return;
+    const timer = setTimeout(() => {
+      void mutateConfigFile(async () => {
+        if (reloadTimer !== timer) return;
+        reloadTimer = undefined;
+        if (closed || managedDir !== targetDir || getOpenCodePluginDelivery?.() !== 'file') return;
+        const now = new Date();
+        await fsPromises.utimes(path.join(targetDir, MANAGED_CONFIG_FILE_NAME), now, now);
+      }).catch(() => {});
+    }, PLUGIN_RELOAD_GRACE_MS);
+    timer.unref?.();
+    reloadTimer = timer;
+  };
 
   /** The user owns `OPENCODE_CONFIG` when their environment already set it. */
   // A config under this server's own run directory is a leftover from an
@@ -97,20 +148,21 @@ export const createManagedConfigRuntime = ({
 
   const activeRetiredPolicies = () => (allowAccountKeyProviders ? retiredManagedProxyPolicies : retiredProviderPolicies);
 
-  const writeConfigFile = async ({ directories, permissions = [] }) => {
-    await fsPromises.mkdir(instanceDir, { recursive: true });
+  const writeConfigFile = async (targetDir, { directories, extensionPlugins = [], permissions = [] }) => {
+    const targetFilePath = path.join(targetDir, MANAGED_CONFIG_FILE_NAME);
+    await fsPromises.mkdir(targetDir, { recursive: true });
     const providers = platformModelRuntime?.enabled() ? platformModelRuntime.providerConfig() : {};
-    const config = { plugins: [...DISABLED_BUILTIN_PLUGINS, ...directories] };
+    const config = { plugins: [...DISABLED_BUILTIN_PLUGINS, ...directories, ...extensionPlugins] };
     if (Object.keys(providers).length) config.providers = providers;
     if (permissions.length > 0) config.permissions = permissions;
     if (disablePlatformProviders) config.policies = activeRetiredPolicies();
     const text = `${JSON.stringify(config, null, 2)}\n`;
     // Temp + rename: OpenCode reacts to the write immediately, and a partial
     // read would make it drop every managed plugin until the next change.
-    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+    const tmp = `${targetFilePath}.tmp-${process.pid}-${Date.now()}`;
     try {
       await fsPromises.writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 });
-      await fsPromises.rename(tmp, filePath);
+      await fsPromises.rename(tmp, targetFilePath);
     } catch (error) {
       await fsPromises.rm(tmp, { force: true }).catch(() => {});
       throw error;
@@ -155,7 +207,41 @@ export const createManagedConfigRuntime = ({
     if (allowAccountKeyProviders && !isEnterpriseMode({ env })) {
       directories.push(await materializeSkillModelPolicyPlugin({ fsPromises, path, instanceDir }));
     }
-    return { directories, permissions };
+    const listedExtensionPlugins = listExtensionPlugins
+      ? await listExtensionPlugins()
+      : await listExtensionPluginDirectories();
+    const extensionPlugins = getOpenCodePluginSecretSupport?.() === false
+      ? withoutPluginSecretMarkers(listedExtensionPlugins)
+      : listedExtensionPlugins;
+    return { directories, extensionPlugins, permissions };
+  };
+
+  const writeLatestConfigFile = () => {
+    if (!ownsConfigFile()) return Promise.resolve();
+    if (writing) {
+      writeAgain = true;
+      return writing;
+    }
+    const run = mutateConfigFile(async () => {
+      do {
+        writeAgain = false;
+        const targetDir = managedDir;
+        const enabled = await materializeEnabledPlugins();
+        await writeConfigFile(targetDir, enabled);
+        const previous = writtenExtensionPlugins.get(targetDir);
+        writtenExtensionPlugins.set(targetDir, enabled.extensionPlugins);
+        const reload = pluginOptionsChanged || (previous && !isDeepStrictEqual(previous, enabled.extensionPlugins));
+        pluginOptionsChanged = false;
+        if (reload && managedDir === targetDir) {
+          schedulePluginReload(targetDir);
+        }
+      } while (writeAgain);
+    });
+    const tracked = run.finally(() => {
+      if (writing === tracked) writing = null;
+    });
+    writing = tracked;
+    return tracked;
   };
 
   /**
@@ -164,17 +250,24 @@ export const createManagedConfigRuntime = ({
    * call back without a restart.
    */
   const buildManagedChildEnv = async () => {
-    const enabled = await materializeEnabledPlugins();
+    managedDir = instanceDir;
+    cancelPluginReload();
     const childEnv = {};
     if (agentToolRuntime) Object.assign(childEnv, agentToolRuntime.createChildEnv());
     if (platformModelRuntime) Object.assign(childEnv, platformModelRuntime.createChildEnv());
+    if (dataDir && getOpenCodePluginSecretSupport?.() !== false) {
+      childEnv[PLUGIN_SECRETS_DIR_ENV] = dataDir;
+      if (env.OPENCHAMBER_PLUGIN_KEY_FILE !== undefined) childEnv.OPENCHAMBER_PLUGIN_KEY_FILE = env.OPENCHAMBER_PLUGIN_KEY_FILE;
+    }
     if (ownsConfigFile()) {
-      await writeConfigFile(enabled);
+      await writeLatestConfigFile();
+      cancelPluginReload();
       return { ...childEnv, OPENCODE_CONFIG: filePath };
     }
+    const enabled = await mutateConfigFile(() => materializeEnabledPlugins());
     let content = env.OPENCODE_CONFIG_CONTENT;
-    for (const directory of [...DISABLED_BUILTIN_PLUGINS, ...enabled.directories]) {
-      content = appendManagedPlugin(content, directory, 'managed plugin');
+    for (const entry of [...DISABLED_BUILTIN_PLUGINS, ...enabled.directories, ...enabled.extensionPlugins]) {
+      content = appendManagedPlugin(content, entry, 'managed plugin');
     }
     if (platformModelRuntime?.enabled()) {
       const config = JSON.parse(content);
@@ -201,10 +294,15 @@ export const createManagedConfigRuntime = ({
    *
    * @returns {Promise<{updated: boolean, reason?: string}>}
    */
-  const refreshManagedConfigFile = async () => {
-    if (!ownsConfigFile()) return { updated: false, reason: 'external-config' };
-    await writeConfigFile(await materializeEnabledPlugins());
-    return { updated: true };
+  const refreshManagedConfigFile = async ({ pluginOptions = false } = {}) => {
+    if (pluginOptions) pluginOptionsChanged = true;
+    await writeLatestConfigFile();
+    return ownsConfigFile() ? { updated: true } : { updated: false, reason: 'external-config' };
+  };
+
+  const close = () => {
+    closed = true;
+    cancelPluginReload();
   };
 
   return {
@@ -212,5 +310,6 @@ export const createManagedConfigRuntime = ({
     ownsConfigFile,
     buildManagedChildEnv,
     refreshManagedConfigFile,
+    close,
   };
 };

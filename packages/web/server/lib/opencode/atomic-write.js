@@ -26,15 +26,22 @@ function resolveWriteTarget(filePath) {
  * directory, so the rename stays on one filesystem) and are renamed over it.
  * A symlinked target is resolved first.
  */
-export function writeFileAtomic(filePath, content) {
-  const target = resolveWriteTarget(filePath);
-  const exists = fs.existsSync(target);
+export function writeFileAtomic(filePath, content, { requireAtomic = false, privateFile = false } = {}) {
+  writeTarget(resolveWriteTarget(filePath), content, { checkExisting: true, requireAtomic, privateFile });
+}
+
+export function writePrivateFileAtomic(filePath, content) {
+  writeTarget(filePath, content, { checkExisting: false, requireAtomic: true, privateFile: true });
+}
+
+function writeTarget(target, content, { checkExisting, requireAtomic, privateFile }) {
+  const exists = checkExisting && fs.existsSync(target);
   if (exists) {
     // A rename only needs a writable directory; keep refusing a file the user
     // made read-only, as the in-place write did.
     fs.accessSync(target, fs.constants.W_OK);
   }
-  const mode = exists ? fs.statSync(target).mode & 0o7777 : null;
+  const mode = privateFile ? 0o600 : exists ? fs.statSync(target).mode & 0o7777 : null;
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   try {
     const fd = fs.openSync(tmp, 'wx', mode ?? 0o666);
@@ -51,7 +58,7 @@ export function writeFileAtomic(filePath, content) {
     try {
       fs.renameSync(tmp, target);
     } catch (error) {
-      if (!isTransientWindowsReplaceError(error)) {
+      if (requireAtomic || !isTransientWindowsReplaceError(error)) {
         throw error;
       }
       // Windows rejects the replacement while another process has the target

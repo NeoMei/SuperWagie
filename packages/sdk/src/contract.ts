@@ -11,6 +11,12 @@ import type { GuestStatusControl, GuestStatusControlEvent } from './status-contr
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
 import type { GuestPageDirtyFeatures, GuestPageDirtyMessage } from './page-dirty.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
+import type {
+  GuestOpenCodePluginOptionsFeatures,
+  GuestOpenCodePluginOptionsMessage,
+  HostOpenCodePluginOptionsMessage,
+  OpenCodePluginOptionsResult,
+} from './opencode-plugin.ts';
 
 export type HostThemeMode = 'light' | 'dark';
 
@@ -264,6 +270,7 @@ export type HostResultPayload =
   | FileStatResult
   | GuestThumbnailResult
   | GenerateResult
+  | OpenCodePluginOptionsResult
   | GuestPickDirectoryResult
   | GuestListModelsResult
   | GuestNotifyResult;
@@ -322,7 +329,7 @@ export type HostReadyContext = {
   /** Present only in the host-created child frame for an active popover. */
   popover?: GuestPopoverContext;
   /** Optional capabilities advertised by a newer host. Absent remains compatible with older hosts. */
-  features?: GuestPageDirtyFeatures & GuestNotifyFeatures & {
+  features?: GuestPageDirtyFeatures & GuestNotifyFeatures & GuestOpenCodePluginOptionsFeatures & {
     projectDialog?: true;
     deviceStorage?: true;
     statusControls?: true;
@@ -812,6 +819,7 @@ export type HostMessage =
   | HostSessionMessage
   | HostConnectionMessage
   | HostSettingsMessage
+  | HostOpenCodePluginOptionsMessage
   | HostSessionLifecycleMessage
   | HostItemMessage
   | HostStatusControlEventMessage
@@ -901,6 +909,7 @@ export type GuestMessage =
   | GuestSessionActivitiesSubscribeMessage
   | GuestSessionActivitiesUnsubscribeMessage
   | GuestWorkflowMessage
+  | GuestOpenCodePluginOptionsMessage
   | GuestCall<'storage', GuestStorageRequest>
   | GuestCall<'open-session', { sessionId: string }>
   | GuestHelloMessage
@@ -991,7 +1000,7 @@ const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
   'shells',
   'session-activities',
   'workflow-runs',
-  'ready', 'directory', 'open-task', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action',
+  'ready', 'directory', 'open-task', 'session', 'connection', 'settings', 'opencode-plugin-options', 'session-lifecycle', 'item', 'resolve', 'action',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',
   'generate-late',

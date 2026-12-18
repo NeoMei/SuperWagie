@@ -52,6 +52,8 @@ import {
 } from '@/lib/guests/host-bridge';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { canAdvertiseDirectoryPicker, guestMay, isGuestActive, NOT_GRANTED_MESSAGE } from '@/lib/guests/capabilities';
+import { guestOpenCodePluginEffects, pushGuestOpenCodePluginOptions } from '@/lib/guests/opencode-plugin-effects';
+import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { guestFileOperation } from '@/lib/guests/files';
 import { guestGenerate } from '@/lib/guests/generate';
 import { guestNotifyEffect } from '@/lib/guests/notify';
@@ -299,6 +301,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     // A hidden frame is nobody's panel: it neither takes kept answers nor leaves any.
     if (!headless) features.lateGenerateResults = true;
     if (!isVSCodeRuntime()) features.notify = true;
+    if (!isVSCodeRuntime() && !isMobileSurfaceRuntime()) features.opencodePluginOptions = true;
     return {
     theme: {
       mode: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light',
@@ -622,6 +625,16 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     let stopOpenTask: (() => void) | null = null;
     const stopOpenTaskListening = () => { stopOpenTask?.(); stopOpenTask = null; };
     const runtimeUnsubscribe = subscribeRuntimeEndpointChanged(() => { disposed = true; closeActivePopover('owner'); statusControls.dispose(); clearSubscriptions(); stopOauthPoll(); });
+    const unsubscribeEvents = ownerFrame && subscribeOpenchamberEvents((event) => {
+      if (event.type === 'guest-plugin-options-changed' && event.guestId === requestingGuestId && ownsFrame()) {
+        pushGuestOpenCodePluginOptions({
+          guestId: requestingGuestId,
+          currentGuest,
+          canDeliver: () => ownsFrame() && iframeRef.current === ownerFrame,
+          postToGuest,
+        });
+      }
+    });
     const requireSessions = () => {
       if (!guestMay(currentGuest(), 'sessions')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
     };
@@ -1269,6 +1282,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
             schedulePopoverClose(activePopoverRef.current.activation, 'anchor');
           }
         },
+        ...guestOpenCodePluginEffects({ guestId: requestingGuestId, currentGuest }),
       }).then((reply) => {
         if (!reply) return;
         const deliverable = ownsFrame() && frame === iframeRef.current;
@@ -1290,6 +1304,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       clearSubscriptions();
       stopOpenTaskListening();
       stopLateGenerateListening();
+      unsubscribeEvents?.();
       runtimeUnsubscribe();
       window.removeEventListener('message', onMessage);
     };

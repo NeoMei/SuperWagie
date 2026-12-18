@@ -1,5 +1,6 @@
 import type { OpenChamberManifestApiVersion } from './api-version.ts';
 import type { FileEditorContribution } from './file-editor.ts';
+import type { OpenCodePluginContribution } from './opencode-plugin.ts';
 import { GUEST_STATUS_SOURCE_INTERVAL_DEFAULT, type StatusSectionSource } from './status-view.ts';
 
 export const PANEL_ID = /^[a-z][a-z0-9-]*$/;
@@ -559,7 +560,7 @@ export const serviceProvides = (
  * `contributes.integration`, `contributes.filesystem` and `contributes.origins`. `model` is one-off text generation with the
  * user's Small Model (`host.generate`), outside any session.
  */
-export const GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'workflows', 'notify', 'conversation', 'service', 'network', 'filesystem', 'origins'] as const;
+export const GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'workflows', 'notify', 'conversation', 'service', 'network', 'filesystem', 'origins', 'opencodePlugin'] as const;
 
 export type GuestCapability = (typeof GUEST_CAPABILITIES)[number];
 
@@ -622,6 +623,8 @@ export type OpenChamberContributes = {
   fileEditors?: FileEditorContribution[];
   /** The Git host a `source-control` service provides; present exactly when it does. */
   sourceControl?: SourceControlContribution;
+  /** An OpenCode plugin folder (or object with typed options) shipped inside the package. */
+  opencodePlugin?: OpenCodePluginContribution;
 };
 
 /** Whether any declared action asks for a session's messages, which needs `conversation`. */
@@ -636,7 +639,7 @@ export type PublicGuestCapabilities = {
 };
 
 export const requestedGuestCapabilities = (
-  contributes: Pick<OpenChamberContributes, 'capabilities' | 'integration' | 'service' | 'filesystem' | 'actions' | 'origins'>,
+  contributes: Pick<OpenChamberContributes, 'capabilities' | 'integration' | 'service' | 'filesystem' | 'actions' | 'origins' | 'opencodePlugin'>,
 ): GuestCapability[] => {
   const declared = new Set<GuestCapability>(contributes.capabilities ?? []);
   if (guestActionsNeedConversation(contributes.actions)) declared.add('conversation');
@@ -644,6 +647,7 @@ export const requestedGuestCapabilities = (
   if (contributes.integration) declared.add('network');
   if (contributes.filesystem && contributes.filesystem.length > 0) declared.add('filesystem');
   if (contributes.origins && contributes.origins.length > 0) declared.add('origins');
+  if (contributes.opencodePlugin) declared.add('opencodePlugin');
   return GUEST_CAPABILITIES.filter((capability) => declared.has(capability));
 };
 
@@ -756,7 +760,8 @@ export type ParseManifestErrorCode =
   | 'invalid-actions'
   | 'invalid-commands'
   | 'invalid-tools'
-  | 'invalid-file-editors';
+  | 'invalid-file-editors'
+  | 'invalid-opencode-plugin';
 
 export type ParseManifestFailure = {
   ok: false;

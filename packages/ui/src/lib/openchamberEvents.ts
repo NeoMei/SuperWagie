@@ -132,6 +132,8 @@ type BrowserProviderResetEvent = { type: 'browser-provider-reset' } & z.infer<ty
  * event cannot go stale between being sent and being handled.
  */
 type SourceControlProvidersChangedEvent = { type: 'source-control-providers-changed' };
+type GuestsChangedEvent = { type: 'guests-changed' };
+type GuestPluginOptionsChangedEvent = { type: 'guest-plugin-options-changed'; guestId: string };
 
 /**
  * A usage limit stopped a session and the server moved on: the provider to
@@ -238,6 +240,7 @@ const isControlStreamSyncEvent = (event: SyncEvent): event is ControlStreamSyncE
 type TrackedItemsChangedEvent = { type: 'tracked-items-changed'; records: z.infer<typeof trackedItemRecordsSchema> };
 
 const eventStreamReadySchema = z.object({ connectionId: z.string().min(1).optional() });
+const guestPluginOptionsChangedSchema = z.object({ guestId: z.string().min(1) });
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
 const spaceIdSchema = z.string().regex(/^[0-9a-f]{12}$/);
 // The host follows one isolated space's queue or permission modes again.
@@ -288,6 +291,8 @@ type OpenChamberEvent =
   | PlanOpenRequestEvent
   | BrowserProviderResetEvent
   | SourceControlProvidersChangedEvent
+  | GuestsChangedEvent
+  | GuestPluginOptionsChangedEvent
   | LimitFailoverEvent
   | ProjectContextChangedEvent
   | SessionFoldersChangedEvent
@@ -549,6 +554,18 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   }
 
   if (envelope.type === 'openchamber:heartbeat') {
+    return;
+  }
+
+  if (envelope.type === 'openchamber:guests-changed') {
+    for (const listener of listeners) listener({ type: 'guests-changed' });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:guest-plugin-options-changed') {
+    const parsed = guestPluginOptionsChangedSchema.safeParse(envelope.properties);
+    if (!parsed.success) return;
+    for (const listener of listeners) listener({ type: 'guest-plugin-options-changed', guestId: parsed.data.guestId });
     return;
   }
 

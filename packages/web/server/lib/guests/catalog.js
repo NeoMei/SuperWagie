@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolvePageEntry, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicService, toPublicSourceControl, toPublicIntegration, hostMeetsOpenChamberEngine, openChamberEngineMinimum } from '@openchamber/sdk';
+import { hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolveOpenCodePluginEntry, resolveOpenCodePluginOptionFields, resolvePageEntry, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicService, toPublicSourceControl, toPublicIntegration, hostMeetsOpenChamberEngine, openChamberEngineMinimum } from '@openchamber/sdk';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
 
 import { listRelativeGuestScriptHrefs, resolveGuestHtmlRelativePath } from './html-tokens.js';
@@ -12,6 +12,7 @@ import { ensureGuestStorageIds, onExtensionStoreWrite, readExtensionStore } from
 import { pinLegacyInstallations } from './installation-owners.js';
 import { buildPublicSocketBindings } from './sockets.js';
 import { isReservedBuiltInId, readBuiltInRegistry } from './builtins.js';
+import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
 
 const builtInsByStore = new Map();
 
@@ -308,6 +309,13 @@ export const inspectGuestPackage = async (packageRoot, { openchamberVersion, ski
   if (parsed.manifest.contributes.sourceControl) {
     guest.sourceControl = parsed.manifest.contributes.sourceControl;
   }
+  if (parsed.manifest.contributes.opencodePlugin) {
+    const pluginEntry = resolveOpenCodePluginEntry(parsed.manifest.contributes.opencodePlugin);
+    if (!pluginEntry || !await resolveOpenCodePluginFolder(fs, packageRoot, pluginEntry)) {
+      return { ok: false, code: 'invalid-opencode-plugin' };
+    }
+    guest.opencodePlugin = parsed.manifest.contributes.opencodePlugin;
+  }
   return { ok: true, guest };
 };
 
@@ -440,6 +448,19 @@ export const toPublicGuest = (guest) => {
   // What the approval dialog names: the Git host's label and the instances it reaches.
   if (guest.sourceControl) {
     row.sourceControl = toPublicSourceControl(guest.sourceControl);
+  }
+  if (guest.opencodePlugin) {
+    row.opencodePlugin = true;
+    const optionFields = resolveOpenCodePluginOptionFields(guest.opencodePlugin);
+    if (optionFields.length > 0) {
+      row.opencodePluginOptions = optionFields.map((field) => {
+        const copy = { ...field };
+        if (field.choices) {
+          copy.choices = field.choices.map((choice) => ({ ...choice }));
+        }
+        return copy;
+      });
+    }
   }
   const configurationNote = configurationNotes.get(guest.id);
   if (configurationNote) {
