@@ -9,6 +9,7 @@ import { effectiveGrants, guestGrantScope } from './grant-scope.js';
 import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { readEnterprisePolicy } from '../enterprise-mode.js';
 import { ensureGuestStorageIds, onExtensionStoreWrite, readExtensionStore } from './persist.js';
+import { pinLegacyInstallations } from './installation-owners.js';
 import { buildPublicSocketBindings } from './sockets.js';
 import { isReservedBuiltInId, readBuiltInRegistry } from './builtins.js';
 
@@ -487,19 +488,23 @@ export const listInstalledGuests = async ({ persistPath } = {}) => {
   if (cached && cached.expiresAt > Date.now()) {
     return withEnterprisePolicy(cached.guests);
   }
+  let stored = await readExtensionStore(persistPath);
+  if (stored.paths.some((root) => !stored.installedIds?.[root])) {
+    await pinLegacyInstallations(persistPath);
+    stored = await readExtensionStore(persistPath);
+  }
   const version = persistPath ? catalogVersionOf(persistPath) : 0;
-  const guests = await listInstalledGuestsUncached({ persistPath });
+  const guests = await listInstalledGuestsUncached({ persistPath, stored });
   if (persistPath && catalogVersionOf(persistPath) === version) {
     catalogCache.set(persistPath, { guests, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS });
   }
   return withEnterprisePolicy(guests);
 };
 
-const listInstalledGuestsUncached = async ({ persistPath } = {}) => {
+const listInstalledGuestsUncached = async ({ persistPath, stored } = {}) => {
   const guests = [];
   const seen = new Set();
 
-  const stored = await readExtensionStore(persistPath);
   const builtIns = builtInsByStore.get(persistPath);
   if (builtIns) {
     for (const entry of builtIns.extensions) {
@@ -528,6 +533,10 @@ const listInstalledGuestsUncached = async ({ persistPath } = {}) => {
     }
   }
   for (const storedPath of stored.paths) {
+    const installedId = stored.installedIds?.[storedPath];
+    if (!installedId) {
+      continue;
+    }
     const root = await resolveGuestPackageRoot(storedPath);
     if (!root) {
       continue;
@@ -535,7 +544,7 @@ const listInstalledGuestsUncached = async ({ persistPath } = {}) => {
     // Already-installed packages stay listed even if engines.openchamber is newer
     // than this host. Install is the gate.
     const guest = await loadGuestFromPackageRoot(root, { skipEngineCheck: true });
-    if (!guest || seen.has(guest.id) || isReservedBuiltInId(guest.id)) {
+    if (!guest || guest.id !== installedId || seen.has(guest.id) || isReservedBuiltInId(guest.id)) {
       continue;
     }
     seen.add(guest.id);

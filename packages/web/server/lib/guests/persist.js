@@ -10,6 +10,7 @@ const GUEST_SOURCES = ['path', 'zip', 'git'];
 
 const storeSchema = z.object({
   paths: z.array(z.string().min(1).refine((entry) => !entry.includes('\0'))),
+  installedIds: z.record(z.string(), z.string().min(1)).optional(),
   sources: z.record(z.string(), z.enum(GUEST_SOURCES)).optional(),
   // Where a git install came from, keyed by install path. Entries are checked
   // one at a time on read so a malformed one drops out instead of hiding the
@@ -156,6 +157,7 @@ export const readExtensionStore = async (persistPath) => {
       disabledGuests: parsed.disabledGuests ?? {},
       serviceSocketOverrides: parsed.serviceSocketOverrides ?? {},
     };
+    if (parsed.installedIds) store.installedIds = parsed.installedIds;
     if (parsed.storageIds) store.storageIds = knownStorageIdsOnly(parsed.storageIds);
     return store;
   } catch (error) {
@@ -170,6 +172,7 @@ const writeExtensionStoreUnlocked = async (
   persistPath,
   {
     paths,
+    installedIds = {},
     sources = {},
     gitOrigins = {},
     capabilityGrants = {},
@@ -228,6 +231,10 @@ const writeExtensionStoreUnlocked = async (
     }
   }
   const payload = { paths };
+  const owners = Object.fromEntries(Object.entries(installedIds).filter(([root]) => paths.includes(root)));
+  if (Object.keys(owners).length > 0) {
+    payload.installedIds = owners;
+  }
   if (Object.keys(cleaned).length > 0) {
     payload.sources = cleaned;
   }

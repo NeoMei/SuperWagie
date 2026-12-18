@@ -116,6 +116,40 @@ describe('installGuestFromPath', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
+  test('pins installed extension ids to their owning path and recovers when a folder disappears', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-owner-'));
+    try {
+      const persistPath = path.join(dir, 'extensions.json');
+      const alphaRoot = path.join(dir, 'alpha');
+      const betaRoot = path.join(dir, 'beta');
+      await writeGuest(alphaRoot, 'alpha-panel');
+      await writeGuest(betaRoot, 'beta-panel');
+
+      expect((await installGuestFromPath(alphaRoot, persistPath)).ok).toBe(true);
+      expect((await installGuestFromPath(betaRoot, persistPath)).ok).toBe(true);
+
+      // Renaming beta's manifest id on disk to alpha-panel must not let it load as alpha-panel.
+      await writeGuest(betaRoot, 'alpha-panel');
+      const listed = await listInstalledGuests({ persistPath });
+      expect(listed.map((entry) => entry.id)).toEqual(['alpha-panel']);
+      expect(listed[0].path).toBe(await fs.realpath(alphaRoot));
+
+      // Reinstalling the hijacked path with replace must be refused.
+      expect(await installGuestFromPath(betaRoot, persistPath, { replace: true })).toEqual({
+        ok: false,
+        code: 'id-taken',
+        id: 'alpha-panel',
+      });
+
+      // Removing a folder on disk still allows uninstalling its pinned id.
+      await fs.rm(alphaRoot, { recursive: true, force: true });
+      expect(await uninstallGuest('alpha-panel', persistPath)).toEqual({ ok: true });
+      expect((await readExtensionStore(persistPath)).installedIds?.[await fs.realpath(betaRoot)]).toBe('beta-panel');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('refuses a panel that has TypeScript but no built script', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-'));
     const persistPath = path.join(dir, 'extensions.json');
