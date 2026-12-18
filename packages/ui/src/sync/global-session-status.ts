@@ -110,6 +110,28 @@ export const hasActiveSubagent = (sessionId: string, activeSessionIds: ReadonlyS
 };
 
 /**
+ * Sessions with an open turn: active sessions, sessions with extra live work
+ * (workflows, background shells), and every ancestor of those sessions.
+ */
+export const collectOpenTurnSessionIds = (
+  activeSessionIds: ReadonlySet<string>,
+  extras: readonly Iterable<string>[] = [],
+): ReadonlySet<string> => {
+  const result = new Set<string>(activeSessionIds);
+  const addWithAncestors = (sessionId: string): void => {
+    result.add(sessionId);
+    forEachAncestorId(sessionId, (ancestorId) => {
+      result.add(ancestorId);
+    });
+  };
+  for (const activeId of activeSessionIds) addWithAncestors(activeId);
+  for (const list of extras) {
+    for (const sessionId of list) addWithAncestors(sessionId);
+  }
+  return result;
+};
+
+/**
  * Active sessions plus every session whose turn they keep open: ancestors of
  * running subagents, and sessions waiting on a background command.
  */

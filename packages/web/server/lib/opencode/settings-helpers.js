@@ -5,6 +5,7 @@ import { isAgentMemoryFeatureAvailable } from '../agent-memory/feature-flag.js';
 import { isOverviewFeatureAvailable } from '../overview/feature-flag.js';
 import { isPermissionMode } from '../permission-auto-accept/modes.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSettings } from './settings-sidebar.js';
 import { idleStopSchema } from '../spaces/idle-stop.js';
 import { sshHostSchema } from '../spaces/places/ssh-host.js';
 
@@ -402,6 +403,7 @@ export const createSettingsHelpers = (dependencies) => {
     if (candidate.sidebarDetailedZoneRows === true || candidate.sidebarDetailedZoneRows === false) {
       result.sidebarDetailedZoneRows = candidate.sidebarDetailedZoneRows;
     }
+    sanitizeSidebarSettings(candidate, result);
 
     if (Array.isArray(candidate.securityScopedBookmarks)) {
       result.securityScopedBookmarks = normalizeStringArray(candidate.securityScopedBookmarks);
@@ -1207,6 +1209,12 @@ export const createSettingsHelpers = (dependencies) => {
         )
       ),
     };
+    if (Array.isArray(changes.sidebarSections) && Array.isArray(current.sidebarSections)) {
+      next.sidebarSections = keepOmittedBuiltinSections(
+        sanitizeSidebarSections(current.sidebarSections),
+        changes.sidebarSections,
+      );
+    }
 
     return next;
   };

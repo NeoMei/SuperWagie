@@ -24,6 +24,7 @@ import { usageStatsI18n } from './usage-stats.i18n';
 import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
+import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { xuangeneSidebarI18n } from './xuangene-sidebar.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -317,6 +318,7 @@ const baseDict = {
   ...webSearchI18n['zh-CN'],
   ...sessionWarmingI18n['zh-CN'],
   ...sidebarWorkI18n['zh-CN'],
+  ...sidebarSectionsI18n['zh-CN'],
   ...xuangeneSidebarI18n['zh-CN'],
   ...worktreeArchiveI18n['zh-CN'],
   ...overviewI18n['zh-CN'],

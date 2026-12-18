@@ -928,7 +928,10 @@ describe('settings registry gate', () => {
     tunnelProvider: 'cloudflare', tunnelMode: 'quick', tunnelHttpsPort: 8443, tunnelBootstrapTtlMs: 600000, tunnelSessionTtlMs: 86400000, managedLocalTunnelConfigPath: '/tmp/x',
     managedRemoteTunnelHostname: 'x.example', managedRemoteTunnelToken: 'token', managedRemoteTunnelPresets: [{ id: 'a', name: 'A', hostname: 'a.example' }],
     managedRemoteTunnelSelectedPresetId: 'a', managedRemoteTunnelPresetTokens: { a: 'token' },
-    sidebarProjectDisplayMode: 'all', sidebarViewMode: 'timeline', sidebarListSessionGrouping: 'time', sidebarGrouping: 'time', sidebarKeepWorkInPlace: true, sidebarProjectSortOrder: 'manual',
+    sidebarProjectDisplayMode: 'all', sidebarViewMode: 'timeline', sidebarListSessionGrouping: 'time', sidebarGrouping: 'time', sidebarKeepWorkInPlace: true, sidebarKeepPinnedInPlace: false, sidebarSessionBatchSize: 12, sidebarProjectSortOrder: 'manual',
+    sidebarSections: [{ kind: 'builtin', id: 'chats' }, { kind: 'custom', id: 'mine', name: 'Mine', grouping: 'time', filter: { states: ['running'] }, claims: false, hideWhenEmpty: true }],
+    sidebarPinLists: [{ id: 'rel', name: 'Release' }],
+    sidebarHiddenSections: ['mine'],
     workStatusPanelEnabled: true, workStatusHiddenSections: ['mcp'], workStatusHiddenSectionsExplicit: true, workStatusSectionOrder: ['mcp', 'session'],
     showReasoningTraces: true, streamingAutoFollowEnabled: true, collapsibleThinkingBlocks: true, expandReasoningWhileStreaming: true, showTextJustificationActivity: true,
     chatRenderMode: 'live', activityRenderMode: 'summary', mermaidRenderingMode: 'svg', userMessageRenderingMode: 'markdown', collapsibleUserMessages: true,
@@ -1061,4 +1064,79 @@ it('accepts the persisted Show notes mode and rejects invalid mode names', () =>
   const helpers = createTestHelpers();
   expect(helpers.sanitizeSettingsUpdate({ activityRenderMode: ' text ' })).toEqual({ activityRenderMode: 'text' });
   expect(helpers.sanitizeSettingsUpdate({ activityRenderMode: 'notes' })).toEqual({});
+});
+
+describe('sidebar custom sections and filter exclusions', () => {
+  it('sanitizes custom sections, pin lists, hidden sections, batch size, and filter exclusions', () => {
+    const helpers = createTestHelpers();
+    const sanitized = helpers.sanitizeSettingsUpdate({
+      sidebarKeepPinnedInPlace: false,
+      sidebarSessionBatchSize: 100,
+      sidebarPinLists: [
+        { id: 'rel', name: '  Release  ' },
+        { id: 'rel', name: 'Dup' },
+        { id: 'pinned', name: 'Clash' },
+        { id: 'bad', name: '' },
+      ],
+      sidebarHiddenSections: ['s1', 's1', ''],
+      sidebarSections: [
+        { kind: 'builtin', id: 'chats' },
+        {
+          kind: 'custom',
+          id: 's1',
+          name: '  Idle work  ',
+          grouping: 'time',
+          filter: {
+            work: ['in-work', 'bogus'],
+            exclude: {
+              states: ['running', 'running', 'unknown'],
+              links: ['plan', 42],
+              text: [' relay ', 'relay'],
+              exclude: { states: ['unread'] },
+            },
+          },
+          claims: true,
+          hideWhenEmpty: false,
+        },
+        {
+          kind: 'custom',
+          id: 's2',
+          name: 'Malformed exclude',
+          filter: { states: ['unread'], exclude: 42 },
+        },
+      ],
+    });
+    expect(sanitized.sidebarKeepPinnedInPlace).toBe(false);
+    expect(sanitized.sidebarSessionBatchSize).toBe(50);
+    expect(sanitized.sidebarPinLists).toEqual([{ id: 'rel', name: 'Release' }]);
+    expect(sanitized.sidebarHiddenSections).toEqual(['s1']);
+    expect(sanitized.sidebarSections).toHaveLength(3);
+    expect(sanitized.sidebarSections[1].name).toBe('Idle work');
+    expect(sanitized.sidebarSections[1].filter.work).toEqual(['in-work']);
+    expect(sanitized.sidebarSections[1].filter.exclude).toEqual({
+      states: ['running'],
+      links: ['plan'],
+      text: ['relay'],
+    });
+    expect(sanitized.sidebarSections[2].filter.exclude).toBeUndefined();
+  });
+
+  it('preserves omitted built-in sections beside their stored neighbours on merge', () => {
+    const helpers = createTestHelpers();
+    const current = {
+      sidebarSections: [
+        { kind: 'builtin', id: 'chats' },
+        { kind: 'builtin', id: 'pinned' },
+        { kind: 'builtin', id: 'work' },
+        { kind: 'builtin', id: 'projects' },
+      ],
+    };
+    const merged = helpers.mergePersistedSettings(current, {
+      sidebarSections: [
+        { kind: 'builtin', id: 'projects' },
+        { kind: 'builtin', id: 'chats' },
+      ],
+    });
+    expect(merged.sidebarSections.map((entry) => entry.id)).toEqual(['projects', 'chats', 'pinned', 'work']);
+  });
 });

@@ -10,6 +10,7 @@ import { withMultiRunMembership } from '@/lib/multirun/identity';
 import { getPinnedSessionKey } from '@/lib/sessionPins';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { XUANGENE_HEADER_KEY, xuangeneFolderKey, type XgSidebarSection, type XgSidebarTask } from './xuangene/xuangeneSidebarModel';
+import { EMPTY_SIDEBAR_SECTION_FILTER } from '@/lib/sidebarSections';
 
 const timelineItem = (id: string, overrides: Partial<SessionSidebarActivityItem> = {}): SessionSidebarActivityItem => ({
   node: { session: session(id), children: [], worktree: null },
@@ -1136,5 +1137,103 @@ describe('Xuangene folder rows', () => {
       ? [row.directory, row.collapseKey, row.tasks.map((task) => task.taskId)]
       : [])))
       .toEqual([['/repo', xuangeneFolderKey('/repo'), ['r1', 'd1']]]);
+  });
+});
+
+describe('custom sidebar sections', () => {
+  test('renders custom time and project-group sections in configured order while preserving Xuangene', () => {
+    const projectA: ProjectSection = {
+      project: { id: 'project-a', normalizedPath: '/repo-a' },
+      groups: [group([node('s1'), node('s2')], { directory: '/repo-a', folderScopeKey: '/repo-a' })],
+    };
+    const projectB: ProjectSection = {
+      project: { id: 'project-b', normalizedPath: '/repo-b' },
+      groups: [group([node('s3')], { directory: '/repo-b', folderScopeKey: '/repo-b' })],
+    };
+    const input = args([projectA, projectB]);
+    input.xuangene = xuangeneSection;
+    input.sidebarSections = {
+      visible: [
+        { kind: 'chats' },
+        {
+          kind: 'custom',
+          section: {
+            kind: 'custom',
+            id: 'running',
+            name: 'Running',
+            grouping: 'time',
+            filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, states: ['running'] },
+            claims: true,
+            hideWhenEmpty: true,
+          },
+          preview: false,
+        },
+        {
+          kind: 'custom',
+          section: {
+            kind: 'custom',
+            id: 'clients',
+            name: 'Clients',
+            grouping: 'project',
+            filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, projectIds: ['project-b'] },
+            claims: true,
+            hideWhenEmpty: false,
+          },
+          preview: false,
+        },
+        { kind: 'work', claims: false },
+        { kind: 'projects' },
+      ],
+      customItemsById: new Map([['running', [timelineItem('s1', { projectId: 'project-a' })]]]),
+      customProjectIdsById: new Map([['clients', ['project-b']]]),
+      claimedSessionIds: new Set(['s1']),
+      claimedProjectIds: new Set(['project-b']),
+    };
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const runningIndex = rows.findIndex((row) => row.kind === 'activity-header' && row.activityKey === 'section:running');
+    const clientsIndex = rows.findIndex((row) => row.kind === 'activity-header' && row.activityKey === 'section:clients');
+    const xuangeneIndex = rows.findIndex((row) => row.kind === 'xuangene-header');
+    const projectsIndex = rows.findIndex((row) => row.kind === 'category-header' && row.category === 'projects');
+
+    expect(runningIndex).toBeGreaterThanOrEqual(0);
+    expect(clientsIndex).toBeGreaterThan(runningIndex);
+    expect(xuangeneIndex).toBeGreaterThan(clientsIndex);
+    expect(projectsIndex).toBeGreaterThan(xuangeneIndex);
+    // Claimed session s1 leaves project-a and only appears under section:running.
+    const projectASessions = rows.filter((row) => row.kind === 'session' && row.renderContext === 'project' && row.projectId === 'project-a');
+    expect(projectASessions.map((row) => (row.kind === 'session' ? row.node.session.id : ''))).toEqual(['s2']);
+    // Claimed project-b appears under Clients, not under Projects.
+    const projectHeaders = rows.filter((row) => row.kind === 'project-header');
+    expect(projectHeaders.map((row) => (row.kind === 'project-header' ? row.section.project.id : ''))).toEqual(['project-b', 'project-a']);
+  });
+
+  test('renders an empty placeholder row for a custom section with hideWhenEmpty false', () => {
+    const input = args([project([group([node('s1')])])]);
+    input.sidebarSections = {
+      visible: [
+        {
+          kind: 'custom',
+          section: {
+            kind: 'custom',
+            id: 'empty-one',
+            name: 'Empty',
+            grouping: 'time',
+            filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, states: ['failed'] },
+            claims: false,
+            hideWhenEmpty: false,
+          },
+          preview: false,
+        },
+        { kind: 'projects' },
+      ],
+      customItemsById: new Map([['empty-one', []]]),
+      customProjectIdsById: new Map(),
+      claimedSessionIds: new Set(),
+      claimedProjectIds: new Set(),
+    };
+    const rows = buildSessionSidebarRowModel(input).rows;
+    expect(rows.some((row) => row.kind === 'activity-header' && row.activityKey === 'section:empty-one' && row.label === 'Empty')).toBe(true);
+    expect(rows.some((row) => row.kind === 'empty' && row.emptyKind === 'section')).toBe(true);
   });
 });
