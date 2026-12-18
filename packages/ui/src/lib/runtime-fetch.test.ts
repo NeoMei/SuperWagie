@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { changeConversationRevert } from '@/lib/opencode/conversation-revert';
 import { createRuntimeOpencodeClient } from '@/lib/opencode/client';
 import { addRuntimeProxyHeaders, buildRuntimeFetchUrl, isLatin1Safe, installRuntimeFetchBridge, runtimeFetch, sanitizeHeadersForBrowser } from './runtime-fetch';
 import { clearRuntimeAuthCredentialProvider, setRuntimeAuthCredentialProvider, setRuntimeBearerToken } from './runtime-auth';
@@ -771,5 +772,30 @@ test('the installed bridge dispatches mutations with the destination and credent
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     }
+  }
+});
+
+for (const [status, body, message] of [
+  [404, null, 'This server cannot guarantee a conversation-only rewind'],
+  [409, { code: 'openchamber:staged-file-revert' }, 'A file rewind is already staged'],
+  [409, { code: 'other-conflict' }, 'Conversation rewind failed (409)'],
+  [500, { code: 'openchamber:staged-file-revert' }, 'Conversation rewind failed (500)'],
+] as const) test(`conversation-only rewind handles ${status}: ${message}`, async () => {
+  const previous = getRuntimeUrlResolver();
+  const calls: { path: string; directory: string | null; body: string }[] = [];
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://runtime.example' });
+    globalThis.fetch = async (input, init) => {
+      const url = input instanceof URL ? input : new URL(input instanceof Request ? input.url : input);
+      const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+      const requestBody = input instanceof Request ? await input.clone().text() : String(init?.body ?? '');
+      calls.push({ path: url.pathname, directory: headers.get('x-opencode-directory'), body: requestBody });
+      return Response.json(body, { status });
+    };
+    await expect(changeConversationRevert('ses_1', { messageID: 'msg_1' }, '/project')).rejects.toThrow(message);
+    expect(calls).toEqual([{ path: '/api/session/ses_1/revert/conversation-only', directory: '%2Fproject', body: '{"messageID":"msg_1"}' }]);
+  } finally {
+    setRuntimeUrlResolver(previous);
+    globalThis.fetch = originalFetch;
   }
 });

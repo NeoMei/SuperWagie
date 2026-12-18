@@ -37,7 +37,9 @@ import type { ChildStoreManager } from "./child-store"
 import { computeSubtreeIds } from "./scoped-blocking-requests"
 import { withUserWorkTitle } from "@/lib/sessionWorkTitle"
 import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client"
+import { ConversationRevertRefused, changeConversationRevert, isConversationRevert } from "@/lib/opencode/conversation-revert"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
+import { spaceIdOfDirectory } from "@/lib/spaces/space-route"
 import { toJsonRecord } from "@/lib/opencode/json"
 import { ascendingId } from "@/lib/opencode/ids"
 import { mergeSessionDirectoryMetadata, resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -665,21 +667,84 @@ async function cascadeRevertToDescendants(rootId: string, cutoff: number, assert
   }
 }
 
+async function readRevertMode(sessionId: string, directory: string | null | undefined, expectedMessageID: string): Promise<boolean> {
+  const { revert } = await opencodeClient.getSession(sessionId, directory)
+  if (revert?.messageID !== expectedMessageID) throw new Error("The staged rewind changed")
+  return !isConversationRevert(revert)
+}
+
+async function assertConversationRevertSafe(
+  root: { sessionId: string; directory: string | null | undefined },
+  descendants: DescendantSession[],
+  cutoff: number,
+  assertCurrent: () => void,
+): Promise<void> {
+  const affected: Array<{ sessionId: string; directory: string | null | undefined }> = [root]
+  for (const { session, directory } of descendants) {
+    assertCurrent()
+    const found = await findMessagePageItem(
+      session.id,
+      ({ info }) => info.role === "user" && info.time.created >= cutoff,
+      { order: "asc", requireComplete: true },
+      directory,
+    )
+    assertCurrent()
+    if (found) affected.push({ sessionId: session.id, directory })
+  }
+  if (new Set(affected.map(({ directory }) => spaceIdOfDirectory(directory) ?? "host")).size !== 1) {
+    throw new ConversationRevertRefused("unsupported")
+  }
+  if (affected.length > 1) throw new ConversationRevertRefused("cascade")
+  if (affected.some(({ sessionId }) => isSessionBusyNow(sessionId))) {
+    throw new Error("Cannot rewind while a session is active")
+  }
+}
+
+async function clearWithoutFileRestore(
+  sessionId: string,
+  directory: string | null | undefined,
+  assertCurrent: () => void,
+): Promise<Session | undefined> {
+  const current = await opencodeClient.getSession(sessionId, directory)
+  assertCurrent()
+  if (!current.revert) return current
+  if (!isConversationRevert(current.revert)) return undefined
+  await changeConversationRevert(sessionId, { messageID: current.revert.messageID, clear: true }, directory)
+  assertCurrent()
+  const restored = await opencodeClient.getSession(sessionId, directory)
+  assertCurrent()
+  return restored
+}
+
 /** Cancels a staged revert: the hidden messages come back, in descendants too. */
 export async function clearStagedRevert(sessionId: string): Promise<void> {
+  const isCurrentRuntime = captureRuntimeInstance()
+  const assertCurrent = () => {
+    if (!isCurrentRuntime()) throw new Error("Runtime changed while restoring the revert.")
+  }
   const { directory } = dirStoreForSession(sessionId)
   const pending = waitForPendingRevert(sessionId, directory)
   if (pending) await pending
+  assertCurrent()
+  const restoredWithoutFiles = await clearWithoutFileRestore(sessionId, directory, assertCurrent)
+  if (restoredWithoutFiles) {
+    mirrorSessionIntoLiveStores(restoredWithoutFiles, directory)
+    return
+  }
   for (const descendant of getDescendantSessions(sessionId)) {
     if (!descendant.session.revert) continue
     try {
       await opencodeClient.clearRevert(descendant.session.id, descendant.directory)
+      assertCurrent()
       mirrorSessionIntoLiveStores(await opencodeClient.getSession(descendant.session.id, descendant.directory), descendant.directory)
     } catch (error) {
+      assertCurrent()
       console.error(`[session-actions] Failed to clear revert in descendant ${descendant.session.id}:`, error)
     }
   }
+  assertCurrent()
   await opencodeClient.clearRevert(sessionId, directory)
+  assertCurrent()
   mirrorSessionIntoLiveStores(await opencodeClient.getSession(sessionId, directory), directory)
   // Clearing restores the files the staged revert had rolled back.
   if (directory) {
@@ -3201,7 +3266,7 @@ export function waitForPendingRevert(sessionId: string, directory?: string | nul
 export async function revertToMessage(
   sessionId: string,
   messageId: string,
-  options?: { refreshHistory?: boolean },
+  options?: { refreshHistory?: boolean; files?: boolean; redoFrom?: string },
 ): Promise<void> {
   const owner = _childStores
   if (!owner) throw new Error("Child stores not initialized")
@@ -3223,7 +3288,7 @@ export async function revertToMessage(
     assertCurrent()
     if (options?.refreshHistory) await refetchSessionMessages(sessionId)
     assertCurrent()
-    await stageMessageRevert(sessionId, messageId, store, directory, assertCurrent)
+    await stageMessageRevert(sessionId, messageId, store, directory, assertCurrent, options?.files, options?.redoFrom)
   }
   const operation = stage()
   pending.set(key, operation)
@@ -3240,7 +3305,11 @@ async function stageMessageRevert(
   store: DirectoryStoreApi,
   directory: string | undefined,
   assertCurrent: () => void,
+  requestedFiles?: boolean,
+  redoFrom?: string,
 ): Promise<void> {
+  const files = redoFrom ? await readRevertMode(sessionId, directory, redoFrom) : requestedFiles
+  assertCurrent()
   const state = store.getState()
 
   const localTarget = state.message[sessionId]?.find((message) => message.id === messageId)
@@ -3249,9 +3318,9 @@ async function stageMessageRevert(
   assertCurrent()
   if (!targetMessage) throw new Error(`Cannot revert session: message ${messageId} was not found`)
 
-  // Abort if busy before mutating session state
+  // Abort if busy before mutating session state (conversation-only refuses instead).
   const status = state.session_status[sessionId]
-  if (status && status.type !== "idle") {
+  if (files !== false && status && status.type !== "idle") {
     try {
       await opencodeClient.abortSession(sessionId, directory)
     } catch {
@@ -3283,15 +3352,30 @@ async function stageMessageRevert(
   }
   const revertMessageID = transcriptCutForMessage(messages, messageId)
 
+  let conversationRevertedSession: Session | undefined
+  if (files === false) {
+    await assertConversationRevertSafe(
+      { sessionId, directory },
+      getDescendantSessions(sessionId),
+      descendantRevertCutoff(store.getState(), targetMessage),
+      assertCurrent,
+    )
+    await changeConversationRevert(sessionId, { messageID: revertMessageID, expectedMessageID: redoFrom }, directory)
+    assertCurrent()
+    conversationRevertedSession = await opencodeClient.getSession(sessionId, directory)
+    assertCurrent()
+  }
+
   // Optimistically set only the revert marker. Keep messages and parts in the
   // local store; visible-message selectors derive the displayed timeline from
   // session.revert. This matches the server model and preserves reverted
   // messages for the restore dock without maintaining a separate shadow copy.
-  const prevRevert = state.session.find((candidate) => candidate.id === sessionId)?.revert
-  const sessions = [...state.session]
+  const latestState = store.getState()
+  const prevRevert = latestState.session.find((candidate) => candidate.id === sessionId)?.revert
+  const sessions = [...latestState.session]
   const sessionIdx = sessions.findIndex((s) => s.id === sessionId)
 
-  if (sessionIdx >= 0) {
+  if (!conversationRevertedSession && sessionIdx >= 0) {
     sessions[sessionIdx] = { ...sessions[sessionIdx], revert: { messageID: revertMessageID } }
     store.setState({ session: sessions })
   }
@@ -3326,16 +3410,21 @@ async function stageMessageRevert(
 
   // Call SDK and merge authoritative result into store
   try {
-    // Descendants go first because OpenCode also restores file snapshots during
-    // revert. All sessions share a directory, so the parent's snapshot must win.
-    await cascadeRevertToDescendants(sessionId, descendantRevertCutoff(state, targetMessage), assertCurrent)
-    assertCurrent()
-    // Stage only: the messages disappear behind the revert marker while the
-    // dock offers Commit (finalize) or Clear (bring them back).
-    await opencodeClient.stageRevert(sessionId, revertMessageID, { directory })
-    assertCurrent()
-    const revertedSession = await opencodeClient.getSession(sessionId, directory)
-    assertCurrent()
+    let revertedSession: Session
+    if (conversationRevertedSession) {
+      revertedSession = conversationRevertedSession
+    } else {
+      // Descendants go first because OpenCode also restores file snapshots during
+      // revert. All sessions share a directory, so the parent's snapshot must win.
+      await cascadeRevertToDescendants(sessionId, descendantRevertCutoff(state, targetMessage), assertCurrent)
+      assertCurrent()
+      // Stage only: the messages disappear behind the revert marker while the
+      // dock offers Commit (finalize) or Clear (bring them back).
+      await opencodeClient.stageRevert(sessionId, revertMessageID, { directory })
+      assertCurrent()
+      revertedSession = await opencodeClient.getSession(sessionId, directory)
+      assertCurrent()
+    }
     const current = store.getState()
     const updated = [...current.session]
     const idx = updated.findIndex((s) => s.id === sessionId)
@@ -3343,7 +3432,7 @@ async function stageMessageRevert(
       updated[idx] = revertedSession
       store.setState({ session: updated })
     }
-    if (directory) {
+    if (files !== false && directory) {
       sessionEvents.requestGitRefresh({ directory })
       fileTreeChanges.unknownChange(directory)
     }

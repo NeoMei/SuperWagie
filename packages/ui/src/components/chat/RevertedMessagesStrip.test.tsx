@@ -108,8 +108,10 @@ describe('RevertedMessagesStrip', () => {
   });
 
   test('Restore clears the staged revert', async () => {
-    const clear = spyOn(opencodeClient, 'clearRevert').mockResolvedValue(undefined);
-    const getSession = spyOn(opencodeClient, 'getSession').mockResolvedValue(session);
+    let reverted = true;
+    const clear = spyOn(opencodeClient, 'clearRevert').mockImplementation(async () => { reverted = false; });
+    const getSession = spyOn(opencodeClient, 'getSession')
+      .mockImplementation(async () => (reverted ? { ...session, revert: { messageID: 'u1' } } : session));
     try {
       await stage(['Try the other approach']);
       await act(async () => button('Restore')?.click());
