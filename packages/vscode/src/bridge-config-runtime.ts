@@ -29,7 +29,6 @@ import {
   getSkillSources,
   createSkill,
   updateSkill,
-  deleteSkill,
   renameSkill,
   isManagedSkillPath,
   readSkillSupportingFile,
@@ -72,7 +71,8 @@ import {
 import { buildAppliedResponse } from './config-mutation-response';
 import { magicPromptRequestSchema, type MagicPromptHttpResponse, type MagicPromptRequest } from './magic-prompts';
 import type { BridgeContext, BridgeResponse } from './bridge';
-import { appendInstalledSources, removeInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
+import { appendInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
+import { deleteBridgeSkill } from './bridge-skill-deletion';
 
 type BridgeMessageInput = {
   id: string;
@@ -713,19 +713,7 @@ export async function handleConfigBridgeMessage(
       }
 
       if (normalizedMethod === 'DELETE') {
-        deleteSkill(skillName, workingDirectory);
-        try {
-          removeInstalledSources(skillName);
-        } catch (error) {
-          // Provenance only refines the Installed badge; the skill is gone either way.
-          console.error('Failed to forget skill install provenance:', error);
-        }
-        return {
-          id,
-          type,
-          success: true,
-          data: buildAppliedResponse(`Skill ${skillName} deleted successfully.`),
-        };
+        return { id, type, ...deleteBridgeSkill(payload, workingDirectory) };
       }
 
       return { id, type, success: false, error: `Unsupported method: ${normalizedMethod}` };

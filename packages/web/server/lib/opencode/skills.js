@@ -23,6 +23,11 @@ import {
   isPlainObject,
   pathExists,
 } from './shared.js';
+import {
+  assertValidSkillFolderName,
+  defaultSkillDeletionDirectory,
+  selectedSkillDirectory,
+} from './skill-deletion.js';
 
 const BUILT_IN_SKILL_LOCATION = '<built-in>';
 
@@ -662,6 +667,8 @@ async function updateSkillNow(skillName, updates, workingDirectory, targetPath =
 
 /** The directory a skill of this name has in one scope and source, or null when that location needs a project. */
 function getSkillDirAt(location, skillName, workingDirectory) {
+  const selected = selectedSkillDirectory(location, skillName, workingDirectory, OPENCODE_CONFIG_DIR);
+  if (selected) return selected;
   if (location.scope === SKILL_SCOPE.USER) {
     if (location.source === 'agents') return getUserAgentsSkillDir(skillName);
     if (location.source === 'claude') return getUserClaudeSkillDir(skillName);
@@ -675,65 +682,43 @@ function getSkillDirAt(location, skillName, workingDirectory) {
 
 /**
  * Deletes a skill by name. Without `location` every copy goes, in the project
- * and the user's directories; with `location` ({ scope, source }) only the
- * copy there, so a caller that installed a skill to one place cannot remove
- * a same-named skill the user keeps elsewhere.
+ * and the user's directories; with `location` ({ scope, source, installationId? })
+ * only the validated copy there goes, so a caller cannot traverse outside skill
+ * roots or remove a same-named skill the user keeps elsewhere.
  */
 function deleteSkill(skillName, workingDirectory, location) {
+  assertValidSkillFolderName(skillName);
   if (location) {
-    const dir = getSkillDirAt(location, skillName, workingDirectory);
-    if (!dir || !fs.existsSync(dir)) {
-      throw new Error(`Skill "${skillName}" not found`);
-    }
+    const dir = selectedSkillDirectory(location, skillName, workingDirectory, OPENCODE_CONFIG_DIR)
+      ?? defaultSkillDeletionDirectory(skillName, workingDirectory, location, OPENCODE_CONFIG_DIR);
     fs.rmSync(dir, { recursive: true, force: true });
     console.log(`Deleted skill directory: ${dir}`);
     return;
   }
 
   let deleted = false;
-
-  if (workingDirectory) {
-    const projectDir = getProjectSkillDir(workingDirectory, skillName);
-    if (fs.existsSync(projectDir)) {
-      fs.rmSync(projectDir, { recursive: true, force: true });
-      console.log(`Deleted project-level skill directory: ${projectDir}`);
+  const targets = [
+    ...(workingDirectory
+      ? [
+          { scope: 'project', source: 'opencode' },
+          { scope: 'project', source: 'claude' },
+          { scope: 'project', source: 'agents' },
+        ]
+      : []),
+    { scope: 'user', source: 'opencode' },
+    { scope: 'user', source: 'agents' },
+    { scope: 'user', source: 'claude' },
+  ];
+  for (const target of targets) {
+    try {
+      const dir = defaultSkillDeletionDirectory(skillName, workingDirectory, target, OPENCODE_CONFIG_DIR);
+      fs.rmSync(dir, { recursive: true, force: true });
+      console.log(`Deleted ${target.scope}-level ${target.source} skill directory: ${dir}`);
       deleted = true;
+    } catch (error) {
+      if (error?.message === `Skill "${skillName}" not found`) continue;
+      throw error;
     }
-    
-    const claudeDir = getClaudeSkillDir(workingDirectory, skillName);
-    if (fs.existsSync(claudeDir)) {
-      fs.rmSync(claudeDir, { recursive: true, force: true });
-      console.log(`Deleted claude-compat skill directory: ${claudeDir}`);
-      deleted = true;
-    }
-
-    const projectAgentsDir = getProjectAgentsSkillDir(workingDirectory, skillName);
-    if (fs.existsSync(projectAgentsDir)) {
-      fs.rmSync(projectAgentsDir, { recursive: true, force: true });
-      console.log(`Deleted project-level agents skill directory: ${projectAgentsDir}`);
-      deleted = true;
-    }
-  }
-
-  const userDir = getUserSkillDir(skillName);
-  if (fs.existsSync(userDir)) {
-    fs.rmSync(userDir, { recursive: true, force: true });
-    console.log(`Deleted user-level skill directory: ${userDir}`);
-    deleted = true;
-  }
-
-  const userAgentsDir = getUserAgentsSkillDir(skillName);
-  if (fs.existsSync(userAgentsDir)) {
-    fs.rmSync(userAgentsDir, { recursive: true, force: true });
-    console.log(`Deleted user-level agents skill directory: ${userAgentsDir}`);
-    deleted = true;
-  }
-
-  const userClaudeDir = getUserClaudeSkillDir(skillName);
-  if (fs.existsSync(userClaudeDir)) {
-    fs.rmSync(userClaudeDir, { recursive: true, force: true });
-    console.log(`Deleted user-level claude skill directory: ${userClaudeDir}`);
-    deleted = true;
   }
 
   if (!deleted) {
