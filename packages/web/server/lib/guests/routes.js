@@ -17,11 +17,13 @@ import {
   isGuestRequestPath,
   requestedGuestCapabilities,
   resolveIntegrationAuth,
+  resolveOpenCodePluginEntry,
 } from '@openchamber/sdk';
 
 import {
   findInstalledGuest,
   hasGuestFrame,
+  invalidateGuestCatalog,
   isGuestPanelId,
   listInstalledGuests,
   resolveGuestServedFile,
@@ -34,6 +36,9 @@ import { createGuestFrameGrants } from './frame-grants.js';
 import { injectGuestAssetTokens, parseGuestUrlToken } from './html-tokens.js';
 import { injectGuestDocumentStyles } from './html-styles.js';
 import { installGuest, installGuestFromZipBuffer, parseInstallRequest, uninstallGuest } from './install.js';
+import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
+import { guestPluginOptionsPersistPath } from './opencode-plugin-options.js';
+import { registerGuestOpenCodePluginRoutes } from './opencode-plugin-routes.js';
 import { guestUploadMaxBytes, readGuestUploadBody } from './upload.js';
 import { checkAllGuestUpdates, updateGuest, withGuestUpdate } from './updates.js';
 import { extensionsPersistPath, readExtensionStore, setCapabilityGrants } from './persist.js';
@@ -234,6 +239,8 @@ export const registerGuestRoutes = (app, {
   // After a package may have gained a role: approval, enable, install or
   // replace, update. The listener reads the catalog itself.
   onGuestActivated = async () => undefined,
+  onGuestsChanged = () => undefined,
+  onPluginOptionsChanged = () => undefined,
   surfaceViewerHeaders = () => null,
   scheduledTaskService = null,
   creationProjectService = null,
@@ -243,9 +250,16 @@ export const registerGuestRoutes = (app, {
   computerUseRuntime = null,
   // The tracker registry: a host-auth guest borrows its tracker's sign-in.
   trackers = null,
+  opencodePlugins = {
+    delivery: () => 'file',
+    readGlobalEntries: () => ({ path: '', targets: [] }),
+    addGlobalEntry: () => { throw new Error('No global OpenCode config here.'); },
+  },
+  pluginSecretVault,
 }) => {
   const persistPath = extensionsPersistPath(openchamberDataDir);
   const authPath = guestAuthPersistPath(openchamberDataDir);
+  const pluginOptionsPath = guestPluginOptionsPersistPath(openchamberDataDir);
   const frameGrants = createGuestFrameGrants();
   const versionOptions = { openchamberVersion };
   const installOptions = () => ({ openchamberVersion, gitBinary: resolveGitBinaryForSpawn() });
@@ -273,16 +287,56 @@ export const registerGuestRoutes = (app, {
     return findInstalledGuest(id, persistPath);
   };
 
+  const announce = () => {
+    try {
+      onGuestsChanged();
+    } catch (error) {
+      console.warn('Failed to announce an extension catalog change:', error?.message ?? error);
+    }
+  };
+
+  const describeOpenCodePlugins = async (guests) => {
+    const delivery = opencodePlugins.delivery();
+    const withPlugin = guests.filter((guest) => Boolean(guest.opencodePlugin));
+    if (withPlugin.length === 0) return { delivery, globalConfigPath: null, inGlobalConfig: [] };
+    let globalEntries;
+    try {
+      globalEntries = opencodePlugins.readGlobalEntries();
+    } catch (error) {
+      console.warn('Failed to read the global OpenCode config:', error?.message ?? error);
+      return { delivery, globalConfigPath: null, inGlobalConfig: [] };
+    }
+    const { path: globalConfigPath, targets } = globalEntries;
+    const inGlobalConfig = [];
+    for (const guest of withPlugin) {
+      const entry = resolveOpenCodePluginEntry(guest.opencodePlugin);
+      const directory = entry ? await resolveOpenCodePluginFolder(fs, guest.packageRoot, entry) : null;
+      if (directory && targets.includes(directory)) inGlobalConfig.push(guest.id);
+    }
+    return { delivery, globalConfigPath, inGlobalConfig };
+  };
+
   app.get('/api/guests', async (_req, res) => {
     try {
       const guests = await listInstalledGuests({ persistPath });
+      const opencodePluginsSummary = await describeOpenCodePlugins(guests);
       res.json({
         guests: guests.map((guest) => toPublicGuest(withGuestUpdate(guest, persistPath))),
+        opencodePlugins: opencodePluginsSummary,
       });
     } catch (error) {
       console.error('Failed to list guests:', error);
       res.status(500).json({ error: 'Failed to list guests' });
     }
+  });
+
+  registerGuestOpenCodePluginRoutes(app, {
+    pluginOptionsPath,
+    pluginSecretVault,
+    loadGuest,
+    announce,
+    onPluginOptionsChanged,
+    opencodePlugins,
   });
 
   app.post('/api/guests', json16, async (req, res) => {
@@ -378,7 +432,7 @@ export const registerGuestRoutes = (app, {
         return res.status(404).json({ error: 'not-found' });
       }
       const removed = await loadGuest(id);
-      const result = await uninstallGuest(id, persistPath);
+      const result = await uninstallGuest(id, persistPath, { pluginSecretVault });
       if (!result.ok) {
         const status = result.code === 'bundled' ? 400 : 404;
         return res.status(status).json({ error: result.code });
@@ -913,6 +967,7 @@ export const registerGuestRoutes = (app, {
 
   app.put('/api/guests/:id/capabilities', json16, async (req, res) => {
     try {
+      invalidateGuestCatalog(persistPath);
       const guest = await loadGuest(req.params.id);
       if (!guest) {
         return res.status(404).json({ error: 'not-found' });

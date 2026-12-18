@@ -181,7 +181,9 @@ import { createGracefulShutdownRuntime } from './lib/opencode/shutdown-runtime.j
 import { beginGuestServiceHost, beginGuestServiceShutdown, stopAllGuestServices } from './lib/guests/service.js';
 import { registerServiceHostApi } from './lib/guests/service-host-api.js';
 import { guestServiceRegistryDir } from './lib/guests/service-registry.js';
-import { findInstalledGuest } from './lib/guests/catalog.js';
+import { findInstalledGuest, listInstalledGuests } from './lib/guests/catalog.js';
+import { openCodePluginDelivery } from './lib/guests/opencode-plugin.js';
+import { createGuestPluginEntriesReader, guestPluginOptionsPersistPath } from './lib/guests/opencode-plugin-options.js';
 import { extensionsPersistPath } from './lib/guests/persist.js';
 import { createGuestSurfaceRuntime } from './lib/guests/surface.js';
 import { BROWSER_PROVIDER_IDLE_MS } from '@openchamber/sdk';
@@ -2438,6 +2440,7 @@ const bootstrapOpenCodeAtStartup = async (...args) => {
     });
   }
   await openCodeLifecycleRuntime.bootstrapOpenCodeAtStartup(...args);
+  broadcastOpenChamberUiEvent({ type: 'openchamber:guests-changed', properties: {} });
   scheduleOpenCodeApiDetection();
   if (openCodeLifecycleState.openCodeProcess && !openCodeLifecycleState.isExternalOpenCode) {
     startHealthMonitoring();
@@ -2533,8 +2536,29 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
 const gracefulShutdown = (...args) => gracefulShutdownRuntime.gracefulShutdown(...args);
 
 async function main(options = {}) {
+  const getOpenCodePluginDelivery = () => openCodePluginDelivery({
+    external: isExternalOpenCode || ENV_SKIP_OPENCODE_START,
+    origin: ENV_CONFIGURED_OPENCODE_HOST?.origin || openCodeBaseUrl || null,
+    ownsConfigFile: managedConfigRuntime?.ownsConfigFile() ?? true,
+  });
+  const getOpenCodePluginSecretSupport = () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START && resolvedOpencodeBinarySource === 'bundled';
+  const refreshManagedPluginConfig = async () => (
+    managedConfigRuntime && getOpenCodePluginDelivery() === 'file'
+      ? managedConfigRuntime.refreshManagedConfigFile({ pluginOptions: true })
+      : { updated: false }
+  );
+  const listExtensionPlugins = createGuestPluginEntriesReader({
+    listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(OPENCHAMBER_DATA_DIR) }),
+    optionsPath: guestPluginOptionsPersistPath(OPENCHAMBER_DATA_DIR),
+    fsPromises,
+  });
   beginGuestServiceHost({ registryDir: guestServiceRegistryDir(OPENCHAMBER_DATA_DIR), readSettings: readSettingsFromDiskMigrated });
-  registerServiceHostApi({ dataDir: OPENCHAMBER_DATA_DIR, broadcast: broadcastOpenChamberUiEvent });
+  registerServiceHostApi({
+    dataDir: OPENCHAMBER_DATA_DIR,
+    broadcast: broadcastOpenChamberUiEvent,
+    refreshManagedConfig: refreshManagedPluginConfig,
+    supportsSecrets: getOpenCodePluginSecretSupport,
+  });
   // Again at start: the desktop shell merges the login shell's environment,
   // where proxy variables often live, after this module first loaded.
   applyOutboundProxyFromEnv();
@@ -2694,6 +2718,7 @@ async function main(options = {}) {
     fsPromises,
     path,
     instanceDir,
+    dataDir: OPENCHAMBER_DATA_DIR,
     env: process.env,
     agentToolRuntime,
     limitFailoverRuntime,
@@ -2701,6 +2726,9 @@ async function main(options = {}) {
     readSettings: () => readSettingsFromDiskMigrated(),
     isAgentMemoryAvailable: isAgentMemoryFeatureAvailable,
     isWorkflowAvailable: isWorkflowFeatureAvailable,
+    listExtensionPlugins,
+    getOpenCodePluginDelivery,
+    getOpenCodePluginSecretSupport,
   });
   await ensureChatsDir({ fsPromises, chatsDir: OPENCHAMBER_CHATS_DIR, warn: (message) => console.warn(`[data-dir] ${message}`) });
   // A fresh install answers in Chinese, including reasoning and reports. An
@@ -3414,6 +3442,13 @@ async function main(options = {}) {
       guestSurfaceRuntime?.endForGuest(event.guestId);
       return browserControlRouter.handleGuestDeactivated(event);
     },
+    getOpenCodePluginDelivery,
+    getOpenCodePluginSecretSupport: () => (
+      !isExternalOpenCode && !ENV_SKIP_OPENCODE_START && !resolvedOpencodeBinarySource && !lastOpenCodeError
+        ? null
+        : getOpenCodePluginSecretSupport()
+    ),
+    refreshManagedConfig: refreshManagedPluginConfig,
     surfaceViewerHeaders: (guestId, viewerId) => guestSurfaceRuntime?.viewerHeaders(guestId, viewerId) ?? null,
     builtInExtensionsDir: options.builtInExtensionsDir,
     openchamberUserConfigRoot: OPENCHAMBER_USER_CONFIG_ROOT,

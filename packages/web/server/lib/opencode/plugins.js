@@ -422,9 +422,43 @@ function deletePluginDirFile(id, workingDirectory) {
   fs.unlinkSync(target.absolutePath);
 }
 
+function globalPluginListFile(layers) {
+  const overridePath = layers.paths.userOverridePath;
+  const intoOverride = overridePath !== null
+    && !getLayerError(layers, layers.paths.userPath)
+    && readPluginList(layers.userConfig).length === 0
+    && readPluginList(layers.userOverrideConfig).length > 0;
+  return intoOverride
+    ? { path: overridePath, config: layers.userOverrideConfig }
+    : { path: layers.paths.userPath, config: layers.userConfig };
+}
+
+function readGlobalPluginEntries(layers = readConfigLayers(null)) {
+  const sources = [{ config: layers.userConfig, filePath: layers.paths.userPath }];
+  if (layers.paths.userOverridePath) sources.push({ config: layers.userOverrideConfig, filePath: layers.paths.userOverridePath });
+  const targets = sources.flatMap((source) => readPluginList(source.config)
+    .map((item) => resolveLocalPluginPath(item.entry.package, source.filePath))
+    .filter((target) => target !== undefined));
+  return { path: globalPluginListFile(layers).path, targets };
+}
+
+function addGlobalPluginEntry(directory) {
+  const spec = requireLoadablePluginSpec(validatePluginSpec(directory));
+  const layers = readConfigLayers(null);
+  const { path: targetPath, config: targetConfig } = globalPluginListFile(layers);
+  const failed = getLayerError(layers, targetPath);
+  if (failed) throw codedError(failed.message, 'CONFIG_INVALID');
+  if (readGlobalPluginEntries(layers).targets.includes(canonicalPluginPath(spec))) return { path: targetPath, added: false };
+  pluginArrayForWrite(targetConfig).push(serializePluginEntry({ spec }));
+  writeConfig(targetConfig, targetPath);
+  return { path: targetPath, added: true };
+}
+
 export {
   listPluginEntries,
   getPluginEntry,
+  readGlobalPluginEntries,
+  addGlobalPluginEntry,
   createPluginEntry,
   updatePluginEntry,
   deletePluginEntry,

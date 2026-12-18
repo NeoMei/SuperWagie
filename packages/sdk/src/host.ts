@@ -1,6 +1,7 @@
 import type { GuestResultCardsRequest } from './result-cards.ts';
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
+import { guestOpenCodePluginOptionsCalls, type GuestOpenCodePluginOptionsClient } from './opencode-plugin-client.ts';
 import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import { isGuestStatusControls } from './status-controls.ts';
@@ -319,7 +320,7 @@ export type HostClient = {
   /** This file cannot be opened here; the host shows its source instead. */
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestLocaleClient;
+} & Partial<GuestOpenCodePluginOptionsClient> & GuestLocaleClient;
 
 // Structural, not `instanceof KeyboardEvent`: the frame's own realm owns that
 // constructor, and non-browser runtimes have none.
@@ -537,6 +538,11 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       return;
     }
 
+    if (message.type === 'opencode-plugin-options') {
+      opencodePluginOptions.push(message);
+      return;
+    }
+
     if (message.type === 'item') {
       if (lastReady) {
         lastReady = { ...lastReady, item: message.payload.item };
@@ -738,6 +744,13 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   const requireIdentity = (value: string, maximum = 1024): void => {
     if (!value.trim() || value.length > maximum) throw new HostRequestError('HOST_REJECTED', `Identity must contain 1 to ${maximum} characters.`);
   };
+  const opencodePluginOptions = guestOpenCodePluginOptionsCalls({
+    send,
+    emit,
+    nextId: () => nextId(ids),
+    refuse: (code, message) => Promise.reject(new HostRequestError(code, message)),
+    hostSupportsOptions: () => lastReady?.features?.opencodePluginOptions === true,
+  });
   const readWorkspace = async (query: GuestWorkspaceQuery): Promise<GuestWorkspaceSnapshot> => {
     if (query.kind !== 'projects') requireIdentity(query.projectId);
     const result = await send({ ...envelope, type: 'workspace-read', id: nextId(ids), payload: query });
@@ -917,6 +930,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       },
     },
     ...guestReadyCalls(readyListeners, () => lastReady),
+    ...opencodePluginOptions.calls,
     onDirectory: (listener) => {
       directoryListeners.add(listener);
       if (lastReady) listener(lastReady.directory);
@@ -1435,6 +1449,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         post({ ...envelope, type: 'session-activities-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       }
       activityListeners.clear();
+      opencodePluginOptions.dispose();
       disposed = true;
       resolveHandler = null;
       actionHandler = null;

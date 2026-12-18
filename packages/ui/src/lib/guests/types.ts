@@ -6,6 +6,7 @@ import type {
   GuestCommandContribution,
   GuestSurfaceDock,
   GuestToolContribution,
+  OpenCodePluginOptionField,
   PublicService,
   PublicGuestCapabilities,
   PublicIntegration,
@@ -64,6 +65,8 @@ export type InstalledGuest = {
   tools?: GuestToolContribution[];
   /** Declared `contributes.fileEditors`; the Files view opens matching files in them only for an active guest. */
   fileEditors?: FileEditorContribution[];
+  opencodePlugin?: true;
+  opencodePluginOptions?: OpenCodePluginOptionField[];
   /** What the package asks for and what the user approved at install. */
   capabilities: PublicGuestCapabilities;
   /** Capabilities enterprise mode refuses this package: it is not from a repository the administrator allowed. */
@@ -81,7 +84,15 @@ export type InstalledGuest = {
 /** A catalog row this build could not read; `id` and `name` are null when they were unreadable too. */
 export type UnreadableGuest = { id: string | null; name: string | null; builtIn: boolean };
 
-export type GuestCatalog = { guests: InstalledGuest[]; unreadable: UnreadableGuest[] };
+export type OpenCodePluginDeliveryState = 'file' | 'restart' | 'none' | 'remote';
+
+export type OpenCodePlugins = {
+  delivery: OpenCodePluginDeliveryState;
+  globalConfigPath: string | null;
+  inGlobalConfig: string[];
+};
+
+export type GuestCatalog = { guests: InstalledGuest[]; unreadable: UnreadableGuest[]; opencodePlugins: OpenCodePlugins | null };
 
 export type GuestGitOrigin = { url: string; ref?: string };
 

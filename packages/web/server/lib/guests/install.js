@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { removeGuestStorage } from './storage.js';
+import { forgetGuestPluginOptions, guestPluginOptionsPersistPathFromExtensions } from './opencode-plugin-options.js';
 import https from 'node:https';
 import path from 'node:path';
 import { z } from 'zod';
@@ -375,7 +376,7 @@ export const installGuest = async (request, persistPath, { openchamberVersion, g
   return installGuestFromPath(request.path, persistPath, { openchamberVersion, replace });
 };
 
-export const uninstallGuest = async (id, persistPath, { preserveStorageId = false } = {}) => {
+export const uninstallGuest = async (id, persistPath, { preserveStorageId = false, pluginSecretVault } = {}) => {
   const existing = await listInstalledGuests({ persistPath });
   const guest = existing.find((entry) => entry.id === id);
   if (!guest) {
@@ -418,6 +419,9 @@ export const uninstallGuest = async (id, persistPath, { preserveStorageId = fals
   });
   await stopGuestService(id);
   await removeGuestStorage(persistPath, id);
+  if (!preserveStorageId) {
+    await forgetGuestPluginOptions(id, guestPluginOptionsPersistPathFromExtensions(persistPath), pluginSecretVault);
+  }
   if (removedRoot && isCopiedGuestRoot(removedRoot, persistPath)) {
     await fs.rm(removedRoot, { recursive: true, force: true });
   }

@@ -1,4 +1,9 @@
 import { guestResultCardsSchema } from './result-card-schemas.ts';
+import {
+  openCodePluginOptionsResultSchema,
+  openCodePluginOptionsSetPayloadSchema,
+  openCodePluginOptionsSnapshotSchema,
+} from './opencode-plugin-schemas.ts';
 import { z } from 'zod';
 import { guestSessionWorktreeSchema, guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceQuerySchema, guestWorkspaceSnapshotSchema } from './workspace-schemas.ts';
 import { guestStatusControlEventSchema, guestStatusControlsSchema } from './status-control-schemas.ts';
@@ -211,6 +216,7 @@ const listModelsResultPayloadSchema = z.object({
 });
 
 const hostResultPayloadSchema = z.union([
+  openCodePluginOptionsResultSchema,
   guestStorageResultSchema,
   guestWorkspaceSnapshotSchema,
   shellOutputResultPayloadSchema,
@@ -303,6 +309,7 @@ const readyPayloadSchema = z.object({
     taskDetail: z.literal(true).optional(),
     serviceBytes: z.literal(true).optional(),
     sessionActivities: z.literal(true).optional(),
+    opencodePluginOptions: z.literal(true).optional(),
   }).optional(),
 });
 
@@ -436,6 +443,11 @@ export const hostMessageSchema = z.union([
     payload: z.object({
       settings: guestSettingsSchema,
     }),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('opencode-plugin-options'),
+    payload: openCodePluginOptionsSnapshotSchema,
   }),
   z.object({
     ...envelope,
@@ -843,6 +855,8 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...envelope, type: z.literal('file-save') }),
   z.object({ ...envelope, type: z.literal('file-unsupported') }),
   z.object({ ...envelope, type: z.literal('generate-late-listen') }),
+  z.object({ ...envelope, type: z.literal('opencode-plugin-options-get'), id: z.string().min(1) }),
+  z.object({ ...envelope, type: z.literal('opencode-plugin-options-set'), id: z.string().min(1), payload: openCodePluginOptionsSetPayloadSchema }),
 ]);
 
 type ParsedHostMessage = z.infer<typeof hostMessageSchema>;

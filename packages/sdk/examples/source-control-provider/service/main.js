@@ -81,10 +81,36 @@ var GUEST_STATUS_CONTROL_ID = /^[a-z][a-z0-9-]{0,39}$/;
 var GUEST_STATUS_CONTROL_LABEL_MAX = 60;
 var GUEST_STATUS_CONTROL_OPTIONS_MAX = 16;
 var GUEST_STATUS_CONTROL_VALUE_MAX = 80;
+// packages/sdk/src/manifest.ts
+var isSafeAssetPath = (value) => {
+  if (value.includes("\x00") || value.includes("\\") || value.startsWith("/") || value.includes("://")) {
+    return false;
+  }
+  const segments = value.split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+    return false;
+  }
+  return /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(value);
+};
 // packages/sdk/src/file-editor.ts
 var GUEST_FILE_EDITOR_CONTENT_MAX = 20000000;
 var GUEST_FILE_EDITOR_VERSION_MAX = 256;
 var patternExpressions = new Map;
+// packages/sdk/src/opencode-plugin.ts
+var GUEST_OPENCODE_PLUGIN_OPTIONS_MAX = 32;
+var GUEST_OPENCODE_PLUGIN_OPTION_ID = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+var GUEST_OPENCODE_PLUGIN_OPTION_LABEL_MAX = 64;
+var GUEST_OPENCODE_PLUGIN_OPTION_DESCRIPTION_MAX = 240;
+var GUEST_OPENCODE_PLUGIN_OPTION_PLACEHOLDER_MAX = 128;
+var GUEST_OPENCODE_PLUGIN_OPTION_CHOICES_MAX = 32;
+var GUEST_OPENCODE_PLUGIN_OPTION_CHOICE_VALUE_MAX = 128;
+var GUEST_OPENCODE_PLUGIN_OPTION_TYPES = ["string", "number", "boolean", "select"];
+var GUEST_OPENCODE_PLUGIN_OPTIONS_BYTES_MAX = 65536;
+var GUEST_OPENCODE_PLUGIN_OPTION_SUBSTITUTION = /\{(?:file|env):/;
+var RESERVED_OPTION_KEYS = new Set(["prototype", "constructor"]);
+var isStringPrimitive = (value) => value !== null && value !== undefined && Object(value) !== value && String(value) === value;
+var isSafePluginOptionKey = (key) => isStringPrimitive(key) && GUEST_OPENCODE_PLUGIN_OPTION_ID.test(key) && !RESERVED_OPTION_KEYS.has(key);
+
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -6187,6 +6213,123 @@ var guestResultCardsSchema = object({
   }).strict()).max(GUEST_RESULT_CARDS_MAX)
 }).strict();
 
+// packages/sdk/src/opencode-plugin-schemas.ts
+var isStringDefault = (value) => String(value) === value;
+var isNumberDefault = (value) => Number.isFinite(value);
+var isBooleanDefault = (value) => value === true || value === false;
+var SUBSTITUTION_MESSAGE = "cannot contain {file:…} or {env:…}, which OpenCode replaces when it loads the config.";
+var isLiteralOptionText = (value) => !GUEST_OPENCODE_PLUGIN_OPTION_SUBSTITUTION.test(value);
+var optionChoiceSchema = object({
+  value: string2().trim().min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_CHOICE_VALUE_MAX).refine(isLiteralOptionText, { message: `choice value ${SUBSTITUTION_MESSAGE}` }),
+  label: string2().trim().min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_LABEL_MAX)
+}).strict();
+var openCodePluginOptionFieldSchema = object({
+  id: string2().trim().regex(GUEST_OPENCODE_PLUGIN_OPTION_ID).refine(isSafePluginOptionKey, {
+    message: "option id is reserved."
+  }),
+  label: string2().trim().min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_LABEL_MAX),
+  type: _enum(GUEST_OPENCODE_PLUGIN_OPTION_TYPES),
+  description: string2().trim().min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_DESCRIPTION_MAX).optional(),
+  placeholder: string2().trim().min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_PLACEHOLDER_MAX).optional(),
+  default: union([string2().max(4096), number2().finite(), boolean2()]).optional(),
+  secret: literal(true).optional(),
+  min: number2().finite().optional(),
+  max: number2().finite().optional(),
+  step: number2().finite().positive().optional(),
+  choices: array(optionChoiceSchema).min(1).max(GUEST_OPENCODE_PLUGIN_OPTION_CHOICES_MAX).optional()
+}).strict().superRefine((field, ctx) => {
+  if (field.secret === true) {
+    if (field.type !== "string") {
+      ctx.addIssue({ code: "custom", path: ["secret"], message: "secret is only allowed on string options." });
+    }
+    if (field.default !== undefined) {
+      ctx.addIssue({ code: "custom", path: ["default"], message: "secret options cannot declare a default value." });
+    }
+  }
+  if (field.placeholder !== undefined && field.type !== "string" && field.type !== "number") {
+    ctx.addIssue({ code: "custom", path: ["placeholder"], message: "placeholder is only allowed on string and number options." });
+  }
+  if (field.type !== "number") {
+    if (field.min !== undefined)
+      ctx.addIssue({ code: "custom", path: ["min"], message: "min is only allowed on number options." });
+    if (field.max !== undefined)
+      ctx.addIssue({ code: "custom", path: ["max"], message: "max is only allowed on number options." });
+    if (field.step !== undefined)
+      ctx.addIssue({ code: "custom", path: ["step"], message: "step is only allowed on number options." });
+  } else if (field.min !== undefined && field.max !== undefined && field.min > field.max) {
+    ctx.addIssue({ code: "custom", path: ["min"], message: "min cannot be greater than max." });
+  }
+  if (field.type === "select") {
+    if (!field.choices || field.choices.length === 0) {
+      ctx.addIssue({ code: "custom", path: ["choices"], message: "select options need at least one choice." });
+    } else if (new Set(field.choices.map((choice) => choice.value)).size !== field.choices.length) {
+      ctx.addIssue({ code: "custom", path: ["choices"], message: "select choice values must be unique." });
+    }
+  } else if (field.choices !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["choices"], message: "choices is only allowed on select options." });
+  }
+  if (field.default !== undefined) {
+    if (field.type === "string" && !isStringDefault(field.default)) {
+      ctx.addIssue({ code: "custom", path: ["default"], message: "default must be a string for string options." });
+    } else if (isStringDefault(field.default) && !isLiteralOptionText(field.default)) {
+      ctx.addIssue({ code: "custom", path: ["default"], message: `default ${SUBSTITUTION_MESSAGE}` });
+    }
+    if (field.type === "boolean" && !isBooleanDefault(field.default)) {
+      ctx.addIssue({ code: "custom", path: ["default"], message: "default must be a boolean for boolean options." });
+    }
+    if (field.type === "number") {
+      if (!isNumberDefault(field.default)) {
+        ctx.addIssue({ code: "custom", path: ["default"], message: "default must be a number for number options." });
+      } else {
+        if (field.min !== undefined && field.default < field.min) {
+          ctx.addIssue({ code: "custom", path: ["default"], message: "default cannot be less than min." });
+        }
+        if (field.max !== undefined && field.default > field.max) {
+          ctx.addIssue({ code: "custom", path: ["default"], message: "default cannot be greater than max." });
+        }
+      }
+    }
+    if (field.type === "select") {
+      if (!isStringDefault(field.default) || !field.choices?.some((choice) => choice.value === field.default)) {
+        ctx.addIssue({ code: "custom", path: ["default"], message: "default must match one of the select choices." });
+      }
+    }
+  }
+});
+var openCodePluginContributionObjectSchema = object({
+  entry: string2().trim().refine(isSafeAssetPath, {
+    message: "entry must be a relative folder path inside the package."
+  }),
+  options: array(openCodePluginOptionFieldSchema).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX).refine((fields) => new Set(fields.map((field) => field.id)).size === fields.length, {
+    message: "option ids must be unique."
+  }).optional()
+}).strict();
+var openCodePluginContributionSchema = union([
+  string2().trim().refine(isSafeAssetPath),
+  openCodePluginContributionObjectSchema
+]);
+var openCodePluginOptionsObjectSchema = record(string2().refine(isSafePluginOptionKey, { message: "option key is invalid." }), union([string2(), number2().finite(), boolean2()])).refine((options) => Object.keys(options).length <= GUEST_OPENCODE_PLUGIN_OPTIONS_MAX, {
+  message: `Plugin options hold at most ${GUEST_OPENCODE_PLUGIN_OPTIONS_MAX} fields.`
+}).refine((options) => new TextEncoder().encode(JSON.stringify(options)).byteLength <= GUEST_OPENCODE_PLUGIN_OPTIONS_BYTES_MAX, {
+  message: "Plugin options exceed 64 KiB."
+});
+var openCodePluginOptionsSetPayloadSchema = object({
+  options: openCodePluginOptionsObjectSchema.optional(),
+  unset: array(string2().refine(isSafePluginOptionKey, { message: "option key is invalid." })).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX).optional(),
+  replace: boolean2().optional()
+}).strict();
+var openCodePluginOptionsSnapshotSchema = object({
+  options: openCodePluginOptionsObjectSchema,
+  secretsSet: array(string2().refine(isSafePluginOptionKey)).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX),
+  applied: boolean2().optional()
+}).strict();
+var openCodePluginOptionsResultSchema = object({
+  kind: literal("opencode-plugin-options"),
+  options: openCodePluginOptionsObjectSchema,
+  secretsSet: array(string2().refine(isSafePluginOptionKey)).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX),
+  applied: boolean2().optional()
+}).strict();
+
 // packages/sdk/src/workspace-schemas.ts
 var identity = string2().trim().min(1).max(1024);
 var state = _enum(["loading", "ready", "error"]);
@@ -6447,6 +6590,7 @@ var HOST_PUSH_TYPES = new Set([
   "session",
   "connection",
   "settings",
+  "opencode-plugin-options",
   "session-lifecycle",
   "item",
   "resolve",
@@ -6613,6 +6757,7 @@ var listModelsResultPayloadSchema = object({
   current: string2().min(1).nullable()
 });
 var hostResultPayloadSchema = union([
+  openCodePluginOptionsResultSchema,
   guestStorageResultSchema,
   guestWorkspaceSnapshotSchema,
   shellOutputResultPayloadSchema,
@@ -6696,7 +6841,8 @@ var readyPayloadSchema = object({
     modelPicker: literal(true).optional(),
     taskDetail: literal(true).optional(),
     serviceBytes: literal(true).optional(),
-    sessionActivities: literal(true).optional()
+    sessionActivities: literal(true).optional(),
+    opencodePluginOptions: literal(true).optional()
   }).optional()
 });
 var hostResultSchema = object({
@@ -6817,6 +6963,11 @@ var hostMessageSchema = union([
     payload: object({
       settings: guestSettingsSchema
     })
+  }),
+  object({
+    ...envelope,
+    type: literal("opencode-plugin-options"),
+    payload: openCodePluginOptionsSnapshotSchema
   }),
   object({
     ...envelope,
@@ -7212,7 +7363,9 @@ var guestMessageSchema = discriminatedUnion("type", [
   }),
   object({ ...envelope, type: literal("file-save") }),
   object({ ...envelope, type: literal("file-unsupported") }),
-  object({ ...envelope, type: literal("generate-late-listen") })
+  object({ ...envelope, type: literal("generate-late-listen") }),
+  object({ ...envelope, type: literal("opencode-plugin-options-get"), id: string2().min(1) }),
+  object({ ...envelope, type: literal("opencode-plugin-options-set"), id: string2().min(1), payload: openCodePluginOptionsSetPayloadSchema })
 ]);
 // packages/sdk/src/service-providers.ts
 var BROWSER_CONTROL_ACTIONS = [

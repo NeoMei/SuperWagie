@@ -46,4 +46,13 @@ export type { SurfaceHostMessage, SurfaceViewerMessage } from './service-surface
 
 export { serviceHostCallSchema } from './service-host-schemas.ts';
 export type { ServiceHostCall } from './service-host-schemas.ts';
+export {
+  openCodePluginContributionObjectSchema,
+  openCodePluginContributionSchema,
+  openCodePluginOptionFieldSchema,
+  openCodePluginOptionsObjectSchema,
+  openCodePluginOptionsResultSchema,
+  openCodePluginOptionsSetPayloadSchema,
+  openCodePluginOptionsSnapshotSchema,
+} from './opencode-plugin-schemas.ts';
 export { guestResultCardsSchema } from './result-card-schemas.ts';

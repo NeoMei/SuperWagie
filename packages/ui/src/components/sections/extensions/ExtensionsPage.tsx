@@ -30,7 +30,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { ExtensionPluginOptionsSection } from './ExtensionPluginOptionsSection';
 import { GuestApprovalDialog } from './GuestApprovalDialog';
+import { OpenCodePluginBanner } from './OpenCodePluginBanner';
 import { toast } from '@/components/ui';
 import { setGuestServiceSocketPath } from '@/lib/guests/service';
 import { guestNeedsApproval } from '@/lib/guests/capabilities';
@@ -41,6 +43,7 @@ import { approveGuestCapabilities, installGuest, setGuestEnabled, uninstallGuest
 import { errorToastKey, updateErrorToastKey } from './extensionToasts';
 import { closeGuestTabsById } from '@/lib/guests/tabs';
 import { loadGuestCatalog } from '@/lib/guests/load-catalog';
+import { openCodePluginNotice } from '@/lib/guests/opencode-plugin';
 import { describeGuestRequestFailure } from '@/lib/guests/request-failure';
 import { getGitIdentities, getGlobalGitIdentity } from '@/lib/gitApi';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -345,6 +348,16 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
   const permissions = servicePermissionList(guest);
   const location = guest.path || guest.id;
   const hasPermissions = Boolean(permissions) || Boolean(guest.service);
+  const opencodePlugins = useGuestsStore((store) => store.opencodePlugins);
+  const [pluginAdded, setPluginAdded] = React.useState<string | null>(null);
+  React.useEffect(() => { setPluginAdded(null); }, [guest.id]);
+  const pluginNotice = openCodePluginNotice({
+    guest,
+    plugins: opencodePlugins,
+    active: state.enabled && !state.needsApproval && !state.enterpriseBlocked,
+    added: pluginAdded,
+  });
+  const hasNotices = state.enterpriseBlocked || state.needsApproval || Boolean(state.update) || pluginNotice !== null;
 
   return (
     <SettingsPageLayout
@@ -389,7 +402,7 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
         </div>
       )}
     >
-      {state.enterpriseBlocked || state.needsApproval || state.update ? (
+      {hasNotices ? (
         <SettingsSection divider={false} contentClassName="space-y-2">
           {state.enterpriseBlocked ? (
             <div className="rounded-lg bg-[var(--status-warning)]/10 p-3 typography-meta text-[var(--status-warning)]">
@@ -426,12 +439,15 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
               </Button>
             </div>
           ) : null}
+          {pluginNotice ? (
+            <OpenCodePluginBanner guest={guest} notice={pluginNotice} busy={busy} onAdded={setPluginAdded} />
+          ) : null}
         </SettingsSection>
       ) : null}
 
       <SettingsSection
         title={t('settings.extensions.detail.section.details')}
-        divider={state.enterpriseBlocked || state.needsApproval || Boolean(state.update)}
+        divider={hasNotices}
         contentClassName="space-y-3"
       >
         <div>
@@ -455,6 +471,13 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
         </div>
         {state.builtIn ? <p className={SETTINGS_HELPER_CLASS}>{t('settings.extensions.builtIn.info')}</p> : null}
       </SettingsSection>
+
+      <ExtensionPluginOptionsSection
+        key={`${guest.id}:${guest.version ?? ''}`}
+        guest={guest}
+        disabled={busy || state.enterpriseBlocked}
+        pluginDelivery={opencodePlugins?.delivery ?? null}
+      />
 
       {hasPermissions ? (
         <SettingsSection title={t('settings.extensions.detail.section.permissions')} contentClassName="space-y-3">

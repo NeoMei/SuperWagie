@@ -92,6 +92,28 @@ const copy = (from, to, executable = false) => {
   if (executable && process.platform !== 'win32') fs.chmodSync(to, 0o755);
 };
 
+const PLUGIN_OPTIONS_REVISION_EXPR = 'JSON.stringify([operation, server ? server.version : installed?.revision])';
+const PLUGIN_OPTIONS_REVISION_ANCHOR = `const revision = ${PLUGIN_OPTIONS_REVISION_EXPR};`;
+const PLUGIN_OPTIONS_EFFECT_ANCHOR = 'effect: (host) => plugin.effect({ ...host, options: operation.options })';
+
+const pluginOptionsPlugin = (rewritten, pluginSecretsEntry) => ({
+  name: 'opencode-plugin-options',
+  setup(build) {
+    build.onResolve({ filter: /^openchamber:plugin-secrets$/ }, () => ({ path: pluginSecretsEntry }));
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      if (!code.includes(PLUGIN_OPTIONS_REVISION_ANCHOR) || !code.includes(PLUGIN_OPTIONS_EFFECT_ANCHOR)) return undefined;
+      const resolved = `const __ocPluginOptionsResolved = yield* Effect.promise(() => __ocResolvePluginOptions(operation.target, operation.options));\n  const __ocPluginOptions = __ocPluginOptionsResolved && __ocPluginOptionsResolved.options !== undefined ? __ocPluginOptionsResolved.options : operation.options;\n  const revision = __ocPluginOptionsResolved && __ocPluginOptionsResolved.revision !== undefined ? JSON.stringify([operation, server ? server.version : installed?.revision, __ocPluginOptionsResolved.revision]) : ${PLUGIN_OPTIONS_REVISION_EXPR};`;
+      const next = `import { resolveOpenChamberPluginOptions as __ocResolvePluginOptions } from "openchamber:plugin-secrets";\n${code}`
+        .replace(PLUGIN_OPTIONS_REVISION_ANCHOR, resolved)
+        .replace(PLUGIN_OPTIONS_EFFECT_ANCHOR, 'effect: (host) => plugin.effect({ ...host, options: __ocPluginOptions })');
+      if (next === code) throw new Error('Failed to rewrite OpenCode plugin option resolution');
+      rewritten.add(args.path);
+      return { loader: 'js', contents: next };
+    });
+  },
+});
+
 // external: https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/vite.node.config.ts
 const claudeAgentSdkPlugin = (sdkEntry) => ({
   name: 'claude-agent-sdk',
@@ -191,6 +213,7 @@ const main = async () => {
   const claudeAgentSdkDir = await fetchPackage(claudeAgentSdk);
   const claudeAgentSdkEntry = path.join(claudeAgentSdkDir, readManifest(claudeAgentSdkDir).exports['.'].default);
 
+  const rewrittenPluginOptions = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -205,11 +228,18 @@ const main = async () => {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
     },
-    plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), nativeLoaderPlugin],
+    plugins: [
+      claudeAgentSdkPlugin(claudeAgentSdkEntry),
+      pluginOptionsPlugin(rewrittenPluginOptions, path.join(electronRoot, 'opencode-server', 'plugin-secrets.mjs')),
+      nativeLoaderPlugin,
+    ],
   });
   if (!result.success) {
     for (const message of result.logs) console.error(message);
     throw new Error('Bundling the OpenCode server failed');
+  }
+  if (rewrittenPluginOptions.size === 0) {
+    throw new Error('Failed to rewrite OpenCode plugin option resolution');
   }
 
   const manifest = {};

@@ -1,4 +1,10 @@
 import type { JsonValue } from './contract.ts';
+import type {
+  GuestOpenCodePluginOptionsSetOptions,
+  GuestOpenCodePluginOptionsSnapshot,
+  GuestOpenCodePluginOptionsUpdate,
+  OpenCodePluginOptionsObject,
+} from './opencode-plugin.ts';
 
 export const SERVICE_HOST_PATH = '/service/call';
 export const OPENCHAMBER_HOST_CALLBACK_URL_ENV = 'OPENCHAMBER_HOST_CALLBACK_URL';
@@ -27,13 +33,17 @@ export type ServiceHostCalls = {
   'panels.emit': { input: { topic: string; data?: JsonValue }; result: { delivered: true } };
   'settings.read': { input: Record<string, never>; result: { settings: Record<string, string> } };
   'locale.read': { input: Record<string, never>; result: { locale: string } };
+  'opencodePlugin.getOptions': { input: Record<string, never>; result: GuestOpenCodePluginOptionsSnapshot };
+  'opencodePlugin.setOptions': { input: GuestOpenCodePluginOptionsUpdate; result: GuestOpenCodePluginOptionsSnapshot };
   'status.set': { input: { needsConfiguration: string | null }; result: { saved: true } };
 };
 
 export type ServiceHostMethod = keyof ServiceHostCalls;
 
 export const SERVICE_HOST_METHODS = [
-  'panels.emit', 'settings.read', 'locale.read', 'status.set',
+  'panels.emit', 'settings.read', 'locale.read',
+  'opencodePlugin.getOptions', 'opencodePlugin.setOptions',
+  'status.set',
 ] as const satisfies readonly ServiceHostMethod[];
 
 export class ServiceHostError extends Error {
@@ -54,6 +64,13 @@ export type ServiceHost = {
   emit: (topic: string, data?: JsonValue) => Promise<{ delivered: true }>;
   readSettings: () => Promise<Record<string, string>>;
   readLocale?: () => Promise<string>;
+  opencodePlugin?: {
+    getOptions: () => Promise<GuestOpenCodePluginOptionsSnapshot>;
+    setOptions: (
+      options: OpenCodePluginOptionsObject,
+      update?: GuestOpenCodePluginOptionsSetOptions,
+    ) => Promise<GuestOpenCodePluginOptionsSnapshot>;
+  };
   needsConfiguration: (message: string | null) => Promise<{ saved: true }>;
 };
 
@@ -85,6 +102,15 @@ export const createServiceHost = ({ env }: { env: ServiceHostEnv }): ServiceHost
     emit: (topic, data) => call('panels.emit', { topic, data }),
     readSettings: () => call('settings.read', {}).then(({ settings }) => settings),
     readLocale: () => call('locale.read', {}).then(({ locale }) => locale),
+    opencodePlugin: {
+      getOptions: () => call('opencodePlugin.getOptions', {}),
+      setOptions: (options, update) => {
+        const input: GuestOpenCodePluginOptionsUpdate = { options };
+        if (update?.unset !== undefined) input.unset = update.unset;
+        if (update?.replace !== undefined) input.replace = update.replace;
+        return call('opencodePlugin.setOptions', input);
+      },
+    },
     needsConfiguration: (message) => call('status.set', { needsConfiguration: message }),
   };
 };
