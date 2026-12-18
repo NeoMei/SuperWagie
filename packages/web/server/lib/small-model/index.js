@@ -5,7 +5,7 @@ import { isModelNotFoundError, isServiceUnavailableError } from '@opencode/clien
 import os from 'os';
 import path from 'path';
 import { readMergedSettingsSync } from '../opencode/settings-files.js';
-import { asNonEmptyString } from '../shared/guards.js';
+import { asNonEmptyString, isString } from '../shared/guards.js';
 import {
   findModelInfo,
   getConfiguredSmallModelRef,
@@ -313,10 +313,7 @@ const extractJsonText = (raw) => {
   }
 };
 
-const requestOptions = ({ timeoutMs, promptChars, signal }) => {
-  // An explicit caller timeout (e.g. the walkthrough's per-hunk budget) wins;
-  // otherwise the deadline derives from the prompt actually sent.
-  const budgetMs = Number(timeoutMs) > 0 ? Number(timeoutMs) : generationBudgetMs(promptChars);
+const requestOptions = ({ budgetMs, signal }) => {
   const deadline = AbortSignal.timeout(budgetMs);
   return {
     budgetMs,
@@ -330,12 +327,14 @@ const requestOptions = ({ timeoutMs, promptChars, signal }) => {
  * Credentials stay inside OpenCode; this server only sends a prompt.
  */
 export async function generateSmallModelText({ prompt, system, maxOutputTokens, model, variant: requestVariant, directory, preferredProviderID, preferredModelID, responseSchema, timeoutMs, signal, onOverflow = 'truncate' }) {
-  if (typeof prompt !== 'string' || !prompt.trim()) {
+  if (!isString(prompt) || !prompt.trim()) {
     throw Object.assign(new Error('prompt is required'), { statusCode: 400 });
   }
 
-  const client = getSmallModelClient(directory);
+  const explicitBudget = Number(timeoutMs) > 0 ? Number(timeoutMs) : undefined;
+  const client = getSmallModelClient(directory, { signal, timeoutMs: signal ? explicitBudget : undefined });
   if (!client) throw noClientError();
+  signal?.throwIfAborted();
 
   const resolved = await resolveSmallModel({
     client,
@@ -345,6 +344,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
     preferredProviderID,
     preferredModelID,
   });
+  signal?.throwIfAborted();
 
   if (!resolved) {
     throw Object.assign(
@@ -356,6 +356,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   }
 
   const models = await listModelInfos(client, directory);
+  signal?.throwIfAborted();
   const modelInfo = findModelInfo(models, resolved.providerID, resolved.modelID);
   const variant = resolveModelVariant(modelInfo, resolved.variant);
 
@@ -377,7 +378,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   if (responseSchema) sections.push(buildSchemaInstruction(responseSchema));
   const fullPrompt = sections.join('\n\n');
 
-  const generationOptions = requestOptions({ timeoutMs, promptChars: fullPrompt.length, signal });
+  const generationOptions = requestOptions({ budgetMs: explicitBudget ?? generationBudgetMs(fullPrompt.length), signal });
   const unavailableMessage = `Model unavailable: ${resolved.providerID}/${resolved.modelID}`;
 
   // A blown deadline is a budget problem the user can act on (shorter diff,
@@ -390,13 +391,15 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   );
 
   const send = async () => {
+    generationOptions.signal.throwIfAborted();
     const model = { id: resolved.modelID, providerID: resolved.providerID };
     if (variant) model.variant = variant;
     const result = await client.experimental.generate.text(
       { prompt: fullPrompt, model },
       generationOptions,
     );
-    return typeof result?.text === 'string' ? result.text : '';
+    generationOptions.signal.throwIfAborted();
+    return isString(result?.text) ? result.text : '';
   };
 
   const sendWithCatalogRetry = async () => {
@@ -405,6 +408,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
         return await send();
       } catch (error) {
         if (generationOptions.deadline.aborted) throw deadlineError(error);
+        signal?.throwIfAborted();
         if (!isCatalogNotReady(error, resolved)) throw error;
         if (
           attempt === 1

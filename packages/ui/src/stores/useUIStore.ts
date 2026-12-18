@@ -1,5 +1,11 @@
 import { create } from 'zustand';
-import { DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS, isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import {
+  DEFAULT_SESSION_GOAL_AUDIT_TIMEOUT_SECONDS,
+  DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS,
+  isSessionGoalAuditTimeoutSeconds,
+  isSessionGoalMaxAutoTurns,
+  type SessionGoalAuditTimeout,
+} from '@/lib/sessionGoalTurnLimit';
 import { z } from 'zod';
 import { devtools, persist } from 'zustand/middleware';
 import type { SidebarSection } from '@/constants/sidebar';
@@ -1065,6 +1071,8 @@ interface UIStore {
   sessionGoalChecker: SessionGoalChecker;
   /** Automatic continuations a goal may take before it stops for the user (1–200). */
   sessionGoalMaxAutoTurns: number;
+  sessionGoalAuditTimeout: SessionGoalAuditTimeout;
+  sessionGoalAuditTimeoutSeconds: number;
   sessionGoalDefaultBudgetEnabled: boolean;
   sessionGoalDefaultBudget: number;
   collapsibleThinkingBlocks: boolean;
@@ -1400,6 +1408,8 @@ interface UIStore {
   setSessionGoalEnabled: (value: boolean) => void;
   setSessionGoalChecker: (value: SessionGoalChecker) => void;
   setSessionGoalMaxAutoTurns: (value: number) => void;
+  setSessionGoalAuditTimeout: (value: SessionGoalAuditTimeout) => void;
+  setSessionGoalAuditTimeoutSeconds: (value: number) => void;
   setSessionGoalDefaultBudgetEnabled: (value: boolean) => void;
   setSessionGoalDefaultBudget: (value: number) => void;
   setCollapsibleThinkingBlocks: (value: boolean) => void;
@@ -1669,6 +1679,8 @@ export const useUIStore = create<UIStore>()(
         sessionGoalEnabled: true,
         sessionGoalChecker: 'small-model',
         sessionGoalMaxAutoTurns: DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS,
+        sessionGoalAuditTimeout: 'default',
+        sessionGoalAuditTimeoutSeconds: DEFAULT_SESSION_GOAL_AUDIT_TIMEOUT_SECONDS,
         sessionGoalDefaultBudgetEnabled: false,
         sessionGoalDefaultBudget: 200_000,
         collapsibleThinkingBlocks: true,
@@ -2831,6 +2843,15 @@ export const useUIStore = create<UIStore>()(
         setSessionGoalMaxAutoTurns: (value) => {
           if (!isSessionGoalMaxAutoTurns(value)) return;
           set({ sessionGoalMaxAutoTurns: value });
+        },
+
+        setSessionGoalAuditTimeout: (value) => {
+          set({ sessionGoalAuditTimeout: value });
+        },
+
+        setSessionGoalAuditTimeoutSeconds: (value) => {
+          if (!isSessionGoalAuditTimeoutSeconds(value)) return;
+          set({ sessionGoalAuditTimeoutSeconds: value });
         },
 
         setSessionGoalDefaultBudgetEnabled: (value) => {
@@ -3998,6 +4019,8 @@ export const useUIStore = create<UIStore>()(
           sessionGoalEnabled: state.sessionGoalEnabled,
           sessionGoalChecker: state.sessionGoalChecker,
           sessionGoalMaxAutoTurns: state.sessionGoalMaxAutoTurns,
+          sessionGoalAuditTimeout: state.sessionGoalAuditTimeout,
+          sessionGoalAuditTimeoutSeconds: state.sessionGoalAuditTimeoutSeconds,
           sessionGoalDefaultBudgetEnabled: state.sessionGoalDefaultBudgetEnabled,
           sessionGoalDefaultBudget: state.sessionGoalDefaultBudget,
           collapsibleThinkingBlocks: state.collapsibleThinkingBlocks,

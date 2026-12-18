@@ -113,6 +113,19 @@ describe('settings helpers', () => {
     expect(helpers.formatSettingsResponse(settings).agentWorkflowFeatureAvailable).toBe(true);
   });
 
+  it('accepts Default and Custom Goal audit waits in the supported range', () => {
+    const helpers = createTestHelpers();
+    expect(helpers.sanitizeSettingsUpdate({ sessionGoalAuditTimeout: 'default' })).toEqual({ sessionGoalAuditTimeout: 'default' });
+    for (const seconds of [1, 3600]) {
+      const custom = { sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: seconds };
+      expect(helpers.sanitizeSettingsUpdate(custom)).toEqual(custom);
+    }
+    for (const bad of [0, -5, 1.5, 3601, '60']) {
+      expect(helpers.sanitizeSettingsUpdate({ sessionGoalAuditTimeoutSeconds: bad })).toEqual({});
+    }
+    expect(helpers.sanitizeSettingsUpdate({ sessionGoalAuditTimeout: 'forever' })).toEqual({});
+  });
+
   it('keeps the knowledge library keys that provisioning writes', () => {
     const helpers = createTestHelpers();
     expect(helpers.sanitizeSettingsUpdate({
@@ -1006,7 +1019,7 @@ describe('settings registry gate', () => {
     walkthroughModelOverride: 'anthropic/claude', walkthroughModelVariant: 'high', zenModel: 'zen/model', fallbackModel: 'openai/gpt', fallbackVariant: 'high', accountSwitchProviders: ['anthropic'],
     favoriteModels: [{ providerID: 'anthropic', modelID: 'claude' }], hiddenModels: [{ providerID: 'openai', modelID: 'gpt' }], collapsedModelProviders: ['openai'],
     recentModels: [{ providerID: 'anthropic', modelID: 'claude' }], lastSelectedModel: 'anthropic/claude', recentAgents: ['build'], favoriteAgents: ['build'], recentEfforts: { 'anthropic/claude': ['high'] }, providerOrder: ['anthropic'],
-    sessionRecapEnabled: true, sessionSuggestionEnabled: true, sessionWorkEnabled: true, sessionReviewOfferEnabled: true, sessionGoalEnabled: true, sessionGoalChecker: 'small-model', sessionGoalMaxAutoTurns: 50, sessionGoalDefaultBudgetEnabled: true, sessionGoalDefaultBudget: 5,
+    sessionRecapEnabled: true, sessionSuggestionEnabled: true, sessionWorkEnabled: true, sessionReviewOfferEnabled: true, sessionGoalEnabled: true, sessionGoalChecker: 'small-model', sessionGoalMaxAutoTurns: 50, sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: 90, sessionGoalDefaultBudgetEnabled: true, sessionGoalDefaultBudget: 5,
     summarizeLastMessage: true, summaryThreshold: 100, summaryLength: 50, maxLastMessageLength: 200, showDeletionDialog: true,
     nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnSubtasks: true, notifyOnCompletion: true, notifyOnError: true, notifyOnQuestion: true, notifyOnTaskArrival: true,
     notificationTemplates: { completion: { title: 't', message: 'm' } }, showOpenCodeUpdateNotifications: true, reportUsage: true,

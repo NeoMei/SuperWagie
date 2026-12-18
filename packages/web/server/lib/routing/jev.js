@@ -9,6 +9,7 @@ import {
   SAFETY_INSTRUCTIONS,
   SAFETY_KINDS,
 } from './defaults.js';
+import { fetchWithRequestTimeout } from '../shared/request-timeout.js';
 
 export const buildRoutingRequest = ({ categories, history, request }) => {
   const criteria = {};
@@ -89,18 +90,22 @@ export const createJevClient = ({ fetchImpl = fetch, timeoutMs = JEV_TIMEOUT_MS 
    * `endpoint` comes from `classifierEndpoint`. Resolves to the parsed answers;
    * throws with `status` on an HTTP error and `code: 'timeout'` on abort.
    */
-  ask: async (request, endpoint) => {
+  ask: async (request, endpoint, options = {}) => {
+    const deadlineMs = options.timeoutMs ?? timeoutMs;
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), timeoutMs);
+    const signal = options.signal ? AbortSignal.any([abort.signal, options.signal]) : abort.signal;
+    signal.throwIfAborted();
+    const timer = setTimeout(() => abort.abort(), deadlineMs);
     const started = Date.now();
     try {
-      const response = await fetchImpl(endpoint.url, {
+      const response = await fetchWithRequestTimeout(fetchImpl, endpoint.url, {
         method: 'POST',
         headers: { ...endpoint.headers, 'content-type': 'application/json' },
         body: JSON.stringify({ ...request, model: endpoint.model }),
-        signal: abort.signal,
-      });
+        signal,
+      }, options.timeoutMs);
       const text = await response.text();
+      signal.throwIfAborted();
       if (!response.ok) {
         throw Object.assign(new Error(`Jev responded ${response.status}`), { status: response.status });
       }
@@ -108,7 +113,9 @@ export const createJevClient = ({ fetchImpl = fetch, timeoutMs = JEV_TIMEOUT_MS 
       if (!body.success) throw new Error('Jev response has no answers');
       return { answers: body.data.answers, ms: Date.now() - started };
     } catch (error) {
-      if (error?.name === 'AbortError') throw Object.assign(new Error(`Jev timed out after ${timeoutMs}ms`), { code: 'timeout' });
+      if (abort.signal.aborted && !options.signal?.aborted) {
+        throw Object.assign(new Error(`Jev timed out after ${deadlineMs}ms`), { code: 'timeout' });
+      }
       throw error;
     } finally {
       clearTimeout(timer);
