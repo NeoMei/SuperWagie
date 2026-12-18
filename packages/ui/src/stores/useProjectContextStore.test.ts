@@ -161,7 +161,7 @@ beforeEach(() => {
 
 describe('getEntry', () => {
   test('returns a stable empty entry for an unknown project', () => {
-    expect(entry()).toEqual({ notes: [], todos: [], plans: [], sharedPlansDir: null, loaded: false, loading: false, error: null });
+    expect(entry()).toEqual({ notes: [], todos: [], plans: [], plansLoaded: false, sharedPlansDir: null, loaded: false, loading: false, error: null });
   });
 
   test('returns the empty entry for a project without a path', () => {

@@ -131,7 +131,7 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
     const post = spyOn(frameWindow, 'postMessage').mockImplementation((data) => { messages.push(hostMessageSchema.parse(data)); });
     restorePost = () => post.mockRestore();
     const send = (message: GuestMessage, source = frameWindow) => window.dispatchEvent(new MessageEvent('message', { source, data: message }));
-    expect(frame.src.includes(`/${variant.backgroundEntry ?? variant.entry}`)).toBe(true);
+    expect(frame.srcdoc.includes(`/${variant.backgroundEntry ?? variant.entry}`)).toBe(true);
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     expect(frame.closest('[aria-hidden="true"]')).not.toBeNull();
     await act(async () => {
@@ -188,7 +188,7 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
     }
     const commandFrame = container.querySelector<HTMLIFrameElement>('[aria-hidden="true"] iframe');
     if (!commandFrame) throw new Error('Command iframe missing');
-    expect(commandFrame.src.includes(`/${variant.backgroundEntry ?? variant.entry}`)).toBe(true);
+    expect(commandFrame.srcdoc.includes(`/${variant.backgroundEntry ?? variant.entry}`)).toBe(true);
     Object.defineProperty(commandFrame, 'contentWindow', { configurable: true, value: commandWindow });
     if (!commandFrame.contentWindow) throw new Error('Command window missing');
     const commandSource = commandFrame.contentWindow;
@@ -316,7 +316,7 @@ test('a background entry is permanent only when the catalog says always', async 
     }
     const frame = container.querySelector<HTMLIFrameElement>('[aria-hidden="true"] iframe');
     if (!frame) throw new Error('Always-on background did not mount');
-    expect(frame.src.includes(`/${background.entry}`)).toBe(true);
+    expect(frame.srcdoc.includes(`/${background.entry}`)).toBe(true);
     expect(frame.closest('[inert]')).not.toBeNull();
 
     await act(async () => { useGuestsStore.getState().replaceCatalog([{ ...guest('always'), enabled: false }], runtimeKey); });

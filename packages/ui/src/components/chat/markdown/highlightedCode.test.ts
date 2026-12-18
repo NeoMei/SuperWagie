@@ -22,5 +22,5 @@ test('a tool language without a lexer uses its supported relative before plain t
 
 test('unknown tool languages stay escaped plain text while Markdown keeps its grammar fallback', async () => {
   expect(await highlightCode('a <b>', 'no-such-language')).toContain('<code>a &lt;b&gt;</code>');
-  expect(await resolveHighlights('coffee')).toBeNull();
+  expect(await resolveHighlights('soy')).toBeNull();
 });

@@ -5,6 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
+import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
+import { getDefaultTheme } from '@/lib/theme/themes';
 import { I18nProvider } from '@/lib/i18n';
 import { SyncProvider } from '@/sync/sync-context';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
@@ -47,6 +49,26 @@ const runtime: RuntimeAPIs = {
     get permissions() { return unavailable(); },
     get notifications() { return unavailable(); },
     get sourceControl() { return unavailable(); },
+};
+
+const defaultTheme = getDefaultTheme(false);
+const themeContext: ThemeContextValue = {
+    currentTheme: defaultTheme,
+    availableThemes: [defaultTheme],
+    customThemeIds: [],
+    setTheme: () => {},
+    customThemesLoading: false,
+    reloadCustomThemes: async () => {},
+    importTheme: async () => defaultTheme,
+    deleteImportedTheme: async () => {},
+    isSystemPreference: false,
+    setSystemPreference: () => {},
+    themeMode: 'light',
+    setThemeMode: () => {},
+    lightThemeId: defaultTheme.metadata.id,
+    darkThemeId: defaultTheme.metadata.id,
+    setLightThemePreference: () => {},
+    setDarkThemePreference: () => {},
 };
 
 const abortedMessage = (parts: Part[]) => ({
@@ -147,14 +169,16 @@ test('copy prefers answer text over a stop or error notice and falls back when e
             await act(async () => {
                 root.render(
                     <RuntimeAPIContext.Provider value={runtime}>
-                        <I18nProvider>
-                            <SyncProvider sdk={sdk} directory="">
-                                <ChatMessage
-                                    message={withPartialAnswer}
-                                    turnGroupingContext={turnGroupingContext}
-                                />
-                            </SyncProvider>
-                        </I18nProvider>
+                        <ThemeSystemContext.Provider value={themeContext}>
+                            <I18nProvider>
+                                <SyncProvider sdk={sdk} directory="">
+                                    <ChatMessage
+                                        message={withPartialAnswer}
+                                        turnGroupingContext={turnGroupingContext}
+                                    />
+                                </SyncProvider>
+                            </I18nProvider>
+                        </ThemeSystemContext.Provider>
                     </RuntimeAPIContext.Provider>
                 );
             });
@@ -172,14 +196,16 @@ test('copy prefers answer text over a stop or error notice and falls back when e
             await act(async () => {
                 root.render(
                     <RuntimeAPIContext.Provider value={runtime}>
-                        <I18nProvider>
-                            <SyncProvider sdk={sdk} directory="">
-                                <ChatMessage
-                                    message={errorOnly}
-                                    turnGroupingContext={{ ...turnGroupingContext, earlierAssistantText: undefined }}
-                                />
-                            </SyncProvider>
-                        </I18nProvider>
+                        <ThemeSystemContext.Provider value={themeContext}>
+                            <I18nProvider>
+                                <SyncProvider sdk={sdk} directory="">
+                                    <ChatMessage
+                                        message={errorOnly}
+                                        turnGroupingContext={{ ...turnGroupingContext, earlierAssistantText: undefined }}
+                                    />
+                                </SyncProvider>
+                            </I18nProvider>
+                        </ThemeSystemContext.Provider>
                     </RuntimeAPIContext.Provider>
                 );
             });
@@ -212,11 +238,13 @@ test('a server echo replaces history controls until the pending prompt is delive
             await act(async () => {
                 root.render(
                     <RuntimeAPIContext.Provider value={runtime}>
-                        <I18nProvider>
-                            <SyncProvider sdk={sdk} directory="">
-                                <ChatMessage message={{ info, parts }} />
-                            </SyncProvider>
-                        </I18nProvider>
+                        <ThemeSystemContext.Provider value={themeContext}>
+                            <I18nProvider>
+                                <SyncProvider sdk={sdk} directory="">
+                                    <ChatMessage message={{ info, parts }} />
+                                </SyncProvider>
+                            </I18nProvider>
+                        </ThemeSystemContext.Provider>
                     </RuntimeAPIContext.Provider>
                 );
             });
