@@ -39,6 +39,38 @@ describe('SuperWagie monitoring', () => {
     expect(Object.keys(event.body.events[0]).sort()).toEqual(['at', 'id', 'name']);
     expect(JSON.stringify(event.body)).not.toContain('private-session');
   });
+  it('batches feature timestamps without clearing the last device fault or sending the lease', async () => {
+    const { calls, monitor } = fixture();
+    await monitor(owner, { ...input, event: 'app_error' }, () => true, signal);
+    const { event, ...identity } = input;
+    const at = Date.now() - 35000;
+    const events = ['session_created', 'message_sent', 'model_switched'].map(name => ({ name, at }));
+    expect(await monitor(owner, { ...identity, events }, () => true, signal)).toBe(true);
+    expect(calls.filter(c => c.path.endsWith('/report')).map(c => c.body.fault)).toEqual(['CLIENT_ERROR']);
+    const batch = calls.filter(c => c.path.endsWith('/events'));
+    expect(batch).toHaveLength(2);
+    expect(batch[0].body.events[0].name).not.toBe(event);
+    expect(batch[1].auth).toBeUndefined();
+    expect(batch[1].body.events).toEqual(events.map(item => ({ ...item, id: expect.any(String) })));
+    expect(new Set(batch[1].body.events.map(item => item.id)).size).toBe(3);
+  });
+  it('rejects mixed or oversized batches, arbitrary fields and requests outside an active device scope', async () => {
+    const { calls, monitor, env } = fixture();
+    const { event, ...identity } = input;
+    const item = { name: 'message_sent', at: Date.now() };
+    const valid = { ...identity, events: [item] };
+    for (const invalid of [
+      { event }, { consent: false }, { events: [] }, { events: Array(21).fill(item) },
+      { events: [{ ...item, prompt: 'private' }] }, { events: [item, { ...item, name: 'app_error' }] },
+    ]) {
+      await expect(monitor(owner, { ...valid, ...invalid }, () => true, signal)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(await monitor(owner, valid, () => false, signal)).toBe(false);
+    expect(await monitor(owner, valid, () => true, AbortSignal.abort())).toBe(false);
+    env.OPENCHAMBER_ENTERPRISE_MODE = '1';
+    await expect(monitor(owner, valid, () => true, signal)).rejects.toMatchObject({ status: 403 });
+    expect(calls).toHaveLength(0);
+  });
   it('rejects another application and never forwards a lease issued to that application', async () => {
     const otherId = '12345678-1234-4567-89ab-123456789abc';
     const { calls, monitor } = fixture(otherId);

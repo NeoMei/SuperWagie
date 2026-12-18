@@ -4,6 +4,7 @@ import { getClientPlatform } from '@/lib/platform';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { generateUuid } from '@/lib/uuid';
+import { startFeatureCounts } from '@/lib/featureUsage';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 
 declare const __APP_VERSION__: string | undefined;
@@ -59,11 +60,20 @@ export function UsageMonitor({ user, children }: React.PropsWithChildren<{ user:
     const platform = clientPlatform();
     const abort = new AbortController();
     const current = captureRuntimeInstance();
+    const permitted = () => current() && !abort.signal.aborted && readInstallation(scope) === installationId;
+    const features = startFeatureCounts(async (events) => {
+      if (!permitted()) return false;
+      const response = await runtimeFetch('/api/platform-account/monitor', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
+        body: JSON.stringify({ consent: true, platform, version, events, installationId }),
+      });
+      return response.ok;
+    });
     let opened = false;
     let resumeAfter = 0;
     let errorAfter = 0;
     const report = (event: 'workspace_opened' | 'app_error' | 'app_resumed') => {
-      if (!current() || abort.signal.aborted || readInstallation(scope) !== installationId) return;
+      if (!permitted()) return;
       void runtimeFetch('/api/platform-account/monitor', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
         body: JSON.stringify({ consent: true, platform, version, event, installationId }),
@@ -81,10 +91,13 @@ export function UsageMonitor({ user, children }: React.PropsWithChildren<{ user:
       report('app_error');
     };
     const start = window.setTimeout(foreground, 0);
+    window.addEventListener('pagehide', features.flush);
     document.addEventListener('visibilitychange', foreground);
     window.addEventListener('error', fault);
     window.addEventListener('unhandledrejection', fault);
     return () => {
+      window.removeEventListener('pagehide', features.flush);
+      features.stop();
       abort.abort();
       window.clearTimeout(start);
       document.removeEventListener('visibilitychange', foreground);

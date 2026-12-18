@@ -8,6 +8,7 @@ import { compact, partIds, isSameModelRef, toModelRef } from "@/lib/opencode/mod
 import { readSubagentRun } from "@/lib/opencode/subagent-run"
 import { readDispatchedSessionResult } from "@/lib/opencode/dispatched-session"
 import { readWorkflowReport } from "@/lib/workflows/report"
+import { captureFeatureCounter } from "@/lib/featureUsage"
 import { Binary } from "./binary"
 import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
 import { isAutoModel } from "@/lib/routing/autoModel"
@@ -1167,6 +1168,7 @@ export async function createSession(
   id?: string,
 ): Promise<Session | null> {
   const isCurrent = captureRuntimeInstance()
+  const count = captureFeatureCounter()
   const childStores = _childStores
   const runtimeClient = opencodeClient.getSdkClient()
   try {
@@ -1201,6 +1203,7 @@ export async function createSession(
     if (navigation === "open") useSessionUIStore.getState().setCurrentSession(session.id, sessionDirectory, selectionTransition)
     useSessionUIStore.getState().markSessionAsOpenChamberCreated(session.id)
     useGlobalSessionsStore.getState().upsertSession(session)
+    if (session.id && (!id || session.id === id)) count?.("session_created")
     return session
   } catch (error) {
     console.error("[session-actions] createSession failed", error)

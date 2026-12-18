@@ -6,13 +6,19 @@ import { PlatformAccountError } from './runtime.js';
 const application = '909e1319-20f9-492c-a659-5d3d24bdcf9a';
 // Public, write-only key shared with the product site. No read or device permission.
 const publicKey = 'uaw_g_t9EWZQqSsdGvv3wFsGa_7AJ-I-txSdrv5rPjuXlYQ';
-const report = z.strictObject({
+const identity = z.strictObject({
   consent: z.literal(true),
   installationId: z.uuidv4(),
   version: z.string().regex(/^\d{1,5}(?:\.\d{1,5}){1,3}(?:[-+][a-zA-Z0-9.-]{1,16})?$/),
   platform: z.enum(['macos', 'windows', 'linux', 'ios', 'android', 'web']),
-  event: z.enum(['workspace_opened', 'app_resumed', 'app_error']),
 });
+const report = z.union([
+  identity.extend({ event: z.enum(['workspace_opened', 'app_resumed', 'app_error']) }),
+  identity.extend({ events: z.array(z.strictObject({
+    name: z.enum(['session_created', 'message_sent', 'model_switched']),
+    at: z.number().int().positive(),
+  })).min(1).max(20) }),
+]);
 const lease = z.object({ appId: z.literal(application), token: z.string().min(1), expiresAt: z.iso.datetime() });
 
 export function createDeviceMonitor({ origin, appId, fetchImpl, now, env }) {
@@ -23,7 +29,8 @@ export function createDeviceMonitor({ origin, appId, fetchImpl, now, env }) {
     if (origin.origin !== 'https://unihub.quukk.com' || appId !== application) {
       throw new PlatformAccountError('monitoring_unavailable', 403);
     }
-    const { platform, version, installationId, event } = parsed.data;
+    const { platform, version, installationId } = parsed.data;
+    const event = 'event' in parsed.data ? parsed.data.event : null;
     const post = (path, data, token) => {
       if (isEnterpriseMode({ env })) throw new PlatformAccountError('enterprise_mode', 403);
       if (!current() || signal.aborted) throw new PlatformAccountError('monitoring_unavailable', 403);
@@ -35,9 +42,13 @@ export function createDeviceMonitor({ origin, appId, fetchImpl, now, env }) {
       });
     };
     const activity = async () => {
+      const received = now();
+      const events = 'events' in parsed.data ? parsed.data.events : [{ name: parsed.data.event, at: received }];
       const result = await post('/api/monitoring/events', {
         appId, platform, version, anonymousId: installationId, key: publicKey,
-        events: [{ id: randomUUID(), at: now(), name: event }],
+        events: events.map(({ name, at }) => ({
+          id: randomUUID(), name, at: Math.abs(received - at) <= 3600000 ? at : received,
+        })),
       });
       await result.body?.cancel();
       return result.status === 204;
@@ -60,7 +71,8 @@ export function createDeviceMonitor({ origin, appId, fetchImpl, now, env }) {
       return result.status === 204;
     };
     if (isEnterpriseMode({ env })) throw new PlatformAccountError('enterprise_mode', 403);
-    const results = await Promise.allSettled([activity(), status()]);
+    // Feature use does not prove recovery or require another device lease.
+    const results = await Promise.allSettled(event ? [activity(), status()] : [activity()]);
     return results.some(result => result.status === 'fulfilled' && result.value);
   };
 }

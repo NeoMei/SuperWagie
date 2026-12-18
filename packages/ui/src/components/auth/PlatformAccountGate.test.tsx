@@ -735,6 +735,7 @@ for (const outcome of ['success', 'failure'] as const) {
 }
 
 test('device monitoring starts on explicit consent and stops on withdrawal', async () => {
+  const { captureFeatureCounter } = await import('@/lib/featureUsage');
   switchRuntimeEndpoint({ apiBaseUrl: 'http://usage.test', runtimeKey: 'test-usage' });
   const { UsageContext } = await import('./platformServicesContext');
   function Control() {
@@ -755,6 +756,7 @@ test('device monitoring starts on explicit consent and stops on withdrawal', asy
     await act(async () => root.render(<I18nProvider><PlatformAccountGate><Control /></PlatformAccountGate></I18nProvider>));
     expect(sent).toHaveLength(0);
     expect(host.textContent).toContain('Allow');
+    expect(captureFeatureCounter()).toBeUndefined();
     await clickButton('Allow');
     await new Promise(resolve => setTimeout(resolve, 30));
     expect(sent).toHaveLength(1);
@@ -765,9 +767,23 @@ test('device monitoring starts on explicit consent and stops on withdrawal', asy
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(sent).toHaveLength(2);
     expect(sent[1]).toContain('app_error');
-    await clickButton('Disable');
-    window.dispatchEvent(new Event('unhandledrejection'));
+    const count = captureFeatureCounter();
+    count?.('session_created');
+    count?.('message_sent');
     expect(sent).toHaveLength(2);
+    window.dispatchEvent(new Event('pagehide'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(sent).toHaveLength(3);
+    const batch = JSON.parse(sent[2]);
+    expect(batch.installationId).toBe(JSON.parse(sent[0]).installationId);
+    expect(batch.events.map((item: { name: string }) => item.name)).toEqual(['session_created', 'message_sent']);
+    count?.('model_switched');
+    await clickButton('Disable');
+    expect(captureFeatureCounter()).toBeUndefined();
+    count?.('message_sent');
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('unhandledrejection'));
+    expect(sent).toHaveLength(3);
     expect(host.textContent).toContain('Allow');
   } finally {
     if (previous) Object.defineProperty(globalThis, '__APP_VERSION__', previous);

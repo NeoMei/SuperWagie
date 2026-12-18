@@ -1,4 +1,5 @@
 import { isRetiredPlatformProvider } from '@/lib/platformAccount';
+import { captureFeatureCounter } from '@/lib/featureUsage';
 import { OPENCODE_TOOLS } from '@/lib/opencode/tools';
 import React from 'react';
 import { useChatColumnActions } from './chatColumnSession';
@@ -1569,6 +1570,12 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         return null;
     }, [cycleAgentShortcut, selection]);
 
+    const countManualSwitch = (providerId: string, modelId: string) => {
+        if (providerId !== currentProviderId || modelId !== currentModelId) {
+            captureFeatureCounter()?.('model_switched');
+        }
+    };
+
     const handleProviderAndModelChange = (
         providerId: string,
         modelId: string,
@@ -1589,6 +1596,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 }
                 return;
             }
+            countManualSwitch(providerId, modelId);
             const pickedSessionId = controlledSessionId ?? currentSessionId;
             if (pickedSessionId) useSelectionStore.getState().pickSessionModel(pickedSessionId, providerId, modelId);
             if (!selection && !options?.applyVariant && !isAutoModel(providerId, modelId)) {
@@ -1953,6 +1961,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 }
                 return;
             }
+            countManualSwitch(providerId, modelId);
             const sessionId = controlledSessionId ?? currentSessionId;
             if (sessionId) useSelectionStore.getState().pickSessionModel(sessionId, providerId, modelId);
             if (!selection) setLastSelectedModel(providerId, modelId);
@@ -2314,6 +2323,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 return;
             }
 
+            countManualSwitch(targetProviderId, targetModelId);
             const sessionId = controlledSessionId ?? currentSessionId;
             if (sessionId) useSelectionStore.getState().pickSessionModel(sessionId, targetProviderId, targetModelId);
             closeMobilePanel();
