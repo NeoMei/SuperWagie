@@ -192,7 +192,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     }
   }, [attemptRelogin]);
 
-  useWebviewNavigation(webviewElement, {
+  const navigation = useWebviewNavigation(webviewElement, {
     initialUrl: src ?? '',
     onUrlChange: handleNavigationUrlChange,
   });
@@ -278,8 +278,11 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     };
    }, [webviewElement]);
  
-   const isLoading = chromium && navigation.status.kind === 'loading';
-   const currentUrl = navigation.url || activeUrlRef.current || WEB_URL;
+   // navigation 可能在 webview 尚未挂载时是 undefined（首次渲染），工具栏
+   // 各项都必须容忍缺省：加载态用 isLoading 本地变量，URL 回落到最近已知值。
+   const nav = navigation ?? undefined;
+   const isLoading = Boolean(nav?.status && nav.status.kind === 'loading');
+   const currentUrl = nav?.url || activeUrlRef.current || WEB_URL;
  
    const toolbar = (
      <>
