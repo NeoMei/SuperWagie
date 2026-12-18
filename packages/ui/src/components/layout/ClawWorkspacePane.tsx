@@ -8,6 +8,7 @@ import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { subscribePlatformAccountState } from '@/lib/platformAccount';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
+import { ContextPanelHeaderToolbar } from './contextPanelHeaderSlot';
 
 /**
  * The ClawMessenger workbench panel renders the real agentsbb web app in a
@@ -283,38 +284,45 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
    const isLoading = Boolean(nav?.status && nav.status.kind === 'loading');
    const currentUrl = nav?.url || activeUrlRef.current || WEB_URL;
  
+   const toolbar = (
+     <>
+       <Button
+         type="button"
+         variant="ghost"
+         size="xs"
+         onClick={handleReload}
+         className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
+         title={isLoading ? '停止加载' : '刷新'}
+         aria-label={isLoading ? '停止加载' : '刷新'}
+       >
+         <Icon name="refresh" className={cn('size-3.5', isLoading && 'animate-spin')} aria-hidden="true" />
+       </Button>
+       <Button
+         type="button"
+         variant="ghost"
+         size="xs"
+         onClick={() => void openExternalUrl(currentUrl)}
+         className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
+         title="在浏览器中打开"
+         aria-label="在浏览器中打开"
+       >
+         <Icon name="external-link" className="size-3.5" aria-hidden="true" />
+       </Button>
+     </>
+   );
+ 
    return (
-     <div className={cn('relative flex h-full w-full min-h-0 min-w-0 flex-col bg-background', !visible && 'invisible pointer-events-none')}>
-      <div className="absolute inset-x-0 top-0 z-20 flex h-10 items-center gap-1.5 border-b border-border bg-background/95 px-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-xs font-medium text-foreground">虾说工作台</span>
-        </div>
-        <div className="ms-auto flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={handleReload}
-            className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
-            title={isLoading ? '停止加载' : '刷新'}
-            aria-label={isLoading ? '停止加载' : '刷新'}
-          >
-            <Icon name="refresh" className={cn('size-3.5', isLoading && 'animate-spin')} aria-hidden="true" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => void openExternalUrl(currentUrl)}
-            className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
-            title="在浏览器中打开"
-            aria-label="在浏览器中打开"
-          >
-            <Icon name="external-link" className="size-3.5" aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
-      <div className="relative min-h-0 flex-1">
+     <div className={cn('relative h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
+       <ContextPanelHeaderToolbar>
+         <div className="flex min-w-0 flex-1 items-center gap-1 pe-1">
+           <div className="flex min-w-0 items-center gap-1.5 ps-1.5 pe-1">
+             <span className="truncate typography-ui-label text-foreground">虾说工作台</span>
+           </div>
+           <div className="ms-auto flex shrink-0 items-center gap-1">
+             {toolbar}
+           </div>
+         </div>
+       </ContextPanelHeaderToolbar>
        {src ? (
          <webview
            ref={attachWebview}
@@ -324,7 +332,6 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
            style={{ width: '100%', height: '100%', border: 'none' }}
          />
        ) : null}
-       </div>
      </div>
    );
 };
