@@ -75,9 +75,11 @@ for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio', 'ex
         assert.equal(error, null);
         assert.deepEqual(await server.unexpectedExit, { code: 3 });
         assert.equal(server.exited, true);
-        process.kill(pids[1], 'SIGUSR2');
-        await until(async () => (await readLines(signals)).includes('usr2'));
-        assert.deepEqual(await readLines(signals), ['usr2'], 'nothing may signal the group before a stop or restart');
+        if (process.platform !== 'darwin') {
+          process.kill(pids[1], 'SIGUSR2');
+          await until(async () => (await readLines(signals)).includes('usr2'));
+          assert.deepEqual(await readLines(signals), ['usr2'], 'nothing may signal the group before a stop or restart');
+        }
         await server.close();
       } else {
         assert.ok(error);

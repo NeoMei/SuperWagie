@@ -246,12 +246,33 @@ test('PluginPane gates pageDirtyGuard to surface="page", preserves across rerend
     };
     await sendNext({ channel: 'openchamber.sdk', v: 1, type: 'hello' });
     await sendNext({ channel: 'openchamber.sdk', v: 1, type: 'page-dirty', payload: { dirty: true, reason: 'restored draft' } });
-    await act(async () => { nextFrame.dispatchEvent(new Event('load')); });
     expect(hasActiveDirtyGuestPage()).toBe(true);
     expect(getActiveDirtyGuestPage()?.reason).toBe('restored draft');
     expect(getActiveDirtyGuestPage()?.documentToken).not.toBe(tokenBeforeReload);
     await act(async () => {
-      useGuestsStore.getState().replaceCatalog([{ ...guest, version: '2.0.0', enabled: false }], runtimeKey);
+      window.dispatchEvent(new MessageEvent('message', { source: nextFrameWindow, data: 'oc:guest-retired' }));
+    });
+    expect(hasActiveDirtyGuestPage()).toBe(false);
+    await act(async () => {
+      useGuestsStore.getState().replaceCatalog([{ ...guest, version: '3.0.0' }], runtimeKey);
+    });
+    const thirdFrame = await waitForFrame();
+    const thirdWindow = new Window();
+    restores.push(() => { void thirdWindow.happyDOM.close(); });
+    Object.defineProperty(thirdFrame, 'contentWindow', { configurable: true, value: thirdWindow });
+    const thirdFrameWindow = thirdFrame.contentWindow;
+    if (!thirdFrameWindow) throw new Error('Third frame window missing');
+    const thirdPost = spyOn(thirdFrameWindow, 'postMessage').mockImplementation((data) => {
+      pageReceived.push(hostMessageSchema.parse(data));
+    });
+    restores.push(() => thirdPost.mockRestore());
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { source: thirdFrameWindow, data: { channel: 'openchamber.sdk', v: 1, type: 'hello' } }));
+      window.dispatchEvent(new MessageEvent('message', { source: thirdFrameWindow, data: { channel: 'openchamber.sdk', v: 1, type: 'page-dirty', payload: { dirty: true, reason: 'before disable' } } }));
+    });
+    expect(hasActiveDirtyGuestPage()).toBe(true);
+    await act(async () => {
+      useGuestsStore.getState().replaceCatalog([{ ...guest, version: '3.0.0', enabled: false }], runtimeKey);
     });
     expect(hasActiveDirtyGuestPage()).toBe(false);
     expect(useUIStore.getState().openGuestPageId).toBeNull();

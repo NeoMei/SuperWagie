@@ -4,6 +4,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 const OPEN_TAG = '<openui-lang>';
 const CLOSE_TAG = '</openui-lang>';
 const OPEN_LINE = /^ {0,3}<openui-lang>/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const FENCE_MARKER = /^(`{3,}|~{3,})/;
 const LANGUAGE_LINE = /^\s*openui-lang\s*$/;
 const RECOVERED_BODY_LABEL = 'oc-recovered-body-label';

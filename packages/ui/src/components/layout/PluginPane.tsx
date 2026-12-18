@@ -648,6 +648,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         retiredFrame.current = frame;
         disposed = true;
         frameDocumentRef.current = Symbol();
+        pageDirtyRef.current.clear();
         clearSubscriptions();
         stopLateGenerateListening();
         stopOpenTaskListening();

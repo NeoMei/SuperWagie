@@ -286,7 +286,7 @@ const preserveRevertFilesPlugin = (rewritten) => ({
       });`) };
       }
       if (!code.includes('Effect.fn("SessionRevert.stage")')) return undefined;
-      const stage = /const snapshot = yield\* \w+;\s*const original = input\.session\.revert\?\.snapshot[\s\S]+?yield\* bus\.publish\((\w+\.RevertEvent)\.Staged,/;
+      const stage = /const snapshot = yield\* \w+;\s*const original = (?:revertFiles \? )?input\.session\.revert\?\.snapshot[\s\S]+?yield\* bus\.publish\((\w+\.RevertEvent)\.Staged,/;
       if (!stage.test(code)) throw new Error('Cannot find the OpenCode revert snapshot restore');
       rewritten.add('stage');
       return { loader: 'js', contents: code.replace(stage, (original, event) => `
@@ -412,5 +412,8 @@ const main = async () => {
 
 main().catch((error) => {
   console.error(error instanceof Error ? error.message : error);
+  if (Array.isArray(error?.errors)) {
+    for (const item of error.errors) console.error(item);
+  }
   process.exit(1);
 });

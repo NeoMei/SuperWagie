@@ -20,8 +20,6 @@ export const guestMay = (guest: InstalledGuest | null, capability: GuestCapabili
   guest !== null && isGuestActive(guest) && hasGuestCapability(guest.capabilities, capability)
 );
 
-export const NOT_GRANTED_MESSAGE = 'The user has not allowed this capability for the extension.';
-
 /** A hidden frame has no dialog to fill, so it never gets the native picker. */
 export const canAdvertiseDirectoryPicker = (headless: boolean, canRequest: boolean): boolean => (
   !headless && canRequest

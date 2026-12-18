@@ -622,7 +622,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     [branches],
   );
 
-  const performCheckout = React.useCallback(async (branch: string, isCurrentVisit = () => true) => {
+  const performCheckout = React.useCallback(async (branch: string, isCurrentVisit: () => boolean = () => true) => {
     if (!currentDirectory) return;
     await checkoutAndReport(currentDirectory, branch.replace(/^remotes\//, ''), {
       git,

@@ -55,9 +55,6 @@ export const createServiceHostApi = ({
   const mayChangePluginOptions = budget(SERVICE_PLUGIN_OPTIONS_CHANGES_PER_MINUTE, 60 * 1000);
   const serviceEnded = () => fail(401, 'HANDLE_UNKNOWN', 'This service is no longer running.');
   const disabled = () => fail(403, 'DISABLED', 'The extension is paused or not approved.');
-  const needs = (guest, capability) => (guest.capabilityGrants?.includes(capability) === true
-    ? null
-    : fail(403, 'NOT_GRANTED', `The extension is not allowed to use ${capability}.`));
 
   const approvedGuest = async (id) => {
     const guest = (await listGuests()).find((row) => row.id === id);
