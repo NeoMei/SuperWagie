@@ -66,27 +66,25 @@ An explicit origin allows its authenticated requests without removing browser
 fetch metadata or allowing arbitrary origins at the proxy.
 
 Packaged Desktop resolves its engine in this order: administrator policy, the
-user's explicit `settings.opencodeBinary` binding, then a verified managed release newer than the packaged engine, then the bundled OpenCode
+user's explicit `settings.opencodeBinary` binding, then the bundled OpenCode
 server entry in `resources/opencode-server/serve.mjs`. The server is launched
 through the host runtime with the same private data root, authenticated loopback
 port and health checks as the previous CLI path. Shell-level OpenCode variables,
 PATH, package-manager locations and login-shell discovery are ignored in Desktop.
-If a package was staged without the server, the bundled CLI remains a bounded
-compatibility fallback. A missing server and CLI fails managed startup with
+If a package was staged without the server, a verified managed CLI release newer
+than the packaged CLI and then the bundled CLI remain bounded compatibility
+fallbacks. A missing server and CLI fails managed startup with
 `OPENCODE_BINARY_MISSING`; it never falls through to a system installation.
 
 The bundled server is staged from the pinned `@opencode/server@2.5.1` package
-and its platform-native assets. Its launch entry owns the server-only contract,
-so the desktop package does not need a CLI command path for ordinary operation.
-The existing CLI staging remains available for explicit development and recovery
-paths until all packaged runtimes have completed server acceptance. Administrator
-and explicit Settings bindings keep their existing priority.
-
-The desktop updater compares against the packaged server's version and launches the
-verified platform executable in server mode when it is newer. It confirms both
-the selected executable and the running server's version before reporting success.
-A cache entry marked by the former launcher's selection mismatch gets one retry
-during the update check. Other startup failures remain quarantined.
+and its platform-native assets. Its launch entry owns the server-only contract
+and carries SuperWagie's MCP client identity rewrites, so Desktop keeps using
+the bundled server and skips automatic downloads of unbranded official
+`@opencode/cli` binaries while `resources/opencode-server/serve.mjs` is present.
+SuperWagie releases advance the bundled OpenCode version together with the app.
+The existing CLI staging and managed CLI updater remain active only for legacy
+CLI-only packages without `resources/opencode-server`. Administrator and
+explicit Settings bindings keep their existing priority.
 
 ### Why compatibility engines stay with their package
 

@@ -499,7 +499,7 @@ describe('OpenCode env runtime', () => {
     expect(state.resolvedOpencodeBinarySource).toBe('bundled');
   });
 
-  it('launches a newer managed engine ahead of the desktop server and falls back after quarantine', () => {
+  it('keeps the bundled desktop server ahead of a newer cached official CLI runtime', () => {
     process.env.OPENCHAMBER_RUNTIME = 'desktop';
     createBundledCli();
     const server = path.join(process.resourcesPath, 'opencode-server', 'serve.mjs');
@@ -513,10 +513,8 @@ describe('OpenCode env runtime', () => {
     });
     expect(runtime.ensureOpencodeCliEnv()).toBe(server);
     expect(runtime.isBundledOpenCodeRuntime(server)).toBe(true);
-    const newer = createManagedRuntime({ root, version: '2.4.3' });
-    runtime.clearResolvedOpenCodeBinary();
-    expect(runtime.ensureOpencodeCliEnv()).toBe(newer);
-    fs.writeFileSync(path.join(path.dirname(newer), 'failed.json'), '{}');
+    expect(runtime.supportsManagedOpenCodeRuntimeUpdates()).toBe(false);
+    createManagedRuntime({ root, version: '2.4.3' });
     runtime.clearResolvedOpenCodeBinary();
     expect(runtime.ensureOpencodeCliEnv()).toBe(server);
   });

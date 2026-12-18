@@ -378,7 +378,12 @@ export const createOpenCodeEnvRuntime = (deps) => {
     return null;
   };
 
-  const supportsManagedOpenCodeRuntimeUpdates = () => !fixedPackagedOpenCodeCliCandidate();
+  // The bundled OpenCode server carries SuperWagie's MCP client identity;
+  // official npm CLI binaries would revert that identity to upstream defaults.
+  const supportsManagedOpenCodeRuntimeUpdates = () => (
+    !resolveBundledOpenCodeServer(bundledOpenCodeServerDirectories())
+    && !fixedPackagedOpenCodeCliCandidate()
+  );
 
   const resolvePackagedOpenCodeCliPath = () => {
     const fixed = fixedPackagedOpenCodeCliCandidate();

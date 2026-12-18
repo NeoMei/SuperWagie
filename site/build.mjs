@@ -549,6 +549,30 @@ ${footerHtml(lang)}
   await fs.writeFile(out, html);
 };
 
+const OAUTH_CLIENT_METADATA = Object.freeze({
+  client_id: `${SITE}/oauth/superwagie/client.json`,
+  client_name: 'SuperWagie',
+  client_uri: SITE,
+  logo_uri: `${SITE}/assets/brand-logo.png`,
+  application_type: 'native',
+  redirect_uris: [
+    'http://127.0.0.1/callback',
+    'http://localhost/callback',
+    'http://127.0.0.1/mcp/oauth/callback',
+  ],
+  grant_types: [
+    'authorization_code',
+    'refresh_token',
+  ],
+  response_types: [
+    'code',
+  ],
+  token_endpoint_auth_method: 'none',
+  token_endpoint_auth_methods_supported: [
+    'none',
+  ],
+});
+
 const run = async () => {
   // The standalone publisher applies the full runtime schema. Preview projection
   // keeps this builder dependency-free and validates before replacing the old site.
@@ -611,6 +635,13 @@ ${navHtml('zh', ['', 'home', 'home', '', ''])}
 ${footerHtml('zh')}
 </body></html>`;
   await fs.writeFile(path.join(DIST, '404.html'), notFound);
+
+  const oauthClientDir = path.join(DIST, 'oauth', 'superwagie');
+  await fs.mkdir(oauthClientDir, { recursive: true });
+  await fs.writeFile(
+    path.join(oauthClientDir, 'client.json'),
+    `${JSON.stringify(OAUTH_CLIENT_METADATA, null, 2)}\n`,
+  );
 
   await fs.writeFile(path.join(DIST, 'sitemap.xml'), sitemap);
   await fs.writeFile(path.join(DIST, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /downloads/\n\nSitemap: ${SITE}/sitemap.xml\n`);

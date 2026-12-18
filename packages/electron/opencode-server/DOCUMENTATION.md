@@ -23,6 +23,7 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - The staged natives match the target platform and architecture, not the build host's: Windows arm64 builds on x64 and macOS x64 on arm64. `verify-opencode-server.mjs` reads every native file's header to prove it.
 - Desktop staging carries `rg` from the ripgrep release `@opencode/core` pins in `dist/ripgrep/release.js` after verifying its SHA-256 checksum, so OpenCode's grep and glob tools and agent shell commands find `rg` without a runtime download.
 - The bundle carries the JavaScript of the Claude Agent SDK, at the version `@opencode/core` names as its optional peer, so OpenCode's Claude Agent provider works. The SDK's platform package (a Claude Code binary) stays out: the provider runs the user's `claude`.
+- `scripts/opencode-mcp-identity.mjs` rewrites upstream OpenCode MCP client identity during bundling so standard MCP `initialize` handshakes report `clientInfo: { name: "SuperWagie", version: "<app version>" }`, OAuth 2.1 Dynamic Client Registration sends `client_name: "SuperWagie"`, `client_uri: "https://www.superwagie.com"`, and `logo_uri: "https://www.superwagie.com/assets/brand-logo.png"`, and the local OAuth callback page displays `犇马 SuperWagie`. Re-authorization skips cached legacy `opencode` client registrations while keeping existing token refreshes working. CIMD stays gated behind `SUPERWAGIE_MCP_OAUTH_CIMD=1` until `https://www.superwagie.com/oauth/superwagie/client.json` is live in production, so OAuth servers fall back to branded DCR immediately.
 
 On Windows, deleting a watched project can make Node send its absolute folder name in a continuous stream of change events. Before OpenCode loads, the bundled server wraps `fs.watch` to close that handle on its first absolute-name event. Relative names still reach the listener, and watches using other encodings retain their original behavior. This wrapper runs only in the bundled Node server.
 
@@ -59,5 +60,9 @@ User-installed plugins can import `@opencode/plugin` without a copy installed be
 ### Why both Claude Code flags gate the same roots
 
 The server reads `.claude` directories only for skills, so either `OPENCODE_DISABLE_CLAUDE_CODE` or `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS` disables those roots.
+
+### Why MCP identity is rewritten during bundling and not through bun patches
+
+`bun-patches` pins exact upstream package versions and breaks `bun install` on every OpenCode bump. A `Bun.build` plugin in `prepare-opencode-server.mjs` matches upstream source markers structurally and fails the build loudly if any expected target disappears on a new OpenCode release.
 
 TypeScript plugin entries can import sibling files and directory indexes using Bun's resolution order. The bundled loader and the folder trust assessment share the ordered file candidates. The fallback applies to unresolved relative ESM imports from installed TypeScript or an OpenCode-marked local plugin. Node keeps its normal behavior for CommonJS and other modules.
