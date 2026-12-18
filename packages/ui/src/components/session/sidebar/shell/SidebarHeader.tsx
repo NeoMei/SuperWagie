@@ -27,6 +27,17 @@ import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useUIStore } from '@/stores/useUIStore';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
+import { useOnDemandComponent } from '@/hooks/useOnDemandComponent';
+import { createSidebarSectionFromTemplate, SIDEBAR_SECTION_NAME_MAX, SIDEBAR_SECTION_TEXT_MAX } from '@/lib/sidebarSections';
+import {
+  canAddSidebarSection,
+  closeSectionsManager,
+  editSection,
+  openSectionsManager,
+  useSidebarSectionsUiStore,
+} from '../sections/sectionActions';
+
+const loadSectionsManager = () => import('../sections/SidebarSectionsManager').then((module) => module.SidebarSectionsManager);
 
 type Props = {
   hideDirectoryControls: boolean;
@@ -170,9 +181,22 @@ export function SidebarHeader(props: Props): React.ReactNode {
   const [toolbarExpanded, setToolbarExpanded] = React.useState(false);
   const toolbarPanelId = React.useId();
   const rowRef = React.useRef<HTMLDivElement>(null);
+  const headerRef = React.useRef<HTMLDivElement>(null);
+  const sectionsTriggerRef = React.useRef<HTMLButtonElement>(null);
   const fixedToolsRef = React.useRef<HTMLDivElement>(null);
   const listControlsRef = React.useRef<HTMLDivElement>(null);
   const guestPagesInline = useGuestPagesFitInline(rowRef, fixedToolsRef, listControlsRef, guestPages.length, toolbarExpanded);
+  const sectionsManagerOpen = useSidebarSectionsUiStore((state) => state.managerOpen);
+  const SectionsManager = useOnDemandComponent(sectionsManagerOpen, loadSectionsManager, closeSectionsManager);
+  const configuredSections = useSessionDisplayStore((state) => state.sections);
+  const canSaveSearch = showSectionControls && hasSessionSearchQuery && canAddSidebarSection(configuredSections);
+  const saveSearchAsSection = (): void => {
+    const query = sessionSearchQuery.trim();
+    if (!query) return;
+    const section = createSidebarSectionFromTemplate('blank', query.slice(0, SIDEBAR_SECTION_NAME_MAX));
+    editSection({ ...section, filter: { ...section.filter, text: [query.slice(0, SIDEBAR_SECTION_TEXT_MAX)] } }, true);
+    closeSessionSearch();
+  };
 
   const selectionModeEnabled = useSessionMultiSelectStore((state) => state.enabled);
   const toggleSelectionMode = useSessionMultiSelectStore((state) => state.toggleMode);
@@ -305,6 +329,10 @@ export function SidebarHeader(props: Props): React.ReactNode {
         setDetailedZoneRows(!detailedZoneRows);
         void updateDesktopSettings({ sidebarDetailedZoneRows: !detailedZoneRows });
       })}
+      <DropdownMenuItem onClick={openSectionsManager} className="flex items-center gap-2">
+        <Icon name="list-settings" className="h-4 w-4" />
+        <span>{t('sessions.sidebar.sections.open')}</span>
+      </DropdownMenuItem>
     </>);
   }
   if (!isSingleProjectMode) {
@@ -401,7 +429,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
   );
 
   return (
-    <div className="select-none flex-shrink-0 px-2.5 py-1">
+    <div ref={headerRef} className="select-none flex-shrink-0 px-2.5 py-1">
       <div className="flex h-auto min-h-8 flex-col gap-1">
         <div ref={rowRef} className="flex min-h-8 flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
@@ -480,6 +508,25 @@ export function SidebarHeader(props: Props): React.ReactNode {
               <TooltipContent side="bottom" sideOffset={4}><p>{t('sessions.sidebar.header.actions.addProject')}</p></TooltipContent>
             </Tooltip>
 
+            {showSectionControls ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    ref={sectionsTriggerRef}
+                    type="button"
+                    onClick={sectionsManagerOpen ? closeSectionsManager : openSectionsManager}
+                    className={cn(headerActionButtonClass, sectionsManagerOpen ? PRESSED_PAGE_BUTTON_CLASS : IDLE_PAGE_BUTTON_CLASS)}
+                    aria-label={t('sessions.sidebar.sections.customize')}
+                    aria-expanded={sectionsManagerOpen}
+                  >
+                    <Icon name="list-settings" className={headerActionIconClass} />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" sideOffset={4}><p>{t('sessions.sidebar.sections.customize')}</p></TooltipContent>
+              </Tooltip>
+            ) : null}
+            {showSectionControls && SectionsManager ? <SectionsManager anchor={headerRef} trigger={sectionsTriggerRef} /> : null}
+
             <DropdownMenu>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -517,7 +564,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
         </div>
 
         {isSessionSearchOpen ? (
-          <div className="pb-1">
+          <div className="flex flex-col gap-1 pb-1">
             <SessionSearchInput
               inputRef={sessionSearchInputRef}
               value={sessionSearchQuery}
@@ -532,6 +579,16 @@ export function SidebarHeader(props: Props): React.ReactNode {
                 : undefined}
               trailingHint={t('sessions.sidebar.header.search.escapeHint')}
             />
+            {canSaveSearch ? (
+              <button
+                type="button"
+                onClick={saveSearchAsSection}
+                className="inline-flex items-center gap-1 self-start rounded-md px-1.5 py-0.5 typography-micro text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              >
+                <Icon name="stack" className="size-3.5" />
+                <span>{t('sessions.sidebar.sections.saveSearch')}</span>
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>

@@ -38,6 +38,13 @@ import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useUIStore, type FileEditorKeymap, type ImageExportTarget, type LargeTextPasteBehavior } from '@/stores/useUIStore';
 import { isSessionGoalAuditTimeoutSeconds, isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import {
+  hiddenSidebarSectionsSchema,
+  SIDEBAR_SESSION_BATCH_MAX,
+  SIDEBAR_SESSION_BATCH_MIN,
+  sidebarPinListsSchema,
+  sidebarSectionsSchema,
+} from '@/lib/sidebarSections';
 import { z } from 'zod';
 import {
   fromSchema,
@@ -428,11 +435,41 @@ export const SETTINGS_REGISTRY = {
   sidebarListSessionGrouping: field({ scope: 'profile', perSurface: true, parse: parseOneOf(['project', 'time']), ui: sessionDisplayField('listSessionGrouping') }),
   sidebarGrouping: field({ scope: 'profile', perSurface: true, parse: parseOneOf(['project', 'time']), ui: sessionDisplayField('sidebarGrouping') }),
   sidebarKeepWorkInPlace: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('keepWorkInPlace') }),
+  sidebarKeepPinnedInPlace: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('keepPinnedInPlace') }),
+  sidebarSessionBatchSize: field({ scope: 'profile', parse: parseIntegerInRange(SIDEBAR_SESSION_BATCH_MIN, SIDEBAR_SESSION_BATCH_MAX), ui: sessionDisplayField('sessionBatchSize') }),
   sidebarProjectSortOrder: field({ scope: 'profile', parse: parseOneOf(['manual', 'a-z', 'z-a', 'date-added', 'recent']), ui: sessionDisplayField('projectSortOrder') }),
   sidebarShowChatsSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showChatsSection') }),
   sidebarShowWorkSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showWorkSection') }),
   sidebarShowPinnedSection: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('showPinnedSection') }),
   sidebarDetailedZoneRows: field({ scope: 'profile', perSurface: true, parse: parseBoolean, ui: sessionDisplayField('detailedZoneRows') }),
+  sidebarSections: field({
+    scope: 'profile',
+    parse: fromSchema(sidebarSectionsSchema),
+    ui: {
+      read: () => useSessionDisplayStore.getState().sections,
+      write: (value) => useSessionDisplayStore.getState().setSections(value),
+      autoSave: false,
+    },
+  }),
+  sidebarPinLists: field({
+    scope: 'profile',
+    parse: fromSchema(sidebarPinListsSchema),
+    ui: {
+      read: () => useSessionDisplayStore.getState().pinLists,
+      write: (value) => useSessionDisplayStore.getState().setPinLists(value),
+      autoSave: false,
+    },
+  }),
+  sidebarHiddenSections: field({
+    scope: 'profile',
+    perSurface: true,
+    parse: fromSchema(hiddenSidebarSectionsSchema),
+    ui: {
+      read: () => useSessionDisplayStore.getState().hiddenSections,
+      write: (value) => useSessionDisplayStore.getState().setHiddenSections(value),
+      autoSave: false,
+    },
+  }),
 
   // ── Work status ──
   workStatusSectionOrder: field({

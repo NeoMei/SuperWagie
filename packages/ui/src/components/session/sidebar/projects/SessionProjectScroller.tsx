@@ -39,6 +39,10 @@ import { WorkCategoryHeader } from '../WorkCategoryHeader';
 import type { WorkCategoryHeaderKey } from '@/lib/creation';
 import { resolveSessionSidebarStickyHeader, type SessionSidebarRow, type SessionSidebarRowModel } from '../sessionSidebarRowModel';
 import { SortableGroupItem, SortableProjectItem } from './sortableItems';
+import { SortableSidebarSection } from './SortableSidebarSection';
+import { sectionDragId, sectionIdOfRow } from './sectionDrag';
+import { removeFolderFromSections, saveSidebarSections } from '../sections/sectionActions';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { SessionGroupSection, type SessionGroupSectionProps } from './SessionGroupSection';
 import type { ProjectSection } from './sessionProjectRender';
 import { formatProjectLabel } from '../utils';
@@ -181,7 +185,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
   // project moves among projects, a worktree among its own project's
   // worktrees. Mixing them shifted worktree headers under a dragged project
   // and let it drop on a worktree, which moved nothing.
-  const [activeDrag, setActiveDrag] = React.useState<{ kind: 'project' } | { kind: 'group'; projectId: string | null } | null>(null);
+  const [activeDrag, setActiveDrag] = React.useState<{ kind: 'project' } | { kind: 'group'; projectId: string | null } | { kind: 'section' } | null>(null);
   const isProjectDragging = activeDrag?.kind === 'project';
   const scrollContainerRef = React.useRef<HTMLElement | null>(null);
   const sensors = useSensors(
@@ -437,12 +441,15 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       />;
     }
     if (row.kind === 'activity-header') {
-      return <CrossfadeZoneHeader
+      const sectionId = sectionIdOfRow(row);
+      const header = <CrossfadeZoneHeader
         className="sticky top-0 z-20 bg-sidebar"
         data-sidebar-sticky-header="true"
       >
         <SessionSidebarActivityHeader
           activityKey={row.activityKey}
+          label={row.label}
+          preview={row.preview}
           collapsed={row.collapsed}
           forceExpanded={row.forceExpanded}
           alwaysShowActions={view.alwaysShowActions}
@@ -482,6 +489,16 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
           }}
         />
       </CrossfadeZoneHeader>;
+      if (!sectionId) return header;
+      const sectionDragDisabled = model.singleProjectMode || row.forceExpanded || model.state.editingId !== null || view.hideDirectoryControls || view.mobileVariant;
+      return <SortableSidebarSection
+        sectionId={sectionId}
+        rowKey={row.key}
+        disabled={sectionDragDisabled}
+        label={t('sessions.sidebar.sections.handle', { name: row.label ?? sectionId })}
+      >
+        {header}
+      </SortableSidebarSection>;
     }
     if (row.kind === 'project-header') {
       const project = row.section.project;
@@ -567,6 +584,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
               sessionEvents.requestDelete({ sessions: [...row.deleteSessions], mode: 'session' });
             } else if (!showDeletionDialog) {
               deleteFolder(row.scopeKey, row.folder.id);
+              removeFolderFromSections(row.folder.id);
             } else {
               setFolderDeleteConfirm({ scopeKey: row.scopeKey, folderId: row.folder.id, folderName: row.folder.name, subFolderCount: row.subFolderCount, sessionCount: row.nodes.length });
             }
@@ -643,12 +661,25 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     if (row.kind === 'status') return renderStatus(row);
     if (row.emptyKind === 'sidebar') return model.emptyState;
     if (row.emptyKind === 'search') return model.searchEmptyState;
+    if (row.emptyKind === 'section') {
+      return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: FLAT_TEXT_INSET_PX }}>
+        {t('sessions.sidebar.sections.empty')}
+      </div>;
+    }
     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
       {t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;
   }, [actions, confirmXuangeneDelete, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, openXuangeneWorkbench, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
 
   const structuralIds = React.useMemo(() => model.rowModel.rows.flatMap((row) => {
+    if (activeDrag?.kind === 'section') {
+      const sectionId = sectionIdOfRow(row);
+      return sectionId ? [sectionDragId(sectionId)] : [];
+    }
+    if (row.kind === 'activity-header') {
+      const sectionId = sectionIdOfRow(row);
+      return activeDrag === null && sectionId ? [sectionDragId(sectionId)] : [];
+    }
     if (row.kind === 'project-header') return activeDrag?.kind === 'group' ? [] : [row.section.project.id];
     if (row.kind !== 'group-header') return [];
     if (activeDrag?.kind === 'project') return [];
@@ -673,6 +704,10 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       >
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={(event) => {
           const activeId = String(event.active.id);
+          if (activeId.startsWith('section-drag:')) {
+            setActiveDrag({ kind: 'section' });
+            return;
+          }
           if (projectDragIds.has(activeId)) {
             setActiveDrag({ kind: 'project' });
             return;
@@ -701,6 +736,15 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
           if (view.hasSessionSearchQuery || model.state.editingId !== null || event.active.id === event.over.id) return;
           const activeId = String(event.active.id);
           const overId = String(event.over.id);
+          if (activeId.startsWith('section-drag:') && overId.startsWith('section-drag:')) {
+            const fromSectionId = activeId.slice('section-drag:'.length);
+            const toSectionId = overId.slice('section-drag:'.length);
+            const currentSections = useSessionDisplayStore.getState().sections;
+            const from = currentSections.findIndex((entry) => entry.id === fromSectionId);
+            const to = currentSections.findIndex((entry) => entry.id === toSectionId);
+            if (from >= 0 && to >= 0 && from !== to) saveSidebarSections(arrayMove(currentSections, from, to));
+            return;
+          }
           const projectIds = model.sectionsForRender.map((section) => section.project.id);
           const projectFrom = projectIds.indexOf(activeId);
           const projectTo = projectIds.indexOf(overId);
@@ -728,6 +772,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     <FolderDeleteConfirmDialog value={folderDeleteConfirm} setValue={setFolderDeleteConfirm} onConfirm={() => {
       if (!folderDeleteConfirm) return;
       deleteFolder(folderDeleteConfirm.scopeKey, folderDeleteConfirm.folderId);
+      removeFolderFromSections(folderDeleteConfirm.folderId);
       setFolderDeleteConfirm(null);
     }} />
     {archiveAllConfirm.dialog}

@@ -167,10 +167,28 @@ export function rankByQuery<T>(
 export function matchesRankQuery(
   texts: ReadonlyArray<string | null | undefined>,
   query: string,
+  options?: { wordStart?: boolean },
 ): boolean {
   const tokens = tokenizeRankQuery(query);
   if (tokens.length === 0) return true;
   const rankFields = buildRankFields(texts);
+  if (options?.wordStart) return tokens.every((token) => matchesTokenAtWordStart(token, rankFields));
   return tokens.every((token) => scoreRankToken(token, rankFields) !== RANK_TOKEN_MISS);
 }
+
+export const SIDEBAR_SEARCH = { wordStart: true } as const;
+
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+
+const matchesTokenAtWordStart = (token: string, { fields }: RankFields): boolean => {
+  const compactToken = compactText(token);
+  return fields.some((field) => {
+    for (let index = 0; index < field.length; index += 1) {
+      if (index > 0 && WORD_CHARACTER.test(field[index - 1])) continue;
+      if (field.startsWith(token, index)) return true;
+      if (token.length > 1 && compactToken.length > 0 && compactText(field.slice(index)).startsWith(compactToken)) return true;
+    }
+    return false;
+  });
+};
 
