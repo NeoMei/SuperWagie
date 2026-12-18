@@ -590,3 +590,13 @@ export type {
 
 export type { GuestResultCard, GuestResultCardsRequest } from './result-cards.ts';
 export { GUEST_RESULT_CARDS_MAX } from './result-cards.ts';
+export {
+  GUEST_NOTIFY_BODY_MAX,
+  GUEST_NOTIFY_TAG_MAX,
+  GUEST_NOTIFY_TITLE_MAX,
+  isGuestNotifyResult,
+  type GuestNotifyDisabledReason,
+  type GuestNotifyMessage,
+  type GuestNotifyRequest,
+  type GuestNotifyResult,
+} from './notify.ts';

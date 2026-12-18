@@ -6,6 +6,7 @@ import { guestPopoverClosedEventSchema, guestPopoverDataSchema, guestPopoverRequ
 import { serviceBytesResultPayloadSchema, serviceRequestPayloadSchema } from './service-bytes-schemas.ts';
 import { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 import { GUEST_SESSION_ACTIVITIES_MAX } from './session-activity.ts';
+import { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX } from './notify.ts';
 
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import {
@@ -210,6 +211,18 @@ const listModelsResultPayloadSchema = z.object({
   current: z.string().min(1).nullable(),
 });
 
+export const guestNotifyRequestSchema = z.object({
+  title: z.string().trim().min(1).max(GUEST_NOTIFY_TITLE_MAX),
+  body: z.string().trim().min(1).max(GUEST_NOTIFY_BODY_MAX).optional(),
+  tag: z.string().trim().min(1).max(GUEST_NOTIFY_TAG_MAX).optional(),
+  showWhenFocused: z.boolean().optional(),
+}).strict();
+
+export const guestNotifyResultSchema = z.discriminatedUnion('delivered', [
+  z.object({ delivered: z.literal(true) }).strict(),
+  z.object({ delivered: z.literal(false), reason: z.literal('extension-disabled') }).strict(),
+]);
+
 const hostResultPayloadSchema = z.union([
   guestStorageResultSchema,
   guestWorkspaceSnapshotSchema,
@@ -229,6 +242,7 @@ const hostResultPayloadSchema = z.union([
   generateResultPayloadSchema,
   pickDirectoryResultPayloadSchema,
   listModelsResultPayloadSchema,
+  guestNotifyResultSchema,
 ]);
 
 const attachPayloadSchema = z.object({
@@ -303,6 +317,7 @@ const readyPayloadSchema = z.object({
     taskDetail: z.literal(true).optional(),
     serviceBytes: z.literal(true).optional(),
     sessionActivities: z.literal(true).optional(),
+    notify: z.literal(true).optional(),
   }).optional(),
 });
 
@@ -560,6 +575,7 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
       persistent: z.boolean().optional(),
     }),
   }),
+  z.object({ ...envelope, type: z.literal('notify'), id: z.string().min(1), payload: guestNotifyRequestSchema }),
   z.object({
     ...envelope,
     type: z.literal('open-url'),

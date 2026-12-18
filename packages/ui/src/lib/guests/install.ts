@@ -216,6 +216,19 @@ export const setGuestEnabled = async (id: string, enabled: boolean): Promise<boo
   }
 };
 
+export const setGuestNotifyEnabled = async (id: string, enabled: boolean): Promise<boolean> => {
+  try {
+    const response = await runtimeFetch(`/api/guests/${encodeURIComponent(id)}/notify-enabled`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+};
+
 /** Record the user's answer to the approval dialog. An empty list withdraws approval. */
 export const approveGuestCapabilities = async (id: string, granted: readonly GuestCapability[]): Promise<boolean> => {
   try {

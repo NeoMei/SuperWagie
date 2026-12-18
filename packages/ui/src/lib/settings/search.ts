@@ -1571,6 +1571,14 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['completion', 'subtasks', 'errors', 'questions'],
   },
   {
+    id: 'notifications.extensions',
+    page: 'notifications',
+    titleKey: 'settings.notifications.extensions.title',
+    descriptionKey: 'settings.notifications.extensions.info',
+    keywords: ['extensions', 'plugins', 'alerts', 'muted'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'notifications.push',
     page: 'notifications',
     titleKey: 'settings.notifications.page.push.title',

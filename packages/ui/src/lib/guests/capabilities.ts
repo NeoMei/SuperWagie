@@ -2,6 +2,8 @@ import { hasGuestCapability, isGuestApproved, type GuestCapability } from '@open
 
 import type { InstalledGuest } from './types.ts';
 
+export const NOT_GRANTED_MESSAGE = 'The user has not allowed this capability for the extension.';
+
 /**
  * A guest takes part in the app only when the user has not paused it and has
  * approved everything its package asks for. Rail icons, attach rows,

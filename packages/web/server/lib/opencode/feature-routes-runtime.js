@@ -289,6 +289,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       // Absent in builds without workflows; their routes are then not served.
       workflowRuntime = null,
       computerUseRuntime = null,
+      guestNotifier = null,
     } = routeDependencies;
 
     registerSettingsUtilityRoutes(app, {
@@ -781,6 +782,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       },
       surfaceViewerHeaders, trackers,
       scheduledTaskService, creationProjectService, weatherService, projectContextRuntime, agentWikiMcpBridge, computerUseRuntime,
+      guestNotifier,
     });
     // The providers extensions served before the restart, before any request reads the list.
     await extensionSourceControlProviders.reconcile().catch((error) => {

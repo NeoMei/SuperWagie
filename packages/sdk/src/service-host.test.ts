@@ -34,6 +34,7 @@ describe('createServiceHost', () => {
         'settings.read': { settings: { region: 'cn' } },
         'panels.emit': { delivered: true },
         'status.set': { saved: true },
+        'notifications.send': { delivered: true },
       };
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ result: results[parsed.data.method] }));
     });
@@ -49,11 +50,13 @@ describe('createServiceHost', () => {
       expect(await host.readSettings()).toEqual({ region: 'cn' });
       expect(await host.emit('sync', { count: 2 })).toEqual({ delivered: true });
       expect(await host.needsConfiguration('Connect a workspace')).toEqual({ saved: true });
+      expect(await host.notify({ title: 'Reset in 24h', body: '12% left', tag: 'codex-reset' })).toEqual({ delivered: true });
       expect(received).toEqual([
         { method: 'locale.read', input: {} },
         { method: 'settings.read', input: {} },
         { method: 'panels.emit', input: { topic: 'sync', data: { count: 2 } } },
         { method: 'status.set', input: { needsConfiguration: 'Connect a workspace' } },
+        { method: 'notifications.send', input: { title: 'Reset in 24h', body: '12% left', tag: 'codex-reset' } },
       ]);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));

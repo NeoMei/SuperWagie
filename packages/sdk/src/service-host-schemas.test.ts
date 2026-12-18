@@ -46,3 +46,30 @@ describe('status.set', () => {
     expect(serviceHostCallSchema.safeParse({ method: 'status.set', input: {} }).success).toBe(false);
   });
 });
+
+describe('notifications.send service host schema', () => {
+  test('accepts bounded notification input and rejects empty, oversized, or unknown fields', () => {
+    expect(SERVICE_HOST_METHODS).toContain('notifications.send');
+    expect(serviceHostCallSchema.safeParse({
+      method: 'notifications.send',
+      input: { title: '  Reset in 24h  ', body: '  90% chance  ', tag: 'codex-reset', showWhenFocused: false },
+    })).toMatchObject({
+      success: true,
+      data: { method: 'notifications.send', input: { title: 'Reset in 24h', body: '90% chance', tag: 'codex-reset', showWhenFocused: false } },
+    });
+    expect(serviceHostCallSchema.safeParse({ method: 'notifications.send', input: { title: 'Reset soon' } }).success).toBe(true);
+    for (const bad of [
+      {},
+      { title: '   ' },
+      { title: 'x'.repeat(121) },
+      { title: 'Ok', body: '   ' },
+      { title: 'Ok', body: 'x'.repeat(501) },
+      { title: 'Ok', tag: '' },
+      { title: 'Ok', tag: 'x'.repeat(129) },
+      { title: 'Ok', showWhenFocused: 'yes' },
+      { title: 'Ok', extra: true },
+    ]) {
+      expect(serviceHostCallSchema.safeParse({ method: 'notifications.send', input: bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+});

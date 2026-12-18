@@ -85,6 +85,11 @@ var GUEST_STATUS_CONTROL_VALUE_MAX = 80;
 var GUEST_FILE_EDITOR_CONTENT_MAX = 20000000;
 var GUEST_FILE_EDITOR_VERSION_MAX = 256;
 var patternExpressions = new Map;
+// packages/sdk/src/notify.ts
+var GUEST_NOTIFY_TITLE_MAX = 120;
+var GUEST_NOTIFY_BODY_MAX = 500;
+var GUEST_NOTIFY_TAG_MAX = 128;
+
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -6416,6 +6421,7 @@ var HOST_REQUEST_ERROR_CODES = [
   "DENIED",
   "NO_MODEL",
   "MODEL_FAILED",
+  "TOO_MANY_NOTIFICATIONS",
   "UNSUPPORTED"
 ];
 var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];
@@ -6612,6 +6618,16 @@ var listModelsResultPayloadSchema = object({
   })),
   current: string2().min(1).nullable()
 });
+var guestNotifyRequestSchema = object({
+  title: string2().trim().min(1).max(GUEST_NOTIFY_TITLE_MAX),
+  body: string2().trim().min(1).max(GUEST_NOTIFY_BODY_MAX).optional(),
+  tag: string2().trim().min(1).max(GUEST_NOTIFY_TAG_MAX).optional(),
+  showWhenFocused: boolean2().optional()
+}).strict();
+var guestNotifyResultSchema = discriminatedUnion("delivered", [
+  object({ delivered: literal(true) }).strict(),
+  object({ delivered: literal(false), reason: literal("extension-disabled") }).strict()
+]);
 var hostResultPayloadSchema = union([
   guestStorageResultSchema,
   guestWorkspaceSnapshotSchema,
@@ -6630,7 +6646,8 @@ var hostResultPayloadSchema = union([
   object({ dataUrl: string2().nullable() }),
   generateResultPayloadSchema,
   pickDirectoryResultPayloadSchema,
-  listModelsResultPayloadSchema
+  listModelsResultPayloadSchema,
+  guestNotifyResultSchema
 ]);
 var attachPayloadSchema = object({
   providerId: string2().trim().regex(ATTACH_PROVIDER_ID),
@@ -6696,7 +6713,8 @@ var readyPayloadSchema = object({
     modelPicker: literal(true).optional(),
     taskDetail: literal(true).optional(),
     serviceBytes: literal(true).optional(),
-    sessionActivities: literal(true).optional()
+    sessionActivities: literal(true).optional(),
+    notify: literal(true).optional()
   }).optional()
 });
 var hostResultSchema = object({
@@ -6938,6 +6956,7 @@ var guestMessageSchema = discriminatedUnion("type", [
       persistent: boolean2().optional()
     })
   }),
+  object({ ...envelope, type: literal("notify"), id: string2().min(1), payload: guestNotifyRequestSchema }),
   object({
     ...envelope,
     type: literal("open-url"),

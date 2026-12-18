@@ -181,7 +181,7 @@ import { createGracefulShutdownRuntime } from './lib/opencode/shutdown-runtime.j
 import { beginGuestServiceHost, beginGuestServiceShutdown, stopAllGuestServices } from './lib/guests/service.js';
 import { registerServiceHostApi } from './lib/guests/service-host-api.js';
 import { guestServiceRegistryDir } from './lib/guests/service-registry.js';
-import { findInstalledGuest } from './lib/guests/catalog.js';
+import { findInstalledGuest, listInstalledGuests } from './lib/guests/catalog.js';
 import { extensionsPersistPath } from './lib/guests/persist.js';
 import { createGuestSurfaceRuntime } from './lib/guests/surface.js';
 import { BROWSER_PROVIDER_IDLE_MS } from '@openchamber/sdk';
@@ -234,7 +234,7 @@ import { createScheduledTaskService } from './lib/scheduled-tasks/service.js';
 import { removeWorkbenchTasksForSchedule } from './lib/scheduled-tasks/workbench-tasks.js';
 import { createOpenChamberControlService } from './lib/openchamber-control/service.js';
 import { createPageWaitChangeHandler } from './lib/openchamber-control/page-wait-events.js';
-import { createPluginNotificationEmitter } from './lib/notifications/emit-route.js';
+import { createNotificationEmitters } from './lib/notifications/guest-notify.js';
 import { OpenChamberControlError } from './lib/openchamber-control/error.js';
 import { createSessionLinker } from './lib/openchamber-sessions/session-link.js';
 import { createFileOpenRequester } from './lib/openchamber-control/file-open.js';
@@ -2313,10 +2313,9 @@ const fileOpenRequester = createFileOpenRequester({
   },
 });
 
-const pluginNotificationEmitter = createPluginNotificationEmitter({
-  readSettingsFromDiskMigrated,
-  emitDesktopNotification,
-  broadcastUiNotification,
+const { pluginNotificationEmitter, guestNotificationEmitter } = createNotificationEmitters({
+  listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(OPENCHAMBER_DATA_DIR) }), readSettingsFromDiskMigrated,
+  emitDesktopNotification, broadcastUiNotification, pushPluginNotification: notificationTriggerRuntime.pushPluginNotification,
 });
 scheduledNotificationEmitter = pluginNotificationEmitter;
 
@@ -2534,7 +2533,7 @@ const gracefulShutdown = (...args) => gracefulShutdownRuntime.gracefulShutdown(.
 
 async function main(options = {}) {
   beginGuestServiceHost({ registryDir: guestServiceRegistryDir(OPENCHAMBER_DATA_DIR), readSettings: readSettingsFromDiskMigrated });
-  registerServiceHostApi({ dataDir: OPENCHAMBER_DATA_DIR, broadcast: broadcastOpenChamberUiEvent });
+  registerServiceHostApi({ dataDir: OPENCHAMBER_DATA_DIR, broadcast: broadcastOpenChamberUiEvent, notify: guestNotificationEmitter });
   // Again at start: the desktop shell merges the login shell's environment,
   // where proxy variables often live, after this module first loaded.
   applyOutboundProxyFromEnv();
@@ -3414,7 +3413,7 @@ async function main(options = {}) {
       guestSurfaceRuntime?.endForGuest(event.guestId);
       return browserControlRouter.handleGuestDeactivated(event);
     },
-    surfaceViewerHeaders: (guestId, viewerId) => guestSurfaceRuntime?.viewerHeaders(guestId, viewerId) ?? null,
+    surfaceViewerHeaders: (guestId, viewerId) => guestSurfaceRuntime?.viewerHeaders(guestId, viewerId) ?? null, guestNotifier: guestNotificationEmitter,
     builtInExtensionsDir: options.builtInExtensionsDir,
     openchamberUserConfigRoot: OPENCHAMBER_USER_CONFIG_ROOT,
     managedChatsRoot: OPENCHAMBER_CHATS_DIR,
