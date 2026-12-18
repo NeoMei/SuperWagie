@@ -155,7 +155,10 @@ itself; it can only ask and wait.
 - The result route parses its own body. This server has no global body parser,
   and a missing one silently turns every answer into an agent-visible timeout.
 - Request payload limits are sized for a page snapshot (visible text plus every
-  interactive element), not for a control message.
+  interactive element). Screenshots use `/api/browser-control/capture-result`
+  with a 48 MiB JSON limit so a full-resolution JPEG can travel without
+  downscaling. If delivery is refused, the renderer answers the same request
+  with a small error over `/result`.
 - The provider path never trusts the setting alone: the extension is
   re-checked against the catalog on every action, and the grant list handed to
   the service proxy is the catalog's effective list, so a version that widened
