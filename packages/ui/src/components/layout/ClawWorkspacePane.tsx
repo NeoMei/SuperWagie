@@ -1,9 +1,12 @@
 import React from 'react';
 
 import { readEventPayload, useWebviewNavigation } from '@/components/browser/useWebviewNavigation';
+import { Icon } from '@/components/icon/Icon';
+import { Button } from '@/components/ui/button';
 import { openXiashuoAddAgentDialog } from '@/components/chat/xiashuoAddAgentDialogStore';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { subscribePlatformAccountState } from '@/lib/platformAccount';
+import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 
 /**
@@ -116,8 +119,11 @@ type ClawWorkspacePaneProps = {
   url?: string | null;
 };
 
+const isChromiumHost = (): boolean => Boolean(globalThis.window?.__OPENCHAMBER_ELECTRON__);
+
 export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspacePaneProps) => {
   const [mintedSrc, setMintedSrc] = React.useState<string | null>(null);
+  const [chromium] = React.useState(isChromiumHost);
   const src = url || mintedSrc;
   const [webviewElement, setWebviewElement] = React.useState<WebviewElement | null>(null);
   const webviewRef = React.useRef<WebviewElement | null>(null);
@@ -190,6 +196,18 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     onUrlChange: handleNavigationUrlChange,
   });
 
+  const handleReload = React.useCallback(() => {
+    try {
+      if (webviewRef.current?.isLoading()) {
+        webviewRef.current?.stop();
+        return;
+      }
+      webviewRef.current?.reload();
+    } catch {
+      // Not attached yet.
+    }
+  }, []);
+
   // Initial URL: mint a login URL from the local service (assertion / ticket / OAuth).
   React.useEffect(() => {
     if (url) {
@@ -257,20 +275,54 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
       webview.removeEventListener('dom-ready', onDomReady);
       webview.removeEventListener('console-message', onConsoleMessage);
     };
-  }, [webviewElement]);
-
-  return (
-    <div className={cn('relative h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
-      {src ? (
-        <webview
-          ref={attachWebview}
-          src={src}
-          partition={BROWSER_PARTITION}
-          allowpopups
-          style={{ width: '100%', height: '100%', border: 'none' }}
-        />
-      ) : null}
-    </div>
-  );
+   }, [webviewElement]);
+ 
+   const isLoading = chromium && navigation.status.kind === 'loading';
+   const currentUrl = navigation.url || activeUrlRef.current || WEB_URL;
+ 
+   return (
+     <div className={cn('relative flex h-full w-full min-h-0 min-w-0 flex-col bg-background', !visible && 'invisible pointer-events-none')}>
+      <div className="absolute inset-x-0 top-0 z-20 flex h-10 items-center gap-1.5 border-b border-border bg-background/95 px-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-medium text-foreground">虾说工作台</span>
+        </div>
+        <div className="ms-auto flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={handleReload}
+            className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
+            title={isLoading ? '停止加载' : '刷新'}
+            aria-label={isLoading ? '停止加载' : '刷新'}
+          >
+            <Icon name="refresh" className={cn('size-3.5', isLoading && 'animate-spin')} aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => void openExternalUrl(currentUrl)}
+            className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
+            title="在浏览器中打开"
+            aria-label="在浏览器中打开"
+          >
+            <Icon name="external-link" className="size-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+      <div className="relative min-h-0 flex-1">
+       {src ? (
+         <webview
+           ref={attachWebview}
+           src={src}
+           partition={BROWSER_PARTITION}
+           allowpopups
+           style={{ width: '100%', height: '100%', border: 'none' }}
+         />
+       ) : null}
+       </div>
+     </div>
+   );
 };
 
