@@ -9,6 +9,7 @@ import { subscribePlatformAccountState } from '@/lib/platformAccount';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { ContextPanelHeaderToolbar } from './contextPanelHeaderSlot';
+import { useUIStore } from '@/stores/useUIStore';
 
 /**
  * The ClawMessenger workbench panel renders the real agentsbb web app in a
@@ -209,6 +210,30 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     }
   }, []);
 
+  // 返回启动卡：把面板槽位切回虾说启动卡（host 保存的 clawWorkspaceUrl 置空）。
+  const handleBackToLauncher = React.useCallback(() => {
+    useUIStore.getState().closeClawWorkspace();
+  }, []);
+
+  /**
+   * 系统浏览器有自己独立的虾说会话（可能登着别的账号）。打开前先向本地 service
+   * 要一枚带当前犇马用户身份的登录 URL（断言 / 票据 / OAuth），让那个浏览器
+   * 的会话被切到犇马用户——保证浏览器里看到的一定是犇马当前账号。
+   */
+  const openInBrowserWithCurrentUser = React.useCallback(async () => {
+    let target = activeUrlRef.current || WEB_URL;
+    try {
+      const proxy = await proxyGuestServiceRequest(CLAW_GUEST_ID, { method: 'GET', path: '/login-url' });
+      if (proxy.ok) {
+        const parsed = JSON.parse(proxy.result.body) as LoginUrlResult;
+        if (parsed?.ok && typeof parsed.url === 'string' && parsed.url) target = parsed.url;
+      }
+    } catch {
+      // 兜底：仍打开当前地址。
+    }
+    void openExternalUrl(target);
+  }, []);
+
   // Initial URL: mint a login URL from the local service (assertion / ticket / OAuth).
   React.useEffect(() => {
     if (url) {
@@ -290,6 +315,17 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
          type="button"
          variant="ghost"
          size="xs"
+         onClick={handleBackToLauncher}
+         className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
+         title="返回启动页"
+         aria-label="返回启动页"
+       >
+         <Icon name="arrow-left" className="size-3.5" aria-hidden="true" />
+       </Button>
+       <Button
+         type="button"
+         variant="ghost"
+         size="xs"
          onClick={handleReload}
          className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
          title={isLoading ? '停止加载' : '刷新'}
@@ -301,7 +337,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
          type="button"
          variant="ghost"
          size="xs"
-         onClick={() => void openExternalUrl(currentUrl)}
+         onClick={() => void openInBrowserWithCurrentUser()}
          className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
          title="在浏览器中打开"
          aria-label="在浏览器中打开"
