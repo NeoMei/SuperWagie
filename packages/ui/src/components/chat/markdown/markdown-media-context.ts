@@ -1,13 +1,15 @@
 import React from 'react';
 import type { ToolPopupContent } from '../message/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { runtimeFetch } from '@/lib/runtime-fetch';
+import { fetchBypassingRuntimeBridge, runtimeFetch } from '@/lib/runtime-fetch';
+import { runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
-import { getRuntimeUrlResolver } from '@/lib/runtime-url';
+import { afterDelay } from '@/lib/timing/afterDelay';
+import { getRuntimeUrlResolver, type RuntimeUrlQuery } from '@/lib/runtime-url';
 import { isFilePathWithinDirectory } from '@/lib/path-utils';
 import { isMarkdownDocumentReference, resolveMarkdownDocumentReference } from '@/components/views/files/previews/useMarkdownLocalAssets';
-import { getPreparedMarkdownImageUrl, isLocalMarkdownImageSource, prepareLocalMarkdownImages, resolveMarkdownImageSource, resolveWorkspaceMarkdownImageSource, type PreparedMarkdownImage } from './markdownImageAssets';
+import { getPreparedMarkdownImageUrl, isLocalMarkdownImageSource, loadMessageImageBlob, loadPreparedImageAsDataUrl, prepareLocalMarkdownImages, resolveMarkdownImageSource, resolveWorkspaceMarkdownImageSource, type PreparedMarkdownImage } from './markdownImageAssets';
 
 export type MarkdownDocumentAssets = {
   filePath: string;
@@ -16,10 +18,41 @@ export type MarkdownDocumentAssets = {
   colorScheme: 'light' | 'dark';
 };
 
-type GalleryImage = { source: string; filename: string; element: HTMLElement; resolve: () => Promise<string> };
+const PROJECT_UPLOAD_ROUTE_RE = /^\/api\/source-control\/[^/?#]+\/uploads\/[A-Za-z0-9_-]{16,}\/[^/?#]+\?/;
+const DOCUMENT_IMAGE_TIMEOUT_MS = 30_000;
+
+type GalleryImage = { source: string; filename: string; element: HTMLElement; resolve: () => Promise<string>; load: (signal?: AbortSignal) => Promise<Blob> };
 // Parts of one message share the existing popup gallery. Entries live only while
 // their React-owned image is mounted and loaded, and retain no resolved URLs.
 const galleries = new Map<string, Set<GalleryImage>>();
+
+type LinkedAbortSignal = { signal: AbortSignal; dispose: () => void };
+
+const linkAbortSignals = (signals: readonly AbortSignal[]): LinkedAbortSignal => {
+  const any = AbortSignal.any;
+  if (any) return { signal: any.call(AbortSignal, [...signals]), dispose: () => undefined };
+  const controller = new AbortController();
+  const listeners: Array<{ signal: AbortSignal; listener: () => void }> = [];
+  const dispose = () => {
+    for (const { signal, listener } of listeners) signal.removeEventListener('abort', listener);
+    listeners.length = 0;
+  };
+  const abortFrom = (source: AbortSignal) => {
+    if (controller.signal.aborted) return;
+    dispose();
+    controller.abort(source.reason);
+  };
+  for (const signal of signals) {
+    if (signal.aborted) {
+      abortFrom(signal);
+      break;
+    }
+    const listener = () => abortFrom(signal);
+    signal.addEventListener('abort', listener, { once: true });
+    listeners.push({ signal, listener });
+  }
+  return { signal: controller.signal, dispose };
+};
 
 type MediaOwner = {
   mode: 'assistant' | 'local' | 'document';
@@ -72,7 +105,12 @@ export class MarkdownMediaOwner {
     }
     if (/^data:/i.test(source)) return resolveMarkdownImageSource(source, signal);
     if (mode === 'document') {
-      if (!documentAssets) return source;
+      if (!documentAssets) {
+        if (video || !PROJECT_UPLOAD_ROUTE_RE.test(source)) return source;
+        const read = this.readDocumentImage(source, source, undefined, signal);
+        void read.catch(() => { if (this.documentUrls.get(source) === read) this.documentUrls.delete(source); });
+        return read;
+      }
       if (!isMarkdownDocumentReference(source)) throw new Error('Document source is unavailable');
       const path = resolveMarkdownDocumentReference(documentAssets.filePath, source);
       const workspace = documentAssets.workspaceRoot;
@@ -83,18 +121,7 @@ export class MarkdownMediaOwner {
         this.check(signal);
         return getRuntimeUrlResolver().authenticatedAsset('/api/fs/raw', query);
       }
-      const cached = this.documentUrls.get(path);
-      if (cached) return cached;
-      const pending = (async () => {
-        const response = await runtimeFetch('/api/fs/raw', { query, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
-        if (!response.ok) throw new Error(`Image read failed (${response.status})`);
-        const blob = await response.blob();
-        if (blob.size > 25 * 1024 * 1024) throw new Error('Image too large for preview');
-        this.check(signal);
-        return URL.createObjectURL(blob);
-      })();
-      this.documentUrls.set(path, pending);
-      return pending;
+      return this.readDocumentImage(path, '/api/fs/raw', query, signal);
     }
     // Tool/reasoning local mode retains its direct local-source behavior.
     // Only assistant media uses the message grant / workspace bridge policy.
@@ -126,9 +153,54 @@ export class MarkdownMediaOwner {
     const prepared = (await this.batch).get(source);
     this.check(signal);
     if (prepared?.status !== 'ready') throw new Error('Image is unavailable');
+    if (!video && runtimeAssetsNeedFetch()) {
+      const url = await loadPreparedImageAsDataUrl(prepared, directory, signal);
+      this.check(signal);
+      return url;
+    }
     await refreshRuntimeUrlAuthToken();
     this.check(signal);
     return getPreparedMarkdownImageUrl(prepared, directory);
+  }
+
+  private readDocumentImage(key: string, path: string, query: RuntimeUrlQuery | undefined, signal: AbortSignal): Promise<string> {
+    const cached = this.documentUrls.get(key);
+    if (cached) return cached;
+    const pending = (async () => {
+      const deadline = new AbortController();
+      const cancelDeadline = afterDelay(DOCUMENT_IMAGE_TIMEOUT_MS, () => deadline.abort(new DOMException('Image read timed out', 'TimeoutError')));
+      const linked = linkAbortSignals([signal, deadline.signal]);
+      try {
+        const response = await runtimeFetch(path, { query, signal: linked.signal });
+        if (!response.ok) throw new Error(`Image read failed (${response.status})`);
+        const blob = await response.blob();
+        if (blob.size > 25 * 1024 * 1024) throw new Error('Image too large for preview');
+        this.check(signal);
+        return URL.createObjectURL(blob);
+      } finally {
+        cancelDeadline();
+        linked.dispose();
+      }
+    })();
+    this.documentUrls.set(key, pending);
+    return pending;
+  }
+
+  async load(source: string, abort?: AbortSignal): Promise<Blob> {
+    const linked = abort ? linkAbortSignals([this.controller.signal, abort]) : null;
+    const signal = linked?.signal ?? this.controller.signal;
+    try {
+      const { mode, directory, sessionId, messageId } = this.options;
+      if (mode === 'assistant' && !isVSCodeRuntime() && isLocalMarkdownImageSource(source)) {
+        if (!sessionId || !messageId) throw new Error('Missing media owner');
+        return await loadMessageImageBlob({ source, directory, sessionId, messageId, signal });
+      }
+      const url = await this.resolve(source);
+      if (!/^(?:data|blob):/i.test(url)) throw new Error('Image cannot be saved');
+      return await (await fetchBypassingRuntimeBridge(url, { signal })).blob();
+    } finally {
+      linked?.dispose();
+    }
   }
 
   addGallery(image: GalleryImage): () => void {
@@ -149,12 +221,15 @@ export class MarkdownMediaOwner {
     this.check(signal);
     const gallery = entries.flatMap((entry, index) => {
       const result = results[index];
-      return result?.status === 'fulfilled' ? [{ url: result.value, filename: entry.filename, element: entry.element }] : [];
+      return result?.status === 'fulfilled'
+        ? [{ url: result.value, filename: entry.filename, element: entry.element, load: entry.load, protected: !/^(?:data|blob):/i.test(result.value) }]
+        : [];
     });
     const index = gallery.findIndex((entry) => entry.element === element);
     const current = gallery[index];
     if (!current) return;
-    show({ open: true, title: current.filename, content: '', metadata: { tool: 'markdown-image-preview', filename: current.filename }, image: { url: current.url, filename: current.filename, gallery: gallery.map(({ url, filename }) => ({ url, filename })), index } });
+    const sources = gallery.map(({ url, filename, load, protected: guarded }) => ({ url, filename, load, protected: guarded }));
+    show({ open: true, title: current.filename, content: '', metadata: { tool: 'markdown-image-preview', filename: current.filename }, image: { ...sources[index], gallery: sources, index } });
   }
 
   disconnect(): void {

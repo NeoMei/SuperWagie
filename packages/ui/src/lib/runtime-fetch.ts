@@ -391,7 +391,7 @@ let runtimeFetchBridge: { fetch: typeof fetch; nativeFetch: typeof fetch } | nul
 
 export const fetchBypassingRuntimeBridge = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const currentFetch = globalThis.fetch;
-  const nativeFetch = runtimeFetchBridge?.fetch === currentFetch ? runtimeFetchBridge.nativeFetch : currentFetch;
+  const nativeFetch = runtimeFetchBridge?.fetch === currentFetch ? runtimeFetchBridge.nativeFetch : currentFetch.bind(globalThis);
   return nativeFetch(input, init);
 };
 

@@ -55,7 +55,7 @@ import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { refreshTrackers } from '@/stores/useTrackerAuthStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { closeTopmostBackLayer } from '@/lib/mobileBackLayers';
+import { closeAllBackLayers, closeTopmostBackLayer } from '@/lib/mobileBackLayers';
 import { useUpdateStore } from '@/stores/useUpdateStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { SyncProvider } from '@/sync/sync-context';
@@ -333,6 +333,7 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
         else setSessionsSheetOpen(true);
       },
       openView: (target: 'files' | 'mcp' | 'instances' | 'update') => {
+        closeAllBackLayers();
         if (target === 'files') {
           openFilesSurface();
           return;
@@ -346,9 +347,11 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
         openSurface(target);
       },
       openChanges: ({ path, staged }: { path?: string; staged?: boolean } = {}) => {
+        closeAllBackLayers();
         openChangesSurface(path ? { path, staged: staged === true } : null);
       },
       openSettings: (section?: string) => {
+        closeAllBackLayers();
         if (section) setSettingsPage(section as Parameters<typeof setSettingsPage>[0]);
         openSettingsSurface(section ? 'page-content' : 'nav');
       },

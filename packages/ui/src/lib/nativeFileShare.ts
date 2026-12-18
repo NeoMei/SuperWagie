@@ -31,7 +31,7 @@ const getAndroidPlugin = (capacitor: CapacitorGlobal): FileSharePlugin | null =>
   return androidPlugin;
 };
 
-const readAsBase64 = async (blob: Blob): Promise<string> => {
+export const readAsBase64 = async (blob: Blob): Promise<string> => {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   // Chunked so large files do not overflow the argument limit of fromCharCode.

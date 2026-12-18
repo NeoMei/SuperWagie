@@ -16,6 +16,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
@@ -310,6 +311,7 @@ const baseDict = {
   ...pluginPanelI18n['zh-CN'],
   ...surfacePanelI18n['zh-CN'],
   ...fileArtifactsI18n['zh-CN'],
+  ...imageViewerI18n['zh-CN'],
   ...fileContentSearchI18n['zh-CN'],
   ...fileEditorAidsI18n['zh-CN'],
   ...htmlRenderI18n['zh-CN'],
@@ -386,6 +388,9 @@ const baseDict = {
   'chat.chatInput.mrCheckContext': '失败的流水线作业',
   'chat.chatInput.prCheckContextRemove': '移除 PR 检查上下文',
   'common.loading': '加载中...',
+  'common.image.loading': '正在加载图片',
+  'common.image.loadFailed': '图片加载失败',
+  'common.image.retry': '重试',
   'common.unavailable': '不可用',
   'common.undo': '撤销',
   'common.language.english': '英语',

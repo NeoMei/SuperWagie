@@ -12,7 +12,9 @@ import { useFrameAnnotation } from '@/components/browser/useFrameAnnotation';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import type { BrowserAnnotationPayload } from '@/lib/browser/contract';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { useI18n } from '@/lib/i18n';
+import { pictureDisplayName } from '@/lib/pictureActions';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
 import { shareFileFromNativeApp } from '@/lib/nativeFileShare';
@@ -47,11 +49,14 @@ import {
     htmlRenderSubmitReply,
     htmlRenderTheme,
     htmlRenderThemeMessage,
+    isHtmlRenderOpenImageMessage,
     readHtmlRenderFrameMessage,
     type HtmlRenderAnswerState,
+    type HtmlRenderImage,
     type HtmlRenderSubmission,
     type HtmlRenderTheme,
 } from './htmlRender';
+import type { ShowToolPopup, ToolPopupContent } from '../types';
 import { useRenderPageHtml } from './renderPageImages';
 import { UiPageFrame } from './UiPageFrame';
 import { PageAskStatus } from './PageAskStatus';
@@ -96,6 +101,73 @@ const rememberHeight = (id: string, height: number) => {
     }
 };
 
+const ToolOutputDialog = lazyWithChunkRecovery(() => import('../ToolOutputDialog'));
+const CLOSED_IMAGE_POPUP: ToolPopupContent = { open: false, title: '', content: '' };
+
+const RENDER_IMAGE_EXT_BY_MIME = new Map<string, { expected: string; allowed: readonly string[] }>([
+    ['image/png', { expected: 'png', allowed: ['png'] }],
+    ['image/jpeg', { expected: 'jpg', allowed: ['jpg', 'jpeg'] }],
+    ['image/gif', { expected: 'gif', allowed: ['gif'] }],
+    ['image/webp', { expected: 'webp', allowed: ['webp'] }],
+    ['image/avif', { expected: 'avif', allowed: ['avif'] }],
+]);
+
+const renderImageMimeType = (src: string): string => {
+    const match = /^data:(image\/(?:png|jpe?g|gif|webp|avif));base64,/i.exec(src);
+    const raw = match?.[1]?.toLowerCase();
+    if (!raw) return 'image/png';
+    return raw === 'image/jpg' ? 'image/jpeg' : raw;
+};
+
+const RENDER_IMAGE_MAX_NAME_LENGTH = 120;
+
+const sanitizeRenderImageFilename = (title: string | undefined, mimeType: string): string | undefined => {
+    if (!title || !pictureDisplayName(title)) return undefined;
+    const stripped = title
+        .replace(/[\p{Cc}\p{Cf}]+/gu, '')
+        .replace(/[\\/:*?"<>|]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/[\s…]+$/g, '')
+        .trim();
+    const cleaned = pictureDisplayName(stripped)?.replace(/[\s…]+$/g, '').trim();
+    if (!cleaned) return undefined;
+    const rule = RENDER_IMAGE_EXT_BY_MIME.get(mimeType);
+    if (!rule) return cleaned;
+    const trailing = /\.([A-Za-z0-9]{1,5})$/.exec(cleaned);
+    if (!trailing || rule.allowed.includes(trailing[1].toLowerCase())) {
+        return cleaned;
+    }
+    const suffix = `.${rule.expected}`;
+    const stem = cleaned.slice(0, RENDER_IMAGE_MAX_NAME_LENGTH - suffix.length).replace(/[\s.…]+$/g, '').trim();
+    return stem ? `${stem}${suffix}` : undefined;
+};
+
+function renderPageImagePopup(images: readonly HtmlRenderImage[], index: number, pageTitle: string): ToolPopupContent | null {
+    const gallery = images.map((item) => {
+        const mimeType = renderImageMimeType(item.src);
+        return {
+            url: item.src,
+            mimeType,
+            filename: sanitizeRenderImageFilename(item.title, mimeType),
+        };
+    });
+    const selected = gallery[index];
+    if (!selected) return null;
+    return {
+        open: true,
+        title: pageTitle,
+        content: '',
+        metadata: { tool: 'html-render-image-preview', filename: selected.filename },
+        image: {
+            url: selected.url,
+            mimeType: selected.mimeType,
+            filename: selected.filename,
+            gallery,
+            index,
+        },
+    };
+}
+
 const NO_ANSWER: HtmlRenderAnswerState = { waiting: false, answer: null };
 const NO_RECT = { top: 0, left: 0, width: 0, height: 0 };
 
@@ -112,6 +184,7 @@ interface HtmlRenderDocumentProps {
     /** Delivers what the page sent with `openchamber.submit`; rejects with the reason it was not delivered. */
     onSubmit?: (submission: HtmlRenderSubmission) => Promise<void>;
     onContentHeight?: (height: number) => void;
+    onOpenImage?: (images: readonly HtmlRenderImage[], index: number) => void;
     /** Receives the frame, for a caller that drives the page from outside (annotation). */
     frameRef?: React.RefObject<HTMLIFrameElement | null>;
 }
@@ -123,7 +196,7 @@ interface HtmlRenderDocumentProps {
  * state its script holds survives. The page's selections, quote marks and
  * reveals pass through here to the chat (see pageQuoteBridge.ts).
  */
-function HtmlRenderDocument({ partId, html, title, className, style, contained = false, answerState = NO_ANSWER, onSubmit, onContentHeight, frameRef: outerFrameRef }: HtmlRenderDocumentProps) {
+function HtmlRenderDocument({ partId, html, title, className, style, contained = false, answerState = NO_ANSWER, onSubmit, onContentHeight, onOpenImage, frameRef: outerFrameRef }: HtmlRenderDocumentProps) {
     const theme = useHtmlRenderTheme();
     const [initialTheme] = React.useState(theme);
     const [initialAnswerState] = React.useState(answerState);
@@ -150,10 +223,10 @@ function HtmlRenderDocument({ partId, html, title, className, style, contained =
     }, [answerState, theme]);
     React.useEffect(postState, [postState]);
 
-    const submitRef = React.useRef({ answerState, onSubmit });
+    const submitRef = React.useRef({ answerState, onSubmit, onOpenImage });
     React.useLayoutEffect(() => {
-        submitRef.current = { answerState, onSubmit };
-    }, [answerState, onSubmit]);
+        submitRef.current = { answerState, onSubmit, onOpenImage };
+    }, [answerState, onSubmit, onOpenImage]);
 
     const postMarks = React.useCallback(() => {
         frameRef.current?.contentWindow?.postMessage(htmlRenderMarksMessage(getPageMarks(partId)), '*');
@@ -226,12 +299,20 @@ function HtmlRenderDocument({ partId, html, title, className, style, contained =
         const handleMessage = (event: MessageEvent) => {
             const frame = frameRef.current;
             if (!frame || event.source !== frame.contentWindow) return;
+            if (isHtmlRenderOpenImageMessage(event)) {
+                if (frame.ownerDocument.activeElement !== frame || (navigator.userActivation && !navigator.userActivation.isActive)) {
+                    return;
+                }
+            }
             const message = readHtmlRenderFrameMessage(event);
             if (message?.kind === 'size') {
                 setShown(true);
                 onContentHeight?.(message.height);
             }
             if (message?.kind === 'open-link') void openExternalUrl(message.url);
+            if (message?.kind === 'open-image') {
+                submitRef.current.onOpenImage?.(message.images, message.index);
+            }
             if (message?.kind === 'scroll') dispatchFrameScroll(frame, message.direction);
             if (message?.kind === 'submit') {
                 const reply = (error?: string) => frame.contentWindow?.postMessage(htmlRenderSubmitReply(message.id, error), '*');
@@ -298,7 +379,7 @@ function HtmlRenderDocument({ partId, html, title, className, style, contained =
  * tall as it needs. The dialog grows with it up to the window and the page
  * scrolls inside past that, so a short page leaves no empty half-screen.
  */
-function FullscreenPage({ partId, messageId, html, title, initialHeight, answerState, onSubmit }: {
+function FullscreenPage({ partId, messageId, html, title, initialHeight, answerState, onSubmit, isAnnotating }: {
     partId: string;
     messageId: string;
     html: string;
@@ -306,22 +387,58 @@ function FullscreenPage({ partId, messageId, html, title, initialHeight, answerS
     initialHeight: number;
     answerState: HtmlRenderAnswerState;
     onSubmit: (submission: HtmlRenderSubmission) => Promise<void>;
+    isAnnotating: boolean;
 }) {
     const [height, setHeight] = React.useState(initialHeight);
+    const [imagePopup, setImagePopup] = React.useState<ToolPopupContent>(CLOSED_IMAGE_POPUP);
+    const frameRef = React.useRef<HTMLIFrameElement>(null);
+    const returnFocusRef = React.useRef<HTMLSpanElement>(null);
     const handleContentHeight = React.useCallback((contentHeight: number) => setHeight(Math.ceil(contentHeight)), []);
+    const handleOpenImage = React.useCallback((images: readonly HtmlRenderImage[], index: number) => {
+        if (isAnnotating) return;
+        const next = renderPageImagePopup(images, index, title);
+        if (!next) return;
+        frameRef.current?.ownerDocument.defaultView?.focus();
+        returnFocusRef.current?.focus({ preventScroll: true });
+        setImagePopup(next);
+    }, [isAnnotating, title]);
+    const handleImagePopupChange = React.useCallback((open: boolean) => {
+        setImagePopup((previous) => ({ ...previous, open }));
+    }, []);
+    const handleImagePopupComplete = React.useCallback((open: boolean) => {
+        if (!open) {
+            setImagePopup((previous) => (previous.open ? previous : CLOSED_IMAGE_POPUP));
+        }
+    }, []);
     return (
         <PageSelectionScope messageId={messageId} className="flex min-h-0 flex-col px-5 pb-5">
-            <HtmlRenderDocument
-                partId={partId}
-                html={html}
-                title={title}
-                className="block min-h-0 w-full shrink border-0 bg-transparent"
-                style={{ height }}
-                contained
-                answerState={answerState}
-                onSubmit={onSubmit}
-                onContentHeight={handleContentHeight}
-            />
+            <span ref={returnFocusRef} tabIndex={-1} className="sr-only outline-none" />
+            <div className="flex min-h-0 flex-1 flex-col" inert={imagePopup.open || undefined}>
+                <HtmlRenderDocument
+                    partId={partId}
+                    html={html}
+                    title={title}
+                    className="block min-h-0 w-full shrink border-0 bg-transparent"
+                    style={{ height }}
+                    contained
+                    answerState={answerState}
+                    onSubmit={onSubmit}
+                    onContentHeight={handleContentHeight}
+                    onOpenImage={handleOpenImage}
+                    frameRef={frameRef}
+                />
+            </div>
+            {imagePopup.image ? (
+                <React.Suspense fallback={null}>
+                    <ToolOutputDialog
+                        popup={imagePopup}
+                        onOpenChange={handleImagePopupChange}
+                        onOpenChangeComplete={handleImagePopupComplete}
+                        returnFocus={returnFocusRef.current ?? undefined}
+                        isMobile={false}
+                    />
+                </React.Suspense>
+            ) : null}
         </PageSelectionScope>
     );
 }
@@ -363,7 +480,7 @@ function PageSelectionScope({
 }
 
 /** The page an `openchamber_render` call showed, or nothing for any other part. */
-export function ShownPage({ part }: { part: ToolPart }) {
+export function ShownPage({ part, onShowPopup }: { part: ToolPart; onShowPopup?: ShowToolPopup }) {
     // Kept while the call's state is the same object, so the page is not sent
     // its answer state again on every render.
     const { t } = useI18n();
@@ -371,7 +488,7 @@ export function ShownPage({ part }: { part: ToolPart }) {
     if (!page) return null;
     return page.ui !== undefined
         ? <UiPageFrame part={part} source={page.ui} ask={page.ask} />
-        : <HtmlRenderFrame part={part} html={page.html} title={page.title || t('chat.htmlRender.untitled')} ask={page.ask} />;
+        : <HtmlRenderFrame part={part} html={page.html} title={page.title || t('chat.htmlRender.untitled')} ask={page.ask} onShowPopup={onShowPopup} />;
 }
 
 interface HtmlRenderFrameProps {
@@ -380,6 +497,7 @@ interface HtmlRenderFrameProps {
     html: string;
     title: string;
     ask: RenderedPageAsk;
+    onShowPopup?: ShowToolPopup;
 }
 
 /** A small quiet icon button in the row above a page, like the Files preview toolbar's. */
@@ -418,7 +536,7 @@ function PageToolButton({ label, icon, pressed, disabled, onClick }: {
  * annotation, full screen and download sit in a row above it.
  */
 
-function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
+function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFrameProps) {
     const { t } = useI18n();
     const partId = part.id;
     const messageId = part.messageID;
@@ -434,6 +552,8 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
     // learns which element or area the user means, with a screenshot on the
     // desktop. Like the panel, a pointer tool: phones and VS Code do not get it.
     const frameRef = React.useRef<HTMLIFrameElement>(null);
+    const blockRef = React.useRef<HTMLDivElement>(null);
+    const returnFocusRef = React.useRef<HTMLSpanElement>(null);
     const directory = useEffectiveDirectory() ?? '';
     const describePage = React.useCallback((payload: BrowserAnnotationPayload): BrowserAnnotationPayload => (
         // The frame's own address is about:srcdoc; the page's title is what names it in the chat.
@@ -458,6 +578,27 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
     // bigger view nor a saved file helps there. VS Code has no save route for
     // HTML, so it offers no download either.
     const isMobile = useUIStore((state) => state.isMobile);
+    const [ownImagePopup, setOwnImagePopup] = React.useState<ToolPopupContent>(CLOSED_IMAGE_POPUP);
+    const handleOpenImage = React.useCallback((images: readonly HtmlRenderImage[], index: number) => {
+        if (annotation.isAnnotating) return;
+        const next = renderPageImagePopup(images, index, title);
+        if (!next) return;
+        frameRef.current?.ownerDocument.defaultView?.focus();
+        returnFocusRef.current?.focus({ preventScroll: true });
+        if (onShowPopup) {
+            onShowPopup(next, returnFocusRef.current ?? undefined);
+        } else {
+            setOwnImagePopup(next);
+        }
+    }, [annotation.isAnnotating, onShowPopup, title]);
+    const handleOwnImagePopupChange = React.useCallback((open: boolean) => {
+        setOwnImagePopup((previous) => ({ ...previous, open }));
+    }, []);
+    const handleOwnImagePopupComplete = React.useCallback((open: boolean) => {
+        if (!open) {
+            setOwnImagePopup((previous) => (previous.open ? previous : CLOSED_IMAGE_POPUP));
+        }
+    }, []);
     const canDownload = !isVSCodeRuntime();
     const handleDownload = React.useCallback(async () => {
         const fileName = htmlRenderFileName(title);
@@ -503,13 +644,13 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
     const answeredSummary = ask.kind === 'answered' ? ask.summary : sent?.summary;
     const waiting = ask.kind === 'waiting' && answeredSummary === undefined;
     // Frames outside the viewport report height after they come into view.
-    const blockRef = React.useRef<HTMLDivElement>(null);
     React.useEffect(() => {
         if (waiting) dispatchPageWaiting(blockRef.current);
     }, [height, waiting]);
 
     return (
         <div ref={blockRef} className="group/html-render my-2" data-waiting-page={waiting ? partId : undefined}>
+        <span ref={returnFocusRef} tabIndex={-1} className="sr-only outline-none" />
         {isMobile ? null : (
             // A row of its own above the page: over the page the buttons
             // covered its own controls in the top corner. The row keeps its
@@ -550,9 +691,21 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
                     answerState={answerState}
                     onSubmit={handleSubmit}
                     onContentHeight={handleContentHeight}
+                    onOpenImage={handleOpenImage}
                     frameRef={frameRef}
                 />
             )}
+            {!onShowPopup && ownImagePopup.image ? (
+                <React.Suspense fallback={null}>
+                    <ToolOutputDialog
+                        popup={ownImagePopup}
+                        onOpenChange={handleOwnImagePopupChange}
+                        onOpenChangeComplete={handleOwnImagePopupComplete}
+                        returnFocus={returnFocusRef.current ?? undefined}
+                        isMobile={isMobile}
+                    />
+                </React.Suspense>
+            ) : null}
             {isMobile || loadedHtml === null ? null : (
                 <>
                     <Dialog open={fullscreen} onOpenChange={setFullscreen}>
@@ -567,6 +720,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
                                     initialHeight={height}
                                     answerState={answerState}
                                     onSubmit={handleSubmit}
+                                    isAnnotating={annotation.isAnnotating}
                                 />
                             ) : null}
                         </DialogContent>

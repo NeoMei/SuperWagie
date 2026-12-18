@@ -743,4 +743,9 @@ export const useKeyboardShortcuts = () => {
   }, [armAbortPrompt, currentSessionId, dispatcher, effectiveDirectory, inputRedirect, resetAbortPriming, selectionToolbarDispatcher, sessionPhase]);
 
   React.useEffect(() => () => resetAbortPriming(), [resetAbortPriming]);
+
+  const isImagePreviewOpen = useUIStore((state) => state.isImagePreviewOpen);
+  React.useEffect(() => {
+    if (isImagePreviewOpen) resetAbortPriming();
+  }, [isImagePreviewOpen, resetAbortPriming]);
 };
