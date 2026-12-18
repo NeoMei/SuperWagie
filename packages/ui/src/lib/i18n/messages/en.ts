@@ -2216,6 +2216,7 @@ const baseDict = {
   'inlineComment.actions.editComment': 'Edit comment',
   'inlineComment.actions.deleteComment': 'Delete comment',
   'inlineComment.toast.selectSessionToSave': 'Select a session to save comment',
+  'inlineComment.toast.noRoom': 'Couldn\'t save the comment: unsent comments have used up the available space. Send or delete some, in this session or another, then try again.',
   'header.services.openWithCurrent': 'Open instance, usage and MCP (current: {current})',
   'header.services.open': 'Open services, usage and MCP',
   'header.services.title': 'Services',

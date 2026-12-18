@@ -733,13 +733,14 @@ export type SyntheticContextInput = {
 const pageCursor = (cursor: { previous?: string | null; next?: string | null }) =>
   compact({ previous: cursor.previous ?? undefined, next: cursor.next ?? undefined })
 
-const dedupeById = <T extends { id: string }>(lists: T[][]): T[] => {
+const dedupeSessionRequests = <T extends { id: string; sessionID: string }>(lists: T[][]): T[] => {
   const merged: T[] = []
   const seen = new Set<string>()
   for (const list of lists) {
     for (const item of list) {
-      if (!item?.id || seen.has(item.id)) continue
-      seen.add(item.id)
+      const key = `${item?.sessionID}\0${item?.id}`
+      if (!item?.id || seen.has(key)) continue
+      seen.add(key)
       merged.push(item)
     }
   }
@@ -1999,7 +2000,7 @@ class OpencodeService {
         ),
       ),
     )
-    return dedupeById(lists)
+    return dedupeSessionRequests(lists)
   }
 
   // -------------------------------------------------------------------------
@@ -2026,7 +2027,7 @@ class OpencodeService {
         ),
       ),
     )
-    return dedupeById(lists)
+    return dedupeSessionRequests(lists)
   }
 
   // -------------------------------------------------------------------------

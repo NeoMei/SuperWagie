@@ -547,6 +547,7 @@ export const ActiveEditorFileSuggestion = memo(() => {
 ActiveEditorFileSuggestion.displayName = 'ActiveEditorFileSuggestion';
 
 interface FilePart {
+  id?: string;
   type: string;
   mime?: string;
   url?: string;
@@ -652,11 +653,12 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
               const issueLinkKind = getIssueLinkKind(file);
               const openTarget = resolveOpenTarget(file);
               return (
-                <Tooltip key={`file-${file.url || file.filename || index}`}>
+                <Tooltip key={file.id ? `file-part-${file.id}` : `file-${file.url || file.filename || index}`}>
                   <TooltipTrigger asChild>
                     {issueLinkKind && openTarget ? (
                       <button
                         type="button"
+                        data-attachment-tile-part={file.id}
                         onClick={() => openAttachment(openTarget)}
                         className="inline-flex items-center bg-muted/30 border border-border/30 typography-meta gap-1 px-2 py-0.5 rounded-lg text-foreground hover:text-primary transition-colors"
                       >
@@ -668,6 +670,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
                     ) : openTarget ? (
                       <button
                         type="button"
+                        data-attachment-tile-part={file.id}
                         onClick={() => openAttachment(openTarget)}
                         className="inline-flex items-center bg-muted/30 border border-border/30 typography-meta gap-1 px-2 py-0.5 rounded-lg text-foreground hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-ring"
                       >

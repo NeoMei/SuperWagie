@@ -3,6 +3,7 @@
 
 import { collectWrappedTerminalLinkLine, extractTerminalLinks } from './terminalLinks';
 import { canvasFontFamilies, isMonospaceFamily } from './fonts';
+import { CapturedTerminalKeys, isTerminalAltGraphText } from './keyboardOwnership';
 import {
   GhosttyTerminalCore,
   type GhosttyScrollbar,
@@ -495,12 +496,6 @@ function isTerminalCompositionKey(
   return event.isComposing || composing || event.key === 'Process' || event.keyCode === 229;
 }
 
-function isTerminalAltGraphText(
-  event: Pick<KeyboardEvent, 'getModifierState' | 'key'>,
-): boolean {
-  return event.getModifierState('AltGraph') && [...event.key].length === 1;
-}
-
 function shouldReportTerminalMouse(
   tracking: boolean,
   event: Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>,
@@ -731,6 +726,7 @@ export class GhosttyTerminalSurface {
   private canvasConfigured = false;
   private theme: GhosttyTheme;
   private readonly suppressedKeyCodes = new Set<string>();
+  private readonly capturedKeys = new CapturedTerminalKeys();
   private readonly pasteArbiter = new TerminalPasteArbiter();
   private copyShortcutToken = 0;
   private clearSelectionAfterCopy = false;
@@ -1243,6 +1239,7 @@ export class GhosttyTerminalSurface {
   private readonly onKeyDown = (event: KeyboardEvent) => {
     this.restoreRestingCaret();
     this.updateLinkModifier(event);
+    if (this.capturedKeys.consumePress(event)) return;
     // Presses handled outside the terminal must also swallow their release:
     // beforeKey runs side effects (keybindings, navigation sends), so it cannot
     // be consulted again on keyup, and Kitty report-event-types sessions would
@@ -1358,7 +1355,7 @@ export class GhosttyTerminalSurface {
 
   private readonly onKeyUp = (event: KeyboardEvent) => {
     this.updateLinkModifier(event);
-    if (this.suppressedKeyCodes.delete(event.code)) return;
+    if (this.capturedKeys.consumeRelease(event.code) || this.suppressedKeyCodes.delete(event.code)) return;
     if (isTerminalCompositionKey(event, this.composing)) {
       return;
     }

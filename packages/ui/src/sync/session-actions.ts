@@ -34,7 +34,10 @@ import {
 } from "./recoverable-questions"
 import { useInputStore } from "./input-store"
 import type { ChildStoreManager } from "./child-store"
-import { computeSubtreeIds } from "./scoped-blocking-requests"
+import { blockingRequestKey, computeSubtreeIds, createRequestAncestry } from "./scoped-blocking-requests"
+import { findLiveSession as findLiveSessionInStates } from "./live-aggregate"
+import { isSessionAdmitted } from "./pending-descendant-requests"
+import type { State } from "./types"
 import { withUserWorkTitle } from "@/lib/sessionWorkTitle"
 import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
@@ -882,29 +885,9 @@ function resolveDirectoryForBlockingRequest(
   for (const [directory, store] of stores.children) {
     const state = store.getState()
     const requestMap = type === "permission" ? state.permission : state.form
-    for (const requests of Object.values(requestMap) as Array<Array<{ id: string; sessionID?: string }> | undefined>) {
-      const request = requests?.find((candidate) => candidate.id === requestId)
-      if (!request) continue
-
-      // Ownership beats containment. The request belongs to one specific
-      // session, and the reply must reach the instance that actually tracks
-      // it — the directory the session record's server-confirmed `directory`
-      // names. The containing store's key only proves containment: a project
-      // store holds its worktree sessions too, and a reply addressed to the
-      // parent instance makes the server answer FormNotFoundError while the
-      // form stays pending in the worktree instance, leaving the session
-      // stuck on the running form tool. Fall back to the store
-      // key only when the session record carries no directory.
-      const requestSessionID = typeof request.sessionID === "string" && request.sessionID.length > 0
-        ? request.sessionID
-        : sessionId
-      const sessionRecord = requestSessionID
-        ? state.session.find((s) => s.id === requestSessionID)
-        : undefined
-      const ownedDirectory = sessionRecord ? resolveSessionOwnedDirectory(sessionRecord) : null
-      if (ownedDirectory) return ownedDirectory
-      return directory
-    }
+    if (!requestMap[sessionId]?.some((request) => request.id === requestId)) continue
+    const sessionRecord = state.session.find((session) => session.id === sessionId)
+    return (sessionRecord && resolveSessionOwnedDirectory(sessionRecord)) || directory
   }
 
   const sessionDirectory = useSessionUIStore.getState().getDirectoryForSession(sessionId)
@@ -978,33 +961,20 @@ function recoverStaleBlockingRequest(sessionId: string): void {
 
 function removeFormRequestFromChildStores(sessionId: string, requestId: string): boolean {
   const stores = _childStores
-  if (!stores || !requestId) return false
+  if (!stores || !sessionId || !requestId) return false
 
   let removed = false
   for (const [, store] of stores.children) {
     const current = store.getState().form ?? {}
-    let nextForm: typeof current | null = null
-    const sessionIds = new Set([sessionId, ...Object.keys(current)].filter(Boolean))
-
-    for (const candidateSessionId of sessionIds) {
-      const requests = current[candidateSessionId]
-      if (!requests?.length) continue
-
-      const nextRequests = requests.filter((request) => request.id !== requestId)
-      if (nextRequests.length === requests.length) continue
-
-      nextForm ??= { ...current }
-      if (nextRequests.length > 0) {
-        nextForm[candidateSessionId] = nextRequests
-      } else {
-        delete nextForm[candidateSessionId]
-      }
-      removed = true
-    }
-
-    if (nextForm) {
-      store.setState({ form: nextForm })
-    }
+    const requests = current[sessionId]
+    if (!requests?.length) continue
+    const nextRequests = requests.filter((request) => request.id !== requestId)
+    if (nextRequests.length === requests.length) continue
+    const form = { ...current }
+    if (nextRequests.length > 0) form[sessionId] = nextRequests
+    else delete form[sessionId]
+    store.setState({ form })
+    removed = true
   }
 
   return removed
@@ -1052,33 +1022,20 @@ function isPermissionRequestNotFoundError(error: unknown): boolean {
 
 function removePermissionRequestFromChildStores(sessionId: string, requestId: string): boolean {
   const stores = _childStores
-  if (!stores || !requestId) return false
+  if (!stores || !sessionId || !requestId) return false
 
   let removed = false
   for (const [, store] of stores.children) {
     const current = store.getState().permission ?? {}
-    let nextPermission: typeof current | null = null
-    const sessionIds = new Set([sessionId, ...Object.keys(current)].filter(Boolean))
-
-    for (const candidateSessionId of sessionIds) {
-      const requests = current[candidateSessionId]
-      if (!requests?.length) continue
-
-      const nextRequests = requests.filter((request) => request.id !== requestId)
-      if (nextRequests.length === requests.length) continue
-
-      nextPermission ??= { ...current }
-      if (nextRequests.length > 0) {
-        nextPermission[candidateSessionId] = nextRequests
-      } else {
-        delete nextPermission[candidateSessionId]
-      }
-      removed = true
-    }
-
-    if (nextPermission) {
-      store.setState({ permission: nextPermission })
-    }
+    const requests = current[sessionId]
+    if (!requests?.length) continue
+    const nextRequests = requests.filter((request) => request.id !== requestId)
+    if (nextRequests.length === requests.length) continue
+    const permission = { ...current }
+    if (nextRequests.length) permission[sessionId] = nextRequests
+    else delete permission[sessionId]
+    store.setState({ permission })
+    removed = true
   }
 
   return removed
@@ -1112,14 +1069,24 @@ function findSessionRecordAnywhere(sessionId: string, directory?: string): Sessi
 async function resolveFormTarget(sessionId: string, formId: string): Promise<{ sessionId: string; record?: Session; directory?: string }> {
   let directory = getRequestReplyDirectory("form", sessionId, formId)
   let located = false
-  formOwner: for (const [storeDirectory, store] of _childStores?.children ?? []) {
-    for (const [ownerId, forms] of Object.entries(store.getState().form)) {
-      const form = forms?.find((candidate) => candidate.id === formId)
-      if (!form) continue
-      sessionId = form.sessionID || ownerId
-      directory = storeDirectory
-      located = true
-      break formOwner
+  for (const [storeDirectory, store] of _childStores?.children ?? []) {
+    const form = store.getState().form[sessionId]?.find((candidate) => candidate.id === formId)
+    if (!form) continue
+    sessionId = form.sessionID || sessionId
+    directory = storeDirectory
+    located = true
+    break
+  }
+  if (!located) {
+    formOwner: for (const [storeDirectory, store] of _childStores?.children ?? []) {
+      for (const [ownerId, forms] of Object.entries(store.getState().form)) {
+        const form = forms?.find((candidate) => candidate.id === formId)
+        if (!form) continue
+        sessionId = form.sessionID || ownerId
+        directory = storeDirectory
+        located = true
+        break formOwner
+      }
     }
   }
   if (sessionId === LOCATION_SCOPED_FORM_SESSION_ID) {
@@ -2616,36 +2583,61 @@ export async function dismissPermission(
  * The chat caller preserves explicit Steer as a direct send and queues other
  * follow-ups after dismissal. This helper does not choose message delivery.
  */
-export async function dismissOpenPermissionsForSession(sessionId: string): Promise<boolean> {
-  if (!sessionId) return false
-  const stores = _childStores
-  if (!stores) return false
+type OpenRequestCopy<T> = { directory: string; store: DirectoryStoreApi; sessionId: string; request: T }
 
-  const toDismiss: Array<{ store: DirectoryStoreApi; sessionId: string; permission: PermissionRequest }> = []
-  for (const [, store] of stores.children) {
-    const state = store.getState()
-    const scopedIds = computeSubtreeIds(state.session, sessionId)
-    if (scopedIds.size === 0) continue
-    const permissionsBySession = state.permission ?? {}
-    for (const scopedId of scopedIds) {
-      const requests = permissionsBySession[scopedId]
-      if (!requests) continue
+function readSendDismissableRequests<T extends { id: string }>(
+  rootID: string,
+  select: (state: State) => Record<string, T[]>,
+): Map<string, OpenRequestCopy<T>[]> {
+  const copiesByRequest = new Map<string, OpenRequestCopy<T>[]>()
+  if (!rootID || !_childStores) return copiesByRequest
+  const entries = [..._childStores.children].map(([directory, store]) => ({ directory, store, state: store.getState() }))
+  const states = entries.map(({ state }) => state)
+  const globalSessions = useGlobalSessionsStore.getState().entityById
+  const findSession = (id: string) => globalSessions.get(id) ?? findLiveSessionInStates(states, id)
+  const ancestry = createRequestAncestry(rootID, findSession)
+  const rootSession = findSession(rootID)
+  const rootDirectory = normalizePath(
+    (rootSession && resolveGlobalSessionDirectory(rootSession)) ?? getSessionReplyDirectory(rootID) ?? null,
+  )
+
+  for (const { directory, store, state } of entries) {
+    let heldSubtree: Set<string> | undefined
+    for (const [id, requests] of Object.entries(select(state) ?? {})) {
+      if (!requests?.length || id === LOCATION_SCOPED_FORM_SESSION_ID || !ancestry.contains(id)) continue
+      if (directory !== rootDirectory) {
+        heldSubtree ??= computeSubtreeIds(state.session, rootID)
+        if (!heldSubtree.has(id)) {
+          const session = findSession(id)
+          const ownDirectory = normalizePath(session ? resolveGlobalSessionDirectory(session) : null) ?? directory
+          if (!isSessionAdmitted(directory) || ownDirectory !== directory) continue
+        }
+      }
       for (const request of requests) {
-        toDismiss.push({ store, sessionId: scopedId, permission: request })
+        const key = blockingRequestKey(id, request.id)
+        const copy = { directory, store, sessionId: id, request }
+        const copies = copiesByRequest.get(key)
+        if (copies) copies.push(copy)
+        else copiesByRequest.set(key, [copy])
       }
     }
   }
+  return copiesByRequest
+}
 
+export async function dismissOpenPermissionsForSession(sessionId: string): Promise<boolean> {
+  const toDismiss = [...readSendDismissableRequests(sessionId, (state) => state.permission).values()]
   if (toDismiss.length === 0) return false
 
   // Optimistically clear the permissions from the local store so the prompt
   // disappears immediately, before the reject round-trip.
-  for (const { sessionId: scopedSessionId, permission } of toDismiss) {
+  for (const [{ sessionId: scopedSessionId, request: permission }] of toDismiss) {
     removePermissionRequestFromChildStores(scopedSessionId, permission.id)
   }
 
   await Promise.all(
-    toDismiss.map(async ({ store, sessionId: scopedSessionId, permission }) => {
+    toDismiss.map(async (copies) => {
+      const [{ sessionId: scopedSessionId, request: permission }] = copies
       try {
         await dismissPermission(scopedSessionId, permission.id)
       } catch (error) {
@@ -2653,7 +2645,7 @@ export async function dismissOpenPermissionsForSession(sessionId: string): Promi
         // Swallow: a failed dismissal must not block the send. The permission
         // is still pending server-side, so it goes back where it was.
         console.error("[session-actions] Failed to dismiss open permission on send:", error)
-        restorePermissionRequest(store, scopedSessionId, permission)
+        for (const copy of copies) restorePermissionRequest(copy.store, copy.sessionId, copy.request)
       }
     }),
   )
@@ -2998,12 +2990,12 @@ export function readUnloadedFormToolLinks(sessionId: string): void {
   }
 }
 
-type OpenFormCopy = { directory: string; store: DirectoryStoreApi; sessionId: string; form: FormRequest }
+type OpenFormCopy = OpenRequestCopy<FormRequest>
 
 /** One verdict per form over every store that holds a copy: ended-call evidence from any copy releases it. */
 function formCopiesHold(copies: readonly OpenFormCopy[]): "holds" | "released" | "unknown" {
   const releasedForms = useRecoverableQuestionsStore.getState().releasedForms
-  const holds = copies.map(({ store, form }) => formTurnHold(form, store.getState().part, releasedForms))
+  const holds = copies.map(({ store, request }) => formTurnHold(request, store.getState().part, releasedForms))
   if (holds.includes("released")) return "released"
   return holds.includes("unknown") ? "unknown" : "holds"
 }
@@ -3042,30 +3034,13 @@ export async function dismissOpenFormsForSession(
 
   const isRuntimeCurrent = captureRuntimeInstance()
   const isCurrentRuntime = () => isRuntimeCurrent() && _childStores === stores
-  const copiesByForm = new Map<string, OpenFormCopy[]>()
-  for (const [directory, store] of stores.children) {
-    const state = store.getState()
-    const scopedIds = computeSubtreeIds(state.session, sessionId)
-    if (scopedIds.size === 0) continue
-    const formsBySession: Record<string, FormRequest[]> = state.form ?? {}
-    for (const scopedId of scopedIds) {
-      const requests = formsBySession[scopedId]
-      if (!requests) continue
-      for (const request of requests) {
-        // A form id is unique only within its session.
-        const formKey = `${scopedId}\u0000${request.id}`
-        const copies = copiesByForm.get(formKey) ?? []
-        copies.push({ directory, store, sessionId: scopedId, form: request })
-        copiesByForm.set(formKey, copies)
-      }
-    }
-  }
+  const copiesByForm = readSendDismissableRequests(sessionId, (state) => state.form)
 
   const unread = [...copiesByForm.values()].filter((copies) => formCopiesHold(copies) === "unknown")
   const readWaiting = new Set<OpenFormCopy[]>()
   if (unread.length > 0) {
     await Promise.all(unread.map(async (copies) => {
-      if (await readFormToolLink(copies[0].form)) readWaiting.add(copies)
+      if (await readFormToolLink(copies[0].request)) readWaiting.add(copies)
     }))
     if (!isCurrentRuntime()) return false
   }
@@ -3074,20 +3049,20 @@ export async function dismissOpenFormsForSession(
   for (const originalCopies of copiesByForm.values()) {
     const copies = originalCopies.flatMap((copy) => {
       if (stores.getChild(copy.directory) !== copy.store) return []
-      const current = copy.store.getState().form[copy.sessionId]?.find((form) => form.id === copy.form.id)
+      const current = copy.store.getState().form[copy.sessionId]?.find((form) => form.id === copy.request.id)
       if (!current) return []
-      if (current !== copy.form) {
+      if (current !== copy.request) {
         const currentLink = formToolLink(current)
-        const originalLink = formToolLink(copy.form)
+        const originalLink = formToolLink(copy.request)
         if (!currentLink || !originalLink
-          || formReleaseKey(current, currentLink) !== formReleaseKey(copy.form, originalLink)) return []
+          || formReleaseKey(current, currentLink) !== formReleaseKey(copy.request, originalLink)) return []
       }
-      return [{ ...copy, form: current }]
+      return [{ ...copy, request: current }]
     })
     if (copies.length === 0 || formCopiesHold(copies) === "released") continue
-    const { sessionId: ownerId, form } = copies[0]
+    const { sessionId: ownerId, request: form } = copies[0]
     if (preserveWaitingQuestion && ownerId === sessionId && (readWaiting.has(originalCopies)
-      || copies.some(({ store, form }) => isWaitingQuestionCall(form, store.getState().part)))) {
+      || copies.some(({ store, request }) => isWaitingQuestionCall(request, store.getState().part)))) {
       preserveWaitingQuestion(form)
     } else {
       toDismiss.push(copies)
@@ -3097,13 +3072,13 @@ export async function dismissOpenFormsForSession(
 
   // Optimistically clear the forms from the local store so the prompt
   // disappears immediately, before the cancel round-trip.
-  for (const [{ sessionId: scopedSessionId, form }] of toDismiss) {
+  for (const [{ sessionId: scopedSessionId, request: form }] of toDismiss) {
     removeFormRequestFromChildStores(scopedSessionId, form.id)
   }
 
   await Promise.all(
     toDismiss.map(async (copies) => {
-      const [{ sessionId: scopedSessionId, form }] = copies
+      const [{ sessionId: scopedSessionId, request: form }] = copies
       try {
         await cancelForm(scopedSessionId, form.id)
       } catch (error) {
@@ -3112,7 +3087,7 @@ export async function dismissOpenFormsForSession(
         // is still pending server-side, so each copy goes back where it was.
         console.error("[session-actions] Failed to cancel open form on send:", error)
         for (const copy of copies) {
-          if (stores.getChild(copy.directory) === copy.store) restoreFormRequest(copy.store, copy.sessionId, copy.form)
+          if (stores.getChild(copy.directory) === copy.store) restoreFormRequest(copy.store, copy.sessionId, copy.request)
         }
       }
     }),
@@ -3137,7 +3112,7 @@ export async function deferQuestionsAfterSend(forms: readonly FormRequest[]): Pr
         if (!candidate) continue
         const current = questionToolLink(candidate)
         if (current && formReleaseKey(candidate, current) === key) {
-          copies.push({ directory, store, sessionId: form.sessionID, form: candidate })
+          copies.push({ directory, store, sessionId: form.sessionID, request: candidate })
         }
       }
       return copies.length > 0 && formCopiesHold(copies) !== "released"

@@ -1,4 +1,9 @@
+import type { Root, RootContent } from 'mdast';
+import remarkParse from 'remark-parse';
+import { defaultRemarkPlugins } from 'streamdown';
+import { unified } from 'unified';
 import type { AgentMentionInfo } from '../types';
+import { markdownMath, remarkLiteralText } from '../../markdown/streamdownPlugins';
 import {
     CHIP_TRAILING_PUNCTUATION,
     buildAgentHref,
@@ -102,6 +107,25 @@ const applyHardLineBreaks = (markdown: string): string => {
 // A message that is only "+", "-" or "*" parses as an empty list item, which shows
 // a bare marker dot instead of the sign the user typed.
 const LONE_LIST_MARKER_PATTERN = /^\s*([+*-])\s*$/;
+
+const codeSourceParser = unified().use(remarkParse).use(remarkLiteralText).use([defaultRemarkPlugins.gfm, markdownMath.remarkPlugin]);
+const CODE_SOURCE_NODES: ReadonlySet<string> = new Set(['code', 'inlineCode']);
+
+export const userMarkdownCodeRanges = (markdown: string): Array<[number, number]> => {
+    const ranges: Array<[number, number]> = [];
+    const walk = (node: Root | RootContent): void => {
+        const start = node.position?.start.offset;
+        const end = node.position?.end.offset;
+        if (start === undefined || end === undefined) return;
+        if (CODE_SOURCE_NODES.has(node.type)) {
+            ranges.push([start, end]);
+            return;
+        }
+        if ('children' in node) node.children.forEach(walk);
+    };
+    walk(codeSourceParser.parse(markdown));
+    return ranges;
+};
 
 export const prepareUserMarkdownContent = ({
     textContent,

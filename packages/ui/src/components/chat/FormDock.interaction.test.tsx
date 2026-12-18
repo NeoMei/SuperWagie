@@ -18,6 +18,7 @@ import { ChatColumnSessionContext } from './chatColumnSession';
 
 let FormDock: typeof import('./FormDock')['FormDock'];
 let FormCard: typeof import('./FormCard')['FormCard'];
+let TranscriptForms: typeof import('./TranscriptForms')['TranscriptForms'];
 
 plugin({
     name: 'form-dock-worker-url',
@@ -57,24 +58,33 @@ const form = (id: string, title: string): FormRequest => ({
     }],
 });
 
-function SeedForms({ forms }: { forms: FormRequest[] }) {
+function SeedForms({ forms, extraSessions = [] }: { forms: FormRequest[]; extraSessions?: Session[] }) {
     const manager = useChildStoreManager();
     React.useLayoutEffect(() => {
+        const grouped: Record<string, FormRequest[]> = {};
+        for (const item of forms) {
+            const list = grouped[item.sessionID] ?? (grouped[item.sessionID] = []);
+            list.push(item);
+        }
         manager.ensureChild('/project', { bootstrap: false }).setState({
-            status: 'complete', session: [session], form: { session: forms }, permission: {},
+            status: 'complete', session: [session, ...extraSessions], form: grouped, permission: {},
         });
-    }, [forms, manager]);
+    }, [extraSessions, forms, manager]);
     return null;
 }
 
-function Harness({ forms, inline = false }: { forms: FormRequest[]; inline?: boolean }) {
+function Harness({ forms, inline = false, transcript = false, extraSessions = [] }: {
+    forms: FormRequest[]; inline?: boolean; transcript?: boolean; extraSessions?: Session[];
+}) {
     return (
         <SyncProvider sdk={sdk} directory="">
             <I18nProvider>
                 <ChatColumnSessionContext.Provider value={{ sessionId: 'session', directory: '/project' }}>
                     <main data-composer-bound="true">
-                        <SeedForms forms={forms} />
-                        <FormDock sessionId="session" directory="/project" hidden={inline} />
+                        <SeedForms forms={forms} extraSessions={extraSessions} />
+                        {transcript
+                            ? <TranscriptForms sessionId="session" directory="/project" />
+                            : <FormDock sessionId="session" directory="/project" hidden={inline} />}
                         {inline && forms[0] ? <FormCard form={forms[0]} /> : null}
                     </main>
                 </ChatColumnSessionContext.Provider>
@@ -145,6 +155,7 @@ describe('the question dock interaction', () => {
         root = createRoot(container);
         ({ FormDock } = await import('./FormDock'));
         ({ FormCard } = await import('./FormCard'));
+        ({ TranscriptForms } = await import('./TranscriptForms'));
     });
 
     afterEach(async () => {
@@ -273,6 +284,41 @@ describe('the question dock interaction', () => {
             expect(container.textContent).toContain('New inline');
             expect(container.querySelector('[role="radio"][aria-checked="true"]')).toBeNull();
         } finally { deferred.mockRestore(); }
+    });
+
+    test('answers two sessions sharing a form id from the parent dock and transcript', async () => {
+        const childSession: Session = { ...session, id: 'session-child', parentID: 'session' };
+        const parentForm = form('form-shared', 'Parent question');
+        const childForm: FormRequest = { ...parentForm, sessionID: childSession.id, title: 'Child question' };
+
+        for (const transcript of [false, true]) {
+            resetFormDrafts();
+            requests.length = 0;
+            await act(async () => root.render(
+                <Harness forms={[parentForm, childForm]} extraSessions={[childSession]} transcript={transcript} />,
+            ));
+            await act(async () => { await Promise.resolve(); });
+            await act(async () => button('Continue').click());
+            await act(async () => button('Submit').click());
+            await act(async () => root.render(
+                <Harness forms={[childForm]} extraSessions={[childSession]} transcript={transcript} />,
+            ));
+            await act(async () => { await Promise.resolve(); });
+            expect(container.textContent).toContain('Child question');
+            expect(container.querySelector('[role="radio"][aria-checked="true"]')).toBeNull();
+            await act(async () => button('Revise').click());
+            await act(async () => button('Submit').click());
+
+            const replies = requests.filter((entry) => entry.method === 'POST').map((entry) => ({
+                path: entry.path,
+                body: entry.body,
+            }));
+            expect(replies).toHaveLength(2);
+            expect(replies[0]?.path).toContain('/session/session/form/form-shared');
+            expect(replies[0]?.body).toBe('{"answer":{"choice":"continue"}}');
+            expect(replies[1]?.path).toContain('/session/session-child/form/form-shared');
+            expect(replies[1]?.body).toBe('{"answer":{"choice":"revise"}}');
+        }
     });
 
 });
