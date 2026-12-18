@@ -1,75 +1,88 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, mock, spyOn } from 'bun:test';
+import * as fs from 'fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
-const existingFiles = new Set();
-const fsPromises = {
-  realpath: mock(async (filePath) => {
-    if (existingFiles.has(filePath)) return filePath;
-    const error = new Error('missing');
-    error.code = 'ENOENT';
-    throw error;
-  }),
-  stat: mock(async (filePath) => {
-    if (existingFiles.has(filePath)) return { isFile: () => true, size: 4, mtimeMs: 1 };
-    const error = new Error('missing');
-    error.code = 'ENOENT';
-    throw error;
-  }),
-  readFile: mock(async () => Buffer.from('test')),
-  open: mock(async () => {
-    let read = false;
-    return {
-      stat: async () => ({ size: 4 }),
-      read: async (buffer) => {
-        if (read) return { bytesRead: 0 };
-        read = true;
-        buffer.set(Buffer.from('test'));
-        return { bytesRead: 4 };
-      },
-      close: async () => {},
-    };
-  }),
-};
-
-mock.module('fs', () => ({
-  promises: fsPromises,
-  default: { promises: fsPromises },
-}));
+const readLimit = 50 * 1024 * 1024;
+const readRoutes = ['/api/fs/read', '/api/fs/raw'];
+const workspace = { workspaceFolders: [] };
+let fixtureRoot;
+let workspaceRoot;
+let secondRoot;
 
 mock.module('vscode', () => ({
   Uri: {
     file: (fsPath) => ({ fsPath }),
   },
-  workspace: {
-    workspaceFolders: [
-      { uri: { fsPath: '/workspace' } },
-      { uri: { fsPath: '/workspace-two' } },
-    ],
-  },
+  workspace,
 }));
 
 const { tryHandleLocalFsProxy } = await import('./bridge-localfs-proxy-runtime');
 
+const requestFile = (route, filePath) =>
+  tryHandleLocalFsProxy('GET', `${route}?path=${encodeURIComponent(filePath)}`);
+
+const responseText = (response) => Buffer.from(response?.bodyBase64 ?? '', 'base64').toString('utf8');
+
+const expectTooLarge = (response) => {
+  expect(response?.status).toBe(413);
+  expect(response?.headers['content-type']).toBe('application/json');
+  expect(JSON.parse(responseText(response))).toEqual({ error: 'File is too large to read' });
+};
+
 describe('bridge local fs proxy', () => {
+  beforeAll(async () => {
+    fixtureRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'oc-vscode-fs-proxy-'));
+    workspaceRoot = path.join(fixtureRoot, 'workspace');
+    secondRoot = path.join(fixtureRoot, 'workspace-two');
+    await fs.promises.mkdir(workspaceRoot);
+    await fs.promises.mkdir(secondRoot);
+    workspace.workspaceFolders = [{ uri: { fsPath: workspaceRoot } }, { uri: { fsPath: secondRoot } }];
+  });
+
+  afterAll(async () => {
+    await fs.promises.rm(fixtureRoot, { recursive: true, force: true });
+  });
+
+  it.skipIf(process.platform !== 'win32')('accepts an existing workspace file with different drive-letter casing', async () => {
+    const filePath = path.join(workspaceRoot, 'package.json');
+    await fs.promises.writeFile(filePath, '{}');
+    const drive = filePath[0];
+    const otherCase = drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase();
+    const response = await requestFile('/api/fs/stat', otherCase + filePath.slice(1));
+
+    expect(response?.status).toBe(200);
+    expect(JSON.parse(responseText(response)).isFile).toBe(true);
+  });
+
+  it('rejects existing files outside the workspace, including a sibling with the same prefix', async () => {
+    for (const name of ['workspace-other', 'outside']) {
+      const directory = path.join(fixtureRoot, name);
+      await fs.promises.mkdir(directory);
+      const filePath = path.join(directory, 'package.json');
+      await fs.promises.writeFile(filePath, '{}');
+      const response = await requestFile('/api/fs/stat', filePath);
+      expect(response?.status).toBe(403);
+    }
+  });
+
   it('does not forward server-owned Markdown image grant routes to OpenCode', async () => {
     const response = await tryHandleLocalFsProxy('POST', '/api/openchamber/sessions/ses_1/markdown-image-grants');
 
     expect(response?.status).toBe(501);
-    expect(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString('utf8'))
-      .toContain('not supported in the VS Code runtime');
+    expect(responseText(response)).toContain('not supported in the VS Code runtime');
   });
 
   it('returns a quiet optional stat miss for missing files', async () => {
-    const response = await tryHandleLocalFsProxy('GET', '/api/fs/stat?path=%2Fmissing.ts&optional=true');
+    const filePath = path.join(workspaceRoot, 'missing.ts');
+    const response = await tryHandleLocalFsProxy('GET', `/api/fs/stat?path=${encodeURIComponent(filePath)}&optional=true`);
 
     expect(response?.status).toBe(200);
-    expect(JSON.parse(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString('utf8'))).toEqual({
-      path: '/missing.ts',
-      exists: false,
-    });
+    expect(JSON.parse(responseText(response))).toEqual({ path: filePath, exists: false });
   });
 
   it('keeps regular stat miss behavior without optional flag', async () => {
-    const response = await tryHandleLocalFsProxy('GET', '/api/fs/stat?path=%2Fmissing.ts');
+    const response = await requestFile('/api/fs/stat', path.join(workspaceRoot, 'missing.ts'));
 
     expect(response?.status).toBe(404);
   });
@@ -80,41 +93,111 @@ describe('bridge local fs proxy', () => {
   });
 
   it('reads from the active directory when it is the second workspace root', async () => {
-    existingFiles.add('/workspace-two/image.png');
+    await fs.promises.writeFile(path.join(secondRoot, 'image.png'), 'test');
     const response = await tryHandleLocalFsProxy(
       'GET',
-      '/api/fs/raw?path=%2Fworkspace-two%2Fimage.png&directory=%2Fworkspace-two',
+      `/api/fs/raw?path=image.png&directory=${encodeURIComponent(secondRoot)}`,
     );
 
     expect(response?.status).toBe(200);
-    expect(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString()).toBe('test');
+    expect(response?.headers['content-type']).toBe('image/png');
+    expect(responseText(response)).toBe('test');
   });
 
   it('rejects malformed raw preview limits before filesystem allocation', async () => {
-    const reads = fsPromises.readFile.mock.calls.length;
-    for (const limit of ['', '0', '-1', 'NaN', '1.5', '9007199254740992']) {
-      const response = await tryHandleLocalFsProxy('GET', `/api/fs/raw?path=%2Fworkspace%2Flarge.xlsx&maxBytes=${limit}`);
-      expect(response?.status).toBe(400);
+    const readSpy = spyOn(fs.promises, 'readFile');
+    const streamSpy = spyOn(fs, 'createReadStream');
+    const filePath = path.join(workspaceRoot, 'large.xlsx');
+    try {
+      for (const limit of ['', '0', '-1', 'NaN', '1.5', '9007199254740992']) {
+        const response = await tryHandleLocalFsProxy('GET', `/api/fs/raw?path=${encodeURIComponent(filePath)}&maxBytes=${limit}`);
+        expect(response?.status).toBe(400);
+      }
+      expect(readSpy).not.toHaveBeenCalled();
+      expect(streamSpy).not.toHaveBeenCalled();
+    } finally {
+      readSpy.mockRestore();
+      streamSpy.mockRestore();
     }
-    expect(fsPromises.readFile.mock.calls.length).toBe(reads);
   });
 
   it('refuses an oversized preview before reading or base64 encoding the file', async () => {
-    existingFiles.add('/workspace/large.xlsx');
-    const reads = fsPromises.readFile.mock.calls.length;
-    const response = await tryHandleLocalFsProxy('GET', '/api/fs/raw?path=%2Fworkspace%2Flarge.xlsx&maxBytes=3');
-    expect(response?.status).toBe(413);
-    expect(fsPromises.readFile.mock.calls.length).toBe(reads);
-    expect(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString()).toContain('preview byte limit');
+    const filePath = path.join(workspaceRoot, 'large.xlsx');
+    await fs.promises.writeFile(filePath, 'test');
+    const streamSpy = spyOn(fs, 'createReadStream');
+    try {
+      const response = await tryHandleLocalFsProxy('GET', `/api/fs/raw?path=${encodeURIComponent(filePath)}&maxBytes=3`);
+      expect(response?.status).toBe(413);
+      expect(streamSpy).not.toHaveBeenCalled();
+      expect(responseText(response)).toContain('preview byte limit');
+    } finally {
+      streamSpy.mockRestore();
+    }
   });
 
   it('returns bounded small-file bytes with their actual length', async () => {
-    existingFiles.add('/workspace/small.xlsx');
-    const reads = fsPromises.readFile.mock.calls.length;
-    const response = await tryHandleLocalFsProxy('GET', '/api/fs/raw?path=%2Fworkspace%2Fsmall.xlsx&maxBytes=4');
+    const filePath = path.join(workspaceRoot, 'small.xlsx');
+    await fs.promises.writeFile(filePath, 'test');
+    const streamSpy = spyOn(fs, 'createReadStream');
+    try {
+      const response = await tryHandleLocalFsProxy('GET', `/api/fs/raw?path=${encodeURIComponent(filePath)}&maxBytes=4`);
+      expect(response?.status).toBe(200);
+      expect(response?.headers['content-length']).toBe('4');
+      expect(responseText(response)).toBe('test');
+      expect(streamSpy).not.toHaveBeenCalled();
+    } finally {
+      streamSpy.mockRestore();
+    }
+  });
+
+  it('refuses oversized reads and reports the full size from stat', async () => {
+    const filePath = path.join(workspaceRoot, 'oversized.bin');
+    await fs.promises.writeFile(filePath, '');
+    await fs.promises.truncate(filePath, readLimit + 1);
+
+    for (const route of readRoutes) {
+      expectTooLarge(await requestFile(route, filePath));
+    }
+
+    expectTooLarge(await tryHandleLocalFsProxy(
+      'GET',
+      `/api/fs/raw?path=${encodeURIComponent(filePath)}&maxBytes=${readLimit + 10}`,
+    ));
+
+    const stat = await requestFile('/api/fs/stat', filePath);
+    expect(stat?.status).toBe(200);
+    expect(JSON.parse(responseText(stat)).size).toBe(readLimit + 1);
+  });
+
+  it.each(readRoutes)('returns the complete file at the limit on %s', async (route) => {
+    const filePath = path.join(workspaceRoot, 'at-limit.bin');
+    await fs.promises.writeFile(filePath, '');
+    await fs.promises.truncate(filePath, readLimit - 3);
+    await fs.promises.appendFile(filePath, 'end');
+
+    const response = await requestFile(route, filePath);
     expect(response?.status).toBe(200);
-    expect(response?.headers['content-length']).toBe('4');
-    expect(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString()).toBe('test');
-    expect(fsPromises.readFile.mock.calls.length).toBe(reads);
+    const body = response?.bodyBase64 ?? '';
+    expect(Buffer.byteLength(body, 'base64')).toBe(readLimit);
+    expect(Buffer.from(body.slice(-8), 'base64').toString('utf8').endsWith('end')).toBe(true);
+  });
+
+  it.each(readRoutes)('refuses a file that grows past the limit after stat on %s', async (route) => {
+    const filePath = path.join(workspaceRoot, 'growing.bin');
+    await fs.promises.writeFile(filePath, 'test');
+    const canonicalPath = await fs.promises.realpath(filePath);
+    const stat = fs.promises.stat;
+    const growAfterStat = spyOn(fs.promises, 'stat').mockImplementation(async (target, ...args) => {
+      const stats = await stat(target, ...args);
+      if (target === canonicalPath) {
+        await fs.promises.truncate(target, readLimit + 1);
+      }
+      return stats;
+    });
+    try {
+      expectTooLarge(await requestFile(route, filePath));
+    } finally {
+      growAfterStat.mockRestore();
+    }
   });
 });

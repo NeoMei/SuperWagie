@@ -8,6 +8,8 @@ type ApiProxyResponsePayload = {
   bodyBase64: string;
 };
 
+const MAX_LOCAL_FS_READ_BYTES = 50 * 1024 * 1024;
+
 export const base64EncodeUtf8 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 
 export const collectHeaders = (headers: Headers): Record<string, string> => {
@@ -46,6 +48,22 @@ const normalizeFsProxyPath = (pathname: string): '/api/fs/stat' | '/api/fs/read'
   if (pathname === '/api/fs/read' || pathname === '/fs/read') return '/api/fs/read';
   if (pathname === '/api/fs/raw' || pathname === '/fs/raw') return '/api/fs/raw';
   return null;
+};
+
+const readLocalFileWithinLimit = async (filePath: string): Promise<Buffer | null> => {
+  const chunks: Buffer[] = [];
+  let bytesRead = 0;
+  const stream = fs.createReadStream(filePath, { start: 0, end: MAX_LOCAL_FS_READ_BYTES });
+
+  for await (const chunk of stream) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytesRead += buffer.length;
+    if (bytesRead > MAX_LOCAL_FS_READ_BYTES) {
+      return null;
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks, bytesRead);
 };
 
 export const tryHandleLocalFsProxy = async (method: string, requestPath: string): Promise<ApiProxyResponsePayload | null> => {
@@ -117,36 +135,62 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string)
       };
     }
 
+    if (fsProxyPath === '/api/fs/raw' && maxBytes !== undefined) {
+      if (stats.size > maxBytes) throw new RawFileSizeError();
+      if (stats.size > MAX_LOCAL_FS_READ_BYTES) {
+        return buildProxyJsonError(413, 'File is too large to read');
+      }
+      let raw: Buffer;
+      if (maxBytes <= MAX_LOCAL_FS_READ_BYTES) {
+        const handle = await fs.promises.open(resolution.resolvedPath, 'r');
+        try { raw = await readBoundedRawFile(handle, maxBytes); }
+        finally { await handle.close(); }
+      } else {
+        const bounded = await readLocalFileWithinLimit(resolution.resolvedPath);
+        if (bounded === null) {
+          return buildProxyJsonError(413, 'File is too large to read');
+        }
+        raw = bounded;
+      }
+      return {
+        status: 200,
+        headers: {
+          'content-type': getFsMimeType(resolution.resolvedPath),
+          'cache-control': 'no-store',
+          'content-length': String(raw.length),
+        },
+        bodyBase64: raw.toString('base64'),
+      };
+    }
+
+    if (stats.size > MAX_LOCAL_FS_READ_BYTES) {
+      return buildProxyJsonError(413, 'File is too large to read');
+    }
+
+    const content = await readLocalFileWithinLimit(resolution.resolvedPath);
+    if (content === null) {
+      return buildProxyJsonError(413, 'File is too large to read');
+    }
+
     if (fsProxyPath === '/api/fs/read') {
-      const content = await fs.promises.readFile(resolution.resolvedPath, 'utf8');
       return {
         status: 200,
         headers: {
           'content-type': 'text/plain; charset=utf-8',
           'cache-control': 'no-store',
         },
-        bodyBase64: base64EncodeUtf8(content),
+        bodyBase64: base64EncodeUtf8(content.toString('utf8')),
       };
     }
 
-    let raw: Buffer;
-    if (maxBytes === undefined) raw = await fs.promises.readFile(resolution.resolvedPath);
-    else {
-      if (stats.size > maxBytes) throw new RawFileSizeError();
-      const handle = await fs.promises.open(resolution.resolvedPath, 'r');
-      try { raw = await readBoundedRawFile(handle, maxBytes); }
-      finally { await handle.close(); }
-    }
-    const response: ApiProxyResponsePayload = {
+    return {
       status: 200,
       headers: {
         'content-type': getFsMimeType(resolution.resolvedPath),
         'cache-control': 'no-store',
       },
-      bodyBase64: raw.toString('base64'),
+      bodyBase64: content.toString('base64'),
     };
-    if (maxBytes !== undefined) response.headers['content-length'] = String(raw.length);
-    return response;
   } catch (error) {
     if (error instanceof RawFileSizeError) return buildProxyJsonError(413, error.message);
     const err = error as NodeJS.ErrnoException;
