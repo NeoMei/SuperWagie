@@ -415,6 +415,13 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['copy', 'clipboard', 'plain text', 'markdown', 'selection'],
   },
   {
+    id: 'chat.selection-quick-replies',
+    page: 'chat',
+    titleKey: 'settings.openchamber.visual.field.selectionQuickReplies',
+    descriptionKey: 'settings.openchamber.visual.field.selectionQuickRepliesInfo',
+    keywords: ['quick reply', 'quick replies', 'selection', 'citation', 'comment', 'approval', 'lgtm', 'thumbs up', '👍'],
+  },
+  {
     id: 'chat.inline-assistant-actions',
     page: 'chat',
     titleKey: 'settings.openchamber.visual.field.showSplitAssistantMessageActions',

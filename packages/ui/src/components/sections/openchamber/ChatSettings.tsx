@@ -33,6 +33,7 @@ import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingSt
 import { useUIStore, type LargeTextPasteBehavior } from '@/stores/useUIStore';
 
 import { MessageSearchSettings } from './MessageSearchSettings';
+import { SelectionQuickRepliesField } from './SelectionQuickRepliesField';
 import { SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
 import { useChatSettingsTabStore, type ChatSettingsTab } from './chatSettingsTabs';
 
@@ -384,6 +385,7 @@ const ComposerTab: React.FC = () => {
   return (
     <>
       <SettingsSection title={t('settings.layout.chat.section.sending')} divider={false} settingsItem="chat.composer" contentClassName="space-y-5">
+        <SelectionQuickRepliesField />
         <div>
           {/* Phones send with the keyboard's own button, so there is no send key to pick. */}
           {isMobile ? null : (

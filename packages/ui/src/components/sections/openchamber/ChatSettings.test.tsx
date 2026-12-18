@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
 
 import { formatMessage, I18nProvider } from '@/lib/i18n';
 import { dict as enDict } from '@/lib/i18n/messages/en';
@@ -31,14 +31,16 @@ describe('ChatSettings', () => {
   let host: HTMLDivElement;
   let root: Root;
   let initialLargeTextPasteBehavior: ReturnType<typeof useUIStore.getState>['largeTextPasteBehavior'];
+  let initialSelectionQuickReplies: ReturnType<typeof useUIStore.getState>['selectionQuickReplies'];
   let globalDescriptors: Map<string, PropertyDescriptor | undefined>;
 
   // The tab strip measures itself, so it needs ResizeObserver too.
-  const globalNames = ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'ResizeObserver', 'localStorage', 'sessionStorage', 'IS_REACT_ACT_ENVIRONMENT'];
+  const globalNames = ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'ResizeObserver', 'localStorage', 'sessionStorage', 'IS_REACT_ACT_ENVIRONMENT'];
 
-  beforeEach(() => {
+  beforeEach(async () => {
     windowInstance = new Window();
     initialLargeTextPasteBehavior = useUIStore.getState().largeTextPasteBehavior;
+    initialSelectionQuickReplies = useUIStore.getState().selectionQuickReplies;
     globalDescriptors = new Map(globalNames.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
     Object.assign(globalThis, {
       window: windowInstance,
@@ -47,6 +49,7 @@ describe('ChatSettings', () => {
       HTMLElement: windowInstance.HTMLElement,
       Element: windowInstance.Element,
       Node: windowInstance.Node,
+      Event: windowInstance.Event,
       ResizeObserver: windowInstance.ResizeObserver,
       localStorage: windowInstance.localStorage,
       sessionStorage: windowInstance.sessionStorage,
@@ -54,6 +57,7 @@ describe('ChatSettings', () => {
     });
     host = document.createElement('div');
     document.body.append(host);
+    const { createRoot } = await import('react-dom/client');
     root = createRoot(host);
   });
 
@@ -61,7 +65,7 @@ describe('ChatSettings', () => {
     try {
       await act(async () => root.unmount());
     } finally {
-      useUIStore.setState({ largeTextPasteBehavior: initialLargeTextPasteBehavior });
+      useUIStore.setState({ largeTextPasteBehavior: initialLargeTextPasteBehavior, selectionQuickReplies: initialSelectionQuickReplies });
       useChatSettingsTabStore.setState({ tab: 'messages' });
       windowInstance.close();
       for (const [name, descriptor] of globalDescriptors) {
@@ -151,5 +155,56 @@ describe('ChatSettings', () => {
     for (const result of results) {
       expect({ id: result.id, tab: chatSettingsTabForSearchTarget(result.id) }).not.toEqual({ id: result.id, tab: null });
     }
+  });
+
+  test('search reaches the quick reply list and it grows from one default to at most five', async () => {
+    const t = (key: I18nKey): string => key;
+    const result = buildSettingsSearchResults({ query: 'quick replies', runtimeCtx, t, getPageTitle: (page) => `${page}-page` })
+      .find((item) => item.id === 'chat.selection-quick-replies');
+    expect(result?.page).toBe('chat');
+    expect(chatSettingsTabForSearchTarget('chat.selection-quick-replies')).toBe('composer');
+    useChatSettingsTabStore.setState({ tab: 'composer' });
+    useUIStore.setState({ selectionQuickReplies: useUIStore.getInitialState().selectionQuickReplies });
+    await act(async () => root.render(<I18nProvider><ChatSettings /></I18nProvider>));
+
+    const field = host.querySelector<HTMLInputElement>('[data-settings-item="chat.selection-quick-replies"] input[placeholder="Reply to insert"]');
+    if (!field) throw new Error('Missing selection quick reply field');
+    expect(field.value).toBe('Sounds good');
+    expect(field.placeholder).toBe('Reply to insert');
+    const setValue = Object.getOwnPropertyDescriptor(windowInstance.HTMLInputElement.prototype, 'value')?.set;
+    if (!setValue) throw new Error('Missing input value setter');
+    await act(async () => {
+      setValue.call(field, 'Ship this');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(useUIStore.getState().selectionQuickReplies).toEqual([{ icon: 'thumb-up', prompt: 'Ship this' }]);
+
+    const add = [...host.querySelectorAll<HTMLButtonElement>('[data-settings-item="chat.selection-quick-replies"] button')]
+      .find((button) => button.textContent?.includes('Add quick reply'));
+    if (!add) throw new Error('Missing add quick reply action');
+    await act(async () => add.click());
+    expect(useUIStore.getState().selectionQuickReplies).toHaveLength(2);
+    await act(async () => add.click());
+    expect(useUIStore.getState().selectionQuickReplies).toHaveLength(2);
+
+    const fieldSelector = '[data-settings-item="chat.selection-quick-replies"] input[placeholder="Reply to insert"]';
+    for (let count = 2; count < 5; count += 1) {
+      const fields = host.querySelectorAll<HTMLInputElement>(fieldSelector);
+      const lastField = fields[count - 1];
+      if (!lastField) throw new Error('Missing added quick reply field');
+      await act(async () => {
+        setValue.call(lastField, `Reply ${count}`);
+        lastField.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => add.click());
+      expect(host.querySelectorAll(fieldSelector)).toHaveLength(count + 1);
+    }
+    expect(add.disabled).toBe(true);
+
+    const remove = host.querySelector<HTMLButtonElement>('[data-settings-item="chat.selection-quick-replies"] button[aria-label="Remove quick reply 1"]');
+    if (!remove) throw new Error('Missing remove quick reply action');
+    await act(async () => remove.click());
+    expect(useUIStore.getState().selectionQuickReplies.map((reply) => reply.prompt)).toEqual(['Reply 2', 'Reply 3', 'Reply 4', '']);
+    expect(add.disabled).toBe(false);
   });
 });

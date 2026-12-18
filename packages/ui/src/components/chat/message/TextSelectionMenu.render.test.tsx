@@ -1,16 +1,24 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
+import { toast } from '@/components/ui';
 import type { Session } from '@/lib/opencode/model';
 import { I18nProvider } from '@/lib/i18n';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import type { SelectionQuickReply } from '@/lib/selectionQuickReplies';
 import { SyncProvider } from '@/sync/sync-context';
 import { getSyncChildStores } from '@/sync/sync-refs';
+import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { ChatColumnSessionContext } from '../chatColumnSession';
+import { ChatColumnActionsContext, ChatColumnSessionContext, useChatColumnActions } from '../chatColumnSession';
+import { MobileCommentComposerContext } from '../composer/comment/MobileCommentComposerContext';
+import { createMobileCommentDraftController, type MobileCommentDraftController } from '../composer/comment/mobileCommentDraft';
 import { dispatchFrameSelection } from './frameSelection';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
+import { useMessageQueueStore } from '@/stores/messageQueueStore';
+import { useUIStore } from '@/stores/useUIStore';
 import { findChatQuoteRoots, resolveChatQuoteRanges } from '@/lib/chatQuoteAnchor';
 
 // React DOM probes for a DOM when first imported; give it one, then restore
@@ -58,6 +66,10 @@ const installDom = () => {
 };
 
 describe('TextSelectionMenu render subscriptions', () => {
+  const Pinned = ({ children }: { children: React.ReactNode }) => {
+    const actions = useChatColumnActions();
+    return <ChatColumnActionsContext.Provider value={{ ...actions, pinned: true }}>{children}</ChatColumnActionsContext.Provider>;
+  };
   let root: Root;
   let dom: ReturnType<typeof installDom>;
   let renders = 0;
@@ -72,14 +84,18 @@ describe('TextSelectionMenu render subscriptions', () => {
   const stage = (sessions: Session[]) => act(async () => {
     store().setState({ session: sessions });
   });
-  const render = (frameSelections = false) => act(async () => root.render(
+  const render = (frameSelections = false, controller: MobileCommentDraftController | null = null, pinned = false) => act(async () => root.render(
     <SyncProvider sdk={sdk} directory={directory}>
       <I18nProvider>
-        <ChatColumnSessionContext.Provider value={column}>
-          <React.Profiler id="menu" onRender={() => { renders += 1; }}>
-            <TextSelectionMenu containerRef={containerRef} readingKey="message-1" canReadAloud={false} frameSelections={frameSelections} />
-          </React.Profiler>
-        </ChatColumnSessionContext.Provider>
+        <MobileCommentComposerContext.Provider value={controller}>
+          <ChatColumnSessionContext.Provider value={column}>
+            <React.Profiler id="menu" onRender={() => { renders += 1; }}>
+              {pinned
+                ? <Pinned><TextSelectionMenu containerRef={containerRef} readingKey="message-1" canReadAloud={false} frameSelections={frameSelections} /></Pinned>
+                : <TextSelectionMenu containerRef={containerRef} readingKey="message-1" canReadAloud={false} frameSelections={frameSelections} />}
+            </React.Profiler>
+          </ChatColumnSessionContext.Provider>
+        </MobileCommentComposerContext.Provider>
       </I18nProvider>
     </SyncProvider>,
   ));
@@ -92,6 +108,7 @@ describe('TextSelectionMenu render subscriptions', () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    useInlineCommentDraftStore.setState({ drafts: {}, touchedAt: {} });
     dom.restore();
   });
 
@@ -348,5 +365,187 @@ describe('TextSelectionMenu render subscriptions', () => {
 
     expect(dialog.textContent).toContain('Comment');
     containerRef.current = null;
+  });
+
+  test('desktop quick reply adds one anchored quote with its own prompt to its pinned composer and preserves pending input', async () => {
+    const host = document.createElement('div');
+    const frame = document.createElement('iframe');
+    host.append(frame);
+    document.body.append(host);
+    containerRef.current = host;
+    const input = document.createElement('div');
+    input.dataset.chatInput = 'true';
+    const editor = document.createElement('div');
+    editor.className = 'cm-content';
+    input.append(editor);
+    document.body.append(input);
+    const focus = spyOn(editor, 'focus');
+    const settings = useUIStore.getState();
+    const send = spyOn(useSessionUIStore.getState(), 'sendMessage').mockImplementation(async () => {});
+    const queue = spyOn(useMessageQueueStore.getState(), 'addToQueue').mockImplementation(async () => {});
+    const target = { directory, sessionKey: 'pinned-fork' };
+    const previousFiles = useInputStore.getState().attachedFiles;
+    const controller = createMobileCommentDraftController();
+    try {
+      useUIStore.setState({
+        isMobile: false,
+        selectionQuickReplies: [{ icon: 'thumb-up', prompt: 'Sounds good' }, { icon: 'question-mark', prompt: '  What changed?  ' }],
+      });
+      await render(true, controller, true);
+      controller.setScope({ runtimeKey: getRuntimeKey(), ...target });
+      useInputStore.getState().setPendingInputText('Keep my draft', 'append', target.sessionKey);
+      useInputStore.getState().addRestoredAttachment({ url: 'data:text/plain;base64,aGk=', mimeType: 'text/plain', filename: 'keep.txt' });
+      const files = useInputStore.getState().attachedFiles;
+      useInlineCommentDraftStore.getState().addDraft(target, { source: 'chat-quote', fileLabel: 'earlier-message', code: 'Earlier quote', text: 'Existing comment', startLine: 1, endLine: 1, language: '' });
+      const existing = useInlineCommentDraftStore.getState().getDrafts(target)[0];
+      const anchor = { text: 'picked', prefix: 'before ', suffix: ' after', start: 7 };
+      await act(async () => dispatchFrameSelection(frame, { text: 'picked', anchor, rect: { top: 40, left: 80, width: 100, height: 20 } }));
+      const button = document.querySelector<HTMLButtonElement>('[aria-label="What changed?"]');
+      if (!button) throw new Error('Missing quick reply action');
+      await act(async () => { button.click(); button.click(); });
+      const quotes = useInlineCommentDraftStore.getState().getDrafts(target);
+      expect(quotes).toHaveLength(2);
+      expect(quotes[0]).toBe(existing);
+      expect(quotes[1]).toMatchObject({ source: 'chat-quote', sessionKey: target.sessionKey, fileLabel: 'message-1', code: 'picked', text: 'What changed?', anchor });
+      expect(useInlineCommentDraftStore.getState().getDrafts({ directory, sessionKey: column.sessionId })).toEqual([]);
+      expect(useInputStore.getState().pendingInputText).toBe('Keep my draft');
+      expect(useInputStore.getState().attachedFiles).toBe(files);
+      expect(focus.mock.calls).toHaveLength(1);
+      expect(send.mock.calls).toEqual([]);
+      expect(queue.mock.calls).toEqual([]);
+      expect(document.querySelector('[aria-label="What changed?"]')).toBeNull();
+    } finally {
+      focus.mockRestore();
+      send.mockRestore();
+      queue.mockRestore();
+      useInputStore.setState({ attachedFiles: previousFiles });
+      await act(async () => useUIStore.setState({ isMobile: settings.isMobile, selectionQuickReplies: settings.selectionQuickReplies }));
+      containerRef.current = null;
+    }
+  });
+
+  test('a quick reply preserves the selection when the composer target or attachment is unavailable', async () => {
+    const host = document.createElement('div');
+    const frame = document.createElement('iframe');
+    host.append(frame);
+    document.body.append(host);
+    containerRef.current = host;
+    const settings = useUIStore.getState();
+    const controller = createMobileCommentDraftController();
+    const target = { directory, sessionKey: 'approval-target' };
+    const addDraft = useInlineCommentDraftStore.getState().addDraft;
+    const error = spyOn(toast, 'error').mockImplementation(() => 'toast');
+    let cleared = 0;
+    try {
+      useUIStore.setState({ isMobile: false });
+      await render(true, controller);
+      await act(async () => dispatchFrameSelection(frame, {
+        text: 'picked', rect: { top: 40, left: 80, width: 100, height: 20 }, clear: () => { cleared += 1; },
+      }));
+      const button = document.querySelector<HTMLButtonElement>('[aria-label="Sounds good"]');
+      if (!button) throw new Error('Missing quick reply action');
+
+      await act(async () => button.click());
+      controller.setScope({ runtimeKey: 'another-runtime', ...target });
+      await act(async () => button.click());
+      controller.setScope({ runtimeKey: getRuntimeKey(), ...target });
+      useInlineCommentDraftStore.setState({ addDraft: () => null });
+      await act(async () => button.click());
+
+      expect(error.mock.calls).toHaveLength(3);
+      expect(cleared).toBe(0);
+      expect(document.querySelector('[aria-label="Sounds good"]')).not.toBeNull();
+      expect(useInlineCommentDraftStore.getState().getDrafts(target)).toEqual([]);
+
+      useInlineCommentDraftStore.setState({ addDraft });
+      await act(async () => button.click());
+      expect(useInlineCommentDraftStore.getState().getDrafts(target)).toHaveLength(1);
+      expect(cleared).toBe(1);
+      expect(document.querySelector('[aria-label="Sounds good"]')).toBeNull();
+    } finally {
+      useInlineCommentDraftStore.setState({ addDraft });
+      error.mockRestore();
+      await act(async () => useUIStore.setState({ isMobile: settings.isMobile }));
+      containerRef.current = null;
+    }
+  });
+
+  test('mobile quick reply attaches its custom text to its BTW composer without sending or focusing the editor', async () => {
+    const host = document.createElement('div');
+    const frame = document.createElement('iframe');
+    host.append(frame);
+    document.body.append(host);
+    containerRef.current = host;
+    const input = document.createElement('div');
+    input.dataset.chatInput = 'true';
+    const editor = document.createElement('div');
+    editor.className = 'cm-content';
+    input.append(editor);
+    document.body.append(input);
+    const focus = spyOn(editor, 'focus');
+    const settings = useUIStore.getState();
+    const send = spyOn(useSessionUIStore.getState(), 'sendMessage').mockImplementation(async () => {});
+    const queue = spyOn(useMessageQueueStore.getState(), 'addToQueue').mockImplementation(async () => {});
+    const controller = createMobileCommentDraftController();
+    const target = { directory, sessionKey: 'mobile-btw' };
+    try {
+      useUIStore.setState({ isMobile: true, selectionQuickReplies: [{ icon: 'thumb-up', prompt: '  Ship this  ' }] });
+      await render(true, controller);
+      controller.setScope({ runtimeKey: getRuntimeKey(), ...target });
+      await act(async () => store().setState({ session_status: { [sessionId]: { type: 'busy' } } }));
+      const anchor = { text: 'picked', prefix: '', suffix: '', start: 0, page: { partId: 'page-1' } };
+      await act(async () => dispatchFrameSelection(frame, { text: 'picked', anchor, rect: { top: 40, left: 80, width: 100, height: 20 } }));
+      const button = document.querySelector<HTMLButtonElement>('[aria-label="Ship this"]');
+      if (!button) throw new Error('Missing quick reply action');
+      expect(button.textContent).toBe('Ship this');
+      await act(async () => button.click());
+      const quotes = useInlineCommentDraftStore.getState().getDrafts(target);
+      expect(quotes).toHaveLength(1);
+      expect(quotes[0]).toMatchObject({ source: 'chat-quote', fileLabel: 'message-1', code: 'picked', text: 'Ship this', anchor });
+      expect(useInlineCommentDraftStore.getState().getDrafts({ directory, sessionKey: column.sessionId })).toEqual([]);
+      expect(controller.getState()).toEqual({ status: 'closed' });
+      expect(focus.mock.calls).toEqual([]);
+      expect(send.mock.calls).toEqual([]);
+      expect(queue.mock.calls).toEqual([]);
+      expect(document.querySelector('[aria-label="Ship this"]')).toBeNull();
+    } finally {
+      focus.mockRestore();
+      send.mockRestore();
+      queue.mockRestore();
+      await act(async () => useUIStore.setState({ isMobile: settings.isMobile, selectionQuickReplies: settings.selectionQuickReplies }));
+      containerRef.current = null;
+    }
+  });
+
+  test('the phone sheet shows the text of one or two quick replies, and lays three or more out as one row of icons', async () => {
+    const host = document.createElement('div');
+    const frame = document.createElement('iframe');
+    host.append(frame);
+    document.body.append(host);
+    containerRef.current = host;
+    const settings = useUIStore.getState();
+    const icons: SelectionQuickReply['icon'][] = ['thumb-up', 'question-mark', 'check', 'lightbulb', 'bug'];
+    const replies: SelectionQuickReply[] = icons.map((icon, index) => ({ icon, prompt: `reply ${index}` }));
+    const row = () => {
+      const element = document.querySelector('[aria-label="reply 0"]')?.parentElement;
+      if (!element) throw new Error('Missing quick reply row');
+      return element;
+    };
+    try {
+      useUIStore.setState({ isMobile: true, selectionQuickReplies: replies.slice(0, 2) });
+      await render(true, createMobileCommentDraftController());
+      await act(async () => store().setState({ session_status: { [sessionId]: { type: 'busy' } } }));
+      const anchor = { text: 'picked', prefix: '', suffix: '', start: 0, page: { partId: 'page-1' } };
+      await act(async () => dispatchFrameSelection(frame, { text: 'picked', anchor, rect: { top: 40, left: 80, width: 100, height: 20 } }));
+      expect([...row().querySelectorAll('button')].map((button) => button.textContent)).toEqual(['reply 0', 'reply 1']);
+      useUIStore.setState({ selectionQuickReplies: replies });
+      await act(async () => {});
+      expect([...row().querySelectorAll('button')].map((button) => button.textContent)).toEqual(['', '', '', '', '']);
+      expect(row().classList.contains('flex-wrap')).toBe(false);
+      for (const button of row().querySelectorAll('button')) expect(button.classList.contains('flex-1')).toBe(true);
+    } finally {
+      await act(async () => useUIStore.setState({ isMobile: settings.isMobile, selectionQuickReplies: settings.selectionQuickReplies }));
+      containerRef.current = null;
+    }
   });
 });

@@ -47,6 +47,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
+import { selectionApprovalI18n } from './selection-approval.i18n';
 
 const baseDict = {
   'mobile.official.desktopSelectionOnly': '请在这台主机运行的桌面应用中选择资料。',
@@ -340,6 +341,7 @@ const baseDict = {
   ...workflowsI18n['zh-CN'],
   ...sessionReferencesI18n['zh-CN'],
   ...guestStatusViewI18n['zh-CN'],
+  ...selectionApprovalI18n['zh-CN'],
   'terminalView.actions.attachSelection': '附加所选输出',
   'terminalView.actions.copySelection': '复制所选输出',
   'terminalView.toast.selectionCopied': '已复制输出',

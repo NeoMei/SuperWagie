@@ -40,10 +40,10 @@ export function useMobileCommentComposerMode(options: MobileCommentModeOptions):
     const active = isMobile && draft.status === 'open';
 
     const scope = React.useMemo<MobileCommentScope | null>(
-        () => (!isMobile || !runtimeKey || !directory || !sessionKey
+        () => (!runtimeKey || !directory || !sessionKey
             ? null
             : { runtimeKey, directory, sessionKey }),
-        [isMobile, directory, runtimeKey, sessionKey],
+        [directory, runtimeKey, sessionKey],
     );
     // Publish the committed composer's target before a selection-menu tap can
     // open a comment. The menu must not derive a second target from the parent.
