@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { createLibrary, createParser, defineComponent, evaluateRoot, tokenize, type ElementNode, type OpenUIError, type ParseResult } from '@openuidev/lang-core';
+import { protectLiteralExtensionArgs } from './literalExtensionArgs';
 
 /**
  * The fixed component catalog an agent writes UI blocks against.
@@ -249,6 +250,7 @@ type ExtensionBlock = {
   name: string;
   description: string;
   args: string[];
+  jsonArgs?: string[];
   entry: string;
   height?: number;
   answers?: boolean;
@@ -270,27 +272,41 @@ export const collectExtensionBlocks = (blocks: readonly ExtensionBlock[]): Exten
   return collected.size > 0 ? collected : NO_EXTENSION_BLOCKS;
 };
 
-const extensionBlockProps = (block: ExtensionBlock) => z.object(Object.fromEntries(block.args.map((arg) => [arg, z.string().optional()])));
+const extensionBlockProps = (block: ExtensionBlock) => z.object(Object.fromEntries(
+  block.args.map((arg) => [arg, (block.jsonArgs?.includes(arg) ? json : z.string()).optional()]),
+));
+
+const schemaPropertyRecord = z.looseObject({});
 
 /**
  * The parser for the current set, built once per set. Extensions change
  * rarely and only on a catalog change, while every keystroke of a streaming
  * block parses again.
  */
-let extendedParser: { blocks: ExtensionBlocks; parser: typeof parser } | null = null;
+const extendedParsers = new WeakMap<ExtensionBlocks, typeof parser>();
 
 const parserFor = (blocks: ExtensionBlocks): typeof parser => {
   if (blocks.size === 0) return parser;
-  if (extendedParser?.blocks !== blocks) {
+  let extended = extendedParsers.get(blocks);
+  if (!extended) {
     const extra = [...blocks.values()].map((block) => defineComponent({
       name: block.name,
       description: block.description,
       props: extensionBlockProps(block),
       component: null,
     }));
-    extendedParser = { blocks, parser: createParser(createLibrary({ components: [...components, ...extra], root: 'Stack' }).toJSONSchema(), 'Stack') };
+    const schema = createLibrary({ components: [...components, ...extra], root: 'Stack' }).toJSONSchema();
+    for (const block of blocks.values()) {
+      const props = schema.$defs?.[block.name]?.properties ?? {};
+      for (const [arg, prop] of Object.entries(props)) {
+        const parsed = schemaPropertyRecord.safeParse(prop);
+        if (!block.jsonArgs?.includes(arg) && parsed.success) props[arg] = { ...parsed.data, default: null };
+      }
+    }
+    extended = createParser(schema, 'Stack');
+    extendedParsers.set(blocks, extended);
   }
-  return extendedParser.parser;
+  return extended;
 };
 
 export type UiBlockParse =
@@ -341,15 +357,16 @@ export function parseUiBlock(source: string, complete: boolean, salvage = false,
     if (unusable.length || (errors.length && !salvage)) return { kind: 'invalid', errors: [...errors, ...unusable] };
   }
   if (!result.root || result.root.typeName !== 'Stack') return { kind: 'empty' };
+  let root = protectLiteralExtensionArgs(result.root, extensions);
+  const hasDynamicProps = root.hasDynamicProps;
   if (!complete) {
     // Expressions such as "a" + "b" are evaluated by the language's own
     // built-ins once the block is complete; until then the block waits.
-    return result.root.hasDynamicProps ? { kind: 'empty' } : { kind: 'ready', root: toBlockValue(result.root), dropped: [] };
+    return hasDynamicProps ? { kind: 'empty' } : { kind: 'ready', root: toBlockValue(root), dropped: [] };
   }
-  let root = result.root;
-  if (root.hasDynamicProps) {
+  if (hasDynamicProps) {
     const evaluationErrors: OpenUIError[] = [];
-    const evaluated = evaluateRoot(result, {
+    const evaluated = evaluateRoot({ ...result, root }, {
       library: evaluationLibrary,
       store: null,
       errors: evaluationErrors,
@@ -365,7 +382,7 @@ export function parseUiBlock(source: string, complete: boolean, salvage = false,
   if (!problems.length) return { kind: 'ready', root: tree, dropped: [] };
   // An expression over a broken name evaluates to a made-up value, so a block
   // with expressions is not salvaged.
-  if (!salvage || !kept || result.root.hasDynamicProps || !canDropParts(source, kept)) return { kind: 'invalid', errors: problems };
+  if (!salvage || !kept || hasDynamicProps || !canDropParts(source, kept)) return { kind: 'invalid', errors: problems };
   return { kind: 'ready', root: kept, dropped: problems };
 }
 
@@ -432,11 +449,12 @@ const chart = z.object({ labels: z.array(z.string()), series: nodes });
  */
 function soundNode(value: BlockValue, errors: string[], extensions: ExtensionBlocks): BlockValue | null {
   const node = blockNode.safeParse(value);
-  const extension = node.data ? extensions.get(node.data.typeName) : undefined;
-  if (extension) {
-    if (node.data?.partial) errors.push(`${extension.name} is incomplete`);
-    if (!extensionBlockProps(extension).safeParse(node.data?.props).success) errors.push(`${extension.name} has arguments that do not match its signature`);
-    return node.data?.partial ? null : value;
+  const extension = node.success ? extensions.get(node.data.typeName) : undefined;
+  if (extension && node.success) {
+    const validArgs = extensionBlockProps(extension).safeParse(node.data.props).success;
+    if (node.data.partial) errors.push(`${extension.name} is incomplete`);
+    if (!validArgs) errors.push(`${extension.name} has arguments that do not match its signature`);
+    return node.data.partial || !validArgs ? null : value;
   }
   const name = blockName.safeParse(node.data?.typeName);
   if (!node.success || !name.success) {

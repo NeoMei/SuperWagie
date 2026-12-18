@@ -84,6 +84,7 @@ declare module "bun:test" {
     function useFakeTimers(): void;
     function useRealTimers(): void;
     function advanceTimersByTime(ms: number): void;
+    function setSystemTime(date?: Date | number): void;
   }
 }
 

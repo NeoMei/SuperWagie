@@ -1,13 +1,6 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useSyncExternalStore } from 'react';
 import productMarkUrl from '@/assets/provider-logos/superwagie.png?url';
-
-type LogoSource = 'local' | 'remote' | 'none';
-
-interface UseProviderLogoReturn {
-    src: string | null;
-    onError: () => void;
-    hasLogo: boolean;
-}
+import { getCachedProviderLogo, subscribeProviderLogo } from '@/lib/providerLogoCache';
 
 // Vite rewrites `import.meta.glob` at build time into the matching modules. A runtime without
 // that transform (the bun test runner) throws on the call instead, so keep it failable and let
@@ -78,24 +71,25 @@ const buildLogoCandidates = (providerId: string | null | undefined) => {
     return [...new Set(candidates)];
 };
 
-const resolveProviderLogoSrc = (providerId: string | null | undefined): string | null => {
+export function providerLogoSources(providerId: string | null | undefined) {
     if (isSuperWagieProvider(providerId)) {
-        return SUPERWAGIE_LOGO_SRC;
+        return {
+            localLogoSrc: SUPERWAGIE_LOGO_SRC,
+            remoteLogoSrc: null,
+        };
     }
     const candidates = buildLogoCandidates(providerId);
     const localResolvedId = candidates.find((candidate) => LOCAL_PROVIDER_LOGO_MAP.has(candidate)) ?? null;
-    const localLogoSrc = localResolvedId ? LOCAL_PROVIDER_LOGO_MAP.get(localResolvedId) ?? null : null;
-    if (localLogoSrc) {
-        return localLogoSrc;
-    }
-
     const remoteResolvedId = candidates[0] ?? null;
-    return remoteResolvedId ? `https://models.dev/logos/${remoteResolvedId}.svg` : null;
-};
+    return {
+        localLogoSrc: localResolvedId ? LOCAL_PROVIDER_LOGO_MAP.get(localResolvedId) ?? null : null,
+        remoteLogoSrc: remoteResolvedId ? `https://models.dev/logos/${remoteResolvedId}.svg` : null,
+    };
+}
 
 const preloadProviderLogo = (providerId: string | null | undefined): void => {
     if (typeof Image === 'undefined') return;
-    const src = resolveProviderLogoSrc(providerId);
+    const { localLogoSrc: src } = providerLogoSources(providerId);
     if (!src || PRELOADED_LOGO_SRCS.has(src)) return;
 
     PRELOADED_LOGO_SRCS.add(src);
@@ -121,45 +115,26 @@ for (const [path, url] of Object.entries(localLogoModules)) {
     }
 }
 
-export function useProviderLogo(providerId: string | null | undefined): UseProviderLogoReturn {
-    const superWagieProvider = isSuperWagieProvider(providerId);
-    const candidates = superWagieProvider ? [] : buildLogoCandidates(providerId);
-    const localResolvedId = candidates.find((candidate) => LOCAL_PROVIDER_LOGO_MAP.has(candidate)) ?? null;
-    const remoteResolvedId = candidates[0] ?? null;
-    const localLogoSrc = superWagieProvider
-        ? productMarkUrl
-        : localResolvedId ? LOCAL_PROVIDER_LOGO_MAP.get(localResolvedId) ?? null : null;
-    const hasLocalLogo = Boolean(localLogoSrc);
+const useCachedProviderLogo = (url: string | null) => {
+    const subscribe = useCallback(
+        (listener: () => void) => (url ? subscribeProviderLogo(url, listener) : () => undefined),
+        [url],
+    );
+    const getSnapshot = useCallback(() => (url ? getCachedProviderLogo(url) : null), [url]);
+    return useSyncExternalStore(subscribe, getSnapshot, () => null);
+};
 
-    const [source, setSource] = useState<LogoSource>(hasLocalLogo ? 'local' : 'remote');
+export function useProviderLogo(providerId: string | null | undefined, enabled = true) {
+    const { localLogoSrc, remoteLogoSrc } = providerLogoSources(providerId);
+    const [failedLocalLogo, setFailedLocalLogo] = useState<string | null>(null);
+    useEffect(() => { setFailedLocalLogo(null); }, [providerId]);
 
-    useEffect(() => {
-        setSource(hasLocalLogo ? 'local' : 'remote');
-    }, [hasLocalLogo, providerId, remoteResolvedId]);
-
-    const handleError = useCallback(() => {
-        setSource((current) => (current === 'local' && hasLocalLogo ? 'remote' : 'none'));
-    }, [hasLocalLogo]);
-
-    if (!localLogoSrc && !remoteResolvedId) {
-        return { src: null, onError: handleError, hasLogo: false };
-    }
-
-    if (source === 'local' && localLogoSrc) {
-        return {
-            src: localLogoSrc,
-            onError: handleError,
-            hasLogo: true,
-        };
-    }
-
-    if (source === 'remote' && remoteResolvedId) {
-        return {
-            src: `https://models.dev/logos/${remoteResolvedId}.svg`,
-            onError: handleError,
-            hasLogo: true,
-        };
-    }
-
-    return { src: null, onError: handleError, hasLogo: false };
+    const bundledSrc = localLogoSrc === failedLocalLogo ? null : localLogoSrc;
+    const cachedSrc = useCachedProviderLogo(enabled && !bundledSrc ? remoteLogoSrc : null);
+    const src = bundledSrc ?? cachedSrc;
+    return {
+        src,
+        isBundled: bundledSrc !== null,
+        onError: () => setFailedLocalLogo(bundledSrc),
+    };
 }

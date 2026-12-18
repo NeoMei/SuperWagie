@@ -1,5 +1,7 @@
 import React from 'react';
 import { useOnDemandComponent } from '@/hooks/useOnDemandComponent';
+import { importWithChunkRecovery } from '@/lib/chunkLoadRecovery';
+import { loadProgramCheck, needsProgramCheck } from './taggedBlocks';
 
 /**
  * A component loaded with the first block on screen: null until then or when
@@ -8,15 +10,16 @@ import { useOnDemandComponent } from '@/hooks/useOnDemandComponent';
  */
 function onDemand<Props extends object>(load: () => Promise<React.ComponentType<Props>>) {
   let loaded: React.ComponentType<Props> | null = null;
-  const loadOnce = () => load().then((component) => {
+  const loadOnce = () => loaded ? Promise.resolve(loaded) : load().then((component) => {
     loaded = component;
     return component;
   });
-  return function useLoadedComponent(): React.ComponentType<Props> | null {
+  function useLoadedComponent(): React.ComponentType<Props> | null {
     const [failed, setFailed] = React.useState(false);
     const requested = useOnDemandComponent(!loaded && !failed, loadOnce, () => setFailed(true));
     return loaded ?? requested;
-  };
+  }
+  return Object.assign(useLoadedComponent, { load: () => importWithChunkRecovery(loadOnce) });
 }
 
 /** The block renderer, for a page an agent showed. */
@@ -24,3 +27,19 @@ export const useUiBlockComponent = onDemand(() => import('./UiBlock').then((modu
 
 /** A reply's block with its answer; it keeps the session sync out of the Markdown renderer. */
 export const useReplyUiBlockComponent = onDemand(() => import('./ReplyUiBlock').then((module) => module.ReplyUiBlock));
+
+/** Loads the OpenUI parser on demand when a reply contains a bare fence that may be a UI block. */
+export function useProgramCheck(text: string): void {
+  const needed = needsProgramCheck(text);
+  const [, setLoaded] = React.useState(false);
+  React.useEffect(() => {
+    if (!needed) return;
+    let cancelled = false;
+    void importWithChunkRecovery(loadProgramCheck).then(() => {
+      if (!cancelled) setLoaded(true);
+    }, () => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [needed]);
+}

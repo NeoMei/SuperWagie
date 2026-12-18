@@ -9,16 +9,17 @@ import { UiBlock, type UiBlockHost } from './UiBlock';
  * the block shows them again after a reload. Loaded on demand with the first
  * block, so the Markdown renderer does not carry the session sync it reads.
  */
-export function ReplyUiBlock({ code, complete, reply, directory }: {
+export function ReplyUiBlock({ code, originalSource, complete, reply, directory }: {
   code: string;
+  originalSource: string;
   complete: boolean;
   /** The settled reply the block belongs to; null while it streams or outside a reply. */
   reply: { sessionId: string; messageId: string } | null;
   directory: string;
 }) {
   const target = React.useMemo(() => (reply && directory
-    ? { sessionId: reply.sessionId, messageId: reply.messageId, directory, block: uiBlockKey(code) }
-    : null), [reply, directory, code]);
+    ? { sessionId: reply.sessionId, messageId: reply.messageId, directory, block: uiBlockKey(originalSource) }
+    : null), [reply, directory, originalSource]);
   const answered = useUiBlockReplyAnswer(target);
   const host = React.useMemo<UiBlockHost>(() => ({
     kind: 'reply',

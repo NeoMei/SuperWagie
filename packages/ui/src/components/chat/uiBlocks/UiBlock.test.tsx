@@ -370,3 +370,50 @@ test('pressing an image choice in a reply sends its label as the decision', asyn
   expect(answers[0].text).toContain('- style: 选择玻璃');
   expect(host.textContent).toContain('Sent');
 });
+
+test('reopening a recovered reply shows its previously saved answer and keeps the form frozen', async () => {
+  const { MarkdownContent } = await import('../MarkdownRendererImpl');
+  const { fenceReplyUiBlocks } = await import('./taggedBlocks');
+  const { uiBlockKey } = await import('./answer');
+  const { useReplyUiBlockComponent } = await import('./useUiBlockComponent');
+  const { getSyncChildStores } = await import('@/sync/sync-refs');
+  await useReplyUiBlockComponent.load();
+  const sessionId = 'ses_recovered_form';
+  const messageId = 'msg_recovered_form';
+  const form = 'root = Stack([deploy])\ndeploy = Choice("deploy", ["Yes", "No"], "What should Deploy do?")';
+  const original = `openui-lang\n${form}\n`;
+  const store = getSyncChildStores().ensureChild('/repo', { bootstrap: false });
+  store.setState((state) => ({
+    message: {
+      ...state.message,
+      [sessionId]: [{
+        id: 'msg_saved_answer',
+        sessionID: sessionId,
+        role: 'synthetic',
+        time: { created: 1 },
+        text: '',
+        metadata: {
+          openchamberUiBlockAnswer: {
+            messageId,
+            block: uiBlockKey(original),
+            answer: { picks: [], values: { deploy: 'Yes' }, skipped: [] },
+          },
+        },
+      }],
+    },
+  }));
+
+  await act(() => root.render(
+    <TestProviders>
+      <MarkdownContent
+        content={fenceReplyUiBlocks(`\`\`\`\n${original}\`\`\``)}
+        directory="/repo" sessionId={sessionId} messageId={messageId} settled uiBlocks enableFileReferences={false}
+      />
+    </TestProviders>,
+  ));
+  const selected = host.querySelector<HTMLButtonElement>('button[role="radio"][aria-label="Yes"]');
+  expect(selected?.getAttribute('aria-checked')).toBe('true');
+  expect(selected?.disabled).toBe(true);
+  expect(send()).toBeUndefined();
+  expect(host.textContent).toContain('Sent');
+});
