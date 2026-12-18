@@ -888,15 +888,14 @@ const RELAY_RACE_HEADSTART_MS = 1_500;
 const probeConnectionCandidates = async (
   candidates: MobileTransportCandidate[],
   token: string | undefined,
-  options?: { fast?: boolean },
+  options?: { fast?: boolean; expectedServerId?: string | null },
 ): Promise<ProbeResult> => {
   const requestOptions = options?.fast ? { totalTimeoutMs: MOBILE_FAST_PROBE_TIMEOUT_MS } : undefined;
-  // Identity gate for direct probes: when the device knows its server's identity
-  // (via its relay pairing), a direct candidate must report the SAME serverId in
-  // /health before we send the bearer token to it — a re-assigned LAN address may
-  // now belong to a different machine. Older servers omit serverId from /health;
-  // the gate only rejects an explicit mismatch (matching today's behavior otherwise).
-  const expectedServerId = relayCandidateOf({ candidates })?.serverId ?? null;
+  // Identity gate for direct probes: whenever the device knows its server's
+  // identity (from saved metadata or relay pairing), a direct candidate must
+  // report that exact serverId on unauthenticated /health before we ever send
+  // the saved bearer token to /auth/session.
+  const expectedServerId = options?.expectedServerId || relayCandidateOf({ candidates })?.serverId || null;
   const relayCandidate = candidates.find((c): c is Extract<MobileTransportCandidate, { kind: 'relay' }> => c.kind === 'relay') ?? null;
   const directList = candidates.filter((c): c is Extract<MobileTransportCandidate, { kind: 'direct' }> => c.kind === 'direct');
 
@@ -906,12 +905,12 @@ const probeConnectionCandidates = async (
       const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
       // /health is unauthenticated by design — never send the bearer token to an
       // address whose identity has not been checked yet.
-      const health = await requestWithTimeout(`${url}/health`, { method: 'GET' }, requestOptions);
+      const health = await requestWithTimeout(`${url}/health`, { method: 'GET', redirect: 'error' }, requestOptions);
       logConnect('probe:direct:health', { url, ok: health?.ok === true, status: health?.status ?? null, source: health?.source ?? null });
       if (!health?.ok) continue;
       if (expectedServerId) {
         const reported = await readHealthServerId(health);
-        if (reported && reported !== expectedServerId) {
+        if (reported !== expectedServerId) {
           logConnect('probe:server-id-mismatch', { url });
           continue;
         }
@@ -921,7 +920,7 @@ const probeConnectionCandidates = async (
       // WebView otherwise answers "authenticated" for a revoked/expired token,
       // the probe passes, and the app dies later on bootstrap's bearer-only
       // requests. Cookie auth stays for the token-less (browser) flow.
-      const session = await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers }, requestOptions);
+      const session = await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect: 'error' }, requestOptions);
       logConnect('probe:direct:session', { url, ok: session?.ok === true, status: session?.status ?? null, source: session?.source ?? null, hasToken: Boolean(token) });
       if (session?.status === 401) return { status: 'needs-login' };
       if (!session || (!session.ok && session.status !== 404)) continue;
@@ -1113,7 +1112,7 @@ export const autoConnectLastInstance = async (options?: { fast?: boolean; skipIf
   // Callers retrying after an 'unreachable' verdict pass fast:false so the slow
   // retry gets the full connect budget (relay cold starts — TLS + WS + E2EE
   // handshake — regularly overrun the fast window).
-  const result = await probeConnectionCandidates(candidate.candidates, token, { fast });
+  const result = await probeConnectionCandidates(candidate.candidates, token, { fast, expectedServerId: serverIdOf(candidate) });
   logConnect('auto-connect:probe', { status: result.status, candidates: candidate.candidates.map((c) => c.kind) });
   if (result.status === 'needs-login') return { status: 'needs-login', label: candidate.label };
   if (result.status === 'relay-limit') return { status: 'relay-limit', label: candidate.label };
@@ -1136,6 +1135,7 @@ export const autoConnectLastInstance = async (options?: { fast?: boolean; skipIf
 export const validateMobileConnectionSession = async (input: {
   url: string;
   clientToken?: string | null;
+  expectedServerId?: string | null;
 }, options?: { fast?: boolean }): Promise<boolean> => {
   let url = '';
   try {
@@ -1149,12 +1149,17 @@ export const validateMobileConnectionSession = async (input: {
   const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
   const requestOptions = options?.fast ? { totalTimeoutMs: MOBILE_FAST_PROBE_TIMEOUT_MS } : undefined;
 
-  const health = await requestWithTimeout(`${url}/health`, { method: 'GET', headers }, requestOptions);
+  // Verify unauthenticated /health (and serverId when known) before sending the bearer token.
+  const health = await requestWithTimeout(`${url}/health`, { method: 'GET', redirect: 'error' }, requestOptions);
   if (!health?.ok) return false;
+  if (input.expectedServerId) {
+    const reported = await readHealthServerId(health);
+    if (reported !== input.expectedServerId) return false;
+  }
 
   // Bearer-only when a token is present — see the probe note about stale
   // session cookies masking a revoked token.
-  const session = await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers }, requestOptions);
+  const session = await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect: 'error' }, requestOptions);
   if (!session || (!session.ok && session.status !== 404)) return false;
 
   const status = await readSessionStatus(session);
@@ -1214,11 +1219,12 @@ const pairingCandidatesToMobile = (candidates: PairingEndpointCandidate[]): Mobi
 // when nothing answered and the relay refused the tunnel over its limits.
 const establishLiveTransport = async (
   candidates: MobileTransportCandidate[],
+  expectedServerId?: string | null,
 ): Promise<LiveTransport | 'relay-limit' | null> => {
   let relayLimited = false;
   // Same identity gate as probeConnectionCandidates: a redeem/login must not send
-  // its secret to a direct address that reports a different server identity.
-  const expectedServerId = relayCandidateOf({ candidates })?.serverId ?? null;
+  // its secret to a direct address that reports a different or missing server identity.
+  const expected = expectedServerId || relayCandidateOf({ candidates })?.serverId || null;
   for (const candidate of candidates) {
     if (candidate.kind === 'relay') {
       const runtimeTunnel = connectedRuntimeTunnelFor(candidate.relay);
@@ -1236,11 +1242,11 @@ const establishLiveTransport = async (
       continue;
     }
     const url = normalizeConnectionUrl(candidate.url) || candidate.url;
-    const health = await requestWithTimeout(`${url}/health`, { method: 'GET' });
+    const health = await requestWithTimeout(`${url}/health`, { method: 'GET', redirect: 'error' });
     logConnect('establish:direct:health', { ok: health?.ok === true, status: health?.status ?? null });
     if (!health?.ok) continue;
     const serverId = await readHealthServerId(health);
-    if (expectedServerId && serverId && serverId !== expectedServerId) {
+    if (expected && serverId !== expected) {
       logConnect('establish:server-id-mismatch', { url });
       continue;
     }
@@ -1261,6 +1267,7 @@ type ActiveSessionCheck = 'valid' | 'invalid' | 'relay-limit';
 const validateActiveRuntimeSession = async (input: {
   url: string;
   clientToken?: string | null;
+  expectedServerId?: string | null;
 }, options?: { fast?: boolean }): Promise<ActiveSessionCheck> => {
   if (!isRelayModeActive()) return await validateMobileConnectionSession(input, options) ? 'valid' : 'invalid';
   const session = await raceWithTimeout(
@@ -1334,9 +1341,11 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
     (candidate) => transportMatchesCurrentRuntime(candidate.kind === 'relay' ? { kind: 'relay', relay: candidate.relay } : { kind: 'direct', url: candidate.url }),
   );
 
+  const expectedServerId = serverIdOf(active);
+
   // 1. A higher-priority transport becoming reachable means "came home" (relay → LAN).
   const higher = currentIndex >= 0 ? active.candidates.slice(0, currentIndex) : active.candidates;
-  const better = await probeConnectionCandidates(higher, token, { fast });
+  const better = await probeConnectionCandidates(higher, token, { fast, expectedServerId });
   logConnect('reprobe:better', { status: better.status, probed: higher.length });
   if (better.status === 'ok') {
     await upsertMobileConnection({ id: active.id, label: active.label, candidates: active.candidates });
@@ -1349,7 +1358,7 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
   // 2. No better transport — is the current one still alive on its live channel?
   let current: ActiveSessionCheck | null = null;
   if (currentIndex >= 0) {
-    current = await validateActiveRuntimeSession({ url: getRuntimeApiBaseUrl(), clientToken: token }, { fast });
+    current = await validateActiveRuntimeSession({ url: getRuntimeApiBaseUrl(), clientToken: token, expectedServerId }, { fast });
     logConnect('reprobe:current', { current });
     if (current === 'valid') {
       // Still on the same transport (typically: woke up on the relay, old LAN
@@ -1363,7 +1372,7 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
 
   // 3. Current transport is dead — fall through to lower-priority candidates.
   const lower = currentIndex >= 0 ? active.candidates.slice(currentIndex + 1) : [];
-  const fallback = await probeConnectionCandidates(lower, token, { fast });
+  const fallback = await probeConnectionCandidates(lower, token, { fast, expectedServerId });
   logConnect('reprobe:fallback', { status: fallback.status, probed: lower.length });
   if (fallback.status === 'ok') {
     await upsertMobileConnection({ id: active.id, label: active.label, candidates: active.candidates });
@@ -1576,7 +1585,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       }
 
       logConnect('connect:start', { candidates: candidates.map((c) => c.kind), hasToken: Boolean(token) });
-      const result = await probeConnectionCandidates(candidates, token);
+      const result = await probeConnectionCandidates(candidates, token, { expectedServerId: saved ? serverIdOf(saved) : null });
       logConnect('connect:probe', { status: result.status });
 
       if (result.status === 'unreachable') {
@@ -1627,7 +1636,10 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
     let adopted = false;
     try {
       // 1. Find the first reachable transport across all candidates.
-      const established = await establishLiveTransport(deviceCandidates);
+      const pairingIdentity = relayCandidateOf({ candidates: deviceCandidates })?.serverId
+        || readConnections().find((entry) => candidateSetsMatch(entry.candidates, deviceCandidates))?.serverId
+        || null;
+      const established = await establishLiveTransport(deviceCandidates, pairingIdentity);
       if (!established || established === 'relay-limit') {
         setError(t(established ? 'mobile.connect.error.relayLimit' : 'mobile.connect.error.unreachable'));
         return;
@@ -1654,7 +1666,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       } as const;
       const redeem = chosen.kind === 'relay'
         ? await fetchThroughRelayOnce(chosen.tunnel, '/api/client-auth/pairing/redeem', redeemInit, RELAY_CONNECT_TIMEOUT_MS)
-        : { response: await requestWithTimeout(`${chosen.url}/api/client-auth/pairing/redeem`, redeemInit), failure: null };
+        : { response: await requestWithTimeout(`${chosen.url}/api/client-auth/pairing/redeem`, { ...redeemInit, redirect: 'error' }), failure: null };
       const response = redeem.response;
       logConnect('pairing:redeem', { transport: chosen.kind, ok: response?.ok === true, status: response?.status ?? null, error: redeem.failure });
       if (!response?.ok) {
@@ -1722,7 +1734,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       // Log in over whichever transport is reachable. Relay login rides the
       // tunnel; cookies never cross it, so an issued bearer token is mandatory
       // there. `issueClientToken` mints the device's token in one round-trip.
-      const established = await establishLiveTransport(candidates);
+      const established = await establishLiveTransport(candidates, serverIdOf(pendingConnection));
       if (established !== 'relay-limit') chosen = established;
       if (!isCurrentOperation()) return;
       if (!chosen) {
@@ -1740,7 +1752,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       logConnect('password:start', { transport: chosen.kind });
       const login = chosen.kind === 'relay'
         ? await fetchThroughRelayOnce(chosen.tunnel, '/auth/session', loginInit, RELAY_CONNECT_TIMEOUT_MS)
-        : { response: await requestWithTimeout(`${chosen.url}/auth/session`, loginInit), failure: null };
+        : { response: await requestWithTimeout(`${chosen.url}/auth/session`, { ...loginInit, redirect: 'error' }), failure: null };
       const response = login.response;
       if (!isCurrentOperation()) return;
       logConnect('password:done', { ok: response?.ok === true, status: response?.status ?? null, error: login.failure });
