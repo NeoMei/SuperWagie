@@ -54,7 +54,8 @@ export const createStartupPipelineRuntime = (dependencies) => {
       TUNNEL_MODE_QUICK,
       TUNNEL_MODE_MANAGED_LOCAL,
       TUNNEL_MODE_MANAGED_REMOTE,
-      host,
+      bindHost,
+      unauthenticatedLan,
       port,
       startupTunnelRequest,
       onTunnelReady,
@@ -135,10 +136,10 @@ export const createStartupPipelineRuntime = (dependencies) => {
       TUNNEL_MODE_MANAGED_REMOTE,
     });
 
-    const bindHost = serverStartupRuntime.resolveBindHost(host);
     const startupResult = await serverStartupRuntime.startListeningAndMaybeTunnel({
       port,
       bindHost,
+      unauthenticatedLan,
       startupTunnelRequest,
       onTunnelReady,
     });

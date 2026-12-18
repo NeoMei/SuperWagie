@@ -20,15 +20,10 @@ export const createServerStartupRuntime = (dependencies) => {
     TUNNEL_MODE_MANAGED_REMOTE,
   } = dependencies;
 
-  const resolveBindHost = (host) =>
-    host
-    || (typeof process.env.OPENCHAMBER_HOST === 'string' && process.env.OPENCHAMBER_HOST.trim().length > 0
-      ? process.env.OPENCHAMBER_HOST.trim()
-      : '127.0.0.1');
-
   const startListeningAndMaybeTunnel = async ({
     port,
     bindHost,
+    unauthenticatedLan,
     startupTunnelRequest,
     onTunnelReady,
   }) => {
@@ -53,7 +48,7 @@ export const createServerStartupRuntime = (dependencies) => {
 
             await new Promise((resolveReadyNotification, rejectReadyNotification) => {
               try {
-                process.send({ type: 'openchamber:ready', port: activePort }, (error) => {
+                process.send({ type: 'openchamber:ready', port: activePort, unauthenticatedLan }, (error) => {
                   if (error) {
                     rejectReadyNotification(error);
                     return;
@@ -70,6 +65,12 @@ export const createServerStartupRuntime = (dependencies) => {
             ? 'localhost'
             : (bindHost.includes(':') ? `[${bindHost}]` : bindHost);
           console.log(`OpenChamber server listening on ${bindHost}:${activePort}`);
+          if (unauthenticatedLan) {
+            console.warn(
+              `OpenChamber is listening on ${bindHost} without UI authentication (OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true). `
+              + 'Anyone who can reach the server can access OpenChamber without a UI password.',
+            );
+          }
           console.log(`Health check: http://${displayHost}:${activePort}/health`);
           console.log(`Web interface: http://${displayHost}:${activePort}`);
 
@@ -176,7 +177,6 @@ export const createServerStartupRuntime = (dependencies) => {
   };
 
   return {
-    resolveBindHost,
     startListeningAndMaybeTunnel,
     attachProcessHandlers,
   };

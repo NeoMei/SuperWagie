@@ -5,12 +5,15 @@ import path from 'node:path';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { once } from 'node:events';
+import http from 'node:http';
 import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
 import { registerConversationMemoryRoutes } from '../conversation-memory/routes.js';
 import { createTunnelAuth } from './tunnel-auth.js';
 import { registerAuthAndAccessRoutes, registerCommonRequestMiddleware, registerHttpResponseDiagnostics, registerServerStatusRoutes } from './core-routes.js';
 import { createServerDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { createUiAuth } from '../ui-auth/ui-auth.js';
+import { publishDockerHealthTarget } from './docker-health-target.js';
 
 describe('core-routes', () => {
   it('captures the final response status, including missing routes and parser errors, without request data', async () => {
@@ -1289,7 +1292,45 @@ describe('client auth routes', () => {
     expect(response.status).toBe(200);
     // The CLI identifies its own server by pid before it has any credential.
     expect(response.body.pid).toBe(process.pid);
+    expect(response.body).not.toHaveProperty('containerInstanceId');
     expect(response.body).not.toHaveProperty('port');
     expect(response.body).not.toHaveProperty('tunnelUrl');
+  });
+
+  it('publishes the foreground listener address, assigned port and unauthenticated Docker identity', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-health-target-'));
+    const targetPath = path.join(directory, 'target.json');
+    const app = express();
+    const server = http.createServer(app);
+    try {
+      const containerInstanceId = publishDockerHealthTarget(server, targetPath);
+      registerServerStatusRoutes(app, {
+        process,
+        serverStartedAt: '2026-01-01T00:00:00.000Z',
+        gracefulShutdown: vi.fn(async () => {}),
+        getHealthSnapshot: () => ({ status: 'ok' }),
+        openchamberVersion: '1.0.0',
+        runtimeName: 'web',
+        express,
+        containerInstanceId,
+        uiAuthController: { resolveAuthContext: async () => null },
+      });
+      await expect(fs.readFile(targetPath)).rejects.toMatchObject({ code: 'ENOENT' });
+      const listening = once(server, 'listening');
+      server.listen(0, '127.0.0.1');
+      await listening;
+      const { address, port } = server.address();
+      const { body } = await request(server).get('/api/system/info').expect(200);
+      expect(body.containerInstanceId).toEqual(expect.any(String));
+      expect(JSON.parse(await fs.readFile(targetPath, 'utf8'))).toEqual({
+        address,
+        port,
+        instanceId: body.containerInstanceId,
+      });
+      expect(body).not.toHaveProperty('port');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await fs.rm(directory, { recursive: true, force: true });
+    }
   });
 });
