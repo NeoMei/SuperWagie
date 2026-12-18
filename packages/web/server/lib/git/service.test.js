@@ -6,12 +6,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { simpleGit } from 'simple-git';
 import { createWorktreeBootstrapStore } from './worktree-bootstrap-storage.js';
 import { loadSourceSections, parseSource, sourceKey } from '../walkthrough/sources.js';
+import { parseDiffFiles } from '../walkthrough/hunks.js';
 import { registerGitRoutes } from './routes.js';
 import { isUserAction } from '../environment/refresh-scope.js';
 import { normalizeGitOutputPath } from './output-path.js';
 import { configureProjectStartCommandSource } from '../opencode/project-start-command.js';
 
 import {
+  buildGitEnv,
   configureGitEnvironment,
   getCurrentIdentity,
   checkoutBranch,
@@ -694,6 +696,20 @@ describe('applyHunk', () => {
     );
   });
 
+  // Git quotes the name of café.ts in the patch header.
+  it('asks to refresh a stale hunk of a file whose name git quotes', async () => {
+    if (!canRunGit()) return;
+    const { tmpDir, git } = await createTempRepo();
+    await writeFile(tmpDir, 'café.ts', ORIGINAL_FILE);
+    await git.add('café.ts');
+    await git.commit('Initial');
+    await writeFile(tmpDir, 'café.ts', makeFile('CHANGED', 'line20'));
+    const [hunk] = splitHunks(await getDiff(tmpDir, { path: 'café.ts' }));
+    await writeFile(tmpDir, 'café.ts', makeFile('CHANGED AGAIN', 'line20'));
+
+    await expect(applyHunk(tmpDir, 'café.ts', { patch: hunk, action: 'stage' })).rejects.toThrow('Hunk no longer applies');
+  });
+
   it.each(['file name.txt', 'зміни.txt'])('accepts hunk patches for %s', async (filePath) => {
     if (!canRunGit()) return;
     const { tmpDir, git } = await createTempRepo();
@@ -738,6 +754,178 @@ describe.runIf(canRunGit())('untracked diffs', () => {
     expect(diff).toContain('+first\n+second\n');
     expect(diff).not.toContain('warning:');
     expect(await getUntrackedDiffs(tmpDir, ['new file.txt'])).toEqual([diff]);
+  });
+
+  it.each(['Binary files.md', 'GIT binary patch.md'])('shows the new text file %s as text', async (name) => {
+    const { tmpDir } = await createTempRepo();
+    fs.writeFileSync(path.join(tmpDir, name), 'notes\n');
+    expect(await getFileDiff(tmpDir, { path: name })).toMatchObject({ original: '', modified: 'notes\n', isBinary: false });
+  });
+
+  describe('file actions on exact and pattern-like names', () => {
+    const BRACKET = 'page[1].ts';
+    const PLAIN = 'page1.ts';
+    const PATHSPEC_MODES = ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
+    const write = (repo, name, content) => fs.writeFileSync(path.join(repo, name), content);
+    const staged = (repo) => runGit(repo, ['diff', '--cached', '--name-only', '-z']).split('\0').filter(Boolean);
+    const repoWith = async (files) => {
+      const { tmpDir } = await createTempRepo();
+      write(tmpDir, 'README.md', '# repo\n');
+      for (const [name, content] of Object.entries(files)) write(tmpDir, name, content);
+      runGit(tmpDir, ['add', '.']);
+      runGit(tmpDir, ['commit', '-m', 'Initial commit']);
+      return tmpDir;
+    };
+
+    afterEach(() => vi.unstubAllEnvs());
+
+    it.each([
+      [BRACKET, PLAIN, 'new bracket\n', 'new bracket\n'],
+      ['logo[1].png', 'logo1.png', 'new image', 'data:image/png;base64,bmV3IGltYWdl'],
+    ])('shows %s as a new file beside a committed %s', async (name, plain, content, modified) => {
+      const repo = await repoWith({ [plain]: 'committed plain\n' });
+      write(repo, name, content);
+      expect((await getPathDiff(repo, { path: name })).diff).toContain(`diff --git a/${name} b/${name}\nnew file mode`);
+      expect(await getFileDiff(repo, { path: name })).toMatchObject({ original: '', modified, isBinary: false });
+    });
+
+    it('shows a text edit of the named file beside a binary edit of page1.ts', async () => {
+      const repo = await repoWith({ [BRACKET]: 'committed bracket\n', [PLAIN]: 'binary\0one' });
+      write(repo, BRACKET, 'edited bracket\n');
+      write(repo, PLAIN, 'binary\0two');
+      expect(await getFileDiff(repo, { path: BRACKET })).toMatchObject({ original: 'committed bracket\n', modified: 'edited bracket\n', isBinary: false });
+    });
+
+    it.each([
+      ['logo[1].png', { 'logo1.png': 'plain image' }],
+      ['logo.png', {}],
+      ['logo\uFFFD.png', {}],
+    ])('shows the staged deletion of %s as its committed image only', async (name, others) => {
+      const repo = await repoWith({ [name]: 'committed image', ...others });
+      runGit(repo, ['rm', '--quiet', '--', `:(literal)${name}`]);
+      expect(await getFileDiff(repo, { path: name, staged: true })).toMatchObject({ original: 'data:image/png;base64,Y29tbWl0dGVkIGltYWdl', modified: '', isBinary: false });
+    });
+
+    it('shows the staged deletion of a file whose name a staged folder now holds', async () => {
+      const repo = await repoWith({ 'logo.png': 'committed image' });
+      runGit(repo, ['rm', '--quiet', '--', 'logo.png']);
+      fs.mkdirSync(path.join(repo, 'logo.png'));
+      write(repo, 'logo.png/icon.png', 'icon');
+      runGit(repo, ['add', '--', 'logo.png/icon.png']);
+      expect(await getFileDiff(repo, { path: 'logo.png', staged: true })).toMatchObject({ original: 'data:image/png;base64,Y29tbWl0dGVkIGltYWdl', modified: '' });
+    });
+
+    it('fails a staged read when Git cannot read the index entry', async () => {
+      const repo = await repoWith({});
+      runGit(repo, ['update-index', '--add', '--cacheinfo', `100644,${'1'.repeat(40)},logo.png`]);
+      await expect(getFileDiff(repo, { path: 'logo.png', staged: true })).rejects.toThrow(/bad object/);
+    });
+
+    it('fails the staged deletion of a file whose committed content Git cannot read', async () => {
+      const repo = await repoWith({ 'logo.png': 'committed image' });
+      const blob = runGit(repo, ['rev-parse', 'HEAD:logo.png']).trim();
+      runGit(repo, ['rm', '--quiet', '--', 'logo.png']);
+      fs.rmSync(path.join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+      await expect(getFileDiff(repo, { path: 'logo.png', staged: true })).rejects.toThrow(/bad object HEAD:logo\.png/);
+    });
+
+    it('fails a staged image diff when the committed image exceeds the read limit', async () => {
+      const repo = await repoWith({});
+      const logo = path.join(repo, 'logo.png');
+      write(repo, 'logo.png', 'committed image');
+      fs.truncateSync(logo, 50 * 1024 * 1024 + 1);
+      runGit(repo, ['add', '--', 'logo.png']);
+      runGit(repo, ['commit', '-m', 'Add large image']);
+      write(repo, 'logo.png', 'smaller image');
+      runGit(repo, ['add', '--', 'logo.png']);
+      await expect(getFileDiff(repo, { path: 'logo.png', staged: true })).rejects.toThrow(/maxBuffer/);
+    });
+
+    describe.runIf(path.sep === '/')('a name that is not UTF-8, asked for by its U+FFFD spelling', () => {
+      const latin1 = (name) => Buffer.from(name, 'latin1');
+      it.each([
+        ['alone', [latin1('logo\xff.png')], 'logo\uFFFD.png', /Path not found/],
+        ['beside a UTF-8 name that reads the same', [latin1('logo\xff.png'), Buffer.from('logo\uFFFD.png')], 'logo\uFFFD.png', /could not be read/],
+        ['in a folder beside a UTF-8 folder that reads the same', [latin1('dir\xff/logo.png'), Buffer.from('dir\uFFFD/logo.png')], 'dir\uFFFD/logo.png', /could not be read/],
+      ])('refuses its staged deletion when it is %s', async (_case, names, request, error) => {
+        const repo = await repoWith({});
+        const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'committed image', encoding: 'utf8' }).trim();
+        const records = (prefix) => Buffer.concat(names.flatMap((name) => [Buffer.from(prefix), name, Buffer.from('\0')]));
+        execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: repo, input: records(`100644 ${blob}\t`) });
+        runGit(repo, ['commit', '--quiet', '-m', 'Add the logos']);
+        execFileSync('git', ['update-index', '-z', '--force-remove', '--stdin'], { cwd: repo, input: records('') });
+        await expect(getFileDiff(repo, { path: request, staged: true })).rejects.toThrow(error);
+      });
+    });
+
+    it.each([
+      ['after the first commit', () => repoWith({})],
+      ['before the first commit', async () => (await createTempRepo()).tmpDir],
+    ])('reads the stale staged row of a new file that was unstaged %s as empty', async (_case, createRepo) => {
+      const repo = await createRepo();
+      write(repo, 'logo.png', 'new image');
+      runGit(repo, ['add', '--', 'logo.png']);
+      expect(await getFileDiff(repo, { path: 'logo.png', staged: true })).toMatchObject({ original: '', modified: 'data:image/png;base64,bmV3IGltYWdl' });
+      runGit(repo, ['update-index', '--force-remove', '--', 'logo.png']);
+      expect(await getFileDiff(repo, { path: 'logo.png', staged: true })).toMatchObject({ original: '', modified: '' });
+    });
+
+    it.each([[{}], [{ to: 'HEAD' }]])('lists only the commits that changed the named file with options %j', async (options) => {
+      const repo = await repoWith({ [BRACKET]: 'committed bracket\n', [PLAIN]: 'committed plain\n' });
+      write(repo, PLAIN, 'edited plain\n');
+      runGit(repo, ['commit', '-am', 'Edit the plain page']);
+      const history = await getLog(repo, { ...options, file: BRACKET });
+      expect(history.all.map(({ message, filesChanged }) => ({ message, filesChanged }))).toEqual([{ message: 'Initial commit', filesChanged: 1 }]);
+    });
+
+    it.each([[{}], [{ to: 'HEAD' }]])('follows the named file and its changes into the commits before it was renamed with options %j', async (options) => {
+      const repo = await repoWith({ 'page.ts': 'first\nsecond\n' });
+      runGit(repo, ['mv', 'page.ts', BRACKET]);
+      runGit(repo, ['commit', '-m', 'Rename the page']);
+      const history = await getLog(repo, { ...options, file: BRACKET });
+      expect(history.all.map(({ message, filesChanged, insertions }) => ({ message, filesChanged, insertions }))).toEqual([
+        { message: 'Rename the page', filesChanged: 1, insertions: 0 },
+        { message: 'Initial commit', filesChanged: 1, insertions: 2 },
+      ]);
+    });
+
+    it('keeps every letter case of pathspec mode variables out of the Git environment', async () => {
+      const repo = await repoWith({});
+      for (const name of PATHSPEC_MODES) {
+        vi.stubEnv(name, '1');
+        vi.stubEnv(name.toLowerCase(), '1');
+      }
+      const env = await buildGitEnv(repo);
+      expect(Object.keys(env).filter((name) => PATHSPEC_MODES.includes(name.toUpperCase()))).toEqual([]);
+    });
+
+    it.runIf(path.sep === '/')('stages and unstages only the named file beside one that lacks its trailing space, and never commits that one', async () => {
+      const repo = await repoWith({});
+      write(repo, 'note', 'plain\n');
+      write(repo, 'note ', 'spaced\n');
+      await stageFiles(repo, ['note ']);
+      expect(staged(repo)).toEqual(['note ']);
+
+      await stageFiles(repo, ['note']);
+      await unstageFiles(repo, ['note ']);
+      expect(staged(repo)).toEqual(['note']);
+
+      await stageFiles(repo, ['note ']);
+      await expect(commit(repo, 'Add the spaced note', { files: ['note '] })).rejects.toThrow('No selected files are available to commit');
+      expect(staged(repo)).toEqual(['note', 'note ']);
+    });
+  });
+
+  it('names a changed file and a new file with accents by their real names in walkthrough sections', async () => {
+    const { tmpDir, git } = await createTempRepo();
+    await writeFile(tmpDir, 'café.ts', 'one\n');
+    await git.add('.');
+    await git.commit('Initial');
+    await writeFile(tmpDir, 'café.ts', 'two\n');
+    await writeFile(tmpDir, 'résumé.md', 'new\n');
+
+    const { sections } = await loadSourceSections(tmpDir, { kind: 'working-tree', scope: 'all' });
+    expect(sections.flatMap((section) => parseDiffFiles(section.patch, section.scope).files.map((file) => file.path))).toEqual(['café.ts', 'résumé.md']);
   });
 
   it('accepts an empty untracked file without a process error', async () => {

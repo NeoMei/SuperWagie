@@ -60,6 +60,9 @@ import { NestedRepoPicker } from '@/components/views/git/NestedRepoPicker';
 import { revisionSuffix } from '@/lib/diff/pullRequestDiff';
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
+import { useWalkthroughCommitDraftMigration } from '@/hooks/useWalkthroughCommitDraftMigration';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { walkthroughLegacyPaths } from '@/lib/walkthrough/model';
 import { diffCommentOriginFromTarget } from '@/lib/diffCommentOrigin';
 
 interface WalkthroughViewProps {
@@ -270,7 +273,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
     [branchSource, isCommitScope, isPrScope, readContext, readsChangeRequests, requestedTarget, scope, selectedCommitHash, selectedPr]
   );
   const source = target.source;
-  const commentOrigin = useMemo(() => diffCommentOriginFromTarget(target), [target]);
+  const commentOrigin = useMemo(() => diffCommentOriginFromTarget(target, directory), [directory, target]);
   // A scope the person picked before its subject exists: the base of a branch
   // comparison, or which commit to read. Nothing loads until they say.
   const choosingBranchBase = pendingSourceSelection?.directory === directory
@@ -317,6 +320,12 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
     revision: JSON.stringify([sourceRevision, prPushRevision]),
   });
   const { view } = review;
+  const commitHash = review.entry.result?.source.kind === 'commit' ? review.entry.result.source.hash : null;
+  const legacyPaths = useMemo(
+    () => walkthroughLegacyPaths(review.entry.result?.hunks ?? []),
+    [review.entry.result?.hunks],
+  );
+  useWalkthroughCommitDraftMigration(directory, getRuntimeKey(), commitHash, legacyPaths);
 
   const findInWalkthrough = useWalkthroughFind({
     view,
@@ -700,6 +709,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                 renderSideBySide={renderSideBySide}
                 wrapLines={wrapLines}
                 commentOrigin={commentOrigin}
+                commentDirectory={directory}
                 summary={showToc ? undefined : view.walkthrough.focus}
                 uncoveredOpenRequest={findInWalkthrough.uncoveredOpenRequest}
                 registerFindViewerRef={findInWalkthrough.registerViewer}

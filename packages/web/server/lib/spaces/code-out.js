@@ -8,11 +8,10 @@
 // that, and the patch that is applied is built on the host from two trees it holds.
 
 import crypto from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 
 import {
   EXT_UNCARRIABLE, INNER_MARGIN_SECONDS, SNAPSHOT_IDENTITY, buildExtUrl, createTransferSession, innerSeconds, line,
@@ -22,6 +21,7 @@ import { SpaceError } from './errors.js';
 import { tail } from './exec-http.js';
 import { requireSpaceId } from './labels.js';
 import { IMAGE_GIT, IMAGE_ONLY_PATH, IMAGE_SH, IMAGE_TIMEOUT, requireSpaceProjectPath } from './layout.js';
+import { conflictedPaths } from './patch-conflicts.js';
 
 // The host's deadline for the fetch out of the space, the same as for a push of code in.
 const FETCH_TIMEOUT_MS = 10 * 60_000;
@@ -500,29 +500,6 @@ export function nameNotAllowedHere(created, all, { platform = process.platform, 
     }
   }
   return null;
-}
-
-/**
- * The paths of a patch whose added lines hold a conflict marker, from one pass over the patch file.
- * An unfinished merge in a space comes out as content, so this is what the user is about to get in
- * their files. It is a text check and nothing more: a file that talks about merge markers counts too.
- */
-async function conflictedPaths(patch) {
-  const paths = [];
-  let file = '';
-  const lines = readline.createInterface({ input: createReadStream(patch), crlfDelay: Infinity });
-  try {
-    for await (const text of lines) {
-      if (text.startsWith('+++ b/')) file = text.slice('+++ b/'.length);
-      else if (file !== '' && text.startsWith('+<<<<<<< ')) {
-        paths.push(file);
-        file = '';
-      }
-    }
-  } finally {
-    lines.close();
-  }
-  return reported(paths);
 }
 
 /**
@@ -1809,7 +1786,7 @@ export function createCodeOut({ git, place, temporaryDirectory = os.tmpdir(), re
       appliedPaths: change.changedPaths,
       remembered: remembered.code === 0,
       nestedRepositories: change.nestedRepositories,
-      conflicted: await conflictedPaths(patch),
+      conflicted: reported(await conflictedPaths(patch)),
     };
   };
 

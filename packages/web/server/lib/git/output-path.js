@@ -9,3 +9,13 @@ export const normalizeGitOutputPath = (value, platform = process.platform) => {
 
 export const resolveGitOutputPath = (cwd, value, platform = process.platform) =>
   (platform === 'win32' ? path.win32 : path.posix).resolve(cwd, normalizeGitOutputPath(value, platform));
+
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+export const readUtf8Names = (output) => output.toString('latin1').split('\0').filter(Boolean).flatMap((name) => {
+  try {
+    return [strictUtf8.decode(Buffer.from(name, 'latin1'))];
+  } catch {
+    return [];
+  }
+});

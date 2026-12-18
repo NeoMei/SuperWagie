@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isString } from '../shared/guards.js';
 
 const storedDirectoryPath = z.string().trim();
 
@@ -528,7 +529,7 @@ export const createSettingsNormalizationRuntime = (dependencies) => {
       const id = typeof entry.id === 'string' ? entry.id.trim() : '';
       const label = typeof entry.label === 'string' ? entry.label.trim() : '';
       const source = typeof entry.source === 'string' ? entry.source.trim() : '';
-      const subpath = typeof entry.subpath === 'string' ? entry.subpath.trim() : '';
+      const subpath = isString(entry.subpath) ? entry.subpath : '';
       const gitIdentityId = typeof entry.gitIdentityId === 'string' ? entry.gitIdentityId.trim() : '';
 
       if (!id || !label || !source) continue;

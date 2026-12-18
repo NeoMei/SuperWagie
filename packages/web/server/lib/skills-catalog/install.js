@@ -3,9 +3,11 @@ import os from 'os';
 import path from 'path';
 
 import { assertGitAvailable, looksLikeAuthError, runGit } from './git.js';
+import { isInstallableSkillDir, repeatedNames, retrySkillCheckouts, selectedSkillDir, skillDirRefusals, sparseFolderPattern } from './skill-dirs.js';
 import { parseSkillRepoSource } from './source.js';
 import { removeDirectory, removeStaleCatalogFolders } from './remove-directory.js';
 import { OPENCODE_CONFIG_DIR } from '../opencode/shared.js';
+import { isString } from '../shared/guards.js';
 
 const SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/;
 
@@ -21,17 +23,9 @@ function normalizeUserSkillDir(userSkillDir) {
 }
 
 function validateSkillName(skillName) {
-  if (typeof skillName !== 'string') return false;
+  if (!isString(skillName)) return false;
   if (skillName.length < 1 || skillName.length > 64) return false;
   return SKILL_NAME_PATTERN.test(skillName);
-}
-
-function toFsPath(repoDir, repoRelPosixPath) {
-  const parts = String(repoRelPosixPath || '')
-    .split('/')
-    .map((p) => p.trim())
-    .filter(Boolean);
-  return path.join(repoDir, ...parts);
 }
 
 async function ensureDir(dirPath) {
@@ -60,14 +54,13 @@ async function copyDirectoryNoSymlinks(srcDir, dstDir) {
       }
 
       if (stat.isDirectory()) {
-        await ensureDir(nextDst);
+        await fs.promises.mkdir(nextDst);
         await walk(nextSrc, nextDst);
         continue;
       }
 
       if (stat.isFile()) {
-        await ensureDir(path.dirname(nextDst));
-        await fs.promises.copyFile(nextSrc, nextDst);
+        await fs.promises.copyFile(nextSrc, nextDst, fs.constants.COPYFILE_EXCL);
         try {
           await fs.promises.chmod(nextDst, stat.mode & 0o777);
         } catch {
@@ -171,14 +164,19 @@ export async function installSkillsFromRepository({
     return { ok: false, error: parsed.error };
   }
 
-  const effectiveSubpath = parsed.effectiveSubpath || (typeof defaultSubpath === 'string' && defaultSubpath.trim() ? defaultSubpath.trim() : null);
+  const effectiveSubpath = parsed.effectiveSubpath || (isString(defaultSubpath) && defaultSubpath ? defaultSubpath : null);
   void effectiveSubpath;
 
   const cloneUrl = identity?.transport === 'ssh' ? parsed.cloneUrlSsh : parsed.cloneUrlHttps;
 
-  const requestedDirs = Array.isArray(selections) ? selections.map((s) => String(s?.skillDir || '').trim()).filter(Boolean) : [];
+  const requestedDirs = Array.isArray(selections)
+    ? [...new Set(selections.map((s) => String(s?.skillDir || '')).filter(Boolean))]
+    : [];
   if (requestedDirs.length === 0) {
     return { ok: false, error: { kind: 'invalidSource', message: 'No skills selected for installation' } };
+  }
+  if (!requestedDirs.every((dir) => isInstallableSkillDir(dir))) {
+    return { ok: false, error: { kind: 'invalidSource', message: 'Invalid skill repository path' } };
   }
 
   // Validate names early and compute conflicts without mutating.
@@ -186,10 +184,12 @@ export async function installSkillsFromRepository({
     const skillName = path.posix.basename(skillDirPosix);
     return { skillDirPosix, skillName, installable: validateSkillName(skillName) };
   });
+  const repeated = repeatedNames(skillPlans.map((plan) => plan.skillName));
+  const eligibleDirs = skillPlans.filter((plan) => plan.installable && !repeated.has(plan.skillName)).map((plan) => plan.skillDirPosix);
 
   const conflicts = [];
   for (const plan of skillPlans) {
-    if (!plan.installable) {
+    if (!plan.installable || repeated.has(plan.skillName)) {
       continue;
     }
 
@@ -228,8 +228,9 @@ export async function installSkillsFromRepository({
     }
 
     // Selective checkout for only requested skill dirs.
-    await runGit(['-C', tempBase, 'sparse-checkout', 'init', '--cone'], { timeoutMs: 15_000 });
-    const setResult = await runGit(['-C', tempBase, 'sparse-checkout', 'set', ...requestedDirs], { timeoutMs: 30_000 });
+    const asPatterns = eligibleDirs.some((dir) => /^[!\s]|\s$|[*?[\]]/.test(dir));
+    await runGit(['-C', tempBase, 'sparse-checkout', 'init', asPatterns ? '--no-cone' : '--cone'], { timeoutMs: 15_000 });
+    const setResult = await runGit(['-C', tempBase, 'sparse-checkout', 'set', ...(asPatterns ? eligibleDirs.map(sparseFolderPattern) : eligibleDirs)], { timeoutMs: 30_000 });
     if (!setResult.ok) {
       return { ok: false, error: { kind: 'unknown', message: setResult.stderr || setResult.message || 'Failed to configure sparse checkout' } };
     }
@@ -237,9 +238,17 @@ export async function installSkillsFromRepository({
     // The checkout fetches the selected blobs from the partial clone, so it
     // authenticates like the clone did.
     const checkoutResult = await runGit(['-C', tempBase, 'checkout', '--force', 'HEAD'], { identity, credentialResolver, timeoutMs: 60_000 });
-    if (!checkoutResult.ok) {
-      return { ok: false, error: { kind: 'unknown', message: checkoutResult.stderr || checkoutResult.message || 'Failed to checkout repository' } };
+    const head = await runGit(['-C', tempBase, 'rev-parse', 'HEAD'], { timeoutMs: 15_000 });
+    const resolvedCommit = head.stdout?.trim();
+    if (!head.ok || !resolvedCommit || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(resolvedCommit)) {
+      return { ok: false, error: { kind: 'unknown', message: checkoutResult.stderr || checkoutResult.message || 'Could not verify the skill commit' } };
     }
+
+    const selectedDirs = skillPlans.filter((plan) => plan.installable).map((plan) => plan.skillDirPosix);
+    const retryGit = (args, options) => runGit(args, { ...options, identity, credentialResolver });
+    const refusals = checkoutResult.ok
+      ? await skillDirRefusals(runGit, tempBase, selectedDirs)
+      : await retrySkillCheckouts(retryGit, tempBase, resolvedCommit, selectedDirs, eligibleDirs);
 
     const installed = [];
     const skipped = [];
@@ -250,12 +259,22 @@ export async function installSkillsFromRepository({
         continue;
       }
 
-      const srcDir = toFsPath(tempBase, plan.skillDirPosix);
-      const skillMdPath = path.join(srcDir, 'SKILL.md');
-      if (!fs.existsSync(skillMdPath)) {
-        skipped.push({ skillName: plan.skillName, reason: 'SKILL.md not found in selected directory' });
+      const refusal = refusals.get(plan.skillDirPosix);
+      if (repeated.has(plan.skillName) || (!checkoutResult.ok && refusal)) {
+        skipped.push({ skillName: plan.skillName, reason: refusal ?? 'Multiple selected folders have this skill name' });
         continue;
       }
+
+      const selected = await selectedSkillDir(tempBase, plan.skillDirPosix);
+      if (!('dir' in selected)) {
+        skipped.push({ skillName: plan.skillName, reason: selected.reason });
+        continue;
+      }
+      if (refusal) {
+        skipped.push({ skillName: plan.skillName, reason: refusal });
+        continue;
+      }
+      const srcDir = selected.dir;
 
       const targetDir = getTargetSkillDir({ scope, targetSource, workingDirectory, userSkillDir, skillName: plan.skillName });
       const exists = fs.existsSync(targetDir);

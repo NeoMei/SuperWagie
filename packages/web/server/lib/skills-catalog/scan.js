@@ -4,8 +4,11 @@ import path from 'path';
 import yaml from 'yaml';
 
 import { assertGitAvailable, looksLikeAuthError, runGit } from './git.js';
+import { literalPathspec } from '../git/directory-entry.js';
 import { parseSkillRepoSource } from './source.js';
+import { isInstallableSkillDir, listedEntries, skillDirRefusals, sparseFolderPattern } from './skill-dirs.js';
 import { removeDirectory, removeStaleCatalogFolders } from './remove-directory.js';
+import { isString } from '../shared/guards.js';
 
 const SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/;
 
@@ -77,14 +80,14 @@ export async function scanSkillsRepository({
     return { ok: false, error: parsed.error };
   }
 
-  const effectiveSubpath = parsed.effectiveSubpath || (typeof defaultSubpath === 'string' && defaultSubpath.trim() ? defaultSubpath.trim() : null);
+  const effectiveSubpath = parsed.effectiveSubpath || (isString(defaultSubpath) && defaultSubpath ? defaultSubpath : null);
   const cloneUrl = identity?.transport === 'ssh' ? parsed.cloneUrlSsh : parsed.cloneUrlHttps;
   // Only commands that reach the remote get the identity: the clone, and the
   // checkout or `show` that lazily fetch blobs from the partial clone.
   const remoteGitOptions = { identity, credentialResolver };
 
   void removeStaleCatalogFolders();
-  const tempBase = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'openchamber-skills-scan-'));
+  const tempBase = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'openchamber-skills-scan-')));
 
   try {
     const cloned = await cloneRepo({ cloneUrl, identity, credentialResolver, tempDir: tempBase, ref: parsed.ref });
@@ -98,47 +101,43 @@ export async function scanSkillsRepository({
 
     const toFsPath = (posixPath) => path.join(tempBase, ...String(posixPath || '').split('/').filter(Boolean));
 
-    const patterns = effectiveSubpath
-      ? [`${effectiveSubpath}/SKILL.md`, `${effectiveSubpath}/**/SKILL.md`]
+    const subpath = effectiveSubpath ? path.posix.normalize(effectiveSubpath.split(path.sep).join('/')).replace(/\/+$/, '').replace(/^\.$/, '') : '';
+    const patterns = subpath
+      ? [`${sparseFolderPattern(subpath)}SKILL.md`, `${sparseFolderPattern(subpath)}**/SKILL.md`]
       : ['SKILL.md', '**/SKILL.md'];
 
-    let skillMdPaths = null;
+    const skillMdEntries = (listing) => listedEntries(listing)
+      .filter((entry) => (entry.path.endsWith('/SKILL.md') || entry.path === 'SKILL.md') && (!subpath || `${entry.path}/`.startsWith(`${subpath}/`)));
+    let skillMds = null;
 
     // Fast path: sparse checkout only SKILL.md files, then parse from disk.
     // This avoids one `git show` per skill.
-    const sparseInit = await runGit(['-C', tempBase, 'sparse-checkout', 'init', '--no-cone'], { timeoutMs: 15_000 });
-    if (sparseInit.ok) {
+    const sparseInit = /[\r\n]/.test(subpath)
+      ? null
+      : await runGit(['-C', tempBase, 'sparse-checkout', 'init', '--no-cone'], { timeoutMs: 15_000 });
+    if (sparseInit?.ok) {
       const sparseSet = await runGit(['-C', tempBase, 'sparse-checkout', 'set', ...patterns], { timeoutMs: 30_000 });
       if (sparseSet.ok) {
         const checkout = await runGit(['-C', tempBase, 'checkout', '--force', 'HEAD'], { ...remoteGitOptions, timeoutMs: 60_000 });
         if (checkout.ok) {
-          // The index also lists the files the sparse checkout left out, and
-          // each of those would cost a `git show` below; the subpath limits
-          // the list to what is on disk, as `ls-tree` does in the fallback.
-          const lsFilesArgs = ['-C', tempBase, 'ls-files'];
-          if (effectiveSubpath) {
-            lsFilesArgs.push('--', effectiveSubpath);
-          }
-          const lsFiles = await runGit(lsFilesArgs, { timeoutMs: 15_000 });
+          const lsFiles = await runGit(['-C', tempBase, 'ls-files', '-s', '-z', '--', ':(glob)**/SKILL.md'], { timeoutMs: 15_000 });
           if (lsFiles.ok) {
-            skillMdPaths = lsFiles.stdout
-              .split(/\r?\n/)
-              .map((line) => line.trim())
-              .filter(Boolean)
-              .filter((p) => p.endsWith('/SKILL.md') || p === 'SKILL.md');
+            skillMds = skillMdEntries(lsFiles.stdout);
           }
         }
       }
     }
 
     // Fallback: list tree and read SKILL.md blobs via git.
-    if (!Array.isArray(skillMdPaths)) {
-      const listArgs = ['-C', tempBase, 'ls-tree', '-r', '--name-only', 'HEAD'];
-      if (effectiveSubpath) {
-        listArgs.push('--', effectiveSubpath);
+    const checkedOut = Array.isArray(skillMds);
+    let tree;
+    if (!Array.isArray(skillMds)) {
+      const listArgs = ['-C', tempBase, 'ls-tree', '-r', '-z', 'HEAD'];
+      if (subpath) {
+        listArgs.push('--', literalPathspec(subpath));
       }
 
-      const listResult = await runGit(listArgs, { timeoutMs: 30_000 });
+      const listResult = await runGit(listArgs, { timeoutMs: 30_000, maxBuffer: 64 * 1024 * 1024 });
       if (!listResult.ok) {
         // If subpath doesn't exist, treat as empty scan.
         return {
@@ -149,21 +148,21 @@ export async function scanSkillsRepository({
         };
       }
 
-      skillMdPaths = listResult.stdout
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .filter((p) => p.endsWith('/SKILL.md') || p === 'SKILL.md');
+      tree = { listing: listResult.stdout, subpath };
+      skillMds = skillMdEntries(tree.listing);
     }
 
     // Root-level SKILL.md doesn't map cleanly to OpenCode's "skill name == folder name" convention.
+    const regularSkillMds = new Set(skillMds.filter((entry) => /^100(?:644|755)$/.test(entry.mode)).map((entry) => entry.path));
     const uniqueSkillDirs = Array.from(
       new Set(
-        skillMdPaths
-          .filter((p) => p !== 'SKILL.md')
+        skillMds
+          .map((entry) => entry.path)
+          .filter((p) => p !== 'SKILL.md' && (path.sep === '/' || !p.includes('\\')))
           .map((p) => path.posix.dirname(p))
       )
     );
+    const refusals = await skillDirRefusals(runGit, tempBase, uniqueSkillDirs.filter((dir) => isInstallableSkillDir(dir)), tree);
 
     const items = [];
     const maxParallel = 10;
@@ -180,27 +179,29 @@ export async function scanSkillsRepository({
 
         // Prefer filesystem reads when sparse checkout succeeded.
         const filePath = toFsPath(skillMdPath);
-        try {
-          skillMdContent = await fs.promises.readFile(filePath, 'utf8');
-        } catch {
-          const showResult = await runGit(['-C', tempBase, 'show', `HEAD:${skillMdPath}`], { ...remoteGitOptions, timeoutMs: 15_000 });
-          if (!showResult.ok) {
-            warnings.push('Failed to read SKILL.md');
-          } else {
-            skillMdContent = showResult.stdout;
-          }
-        }
+        const regular = regularSkillMds.has(skillMdPath);
+        const real = regular && checkedOut && isInstallableSkillDir(skillDir, path.sep === '\\')
+          ? await fs.promises.realpath(filePath).catch(() => null)
+          : null;
+        const onDisk = real === filePath ? await fs.promises.readFile(filePath, 'utf8').catch(() => null) : null;
+        const shown = !regular || onDisk !== null ? null : await runGit(['-C', tempBase, 'show', `HEAD:${skillMdPath}`], { ...remoteGitOptions, timeoutMs: 15_000 });
+        if (onDisk !== null) skillMdContent = onDisk;
+        else if (shown?.ok) skillMdContent = shown.stdout;
+        else warnings.push('Failed to read SKILL.md');
 
         const parsedMd = parseSkillMd(skillMdContent);
         warnings.push(...(parsedMd.warnings || []));
 
-        const description = typeof parsedMd.frontmatter?.description === 'string' ? parsedMd.frontmatter.description : undefined;
-        const frontmatterName = typeof parsedMd.frontmatter?.name === 'string' ? parsedMd.frontmatter.name : undefined;
+        const description = isString(parsedMd.frontmatter?.description) ? parsedMd.frontmatter.description : undefined;
+        const frontmatterName = isString(parsedMd.frontmatter?.name) ? parsedMd.frontmatter.name : undefined;
 
-        const installable = validateSkillName(skillName);
-        if (!installable) {
+        const validName = validateSkillName(skillName);
+        if (!validName) {
           warnings.push('Skill directory name is not a valid OpenCode skill name');
         }
+        const refusal = isInstallableSkillDir(skillDir) ? refusals.get(skillDir) : 'Invalid skill repository path';
+        if (refusal) warnings.push(refusal);
+        const installable = validName && !refusal;
 
         items.push({
           repoSource: source,
