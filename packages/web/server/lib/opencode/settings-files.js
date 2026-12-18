@@ -196,6 +196,46 @@ export const seedPreferencesFrom = (document, now) => buildPreferencesFields({},
  * or unreadable preferences file contributes nothing, and the caller's own
  * default applies — the same "missing is not default" rule the clients use.
  */
+export const SETTINGS_TEMP_FILE_GRACE_MS = 60_000;
+const SETTINGS_TEMP_SUFFIX = /^([1-9]\d*)-(\d+)-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
+
+const hasErrorCode = (error) => error != null && Object(error) === error;
+
+const isProcessAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !(hasErrorCode(error) && error.code === 'ESRCH');
+  }
+};
+
+const parseSettingsTempFile = (name, basenames = ['settings.json', 'preferences.json']) => {
+  for (const basename of basenames) {
+    const prefix = `${basename}.tmp-`;
+    if (!name.startsWith(prefix)) continue;
+    const match = SETTINGS_TEMP_SUFFIX.exec(name.slice(prefix.length));
+    if (!match) return null;
+    const pid = Number(match[1]);
+    const createdAt = Number(match[2]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(createdAt)) return null;
+    return { basename, pid, createdAt };
+  }
+  return null;
+};
+
+export const isAbandonedSettingsTempFile = (
+  name,
+  now,
+  basenames = ['settings.json', 'preferences.json'],
+  processAlive = isProcessAlive,
+) => {
+  const temp = parseSettingsTempFile(name, basenames);
+  return temp !== null
+    && now - temp.createdAt > SETTINGS_TEMP_FILE_GRACE_MS
+    && !processAlive(temp.pid);
+};
+
 export const readMergedSettingsSync = ({ fs, path, settingsFilePath }) => {
   let settings = {};
   try {
