@@ -1,20 +1,22 @@
-Temporary OpenChamber patch for @codemirror/view 6.43.14 (issue #5746).
+Temporary OpenChamber patch for @codemirror/view 6.44.3 (issue #5746).
 
 An iOS keyboard cleaning up dictation inserts a paragraph DIV and keeps writing
-into it. CodeMirror reads the paragraph at once and replaces the DIV with its
-own line, so the keyboard's later text lands in a detached node and is lost.
-The patch reads such a paragraph one frame later, with the rest of its batch,
-and keeps the pending change when the editor updates, takes focus or reads
-its layout within that frame.
+into it. Since 6.44 CodeMirror defers reading such a paragraph by one frame,
+but focusing the editor or reading its layout within that frame still reads
+it early and replaces the DIV with its own line, so the keyboard's later text
+lands in a detached node and is lost. The patch keeps the pending change when
+the editor takes focus or reads its layout within that frame, and guards the
+pending-change apply against a missing Android key.
 
 Remove this patch once a @codemirror/view release fixes it upstream. When
 bumping @codemirror/view before then, carry it over and rerun
 packages/ui/src/components/chat/composer/editor/__tests__/iosNativeParagraph.test.ts.
 
 diff --git a/dist/index.cjs b/dist/index.cjs
+index 472714603988533bff6a1ff122b5035962f80a84..d3941babc207c6750301101e475d60ee1f1004c8 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -7150,6 +7150,7 @@
+@@ -7331,6 +7331,7 @@ class DOMObserver {
          // Set when a selection change is detected, cleared on flush
          this.selectionChanged = false;
          this.delayedFlush = -1;
@@ -22,25 +24,24 @@ diff --git a/dist/index.cjs b/dist/index.cjs
          this.resizeTimeout = -1;
          this.queue = [];
          this.delayedAndroidKey = null;
-@@ -7181,6 +7182,17 @@
-                 mutations.some(m => m.type == "childList" && m.removedNodes.length ||
+@@ -7363,8 +7364,15 @@ class DOMObserver {
                      m.type == "characterData" && m.oldValue.length > m.target.nodeValue.length))
                  this.flushSoon();
-+            // OpenChamber patch (temporary, drop once @codemirror/view fixes
-+            // it upstream): an iOS keyboard that inserts a paragraph can keep
-+            // writing into the DIV it just created. Reading the change now
-+            // replaces that DIV with a line tile, and the keyboard's later
-+            // text lands in the detached node and is lost. Read the paragraph
-+            // with the rest of its batch on the next frame instead.
-+            else if (browser.ios && !view.composing && mutations.some(m => m.type == "childList" && m.target == this.dom &&
-+                Array.prototype.some.call(m.addedNodes, n => n.nodeName == "DIV"))) {
+             else if (browser.ios && mutations.some(m => m.type == "childList" &&
+-                Array.prototype.some.call(m.addedNodes, isBlockElement)))
++                Array.prototype.some.call(m.addedNodes, isBlockElement))) {
++                // OpenChamber patch (temporary, drop once @codemirror/view
++                // fixes it upstream): the keyboard keeps writing into the
++                // paragraph it just inserted, so focusing the editor or
++                // reading its layout within this frame must still read the
++                // paragraph with the rest of its batch instead of dropping it.
 +                this.iosParagraphPending = true;
-+                this.flushSoon();
+                 this.flushSoon();
 +            }
              else
                  this.flush();
          });
-@@ -7361,6 +7373,10 @@
+@@ -7555,6 +7563,10 @@ class DOMObserver {
          }
      }
      ignore(f) {
@@ -51,26 +52,15 @@ diff --git a/dist/index.cjs b/dist/index.cjs
          if (!this.active)
              return f();
          try {
-@@ -7452,6 +7468,7 @@
+@@ -7649,6 +7661,7 @@ class DOMObserver {
          return this.queue;
      }
      processRecords() {
 +        this.iosParagraphPending = false;
          let records = this.pendingRecords();
-         if (records.length)
+         if (records.length) {
              this.queue = [];
-@@ -8017,7 +8034,9 @@
-         // If there was a pending DOM change, eagerly read it and try to
-         // apply it after the given transactions.
-         let pendingKey = this.observer.delayedAndroidKey, domChange = null;
--        if (pendingKey) {
-+        // OpenChamber patch: a deferred iOS paragraph is read here like a
-+        // pending Android key, since clearing the observer would drop it.
-+        if (pendingKey || this.observer.iosParagraphPending) {
-             this.observer.clearDelayedAndroidKey();
-             domChange = this.observer.readChange();
-             // Only try to apply DOM changes if the transactions didn't
-@@ -8084,7 +8103,7 @@
+@@ -8295,7 +8308,7 @@ class EditorView {
                  if (dispatchFocus && this.state == dispatchFocus.startState)
                      this.dispatch(dispatchFocus);
                  if (domChange) {
@@ -79,7 +69,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
                          dispatchKey(this.contentDOM, pendingKey.key, pendingKey.keyCode);
                  }
              });
-@@ -8184,7 +8203,8 @@
+@@ -8399,7 +8412,8 @@ class EditorView {
              return;
          }
          this.measureScheduled = 0; // Prevent requestMeasure calls from scheduling another animation frame
@@ -90,9 +80,10 @@ diff --git a/dist/index.cjs b/dist/index.cjs
          let updated = null;
          let scroll = this.viewState.scrollParent, scrollOffset = this.viewState.getScrollOffset();
 diff --git a/dist/index.js b/dist/index.js
+index 71fdc3208232c21d0133c49f8f67f8be66557395..8176ca86a7fa5765109d7a9162658f1c167fe485 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -7145,6 +7145,7 @@
+@@ -7326,6 +7326,7 @@ class DOMObserver {
          // Set when a selection change is detected, cleared on flush
          this.selectionChanged = false;
          this.delayedFlush = -1;
@@ -100,25 +91,24 @@ diff --git a/dist/index.js b/dist/index.js
          this.resizeTimeout = -1;
          this.queue = [];
          this.delayedAndroidKey = null;
-@@ -7176,6 +7177,17 @@
-                 mutations.some(m => m.type == "childList" && m.removedNodes.length ||
+@@ -7358,8 +7359,15 @@ class DOMObserver {
                      m.type == "characterData" && m.oldValue.length > m.target.nodeValue.length))
                  this.flushSoon();
-+            // OpenChamber patch (temporary, drop once @codemirror/view fixes
-+            // it upstream): an iOS keyboard that inserts a paragraph can keep
-+            // writing into the DIV it just created. Reading the change now
-+            // replaces that DIV with a line tile, and the keyboard's later
-+            // text lands in the detached node and is lost. Read the paragraph
-+            // with the rest of its batch on the next frame instead.
-+            else if (browser.ios && !view.composing && mutations.some(m => m.type == "childList" && m.target == this.dom &&
-+                Array.prototype.some.call(m.addedNodes, n => n.nodeName == "DIV"))) {
+             else if (browser.ios && mutations.some(m => m.type == "childList" &&
+-                Array.prototype.some.call(m.addedNodes, isBlockElement)))
++                Array.prototype.some.call(m.addedNodes, isBlockElement))) {
++                // OpenChamber patch (temporary, drop once @codemirror/view
++                // fixes it upstream): the keyboard keeps writing into the
++                // paragraph it just inserted, so focusing the editor or
++                // reading its layout within this frame must still read the
++                // paragraph with the rest of its batch instead of dropping it.
 +                this.iosParagraphPending = true;
-+                this.flushSoon();
+                 this.flushSoon();
 +            }
              else
                  this.flush();
          });
-@@ -7356,6 +7368,10 @@
+@@ -7550,6 +7558,10 @@ class DOMObserver {
          }
      }
      ignore(f) {
@@ -129,26 +119,15 @@ diff --git a/dist/index.js b/dist/index.js
          if (!this.active)
              return f();
          try {
-@@ -7447,6 +7463,7 @@
+@@ -7644,6 +7656,7 @@ class DOMObserver {
          return this.queue;
      }
      processRecords() {
 +        this.iosParagraphPending = false;
          let records = this.pendingRecords();
-         if (records.length)
+         if (records.length) {
              this.queue = [];
-@@ -8012,7 +8029,9 @@
-         // If there was a pending DOM change, eagerly read it and try to
-         // apply it after the given transactions.
-         let pendingKey = this.observer.delayedAndroidKey, domChange = null;
--        if (pendingKey) {
-+        // OpenChamber patch: a deferred iOS paragraph is read here like a
-+        // pending Android key, since clearing the observer would drop it.
-+        if (pendingKey || this.observer.iosParagraphPending) {
-             this.observer.clearDelayedAndroidKey();
-             domChange = this.observer.readChange();
-             // Only try to apply DOM changes if the transactions didn't
-@@ -8079,7 +8098,7 @@
+@@ -8290,7 +8303,7 @@ class EditorView {
                  if (dispatchFocus && this.state == dispatchFocus.startState)
                      this.dispatch(dispatchFocus);
                  if (domChange) {
@@ -157,7 +136,7 @@ diff --git a/dist/index.js b/dist/index.js
                          dispatchKey(this.contentDOM, pendingKey.key, pendingKey.keyCode);
                  }
              });
-@@ -8179,7 +8198,8 @@
+@@ -8394,7 +8407,8 @@ class EditorView {
              return;
          }
          this.measureScheduled = 0; // Prevent requestMeasure calls from scheduling another animation frame
