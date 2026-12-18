@@ -750,4 +750,67 @@ describe('workflow runtime', () => {
     await first.runtime.shutdown();
     expect(agents.reports.filter((report) => report.body.metadata.runId === runId)).toHaveLength(1);
   });
+
+  it('tracks runnable work across local handoffs, waiting sessions, and report delivery', async () => {
+    const turnStarted = Promise.withResolvers();
+    const releaseTurn = Promise.withResolvers();
+    const handoffStarted = Promise.withResolvers();
+    const releaseHandoff = Promise.withResolvers();
+    const reportStarted = Promise.withResolvers();
+    const releaseReport = Promise.withResolvers();
+    const agents = fakeAgentSessions({
+      duringTurn: async (sessionId) => {
+        if (sessionId === 'ses_agent1') {
+          turnStarted.resolve();
+          await releaseTurn.promise;
+        }
+      },
+    });
+    const originalReadUsage = agents.readUsage;
+    agents.readUsage = async (input) => {
+      if (input.sessionId === 'ses_agent1') {
+        handoffStarted.resolve();
+        await releaseHandoff.promise;
+      }
+      return originalReadUsage(input);
+    };
+    const workChanges = [];
+    const { runtime, act, finished } = await setup(agents, {
+      onWorkChanged: () => workChanges.push(Date.now()),
+      postSynthetic: async (sessionId, body) => {
+        reportStarted.resolve();
+        await releaseReport.promise;
+        agents.reports.push({ sessionId, body });
+      },
+    });
+    const { runId } = await act('workflow.run', {
+      script: script(`
+        const first = await agent('first')
+        return agent(first + ' then second')
+      `),
+    });
+    expect(runtime.hasRunnableWork(() => false)).toBe(false);
+
+    await runtime.approve({ runId });
+    await turnStarted.promise;
+    // Once the worker parks waiting on ses_agent1, runnable work follows session readiness.
+    await waitFor(() => !runtime.hasRunnableWork(() => false));
+    expect(runtime.hasRunnableWork(() => true)).toBe(true);
+
+    // Local handoff (readUsage between agent 1 and agent 2) keeps work runnable even with no active session.
+    releaseTurn.resolve();
+    await handoffStarted.promise;
+    expect(runtime.hasRunnableWork(() => false)).toBe(true);
+
+    releaseHandoff.resolve();
+    await reportStarted.promise;
+    // Report delivery keeps work runnable after the run leaves active.
+    expect(runtime.hasRunnableWork(() => false)).toBe(true);
+
+    releaseReport.resolve();
+    expect(await finished(runId)).toMatchObject({ state: 'completed' });
+    await waitFor(() => !runtime.hasRunnableWork(() => true));
+    expect(agents.started).toEqual(['first', 'done: first then second']);
+    expect(workChanges.length).toBeGreaterThan(0);
+  });
 });

@@ -831,7 +831,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'general',
     titleKey: 'settings.openchamber.desktopNetwork.field.keepAwake',
     descriptionKey: 'settings.openchamber.desktopNetwork.field.keepAwakeDescription',
-    keywords: ['desktop', 'sleep', 'awake', 'server', 'mobile', 'phone'],
+    keywords: ['desktop', 'sleep', 'awake', 'power', 'battery', 'plugged', 'working', 'server', 'mobile', 'phone'],
     isAvailable: (ctx) => ctx.isDesktopLocalOrigin,
   },
   {

@@ -87,6 +87,22 @@ const vm = require('node:vm');
 
 const pending = new Map();
 let nextCallId = 0;
+let parkTimer = null;
+
+const cancelPark = () => {
+  if (parkTimer) {
+    clearImmediate(parkTimer);
+    parkTimer = null;
+  }
+};
+
+const schedulePark = () => {
+  cancelPark();
+  parkTimer = setImmediate(() => {
+    parkTimer = null;
+    if (pending.size > 0) parentPort.postMessage({ type: 'runnable', value: false });
+  });
+};
 
 const call = (op, payload) => new Promise((resolve) => {
   nextCallId += 1;
@@ -140,16 +156,22 @@ const start = ({ prelude, body, args, filename }) => {
     return;
   }
   Promise.resolve(running).then(
-    (value) => parentPort.postMessage({ type: 'done', value: toJson(value) }),
-    (error) => parentPort.postMessage({ type: 'error', message: describeError(error) }),
+    (value) => { cancelPark(); parentPort.postMessage({ type: 'done', value: toJson(value) }); },
+    (error) => { cancelPark(); parentPort.postMessage({ type: 'error', message: describeError(error) }); },
   );
+  schedulePark();
 };
 
 parentPort.on('message', (message) => {
   if (message.type === 'reply') {
     const resolve = pending.get(message.id);
     pending.delete(message.id);
-    if (resolve) resolve(message.value);
+    if (resolve) {
+      cancelPark();
+      parentPort.postMessage({ type: 'runnable', value: true });
+      resolve(message.value);
+      schedulePark();
+    }
   } else if (message.type === 'start') {
     start(message);
   }
@@ -167,7 +189,7 @@ const stoppedError = () => Object.assign(new Error('The workflow was stopped'), 
  * return value and rejects with its error; `terminate()` ends the worker and
  * rejects `result` with an error carrying `stopped: true`.
  */
-export const runWorkflowSandbox = ({ body, args, filename, onAgent, onPhase = () => {}, onLog = () => {} }) => {
+export const runWorkflowSandbox = ({ body, args, filename, onAgent, onRunnableChange = () => {}, onPhase = () => {}, onLog = () => {} }) => {
   const worker = new Worker(WORKER_SOURCE, {
     eval: true,
     env: {},
@@ -195,6 +217,8 @@ export const runWorkflowSandbox = ({ body, args, filename, onAgent, onPhase = ()
         .then((value) => {
           if (!settled) worker.postMessage({ type: 'reply', id: message.id, value: value ?? null });
         });
+    } else if (message.type === 'runnable') {
+      onRunnableChange(message.value);
     } else if (message.type === 'phase') {
       onPhase(message.title);
     } else if (message.type === 'log') {
