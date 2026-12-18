@@ -15,6 +15,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
@@ -317,6 +318,7 @@ const baseDict = {
   ...pluginPanelI18n.en,
   ...surfacePanelI18n.en,
   ...fileArtifactsI18n.en,
+  ...imageViewerI18n.en,
   ...fileContentSearchI18n.en,
   ...fileEditorAidsI18n.en,
   ...htmlRenderI18n.en,
@@ -392,6 +394,9 @@ const baseDict = {
   'chat.chatInput.mrCheckContext': 'Failed pipeline jobs',
   'chat.chatInput.prCheckContextRemove': 'Remove PR checks context',
   'common.loading': 'Loading...',
+  'common.image.loading': 'Loading image',
+  'common.image.loadFailed': "Image couldn't load",
+  'common.image.retry': 'Retry',
   'common.unavailable': 'Unavailable',
   'common.undo': 'Undo',
   'common.language.english': 'English',

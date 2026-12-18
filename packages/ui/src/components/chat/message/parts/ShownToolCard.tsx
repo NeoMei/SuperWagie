@@ -10,20 +10,20 @@ import AssistantTextPart from './AssistantTextPart';
 import { PageAskStatus } from './PageAskStatus';
 import { proposedWorkflowRunId, renderedPage, requestedSecret, requestedSecretRun } from '@/lib/opencode/tools';
 import { WorkflowRunCard } from '@/components/chat/workflows/WorkflowRunCard';
-import type { ToolPopupContent } from '../types';
+import type { ShowToolPopup, ToolPopupContent } from '../types';
 import { ShownPage } from './HtmlRenderFrame';
 import { useUIStore } from '@/stores/useUIStore';
 import ToolPartRow from './ToolPart';
 import { SecretRequestCard, SecretRunCard } from './SecretRequestCard';
 
 /** Draw supported cards in place, keeping other call results as ordinary rows. */
-export function ShownToolCard({ part, onShowPopup }: { part: ToolPart; onShowPopup?: (content: ToolPopupContent) => void }) {
+export function ShownToolCard({ part, onShowPopup }: { part: ToolPart; onShowPopup?: ShowToolPopup }) {
   const runId = React.useMemo(() => proposedWorkflowRunId(part.tool, part.state), [part.tool, part.state]);
   const page = React.useMemo(() => renderedPage(part.tool, part.state), [part.tool, part.state]);
   const secret = React.useMemo(() => requestedSecret(part.tool, part.state), [part.tool, part.state]);
   const secretRun = React.useMemo(() => requestedSecretRun(part.tool, part.state), [part.tool, part.state]);
   if (runId) return <WorkflowRunCard sessionId={part.sessionID} runId={runId} />;
-  if (page) return <ShownPage part={part} />;
+  if (page) return <ShownPage part={part} onShowPopup={onShowPopup} />;
   if (secret) return <SecretRequestCard part={part} request={secret} />;
   if (secretRun) return <SecretRunCard part={part} run={secretRun} />;
   return <OrdinaryToolCard part={part} onShowPopup={onShowPopup} />;

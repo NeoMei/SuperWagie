@@ -389,6 +389,12 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
 
 let runtimeFetchBridge: { fetch: typeof fetch; nativeFetch: typeof fetch } | null = null;
 
+export const fetchBypassingRuntimeBridge = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const currentFetch = globalThis.fetch;
+  const nativeFetch = runtimeFetchBridge?.fetch === currentFetch ? runtimeFetchBridge.nativeFetch : currentFetch.bind(globalThis);
+  return nativeFetch(input, init);
+};
+
 export const installRuntimeFetchBridge = (): void => {
   if (runtimeFetchBridge || typeof window === 'undefined') return;
   const nativeFetch = window.fetch.bind(window);

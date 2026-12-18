@@ -49,7 +49,7 @@ function ToolbarButton({
 }
 
 /** A label with its keyboard shortcut after it, muted, for a tooltip. */
-function TooltipLabelWithShortcut({ label, shortcut }: { label: React.ReactNode; shortcut?: string }) {
+export function TooltipLabelWithShortcut({ label, shortcut }: { label: React.ReactNode; shortcut?: string }) {
   if (!shortcut) return <>{label}</>;
   return <span className="inline-flex items-center gap-2">{label}<span className="text-muted-foreground">{shortcut}</span></span>;
 }
@@ -60,7 +60,7 @@ function TooltipLabelWithShortcut({ label, shortcut }: { label: React.ReactNode;
  * trigger goes inside it. `className` is what the span needs from its row, such
  * as `shrink-0`. A button repeated on every row of a list uses `row-tooltip.tsx`.
  */
-function ButtonTooltip({ label, side, sideOffset = 6, className, children }: {
+export function ButtonTooltip({ label, side, sideOffset = 6, className, children }: {
   label: React.ReactNode;
   side?: 'top' | 'bottom';
   sideOffset?: number;
