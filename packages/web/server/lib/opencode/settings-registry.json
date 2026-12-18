@@ -586,7 +586,7 @@
     "largeTextPasteBehavior": {
       "scope": "profile"
     },
-    "savePastedImagesAsFiles": {
+    "attachmentSaveMode": {
       "scope": "profile"
     },
     "followUpBehavior": {

@@ -7,6 +7,7 @@ import { isPermissionMode } from '../permission-auto-accept/modes.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { idleStopSchema } from '../spaces/idle-stop.js';
 import { sshHostSchema } from '../spaces/places/ssh-host.js';
+import { removeMigratedAttachmentSettings, sanitizeAttachmentSaveMode } from './attachment-save-mode.js';
 
 // Generated from packages/ui/src/lib/settings/registry.ts by
 // `bun run settings-registry:generate`; `registry.test.ts` fails when stale.
@@ -518,9 +519,7 @@ export const createSettingsHelpers = (dependencies) => {
     if (typeof candidate.allowPromptingSubagentSessions === 'boolean') {
       result.allowPromptingSubagentSessions = candidate.allowPromptingSubagentSessions;
     }
-    if (candidate.savePastedImagesAsFiles === true || candidate.savePastedImagesAsFiles === false) {
-      result.savePastedImagesAsFiles = candidate.savePastedImagesAsFiles;
-    }
+    Object.assign(result, sanitizeAttachmentSaveMode(candidate));
     if (typeof candidate.showOpenCodeRestartConfirm === 'boolean') {
       result.showOpenCodeRestartConfirm = candidate.showOpenCodeRestartConfirm;
     }
@@ -1207,6 +1206,7 @@ export const createSettingsHelpers = (dependencies) => {
         )
       ),
     };
+    removeMigratedAttachmentSettings(next);
 
     return next;
   };

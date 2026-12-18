@@ -1521,7 +1521,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             return sanitizedText;
         });
 
-        const attachmentsToQueue = [...composerAttachments, ...mentionAttachments];
+        const saveAllAttachments = useUIStore.getState().attachmentSaveMode === 'all';
+        const attachmentsToQueue = [...composerAttachments, ...mentionAttachments].map((file) => (
+            saveAllAttachments && file.dataUrl.startsWith('data:') && !file.saveCopy
+                ? { ...file, saveCopy: true }
+                : file
+        ));
         const ownsQueueInput = () => {
             const shownDraft = currentChatDraftIdentityRef.current;
             const latestInput = getCurrentInputSnapshot();
@@ -3123,7 +3128,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }, [insertCitationAtSelection, referenceDraftKey, setLinkedReferences]);
     const attachReferences = useAttachReferences(referencePickerDirectory, addLinkedReferences);
 
-    const savePastedImagesAsFiles = useUIStore((state) => state.savePastedImagesAsFiles);
+    const saveImageCopies = useUIStore((state) => state.attachmentSaveMode !== 'none');
     /** Attach bytes to the draft. The send target owns every eventual write. */
     const attachFilesWithCitation = React.useCallback((files: File[], leadingText = '', officeMode: OfficeAttachmentMode = 'extract') => {
         if (leadingText) insertTextAtSelection(leadingText, getFileMentionInputSourceForInsertedText(leadingText));
@@ -3141,7 +3146,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 const imageName = assignedImageNames[index];
                 const anchor = imageName ?? allocateAttachmentAnchor(file.name, usedNames());
                 try {
-                    const attached = await addAttachedFile(file, anchor, imageName, officeMode, savePastedImagesAsFiles && index < imageFiles.length);
+                    const attached = await addAttachedFile(file, anchor, imageName, officeMode, saveImageCopies && index < imageFiles.length);
                     if (!ownsDraft()) return false;
                     if (attached) {
                         insertCitationAtSelection(buildAttachmentCitationText([anchor]), '', true);
@@ -3157,7 +3162,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             }
             return accepted;
         });
-    }, [addAttachedFile, insertCitationAtSelection, insertTextAtSelection, savePastedImagesAsFiles, startAttachmentIntake, t]);
+    }, [addAttachedFile, insertCitationAtSelection, insertTextAtSelection, saveImageCopies, startAttachmentIntake, t]);
 
     const handlePaste = React.useCallback(async (event: ClipboardEvent) => {
         const clipboardData = event.clipboardData;

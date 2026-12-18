@@ -9,6 +9,7 @@
 // (`packages/vscode/src/settings-files.ts`); keep the format changes in sync.
 import { createRequire } from 'node:module';
 import { parseJsonFileText } from '../shared/json-values.js';
+import { attachmentSaveModeSchema, legacyAttachmentSaveMode, sanitizeAttachmentSaveMode, toLegacyPastedImageSetting } from './attachment-save-mode.js';
 
 const registry = createRequire(import.meta.url)('./settings-registry.json');
 
@@ -101,7 +102,12 @@ export const serializePreferencesDocument = (fields) => JSON.stringify({ version
  */
 export const flattenPreferences = (fields, surface = null) => {
   const values = {};
+  const legacy = legacyAttachmentSaveMode.safeParse(fields.savePastedImagesAsFiles?.value);
+  if (!Object.hasOwn(fields, 'attachmentSaveMode') && legacy.success) {
+    values.attachmentSaveMode = legacy.data;
+  }
   for (const [key, entry] of Object.entries(fields)) {
+    if (!isProfileSettingsKey(key)) continue;
     const own = surface && entry.surfaces ? entry.surfaces[surface] : undefined;
     if (own) {
       values[key] = own.value;
@@ -131,6 +137,14 @@ export const buildPreferencesFields = (previousFields, document, now, { surface 
   for (const [key, value] of Object.entries(document)) {
     if (value === undefined || !isProfileSettingsKey(key)) continue;
     const previous = previousFields[key];
+    if (key === 'attachmentSaveMode' && !previous) {
+      const legacy = previousFields.savePastedImagesAsFiles;
+      const mode = legacyAttachmentSaveMode.safeParse(legacy?.value);
+      if (legacy && mode.success && value === mode.data) {
+        fields[key] = { value, updatedAt: legacy.updatedAt };
+        continue;
+      }
+    }
     if (isPerSurfaceSettingsKey(key) && surface) {
       if (changed && !changed.has(key)) {
         if (previous) fields[key] = previous;
@@ -150,6 +164,9 @@ export const buildPreferencesFields = (previousFields, document, now, { surface 
       fields[key] = { ...(previous ?? {}), value, updatedAt: now };
     }
   }
+  const mode = fields.attachmentSaveMode;
+  const parsed = attachmentSaveModeSchema.safeParse(mode?.value);
+  if (mode && parsed.success) fields.savePastedImagesAsFiles = { value: toLegacyPastedImageSetting(parsed.data), updatedAt: mode.updatedAt };
   return fields;
 };
 
@@ -161,7 +178,7 @@ export const buildPreferencesFields = (previousFields, document, now, { surface 
 export const instancePartOf = (document) => {
   const instance = {};
   for (const [key, value] of Object.entries(document)) {
-    if (value === undefined || isProfileSettingsKey(key)) continue;
+    if (value === undefined || isProfileSettingsKey(key) || key === 'savePastedImagesAsFiles') continue;
     instance[key] = value;
   }
   return instance;
@@ -182,13 +199,18 @@ export const profilePartOf = (document) => {
  * they read only this file, so a rollback still finds the user's preferences.
  * Current builds ignore it: `preferences.json` wins in the merged read.
  */
-export const legacySettingsDocumentOf = (document, preferenceFields) => ({
-  ...instancePartOf(document),
-  ...flattenPreferences(preferenceFields),
-});
+export const legacySettingsDocumentOf = (document, preferenceFields) => {
+  const profile = flattenPreferences(preferenceFields);
+  const mode = attachmentSaveModeSchema.safeParse(profile.attachmentSaveMode);
+  delete profile.attachmentSaveMode;
+  if (mode.success) profile.savePastedImagesAsFiles = toLegacyPastedImageSetting(mode.data);
+  return { ...instancePartOf(document), ...profile };
+};
 
 /** The profile keys of a document, as they would seed a fresh preferences file. */
-export const seedPreferencesFrom = (document, now) => buildPreferencesFields({}, document, now);
+export const seedPreferencesFrom = (document, now) => {
+  return buildPreferencesFields({}, { ...document, ...sanitizeAttachmentSaveMode(document) }, now);
+};
 
 /**
  * Synchronous merged read for server modules that consult one or two profile

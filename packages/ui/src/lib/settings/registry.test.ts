@@ -48,6 +48,37 @@ describe('settings registry', () => {
       useUIStore.setState(original, true);
     }
   });
+  test('round-trips attachment save modes and migrates the pasted-image preference', async () => {
+    const options = useUIStore.persist.getOptions();
+    const original = useUIStore.getState();
+    try {
+      expect(useUIStore.getInitialState().attachmentSaveMode).toBe('none');
+      expect(parseSettingsDocument({ attachmentSaveMode: true })).toEqual({});
+      for (const mode of ['none', 'pasted-images', 'all'] as const) {
+        expect(parseSettingsDocument({ attachmentSaveMode: mode, savePastedImagesAsFiles: true }))
+          .toEqual({ attachmentSaveMode: mode });
+        applySettingsToStores({ attachmentSaveMode: mode });
+        expect(readAutoSaveSnapshot().attachmentSaveMode).toBe(mode);
+      }
+      for (const legacy of [true, false]) {
+        const expected = legacy ? 'pasted-images' : 'none';
+        expect(parseSettingsDocument({ savePastedImagesAsFiles: legacy })).toEqual({ attachmentSaveMode: expected });
+        useUIStore.persist.setOptions({
+          storage: {
+            getItem: () => ({ version: 29, state: { savePastedImagesAsFiles: legacy } }),
+            setItem: () => undefined,
+            removeItem: () => undefined,
+          },
+        });
+        await useUIStore.persist.rehydrate();
+        expect(useUIStore.getState().attachmentSaveMode).toBe(expected);
+        expect(useUIStore.getState()).not.toHaveProperty('savePastedImagesAsFiles');
+      }
+    } finally {
+      useUIStore.persist.setOptions(options);
+      useUIStore.setState(original, true);
+    }
+  });
   test('round-trips the small model thinking variant', () => {
     expect(parseSettingsDocument({ smallModelVariant: 'high' })).toEqual({ smallModelVariant: 'high' });
     expect(parseSettingsDocument({ smallModelVariant: '' })).toEqual({});

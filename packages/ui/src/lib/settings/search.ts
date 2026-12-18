@@ -442,11 +442,11 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['subagent', 'read only', 'prompt', 'banner'],
   },
   {
-    id: 'chat.save-pasted-images',
+    id: 'chat.attachment-save-mode',
     page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.savePastedImagesAsFiles',
-    descriptionKey: 'settings.openchamber.visual.field.savePastedImagesAsFilesInfo',
-    keywords: ['image', 'screenshot', 'paste', 'vision', 'text-only', 'model', 'path', 'attachment', 'file', 'link'],
+    titleKey: 'settings.openchamber.visual.field.attachmentSaveMode',
+    descriptionKey: 'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo',
+    keywords: ['attachment', 'file', 'path', 'server', 'upload', 'pdf', 'text', 'image', 'tools', 'screenshot', 'paste', 'vision', 'text-only', 'model', 'link'],
   },
   {
     id: 'chat.tool-file-icons',
