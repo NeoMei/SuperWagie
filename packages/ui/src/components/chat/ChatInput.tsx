@@ -1078,6 +1078,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     });
     const mobileComposerExpanded = mobileShell.expanded;
     const mobileTextareaFocused = mobileShell.focused;
+    const { holdDictationSend, holdSend, onDictationActiveChange } = mobileShell;
     // Issues, PRs and tracker items on the composer, in attach order.
     const [contextPreviewHost, setContextPreviewHost] = React.useState<HTMLDivElement | null>(null);
     const [attachDialogGuestId, setAttachDialogGuestId] = React.useState<string | null>(null);
@@ -1460,7 +1461,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             ? captureComposerSelection(currentSessionId, currentProviderId, currentModelId, currentAgentName)
             : undefined;
         const admission = waitForAttachmentIntake();
-        if (admission && !await admission) return;
+        if (admission) {
+            if (isMobile) holdSend(true);
+            const admitted = await admission.finally(() => {
+                if (isMobile) holdSend(false);
+            });
+            if (!admitted) return;
+        }
         const inputSnapshot = getCurrentInputSnapshot();
         if (!inputSnapshot.hasContent || !currentSessionId || !messageQueueTarget) return;
 
@@ -1617,7 +1624,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         selection?.settle();
         void resumeAfterQueue().catch(console.warn);
         recordLinkedReferences(queueSessionId, queueTarget.directory, linked);
-    }, [pastedReferences.manager, isBtwActive, getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, agents, consumeComposerSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, scrollToLatest, clearAttachedFiles, chatDraftIdentity, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, referenceDraftKey, restoreDraft, setLinkedReferences, t, waitForAttachmentIntake]);
+    }, [pastedReferences.manager, isBtwActive, getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, agents, consumeComposerSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, scrollToLatest, clearAttachedFiles, chatDraftIdentity, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, referenceDraftKey, restoreDraft, setLinkedReferences, t, waitForAttachmentIntake, holdSend]);
 
     /** Put the context a queued message was captured with back on the composer chips. */
     const restoreQueuedContext = React.useCallback((context: readonly QueuedContextPart[], content: string) => {
@@ -1754,7 +1761,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             ? captureComposerSelection(currentSessionId, currentProviderId, currentModelId, currentAgentName)
             : undefined;
         const admission = queuedOnly ? null : waitForAttachmentIntake();
-        if (admission && !await admission) return;
+        if (admission) {
+            if (isMobile) holdSend(true);
+            const admitted = await admission.finally(() => {
+                if (isMobile) holdSend(false);
+            });
+            if (!admitted) return;
+        }
         const queuedMessageId = options?.queuedMessageId;
         let delivery: 'steer' | undefined = options?.delivery === 'steer' && sessionPhase !== 'idle' ? 'steer' : undefined;
         const capturedTarget = messageQueueTarget;
@@ -4036,19 +4049,18 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const dictationSendEndRef = React.useRef<(() => void) | null>(null);
     dictationSendEndRef.current = () => {
         dictationSendInFlightRef.current = false;
-        mobileShell.holdDictationSend(false);
+        holdDictationSend(false);
     };
     const handleDictationSendStart = React.useCallback(() => {
         // Only the mobile shell collapses on dictation end, and only its
         // dictation reports when it ends, which is what releases a hold
         // that never reaches a submit.
-        if (isMobile) mobileShell.holdDictationSend(true);
-    }, [isMobile, mobileShell]);
+        if (isMobile) holdDictationSend(true);
+    }, [holdDictationSend, isMobile]);
     // A record-and-send that never reaches a submit (failed or empty
     // transcript, cancel, a transcript kept for another draft) still releases
     // the hold once dictation ends. The transcript callback runs in the same
     // tick the status turns idle, so a real send is already in flight here.
-    const { onDictationActiveChange } = mobileShell;
     const handleDictationActiveChange = React.useCallback((active: boolean) => {
         onDictationActiveChange(active);
         if (!active && !dictationSendInFlightRef.current) dictationSendEndRef.current?.();

@@ -249,9 +249,10 @@ const BtwFrame: React.FC<{
     collapsed?: boolean;
     headerSpinner?: boolean;
     draftHint?: string;
+    maxHeight?: number;
     children?: React.ReactNode;
-}> = ({ actions, onTitleClick, titleClickLabel, collapsed, headerSpinner, draftHint, children }) => (
-    <ComposerFloatingPanel role="dialog" ariaLabel="btw" compact={collapsed} header={<>
+}> = ({ actions, onTitleClick, titleClickLabel, collapsed, headerSpinner, draftHint, maxHeight, children }) => (
+    <ComposerFloatingPanel role="dialog" ariaLabel="btw" compact={collapsed} maxHeight={maxHeight} header={<>
             {onTitleClick ? (
                 <button
                     type="button"
@@ -279,7 +280,7 @@ const BtwFrame: React.FC<{
         {children ? (
             <>
                 {children}
-                <div className="h-2" />
+                <div className="h-2 shrink-0" />
             </>
         ) : null}
     </ComposerFloatingPanel>
@@ -399,13 +400,10 @@ const BtwExpandedSheet: React.FC<{
     // room for the scroll body itself, but the panel header and bottom spacer
     // sit inside the same frame above/below it — reserve their height too.
     const BTW_FRAME_CHROME_PX = 48;
-    const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX);
-    const mobileMaxHeight = availableMaxHeight !== undefined
-        ? Math.max(120, availableMaxHeight - BTW_FRAME_CHROME_PX)
-        : undefined;
+    const frameMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX, 0, 'btw');
 
     return (
-        <BtwFrame actions={actions} onTitleClick={onTitleClick} titleClickLabel={titleClickLabel} collapsed={false}>
+        <BtwFrame actions={actions} onTitleClick={onTitleClick} titleClickLabel={titleClickLabel} collapsed={false} maxHeight={frameMaxHeight}>
             <ChatSurfaceProvider mode="peek">
                 <BtwMessages
                     sessionRef={sessionRef}
@@ -413,7 +411,6 @@ const BtwExpandedSheet: React.FC<{
                     bodyRef={bodyRef}
                     contentRef={contentRef}
                     onBodyScroll={handleBodyScroll}
-                    maxHeight={mobileMaxHeight}
                 />
             </ChatSurfaceProvider>
         </BtwFrame>
@@ -426,8 +423,7 @@ const BtwMessages: React.FC<{
     bodyRef: React.RefObject<HTMLDivElement | null>;
     contentRef: React.RefObject<HTMLDivElement | null>;
     onBodyScroll: (event: React.UIEvent<HTMLDivElement>) => void;
-    maxHeight?: number;
-}> = ({ sessionRef, data, bodyRef, contentRef, onBodyScroll, maxHeight }) => {
+}> = ({ sessionRef, data, bodyRef, contentRef, onBodyScroll }) => {
     const { t } = useI18n();
 
     if (data.isEmpty) {
@@ -446,8 +442,7 @@ const BtwMessages: React.FC<{
             size={32}
             data-scroll-shadow="true"
             data-selection-menu-boundary="true"
-            className="max-h-[min(55vh,520px)] min-h-0 overflow-y-auto px-3 py-1"
-            style={maxHeight !== undefined ? { maxHeight } : undefined}
+            className="max-h-[min(55vh,520px)] min-h-0 flex-1 overflow-y-auto px-3 py-1"
         >
             <div ref={contentRef}>
                 {data.messageRecords.map((record, index) => (

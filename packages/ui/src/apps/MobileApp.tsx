@@ -81,7 +81,7 @@ import { isCapacitorMobileApp, useNativeAndroidBackButton, useNativeMobileChrome
 import { reconnectAppForTransportSwitch, resetAppForRuntimeEndpointChange } from './runtimeEndpointReset';
 import { useAppFontEffects } from './useAppFontEffects';
 import { useFontsReady } from './useFontsReady';
-import { useDeepLinkHandlers, useDeepLinkSource } from './deepLinkNavigation';
+import { hasPendingSessionLink, useDeepLinkHandlers, useDeepLinkSource } from './deepLinkNavigation';
 import { useEdgeSwipe } from './useEdgeSwipe';
 import { useNativePushRegistration } from './useNativePushRegistration';
 import { IpadSidebarResizeHandle } from './IpadSidebarResizeHandle';
@@ -1180,19 +1180,29 @@ function MobileAppContent({ apis }: MobileAppProps) {
   React.useEffect(() => {
     if (!isNativeMobileApp || !isConnected || lastSessionRestoreDoneRef.current) return;
     let cancelled = false;
+    const attempt = hasPendingSessionLink() ? null : restoreLastActiveSession({ refresh: true });
+    const reveal = () => {
+      if (!attempt) lastSessionRestoreDoneRef.current = true;
+      setLastSessionRestorePending(false);
+    };
     // Safety valve: the overlay must never strand the user on the splash if
     // the snapshot hangs — fall through to the draft after a bounded wait.
-    const overlayTimeoutId = window.setTimeout(() => setLastSessionRestorePending(false), 6000);
-    void (async () => {
-      const result = await restoreLastActiveSession({ refresh: true });
+    const overlayTimeoutId = window.setTimeout(reveal, 6000);
+    const showSelectedSession = () => {
+      if (useSessionUIStore.getState().currentSessionId) reveal();
+    };
+    const stopWatchingSelection = useSessionUIStore.subscribe(showSelectedSession);
+    showSelectedSession();
+    void attempt?.then((result) => {
       if (cancelled) return;
       // A failed list read keeps the ref unset so the next connect (a stale
       // persisted isConnected can fire this early) retries the restore.
       if (result !== 'failed') lastSessionRestoreDoneRef.current = true;
       setLastSessionRestorePending(false);
-    })();
+    });
     return () => {
       cancelled = true;
+      stopWatchingSelection();
       window.clearTimeout(overlayTimeoutId);
     };
   }, [connectionEpoch, isConnected, isNativeMobileApp]);
@@ -1261,7 +1271,7 @@ function MobileAppContent({ apis }: MobileAppProps) {
   // scheme (widgets, Live Activities, external links). Registered unconditionally so a
   // cold-launch tap/open isn't lost on the connect/splash screen; intents stash until
   // the app is ready (connected + initialized) and shell handlers are registered.
-  useDeepLinkSource({ ready: isNativeMobileApp && isConnected && isInitialized });
+  useDeepLinkSource(!isNativeMobileApp || !isConnected ? 'offline' : isInitialized ? 'initialized' : 'connected');
   const fontsReady = useFontsReady();
 
   // `isConnected` is a LIVE flag that flips false on every transient SSE/WS drop and
