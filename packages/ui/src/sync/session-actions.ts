@@ -2555,6 +2555,7 @@ export async function respondToPermission(
   requestId: string,
   response: "once" | "always" | "reject",
   directoryOverride?: string,
+  message?: string,
 ): Promise<void> {
   await waitForConnectionOrThrow()
   const directory = directoryOverride
@@ -2562,7 +2563,8 @@ export async function respondToPermission(
     || getSessionDirectory(sessionId)
     || dir()
   try {
-    if (await opencodeClient.replyToPermission(sessionId, requestId, response, { directory }) !== true) {
+    const feedback = response === "reject" ? message?.trim() || undefined : undefined
+    if (await opencodeClient.replyToPermission(sessionId, requestId, response, { directory, message: feedback }) !== true) {
       throw new Error("Permission reply failed")
     }
   } catch (error) {

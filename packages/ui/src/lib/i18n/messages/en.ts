@@ -3983,6 +3983,7 @@ const baseDict = {
   'chat.permissionCard.alwaysAllow': 'Always allow',
   'chat.permissionCard.alwaysAllowPatterns': 'Always: {patterns}',
   'chat.permissionCard.deny': 'Deny',
+  'chat.permissionCard.denyReasonPlaceholder': 'Tell the agent what to do instead (optional)',
   'chat.permissionCard.replaceAll': 'Replaces every occurrence',
   'chat.compaction.running': 'Compacting the conversation',
   'chat.compaction.completed': 'Conversation compacted',
