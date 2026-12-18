@@ -360,13 +360,52 @@ test('pressing an image choice in a reply sends its label as the decision', asyn
     + '], "点击图片选择风格")';
   await drawReply(source, async (answer, text) => { answers.push({ answer, text }); });
   expect(host.textContent).toContain('点击图片选择风格');
-  const tiles = [...host.querySelectorAll('button[aria-pressed]')];
+  const tiles = [...host.querySelectorAll<HTMLElement>('button[aria-pressed]')];
   expect(tiles).toHaveLength(2);
-  const first = tiles[0]! as HTMLElement;
+  const first = tiles[0];
+  if (!first) throw new Error('Expected first image choice tile');
   expect(first.querySelector('img')?.getAttribute('src')).toBe('https://g.imgtg.com/uploads/a.png');
   await act(async () => first.click());
   expect(answers).toHaveLength(1);
   expect(answers[0].answer.picks).toEqual([{ button: '选择玻璃', value: 'style' }]);
   expect(answers[0].text).toContain('- style: 选择玻璃');
   expect(host.textContent).toContain('Sent');
+});
+
+test('range charts preserve missing readings, running totals and overlapping task offsets', async () => {
+  await draw([
+    'root = Stack([heat, changes, tasks])',
+    'heat = Heatmap(["A","B"],[Series("Run",[null,0])])',
+    'changes = Waterfall("First",8,[{label:"Loss",delta:-12},{label:"Gain",delta:3}],"Last")',
+    'tasks = Gantt([{label:"Build",start:2,end:7},{label:"Lint",start:2,end:4}])',
+  ].join('\n'));
+  const labels = Array.from(host.querySelectorAll('button'), (button) => button.getAttribute('aria-label'));
+  expect(labels).toContain('Run · A · –');
+  expect(labels).toContain('Run · B · 0');
+  expect(labels).toContain('Gain · -4 → -1');
+  expect(labels).toContain('Last · -1');
+  expect(labels).toContain('Lint · 2 → 4');
+});
+
+test('a small change on top of a large total keeps its sign and magnitude', async () => {
+  await draw('root = Stack([Waterfall("Base",100000000000000,[{label:"Extra",delta:1}],"Final")])');
+  expect(host.textContent).toContain('+1');
+  expect(host.textContent).toContain('100 000 000 000 001');
+});
+
+test('a history cell keeps the readings for copying and preserves Markdown in ordinary cells', async () => {
+  await draw('root = Stack([Table(["Load","History"],[["**Build**",[4,null,9]],["Lint","[4,null,9]"]])])');
+  const cells = host.querySelectorAll('td');
+  expect(cells[0].querySelector('strong')?.textContent).toBe('Build');
+  expect(cells[1].querySelector('svg')).not.toBeNull();
+  expect(cells[1].textContent).toBe('4, –, 9');
+  expect(cells[3].querySelector('svg')).toBeNull();
+});
+
+test('a whole with missing parts stays a list and never draws missing values as zero slices', async () => {
+  await draw('root = Stack([BarChart(["A","B","C"],[Series("Parts",[6,3,1])],"",true)])');
+  expect(host.querySelectorAll('circle').length).toBe(3);
+  await draw('root = Stack([BarChart(["A","B","C"],[Series("Parts",[6,null,1])],"",true)])');
+  expect(host.querySelectorAll('circle').length).toBe(0);
+  expect(host.textContent).toContain('–');
 });

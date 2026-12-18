@@ -37,6 +37,9 @@
 
     /* Text selection colour shared by native ::selection and the comment overlay */
     --oc-text-selection: var(--interactive-selection);
+    --oc-edge-muted: color-mix(in srgb, var(--interactive-border) 40%, transparent);
+    --oc-edge: color-mix(in srgb, var(--interactive-border) 70%, transparent);
+    --oc-edge-strong: var(--interactive-border);
 
     /* Default Light Theme */
     --background: oklch(0.97 0.02 85); /* Warm sand background */
@@ -923,6 +926,9 @@ html[data-glass-redraw-guard] body::before {
   /* Short aliases (optional) */
   --color-border-hover: var(--interactive-border-hover);
   --color-border-focus: var(--interactive-border-focus);
+  --color-edge-muted: var(--oc-edge-muted);
+  --color-edge: var(--oc-edge);
+  --color-edge-strong: var(--oc-edge-strong);
 
   /* Markdown typography variables */
   --markdown-body-font-size: var(--text-markdown);
