@@ -24,13 +24,19 @@ const runningShellsSchema = z.array(z.object({
   metadata: z.object({ sessionID: z.string().optional() }).nullish(),
   time: z.object({ started: z.number() }),
 }));
+const IMAGE_JOB_LIFETIME_MS = 31 * 60 * 1000;
 const backgroundJobsSchema = z.array(z.object({
+  id: z.string().optional(),
   kind: z.string().min(1),
   sessionID: z.string().min(1),
   status: z.enum(['running', 'completed', 'error', 'cancelled']),
   command: z.string().optional(),
+  childSessionID: z.string().optional(),
   time: z.object({ started: z.number() }),
 }));
+
+export const isRunningJob = (job, now = Date.now()) => job.status === 'running'
+  && (job.kind !== 'image' || now - job.startedAt < IMAGE_JOB_LIFETIME_MS);
 
 export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs = 10_000, fetchImpl = fetch, supportsBackgroundJobs = true, signal: parentSignal }) => {
   const requestSignal = () => {
@@ -186,20 +192,30 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
     return parsed.data;
   };
 
-  const mapRunningJobs = (jobs, { includeSubagents = true } = {}) => {
+  const mapRunningJobs = (jobs, { includeSubagents = true, useRunningPredicate = false } = {}) => {
     if (!jobs) return jobs;
+    const now = Date.now();
     return jobs
-      .filter((job) => job.status === 'running' && (includeSubagents || job.kind !== 'subagent'))
       .map((job) => ({
-        kind: job.kind, sessionID: job.sessionID, command: job.command, startedAt: job.time.started,
-      }));
+        id: job.id,
+        kind: job.kind,
+        status: job.status,
+        sessionID: job.sessionID,
+        command: job.command,
+        childSessionID: job.childSessionID,
+        startedAt: job.time.started,
+      }))
+      .filter((job) => (useRunningPredicate ? isRunningJob(job, now) : job.status === 'running') && (includeSubagents || job.kind !== 'subagent'))
+      .map(({ status: _status, ...rest }) => (useRunningPredicate ? { ...rest, id: rest.id ?? '', status: 'running' } : rest));
   };
 
   const fetchRunningBackgroundJobs = async (sessionId) =>
     mapRunningJobs(await fetchBackgroundJobsByQuery(new URLSearchParams({ sessionID: sessionId, descendants: 'true', status: 'running' })));
 
   const fetchAllRunningBackgroundJobs = async ({ includeSubagents = true } = {}) =>
-    mapRunningJobs(await fetchBackgroundJobsByQuery(new URLSearchParams({ status: 'running' })), { includeSubagents });
-
+    mapRunningJobs(
+      await fetchBackgroundJobsByQuery(new URLSearchParams({ status: 'running' })),
+      { includeSubagents, useRunningPredicate: true },
+    );
   return { fetchActiveSessionStatuses, fetchChildSessionIds, hasWorkingChildren, hasWorkingDescendants, fetchRunningShells, fetchRunningBackgroundJobs, fetchAllRunningBackgroundJobs };
 };

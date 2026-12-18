@@ -226,8 +226,14 @@ const pickSmallModel = (models, accept) => {
  * happens to be connected: the content (diffs, replies, session text) goes
  * only where the user sent their own work or configured on purpose.
  */
-const resolveSmallModel = async ({ client, directory, model, variant, preferredProviderID, preferredModelID }) => {
+const resolveSmallModel = async ({ client, directory, model, variant, preferredProviderID, preferredModelID, selection }) => {
   const explicit = parseModelRef(model);
+  if (selection === 'explicit-only' && !explicit) return null;
+  if (selection === 'configured-only') {
+    const fromSettings = readSmallModelSettingsOverride();
+    const configured = fromSettings ?? await getConfiguredSmallModelRef(client);
+    return configured ? { ...configured, source: fromSettings ? 'settings' : 'config' } : null;
+  }
   if (explicit) {
     // A caller naming its model may name its thinking level with it.
     const explicitVariant = asNonEmptyString(variant);
@@ -326,7 +332,7 @@ const requestOptions = ({ budgetMs, signal }) => {
  * Generates text with the user's small model through the running OpenCode.
  * Credentials stay inside OpenCode; this server only sends a prompt.
  */
-export async function generateSmallModelText({ prompt, system, maxOutputTokens, model, variant: requestVariant, directory, preferredProviderID, preferredModelID, responseSchema, timeoutMs, signal, onOverflow = 'truncate' }) {
+export async function generateSmallModelText({ prompt, system, maxOutputTokens, model, variant: requestVariant, directory, preferredProviderID, preferredModelID, responseSchema, timeoutMs, signal, onOverflow = 'truncate', selection }) {
   if (!isString(prompt) || !prompt.trim()) {
     throw Object.assign(new Error('prompt is required'), { statusCode: 400 });
   }
@@ -341,6 +347,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
     directory,
     model,
     variant: requestVariant,
+    selection,
     preferredProviderID,
     preferredModelID,
   });
@@ -359,6 +366,9 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   signal?.throwIfAborted();
   const modelInfo = findModelInfo(models, resolved.providerID, resolved.modelID);
   const variant = resolveModelVariant(modelInfo, resolved.variant);
+  if (selection && (!modelInfo || modelInfo.enabled === false || variant !== resolved.variant)) {
+    throw Object.assign(new Error('The selected model or variant is unavailable'), { statusCode: 404 });
+  }
 
   const outputTokens = resolveOutputTokens({ modelInfo, maxOutputTokens });
 

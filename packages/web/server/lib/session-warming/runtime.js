@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
+import { waitForPluginList } from '../opencode/location-plugins.js';
 
 /** Idle time between keep-alive requests; OpenCode's warming default. */
 export const WARMING_INTERVAL_MS = 4 * 60 * 1000;
@@ -46,6 +47,69 @@ const storedSessionSchema = z.object({
 });
 /** `/api/session/active` lists only the sessions running now; an absent id is idle. */
 const activeSessionsSchema = z.record(z.string(), z.unknown());
+
+const CACHE_TTL_UNITS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+const CLAUDE_SUBSCRIPTION_CACHE_MS = 60 * 60 * 1000;
+const sessionModelSchema = z.object({ model: z.object({ id: z.string(), providerID: z.string() }) });
+const modelListSchema = z.array(z.object({
+  id: z.string(),
+  providerID: z.string(),
+  cost: z.array(z.unknown()).catch([]),
+  family: z.string().nullish().catch(null),
+  modelID: z.string().nullish().catch(null),
+  limit: z.object({ context: z.number(), input: z.number().optional() }).nullish().catch(null),
+  settings: z.object({ cache: z.object({ ttl: z.string() }).partial().nullish() }).passthrough().nullish(),
+}).passthrough());
+
+const parseCacheTtl = (ttl) => {
+  const match = ttl !== undefined ? /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/.exec(ttl.trim()) : null;
+  const unit = match?.[2];
+  return match && unit && Object.hasOwn(CACHE_TTL_UNITS, unit) ? Number(match[1]) * CACHE_TTL_UNITS[unit] : null;
+};
+
+const cacheLifetimeOf = (model) => {
+  const configured = parseCacheTtl(model?.settings?.cache?.ttl);
+  if (configured) return configured;
+  if (model?.providerID === 'claude-agent' && model.cost.length === 0) return CLAUDE_SUBSCRIPTION_CACHE_MS;
+  return null;
+};
+
+const readOpenCodeJson = async ({ fetchImpl, buildOpenCodeUrl, getOpenCodeAuthHeaders }, route, directory) => {
+  const response = await fetchImpl(buildOpenCodeUrl(route, ''), {
+    headers: {
+      Accept: 'application/json',
+      'x-opencode-directory': encodeURIComponent(directory),
+      ...getOpenCodeAuthHeaders(),
+    },
+    signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`OpenCode answered ${response.status}`);
+  }
+  return unwrapOpenCodeResponse(await response.json());
+};
+
+export const readSessionModel = async (reader, sessionId, directory) => {
+  const session = sessionModelSchema.safeParse(await readOpenCodeJson(reader, `/api/session/${encodeURIComponent(sessionId)}`, directory));
+  if (!session.success) return null;
+  await waitForPluginList(async () => {
+    const plugins = await readOpenCodeJson(reader, '/api/plugin', directory);
+    return Array.isArray(plugins) ? plugins : [];
+  });
+  const models = modelListSchema.safeParse(await readOpenCodeJson(reader, '/api/model', directory));
+  const { id, providerID } = session.data.model;
+  const model = models.success ? models.data.find((item) => item.id === id && item.providerID === providerID) : null;
+  const { context = 0, input = 0 } = model?.limit ?? {};
+  return {
+    id,
+    providerID,
+    family: model?.family ?? null,
+    modelID: model?.modelID ?? null,
+    cacheLifetimeMs: cacheLifetimeOf(model),
+    window: context && input ? Math.min(context, input) : context || input || null,
+  };
+};
 
 const statusPayloadSchema = z.object({
   type: z.literal('session.status'),

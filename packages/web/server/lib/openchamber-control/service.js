@@ -3,13 +3,14 @@ import path from 'node:path';
 import { z } from 'zod';
 import { OpenCode } from '@opencode/client';
 import { OpenChamberControlError, asControlError } from './error.js';
-import { OPENCHAMBER_ALL_ACTIONS, OPENCHAMBER_KNOWLEDGE_ACTIONS } from './actions.js';
+import { OPENCHAMBER_ALL_ACTIONS, OPENCHAMBER_KNOWLEDGE_ACTIONS, OPENCHAMBER_USER_ACTIONS } from './actions.js';
 import { writeScreenshot } from './screenshots.js';
 import { createProjectKnowledgeActions } from './project-knowledge.js';
 import { createLibraryActions } from './library.js';
 import { createTask } from './tasks.js';
 import { createPageAnswers, createRenderPageAction } from './render-page.js';
 import { createSecretRequests } from './secret-request.js';
+import { withAssignment } from './assignment.js';
 import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 
 const DEFAULT_WAIT_TIMEOUT_SECONDS = 600;
@@ -252,6 +253,9 @@ export const createOpenChamberControlService = (dependencies) => {
     // Delivers a dispatched session's result back to the session that asked
     // (`returnResult`); absent means the server cannot offer it.
     dispatchResults = null,
+    watchRuntime = null,
+    poolRuntime = null,
+    leadActions = null,
     // Agent workflows (../workflows/runtime.js); absent where they are not
     // available, which is every build without OPENCHAMBER_WORKFLOWS_ENABLE.
     workflowRuntime = null,
@@ -901,14 +905,31 @@ export const createOpenChamberControlService = (dependencies) => {
       if (!CONTROL_ACTIONS.has(action)) {
         throw new OpenChamberControlError(`Unsupported SuperWagie action: ${action || 'missing'}`, 400);
       }
+      if (OPENCHAMBER_USER_ACTIONS.includes(action)) {
+        if (!leadActions) throw new OpenChamberControlError('Leads are unavailable on this server', 503);
+        return await leadActions.execute(action, input, asNonEmptyString(options.contextSessionId), options.contextMessageId);
+      }
       if (action.startsWith('lead.')) {
         if (options.authenticatedAgent !== true) {
           throw new OpenChamberControlError('Lead actions require an authenticated SuperWagie tool call', 403);
+        }
+        if (leadActions && (action === 'lead.publish' || action === 'lead.decisions' || action === 'lead.brief' || action === 'lead.digest')) {
+          return await leadActions.execute(action, input, asNonEmptyString(options.contextSessionId), options.contextMessageId);
         }
         if (!sessionService?.lead) throw new OpenChamberControlError('Leads are unavailable on this server', 503);
         return await sessionService.lead.executeTool(action, input, contextDirectory, {
           contextSessionId: options.contextSessionId,
         });
+      }
+      if (action.startsWith('pool.')) {
+        if (!poolRuntime) throw new OpenChamberControlError('Pools are unavailable on this server', 503);
+        return poolRuntime.executeAction(action, input, asNonEmptyString(options.contextSessionId));
+      }
+      if (action.startsWith('watch.')) {
+        if (!watchRuntime) throw new OpenChamberControlError('Watch is unavailable on this server', 503);
+        const owner = asNonEmptyString(options.contextSessionId);
+        if (!owner) throw new OpenChamberControlError('Use Watch from the session receiving the reports', 400);
+        return await watchRuntime.execute(owner, action, { ...input });
       }
       if (OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action)) {
         return await knowledgeActions.execute(action, input, contextDirectory, options.contextSessionId);
@@ -1041,7 +1062,14 @@ export const createOpenChamberControlService = (dependencies) => {
         }
       }
       if (action === 'session.create' || action === 'session.send' || action === 'session.fork') {
-        return executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId);
+        return withAssignment(
+          action,
+          input,
+          options,
+          leadActions,
+          now,
+          () => executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId),
+        );
       }
       if (action === 'session.link') {
         if (!sessionLinks) throw new OpenChamberControlError('Linking is not available on this server', 503);

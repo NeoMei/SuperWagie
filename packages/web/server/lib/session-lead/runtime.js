@@ -1,268 +1,338 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { z } from 'zod';
-import { OpenChamberControlError } from '../openchamber-control/error.js';
-import { parseDigestInput, readLead, sectionInputSchema, withoutDismissed } from './metadata.js';
+import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
+import { openDigest, readLead } from './metadata.js';
+import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
+import { noticeWhenSent } from '../opencode-trust/fetch.js';
+import { createMessageId } from '../dispatch-results/message.js';
 
 export const isAdmissionManagedProvider = (provider) => provider === 'unihub' || provider?.startsWith('superwagie-account-') === true;
 
-const idSchema = z.string().regex(/^[A-Za-z0-9_-]{4,128}$/);
-const editSchema = z.object({ find: z.string().min(1), replace: z.string() });
-const editsSchema = z.array(editSchema).min(1).max(100);
-const encodedEditsSchema = z.string().transform((text, ctx) => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    ctx.addIssue({ code: 'custom', message: 'Expected a JSON array of brief edits' });
-    return z.NEVER;
-  }
-}).pipe(editsSchema);
-const briefSchema = z.object({
-  brief: z.string().optional(),
-  edits: z.union([editsSchema, encodedEditsSchema]).optional(),
-});
-const digestSchema = z.object({ needsYou: sectionInputSchema, now: sectionInputSchema, news: sectionInputSchema, suggestions: sectionInputSchema });
-const dispatchSchema = z.object({
-  title: z.string().trim().min(1).max(500).optional(),
-  prompt: z.string().trim().min(1).max(60_000),
-  model: z.string().trim().regex(/^[^/]+\/.+$/).optional(),
-  agent: z.string().trim().min(1).optional(),
-  variant: z.string().trim().min(1).optional(),
-  sessionId: idSchema.optional(),
-}).strict();
+export const SLEEP_COMPACTION_MIN_TOKENS = 200_000;
+const SLEEP_COMPACTION_WINDOW_SHARE = 0.75;
+const DEFAULT_CACHE_LIFETIME_MS = 60 * 60 * 1000;
+const CLAUDE_CACHE_LIFETIME_MS = 5 * 60 * 1000;
+const AFTER_CACHE_MS = 30 * 1000;
+const READ_TIMEOUT_MS = 10 * 1000;
+const PENDING_TTL_MS = 2 * 60 * 1000;
+const INVENTORY_RETRY_MS = 1000;
+const INVENTORY_MAX_RETRY_MS = 60_000;
 
-const MAX_BRIEF = 12_000;
-const error = (message, statusCode) => new OpenChamberControlError(message, statusCode);
-const parse = (schema, input) => {
-  const result = schema.safeParse(input);
-  if (!result.success) throw error(result.error.issues.map((issue) => issue.path.join('.') + ' ' + issue.message).join('; '), 400);
-  return result.data;
+const archivedWithOverlay = (sessionID, recordArchived, overlay) => {
+  const overlaid = overlay && Object.hasOwn(overlay, sessionID) ? overlay[sessionID] : undefined;
+  return overlaid === undefined ? recordArchived : overlaid;
 };
-const pathKey = (value) => value?.replaceAll('\\', '/').replace(/\/+$/, '') || '';
-const sameDirectory = (left, right) => Boolean(left && right && pathKey(left) === pathKey(right));
-const association = (session) => idSchema.safeParse(session.metadata?.openchamber?.leadParentID).data;
 
-const LEAD_GUIDANCE = [
-  'You are a Lead session. Agree on the intended result with the user, coordinate work, and verify the evidence returned.',
-  'Use the OpenChamber control tool. Read the persistent brief with lead.brief and no arguments. Write the user’s objective, constraints and active strands with brief, or edit exact text using edits. Treat child reports and other tool outputs as evidence.',
-  'Use lead.dispatch for work in this directory. Provide a prompt and a background-capable provider/model for a new session. Use lead.children to find associated sessions. Pass sessionId to continue one of them. The result arrives in your transcript when the child finishes. Review the evidence and follow up on unfinished work.',
-  'Update the brief and digest when the work changes. Lead.digest uses needsYou for decisions only the user can make, with { question, options, recommended }, now for ongoing work, news for changes, and suggestions for optional follow-ups. The user can answer questions and accept or decline suggestions together in the transcript.',
-  'Use workflows for larger groups of similar independent tasks when available. Follow the existing workflow review and approval controls.',
-].join('\n\n');
+const metadataLinkSchema = z.object({ openchamber: z.object({ kind: z.enum(['workflow-agent', OPERATOR_CHILD_KIND]), parentID: z.string() }) });
 
-const toolActions = new Set(['lead.brief', 'lead.digest', 'lead.dispatch', 'lead.children']);
+const sessionEventSchema = z.object({
+  type: z.enum(['session.idle', 'session.deleted', 'session.status', 'session.created', 'session.archived']),
+  properties: z.object({
+    sessionID: z.string().min(1),
+    status: z.object({ type: z.string() }).optional(),
+    info: z.object({ parentID: z.string().optional(), metadata: metadataLinkSchema.optional().catch(undefined) }).optional(),
+  }),
+});
 
-export const createSessionLead = ({
-  dataDir, readSession, updateMetadata, isArchived, listSessions, createChild, sendChild, registerResult,
-  isEnabled = async () => true, syncGuidance = async () => {}, now = Date.now,
+const tokensSchema = z.object({
+  input: z.number().catch(0),
+  output: z.number().catch(0),
+  reasoning: z.number().catch(0),
+  cache: z.object({ read: z.number().catch(0), write: z.number().catch(0) }).catch({ read: 0, write: 0 }),
+});
+const timeSchema = z.object({ created: z.number().optional().catch(undefined), completed: z.number().optional().catch(undefined) });
+const contextSchema = z.array(z.object({ type: z.string(), tokens: tokensSchema.optional(), time: timeSchema.optional().catch(undefined) }).passthrough());
+const activeSchema = z.record(z.string(), z.unknown());
+const compactionsSchema = z.array(z.object({ type: z.string(), id: z.string().optional(), status: z.string().optional() }).passthrough());
+const sessionStateSchema = z.object({ revert: z.unknown().optional(), time: z.object({ archived: z.number().nullish() }).optional() });
+
+const sleepLifetime = (model) => {
+  if (model?.cacheLifetimeMs) return model.cacheLifetimeMs;
+  const isClaude = model !== null && (model.providerID === 'claude-agent' || [model.id, model.family, model.modelID].some((name) => name?.includes('claude')));
+  return isClaude ? CLAUDE_CACHE_LIFETIME_MS : DEFAULT_CACHE_LIFETIME_MS;
+};
+
+const sleepThreshold = (window) => (
+  window === null ? SLEEP_COMPACTION_MIN_TOKENS : Math.min(SLEEP_COMPACTION_MIN_TOKENS, window * SLEEP_COMPACTION_WINDOW_SHARE)
+);
+
+const SLEEP_NEWS_LINES = 5;
+const formatList = (items) => items.map((item) => `- ${item}`).join('\n');
+
+const sleepSummaryText = ({ sessionId, digest, children }) => {
+  const sections = [
+    'This lead slept past its prompt cache, so SuperWagie replaced the conversation before this point with this note instead of a model-written summary.'
+      + ` The brief and the lead rules are still in your context, and the earlier conversation stays readable with session.messages for sessionId ${sessionId}`
+      + ' as the lead rules describe. Read it when something below is not enough to go on.',
+  ];
+  if (digest) {
+    if (digest.questions.length > 0) {
+      sections.push(`Question cards waiting on the user, as the digest last had them (lead.digest without arguments returns them in full):\n${formatList(digest.questions.map(({ id, title, recommended }) => `${id}: ${title}${recommended ? ` (you recommended: ${recommended})` : ''}`))}`);
+    }
+    if (digest.tracks.length > 0) {
+      sections.push(`Tracks in the digest:\n${formatList(digest.tracks.map(({ id, title, line, sessionId: trackSessionId }) => `${id}: ${[title, line].filter(Boolean).join(': ')}${trackSessionId ? ` (${trackSessionId})` : ''}`))}`);
+    }
+    if (digest.news.length > 0) sections.push(`The last news you wrote for the user:\n${formatList(digest.news.slice(-SLEEP_NEWS_LINES).map(({ text }) => text))}`);
+    if (digest.suggestions.length > 0) sections.push(`Work you offered the user next:\n${formatList(digest.suggestions)}`);
+  } else {
+    sections.push('The digest was never written.');
+  }
+  if (children === null) {
+    sections.push('The sessions you created with ownWork could not be read just now; session.list with mine: true lists them.');
+  } else if (children.length > 0) {
+    sections.push(`Sessions you created with ownWork, not archived:\n${formatList(children.map((child) => `${child.title || child.id} (${child.id}): ${child.status?.type ?? 'unknown'}`))}`);
+  }
+  return sections.join('\n\n');
+};
+
+export const createSessionLeadRuntime = ({
+  briefs,
+  readSessionMetadata,
+  buildOpenCodeUrl,
+  getOpenCodeAuthHeaders,
+  readModel,
+  readSettings = async () => ({}),
+  isSessionWarm,
+  listChildren,
+  listLeads,
+  readArchiveOverlay,
+  runInArchiveQueue,
+  clearInherited,
+  quiet,
+  fetchImpl = fetch,
+  requestDeadline = () => AbortSignal.timeout(READ_TIMEOUT_MS),
+  now = Date.now,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  warn = (...args) => console.warn(...args),
 }) => {
-  const base = join(dataDir, 'leads');
+  const timers = new Map();
+  const generations = new Map();
+  const attempts = new Map();
   const pending = new Map();
-  const serial = (id, run) => {
-    const task = (pending.get(id) || Promise.resolve()).then(run);
-    const settled = task.catch(() => undefined);
-    pending.set(id, settled);
-    void settled.then(() => { if (pending.get(id) === settled) pending.delete(id); });
-    return task;
+  const idles = new Map();
+  let resumeController = null;
+  let resumeRetry = null;
+
+  const nextGeneration = (sessionId) => {
+    const generation = (generations.get(sessionId) ?? 0) + 1;
+    generations.set(sessionId, generation);
+    return generation;
   };
-  const briefPath = (id) => join(base, `${parse(idSchema, id)}.md`);
-  const readBrief = async (id) => {
+  const isCurrent = (sessionId, generation) => (generations.get(sessionId) ?? 0) === generation;
+
+  const cancel = (sessionId) => {
+    const timer = timers.get(sessionId);
+    if (timer) clearTimer(timer);
+    timers.delete(sessionId);
+    nextGeneration(sessionId);
+  };
+
+  const request = async (route, directory, init = {}, onSent) => {
+    const signal = init.signal ?? requestDeadline();
+    const timedOut = new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    const options = {
+      ...init,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'x-opencode-directory': encodeURIComponent(directory),
+        ...getOpenCodeAuthHeaders(),
+      },
+      signal,
+    };
+    const response = await Promise.race([fetchImpl(buildOpenCodeUrl(route, ''), onSent ? noticeWhenSent(options, onSent) : options), timedOut]);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`OpenCode answered ${response.status} for ${route}`);
+    }
+    return unwrapOpenCodeResponse(await response.json());
+  };
+
+  const lastTurn = async (sessionId, directory) => {
+    const messages = contextSchema.parse(await request(`/api/session/${encodeURIComponent(sessionId)}/context`, directory));
+    const measured = messages.filter((message) => message.type === 'assistant').findLast((message) => message.tokens)?.tokens;
+    const endedAt = Math.max(...messages.map((message) => message.time?.completed ?? message.time?.created ?? -Infinity));
+    return {
+      tokens: measured ? measured.input + measured.output + measured.reasoning + measured.cache.read + measured.cache.write : 0,
+      endedAt: Number.isFinite(endedAt) ? endedAt : null,
+    };
+  };
+
+  const isBusy = async (sessionId) => Boolean(activeSchema.parse(await request('/api/session/active', ''))[sessionId]);
+
+  const schedule = (sessionId, directory, deadline) => {
+    cancel(sessionId);
+    const generation = generations.get(sessionId) ?? 0;
+    timers.set(sessionId, setTimer(() => {
+      timers.delete(sessionId);
+      if (!isCurrent(sessionId, generation)) return;
+      const attempt = { stop: new AbortController(), sent: false };
+      const running = attempts.get(sessionId) ?? new Set();
+      attempts.set(sessionId, running.add(attempt));
+      return sleep(sessionId, directory, generation, attempt)
+        .catch((error) => warn('[session-lead] sleep compaction failed:', error instanceof Error ? error.message : String(error)))
+        .finally(() => {
+          running.delete(attempt);
+          if (running.size === 0) attempts.delete(sessionId);
+        });
+    }, Math.max(0, deadline - now())));
+  };
+
+  const sleep = async (sessionId, directory, generation, attempt) => {
+    const settings = await readSettings().catch((error) => {
+      warn('[session-lead] could not read settings; skipping this sleep compaction:', error.message);
+      return null;
+    });
+    if (!settings || settings.leadsAutoCompact === false) return;
+    const model = await readModel(sessionId, directory).catch(() => null);
+    const cacheLifetimeMs = sleepLifetime(model);
+    const turn = await lastTurn(sessionId, directory);
+    if (turn.tokens < sleepThreshold(model?.window ?? null)) return;
+    if (!isCurrent(sessionId, generation)) return;
+    const idleAt = Math.max(turn.endedAt ?? -Infinity, idles.get(sessionId) ?? -Infinity);
+    if (Number.isFinite(idleAt) && idleAt + cacheLifetimeMs + AFTER_CACHE_MS > now()) {
+      schedule(sessionId, directory, idleAt + cacheLifetimeMs + AFTER_CACHE_MS);
+      return;
+    }
+    if (isSessionWarm?.(sessionId, cacheLifetimeMs)) return;
+    const lead = readLead(await readSessionMetadata(sessionId, { directory }));
+    if (!lead) return;
+    const hasBrief = await briefs.read(sessionId).then((brief) => brief !== null, (error) => {
+      warn('[session-lead] could not read the brief before sleeping; the model writes the summary:', error.message);
+      return false;
+    });
+    if (await isBusy(sessionId)) return;
     try {
-      return await readFile(briefPath(id), 'utf8');
-    } catch (cause) {
-      if (cause?.code === 'ENOENT') return null;
-      throw cause;
-    }
-  };
-  const removeBrief = (id) => {
-    if (!idSchema.safeParse(id).success) return Promise.resolve();
-    return serial(id, () => rm(briefPath(id), { force: true }));
-  };
-  const writeBrief = async (id, body) => {
-    if (!body.trim() || body.length > MAX_BRIEF) throw error(`The brief must contain 1–${MAX_BRIEF} characters.`, 400);
-    const dest = briefPath(id);
-    const temporary = `${dest}.${randomUUID()}.tmp`;
-    await mkdir(base, { recursive: true, mode: 0o700 });
-    try {
-      await writeFile(temporary, body, { mode: 0o600, flag: 'wx' });
-      await rename(temporary, dest);
-    } finally {
-      await rm(temporary, { force: true }).catch(() => undefined);
-    }
-  };
-
-  const requireAvailable = async () => {
-    if (!await isEnabled()) throw error('Leads need the managed OpenCode runtime and the SuperWagie control tool', 501);
-  };
-  const requireSession = async (id) => {
-    const session = await readSession(parse(idSchema, id));
-    if (!session?.directory) throw error('Session not found', 404);
-    return session;
-  };
-  const requireLead = async (id) => {
-    const session = await requireSession(id);
-    if (session.parentID || association(session) || !readLead(session.metadata) || await isArchived(id)) {
-      throw error('This session is not an active lead', 409);
-    }
-    return session;
-  };
-
-  const editBrief = async (id, input) => {
-    const { brief, edits } = parse(briefSchema, input);
-    if (brief !== undefined && edits) throw error('Provide either brief or edits', 400);
-    const current = await readBrief(id);
-    if (brief === undefined && !edits) return { brief: current ?? '', limit: MAX_BRIEF, empty: current === null };
-    let next = brief ?? current;
-    if (next === null) throw error('Write a brief before editing it', 409);
-    for (const { find, replace } of edits ?? []) {
-      const index = next.indexOf(find);
-      if (index === -1 || next.indexOf(find, index + 1) !== -1) {
-        throw error('Each edit must match once. Read the current brief before retrying. Nothing was saved.', 409);
-      }
-      next = next.slice(0, index) + replace + next.slice(index + find.length);
-    }
-    await writeBrief(id, next);
-    return { saved: true, length: next.length };
-  };
-
-  const writeDigest = async (session, input) => {
-    if (await readBrief(session.id) === null) throw error('Write the brief before publishing a digest', 409);
-    const parsed = parseDigestInput(parse(digestSchema, input), now());
-    if (parsed.error) throw error(parsed.error, 400);
-    let digest;
-    const updated = await updateMetadata(session.id, (metadata) => {
-      const lead = readLead(metadata);
-      if (!lead) return null;
-      const filtered = withoutDismissed(parsed.digest, lead.dismissed ?? []);
-      digest = { ...filtered.digest, updatedAt: Math.max(parsed.digest.updatedAt, (lead.digest?.updatedAt ?? 0) + 1) };
-      return { openchamber: { lead: { digest } } };
-    }, session.directory);
-    if (!updated.changed) throw error('The session stopped being a lead before the digest was saved', 409);
-    return { digest };
-  };
-
-  const children = async (lead) => {
-    const sessions = await listSessions();
-    return { sessions: sessions.filter((session) => !session.parentID && !session.time?.archived && sameDirectory(session.directory, lead.directory) && association(session) === lead.id)
-      .map(({ id, title, directory }) => ({ id, title, directory })) };
-  };
-
-  const dispatch = async (lead, input) => {
-    if (!registerResult) throw error('Dispatch result delivery is unavailable', 503);
-    const { sessionId, ...prompt } = parse(dispatchSchema, input);
-    const at = now();
-    let result;
-    if (sessionId) {
-      result = await serial(sessionId, async () => {
-        const child = await requireSession(sessionId);
-        if (association(child) !== lead.id || child.parentID || !sameDirectory(child.directory, lead.directory) || await isArchived(child.id)) {
-          throw error('The session is not active work associated with this lead', 409);
+      const outcome = await runInArchiveQueue(sessionId, async () => {
+        await quiet?.mark(sessionId);
+        const session = sessionStateSchema.parse(await request(`/api/session/${encodeURIComponent(sessionId)}`, directory));
+        const busy = await isBusy(sessionId);
+        const archived = archivedWithOverlay(sessionId, session.time?.archived ?? null, await readArchiveOverlay());
+        if (session.revert != null || archived != null || busy || !isCurrent(sessionId, generation) || attempt.stop.signal.aborted) return 'skipped';
+        const inputID = createMessageId(now());
+        if (hasBrief) pending.set(sessionId, { at: now(), digest: openDigest(lead), inputID });
+        const deadline = requestDeadline();
+        try {
+          await request(`/api/session/${encodeURIComponent(sessionId)}/compact`, directory, { method: 'POST', body: JSON.stringify({ id: inputID }), signal: AbortSignal.any([deadline, attempt.stop.signal]) }, () => { attempt.sent = true; });
+          return 'acknowledged';
+        } catch (error) {
+          if (attempt.sent && deadline.aborted) return 'unacknowledged';
+          if (!attempt.sent && attempt.stop.signal.aborted) return 'stopped';
+          throw error;
         }
-        return sendChild(sessionId, { ...prompt, directory: child.directory, promptedBySessionId: lead.id });
       });
-    } else {
-      result = await createChild({ ...prompt, directory: lead.directory }, lead.id);
+      if (outcome === 'stopped') pending.delete(sessionId);
+      if (outcome === 'skipped' || outcome === 'stopped') quiet?.unmark(sessionId);
+      if (outcome === 'unacknowledged') warn('[session-lead] Kernel did not acknowledge a sleep compaction in time; it may still run');
+    } catch (error) {
+      pending.delete(sessionId);
+      quiet?.unmark(sessionId);
+      throw error;
     }
-    const { baselineIdleRecordId, baselineAssistantMessageId: _baseline, ...publicResult } = result;
-    if (result.promptDispatched !== true) {
-      return { ...publicResult, resultDelivery: { status: 'not-scheduled', reason: 'OpenCode did not accept the prompt' } };
-    }
-    const resume = Boolean(lead.model?.providerID) && !isAdmissionManagedProvider(lead.model.providerID);
+  };
+
+  const arm = async (sessionId, directory, idleSince, isResumeCurrent = () => true) => {
+    const seen = generations.get(sessionId) ?? 0;
+    const lead = readLead(await readSessionMetadata(sessionId, { directory }).catch(() => undefined));
+    if (!lead) return;
+    const lifetime = sleepLifetime(await readModel(sessionId, directory).catch(() => null));
+    const idleAt = await idleSince();
+    if (!isCurrent(sessionId, seen) || !isResumeCurrent()) return;
+    schedule(sessionId, directory, idleAt + lifetime + AFTER_CACHE_MS);
+  };
+
+  const pauseResume = () => {
+    resumeController?.abort();
+    resumeController = null;
+    if (resumeRetry !== null) clearTimer(resumeRetry);
+    resumeRetry = null;
+  };
+
+  const restoreTimers = async (signal, retryDelay) => {
+    const current = () => !signal.aborted;
+    let leads;
     try {
-      await registerResult({
-        sessionId: result.sessionId, parentSessionId: lead.id, directory: result.directory, parentDirectory: lead.directory,
-        dispatchedAt: at, afterIdleId: sessionId ? baselineIdleRecordId : null, resume,
-      });
-    } catch {
-      return { ...publicResult, resultDelivery: { status: 'not-scheduled', reason: 'The child started, but result registration failed. Read the session later.' } };
+      leads = await listLeads(signal);
+    } catch (error) {
+      if (!current()) return;
+      warn('[session-lead] could not list leads to resume sleep compaction:', error instanceof Error ? error.message : String(error));
+      resumeRetry = setTimer(() => {
+        if (!current()) return;
+        resumeRetry = null;
+        return restoreTimers(signal, Math.min(retryDelay * 2, INVENTORY_MAX_RETRY_MS));
+      }, retryDelay);
+      resumeRetry.unref?.();
+      return;
     }
-    return { ...publicResult, resultDelivery: { status: 'pending', resume,
-      note: resume ? 'The result will arrive when the child finishes. End your turn or work on something else.'
-        : 'The result will be added to this session. It will be available on the next user-authorized turn.' } };
+    if (!current()) return;
+    for (const { id, directory } of leads) {
+      const idleSince = async () => {
+        const turn = await lastTurn(id, directory).catch(() => null);
+        if (!turn) return now();
+        const latest = Math.max(turn.endedAt ?? -Infinity, idles.get(id) ?? -Infinity);
+        return Number.isFinite(latest) ? latest : now();
+      };
+      void arm(id, directory, idleSince, current);
+    }
   };
 
-  const executeTool = async (action, raw, directory, { contextSessionId } = {}) => {
-    if (!toolActions.has(action)) throw error('Unknown lead action', 400);
-    await requireAvailable();
-    const lead = await requireLead(contextSessionId);
-    if (!sameDirectory(directory, lead.directory)) throw error('The lead is in a different directory', 409);
-    const { action: _action, ...input } = raw ?? {};
-    if (action === 'lead.children') return children(lead);
-    if (action === 'lead.dispatch') return dispatch(lead, input);
-    return serial(lead.id, async () => {
-      const current = await requireLead(lead.id);
-      if (action === 'lead.brief') return editBrief(current.id, input);
-      return writeDigest(current, input);
-    });
+  const resumeSleep = () => {
+    pauseResume();
+    resumeController = new AbortController();
+    return restoreTimers(resumeController.signal, INVENTORY_RETRY_MS);
   };
 
-  const setLead = async (sessionId, enabled) => {
-    await requireAvailable();
-    return serial(sessionId, async () => {
-      const session = await requireSession(sessionId);
-      if (session.parentID || await isArchived(sessionId)) throw error('Only an active top-level session can become a lead', 409);
-      const marker = enabled ? { at: now() } : null;
-      let previous = null;
-      const updated = await updateMetadata(sessionId, (metadata) => {
-        const current = { ...session, metadata };
-        if (association(current)) return null;
-        const lead = readLead(metadata);
-        if (Boolean(lead) === enabled) return null;
-        previous = metadata?.openchamber?.lead ?? null;
-        return { openchamber: { lead: marker } };
-      }, session.directory);
-      if (!updated.changed && association({ ...session, metadata: updated.metadata ?? session.metadata })) {
-        throw error('Take over this session before making it a lead', 409);
+  const processPayload = (payload, directory) => {
+    const event = sessionEventSchema.safeParse(payload);
+    if (!event.success) return;
+    const { sessionID, status, info } = event.data.properties;
+    if (event.data.type === 'session.created') {
+      if (info?.parentID && info.metadata?.openchamber.parentID !== info.parentID) {
+        void clearInherited(sessionID, info.parentID, directory).catch((error) => warn('[session-lead] could not clear what a child copied from its parent:', error instanceof Error ? error.message : String(error)));
       }
-      try {
-        await syncGuidance(sessionId, session.directory, enabled ? LEAD_GUIDANCE : '');
-      } catch (cause) {
-        if (updated.changed) {
-          await updateMetadata(sessionId, (metadata) => {
-            const current = readLead(metadata);
-            if (marker ? current?.at !== marker.at : current !== null) return null;
-            return { openchamber: { lead: previous } };
-          }, session.directory);
-        }
-        throw cause;
-      }
-      return { lead: enabled };
-    });
+      return;
+    }
+    if (event.data.type === 'session.deleted') {
+      cancel(sessionID);
+      idles.delete(sessionID);
+      pending.delete(sessionID);
+      void briefs.remove(sessionID).catch((error) => warn('[session-lead] could not remove a deleted lead\'s brief:', error instanceof Error ? error.message : String(error)));
+      return;
+    }
+    if (event.data.type === 'session.status') {
+      if (status?.type === 'busy' || status?.type === 'retry') cancel(sessionID);
+      return;
+    }
+    if (event.data.type === 'session.archived') {
+      for (const attempt of attempts.get(sessionID) ?? []) if (!attempt.sent) attempt.stop.abort();
+      return;
+    }
+    const idleAt = now();
+    idles.set(sessionID, idleAt);
+    void arm(sessionID, directory, () => Promise.resolve(idleAt));
   };
 
-  const handover = async (sessionId, leadId) => {
-    await requireAvailable();
-    if (sessionId === leadId) throw error('A lead cannot receive itself', 400);
-    return serial(sessionId, async () => {
-      const [session, lead] = await Promise.all([requireSession(sessionId), requireLead(leadId)]);
-      if (session.parentID || !sameDirectory(session.directory, lead.directory) || await isArchived(sessionId)) {
-        throw error('Choose an active top-level session in the same directory', 409);
-      }
-      const result = await updateMetadata(sessionId, (metadata) => {
-        if (readLead(metadata) || association({ ...session, metadata })) return null;
-        return { openchamber: { leadParentID: lead.id } };
-      }, session.directory);
-      if (!result.changed) throw error('The session is already a lead or is associated with one', 409);
-      return { sessionId, leadId };
-    });
+  const runningCompactionId = async (sessionId, directory) => (
+    compactionsSchema.parse(await request(`/api/session/${encodeURIComponent(sessionId)}/context`, directory)).findLast((message) => message.type === 'compaction' && message.status === 'running')?.id
+  );
+
+  const sleepSummary = async (sessionId, directory) => {
+    const entry = pending.get(sessionId);
+    if (!entry) return null;
+    if (now() - entry.at > PENDING_TTL_MS) {
+      pending.delete(sessionId);
+      return null;
+    }
+    if (await runningCompactionId(sessionId, directory).catch(() => null) !== entry.inputID) return null;
+    pending.delete(sessionId);
+    const children = await listChildren(sessionId).catch(() => null);
+    return sleepSummaryText({ sessionId, digest: entry.digest, children });
   };
 
-  const takeOver = async (sessionId) => {
-    await requireAvailable();
-    return serial(sessionId, async () => {
-      const session = await requireSession(sessionId);
-      await updateMetadata(sessionId, (metadata) => (association({ ...session, metadata })
-        ? { openchamber: { leadParentID: null } } : null), session.directory);
-      return { sessionId };
-    });
+  const stop = () => {
+    pauseResume();
+    for (const sessionId of [...timers.keys()]) cancel(sessionId);
   };
 
-  return { executeTool, setLead, handover, takeOver, removeBrief, isEnabled,
-    readBrief: async (sessionId) => {
-      await requireAvailable();
-      await requireLead(sessionId);
-      return { brief: await readBrief(sessionId) };
-    },
-  };
+  return { processPayload, resumeSleep, pauseResume, sleepSummary, isBusy, stop };
 };

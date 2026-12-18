@@ -33,6 +33,8 @@ const usageSessionSchema = z.object({
   }),
 });
 
+export const WORKFLOW_PARKED = 'workflow-parked';
+
 export class WorkflowAgentStopped extends Error {
   constructor() {
     super('The agent was stopped');
@@ -165,12 +167,13 @@ export const createWorkflowAgentSessions = ({
     }
   };
 
-  const prompt = async (client, sessionId, text, signal) => {
-    const afterIdleId = await latestIdleId(client, sessionId);
+  const prompt = async (client, sessionId, text, signal, onPrompt, admission) => {
+    const afterIdleId = admission ? admission.afterIdleId : await latestIdleId(client, sessionId);
     // A run stopped meanwhile sends nothing; one stopped while the prompt was
     // on its way interrupts the turn it started, which the run's own
     // interrupts may have missed.
     if (signal.aborted) throw new WorkflowAgentStopped();
+    if (admission?.beforePrompt) await admission.beforePrompt();
     if (sessionKnowledgeRuntime) {
       try {
         const session = sessionSchema.safeParse(await client.session.get({ sessionID: sessionId }));
@@ -182,7 +185,13 @@ export const createWorkflowAgentSessions = ({
       }
     }
     if (signal.aborted) throw new WorkflowAgentStopped();
-    await client.session.prompt({ sessionID: sessionId, text });
+    const promptRequest = admission?.id ? { sessionID: sessionId, id: admission.id, text } : { sessionID: sessionId, text };
+    try {
+      await client.session.prompt(promptRequest);
+    } catch (error) {
+      if (!(admission?.id && (error?.status === 409 || error?.statusCode === 409 || error?._tag === 'ConflictError'))) throw error;
+    }
+    await onPrompt?.();
     if (signal.aborted) {
       await client.session.interrupt({ sessionID: sessionId }).catch(() => undefined);
       throw new WorkflowAgentStopped();
@@ -209,7 +218,7 @@ export const createWorkflowAgentSessions = ({
    * stop can interrupt it. Resolves to `{ sessionId, outcome }`, where outcome
    * is dispatch-results' `{ state, text, errorMessage }`.
    */
-  const start = async ({ directory, parentSessionId, title, agent, model, allowTools = [], text, signal, onSession }) => {
+  const start = async ({ runId = '', directory, parentSessionId, title, agent, model, allowTools = [], text, signal, onSession, onPrompt, admission }) => {
     const client = await getClient(directory);
     let modelRef = model ? parseModelRef(model) : null;
     if (model && !modelRef) throw new Error(`model must be provider/model or provider/model#variant, got ${model}`);
@@ -225,6 +234,9 @@ export const createWorkflowAgentSessions = ({
       });
     }
     const request = { parentID: parentSessionId, title };
+    if (runId.startsWith('pool_')) {
+      request.metadata = { openchamber: { kind: 'workflow-agent', parentID: parentSessionId, poolId: runId } };
+    }
     if (agent) request.agent = agent;
     if (modelRef) request.model = modelRef;
     // A child given permissions of its own no longer inherits its parent's, so
@@ -238,9 +250,9 @@ export const createWorkflowAgentSessions = ({
       ];
     }
     const created = sessionSchema.parse(await client.session.create(request));
-    onSession(created.id);
+    await onSession(created.id);
     if (signal.aborted) throw new WorkflowAgentStopped();
-    const outcome = await prompt(client, created.id, text, signal);
+    const outcome = await prompt(client, created.id, text, signal, onPrompt, admission);
     return { sessionId: created.id, outcome };
   };
 
@@ -251,9 +263,35 @@ export const createWorkflowAgentSessions = ({
   };
 
   /** A follow-up prompt in an agent's own session, such as a schema correction. */
-  const followUp = async ({ directory, sessionId, text, signal }) => {
+  const followUp = async ({ directory, sessionId, text, signal, onPrompt, admission }) => {
     const client = await getClient(directory);
-    return prompt(client, sessionId, text, signal);
+    return prompt(client, sessionId, text, signal, onPrompt, admission);
+  };
+
+  const attach = async ({ directory, sessionId, afterIdleId, signal }) => {
+    const client = await getClient(directory);
+    return waitForTurn(client, sessionId, afterIdleId, signal);
+  };
+
+  const sessionGone = async ({ directory, sessionId, signal }) => {
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+    let onAbort = () => {};
+    const abandoned = new Promise((_resolve, reject) => {
+      onAbort = () => reject(bounded.reason);
+      if (bounded.aborted) onAbort();
+      else bounded.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      await Promise.race([abandoned, (async () => {
+        const client = await getClient(directory);
+        await client.session.get({ sessionID: sessionId });
+      })()]);
+      return false;
+    } catch (error) {
+      return !bounded.aborted && (error?.status === 404 || error?.statusCode === 404 || error?._tag === 'SessionNotFoundError');
+    } finally {
+      bounded.removeEventListener('abort', onAbort);
+    }
   };
 
   /**
@@ -271,5 +309,5 @@ export const createWorkflowAgentSessions = ({
     };
   };
 
-  return { start, createSession, followUp, interrupt, readUsage, postSynthetic, stop: unsubscribe };
+  return { start, createSession, followUp, attach, interrupt, readUsage, sessionGone, postSynthetic, stop: unsubscribe };
 };

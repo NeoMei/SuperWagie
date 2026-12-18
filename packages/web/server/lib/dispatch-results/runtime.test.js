@@ -194,7 +194,13 @@ describe('dispatch results runtime', () => {
       id: expect.stringMatching(/^msg_[0-9a-f]{12}[A-Za-z0-9]{14}$/),
       text: expect.stringContaining('Toolbar fixed'),
       description: 'Fix the toolbar',
-      metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', title: 'Fix the toolbar' },
+      metadata: {
+        source: 'openchamber-session',
+        sessionID: 'ses_child',
+        state: 'completed',
+        title: 'Fix the toolbar',
+        assignment: { id: 'msg_u11', started: 11, ended: 30 },
+      },
       delivery: 'steer',
       resume: true,
     })]);

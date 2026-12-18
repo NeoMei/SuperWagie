@@ -172,6 +172,9 @@ import { createNotificationTemplateRuntime } from './lib/notifications/template-
 import { createPermissionAutoAcceptRuntime } from './lib/permission-auto-accept/runtime.js';
 import { createMessageQueueRuntime } from './lib/message-queue/runtime.js';
 import { createDispatchResultsRuntime } from './lib/dispatch-results/runtime.js';
+import { createWatchServer } from './lib/watch/server.js';
+import { createPoolServer } from './lib/pools/server.js';
+import { createSessionLeadContext } from './lib/session-lead/composition.js';
 import { isWorkflowFeatureAvailable } from './lib/workflows/feature-flag.js';
 import { createWorkflowAgentSessions } from './lib/workflows/agent-session.js';
 import { createWorkflowRuntime } from './lib/workflows/runtime.js';
@@ -750,6 +753,7 @@ const sessionRuntime = createSessionRuntime({
   broadcastEvent: broadcastGlobalUiEvent,
   // Called, not captured: the OpenCode URL and auth helpers are declared further down.
   readTurnStart: (sessionId) => createTurnStartReader({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).readTurnStart(sessionId),
+  onWaitingPageChange: (change) => sessionLead?.waitingPage(change),
 });
 
 const getActiveSessionCount = () => sessionRuntime.getActiveSessionCount();
@@ -1328,6 +1332,7 @@ const sessionKnowledgeRuntime = createSessionKnowledgeRuntime({
     return settings?.agentToolsCodeMode === true;
   },
   readSessionMetadata: readStoredSessionMetadata,
+  readLeadBrief: (sessionID) => sessionLead.readBriefForEntry(sessionID),
   // Pins are read from and written to OpenChamber's own store.
   persistSessionMetadata: (sessionID, directory, patch) => persistSessionMetadataPatch(sessionID, patch, { directory }),
   instructionEntries: {
@@ -1454,7 +1459,52 @@ const messageQueueRuntime = createMessageQueueRuntime({
 
 // Sessions an agent dispatched with `returnResult` report back to it: their
 // final answer lands in the dispatching session and wakes it.
+const {
+  sessionLead,
+  observeTeam,
+  onStreamStatus: onLeadStreamStatus,
+  processPayload: processLeadPayload,
+} = createSessionLeadContext({
+  dataDir: OPENCHAMBER_DATA_DIR,
+  broadcast: broadcastOpenChamberUiEvent,
+  readStoredSessionMetadata,
+  updateSessionMetadataWith,
+  pendingRequests: () => sessionRuntime.getPendingBlockingRequestsSnapshot(),
+  listPools: (id) => poolRuntime.list(id),
+  readPool: (id, poolId, key) => poolRuntime.details(id, poolId, key),
+  executing: (id) => poolRuntime.executing(id),
+  readWatch: (id, after) => watchRuntime.readQuota(id, after),
+  resolveSessionDirectory: (sessionID) => openChamberControlService.resolveSessionDirectory(sessionID),
+  executeControl: (...args) => openChamberControlService.execute(...args),
+  readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }),
+  runInArchiveQueue: (sessionID, work) => openChamberSessionService.sessionArchive.runForSession(sessionID, work),
+  readWorkflowSettings: async () => {
+    const settings = await readSettingsFromDiskMigrated().catch(() => null);
+    return {
+      enabled: isWorkflowSupported() && settings?.agentWorkflowToolEnabled === true,
+      autoStart: settings?.workflowAutoStart,
+    };
+  },
+  readInstanceSettings: () => readSettingsFromDiskMigrated(),
+  buildOpenCodeUrl,
+  getOpenCodeAuthHeaders,
+  registerResult: (entry) => dispatchResultsRuntime.register(entry),
+  syncKnowledge: (sessionID, directory) => sessionKnowledgeRuntime.sync(sessionID, directory),
+  syncBriefEntry: (sessionID, directory, brief) => sessionKnowledgeRuntime.syncLeadBrief(sessionID, directory, brief),
+  isSessionWarm: (sessionID, cacheLifetimeMs) => sessionWarmingRuntime.isSessionWarm(sessionID, cacheLifetimeMs),
+});
+
+const watchRuntime = createWatchServer({
+  dataDir: OPENCHAMBER_DATA_DIR,
+  client: openCodeSessionClient,
+  readSettings: readSettingsFromDiskMigrated,
+  archiveState: (id) => openChamberSessionService.sessionArchive.archiveState(id),
+  recordReport: sessionLead.recordReport,
+  broadcast: broadcastOpenChamberUiEvent,
+});
+
 const dispatchResultsRuntime = createDispatchResultsRuntime({
+  watchReports: watchRuntime.reports,
   globalEventHub: globalMessageStreamHub,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
@@ -1470,29 +1520,45 @@ const isWorkflowToolEnabled = async () => {
   const settings = await readSettingsFromDiskMigrated().catch(() => null);
   return settings?.agentWorkflowToolEnabled === true;
 };
-const workflowAgentSessions = isWorkflowFeatureAvailable()
-  ? createWorkflowAgentSessions({
-    buildOpenCodeUrl,
-    getOpenCodeAuthHeaders,
-    // Declared further down; only ever called after startup.
-    waitForOpenCodeReady: (...args) => waitForOpenCodeReady(...args),
-    globalEventHub: globalMessageStreamHub,
-    sessionKnowledgeRuntime,
-  })
-  : null;
-const workflowRuntime = workflowAgentSessions
+const workflowAgentSessions = createWorkflowAgentSessions({
+  buildOpenCodeUrl,
+  getOpenCodeAuthHeaders,
+  // Declared further down; only ever called after startup.
+  waitForOpenCodeReady: (...args) => waitForOpenCodeReady(...args),
+  globalEventHub: globalMessageStreamHub,
+  sessionKnowledgeRuntime,
+});
+const workflowRuntime = isWorkflowFeatureAvailable()
   ? createWorkflowRuntime({
     store: createWorkflowRunStore({ fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR }),
     agentSessions: workflowAgentSessions,
     postSynthetic: workflowAgentSessions.postSynthetic,
     // Declared further down; only ever called after startup.
-    broadcast: (event) => broadcastOpenChamberUiEvent(event),
+    broadcast: (event) => {
+      if (event?.type === 'openchamber:workflow-run') sessionLead.workflow(event.properties?.run);
+      broadcastOpenChamberUiEvent(event);
+    },
     onWorkChanged: () => desktopWork.changed(),
     isEnabled: isWorkflowToolEnabled,
     fsPromises,
     path,
   })
   : null;
+const poolRuntime = createPoolServer(
+  OPENCHAMBER_DATA_DIR,
+  workflowAgentSessions,
+  workflowRuntime,
+  openCodeSessionClient,
+  readSettingsFromDiskMigrated,
+  (id) => { sessionLead.poolChanged(id); },
+);
+observeTeam(globalMessageStreamHub);
+globalMessageStreamHub.subscribeStatus((status) => {
+  onLeadStreamStatus(status);
+  if (status?.type !== 'connect') return;
+  void watchRuntime.reconcile();
+  poolRuntime.wake();
+});
 
 // Full-text search over this server's conversations (user messages and agent
 // replies). Opt-in: off by default, and off means idle. The index is derived
@@ -1684,6 +1750,8 @@ globalMessageStreamHub.subscribeEvent((event) => {
     sessionGoalRuntime.processPayload(payload, directory || payload.properties?.directory || '');
     contextObligatoryRuntime.processPayload(payload, directory || payload.properties?.directory || '');
     sessionWarmingRuntime.processPayload(payload);
+    processLeadPayload(payload, directory || payload.properties?.directory || '');
+    watchRuntime.processPayload(payload);
     trackerSessionStatus.processPayload(payload);
   }
 });
@@ -1885,6 +1953,7 @@ const bootstrapRuntime = createBootstrapRuntime({
   registerOpenChamberRoutes,
   registerAgentToolRoutes: (app, options) => {
     options.agentToolRuntime.registerRoutes(app, options.express);
+    sessionLead.registerRoutes(app, options.express, options.agentToolRuntime.authorizeRequest);
     registerAgentShellEnvironmentRoute(app, options.express, {
       authorizeRequest: options.agentToolRuntime.authorizeRequest,
       runtime: environmentRuntime,
@@ -2436,7 +2505,10 @@ const openChamberControlService = createOpenChamberControlService({
     updateMetadata: updateSessionMetadataWith,
   },
   dispatchResults: dispatchResultsRuntime,
+  watchRuntime,
   workflowRuntime,
+  poolRuntime,
+  leadActions: sessionLead.actions,
   archiveStore: openChamberSessionService.archiveStore,
 });
 
@@ -2463,6 +2535,7 @@ const bootstrapOpenCodeAtStartup = async (...args) => {
   }
   await openCodeLifecycleRuntime.bootstrapOpenCodeAtStartup(...args);
   broadcastOpenChamberUiEvent({ type: 'openchamber:guests-changed', properties: {} });
+  void watchRuntime.reconcile();
   scheduleOpenCodeApiDetection();
   if (openCodeLifecycleState.openCodeProcess && !openCodeLifecycleState.isExternalOpenCode) {
     startHealthMonitoring();
@@ -2495,6 +2568,10 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   getIsShuttingDown: () => isShuttingDown,
   setIsShuttingDown: (value) => {
     isShuttingDown = value;
+    if (value) {
+      sessionLead.stop();
+      watchRuntime.stop();
+    }
   },
   syncToHmrState,
   openCodeWatcherRuntime,
@@ -2506,7 +2583,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   sessionTodosRuntime,
   messageQueueRuntime,
   dispatchResultsRuntime,
-  workflowRuntime,
+  workflowRuntime: poolRuntime,
   messageSearchRuntime,
   conversationMemoryRuntime,
   knowledgeLibraryRuntime,
@@ -3433,6 +3510,8 @@ async function main(options = {}) {
     rejectWebSocketUpgrade,
     logger: console,
   });
+
+  watchRuntime.registerRoutes(app);
 
   await featureRoutesRuntime.registerRoutes(app, {
     environmentStore,

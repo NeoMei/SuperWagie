@@ -42,7 +42,7 @@ const extractSessionStatusUpdate = (payload) => {
 
 const readRequestId = (value) => (typeof value === 'string' && value.trim() ? value.trim() : '');
 
-export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, broadcastEvent, onWorkChanged, readTurnStart = null }) => {
+export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, broadcastEvent, onWorkChanged, readTurnStart = null, onWaitingPageChange = null }) => {
   const sessionActivityPhases = new Map();
   const sessionActivityCooldowns = new Map();
   const sessionStates = new Map();
@@ -108,9 +108,13 @@ export const createSessionRuntime = ({ writeSseEvent, getNotificationClients, br
     if (change.type === 'waiting') {
       const title = typeof change.title === 'string' ? change.title : '';
       getOrCreatePendingRequests(sessionId).pages.set(callId, { id: callId, sessionID: sessionId, title });
+      onWaitingPageChange?.(change);
       return;
     }
-    if (change.type === 'settled') settlePendingRequest('pages', sessionId, callId);
+    if (change.type === 'settled') {
+      settlePendingRequest('pages', sessionId, callId);
+      onWaitingPageChange?.(change);
+    }
   };
 
   const processBlockingRequestPayload = (payload, { spaceId = null } = {}) => {

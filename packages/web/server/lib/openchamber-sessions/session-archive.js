@@ -226,6 +226,16 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }) =
     }
   };
 
+  const archiveState = async (sessionID) => {
+    try {
+      const entry = await store.entry(sessionID);
+      const at = entry !== undefined ? entry : await openCode.readArchivedAt(sessionID);
+      return Number.isFinite(at) ? 'archived' : 'active';
+    } catch {
+      return 'unknown';
+    }
+  };
+
   /**
    * Pushes one legacy entry: `'took'`, `'location-gone'` when its directory is
    * gone, or `'kept'`. The entry leaves the file when OpenCode took it or no
@@ -313,6 +323,8 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }) =
       return { restored: applied.map((id) => ({ id, archivedAt: null })), failedIds };
     },
     archivedAt,
+    archiveState,
+    runForSession,
     isArchived: async (sessionID) => typeof (await archivedAt(sessionID)) === 'number',
     migrateLegacy,
   };

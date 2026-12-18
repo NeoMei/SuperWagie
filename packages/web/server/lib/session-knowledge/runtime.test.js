@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { DIRECT_TOOLS_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, RENDER_PAGE_GUIDANCE, SESSION_LINK_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime } from './runtime.js';
+import { DIRECT_TOOLS_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, LEAD_ASKING_GUIDANCE, RENDER_PAGE_GUIDANCE, SESSION_LINK_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime } from './runtime.js';
 
 const DIRECTORY = '/work/project';
 const PROJECT_ID = 'path_project';
@@ -711,4 +711,26 @@ describe('entries that read as instructions', () => {
     expect(memory).not.toContain('- Project decision number 0 about something');
     const shown = memory.split('\n').filter((line) => line.startsWith('- Project decision')).length;
     expect(memory).toContain(`${300 - shown} older titles did not fit here; memory.list gives every title.`);
+  });
+
+  test('gives a lead its asking rules without awaitAnswer and syncs the lead brief entry', async () => {
+    const entries = buildKnowledgeEntries({
+      notes: [],
+      plans: [],
+      memory: { global: [], project: [] },
+      linking: true,
+      rendering: true,
+      workflows: true,
+      lead: { brief: '# Goal\nShip Overview' },
+    });
+    expect(entries[GUIDANCE]).toContain(LEAD_ASKING_GUIDANCE);
+    expect(entries[GUIDANCE]).not.toContain('awaitAnswer');
+    expect(entries[GUIDANCE]).not.toContain(WORKFLOW_GUIDANCE);
+    expect(entries[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('lead.publish');
+    expect(entries[KNOWLEDGE_ENTRY_KEYS.leadBrief]).toContain('Ship Overview');
+
+    const instructionEntries = createEntriesStub();
+    const runtime = createRuntime({ instructionEntries });
+    expect(await runtime.syncLeadBrief('ses_lead', DIRECTORY, '# Goal\nUpdated')).toBe(true);
+    expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.leadBrief)).toContain('Updated');
   });
