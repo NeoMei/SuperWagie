@@ -3,6 +3,7 @@ import React from 'react';
 import { getClientPlatform } from '@/lib/platform';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
+import { generateUuid } from '@/lib/uuid';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 
 declare const __APP_VERSION__: string | undefined;
@@ -40,7 +41,7 @@ export function UsageMonitor({ user, children }: React.PropsWithChildren<{ user:
     if (!scope) return;
     try {
       if (enabled) {
-        localStorage.setItem(scope, crypto.randomUUID());
+        localStorage.setItem(scope, generateUuid());
         withdrawn.delete(scope);
       } else {
         localStorage.removeItem(scope);
