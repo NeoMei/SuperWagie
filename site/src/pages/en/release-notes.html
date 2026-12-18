@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.7.196 · 19 December 2026</p>
+    <p class="lead">Current stable release 2.8.0 · 19 December 2026</p>
+    <h2>2.8.0 · Bundled engine upgrade, Leads Overview, and cross-platform polish</h2>
+    <ul>
+      <li>Upgraded the bundled agent engine with safer managed-process cleanup, readiness-gated background task/goal recovery, hardened Git path/stash transactions and ignored-folder revert protection, and cross-origin and extension isolation security fixes.</li>
+      <li>Added Leads Overview for team coordination across desktop and mobile: separate Chat and background Activity views, persistent briefs, pending decision cards, direction-scoped outcomes and usage tracking, worker pools, and optional strategic reviews alongside the existing Workbench.</li>
+      <li>Added a cross-platform chat picture viewer (zoom, gallery strip, native Download/Share, and rendered-page image previews), plus permission denial reasons, conversation-only rewind without modifying files, selection quick replies, rich-text paste to Markdown, export image destinations, configurable chat attachment saving, and new chart blocks (Heatmap, Waterfall, Gantt, Sparkline).</li>
+      <li>Added customizable sidebar sections with pin lists, drag-to-reorder, and Not exclusions; desktop keep-awake power modes, active-desktop push suppression, and browser panel HTTP auth and IP certificate prompts; and extension platform support for service callbacks, locale propagation, extension notifications, unsaved page leave guards, session workflow reads, and typed plugin options with a secret vault.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.0">View the full 2.8.0 release information</a></p>
     <h2>2.7.196 · SuperWagie identity for standard MCP integrations</h2>
     <ul>
       <li>Standard MCP handshakes and OAuth 2.1 Dynamic Client Registration now identify the client as <code>SuperWagie</code> with the SuperWagie homepage and logo, and the local OAuth callback page displays <code>犇马 SuperWagie</code>.</li>
