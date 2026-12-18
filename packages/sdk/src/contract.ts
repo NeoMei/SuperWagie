@@ -7,6 +7,7 @@ import type { GuestSessionActivitiesSnapshot, GuestSessionActivitiesSubscription
 import type { GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
+import type { GuestPageDirtyFeatures, GuestPageDirtyMessage } from './page-dirty.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
 
 export type HostThemeMode = 'light' | 'dark';
@@ -317,7 +318,7 @@ export type HostReadyContext = {
   /** Present only in the host-created child frame for an active popover. */
   popover?: GuestPopoverContext;
   /** Optional capabilities advertised by a newer host. Absent remains compatible with older hosts. */
-  features?: {
+  features?: GuestPageDirtyFeatures & {
     projectDialog?: true;
     deviceStorage?: true;
     statusControls?: true;
@@ -940,6 +941,7 @@ export type GuestMessage =
   | GuestFileChangeMessage
   | GuestFileSaveMessage
   | GuestFileUnsupportedMessage
+  | GuestPageDirtyMessage
   | GuestGenerateLateListenMessage;
 
 const serviceStatusSet: ReadonlySet<string> = new Set(SERVICE_STATUS_VALUES);

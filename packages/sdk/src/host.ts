@@ -7,6 +7,7 @@ import { isGuestStatusControls } from './status-controls.ts';
 import type { JsonValue, OpenWalkthroughRequest } from './contract.ts';
 import { openWalkthroughRequestSchema } from './protocol.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
+import { createPageDirtyClient, type GuestPageDirtyClient } from './page-dirty.ts';
 import { guestServiceRequestCall, isGuestRequestResult, type GuestServiceRequestCall } from './service-bytes.ts';
 import {
   GUEST_FILE_EDITOR_CONTENT_MAX,
@@ -319,7 +320,7 @@ export type HostClient = {
   /** This file cannot be opened here; the host shows its source instead. */
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestLocaleClient;
+} & GuestLocaleClient & GuestPageDirtyClient;
 
 // Structural, not `instanceof KeyboardEvent`: the frame's own realm owns that
 // constructor, and non-browser runtimes have none.
@@ -469,6 +470,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     if (message.type === 'ready') {
       lastReady = message.payload;
       lastLifecycle = lifecycleFromSession(message.payload.session);
+      pageDirty.onReady(message.payload.features?.pageDirtyGuard === true);
       emit(readyListeners, message.payload);
       emit(directoryListeners, message.payload.directory);
       emit(sessionListeners, message.payload.session);
@@ -691,9 +693,16 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   const envelope: Pick<GuestMessage, 'channel' | 'v'> = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION };
   // Fire-and-forget notices: nothing to wait for, and nothing to post to
   // without a host frame.
-  const notify = (message: Extract<GuestMessage, { type: 'file-change' | 'file-save' | 'file-unsupported' }>): void => {
+  const notify = (message: Extract<GuestMessage, { type: 'file-change' | 'file-save' | 'file-unsupported' | 'page-dirty' }>): void => {
     if (!disposed && target.parent !== target) post(message);
   };
+  const pageDirty = createPageDirtyClient({
+    envelope,
+    canPost: () => !disposed && target.parent !== target,
+    hasReady: () => lastReady !== null,
+    isSupported: () => lastReady?.features?.pageDirtyGuard === true,
+    post: notify,
+  });
   const requestFileSave = (): void => notify({ ...envelope, type: 'file-save' });
   // Capture phase, so an editor library that binds Cmd/Ctrl+S itself does not
   // swallow the host's save.
@@ -1422,7 +1431,9 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     reportFileChange: (change) => notify({ ...envelope, type: 'file-change', payload: { dirty: change.dirty, edited: change.edited } }),
     requestFileSave,
     reportFileUnsupported: () => notify({ ...envelope, type: 'file-unsupported' }),
+    reportPageDirty: pageDirty.report,
     dispose: () => {
+      pageDirty.dispose();
       for (const subscriptionId of workspaceListeners.keys()) {
         post({ ...envelope, type: 'workspace-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       }

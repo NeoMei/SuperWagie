@@ -2,6 +2,7 @@ import React from 'react';
 
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useGuestDialogStore } from '@/lib/guests/dialog-store';
+import { useGuestPageDirtyStore } from '@/lib/guests/page-dirty';
 import { useGuestResolveHostStore } from '@/lib/guests/run-command';
 import { useGuestActionHostStore } from '@/lib/guests/run-action';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -11,6 +12,7 @@ import { pluginModeFromId } from '@/lib/surfaces/modes';
 // contributes an action or a command and the user uses it. A background entry
 // that declares `when: "always"` is the one exception.
 const GuestAttachDialog = React.lazy(() => import('./GuestAttachDialog').then((module) => ({ default: module.GuestAttachDialog })));
+const GuestPageLeaveDialog = React.lazy(() => import('./GuestPageLeaveDialog').then((module) => ({ default: module.GuestPageLeaveDialog })));
 const PluginPane = React.lazy(() => import('./PluginPane').then((module) => ({ default: module.PluginPane })));
 
 /** Off-screen, inert: a frame the user never sees and the page never reaches. */
@@ -30,6 +32,7 @@ export const GuestHosts: React.FC = () => {
   const closeDialog = useGuestDialogStore((state) => state.close);
   const resolveGuestId = useGuestResolveHostStore((state) => state.guestId);
   const actionRequests = useGuestActionHostStore((state) => state.requests);
+  const confirmingPageLeave = useGuestPageDirtyStore((state) => Boolean(state.pendingLeave));
   const guests = useGuestsStore((state) => state.guests);
   // Only the extension that asked for it pays for a permanent frame; the
   // default `action` entry stays on demand.
@@ -61,6 +64,11 @@ export const GuestHosts: React.FC = () => {
               if (!open) closeDialog();
             }}
           />
+        </React.Suspense>
+      ) : null}
+      {confirmingPageLeave ? (
+        <React.Suspense fallback={null}>
+          <GuestPageLeaveDialog />
         </React.Suspense>
       ) : null}
       {resolveGuestId ? (

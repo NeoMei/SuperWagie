@@ -92,6 +92,8 @@ import { useGuestFrameUrl } from '@/lib/guests/useGuestFrameUrl';
 import { useGuestFrameShell } from './guestFrameShell';
 import { useGuestItemStore } from '@/lib/guests/item-store';
 import { isGuestFileMessage, type GuestFileChannel } from '@/lib/guests/file-editor-channel';
+import { canUseGuestPageDirtyGuard } from '@/lib/guests/ready-features';
+import { useGuestPageDirtyToken } from '@/hooks/useGuestPageDirtyToken';
 import { fetchHostLinearIssueGet } from '@/lib/guests/host-linear-request';
 import { loadGuestServiceStatus, proxyPanelServiceRequest } from '@/lib/guests/service';
 import { getSurfaceViewerId } from '@/lib/guests/surface-viewers';
@@ -272,6 +274,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const readableColors = React.useMemo(() => getReadableThemeColors(currentTheme), [currentTheme]);
   // A frame in a docked panel paints the panel's colour, not the chat's.
   const pageColors = usePageColors();
+  const isPopover = Boolean(popoverHost || popover);
+  const canUsePageDirtyGuard = canUseGuestPageDirtyGuard({ surface, headless, isPopover });
   const ready = React.useMemo<HostReadyContext>(() => {
     const features: NonNullable<HostReadyContext['features']> = { serviceBytes: true, sessionActivities: true };
     if (!headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime() && guest?.source === 'bundled'
@@ -289,8 +293,9 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     }
     if (guest?.storageId && globalThis.indexedDB) features.deviceStorage = true;
     if (surface === 'status' && onStatusControls) features.statusControls = true;
-    if (!popoverHost && !popover && !headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime()
+    if (!isPopover && !headless && !isVSCodeRuntime() && !isMobileSurfaceRuntime()
       && (surface === 'panel' || surface === 'page' || surface === 'status')) features.popovers = true;
+    if (canUsePageDirtyGuard) features.pageDirtyGuard = true;
     // A hidden frame is nobody's panel: it neither takes kept answers nor leaves any.
     if (!headless) features.lateGenerateResults = true;
     return {
@@ -345,7 +350,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     popover: popoverHost?.context ?? popover,
     features,
     };
-  }, [currentTheme, pageColors, readableColors, directory, guest?.id, guest?.source, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, popover, popoverHost, sessionSnapshot, surface]);
+  }, [canUsePageDirtyGuard, currentTheme, pageColors, readableColors, directory, guest?.id, guest?.source, guest?.backgroundEntry, guest?.storageId, headless, isPopover, item, locale, oauthStatus, onStatusControls, popover, popoverHost, sessionSnapshot, surface]);
 
   const fileEditorEntry = surface === 'file' && fileEditor
     ? guest?.fileEditors?.find((editor) => editor.id === fileEditor.editorId)?.entry ?? null
@@ -423,6 +428,9 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const resolveWaitersRef = React.useRef(new Map<string, (outcome: GuestResolveOutcome) => void>());
   const resolveIdsRef = React.useRef(0);
   const { shell, connectedFrame, retiredFrame, frameDocumentRef, postToGuest, acceptMessage } = useGuestFrameShell(iframeRef, frameSrc, srcDoc);
+  const pageDirty = useGuestPageDirtyToken({ enabled: canUsePageDirtyGuard, guestEnabled, guestId, frameKey, src, srcDoc });
+  const pageDirtyRef = React.useRef(pageDirty);
+  pageDirtyRef.current = pageDirty;
 
   const stopOauthPoll = React.useCallback(() => {
     if (oauthPollRef.current != null) {
@@ -543,6 +551,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
 
   React.useEffect(() => {
     if (guest && !guestEnabled) {
+      pageDirtyRef.current.clear();
       onDismiss?.();
     }
   }, [guest, guestEnabled, onDismiss]);
@@ -649,6 +658,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       if (message.type === 'hello') {
         connectedFrame.current = frame;
         frameDocumentRef.current = Symbol();
+        pageDirtyRef.current.handleHello();
         stopLateGenerateListening();
         stopOpenTaskListening();
         acknowledgeHandshake();
@@ -696,6 +706,11 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
 
       if (isGuestFileMessage(message)) {
         fileChannelRef.current?.receive(message);
+        return;
+      }
+
+      if (message.type === 'page-dirty') {
+        pageDirtyRef.current.report(runtimeKey, requestingGuestId, message.payload.dirty, message.payload.reason);
         return;
       }
 
@@ -930,6 +945,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           });
           if (started?.sessionId && request.navigation === 'open') {
             onSessionStartedRef.current?.();
+            pageDirtyRef.current.clear();
             onDismissRef.current?.();
           }
           return started;
@@ -991,6 +1007,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
             if (context) onPopoverClosedRef.current?.({ id: context.id, reason: 'closed' });
             return;
           }
+          pageDirtyRef.current.clear();
           onDismissRef.current?.();
         },
         oauthStart: async () => {
@@ -1347,7 +1364,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         // A kept-alive iframe can navigate again after its scoped URL token
         // expires. Recover on navigation, never by periodically reloading a
         // healthy extension and discarding its in-memory state.
-        recoverExpiredNavigation();
+        if (recoverExpiredNavigation()) return;
+        pageDirty.handleLoad();
       }}
       />
       {activePopover ? (

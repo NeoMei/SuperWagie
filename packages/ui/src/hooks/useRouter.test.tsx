@@ -19,6 +19,13 @@ const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore
 const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
 const { navigateFromNotification } = await import('@/lib/router/notificationNavigation');
 const { opencodeClient } = await import('@/lib/opencode/client');
+const {
+    cancelGuestPageLeave,
+    clearGuestPageDirty,
+    setGuestPageDirty,
+    useGuestPageDirtyStore,
+} = await import('@/lib/guests/page-dirty');
+const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const originalSelect = useSessionUIStore.getState().setCurrentSession;
 let root: Root;
 const deferredPage = () => {
@@ -164,5 +171,34 @@ test.each(['settings', 'context', 'history', 'notification', 'unmount'])('a newe
         expect(useUIStore.getState().isSettingsDialogOpen).toBe(true);
         expect(useUIStore.getState().settingsPage).toBe('appearance');
         expect(window.location.search).toBe('?session=newer&settings=appearance');
+    }
+});
+
+test('session links from Back and notifications keep the dirty page open without asking', async () => {
+    useUIStore.setState({ openGuestPageId: 'dirty-page' });
+    const token = Symbol('dirty-doc');
+    setGuestPageDirty(token, { guestId: 'dirty-page', runtimeKey: getRuntimeKey(), dirty: true, reason: 'Unsaved rules' });
+    try {
+        await mount('?session=previous');
+        await act(async () => {
+            window.history.replaceState({}, '', '/?session=parent');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+        expect(useSessionUIStore.getState().currentSessionId).toBe('parent');
+        expect(window.location.search).toBe('?session=parent');
+        expect(useUIStore.getState().openGuestPageId).toBe('dirty-page');
+        expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+
+        await act(async () => {
+            expect(navigateFromNotification('http://localhost/?session=previous')).toBe(true);
+        });
+        expect(useUIStore.getState().openGuestPageId).toBe('dirty-page');
+        expect(useSessionUIStore.getState().currentSessionId).toBe('previous');
+        expect(window.location.search).toBe('?session=previous');
+        expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+    } finally {
+        clearGuestPageDirty(token);
+        cancelGuestPageLeave();
+        useUIStore.setState({ openGuestPageId: null });
     }
 });
