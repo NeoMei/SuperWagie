@@ -93,7 +93,6 @@ export const createOpenCodeWatcherRuntime = (deps) => {
         if (status.type === 'error' || status.type === 'initial-error') {
           notifyDisconnected();
           console.warn('[PushWatcher] disconnected', status.error?.error?.message ?? status.error?.message ?? status.error);
-          onDisconnect?.();
         }
       });
       globalEventHub.start();
@@ -132,7 +131,6 @@ export const createOpenCodeWatcherRuntime = (deps) => {
         }
         notifyDisconnected();
         console.warn('[PushWatcher] disconnected', error?.error?.message ?? error?.message ?? error);
-        onDisconnect?.();
       },
     });
 
