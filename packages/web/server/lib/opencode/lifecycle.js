@@ -7,8 +7,9 @@ import path from 'node:path';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv } from '../inherited-env.js';
 import { EXCALIDRAW_ENV_KEYS } from '../builtin-skills/excalidraw-runtime.js';
 import { assignInjectedEnv } from '../injected-env.js';
-import { registerManagedProcess, unregisterManagedProcess, reapOrphanedProcesses } from './managed-process-registry.js';
-import { hasChildProcessExited, stopOpenCodeByClosingStdin, waitForChildProcessClose } from './managed-process-stop.js';
+import { registerManagedProcess, unregisterManagedProcess, reapOrphanedProcesses, orphanSweepSignal } from './managed-process-registry.js';
+import { canUseDarwinProcessLease, spawnDarwinLeasedProcess } from './darwin-process-lease.js';
+import { hasChildProcessExited, terminateManagedOpenCodeChild } from './managed-process-stop.js';
 import { applyProviderEnvAliases } from './provider-env-aliases.js';
 import { overlayEnvironment } from '../environment/variables.js';
 import { mergePathValues } from './path-utils.js';
@@ -281,68 +282,15 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
     });
   };
 
-  const terminateChildProcess = async (child) => {
-    if (!child) {
-      return;
-    }
-
-    const pid = child.pid;
-    if (!pid || (process.platform === 'win32' && hasChildProcessExited(child))) {
-      await waitForChildProcessClose(child, 250);
-      return;
-    }
-
-    const signalProcessTree = (signal) => {
-      if (process.platform !== 'win32') {
-        try {
-          process.kill(-pid, signal);
-        } catch {
-        }
-      }
-
-      try {
-        if (!hasChildProcessExited(child)) child.kill(signal);
-      } catch {
-      }
-    };
-
-    if (process.platform === 'win32') {
-      // Windows child.kill() terminates only the parent, and nothing on
-      // Windows lets OpenCode close its running turns first. Closing the stdin
-      // lease does; the tree kill is the fallback (see managed-process-stop.js).
-      await stopOpenCodeByClosingStdin(child, {
-        forceKillTree: (treePid) => {
-          try {
-            spawnSync('taskkill', ['/pid', String(treePid), '/f', '/t'], {
-              stdio: 'ignore',
-              timeout: 5000,
-              windowsHide: true,
-            });
-          } catch {
-          }
-        },
-      });
-      return;
-    }
-
-    signalProcessTree('SIGTERM');
-    await waitForChildProcessClose(child, 2500);
-    // Parent exit does not prove group exit. Tools can ignore SIGTERM and keep
-    // running after their server has exited and closed its own stdio.
-    signalProcessTree('SIGKILL');
-
-    await waitForChildProcessClose(child, 1000);
-  };
-
-  const closeManagedOpenCodeChild = async (child) => {
+  const closeManagedOpenCodeChild = async (child, darwinLease, darwinDirect) => {
     const pid = child?.pid;
     try {
-      await terminateChildProcess(child);
+      await terminateManagedOpenCodeChild(child, darwinLease, darwinDirect);
     } finally {
       // Drop it from the registry only once it has actually exited, so a child
       // that survived teardown stays eligible for the next run's reaper.
-      if (Number.isInteger(pid) && hasChildProcessExited(child)) {
-        await unregisterManagedProcess(pid);
+      if (!darwinLease && !darwinDirect && Number.isInteger(pid) && hasChildProcessExited(child)) {
+        await unregisterManagedProcess(pid, child);
       }
     }
   };
@@ -364,6 +312,7 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
     // Windows teardown stops OpenCode by closing its stdin lease, which only
     // `serve --stdio` holds (see managed-process-stop.js).
     const stdinLease = process.platform === 'win32';
+    const darwinStandalone = process.platform === 'darwin' && process.env.OPENCHAMBER_RUNTIME !== 'desktop';
     let args = ['serve', ...(stdinLease ? ['--stdio'] : []), '--hostname', hostname, '--port', String(port)];
     // OpenCode 2.2.6 checks browser fetch origins even behind the authenticated proxy.
     if (desktopPrivateDataDir) args.push('--cors', 'openchamber-ui://app');
@@ -403,15 +352,21 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
     };
     console.log('[OpenCode] Launching managed server', state.lastOpenCodeLaunchDiagnostics);
 
-    const child = spawn(binary, args, {
-      cwd,
-      env: launchSpec?.env ? { ...processEnv, ...launchSpec.env } : processEnv,
-      detached: process.platform !== 'win32',
-      windowsHide: true,
-      // The managed plugin uses this private parent channel for its in-memory
-      // platform-model handshake. It is never inherited by shell children.
-      stdio: [stdinLease ? 'pipe' : 'ignore', 'pipe', 'pipe', 'ipc'],
-    });
+    const childEnv = launchSpec?.env ? { ...processEnv, ...launchSpec.env } : processEnv;
+    const darwinLease = darwinStandalone && await canUseDarwinProcessLease({ cwd, env: childEnv });
+    const darwinDirect = darwinStandalone && !darwinLease;
+    if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');
+    const child = darwinLease
+      ? spawnDarwinLeasedProcess(binary, args, { cwd, env: childEnv, ipc: Boolean(onManagedOpenCodeMessage) })
+      : spawn(binary, args, {
+        cwd,
+        env: childEnv,
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        // The managed plugin uses this private parent channel for its in-memory
+        // platform-model handshake. It is never inherited by shell children.
+        stdio: [stdinLease ? 'pipe' : 'ignore', 'pipe', 'pipe', 'ipc'],
+      });
     // Closing the lease after OpenCode already exited must not throw EPIPE.
     child.stdin?.on('error', () => {});
     child.on('message', (message) => {
@@ -454,11 +409,15 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
 
     // Ownership starts at spawn, including processes that never become ready.
     const registration = registerManagedProcess({
-      pid: child.pid,
+      child,
       ownerPid: process.pid,
       port,
       binary,
       runtime: process.env.OPENCHAMBER_RUNTIME || 'web',
+      darwinLease,
+      darwinDirect,
+    }).catch(() => {
+      console.warn('[lifecycle] Could not register the managed OpenCode process');
     });
 
     let closePromise = null;
@@ -469,7 +428,7 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
       get signalCode() { return observedSignalCode ?? child.signalCode; },
       get stderrTail() { return getManagedProcessSnapshot().stderrTail; },
       close() {
-        if (!closePromise) closePromise = registration.then(() => closeManagedOpenCodeChild(child));
+        if (!closePromise) closePromise = Promise.resolve(registration).then(() => closeManagedOpenCodeChild(child, darwinLease, darwinDirect));
         return closePromise;
       },
     };
@@ -1174,7 +1133,7 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
     return { reloaded: !external, external };
   };
 
-  const bootstrapOpenCodeAtStartup = async () => {
+  const bootstrapOpenCodeAtStartup = async (beginOrphanSweeps) => {
     const bootstrapStartedAt = performance.now();
     let bootstrapError = null;
     let unsupportedExternalVersion = null;
@@ -1183,9 +1142,10 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
       // Before doing anything, reap any OpenCode process WE spawned in a prior
       // run that was orphaned by a crash/hard-exit. Verified + scoped to our own
       // pids, so it never touches a live instance's or the user's own server.
+      const orphanSignal = beginOrphanSweeps?.() ?? orphanSweepSignal();
       try {
         const orphanReapStartedAt = performance.now();
-        const { reaped } = await reapManagedOrphanedProcesses({ log: (msg) => console.log(msg) });
+        const { reaped } = await reapManagedOrphanedProcesses({ log: (msg) => console.log(msg), signal: orphanSignal });
         recordStartupPerformance('opencode.orphan-reap.ready', {
           durationMs: performance.now() - orphanReapStartedAt,
           totalDurationMs: performance.now() - bootstrapStartedAt,
@@ -1268,6 +1228,7 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
         console.error(`OpenCode readiness check failed: ${error.message}`);
       }
     } catch (error) {
+      beginOrphanSweeps?.();
       bootstrapError = error;
       console.error(`Failed to start OpenCode: ${error.message}`);
       console.log('Continuing without OpenCode integration...');

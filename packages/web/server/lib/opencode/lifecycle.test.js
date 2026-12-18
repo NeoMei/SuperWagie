@@ -7,9 +7,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { injectedEnvKeys } from '../injected-env.js';
 import { prepareDesktopOpenCodeEnvironment } from './desktop-private-runtime.js';
 
+const defaultExecFileMock = (_cmd, _args, _opts, cb) => {
+  cb?.(new Error('execFile unavailable in unit test'));
+};
 const spawnMock = vi.fn();
 const spawnSyncMock = vi.fn();
-const execFileMock = vi.fn();
+const execFileMock = vi.fn(defaultExecFileMock);
 const recordStartupPerformanceMock = vi.fn();
 
 vi.mock('node:child_process', () => ({
@@ -36,6 +39,7 @@ afterEach(() => {
   spawnMock.mockReset();
   spawnSyncMock.mockReset();
   execFileMock.mockReset();
+  execFileMock.mockImplementation(defaultExecFileMock);
   recordStartupPerformanceMock.mockReset();
   globalThis.fetch = originalFetch;
   if (typeof originalOpencodeBinary === 'string') {
