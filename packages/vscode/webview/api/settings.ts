@@ -1,4 +1,4 @@
-import type { SettingsAPI, SettingsLoadResult, SettingsPayload } from '@openchamber/ui/lib/api/types';
+import type { SettingsAPI, SettingsLoadResult, SettingsPayload, SettingsUpdatePayload } from '@openchamber/ui/lib/api/types';
 import { sendBridgeMessage } from './bridge';
 
 const sanitizePayload = (data: unknown): SettingsPayload => {
@@ -21,7 +21,7 @@ export const createVSCodeSettingsAPI = (): SettingsAPI => ({
     };
   },
 
-  async save(changes: Partial<SettingsPayload>): Promise<SettingsPayload> {
+  async save(changes: SettingsUpdatePayload): Promise<SettingsPayload> {
     return sanitizePayload(await sendBridgeMessage('api:config/settings:save', changes));
   },
 

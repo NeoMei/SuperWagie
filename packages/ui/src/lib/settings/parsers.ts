@@ -324,6 +324,7 @@ const nonNegativeFinite = finiteNumber.nonnegative();
 
 const projectEntrySchema = z.object({
   path: nonEmptyTrimmed,
+  membershipVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional().catch(undefined),
   label: nonEmptyTrimmed.optional().catch(undefined),
   icon: nonEmptyTrimmed.optional().catch(undefined),
   iconImage: z.union([
@@ -367,6 +368,7 @@ export const parseProjects = fromSchema(
       seenPaths.add(normalizedPath);
 
       const project: ProjectEntry = { id, path: normalizedPath };
+      if (parsed.data.membershipVersion !== undefined) project.membershipVersion = parsed.data.membershipVersion;
       if (parsed.data.label) project.label = parsed.data.label;
       if (parsed.data.icon) project.icon = parsed.data.icon;
       if (parsed.data.iconImage !== undefined) project.iconImage = parsed.data.iconImage;
