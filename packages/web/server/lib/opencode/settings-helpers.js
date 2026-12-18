@@ -9,6 +9,7 @@ import { idleStopSchema } from '../spaces/idle-stop.js';
 import { sshHostSchema } from '../spaces/places/ssh-host.js';
 import { removeMigratedAttachmentSettings, sanitizeAttachmentSaveMode } from './attachment-save-mode.js';
 import { sanitizeChatEnumSettings } from './settings-chat-enums.js';
+import { sanitizeSelectionQuickReplies } from './settings-selection-quick-replies.js';
 
 // Generated from packages/ui/src/lib/settings/registry.ts by
 // `bun run settings-registry:generate`; `registry.test.ts` fails when stale.
@@ -439,6 +440,7 @@ export const createSettingsHelpers = (dependencies) => {
     if (typeof candidate.draftStartersScheduleTaskAdded === 'boolean') {
       result.draftStartersScheduleTaskAdded = candidate.draftStartersScheduleTaskAdded;
     }
+    sanitizeSelectionQuickReplies(candidate, result);
 
 
     if (typeof candidate.uiFont === 'string' && candidate.uiFont.length > 0) {
@@ -487,6 +489,8 @@ export const createSettingsHelpers = (dependencies) => {
     if (typeof candidate.tableCellWrap === 'boolean') {
       result.tableCellWrap = candidate.tableCellWrap;
     }
+    const legacyApprovalText = z.string().transform((value) => value.slice(0, 1000)).safeParse(candidate.selectionApprovalText);
+    if (legacyApprovalText.success) result.selectionApprovalText = legacyApprovalText.data;
     if (typeof candidate.copyMessagesAsPlainText === 'boolean') {
       result.copyMessagesAsPlainText = candidate.copyMessagesAsPlainText;
     }

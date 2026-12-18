@@ -46,6 +46,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
+import { selectionApprovalI18n } from './selection-approval.i18n';
 
 const baseDict = {
   'mobile.official.desktopSelectionOnly': 'Select material in the desktop app running on this host.',
@@ -348,6 +349,7 @@ const baseDict = {
   ...workflowsI18n['en'],
   ...sessionReferencesI18n['en'],
   ...guestStatusViewI18n['en'],
+  ...selectionApprovalI18n['en'],
   'terminalView.actions.attachSelection': 'Attach selected output',
   'terminalView.actions.copySelection': 'Copy selected output',
   'terminalView.toast.selectionCopied': 'Output copied',

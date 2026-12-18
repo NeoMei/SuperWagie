@@ -43,6 +43,11 @@ import {
 import { sanitizeWorkStatusSectionOrder, type WorkStatusPanelSectionId } from '@/components/chat/work-status/sections';
 import type { ReviewDiffDestination } from '@/lib/messages/contextParts';
 import { parseAttachmentSaveMode } from '@/lib/settings/attachmentSaveMode';
+import {
+  DEFAULT_SELECTION_QUICK_REPLIES,
+  selectionQuickRepliesFromApprovalText,
+  type SelectionQuickReply,
+} from '@/lib/selectionQuickReplies';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
 export type ReviewDiffRequest = {
@@ -1241,6 +1246,7 @@ interface UIStore {
   tableCellWrap: boolean;
   copyMessagesAsPlainText: boolean;
   imageExportTarget: ImageExportTarget;
+  selectionQuickReplies: SelectionQuickReply[];
   showToolFileIcons: boolean;
   showTurnChangedFiles: boolean;
   timeFormatPreference: TimeFormatPreference;
@@ -1524,6 +1530,7 @@ interface UIStore {
   setTableCellWrap: (value: boolean) => void;
   setCopyMessagesAsPlainText: (value: boolean) => void;
   setImageExportTarget: (value: ImageExportTarget) => void;
+  setSelectionQuickReplies: (value: SelectionQuickReply[]) => void;
   setShowToolFileIcons: (value: boolean) => void;
   setShowTurnChangedFiles: (value: boolean) => void;
   setTimeFormatPreference: (value: TimeFormatPreference) => void;
@@ -1781,6 +1788,7 @@ export const useUIStore = create<UIStore>()(
         tableCellWrap: true,
         copyMessagesAsPlainText: true,
         imageExportTarget: 'file',
+        selectionQuickReplies: [...DEFAULT_SELECTION_QUICK_REPLIES],
         showToolFileIcons: true,
         showTurnChangedFiles: false,
         timeFormatPreference: 'auto',
@@ -3531,6 +3539,9 @@ export const useUIStore = create<UIStore>()(
         setImageExportTarget: (value) => {
           set({ imageExportTarget: value });
         },
+        setSelectionQuickReplies: (value) => {
+          set({ selectionQuickReplies: value });
+        },
         setShowToolFileIcons: (value) => {
           set({ showToolFileIcons: value });
         },
@@ -3625,7 +3636,7 @@ export const useUIStore = create<UIStore>()(
       {
         name: 'ui-store',
         storage: createDeferredSafeJSONStorage(),
-        version: 30,
+        version: 31,
         merge: (persistedState, currentState) => {
           const merged = Object.assign({}, currentState, persistedState);
           const helpPanel = merged.contextPanelByDirectory?.[PRODUCT_HELP_PANEL_KEY];
@@ -3649,6 +3660,13 @@ export const useUIStore = create<UIStore>()(
             state.attachmentSaveMode = parseAttachmentSaveMode(state.attachmentSaveMode, state) ?? 'none';
             delete state.savePastedImagesAsFiles;
             delete state.saveAllAttachmentsAsFiles;
+          }
+
+          // v30 -> v31: migrate selectionApprovalText to selectionQuickReplies.
+          if (version < 31) {
+            const replies = selectionQuickRepliesFromApprovalText(state.selectionApprovalText);
+            if (replies && state.selectionQuickReplies === undefined) state.selectionQuickReplies = replies;
+            delete state.selectionApprovalText;
           }
 
           // v27 -> v28: restore the upstream information flow after the
@@ -4074,6 +4092,7 @@ export const useUIStore = create<UIStore>()(
           tableCellWrap: state.tableCellWrap,
           copyMessagesAsPlainText: state.copyMessagesAsPlainText,
           imageExportTarget: state.imageExportTarget,
+          selectionQuickReplies: state.selectionQuickReplies,
           showToolFileIcons: state.showToolFileIcons,
           showTurnChangedFiles: state.showTurnChangedFiles,
           timeFormatPreference: state.timeFormatPreference,

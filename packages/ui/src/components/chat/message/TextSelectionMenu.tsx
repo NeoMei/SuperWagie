@@ -25,6 +25,7 @@ import {
     useMobileCommentComposerController,
     useMobileCommentDraft,
 } from '../composer/comment/MobileCommentComposerContext';
+import { SelectionQuickReplyGroup } from './SelectionQuickReplyGroup';
 import { rangeToMarkdown, trimSelectionValue, wrapMarkdownSelectionForChat } from './selectionMarkdown';
 import { registerActiveSelectionToolbar } from '@/lib/addSelectionToChat';
 import { collectSelectionOverlayRects } from '@/lib/selectionOverlayRects';
@@ -717,6 +718,16 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     });
   }, [addContextDraft, attachCitedImages, commentText, currentSessionId, effectiveDirectory, focusColumnInput, hideMenu, newSessionDraftOpen, selectedAnchor, selectedMessageId, selectedTextMarkdown, t]);
 
+  const getReplySelection = React.useCallback(() => {
+    if (!pendingSelectionRef.current || !selectedTextMarkdown) return null;
+    return { markdownText: selectedTextMarkdown, messageId: selectedMessageId, anchor: captureCommentAnchor() };
+  }, [captureCommentAnchor, selectedMessageId, selectedTextMarkdown]);
+
+  const finishReply = React.useCallback(() => {
+    hideMenu();
+    window.getSelection()?.removeAllRanges();
+  }, [hideMenu]);
+
   const currentProjectRef = React.useMemo(() => {
     const directory = effectiveDirectory ?? currentSessionDirectory ?? '';
     const resolved = resolveProjectForSessionDirectory(projects, availableWorktreesByProject, directory);
@@ -780,6 +791,10 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     )
     : null;
 
+  const quickReplyGroup = currentSessionId && selectedMessageId ? (
+    <SelectionQuickReplyGroup mobile={isMobile} getSelection={getReplySelection} onSuccess={finishReply} />
+  ) : null;
+
   const commentInput = (
     <div
       className={cn(
@@ -835,6 +850,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
           'oc-glass-popover oc-glass-floating rounded-2xl',
           'p-2',
           'safe-area-bottom',
+          'max-h-[calc(100dvh-1rem)] overflow-y-auto',
           'transition-[opacity,transform] duration-200 ease-out will-change-[opacity,transform]',
           isOpening ? 'opacity-0 translate-y-[4px]' : 'opacity-100 translate-y-0'
         )}
@@ -938,6 +954,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
               </button>
             ) : null}
           </div>
+
+          {quickReplyGroup}
         </div>
       </div>,
       document.body
@@ -1029,6 +1047,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
               </button>
             </>
           ) : null}
+
+          {quickReplyGroup}
 
           {canReadAloud ? (
             <>
