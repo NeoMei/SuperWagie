@@ -44,4 +44,6 @@ export {
 } from './service-surface-schemas.ts';
 export type { SurfaceHostMessage, SurfaceViewerMessage } from './service-surface-schemas.ts';
 
+export { serviceHostCallSchema } from './service-host-schemas.ts';
+export type { ServiceHostCall } from './service-host-schemas.ts';
 export { guestResultCardsSchema } from './result-card-schemas.ts';
