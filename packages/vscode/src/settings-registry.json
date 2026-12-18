@@ -472,6 +472,9 @@
     "copyMessagesAsPlainText": {
       "scope": "profile"
     },
+    "imageExportTarget": {
+      "scope": "profile"
+    },
     "showTurnChangedFiles": {
       "scope": "profile"
     },

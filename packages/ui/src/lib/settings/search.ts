@@ -5,6 +5,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import type { TrackerDescriptor } from '@/lib/trackers/types';
 import type { ChangeRequestTerm, SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
+import { canCopyImageToClipboard } from '@/components/chat/message/imageExportTarget';
 import type { SettingsPageSlug, SettingsRuntimeContext } from './metadata';
 import { getSettingsPageMeta } from './metadata';
 
@@ -432,6 +433,14 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'chat',
     titleKey: 'settings.openchamber.visual.field.allowPromptingSubagentSessions',
     keywords: ['subagent', 'read only', 'prompt', 'banner'],
+  },
+  {
+    id: 'chat.image-export',
+    page: 'chat',
+    titleKey: 'settings.openchamber.visual.field.imageExportTarget',
+    descriptionKey: 'settings.openchamber.visual.field.imageExportTargetInfo',
+    keywords: ['image', 'png', 'save', 'copy', 'clipboard', 'screenshot', 'share'],
+    isAvailable: () => canCopyImageToClipboard(),
   },
   {
     id: 'chat.save-pasted-images',

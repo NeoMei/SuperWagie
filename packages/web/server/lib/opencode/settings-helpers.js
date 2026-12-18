@@ -7,6 +7,7 @@ import { isPermissionMode } from '../permission-auto-accept/modes.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { idleStopSchema } from '../spaces/idle-stop.js';
 import { sshHostSchema } from '../spaces/places/ssh-host.js';
+import { sanitizeChatEnumSettings } from './settings-chat-enums.js';
 
 // Generated from packages/ui/src/lib/settings/registry.ts by
 // `bun run settings-registry:generate`; `registry.test.ts` fails when stale.
@@ -527,18 +528,7 @@ export const createSettingsHelpers = (dependencies) => {
     if (typeof candidate.sessionTabsEnabled === 'boolean') {
       result.sessionTabsEnabled = candidate.sessionTabsEnabled;
     }
-    if (typeof candidate.largeTextPasteBehavior === 'string') {
-      const mode = candidate.largeTextPasteBehavior.trim();
-      if (mode === 'ask' || mode === 'attach' || mode === 'inline' || mode === 'inline-double-paste') {
-        result.largeTextPasteBehavior = mode;
-      }
-    }
-    if (typeof candidate.fileEditorKeymap === 'string') {
-      const mode = candidate.fileEditorKeymap.trim();
-      if (mode === 'default' || mode === 'vim') {
-        result.fileEditorKeymap = mode;
-      }
-    }
+    Object.assign(result, sanitizeChatEnumSettings(candidate));
     if (typeof candidate.fileEditorVimMappings === 'string') {
       result.fileEditorVimMappings = candidate.fileEditorVimMappings.slice(0, 10_000);
     }

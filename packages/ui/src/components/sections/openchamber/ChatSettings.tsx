@@ -31,6 +31,7 @@ import { useInputHistoryStore } from '@/stores/useInputHistoryStore';
 import { useMessageQueueStore, type FollowUpBehavior } from '@/stores/messageQueueStore';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { useUIStore, type LargeTextPasteBehavior } from '@/stores/useUIStore';
+import { ChatImageSettingsSection } from './ChatImageSettings';
 
 import { MessageSearchSettings } from './MessageSearchSettings';
 import { SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
@@ -326,6 +327,8 @@ const MessagesTab: React.FC = () => {
           />
         </div>
       </SettingsSection>
+
+      <ChatImageSettingsSection />
 
       {isVSCode ? null : <MessageSearchSettings />}
     </>
