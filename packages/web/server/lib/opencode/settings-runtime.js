@@ -1,6 +1,7 @@
 import { isWindowsDirectoryOffline, readProjectPath } from '../directory-reachability/index.js';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
 import { parseJsonFileText } from '../shared/json-values.js';
+import { projectMembershipPaths, readProjectMembershipChanges } from './settings-projects.js';
 import {
   buildPreferencesFields,
   flattenPreferences,
@@ -1164,7 +1165,8 @@ export const createSettingsRuntime = (deps) => {
       // client tokens, tunnel tokens) that must never reach the log file.
       console.log('[persistSettings] Updating fields:', Object.keys(changes || {}).join(', ') || '(none)');
       const { settings: current, text } = await readMergedSettings({ surface, seedPreferences: !beforeWrite, forWrite: true });
-      await refreshCanonicalPaths?.(current, changes);
+      await refreshCanonicalPaths?.(current, changes, { projects: projectMembershipPaths(changes) });
+      const projectMembership = readProjectMembershipChanges(changes);
       const sanitized = sanitizeSettingsUpdate(changes);
       // Managed storage ownership is a server fact, never a client setting.
       // Only the knowledge provisioner may establish it; public writes cannot
@@ -1182,7 +1184,7 @@ export const createSettingsRuntime = (deps) => {
           delete sanitized[key];
         }
       }
-      let next = mergePersistedSettings(current, sanitized);
+      let next = mergePersistedSettings(current, sanitized, projectMembership);
 
       const normalizedState = normalizeSettingsPaths(next);
       if (normalizedState.changed) {
@@ -1246,6 +1248,9 @@ export const createSettingsRuntime = (deps) => {
       }
 
       const changedKeys = Object.keys(sanitized);
+      if ((projectMembership.removedProjectIds.length > 0 || Object.keys(projectMembership.projectRemovals).length > 0) && !changedKeys.includes('projects')) {
+        changedKeys.push('projects');
+      }
       await writeSettingsToDisk(next, { surface, changedKeys, beforeWrite, expectedText: text });
       // OpenChamber's own OpenCode plugins live in a config file OpenCode
       // watches, so flipping one of these switches takes effect in the running

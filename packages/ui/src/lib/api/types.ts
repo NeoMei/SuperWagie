@@ -1,5 +1,6 @@
 import type { WorktreeMetadata } from '@/types/worktree';
 import type { DesktopSettings } from '@/lib/settings/registry';
+import type { SettingsUpdatePayload } from './project-types';
 import type { GitIdentityProfile, GitIdentitySummary } from './git-identity';
 import type { GitPathUnavailableReason } from './git-path-diff';
 import type {
@@ -1466,26 +1467,7 @@ export interface FilesAPI {
   downloadFile?(path: string, options?: FileReadOptions): Promise<void>;
 }
 
-export interface ProjectEntry {
-  id: string;
-  path: string;
-  label?: string;
-  icon?: string | null;
-  iconImage?: {
-    mime: string;
-    updatedAt: number;
-    source: 'custom' | 'auto';
-  } | null;
-  iconBackground?: string | null;
-  color?: string | null;
-  defaultAgent?: string;
-  defaultModel?: string;
-  /** Variant of `defaultModel`, when that model exposes any. */
-  defaultVariant?: string;
-  addedAt?: number;
-  lastOpenedAt?: number;
-  sidebarCollapsed?: boolean;
-}
+export type { ProjectEntry, SettingsUpdatePayload } from './project-types';
 
 /**
  * The settings document on the wire. Defined once in the settings registry;
@@ -1500,7 +1482,7 @@ export interface SettingsLoadResult {
 
 export interface SettingsAPI {
   load(): Promise<SettingsLoadResult>;
-  save(changes: Partial<SettingsPayload>): Promise<SettingsPayload>;
+  save(changes: SettingsUpdatePayload): Promise<SettingsPayload>;
 
   restartOpenCode?: () => Promise<{ restarted: boolean }>;
 }

@@ -4,12 +4,13 @@ import { createRequire } from 'node:module';
 import { isAgentMemoryFeatureAvailable } from '../agent-memory/feature-flag.js';
 import { isOverviewFeatureAvailable } from '../overview/feature-flag.js';
 import { isPermissionMode } from '../permission-auto-accept/modes.js';
-import { asNonEmptyString, isBoolean } from '../shared/guards.js';
+import { asNonEmptyString, isBoolean, isString } from '../shared/guards.js';
 import { idleStopSchema } from '../spaces/idle-stop.js';
 import { sshHostSchema } from '../spaces/places/ssh-host.js';
 import { removeMigratedAttachmentSettings, sanitizeAttachmentSaveMode } from './attachment-save-mode.js';
 import { sanitizeChatEnumSettings } from './settings-chat-enums.js';
 import { sanitizeSelectionQuickReplies } from './settings-selection-quick-replies.js';
+import { mergePersistedProjects, withProjectMembership } from './settings-projects.js';
 
 // Generated from packages/ui/src/lib/settings/registry.ts by
 // `bun run settings-registry:generate`; `registry.test.ts` fails when stale.
@@ -1195,24 +1196,23 @@ export const createSettingsHelpers = (dependencies) => {
     return result;
   };
 
-  const mergePersistedSettings = (current, changes) => {
+  const mergePersistedSettings = (current, changes, options) => {
     const baseBookmarks = Array.isArray(changes.securityScopedBookmarks)
       ? changes.securityScopedBookmarks
-      : Array.isArray(current.securityScopedBookmarks)
-        ? current.securityScopedBookmarks
-        : [];
+      : (Array.isArray(current.securityScopedBookmarks) ? current.securityScopedBookmarks : []);
 
     const next = {
       ...current,
       ...changes,
       securityScopedBookmarks: Array.from(
         new Set(
-          baseBookmarks.filter((entry) => typeof entry === 'string' && entry.length > 0)
+          baseBookmarks.filter((entry) => isString(entry) && entry.length > 0)
         )
       ),
     };
     removeMigratedAttachmentSettings(next);
 
+    mergePersistedProjects(current, next, changes, sanitizeProjects, options);
     return next;
   };
 
@@ -1231,7 +1231,7 @@ export const createSettingsHelpers = (dependencies) => {
     const inputHistoryLimit = sanitized.inputHistoryLimit ?? DEFAULT_INPUT_HISTORY_LIMIT;
 
     return {
-      ...sanitized,
+      ...withProjectMembership(sanitized, settings),
       hasManagedRemoteTunnelToken,
       hasDesktopUiPassword,
       // Native memory availability comes from the connected server.

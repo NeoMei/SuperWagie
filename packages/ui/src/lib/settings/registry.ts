@@ -249,6 +249,11 @@ export const SETTINGS_REGISTRY = {
   homeDirectory: field({ scope: 'instance', parse: parseNonEmptyString }),
   opencodeBinary: field({ scope: 'instance', parse: parseTrimmedString }),
   projects: field<ProjectEntry[]>({ scope: 'instance', parse: parseProjects }),
+  projectMembershipRevision: field<number>({
+    scope: 'instance',
+    computed: true,
+    parse: fromSchema(z.number().refine((value) => Number.isSafeInteger(value) && value >= 0)),
+  }),
   activeProjectId: field({ scope: 'instance', adopt: 'bootstrap-only', parse: parseNonEmptyString }),
   securityScopedBookmarks: field({ scope: 'instance', surfaces: ['desktop'], parse: parseStringList }),
   pinnedDirectories: field({ scope: 'instance', parse: parseStringSet }),
