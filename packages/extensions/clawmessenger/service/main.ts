@@ -549,9 +549,13 @@ const pairBind = async (payload: Row): Promise<Json> => {
     });
     const body = row(await res.json().catch(() => ({})));
     if (res.ok && Number(body.code) === 200) return { ok: true, data: body.data ?? null };
+    const data = row(body.data);
+    // A 409 means either an owner conflict (data.conflicts present) or the
+    // pairing session was still pending; only the former is a rebind prompt.
+    const isConflict = res.status === 409 && Array.isArray(data.conflicts);
     return {
       ok: false,
-      code: res.status === 409 ? 'conflict' : 'pair-bind-failed',
+      code: isConflict ? 'conflict' : 'pair-bind-failed',
       status: res.status,
       message: str(body.message),
       detail: body.data ?? null,
@@ -667,16 +671,68 @@ const spawnPairCommand = async (): Promise<
   return { ok: true, code, exited, kill };
 };
 
+const CREDENTIALS_FILE = path.join(HOME, '.agentsbb', 'credentials.json');
+
+const readCredentialsSnapshot = async (): Promise<string | null> => {
+  try {
+    return await fs.readFile(CREDENTIALS_FILE, 'utf8');
+  } catch {
+    return null;
+  }
+};
+
+const restoreCredentialsSnapshot = async (snapshot: string | null): Promise<void> => {
+  try {
+    if (snapshot === null) await fs.rm(CREDENTIALS_FILE, { force: true });
+    else await fs.writeFile(CREDENTIALS_FILE, snapshot, 'utf8');
+  } catch {
+    // Best effort: never let rollback mask the original failure.
+  }
+};
+
+// The CLI prints the pairing code BEFORE it registers and claims the device
+// session, and the bind endpoint rejects a session that is still pending. Wait
+// until the server reports the session as claimed before calling bind.
+const waitForPairClaimed = async (code: string, timeoutMs = 20000): Promise<{ claimed: boolean; error?: Json }> => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const info = row(await pairInfo(code));
+    if (info.ok === true) {
+      const status = str(row(info.data).status);
+      if (status === 'claimed') return { claimed: true };
+      if (status === 'expired' || status === 'cancelled') return { claimed: false };
+    } else {
+      const codeName = str(info.code);
+      if (codeName === 'no-assert-secret' || codeName === 'no-platform-user') {
+        return { claimed: false, error: info };
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  return { claimed: false };
+};
+
 const runPairPlatforms = async (agents: string[], force: boolean): Promise<Json> => {
   const probe = await probeInstalledCli();
   if (!probe.installed) return { ok: false, code: 'cli-not-installed' };
+  const previousCredentials = await readCredentialsSnapshot();
   pairPlatformsJob.phase = 'starting';
   const pair = await spawnPairCommand();
-  if (!pair.ok) return { ok: false, code: 'pair-start-failed', detail: pair.detail };
+  if (!pair.ok) {
+    await restoreCredentialsSnapshot(previousCredentials);
+    return { ok: false, code: 'pair-start-failed', detail: pair.detail };
+  }
+  const claimed = await waitForPairClaimed(pair.code);
+  if (!claimed.claimed) {
+    pair.kill();
+    await restoreCredentialsSnapshot(previousCredentials);
+    return claimed.error ?? { ok: false, code: 'pair-not-claimed', detail: '设备尚未完成注册，请稍后重试' };
+  }
   pairPlatformsJob.phase = 'binding';
   const bound = await pairBind({ code: pair.code, agents, force });
   if (row(bound).ok !== true) {
     pair.kill();
+    await restoreCredentialsSnapshot(previousCredentials);
     return bound;
   }
   // Let the CLI observe the binding and exit (its device poll runs every ~2s).
