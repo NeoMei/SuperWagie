@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
+import { createOpenCodeMcpIdentityPlugin } from './opencode-mcp-identity.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const electronRoot = path.resolve(__dirname, '..');
@@ -23,9 +24,11 @@ const packageDir = (name, fromDir) => {
 
 const readManifest = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
 
+const electronManifest = readManifest(electronRoot);
 const serverDir = packageDir('@opencode/server', electronRoot);
 const coreDir = packageDir('@opencode/core', serverDir);
-const pinnedVersion = readManifest(electronRoot).devDependencies['@opencode/server'];
+const pinnedVersion = electronManifest.devDependencies['@opencode/server'];
+const appVersion = electronManifest.version;
 const serverVersion = readManifest(serverDir).version;
 if (serverVersion !== pinnedVersion) {
   throw new Error(`Installed @opencode/server ${serverVersion} does not match the pinned ${pinnedVersion}; run bun install.`);
@@ -191,6 +194,7 @@ const main = async () => {
   const claudeAgentSdkDir = await fetchPackage(claudeAgentSdk);
   const claudeAgentSdkEntry = path.join(claudeAgentSdkDir, readManifest(claudeAgentSdkDir).exports['.'].default);
 
+  const mcpIdentity = createOpenCodeMcpIdentityPlugin({ clientVersion: appVersion });
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -205,12 +209,13 @@ const main = async () => {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
     },
-    plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), nativeLoaderPlugin],
+    plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), nativeLoaderPlugin, mcpIdentity.plugin],
   });
   if (!result.success) {
     for (const message of result.logs) console.error(message);
     throw new Error('Bundling the OpenCode server failed');
   }
+  mcpIdentity.assertAllApplied();
 
   const manifest = {};
   for (const [key, target] of Object.entries(nativeTargets(platform, arch))) {
