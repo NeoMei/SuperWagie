@@ -14,6 +14,7 @@ export interface RuntimeFetchOptions extends RequestInit {
    * space; see `withSpaceDirectory`.
    */
   directory?: string | null;
+  isCurrentVisit?: () => boolean;
 }
 
 const shouldResolveApiPath = (input: string): boolean => {
@@ -348,14 +349,24 @@ const coalesceReadKey = (method: string, url: string, hasSignal: boolean, header
 
 export const runtimeFetch = async (rawInput: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
   const isCurrentRuntime = captureRuntimeInstance();
-  const { query, directory, ...ownInit } = init;
+  const { query, directory, isCurrentVisit, ...ownInit } = init;
   // Before either transport: the relay and the network see the same headers.
   const input = rawInput;
   const requestInit = withSpaceDirectory(input, ownInit, directory);
 
+  const relay = isCurrentVisit ? getActiveRelayTunnel() : null;
+  const resolver = isCurrentVisit ? getRuntimeUrlResolver() : null;
   const currentFetch = globalThis.fetch;
   const nativeFetch = runtimeFetchBridge?.fetch === currentFetch ? runtimeFetchBridge.nativeFetch : currentFetch;
   const prepared = await prepareRuntimeFetch(input, requestInit, nativeFetch, query);
+
+  if (isCurrentVisit) {
+    if (!isCurrentVisit()) throw new DOMException('The server changed before the request was sent.', 'AbortError');
+    if (relay !== getActiveRelayTunnel() || resolver !== getRuntimeUrlResolver()) {
+      return runtimeFetch(rawInput, init);
+    }
+  }
+
   const { url, method, scopeHeaders } = prepared;
   let doFetch = prepared.doFetch;
 
@@ -363,7 +374,7 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
   // through here; only the status is read, never the body.
   const rawFetch = doFetch;
   doFetch = () => rawFetch().then((response) => {
-    observeRuntimeAuthResponse(url, response.status);
+    if (isCurrentVisit?.() !== false) observeRuntimeAuthResponse(url, response.status);
     return response;
   });
 

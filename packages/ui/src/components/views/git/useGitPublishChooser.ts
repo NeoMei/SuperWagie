@@ -66,18 +66,22 @@ export function useGitPublishChooser({ directory, branch, chooseContributor }: {
       setContext(null);
       resolve?.(null);
     };
-    const unsubscribe = subscribeRuntimeEndpointWillChange(cancel);
+    const unsubscribe = subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+      if (runtimeKey === previousRuntimeKey) return;
+      cancel();
+    });
     return () => { unsubscribe(); cancel(); };
   }, [directory, branch]);
 
-  const prepare = async (action: 'push' | 'sync', options: { beforeCommit?: boolean; forceChoose?: boolean; onOperation?: Parameters<typeof runPreparedGitPublish>[0]['onOperation'] } = {}) => {
+  const prepare = async (action: 'push' | 'sync', options: { beforeCommit?: boolean; forceChoose?: boolean; onOperation?: Parameters<typeof runPreparedGitPublish>[0]['onOperation']; isCurrentVisit?: () => boolean } = {}) => {
     if (!directory) throw new BoundGitNetworkOperationError('binding-required');
     const capturedRuntime = getRuntimeKey();
     const capturedGeneration = generation.current;
     const assertCurrent = () => {
-      if (getRuntimeKey() !== capturedRuntime) throw new BoundGitNetworkOperationError('stale-runtime');
+      if (getRuntimeKey() !== capturedRuntime || options.isCurrentVisit?.() === false) throw new BoundGitNetworkOperationError('stale-runtime');
       if (generation.current !== capturedGeneration) throw new BoundGitNetworkOperationError('publish-selection-stale');
     };
+    assertCurrent();
     const provenance = runtime.isVSCode ? { kind: 'ordinary' as const } : await git.listContributorDestinations(directory);
     assertCurrent();
     if (provenance.kind === 'contributor') {
@@ -107,8 +111,9 @@ export function useGitPublishChooser({ directory, branch, chooseContributor }: {
         } else {
           await runContributorAwarePush({
             directory, branch: current.current, remoteName: '', git, sourceControl,
-            choose: chooseContributor, onOperation: options.onOperation,
+            choose: chooseContributor, onOperation: options.onOperation, isCurrentVisit: options.isCurrentVisit,
           });
+          assertCurrent();
           return null;
         }
       };
@@ -124,8 +129,8 @@ export function useGitPublishChooser({ directory, branch, chooseContributor }: {
     } else {
       selection = await prepareGitPublish({
         action, directory, git, sourceControl,
+        assertCurrent,
         choose: (next) => {
-          assertCurrent();
           // One clear answer needs no dialog: the branch's own remote, or the
           // only remote there is. The dialog is for the genuinely open case.
           const obvious = options.forceChoose ? null : obviousPublishTargets(next);
@@ -143,7 +148,7 @@ export function useGitPublishChooser({ directory, branch, chooseContributor }: {
     return async () => {
       assertCurrent();
       confirmed.current = null;
-      const operation = await runPreparedGitPublish({ selection, git, sourceControl, allowNewCommit: options.beforeCommit, assertCurrent, onOperation: options.onOperation });
+      const operation = await runPreparedGitPublish({ selection, git, sourceControl, allowNewCommit: options.beforeCommit, assertCurrent, onOperation: options.onOperation, isCurrentVisit: options.isCurrentVisit });
       assertCurrent();
       // A failed post-push read cannot undo a completed publication or retain reusable authority.
       const current = await readGitPublishContext({ action, directory, git, sourceControl }).catch(() => null);

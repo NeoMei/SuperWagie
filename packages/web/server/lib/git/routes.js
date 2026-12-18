@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isPlainObject, isString } from '../shared/guards.js';
+import { registerGitIndexWriteRoutes } from './index-write-routes.js';
 import { OpenCode } from '@opencode/client';
 import { createGitRedactor, redactGitText } from './redaction.js';
 import { runAsUserAction } from '../environment/refresh-scope.js';
@@ -761,6 +762,8 @@ export function registerGitRoutes(app, {
     }
   });
 
+  const waitForIndexWrites = registerGitIndexWriteRoutes(app, getGitLibraries);
+
   app.get('/api/git/status', async (req, res) => {
     const { getStatus, isGitRepository, observeWorktreeTopology } = await getGitLibraries();
 
@@ -768,6 +771,11 @@ export function registerGitRoutes(app, {
       const directory = resolveDirectoryQuery(req.query.directory);
       if (!directory) {
         return res.status(400).json({ error: 'directory parameter is required' });
+      }
+
+      if (req.query.afterIndexWrites === '1') {
+        await waitForIndexWrites(directory);
+        if (res.destroyed) return;
       }
 
       const isRepo = await isGitRepository(directory);
@@ -1054,27 +1062,6 @@ export function registerGitRoutes(app, {
     }
   });
 
-  app.post('/api/git/revert', async (req, res) => {
-    const { revertFile } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
-
-      const { path, scope } = req.body || {};
-      if (!path || typeof path !== 'string') {
-        return res.status(400).json({ error: 'path parameter is required' });
-      }
-
-      await revertFile(directory, path, { scope });
-      res.json({ success: true });
-    } catch (error) {
-      console.error('Failed to revert git file:', error);
-      res.status(500).json({ error: error.message || 'Failed to revert git file' });
-    }
-  });
-
   app.post('/api/git/stage', async (req, res) => {
     const { stageFiles } = await getGitLibraries();
     try {
@@ -1159,11 +1146,11 @@ export function registerGitRoutes(app, {
   });
 
   app.get('/api/git/stashes', async (req, res) => {
-    const { listStashes } = await getGitLibraries();
+    const { listStashesWithActions } = await getGitLibraries();
     try {
       const directory = req.query.directory;
-      if (!directory) return res.status(400).json({ error: 'directory parameter is required' });
-      res.json({ stashes: await listStashes(directory) });
+      if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
+      res.json(await listStashesWithActions(directory));
     } catch (error) {
       console.error('Failed to list stashes:', error);
       res.status(500).json({ error: error.message || 'Failed to list stashes' });
@@ -1174,7 +1161,7 @@ export function registerGitRoutes(app, {
     const { countStashFiles } = await getGitLibraries();
     try {
       const directory = req.query.directory;
-      if (!directory) return res.status(400).json({ error: 'directory parameter is required' });
+      if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
       res.json({ counts: await countStashFiles(directory, req.body?.refs) });
     } catch (error) {
       console.error('Failed to count stash files:', error);
@@ -1186,7 +1173,7 @@ export function registerGitRoutes(app, {
     const { stashPush } = await getGitLibraries();
     try {
       const directory = req.query.directory;
-      if (!directory) return res.status(400).json({ error: 'directory parameter is required' });
+      if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
       res.json(await stashPush(directory, req.body));
     } catch (error) {
       console.error('Failed to stash changes:', error);
@@ -1198,11 +1185,11 @@ export function registerGitRoutes(app, {
     const { stashApply } = await getGitLibraries();
     try {
       const directory = req.query.directory;
-      if (!directory) return res.status(400).json({ error: 'directory parameter is required' });
+      if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
       res.json(await stashApply(directory, req.body));
     } catch (error) {
       console.error('Failed to apply stash:', error);
-      res.status(500).json({ error: error.message || 'Failed to apply stash' });
+      res.status(error?.statusCode === 400 ? 400 : 500).json({ error: error.message || 'Failed to apply stash' });
     }
   });
 
@@ -1210,11 +1197,11 @@ export function registerGitRoutes(app, {
     const { stashPop } = await getGitLibraries();
     try {
       const directory = req.query.directory;
-      if (!directory) return res.status(400).json({ error: 'directory parameter is required' });
+      if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
       res.json(await stashPop(directory, req.body));
     } catch (error) {
       console.error('Failed to pop stash:', error);
-      res.status(500).json({ error: error.message || 'Failed to pop stash' });
+      res.status(error?.statusCode === 400 ? 400 : 500).json({ error: error.message || 'Failed to pop stash', applied: error?.applied === true });
     }
   });
 
@@ -1222,11 +1209,11 @@ export function registerGitRoutes(app, {
     const { stashDrop } = await getGitLibraries();
     try {
       const directory = req.query.directory;
-      if (!directory) return res.status(400).json({ error: 'directory parameter is required' });
+      if (!directory || !isString(directory)) return res.status(400).json({ error: 'directory parameter is required' });
       res.json(await stashDrop(directory, req.body));
     } catch (error) {
       console.error('Failed to drop stash:', error);
-      res.status(500).json({ error: error.message || 'Failed to drop stash' });
+      res.status(error?.statusCode === 400 ? 400 : 500).json({ error: error.message || 'Failed to drop stash' });
     }
   });
 
@@ -1402,31 +1389,6 @@ export function registerGitRoutes(app, {
       res.status(500).json({ error: error.message || 'Failed to get conflict details' });
     }
   });
-
-  app.post('/api/git/commit', userAction(async (req, res) => {
-    const { commit } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
-
-      const { message, addAll, files, stageFiles } = req.body;
-      if (!message) {
-        return res.status(400).json({ error: 'message is required' });
-      }
-
-      const result = await commit(directory, message, {
-        addAll,
-        files,
-        stageFiles,
-      });
-      res.json(result);
-    } catch (error) {
-      console.error('Failed to commit:', error);
-      res.status(500).json({ error: error.message || 'Failed to create commit' });
-    }
-  }));
 
   app.get('/api/git/branches', async (req, res) => {
     const { getBranches } = await getGitLibraries();
