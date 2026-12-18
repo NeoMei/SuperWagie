@@ -1,4 +1,5 @@
 import React from 'react';
+import { UsageContext } from '@/components/auth/platformServicesContext';
 
 import { NumberInput } from '@/components/ui/number-input';
 import { Textarea } from '@/components/ui/textarea';
@@ -388,6 +389,7 @@ export const GeneralConnectionAndPrivacySettings: React.FC = () => {
   const { t } = useI18n();
   const messageStreamTransport = useConfigStore((state) => state.settingsMessageStreamTransport);
   const setMessageStreamTransport = useConfigStore((state) => state.setSettingsMessageStreamTransport);
+  const usage = React.useContext(UsageContext);
   const reportUsage = useUIStore((state) => state.reportUsage);
   const setReportUsage = useUIStore((state) => state.setReportUsage);
   const selectedTransport = MESSAGE_STREAM_TRANSPORT_OPTIONS.find((option) => option.id === messageStreamTransport);
@@ -432,6 +434,15 @@ export const GeneralConnectionAndPrivacySettings: React.FC = () => {
           ariaLabel={t('settings.openchamber.visual.field.sendAnonymousUsageReportsAria')}
           settingsItem="appearance.usage-reports"
         />
+        {usage && (
+          <SettingsCheckboxRow
+            checked={usage.enabled}
+            onChange={usage.change}
+            label={t('settings.general.usageMonitor')}
+            description={t('settings.general.usageMonitorDescription')}
+            settingsItem="general.usage-monitor"
+          />
+        )}
       </SettingsSection>
     </>
   );

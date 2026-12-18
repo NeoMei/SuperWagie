@@ -559,6 +559,7 @@ test('renews a rejected desktop device credential before giving up', async () =>
     fetchFixture.mockImplementation(async (input, init) => {
       const path = String(input instanceof Request ? input.url : input);
       requests.push({ path, method: init?.method ?? 'GET' });
+      if (deviceFixture) return deviceFixture(path, init);
       if (path.endsWith('/api/platform-account/session')) return readResponse ? readResponse() : Response.json(response);
       if (path.endsWith('/api/platform-account/password')) {
         passwordWrites.push(String(init?.body));
@@ -732,3 +733,108 @@ for (const outcome of ['success', 'failure'] as const) {
     expect(requests.filter(({ path }) => path.endsWith('/logout')).map(({ path }) => new URL(path).origin)).toEqual(['http://recovery-a.test']);
   });
 }
+
+test('device monitoring starts on explicit consent and stops on withdrawal', async () => {
+  const { captureFeatureCounter } = await import('@/lib/featureUsage');
+  switchRuntimeEndpoint({ apiBaseUrl: 'http://usage.test', runtimeKey: 'test-usage' });
+  const { UsageContext } = await import('./platformServicesContext');
+  function Control() {
+    const usage = React.useContext(UsageContext);
+    return usage && <button onClick={() => usage.change(!usage.enabled)}>{usage.enabled ? 'Disable' : 'Allow'}</button>;
+  }
+  const sent: string[] = [];
+  deviceFixture = async (path, init) => {
+    if (path.endsWith('/monitor')) {
+      sent.push(String(init?.body));
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({ ...signedIn, deviceAccount: true });
+  };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, '__APP_VERSION__');
+  Object.defineProperty(globalThis, '__APP_VERSION__', { configurable: true, value: '2.7.194' });
+  try {
+    await act(async () => root.render(<I18nProvider><PlatformAccountGate><Control /></PlatformAccountGate></I18nProvider>));
+    expect(sent).toHaveLength(0);
+    expect(host.textContent).toContain('Allow');
+    expect(captureFeatureCounter()).toBeUndefined();
+    await clickButton('Allow');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('workspace_opened');
+    expect(sent[0]).not.toContain(signedIn.user.id);
+    window.dispatchEvent(new Event('error'));
+    window.dispatchEvent(new Event('error'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain('app_error');
+    const count = captureFeatureCounter();
+    count?.('session_created');
+    count?.('message_sent');
+    expect(sent).toHaveLength(2);
+    window.dispatchEvent(new Event('pagehide'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(sent).toHaveLength(3);
+    const batch = JSON.parse(sent[2]);
+    expect(batch.installationId).toBe(JSON.parse(sent[0]).installationId);
+    expect(batch.events.map((item: { name: string }) => item.name)).toEqual(['session_created', 'message_sent']);
+    count?.('model_switched');
+    await clickButton('Disable');
+    expect(captureFeatureCounter()).toBeUndefined();
+    count?.('message_sent');
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('unhandledrejection'));
+    expect(sent).toHaveLength(3);
+    expect(host.textContent).toContain('Allow');
+  } finally {
+    if (previous) Object.defineProperty(globalThis, '__APP_VERSION__', previous);
+    else Reflect.deleteProperty(globalThis, '__APP_VERSION__');
+  }
+});
+
+test('desktop usage waits for native visibility and excludes time hidden in the tray', async () => {
+  const desktop = await import('@/lib/desktop');
+  const { UsageMonitor } = await import('./UsageMonitor');
+  const { UsageContext } = await import('./platformServicesContext');
+  function Control() {
+    const usage = React.useContext(UsageContext);
+    return <button onClick={() => usage?.change(!usage.enabled)}>{usage?.enabled ? 'Stop' : 'Start'}</button>;
+  }
+  const shell = spyOn(desktop, 'isDesktopShell').mockReturnValue(true);
+  let resolve!: (visible: boolean) => void;
+  const state = spyOn(desktop, 'getDesktopWindowVisibility').mockReturnValue(new Promise(r => { resolve = r; }));
+  const clock = spyOn(performance, 'now').mockReturnValue(1000);
+  const previous = Object.getOwnPropertyDescriptor(globalThis, '__APP_VERSION__');
+  Object.defineProperty(globalThis, '__APP_VERSION__', { configurable: true, value: '2.7.194' });
+  const sent: string[] = [];
+  deviceFixture = async (path, init) => {
+    if (path.endsWith('/monitor')) sent.push(String(init?.body));
+    return new Response(null, { status: 204 });
+  };
+  const show = (detail: boolean) => window.dispatchEvent(new CustomEvent('openchamber:window-visibility', { detail }));
+  try {
+    await act(async () => root.render(<UsageMonitor user="tray-test"><Control /></UsageMonitor>));
+    await clickButton('Start');
+    await new Promise(r => setTimeout(r, 10));
+    expect(sent).toHaveLength(0);
+    show(true);
+    clock.mockReturnValue(4000);
+    show(false);
+    resolve(true);
+    await new Promise(r => setTimeout(r, 10));
+    clock.mockReturnValue(80000);
+    show(true);
+    clock.mockReturnValue(82000);
+    window.dispatchEvent(new Event('pagehide'));
+    await new Promise(r => setTimeout(r, 10));
+    expect(sent).toHaveLength(2);
+    expect(JSON.parse(sent[0]).event).toBe('workspace_opened');
+    expect(JSON.parse(sent[1]).events.map((e: { seconds: number }) => e.seconds)).toEqual([3, 2]);
+    await clickButton('Stop');
+  } finally {
+    state.mockRestore();
+    shell.mockRestore();
+    clock.mockRestore();
+    if (previous) Object.defineProperty(globalThis, '__APP_VERSION__', previous);
+    else Reflect.deleteProperty(globalThis, '__APP_VERSION__');
+  }
+});

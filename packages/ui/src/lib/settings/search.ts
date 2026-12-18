@@ -278,6 +278,14 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['telemetry', 'analytics'],
   },
   {
+    id: 'general.usage-monitor',
+    page: 'general',
+    titleKey: 'settings.general.usageMonitor',
+    descriptionKey: 'settings.general.usageMonitorDescription',
+    keywords: ['unihub', 'monitoring', 'privacy', '监测'],
+    isAvailable: (ctx) => !ctx.isVSCode && !ctx.enterpriseMode,
+  },
+  {
     id: 'general.app-links',
     page: 'general',
     titleKey: 'settings.openchamber.appLinks.title',

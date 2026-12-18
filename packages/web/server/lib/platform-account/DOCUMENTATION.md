@@ -604,3 +604,7 @@ Set `OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL` to the HTTPS origin of the
 isolated proxy in the SuperWagie app process. This is trusted server
 configuration because the origin receives the current UniHub user access
 token. Old installs and instances without that origin retain legacy billing.
+
+### Device monitoring
+
+The optional monitor accepts a random installation UUID, platform, version and either a lifecycle event or a batch of up to 20 timestamped feature names from an authenticated workspace. Feature batches carry session creation, message delivery, model changes and completed foreground intervals of 1 to 86400 seconds. Hosted app activity uses the webapp platform. The first visible workspace includes app_started in its existing request. They use the public ingestion endpoint and leave fault state unchanged. It permits only the registered production application. Enterprise mode blocks both reporting channels. The device token goes only to the grant endpoint. A short-lived, session-bound reporting grant signs status requests. The public write key cannot read data or submit verified status. Failures have no effect on product access, wallet or model calls.

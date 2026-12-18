@@ -33,6 +33,12 @@ export function registerDeviceAccountRoutes(app, {
     }
   };
   const body = express.json({ limit: '8kb' });
+  app.post(prefix + '/monitor', body, route(async (identity, req, res) => {
+    const abort = new AbortController();
+    res.once('close', () => abort.abort());
+    const accepted = await runtime.monitor(identity, req.body, abort.signal);
+    res.status(accepted ? 204 : 503).end();
+  }));
   app.get(prefix + '/session', route(async (identity, _req, res) => {
     const session = await runtime.identitySession(identity);
     if (session?.status === 'signed-in' && onSessionRead) {

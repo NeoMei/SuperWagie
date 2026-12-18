@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getThemeById } from '@/lib/theme/themes';
 import { AUTO_MODEL_ID, AUTO_PROVIDER_ID, isAutoModel } from '@/lib/routing/autoModel';
+import { startFeatureCounts } from '@/lib/featureUsage';
 import { useRoutingStore } from '@/stores/useRoutingStore';
 
 /**
@@ -489,6 +490,33 @@ describe('ModelControls effort restore', () => {
         agent.request = request;
         request.body = body;
         agent.permissions = permissions;
+      }
+    });
+  }
+
+  for (const initial of [MODEL_ID, 'other-model']) {
+    test(`counts a manual model pick only when the model changes from ${initial}`, async () => {
+      const recorded: string[] = [];
+      const features = startFeatureCounts(async (events) => {
+        recorded.push(...events.map(event => event.name));
+        return true;
+      });
+      const { dom, cleanup } = await renderModelControls({
+        sessionId: 'btw-pending:ses_restore',
+        selection: { model: { providerId: PROVIDER_ID, modelId: initial }, agent: 'plan', variant: null },
+      });
+      try {
+        features.flush();
+        expect(recorded).toEqual([]);
+        const button = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button:not(.model-controls__model-trigger)'))
+          .find(candidate => candidate.textContent?.trim() === MODEL_ID);
+        expect(button).toBeDefined();
+        await act(async () => button?.click());
+        features.flush();
+        expect(recorded).toEqual(initial === MODEL_ID ? [] : ['model_switched']);
+      } finally {
+        features.stop();
+        await cleanup();
       }
     });
   }

@@ -13,6 +13,7 @@ import { applyRecoverableQuestionEvents, noteQuestionFormSnapshot, resetRecovera
 import { SessionMessageLoader, setImperativeSessionMessageLoader, type SessionMessagePageSource } from "./session-message-loader"
 import { DraftSendError, AttachmentPathPreparationError, routeMessage, useSessionUIStore, type NewSessionDraftState, type PendingDraftSend } from "./session-ui-store"
 import { setSyncRefs } from "./sync-refs"
+import { startFeatureCounts } from "@/lib/featureUsage"
 
 // The first message of a new session, sent from the draft. The real stores,
 // loader and send path run; only OpenCode's answers are scripted, and the
@@ -84,6 +85,16 @@ let sendCalls: Array<{
   statusAtSend: SessionStatus | undefined
 }> = []
 let shellCalls: string[] = []
+let features: ReturnType<typeof startFeatureCounts> | undefined
+const recorded: string[] = []
+function trackFeatures() {
+  recorded.length = 0
+  features = startFeatureCounts(async (events) => {
+    recorded.push(...events.map(event => event.name))
+    return true
+  })
+  return features
+}
 
 const sdk: SessionMessagePageSource = {
   getSessionMessages: async (): Promise<MessagePage> => {
@@ -185,6 +196,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  features?.stop()
+  features = undefined
   opencodeClient.getSession = originalClient.getSession
   opencodeClient.createSession = originalClient.createSession
   opencodeClient.sendMessage = originalClient.sendMessage
@@ -303,6 +316,7 @@ test("routes original and extracted Office attachments and uses the live scoped 
 
 describe("the first message of a draft", () => {
   test("reports the created session and only records prompt dispatch when the request leaves", async () => {
+    const usage = trackFeatures()
     const draft = openDraft(101)
     const progress: ComposerSendProgress[] = []
     let submittedMessageId: string | undefined
@@ -322,8 +336,12 @@ describe("the first message of a draft", () => {
     const sessionId = useSessionUIStore.getState().currentSessionId
     expect(progress[0]).toEqual({ type: "session", sessionId, directory: DIRECTORY })
     expect(progress.some((event) => event.type === "dispatch")).toBe(false)
+    usage.flush()
+    expect(recorded).toEqual([])
     creation.resolve()
     await sending
+    usage.flush()
+    expect(recorded).toEqual(["session_created", "message_sent"])
     expect(submittedMessageId).toMatch(/^msg_/)
     expect(progress.at(-1)).toEqual({ type: "dispatch", sessionId, directory: DIRECTORY, messageId: submittedMessageId })
   })
@@ -550,6 +568,7 @@ describe("the first message of a draft", () => {
   })
 
   test("a created session whose first prompt fails keeps the session and rolls the message back", async () => {
+    const usage = trackFeatures()
     opencodeClient.sendMessage = async () => {
       throw Object.assign(new Error("rejected"), { status: 400 })
     }
@@ -558,6 +577,8 @@ describe("the first message of a draft", () => {
     creation.resolve()
     const error = await sending.then(() => null, (reason: DraftSendError) => reason)
 
+    usage.flush()
+    expect(recorded).toEqual(["session_created"])
     expect(error).toBeInstanceOf(DraftSendError)
     expect(error).toMatchObject({ sessionId, sessionCreated: true })
     const state = useSessionUIStore.getState()

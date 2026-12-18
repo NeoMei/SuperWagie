@@ -25,6 +25,7 @@ import type { WorktreeMetadata } from "@/types/worktree"
 import { opencodeClient, type SkillMentions } from "@/lib/opencode/client"
 import { buildSkillMentionInstruction } from "@/lib/skillMentionInstruction"
 import { runtimeFetch } from "@/lib/runtime-fetch"
+import { captureFeatureCounter } from "@/lib/featureUsage"
 import { markDefiniteTransportFailure } from "@/lib/relay/transport-error"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { runAfterOpenCodeStartup } from "./opencode-startup-gate"
@@ -2186,6 +2187,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     options?: SendMessageOptions,
   ) => {
     const isCurrentRuntime = captureRuntimeInstance()
+    const count = options?.userInitiated ? captureFeatureCounter() : undefined
     const ownerStores = getSyncChildStores()
     const isCurrentOwner = () => isCurrentRuntime() && getSyncChildStores() === ownerStores
     const assertOwner = () => { if (!isCurrentOwner()) throw new Error("Message was not sent because the runtime changed.") }
@@ -2358,7 +2360,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         const files = attachments?.map(toOutgoingFile)
 
         try {
-          await routeMessage({
+          const route = await routeMessage({
             runtimeKey: capturedRuntimeKey,
             sessionId,
             directory: sessionDirectory,
@@ -2385,6 +2387,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
               files: p.attachments?.map(toOutgoingFile),
             })),
           })
+          if (isCurrentOwner() && route === "prompt") count?.("message_sent")
         } catch (error) {
           // The send can fail before the create response (a lost connection,
           // a command lookup): the creation still settles, and what the
@@ -2518,7 +2521,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
           files: p.attachments?.map(toOutgoingFile),
         })),
       })
-      if (isCurrentOwner() && route === "prompt") options?.onPromptAdmitted?.()
+      if (isCurrentOwner() && route === "prompt") {
+        count?.("message_sent")
+        options?.onPromptAdmitted?.()
+      }
       if (isCurrentRuntime() && route !== "shell") settleSelection?.()
       // Keep restore failures outside the send promise and its retry path.
       void resumeAfterSend?.().catch(console.warn)

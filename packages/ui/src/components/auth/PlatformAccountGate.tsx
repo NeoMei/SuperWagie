@@ -1,4 +1,5 @@
 import React from 'react';
+import { UsageMonitor } from './UsageMonitor';
 import { DeviceAccountContext, PlatformServicesContext } from './platformServicesContext';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
@@ -233,7 +234,9 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
     const managed = state.status !== 'disabled' && !state.deviceAccount;
     const workspace = (
       <DeviceAccountContext.Provider value={deviceAccount}>
-        <PlatformServicesContext.Provider value={managed}>{children}</PlatformServicesContext.Provider>
+        <PlatformServicesContext.Provider value={managed}>
+          <UsageMonitor user={state.status === 'signed-in' && deviceAccount ? state.user.id : null}>{children}</UsageMonitor>
+        </PlatformServicesContext.Provider>
       </DeviceAccountContext.Provider>
     );
     return <>
