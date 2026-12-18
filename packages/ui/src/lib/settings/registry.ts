@@ -35,7 +35,7 @@ import { useInputHistoryStore } from '@/stores/useInputHistoryStore';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useUIStore, type FileEditorKeymap, type LargeTextPasteBehavior } from '@/stores/useUIStore';
-import { isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import { isSessionGoalAuditTimeoutSeconds, isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
 import { z } from 'zod';
 import {
   fromSchema,
@@ -107,6 +107,7 @@ type SettingsUiBinding<T> = {
   write(value: T, snapshot: SettingsSiblingView): void;
   /** Send changes of the backing store to the server (store-subscribing auto-save). */
   autoSave: boolean;
+  initial?(): T;
 };
 
 type SettingsFieldSpec<T> = {
@@ -117,6 +118,7 @@ type SettingsFieldSpec<T> = {
   perSurface?: true;
   /** Surfaces that have this field; absent means all. */
   surfaces?: readonly SettingsSurface[];
+  defaultOnRead?: true;
   /** Workspace pointers: adopted only on a bootstrap-grade sync (see `SettingsSyncedDetail`). */
   adopt?: 'bootstrap-only';
   /** Computed by the writer from other fields; never edited directly. */
@@ -140,6 +142,7 @@ const uiStore = <K extends keyof UIStoreState>(
   read: () => useUIStore.getState()[key],
   write,
   autoSave: options.autoSave ?? true,
+  initial: () => useUIStore.getInitialState()[key],
 });
 
 const setUi = <K extends keyof UIStoreState>(key: K) => (value: UIStoreState[K]): void => {
@@ -608,6 +611,20 @@ export const SETTINGS_REGISTRY = {
     parse: fromSchema(z.number().refine(isSessionGoalMaxAutoTurns)),
     ui: uiStore('sessionGoalMaxAutoTurns', (v) => useUIStore.getState().setSessionGoalMaxAutoTurns(v)),
   }),
+  sessionGoalAuditTimeout: field({
+    scope: 'profile',
+    surfaces: ['web', 'desktop', 'mobile'],
+    defaultOnRead: true,
+    parse: parseOneOf(['default', 'custom']),
+    ui: uiStore('sessionGoalAuditTimeout', (v) => useUIStore.getState().setSessionGoalAuditTimeout(v)),
+  }),
+  sessionGoalAuditTimeoutSeconds: field({
+    scope: 'profile',
+    surfaces: ['web', 'desktop', 'mobile'],
+    defaultOnRead: true,
+    parse: fromSchema(z.number().refine(isSessionGoalAuditTimeoutSeconds)),
+    ui: uiStore('sessionGoalAuditTimeoutSeconds', (v) => useUIStore.getState().setSessionGoalAuditTimeoutSeconds(v)),
+  }),
   sessionGoalDefaultBudgetEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionGoalDefaultBudgetEnabled', (v) => useUIStore.getState().setSessionGoalDefaultBudgetEnabled(v)) }),
   sessionGoalDefaultBudget: field({ scope: 'profile', parse: parsePositiveInteger, ui: uiStore('sessionGoalDefaultBudget', (v) => useUIStore.getState().setSessionGoalDefaultBudget(v)) }),
   summarizeLastMessage: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('summarizeLastMessage', (v) => useUIStore.getState().setSummarizeLastMessage(v)) }),
@@ -792,11 +809,12 @@ const isSameValue = (left: SettingsValue, right: SettingsValue): boolean => {
  * snapshot omits is left alone ("missing is not default"); a field whose
  * store already holds the value is not written again.
  */
-export const applySettingsToStores = (snapshot: DesktopSettings): void => {
+export const applySettingsToStores = (snapshot: DesktopSettings, source?: 'read'): void => {
   for (const key of SETTINGS_KEYS) {
     const spec = specOf(key);
     if (!spec.ui) continue;
-    const value = snapshot[key];
+    const useInitial = source === 'read' && spec.defaultOnRead;
+    const value = snapshot[key] === undefined && useInitial ? spec.ui.initial?.() : snapshot[key];
     if (value === undefined) continue;
     if (isSameValue(spec.ui.read(), value)) continue;
     spec.ui.write(value, snapshot);

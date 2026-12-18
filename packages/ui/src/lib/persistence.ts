@@ -282,11 +282,6 @@ const getRuntimeSettingsAPI = () => getRegisteredRuntimeAPIs()?.settings ?? null
 
 const settingsEndpointForSurface = (): string => `/api/config/settings?${SETTINGS_SURFACE_QUERY}=${getSettingsSurface()}`;
 
-/** Copy a parsed snapshot into the live stores. Omitted keys stay as they are. */
-const applyDesktopUiPreferences = (settings: DesktopSettings): void => {
-  applySettingsToStores(settings);
-};
-
 /** Parse an untrusted settings document at the boundary; `null` when it is not an object at all. */
 const sanitizeWebSettings = (payload: unknown): DesktopSettings | null => parseSettingsDocument(payload);
 
@@ -371,10 +366,10 @@ let _applyingServerSettings = false;
 
 export const isApplyingServerSettings = (): boolean => _applyingServerSettings;
 
-const applyServerSettings = (settings: DesktopSettings): void => {
+const applyServerSettings = (settings: DesktopSettings, source?: 'read'): void => {
   _applyingServerSettings = true;
   try {
-    applyDesktopUiPreferences(settings);
+    applySettingsToStores(settings, source);
   } finally {
     _applyingServerSettings = false;
   }
@@ -692,9 +687,9 @@ export const syncDesktopSettings = async (options?: { bootstrap?: boolean; adopt
       console.warn('persistToLocalStorage failed:', error);
     }
     try {
-      applyServerSettings(settings);
+      applyServerSettings(settings, 'read');
     } catch (error) {
-      console.warn('applyDesktopUiPreferences failed:', error);
+      console.warn('applyServerSettings failed:', error);
     }
 
     dispatchSettingsSynced(settings, bootstrap, adoptTheme);

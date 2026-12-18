@@ -34,6 +34,7 @@ describe('applyOutboundProxyFromEnv', () => {
 
   it('sends fetch through the proxy and keeps loopback direct in a real Node process', () => {
     const moduleUrl = new URL('./outbound-proxy.js', import.meta.url).href;
+    const timeoutUrl = new URL('./shared/request-timeout.js', import.meta.url).href;
     const result = spawnSync('node', ['--input-type=module', '--eval', `
       import http from 'node:http';
       import assert from 'node:assert/strict';
@@ -44,13 +45,21 @@ describe('applyOutboundProxyFromEnv', () => {
       await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
       await new Promise((resolve) => local.listen(0, '127.0.0.1', resolve));
       const { applyOutboundProxyFromEnv } = await import(${JSON.stringify(moduleUrl)});
+      const { fetchWithRequestTimeout } = await import(${JSON.stringify(timeoutUrl)});
+      const auditFetch = (input, init) => fetchWithRequestTimeout(fetch, input, init, 360_000);
+      assert.equal(await (await auditFetch('http://127.0.0.1:' + local.address().port + '/', { signal: AbortSignal.timeout(10_000) })).text(), 'ok');
       assert.equal(applyOutboundProxyFromEnv({ env: { HTTPS_PROXY: 'http://127.0.0.1:' + proxy.address().port, HTTP_PROXY: 'http://127.0.0.1:' + proxy.address().port } }), true);
       await fetch('http://upstream.invalid/usage').catch(() => {});
+      await auditFetch('http://upstream.invalid/audit', { signal: AbortSignal.timeout(10_000) }).catch(() => {});
       assert.equal(await (await fetch('http://127.0.0.1:' + local.address().port + '/')).text(), 'ok');
+      assert.equal(await (await auditFetch('http://127.0.0.1:' + local.address().port + '/', { signal: AbortSignal.timeout(10_000) })).text(), 'ok');
       // Node may tunnel HTTP with CONNECT or send an absolute-form request.
-      assert.equal(seen.length, 2);
-      assert.ok(['proxy upstream.invalid:80', 'proxy http://upstream.invalid/usage'].includes(seen[0]));
-      assert.equal(seen[1], 'direct');
+      assert.equal(seen.length, 5);
+      assert.equal(seen[0], 'direct');
+      assert.ok(['proxy upstream.invalid:80', 'proxy http://upstream.invalid/usage'].includes(seen[1]));
+      assert.ok(['proxy upstream.invalid:80', 'proxy http://upstream.invalid/audit'].includes(seen[2]));
+      assert.equal(seen[3], 'direct');
+      assert.equal(seen[4], 'direct');
       process.exit(0);
     `], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
     expect(result.status, result.stderr).toBe(0);

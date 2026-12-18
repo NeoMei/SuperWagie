@@ -566,6 +566,14 @@ export const createSettingsHelpers = (dependencies) => {
     if (Number.isInteger(candidate.sessionGoalMaxAutoTurns) && candidate.sessionGoalMaxAutoTurns >= 1 && candidate.sessionGoalMaxAutoTurns <= 200) {
       result.sessionGoalMaxAutoTurns = candidate.sessionGoalMaxAutoTurns;
     }
+    if (candidate.sessionGoalAuditTimeout === 'default' || candidate.sessionGoalAuditTimeout === 'custom') {
+      result.sessionGoalAuditTimeout = candidate.sessionGoalAuditTimeout;
+    }
+    if (Number.isInteger(candidate.sessionGoalAuditTimeoutSeconds)
+      && candidate.sessionGoalAuditTimeoutSeconds >= 1
+      && candidate.sessionGoalAuditTimeoutSeconds <= 3600) {
+      result.sessionGoalAuditTimeoutSeconds = candidate.sessionGoalAuditTimeoutSeconds;
+    }
     if (typeof candidate.sessionGoalDefaultBudgetEnabled === 'boolean') {
       result.sessionGoalDefaultBudgetEnabled = candidate.sessionGoalDefaultBudgetEnabled;
     }

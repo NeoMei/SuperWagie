@@ -14,34 +14,18 @@
 // Event-driven like session-assist. The one scan is `recoverActiveGoals` after
 // (re)connecting to OpenCode, over the newest root sessions only.
 
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
 import { z } from 'zod';
 import { asNonEmptyString } from '../shared/guards.js';
 
 import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { GOAL_OBJECTIVE_CHAR_LIMIT, readObjective } from './objectives.js';
-import {
-  buildJevAuditRequest,
-  buildSmallModelAuditPrompt,
-  decideProgress,
-  readJevAnswers,
-  readSmallModelAnswers,
-} from './audit.js';
-import { readMergedSettingsSync } from '../opencode/settings-files.js';
+import { readAuditTimeoutMs, readGoalSettingsFile } from './audit-timeout.js';
+import { createGoalAudit } from './audit-runner.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 
-const OPENCHAMBER_SETTINGS_FILE = path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'settings.json',
-);
-
 const readGoalSettings = () => {
-  const settings = readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });
+  const settings = readGoalSettingsFile();
   return {
     enabled: settings.sessionGoalEnabled !== false,
     // Who checks progress: the small model unless the user picked Jev here.
@@ -386,9 +370,11 @@ export const createSessionGoalRuntime = ({
   kickoffQuietMs = KICKOFF_QUIET_MS,
   recheckMs = ACTIVITY_RECHECK_MS,
   getMaxAutoTurns = () => readGoalSettings().maxAutoTurns,
+  getAuditTimeoutMs = readAuditTimeoutMs,
   persistSessionGoal = null,
   readSessionMetadata = null,
 }) => {
+  const runAudit = createGoalAudit({ classifierEndpoint, getAuditTimeoutMs, getChecker, getSmallModelService, jev });
   const timers = new Map();
   const inflight = new Set();
   const sessionReadFailures = new Map();
@@ -396,6 +382,11 @@ export const createSessionGoalRuntime = ({
   const continuationAttempts = new Map();
   const abortPauses = new Map();
   let stopped = false;
+
+  const dropContinuationAttempt = (sessionId) => {
+    continuationAttempts.get(sessionId)?.audit?.abort();
+    continuationAttempts.delete(sessionId);
+  };
 
   const clearTimer = (sessionId) => {
     const existing = timers.get(sessionId);
@@ -500,83 +491,6 @@ export const createSessionGoalRuntime = ({
         console.warn('[session-goal] notification failed:', error?.message || error);
       }
     }
-  };
-
-  const checkWithJev = async ({ objective, answer, sessionId }) => {
-    const endpoint = await classifierEndpoint();
-    if (!endpoint || !jev) return null;
-    try {
-      const { answers } = await jev.ask(buildJevAuditRequest({ objective, answer }), endpoint);
-      const scores = readJevAnswers(answers);
-      if (!scores) {
-        console.warn('[session-goal] progress check: Jev left a question unanswered', { sessionId });
-        return null;
-      }
-      return { scores, evaluationProviderID: '', evaluationModelID: endpoint.model };
-    } catch (error) {
-      console.warn('[session-goal] progress check: Jev failed:', error?.message || error);
-      return null;
-    }
-  };
-
-  const checkWithSmallModel = async ({ objective, answer, directory, lastAssistantInfo }) => {
-    let service;
-    try {
-      service = await getSmallModelService();
-    } catch {
-      return null;
-    }
-    try {
-      const generated = await service.generateSmallModelText({
-        // Background feature: conversation content stays on the session's own
-        // provider unless the user explicitly picked a small model (settings
-        // override / opencode config); naming the provider is what keeps it.
-        prompt: buildSmallModelAuditPrompt({ objective, answer }),
-        directory,
-        sessionID: typeof lastAssistantInfo?.sessionID === 'string' ? lastAssistantInfo.sessionID : undefined,
-        preferredProviderID: typeof lastAssistantInfo?.providerID === 'string' ? lastAssistantInfo.providerID : undefined,
-        preferredModelID: typeof lastAssistantInfo?.modelID === 'string' ? lastAssistantInfo.modelID : undefined,
-      });
-      const scores = readSmallModelAnswers(generated?.text);
-      if (!scores) {
-        console.warn('[session-goal] progress check: small model reply is not the asked-for JSON', {
-          sessionId: lastAssistantInfo?.sessionID ?? null,
-          provider: generated?.providerID ?? null,
-          model: generated?.modelID ?? null,
-          outputChars: String(generated?.text ?? '').length,
-        });
-        return null;
-      }
-      return { scores, evaluationProviderID: generated.providerID, evaluationModelID: generated.modelID };
-    } catch (error) {
-      // No authenticated small model (404) or a transient failure.
-      if (Number(error?.statusCode) !== 404) {
-        console.warn('[session-goal] progress check: small model failed:', error?.message || error);
-      }
-      return null;
-    }
-  };
-
-  /**
-   * One progress check of the latest turn. The classification model answers
-   * when the user left it on and a provider can run it; the small model
-   * answers otherwise, and also when Jev fails this time. Null means no check
-   * could run.
-   */
-  const runAudit = async ({ goal, assistantText, directory, lastAssistantInfo }) => {
-    const input = { objective: goal.objective, answer: assistantText };
-    const sessionId = lastAssistantInfo?.sessionID ?? null;
-    const checked = (getChecker() === 'classifier' ? await checkWithJev({ ...input, sessionId }) : null)
-      ?? await checkWithSmallModel({ ...input, directory, lastAssistantInfo });
-    if (!checked) return null;
-    const verdict = decideProgress(checked.scores);
-    console.log('[session-goal:diagnostic] progress check', {
-      sessionId,
-      model: checked.evaluationModelID || null,
-      scores: checked.scores,
-      verdict,
-    });
-    return { verdict, evaluationProviderID: checked.evaluationProviderID, evaluationModelID: checked.evaluationModelID };
   };
 
   // v2 keeps the model and agent on the session itself, so a plain prompt
@@ -891,8 +805,20 @@ export const createSessionGoalRuntime = ({
     let audit = null;
     let auditFailStreak = goal.auditFailStreak;
     if (!(lastAssistantInfo.summary === true || abortedTail || lengthTail)) {
-      audit = await runAudit({ goal: { ...goal, objective: effectiveObjective }, assistantText, directory, lastAssistantInfo: executionInfo ?? lastAssistantInfo });
-      if (!canContinue()) return;
+      const controller = new AbortController();
+      continuationAttempt.audit = controller;
+      try {
+        audit = await runAudit({
+          objective: effectiveObjective,
+          assistantText,
+          directory,
+          lastAssistantInfo: executionInfo ?? lastAssistantInfo,
+          lifecycle: controller.signal,
+        });
+        if (!canContinue() || controller.signal.aborted) return;
+      } finally {
+        delete continuationAttempt.audit;
+      }
 
       // No check could run: tolerate one consecutive failure (transient
       // hiccup), then stop the goal instead of continuing blind. Blocked is
@@ -1058,9 +984,11 @@ export const createSessionGoalRuntime = ({
       forgetAbortPause(sessionId);
     }
     const pendingContinuation = continuationAttempts.get(sessionId);
+    const hasActiveAudit = Boolean(pendingContinuation?.audit);
     if (pendingContinuation && (!goal || goal.status !== 'active'
-      || goal.id !== pendingContinuation.goalId || goal.statusReason === 'resumed')) {
-      continuationAttempts.delete(sessionId);
+      || goal.id !== pendingContinuation.goalId || goal.statusReason === 'resumed'
+      || hasActiveAudit)) {
+      dropContinuationAttempt(sessionId);
     }
     if (!goal || goal.status !== 'active') {
       sessionReadFailures.delete(sessionId);
@@ -1070,7 +998,7 @@ export const createSessionGoalRuntime = ({
     // A mid-goal edit leaves a tick that is reading the session alone: that
     // tick holds the only pending work, and cancelling it would leave the
     // goal active without a timer.
-    if (goal.turnsUsed !== 0 && goal.statusReason !== 'resumed') return;
+    if (goal.turnsUsed !== 0 && goal.statusReason !== 'resumed' && !hasActiveAudit) return;
     sessionReadFailures.delete(sessionId);
     clearTimer(sessionId);
 
@@ -1137,7 +1065,7 @@ export const createSessionGoalRuntime = ({
     if (aborted) {
       const { sessionId } = aborted;
       const pending = continuationAttempts.get(sessionId);
-      continuationAttempts.delete(sessionId);
+      dropContinuationAttempt(sessionId);
       sessionReadFailures.delete(sessionId);
       clearTimer(sessionId);
       pauseAfterAbort(sessionId, directoryHint, pending?.goalId);
@@ -1146,6 +1074,7 @@ export const createSessionGoalRuntime = ({
 
     const status = extractSessionStatus(payload);
     if (status) {
+      dropContinuationAttempt(status.sessionId);
       sessionReadFailures.delete(status.sessionId);
       if (status.type === 'idle') {
         armTimer(status.sessionId, status.directory || directoryHint, idleQuietMs);
@@ -1178,6 +1107,7 @@ export const createSessionGoalRuntime = ({
 
   const stop = () => {
     stopped = true;
+    for (const attempt of continuationAttempts.values()) attempt.audit?.abort();
     continuationAttempts.clear();
     for (const sessionId of abortPauses.keys()) forgetAbortPause(sessionId);
     for (const { timer } of timers.values()) {

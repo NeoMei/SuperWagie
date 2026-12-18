@@ -1,5 +1,6 @@
 import { OpenCode } from '@opencode/client';
-import { asNonEmptyString } from '../shared/guards.js';
+import { asNonEmptyString, isString } from '../shared/guards.js';
+import { fetchWithRequestTimeout } from '../shared/request-timeout.js';
 
 // The running OpenCode instance is the only transport this module has. It is
 // wired once from `server/index.js`, and re-read on every call because the
@@ -34,7 +35,7 @@ const stripTrailingSlash = (value) => value.replace(/\/+$/, '');
  * Built per call on purpose: `OpenCode.make` only closes over a base URL and
  * headers, and both change when OpenCode restarts.
  */
-export function getSmallModelClient(directory) {
+export function getSmallModelClient(directory, request) {
   if (!connection) return null;
   let baseUrl;
   try {
@@ -46,18 +47,27 @@ export function getSmallModelClient(directory) {
   const headers = { ...connection.getOpenCodeAuthHeaders() };
   // Model and provider lists are read through a location; without a directory
   // OpenCode would start its own working directory, MCP servers included.
-  const requested = typeof directory === 'string' ? directory.trim() : '';
+  const requested = isString(directory) ? directory.trim() : '';
   if (requested) headers['x-opencode-directory'] = encodeURIComponent(requested);
   const { getDefaultDirectory } = connection;
-  if (requested || !getDefaultDirectory) return OpenCode.make({ baseUrl, headers });
+  const needsCustomFetch = Boolean((!requested && getDefaultDirectory) || request?.signal || request?.timeoutMs !== undefined);
+  if (!needsCustomFetch) return OpenCode.make({ baseUrl, headers });
   return OpenCode.make({
     baseUrl,
     headers,
     fetch: async (input, init) => {
-      const scope = await getDefaultDirectory();
+      const scope = requested || await getDefaultDirectory?.() || null;
       const scopedHeaders = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
       if (scope) scopedHeaders.set('x-opencode-directory', encodeURIComponent(scope));
-      return globalThis.fetch(input, { ...init, headers: scopedHeaders });
+      const signal = request?.signal && init?.signal
+        ? AbortSignal.any([request.signal, init.signal])
+        : request?.signal ?? init?.signal;
+      signal?.throwIfAborted();
+      const { body, ...rest } = init ?? {};
+      const fetchOptions = { ...rest, headers: scopedHeaders };
+      if (body !== undefined) fetchOptions.body = body;
+      if (signal) fetchOptions.signal = signal;
+      return fetchWithRequestTimeout(globalThis.fetch, input, fetchOptions, request?.timeoutMs);
     },
   });
 }
