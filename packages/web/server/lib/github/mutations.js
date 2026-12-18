@@ -8,6 +8,7 @@ import {
   requireGitHubPullRequest,
   requireGitHubRepoNetwork,
   requireProviderArray,
+  sameRepositoryName,
 } from './mappers.js';
 
 /**
@@ -687,7 +688,10 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     if (!changeRequestNetworkTarget(projects, context.target.project, sameProject)) {
       throw mutationError('GitHub mutation target is outside the bound repository network', 'SOURCE_CONTROL_MUTATION_TARGET_INVALID', 409);
     }
-    return projects;
+    return {
+      projects,
+      projectOf: (repo) => repoProject(network?.find((entry) => entry.renamedFrom !== undefined && sameRepositoryName(entry.renamedFrom, repo)) ?? repo),
+    };
   };
 
   const baseTarget = (context, project) => ({
@@ -699,17 +703,17 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
 
   /** The preflight before a new key's write: provider coordinates checked against GitHub now. */
   const resolveNew = async (octokit, context, operation, input) => {
-    const projects = await resolveNetworkProjects(octokit, context);
+    const { projects, projectOf } = await resolveNetworkProjects(octokit, context);
     const expectedProject = context.target.project;
     if (operation === 'create') {
       if (input.remote) {
         const selected = (await resolveRepo(context.directory, input.remote))?.repo;
-        if (!selected || !sameProject(repoProject(selected), expectedProject)) {
+        if (!selected || !sameProject(projectOf(selected), expectedProject)) {
           throw mutationError('remote does not match the mutation target', 'SOURCE_CONTROL_MUTATION_TARGET_INVALID', 409);
         }
       }
       const sourceRepo = (await resolveRepo(context.directory, input.headRemote))?.repo;
-      const sourceProject = sourceRepo ? repoProject(sourceRepo) : null;
+      const sourceProject = sourceRepo ? projectOf(sourceRepo) : null;
       if (!sourceProject || !projects.some((project) => sameProject(project, sourceProject))) {
         throw mutationError('GitHub mutation source is outside the bound repository network', 'SOURCE_CONTROL_MUTATION_TARGET_INVALID', 409);
       }
@@ -879,8 +883,9 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
       const octokit = octokitOf(session);
       if (replayOf) {
         if (operation !== 'create') return { providerTarget: {}, target: replayOf.target };
+        const { projectOf } = await resolveNetworkProjects(octokit, context);
         const sourceRepo = (await resolveRepo(context.directory, input.headRemote))?.repo;
-        return { providerTarget: { sourceProject: sourceRepo ? repoProject(sourceRepo) : null }, target: replayOf.target };
+        return { providerTarget: { sourceProject: sourceRepo ? projectOf(sourceRepo) : null }, target: replayOf.target };
       }
       return rejected(() => resolveNew(octokit, context, operation, input));
     },

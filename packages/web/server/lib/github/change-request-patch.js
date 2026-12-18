@@ -3,6 +3,7 @@ import { markGitHubAuthAccountInvalid } from './auth.js';
 import { getOctokitForAccountId, getOctokitForHost } from './octokit.js';
 import { resolveGitHubRepoFromDirectory } from './repo/index.js';
 import { resolveRepoNetwork } from './repo/fork-detection.js';
+import { sameRepositoryName } from './mappers.js';
 import { changeRequestNetworkTarget } from '../source-control/repository-network.js';
 
 /**
@@ -13,9 +14,6 @@ import { changeRequestNetworkTarget } from '../source-control/repository-network
  * number and an optional `sourceRepo`. The last argument holds dependency
  * overrides for tests and `onAccountUnavailable`.
  */
-
-const sameRepository = (left, right) => left.owner.toLowerCase() === right.owner.toLowerCase()
-  && left.repo.toLowerCase() === right.repo.toLowerCase();
 
 /**
  * The account and repository a pull request read goes to.
@@ -62,10 +60,10 @@ async function resolvePullRequestRepo({ session, directory, remote, number, sour
   }
 
   let target = repo;
-  if (sourceRepo && !sameRepository(sourceRepo, repo)) {
+  if (sourceRepo && !sameRepositoryName(sourceRepo, repo)) {
     const resolveNetwork = dependencies.resolveRepoNetwork ?? resolveRepoNetwork;
     const network = await resolveNetwork(account.octokit, directory, remote, { strictErrors: true });
-    const member = changeRequestNetworkTarget(network, sourceRepo, sameRepository);
+    const member = changeRequestNetworkTarget(network, sourceRepo, sameRepositoryName);
     if (!member) {
       throw Object.assign(new Error(`Pull request #${number} belongs to ${sourceRepo.owner}/${sourceRepo.repo}, which is outside this checkout's repository network`), {
         statusCode: 409,

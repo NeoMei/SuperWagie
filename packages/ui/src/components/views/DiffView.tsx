@@ -71,7 +71,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
 import { buildDiffTreeRows } from './diffFileTree';
-import { fileDiffFromPatch, isBinaryPatch, extractHunkPatch, haveMatchingPatchVersions, getPatchHunkAnchors } from '@/lib/diff/patchFileDiff';
+import { extractHunkPatch, haveMatchingPatchVersions, getPatchHunkAnchors } from '@/lib/diff/patchFileDiff';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { WALKTHROUGH_ACTION_CLASS } from '@/components/views/walkthrough/walkthroughAction';
 import type { WalkthroughTarget } from '@/lib/walkthrough/types';
@@ -87,6 +87,13 @@ import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
 import type { DiffFindMatch } from '@/lib/diff/diffFind';
 import { DiffFindBar } from './diffFind/DiffFindBar';
 import { resolveFindDiff, useDiffFind, type DiffFindLayout, type DiffFindNestedSources, type DiffFindSource } from './diffFind/useDiffFind';
+import {
+    createTextDiffDataFromPatch,
+    diffDataToFileDiff,
+    findDataToFileDiff,
+    type DiffContextMode,
+    type DiffData,
+} from './diffView/diffData';
 import { useDiffFindSurface } from './diffFind/useDiffFindSurface';
 import { createFindDiffBatchReader } from './diffFind/findDiffBatch';
 import { changeRequestHeadForDiff, diffCommentOriginForFile, diffCommentOriginFromSource, type DiffCommentOrigin } from '@/lib/diffCommentOrigin';
@@ -115,17 +122,6 @@ type FileEntry = GitStatus['files'][number] & {
     isNew: boolean;
 };
 
-type DiffContextMode = 'patch' | 'full';
-type DiffData = {
-    original: string;
-    modified: string;
-    isBinary?: boolean;
-    patch?: string;
-    fileDiff?: FileDiffMetadata;
-    contextMode?: DiffContextMode;
-    /** Set for a live working or staged diff of a submodule; its patch alone can be empty. */
-    submodule?: GitSubmoduleState | null;
-};
 /** An unavailable path is a stale or non-file status row, not a failed request. */
 type DiffLoadFailure =
     | { kind: 'error'; message: string }
@@ -191,36 +187,6 @@ const getFirstChangedModifiedLine = (original: string, modified: string): number
     }
 
     return 1;
-};
-
-const createTextDiffDataFromPatch = (filePath: string, patch: string, contextMode: DiffContextMode): DiffData => {
-    if (isBinaryPatch(patch)) {
-        return { original: '', modified: '', isBinary: true, patch, contextMode };
-    }
-
-    return {
-        original: '',
-        modified: '',
-        patch,
-        fileDiff: fileDiffFromPatch(filePath, patch),
-        contextMode,
-    };
-};
-
-/**
- * Searchable metadata for a file from either a patch-backed diff (its
- * `fileDiff` is already parsed) or a turn payload's full contents (parsed here).
- * Binary and submodule entries have no lines to search and resolve to null.
- */
-const diffDataToFileDiff = (
-    filePath: string,
-    data: { original: string; modified: string; isBinary?: boolean; submodule?: GitSubmoduleState | null; fileDiff?: FileDiffMetadata },
-): FileDiffMetadata | null => {
-    // A submodule entry renders as a summary, not as lines, whatever it parsed to.
-    if (data.isBinary || data.submodule) return null;
-    if (data.fileDiff) return data.fileDiff;
-    if (!data.original && !data.modified) return null;
-    return parseDiffFromFile({ name: filePath, contents: data.original }, { name: filePath, contents: data.modified });
 };
 
 // Identity of a diff payload for find revisions: a new read hands back a new
@@ -2624,7 +2590,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                 ? await loadFullComparisonDiff(filePath)
                 : await fetchComparisonDiffEntry(filePath);
             if (result.status !== 'ready') throw new Error(result.status === 'error' ? result.message : 'Diff not loaded');
-            return resolveFindDiff(diffDataToFileDiff(filePath, result.data), diffHideWhitespace);
+            return resolveFindDiff(findDataToFileDiff(filePath, result.data), diffHideWhitespace, fullContext);
         }
         if (!effectiveDirectory || isImageFile(filePath)) return null;
         // Search exactly the side the viewer renders. `getGitDiff` reads the
@@ -2651,7 +2617,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             return null;
         }
         const next = { ...createTextDiffDataFromPatch(filePath, response.diff, fullContext ? 'full' : 'patch'), submodule: response.submodule };
-        return resolveFindDiff(diffDataToFileDiff(filePath, next), diffHideWhitespace);
+        return resolveFindDiff(findDataToFileDiff(filePath, next), diffHideWhitespace, fullContext);
     }, [activeDiffScope, comparisonDiffData, diffHideWhitespace, effectiveDirectory, fetchComparisonDiffEntry, findFullContextFiles, getFileStaged, getLayoutForFile, git, lastTurnDiffData, loadFullComparisonDiff, readBatchedDiffForFind, readNestedRepositoryForFind]);
 
     // `diffFindSources` must stay identity-stable across renders, so `load`

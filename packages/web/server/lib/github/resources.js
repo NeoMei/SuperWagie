@@ -1,5 +1,6 @@
 import {
   invalidProviderPayload,
+  isNetworkRepository,
   isPlainObject,
   isProviderString,
   mapAnnotations,
@@ -35,6 +36,7 @@ import {
   searchGitHubReferences,
   searchGitHubReferencesAcross,
 } from './reference-search.js';
+import { selectRequestedRepository } from './repo/requested-repository.js';
 
 /**
  * GitHub's bound reads behind the shared route shell: change request status,
@@ -61,9 +63,6 @@ const sourceControlError = (message, code, status) => Object.assign(new Error(me
 const notInProject = () => responseError(400, { error: 'Repository is not part of this project' });
 
 const rateLimited = () => Object.assign(new Error('GitHub rate limited'), { status: 503 });
-
-const sameRepository = (left, right) => left.owner.toLowerCase() === right.owner.toLowerCase()
-  && left.repo.toLowerCase() === right.repo.toLowerCase();
 
 /** GitHub's own words for a refusal, without the documentation URL Octokit appends to the error message. */
 export const gitHubRefusalMessage = (error) => {
@@ -131,11 +130,7 @@ export function createGitHubResources({
     const { repo } = await resolveRepo(directory, remoteName);
     if (!repo) throw new Error(`Unable to resolve GitHub repo from git remote "${remoteName}"`);
     const network = requireGitHubRepoNetwork(await resolveNetwork(octokit, directory, remoteName, { strictErrors: true }), repo);
-    if (!requestedRepo) return repo;
-    if (repo.owner === requestedRepo.owner && repo.repo === requestedRepo.repo) return requestedRepo;
-    return Array.isArray(network) && network.some((item) => item?.owner === requestedRepo.owner && item?.repo === requestedRepo.repo)
-      ? requestedRepo
-      : null;
+    return selectRequestedRepository(repo, network, requestedRepo);
   };
 
   /**
@@ -149,7 +144,7 @@ export function createGitHubResources({
       await resolveNetwork(octokit, directory, remoteName, { strictErrors: true }),
       requirePrimary ? repo : undefined,
     );
-    return { repo, repos: network ?? [{ ...repo, source: 'origin' }] };
+    return { repos: network ?? [{ ...repo, source: 'origin' }] };
   };
 
   // A worktree checked out from a contributor's fork PR deliberately has no
@@ -353,10 +348,11 @@ export function createGitHubResources({
     listChangeRequests: async ({ session, directory, page, query, remote }) => {
       const { octokit } = accountOf(session);
       const identity = identityOf(session);
-      const { repo, repos } = await resolveRepoNetwork(octokit, directory, remote);
+      const { repos } = await resolveRepoNetwork(octokit, directory, remote);
+      const primary = repos.find((entry) => entry.source === 'origin');
       const projectOf = (repoRef) => mapProject(repoRef, identity);
       const toChangeRequest = (pr, repoRef) => mapChangeRequest(requireGitHubPullRequest(pr, 'GitHub returned an invalid pull request'), projectOf(repoRef), identity);
-      const isPrimary = (repoRef) => repoRef.owner === repo.owner && repoRef.repo === repo.repo;
+      const isPrimary = (repoRef) => repoRef === primary;
 
       if (query) {
         const q = `${repos.map((entry) => `repo:${entry.owner}/${entry.repo}`).join(' ')} ${query} type:pr state:open`;
@@ -783,7 +779,7 @@ export function createGitHubResources({
         if (!checkoutOctokit) return { connected: false };
         const network = requireGitHubRepoNetwork(await resolveNetwork(checkoutOctokit, directory, remote, { strictErrors: true }), checkoutRepo)
           ?? [{ ...checkoutRepo, source: 'origin' }];
-        if (!network.some((entry) => sameRepository(entry, { owner: project.owner, repo: project.name }))) throw notInProject();
+        if (!network.some((entry) => isNetworkRepository(entry, { owner: project.owner, repo: project.name }))) throw notInProject();
         repo = { owner: project.owner, repo: project.name };
       } else {
         repo = await resolveRepoForRequest(octokit, directory, { owner: project.owner, repo: project.name }, remote);
@@ -817,7 +813,7 @@ export function createGitHubResources({
       if (!checkoutOctokit) return { connected: false };
       const network = requireGitHubRepoNetwork(await resolveNetwork(checkoutOctokit, directory, remote, { strictErrors: true }), repo)
         ?? [{ ...repo, source: 'origin' }];
-      if (!(refsByHost.get(checkoutHost) ?? []).every((ref) => network.some((entry) => sameRepository(entry, ref)))) throw notInProject();
+      if (!(refsByHost.get(checkoutHost) ?? []).every((ref) => network.some((entry) => isNetworkRepository(entry, ref)))) throw notInProject();
       const statuses = [];
       for (const [refHost, hostRefs] of refsByHost) {
         if (rateLimit.isGitHubRateLimited(refHost)) continue;
