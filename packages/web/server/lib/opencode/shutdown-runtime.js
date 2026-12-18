@@ -31,7 +31,6 @@ export const createGracefulShutdownRuntime = (dependencies) => {
     getOpenCodePort,
     getOpenCodeProcess,
     setOpenCodeProcess,
-    killProcessOnPort,
     waitForPortRelease,
     getServer,
     getUiAuthController,
@@ -149,7 +148,7 @@ export const createGracefulShutdownRuntime = (dependencies) => {
     }
 
     if (!shouldSkipOpenCodeStop()) {
-      const portToKill = getOpenCodePort();
+      const portToRelease = getOpenCodePort();
       const openCodeProcess = getOpenCodeProcess();
 
       if (openCodeProcess) {
@@ -162,9 +161,8 @@ export const createGracefulShutdownRuntime = (dependencies) => {
         setOpenCodeProcess(null);
       }
 
-      await killProcessOnPort(portToKill);
-      if (!(await waitForPortRelease(portToKill, 5000))) {
-        console.warn(`Timed out waiting for OpenCode port ${portToKill} to be released during shutdown`);
+      if (!(await waitForPortRelease(portToRelease, 5000))) {
+        console.warn(`Timed out waiting for OpenCode port ${portToRelease} to be released during shutdown`);
       }
     } else {
       console.log('Skipping OpenCode shutdown (external server)');

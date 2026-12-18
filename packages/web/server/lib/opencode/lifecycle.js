@@ -1,7 +1,6 @@
 import { readOpenCodeInfo, readExternalOpenCodeVersion, isSupportedOpenCodeVersion, requireOpenCodeV2, UnsupportedOpenCodeVersionError } from './compatibility.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { createDefaultDirectory } from './default-directory.js';
-import { stopWindowsProcessesListeningOnPort } from './windows-port-processes.js';
 import net from 'node:net';
 import path from 'node:path';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv } from '../inherited-env.js';
@@ -172,29 +171,6 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
   // only place their values can be read back (see auth.js).
   let managedProcessEnv = null;
   let privateDesktopLaunch = null;
-
-  const killProcessOnPort = async (port) => {
-    if (!port) return;
-    if (process.platform === 'win32') {
-      await stopWindowsProcessesListeningOnPort(port);
-      return;
-    }
-    try {
-      const result = spawnSync('lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
-      const output = result.stdout || '';
-      const myPid = process.pid;
-      for (const pidStr of output.split(/\s+/)) {
-        const pid = parseInt(pidStr.trim(), 10);
-        if (pid && pid !== myPid) {
-          try {
-            spawnSync('kill', ['-9', String(pid)], { stdio: 'ignore', timeout: 2000 });
-          } catch {
-          }
-        }
-      }
-    } catch {
-    }
-  };
 
   const isManagedOpenCodeProcessAlive = () => {
     const child = state.openCodeProcess;
@@ -961,7 +937,7 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
       }
 
       captureRestartDiagnostics(reason);
-      const portToKill = state.openCodePort;
+      const portToRelease = state.openCodePort;
 
       if (state.openCodeProcess) {
         console.log('Stopping existing OpenCode process...');
@@ -978,9 +954,8 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
         syncToHmrState();
       }
 
-      await killProcessOnPort(portToKill);
-      if (!(await waitForPortRelease(portToKill, 5000))) {
-        console.warn(`Timed out waiting for OpenCode port ${portToKill} to be released`);
+      if (!(await waitForPortRelease(portToRelease, 5000))) {
+        console.warn(`Timed out waiting for OpenCode port ${portToRelease} to be released`);
       }
 
       if (state.isShuttingDown) throw new Error('OpenCode restart cancelled during shutdown.');
@@ -1018,11 +993,10 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
       }
 
       // The restart may have landed on a NEW port (the old one can remain
-      // occupied if killProcessOnPort/waitForPortRelease didn't free it in
-      // time, on any platform). Upstream event readers pinned to the old
-      // process would keep the UI silent forever, so rebind them to the
-      // current port. Best effort: a failure here must not fail the restart
-      // itself.
+      // occupied if waitForPortRelease didn't free it in time, on any
+      // platform). Upstream event readers pinned to the old process would keep
+      // the UI silent forever, so rebind them to the current port. Best effort:
+      // a failure here must not fail the restart itself.
       try {
         onOpenCodeRestarted?.();
       } catch (error) {
@@ -1501,7 +1475,6 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
       const compatible = await preflight;
       return compatible && preflight === managedPreflight && !state.isExternalOpenCode && !state.isShuttingDown;
     },
-    killProcessOnPort,
     startOpenCode,
     restartOpenCode,
     waitForOpenCodeReady,
