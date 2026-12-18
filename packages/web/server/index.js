@@ -3436,6 +3436,7 @@ async function main(options = {}) {
       return browserControlRouter.handleGuestDeactivated(event);
     },
     surfaceViewerHeaders: (guestId, viewerId) => guestSurfaceRuntime?.viewerHeaders(guestId, viewerId) ?? null,
+    openCodeSharesFilesystem: openCodeLifecycleRuntime.sharesLocalFilesystem,
     builtInExtensionsDir: options.builtInExtensionsDir,
     openchamberUserConfigRoot: OPENCHAMBER_USER_CONFIG_ROOT,
     managedChatsRoot: OPENCHAMBER_CHATS_DIR,

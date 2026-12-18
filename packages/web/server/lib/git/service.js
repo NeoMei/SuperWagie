@@ -421,20 +421,24 @@ const directoryEnvironmentForGit = async (directory) => {
   return Object.fromEntries(Object.entries(variables).filter(([name]) => !isKeptOutOfGitOverlay(name)));
 };
 
-export const buildGitEnv = async (directory) => {
+export const buildGitEnv = async (directory, withSshAgent = true) => {
   // Git runs the user's hooks, so they must not see what the AppImage launcher
   // added to LD_LIBRARY_PATH and friends (#4177).
   const inherited = stripAppImageLauncherEnv({ ...process.env });
   // Hooks and credential helpers run with the project's tools on PATH.
   const variables = await directoryEnvironmentForGit(directory);
   const env = variables ? overlayEnvironment(inherited, variables) : inherited;
-  for (const name of Object.keys(env)) if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) delete env[name];
+  for (const name of Object.keys(env)) {
+    if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) {
+      delete env[name];
+    }
+  }
   if (process.platform === 'win32') {
     // Node already passes an argument array. MSYS globbing corrupts Git refs
     // such as HEAD^{commit} and branch@{upstream} before Git sees them.
     env.MSYS = [env.MSYS, 'noglob'].filter(Boolean).join(' ');
   }
-  if (!env.SSH_AUTH_SOCK || !env.SSH_AUTH_SOCK.trim()) {
+  if (withSshAgent && (!env.SSH_AUTH_SOCK || !env.SSH_AUTH_SOCK.trim())) {
     const resolved = await resolveSshAuthSock();
     if (resolved) {
       env.SSH_AUTH_SOCK = resolved;
@@ -1161,17 +1165,53 @@ const isMissingDirectoryError = (error) => {
   return /directory that does not exist|does not exist|no such file or directory/i.test(text);
 };
 
-const runGitCommand = async (cwd, args, { env: envOverride, timeoutMs = 0 } = {}) => {
+const execGitFile = (file, args, { input, deadline, signal, ...options }) => (
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Git was stopped before it started'), { killed: true }));
+      return;
+    }
+    const timeout = deadline === undefined ? options.timeout : Math.ceil(deadline - Date.now());
+    if (deadline !== undefined && timeout <= 0) {
+      reject(Object.assign(new Error('Git ran out of time before it started'), { killed: true }));
+      return;
+    }
+    const onAbort = () => { child.kill('SIGKILL'); };
+    const child = execFile(file, args, { ...options, timeout, windowsHide: true }, (error, stdout, stderr) => {
+      signal?.removeEventListener('abort', onAbort);
+      if (error) {
+        reject(Object.assign(error, { stdout, stderr }));
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (input !== undefined && child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    }
+  })
+);
+
+export const runGitCommand = async (cwd, args, { env: envOverride, timeoutMs = 0, input, indexFile, local = false, signal } = {}) => {
+  const readsEnd = Date.now() + timeoutMs;
   try {
-    const { stdout, stderr } = await execFileAsync(getGitBinary(), args, {
+    const env = envOverride || await buildGitEnv(cwd, !local);
+    const options = {
       cwd,
-      env: envOverride || await buildGitEnv(cwd),
+      env: indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile },
       windowsHide: true,
       maxBuffer: 20 * 1024 * 1024,
-      // Only short probes pass a timeout; commands that legitimately run long
-      // (a fetch into a temporary clone) keep the default of none.
-      ...(timeoutMs > 0 ? { timeout: timeoutMs, killSignal: 'SIGKILL' } : {}),
-    });
+      signal,
+    };
+    if (input !== undefined) options.input = input;
+    // Only short probes pass a timeout; commands that legitimately run long
+    // (a fetch into a temporary clone) keep the default of none.
+    if (timeoutMs > 0) {
+      options.deadline = readsEnd;
+      options.killSignal = 'SIGKILL';
+    }
+    const { stdout, stderr } = await execGitFile(getGitBinary(), args, options);
     return {
       success: true,
       exitCode: 0,
@@ -1180,13 +1220,14 @@ const runGitCommand = async (cwd, args, { env: envOverride, timeoutMs = 0 } = {}
       timedOut: false,
     };
   } catch (error) {
+    const killed = Boolean(error?.killed || signal?.aborted);
     return {
       success: false,
-      exitCode: Number.isInteger(error?.code) ? error.code : null,
+      exitCode: Number.isInteger(error?.code) && !killed ? error.code : null,
       stdout: String(error?.stdout || ''),
       stderr: String(error?.stderr || ''),
       message: parseGitErrorText(error),
-      timedOut: Boolean(timeoutMs > 0 && error?.killed),
+      timedOut: Boolean(timeoutMs > 0 && error?.killed && !signal?.aborted),
     };
   }
 };

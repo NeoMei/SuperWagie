@@ -1410,6 +1410,15 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
   };
 
   return {
+    sharesLocalFilesystem: () => Boolean(
+      state.isOpenCodeReady
+      && !state.isRestartingOpenCode
+      && !state.isShuttingDown
+      && !state.useWslForOpencode
+      && state.openCodeProcess
+      && !state.isExternalOpenCode
+      && !env.ENV_SKIP_OPENCODE_START
+    ),
     isPrivateDesktopRuntime: () => Boolean(
       desktopPrivateDataDir && privateDesktopLaunch
       && privateDesktopLaunch.process === state.openCodeProcess

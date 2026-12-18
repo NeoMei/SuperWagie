@@ -8,11 +8,11 @@ import { createFsSearchRuntime } from './search.js';
 import { registerFsRoutes } from './routes.js';
 
 // Use real OS pipes. A mocked data event cannot reproduce a full stderr pipe.
-const noisyGit = `
+const noisyGit = (answer) => `
   const fs = require('node:fs');
   const chunk = Buffer.alloc(65536, 'x');
   for (let i = 0; i < 32; i++) fs.writeSync(2, chunk);
-  fs.writeSync(1, 'ignored.txt\\n');
+  fs.writeSync(1, ${JSON.stringify(answer)});
 `;
 
 describe('filesystem Git process ownership', () => {
@@ -23,9 +23,9 @@ describe('filesystem Git process ownership', () => {
       const exits = [];
       const launch = (binary, args, options) => {
         expect(binary).toBe('git');
-        expect(args).toContain('check-ignore');
-        expect(args).toContain('ignored.txt');
-        const child = spawn(process.execPath, ['-e', noisyGit], options);
+        const command = args.slice(2);
+        expect(command).toEqual(['check-ignore', '--stdin', '-z']);
+        const child = spawn(process.execPath, ['-e', noisyGit('./ignored.txt\0')], options);
         children.push(child);
         exits.push(new Promise((resolve) => child.once('close', (code) => resolve(code))));
         return child;

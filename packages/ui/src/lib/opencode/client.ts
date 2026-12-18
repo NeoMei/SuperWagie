@@ -71,6 +71,7 @@ import { runningShellFromWire, shellCancellationNote, type RunningShell, type Sh
 import { subagentCancellationNote } from "./subagent-run"
 import { toJsonRecord } from "./json"
 import { readMessageThroughAncestors } from "./message-ownership"
+import { readRevertRestorePaths } from "./revert-restore-paths"
 import {
   deniesAnyProvider,
   mergeConfigDocuments,
@@ -1784,6 +1785,7 @@ class OpencodeService {
    * file changes roll back. The next prompt commits it on the server;
    * {@link clearRevert} puts everything back.
    */
+  readRevertRestorePaths = readRevertRestorePaths
   async stageRevert(sessionId: string, messageId: string, options?: { files?: boolean; directory?: string | null }): Promise<SessionRevert> {
     return call("session.revert.stage", () =>
       this.clientFor(options?.directory).session.revert.stage({
