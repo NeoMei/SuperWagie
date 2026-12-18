@@ -17,6 +17,7 @@ const tone = z.enum(tones);
 const json = z.json();
 export type BlockValue = z.infer<typeof json>;
 const nodes = z.array(json);
+const history = z.array(z.number().nullable()).min(1);
 
 const choiceOptionObject = z.object({ label: z.string(), description: z.string().optional() });
 /** A Choice option read as its label and description, whichever way the agent wrote it. */
@@ -57,21 +58,33 @@ export const blockProps = {
   }),
   Table: z.object({
     columns: z.array(z.string()),
-    rows: z.array(z.array(z.union([z.string(), z.number()]))),
+    rows: z.array(z.array(z.union([z.string(), z.number(), history]))),
   }),
   Steps: z.object({
     items: z.array(z.object({
       title: z.string(),
       markdown: z.string().optional(),
       status: z.enum(['done', 'current', 'todo', 'blocked']).optional(),
+      duration: z.string().optional(),
     })),
     direction: z.enum(['column', 'row']).optional(),
   }),
   BarChart: z.object({ labels: z.array(z.string()), series: nodes, unit: z.string().optional(), whole: z.boolean().optional() }),
   LineChart: z.object({ labels: z.array(z.string()), series: nodes, unit: z.string().optional() }),
+  Heatmap: z.object({ labels: z.array(z.string()).min(1), series: nodes.min(1), unit: z.string().optional() }),
+  Waterfall: z.object({
+    startLabel: z.string(), start: z.number(),
+    changes: z.array(z.object({ label: z.string(), delta: z.number() })).min(1),
+    endLabel: z.string(), unit: z.string().optional(),
+  }),
+  Gantt: z.object({
+    tasks: z.array(z.object({ label: z.string(), start: z.number(), end: z.number() })
+      .refine((task) => task.end >= task.start)).min(1),
+    unit: z.string().optional(),
+  }),
   // null is a point with no data: the line breaks there, the bar is left out.
   Series: z.object({ name: z.string(), values: z.array(z.number().nullable()) }),
-  Stat: z.object({ label: z.string(), value: z.union([z.string(), z.number()]), delta: z.string().optional(), tone: tone.optional() }),
+  Stat: z.object({ label: z.string(), value: z.union([z.string(), z.number()]), delta: z.string().optional(), tone: tone.optional(), history: history.optional() }),
   Progress: z.object({ label: z.string(), value: z.number(), max: z.number().positive().optional() }),
   Choice: z.object({
     name: z.string(),
@@ -128,8 +141,8 @@ const Text = defineComponent({ name: 'Text', description: '', props: blockProps.
 const Badge = defineComponent({ name: 'Badge', description: '', props: blockProps.Badge, component: null });
 const Callout = defineComponent({ name: 'Callout', description: '', props: blockProps.Callout, component: null });
 const KeyValue = defineComponent({ name: 'KeyValue', description: '', props: blockProps.KeyValue, component: null });
-const Table = defineComponent({ name: 'Table', description: '', props: blockProps.Table, component: null });
-const Stat = defineComponent({ name: 'Stat', description: 'a key number; delta like "+12%"', props: blockProps.Stat, component: null });
+const Table = defineComponent({ name: 'Table', description: 'a numeric array in a cell draws a sparkline', props: blockProps.Table, component: null });
+const Stat = defineComponent({ name: 'Stat', description: 'delta like "+12%"; history draws a sparkline, only use measured values', props: blockProps.Stat, component: null });
 const Progress = defineComponent({ name: 'Progress', description: 'max defaults to 100', props: blockProps.Progress, component: null });
 const Steps = defineComponent({
   name: 'Steps',
@@ -140,7 +153,7 @@ const Steps = defineComponent({
 const Series = defineComponent({ name: 'Series', description: 'one value per label; null = no data', props: blockProps.Series, component: null });
 const BarChart = defineComponent({
   name: 'BarChart',
-  description: 'categories, not time; whole: one series of parts adding up to a whole, shows the total and shares',
+  description: 'categories; whole: one series of parts with total and shares (donut for a few distinct parts). Give the unit once',
   props: blockProps.BarChart.extend({ series: z.array(Series.ref) }),
   component: null,
 });
@@ -149,6 +162,18 @@ const LineChart = defineComponent({
   description: 'values over time; one series draws as an area',
   props: blockProps.LineChart.extend({ series: z.array(Series.ref) }),
   component: null,
+});
+const Heatmap = defineComponent({
+  name: 'Heatmap', description: 'labels are columns, each Series is a row; null leaves a gap',
+  props: blockProps.Heatmap.extend({ series: z.array(Series.ref) }), component: null,
+});
+const Waterfall = defineComponent({
+  name: 'Waterfall', description: 'signed changes from start; the final total is calculated',
+  props: blockProps.Waterfall, component: null,
+});
+const Gantt = defineComponent({
+  name: 'Gantt', description: 'parallel tasks, numeric start and end offsets from the same origin',
+  props: blockProps.Gantt, component: null,
 });
 
 const Choice = defineComponent({
@@ -190,6 +215,7 @@ const Button = defineComponent({
 
 const leaf = z.union([
   Text.ref, Badge.ref, Callout.ref, KeyValue.ref, Table.ref, Steps.ref, BarChart.ref, LineChart.ref,
+  Heatmap.ref, Waterfall.ref, Gantt.ref,
   Stat.ref, Progress.ref, Choice.ref, ImageChoice.ref, Input.ref, DateInput.ref, Slider.ref, Button.ref,
 ]);
 
@@ -234,7 +260,7 @@ const Stack = defineComponent({
 
 const components = [
   Stack, Row, Card, Tabs, Tab, Details, Text, Badge, Callout, KeyValue, Table, Stat, Progress, Steps, BarChart, LineChart, Series,
-  Choice, ImageChoice, Input, DateInput, Slider, Button,
+  Heatmap, Waterfall, Gantt, Choice, ImageChoice, Input, DateInput, Slider, Button,
 ];
 
 const uiBlockLibrary = createLibrary({ components, root: 'Stack' });
@@ -469,10 +495,15 @@ function soundNode(value: BlockValue, errors: string[], extensions: ExtensionBlo
     errors.push(`${name.data} has child slots that are not lists of components`);
     return null;
   }
-  const chartProps = name.data === 'BarChart' || name.data === 'LineChart' ? chart.safeParse(node.data.props) : null;
+  const chartProps = name.data === 'BarChart' || name.data === 'LineChart' || name.data === 'Heatmap' ? chart.safeParse(node.data.props) : null;
   if (chartProps?.success) {
     for (const series of chartProps.data.series) {
-      const count = blockProps.Series.safeParse(blockNode.safeParse(series).data?.props).data?.values.length ?? 0;
+      const child = blockNode.safeParse(series).data;
+      const count = child?.typeName === 'Series' ? blockProps.Series.safeParse(child.props).data?.values.length : undefined;
+      if (count === undefined) {
+        errors.push(`${name.data} requires a Series for each data set`);
+        continue;
+      }
       if (count !== chartProps.data.labels.length) {
         errors.push(`${name.data}: a series has ${count} values for ${chartProps.data.labels.length} labels`);
       }
