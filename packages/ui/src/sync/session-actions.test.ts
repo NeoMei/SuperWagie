@@ -1,4 +1,8 @@
 import { describe, expect, test, beforeEach, afterEach, mock } from "bun:test"
+import { execFileSync } from "node:child_process"
+import * as fsPromises from "node:fs/promises"
+import * as os from "node:os"
+import * as nodePath from "node:path"
 import type { PermissionRequest } from "@/types/permission"
 import type { FormRequest } from "@/lib/opencode/model"
 import type { InputState } from "./input-store"
@@ -145,6 +149,11 @@ mock.module("@/lib/opencode/client", () => ({
       const record = sessionRecords.get(sessionId)
       sessionRecords.set(sessionId, { ...(record ?? sessionFixture(sessionId)), revert: { messageID: messageId } })
       return { messageID: messageId }
+    }),
+    clearRevert: mock(async (sessionId: string, directory?: string | null) => {
+      replyCalls.push({ method: "session.revert.clear", params: { sessionID: sessionId, directory } })
+      const record = sessionRecords.get(sessionId)
+      if (record) sessionRecords.set(sessionId, { ...record, revert: undefined })
     }),
     forkSession: mock(async (
       sessionId: string,
@@ -359,6 +368,24 @@ mock.module("@/stores/useGlobalSessionsStore", () => ({
 mock.module("@/lib/runtime-fetch", () => ({
   runtimeFetch: async (path: string, init?: { body?: string }) => {
     const payload = JSON.parse(String(init?.body ?? "{}"))
+    const conversation = /^\/api\/session\/([^/]+)\/revert\/conversation-only$/.exec(path)
+    if (conversation) {
+      const sessionID = decodeURIComponent(conversation[1])
+      const record = sessionRecords.get(sessionID)
+      if (!record) return new Response(null, { status: 404 })
+      const previous = payload.clear ? payload.messageID : payload.expectedMessageID
+      const partID = "openchamber:conversation-revert:v1"
+      if (previous && (record.revert?.partID !== partID || record.revert.messageID !== previous)) {
+        return new Response(null, { status: 409 })
+      }
+      if (!payload.clear && !previous && record.revert?.snapshot && record.revert.files?.length) {
+        return Response.json({ code: "openchamber:staged-file-revert" }, { status: 409 })
+      }
+      const revert = { messageID: String(payload.messageID), partID, files: [] }
+      sessionRecords.set(sessionID, { ...record, revert: payload.clear ? undefined : revert })
+      openchamberRouteRequests.push({ path, body: payload })
+      return Response.json({ data: revert })
+    }
     openchamberRouteRequests.push({ path, body: payload })
     beforeArchiveRouteResolve?.(path)
     const answer = path.endsWith("/unarchive")
@@ -2993,6 +3020,78 @@ describe("revertToMessage passes session directory", () => {
       "idle-child",
       "root",
     ])
+  })
+
+  for (const stagedIn of [null, "parent", "child", "grandchild"] as const) {
+    test(stagedIn ? `keeps every session and file unchanged when ${stagedIn} has a staged file rewind` : "refuses an affected cascade without changing any session or workspace bytes", async () => {
+      const directory = await fsPromises.mkdtemp(nodePath.join(os.tmpdir(), "conversation-rewind-"))
+      const files = ["tracked.txt", "untracked.txt", "ignored.txt"]
+      const bytes = Buffer.from([0, 1, 13, 10, 255])
+      const filePath = (file: string) => nodePath.join(directory, file)
+      try {
+        execFileSync("git", ["init", "-q"], { cwd: directory })
+        await fsPromises.writeFile(filePath(".gitignore"), "ignored.txt\n")
+        for (const file of files) await fsPromises.writeFile(filePath(file), bytes)
+        execFileSync("git", ["add", "tracked.txt"], { cwd: directory })
+        const existingRevert = { messageID: "old-cut", snapshot: "original", files: [{ file: "tracked.txt", patch: "", additions: 0, deletions: 1, status: "modified" as const }] }
+        const sessions = ["parent", "child", "grandchild"].map((id, index, ids) => {
+          const session = { ...sessionFixture(id), directory, parentID: ids[index - 1] }
+          return id === stagedIn ? { ...session, revert: existingRevert } : session
+        })
+        const prompt = (sessionID: string): Message => ({ id: `${sessionID}-prompt`, sessionID, role: "user", time: { created: 2 } })
+        const store = createStore({}, { session: sessions, message: { parent: [prompt("parent")] } })
+        for (const session of sessions) {
+          sessionRecords.set(session.id, session)
+          sessionMessageRecords.set(session.id, [{ info: prompt(session.id), parts: [] }])
+        }
+        const { setActionRefs, revertToMessage } = await import("./session-actions")
+        setActionRefs(createChildStores([[directory, store]]), () => directory)
+        openchamberRouteRequests.length = 0
+        inputState.pendingInputText = "draft"
+
+        const result = revertToMessage("parent", "parent-prompt", { files: false })
+        await expect(result).rejects.toThrow("cannot safely change several sessions together")
+        expect([...sessionRecords.values()]).toEqual(sessions)
+        expect(inputState.pendingInputText).toBe("draft")
+        expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/conversation-only"))).toEqual([])
+        for (const file of files) expect(await fsPromises.readFile(filePath(file))).toEqual(bytes)
+        expect(replyCalls.filter(({ method }) => method === "session.revert.stage")).toEqual([])
+      } finally {
+        await fsPromises.rm(directory, { recursive: true, force: true })
+      }
+    })
+  }
+
+  test("redo and restore keep a conversation-only boundary out of the file rewind paths after reload", async () => {
+    const parent = sessionFixture("parent")
+    const olderChild: Session = {
+      ...sessionFixture("child"), parentID: parent.id,
+      revert: { messageID: "earlier-child", snapshot: "child-snapshot", files: [{ file: "shared.txt", patch: "", additions: 0, deletions: 1, status: "modified" }] },
+    }
+    const first: Message = { id: "first", sessionID: parent.id, role: "user", time: { created: 10 } }
+    const second: Message = { ...first, id: "second", time: { created: 20 } }
+    const store = createStore({}, { session: [parent, olderChild], message: { parent: [first, second] } })
+    sessionRecords.set(parent.id, parent)
+    sessionRecords.set(olderChild.id, olderChild)
+    sessionMessageRecords.set(olderChild.id, [{ info: { ...first, id: "earlier-child", sessionID: olderChild.id, time: { created: 2 } }, parts: [] }])
+    const { setActionRefs, revertToMessage, clearStagedRevert } = await import("./session-actions")
+    setActionRefs(createChildStores([[parent.directory, store]]), () => parent.directory)
+    openchamberRouteRequests.length = 0
+
+    await revertToMessage(parent.id, first.id, { files: false })
+    // The server record outlives a renderer that has lost the mode (or its detail record).
+    store.setState({ session: [{ ...parent, revert: { messageID: first.id } }, olderChild] })
+    await revertToMessage(parent.id, second.id, { redoFrom: first.id })
+    expect(sessionRecords.get(parent.id)?.revert?.messageID).toBe(second.id)
+    await clearStagedRevert(parent.id)
+    await clearStagedRevert(parent.id) // A second window can still show the Restore button.
+
+    expect(sessionRecords.get(parent.id)?.revert).toBeUndefined()
+    expect(sessionRecords.get(olderChild.id)).toEqual(olderChild)
+    expect(replyCalls.filter(({ method }) => method.startsWith("session.revert"))).toEqual([])
+    const requests = [{ messageID: first.id }, { messageID: second.id, expectedMessageID: first.id }, { messageID: second.id, clear: true }]
+    expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/")))
+      .toEqual(requests.map((body) => ({ path: "/api/session/parent/revert/conversation-only", body })))
   })
 })
 

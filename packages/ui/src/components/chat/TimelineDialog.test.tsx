@@ -126,4 +126,43 @@ describe('TimelineDialog', () => {
     expect(document.body.textContent).toContain('First prompt');
     expect(document.body.textContent).toContain('Second prompt');
   });
+
+  test('each prompt offers both rewind modes and passes files flag to revertToMessage', async () => {
+    const { useSessionUIStore } = await import('@/sync/session-ui-store');
+    const calls: Array<{ sessionId: string; messageId: string; files?: boolean }> = [];
+    const original = useSessionUIStore.getState().revertToMessage;
+    let closed = 0;
+    useSessionUIStore.setState({
+      revertToMessage: async (sid, mid, options) => {
+        calls.push({ sessionId: sid, messageId: mid, files: options?.files });
+      },
+    });
+    try {
+      await render(false);
+      await stage(['First prompt']);
+      await act(async () => root.render(
+        <SyncProvider sdk={sdk} directory={directory}>
+          <I18nProvider>
+            <ChatColumnSessionContext.Provider value={column}>
+              <TimelineDialog open onOpenChange={(next) => { if (!next) closed += 1; }} />
+            </ChatColumnSessionContext.Provider>
+          </I18nProvider>
+        </SyncProvider>,
+      ));
+      const buttons = [...document.body.querySelectorAll('button')];
+      const only = buttons.find((item) => item.textContent === 'Rewind conversation only');
+      const both = buttons.find((item) => item.textContent === 'Rewind conversation and files');
+      expect(only).toBeDefined();
+      expect(both).toBeDefined();
+      await act(async () => { only?.click(); });
+      await act(async () => { both?.click(); });
+      expect(calls).toEqual([
+        { sessionId, messageId: 'u0', files: false },
+        { sessionId, messageId: 'u0', files: true },
+      ]);
+      expect(closed).toBe(2);
+    } finally {
+      useSessionUIStore.setState({ revertToMessage: original });
+    }
+  });
 });

@@ -61,6 +61,7 @@ import { toast } from '@/components/ui';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Icon } from "@/components/icon/Icon";
 import { formatTimestampForDisplay } from './timeFormat';
+import { REWIND_MODES } from './rewindModes';
 import { StaticToolRow } from './parts/ProgressiveGroup';
 import { isExpandableTool } from './parts/toolRenderUtils';
 import { ShownPartCard, ShownToolCard } from './parts/ShownToolCard';
@@ -280,7 +281,7 @@ interface MessageBodyProps {
     showReasoningTraces?: boolean;
     agentMention?: AgentMentionInfo;
     turnGroupingContext?: TurnGroupingContext;
-    onRevert?: () => void;
+    onRevert?: (options?: { files?: boolean }) => void;
     onFork?: () => void;
     errorMessage?: string;
     /** Raw provider response behind `errorMessage`, shown as collapsed details. */
@@ -390,7 +391,7 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
     copiedMessage?: boolean;
     onShowPopup: (content: ToolPopupContent) => void;
     agentMention?: AgentMentionInfo;
-    onRevert?: () => void;
+    onRevert?: (options?: { files?: boolean }) => void;
     onFork?: () => void;
     contextPinned?: boolean;
     contextPinPending?: boolean;
@@ -567,19 +568,21 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
             });
         }
         if (onRevert) {
-            actions.push({
-                id: 'revert',
-                label: t('chat.messageBody.actions.revert'),
-                icon: <Icon name="arrow-go-back" className="h-4 w-4" />,
-                onSelect: () => { onRevert(); },
-            });
+            for (const { label, files } of REWIND_MODES) {
+                actions.push({
+                    id: `revert:${label}`,
+                    label: t(label),
+                    icon: <Icon name="arrow-go-back" className="h-4 w-4" />,
+                    onSelect: () => { onRevert({ files }); },
+                });
+            }
         }
         for (const extra of extraActions ?? []) {
             actions.push({ id: extra.id, label: extra.label, icon: extra.icon, onSelect: extra.onSelect });
         }
         return actions;
     }, [canCopyMessage, contextPinPending, contextPinned, effectiveOnFork, extraActions, hasCopyableText, onCopyMessage, onRevert, onToggleContextPin, t]);
-    const userMenuActions = userSheetActions.filter((action) => action.id !== 'copy' && action.id !== 'revert');
+    const userMenuActions = userSheetActions.filter((action) => action.id !== 'copy' && !action.id.startsWith('revert:'));
     const timestamp = React.useMemo(() => {
         void locale;
         if (typeof messageCreatedAt !== 'number' || messageCreatedAt <= 0) return null;
@@ -665,25 +668,39 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
                 ) : (
                     <>
                     {onRevert && (
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
-                                    aria-label={t('chat.messageBody.actions.revertAria')}
-                                    onPointerDown={(event) => event.stopPropagation()}
-                                    onClick={(event) => {
-                                        event.stopPropagation();
-                                        onRevert();
-                                    }}
-                                >
-                                    <Icon name="arrow-go-back" className="h-3 w-3" />
-                                </Button>
-                            </TooltipTrigger>
-                            <TooltipContent sideOffset={6}>{t('chat.messageBody.actions.revert')}</TooltipContent>
-                        </Tooltip>
+                        <DropdownMenu>
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                                            aria-label={t('chat.messageBody.actions.revertAria')}
+                                            onPointerDown={(event) => event.stopPropagation()}
+                                        >
+                                            <Icon name="arrow-go-back" className="h-3 w-3" />
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                </TooltipTrigger>
+                                <TooltipContent sideOffset={6}>{t('chat.messageBody.actions.revert')}</TooltipContent>
+                            </Tooltip>
+                            <DropdownMenuContent align="end" onPointerDown={(event) => event.stopPropagation()}>
+                                {REWIND_MODES.map(({ label, files }) => (
+                                    <DropdownMenuItem
+                                        key={label}
+                                        className="typography-meta"
+                                        onSelect={() => onRevert({ files })}
+                                    >
+                                        <span className="flex size-4 shrink-0 items-center justify-center">
+                                            <Icon name="arrow-go-back" className="h-4 w-4" />
+                                        </span>
+                                        {t(label)}
+                                    </DropdownMenuItem>
+                                ))}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                     )}
                     {canCopyMessage && hasCopyableText && (
                         <Tooltip>

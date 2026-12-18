@@ -1,15 +1,35 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readBinaryArchitecture } from './binary-architecture.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const electronRootDefault = path.resolve(__dirname, '..');
 const electronPackagePath = path.resolve(__dirname, '..', 'package.json');
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export const OPENCODE_SERVER_ENTRY = 'serve.mjs';
+
+export const bundledOpenCodeSourceFingerprint = (electronRoot = electronRootDefault) => {
+  const scriptPath = path.join(electronRoot, 'scripts', 'prepare-opencode-server.mjs');
+  return createHash('sha256').update(fs.readFileSync(scriptPath)).digest('hex');
+};
+
+export const isBundledOpenCodeServerCurrent = (electronRoot = electronRootDefault) => {
+  const dir = path.join(electronRoot, 'resources', 'opencode-server');
+  const manifestPath = path.join(dir, 'assets', 'manifest.json');
+  if (!fs.existsSync(path.join(dir, OPENCODE_SERVER_ENTRY)) || !fs.existsSync(manifestPath)) return false;
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const pkg = JSON.parse(fs.readFileSync(path.join(electronRoot, 'package.json'), 'utf8'));
+  const version = pkg.devDependencies?.['@opencode/server'];
+  return manifest.version === version
+    && manifest.platform === process.platform
+    && manifest.arch === process.arch
+    && manifest.sourceFingerprint === bundledOpenCodeSourceFingerprint(electronRoot);
+};
 
 export const readPinnedOpenCodeServerVersion = () => {
   const pkg = JSON.parse(fs.readFileSync(electronPackagePath, 'utf8'));

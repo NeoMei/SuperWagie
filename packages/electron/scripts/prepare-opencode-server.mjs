@@ -5,7 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
+<<<<<<< HEAD
 import { createOpenCodeMcpIdentityPlugin } from './opencode-mcp-identity.mjs';
+=======
+import { bundledOpenCodeSourceFingerprint } from './opencode-server-staging.mjs';
+>>>>>>> c03489400 (feat(chat): rewind conversations without changing workspace files)
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const electronRoot = path.resolve(__dirname, '..');
@@ -189,6 +193,97 @@ ${code.slice(start)}`,
   },
 };
 
+const CONVERSATION_REVERT_MARKER = 'openchamber:conversation-revert:v1';
+const STAGED_FILE_REVERT = 'openchamber:staged-file-revert';
+const STAGED_FILE_REVERT_DEFECT = `Symbol.for(${JSON.stringify(STAGED_FILE_REVERT)})`;
+const preserveRevertFilesPlugin = (rewritten) => ({
+  name: 'opencode-preserve-revert-files',
+  setup(build) {
+    build.onLoad({ filter: /[/\\]@opencode[/\\]protocol[/\\]dist[/\\]groups[/\\]session\.js$/ }, async ({ path }) => {
+      const code = await Bun.file(path).text();
+      const endpoint = /\.add\(HttpApiEndpoint\.post\("session\.revert\.stage",[\s\S]+?\n\s*\}\)\)\)/;
+      const match = endpoint.exec(code);
+      if (!match) throw new Error('Cannot find the OpenCode revert stage endpoint');
+      const conversation = match[0]
+        .replaceAll('session.revert.stage', 'session.revert.conversation')
+        .replace('/revert/stage', '/revert/conversation-only')
+        .replace(', files: Schema.Boolean.pipe(Schema.optional)', ', clear: Schema.Boolean.pipe(Schema.optional), expectedMessageID: SessionMessage.ID.pipe(Schema.optional)')
+        .replace('SessionBusyError, UnknownError]', `SessionBusyError, UnknownError, Schema.Struct({ code: Schema.Literal(${JSON.stringify(STAGED_FILE_REVERT)}) }).annotate({ httpApiStatus: 409 })]`)
+        .replace('Stage session revert', 'Stage conversation rewind')
+        .replace('Stage or move a reversible session boundary and optionally apply its file changes.', 'Stage a reversible session boundary without touching workspace files.');
+      rewritten.add('endpoint');
+      return { loader: 'js', contents: code.replace(endpoint, `${match[0]}\n    ${conversation}`) };
+    });
+    build.onLoad({ filter: /[/\\]@opencode[/\\]server[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
+      const code = await Bun.file(path).text();
+      const handler = /\.handle\("session\.revert\.stage",[\s\S]+?\n\s*\}\)\)(?=\.handle\("session\.revert\.clear")/;
+      const match = handler.exec(code);
+      if (!match) return undefined;
+      const call = 'session.revert.stage({ ...ctx.params, ...ctx.payload })';
+      const invocation = `${call}.pipe(`;
+      if (!match[0].includes(invocation)) throw new Error('Cannot find the OpenCode revert stage invocation');
+      const conversation = match[0].replaceAll('"session.revert.stage"', '"session.revert.conversation"')
+        .replace('files: ctx.payload.files', 'clear: ctx.payload.clear')
+        .replace(invocation, `session.revert.stage({ ...ctx.params, ...ctx.payload, files: ctx.payload.clear ? "clear-conversation" : "preserve" }).pipe(
+          Effect.catchCause((cause) => cause.reasons.length === 1 && __ocCause.isDieReason(cause.reasons[0]) && cause.reasons[0].defect === ${STAGED_FILE_REVERT_DEFECT}
+            ? Effect.fail({ code: ${JSON.stringify(STAGED_FILE_REVERT)} })
+            : Effect.failCause(cause)), `);
+      rewritten.add('handler');
+      return { loader: 'js', contents: `import { Cause as __ocCause } from "effect";\n${code.replace(handler, `${match[0]}${conversation}`)}` };
+    });
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
+      const code = await Bun.file(path).text();
+      const adapter = /(sessions\.operations\.revert\.stage\(input\.sessionID, \{\s*messageID: input\.messageID,\s*files: input\.files,)/;
+      if (adapter.test(code)) {
+        rewritten.add('adapter');
+        return { loader: 'js', contents: code.replace(adapter, '$1 expectedMessageID: input.expectedMessageID,') };
+      }
+      const service = /(Effect\.fn\("Session\.revert\.stage"\)[\s\S]+?files: input\.files,)/;
+      if (service.test(code)) {
+        rewritten.add('service');
+        return { loader: 'js', contents: code.replace(service, '$1 expectedMessageID: input.expectedMessageID,') };
+      }
+      const projector = /(case \w+\.RevertEvent\.(?:Staged|Cleared)\.type:)\s*repl\.forget\(event.data.sessionID\);\s*return setSession\(db, event.data.sessionID, (\{ revert: (?:event.data.revert|null), time_updated: event.created \})\);/g;
+      if (code.includes('.RevertEvent.Staged.type:')) {
+        const table = /return db.update\((\w+)\).set\(values\).where\(eq\(\1.id, sessionID\)\)/.exec(code)?.[1];
+        if (!table || [...code.matchAll(projector)].length !== 2) throw new Error('Cannot guard the conversation revert projection');
+        rewritten.add('projector');
+        return { loader: 'js', contents: code.replace(projector, (_original, label, update) => `${label}
+      return Effect.gen(function* () {
+        const expected = event.metadata?.openchamberConversationRevert;
+        if (expected !== undefined) {
+          const row = yield* db.select({ revert: ${table}.revert }).from(${table}).where(eq(${table}.id, event.data.sessionID)).get().pipe(Effect.orDie);
+          const current = row?.revert;
+          const allowed = expected === null
+            ? row && !(current?.snapshot && current.files?.length)
+            : current?.partID === ${JSON.stringify(CONVERSATION_REVERT_MARKER)} && current.messageID === expected;
+          if (!allowed) {
+            if (current?.snapshot && current.files?.length) return yield* Effect.die(${STAGED_FILE_REVERT_DEFECT});
+            return yield* Effect.die(new Error("The staged rewind changed"));
+          }
+        }
+        repl.forget(event.data.sessionID);
+        yield* setSession(db, event.data.sessionID, ${update});
+      });`) };
+      }
+      if (!code.includes('Effect.fn("SessionRevert.stage")')) return undefined;
+      const stage = /const snapshot = yield\* \w+;\s*const original = input\.session\.revert\?\.snapshot[\s\S]+?yield\* bus\.publish\((\w+\.RevertEvent)\.Staged,/;
+      if (!stage.test(code)) throw new Error('Cannot find the OpenCode revert snapshot restore');
+      rewritten.add('stage');
+      return { loader: 'js', contents: code.replace(stage, (original, event) => `
+    if (input.files === "preserve" || input.files === "clear-conversation") {
+      const clear = input.files === "clear-conversation";
+      const revert = { messageID: input.messageID, partID: ${JSON.stringify(CONVERSATION_REVERT_MARKER)}, files: [] };
+      const options = { metadata: { openchamberConversationRevert: clear ? input.messageID : (input.expectedMessageID ?? null) } };
+      if (clear) yield* bus.publish(${event}.Cleared, { sessionID: input.session.id }, options);
+      else yield* bus.publish(${event}.Staged, { sessionID: input.session.id, revert }, options);
+      return revert;
+    }
+    ${original}`) };
+    });
+  },
+});
+
 // external: https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/script/ripgrep.ts
 const stageRipgrep = async (platform, arch) => {
   const { PLATFORM, VERSION, extraction } = await import(pathToFileURL(path.join(coreDir, 'dist', 'ripgrep', 'release.js')).href);
@@ -224,6 +319,7 @@ const stageRipgrep = async (platform, arch) => {
 const main = async () => {
   const platform = process.env.OPENCHAMBER_OPENCODE_SERVER_PLATFORM || process.platform;
   const { node: arch } = resolveTargetArchitecture();
+  const sourceFingerprint = bundledOpenCodeSourceFingerprint(electronRoot);
 
   fs.rmSync(outputDir, { recursive: true, force: true });
   fs.mkdirSync(assetsDir, { recursive: true });
@@ -235,6 +331,7 @@ const main = async () => {
 
   const mcpIdentity = createOpenCodeMcpIdentityPlugin({ clientVersion: appVersion });
   const generateLocations = new Set();
+  const preserveRevertFiles = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -249,7 +346,13 @@ const main = async () => {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
     },
-    plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), generateLocationPlugin(generateLocations), nativeLoaderPlugin, mcpIdentity.plugin],
+    plugins: [
+      claudeAgentSdkPlugin(claudeAgentSdkEntry),
+      generateLocationPlugin(generateLocations),
+      nativeLoaderPlugin,
+      preserveRevertFilesPlugin(preserveRevertFiles),
+      mcpIdentity.plugin,
+    ],
   });
   if (!result.success) {
     for (const message of result.logs) console.error(message);
@@ -257,8 +360,9 @@ const main = async () => {
   }
   mcpIdentity.assertAllApplied();
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');
+  if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
 
-  const manifest = {};
+  const manifest = { sourceFingerprint };
   for (const [key, target] of Object.entries(nativeTargets(platform, arch))) {
     const source = await fetchPackage(target);
     const destination = path.join(assetsDir, ...target.name.split('/'));

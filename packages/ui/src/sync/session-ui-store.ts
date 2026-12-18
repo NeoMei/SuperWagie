@@ -23,6 +23,7 @@ import type { AttachedFile, SessionWorktreeAttachment } from "@/stores/types/ses
 import { permissionModeForNewSession, type PermissionMode } from "@/stores/utils/permissionAutoAccept"
 import type { WorktreeMetadata } from "@/types/worktree"
 import { opencodeClient, type SkillMentions } from "@/lib/opencode/client"
+import { ConversationRevertRefused } from "@/lib/opencode/conversation-revert"
 import { buildSkillMentionInstruction } from "@/lib/skillMentionInstruction"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { captureFeatureCounter } from "@/lib/featureUsage"
@@ -670,7 +671,7 @@ export type SessionUIState = {
   unarchiveSession: (id: string) => Promise<boolean>
   unarchiveSessions: (ids: string[], options?: UnarchiveSessionsOptions) => Promise<{ restoredIds: string[]; failedIds: string[] }>
   updateSessionTitle: (sessionId: string, title: string) => Promise<void>
-  revertToMessage: (sessionId: string, messageId: string, options?: { skipRedoPush?: boolean }) => Promise<void>
+  revertToMessage: (sessionId: string, messageId: string, options?: { files?: boolean }) => Promise<void>
   forkFromMessage: (sessionId: string, messageId: string) => Promise<void>
   forkAfterMessage: (sessionId: string, messageId: string) => Promise<void>
   handleSlashUndo: (sessionId: string) => Promise<void>
@@ -2574,10 +2575,27 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
   // ---------------------------------------------------------------------------
   // revertToMessage — delegates to session-actions (single implementation)
   // ---------------------------------------------------------------------------
-  revertToMessage: async (sessionId, messageId) => {
-    // Ensure the complete message range is present before applying the revert
-    // marker. Reverted UI is derived from session.revert + stored messages.
-    await revertToMessageAction(sessionId, messageId, { refreshHistory: true })
+  revertToMessage: async (sessionId, messageId, options) => {
+    const isCurrentRuntime = captureRuntimeInstance()
+    try {
+      // Ensure the complete message range is present before applying the revert
+      // marker. Reverted UI is derived from session.revert + stored messages.
+      await revertToMessageAction(sessionId, messageId, { refreshHistory: true, files: options?.files })
+    } catch (error) {
+      console.warn("[revert] failed to revert session:", error)
+      if (isCurrentRuntime()) {
+        const { toast } = await import("sonner")
+        const { useI18nStore, formatMessage } = await import("@/lib/i18n/store")
+        const messages = {
+          "staged-files": "chat.revert.toast.stagedFiles",
+          unsupported: "chat.revert.toast.unsupported",
+          cascade: "chat.revert.toast.cascade",
+        } as const
+        const key = error instanceof ConversationRevertRefused ? messages[error.reason] : "chat.revert.toast.failed"
+        toast.error(formatMessage(useI18nStore.getState().dictionary, key))
+      }
+      throw error
+    }
   },
 
   // ---------------------------------------------------------------------------
@@ -2636,7 +2654,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     const targetMessage = revertIndex >= 0 ? userMessages[revertIndex + 1] : undefined
 
     if (targetMessage) {
-      await get().revertToMessage(sessionId, targetMessage.id, { skipRedoPush: true })
+      await revertToMessageAction(sessionId, targetMessage.id, { refreshHistory: true, redoFrom: revertToId })
       const { toast } = await import("sonner")
       const { useI18nStore, formatMessage } = await import("@/lib/i18n/store")
       const { dictionary } = useI18nStore.getState()
