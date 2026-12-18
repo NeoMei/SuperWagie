@@ -57,7 +57,7 @@ import { CONTEXT_SURFACE_WIDTHS, getContextSurfaceDefaultWidth } from '@/lib/sur
 import { beginLayoutAnimation, cancelWhenLayoutSettled, holdLayoutAnimation, LAYOUT_ANIMATION_EASING, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { WORK_STATUS_COLUMN_WIDTH } from '@/components/chat/work-status/useWorkStatusVisibility';
-import { setWorkStatusHost, useRightSlotStore } from './rightSlot';
+import { isZoneCoveredByPage, setWorkStatusHost, useRightSlotStore } from './rightSlot';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
 import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
@@ -490,7 +490,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   const chatCovered = useRightSlotStore((state) => state.chatCovered);
   // Product help stays beside full-page destinations so its instructions and
   // End guide control remain reachable when the assistant is docked below.
-  const coveredByPage = zone === 'bottom' && chatCovered && activeTab?.mode !== 'product-help';
+  const coveredByPage = isZoneCoveredByPage(zone, chatCovered) && activeTab?.mode !== 'product-help';
   const isOpen = Boolean(zoneView.isOpen && activeTab) && !coveredByPage;
   const hasOpenEditorFile = React.useMemo(
     () => tabs.some((tab) => tab.mode === 'file' && tab.targetPath),

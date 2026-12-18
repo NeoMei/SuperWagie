@@ -81,7 +81,7 @@ const isFinished = (run) => run.state !== 'running' && run.state !== 'awaiting-a
  * directory read keeps writes off until a load succeeds, so it can never pass
  * for "no runs" and be overwritten.
  */
-export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.now }) => {
+export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.now, maxRuns = MAX_RUNS }) => {
   const directory = path.join(dataDir, DIRECTORY_NAME);
   let state = directories.get(directory)?.deref();
   if (!state) {
@@ -142,24 +142,28 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
   // Oldest end first; a run whose report has not gone out is kept, and so is
   // the one just saved, so a resumed old run is not dropped as it finishes.
   const prune = async (savedId) => {
+    const pruned = [];
     const finished = [...runs.values()]
       .filter((run) => isFinished(run) && run.id !== savedId && !pending.has(run.id) && !failed.has(run.id) && (!run.report || run.report.delivered))
       .sort((left, right) => (left.endedAt ?? left.createdAt) - (right.endedAt ?? right.createdAt));
     for (const run of finished) {
-      if (runs.size <= MAX_RUNS) break;
+      if (runs.size <= maxRuns) break;
       try {
         await fsPromises.rm(fileFor(run.id), { force: true });
-        runs.delete(run.id);
       } catch (error) {
         console.warn(`[workflows] failed to prune run ${run.id}:`, error?.message ?? error);
+        continue;
       }
+      runs.delete(run.id);
+      pruned.push({ id: run.id, parentSessionId: run.parentSessionId });
     }
+    return pruned;
   };
 
   /** Saves the run as it is now; resolves once it is on disk. */
   const save = async (run) => {
     await load();
-    if (removed.has(run.id) && !deleting.has(run.id)) return;
+    if (removed.has(run.id) && !deleting.has(run.id)) return [];
     const deletion = deleting.get(run.id);
     const existing = runs.has(run.id);
     if (!deletion && existing) runs.set(run.id, run);
@@ -180,12 +184,15 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
           const count = pending.get(snapshot.id);
           if (count > 1) pending.set(snapshot.id, count - 1); else pending.delete(snapshot.id);
         }
-        await prune(snapshot.id);
+        return prune(snapshot.id).catch((error) => {
+          console.warn('[workflows] failed to prune runs:', error?.message ?? error);
+          return [];
+        });
       });
     if (deletion) deletion.saves.push(writing);
-    state.writeChain = writing.catch((error) => {
-        console.warn(`[workflows] failed to save run ${snapshot.id}:`, error?.message ?? error);
-      });
+    state.writeChain = writing.then(() => undefined, (error) => {
+      console.warn(`[workflows] failed to save run ${snapshot.id}:`, error?.message ?? error);
+    });
     return writing;
   };
 

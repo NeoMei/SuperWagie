@@ -280,6 +280,12 @@ export const createWorkflowRuntime = ({
   const pendingMutations = new Set();
   const backgroundRuns = new Set();
 
+  const announceRemoval = ({ id, parentSessionId }) => {
+    clearTimeout(broadcastTimers.get(id));
+    broadcastTimers.delete(id);
+    broadcast({ type: 'openchamber:workflow-run-removed', properties: { runId: id, parentSessionId } });
+  };
+
   const persist = (run, options) => {
     if (removedRuns.has(run.id) && !deletingRuns.has(run.id)) return Promise.resolve();
     pendingSavesByRun.set(run.id, (pendingSavesByRun.get(run.id) ?? 0) + 1);
@@ -290,7 +296,11 @@ export const createWorkflowRuntime = ({
       const count = pendingSavesByRun.get(run.id);
       if (count > 1) pendingSavesByRun.set(run.id, count - 1); else pendingSavesByRun.delete(run.id);
     };
-    void saving.then(() => { release(); if (!deletingRuns.has(run.id) && !removedRuns.has(run.id)) announce(run, options); }, release);
+    void saving.then((pruned) => {
+      release();
+      for (const item of pruned ?? []) announceRemoval(item);
+      if (!deletingRuns.has(run.id) && !removedRuns.has(run.id)) announce(run, options);
+    }, release);
     return saving;
   };
 
@@ -871,9 +881,7 @@ export const createWorkflowRuntime = ({
       deletingRuns.delete(run.id);
     }
     // A throttled update still on its way would bring the run back on screen.
-    clearTimeout(broadcastTimers.get(run.id));
-    broadcastTimers.delete(run.id);
-    broadcast({ type: 'openchamber:workflow-run-removed', properties: { runId: run.id, parentSessionId: run.parentSessionId } });
+    announceRemoval(run);
     return { runId: run.id, removed: true };
   };
 

@@ -9,6 +9,9 @@ import { openWalkthroughRequestSchema } from './protocol.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
 import { createPageDirtyClient, type GuestPageDirtyClient } from './page-dirty.ts';
 import { guestServiceRequestCall, isGuestRequestResult, type GuestServiceRequestCall } from './service-bytes.ts';
+import { HostRequestError, requireIdentity } from './host-errors.ts';
+export { HostRequestError } from './host-errors.ts';
+import { guestWorkflowsCalls, type GuestWorkflowsClient } from './workflows-client.ts';
 import {
   GUEST_FILE_EDITOR_CONTENT_MAX,
   GUEST_FILE_EDITOR_VERSION_MAX,
@@ -59,7 +62,6 @@ import {
   type GuestRequestResult,
   type GuestSettings,
   type HostReadyContext,
-  type HostRequestErrorCode,
   type HostResultPayload,
   type ResolveRequest,
   type ResolveResultPayload,
@@ -320,7 +322,7 @@ export type HostClient = {
   /** This file cannot be opened here; the host shows its source instead. */
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestLocaleClient & GuestPageDirtyClient;
+} & GuestLocaleClient & GuestPageDirtyClient & GuestWorkflowsClient;
 
 // Structural, not `instanceof KeyboardEvent`: the frame's own realm owns that
 // constructor, and non-browser runtimes have none.
@@ -329,16 +331,6 @@ const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && '
 const isSaveShortcut = (event: KeyboardEvent): boolean => (
   (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's'
 );
-
-export class HostRequestError extends Error {
-  readonly code: HostRequestErrorCode;
-
-  constructor(code: HostRequestErrorCode, message: string) {
-    super(message);
-    this.name = 'HostRequestError';
-    this.code = code;
-  }
-}
 
 type Pending = {
   resolve: (payload?: HostResultPayload) => void;
@@ -464,6 +456,11 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     if (message.type === 'session-activities') {
       const listener = activityListeners.get(message.payload.subscriptionId);
       if (listener) emit([listener], message.payload.snapshot);
+      return;
+    }
+
+    if (message.type === 'workflow-runs') {
+      workflows.push(message);
       return;
     }
 
@@ -744,9 +741,6 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     popoverFocusActive = false;
     reportPopoverActivity();
   };
-  const requireIdentity = (value: string, maximum = 1024): void => {
-    if (!value.trim() || value.length > maximum) throw new HostRequestError('HOST_REJECTED', `Identity must contain 1 to ${maximum} characters.`);
-  };
   const readWorkspace = async (query: GuestWorkspaceQuery): Promise<GuestWorkspaceSnapshot> => {
     if (query.kind !== 'projects') requireIdentity(query.projectId);
     const result = await send({ ...envelope, type: 'workspace-read', id: nextId(ids), payload: query });
@@ -837,6 +831,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       ? Promise.reject(new HostRequestError('UNSUPPORTED', 'This host does not support popovers.'))
       : request({ ...envelope, type: 'popover-anchor', id: nextId(ids), payload: { id, active } })
   );
+  const workflows = guestWorkflowsCalls({ send, post, emit, nextId: () => nextId(ids), isDisposed: () => disposed });
   target.addEventListener('keydown', onPopoverEscape, true);
   target.addEventListener('pointerover', onPopoverPointerOver);
   target.addEventListener('pointermove', onPopoverPointerOver);
@@ -869,6 +864,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
     onRunningShells: (scope, listener) => subscribeShells(scope, listener),
     onSessionActivities: (sessionIds, listener) => subscribeSessionActivities(sessionIds, listener),
+    ...workflows.calls,
     readShellOutput: async (shellId, options) => {
       requireIdentity(shellId, GUEST_SHELL_ID_MAX);
       const cursor = options?.cursor;
@@ -1446,6 +1442,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         post({ ...envelope, type: 'session-activities-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       }
       activityListeners.clear();
+      workflows.dispose();
       disposed = true;
       resolveHandler = null;
       actionHandler = null;

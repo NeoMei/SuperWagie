@@ -289,6 +289,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       openchamberVersion,
       // Absent in builds without workflows; their routes are then not served.
       workflowRuntime = null,
+      guestWorkflowScope = null,
       computerUseRuntime = null,
     } = routeDependencies;
 
@@ -782,6 +783,9 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       },
       surfaceViewerHeaders, trackers,
       scheduledTaskService, creationProjectService, weatherService, projectContextRuntime, agentWikiMcpBridge, computerUseRuntime,
+      workflowReads: workflowRuntime && guestWorkflowScope
+        ? { ...guestWorkflowScope, list: workflowRuntime.list, resolveSessionDirectory: openChamberControlService.resolveSessionDirectory }
+        : null,
     });
     // The providers extensions served before the restart, before any request reads the list.
     await extensionSourceControlProviders.reconcile().catch((error) => {

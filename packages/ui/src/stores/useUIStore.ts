@@ -34,6 +34,7 @@ import {
   getZoneView,
   resolveZoneActiveTabId,
   keepZoneViewsOnTabs,
+  shownContextModes,
   zonePlacementSchema,
   zoneViewsSchema,
   settleZones,
@@ -47,6 +48,9 @@ import {
   type ContextZoneView,
   type MovedZoneViews,
 } from '@/lib/workspace/zones';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { isWorkflowEnabled } from '@/lib/workflows/availability';
+import { useWorkflowPanelStore } from '@/lib/workflows/panel-selection';
 import { sanitizeWorkStatusSectionOrder, type WorkStatusPanelSectionId } from '@/components/chat/work-status/sections';
 import type { ReviewDiffDestination } from '@/lib/messages/contextParts';
 import { parseAttachmentSaveMode } from '@/lib/settings/attachmentSaveMode';
@@ -1289,6 +1293,7 @@ interface UIStore {
   setContextEditorTreeWidth: (width: number) => void;
   openContextSurface: (directory: string, mode: ContextPanelMode) => void;
   openContextPanelTab: (directory: string, tab: ContextPanelTabDescriptor, options?: { reveal?: boolean }) => void;
+  openWorkflowRunInPanel: (directory: string, selectionKey: string, runId: string) => boolean;
   /**
    * Opens an issue, pull or merge request or tracker item in the panel's
    * Tracker surface, one tab per item (`key` names the item, whatever page of
@@ -1951,6 +1956,17 @@ export const useUIStore = create<UIStore>()(
           }
 
           state.openContextPanelTab(normalizedDirectory, { mode });
+        },
+
+        openWorkflowRunInPanel: (directory, selectionKey, runId) => {
+          if (!isWorkflowEnabled(get())) return false;
+          const key = normalizeDirectoryPath(directory.trim());
+          if (!key || isMobileSurfaceRuntime()) return false;
+          get().openContextPanelTab(directory, { mode: 'workflows' });
+          const state = get();
+          if (!shownContextModes(state.contextPanelByDirectory[key], state.contextSurfaceZones).has('workflows')) return false;
+          useWorkflowPanelStore.getState().select(selectionKey, runId);
+          return true;
         },
 
         openContextPanelTab: (directory, tab, options) => {

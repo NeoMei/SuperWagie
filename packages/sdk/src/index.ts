@@ -26,6 +26,24 @@ export type {
   GuestSessionActivitiesSubscription,
 } from './session-activity.ts';
 export { GUEST_SESSION_ACTIVITIES_MAX } from './session-activity.ts';
+export {
+  GUEST_WORKFLOW_AGENTS_MAX,
+  GUEST_WORKFLOW_DESCRIPTION_MAX,
+  GUEST_WORKFLOW_NAME_MAX,
+  GUEST_WORKFLOW_PHASES_MAX,
+  GUEST_WORKFLOW_PHASE_TITLE_MAX,
+  GUEST_WORKFLOW_RUNS_MAX,
+} from './workflows.ts';
+export type {
+  GuestWorkflowAgent,
+  GuestWorkflowRun,
+  GuestWorkflowRunRequest,
+  GuestWorkflowRunsListOptions,
+  GuestWorkflowRunsListRequest,
+  GuestWorkflowRunsSnapshot,
+  GuestWorkflowRunsSubscription,
+  HostWorkflowRunsMessage,
+} from './workflows.ts';
 export { GUEST_STATUS_CONTROLS_MAX, GUEST_STATUS_CONTROL_ID, GUEST_STATUS_CONTROL_LABEL_MAX, GUEST_STATUS_CONTROL_OPTIONS_MAX, GUEST_STATUS_CONTROL_VALUE_MAX } from './status-controls.ts';
 export type { GuestStatusControl, GuestStatusControlEvent, GuestStatusControlOption } from './status-controls.ts';
 export {

@@ -12,6 +12,10 @@ import {
   type GuestShellOutputRequest,
   type GuestShellOutputResult,
   type GuestShellStopResult,
+  type GuestWorkflowRunRequest,
+  type GuestWorkflowRunsListRequest,
+  type GuestWorkflowRunsSnapshot,
+  type GuestWorkflowRunsSubscription,
   GUEST_SESSION_AGENT_MAX,
   GUEST_SESSION_MODEL_MAX,
   OPENCHAMBER_SDK_API_VERSION,
@@ -72,6 +76,10 @@ type HostBridgeEffects = {
   sessionActivitiesUnsubscribe: (subscriptionId: string) => void;
   shellOutput: (request: GuestShellOutputRequest) => Promise<GuestShellOutputResult>;
   shellStop: (request: { shellId: string }) => Promise<GuestShellStopResult>;
+  workflowRunsList: (request: GuestWorkflowRunsListRequest) => Promise<GuestWorkflowRunsSnapshot>;
+  workflowRunsSubscribe: (subscription: GuestWorkflowRunsSubscription) => void;
+  workflowRunsUnsubscribe: (subscriptionId: string) => void;
+  workflowRunOpen: (request: GuestWorkflowRunRequest) => Promise<void>;
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setResultCards: (request: GuestResultCardsRequest) => void;
   setStatusControls: (controls: GuestStatusControl[]) => void;
@@ -324,6 +332,10 @@ export const answerGuestMessage = async (
     case 'session-activities-unsubscribe': effects.sessionActivitiesUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
     case 'shell-output': return okResult(message.id, await effects.shellOutput(message.payload));
     case 'shell-stop': return okResult(message.id, await effects.shellStop(message.payload));
+    case 'workflow-runs-list': return okResult(message.id, await effects.workflowRunsList(message.payload));
+    case 'workflow-runs-subscribe': effects.workflowRunsSubscribe(message.payload); return okResult(message.id);
+    case 'workflow-runs-unsubscribe': effects.workflowRunsUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
+    case 'workflow-run-open': await effects.workflowRunOpen(message.payload); return okResult(message.id);
     case 'storage': return okResult(message.id, await effects.storage(message.payload));
     case 'result-cards': effects.setResultCards(message.payload); return okResult(message.id);
     case 'status-controls': effects.setStatusControls(message.payload.controls); return okResult(message.id);

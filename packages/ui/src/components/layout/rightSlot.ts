@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ContextZone } from '@/lib/workspace/zones';
 
 /**
  * The right slot beside the chat holds the work-status card and the context
@@ -47,6 +48,9 @@ export const setWorkStatusHost = (node: HTMLElement | null): void => {
 export const setChatCovered = (covered: boolean): void => {
   if (useRightSlotStore.getState().chatCovered !== covered) useRightSlotStore.setState({ chatCovered: covered });
 };
+
+export const isZoneCoveredByPage = (zone: ContextZone, chatCovered: boolean): boolean =>
+  zone === 'bottom' && chatCovered;
 
 export const setWorkStatusReserved = (reserved: boolean): void => {
   if (useRightSlotStore.getState().workStatusReserved !== reserved) useRightSlotStore.setState({ workStatusReserved: reserved });

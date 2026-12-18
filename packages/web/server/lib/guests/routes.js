@@ -31,6 +31,7 @@ import { runGuestFileOperation } from './files.js';
 import { AGENTWIKI_GUEST_ID } from './agentwiki-mcp.js';
 import { BROWSERSKILL_GUEST_ID, CUA_GUEST_ID } from '../computer-use/paths.js';
 import { createGuestFrameGrants } from './frame-grants.js';
+import { registerGuestWorkflowReads } from './workflow-reads.js';
 import { injectGuestAssetTokens, parseGuestUrlToken } from './html-tokens.js';
 import { injectGuestDocumentStyles } from './html-styles.js';
 import { installGuest, installGuestFromZipBuffer, parseInstallRequest, uninstallGuest } from './install.js';
@@ -243,6 +244,7 @@ export const registerGuestRoutes = (app, {
   computerUseRuntime = null,
   // The tracker registry: a host-auth guest borrows its tracker's sign-in.
   trackers = null,
+  workflowReads = null,
 }) => {
   const persistPath = extensionsPersistPath(openchamberDataDir);
   const authPath = guestAuthPersistPath(openchamberDataDir);
@@ -272,6 +274,8 @@ export const registerGuestRoutes = (app, {
     }
     return findInstalledGuest(id, persistPath);
   };
+
+  if (workflowReads) registerGuestWorkflowReads(app, { ...workflowReads, loadGuest });
 
   app.get('/api/guests', async (_req, res) => {
     try {
