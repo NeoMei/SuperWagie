@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { createDeviceMonitor } from './device-monitor.js';
 import { z } from 'zod';
 import { PlatformAccountError } from './runtime.js';
 import { createDeviceSessionStore } from './device-session-store.js';
@@ -281,7 +282,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
   function verify(key, session) {
     if (session.verifying) return session.verifying;
     session.verifying = (async () => {
-      const reply = await request('session', 'GET', undefined, session.grant.accessToken);
+      const reply = await request('session?appId=' + appId, 'GET', undefined, session.grant.accessToken);
       checkCurrent(key, session);
       if (reply.status === 401 || reply.status === 403) {
         forget(key);
@@ -596,6 +597,15 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
   });
 
+  const sendMonitor = createDeviceMonitor({ origin, appId, fetchImpl, now, env });
+  function monitor(identity, input, signal) {
+    const key = keyFor(identity);
+    const session = sessionFor(key);
+    if (!session?.verified) throw denied('monitoring_unavailable', 403);
+    return sendMonitor(session, input, () => sessions.get(key) === session
+      && Date.parse(session.verified.expiresAt) > now(), signal);
+  }
+
   async function logout(identity) {
     const key = keyFor(identity);
     attempts.delete(key);
@@ -667,6 +677,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
   }
 
   return { appId, authMethods, begin, poll, passwordLogin, sendVerificationCode, resendVerificationCode, verifyVerificationCode, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout, agentwikiWebHandoff,
+    monitor,
     instancePrincipal: (identity) => ({ issuer: origin.origin, userId: actor(identity).actingUserId }),
   };
 }

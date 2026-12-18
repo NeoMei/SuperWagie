@@ -11,3 +11,6 @@ export const useAccountAvatar = () => {
   const device = useDeviceAccount();
   return managed || device;
 };
+
+type UsageChoice = { enabled: boolean; change: (enabled: boolean) => void };
+export const UsageContext = createContext<UsageChoice | null>(null);

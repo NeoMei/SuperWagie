@@ -2447,6 +2447,8 @@ export const settingsDict = {
   'settings.openchamber.visual.option.largeTextPaste.inlineDoublePaste.label': 'Paste inline, double-paste to attach',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': 'Send anonymous usage reports',
   'settings.openchamber.visual.field.sendAnonymousUsageReports': 'Send anonymous usage reports',
+  'settings.general.usageMonitor': 'Share app activity and error counts with UniHub',
+  'settings.general.usageMonitorDescription': 'On this device, send a random ID, platform, version, workspace opens, returns to the app and error counts. Messages, files and error details stay private. Turn off to delete the local ID.',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': 'Helps us understand which app versions are actively used so we can prioritize improvements. Only app version, platform, and runtime are collected - no personal data or code.',
   'settings.openchamber.visual.option.themeMode.system': 'System',
   'settings.openchamber.visual.option.themeMode.system.description': 'Follow system setting',

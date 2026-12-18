@@ -559,6 +559,7 @@ test('renews a rejected desktop device credential before giving up', async () =>
     fetchFixture.mockImplementation(async (input, init) => {
       const path = String(input instanceof Request ? input.url : input);
       requests.push({ path, method: init?.method ?? 'GET' });
+      if (deviceFixture) return deviceFixture(path, init);
       if (path.endsWith('/api/platform-account/session')) return readResponse ? readResponse() : Response.json(response);
       if (path.endsWith('/api/platform-account/password')) {
         passwordWrites.push(String(init?.body));
@@ -732,3 +733,44 @@ for (const outcome of ['success', 'failure'] as const) {
     expect(requests.filter(({ path }) => path.endsWith('/logout')).map(({ path }) => new URL(path).origin)).toEqual(['http://recovery-a.test']);
   });
 }
+
+test('device monitoring starts on explicit consent and stops on withdrawal', async () => {
+  switchRuntimeEndpoint({ apiBaseUrl: 'http://usage.test', runtimeKey: 'test-usage' });
+  const { UsageContext } = await import('./platformServicesContext');
+  function Control() {
+    const usage = React.useContext(UsageContext);
+    return usage && <button onClick={() => usage.change(!usage.enabled)}>{usage.enabled ? 'Disable' : 'Allow'}</button>;
+  }
+  const sent: string[] = [];
+  deviceFixture = async (path, init) => {
+    if (path.endsWith('/monitor')) {
+      sent.push(String(init?.body));
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({ ...signedIn, deviceAccount: true });
+  };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, '__APP_VERSION__');
+  Object.defineProperty(globalThis, '__APP_VERSION__', { configurable: true, value: '2.7.194' });
+  try {
+    await act(async () => root.render(<I18nProvider><PlatformAccountGate><Control /></PlatformAccountGate></I18nProvider>));
+    expect(sent).toHaveLength(0);
+    expect(host.textContent).toContain('Allow');
+    await clickButton('Allow');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('workspace_opened');
+    expect(sent[0]).not.toContain(signedIn.user.id);
+    window.dispatchEvent(new Event('error'));
+    window.dispatchEvent(new Event('error'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain('app_error');
+    await clickButton('Disable');
+    window.dispatchEvent(new Event('unhandledrejection'));
+    expect(sent).toHaveLength(2);
+    expect(host.textContent).toContain('Allow');
+  } finally {
+    if (previous) Object.defineProperty(globalThis, '__APP_VERSION__', previous);
+    else Reflect.deleteProperty(globalThis, '__APP_VERSION__');
+  }
+});

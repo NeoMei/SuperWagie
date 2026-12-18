@@ -2402,6 +2402,8 @@ export const settingsDict = {
   'settings.openchamber.visual.option.largeTextPaste.inlineDoublePaste.label': '直接粘贴，粘贴两次以附加文件',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': '发送匿名使用报告',
   'settings.openchamber.visual.field.sendAnonymousUsageReports': '发送匿名使用报告',
+  'settings.general.usageMonitor': '向 UniHub 发送应用使用情况和异常次数',
+  'settings.general.usageMonitorDescription': '仅在本机发送随机标识、平台、版本、打开工作区和返回前台的情况及异常次数。不会发送对话、文件或错误详情。关闭后删除本地标识。',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': '帮助我们了解哪些应用版本正在被积极使用，以便优先改进。仅收集应用版本、平台和运行时信息，不收集个人数据或代码。',
   'settings.openchamber.visual.option.themeMode.system': '跟随系统',
   'settings.openchamber.visual.option.themeMode.system.description': '跟随系统设置',

@@ -60,6 +60,7 @@ import { z } from 'zod';
  *   configuration egress guard, and an unbound dictation or short voice input
  *   fails closed at its own server boundary.
  * - Push notifications carry no message text or session name (`notifications`).
+ * - Device monitoring is unavailable, including activity and error counts.
  * - Update checks still run but never report usage (`package-manager.js`).
  * - Product help downloads public content without questions, history, project
  *   paths, credentials or installation identifiers (`product-help`). It can

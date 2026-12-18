@@ -126,3 +126,5 @@ The desktop shell stores its bearer in the protected desktop settings file and
 needs it after an app restart. A short browser cookie lifetime would otherwise
 make a normal desktop restart look like a logout, so trusted desktop bearers use
 a finite lifetime with a 30-day floor while the user can opt out per device.
+
+UsageMonitor mounts with the verified device workspace. Its separate per-user, per-runtime local choice defaults off. Opening the workspace, returning to the foreground and client errors can report fixed events. Logout, expiration, withdrawal or runtime changes end the subscription. Standalone, legacy, VS Code and enterprise workspaces do not opt in. No timer sends heartbeats.

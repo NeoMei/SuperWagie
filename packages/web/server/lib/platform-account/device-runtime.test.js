@@ -44,6 +44,7 @@ describe('UniHub device runtime', () => {
     nativeHandler = async () => Response.json({ status: 'issued', ...grant });
     authority = async (url, init) => {
       calls.push(url.pathname);
+      if (url.pathname === '/api/device/session') expect(url.searchParams.get('appId')).toBe(env.OPENCHAMBER_UNIHUB_APP_ID);
       if (url.pathname.endsWith('/start')) return Response.json({
         deviceCode: 'fixture-device-code-never-in-renderer', userCode: 'ABCD1234', interval: 1, expiresIn: 300,
         verificationUrl: env.OPENCHAMBER_UNIHUB_API_URL + '/device/verify/12345678-1234-4567-89ab-123456789abc',
