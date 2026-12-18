@@ -15,6 +15,7 @@ import type { RecoveredQuestion } from '@/sync/recoverable-questions';
 import { readWebSearchConsent } from '@/lib/opencode/websearch';
 import { useUIStore } from '@/stores/useUIStore';
 import { useScopedBlockingForms, useRecoveredQuestions, useSessions } from '@/sync/sync-context';
+import { blockingRequestKey } from '@/sync/scoped-blocking-requests';
 import { revealWaitingPage, useRequestReveal } from '@/sync/request-reveal';
 import { useChatSessionSelection } from './chatColumnSession';
 import * as sessionActions from '@/sync/session-actions';
@@ -96,11 +97,11 @@ const FormDockView: React.FC<FormDockProps> = ({ sessionId, directory, hidden })
         <AnimatePresence>
             {hidden ? null : form ? (
                 webSearchConsent
-                    ? <WebSearchConsentDock key={form.id} form={form} consent={webSearchConsent} />
-                    : <FormDockPanel key={form.id} form={form} forms={forms} directory={directory} readingHistory={readingHistory} />
+                    ? <WebSearchConsentDock key={blockingRequestKey(form.sessionID, form.id)} form={form} consent={webSearchConsent} />
+                    : <FormDockPanel key={blockingRequestKey(form.sessionID, form.id)} form={form} forms={forms} directory={directory} readingHistory={readingHistory} />
             ) : recoveredFirst ? (
                 <FormDockPanel
-                    key={recoveredFirst.form.id}
+                    key={blockingRequestKey(recoveredFirst.form.sessionID, recoveredFirst.form.id)}
                     form={recoveredFirst.form}
                     forms={forms}
                     directory={directory}

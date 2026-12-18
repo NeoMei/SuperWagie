@@ -4,6 +4,7 @@ import type { Session } from "@/lib/opencode/model"
 import {
   areRequestArraysReferentiallyEqual,
   collectScopedBlockingRequests,
+  computeSubtreeIds,
 } from "./scoped-blocking-requests"
 
 const session = (id: string, parentID?: string): Session => ({ id, parentID }) as Session
@@ -17,19 +18,18 @@ describe("scoped blocking requests", () => {
     const empty: Array<typeof rootRequest> = []
 
     const result = collectScopedBlockingRequests(
-      [
+      computeSubtreeIds([
         session("ses_root"),
         session("ses_child", "ses_root"),
         session("ses_grandchild", "ses_child"),
         session("ses_sibling"),
-      ],
+      ], "ses_root"),
       {
         ses_root: [rootRequest],
         ses_child: [childRequest],
         ses_grandchild: [grandchildRequest],
         ses_sibling: [siblingRequest],
       },
-      "ses_root",
       empty,
     )
 
@@ -39,8 +39,8 @@ describe("scoped blocking requests", () => {
   test("returns the provided empty array when no scoped requests exist", () => {
     const empty: Array<{ id: string }> = []
 
-    expect(collectScopedBlockingRequests([session("ses_root")], {}, "ses_root", empty)).toBe(empty)
-    expect(collectScopedBlockingRequests([session("ses_root")], {}, null, empty)).toBe(empty)
+    expect(collectScopedBlockingRequests(["ses_root"], {}, empty)).toBe(empty)
+    expect(collectScopedBlockingRequests([], {}, empty)).toBe(empty)
   })
 
   test("compares request arrays by item identity", () => {

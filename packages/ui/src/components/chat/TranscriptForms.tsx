@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { useRecoveredQuestions, useScopedBlockingForms } from '@/sync/sync-context';
+import { blockingRequestKey } from '@/sync/scoped-blocking-requests';
 import { dispatchPageWaiting } from './lib/scroll/timelineScrollIntent';
 import { FormCard } from './FormCard';
 
@@ -14,12 +15,12 @@ export const TranscriptForms: React.FC<{
     return (
         <>
             {forms.map((form) => (
-                <WaitingForm key={form.id} id={form.id}>
+                <WaitingForm key={blockingRequestKey(form.sessionID, form.id)} id={form.id}>
                     <FormCard form={form} inChat directory={directory} />
                 </WaitingForm>
             ))}
             {recovered.map((question) => (
-                <WaitingForm key={question.form.id} id={question.form.id}>
+                <WaitingForm key={blockingRequestKey(question.form.sessionID, question.form.id)} id={question.form.id}>
                     <FormCard form={question.form} recovered={question} inChat directory={directory} />
                 </WaitingForm>
             ))}

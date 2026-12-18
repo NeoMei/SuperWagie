@@ -234,6 +234,7 @@ mock.module("./session-ui-store", () => ({
         selectedSessions.push({ sessionId, directoryHint })
       },
       setWorktreeMetadata: () => {},
+      availableWorktreesByProject: new Map(),
       setSessionDirectory: (sessionID: string, directory: string) => {
         movedSessionDirectories.push({ sessionID, directory })
       },
@@ -450,6 +451,7 @@ mock.module("./send-failure-classification", () => ({
 }))
 
 mock.module("@/lib/chatDirectories", () => ({
+  isChatDirectoryPath: () => false,
   deleteChatDirectory: async (directory: string) => {
     deletedChatDirectories.push(directory)
   },
@@ -469,6 +471,7 @@ mock.module("./sync-refs", () => ({
 }))
 
 import { INITIAL_STATE } from "./types"
+import { useProjectsStore } from "@/stores/useProjectsStore"
 import type { DirectoryStore } from "./child-store"
 import type { Message, ModelSelection, Part, Session, SessionStatus } from "@/lib/opencode/model"
 import type { LinkedIssue } from "@/lib/linkedIssues"
@@ -3262,13 +3265,16 @@ describe("blocking request reply routing and stale recovery (issue OPE-236)", ()
     expect(replyCalls[0]?.params.requestID).toBe("perm-wt")
   })
 
-  test("falls back to the containing store key when the session record carries no directory", async () => {
+  test("uses the asking session's store when another folder holds the same form ID", async () => {
     const form = buildForm("q-1", "session-a")
     const store = createStore({}, {
       session: [{ id: "session-a" } as Session],
       form: { "session-a": [form] },
     })
-    const childStores = createChildStores([["/test/project", store]])
+    const other = createStore({}, {
+      form: { "session-other": [buildForm("q-1", "session-other")] },
+    })
+    const childStores = createChildStores([["/other/project", other], ["/test/project", store]])
 
     const { setActionRefs, replyToForm } = await import("./session-actions")
     setActionRefs(childStores, () => "/test/project", enqueueMaterialization)
@@ -3489,6 +3495,7 @@ describe("dismissPermission not-found handling", () => {
   beforeEach(() => {
     replyCalls.length = 0
     permissionReplyError = null
+    formCancelError = null
   })
 
   test("clears the stale permission and rethrows on PermissionNotFoundError", async () => {
@@ -3551,6 +3558,72 @@ describe("dismissOpenPermissionsForSession", () => {
   beforeEach(() => {
     replyCalls.length = 0
     permissionReplyError = null
+    formCancelError = null
+  })
+
+  test("sending dismisses recovered requests behind a cold ancestor in another directory", async () => {
+    const previousSessions = globalActiveSessions
+    const previousProjects = useProjectsStore.getState().projects
+    const makeSession = (id: string, directory: string, parentID?: string): SessionWithDirectory => ({
+      id, directory, parentID, projectID: "project", title: id, cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 },
+    })
+    const parent = makeSession("cold-root", "/test/project")
+    const middle = makeSession("cold-middle", "/cold/middle", parent.id)
+    const child = makeSession("cold-child", "/cold/child", middle.id)
+    const form = buildForm("question", child.id)
+    const permission = buildPermission("allow", child.id)
+    const locationForm = buildForm("elicitation", "global")
+    const parentStore = createStore({}, { session: [parent] })
+    const childStore = createStore({ [child.id]: [permission] }, {
+      session: [],
+      form: { [child.id]: [form], global: [locationForm] },
+    })
+    const { setActionRefs, dismissOpenFormsForSession, dismissOpenPermissionsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([[parent.directory!, parentStore], [child.directory!, childStore]]), () => parent.directory!)
+    globalActiveSessions = [parent, middle, child]
+    useProjectsStore.setState({ projects: [{ id: "cold-child-project", path: child.directory!, addedAt: 1 }] })
+    try {
+      expect(await dismissOpenFormsForSession(parent.id)).toBe(true)
+      expect(await dismissOpenPermissionsForSession(parent.id)).toBe(true)
+      expect(replyCalls.map((call) => [call.method, call.params.sessionID, call.params.directory])).toEqual([
+        ["form.cancel", child.id, child.directory],
+        ["permission.reply", child.id, child.directory],
+      ])
+      expect(childStore.getState().form).toEqual({ global: [locationForm] })
+      expect(childStore.getState().permission).toEqual({})
+    } finally {
+      globalActiveSessions = previousSessions
+      useProjectsStore.setState({ projects: previousProjects })
+    }
+  })
+
+  test("rejecting on send leaves a different session's same-ID permission answerable", async () => {
+    const first: SessionWithDirectory = {
+      id: "asking-first", directory: "/test/project", projectID: "project", title: "asking-first", cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 },
+    }
+    const second: SessionWithDirectory = {
+      id: "asking-second", directory: "/other/project", projectID: "project", title: "asking-second", cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 1, updated: 1 },
+    }
+    const firstPermission = buildPermission("same", first.id)
+    const secondPermission = buildPermission("same", second.id)
+    const firstStore = createStore({ [first.id]: [firstPermission] }, { session: [first] })
+    const secondStore = createStore({ [second.id]: [secondPermission] }, { session: [second] })
+    const { setActionRefs, dismissOpenPermissionsForSession, respondToPermission } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", firstStore], [second.directory!, secondStore]]), () => "/test/project")
+    expect(await dismissOpenPermissionsForSession(first.id)).toBe(true)
+    expect(firstStore.getState().permission[first.id]).toBeUndefined()
+    expect(secondStore.getState().permission[second.id]).toEqual([secondPermission])
+    await respondToPermission(second.id, secondPermission.id, "once")
+    expect(replyCalls.map((call) => [call.params.sessionID, call.params.requestID, call.params.reply])).toEqual([
+      [first.id, "same", "reject"],
+      [second.id, "same", "once"],
+    ])
   })
 
   test("returns false and rejects nothing when no permissions are pending", async () => {

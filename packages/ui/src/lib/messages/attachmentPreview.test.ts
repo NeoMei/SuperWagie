@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { FilePart } from '@/lib/opencode/model';
+import { userMarkdownCodeRanges } from '@/components/chat/message/parts/userTextPartContent';
 import {
+    attachmentCitationsOutsideCode,
     collectOpenableAttachmentNames,
     decodeDataUrlText,
     findAttachmentPart,
@@ -148,4 +150,14 @@ describe('matching a citation to its attachment', () => {
         expect(decodeDataUrlText('data:text/plain;base64,aGk=')).toBe('hi');
         expect(decodeDataUrlText('https://example.com/x.txt')).toBeNull();
     });
+});
+
+test('only a matching fence closes code for plain attachment citations', () => {
+    const text = '````text\n~~~\n[note.txt]\n```\n[note.txt]\n````\n[note.txt]';
+    expect(attachmentCitationsOutsideCode(text, ['note.txt'], userMarkdownCodeRanges(text)).get('note.txt')).toEqual([false, false, true]);
+});
+
+test('inline, indented and unclosed code citations do not count as prose', () => {
+    const text = '`[note.txt]` and [note.txt]\n\n    [note.txt]\n\n~~~\n[note.txt]';
+    expect(attachmentCitationsOutsideCode(text, ['note.txt'], userMarkdownCodeRanges(text)).get('note.txt')).toEqual([false, true, false, false]);
 });

@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import type { PermissionRequest } from '@/types/permission';
 import { useScopedBlockingPermissions } from '@/sync/sync-context';
+import { blockingRequestKey } from '@/sync/scoped-blocking-requests';
 import { useRequestReveal } from '@/sync/request-reveal';
 import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight';
 import {
@@ -50,20 +51,21 @@ const PermissionDockPanel: React.FC<{ permissions: PermissionRequest[] }> = ({ p
     // "Open session" on a request's toast expands the dock on that request.
     const permissionIds = React.useMemo(() => permissions.map((permission) => permission.id), [permissions]);
     useRequestReveal(permissionIds, React.useCallback((id: string) => {
-        setSelectedId(id);
+        const request = permissions.find((permission) => permission.id === id);
+        if (request) setSelectedId(blockingRequestKey(request.sessionID, request.id));
         setCollapsed(false);
-    }, []));
+    }, [permissions]));
 
     // The chosen request stays current while it is pending; a request that
     // was answered elsewhere (another client, auto-accept) falls back to the
     // oldest one still open.
-    const currentIndex = Math.max(0, permissions.findIndex((permission) => permission.id === selectedId));
+    const currentIndex = Math.max(0, permissions.findIndex((permission) => blockingRequestKey(permission.sessionID, permission.id) === selectedId));
     const current = permissions[currentIndex];
     const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, !collapsed, 320);
 
     return (
         <PermissionDockRequest
-            key={current.id}
+            key={blockingRequestKey(current.sessionID, current.id)}
             permission={current}
             permissions={permissions}
             currentIndex={currentIndex}
@@ -127,13 +129,13 @@ const PermissionDockRequest: React.FC<{
                             const label = t('chat.permissionDock.stepAria', { index: String(index + 1), tool: getPermissionToolPresentation(entry, t).name });
                             return (
                                 <button
-                                    key={entry.id}
+                                    key={blockingRequestKey(entry.sessionID, entry.id)}
                                     type="button"
                                     role="tab"
                                     aria-selected={index === currentIndex}
                                     aria-label={label}
                                     title={label}
-                                    onClick={() => onSelect(entry.id)}
+                                    onClick={() => onSelect(blockingRequestKey(entry.sessionID, entry.id))}
                                     className="flex size-4 items-center justify-center"
                                 >
                                     <span className={cn('block size-1.5 rounded-full transition-colors', index === currentIndex ? 'bg-primary' : 'bg-foreground/15')} />

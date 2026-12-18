@@ -26,8 +26,36 @@ const EVENT_PATH = '/api/event';
 const CONTROL_PATH = '/api/openchamber/events';
 const NOTIFICATIONS_PATH = '/api/notifications/stream';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
+const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
 const MODES_UPDATED = 'openchamber:permission-auto-accept.updated';
 const LEFT_FOR_USER = 'openchamber:permission-auto-accept.left-for-user';
+const UPSTREAM_NOTICE_INTERVAL_MS = 1_000;
+
+const createNoticePacer = (send) => {
+  const windows = new Map();
+  const note = (key) => {
+    const open = windows.get(key);
+    if (open) {
+      open.again = true;
+      return;
+    }
+    send(key);
+    const window = {
+      again: false,
+      timer: setTimeout(() => {
+        windows.delete(key);
+        if (window.again) note(key);
+      }, UPSTREAM_NOTICE_INTERVAL_MS),
+    };
+    window.timer.unref?.();
+    windows.set(key, window);
+  };
+  const close = () => {
+    for (const { timer } of windows.values()) clearTimeout(timer);
+    windows.clear();
+  };
+  return { note, close };
+};
 // Both streams inside are quiet but for a heartbeat, every 25 and 20 seconds, so a quiet minute
 // is a dead stream; the reader's default of 20 seconds would drop and remake a healthy idle one.
 const SPACE_STATE_STALL_TIMEOUT_MS = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS;
@@ -94,6 +122,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
   const sources = new Map();
 
   const inject = (spaceId, payload, directory) => hub.injectEvent({ payload, directory, spaceId });
+  const terminalNotices = createNoticePacer((spaceId) => broadcastUiEvent?.({ type: TERMINAL_SESSIONS_CHANGED, properties: { spaceId } }));
 
   const announce = (spaceId, status, wasReady) => {
     inject(spaceId, { type: 'openchamber:space-stream', properties: { spaceId, status, wasReady, timestamp: now() } }, 'global');
@@ -163,8 +192,14 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     if (broadcastUiEvent) {
       source.stateReaders.push(startStateReader(spaceId, controller.signal, {
         path: CONTROL_PATH,
-        announce: () => broadcastUiEvent({ type: 'openchamber:space-queue-stream', properties: { spaceId, status: 'connected' } }),
-        forward: (payload) => { if (payload?.type === QUEUE_UPDATED) forwardQueueUpdate(spaceId, payload); },
+        announce: () => {
+          broadcastUiEvent({ type: 'openchamber:space-queue-stream', properties: { spaceId, status: 'connected' } });
+          terminalNotices.note(spaceId);
+        },
+        forward: (payload) => {
+          if (payload?.type === QUEUE_UPDATED) forwardQueueUpdate(spaceId, payload);
+          else if (payload?.type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(spaceId);
+        },
       }));
     }
     if (broadcastGlobalUiEvent) {
@@ -280,6 +315,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     has: (spaceId) => sources.has(spaceId),
     close() {
       for (const spaceId of Array.from(sources.keys())) stop(spaceId);
+      terminalNotices.close();
     },
   };
 }

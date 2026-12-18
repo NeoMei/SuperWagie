@@ -14,7 +14,6 @@ import { CODE_FONT_OPTION_MAP, DEFAULT_MONO_FONT } from '@/lib/fontOptions';
 import { convertThemeToXterm } from '@/lib/terminalTheme';
 import { usePageColors } from '@/hooks/usePageColors';
 import { TerminalViewport, type TerminalController } from '@/components/terminal/TerminalViewport';
-import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import type { MonoFontOption } from '@/lib/fontOptions';
 import type { TerminalTheme } from '@/lib/terminalTheme';
 import { cn } from '@/lib/utils';
@@ -34,7 +33,7 @@ import { extractProxiedPorts, extractTerminalPreviewUrl, isTerminalPreviewUrlAva
 import { reachesDevServersThroughTunnel } from '@/lib/browser/devTunnel';
 import { useI18n } from '@/lib/i18n';
 import { PROJECT_ACTION_ICONS } from '@/lib/projectActions';
-import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
+import { useTerminalSelectionForChat } from '@/hooks/useTerminalSelectionForChat';
 import { applyTerminalModifier, terminalControlCharacter, terminalSequenceForKey, type TerminalModifier as Modifier, type TerminalQuickKey as MobileKey } from '@/lib/terminalInput';
 import { formatShortcutForDisplay } from '@/lib/shortcuts';
 import { observeTerminalSessions } from '@/lib/terminalSessionObserver';
@@ -162,7 +161,6 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ visible, directory, 
     const appendToBuffer = useTerminalStore((s) => s.appendToBuffer);
     const replaceBuffer = useTerminalStore((s) => s.replaceBuffer);
     const setTabPreviewUrl = useTerminalStore((s) => s.setTabPreviewUrl);
-    const addContextDraft = useInlineCommentDraftStore((s) => s.addDraft);
 
     const openContextPreview = useUIStore((state) => state.openContextPreview);
 
@@ -216,6 +214,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ visible, directory, 
     const terminalIdRef = React.useRef<string | null>(terminalSessionId);
     const directoryRef = React.useRef<string | null>(terminalDirectory);
     const terminalControllerRef = React.useRef<TerminalController | null>(null);
+    const rootRef = React.useRef<HTMLDivElement | null>(null);
     const tabControllersRef = React.useRef(new Map<string, TerminalController>());
     const lastViewportSizeRef = React.useRef<{ cols: number; rows: number } | null>(null);
     // The grid Ghostty actually fitted for a tab. A visible tab spawns its shell
@@ -784,22 +783,13 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ visible, directory, 
         disconnectStream();
     }, [createTab, disconnectStream, terminalDirectory, setActiveTab]);
 
-    const handleAttachSelection = React.useCallback(() => {
-        const selection = terminalControllerRef.current?.getSelection();
-        const sessionKey = currentSessionId ?? (newSessionDraft?.open ? 'draft' : null);
-        if (!selection || !sessionKey || !activeTab || !contextDirectory) return;
-        addContextDraft({ directory: contextDirectory, sessionKey }, {
-            source: 'terminal',
-            fileLabel: activeTab.label,
-            startLine: selection.startLine,
-            endLine: selection.endLine,
-            code: selection.text,
-            language: '',
-            terminalId: activeTab.terminalSessionId ?? activeTab.id,
-            text: '',
-        });
-        queueMicrotask(focusChatInput);
-    }, [activeTab, addContextDraft, contextDirectory, currentSessionId, newSessionDraft?.open]);
+    const handleAttachSelection = useTerminalSelectionForChat({
+        rootRef,
+        controllerRef: terminalControllerRef,
+        contextDirectory,
+        sessionKey: currentSessionId ?? (newSessionDraft?.open ? 'draft' : null),
+        activeTab,
+    });
 
     // Touch hosts have no keyboard shortcut for copy, so the toolbar offers the
     // same action the desktop gets from Cmd/Ctrl+C on a selection.
@@ -1266,7 +1256,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ visible, directory, 
     );
 
     return (
-        <div className="flex h-full flex-col overflow-hidden bg-[var(--surface-background)]">
+        <div ref={rootRef} className="flex h-full flex-col overflow-hidden bg-[var(--surface-background)]">
             <TerminalTabRenameDialog
                 currentLabel={renamingTab?.label ?? null}
                 onRename={handleRenameTab}

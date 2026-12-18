@@ -4,6 +4,7 @@ import React from 'react';
 import type { FilePart, Part } from '@/lib/opencode/model';
 
 import { useReferenceLinkChips } from './parts/referenceLinkChips';
+import { useAttachmentTileVisibility } from './parts/useAttachmentTileVisibility';
 import { readContextPart } from '@/lib/messages/contextParts';
 import { sessionMentionChipsOf } from './parts/sessionMentionChips';
 import UserTextPart from './parts/UserTextPart';
@@ -462,11 +463,12 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
         readContextPart(part) ? [] : [extractTextContent(part)]
     )), [userContentParts]);
     const referenceLinkChips = useReferenceLinkChips(userTexts, parts);
+    const { textContainerRef, covered } = useAttachmentTileVisibility(parts);
     const attachmentRowParts = React.useMemo(() => {
-        if (referenceLinkChips.size === 0) return parts;
-        const inline = new Set([...referenceLinkChips.values()].map(({ part }) => part));
-        return parts.filter((part) => !inline.has(part));
-    }, [parts, referenceLinkChips]);
+        if (!referenceLinkChips.size && !covered.size) return parts;
+        const inline = new Set<Part>([...referenceLinkChips.values()].map(({ part }) => part));
+        return parts.filter((part) => !inline.has(part) && (part.type !== 'file' || !covered.has(part)));
+    }, [parts, referenceLinkChips, covered]);
     const attachmentFilenames = React.useMemo(() => parts.flatMap((part) => (
         part.type === 'file' && part.filename ? [attachmentBasename(part.filename)] : []
     )), [parts]);
@@ -777,7 +779,7 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
                 there: `overflow-hidden` already makes the text a scroll
                 container, and `overscroll-contain` on it stopped the wheel
                 over any prompt from reaching the chat. */}
-            <div className="leading-relaxed text-foreground/90 text-base overflow-hidden scrollbar-none in-data-[turn-sticky-header]:max-h-[40dvh] in-data-[turn-sticky-header]:overflow-y-auto in-data-[turn-sticky-header]:overscroll-contain">
+            <div ref={textContainerRef} className="leading-relaxed text-foreground/90 text-base overflow-hidden scrollbar-none in-data-[turn-sticky-header]:max-h-[40dvh] in-data-[turn-sticky-header]:overflow-y-auto in-data-[turn-sticky-header]:overscroll-contain">
                 {/* Positional keys, not part ids: the server echo of a just-sent
                     message swaps the optimistic part id, and id-based keys would
                     remount the text subtree (blank frame + height jump). */}

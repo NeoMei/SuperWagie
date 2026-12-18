@@ -239,8 +239,12 @@ type TrackedItemsChangedEvent = { type: 'tracked-items-changed'; records: z.infe
 
 const eventStreamReadySchema = z.object({ connectionId: z.string().min(1).optional() });
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
+const spaceIdSchema = z.string().regex(/^[0-9a-f]{12}$/);
 // The host follows one isolated space's queue or permission modes again.
-const spaceStreamConnectedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
+const spaceStreamConnectedSchema = z.object({ spaceId: spaceIdSchema, status: z.literal('connected') });
+const terminalSessionsChangedSchema = z.object({
+  spaceId: spaceIdSchema.optional(),
+});
 
 const notificationPropertiesSchema = z.object({
   title: z.string().optional(),
@@ -255,7 +259,7 @@ const notificationPropertiesSchema = z.object({
 
 type OpenChamberEvent =
   | { type: 'notification-withdrawn'; tag: string }
-  | { type: 'terminal-sessions-changed' }
+  | { type: 'terminal-sessions-changed'; spaceId: string | null }
   | { type: 'notification'; payload: z.infer<typeof notificationPropertiesSchema> }
   /** `connectionId` names this connection on the server; absent from servers before tracked items. */
   | { type: 'event-stream-ready'; connectionId: string | null }
@@ -458,7 +462,10 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
-    for (const listener of listeners) listener({ type: 'terminal-sessions-changed' });
+    const parsed = terminalSessionsChangedSchema.safeParse(envelope.properties ?? {});
+    if (!parsed.success) return;
+    const spaceId = parsed.data.spaceId ?? null;
+    for (const listener of listeners) listener({ type: 'terminal-sessions-changed', spaceId });
     return;
   }
   if (envelope.type === 'openchamber:notification') {

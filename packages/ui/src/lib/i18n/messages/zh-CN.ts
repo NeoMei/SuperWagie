@@ -2173,6 +2173,7 @@ const baseDict = {
   'inlineComment.actions.editComment': '编辑评论',
   'inlineComment.actions.deleteComment': '删除评论',
   'inlineComment.toast.selectSessionToSave': '请选择会话以保存评论',
+  'inlineComment.toast.noRoom': '无法保存评论：未发送的评论已占满可用空间。请在此会话或其他会话中发送或删除部分评论，然后重试。',
   'header.services.openWithCurrent': '打开实例、用量和 MCP（当前：{current}）',
   'header.services.open': '打开服务、用量和 MCP',
   'header.services.title': '服务',

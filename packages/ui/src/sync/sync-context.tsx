@@ -145,7 +145,8 @@ import { formatMessage, useI18nStore } from "@/lib/i18n"
 import { sessionEvents } from "@/lib/sessionEvents"
 import { fileTreeChanges } from "@/lib/fileTreeChanges"
 import { listGlobalSessionPages, splitGlobalSessionsByArchived, type GlobalSessionRecord, type SessionPageLister } from "@/stores/globalSessions"
-import { areRequestArraysReferentiallyEqual, collectScopedBlockingRequests, computeSubtreeIds } from "./scoped-blocking-requests"
+import { computeSubtreeIds } from "./scoped-blocking-requests"
+import { composerRequestReader, type ComposerBlockingRequests } from "./pending-descendant-requests"
 import { EMPTY_USER_MESSAGE_HISTORY_SNAPSHOT, buildUserMessageHistorySnapshot, type TranscriptPrompt, type UserMessageHistorySnapshot } from "./user-message-history"
 import {
   EMPTY_SESSION_MESSAGE_LOAD_STATE,
@@ -1494,7 +1495,7 @@ export async function resyncBlockingRequestsForDirectory(
   directory: string,
   store: StoreApi<DirectoryStore>,
   candidateSessionIds?: string[],
-  options?: { includePermissions?: boolean; isStale?: () => boolean },
+  options?: { includePermissions?: boolean; isStale?: () => boolean; quiet?: boolean },
 ) {
   const isCurrentRuntime = captureRuntimeInstance()
   const isCurrent = () => isCurrentRuntime() && options?.isStale?.() !== true
@@ -1532,20 +1533,22 @@ export async function resyncBlockingRequestsForDirectory(
       grouped[sessionId].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     }
 
-    for (const [sessionId, forms] of Object.entries(grouped)) {
-      const knownIds = new Set((before.form[sessionId] ?? []).map((item) => item.id))
-      const isViewed = isViewedInCurrentSession(directory, sessionId)
-      if (isViewed) continue
-      for (const form of forms) {
-        if (knownIds.has(form.id)) continue
-        const toastKey = getFormToastKey(sessionId, form.id)
-        if (!toastKey || pendingFormToastIds.has(toastKey)) continue
-        pendingFormToastIds.add(toastKey)
-        toast.info(form.title, {
-          id: `form-${toastKey}`,
-          description: FORM_TOAST_DESCRIPTION,
-          action: formToastAction(sessionId, directory, form.id),
-        })
+    if (!options?.quiet) {
+      for (const [sessionId, forms] of Object.entries(grouped)) {
+        const knownIds = new Set((before.form[sessionId] ?? []).map((item) => item.id))
+        const isViewed = isViewedInCurrentSession(directory, sessionId)
+        if (isViewed) continue
+        for (const form of forms) {
+          if (knownIds.has(form.id)) continue
+          const toastKey = getFormToastKey(sessionId, form.id)
+          if (!toastKey || pendingFormToastIds.has(toastKey)) continue
+          pendingFormToastIds.add(toastKey)
+          toast.info(form.title, {
+            id: `form-${toastKey}`,
+            description: FORM_TOAST_DESCRIPTION,
+            action: formToastAction(sessionId, directory, form.id),
+          })
+        }
       }
     }
 
@@ -1612,20 +1615,22 @@ export async function resyncBlockingRequestsForDirectory(
       }
     }
 
-    for (const [sessionId, permissions] of Object.entries(grouped)) {
-      const knownIds = new Set((before.permission[sessionId] ?? []).map((item) => item.id))
-      const isViewed = isViewedInCurrentSession(directory, sessionId)
-      if (isViewed) continue
-      for (const permission of permissions) {
-        if (knownIds.has(permission.id)) continue
-        showPermissionNeededToast({
-          permission,
-          directory,
-          isViewed,
-          pendingIds: pendingPermissionToastIds,
-          show: (title, options) => toast.info(title, options),
-          openSession: openRequestFromToast,
-        })
+    if (!options?.quiet) {
+      for (const [sessionId, permissions] of Object.entries(grouped)) {
+        const knownIds = new Set((before.permission[sessionId] ?? []).map((item) => item.id))
+        const isViewed = isViewedInCurrentSession(directory, sessionId)
+        if (isViewed) continue
+        for (const permission of permissions) {
+          if (knownIds.has(permission.id)) continue
+          showPermissionNeededToast({
+            permission,
+            directory,
+            isViewed,
+            pendingIds: pendingPermissionToastIds,
+            show: (title, options) => toast.info(title, options),
+            openSession: openRequestFromToast,
+          })
+        }
       }
     }
 
@@ -4048,86 +4053,33 @@ export function useSessionStartTimes(directory?: string): ReadonlyMap<string, nu
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-const selectPermissionRequestsBySession = (state: State) => state.permission
-const selectFormRequestsBySession = (state: State) => state.form
+const unsubscribeNothing = () => undefined
+const subscribeNothing = () => unsubscribeNothing
+const selectPermissions = (requests: ComposerBlockingRequests) => requests.permissions
+const selectForms = (requests: ComposerBlockingRequests) => requests.forms
 
-/**
- * Forms for the composer of `sessionID`: the session subtree's own, then the
- * directory's location-scoped ones. A location-scoped form has no session to
- * be viewed from, so every session of its directory offers it; the answer is
- * still sent to that directory's OpenCode instance because the reply
- * resolves its directory from the store that holds the form.
- */
-export const collectComposerForms = (
-  sessions: Session[],
-  formsBySession: Record<string, FormRequest[] | undefined>,
-  sessionID: string | null,
-  empty: FormRequest[],
-): FormRequest[] => {
-  const own = collectScopedBlockingRequests(sessions, formsBySession, sessionID, empty)
-  const locationScoped = sessionID ? formsBySession[LOCATION_SCOPED_FORM_SESSION_ID] : undefined
-  if (!locationScoped || locationScoped.length === 0) return own
-  return own === empty ? locationScoped : [...own, ...locationScoped]
-}
-
-type ScopedBlockingRequestCache<T extends { id: string }> = {
-  sessionID: string | null
-  sessions: Session[] | null
-  requestsBySession: Record<string, T[] | undefined> | null
-  result: T[]
-}
-
-function useScopedBlockingRequests<T extends { id: string }>(
+function useScopedBlockingRequests<T>(
   sessionID: string | null,
   directory: string | undefined,
-  selectRequestsBySession: (state: State) => Record<string, T[] | undefined>,
+  select: (requests: ComposerBlockingRequests) => T[],
   empty: T[],
-  collect: (
-    sessions: Session[],
-    requestsBySession: Record<string, T[] | undefined>,
-    sessionID: string | null,
-    empty: T[],
-  ) => T[] = collectScopedBlockingRequests,
 ): T[] {
-  const cacheRef = useRef<ScopedBlockingRequestCache<T>>({
-    sessionID: null,
-    sessions: null,
-    requestsBySession: null,
-    result: empty,
-  })
-
-  return useDirectorySync(
-    useCallback((state: State) => {
-      const requestsBySession = selectRequestsBySession(state)
-      const cache = cacheRef.current
-      if (
-        cache.sessionID === sessionID
-        && cache.sessions === state.session
-        && cache.requestsBySession === requestsBySession
-      ) {
-        return cache.result
-      }
-
-      const next = collect(state.session, requestsBySession, sessionID, empty)
-      const result = areRequestArraysReferentiallyEqual(cache.result, next) ? cache.result : next
-      cacheRef.current = {
-        sessionID,
-        sessions: state.session,
-        requestsBySession,
-        result,
-      }
-      return result
-    }, [collect, empty, selectRequestsBySession, sessionID]),
-    directory,
+  const childStores = useChildStoreManager()
+  const store = useDirectoryStore(directory)
+  const reader = useMemo(
+    () => (sessionID ? composerRequestReader(childStores, store, sessionID, resyncBlockingRequestsForDirectory) : null),
+    [childStores, sessionID, store],
   )
+  const read = useCallback(() => (reader ? select(reader.read()) : empty), [empty, reader, select])
+  return React.useSyncExternalStore(reader?.subscribe ?? subscribeNothing, read, read)
 }
 
 export function useScopedBlockingPermissions(sessionID: string | null, directory?: string): PermissionRequest[] {
-  return useScopedBlockingRequests(sessionID, directory, selectPermissionRequestsBySession, EMPTY_PERMISSION_REQUESTS)
+  return useScopedBlockingRequests(sessionID, directory, selectPermissions, EMPTY_PERMISSION_REQUESTS)
 }
 
 export function useScopedBlockingForms(sessionID: string | null, directory?: string): FormRequest[] {
-  return useScopedBlockingRequests(sessionID, directory, selectFormRequestsBySession, EMPTY_FORM_REQUESTS, collectComposerForms)
+  return useScopedBlockingRequests(sessionID, directory, selectForms, EMPTY_FORM_REQUESTS)
 }
 
 /**

@@ -53,6 +53,8 @@ export type State = {
   permission: Record<string, PermissionRequest[]>
   /** Pending forms (the agent asking the user for input), keyed by session. */
   form: Record<string, FormRequest[]>
+  /** Sessions whose pending permissions and forms have been read for this store. */
+  requestCoverage?: ReadonlySet<string>
   vcs: Vcs | undefined
   limit: number
   message: Record<string, Message[]>

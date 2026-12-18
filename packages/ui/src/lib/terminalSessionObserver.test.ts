@@ -8,6 +8,7 @@ let browser: Window;
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 const cleanups: Array<() => void> = [];
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+type EventProperties = { spaceId?: string };
 class MockEventSource {
   static CLOSED = 2;
   static instances: MockEventSource[] = [];
@@ -15,7 +16,7 @@ class MockEventSource {
   onmessage: ((event: { data: string }) => void) | null = null;
   close() { this.readyState = MockEventSource.CLOSED; }
   constructor(_url: string) { MockEventSource.instances.push(this); }
-  emit(type: string) { this.onmessage?.({ data: JSON.stringify({ type, properties: {} }) }); }
+  emit(type: string, properties: EventProperties = {}) { this.onmessage?.({ data: JSON.stringify({ type, properties }) }); }
 }
 
 beforeEach(() => {
@@ -242,4 +243,26 @@ test('rejects a replaced runtime response and refreshes the new runtime', async 
   await tick();
   expect(seen).toEqual([[]]);
   expect(calls).toBe(2);
+});
+
+test('a remote terminal change refreshes every watched directory on that server only', async () => {
+  const source = createTerminal();
+  const space = '/spaces/a1b2c3d4e5f6/repo';
+  const spaceWorktree = '/spaces/a1b2c3d4e5f6/worktree';
+  const otherSpace = '/spaces/0f0f0f0f0f0f/repo';
+  for (const directory of ['/repo', space, spaceWorktree, otherSpace]) {
+    cleanups.push(observeTerminalSessions(source.terminal, directory, () => new Map(), () => {}));
+  }
+  await tick();
+  const stream = MockEventSource.instances[0];
+  const readsAfter = async (properties?: EventProperties) => {
+    source.reads.length = 0;
+    stream.emit('openchamber:terminal-sessions-changed', properties);
+    await tick();
+    return [...source.reads].sort();
+  };
+  expect(await readsAfter({ spaceId: 'a1b2c3d4e5f6' })).toEqual([space, spaceWorktree]);
+  expect(await readsAfter({ spaceId: '0f0f0f0f0f0f' })).toEqual([otherSpace]);
+  expect(await readsAfter({ spaceId: 'invalid' })).toEqual([]);
+  expect(await readsAfter()).toEqual(['', otherSpace, space, spaceWorktree]);
 });
