@@ -190,6 +190,12 @@ const fileUriPath = (uri: string): string | undefined => {
   }
 }
 
+const withSaveCopyParam = (url: string): string => {
+  const comma = url.indexOf(",")
+  if (!url.startsWith("data:") || comma < 0 || url.slice(0, comma).includes(";x-openchamber-save-copy=1")) return url
+  return url.replace(/^(data:[^;,]+)((?:;[^,]*)?,)/i, "$1;x-openchamber-save-copy=1$2")
+}
+
 export async function routeMessage(params: SessionSelectionPolicy & {
   runtimeKey?: string
   sessionId: string
@@ -286,6 +292,7 @@ export async function routeMessage(params: SessionSelectionPolicy & {
       ? async () => inherited.switches : sendSelection
     const selection = { providerID, resolveSelection }
     if (sendFiles.length === 0) return { text, files: sendFiles, ...selection }
+    const saveAll = useUIStore.getState().attachmentSaveMode === "all"
     const auto = isAutoModel(providerID, modelID) && !isVSCodeRuntime()
     if (auto) {
       // The server sees Auto's actual model only after selecting it. The
@@ -293,7 +300,7 @@ export async function routeMessage(params: SessionSelectionPolicy & {
       const files = sendFiles.map((file) => ({
         ...file,
         preserveMime: true,
-        url: file.saveCopy ? file.url.replace(/^(data:image\/[^;,]+)(;base64,)/i, "$1;x-openchamber-save-copy=1$2") : file.url,
+        url: file.saveCopy || (saveAll && file.url.startsWith("data:")) ? withSaveCopyParam(file.url) : file.url,
       }))
       return { text, files, ...selection }
     }
@@ -321,6 +328,7 @@ export async function routeMessage(params: SessionSelectionPolicy & {
         }
       }),
       inputModalities: live ?? (isSpaceDirectory(directory) ? undefined : metadata),
+      saveAll,
       isCurrent,
       write: (files) => opencodeClient.writeOpenCodeTempFiles(directory, files),
     })

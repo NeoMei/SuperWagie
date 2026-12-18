@@ -42,6 +42,7 @@ import {
 } from '@/lib/workspace/zones';
 import { sanitizeWorkStatusSectionOrder, type WorkStatusPanelSectionId } from '@/components/chat/work-status/sections';
 import type { ReviewDiffDestination } from '@/lib/messages/contextParts';
+import { parseAttachmentSaveMode } from '@/lib/settings/attachmentSaveMode';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
 export type ReviewDiffRequest = {
@@ -85,6 +86,7 @@ type DesktopWindowControlsPosition = 'left' | 'right';
 type DesktopWindowControlsStyle = 'classic' | 'traffic-lights';
 export type FileEditorKeymap = 'default' | 'vim';
 export type LargeTextPasteBehavior = 'ask' | 'attach' | 'inline' | 'inline-double-paste';
+export type AttachmentSaveMode = 'none' | 'pasted-images' | 'all';
 export type SessionGoalChecker = 'classifier' | 'small-model';
 
 const DEFAULT_LARGE_TEXT_PASTE_BEHAVIOR: LargeTextPasteBehavior = 'ask';
@@ -1250,7 +1252,7 @@ interface UIStore {
   promptNavigatorEnabled: boolean;
   showSplitAssistantMessageActions: boolean;
   allowPromptingSubagentSessions: boolean;
-  savePastedImagesAsFiles: boolean;
+  attachmentSaveMode: AttachmentSaveMode;
   isExpandedInput: boolean;
   reportUsage: boolean;
   shortcutOverrides: Record<string, ShortcutCombo>;
@@ -1532,7 +1534,7 @@ interface UIStore {
   setPromptNavigatorEnabled: (value: boolean) => void;
   setShowSplitAssistantMessageActions: (value: boolean) => void;
   setAllowPromptingSubagentSessions: (value: boolean) => void;
-  setSavePastedImagesAsFiles: (value: boolean) => void;
+  setAttachmentSaveMode: (value: AttachmentSaveMode) => void;
   viewPagerPage: 'left' | 'center' | 'right';
   setViewPagerPage: (page: 'left' | 'center' | 'right') => void;
   toggleExpandedInput: () => void;
@@ -1788,7 +1790,7 @@ export const useUIStore = create<UIStore>()(
         promptNavigatorEnabled: true,
         showSplitAssistantMessageActions: false,
         allowPromptingSubagentSessions: false,
-        savePastedImagesAsFiles: false,
+        attachmentSaveMode: 'none',
         draftStartersVisible: true,
         isExpandedInput: false,
         reportUsage: true,
@@ -3563,8 +3565,8 @@ export const useUIStore = create<UIStore>()(
         setAllowPromptingSubagentSessions: (value) => {
           set({ allowPromptingSubagentSessions: value });
         },
-        setSavePastedImagesAsFiles: (value) => {
-          set({ savePastedImagesAsFiles: value });
+        setAttachmentSaveMode: (value) => {
+          set({ attachmentSaveMode: value });
         },
         setReportUsage: (value) => {
           set({ reportUsage: value });
@@ -3616,7 +3618,7 @@ export const useUIStore = create<UIStore>()(
       {
         name: 'ui-store',
         storage: createDeferredSafeJSONStorage(),
-        version: 29,
+        version: 30,
         merge: (persistedState, currentState) => {
           const merged = Object.assign({}, currentState, persistedState);
           const helpPanel = merged.contextPanelByDirectory?.[PRODUCT_HELP_PANEL_KEY];
@@ -3634,6 +3636,13 @@ export const useUIStore = create<UIStore>()(
             return persistedState;
           }
           const state = persistedState as Record<string, unknown>;
+
+          // v29 -> v30: migrate boolean savePastedImagesAsFiles to attachmentSaveMode.
+          if (version < 30) {
+            state.attachmentSaveMode = parseAttachmentSaveMode(state.attachmentSaveMode, state) ?? 'none';
+            delete state.savePastedImagesAsFiles;
+            delete state.saveAllAttachmentsAsFiles;
+          }
 
           // v27 -> v28: restore the upstream information flow after the
           // custom execution-fold default. Synced explicit preferences still
@@ -4065,7 +4074,7 @@ export const useUIStore = create<UIStore>()(
           promptNavigatorEnabled: state.promptNavigatorEnabled,
           showSplitAssistantMessageActions: state.showSplitAssistantMessageActions,
           allowPromptingSubagentSessions: state.allowPromptingSubagentSessions,
-          savePastedImagesAsFiles: state.savePastedImagesAsFiles,
+          attachmentSaveMode: state.attachmentSaveMode,
           draftStartersVisible: state.draftStartersVisible,
           shortcutOverrides: state.shortcutOverrides,
           fileEditorKeymap: state.fileEditorKeymap,

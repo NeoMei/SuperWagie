@@ -83,3 +83,56 @@ test('saves an opted-in copy at delivery and retains compatible inline image byt
     });
     expect(result).toEqual({ status: 'ready', text: '[shot.png](/kernel/shot.png)', attachments: [copy] });
 });
+
+test('saveAll writes copies of readable data uploads while leaving file references untouched', async () => {
+    const pdf = file('manual.pdf', {
+        composerAnchor: 'manual.pdf',
+        mimeType: 'application/pdf',
+        dataUrl: 'data:application/pdf;base64,AQID',
+    });
+    const notes = file('notes.txt', {
+        composerAnchor: 'notes.txt',
+        mimeType: 'text/plain',
+        dataUrl: 'data:text/plain;base64,aGVsbG8=',
+        file: new File(['hello'], 'notes.txt', { type: 'text/plain' }),
+    });
+    const reference = file('guide.txt', {
+        mimeType: 'text/plain',
+        dataUrl: 'file:///repo/guide.txt',
+        source: 'server',
+        serverPath: '/repo/guide.txt',
+    });
+    const writes: string[] = [];
+    const result = await prepareAttachmentDelivery({
+        text: 'Read [manual.pdf] and [notes.txt].',
+        attachments: [pdf, notes, reference],
+        inputModalities: ['text', 'pdf'],
+        saveAll: true,
+        isCurrent: () => true,
+        write: async (files) => files.map(({ filename }) => {
+            writes.push(filename);
+            return { filename, path: `/kernel/${filename}` };
+        }),
+    });
+    expect(writes).toEqual(['manual.pdf', 'notes.txt']);
+    expect(result).toEqual({
+        status: 'ready',
+        text: 'Read [manual.pdf](/kernel/manual.pdf) and [notes.txt](/kernel/notes.txt).',
+        attachments: [pdf, notes, reference],
+    });
+
+    // Resending text that already links to saved paths replaces links in place without duplicating them.
+    const resent = await prepareAttachmentDelivery({
+        text: 'Read [manual.pdf](/old/manual.pdf) and [notes.txt](/old/notes.txt).',
+        attachments: [pdf, notes],
+        inputModalities: undefined,
+        saveAll: true,
+        isCurrent: () => true,
+        write: async (files) => files.map(({ filename }) => ({ filename, path: `/next/${filename}` })),
+    });
+    expect(resent).toEqual({
+        status: 'ready',
+        text: 'Read [manual.pdf](/next/manual.pdf) and [notes.txt](/next/notes.txt).',
+        attachments: [pdf, notes],
+    });
+});

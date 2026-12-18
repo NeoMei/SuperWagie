@@ -6,6 +6,7 @@ import type { ComposerSendProgress } from "@/lib/unconfirmedSends"
 import { getRuntimeKey, getRuntimeApiBaseUrl, switchRuntimeEndpoint } from "@/lib/runtime-switch"
 import { createPendingDraftWorktreeRequest, resolvePendingDraftWorktreeRequest } from "@/lib/worktrees/pendingDraftWorktree"
 import { useConfigStore } from "@/stores/useConfigStore"
+import { useUIStore } from "@/stores/useUIStore"
 import { useSessionGoalArmStore } from "@/stores/useSessionGoalArmStore"
 import { ChildStoreManager } from "./child-store"
 import { sendRecoveredFormAnswer, setActionRefs, setOptimisticRefs } from "./session-actions"
@@ -293,6 +294,29 @@ test("routes original and extracted Office attachments and uses the live scoped 
     })
     expect(writes).toEqual([])
     expect(delivered).toMatchObject({ directory: "/actual", text: "Review", files: [pdf] })
+    const originalMode = useUIStore.getState().attachmentSaveMode
+    try {
+      useUIStore.getState().setAttachmentSaveMode("pasted-images")
+      await routeMessage({
+        sessionId: target.id, directory: DIRECTORY, content: "Review",
+        providerID: "provider", modelID: "text-only", files: [pdf, extracted],
+      })
+      expect(writes).toEqual([])
+      useUIStore.getState().setAttachmentSaveMode("all")
+      const reference = { type: "file" as const, mime: "text/plain", filename: "guide.txt", url: "file:///actual/guide.txt" }
+      await routeMessage({
+        sessionId: target.id, directory: DIRECTORY, content: "Review",
+        providerID: "provider", modelID: "text-only", files: [pdf, extracted, reference],
+      })
+      expect(writes).toEqual([["/actual", "report.pdf", [1, 2, 3]], ["/actual", "extract.docx", [116, 101, 120, 116]]])
+      expect(delivered).toMatchObject({
+        directory: "/actual",
+        text: "Review\n\n[report.pdf](/actual/tmp/report.pdf) [extract.docx](/actual/tmp/extract.docx)",
+        files: [pdf, extracted, reference],
+      })
+    } finally {
+      useUIStore.getState().setAttachmentSaveMode(originalMode)
+    }
   } finally {
     useConfigStore.setState({ getModelMetadata: getMetadata })
     opencodeClient.getModelInputModalities = originalModalities
