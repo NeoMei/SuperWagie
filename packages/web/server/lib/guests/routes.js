@@ -56,7 +56,7 @@ import {
   toPublicGuestAuth,
 } from './oauth.js';
 import { proxyGuestRequest } from './request.js';
-import { registerGuestServiceTransferRoute, sendServiceRequestFailure } from './service-transfer-routes.js';
+import { registerGuestServiceTransferRoute, sendServiceRequestFailure, withRequesterLocale } from './service-transfer-routes.js';
 import {
   GuestServiceError,
   getServiceStatus,
@@ -774,7 +774,7 @@ export const registerGuestRoutes = (app, {
         path: parsed.data.path,
         query: parsed.data.query,
         body: parsed.data.body,
-        headers: parsed.data.viewerId ? surfaceViewerHeaders(guest.id, parsed.data.viewerId) ?? undefined : undefined,
+        headers: withRequesterLocale(req, parsed.data.viewerId ? surfaceViewerHeaders(guest.id, parsed.data.viewerId) ?? undefined : undefined),
       });
       res.json(result);
     } catch (error) {

@@ -8,8 +8,10 @@ import {
   GUEST_REQUEST_RESPONSE_MAX,
   GUEST_REQUEST_TIMEOUT_MS,
   OPENCHAMBER_HOST_CALLBACK_URL,
+  OPENCHAMBER_LOCALE_ENV,
+  OPENCHAMBER_LOCALE_HEADER,
   isGuestRequestPath,
-  serviceProvides,
+  isOpenChamberLocale,
 } from '@openchamber/sdk';
 
 import { hostCallbackUrl } from './host-callback.js';
@@ -54,15 +56,16 @@ const stoppingByGuest = new Map();
 
 // Requests retain their lifecycle object across awaits. A later host start
 // cannot reopen admission for work that belonged to the previous host.
-let hostLifecycle = { accepting: true, stopping: new AbortController(), registryDir: null, orphansReaped: Promise.resolve() };
+const noSettings = async () => ({});
+let hostLifecycle = { accepting: true, stopping: new AbortController(), registryDir: null, orphansReaped: Promise.resolve(), readSettings: noSettings };
 
 /**
  * Opens service admission for a new host. With `registryDir` every spawn is
  * recorded there (`service-registry.js`), and the services a host that died
  * without stopping them left running are stopped before this host spawns one.
- * @param {{ registryDir?: string | null, orphanSignal?: AbortSignal | Promise<AbortSignal> }} [options]
+ * @param {{ registryDir?: string | null, orphanSignal?: AbortSignal | Promise<AbortSignal>, readSettings?: () => Promise<{ locale?: string | null }> }} [options]
  */
-export const beginGuestServiceHost = ({ registryDir = null, orphanSignal } = {}) => {
+export const beginGuestServiceHost = ({ registryDir = null, orphanSignal, readSettings = noSettings } = {}) => {
   if (runtimes.size || startingByGuest.size || stoppingByGuest.size) {
     throw new Error('Guest services must finish stopping before a new host starts.');
   }
@@ -81,6 +84,7 @@ export const beginGuestServiceHost = ({ registryDir = null, orphanSignal } = {})
         await reapOrphanedGuestServices(registryDir, { log: (message) => console.log(message), signal });
       }, () => {})
       : Promise.resolve(),
+    readSettings,
   };
 };
 
@@ -89,6 +93,12 @@ export const beginGuestServiceHostWithDeferredSweep = (options = {}) => {
   const orphanSignal = new Promise((resolve) => { startSweep = resolve; });
   beginGuestServiceHost({ ...options, orphanSignal });
   return startSweep;
+};
+
+export const readGuestServiceLocale = async (requested) => {
+  if (isOpenChamberLocale(requested)) return requested;
+  const { locale: configured } = await hostLifecycle.readSettings().catch(() => ({ locale: undefined }));
+  return isOpenChamberLocale(configured) ? configured : 'en';
 };
 
 export const beginGuestServiceShutdown = () => {
@@ -366,6 +376,13 @@ const discardRuntime = async (guestId) => {
 /** Test seam: the pid of a guest's running service, or `null`. */
 export const readServicePid = (guestId) => runtimes.get(guestId)?.child.pid ?? null;
 
+export const guestIdOfServiceToken = (token) => {
+  for (const [guestId, runtime] of runtimes) {
+    if (runtime.status !== 'stopped' && runtime.status !== 'failed' && runtime.token === token) return guestId;
+  }
+  return null;
+};
+
 export const stopAllGuestServices = async () => {
   const starts = [...startingByGuest.values()];
   const ids = new Set([...runtimes.keys(), ...startingByGuest.keys(), ...stoppingByGuest.keys()]);
@@ -437,7 +454,6 @@ const startGuestService = async ({
   entry,
   socketBindings = [],
   socketOverrides = {},
-  hostCallback = false,
   epoch,
   lifecycle,
 }) => {
@@ -490,16 +506,13 @@ const startGuestService = async ({
     ...inheritedServiceEnv(process.env),
     OPENCHAMBER_SERVICE_PORT: String(port),
     [SERVICE_TOKEN_ENV]: token,
+    [OPENCHAMBER_LOCALE_ENV]: await readGuestServiceLocale(),
     ELECTRON_RUN_AS_NODE: '1',
   };
   if (Object.keys(socketEnv).length > 0) {
     env.OPENCHAMBER_SERVICE_SOCKETS = JSON.stringify(socketEnv);
   }
-  // Only a service that stands in for a Git host may call OpenChamber back
-  // (`host-callback.js`); every other service never learns the listener.
-  if (hostCallback) {
-    env[OPENCHAMBER_HOST_CALLBACK_URL] = await hostCallbackUrl();
-  }
+  env[OPENCHAMBER_HOST_CALLBACK_URL] = await hostCallbackUrl();
   if (cancelled()) {
     throw stoppedError();
   }
@@ -673,6 +686,7 @@ export const openGuestServiceRequest = async ({
   if (stopEpochOf(guestId) !== epoch) {
     throw new GuestServiceError('The service was stopped before the request could run.', 'NO_SERVICE');
   }
+  const locale = await readGuestServiceLocale(extraHeaders?.[OPENCHAMBER_LOCALE_HEADER]);
   const store = await readExtensionStore(persistPath);
   assertGuestHostActive(lifecycle);
   if (store.disabledGuests?.[guestId]) {
@@ -702,7 +716,6 @@ export const openGuestServiceRequest = async ({
       entry: service.entry,
       socketBindings,
       socketOverrides,
-      hostCallback: serviceProvides(service, 'source-control'),
       epoch,
       lifecycle,
     });
@@ -736,6 +749,7 @@ export const openGuestServiceRequest = async ({
     ...extraHeaders,
     Accept: accept,
     [OPENCHAMBER_SERVICE_AUTH_HEADER]: `Bearer ${runtime.token}`,
+    [OPENCHAMBER_LOCALE_HEADER]: locale,
   };
   if (body !== undefined && method !== 'GET') {
     headers['Content-Type'] = typeof body === 'string' ? 'application/json' : 'application/octet-stream';

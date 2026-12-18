@@ -202,6 +202,27 @@ export type {
 } from './file-editor.ts';
 export { connectHost, HostRequestError } from './host.ts';
 export type { HostClient, HostClientOptions, HostFrame } from './host.ts';
+export type { GuestLocaleClient } from './host-ready.ts';
+export {
+  OPENCHAMBER_HOST_CALLBACK_URL_ENV,
+  OPENCHAMBER_LOCALE_ENV,
+  OPENCHAMBER_LOCALE_HEADER,
+  SERVICE_EVENT_DATA_MAX,
+  SERVICE_EVENT_RATE_MAX,
+  SERVICE_EVENT_TOPIC_MAX,
+  SERVICE_HOST_METHODS,
+  SERVICE_HOST_PATH,
+  SERVICE_HOST_TIMEOUT_MS,
+  SERVICE_STATUS_MESSAGE_MAX,
+  ServiceHostError,
+  createServiceHost,
+  isOpenChamberLocale,
+} from './service-host.ts';
+export type {
+  ServiceHost,
+  ServiceHostCalls,
+  ServiceHostMethod,
+} from './service-host.ts';
 export {
   GUEST_POPOVER_COORDINATE_MAX,
   GUEST_POPOVER_DATA_DEPTH_MAX,

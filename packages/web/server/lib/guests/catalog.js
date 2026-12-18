@@ -327,6 +327,17 @@ export const hasGuestFrame = (guest) => Boolean(
   guest.entry || guest.backgroundEntry || guest.statusEntry || (Array.isArray(guest.fileEditors) && guest.fileEditors.length > 0),
 );
 
+/** @type {Map<string, string>} */
+const configurationNotes = new Map();
+
+export const setGuestConfigurationNote = (guestId, message) => {
+  const previous = configurationNotes.get(guestId) ?? null;
+  if (previous === message) return false;
+  if (message === null) configurationNotes.delete(guestId);
+  else configurationNotes.set(guestId, message);
+  return true;
+};
+
 /** Catalog JSON. Drops packageRoot. Keeps attach only when true. `entry` is absent for a page-less guest. */
 export const toPublicGuest = (guest) => {
   const row = {
@@ -426,6 +437,10 @@ export const toPublicGuest = (guest) => {
   // What the approval dialog names: the Git host's label and the instances it reaches.
   if (guest.sourceControl) {
     row.sourceControl = toPublicSourceControl(guest.sourceControl);
+  }
+  const configurationNote = configurationNotes.get(guest.id);
+  if (configurationNote) {
+    row.needsConfiguration = configurationNote;
   }
   return row;
 };
