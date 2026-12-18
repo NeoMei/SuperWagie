@@ -1,8 +1,8 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Privacy</h1>
-    <p class="meta">Last updated: 23 October 2026</p>
-    <p>SuperWagie is a local-first desktop app. It needs no account and does not upload your files to SuperWagie’s servers. When a model is needed, the relevant text goes to the provider you configured.</p>
+    <p class="meta">Updated 18 December 2026</p>
+    <p>SuperWagie stores workspace data locally. UniHub handles sign-in and billing. Model requests send the relevant content to the selected provider.</p>
 
     <h2>Where data lives</h2>
     <table>
@@ -23,8 +23,9 @@
       <li>The library uses the embedding and parsing models you configured; without keys, those capabilities are unavailable.</li>
     </ul>
 
-    <h2>What is not collected</h2>
-    <p>SuperWagie has no account and does not collect your files, tasks or library content, and does not send them to the operator of SuperWagie. If diagnostics or analytics are added later, this page and Settings will say so and offer a way to turn them off.</p>
+    <h2>Optional usage statistics</h2>
+    <p>Starting with 2.7.195, device account users can turn on reporting under General → Privacy. It is off by default. UniHub receives a random installation ID, platform, version, timestamps, foreground time and events for launches, workspace opens, resumes, session creation, messages sent, model changes and errors. Authenticated status reports also update last seen time and error status.</p>
+    <p>Reports exclude conversations, files, library content, model names and error details. Turning reporting off stops collection and clears the local ID and queued events. Previously submitted statistics remain.</p>
 
     <h2>Your control</h2>
     <ul>
