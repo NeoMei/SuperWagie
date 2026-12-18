@@ -630,14 +630,16 @@ const resolveCliExecutable = async (): Promise<string> => {
 };
 
 /** Spawn `agentsbb pair --no-start` and resolve with the pairing code it prints. */
-const spawnPairCommand = async (): Promise<
+const spawnPairCommand = async (agents: string[]): Promise<
   | { ok: true; code: string; exited: Promise<void>; kill: () => void }
   | { ok: false; detail: string }
 > => {
   const exe = await resolveCliExecutable();
   let child: ReturnType<typeof spawn>;
   try {
-    child = spawn(exe, ['pair', '--no-start'], {
+    // --agents 报告设备真实可用的 agent 清单：绑定接口只接受这份清单里的
+    // 平台，superwagie（虚拟 agent，无 CLI）必须由设备自己上报才能绑定。
+    child = spawn(exe, ['pair', '--no-start', '--agents', ...agents], {
       cwd: os.tmpdir(),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -736,7 +738,7 @@ const runPairPlatforms = async (agents: string[], force: boolean): Promise<Json>
   if (!probe.installed) return { ok: false, code: 'cli-not-installed' };
   const previousCredentials = await readCredentialsSnapshot();
   pairPlatformsJob.phase = 'starting';
-  const pair = await spawnPairCommand();
+  const pair = await spawnPairCommand(agents);
   if (!pair.ok) {
     await restoreCredentialsSnapshot(previousCredentials);
     return { ok: false, code: 'pair-start-failed', detail: pair.detail };
