@@ -4,6 +4,7 @@ import { toast } from '@/components/ui';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { streamPerfMark } from '@/stores/utils/streamDebug';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { collectSessionSubtreeIds, runSessionSubtreeAction } from './sessionSubtreeActions';
@@ -79,22 +80,24 @@ export const useSessionActions = (args: Args) => {
       streamPerfMark('navigation.session_select');
       // Selecting a session always leaves any full-page surface, even when
       // the session is already the current one (no store transition fires).
-      useUIStore.getState().closeMainSurfaces();
-      if (mobileVariant) {
-        setSessionSwitcherOpen(false);
-      }
-
-      if (sessionId === useSessionUIStore.getState().currentSessionId) {
-        if (allowReselect) {
-          onSessionSelected?.(sessionId);
+      guardGuestPageLeave(() => {
+        useUIStore.getState().closeMainSurfaces();
+        if (mobileVariant) {
+          setSessionSwitcherOpen(false);
         }
+
+        if (sessionId === useSessionUIStore.getState().currentSessionId) {
+          if (allowReselect) {
+            onSessionSelected?.(sessionId);
+          }
+          resetSessionSearch();
+          return;
+        }
+        streamPerfMark('navigation.session_state_set');
+        setCurrentSession(sessionId, sessionDirectory ?? null);
+        onSessionSelected?.(sessionId);
         resetSessionSearch();
-        return;
-      }
-      streamPerfMark('navigation.session_state_set');
-      setCurrentSession(sessionId, sessionDirectory ?? null);
-      onSessionSelected?.(sessionId);
-      resetSessionSearch();
+      });
     },
     [allowReselect, mobileVariant, onSessionSelected, resetSessionSearch, setCurrentSession, setSessionSwitcherOpen],
   );

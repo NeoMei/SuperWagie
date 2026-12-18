@@ -569,3 +569,11 @@ export type {
 
 export type { GuestResultCard, GuestResultCardsRequest } from './result-cards.ts';
 export { GUEST_RESULT_CARDS_MAX } from './result-cards.ts';
+export {
+  GUEST_PAGE_DIRTY_REASON_MAX,
+  normalizePageDirtyReason,
+  normalizePageDirtyState,
+  type GuestPageDirtyFeatures,
+  type GuestPageDirtyMessage,
+  type PageDirtyState,
+} from './page-dirty.ts';

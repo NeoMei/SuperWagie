@@ -40,6 +40,10 @@ export const pluginPanelI18n = {
     'chat.chatInput.toast.guestCommandFailed': '/{command} failed: {reason}',
     'chat.chatInput.toast.guestCommandUnavailable': '{name} did not answer.',
     'chat.chatInput.toast.guestUnavailableHere': 'This extension is not available here. Open it on SuperWagie web or desktop.',
+    'guestPage.unsaved.title': 'Leave with unsaved changes?',
+    'guestPage.unsaved.description': '{name} has unsaved changes. Leaving this page will discard them.',
+    'guestPage.unsaved.stay': 'Stay',
+    'guestPage.unsaved.leave': 'Leave',
   },
   'zh-CN': {
     'chat.workStatus.sections.extensionBadge': '扩展',
@@ -81,5 +85,9 @@ export const pluginPanelI18n = {
     'chat.chatInput.toast.guestCommandFailed': '/{command} 失败：{reason}',
     'chat.chatInput.toast.guestCommandUnavailable': '{name} 没有响应。',
     'chat.chatInput.toast.guestUnavailableHere': '此扩展在此处不可用。请在 SuperWagie 网页版或桌面版中打开。',
+    'guestPage.unsaved.title': '要离开并放弃未保存的更改吗？',
+    'guestPage.unsaved.description': '{name} 有未保存的更改。离开此页面将丢弃这些更改。',
+    'guestPage.unsaved.stay': '留在此页',
+    'guestPage.unsaved.leave': '离开',
   },
 } as const;

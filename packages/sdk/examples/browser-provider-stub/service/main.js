@@ -6486,6 +6486,9 @@ var serviceTransferResponseHeadSchema = object({
   status: number2().int().min(100).max(599)
 });
 
+// packages/sdk/src/page-dirty.ts
+var GUEST_PAGE_DIRTY_REASON_MAX = 200;
+
 // packages/sdk/src/protocol.ts
 var fileBytesSchema = _instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= GUEST_FILE_EDITOR_CONTENT_MAX);
 var fileTextSchema = string2().max(GUEST_FILE_EDITOR_CONTENT_MAX);
@@ -6696,7 +6699,8 @@ var readyPayloadSchema = object({
     modelPicker: literal(true).optional(),
     taskDetail: literal(true).optional(),
     serviceBytes: literal(true).optional(),
-    sessionActivities: literal(true).optional()
+    sessionActivities: literal(true).optional(),
+    pageDirtyGuard: literal(true).optional()
   }).optional()
 });
 var hostResultSchema = object({
@@ -7212,6 +7216,14 @@ var guestMessageSchema = discriminatedUnion("type", [
   }),
   object({ ...envelope, type: literal("file-save") }),
   object({ ...envelope, type: literal("file-unsupported") }),
+  object({
+    ...envelope,
+    type: literal("page-dirty"),
+    payload: object({
+      dirty: boolean2(),
+      reason: string2().trim().min(1).max(GUEST_PAGE_DIRTY_REASON_MAX).optional()
+    }).strict()
+  }),
   object({ ...envelope, type: literal("generate-late-listen") })
 ]);
 // packages/sdk/src/service-providers.ts

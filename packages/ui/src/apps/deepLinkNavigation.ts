@@ -5,6 +5,7 @@ import { subscribeToNativeShortcutRequests } from '@/lib/nativeShortcutRequests'
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { requestMessageFocus } from '@/lib/router/messageFocus';
 import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 
@@ -71,34 +72,49 @@ const openShortcutSession = (intent: ShortcutNewSessionIntent): void => {
 const execute = (intent: NavigationIntent): boolean => {
   switch (intent.type) {
     case 'shortcut-new-session':
-      openShortcutSession(intent);
+      guardGuestPageLeave(() => {
+        openShortcutSession(intent);
+      });
       return true;
 
     case 'session':
       // A message link carries no directory; the route opener resolves it.
       if (intent.messageId && !intent.directory) {
-        void openSessionLink(intent.sessionId, intent.messageId);
+        const messageId = intent.messageId;
+        guardGuestPageLeave(() => {
+          void openSessionLink(intent.sessionId, messageId);
+        });
         return true;
       }
-      if (intent.messageId) requestMessageFocus(intent.sessionId, intent.messageId);
-      void useSessionUIStore.getState().setCurrentSession(intent.sessionId, intent.directory ?? null);
+      guardGuestPageLeave(() => {
+        if (intent.messageId) requestMessageFocus(intent.sessionId, intent.messageId);
+        void useSessionUIStore.getState().setCurrentSession(intent.sessionId, intent.directory ?? null);
+      });
       return true;
 
     case 'new-session': {
-      const store = useSessionUIStore.getState();
-      store.openNewSessionDraft();
-      if (intent.directory || intent.projectId) {
-        store.setNewSessionDraftTarget({
-          directoryOverride: intent.directory ?? null,
-          projectId: intent.projectId ?? null,
-          selectedProjectId: intent.projectId ?? null,
-        });
-      }
+      guardGuestPageLeave(() => {
+        const store = useSessionUIStore.getState();
+        store.openNewSessionDraft();
+        if (intent.directory || intent.projectId) {
+          store.setNewSessionDraftTarget({
+            directoryOverride: intent.directory ?? null,
+            projectId: intent.projectId ?? null,
+            selectedProjectId: intent.projectId ?? null,
+          });
+        }
+      });
       return true;
     }
 
     case 'sessions':
       if (!handlers.openSessions) return false;
+      if (intent.filter === 'attention') {
+        guardGuestPageLeave(() => {
+          handlers.openSessions?.(intent.filter);
+        });
+        return true;
+      }
       handlers.openSessions(intent.filter);
       return true;
 

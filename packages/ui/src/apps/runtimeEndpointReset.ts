@@ -3,6 +3,7 @@ import { useSpaceArchivesStore } from '@/lib/spaces/space-archives';
 import { resetSpaceModelAccess } from '@/lib/spaces/space-model-access';
 import { resetSpaceCreationRequests } from '@/lib/spaces/space-creation-requests';
 import { useGuestsStore } from '@/lib/guests/store';
+import { resetGuestPageDirtyForRuntimeSwitch } from '@/lib/guests/page-dirty';
 import { clearOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
 import { opencodeClient } from '@/lib/opencode/client';
@@ -150,7 +151,8 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   useWorkflowRunsStore.getState().reset();
   useSessionUIStore.getState().restoreForRuntimeSwitch(detail.runtimeKey, detail.previousRuntimeKey);
   useSessionUIStore.setState({ worktreeDiscoveryByProject: new Map() });
-  useUIStore.getState().setOpenGuestPage(null);
+  resetGuestPageDirtyForRuntimeSwitch();
+  useUIStore.getState().forceCloseGuestPage();
   resetStreamingState();
   // The authenticated root reloads settings after UniHub accepts this runtime.
 };

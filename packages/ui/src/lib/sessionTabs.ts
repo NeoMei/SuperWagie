@@ -53,8 +53,8 @@ export const closeSessionTabAndActivateNeighbour = (sessionId: string): void => 
   const { tabIds, closeTab } = useSessionTabsStore.getState();
   if (!tabIds.includes(sessionId)) return;
 
-  const { currentSessionId, setCurrentSession, openNewSessionDraft } = useSessionUIStore.getState();
-  if (sessionId === currentSessionId) {
+  const latestSession = useSessionUIStore.getState();
+  if (sessionId === latestSession.currentSessionId) {
     const sessionsById = new Map(
       useGlobalSessionsStore.getState().activeSessions.map((session) => [session.id, session] as const),
     );
@@ -63,12 +63,11 @@ export const closeSessionTabAndActivateNeighbour = (sessionId: string): void => 
     const neighbourId = renderable[index + 1] ?? renderable[index - 1] ?? null;
     const neighbour = neighbourId ? sessionsById.get(neighbourId) : null;
     if (neighbour) {
-      setCurrentSession(neighbour.id, resolveGlobalSessionDirectory(neighbour));
+      latestSession.setCurrentSession(neighbour.id, resolveGlobalSessionDirectory(neighbour));
     } else {
-      openNewSessionDraft();
+      latestSession.openNewSessionDraft();
     }
   }
-
   closeTab(sessionId);
 };
 

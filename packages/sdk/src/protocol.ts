@@ -57,6 +57,7 @@ import {
   type HostMessage,
 } from './contract.ts';
 import { GUEST_FILE_EDITOR_CONTENT_MAX, GUEST_FILE_EDITOR_VERSION_MAX } from './file-editor.ts';
+import { GUEST_PAGE_DIRTY_REASON_MAX } from './page-dirty.ts';
 
 // Structured clone recreates a frame's Uint8Array in the receiving realm, so
 // `instanceof` holds for bytes that crossed postMessage.
@@ -303,6 +304,7 @@ const readyPayloadSchema = z.object({
     taskDetail: z.literal(true).optional(),
     serviceBytes: z.literal(true).optional(),
     sessionActivities: z.literal(true).optional(),
+    pageDirtyGuard: z.literal(true).optional(),
   }).optional(),
 });
 
@@ -842,6 +844,14 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({ ...envelope, type: z.literal('file-save') }),
   z.object({ ...envelope, type: z.literal('file-unsupported') }),
+  z.object({
+    ...envelope,
+    type: z.literal('page-dirty'),
+    payload: z.object({
+      dirty: z.boolean(),
+      reason: z.string().trim().min(1).max(GUEST_PAGE_DIRTY_REASON_MAX).optional(),
+    }).strict(),
+  }),
   z.object({ ...envelope, type: z.literal('generate-late-listen') }),
 ]);
 

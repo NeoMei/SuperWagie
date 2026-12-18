@@ -13,6 +13,7 @@ import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { normalizePath } from '@/lib/pathNormalization';
 import { checkoutHoldsDirectory, checkoutHoldsSubfolder } from '@/lib/worktrees/worktreePaths';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { hasActiveDirtyGuestPage, requestGuestPageLeave, type GuestPageLeaveDecision } from '@/lib/guests/page-dirty';
 import { useUIStore } from '@/stores/useUIStore';
 import type { WorktreeMetadata } from '@/types/worktree';
 
@@ -219,7 +220,7 @@ const loadedSessionDirectory = (sessionId: string): string | null => {
   return normalizePath(resolveGlobalSessionDirectory(session) ?? session.directory ?? null);
 };
 
-export const openGuestSession = async (sessionId: string): Promise<void> => {
+export const openGuestSession = async (sessionId: string, approvedLeave?: GuestPageLeaveDecision): Promise<void> => {
   let directory = loadedSessionDirectory(sessionId);
   if (!directory) {
     await ensureGlobalSessionsLoaded();
@@ -237,6 +238,29 @@ export const openGuestSession = async (sessionId: string): Promise<void> => {
     }
   }
   if (!directory) throw new HostRequestError('NOT_FOUND', 'Session is not available.');
-  useSessionUIStore.getState().setCurrentSession(sessionId, directory);
-  useUIStore.getState().closeMainSurfaces();
+  const open = (decision?: GuestPageLeaveDecision) => {
+    const latestDirectory = loadedSessionDirectory(sessionId) ?? directory;
+    const apply = () => {
+      useSessionUIStore.getState().setCurrentSession(sessionId, latestDirectory);
+      useUIStore.getState().closeMainSurfaces();
+    };
+    if (decision?.allowed) decision.run(apply);
+    else apply();
+  };
+  if (approvedLeave) {
+    if (!approvedLeave.allowed) {
+      throw new HostRequestError('HOST_REJECTED', 'The user chose to stay on the current page with unsaved changes.');
+    }
+    open(approvedLeave);
+    return;
+  }
+  if (!hasActiveDirtyGuestPage()) {
+    open();
+    return;
+  }
+  const decision = await requestGuestPageLeave();
+  if (!decision.allowed) {
+    throw new HostRequestError('HOST_REJECTED', 'The user chose to stay on the current page with unsaved changes.');
+  }
+  open(decision);
 };

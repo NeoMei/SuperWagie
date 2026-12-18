@@ -101,7 +101,7 @@ Each returns an unsubscribe function. State subscriptions replay the last known 
 
 `theme.tokens` includes `primaryText`, `successText`, `warningText`, `errorText`, and `infoText`. The host computes these for text on neutral surfaces and the UI kit's tinted controls. Keep using the base colors for fills and `primaryForeground` for text on a solid primary fill.
 
-`features` is optional and only advertises implemented host operations: `deviceStorage?: true`, `statusControls?: true`, `popovers?: true`, `lateGenerateResults?: true`, and `serviceBytes?: true`. Optional syntax tokens are `syntaxKeyword`, `syntaxString`, `syntaxNumber`, `syntaxFunction`, `syntaxType`, `syntaxComment`, `syntaxVariable`, and `syntaxOperator`. `applyHostReady` exposes each as `--oc-syntax-*` and the matching legacy `--syntax-*` name, and clears a missing token on a later snapshot. Use a semantic-token fallback in guest CSS when supporting older hosts.
+`features` is optional and only advertises implemented host operations: `deviceStorage?: true`, `statusControls?: true`, `popovers?: true`, `lateGenerateResults?: true`, `serviceBytes?: true`, and `pageDirtyGuard?: true`. Optional syntax tokens are `syntaxKeyword`, `syntaxString`, `syntaxNumber`, `syntaxFunction`, `syntaxType`, `syntaxComment`, `syntaxVariable`, and `syntaxOperator`. `applyHostReady` exposes each as `--oc-syntax-*` and the matching legacy `--syntax-*` name, and clears a missing token on a later snapshot. Use a semantic-token fallback in guest CSS when supporting older hosts.
 
 `applyHostReady` exposes the computed colors as `--primary-text`, `--success-text`, `--warning-text`, `--error-text`, and `--info-text`, with matching `--oc-*-text` aliases. These are required theme fields. Apply each `onReady` snapshot to update them when the theme changes.
 
@@ -172,6 +172,7 @@ Access tokens never appear in `ready` or in request results.
 | `reportFileChange` | `{ dirty, edited }`              | `void`                         | File editors only. `dirty` against the last saved version; `edited` when the document itself changed, which holds autosave back until edits stop |
 | `requestFileSave` | —                                 | `void`                         | File editors only. Save now, as Cmd/Ctrl+S does |
 | `reportFileUnsupported` | —                           | `void`                         | File editors only. This file cannot be opened here; the host shows its source and a notice |
+| `reportPageDirty` | `{ dirty, reason? }`              | `void`                         | Full-screen pages only (`surface: 'page'`). Tells the host whether leaving or closing the page would discard unsaved changes (`reason` optional, up to 200 characters). Requires `features.pageDirtyGuard`; degrades silently as a no-op on older hosts |
 | `dispose`         | —                                 | `void`                         | Remove listener, reject pending RPCs                                                  |
 
 
@@ -273,6 +274,8 @@ Omit `options`, or pass `{ scope: 'instance' }`, for this existing server-owned 
 ### Full-screen pages
 
 `contributes.page: true` reuses `panel.entry`; `{ entry: 'panel/page.html', title?: 'Board' }` uses separate package HTML. It requires `panel.entry` and the same installed/approved/enabled state as the panel. The sidebar's Extension pages menu is the only page opener; `openSurface` does not open it. `ctx.surface` is `page`, `close()` closes it, and reload or runtime switch returns to chat. Pages use the existing sandbox and capabilities on web/desktop. VS Code and mobile remain unsupported.
+
+To protect unsaved form or editor state on a full-screen page, check `ready.features?.pageDirtyGuard === true` and call `host.reportPageDirty({ dirty, reason? })`. While `dirty` is `true`, the host prompts before navigating away, closing the page, or unloading/closing the browser tab or desktop window, and rejects guest-initiated `openSession` or `startSession({ navigation: 'open' })` calls with `HOST_REJECTED` if the user chooses to stay. Clearing dirty (`reportPageDirty({ dirty: false })`) or calling `host.close()` removes the guard immediately. Older hosts do not advertise `features.pageDirtyGuard`, and `reportPageDirty` is a silent no-op there.
 
 ### Work Status sections
 

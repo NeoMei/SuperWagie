@@ -8,6 +8,7 @@ import { navigateSessionHistory } from '@/lib/sessionNavigationHistory';
 import { useSelectionStore } from '@/sync/selection-store';
 import * as sessionActions from '@/sync/session-actions';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { shownContextModes, zoneOfMode } from '@/lib/workspace/zones';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useCurrentSessionActivity } from '@/hooks/useSessionActivity';
@@ -228,18 +229,22 @@ export const useKeyboardShortcuts = () => {
       }
     },
     new_chat: () => {
-      useUIStore.getState().setSessionSwitcherOpen(false);
-      openNewSessionDraft(currentSessionId && currentDirectory
-        ? { directoryOverride: currentDirectory }
-        : undefined);
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        openNewSessionDraft(currentSessionId && currentDirectory
+          ? { directoryOverride: currentDirectory }
+          : undefined);
+      });
     },
     new_chat_worktree: () => {
-      useUIStore.getState().setSessionSwitcherOpen(false);
-      if (!isVSCodeRuntime()) {
-        createWorktreeSession();
-        return;
-      }
-      openNewSessionDraft();
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        if (!isVSCodeRuntime()) {
+          createWorktreeSession();
+          return;
+        }
+        openNewSessionDraft();
+      });
     },
     cycle_theme: () => {
       const modes: Array<'light' | 'dark' | 'system'> = ['light', 'dark', 'system'];

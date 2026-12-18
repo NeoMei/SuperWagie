@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useEnterpriseMode, useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
@@ -249,8 +250,10 @@ export const CommandPalette: React.FC = () => {
         shortcutId: 'new_chat',
         searchText: t('commandPalette.item.newSession'),
         onSelect: run(() => {
-          setSessionSwitcherOpen(false);
-          openNewSessionDraft();
+          guardGuestPageLeave(() => {
+            setSessionSwitcherOpen(false);
+            openNewSessionDraft();
+          });
         }),
       },
       {
@@ -260,7 +263,9 @@ export const CommandPalette: React.FC = () => {
         shortcutId: 'new_chat_worktree',
         searchText: t('commandPalette.item.quickWorktree'),
         onSelect: run(() => {
-          void createWorktreeSession();
+          guardGuestPageLeave(() => {
+            void createWorktreeSession();
+          });
         }),
       },
       {
@@ -847,13 +852,10 @@ export const CommandPalette: React.FC = () => {
     [currentRoot, filesApi, openContextFile, close],
   );
 
-  const handleOpenProject = React.useCallback(
-    (projectId: string, projectPath: string) => {
-      close();
-      openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: projectPath });
-    },
-    [close, openNewSessionDraft],
-  );
+  const handleOpenProject = React.useCallback((projectId: string, projectPath: string) => {
+    close();
+    guardGuestPageLeave(() => openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: projectPath }));
+  }, [close, openNewSessionDraft]);
 
   const shortcut = React.useCallback(
     (actionId: string) =>

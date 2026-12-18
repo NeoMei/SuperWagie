@@ -28,6 +28,7 @@ import { resolveWorktreeStartDirectory } from '@/lib/worktrees/worktreeStartDire
 import { getWorktreeSetupWaitEnabled } from '@/lib/openchamberConfig';
 import { resolveWorktreeSetupCommands } from '@/lib/sharedTrustConfirmation';
 import { guestProject, guestProjectWorktrees, openGuestSession } from './workspace';
+import { requestGuestPageLeave, type GuestPageLeaveDecision } from './page-dirty';
 import { syncDesktopSettings } from '@/lib/persistence';
 import { normalizePath } from '@/lib/pathNormalization';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
@@ -455,6 +456,20 @@ export const startGuestSession = async (args: {
     if (cancelled) throw new HostRequestError('DISCONNECTED', 'The connected server changed.');
     args.assertAuthorized();
   };
+  let leaveDecision: GuestPageLeaveDecision = { allowed: true, run: (fn) => fn() };
+  if (navigation === 'open') {
+    try {
+      leaveDecision = await requestGuestPageLeave();
+      assertCurrent();
+    } catch (error) {
+      unsubscribe();
+      throw error;
+    }
+    if (!leaveDecision.allowed) {
+      unsubscribe();
+      throw new HostRequestError('HOST_REJECTED', 'The user chose to stay on the current page with unsaved changes.');
+    }
+  }
   const requireCreationSkillEnabled = async (skillId: string, directory: string): Promise<void> => {
     const policies = await opencodeClient.getIntegrationPolicies(directory).catch(() => null);
     assertCurrent();
@@ -578,7 +593,11 @@ export const startGuestSession = async (args: {
         return sendGuestFirstMessage(sessionId, directory, text, sendSelection);
       },
       closeSurfaces: () => {
-        if (navigation === 'open' && !creationSkill) useUIStore.getState().closeMainSurfaces();
+        if (navigation === 'open' && !creationSkill) {
+          leaveDecision.run(() => {
+            useUIStore.getState().closeMainSurfaces();
+          });
+        }
       },
     });
 
@@ -592,7 +611,7 @@ export const startGuestSession = async (args: {
       toast.error(args.t('contextPanel.plugin.startSession.failed'));
       return null;
     }
-    if (creationSkill && navigation === 'open') void openGuestSession(result.sessionId).catch(() => {});
+    if (creationSkill && navigation === 'open') void openGuestSession(result.sessionId, leaveDecision).catch(() => {});
     if (result.sent === 'no-model') toast.error(args.t('contextPanel.plugin.startSession.noModel'));
     else if (result.sent === 'failed') toast.error(args.t('contextPanel.plugin.startSession.sendFailed'));
     else toast.success(args.t('contextPanel.plugin.startSession.created'));

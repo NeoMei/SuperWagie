@@ -14,7 +14,9 @@ import {
   type GuestMessage,
   type GuestRequestResult,
   type HostMessage,
+  type HostReadyContext,
 } from './contract.ts';
+import { GUEST_PAGE_DIRTY_REASON_MAX } from './page-dirty.ts';
 import { GUEST_SERVICE_BYTES_MAX, type GuestServiceBytesResult } from './service-bytes.ts';
 import { GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 import { GUEST_SESSION_ACTIVITIES_MAX } from './session-activity.ts';
@@ -1461,5 +1463,67 @@ describe('bytes between a panel and its service', () => {
       .rejects.toMatchObject({ code: 'HOST_REJECTED' });
     expect(parent.posted.filter((message) => message.type === 'service-request')).toEqual([]);
     host.dispose();
+  });
+});
+
+describe('reportPageDirty', () => {
+  const pageReady = (features?: HostReadyContext['features']): HostMessage => ({
+    ...ready,
+    payload: { ...ready.payload, surface: 'page', features },
+  });
+  const dirtyPosts = (posted: GuestMessage[]) => posted.filter((message) => message.type === 'page-dirty');
+
+  test('posts normalized page-dirty messages when feature-gated and deduplicates identical states', () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    frame.dispatch(new MessageEvent('message', { data: pageReady({ pageDirtyGuard: true }) }));
+
+    host.reportPageDirty({ dirty: true, reason: '  Draft\n\u202eform  ' });
+    host.reportPageDirty({ dirty: true, reason: 'Draft form' });
+    host.reportPageDirty({ dirty: true, reason: 'x'.repeat(GUEST_PAGE_DIRTY_REASON_MAX + 50) });
+    host.reportPageDirty({ dirty: false, reason: 'ignored when clean' });
+    host.reportPageDirty({ dirty: false });
+
+    expect(dirtyPosts(frame.posted).map((message) => message.payload)).toEqual([
+      { dirty: true, reason: 'Draft form' },
+      { dirty: true, reason: 'x'.repeat(GUEST_PAGE_DIRTY_REASON_MAX) },
+      { dirty: false },
+    ]);
+    host.dispose();
+  });
+
+  test('degrades silently on older hosts and drops pre-ready reports when unsupported', () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    host.reportPageDirty({ dirty: true, reason: 'before ready' });
+    frame.dispatch(new MessageEvent('message', { data: pageReady({}) }));
+    host.reportPageDirty({ dirty: true, reason: 'after ready' });
+    expect(dirtyPosts(frame.posted)).toEqual([]);
+    host.dispose();
+  });
+
+  test('flushes the latest pre-ready report including a final clean state once ready advertises support', () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    host.reportPageDirty({ dirty: true, reason: 'step 1' });
+    host.reportPageDirty({ dirty: false });
+    expect(dirtyPosts(frame.posted)).toEqual([]);
+    frame.dispatch(new MessageEvent('message', { data: pageReady({ pageDirtyGuard: true }) }));
+    expect(dirtyPosts(frame.posted).map((message) => message.payload)).toEqual([{ dirty: false }]);
+    host.dispose();
+  });
+
+  test('resets deduplication if ready drops pageDirtyGuard and stops posting after dispose', () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    frame.dispatch(new MessageEvent('message', { data: pageReady({ pageDirtyGuard: true }) }));
+    host.reportPageDirty({ dirty: true });
+    frame.dispatch(new MessageEvent('message', { data: pageReady({}) }));
+    host.reportPageDirty({ dirty: true });
+    frame.dispatch(new MessageEvent('message', { data: pageReady({ pageDirtyGuard: true }) }));
+    host.reportPageDirty({ dirty: true });
+    host.dispose();
+    host.reportPageDirty({ dirty: false });
+    expect(dirtyPosts(frame.posted).map((message) => message.payload)).toEqual([{ dirty: true }, { dirty: true }]);
   });
 });

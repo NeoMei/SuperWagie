@@ -20,6 +20,7 @@ import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { refreshGlobalSessions } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useChildStoreManager } from '@/sync/sync-context';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { ProjectSortOrder, WorktreeSortOrder } from '@/stores/useSessionDisplayStore';
@@ -358,9 +359,11 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
           sessionEvents.requestDirectoryDialog();
         }}
         onNewChat={() => {
-          useUIStore.getState().closeMainSurfaces();
-          if (view.mobileVariant) actions.setSessionSwitcherOpen(false);
-          actions.openNewSessionDraft({ selectedProjectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null });
+          guardGuestPageLeave(() => {
+            useUIStore.getState().closeMainSurfaces();
+            if (view.mobileVariant) actions.setSessionSwitcherOpen(false);
+            actions.openNewSessionDraft({ selectedProjectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null });
+          });
         }}
       />;
     }
@@ -476,9 +479,11 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
             });
           }}
           onNewChat={() => {
-            useUIStore.getState().closeMainSurfaces();
-            if (view.mobileVariant) actions.setSessionSwitcherOpen(false);
-            actions.openNewSessionDraft({ selectedProjectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null });
+            guardGuestPageLeave(() => {
+              useUIStore.getState().closeMainSurfaces();
+              if (view.mobileVariant) actions.setSessionSwitcherOpen(false);
+              actions.openNewSessionDraft({ selectedProjectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null });
+            });
           }}
         />
       </CrossfadeZoneHeader>;

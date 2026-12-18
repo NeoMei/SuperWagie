@@ -3,6 +3,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getInlineStartSide, useI18n } from '@/lib/i18n';
 import { WindowsWindowControls } from '@/components/desktop/WindowsWindowControls';
@@ -40,8 +41,10 @@ export const TitlebarLeftControls: React.FC = () => {
   // Starting a session shares the titlebar row with the sidebar toggle, so it
   // stays in one place whether the sidebar is open or collapsed.
   const handleNewSession = React.useCallback(() => {
-    useUIStore.getState().closeMainSurfaces();
-    useSessionUIStore.getState().openNewSessionDraft();
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      useSessionUIStore.getState().openNewSessionDraft();
+    });
   }, []);
   const { usesFramelessChrome, side: windowControlsSide } = useDesktopWindowControlsLayout();
 
