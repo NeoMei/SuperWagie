@@ -14,13 +14,13 @@
 // Event-driven like session-assist. The one scan is `recoverActiveGoals` after
 // (re)connecting to OpenCode, over the newest root sessions only.
 
-import { z } from 'zod';
 import { asNonEmptyString } from '../shared/guards.js';
 
 import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { GOAL_OBJECTIVE_CHAR_LIMIT, readObjective } from './objectives.js';
 import { readAuditTimeoutMs, readGoalSettingsFile } from './audit-timeout.js';
 import { createGoalAudit } from './audit-runner.js';
+import { createGoalRecovery } from './recovery.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 
@@ -47,14 +47,6 @@ const ACTIVITY_RECHECK_MS = 15_000;
 // A background command the agent started this round is waited for this long;
 // past it the turn is audited as it stands.
 const BACKGROUND_SHELL_WAIT_MS = 30 * 60 * 1000;
-// Recovery after (re)connecting to OpenCode looks at the most recently updated
-// root sessions: a goal that was mid-round when the server stopped is among them.
-const RECOVERY_SESSION_LIMIT = 50;
-const recoverySessionSchema = z.object({
-  id: z.string().min(1),
-  parentID: z.string().nullish(),
-  location: z.object({ directory: z.string().optional() }).optional(),
-});
 // A goal set while the session is already idle should kick off promptly.
 const KICKOFF_QUIET_MS = 3_000;
 // An explicit Resume should nudge immediately — the tick's quiescence check
@@ -396,22 +388,25 @@ export const createSessionGoalRuntime = ({
     }
   };
 
-  const openCodeFetch = async (fetchPath, { directory, method = 'GET', body, query } = {}) => {
+  const openCodeFetch = async (fetchPath, { directory, method = 'GET', body, query, signal } = {}) => {
     const base = buildOpenCodeUrl(fetchPath, '');
     const params = new URLSearchParams(query || {});
     if (directory) params.set('directory', directory);
     const search = params.toString();
     const url = search ? `${base}?${search}` : base;
-    const response = await fetch(url, {
+    const headers = { Accept: 'application/json', ...getOpenCodeAuthHeaders() };
+    const requestInit = {
       method,
-      headers: {
-        Accept: 'application/json',
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-        ...getOpenCodeAuthHeaders(),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
+      headers,
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)])
+        : AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    };
+    if (body) {
+      headers['Content-Type'] = 'application/json';
+      requestInit.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, requestInit);
     if (method === 'POST' && fetchPath.endsWith('/prompt')) {
       await assertPromptResponse(response, 'session.prompt');
     } else if (!response.ok) {
@@ -1013,42 +1008,14 @@ export const createSessionGoalRuntime = ({
     armTimer(sessionId, resolved, goal.statusReason === 'resumed' ? RESUME_KICKOFF_MS : kickoffQuietMs);
   };
 
-  /**
-   * After (re)connecting to OpenCode: a goal whose idle event fell in a gap
-   * (the server was down or the event stream dropped) has no timer and would
-   * wait for the user's next message. Arm a kickoff for every active goal
-   * among the most recently updated root sessions; the tick re-reads the goal
-   * from the store and checks the session is really idle. `GET /api/session`
-   * is global and starts no location.
-   */
-  const recoverActiveGoals = async () => {
-    if (stopped || !isWired() || !isEnabled()) return;
-    const page = await openCodeFetch('/api/session', {
-      query: { parentID: 'null', archived: 'false', order: 'desc', limit: String(RECOVERY_SESSION_LIMIT) },
-    }).catch((error) => {
-      console.warn('[session-goal] recovery: session list failed:', error?.message || error);
-      return null;
-    });
-    const sessions = Array.isArray(page?.data) ? page.data : [];
-    for (const candidate of sessions.slice(0, RECOVERY_SESSION_LIMIT)) {
-      if (stopped) return;
-      const parsed = recoverySessionSchema.safeParse(candidate);
-      if (!parsed.success || parsed.data.parentID) continue;
-      const session = parsed.data;
-      const sessionId = session.id;
-      if (timers.has(sessionId) || inflight.has(sessionId)) continue;
-      let goal;
-      try { goal = await readGoal(sessionId); }
-      catch (error) {
-        console.warn(`[session-goal] recovery: metadata read failed for ${sessionId}:`, error?.message || error);
-        continue;
-      }
-      if (stopped || !isWired() || !isEnabled()) return;
-      if (goal?.status !== 'active' || timers.has(sessionId) || inflight.has(sessionId)) continue;
-      const directory = session.location?.directory ?? '';
-      armTimer(sessionId, directory, kickoffQuietMs);
-    }
-  };
+  const recovery = createGoalRecovery({
+    fetchSessions: (query, signal) => openCodeFetch('/api/session', { query, signal }),
+    canRun: () => !stopped && isWired() && isEnabled(),
+    isTracked: (sessionId) => timers.has(sessionId) || inflight.has(sessionId),
+    isActiveGoal: async (sessionId) => (await readGoal(sessionId))?.status === 'active',
+    arm: (sessionId, directory) => armTimer(sessionId, directory, kickoffQuietMs),
+    warn: (message, cause) => console.warn(message, cause?.message || cause),
+  });
 
   let parkedNoticeLogged = false;
   const processPayload = (payload, directoryHint = '') => {
@@ -1108,6 +1075,7 @@ export const createSessionGoalRuntime = ({
   const stop = () => {
     stopped = true;
     for (const attempt of continuationAttempts.values()) attempt.audit?.abort();
+    recovery.cancel();
     continuationAttempts.clear();
     for (const sessionId of abortPauses.keys()) forgetAbortPause(sessionId);
     for (const { timer } of timers.values()) {
@@ -1117,5 +1085,12 @@ export const createSessionGoalRuntime = ({
     sessionReadFailures.clear();
   };
 
-  return { processPayload, notifyGoalChanged, recoverActiveGoals, stop };
+  return {
+    processPayload,
+    notifyGoalChanged,
+    recoverActiveGoals: recovery.recover,
+    cancelRecovery: recovery.cancel,
+    hasLiveWork: () => inflight.size > 0 || timers.size > 0,
+    stop,
+  };
 };

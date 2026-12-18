@@ -18,6 +18,7 @@ import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { isAdmissionManagedProvider } from '../session-lead/runtime.js';
@@ -248,6 +249,8 @@ export function createDispatchResultsRuntime({
   let loadPromise = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  const hub = createHubSubscription();
+  const isOpenCodeConnected = () => globalEventHub.isConnected?.() ?? true;
 
   // In memory only: a restart starts every watched session from a fresh tick.
   const timers = new Map(); // watched sessionId → timeout
@@ -444,7 +447,7 @@ export function createDispatchResultsRuntime({
   };
 
   const arm = (sessionId, delayMs = quietMs) => {
-    if (stopped || pendingFor(sessionId).length === 0) return;
+    if (stopped || pendingFor(sessionId).length === 0 || !isOpenCodeConnected()) return;
     clearTimer(sessionId);
     const timer = setTimeout(() => {
       timers.delete(sessionId);
@@ -463,7 +466,7 @@ export function createDispatchResultsRuntime({
   };
 
   async function tick(sessionId) {
-    if (stopped || pendingFor(sessionId).length === 0) return;
+    if (stopped || !isOpenCodeConnected() || pendingFor(sessionId).length === 0) return;
     // An idle event that lands while a tick is still reading must not be
     // lost: that tick may have seen the session running a moment earlier.
     if (ticking.has(sessionId)) return arm(sessionId);
@@ -567,9 +570,11 @@ export function createDispatchResultsRuntime({
     }
   }
 
-  const reconcileAll = () => {
+  const reconcileAll = ({ resetRetries = false } = {}) => {
+    if (stopped || !isOpenCodeConnected()) return;
     for (const sessionId of new Set(Array.from(entries.values(), (entry) => entry.sessionId))) {
-      if (!timers.has(sessionId)) arm(sessionId);
+      const hadFailure = resetRetries && failures.delete(sessionId);
+      if (hadFailure || !timers.has(sessionId)) arm(sessionId);
     }
   };
 
@@ -653,14 +658,10 @@ export function createDispatchResultsRuntime({
     }
   };
 
-  const processEvent = (event) => {
-    for (const payload of event?.translated?.() ?? []) processPayload(payload);
-  };
-
   const start = () => {
-    const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
-    const unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
-      if (status?.type === 'connect') reconcileAll();
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: processPayload,
+      onConnect: () => reconcileAll({ resetRetries: true }),
     });
     void load()
       .then(() => {
@@ -670,14 +671,12 @@ export function createDispatchResultsRuntime({
       .catch((error) => {
         console.warn('[dispatch-results] failed to load pending results:', error?.message ?? error);
       });
-    return () => {
-      unsubscribeEvent();
-      unsubscribeStatus();
-    };
+    return unsubscribe;
   };
 
   const stop = () => {
     stopped = true;
+    hub.stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
   };

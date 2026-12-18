@@ -622,4 +622,92 @@ describe('Lead dispatch delivery', () => {
     expect(openCode.fetchImpl.mock.calls.find(([url]) => new URL(url).pathname === '/api/session/ses_lead/synthetic')[1].headers)
       .toMatchObject({ 'x-opencode-directory': encodeURIComponent('/repo') });
   });
+
+  it('gates startup reconcile until hub connect, resets retry backoff on connect, and preserves non-failed wait timers', async () => {
+    const dataDir = await makeDataDir();
+    const seed = await createRuntime({ dataDir });
+    seed.openCode.state.active.ses_child = { type: 'running' };
+    await seed.runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    seed.runtime.stop();
+    await seed.runtime.flush();
+
+    const openCode = createOpenCode();
+    openCode.state.records.ses_child.push(user(11), assistant('Recovered', 12), idle('succeeded', 13));
+    let connected = false;
+    const statusListeners = [];
+    const hub = {
+      isConnected: () => connected,
+      subscribeEvent: () => () => {},
+      subscribeStatus: (listener) => { statusListeners.push(listener); return () => {}; },
+    };
+
+    const failFirst = openCode.fetchImpl;
+    let failCount = 1;
+    const wrappedFetch = vi.fn(async (url, init) => {
+      if (failCount > 0 && String(url).includes('/api/session/active')) {
+        failCount -= 1;
+        return new Response('unavailable', { status: 503 });
+      }
+      return failFirst(url, init);
+    });
+
+    const runtime = createDispatchResultsRuntime({
+      globalEventHub: hub,
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir,
+      fetchImpl: wrappedFetch,
+      quietMs: 0,
+      retryDelayMs: () => 60_000,
+      settleRecheckMs: 10,
+    });
+    runtimes.push(runtime);
+    runtime.start();
+    await runtime.load();
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+
+    expect(wrappedFetch).not.toHaveBeenCalled();
+
+    // First connect hits the 503 and enters a 60s retry backoff.
+    connected = true;
+    for (const listener of statusListeners) listener({ type: 'connect' });
+    await vi.waitFor(() => expect(wrappedFetch).toHaveBeenCalledTimes(1));
+    expect(openCode.state.synthetic).toEqual([]);
+
+    // Second connect clears the 60s retry backoff timer and delivers immediately.
+    for (const listener of statusListeners) listener({ type: 'connect' });
+    await vi.waitFor(() => expect(openCode.state.synthetic).toHaveLength(1));
+    expect(openCode.state.synthetic[0].text).toContain('Recovered');
+
+    // Intentional non-failed subagent recheck timer must NOT be clobbered on reconnect.
+    const waitDir = await makeDataDir();
+    const waitOpenCode = createOpenCode();
+    waitOpenCode.state.records.ses_child.push(user(11), assistant('Working', 12), idle('succeeded', 13));
+    waitOpenCode.state.jobs = [{ kind: 'image', sessionID: 'ses_grandchild', status: 'running', time: { started: 12 } }];
+    const waitStatusListeners = [];
+    const waitHub = {
+      isConnected: () => true,
+      subscribeEvent: () => () => {},
+      subscribeStatus: (listener) => { waitStatusListeners.push(listener); return () => {}; },
+    };
+    const waitRuntime = createDispatchResultsRuntime({
+      globalEventHub: waitHub,
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir: waitDir,
+      fetchImpl: waitOpenCode.fetchImpl,
+      quietMs: 0,
+      subagentRecheckMs: 60_000,
+    });
+    runtimes.push(waitRuntime);
+    waitRuntime.start();
+    await waitRuntime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await vi.waitFor(() => expect(waitOpenCode.fetchImpl.mock.calls.some(([url]) => String(url).includes('/api/experimental/job'))).toBe(true));
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    const callsBeforeReconnect = waitOpenCode.fetchImpl.mock.calls.length;
+
+    for (const listener of waitStatusListeners) listener({ type: 'connect' });
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(waitOpenCode.fetchImpl.mock.calls.length).toBe(callsBeforeReconnect);
+  });
 });

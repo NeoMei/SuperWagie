@@ -1,68 +1,25 @@
 import { OpenCode, isCommandNotFoundError } from '@opencode/client';
 import { DateTime } from 'luxon';
-import { CronExpressionParser } from 'cron-parser';
 import { expandSnippets } from '../opencode/snippets.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import { discoverLoops } from './loops.js';
 import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { createExistingSessionTasks } from './existing-session.js';
+import { TASK_DUE_SLACK_MS, computeNextRunAt, imminentFutureRunAt, unstartedRunAt } from './next-run.js';
+import { readProcessInstance as defaultReadProcessInstance } from './process-instance.js';
+import { createRunningTaskRecovery } from './running-recovery.js';
 import { AUTO_MODEL_REF, isAutoModel } from '../routing/defaults.js';
+
+export { computeNextRunAt };
 
 const DEFAULT_GLOBAL_CONCURRENCY = 4;
 const DEFAULT_PROJECT_CONCURRENCY = 2;
 const DEFAULT_MAX_RUN_MS = 30 * 60 * 1000;
 const JITTER_MAX_MS = 2_000;
 const TASK_TITLE_MAX_LENGTH = 120;
-const TASK_DUE_SLACK_MS = 5_000;
 const WALL_CLOCK_CHECK_MS = 60_000;
 
 const buildTaskKey = (projectID, taskID) => `${projectID}:${taskID}`;
-
-const parseTimeParts = (time) => {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(typeof time === 'string' ? time : '');
-  if (!match) {
-    return null;
-  }
-  return {
-    hour: Number(match[1]),
-    minute: Number(match[2]),
-  };
-};
-
-const applyTimeToDate = (baseDateTime, time) => {
-  const parsed = parseTimeParts(time);
-  if (!parsed) {
-    return null;
-  }
-  return baseDateTime.set({
-    hour: parsed.hour,
-    minute: parsed.minute,
-    second: 0,
-    millisecond: 0,
-  });
-};
-
-const resolveScheduleTimes = (schedule) => {
-  const times = [];
-  if (Array.isArray(schedule?.times)) {
-    for (const candidate of schedule.times) {
-      if (typeof candidate === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(candidate)) {
-        times.push(candidate);
-      }
-    }
-  }
-  if (times.length === 0 && typeof schedule?.time === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(schedule.time)) {
-    times.push(schedule.time);
-  }
-  return Array.from(new Set(times)).sort((a, b) => a.localeCompare(b));
-};
-
-const weekdayAsZeroBased = (dateTime) => {
-  if (!dateTime || typeof dateTime.weekday !== 'number') {
-    return null;
-  }
-  return dateTime.weekday % 7;
-};
 
 const safeErrorMessage = (error, maxLength = 2_000) => {
   const raw = error instanceof Error
@@ -96,114 +53,6 @@ export const parseScheduledCommandPrompt = (prompt) => {
     command: commandName,
     arguments: tail.join(' ').trim(),
   };
-};
-
-export const computeNextRunAt = (task, nowMs = Date.now()) => {
-  if (!task?.enabled) {
-    return null;
-  }
-
-  const schedule = task.schedule;
-  if (!schedule || typeof schedule !== 'object') {
-    return null;
-  }
-
-  const zone = typeof schedule.timezone === 'string' && schedule.timezone.trim().length > 0
-    ? schedule.timezone.trim()
-    : DateTime.local().zoneName;
-
-  const now = DateTime.fromMillis(nowMs, { zone });
-  if (!now.isValid) {
-    return null;
-  }
-
-  if (schedule.kind === 'daily') {
-    const times = resolveScheduleTimes(schedule);
-    if (times.length === 0) {
-      return null;
-    }
-    const minAllowed = now.plus({ milliseconds: TASK_DUE_SLACK_MS });
-
-    for (const time of times) {
-      const candidateToday = applyTimeToDate(now, time);
-      if (!candidateToday || !candidateToday.isValid) {
-        continue;
-      }
-      if (candidateToday > minAllowed) {
-        return candidateToday.toMillis();
-      }
-    }
-
-    const tomorrow = now.plus({ days: 1 });
-    const firstTomorrow = applyTimeToDate(tomorrow, times[0]);
-    return firstTomorrow?.isValid ? firstTomorrow.toMillis() : null;
-  }
-
-  if (schedule.kind === 'weekly') {
-    if (!Array.isArray(schedule.weekdays) || schedule.weekdays.length === 0) {
-      return null;
-    }
-    const times = resolveScheduleTimes(schedule);
-    if (times.length === 0) {
-      return null;
-    }
-    const weekdaysSet = new Set(schedule.weekdays);
-    const minAllowed = now.plus({ milliseconds: TASK_DUE_SLACK_MS });
-
-    for (let dayOffset = 0; dayOffset <= 14; dayOffset += 1) {
-      const dayCandidate = now.plus({ days: dayOffset });
-      const zeroBasedWeekday = weekdayAsZeroBased(dayCandidate);
-      if (zeroBasedWeekday === null || !weekdaysSet.has(zeroBasedWeekday)) {
-        continue;
-      }
-      for (const time of times) {
-        const withTime = applyTimeToDate(dayCandidate, time);
-        if (!withTime || !withTime.isValid) {
-          continue;
-        }
-        if (withTime > minAllowed) {
-          return withTime.toMillis();
-        }
-      }
-    }
-    return null;
-  }
-
-  if (schedule.kind === 'once') {
-    if (typeof schedule.date !== 'string' || typeof schedule.time !== 'string') {
-      return null;
-    }
-
-    const parsed = DateTime.fromFormat(
-      `${schedule.date} ${schedule.time}`,
-      'yyyy-LL-dd HH:mm',
-      { zone },
-    );
-    if (!parsed.isValid) {
-      return null;
-    }
-
-    const minAllowed = now.plus({ milliseconds: TASK_DUE_SLACK_MS });
-    if (parsed <= minAllowed) {
-      return null;
-    }
-
-    return parsed.toMillis();
-  }
-
-  if (schedule.kind === 'cron') {
-    try {
-      const iterator = CronExpressionParser.parse(schedule.cron, {
-        tz: zone,
-        currentDate: new Date(nowMs),
-      });
-      return iterator.next().getTime();
-    } catch {
-      return null;
-    }
-  }
-
-  return null;
 };
 
 export const formatScheduledSessionTitle = (task, nowMs = Date.now()) => {
@@ -246,6 +95,7 @@ export const createScheduledTasksRuntime = (deps) => {
     messageQueueRuntime,
     resolvePrimaryWorktreeRoot,
     isSessionArchived,
+    readProcessInstance = defaultReadProcessInstance,
     logger = console,
     maxGlobalConcurrency = DEFAULT_GLOBAL_CONCURRENCY,
     maxProjectConcurrency = DEFAULT_PROJECT_CONCURRENCY,
@@ -270,7 +120,7 @@ export const createScheduledTasksRuntime = (deps) => {
 
   const existingSessionTasks = messageQueueRuntime ? createExistingSessionTasks({
     projectConfigRuntime, messageQueueRuntime, createClient: createScopedClient,
-    listProjects, chatsScope, resolvePrimaryWorktreeRoot, isSessionArchived, emitTaskRunEvent,
+    listProjects, chatsScope, resolvePrimaryWorktreeRoot, isSessionArchived, waitForOpenCodeReady, emitTaskRunEvent,
   }) : null;
 
   // A pinned task runs on what it stores; one that follows the session
@@ -401,22 +251,33 @@ export const createScheduledTasksRuntime = (deps) => {
     taskMap.set(nextTask.id, nextTask);
   };
 
-  const syncTaskSchedule = async (projectID, task) => {
-    if (!task) {
-      return;
-    }
-    const nextRunAt = computeNextRunAt(task, Date.now());
+  const runningRecovery = createRunningTaskRecovery({
+    store: projectConfigRuntime,
+    readProcessInstance,
+    maxRunDurationMs,
+    isRunningLocally: (projectID, taskID) => runningTaskKeys.has(buildTaskKey(projectID, taskID)),
+    remember: updateInMemoryTask,
+    logger,
+  });
+
+  const syncTaskSchedule = async (projectID, task, wasArmed, nowMs, owners) => {
+    const currentTask = await runningRecovery.reconcile(projectID, task, nowMs, owners);
+    const nextRunAt = (wasArmed ? unstartedRunAt(currentTask, nowMs) : null)
+      ?? imminentFutureRunAt(currentTask, nowMs)
+      ?? computeNextRunAt(currentTask, nowMs);
     const statePatch = {
       nextRunAt: Number.isFinite(nextRunAt) ? nextRunAt : undefined,
-      updatedAt: Date.now(),
+      updatedAt: nowMs,
     };
-    const result = await projectConfigRuntime.updateScheduledTaskState(projectID, task.id, statePatch);
+    const result = await projectConfigRuntime.updateScheduledTaskState(projectID, currentTask.id, statePatch);
     if (result.task) {
       updateInMemoryTask(projectID, result.task);
       if (result.task.enabled && Number.isFinite(result.task.state?.nextRunAt)) {
         scheduleTask(projectID, result.task.id, result.task.state.nextRunAt);
       }
+      return task.loopApproval ? { ...result.task, loopApproval: task.loopApproval } : result.task;
     }
+    return currentTask;
   };
 
   const isChatsScope = (projectID) => Boolean(chatsScope) && projectID === chatsScope.id;
@@ -447,7 +308,7 @@ export const createScheduledTasksRuntime = (deps) => {
     return null;
   };
 
-  const syncProject = async (projectID) => {
+  const syncProject = async (projectID, owners = new Map()) => {
     await ensureProjectPath(projectID);
     const projectPath = projectPathByID.get(projectID) || null;
 
@@ -464,16 +325,22 @@ export const createScheduledTasksRuntime = (deps) => {
       tasks = await projectConfigRuntime.listScheduledTasks(projectID);
     }
 
+    const loadedAt = Date.now();
+    const previousTasks = tasksByProject.get(projectID);
+    const armed = new Set(tasks.filter((task) => timersByTaskKey.has(buildTaskKey(projectID, task.id))
+      && previousTasks?.get(task.id)?.state?.nextRunAt === task.state?.nextRunAt).map((task) => task.id));
     setProjectTasks(projectID, tasks);
 
+    const syncedTasks = [];
     for (const task of tasks) {
-      await syncTaskSchedule(projectID, task);
+      syncedTasks.push(await syncTaskSchedule(projectID, task, armed.has(task.id), loadedAt, owners));
     }
 
-    return tasks;
+    return syncedTasks;
   };
 
   const syncAllProjects = async () => {
+    const owners = new Map();
     const projects = await listScopes();
     const activeProjectIDs = new Set();
     projectPathByID.clear();
@@ -494,7 +361,7 @@ export const createScheduledTasksRuntime = (deps) => {
 
     for (const projectID of activeProjectIDs) {
       try {
-        await syncProject(projectID);
+        await syncProject(projectID, owners);
       } catch (error) {
         // One project's config being unusable (a broken file, a lock timeout)
         // must not keep every other project's tasks from being scheduled.
@@ -836,6 +703,7 @@ export const createScheduledTasksRuntime = (deps) => {
     // cannot permanently stuck-run the task in this process.
     try {
       const runStartedAt = Date.now();
+      const runningOwner = await runningRecovery.readOwnOwner();
 
       // Scheduled dispatches must claim the occurrence in shared project config
       // before creating a session. Two server instances (e.g. CLI serve + desktop)
@@ -850,6 +718,7 @@ export const createScheduledTasksRuntime = (deps) => {
           lastScheduledFor: Math.round(scheduledFor),
           lastRunAt: runStartedAt,
           lastStatus: 'running',
+          runningOwner,
           lastError: undefined,
           // Set again once this run creates its session.
           lastSessionId: undefined,
@@ -972,6 +841,7 @@ export const createScheduledTasksRuntime = (deps) => {
           const startResult = await projectConfigRuntime.updateScheduledTaskState(projectID, taskID, {
             lastRunAt: runStartedAt,
             lastStatus: 'running',
+            runningOwner,
             lastError: undefined,
             lastSessionId: undefined,
             updatedAt: runStartedAt,
@@ -1082,6 +952,7 @@ export const createScheduledTasksRuntime = (deps) => {
         lastDurationMs: durationMs,
         lastError: status === 'error' ? errorMessage : undefined,
         lastSessionId: sessionID ?? createdSessionID,
+        runningOwner: undefined,
         nextRunAt: Number.isFinite(nextRunAt) ? nextRunAt : undefined,
         updatedAt: finishedAt,
       };
@@ -1119,6 +990,7 @@ export const createScheduledTasksRuntime = (deps) => {
             lastDurationMs: durationMs,
             lastError: status === 'error' ? errorMessage : undefined,
             lastSessionId: sessionID ?? createdSessionID,
+            runningOwner: undefined,
             nextRunAt: Number.isFinite(nextRunAt) ? nextRunAt : undefined,
             updatedAt: finishedAt,
           },
@@ -1286,7 +1158,7 @@ export const createScheduledTasksRuntime = (deps) => {
     start,
     stop,
     syncAllProjects,
-    syncProject,
+    syncProject: (projectID) => syncProject(projectID),
     runNow,
     getStatus,
     validateTarget: (projectID, sessionID) => existingSessionTasks.validateTarget(projectID, sessionID),
