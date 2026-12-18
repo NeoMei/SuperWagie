@@ -44,8 +44,38 @@ type ShortcutNewSessionIntent = { type: 'shortcut-new-session'; projectId?: stri
 type NavigationIntent = DeepLinkIntent | ShortcutNewSessionIntent;
 
 let handlers: DeepLinkHandlers = {};
-let ready = false;
-let pending: NavigationIntent | null = null;
+
+type LinkReadiness = 'offline' | 'connected' | 'initialized';
+
+export const createDeepLinkQueue = <Intent extends { type: string }>(run: (intent: Intent) => boolean) => {
+  let readiness: LinkReadiness = 'offline';
+  let pending: Intent | null = null;
+
+  const flush = (): void => {
+    if (!pending) return;
+    if (readiness === 'offline' || (readiness === 'connected' && pending.type !== 'session')) return;
+    const intent = pending;
+    // Drop the stash before executing; if the handler isn't registered yet, execute() returns
+    // false and we re-stash so a later registerDeepLinkHandlers() flush can retry it.
+    pending = null;
+    if (!run(intent)) {
+      pending = intent;
+    }
+  };
+
+  return {
+    hasPendingSession: (): boolean => pending?.type === 'session',
+    apply: (intent: Intent): void => {
+      pending = intent;
+      flush();
+    },
+    setReady: (value: LinkReadiness): void => {
+      readiness = value;
+      flush();
+    },
+    flush,
+  };
+};
 
 /**
  * Opens a draft in the requested project, or where the user last was when none is named,
@@ -126,21 +156,13 @@ const execute = (intent: NavigationIntent): boolean => {
   }
 };
 
-const flush = (): void => {
-  if (!ready || !pending) return;
-  const intent = pending;
-  // Drop the stash before executing; if the handler isn't registered yet, execute() returns
-  // false and we re-stash so a later registerDeepLinkHandlers() flush can retry it.
-  pending = null;
-  if (!execute(intent)) {
-    pending = intent;
-  }
-};
+const queue = createDeepLinkQueue<NavigationIntent>(execute);
+
+export const hasPendingSessionLink = queue.hasPendingSession;
 
 /** Apply an intent now if possible, otherwise stash it until the app is ready / a handler appears. */
 const applyDeepLinkIntent = (intent: NavigationIntent): void => {
-  pending = intent;
-  flush();
+  queue.apply(intent);
 };
 
 /** Convenience: parse a raw `openchamber://…` URL and apply it. No-op for unrecognised URLs. */
@@ -151,11 +173,6 @@ const applyDeepLinkUrl = (raw: string | null | undefined): void => {
   }
 };
 
-const setReady = (value: boolean): void => {
-  ready = value;
-  flush();
-};
-
 /**
  * Register the surfaces that can satisfy shell-scoped intents (sessions/settings/views/changes).
  * Call from the component that owns those panels; the handlers are torn down on unmount.
@@ -164,7 +181,7 @@ const setReady = (value: boolean): void => {
 export const useDeepLinkHandlers = (next: DeepLinkHandlers): void => {
   React.useEffect(() => {
     handlers = next;
-    flush();
+    queue.flush();
     return () => {
       if (handlers === next) {
         handlers = {};
@@ -178,14 +195,13 @@ export const useDeepLinkHandlers = (next: DeepLinkHandlers): void => {
  * (`App.appUrlOpen` — widgets, Live Activities, external links), notification taps
  * (`pushNotificationActionPerformed`) and iOS Shortcuts requests, normalising each into an
  * intent. The listeners are registered UNCONDITIONALLY so a cold-launch tap/open isn't lost
- * while the app is still connecting; intents stash until `ready` (connected + initialized).
+ * while the app is still connecting; session intents open as soon as the server connects,
+ * while other intents stash until the app is initialized.
  */
-export const useDeepLinkSource = (options: { ready: boolean }): void => {
-  const { ready: isReady } = options;
-
+export const useDeepLinkSource = (readiness: LinkReadiness): void => {
   React.useEffect(() => {
-    setReady(isReady);
-  }, [isReady]);
+    queue.setReady(readiness);
+  }, [readiness]);
 
   React.useEffect(() => {
     if (!isCapacitorApp()) return;

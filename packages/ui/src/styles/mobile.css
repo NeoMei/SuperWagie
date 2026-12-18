@@ -45,8 +45,10 @@
     font-size: inherit !important;
   }
 
-  /* Improve touch targets for mobile */
-  :root.mobile-pointer:not(.desktop-runtime) button:not([role="radio"]):not([role="checkbox"]):not([role="switch"]),
+  /* Improve touch targets for mobile. Inline choice controls keep their own
+     size; a radio that can be unselected carries no radio role, so it is
+     exempted by its class as well. */
+  :root.mobile-pointer:not(.desktop-runtime) button:not([role="radio"]):not([role="checkbox"]):not([role="switch"]):not(.oc-choice-radio),
   :root.mobile-pointer:not(.desktop-runtime) .btn,
   :root.mobile-pointer:not(.desktop-runtime) [role="button"],
   /* Static chat tool rows: not interactive as a whole, but they must share
