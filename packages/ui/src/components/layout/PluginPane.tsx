@@ -30,7 +30,7 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { getReadableThemeColors } from '@/lib/theme/readableColors';
 import { ChatSurfaceContext } from '@/components/chat/chatSurfaceContextValue';
 import { useChatColumnSession } from '@/components/chat/chatColumnSession';
-import { resolveEffectiveDirectory, useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { resolveEffectiveDirectory, useEffectiveDirectory, useVisibleDirectory } from '@/hooks/useEffectiveDirectory';
 import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
@@ -53,7 +53,7 @@ import {
   toGuestSessionSnapshot,
 } from '@/lib/guests/host-bridge';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
-import { canAdvertiseDirectoryPicker, guestMay, isGuestActive } from '@/lib/guests/capabilities';
+import { canAdvertiseDirectoryPicker, guestMay, isGuestActive, NOT_GRANTED_MESSAGE } from '@/lib/guests/capabilities';
 import { guestFileOperation } from '@/lib/guests/files';
 import { guestGenerate } from '@/lib/guests/generate';
 import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/lib/guests/generate-results';
@@ -114,6 +114,7 @@ import { CREATION_GUEST_ID, creationIntentFromWorkUrl, isCreationIntent } from '
 import { readGuestWorkspace, observeGuestWorkspace, openGuestSession } from '@/lib/guests/workspace';
 import { observeGuestShells, readGuestShellOutput } from '@/lib/guests/shells';
 import { observeGuestSessionActivities } from '@/lib/guests/session-activities';
+import { guestWorkflowEffects } from '@/lib/guests/workflows-effects';
 import { guestStorageOperation } from '@/lib/guests/storage';
 import { getGuestPopoverController, guestPopoverOwnerBlocked, positionGuestPopover, type GuestPopoverActivation, type GuestPopoverPosition } from '@/lib/guests/popovers';
 import { createGuestStatusControls, type GuestStatusControlBinding } from '@/lib/guests/status-controls';
@@ -183,9 +184,6 @@ const HOST_FONT_FALLBACK = '"SF Pro Text", -apple-system, BlinkMacSystemFont, "S
 const HOST_MONO_FALLBACK = 'ui-monospace, "SFMono-Regular", "Menlo", "Cascadia Mono", "Segoe UI Mono", monospace';
 const HOST_RADIUS_FALLBACK = '0.5625rem';
 
-// Sent to the guest, not shown by the host; the guest decides how to surface it.
-const NOT_GRANTED_MESSAGE = 'The user has not allowed this capability for the extension.';
-
 const withOwnProviderId = (message: GuestMessage, guestId: string): GuestMessage => {
   if (message.type === 'attach' || message.type === 'start-session' || message.type === 'session-link') {
     return message.payload.providerId === guestId
@@ -228,6 +226,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     && (surface !== 'status' || statusDirectory === undefined);
   const { currentTheme } = useThemeSystem();
   const effectiveDirectory = useEffectiveDirectory();
+  const visibleDirectory = useVisibleDirectory();
   const contentDirectory = panelContentDirectory(useDraftSpaceTarget(), effectiveDirectory);
   const selectedSessionId = useSessionUIStore((state) => state.currentSessionId);
   const directory = popoverHost?.directory ?? pinnedDirectory ?? (backgroundAction ? backgroundAction.item.directory ?? ''
@@ -394,6 +393,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   }
   const effectiveDirectoryRef = React.useRef(effectiveDirectory);
   effectiveDirectoryRef.current = effectiveDirectory;
+  const visibleDirectoryRef = React.useRef(visibleDirectory);
+  visibleDirectoryRef.current = visibleDirectory;
   const contentDirectoryRef = React.useRef(contentDirectory);
   contentDirectoryRef.current = contentDirectory;
   const sessionIdRef = React.useRef(currentSessionId);
@@ -609,6 +610,12 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     });
     statusControlsRef.current = statusControls;
     const clearSubscriptions = () => { for (const unsubscribe of subscriptions.values()) unsubscribe(); subscriptions.clear(); };
+    const unsubscribeFrom = (id: string) => { subscriptions.get(id)?.(); subscriptions.delete(id); };
+    const subscribeTo = (subscriptionId: string, start: () => () => void) => {
+      unsubscribeFrom(subscriptionId);
+      if (subscriptions.size >= 32) throw new HostRequestError('HOST_REJECTED', 'At most 32 subscriptions per frame.');
+      subscriptions.set(subscriptionId, start());
+    };
     const generateOwner = (): GenerateOwner => ({
       runtimeKey,
       guestId: requestingGuestId,
@@ -756,6 +763,19 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           });
           return { stopped: true as const };
         },
+        ...guestWorkflowEffects({
+          currentGuest,
+          ownsFrame,
+          isCurrentDocument: () => frameDocumentRef.current === requestDocument,
+          postToGuest,
+          subscribeTo,
+          unsubscribeFrom,
+          directoryRef,
+          effectiveDirectoryRef,
+          visibleDirectoryRef,
+          workflowIdentity: installation?.storageId ? { guestId: requestingGuestId, storageId: installation.storageId } : null,
+          isMiniChat,
+        }),
         storage: (request) => guestStorageOperation(requestingGuestId, request,
           installation?.storageId ? { runtimeKey, storageId: installation.storageId, authorize: ownsFrame } : undefined),
         setResultCards: (request) => {

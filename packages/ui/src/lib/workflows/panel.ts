@@ -1,5 +1,4 @@
 import { isWorkflowEnabled } from '@/lib/workflows/availability';
-import { create } from 'zustand';
 
 import type { ContextPanelMode } from '@/lib/surfaces/modes';
 import { useUIStore } from '@/stores/useUIStore';
@@ -8,20 +7,7 @@ import { isRunInScope } from './project-scope';
 import { useSavedWorkflows, useSavedWorkflowsStore } from './saved';
 import { useProjectWorkflowRuns, useWorkflowRunsStore } from './store';
 
-/**
- * Which run the Workflows panel shows, per session (or per directory where
- * no session is open). Memory only: one the panel has not been pointed at
- * shows its session's newest run, else the project's.
- */
-interface WorkflowPanelState {
-  selectedBySession: Record<string, string>;
-  select: (sessionId: string, runId: string) => void;
-}
-
-export const useWorkflowPanelStore = create<WorkflowPanelState>((set) => ({
-  selectedBySession: {},
-  select: (sessionId, runId) => set((state) => ({ selectedBySession: { ...state.selectedBySession, [sessionId]: runId } })),
-}));
+export { useWorkflowPanelStore } from './panel-selection';
 
 type PanelTabs = readonly { mode: ContextPanelMode }[];
 
@@ -50,8 +36,6 @@ export const isWorkflowsSurfaceShown = (tabs: PanelTabs, directory: string | nul
 };
 
 /** Shows `runId` in the Workflows panel of `directory`, opening the panel. */
-export const openWorkflowRunInPanel = (directory: string, sessionId: string, runId: string): void => {
-  if (!isWorkflowEnabled(useUIStore.getState())) return;
-  useWorkflowPanelStore.getState().select(sessionId, runId);
-  useUIStore.getState().openContextPanelTab(directory, { mode: 'workflows' });
-};
+export const openWorkflowRunInPanel = (directory: string, sessionId: string, runId: string): boolean => (
+  useUIStore.getState().openWorkflowRunInPanel(directory, sessionId, runId)
+);

@@ -75,6 +75,16 @@ var GUEST_SHELL_OUTPUT_TAIL_MAX = 65536;
 var GUEST_SHELL_END_STATUSES = ["exited", "timeout", "killed", "stopped", "unknown"];
 // packages/sdk/src/session-activity.ts
 var GUEST_SESSION_ACTIVITIES_MAX = 256;
+// packages/sdk/src/workflows.ts
+var GUEST_WORKFLOW_RUNS_MAX = 100;
+var GUEST_WORKFLOW_AGENTS_MAX = 100;
+var GUEST_WORKFLOW_PHASES_MAX = 100;
+var GUEST_WORKFLOW_ID_MAX = 1024;
+var GUEST_WORKFLOW_NAME_MAX = 64;
+var GUEST_WORKFLOW_DESCRIPTION_MAX = 500;
+var GUEST_WORKFLOW_PHASE_TITLE_MAX = 120;
+var GUEST_WORKFLOW_RUN_STATES = ["awaiting-approval", "running", "waiting", "completed", "failed", "stopped", "declined"];
+var GUEST_WORKFLOW_AGENT_STATES = ["queued", "running", "completed", "failed", "stopped"];
 // packages/sdk/src/status-controls.ts
 var GUEST_STATUS_CONTROLS_MAX = 4;
 var GUEST_STATUS_CONTROL_ID = /^[a-z][a-z0-9-]{0,39}$/;
@@ -6441,6 +6451,7 @@ var HOST_PUSH_TYPES = new Set([
   "workspace",
   "shells",
   "session-activities",
+  "workflow-runs",
   "ready",
   "directory",
   "open-task",
@@ -6486,10 +6497,61 @@ var serviceTransferResponseHeadSchema = object({
   status: number2().int().min(100).max(599)
 });
 
+// packages/sdk/src/workflows-schemas.ts
+var envelope = {
+  channel: literal(OPENCHAMBER_SDK_CHANNEL),
+  v: literal(OPENCHAMBER_SDK_API_VERSION)
+};
+var workflowId = string2().min(1).max(GUEST_WORKFLOW_ID_MAX).refine((value) => Boolean(value.trim()));
+var workflowSession = object({ sessionId: workflowId }).strict();
+var subscription = object({ subscriptionId: string2().min(1).max(128) }).strict();
+var phaseTitle = string2().max(GUEST_WORKFLOW_PHASE_TITLE_MAX);
+var workflowRunsSnapshot = object({
+  kind: literal("workflow-runs"),
+  sessionId: workflowId,
+  state: _enum(["loading", "ready", "error", "unavailable"]),
+  runsTotal: number2().int().nonnegative(),
+  complete: boolean2(),
+  runs: array(object({
+    id: workflowId,
+    sessionId: workflowId,
+    name: string2().max(GUEST_WORKFLOW_NAME_MAX),
+    description: string2().max(GUEST_WORKFLOW_DESCRIPTION_MAX),
+    state: _enum(GUEST_WORKFLOW_RUN_STATES),
+    attempt: number2(),
+    createdAt: number2(),
+    startedAt: number2().nullable(),
+    endedAt: number2().nullable(),
+    currentPhase: phaseTitle.nullable(),
+    phases: array(phaseTitle).max(GUEST_WORKFLOW_PHASES_MAX),
+    agentsTotal: number2().int().nonnegative(),
+    agents: array(object({
+      index: number2().int().nonnegative().max(GUEST_WORKFLOW_AGENTS_MAX - 1),
+      phase: phaseTitle.nullable(),
+      state: _enum(GUEST_WORKFLOW_AGENT_STATES),
+      sessionId: string2().nullable(),
+      startedAt: number2().nullable(),
+      endedAt: number2().nullable()
+    })).max(GUEST_WORKFLOW_AGENTS_MAX)
+  })).max(GUEST_WORKFLOW_RUNS_MAX)
+}).refine(({ sessionId, state, runs, runsTotal, complete }) => runsTotal >= runs.length && runs.every((run) => run.sessionId === sessionId && run.agentsTotal >= run.agents.length) && (!complete || state === "ready" && runsTotal === runs.length && runs.every((run) => run.agentsTotal === run.agents.length)));
+var hostWorkflowRunsMessage = object({
+  ...envelope,
+  type: literal("workflow-runs"),
+  payload: subscription.extend({ snapshot: workflowRunsSnapshot, terminal: literal(true).optional() })
+});
+var call = { ...envelope, id: string2().min(1) };
+var guestWorkflowMessages = [
+  object({ ...call, type: literal("workflow-runs-list"), payload: workflowSession.extend({ runsOffset: number2().int().nonnegative().optional() }) }),
+  object({ ...call, type: literal("workflow-runs-subscribe"), payload: subscription.extend({ sessionId: workflowId }) }),
+  object({ ...call, type: literal("workflow-runs-unsubscribe"), payload: subscription }),
+  object({ ...call, type: literal("workflow-run-open"), payload: workflowSession.extend({ runId: workflowId }) })
+];
+
 // packages/sdk/src/protocol.ts
 var fileBytesSchema = _instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= GUEST_FILE_EDITOR_CONTENT_MAX);
 var fileTextSchema = string2().max(GUEST_FILE_EDITOR_CONTENT_MAX);
-var envelope = {
+var envelope2 = {
   channel: literal(OPENCHAMBER_SDK_CHANNEL),
   v: literal(OPENCHAMBER_SDK_API_VERSION)
 };
@@ -6630,7 +6692,8 @@ var hostResultPayloadSchema = union([
   object({ dataUrl: string2().nullable() }),
   generateResultPayloadSchema,
   pickDirectoryResultPayloadSchema,
-  listModelsResultPayloadSchema
+  listModelsResultPayloadSchema,
+  workflowRunsSnapshot
 ]);
 var attachPayloadSchema = object({
   providerId: string2().trim().regex(ATTACH_PROVIDER_ID),
@@ -6700,7 +6763,7 @@ var readyPayloadSchema = object({
   }).optional()
 });
 var hostResultSchema = object({
-  ...envelope,
+  ...envelope2,
   type: literal("result"),
   id: string2().min(1),
   ok: boolean2(),
@@ -6765,31 +6828,32 @@ var guestSessionActivitiesSnapshotSchema = object({
 }).strict();
 var guestSessionActivitySessionIdsSchema = array(string2().min(1).max(1024)).min(1).max(GUEST_SESSION_ACTIVITIES_MAX);
 var hostMessageSchema = union([
-  object({ ...envelope, type: literal("workspace"), payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestWorkspaceSnapshotSchema }) }),
+  object({ ...envelope2, type: literal("workspace"), payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestWorkspaceSnapshotSchema }) }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("shells"),
     payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestRunningShellsSnapshotSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("session-activities"),
     payload: object({ subscriptionId: string2().min(1).max(128), snapshot: guestSessionActivitiesSnapshotSchema })
   }),
+  hostWorkflowRunsMessage,
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("ready"),
     payload: readyPayloadSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("directory"),
     payload: object({
       directory: string2().nullable()
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-task"),
     payload: object({
       taskId: string2().trim().min(1).max(200),
@@ -6798,28 +6862,28 @@ var hostMessageSchema = union([
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("session"),
     payload: object({
       session: sessionSnapshotSchema
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("connection"),
     payload: object({
       connection: guestConnectionSchema
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("settings"),
     payload: object({
       settings: guestSettingsSchema
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("session-lifecycle"),
     payload: object({
       sessionId: string2().min(1),
@@ -6827,20 +6891,20 @@ var hostMessageSchema = union([
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("item"),
     payload: object({
       item: guestItemSchema
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("status-control-event"),
     payload: guestStatusControlEventSchema
   }),
-  object({ ...envelope, type: literal("popover-closed"), payload: guestPopoverClosedEventSchema }),
+  object({ ...envelope2, type: literal("popover-closed"), payload: guestPopoverClosedEventSchema }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("resolve"),
     id: string2().min(1),
     payload: object({
@@ -6850,13 +6914,13 @@ var hostMessageSchema = union([
   }),
   hostResultSchema,
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("action"),
     id: string2().min(1),
     payload: union([messageItemSchema, sessionItemSchema])
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-open"),
     payload: union([
       object({
@@ -6876,17 +6940,17 @@ var hostMessageSchema = union([
     ])
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-snapshot"),
     id: string2().min(1),
     payload: object({ purpose: _enum(["save", "handoff"]) })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-saved"),
     payload: object({ version: string2().max(GUEST_FILE_EDITOR_VERSION_MAX) })
   }),
-  object({ ...envelope, type: literal("generate-late"), payload: lateGenerateResultSchema })
+  object({ ...envelope2, type: literal("generate-late"), payload: lateGenerateResultSchema })
 ]);
 var filePathSchema = string2().min(1).max(GUEST_FILE_PATH_MAX).refine(isGuestFilePath);
 var openWalkthroughRequestSchema = strictObject({
@@ -6894,7 +6958,7 @@ var openWalkthroughRequestSchema = strictObject({
 });
 var guestMessageSchema = discriminatedUnion("type", [
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("action-result"),
     id: string2().min(1),
     payload: discriminatedUnion("ok", [
@@ -6902,32 +6966,33 @@ var guestMessageSchema = discriminatedUnion("type", [
       object({ ok: literal(false), error: string2().trim().min(1).max(GUEST_RESOLVE_ERROR_MAX) })
     ])
   }),
-  object({ ...envelope, type: literal("workspace-read"), id: string2().min(1), payload: guestWorkspaceQuerySchema }),
-  object({ ...envelope, type: literal("workspace-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), query: guestWorkspaceQuerySchema }) }),
-  object({ ...envelope, type: literal("workspace-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }) }),
-  object({ ...envelope, type: literal("shells-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), scope: guestShellsScopeSchema }).strict() }),
-  object({ ...envelope, type: literal("shells-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }).strict() }),
-  object({ ...envelope, type: literal("session-activities-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), sessionIds: guestSessionActivitySessionIdsSchema }).strict() }),
-  object({ ...envelope, type: literal("session-activities-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }).strict() }),
-  object({ ...envelope, type: literal("shell-output"), id: string2().min(1), payload: object({ shellId: string2().min(1).max(GUEST_SHELL_ID_MAX), cursor: number2().int().nonnegative().optional(), tailBytes: number2().int().positive().max(GUEST_SHELL_OUTPUT_TAIL_MAX).optional() }).strict() }),
-  object({ ...envelope, type: literal("shell-stop"), id: string2().min(1), payload: object({ shellId: string2().min(1).max(GUEST_SHELL_ID_MAX) }).strict() }),
-  object({ ...envelope, type: literal("storage"), id: string2().min(1), payload: guestStorageRequestSchema }),
+  object({ ...envelope2, type: literal("workspace-read"), id: string2().min(1), payload: guestWorkspaceQuerySchema }),
+  object({ ...envelope2, type: literal("workspace-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), query: guestWorkspaceQuerySchema }) }),
+  object({ ...envelope2, type: literal("workspace-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }) }),
+  object({ ...envelope2, type: literal("shells-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), scope: guestShellsScopeSchema }).strict() }),
+  object({ ...envelope2, type: literal("shells-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }).strict() }),
+  object({ ...envelope2, type: literal("session-activities-subscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128), sessionIds: guestSessionActivitySessionIdsSchema }).strict() }),
+  object({ ...envelope2, type: literal("session-activities-unsubscribe"), id: string2().min(1), payload: object({ subscriptionId: string2().min(1).max(128) }).strict() }),
+  ...guestWorkflowMessages,
+  object({ ...envelope2, type: literal("shell-output"), id: string2().min(1), payload: object({ shellId: string2().min(1).max(GUEST_SHELL_ID_MAX), cursor: number2().int().nonnegative().optional(), tailBytes: number2().int().positive().max(GUEST_SHELL_OUTPUT_TAIL_MAX).optional() }).strict() }),
+  object({ ...envelope2, type: literal("shell-stop"), id: string2().min(1), payload: object({ shellId: string2().min(1).max(GUEST_SHELL_ID_MAX) }).strict() }),
+  object({ ...envelope2, type: literal("storage"), id: string2().min(1), payload: guestStorageRequestSchema }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("status-controls"),
     id: string2().min(1),
     payload: object({ controls: guestStatusControlsSchema }).strict()
   }),
-  object({ ...envelope, type: literal("popover-open"), id: string2().min(1), payload: guestPopoverRequestSchema }),
-  object({ ...envelope, type: literal("popover-close"), id: string2().min(1), payload: object({ id: string2().min(1).max(80), reason: _enum(["closed", "escape"]).optional() }).strict() }),
-  object({ ...envelope, type: literal("popover-anchor"), id: string2().min(1), payload: object({ id: string2().min(1).max(80), active: boolean2() }).strict() }),
-  object({ ...envelope, type: literal("open-session"), id: string2().min(1), payload: object({ sessionId: string2().min(1).max(1024) }) }),
+  object({ ...envelope2, type: literal("popover-open"), id: string2().min(1), payload: guestPopoverRequestSchema }),
+  object({ ...envelope2, type: literal("popover-close"), id: string2().min(1), payload: object({ id: string2().min(1).max(80), reason: _enum(["closed", "escape"]).optional() }).strict() }),
+  object({ ...envelope2, type: literal("popover-anchor"), id: string2().min(1), payload: object({ id: string2().min(1).max(80), active: boolean2() }).strict() }),
+  object({ ...envelope2, type: literal("open-session"), id: string2().min(1), payload: object({ sessionId: string2().min(1).max(1024) }) }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("hello")
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("toast"),
     id: string2().min(1),
     payload: object({
@@ -6939,7 +7004,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-url"),
     id: string2().min(1),
     payload: object({
@@ -6947,7 +7012,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-surface"),
     id: string2().min(1),
     payload: object({
@@ -6955,22 +7020,22 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-project-dialog"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("pick-directory"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("list-models"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-task-detail"),
     id: string2().min(1),
     payload: object({
@@ -6980,12 +7045,12 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-logs"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-page"),
     id: string2().min(1),
     payload: object({
@@ -6994,7 +7059,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("preview-file"),
     id: string2().min(1),
     payload: object({
@@ -7002,19 +7067,19 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-file"),
     id: string2().min(1),
     payload: object({ path: filePathSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("thumbnail-file"),
     id: string2().min(1),
     payload: object({ path: filePathSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("clipboard-write"),
     id: string2().min(1),
     payload: object({
@@ -7022,7 +7087,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("compose"),
     id: string2().min(1),
     payload: object({
@@ -7031,13 +7096,13 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("attach"),
     id: string2().min(1),
     payload: attachPayloadSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("start-session"),
     id: string2().min(1),
     payload: attachPayloadSchema.extend({
@@ -7052,7 +7117,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("prompt"),
     id: string2().min(1),
     payload: object({
@@ -7061,7 +7126,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("session-prompt"),
     id: string2().min(1),
     payload: object({
@@ -7071,28 +7136,28 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("session-link"),
     id: string2().min(1),
     payload: attachPayloadSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("close"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("oauth-start"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("oauth-disconnect"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("request"),
     id: string2().min(1),
     payload: object({
@@ -7103,24 +7168,24 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("service-request"),
     id: string2().min(1),
     payload: serviceRequestPayloadSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("service-status"),
     id: string2().min(1)
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-read"),
     id: string2().min(1),
     payload: object({ path: filePathSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-write"),
     id: string2().min(1),
     payload: object({
@@ -7129,25 +7194,25 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-list"),
     id: string2().min(1),
     payload: object({ path: filePathSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-stat"),
     id: string2().min(1),
     payload: object({ path: filePathSchema })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("generate"),
     id: string2().min(1),
     payload: generateRequestSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("badge"),
     id: string2().min(1),
     payload: object({
@@ -7155,7 +7220,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-commit"),
     id: string2().min(1),
     payload: object({
@@ -7163,19 +7228,19 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("open-walkthrough"),
     id: string2().min(1),
     payload: openWalkthroughRequestSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("result-cards"),
     id: string2().min(1),
     payload: guestResultCardsSchema
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("resize"),
     id: string2().min(1),
     payload: object({
@@ -7183,7 +7248,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     })
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("resolve-result"),
     id: string2().min(1),
     payload: union([
@@ -7192,7 +7257,7 @@ var guestMessageSchema = discriminatedUnion("type", [
     ])
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-snapshot-result"),
     id: string2().min(1),
     payload: union([
@@ -7206,13 +7271,13 @@ var guestMessageSchema = discriminatedUnion("type", [
     ])
   }),
   object({
-    ...envelope,
+    ...envelope2,
     type: literal("file-change"),
     payload: object({ dirty: boolean2(), edited: boolean2() })
   }),
-  object({ ...envelope, type: literal("file-save") }),
-  object({ ...envelope, type: literal("file-unsupported") }),
-  object({ ...envelope, type: literal("generate-late-listen") })
+  object({ ...envelope2, type: literal("file-save") }),
+  object({ ...envelope2, type: literal("file-unsupported") }),
+  object({ ...envelope2, type: literal("generate-late-listen") })
 ]);
 // packages/sdk/src/service-providers.ts
 var BROWSER_CONTROL_ACTIONS = [

@@ -4,6 +4,7 @@ import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-vers
 import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSnapshotResultPayload } from './file-editor.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
 import type { GuestSessionActivitiesSnapshot, GuestSessionActivitiesSubscription } from './session-activity.ts';
+import type { GuestWorkflowMessage, GuestWorkflowRunsSnapshot, HostWorkflowRunsMessage } from './workflows.ts';
 import type { GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
@@ -247,6 +248,7 @@ export type LateGenerateResult = { request: GenerateRequest } & (
 export type HostResultPayload =
   | GuestStorageResult
   | GuestWorkspaceSnapshot
+  | GuestWorkflowRunsSnapshot
   | GuestShellOutputResult
   | GuestShellStopResult
   | GuestServiceResult
@@ -757,7 +759,7 @@ export const isGuestRequestPath = (value: string): boolean => {
 // untrusted guest; these types are the shared contract and protocol.ts asserts
 // the two agree at compile time.
 
-type Envelope = {
+export type Envelope = {
   channel: typeof OPENCHAMBER_SDK_CHANNEL;
   v: typeof OPENCHAMBER_SDK_API_VERSION;
 };
@@ -799,6 +801,7 @@ export type HostMessage =
   | (Envelope & { type: 'workspace'; payload: GuestWorkspaceUpdate })
   | HostShellsMessage
   | HostSessionActivitiesMessage
+  | HostWorkflowRunsMessage
   | HostReadyMessage
   | HostDirectoryMessage
 | HostOpenTaskMessage
@@ -817,7 +820,7 @@ export type HostMessage =
   | HostGenerateLateMessage
   | HostResultMessage;
 
-type GuestCall<Type extends string, Payload = never> = Envelope & { type: Type; id: string } & (
+export type GuestCall<Type extends string, Payload = never> = Envelope & { type: Type; id: string } & (
   [Payload] extends [never] ? object : { payload: Payload }
 );
 
@@ -893,6 +896,7 @@ export type GuestMessage =
   | GuestShellStopMessage
   | GuestSessionActivitiesSubscribeMessage
   | GuestSessionActivitiesUnsubscribeMessage
+  | GuestWorkflowMessage
   | GuestCall<'storage', GuestStorageRequest>
   | GuestCall<'open-session', { sessionId: string }>
   | GuestHelloMessage
@@ -980,6 +984,7 @@ const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
   'workspace',
   'shells',
   'session-activities',
+  'workflow-runs',
   'ready', 'directory', 'open-task', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',

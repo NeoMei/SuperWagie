@@ -3488,6 +3488,7 @@ async function main(options = {}) {
     messageQueueRuntime,
     routingRuntime,
     workflowRuntime,
+    guestWorkflowScope: { resolveProjectId: resolveMemoryProjectId, isEnabled: isWorkflowToolEnabled },
     computerUseRuntime,
   });
 

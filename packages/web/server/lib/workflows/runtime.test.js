@@ -82,7 +82,7 @@ const fakeAgentSessions = ({ answer = (prompt) => `done: ${prompt}`, hang = [], 
 const setup = async (agentSessions, options = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-workflows-'));
   directories.push(dataDir);
-  const store = createWorkflowRunStore({ fsPromises: options.fsPromises ?? fs, path, dataDir });
+  const store = createWorkflowRunStore({ fsPromises: options.fsPromises ?? fs, path, dataDir, maxRuns: options.maxRuns });
   const events = [];
   const runtime = createWorkflowRuntime({
     store,
@@ -749,5 +749,20 @@ describe('workflow runtime', () => {
     // The old worker finishes without sending another report during shutdown.
     await first.runtime.shutdown();
     expect(agents.reports.filter((report) => report.body.metadata.runId === runId)).toHaveLength(1);
+  });
+
+  it('announces retention removals to the session that owned the run', async () => {
+    const { runtime, act, events, dataDir } = await setup(fakeAgentSessions(), { maxRuns: 1 });
+    const input = { script: script('return 1') };
+    const older = await act('workflow.run', input);
+    await runtime.decline(older);
+    const newer = await runtime.executeAction('workflow.run', input, { sessionId: 'ses_other', directory: dataDir });
+    await runtime.decline(newer);
+
+    expect(await runtime.list({ sessionId: 'ses_parent' })).toEqual([]);
+    expect((await runtime.list({ sessionId: 'ses_other' })).map(({ id }) => id)).toEqual([newer.runId]);
+    expect(events.filter((event) => event.type === 'openchamber:workflow-run-removed')).toEqual([
+      { type: 'openchamber:workflow-run-removed', properties: { runId: older.runId, parentSessionId: 'ses_parent' } },
+    ]);
   });
 });
