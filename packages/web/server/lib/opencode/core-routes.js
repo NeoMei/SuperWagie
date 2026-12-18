@@ -3,6 +3,8 @@ import { ThemeImportStorageError } from './theme-runtime.js';
 import { registerThemeCatalogRoutes } from './theme-catalog.js';
 import { collectLocalFileDiagnostics } from '../diagnostics/local-files.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
+import { allowsLocalDevOrigins, isAllowedClientCorsOrigin } from '../security/request-security.js';
+import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 
 // Install before any routes or body parsers so early 4xx responses are covered too.
 export const registerHttpResponseDiagnostics = (app, journal = serverDiagnosticJournal) => {
@@ -1189,14 +1191,50 @@ export const registerSettingsUtilityRoutes = (app, dependencies) => {
   });
 };
 
+const INBOUND_WEBHOOK_PATH = /^\/api\/hooks\/[A-Za-z0-9_-]{22,128}$/;
+
+const isInboundWebhookRequest = (req) => {
+  const pathname = String(req.originalUrl || req.path || '').split('?', 1)[0];
+  return req.method === 'POST' && INBOUND_WEBHOOK_PATH.test(pathname);
+};
+
+const allowsBrowserWrite = (req, allowLocalDevOrigins) => {
+  if (isAllowedClientCorsOrigin(req, { allowLocalDevOrigins })) return true;
+  if (req.headers['sec-fetch-site'] === 'cross-site') return false;
+  const { origin } = req.headers;
+  if (origin === undefined) return true;
+  const forwarded = req.headers['x-forwarded-host'];
+  const firstForwarded = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const host = firstForwarded?.split(',')[0]?.trim() || req.headers.host;
+  if (!host) return false;
+  const authority = host.toLowerCase();
+  return origin === `https://${authority}` || origin === `http://${authority}`;
+};
+
 export const registerCommonRequestMiddleware = (app, dependencies) => {
   // `skipBodyParsing(req)` names a request whose body must reach its route untouched: a
   // request the isolated-spaces dispatcher streams into a space, where a parsed body would
   // otherwise be consumed here and lost.
-  const { express, verboseRequestLogs = false, skipBodyParsing = () => false } = dependencies;
+  const { express, verboseRequestLogs = false, skipBodyParsing = () => false, authenticateBearerToken } = dependencies;
+  const allowLocalDevOrigins = allowsLocalDevOrigins(process.env);
+
+  app.use(async (req, res, next) => {
+    if (
+      req.method === 'GET'
+      || req.method === 'HEAD'
+      || req.method === 'OPTIONS'
+      || isInboundWebhookRequest(req)
+      || allowsBrowserWrite(req, allowLocalDevOrigins)
+    ) {
+      return next();
+    }
+    const token = getBearerTokenFromRequest(req);
+    if (token && (await authenticateBearerToken?.(token, req))?.ok) return next();
+    return res.status(403).json({ error: 'Cross-origin request denied' });
+  });
 
   app.use((req, res, next) => {
-    if (skipBodyParsing(req)) {
+    if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {
       next();
     } else if (req.path === '/api/config/themes' || req.path.startsWith('/api/config/themes/')) {
       express.json({ limit: '1mb' })(req, res, next);
@@ -1255,7 +1293,7 @@ export const registerCommonRequestMiddleware = (app, dependencies) => {
 
   const urlencoded = express.urlencoded({ extended: true, limit: '50mb' });
   app.use((req, res, next) => {
-    if (skipBodyParsing(req)) {
+    if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {
       next();
       return;
     }

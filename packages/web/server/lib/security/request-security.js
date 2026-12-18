@@ -1,4 +1,5 @@
 import { sessionCookieNameForRequest } from '../ui-auth/session-cookie.js';
+import { isString } from '../shared/guards.js';
 import { isLoopbackBindHost } from './bind-host.js';
 
 /** @param {string | undefined} authority */
@@ -57,6 +58,18 @@ export const isOpaqueOriginRequest = (req) => {
  */
 export const allowsLocalDevOrigins = (env) => env.OPENCHAMBER_ELECTRON_DEV === '1' || env.OPENCHAMBER_ALLOW_DEV_ORIGINS === '1';
 export const isLocalDevClientOrigin = (origin) => /^https?:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin);
+
+const CLIENT_CORS_ORIGINS = new Set([
+  'openchamber-ui://app',
+  'capacitor://localhost',
+  'http://localhost',
+  'https://localhost',
+]);
+
+export const isAllowedClientCorsOrigin = (req, { allowLocalDevOrigins = false } = {}) => {
+  const origin = isString(req?.headers?.origin) ? req.headers.origin : '';
+  return CLIENT_CORS_ORIGINS.has(origin) || (allowLocalDevOrigins && isLocalDevClientOrigin(origin));
+};
 
 const PACKAGED_FRAME_ANCESTORS = ['openchamber-ui://app', 'capacitor://localhost', 'https://localhost'];
 const FRAME_ANCESTOR_SOURCE = /^(?:\*|https?:\/\/[a-z0-9.-]+(?::(?:\d{1,5}|\*))?)$/i;
