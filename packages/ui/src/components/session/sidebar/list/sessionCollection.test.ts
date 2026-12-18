@@ -224,6 +224,75 @@ describe('projectSidebarCollection', () => {
     expect(projection.childrenMap.get('managed-root')?.map((entry) => entry.id)).toEqual(['managed-child']);
   });
 
+  test('moves an active review above an older subagent under its origin', () => {
+    const origin = session('rise-origin', '/workspace/a');
+    const review: Session = {
+      ...session('rise-review', '/workspace/a'),
+      metadata: { openchamber: { kind: 'review', originalSessionID: 'rise-origin' } },
+      time: { created: 1, updated: 2 },
+    };
+    const subagent: Session = {
+      ...session('rise-subagent', '/workspace/a'),
+      parentID: 'rise-origin',
+      time: { created: 1, updated: 3 },
+    };
+
+    const initial = buildSidebarSessionProjection({
+      globalActiveSessions: [origin, review, subagent],
+      liveSessions: [],
+      knownDirectories: new Set(['/workspace/a']),
+      isVSCode: false,
+      pinnedSessionIds: new Set(),
+      sessionOrderRanks: new Map(),
+    });
+    expect(initial.childrenMap.get('rise-origin')?.map((entry) => entry.id)).toEqual(['rise-subagent', 'rise-review']);
+
+    const promoted = buildSidebarSessionProjection({
+      globalActiveSessions: [origin, review, subagent],
+      liveSessions: [],
+      knownDirectories: new Set(['/workspace/a']),
+      isVSCode: false,
+      pinnedSessionIds: new Set(),
+      sessionOrderRanks: new Map([['rise-review', 10]]),
+    });
+    expect(promoted.childrenMap.get('rise-origin')?.map((entry) => entry.id)).toEqual(['rise-review', 'rise-subagent']);
+  });
+
+  test('moves an active promoted /btw session above an older subagent under its origin', () => {
+    const origin = session('rise-btw-origin', '/workspace/a');
+    const btw: Session = {
+      ...session('rise-btw', '/workspace/a'),
+      fork: { sessionID: 'rise-btw-origin', boundary: { type: 'through', messageID: 'message' } },
+      metadata: { openchamber: { btwPromoted: true } },
+      time: { created: 1, updated: 2 },
+    };
+    const subagent: Session = {
+      ...session('rise-btw-subagent', '/workspace/a'),
+      parentID: 'rise-btw-origin',
+      time: { created: 1, updated: 3 },
+    };
+
+    const initial = buildSidebarSessionProjection({
+      globalActiveSessions: [origin, btw, subagent],
+      liveSessions: [],
+      knownDirectories: new Set(['/workspace/a']),
+      isVSCode: false,
+      pinnedSessionIds: new Set(),
+      sessionOrderRanks: new Map(),
+    });
+    expect(initial.childrenMap.get('rise-btw-origin')?.map((entry) => entry.id)).toEqual(['rise-btw-subagent', 'rise-btw']);
+
+    const promoted = buildSidebarSessionProjection({
+      globalActiveSessions: [origin, btw, subagent],
+      liveSessions: [],
+      knownDirectories: new Set(['/workspace/a']),
+      isVSCode: false,
+      pinnedSessionIds: new Set(),
+      sessionOrderRanks: new Map([['rise-btw', 10]]),
+    });
+    expect(promoted.childrenMap.get('rise-btw-origin')?.map((entry) => entry.id)).toEqual(['rise-btw', 'rise-btw-subagent']);
+  });
+
 });
 
 describe('getDescendantIds', () => {
