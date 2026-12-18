@@ -161,4 +161,14 @@ describe('i18n dictionaries', () => {
       }
     }
   });
+
+  test('a draft change and running checks have distinct labels in every locale', () => {
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      const draft = dictionary['sessions.sidebar.group.change.status.draft'].trim();
+      const running = dictionary['sessions.sidebar.group.pr.status.checksRunning'].trim();
+      expect(draft).toBeTruthy();
+      expect(running).toBeTruthy();
+      expect(draft.toLocaleLowerCase(locale)).not.toBe(running.toLocaleLowerCase(locale));
+    }
+  });
 });
