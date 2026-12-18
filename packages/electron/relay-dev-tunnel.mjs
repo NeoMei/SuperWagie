@@ -31,6 +31,7 @@ export const createRelayDevTunnelBridge = ({ createMessageChannel, logger = cons
     const tunnel = tunnels.get(key);
     if (!tunnel) return false;
     tunnels.delete(key);
+    tunnel.webContents?.off?.('destroyed', tunnel.onDestroyed);
     for (const connection of tunnel.connections.values()) connection.close();
     try { tunnel.server.close(); } catch { /* already closing */ }
     onClosed?.({ spaceId: tunnel.spaceId, localPort: tunnel.localPort });
@@ -114,8 +115,9 @@ export const createRelayDevTunnelBridge = ({ createMessageChannel, logger = cons
           throw new Error('The desktop window is unavailable');
         }
         server.on('error', (error) => logger.warn?.(`[dev-tunnel] relay listener failed: ${error?.message || error}`));
-        tunnels.set(key, { server, connections, localPort, spaceId });
-        webContents.once?.('destroyed', () => closeTunnel(key));
+        const onDestroyed = () => closeTunnel(key);
+        tunnels.set(key, { server, connections, localPort, spaceId, webContents, onDestroyed });
+        webContents.once?.('destroyed', onDestroyed);
         return { localPort, reused: false };
       })();
       pendingOpens.set(key, openPromise);
