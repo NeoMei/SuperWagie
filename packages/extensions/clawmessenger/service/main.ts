@@ -582,6 +582,25 @@ const listLocalAgents = async (): Promise<Json> => {
       if (name) agents.push({ name, path: bin } satisfies LocalAgent);
     }
   }
+  // 犇马 itself is a "virtual" agent: the desktop app exposes an HTTP turn
+  // endpoint (localhost:60502) instead of a spawnable CLI, so `agentsbb agents`
+  // (a PATH scan over KNOWN_AGENT_CLIS) can never list it. Detect this host by
+  // the managed OpenCode runtime that the desktop app installs, and surface it
+  // at the top of the picker so users can bind 犇马 from the same dialog.
+  const candidates = [
+    path.join(HOME, '.config', 'openchamber', 'opencode-runtime'),
+    path.join(HOME, '.config', 'openchamber', 'managed-opencode'),
+  ];
+  for (const dir of candidates) {
+    try {
+      if ((await fs.stat(dir)).isDirectory()) {
+        agents.unshift({ name: 'superwagie', path: '犇马（本机应用）' } satisfies LocalAgent);
+        break;
+      }
+    } catch {
+      // Directory absent: this machine does not run the 犇马 desktop app.
+    }
+  }
   if (!result.ok && agents.length === 0) {
     return { ok: false, code: 'agents-list-failed', detail: result.stderr || result.stdout || 'agentsbb agents failed' };
   }
