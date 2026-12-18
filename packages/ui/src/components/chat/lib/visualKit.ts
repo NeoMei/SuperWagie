@@ -84,3 +84,14 @@ export const KIT_SHARED_CSS = `.oc-box{box-sizing:border-box;padding:${rem(0.625
     + '.oc-bar::before{content:"";display:block;width:var(--value,0%);max-width:100%;height:100%;border-radius:inherit;background-color:var(--color,var(--oc-series-1))}'
     + '@keyframes oc-chart-enter{from{opacity:0;transform:translateY(3px)}}'
     + '@media(prefers-reduced-motion:no-preference){.oc-chart-enter{animation:oc-chart-enter .32s ease-out backwards}}';
+
+const KIT_STYLE_ID = 'oc-visual-kit-styles';
+
+export function ensureKitStyles(): void {
+    const doc = globalThis.document;
+    if (!doc || doc.getElementById(KIT_STYLE_ID)) return;
+    const style = doc.createElement('style');
+    style.id = KIT_STYLE_ID;
+    style.textContent = KIT_SHARED_CSS;
+    doc.head.appendChild(style);
+}

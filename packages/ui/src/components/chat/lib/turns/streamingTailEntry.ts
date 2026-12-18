@@ -1,4 +1,5 @@
 import type { Part } from '@/lib/opencode/model';
+import { isLeadProjection } from '@/lib/leadConversation';
 import { isSessionNoticePart, sessionNoticePlacement } from '@/lib/opencode/session-notices';
 
 import { getNormalizedMessageForDisplay } from '../messageDisplayNormalization';
@@ -49,7 +50,7 @@ const withLiveParts = (
     const liveParts = livePartsByMessageId[message.info.id];
     // An empty live array is ambiguous — the store may simply not have loaded
     // this message's parts — and must never erase parts the record does have.
-    if (!liveParts || liveParts.length === 0 || message.parts === liveParts) {
+    if (!liveParts || liveParts.length === 0 || message.parts === liveParts || isLeadProjection(message.info)) {
         return message;
     }
 

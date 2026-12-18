@@ -447,7 +447,7 @@ const UserMessageBody = React.memo(({ parts, messageCreatedAt, isMobile, alwaysS
     const userContentParts = React.useMemo(() => {
         return parts.filter((part) => {
             if (part.type === 'text') {
-                return !isEmptyTextPart(part);
+                return !isEmptyTextPart(part) && readContextPart(part)?.kind !== 'lead-return';
             }
             return false;
         });

@@ -61,7 +61,11 @@ import { startZoneDragGesture, type ZoneDragGesture } from './zoneDrag';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useKnowledgeLibrarySurfaceShown } from '@/lib/knowledgeLibrary';
+import { useLeadView } from '@/hooks/useLeadView';
+import { getLeadDigest } from '@/lib/sessionLead';
 import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useSessionSelector } from '@/sync/sync-context';
 
 const RAIL_TOOLTIP_DELAY_MS = 150;
 // Hold the surface-switch modifier for this long before revealing the order
@@ -347,6 +351,9 @@ export const ContextPanelRail: React.FC = () => {
   const tabs = panelState?.tabs ?? EMPTY_TABS;
   const workflowsShown = useWorkflowsSurfaceShown(tabs, effectiveDirectory || null);
   const libraryShown = useKnowledgeLibrarySurfaceShown(tabs);
+  const currentId = useSessionUIStore((state) => state.currentSessionId);
+  const { key: lead } = useLeadView(currentId, effectiveDirectory || undefined);
+  const waitingLeadQuestions = useSessionSelector(currentId, effectiveDirectory || undefined, (session) => getLeadDigest(session)?.questions.length ?? 0);
   // One surface per open zone is on screen; each lights its rail icon.
   const shownModes = React.useMemo(
     () => shownContextModes(panelState, contextSurfaceZones),
@@ -364,10 +371,11 @@ export const ContextPanelRail: React.FC = () => {
       tabs,
       sourceControlConnected,
       workflowsShown,
+      leadShown: Boolean(lead),
       libraryShown,
       extras: guestSurfaces,
     }).map((surface) => (surface.id === 'pr' ? { ...surface, ...trackerRailIcon(repositoryProvider === 'none' ? null : trackerDescriptor) } : surface));
-  }, [contextRailHiddenSurfaces, contextRailOrder, directoryKey, guestSurfaces, libraryShown, repositoryProvider, screenWidth, sourceControlConnected, tabs, trackerDescriptor, workflowsShown]);
+  }, [contextRailHiddenSurfaces, contextRailOrder, directoryKey, guestSurfaces, lead, libraryShown, repositoryProvider, screenWidth, sourceControlConnected, tabs, trackerDescriptor, workflowsShown]);
 
   // A surface whose integration disconnected closes rather than lingering as
   // an active panel with no rail icon.
@@ -448,8 +456,12 @@ export const ContextPanelRail: React.FC = () => {
             const guestBadgeCount = isPluginContextPanelMode(surface.mode) && !shownModes.has(surface.mode)
               ? guestBadges[pluginIdFromMode(surface.mode)] ?? 0
               : 0;
-            const badgeCount = gitChangedCount > 0 ? gitChangedCount : guestBadgeCount > 0 ? guestBadgeCount : null;
-            const isGuestBadge = badgeCount !== null && gitChangedCount === 0;
+            const leadBadgeCount = surface.id === 'lead' && waitingLeadQuestions > 0 ? waitingLeadQuestions : 0;
+            const badgeCount = gitChangedCount > 0 ? gitChangedCount : guestBadgeCount > 0 ? guestBadgeCount : leadBadgeCount > 0 ? leadBadgeCount : null;
+            const isGuestBadge = badgeCount !== null && gitChangedCount === 0 && leadBadgeCount === 0;
+            const leadBadgeText = leadBadgeCount > 0
+              ? (leadBadgeCount === 1 ? t('chat.leadDigest.needsYouOne') : t('chat.leadDigest.needsYouMany', { count: leadBadgeCount }))
+              : null;
             return (
               <ContextPanelRailItem
                 key={surface.id}
@@ -459,22 +471,22 @@ export const ContextPanelRail: React.FC = () => {
                 label={label}
                 description={t(changeRequestCopy(surface.descriptionKey, changeRequestTerm))}
                 badgeCount={badgeCount}
-                badgeAriaLabel={badgeCount !== null
+                badgeAriaLabel={leadBadgeText ?? (badgeCount !== null
                   ? t(
                       isGuestBadge
                         ? (badgeCount === 1 ? 'contextRail.surface.plugin.badgeAriaSingle' : 'contextRail.surface.plugin.badgeAriaPlural')
                         : (badgeCount === 1 ? 'contextRail.surface.git.changesCountAriaSingle' : 'contextRail.surface.git.changesCountAriaPlural'),
                       { label, count: badgeCount },
                     )
-                  : null}
-                badgeDescription={badgeCount !== null
+                  : null)}
+                badgeDescription={leadBadgeText ?? (badgeCount !== null
                   ? t(
                       isGuestBadge
                         ? (badgeCount === 1 ? 'contextRail.surface.plugin.badgeTooltipSingle' : 'contextRail.surface.plugin.badgeTooltipPlural')
                         : (badgeCount === 1 ? 'contextRail.surface.git.changesCountTooltipSingle' : 'contextRail.surface.git.changesCountTooltipPlural'),
                       { count: badgeCount },
                     )
-                  : null}
+                  : null)}
                 orderNumber={index + 1}
                 showOrderNumber={revealNumbers}
                 onSelect={(selected) => {

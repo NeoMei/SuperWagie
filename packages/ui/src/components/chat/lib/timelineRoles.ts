@@ -1,4 +1,5 @@
 import type { Message } from '@/lib/opencode/model';
+import { isLeadBoundary } from '@/lib/leadConversation';
 import { readDispatchedSessionResult } from '@/lib/opencode/dispatched-session';
 import { readWorkflowReport } from '@/lib/workflows/report';
 import { readSubagentRun } from '@/lib/opencode/subagent-run';
@@ -58,7 +59,7 @@ export const isBackgroundReportEntry = (message: Message): boolean =>
  * below the compaction row, not to the turn that was running before it.
  */
 export const isTurnOpeningNotice = (message: Message): boolean =>
-    message.role === 'compaction' || isBackgroundReportEntry(message);
+    message.role === 'compaction' || isLeadBoundary(message) || isBackgroundReportEntry(message);
 
 /** Whether the timeline renders nothing for this message. */
 export const isSkippedTimelineMessage = (message: Message): boolean =>
@@ -85,7 +86,7 @@ export const createNoticeTurnSplitter = () => {
             noticeIndex = -1;
             return splitAt;
         }
-        if (afterAnswer && isSkippedTimelineMessage(message)) {
+        if (afterAnswer && !isLeadBoundary(message) && isSkippedTimelineMessage(message)) {
             noticeIndex = index;
             return -1;
         }

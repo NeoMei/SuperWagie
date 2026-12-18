@@ -55,6 +55,8 @@ function formatContext(payload: ContextPartPayload, originalText: string, fieldL
     case 'session':
     case 'session-message':
       return fieldLimit ? excerptMarkdown(originalText, fieldLimit) : originalText;
+    case 'lead-return':
+      return '';
   }
 }
 

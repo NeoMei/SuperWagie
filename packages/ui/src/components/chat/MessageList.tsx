@@ -6,6 +6,7 @@ import ChatMessage from './ChatMessage';
 import { TimelineNotice } from './message/TimelineNotice';
 import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { useRunningSubagentRuns, withRunningSubagentRuns } from './lib/runningSubagentRuns';
+import { useLeadView } from '@/hooks/useLeadView';
 import { isSkippedTimelineMessage, isBackgroundReportEntry, isTimelineNoticeRole } from './lib/timelineRoles';
 import { earlierAssistantText } from './lib/turns/earlierAssistantText';
 import { areOptionalRenderRelevantMessagesEqual, areRelevantTurnGroupingContextsEqual, areRenderRelevantMessagesEqual } from './message/renderCompare';
@@ -1153,7 +1154,8 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     }, []);
 
 
-    const runningSubagentRuns = useRunningSubagentRuns(sessionKey, directory);
+    const { conversation } = useLeadView(sessionKey, directory);
+    const runningSubagentRuns = useRunningSubagentRuns(conversation ? '' : sessionKey, directory);
 
     const baseDisplayMessages = React.useMemo(() => streamPerfMeasure('ui.message_list.base_display_ms', () => {
         const timeline = withRunningSubagentRuns(messages, runningSubagentRuns);

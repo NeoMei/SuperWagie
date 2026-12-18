@@ -6,7 +6,8 @@ import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { commitStagedRevert } from '@/sync/session-actions';
 import { useSessionMessagesSelector } from '@/sync/sync-context';
 import { getSyncChildStores } from '@/sync/sync-refs';
-import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord, type UiBlockReplyAnswerData } from './answer';
+import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord } from '@/lib/uiBlockReply';
+import type { UiBlockReplyAnswerData } from './answer';
 
 type ReplyBlock = { sessionId: string; directory: string; messageId: string; block: string };
 

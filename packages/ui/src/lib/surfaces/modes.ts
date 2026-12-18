@@ -12,6 +12,7 @@ const BUILT_IN_CONTEXT_PANEL_MODES = [
   'library',
   'product-help',
   'workflows',
+  'lead',
 ] as const;
 
 type BuiltInContextPanelMode = (typeof BUILT_IN_CONTEXT_PANEL_MODES)[number];

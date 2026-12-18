@@ -58,6 +58,7 @@ import {
     type OpenChamberEnvelope,
 } from './openChamberToolEnvelope';
 import { GeneratedImages } from './GeneratedImages';
+import { LeadToolOutput } from './LeadToolOutput';
 import { RawToggleContext, usePanelsAvailable } from './toolResultContext';
 import { Actions, Field, List, ListRow, Section, SessionLinkRow, Warning, WebLinkRow, type OpenActionInput } from './ToolResultParts';
 import type { ToolPopupContent } from '../types';
@@ -897,9 +898,13 @@ export const OpenChamberToolOutput: React.FC<{
     /** The switch to the raw answer; every view ends its actions row with it. */
     rawToggle: React.ReactNode;
 }> = ({ envelope, part, input, directory, isMobile, onShowPopup, rawToggle }) => (
-    <RawToggleContext.Provider value={rawToggle}>
-        <OpenChamberView envelope={envelope} part={part} input={input} directory={directory} isMobile={isMobile} onShowPopup={onShowPopup} />
-    </RawToggleContext.Provider>
+    envelope.action === 'lead.brief' || envelope.action === 'lead.digest'
+        ? <LeadToolOutput envelope={envelope} input={input} directory={directory} isMobile={isMobile} rawToggle={rawToggle} />
+        : (
+            <RawToggleContext.Provider value={rawToggle}>
+                <OpenChamberView envelope={envelope} part={part} input={input} directory={directory} isMobile={isMobile} onShowPopup={onShowPopup} />
+            </RawToggleContext.Provider>
+        )
 );
 
 const OpenChamberView: React.FC<{

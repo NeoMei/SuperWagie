@@ -260,12 +260,15 @@ const notificationPropertiesSchema = z.object({
   showWhenFocused: z.boolean().optional(),
 });
 
+const sessionChangedSchema = z.object({ sessionId: z.string().min(1) });
+
 type OpenChamberEvent =
   | { type: 'notification-withdrawn'; tag: string }
   | { type: 'terminal-sessions-changed'; spaceId: string | null }
   | { type: 'notification'; payload: z.infer<typeof notificationPropertiesSchema> }
   /** `connectionId` names this connection on the server; absent from servers before tracked items. */
   | { type: 'event-stream-ready'; connectionId: string | null }
+  | { type: 'watch-changed' | 'lead-overview-changed' | 'lead-brief-changed'; sessionId: string }
   | TrackedItemsChangedEvent
   /** An agent turn finished in `directory`; its branches may have a new pull request. */
   | { type: 'source-control-activity'; directory: string }
@@ -550,6 +553,14 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   if (envelope.type === 'openchamber:space-permission-stream') {
     const parsed = spaceStreamConnectedSchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'space-permission-stream', spaceId: parsed.data.spaceId });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:watch-changed' || envelope.type === 'openchamber:lead-overview-changed' || envelope.type === 'openchamber:lead-brief-changed') {
+    const parsed = sessionChangedSchema.safeParse(envelope.properties);
+    const type = envelope.type === 'openchamber:watch-changed' ? 'watch-changed'
+      : envelope.type === 'openchamber:lead-brief-changed' ? 'lead-brief-changed' : 'lead-overview-changed';
+    if (parsed.success) for (const listener of listeners) listener({ type, ...parsed.data });
     return;
   }
 
