@@ -1,7 +1,10 @@
 import { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createUpstreamSseReader } from './upstream-reader.js';
+import {
+  createUpstreamSseReader,
+  DEFAULT_UPSTREAM_MAX_EVENT_BYTES,
+} from './upstream-reader.js';
 
 function createSseResponse({ blocks = [], signal, holdOpen = false }) {
   const encoder = new TextEncoder();
@@ -529,5 +532,157 @@ describe('createUpstreamSseReader', () => {
 
     expect(errors).toEqual([expect.objectContaining({ type: 'stream_error' })]);
     expect(steps).toEqual(['cancelled first response', 'disconnected', 'reconnected', 'fixture.fresh']);
+  });
+
+  it('fails an oversized unfinished event with stream_error, cancels the response, and reconnects with Last-Event-ID', async () => {
+    vi.useFakeTimers();
+    const steps = [];
+    const errors = [];
+    const fetchLastEventIds = [];
+    let attempt = 0;
+    let firstCanceled = false;
+
+    const reader = createUpstreamSseReader({
+      buildUrl: () => 'http://127.0.0.1:4096/api/event',
+      maxEventBytes: 64,
+      stallTimeoutMs: 50,
+      reconnectDelayMs: 10,
+      fetchImpl: async (_url, options) => {
+        fetchLastEventIds.push(options.headers['Last-Event-ID'] ?? null);
+        attempt += 1;
+        if (attempt === 1) {
+          const encoder = new TextEncoder();
+          const chunks = [
+            'data: {"id":"evt-1","type":"server.connected","data":{}}\n\n',
+            'x'.repeat(30),
+            'x'.repeat(30),
+            'x'.repeat(10),
+          ];
+          let index = 0;
+          return {
+            ok: true,
+            status: 200,
+            body: {
+              getReader() {
+                return {
+                  async cancel() { firstCanceled = true; steps.push('canceled'); },
+                  async read() {
+                    if (index < chunks.length) return { value: encoder.encode(chunks[index++]), done: false };
+                    return { value: undefined, done: true };
+                  },
+                };
+              },
+            },
+          };
+        }
+        steps.push('reconnected');
+        return createSseResponse({
+          signal: options.signal,
+          blocks: ['data: {"id":"evt-2","type":"session.updated","data":{}}\n\n'],
+        });
+      },
+      onError(error) { errors.push(error); },
+      onDisconnect({ reason }) { if (reason === 'closed') steps.push('disconnected'); },
+      onEvent(event) {
+        steps.push(event.eventId);
+        if (event.eventId === 'evt-2') reader.stop();
+      },
+    });
+
+    const running = reader.start();
+    await vi.advanceTimersByTimeAsync(10);
+    await running;
+
+    expect(firstCanceled).toBe(true);
+    expect(errors).toEqual([
+      expect.objectContaining({
+        type: 'stream_error',
+        error: expect.objectContaining({ code: 'ERR_SSE_EVENT_TOO_LARGE' }),
+      }),
+    ]);
+    expect(fetchLastEventIds).toEqual([null, 'evt-1']);
+    expect(steps).toEqual(['evt-1', 'canceled', 'disconnected', 'reconnected', 'evt-2']);
+  });
+
+  it('distinguishes truncated EOF events from clean empty, comment-only, and valid trailing closes with backoff', async () => {
+    vi.useFakeTimers();
+    const errors = [];
+    const events = [];
+    const setTimeoutImpl = vi.fn(globalThis.setTimeout);
+    let attempt = 0;
+
+    const reader = createUpstreamSseReader({
+      buildUrl: () => 'http://127.0.0.1:4096/api/event',
+      reconnectDelayMs: 10,
+      reconnectMaxDelayMs: 40,
+      reconnectBackoffMultiplier: 2,
+      setTimeoutImpl,
+      fetchImpl: async (_url, options) => {
+        attempt += 1;
+        if (attempt === 1) return createSseResponse({ signal: options.signal, blocks: [] });
+        if (attempt === 2) return createSseResponse({ signal: options.signal, blocks: [': keepalive\n'] });
+        if (attempt === 3) return createSseResponse({ signal: options.signal, blocks: ['data: {"id":"trailing","type":"msg"}'] });
+        if (attempt === 4) return createSseResponse({ signal: options.signal, blocks: ['data: {"id":"cut","type":"msg"'] });
+        if (attempt === 5) return createSseResponse({ signal: options.signal, blocks: ['non-sse-garbage-without-delimiter'] });
+        return createSseResponse({ signal: options.signal, blocks: ['data: {"id":"final","type":"msg"}\n\n'] });
+      },
+      onError(error) { errors.push(error); },
+      onEvent(event) {
+        events.push(event.eventId);
+        if (event.eventId === 'final') reader.stop();
+      },
+    });
+
+    const running = reader.start();
+    for (const delay of [10, 10, 10, 10, 20]) {
+      await vi.advanceTimersByTimeAsync(delay);
+    }
+    await running;
+
+    expect(events).toEqual(['trailing', 'final']);
+    expect(errors).toEqual([
+      expect.objectContaining({ type: 'stream_error', error: expect.objectContaining({ code: 'ERR_SSE_INCOMPLETE_EVENT' }) }),
+      expect.objectContaining({ type: 'stream_error', error: expect.objectContaining({ code: 'ERR_SSE_INCOMPLETE_EVENT' }) }),
+    ]);
+    expect(setTimeoutImpl.mock.calls.map(([, delay]) => delay)).toEqual([10, 10, 10, 10, 20]);
+  });
+
+  it('keeps backoff through framing errors after a greeting and resets once a healthy event arrives', async () => {
+    vi.useFakeTimers();
+    expect(DEFAULT_UPSTREAM_MAX_EVENT_BYTES).toBe(16 * 1024 * 1024);
+    const greeting = 'data: {"type":"server.connected"}\n\n';
+    const healthy = 'data: {"type":"session.updated"}\n\n';
+    const broken = 'data: {"type":"cut"';
+    const streams = [
+      [broken], [greeting, broken], [greeting, broken], [greeting, broken],
+      [greeting, healthy, broken], [greeting, broken],
+      [greeting, new Error('socket lost')], [greeting, new Error('socket lost')],
+      ['data: {"type":"final"}\n\n'],
+    ];
+    const setTimeoutImpl = vi.fn(globalThis.setTimeout);
+    const reader = createUpstreamSseReader({
+      buildUrl: () => 'http://127.0.0.1:4096/api/event',
+      reconnectDelayMs: 10,
+      reconnectMaxDelayMs: 40,
+      setTimeoutImpl,
+      fetchImpl: async () => {
+        const blocks = streams.shift();
+        return new Response(new ReadableStream({
+          pull(controller) {
+            const block = blocks.shift();
+            if (block === undefined) controller.close();
+            else if (block instanceof Error) controller.error(block);
+            else controller.enqueue(new TextEncoder().encode(block));
+          },
+        }));
+      },
+      onEvent({ payload }) { if (payload.type === 'final') reader.stop(); },
+    });
+
+    const running = reader.start();
+    await vi.advanceTimersByTimeAsync(500);
+    await running;
+
+    expect(setTimeoutImpl.mock.calls.map(([, delay]) => delay)).toEqual([10, 20, 40, 40, 10, 20, 10, 10]);
   });
 });
