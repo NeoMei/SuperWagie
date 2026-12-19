@@ -923,10 +923,23 @@ export const createWorkflowRuntime = ({
    * The runs of every session in some directories, for the Workflows panel's
    * project view: a project's own folder and its worktrees.
    */
+  const WINDOWS_DRIVE_ROOT = /^(?:\/\/\?\/)?[A-Za-z]:\/+$/u;
+  const normalizeFolderPath = (value) => {
+    if (!value) return null;
+    const trimmed = String(value).trim();
+    if (!trimmed) return null;
+    const replaced = trimmed
+      .replace(/\\/g, '/')
+      .replace(/^([a-z]):/, (_, letter) => `${letter.toUpperCase()}:`);
+    if (replaced === '/') return '/';
+    if (WINDOWS_DRIVE_ROOT.test(replaced)) return replaced.replace(/\/+$/u, '/');
+    return replaced.length > 1 ? replaced.replace(/\/+$/, '') : replaced;
+  };
+
   const listByDirectory = async ({ directories }) => {
-    const wanted = new Set(directories);
+    const wanted = new Set(directories.map(normalizeFolderPath).filter(Boolean));
     const runs = await store.list();
-    return runs.filter((run) => wanted.has(run.directory)).map(summarizeRun);
+    return runs.filter((run) => wanted.has(normalizeFolderPath(run.directory))).map(summarizeRun);
   };
 
   /**
