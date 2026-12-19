@@ -5,7 +5,10 @@ import { useWebviewNavigation } from '@/components/browser/useWebviewNavigation'
 import { Icon } from '@/components/icon/Icon';
 import { XuangeneMark } from '@/components/session/sidebar/xuangene/XuangeneMark';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
+import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { loadGuestServiceStatus } from '@/lib/guests/service';
 import {
   normalizeXuangeneWebOrigin,
@@ -674,6 +677,7 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
   }, []);
 
   const [daemonStatus, setDaemonStatus] = React.useState<DaemonStatus>('unknown');
+  const startingBlink = useWaitingBlink(daemonStatus === 'starting');
   React.useEffect(() => {
     if (!visible) return;
     let cancelled = false;
@@ -760,7 +764,7 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
                     daemonStatus === 'ready'
                       ? 'bg-[var(--status-success)]'
                       : daemonStatus === 'starting'
-                        ? 'bg-[var(--status-warning)] motion-safe:animate-pulse'
+                        ? cn('bg-[var(--status-warning)]', startingBlink)
                         : 'bg-muted-foreground/40',
                   )}
                 />
@@ -902,22 +906,19 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
                 <div className="absolute inset-0 overflow-hidden p-4" aria-hidden="true">
                   <div className="grid h-full grid-cols-2 gap-4 opacity-60">
                     <div className="flex flex-col gap-3">
-                      <div className="h-5 w-2/3 rounded bg-muted motion-safe:animate-pulse" />
-                      <div className="h-24 rounded-lg bg-muted motion-safe:animate-pulse" />
-                      <div className="h-16 rounded-lg bg-muted motion-safe:animate-pulse" />
+                      <Skeleton className="h-5 w-2/3 rounded" />
+                      <Skeleton className="h-24 rounded-lg" />
+                      <Skeleton className="h-16 rounded-lg" />
                     </div>
                     <div className="flex flex-col gap-3">
-                      <div className="h-5 w-1/2 rounded bg-muted motion-safe:animate-pulse" />
-                      <div className="h-12 rounded-lg bg-muted motion-safe:animate-pulse" />
-                      <div className="h-28 rounded-lg bg-muted motion-safe:animate-pulse" />
+                      <Skeleton className="h-5 w-1/2 rounded" />
+                      <Skeleton className="h-12 rounded-lg" />
+                      <Skeleton className="h-28 rounded-lg" />
                     </div>
                   </div>
                 </div>
                 <div className="relative z-10 flex flex-col items-center gap-2 rounded-xl border border-border bg-background/90 px-4 py-3 shadow-sm">
-                  <span
-                    aria-hidden="true"
-                    className="size-5 rounded-full border-2 border-muted border-t-foreground/70 motion-safe:animate-spin motion-reduce:animate-none"
-                  />
+                  <Spinner className="size-5" aria-hidden />
                   <div className="typography-ui-header text-foreground">
                     {t('sessions.sidebar.xuangene.workspace.connecting')}
                   </div>
