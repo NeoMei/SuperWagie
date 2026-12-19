@@ -40,7 +40,7 @@ const secretVariants = (secret) => {
   try {
     variants.add(encodeURI(raw));
     variants.add(encodeURIComponent(raw));
-    variants.add(new URLSearchParams({ value: raw }).get('value'));
+    variants.add(new URLSearchParams({ value: raw }).toString().slice('value='.length));
   } catch {
     // The raw value still gets removed when URL encoding cannot represent it.
   }
