@@ -1,4 +1,4 @@
-import { getChatsRoot, isChatDirectoryPath } from "@/lib/chatDirectories"
+import { getChatsRoot, isChatDirectoryPath, subscribeChatsRoot } from "@/lib/chatDirectories"
 import type { Session } from "@/lib/opencode/model"
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch"
 import { isBtwSession } from "@/lib/sessionBtwMetadata"
@@ -18,6 +18,7 @@ const sectionFollowsChats = (): boolean => (
 
 let settingOwnVisibility = false
 let serverSettingsPending = false
+let needsInitialReconcile = true
 
 const setChatsSectionShown = (shown: boolean): void => {
   settingOwnVisibility = true
@@ -33,16 +34,32 @@ const setChatsSectionShown = (shown: boolean): void => {
     })
 }
 
+const reconcileWithLoadedSessions = (): void => {
+  if (!needsInitialReconcile || serverSettingsPending || !sectionFollowsChats()) return
+  const state = useGlobalSessionsStore.getState()
+  if (!state.hasLoaded || getChatsRoot() === null) return
+  needsInitialReconcile = false
+  const hasChat = hasTopLevelChat(state.activeSessions)
+  if (useSessionDisplayStore.getState().showChatsSection !== hasChat) setChatsSectionShown(hasChat)
+}
+
 let stopFollowing: (() => void) | null = null
 
 const followChats = (): void => {
   if (stopFollowing || !sectionFollowsChats()) return
   const stopSessions = useGlobalSessionsStore.subscribe((state, previous) => {
-    if (state.activeSessions === previous.activeSessions || !sectionFollowsChats()) return
-    if (!state.hasLoaded || !previous.hasLoaded || getChatsRoot() === null) return
+    const justLoaded = !previous.hasLoaded && state.hasLoaded
+    if (justLoaded) needsInitialReconcile = true
+    if (!justLoaded && state.activeSessions === previous.activeSessions) return
+    if (!sectionFollowsChats() || serverSettingsPending || !state.hasLoaded) return
+    if (getChatsRoot() === null) return
     const hasChat = hasTopLevelChat(state.activeSessions)
-    if (hasChat === hasTopLevelChat(previous.activeSessions)) return
+    if (!justLoaded && !needsInitialReconcile && hasChat === hasTopLevelChat(previous.activeSessions)) return
+    needsInitialReconcile = false
     if (useSessionDisplayStore.getState().showChatsSection !== hasChat) setChatsSectionShown(hasChat)
+  })
+  const stopChatsRoot = subscribeChatsRoot(() => {
+    reconcileWithLoadedSessions()
   })
   const stopDisplay = useSessionDisplayStore.subscribe((state, previous) => {
     if (
@@ -58,24 +75,32 @@ const followChats = (): void => {
   })
   stopFollowing = () => {
     stopSessions()
+    stopChatsRoot()
     stopDisplay()
     stopFollowing = null
   }
+  reconcileWithLoadedSessions()
 }
 
 queueMicrotask(() => {
   followChats()
   subscribeRuntimeEndpointChanged(({ runtimeKey, previousRuntimeKey }) => {
-    if (runtimeKey !== previousRuntimeKey) serverSettingsPending = true
+    if (runtimeKey !== previousRuntimeKey) {
+      serverSettingsPending = true
+      needsInitialReconcile = true
+    }
     followChats()
   })
   globalThis.window?.addEventListener("openchamber:settings-synced", () => {
     serverSettingsPending = false
+    followChats()
+    reconcileWithLoadedSessions()
   })
 })
 
 export function showChatsSectionForNewChat(): void {
   if (useSessionDisplayStore.getState().showChatsSection) return
+  needsInitialReconcile = false
   useSessionDisplayStore.setState({ chatsSectionFollowsChats: getRuntimeKey() })
   setChatsSectionShown(true)
   followChats()

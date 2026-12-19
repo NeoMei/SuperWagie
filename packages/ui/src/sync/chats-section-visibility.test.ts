@@ -111,4 +111,15 @@ describe('Chats section brought back by a new chat', () => {
     sessions().removeSessions(['chat-a']);
     expect(shown()).toBe(true);
   });
+
+  test('shows Chats again when the first loaded snapshot brings back a restored chat', () => {
+    showChatsSectionForNewChat();
+    sessions().upsertSession(session('chat-a', `${CHATS}/session-a`));
+    sessions().archiveSessions(['chat-a']);
+    expect(shown()).toBe(false);
+
+    useGlobalSessionsStore.setState({ activeSessions: [], archivedSessions: [], entityById: new Map(), hasLoaded: false });
+    sessions().applySnapshot([session('chat-a', `${CHATS}/session-a`)], []);
+    expect(shown()).toBe(true);
+  });
 });
