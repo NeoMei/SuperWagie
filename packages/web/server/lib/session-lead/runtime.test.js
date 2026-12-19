@@ -510,6 +510,10 @@ describe('sleep compaction', () => {
       listChildren: async () => [{ id: 'ses_child', title: 'Migrate git', status: { type: 'busy' } }],
       listLeads,
       readArchiveOverlay: overlay,
+      inboxEmpty: async () => {
+        if (failing.inbox) throw new Error('Inbox unavailable');
+        return !live.waiting;
+      },
       runInArchiveQueue: archiveQueue,
       quiet,
       clearInherited,
@@ -823,6 +827,29 @@ describe('sleep compaction', () => {
     await run.fire();
     expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
     expect(await run.runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
+  });
+
+  it('leaves a quiet report for the next turn and compacts once that turn clears the inbox', async () => {
+    const live = { waiting: true };
+    const run = setup({ live });
+    await run.idle();
+    await run.fire();
+    expect(run.requests.some(({ method }) => method === 'POST')).toBe(false);
+    expect(run.quiet.unmark).toHaveBeenCalledWith('ses_lead');
+    live.waiting = false;
+    const previous = run.timers.length;
+    await run.idle();
+    await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(previous));
+    await run.fire();
+    expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
+  });
+
+  it('stands down when the inbox cannot be read', async () => {
+    const run = setup({ failing: { inbox: true } });
+    await run.idle();
+    await run.fire();
+    expect(run.requests.some(({ method }) => method === 'POST')).toBe(false);
+    expect(run.quiet.unmark).toHaveBeenCalledWith('ses_lead');
   });
 
   it('stands down when the lead is archived, also by dropping its legacy restore entry, or starts a turn during its last checks, or its record or archive file cannot be read, and leaves it unmarked', async () => {

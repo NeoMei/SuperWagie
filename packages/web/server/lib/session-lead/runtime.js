@@ -95,6 +95,7 @@ export const createSessionLeadRuntime = ({
   listChildren,
   listLeads,
   readArchiveOverlay,
+  inboxEmpty,
   runInArchiveQueue,
   clearInherited,
   quiet,
@@ -208,7 +209,9 @@ export const createSessionLeadRuntime = ({
         const session = sessionStateSchema.parse(await request(`/api/session/${encodeURIComponent(sessionId)}`, directory));
         const busy = await isBusy(sessionId);
         const archived = archivedWithOverlay(sessionId, session.time?.archived ?? null, await readArchiveOverlay());
-        if (session.revert != null || archived != null || busy || !isCurrent(sessionId, generation) || attempt.stop.signal.aborted) return 'skipped';
+        if (session.revert != null || archived != null || busy) return 'skipped';
+        if (!await inboxEmpty(sessionId, directory, AbortSignal.any([requestDeadline(), attempt.stop.signal]))) return 'skipped';
+        if (!isCurrent(sessionId, generation) || attempt.stop.signal.aborted) return 'skipped';
         const inputID = createMessageId(now());
         if (hasBrief) pending.set(sessionId, { at: now(), digest: openDigest(lead), inputID });
         const deadline = requestDeadline();
