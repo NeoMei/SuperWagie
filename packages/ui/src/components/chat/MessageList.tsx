@@ -1278,10 +1278,10 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     // `TimelineList` and `LegendList` do not re-render their footer wrapper on
     // every message update.
     const footerWithApprovals = React.useMemo(() => (
-        <>
+        <div data-list-row="footer">
             <TimelineApprovalFooter />
             {listFooter}
-        </>
+        </div>
     ), [listFooter]);
 
     if (trailingStreamingEntry) {
