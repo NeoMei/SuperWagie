@@ -11,9 +11,12 @@ import {
 } from './cli.ts';
 import { InstallError, acquireInstallLock } from './install.ts';
 import {
-  installScriptUrl, probeInstallScript, runInstall, runSetup, serverUrlFrom,
+  installScriptUrl, probeInstallScript, runInstallScript, runSetup, serverUrlFrom,
   type InstallDeps, type InstallProgress,
 } from './installer.ts';
+import {
+  createIdentityLock, createIdentityService, identityErrorMessage, parseHandoffCode, type LoginRequest,
+} from './identity.ts';
 import {
   composeStatus, isCapabilityMissing, normalizeAutostart, probeVersion, stderrTail, upgradeGate,
   type JobPhaseView, type StatusView,
@@ -128,6 +131,12 @@ const startJob = (kind: Job['kind'], task: (job: Job) => Promise<void>): string 
 };
 
 const managedByOf = async (binary: string): Promise<ManagedBy> => detectManagedBy(binary);
+
+const identityService = createIdentityService({ resolveBinary, managedByOf });
+
+// Shared lock: a login and a guarded start/restart must not consume two codes
+// or interleave against the same CLI config. Stop stays unguarded and unlocked.
+const withIdentityLock = createIdentityLock();
 
 // Probed once per binary *and observed version*: old CLIs have no
 // `daemon autostart`, and polling it every 30s would spawn a process that always
@@ -358,9 +367,9 @@ const startJobWithLock = async (kind: Job['kind'], task: (job: Job) => Promise<v
   return { ok: true, jobId };
 };
 
-/** The install body: run the release script, then forget the old capability probe. */
+/** The install body: run the release script only; the panel drives /setup next. */
 const runInstallTask = async (job: Job): Promise<void> => {
-  await runInstall(installDeps(job));
+  await runInstallScript(installDeps(job));
   const installed = resolveBinary();
   if (installed) autostartCapable.delete(installed);
 };
@@ -392,12 +401,12 @@ const startReinstall = async (): Promise<StartResult> => {
 };
 
 /** `POST /setup`: the binary exists, only login + daemon are missing. */
-const startSetup = async (): Promise<StartResult> => {
+const startSetup = async (handoffCode?: string): Promise<StartResult> => {
   if (!resolveBinary()) return { ok: false, code: 'cli-not-installed', message: 'xuangene 还没有安装' };
   return startJobWithLock('setup', (job) => {
     const binary = resolveBinary();
     if (!binary) throw new InstallError('cli-not-installed', 'xuangene 还没有安装');
-    return runSetup(installDeps(job), binary);
+    return runSetup(installDeps(job), binary, handoffCode ? { handoffCode } : {});
   });
 };
 
@@ -526,6 +535,40 @@ const readBody = async (req: http.IncomingMessage): Promise<JsonRow | null> => {
   return jsonRow(parseJson(Buffer.concat(chunks).toString('utf8')));
 };
 
+const setupHandoffOf = (body: JsonRow | null): { ok: true; handoffCode?: string } | { ok: false } => {
+  const raw = body?.handoffCode;
+  if (raw === undefined || raw === null) return { ok: true };
+  const handoffCode = parseHandoffCode(raw);
+  return handoffCode ? { ok: true, handoffCode } : { ok: false };
+};
+
+const identityLoginOf = (body: JsonRow | null): LoginRequest | null => {
+  const handoffCode = parseHandoffCode(body?.handoffCode);
+  const expectedUserId = jsonText(body?.expectedUserId)?.trim() ?? '';
+  const expectedServerUrl = jsonText(body?.expectedServerUrl)?.trim() ?? '';
+  if (!handoffCode || !expectedUserId || !/^https?:\/\/\S+$/i.test(expectedServerUrl)) return null;
+  return { handoffCode, expectedUserId, expectedServerUrl };
+};
+
+const guardedDaemon = async (req: http.IncomingMessage, args: string[]): Promise<JsonValue> => {
+  const body = await readBody(req);
+  const expectedUserId = jsonText(body?.expectedUserId)?.trim() ?? '';
+  if (!expectedUserId) return daemonAction(args);
+  const expectedServerUrl = jsonText(body?.expectedServerUrl)?.trim() ?? '';
+  if (!/^https?:\/\/\S+$/i.test(expectedServerUrl)) {
+    lastFailure = { code: 'server_mismatch', message: identityErrorMessage('server_mismatch') };
+    return { ok: false, exitCode: -1, code: 'server_mismatch' };
+  }
+  return withIdentityLock<JsonValue>({ ok: false, exitCode: -1, code: 'identity_busy' }, async () => {
+    const verdict = await identityService.guard({ expectedUserId, expectedServerUrl });
+    if (!verdict.ok) {
+      lastFailure = { code: verdict.code, message: identityErrorMessage(verdict.code) };
+      return { ok: false, exitCode: -1, code: verdict.code };
+    }
+    return daemonAction(args);
+  });
+};
+
 const taskIdOf = (body: JsonRow | null): string => jsonText(body?.taskId)?.trim() ?? '';
 
 const deliveryAckOf = (body: JsonRow | null): DeliveryAckRequest | null => {
@@ -564,9 +607,21 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     return;
   }
 
-  if (route === 'POST /daemon/start') { json(res, 200, await daemonAction(['daemon', 'start'])); return; }
+  if (route === 'GET /identity') { json(res, 200, await identityService.getIdentity()); return; }
+  if (route === 'POST /identity/login') {
+    const request = identityLoginOf(await readBody(req));
+    if (!request) { json(res, 400, { ok: false, code: 'usage', message: 'handoffCode, expectedUserId and expectedServerUrl are required' }); return; }
+    const result = await withIdentityLock(
+      { ok: false, code: 'identity_busy', message: identityErrorMessage('identity_busy') },
+      () => identityService.login(request),
+    );
+    json(res, 200, result);
+    return;
+  }
+
+  if (route === 'POST /daemon/start') { json(res, 200, await guardedDaemon(req, ['daemon', 'start'])); return; }
   if (route === 'POST /daemon/stop') { json(res, 200, await daemonAction(['daemon', 'stop'])); return; }
-  if (route === 'POST /daemon/restart') { json(res, 200, await daemonAction(['daemon', 'restart'])); return; }
+  if (route === 'POST /daemon/restart') { json(res, 200, await guardedDaemon(req, ['daemon', 'restart'])); return; }
 
   if (route === 'POST /autostart/enable') {
     const result = await autostartAction(true);
@@ -664,7 +719,9 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
 
   if (route === 'POST /setup') {
-    const started = await startSetup();
+    const parsed = setupHandoffOf(await readBody(req));
+    if (!parsed.ok) { json(res, 400, { ok: false, code: 'usage', message: 'invalid handoffCode' }); return; }
+    const started = await startSetup(parsed.handoffCode);
     json(res, started.ok ? 202 : 409, started);
     return;
   }

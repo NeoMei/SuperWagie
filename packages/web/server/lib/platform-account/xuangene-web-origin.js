@@ -149,3 +149,30 @@ export const resolveXuangeneWebOrigin = async ({
 
   return XUANGENE_WEB_DEFAULT_ORIGIN;
 };
+
+/**
+ * Handoff target for the local CLI. A configured `server_url` is where the CLI
+ * redeems its code, so it wins over the web origin; anything that is not a
+ * plain http(s) origin is refused rather than proxied. A first install has no
+ * config yet and falls back to the trusted web origin.
+ */
+export const resolveXuangeneCliOrigin = async ({
+  env = process.env,
+  homedir = os.homedir(),
+  readFile = fs.readFile,
+  fetchImpl = fetch,
+} = {}) => {
+  const config = await readInstalledConfig(env, homedir, readFile);
+  const raw = config?.server_url;
+  const configured = z.string().safeParse(raw);
+  if (configured.success && configured.data.trim() === '') {
+    return resolveXuangeneWebOrigin({ env, homedir, readFile, fetchImpl });
+  }
+  if (raw !== undefined && raw !== null) {
+    if (!configured.success) throw new Error('Invalid Xuangene CLI server_url');
+    const origin = cleanOrigin(configured.data);
+    if (!origin) throw new Error('Invalid Xuangene CLI server_url');
+    return origin;
+  }
+  return resolveXuangeneWebOrigin({ env, homedir, readFile, fetchImpl });
+};

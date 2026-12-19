@@ -10,6 +10,7 @@ import {
   XUANGENE_WEB_DEFAULT_ORIGIN,
   isTrustedXuangeneWebOrigin,
   resolveTrustedXuangeneWebOrigin,
+  resolveXuangeneCliOrigin,
   resolveXuangeneWebOrigin,
   sanitizeXuangeneReturnTo,
 } from './xuangene-web-origin.js';
@@ -195,6 +196,49 @@ describe('Xuangene web origin resolution', () => {
       .toBe(XUANGENE_WEB_DEFAULT_ORIGIN);
   });
 
+  it('prefers the CLI config server_url as the handoff target even when not a web allowlist origin', async () => {
+    const origin = await resolveXuangeneCliOrigin({
+      env: {},
+      homedir: '/nonexistent-home',
+      readFile: async () => JSON.stringify({
+        server_url: 'http://192.168.3.14:8080/',
+        app_url: 'http://192.168.3.14:3000',
+        token: 'must-not-leak',
+      }),
+      fetchImpl: async () => { throw new Error('must not probe'); },
+    });
+    expect(origin).toBe('http://192.168.3.14:8080');
+  });
+
+  it('rejects a malformed CLI config server_url instead of handing off elsewhere', async () => {
+    for (const server_url of [
+      'https://user@xuangene.test',
+      'http://192.168.3.14:8080/api',
+      'http://192.168.3.14:8080/?x=1',
+      'ftp://192.168.3.14:8080',
+      42,
+    ]) {
+      await expect(resolveXuangeneCliOrigin({
+        env: {},
+        readFile: async () => JSON.stringify({ server_url }),
+        fetchImpl: async () => { throw new Error('must not probe'); },
+      })).rejects.toThrow('Invalid Xuangene CLI server_url');
+    }
+  });
+
+  it('falls back to the trusted web origin when config has no server_url', async () => {
+    expect(await resolveXuangeneCliOrigin({
+      env: {},
+      readFile: async () => { throw new Error('ENOENT'); },
+      fetchImpl: async () => { throw new Error('must not probe'); },
+    })).toBe(XUANGENE_WEB_DEFAULT_ORIGIN);
+    expect(await resolveXuangeneCliOrigin({
+      env: {},
+      readFile: async () => JSON.stringify({ app_url: 'http://192.168.3.14:3000' }),
+      fetchImpl: async () => { throw new Error('must not probe'); },
+    })).toBe('http://192.168.3.14:3000');
+  });
+
   it('sanitizes returnTo to the same root-relative target', () => {
     const origin = 'https://www.xuangene.com';
     expect(sanitizeXuangeneReturnTo(undefined, origin)).toBe('/login');
@@ -349,5 +393,67 @@ describe('Xuangene web handoff route', () => {
     expect(forwardBearers).toHaveLength(0);
     // Keep the primary app fixture referenced so its cleanup hook owns the temp dir.
     expect(app).toBeTruthy();
+  });
+
+  it('returns the CLI identity with the same resolved server URL and issues a code without a handoff URL', async () => {
+    const configRoot = await mkdtemp(path.join(os.tmpdir(), 'xuangene-cli-config-'));
+    fixtures.push({ dataDir: configRoot });
+    await writeFile(path.join(configRoot, 'config.json'), JSON.stringify({
+      server_url: 'http://192.168.3.14:8080/',
+      token: 'must-not-leak',
+    }), 'utf8');
+    const { runtime, forwardBearers } = await createRuntimeFixture({ env: { XUANGENE_TASK_CONFIG_ROOT: configRoot } });
+
+    expect(await runtime.xuangeneCliIdentity(owner)).toEqual({
+      status: 'signed-in',
+      centralUserId: 'actor',
+      serverUrl: 'http://192.168.3.14:8080',
+    });
+    expect(forwardBearers).toHaveLength(0);
+    expect(await runtime.xuangeneCliHandoff(owner)).toEqual({
+      status: 'handoff',
+      centralUserId: 'actor',
+      origin: 'http://192.168.3.14:8080',
+      handoffCode,
+    });
+    expect(forwardBearers).toEqual([{
+      origin: 'http://192.168.3.14:8080',
+      path: '/api/auth/unihub/seamless/device-handoff',
+      accessToken: 'fixture-platform-access-token',
+    }]);
+  });
+
+  it('reports signed-out for the CLI handoff without a platform session and refuses an invalid server_url', async () => {
+    const signedOutDir = await mkdtemp(path.join(os.tmpdir(), 'xuangene-cli-signed-out-'));
+    fixtures.push({ dataDir: signedOutDir });
+    const signedOut = createDeviceAccountRuntime({
+      dataDir: signedOutDir,
+      env: { OPENCHAMBER_UNIHUB_API_URL: 'http://127.0.0.1:8080', OPENCHAMBER_UNIHUB_APP_ID: '12345678-1234-4567-89ab-123456789abc' },
+      fetchImpl: async () => { throw new Error('should not fetch'); },
+    });
+    expect(await signedOut.xuangeneCliIdentity(owner)).toEqual({ status: 'signed-out' });
+    expect(await signedOut.xuangeneCliHandoff(owner)).toEqual({ status: 'signed-out' });
+
+    const badConfig = await mkdtemp(path.join(os.tmpdir(), 'xuangene-cli-bad-config-'));
+    fixtures.push({ dataDir: badConfig });
+    await writeFile(path.join(badConfig, 'config.json'), JSON.stringify({ server_url: 'http://192.168.3.14:8080/api' }), 'utf8');
+    const { runtime, forwardBearers } = await createRuntimeFixture({ env: { XUANGENE_TASK_CONFIG_ROOT: badConfig } });
+    await expect(runtime.xuangeneCliIdentity(owner)).rejects.toThrow('Invalid Xuangene CLI server_url');
+    expect(await runtime.xuangeneCliHandoff(owner)).toEqual({ status: 'unavailable' });
+    expect(forwardBearers).toHaveLength(0);
+  });
+
+  it('returns unavailable when the handoff endpoint fails', async () => {
+    const configRoot = await mkdtemp(path.join(os.tmpdir(), 'xuangene-cli-unavailable-'));
+    fixtures.push({ dataDir: configRoot });
+    await writeFile(path.join(configRoot, 'config.json'), JSON.stringify({ server_url: 'http://192.168.3.14:8080' }), 'utf8');
+    const { runtime, forwardBearers } = await createRuntimeFixture({
+      env: { XUANGENE_TASK_CONFIG_ROOT: configRoot },
+      authorityHandlers: {
+        '/api/auth/unihub/seamless/device-handoff': async () => Response.json({ message: 'nope' }, { status: 503 }),
+      },
+    });
+    expect(await runtime.xuangeneCliHandoff(owner)).toEqual({ status: 'unavailable' });
+    expect(forwardBearers).toHaveLength(0);
   });
 });

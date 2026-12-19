@@ -17,6 +17,9 @@ describe('UniHub global access gate', () => {
     expect(isBootstrapRequest(request('POST', '/api/platform-account/password-login'))).toBe(true);
     expect(isBootstrapRequest(request('GET', '/api/platform-account/xuangene/web-origin'))).toBe(true);
     expect(isBootstrapRequest(request('POST', '/api/platform-account/xuangene/web-handoff'))).toBe(true);
+    expect(isBootstrapRequest(request('POST', '/api/guests/openchamber-builtin-xuangene/request'))).toBe(true);
+    expect(isBootstrapRequest(request('POST', '/api/guests/openchamber-builtin-agentwiki/request'))).toBe(false);
+    expect(isBootstrapRequest(request('GET', '/api/guests/openchamber-builtin-xuangene/request'))).toBe(false);
     expect(isBootstrapRequest(request('GET', '/api/platform-account/xuangene/web-handoff'))).toBe(false);
     expect(isBootstrapRequest(request('POST', '/api/platform-account/xuangene/web-origin'))).toBe(false);
     expect(isBootstrapRequest(request('GET', '/api/system/info'))).toBe(true);

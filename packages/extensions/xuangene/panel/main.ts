@@ -291,6 +291,8 @@ let jobTimer = 0;
 let starting = false;
 let loading = true;
 let acting = false;
+let syncing = false;
+let pendingSetupAfterScript = false;
 let confirmingStop = false;
 let confirmTimer = 0;
 let pollTimer = 0;
@@ -350,10 +352,59 @@ const toast = (message: string, kind: 'info' | 'success' | 'error' = 'info'): vo
   void host.toast({ kind, message }).catch(() => {});
 };
 
-const requestJson = async (method: 'GET' | 'POST', path: string): Promise<JsonRow> => {
-  const result = await host.serviceRequest({ method, path });
+const requestJson = async (method: 'GET' | 'POST', path: string, body?: JsonRow): Promise<JsonRow> => {
+  const payload = body ? { method, path, body: JSON.stringify(body) } : { method, path };
+  const result = await host.serviceRequest(payload);
   const parsed: JsonValue | null = result.body ? parseJson(result.body) : null;
   return jsonRow(parsed) ?? {};
+};
+
+type CliIdentity =
+  | { status: 'signed-in'; centralUserId: string; serverUrl: string }
+  | { status: 'signed-out' }
+  | { status: 'unsupported' }
+  | { status: 'error' };
+
+type CliHandoff =
+  | { status: 'handoff'; handoffCode: string }
+  | { status: 'signed-out' }
+  | { status: 'unavailable' };
+
+const hostJson = async (method: 'GET' | 'POST', path: string): Promise<JsonRow | null> => {
+  try {
+    const result = await host.request({ method, path });
+    if (result.status !== 200) return null;
+    return jsonRow(result.body ? parseJson(result.body) : null);
+  } catch {
+    return null;
+  }
+};
+
+const fetchCliIdentity = async (): Promise<CliIdentity> => {
+  const payload = await hostJson('GET', '/api/xuangene/cli-identity');
+  if (!payload) return { status: 'error' };
+  const status = jsonText(payload.status);
+  if (status === 'signed-in') {
+    const centralUserId = jsonText(payload.centralUserId)?.trim() ?? '';
+    const serverUrl = jsonText(payload.serverUrl)?.trim() ?? '';
+    return centralUserId && serverUrl
+      ? { status: 'signed-in', centralUserId, serverUrl }
+      : { status: 'error' };
+  }
+  if (status === 'signed-out' || status === 'unsupported') return { status };
+  return { status: 'error' };
+};
+
+const fetchCliHandoff = async (): Promise<CliHandoff> => {
+  const payload = await hostJson('POST', '/api/xuangene/cli-handoff');
+  if (!payload) return { status: 'unavailable' };
+  const status = jsonText(payload.status);
+  if (status === 'signed-out') return { status: 'signed-out' };
+  if (status === 'handoff') {
+    const handoffCode = jsonText(payload.handoffCode)?.trim() ?? '';
+    return handoffCode ? { status: 'handoff', handoffCode } : { status: 'unavailable' };
+  }
+  return { status: 'unavailable' };
 };
 
 /** The stairs are already on screen: start is above, install/update in the version card. */
@@ -651,6 +702,13 @@ const startJobPolling = (jobId: string): void => {
     }
     // The refreshed status decides the wording below, so refresh first.
     await refresh();
+    if (pendingSetupAfterScript) {
+      pendingSetupAfterScript = false;
+      if (job.state === 'done' && job.kind === 'install') {
+        await startSetupWithIdentity();
+        return;
+      }
+    }
     // The wizard shows the ending; a toast would be the same news twice.
     if (wizardOpen) return;
     if (job.state === 'done') {
@@ -679,6 +737,22 @@ const startJobPolling = (jobId: string): void => {
   void poll();
 };
 
+const actionFailureToast = (payload: JsonRow, failText: string): void => {
+  const code = jsonText(payload.code);
+  const detail = jsonText(payload.detail);
+  const key = code ? errorKey(code) : null;
+  if (key) {
+    const base = t(key);
+    toast(code === 'login_failed' && detail ? t('toast.withDetail', { message: base, detail }) : base, 'error');
+  } else if (detail) {
+    toast(t('toast.withDetail', { message: failText, detail }), 'error');
+  } else if (code) {
+    toast(t('toast.checkLog', { message: failText }), 'error');
+  } else {
+    toast(failText, 'error');
+  }
+};
+
 const runAction = async (path: string, okText: string, failText: string): Promise<boolean> => {
   acting = true;
   render();
@@ -689,12 +763,7 @@ const runAction = async (path: string, okText: string, failText: string): Promis
       ok = true;
       toast(okText, 'success');
     } else {
-      const code = jsonText(payload.code);
-      const detail = jsonText(payload.detail);
-      if (code === 'daemon-timeout') toast(errorCopy('daemon-timeout'), 'error');
-      else if (detail) toast(t('toast.withDetail', { message: failText, detail }), 'error');
-      else if (code) toast(t('toast.checkLog', { message: failText }), 'error');
-      else toast(failText, 'error');
+      actionFailureToast(payload, failText);
     }
   } catch {
     toast(t('toast.serviceDown'), 'error');
@@ -705,25 +774,165 @@ const runAction = async (path: string, okText: string, failText: string): Promis
   return ok;
 };
 
-type JobStart = { path: '/install' | '/reinstall' | '/update' | '/setup'; kind: 'install' | 'update' | 'setup' };
+const RELOGIN_CODES = new Set(['identity_mismatch', 'identity_required', 'token_invalid']);
 
-const startJob = async ({ path, kind }: JobStart): Promise<void> => {
+const reportDaemon = (payload: JsonRow, okText: string, failText: string): boolean => {
+  if (payload.ok === true) {
+    toast(okText, 'success');
+    return true;
+  }
+  actionFailureToast(payload, failText);
+  return false;
+};
+
+const guardedDaemonAction = async (action: 'start' | 'restart', okText: string, failText: string): Promise<boolean> => {
+  acting = true;
+  syncing = true;
+  render();
+  let ok = false;
+  try {
+    const identity = await fetchCliIdentity();
+    if (identity.status === 'signed-out' || identity.status === 'unsupported') {
+      syncing = false;
+      const payload = await requestJson('POST', `/daemon/${action}`);
+      ok = reportDaemon(payload, okText, failText);
+      return ok;
+    }
+    if (identity.status !== 'signed-in') {
+      toast(t('identity.unavailable'), 'error');
+      return false;
+    }
+    const expected = { expectedUserId: identity.centralUserId, expectedServerUrl: identity.serverUrl };
+    let payload = await requestJson('POST', `/daemon/${action}`, expected);
+    const initialCode = jsonText(payload.code);
+    if (payload.ok !== true && initialCode !== null && RELOGIN_CODES.has(initialCode)) {
+      const handoff = await fetchCliHandoff();
+      if (handoff.status !== 'handoff') {
+        toast(handoff.status === 'signed-out' ? t('err.identity_required') : t('identity.handoffFailed'), 'error');
+        return false;
+      }
+      const login = await requestJson('POST', '/identity/login', {
+        handoffCode: handoff.handoffCode,
+        expectedUserId: identity.centralUserId,
+        expectedServerUrl: identity.serverUrl,
+      });
+      if (login.ok !== true) {
+        actionFailureToast(login, t('identity.loginFailed'));
+        return false;
+      }
+      payload = await requestJson('POST', `/daemon/${action}`, expected);
+    }
+    ok = reportDaemon(payload, okText, failText);
+    return ok;
+  } catch {
+    toast(t('toast.serviceDown'), 'error');
+    return false;
+  } finally {
+    syncing = false;
+    acting = false;
+    await refresh();
+  }
+};
+
+type JobStart = { path: '/install' | '/reinstall' | '/update' | '/setup'; kind: 'install' | 'update' | 'setup'; body?: JsonRow };
+
+const startJob = async ({ path, kind, body }: JobStart): Promise<void> => {
   acting = true;
   render();
   try {
-    const payload = await requestJson('POST', path);
+    const payload = await requestJson('POST', path, body);
     const jobId = jsonText(payload.jobId);
     if (payload.ok === true && jobId) {
+      if (path === '/install' || path === '/reinstall') pendingSetupAfterScript = true;
       job = normalizeJob({ id: jobId, kind, state: 'running', phase: kind === 'setup' ? 'setup' : kind === 'update' ? 'update' : 'script' });
       wizardClosedId = null;
       if (kind !== 'update') openWizard();
       startJobPolling(jobId);
     } else {
-      toast(errorCopy(jsonText(payload.code), kind === 'update' ? 'update' : 'install'), 'error');
+      if (path === '/install' || path === '/reinstall') pendingSetupAfterScript = false;
+      actionFailureToast(payload, errorCopy(jsonText(payload.code), kind === 'update' ? 'update' : 'install'));
     }
+  } catch {
+    if (path === '/install' || path === '/reinstall') pendingSetupAfterScript = false;
+    toast(t('toast.serviceDown'), 'error');
+  } finally {
+    acting = false;
+    render();
+  }
+};
+
+const reportSetupFailure = (key: MessageKey): void => {
+  if (wizardOpen && job && job.state !== 'running') {
+    job = {
+      ...job,
+      state: 'failed',
+      phase: 'setup',
+      errorCode: null,
+      errorMessage: t(key),
+      errorNote: null,
+      tail: [],
+    };
+    render();
+  }
+  toast(t(key), 'error');
+};
+
+/**
+ * Setup with the platform identity: old CLI falls back to browser login, a
+ * signed-in host gets a fresh one-time code, and a signed-in host whose code
+ * cannot be obtained fails explicitly instead of silently opening a browser.
+ */
+const startSetupWithIdentity = async (): Promise<void> => {
+  acting = true;
+  syncing = true;
+  render();
+  try {
+    const identityState = await requestJson('GET', '/identity');
+    if (identityState.ok === false) {
+      const code = jsonText(identityState.code);
+      if (code === 'cli-too-old') {
+        syncing = false;
+        render();
+        await startJob({ path: '/setup', kind: 'setup' });
+        return;
+      }
+      if (code === 'cli-not-installed') {
+        reportSetupFailure('err.cli-not-installed');
+      } else if (code === 'auth_status_failed') {
+        reportSetupFailure('err.auth_status_failed');
+      } else {
+        reportSetupFailure('identity.unavailable');
+      }
+      return;
+    }
+    const identity = await fetchCliIdentity();
+    if (identity.status === 'signed-out' || identity.status === 'unsupported') {
+      syncing = false;
+      toast(t('identity.setupFallback'), 'info');
+      render();
+      await startJob({ path: '/setup', kind: 'setup' });
+      return;
+    }
+    if (identity.status !== 'signed-in') {
+      reportSetupFailure('identity.unavailable');
+      return;
+    }
+    const handoff = await fetchCliHandoff();
+    if (handoff.status !== 'handoff') {
+      reportSetupFailure('identity.handoffFailed');
+      return;
+    }
+    syncing = false;
+    render();
+    await startJob({
+      path: '/setup',
+      kind: 'setup',
+      body: { handoffCode: handoff.handoffCode },
+    });
   } catch {
     toast(t('toast.serviceDown'), 'error');
   } finally {
+    syncing = false;
     acting = false;
     render();
   }
@@ -1040,18 +1249,18 @@ const cardActions = (view: StatusView, kind: PanelKind, busy: boolean): HTMLElem
     return acts;
   }
   if (kind === 'running') {
-    const restart = button(t('action.restart'), '', afterSettings(() => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); }));
+    const restart = button(t('action.restart'), '', afterSettings(() => { void guardedDaemonAction('restart', t('toast.restarted'), t('toast.restartFailed')); }));
     restart.disabled = busy;
     acts.append(restart, stopButton(busy));
   } else if (kind === 'stopped') {
-    const start = button(t('action.start'), 'pri', afterSettings(() => { void runAction('/daemon/start', t('toast.startRequested'), t('toast.startFailed')); }));
+    const start = button(t('action.start'), 'pri', afterSettings(() => { void guardedDaemonAction('start', t('toast.startRequested'), t('toast.startFailed')); }));
     start.disabled = busy;
     // Re-running setup is the supported repair for a stale login or config.
     const relogin = button(t('card.relogin'), 'link', afterSettings(() => { reloginConfirm = true; render(); }));
     relogin.disabled = busy;
     acts.append(start, relogin);
   } else if (kind === 'unresponsive') {
-    const restart = button(t('action.restart'), 'pri', afterSettings(() => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); }));
+    const restart = button(t('action.restart'), 'pri', afterSettings(() => { void guardedDaemonAction('restart', t('toast.restarted'), t('toast.restartFailed')); }));
     restart.disabled = busy;
     acts.append(restart);
   } else {
@@ -1059,7 +1268,7 @@ const cardActions = (view: StatusView, kind: PanelKind, busy: boolean): HTMLElem
     // unhealthy (restart); the panel cannot tell which, so it offers both.
     const retry = button(t('action.retry'), 'pri', afterSettings(() => { void refresh(); }));
     retry.disabled = busy;
-    const restart = button(t('action.restart'), '', afterSettings(() => { void runAction('/daemon/restart', t('toast.restarted'), t('toast.restartFailed')); }));
+    const restart = button(t('action.restart'), '', afterSettings(() => { void guardedDaemonAction('restart', t('toast.restarted'), t('toast.restartFailed')); }));
     restart.disabled = busy;
     acts.append(retry, restart);
   }
@@ -1080,6 +1289,11 @@ const serviceCard = (view: StatusView): HTMLElement => {
   top.append(el('span', 'state', t(jobRunning ? (kind === 'not-installed' ? 'kind.installing' : 'kind.updating') : KINDS[kind].key)));
   if (!jobRunning) top.append(cardActions(view, kind, acting));
   card.append(top);
+  if (syncing) {
+    const sync = el('div', 'hint', t('identity.syncing'));
+    sync.setAttribute('data-role', 'identity-sync');
+    card.append(sync);
+  }
   // DOM order keeps Tab moving from 设置 straight into the region; the `order`
   // rule in CSS still paints it at the bottom of the card.
   if (!jobRunning && settingsOpen && view.binary && kind !== 'not-installed') {
@@ -2273,7 +2487,7 @@ const reloginConfirmDialog = (): HTMLElement => {
   footer.append(button(t('handoff.cancel'), '', closeRelogin));
   footer.append(button(t('card.reloginConfirmOk'), 'pri', () => {
     reloginConfirm = false;
-    void startJob({ path: '/setup', kind: 'setup' });
+    void startSetupWithIdentity();
   }));
   dialog.append(footer);
 
@@ -2425,17 +2639,20 @@ const renderWizard = (): void => {
   const view = status;
   const failed = job !== null && job.state !== 'running' && job.state !== 'done';
   dialog.append(wizardSteps(view));
+  if (syncing) dialog.append(el('div', 'hint', t('identity.syncing')));
   if (job?.state === 'done') dialog.append(wizardDone(view));
   if (job && failed) dialog.append(wizardFailure(job));
 
   const footer = el('div', 'row end');
   if (job && failed) {
     const phase = job.phase;
-    footer.append(button(t('installwiz.retry'), '', () => {
+    const retry = button(t('installwiz.retry'), '', () => {
       // The script stage may have left a half-installed binary, so /install would
       // turn into an upgrade; /reinstall runs the script again regardless.
-      void startJob(phase === 'script' ? { path: '/reinstall', kind: 'install' } : { path: '/setup', kind: 'setup' });
-    }));
+      void (phase === 'script' ? startJob({ path: '/reinstall', kind: 'install' }) : startSetupWithIdentity());
+    });
+    retry.disabled = acting;
+    footer.append(retry);
   }
   // The daemon step has no child to kill: a cancel there would be a lie.
   if (job?.state === 'running' && job.phase !== 'daemon') {

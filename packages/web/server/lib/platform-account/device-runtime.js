@@ -6,6 +6,7 @@ import { createDeviceSessionStore } from './device-session-store.js';
 import { createDeviceProfileRuntime } from './profile.js';
 import {
   resolveTrustedXuangeneWebOrigin,
+  resolveXuangeneCliOrigin,
   resolveXuangeneWebOrigin,
   sanitizeXuangeneReturnTo,
 } from './xuangene-web-origin.js';
@@ -628,6 +629,23 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return signedOut;
   }
 
+  const handoffEndpoint = (targetOrigin) => new URL('/api/auth/unihub/seamless/device-handoff', targetOrigin);
+  async function seamlessHandoffCode(session, targetOrigin) {
+    const response = await fetchImpl(handoffEndpoint(targetOrigin), {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ accessToken: session.grant.accessToken }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) return null;
+    const parsedPayload = agentwikiHandoffReady.safeParse(await response.json().catch(() => null));
+    return parsedPayload.success ? parsedPayload.data.handoffCode : null;
+  }
+
   async function seamlessWebHandoff(identity, targetOrigin, safeReturnTo) {
     const key = keyFor(identity);
     const directUrl = `${targetOrigin}${safeReturnTo}`;
@@ -649,30 +667,13 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
 
     const centralUserId = session.verified.user.id;
-    try {
-      const handoffUrl = new URL('/api/auth/unihub/seamless/device-handoff', targetOrigin);
-      const response = await fetchImpl(handoffUrl, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ accessToken: session.grant.accessToken }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(10000),
-      });
-      if (response.ok) {
-        const parsedPayload = agentwikiHandoffReady.safeParse(await response.json().catch(() => null));
-        if (parsedPayload.success) {
-          return {
-            status: 'handoff',
-            centralUserId,
-            url: `${targetOrigin}/unihub?seamless_handoff=${encodeURIComponent(parsedPayload.data.handoffCode)}&returnTo=${encodeURIComponent(safeReturnTo)}`,
-          };
-        }
-      }
-    } catch {
-      // Older or temporarily unreachable web endpoints fall back cleanly to direct navigation.
+    const handoffCode = await seamlessHandoffCode(session, targetOrigin).catch(() => null);
+    if (handoffCode) {
+      return {
+        status: 'handoff',
+        centralUserId,
+        url: `${targetOrigin}/unihub?seamless_handoff=${encodeURIComponent(handoffCode)}&returnTo=${encodeURIComponent(safeReturnTo)}`,
+      };
     }
 
     return {
@@ -687,6 +688,48 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     const targetOrigin = resolveTrustedAgentWikiOrigin(body.origin, env.OPENCHAMBER_AGENTWIKI_WEB_ORIGIN);
     const safeReturnTo = sanitizeAgentWikiReturnTo(body.returnTo);
     return seamlessWebHandoff(identity, targetOrigin, safeReturnTo);
+  }
+
+  async function verifiedPlatformSession(identity) {
+    const key = keyFor(identity);
+    const session = sessionFor(key);
+    if (!session) return null;
+    try {
+      if (!session.verified || session.checked + freshness <= now()) await verify(key, session);
+      checkCurrent(key, session);
+    } catch (error) {
+      if (error instanceof PlatformAccountError && (error.code === 'platform_session_expired' || error.code === 'platform_session_changed')) {
+        return null;
+      }
+      throw error;
+    }
+    return { key, session };
+  }
+
+  async function xuangeneCliIdentity(identity) {
+    const verified = await verifiedPlatformSession(identity);
+    if (!verified) return { status: 'signed-out' };
+    const serverUrl = await resolveXuangeneCliOrigin({ env, fetchImpl });
+    return { status: 'signed-in', centralUserId: verified.session.verified.user.id, serverUrl };
+  }
+
+  async function xuangeneCliHandoff(identity) {
+    let verified;
+    try {
+      verified = await verifiedPlatformSession(identity);
+    } catch {
+      return { status: 'unavailable' };
+    }
+    if (!verified) return { status: 'signed-out' };
+    let origin;
+    try {
+      origin = await resolveXuangeneCliOrigin({ env, fetchImpl });
+    } catch {
+      return { status: 'unavailable' };
+    }
+    const handoffCode = await seamlessHandoffCode(verified.session, origin).catch(() => null);
+    if (!handoffCode) return { status: 'unavailable' };
+    return { status: 'handoff', centralUserId: verified.session.verified.user.id, origin, handoffCode };
   }
 
   async function xuangeneWebOrigin() {
@@ -708,6 +751,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
   }
 
   return { appId, authMethods, begin, poll, passwordLogin, sendVerificationCode, resendVerificationCode, verifyVerificationCode, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout, agentwikiWebHandoff, xuangeneWebOrigin, xuangeneWebHandoff,
+    xuangeneCliIdentity, xuangeneCliHandoff,
     monitor,
     instancePrincipal: (identity) => ({ issuer: origin.origin, userId: actor(identity).actingUserId }),
   };

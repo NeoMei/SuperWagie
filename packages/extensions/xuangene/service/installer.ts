@@ -268,7 +268,8 @@ const guardedSpawn = (spawnProcess: SpawnFn): SpawnFn => (file, args, options) =
   }
 };
 
-export const runInstall = async (deps: InstallDeps): Promise<void> => {
+/** Script only (download/install the binary). Setup is a separate job now. */
+export const runInstallScript = async (deps: InstallDeps): Promise<string> => {
   const spawnProcess = guardedSpawn(deps.spawnLines ?? spawnLines);
   const timeoutMs = deps.timeoutMs ?? INSTALL_TIMEOUT_MS;
   let buffer = '';
@@ -297,16 +298,38 @@ export const runInstall = async (deps: InstallDeps): Promise<void> => {
   const binary = deps.resolveBinary();
   if (!binary) throw new InstallError('binary-not-runnable', '脚本跑完了，但找不到安装后的可执行文件');
   if (!await deps.verifyBinary(binary)) throw new InstallError('binary-not-runnable', '脚本跑完了，但可执行文件起不来');
+  return binary;
+};
 
+export const runInstall = async (deps: InstallDeps): Promise<void> => {
+  const spawnProcess = guardedSpawn(deps.spawnLines ?? spawnLines);
+  const timeoutMs = deps.timeoutMs ?? INSTALL_TIMEOUT_MS;
+  const binary = await runInstallScript(deps);
   await runSetupFrom(deps, spawnProcess, binary, timeoutMs);
 };
 
 /** `POST /setup`: the binary is already installed, only configuration is left. */
-export const runSetup = async (deps: InstallDeps, binary: string): Promise<void> => (
-  runSetupFrom(deps, guardedSpawn(deps.spawnLines ?? spawnLines), binary, deps.timeoutMs ?? INSTALL_TIMEOUT_MS)
+export const runSetup = async (
+  deps: InstallDeps,
+  binary: string,
+  options: { handoffCode?: string } = {},
+): Promise<void> => (
+  runSetupFrom(
+    deps,
+    guardedSpawn(deps.spawnLines ?? spawnLines),
+    binary,
+    deps.timeoutMs ?? INSTALL_TIMEOUT_MS,
+    options.handoffCode,
+  )
 );
 
-const runSetupFrom = async (deps: InstallDeps, spawnProcess: SpawnFn, binary: string, timeoutMs: number): Promise<void> => {
+const runSetupFrom = async (
+  deps: InstallDeps,
+  spawnProcess: SpawnFn,
+  binary: string,
+  timeoutMs: number,
+  handoffCode?: string,
+): Promise<void> => {
   let buffer = '';
   let phase: JobPhaseView = 'setup';
   let loginUrl: string | null = null;
@@ -316,18 +339,21 @@ const runSetupFrom = async (deps: InstallDeps, spawnProcess: SpawnFn, binary: st
   let sawLogin = false;
   let sawWorkspace = false;
   let sawDaemon = false;
+  const redact = (text: string): string => (handoffCode ? text.split(handoffCode).join('***') : text);
 
   if (deps.isCancelled()) throw cancelled();
   deps.report({ phase: 'setup' });
-  const setup = spawnProcess(binary, ['setup'], {
-    stdin: 'y\n',
+  const env = cliEnv(binary, 'download');
+  if (handoffCode) env.XUANGENE_UNIHUB_HANDOFF = handoffCode;
+  const setup = spawnProcess(binary, handoffCode ? ['setup', '--unihub-handoff'] : ['setup'], {
+    stdin: handoffCode ? undefined : 'y\n',
     timeoutMs,
     killTree: false,
-    env: cliEnv(binary, 'download'),
+    env,
     onData: (text) => {
       // Parse the full chunk before trimming: one chunk can carry both the
       // account line and >16KB behind it, and the tail would drop the former.
-      const merged = buffer + text;
+      const merged = buffer + redact(text);
       const facts = setupFacts(merged);
       buffer = merged.slice(-BUFFER_LIMIT);
       sawLogin = sawLogin || facts.loginSeen;
@@ -356,7 +382,7 @@ const runSetupFrom = async (deps: InstallDeps, spawnProcess: SpawnFn, binary: st
   deps.onChild(null);
 
   if (result.cancelled || deps.isCancelled()) throw cancelled();
-  if (result.spawnError) throw new InstallError('setup-failed', result.spawnError);
+  if (result.spawnError) throw new InstallError('setup-failed', redact(result.spawnError));
   if (result.timedOut) throw new InstallError('login-timeout', `登录没有在 ${timeoutLabel(timeoutMs)}内完成`);
   // `setup` refuses to restart a daemon with active work: it saves the config and
   // exits non-zero on purpose, so that exit is a finished install, not a failure.

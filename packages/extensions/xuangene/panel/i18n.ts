@@ -207,6 +207,24 @@ const messages = {
   'toast.withDetail': { 'zh-CN': '{message}：{detail}', en: '{message}: {detail}' },
   'toast.checkLog': { 'zh-CN': '{message}，请查看 xuangene 日志', en: '{message}. See the xuangene log' },
 
+  'identity.syncing': { 'zh-CN': '正在同步璇玑身份…', en: 'Syncing Xuangene identity…' },
+  'identity.handoffFailed': {
+    'zh-CN': '没能从犇马取得璇玑登录凭据，请稍后重试',
+    en: 'Could not get a Xuangene sign-in code from Bēn Mǎ; try again.',
+  },
+  'identity.unavailable': {
+    'zh-CN': '无法确认犇马登录身份，请稍后重试',
+    en: 'Could not confirm the Bēn Mǎ sign-in identity; try again.',
+  },
+  'identity.setupFallback': {
+    'zh-CN': '犇马尚未登录，将使用浏览器完成璇玑登录',
+    en: 'Not signed in to Bēn Mǎ; continuing with browser sign-in for Xuangene.',
+  },
+  'identity.loginFailed': {
+    'zh-CN': '璇玑自动登录失败，请稍后重试',
+    en: 'Automatic Xuangene sign-in failed; try again.',
+  },
+
   'tasks.todo': { 'zh-CN': '待办', en: 'Todo' },
   'tasks.running': { 'zh-CN': '运行中', en: 'Running' },
   'tasks.completedTag': { 'zh-CN': '已完成', en: 'Completed' },
@@ -511,6 +529,31 @@ const messages = {
     en: 'This CLI is a non-release (dev) build; the extension will not overwrite it. Install a release build manually.',
   },
   'err.job-interrupted': { 'zh-CN': '安装被中断，请重试。', en: 'The install was interrupted. Try again.' },
+  'err.identity_mismatch': {
+    'zh-CN': '本机璇玑 CLI 登录的账号与当前犇马账号不一致。',
+    en: 'The local Xuangene CLI is signed in with a different account.',
+  },
+  'err.identity_required': {
+    'zh-CN': '本机璇玑 CLI 尚未登录。',
+    en: 'The local Xuangene CLI is not signed in.',
+  },
+  'err.token_invalid': {
+    'zh-CN': '本机璇玑 CLI 登录已失效，请重新登录。',
+    en: 'The local Xuangene CLI sign-in is no longer valid.',
+  },
+  'err.auth_status_failed': {
+    'zh-CN': '无法读取本机璇玑 CLI 的登录状态，请检查网络后重试。',
+    en: 'Could not read the local Xuangene CLI sign-in status; check the network and try again.',
+  },
+  'err.server_mismatch': {
+    'zh-CN': '本机璇玑 CLI 连接的服务器与犇马不一致。',
+    en: 'The local Xuangene CLI points at a different server than Bēn Mǎ.',
+  },
+  'err.login_failed': { 'zh-CN': '璇玑 CLI 登录失败。', en: 'Xuangene CLI sign-in failed.' },
+  'err.identity_busy': {
+    'zh-CN': '另一个身份操作还在进行，请稍后重试。',
+    en: 'Another identity operation is running; try again shortly.',
+  },
   'err.code': { 'zh-CN': '璇玑返回错误：{code}', en: 'Xuangene returned an error: {code}' },
   'err.unknown': { 'zh-CN': '璇玑状态未知。', en: 'Xuangene status unknown.' },
 } as const;
@@ -579,6 +622,13 @@ export const errorKey = (code: string | null, phase: PanelPhase = 'update'): Mes
     case 'cli-updated-daemon-down': return 'err.cli-updated-daemon-down';
     case 'non-release-build': return 'err.non-release-build';
     case 'job-interrupted': return 'err.job-interrupted';
+    case 'identity_mismatch': return 'err.identity_mismatch';
+    case 'identity_required': return 'err.identity_required';
+    case 'token_invalid': return 'err.token_invalid';
+    case 'auth_status_failed': return 'err.auth_status_failed';
+    case 'server_mismatch': return 'err.server_mismatch';
+    case 'login_failed': return 'err.login_failed';
+    case 'identity_busy': return 'err.identity_busy';
     default: return null;
   }
 };

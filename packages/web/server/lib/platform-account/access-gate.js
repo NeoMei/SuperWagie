@@ -34,6 +34,9 @@ const isBootstrapRequest = (req) => {
   // user session exists. Their own handlers still enforce pairing credentials.
   if (method === 'POST' && ['/api/client-auth/clients', '/api/client-auth/pairing/redeem'].includes(path)) return true;
   if (method === 'GET' && ['/api/client-auth/connection/candidates', '/api/client-auth/pairing/transports'].includes(path)) return true;
+  // The first-party Xuangene panel must reach its own fixed host handlers
+  // before platform login; the route itself allows only those two paths.
+  if (method === 'POST' && path === '/api/guests/openchamber-builtin-xuangene/request') return true;
 
   // Discovery and the public shell need to learn the endpoint before login.
   if (method === 'GET' && (path === '/api/version' || path === '/api/system/info')) return true;

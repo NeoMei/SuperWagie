@@ -6,8 +6,8 @@ import { describe, expect, test } from 'bun:test';
 import type { InstallError } from './install.ts';
 import type { JobPhaseView } from './status.ts';
 import {
-  installScriptCommand, installScriptUrl, probeInstallScript, runInstall, runSetup, scriptMarker,
-  serverUrlFrom, setupFacts, spawnLines, tailLines, type InstallDeps, type InstallProgress,
+  installScriptCommand, installScriptUrl, probeInstallScript, runInstall, runInstallScript, runSetup,
+  scriptMarker, serverUrlFrom, setupFacts, spawnLines, tailLines, type InstallDeps, type InstallProgress,
   type SpawnFn, type SpawnResult,
 } from './installer.ts';
 
@@ -166,6 +166,23 @@ describe('setupFacts', () => {
     const aborted = setupFacts('Configured for Xuangene Cloud.\nAborted.\n');
     expect(aborted.account).toBe(null);
     expect(aborted.loginUrl).toBe(null);
+  });
+});
+
+describe('runInstallScript（/install 只跑脚本）', () => {
+  test('只执行安装脚本并校验二进制，不触发 setup/daemon/自启', async () => {
+    const { spawn, calls } = fakeSpawn([
+      { lines: ['✓ Xuangene CLI installed to C:\\xuangene\\bin\\xuangene.exe\n'] },
+    ]);
+    const deps = depsOf(spawn, {
+      startDaemon: async () => { throw new Error('must not start daemon'); },
+      enableAutostart: async () => { throw new Error('must not set autostart'); },
+    });
+    expect(await runInstallScript(deps)).toBe('C:\\xuangene\\bin\\xuangene.exe');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.file).toBe('powershell.exe');
+    expect(phasesOf(deps.reports)).toEqual(['script']);
+    expect(deps.reports.some((report) => report.marker === '✓ Xuangene CLI installed to C:\\xuangene\\bin\\xuangene.exe')).toBe(true);
   });
 });
 
@@ -376,6 +393,41 @@ describe('runInstall', () => {
 });
 
 describe('runSetup（POST /setup：跳过脚本）', () => {
+  test('带 handoffCode：参数加 --unihub-handoff，code 只进本次 env 不进 argv', async () => {
+    const code = 'h'.repeat(43);
+    const { spawn, calls } = fakeSpawn([{ lines: [
+      'Authenticated as A (a@b)\n',
+      `debug echo ${code}\n`,
+      'Starting daemon...\n',
+      'Setup complete!\n',
+    ] }]);
+    const deps = depsOf(spawn);
+    await runSetup(deps, 'C:\\xuangene\\bin\\xuangene.exe', { handoffCode: code });
+    expect(calls).toHaveLength(1);
+    const call = calls[0];
+    expect(call?.args).toEqual(['setup', '--unihub-handoff']);
+    expect(call?.options.stdin).toBeUndefined();
+    expect(call?.options.env?.XUANGENE_UNIHUB_HANDOFF).toBe(code);
+    expect(call?.options.env?.XUANGENE_SERVER_URL).toBeUndefined();
+    expect(call?.options.env?.XUANGENE_APP_URL).toBeUndefined();
+    expect(call?.args.join(' ')).not.toContain(code);
+    const serialized = JSON.stringify(deps.reports);
+    expect(serialized).not.toContain(code);
+    expect(serialized).toContain('***');
+  });
+
+  test('失败输出含 handoffCode 时错误文本脱敏，结果不含 code', async () => {
+    const code = 'h'.repeat(43);
+    const { spawn } = fakeSpawn([{
+      lines: [`exchange failed for ${code}\n`],
+      result: { code: 1 },
+    }]);
+    const thrown = await errorOf(() => runSetup(depsOf(spawn), 'C:\\xuangene\\bin\\xuangene.exe', { handoffCode: code }));
+    expect(thrown?.code).toBe('setup-failed');
+    expect(thrown?.message).not.toContain(code);
+    expect(thrown?.message).toContain('***');
+  });
+
   test('直接从 setup 阶段开始，不跑安装脚本', async () => {
     const { spawn, calls } = fakeSpawn([{ lines: SETUP_OK }]);
     const deps = depsOf(spawn);
