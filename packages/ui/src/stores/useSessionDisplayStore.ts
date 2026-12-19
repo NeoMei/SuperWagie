@@ -60,6 +60,8 @@ type SessionDisplayStore = {
   setAnimatedActivityIndicators: (enabled: boolean) => void;
   /** The managed Chats block in the sidebar (web and desktop). */
   showChatsSection: boolean;
+  /** Runtime key when Chats is shown only because a new chat brought it back. */
+  chatsSectionFollowsChats: string | null;
   /** The In work block; hidden, its sessions stay in their projects. */
   showWorkSection: boolean;
   /** The Pinned block above In work; off by default. Hidden, pinned sessions stay in their projects. */
@@ -165,6 +167,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       setPinLists: (lists) => set({ pinLists: sidebarPinListsSchema.parse(lists), sectionsOwner: getRuntimeKey() }),
       setHiddenSections: (ids) => set({ hiddenSections: hiddenSidebarSectionsSchema.parse(ids), sectionsOwner: getRuntimeKey() }),
       showChatsSection: true,
+      chatsSectionFollowsChats: null,
       showWorkSection: true,
       showPinnedSection: false,
       detailedZoneRows: false,
@@ -174,7 +177,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       showArchivedSessions: false,
       projectSortOrder: 'manual',
       worktreeSortOrder: 'manual',
-      setShowChatsSection: (show) => set({ showChatsSection: show }),
+      setShowChatsSection: (show) => set({ showChatsSection: show, chatsSectionFollowsChats: null }),
       setShowWorkSection: (show) => set({ showWorkSection: show }),
       setShowPinnedSection: (show) => set({ showPinnedSection: show }),
       setDetailedZoneRows: (detailed) => set({ detailedZoneRows: detailed }),
