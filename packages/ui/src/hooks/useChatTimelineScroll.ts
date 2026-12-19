@@ -41,9 +41,9 @@ import {
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
 import {
+    aimWaitingPageReveal,
     resolveFollowGlideTarget,
     resolveFollowStop,
-    resolvePageRevealTarget,
 } from '@/components/chat/lib/scroll/followScroll';
 import {
     isFollowReleaseKey,
@@ -1206,22 +1206,18 @@ export const useChatTimelineScroll = ({
                 pageRevealRef.current = null;
                 return;
             }
-            const offset = node.scrollTop - node.getBoundingClientRect().top;
-            const rect = reveal.block.getBoundingClientRect();
+            const aim = aimWaitingPageReveal(node, reveal.block, listFooterSizeRef.current, messageLinkOffsetTop(node));
+            if (aim === null) return;
             const viewportLength = node.clientHeight;
             const scroll = node.scrollTop;
-            const page = { top: rect.top + offset, bottom: rect.bottom + offset };
-            const topGap = messageLinkOffsetTop(node);
-            // The tail spacer is the band the composer covers.
-            let target = resolvePageRevealTarget(page, scroll, viewportLength - listFooterSizeRef.current, topGap);
-            if (target === null) return;
+            let target = aim.target;
             // A page that ends the content is shown with the end, if its top
             // stays in view there: the reader is back on the end, as the pill
             // would bring them. Short of it, the follow would carry the page
             // off again. The scroll is the node's own: the list's animated
             // scroll to the end kept chasing the end as the page grew.
             const end = node.scrollHeight - viewportLength;
-            if (end - target <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX && page.top - topGap >= end) {
+            if (aim.reachesEnd) {
                 target = end;
                 resumeFollow(true);
             } else if (modeRef.current === 'following-end') {
