@@ -91,11 +91,13 @@ queueMicrotask(() => {
     }
     followChats()
   })
-  globalThis.window?.addEventListener("openchamber:settings-synced", () => {
+  const finishSettingsSync = (): void => {
     serverSettingsPending = false
     followChats()
     reconcileWithLoadedSessions()
-  })
+  }
+  globalThis.window?.addEventListener("openchamber:settings-synced", finishSettingsSync)
+  globalThis.window?.addEventListener("openchamber:settings-sync-failed", finishSettingsSync)
 })
 
 export function showChatsSectionForNewChat(): void {

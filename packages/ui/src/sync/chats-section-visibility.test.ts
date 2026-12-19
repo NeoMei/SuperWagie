@@ -122,4 +122,22 @@ describe('Chats section brought back by a new chat', () => {
     sessions().applySnapshot([session('chat-a', `${CHATS}/session-a`)], []);
     expect(shown()).toBe(true);
   });
+
+  test('resumes following when runtime settings fail to load after switching', () => {
+    const home = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://other.test', runtimeKey: 'other' });
+    useSessionDisplayStore.setState({ showChatsSection: false, chatsSectionFollowsChats: home.runtimeKey });
+    window.dispatchEvent(new Event('openchamber:settings-synced'));
+    switchRuntimeEndpoint(home);
+    useSessionDisplayStore.setState({ showChatsSection: false });
+    useGlobalSessionsStore.setState({ activeSessions: [], archivedSessions: [], entityById: new Map(), hasLoaded: false });
+    sessions().applySnapshot([session('chat-a', `${CHATS}/session-a`)], []);
+    expect(shown()).toBe(false);
+
+    window.dispatchEvent(new Event('openchamber:settings-sync-failed'));
+    expect(shown()).toBe(true);
+
+    sessions().removeSessions(['chat-a']);
+    expect(shown()).toBe(false);
+  });
 });
