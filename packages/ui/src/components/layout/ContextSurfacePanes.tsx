@@ -816,7 +816,9 @@ export const ContextSurfacePanes: React.FC = () => {
                   <AgentWikiWorkspacePane directory={effectiveDirectory || null} visible={shown && pluginZone.isOpen} />
                 </ContextPanelHeaderSlotProvider>
               ) : guestId === CLAW_WORKSPACE_GUEST_ID && clawWorkspaceUrl ? (
-                <ClawWorkspacePane visible={shown && pluginZone.isOpen} url={clawWorkspaceUrl} />
+                <ContextPanelHeaderSlotProvider value={headerSlotFor(pluginZone.zone, shown)}>
+                  <ClawWorkspacePane visible={shown && pluginZone.isOpen} url={clawWorkspaceUrl} />
+                </ContextPanelHeaderSlotProvider>
               ) : !sharedSurface ? (
                 <PluginPane mode={tab.mode} />
               ) : !docking ? (
