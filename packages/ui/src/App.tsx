@@ -568,7 +568,7 @@ function App({ apis }: AppProps) {
       // SAFETY: the desktop shell owns this event's detail shape.
       const detail = (event as CustomEvent<{ panelId?: string; directory?: string | null }>).detail;
       if (detail?.panelId !== XUANGENE_GUEST_ID) return;
-      openXuangenePanel(detail.directory ?? null);
+      openXuangenePanel(detail.directory ?? null, { preferLocal: true });
     };
     // SAFETY: the shell emits a custom event; the handler is its only reader.
     window.addEventListener('openchamber:open-guest-panel', handler as EventListener);

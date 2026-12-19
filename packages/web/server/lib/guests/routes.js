@@ -250,6 +250,8 @@ export const registerGuestRoutes = (app, {
   projectContextRuntime = null,
   agentWikiMcpBridge = null,
   computerUseRuntime = null,
+  resolvePlatformIdentity = null,
+  platformAccountRuntime = null,
   // The tracker registry: a host-auth guest borrows its tracker's sign-in.
   trackers = null,
   workflowReads = null,
@@ -724,6 +726,36 @@ export const registerGuestRoutes = (app, {
     return null;
   };
 
+  const XUANGENE_GUEST_ID = 'openchamber-builtin-xuangene';
+
+  // The Xuangene panel asks the host for the platform identity and a one-time
+  // CLI handoff code. Only these two fixed paths exist for this guest; the
+  // handoff target is resolved by the host and the request body is never read.
+  const runXuangeneCliRequest = async ({ guest, method, path: rawPath, req }) => {
+    if (guest.id !== XUANGENE_GUEST_ID) return null;
+    const identityCall = method === 'GET' && rawPath === '/api/xuangene/cli-identity';
+    const handoffCall = method === 'POST' && rawPath === '/api/xuangene/cli-handoff';
+    if (!identityCall && !handoffCall) return null;
+    const runtime = platformAccountRuntime;
+    const handler = identityCall ? runtime?.xuangeneCliIdentity : runtime?.xuangeneCliHandoff;
+    if (!runtime || !resolvePlatformIdentity || !handler) {
+      return { status: 200, body: JSON.stringify({ status: identityCall ? 'unsupported' : 'unavailable' }) };
+    }
+    let identity = null;
+    try {
+      identity = await resolvePlatformIdentity(req, null);
+    } catch {
+      identity = null;
+    }
+    if (!identity) return { status: 200, body: JSON.stringify({ status: 'signed-out' }) };
+    try {
+      const result = await handler.call(runtime, identity);
+      return { status: 200, body: JSON.stringify(result) };
+    } catch {
+      return { status: 502, body: JSON.stringify({ error: 'xuangene-unavailable' }) };
+    }
+  };
+
   app.post('/api/guests/:id/request', json80, async (req, res) => {
     try {
       const guest = await loadGuest(req.params.id);
@@ -769,6 +801,16 @@ export const registerGuestRoutes = (app, {
           path: req.body?.path,
           body: req.body?.body,
         }).catch((error) => ({ status: error?.statusCode || 500, body: JSON.stringify({ error: error?.message || 'request-failed' }) }));
+        if (local) return res.json(local);
+      }
+      if (guest.id === XUANGENE_GUEST_ID) {
+        res.setHeader('Cache-Control', 'no-store');
+        const local = await runXuangeneCliRequest({
+          guest,
+          method: req.body?.method,
+          path: req.body?.path,
+          req,
+        });
         if (local) return res.json(local);
       }
       if (computerUseRuntime && (guest.id === CUA_GUEST_ID || guest.id === BROWSERSKILL_GUEST_ID)) {

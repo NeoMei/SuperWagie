@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
 import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, GuestSessionActivitiesSnapshot, GuestTaskDetail, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
-import { jsonRow, type JsonRow, type JsonValue } from '../shared/json.ts';
+import { jsonRow, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
 import type { RoleItem } from './tasks.ts';
 
 const T5 = 'D:\\cq\\work\\code\\testCode\\t5';
@@ -35,7 +35,7 @@ const pendingTask = (directory: string | null) => ({
 /** Only the show-payload fields a handoff case needs to override. */
 type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' } }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' }; cliIdentity?: JsonRow; cliHandoff?: JsonRow; identityProbe?: JsonRow; respondService?: (method: string, path: string, body: JsonRow | null) => JsonRow | null; holdIdentity?: boolean; setupJobId?: string; jobFor?: (id: string) => JsonRow | null | undefined }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -86,6 +86,9 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   const posts: string[] = [];
   const opened: string[] = [];
   const toasts: string[] = [];
+  const hostRequests: JsonRow[] = [];
+  const serviceCalls: Array<{ method: string; path: string; body: JsonRow | null }> = [];
+  let heldHost: Extract<GuestMessage, { type: 'request' }> | null = null;
   let heldOpenSession: Extract<GuestMessage, { type: 'open-session' }> | null = null;
   let logOpens = 0;
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
@@ -149,6 +152,23 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         reply(message);
         return;
       }
+      if (message.type === 'request') {
+        const payload = message.payload;
+        hostRequests.push(payload);
+        const path = payload.path;
+        if (options.holdIdentity === true && path === '/api/xuangene/cli-identity' && !heldHost) {
+          heldHost = message;
+          return;
+        }
+        if (path === '/api/xuangene/cli-identity') {
+          reply(message, { status: 200, body: JSON.stringify(options.cliIdentity ?? { status: 'signed-out' }) });
+        } else if (path === '/api/xuangene/cli-handoff') {
+          reply(message, { status: 200, body: JSON.stringify(options.cliHandoff ?? { status: 'unavailable' }) });
+        } else {
+          reply(message, { status: 404, body: '{}' });
+        }
+        return;
+      }
       if (message.type === 'list-models') {
         reply(message, { models: options.models ?? [], current: null });
         return;
@@ -202,6 +222,21 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         requests.push(path);
         const isPost = message.payload.method === 'POST';
         if (isPost) posts.push(path);
+        const body = message.payload.body ? jsonRow(parseJson(message.payload.body)) : null;
+        serviceCalls.push({ method: message.payload.method, path, body });
+        const custom = options.respondService?.(message.payload.method, path, body);
+        if (custom) {
+          reply(message, { status: 200, body: JSON.stringify(custom) });
+          return;
+        }
+        if (path === '/identity') {
+          reply(message, { status: 200, body: JSON.stringify(options.identityProbe ?? { ok: true, authenticated: false, code: 'identity_required' }) });
+          return;
+        }
+        if (path === '/identity/login') {
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, identity: { authenticated: true } }) });
+          return;
+        }
         if (isPost && path.startsWith('/autostart/')) {
           const fail = options.autostartOk === false;
           if (!fail && statusPayload) {
@@ -213,7 +248,8 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           return;
         }
         if (isPost && (path === '/install' || path === '/reinstall' || path === '/setup' || path === '/update')) {
-          reply(message, { status: 200, body: JSON.stringify({ ok: true, jobId: 'job_new' }) });
+          const jobId = path === '/setup' ? (options.setupJobId ?? 'job_new') : 'job_new';
+          reply(message, { status: 200, body: JSON.stringify({ ok: true, jobId }) });
           return;
         }
         if (isPost && path.endsWith('/cancel')) {
@@ -223,7 +259,9 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         if (path === '/status') {
           reply(message, { status: 200, body: JSON.stringify(statusPayload ?? { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }) });
         } else if (path.startsWith('/job/')) {
-          reply(message, { status: 200, body: JSON.stringify(jobPayload ?? { ok: true, state: 'running', phase: 'script' }) });
+          const id = path.slice('/job/'.length);
+          const customJob = options.jobFor?.(id);
+          reply(message, { status: 200, body: JSON.stringify(customJob ?? jobPayload ?? { ok: true, state: 'running', phase: 'script' }) });
         } else if (path === '/tasks') {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: tasksPayload }) });
         } else if (path.startsWith('/task/show')) {
@@ -280,7 +318,14 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     posts,
     opened,
     toasts,
+    hostRequests,
+    serviceCalls,
     storageSets,
+    releaseHostRequest: () => {
+      const held = heldHost;
+      heldHost = null;
+      if (held) reply(held, { status: 200, body: JSON.stringify(options.cliIdentity ?? { status: 'signed-out' }) });
+    },
     releaseOpenSession: () => {
       const held = heldOpenSession;
       heldOpenSession = null;
@@ -2103,36 +2148,47 @@ const nextPoll = async (): Promise<void> => {
 
 describe('安装向导', () => {
   test('三步推进到完成屏，完成屏带账号', async () => {
-    const panel = await mountPanel({
-      state: 'ready',
-      projects: [],
-      status: { ...notInstalledStatus, installAvailable: true },
-      job: { ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'script', marker: 'Downloading xuangene-cli.zip' },
-    });
-    const document = panel.document;
+        let setupJob: JsonRow = { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'setup' };
+        const panel = await mountPanel({
+          state: 'ready',
+          projects: [],
+          status: { ...notInstalledStatus, installAvailable: true },
+          job: { ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'script', marker: 'Downloading xuangene-cli.zip' },
+          setupJobId: 'job_setup',
+          jobFor: (id) => (id === 'job_setup' ? setupJob : null),
+        });
+        const document = panel.document;
 
-    clickButton(document, '一键安装');
-    await settle();
-    expect(panel.posts).toContain('/install');
-    expect(wizardOf(document).textContent).toContain('安装璇玑 CLI');
-    // The marker rides under the step that is running.
-    expect(wizardOf(document).textContent).toContain('Downloading xuangene-cli.zip');
+        clickButton(document, '一键安装');
+        await settle();
+        expect(panel.posts).toContain('/install');
+        expect(wizardOf(document).textContent).toContain('安装璇玑 CLI');
+        // The marker rides under the step that is running.
+        expect(wizardOf(document).textContent).toContain('Downloading xuangene-cli.zip');
 
-    panel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'login', loginUrl: 'https://app/login?cli_callback=x' });
-    await nextPoll();
-    expect(wizardOf(document).textContent).toContain('已在浏览器中打开，请完成登录');
-    expect(wizardOf(document).textContent).toContain('重新打开登录页');
+        // The script job ends; the panel probes identity and opens the setup job.
+        panel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'done', phase: 'done' });
+        await nextPoll();
+        expect(panel.posts).toContain('/setup');
+        expect(panel.toasts).toContain('犇马尚未登录，将使用浏览器完成璇玑登录');
+        expect(wizardOf(document).textContent).toContain('登录璇玑账号');
 
-    panel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'daemon' });
-    await nextPoll();
-    expect(wizardOf(document).textContent).toContain('启动守护进程');
+        setupJob = { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'login', loginUrl: 'https://app/login?cli_callback=x' };
+        await nextPoll();
+        expect(wizardOf(document).textContent).toContain('已在浏览器中打开，请完成登录');
+        expect(wizardOf(document).textContent).toContain('重新打开登录页');
+        expect(wizardOf(document).textContent).not.toContain('正在用当前犇马账号登录璇玑…');
 
-    panel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'done', phase: 'done', account: '崔强 (cq@example.com)' });
-    await nextPoll();
-    const done = wizardOf(document).textContent ?? '';
-    expect((done.match(/✓/g) ?? []).length).toBe(3);
-    expect(done).toContain('崔强 (cq@example.com)');
-  }, 20_000);
+        setupJob = { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'daemon' };
+        await nextPoll();
+        expect(wizardOf(document).textContent).toContain('启动守护进程');
+
+        setupJob = { ok: true, id: 'job_setup', kind: 'setup', state: 'done', phase: 'done', account: '崔强 (cq@example.com)' };
+        await nextPoll();
+        const done = wizardOf(document).textContent ?? '';
+        expect((done.match(/✓/g) ?? []).length).toBe(3);
+        expect(done).toContain('崔强 (cq@example.com)');
+      }, 20_000);
 
   test('workspace 阶段换成创建页文案', async () => {
     const panel = await mountPanel({
@@ -2302,6 +2358,245 @@ describe('安装向导', () => {
     expect(document.querySelector('[data-role="relogin-confirm"]')).toBeNull();
     expect(panel.posts).not.toContain('/setup');
   });
+});
+
+describe('璇玑 CLI 身份同步', () => {
+  const signedInIdentity = { status: 'signed-in', centralUserId: 'central-a', serverUrl: 'http://192.168.3.14:8080' };
+  const CODE = 'h'.repeat(43);
+
+  test('同步期间显示「正在同步璇玑身份…」并禁用启停按钮；signed-out 直接启停不设守卫', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: { status: 'signed-out' },
+      holdIdentity: true,
+      respondService: (method, path) => (method === 'POST' && path === '/daemon/start' ? { ok: true } : null),
+    });
+    const document = panel.document;
+    clickButton(mustFind<HTMLElement>(document, '.svc'), '启动');
+    await settle();
+    expect(document.body.textContent).toContain('正在同步璇玑身份…');
+    const start = [...mustFind<HTMLElement>(document, '.svc').querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === '启动');
+    expect(start?.disabled).toBe(true);
+    expect(panel.posts).not.toContain('/daemon/start');
+
+    panel.releaseHostRequest();
+    await settle();
+    expect(panel.posts).toContain('/daemon/start');
+    const call = panel.serviceCalls.find((entry) => entry.path === '/daemon/start');
+    expect(call?.body).toBe(null);
+    expect(panel.hostRequests.map((entry) => entry.path)).toEqual(['/api/xuangene/cli-identity']);
+    expect(panel.toasts).toContain('已发起启动');
+  });
+
+  test('signed-in 重启带期望身份；一致放行且不取码不重登', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: runningStatus,
+      cliIdentity: signedInIdentity,
+      respondService: (method, path) => (method === 'POST' && path === '/daemon/restart' ? { ok: true } : null),
+    });
+    clickButton(mustFind<HTMLElement>(panel.document, '.svc'), '重启');
+    await settle();
+    const restarts = panel.serviceCalls.filter((entry) => entry.path === '/daemon/restart');
+    expect(restarts).toHaveLength(1);
+    expect(restarts[0]?.body).toEqual({ expectedUserId: 'central-a', expectedServerUrl: 'http://192.168.3.14:8080' });
+    expect(panel.hostRequests.map((entry) => entry.path)).toEqual(['/api/xuangene/cli-identity']);
+    expect(panel.posts).not.toContain('/identity/login');
+    expect(panel.toasts).toContain('已重启');
+  });
+
+  test('身份不一致 → 取码 → /identity/login → 再重启一次，code 只在 login body', async () => {
+    let restartCalls = 0;
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: runningStatus,
+      cliIdentity: signedInIdentity,
+      cliHandoff: { status: 'handoff', centralUserId: 'central-a', origin: 'http://192.168.3.14:8080', handoffCode: CODE },
+      respondService: (method, path) => {
+        if (method === 'POST' && path === '/daemon/restart') {
+          restartCalls += 1;
+          return restartCalls === 1 ? { ok: false, exitCode: -1, code: 'identity_mismatch' } : { ok: true };
+        }
+        return null;
+      },
+    });
+    clickButton(mustFind<HTMLElement>(panel.document, '.svc'), '重启');
+    await settle();
+    expect(restartCalls).toBe(2);
+    const login = panel.serviceCalls.filter((entry) => entry.path === '/identity/login');
+    expect(login).toHaveLength(1);
+    expect(login[0]?.body).toEqual({
+      handoffCode: CODE, expectedUserId: 'central-a', expectedServerUrl: 'http://192.168.3.14:8080',
+    });
+    expect(JSON.stringify(panel.toasts)).not.toContain(CODE);
+    expect(panel.toasts).toContain('已重启');
+    expect(panel.hostRequests.map((entry) => entry.path)).toEqual([
+      '/api/xuangene/cli-identity', '/api/xuangene/cli-handoff',
+    ]);
+  });
+
+  test('auth_status_failed 与 server_mismatch 不取码不登录，明确报错', async () => {
+    for (const code of ['auth_status_failed', 'server_mismatch']) {
+      const panel = await mountPanel({
+        state: 'ready', projects: [], status: runningStatus,
+        cliIdentity: signedInIdentity,
+        cliHandoff: { status: 'handoff', centralUserId: 'central-a', origin: 'http://192.168.3.14:8080', handoffCode: CODE },
+        respondService: (method, path) => (method === 'POST' && path === '/daemon/restart'
+          ? { ok: false, exitCode: -1, code }
+          : null),
+      });
+      clickButton(mustFind<HTMLElement>(panel.document, '.svc'), '重启');
+      await settle();
+      expect(panel.posts).not.toContain('/identity/login');
+      expect(panel.hostRequests.map((entry) => entry.path)).toEqual(['/api/xuangene/cli-identity']);
+      expect(panel.toasts.some((text) => text.includes(
+        code === 'server_mismatch' ? '服务器与犇马不一致' : '无法读取本机璇玑 CLI 的登录状态',
+      ))).toBe(true);
+    }
+  });
+
+  test('signed-in 取码失败明确失败，不静默回退浏览器或启动 daemon', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: signedInIdentity,
+      cliHandoff: { status: 'unavailable' },
+      respondService: (method, path) => (method === 'POST' && path === '/daemon/start'
+        ? { ok: false, exitCode: -1, code: 'identity_required' }
+        : null),
+    });
+    clickButton(mustFind<HTMLElement>(panel.document, '.svc'), '启动');
+    await settle();
+    expect(panel.hostRequests.map((entry) => entry.path)).toEqual([
+      '/api/xuangene/cli-identity', '/api/xuangene/cli-handoff',
+    ]);
+    expect(panel.posts).not.toContain('/identity/login');
+    expect(panel.serviceCalls.filter((entry) => entry.path === '/daemon/start')).toHaveLength(1);
+    expect(panel.toasts).toContain('没能从犇马取得璇玑登录凭据，请稍后重试');
+  });
+
+  const openRelogin = async (document: Document, panel: Awaited<ReturnType<typeof mountPanel>>): Promise<void> => {
+    clickButton(mustFind<HTMLElement>(document, '.svc'), '重新登录…');
+    await settle();
+    clickButton(mustFind<HTMLElement>(document, '[data-role="relogin-confirm"]'), '继续登录');
+    await settle();
+  };
+
+  test('setup：signed-out 回退浏览器并提示，POST /setup 不带 code', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: { status: 'signed-out' },
+      setupJobId: 'job_setup',
+      jobFor: (id) => (id === 'job_setup' ? { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'login', loginUrl: null } : null),
+    });
+    const document = panel.document;
+    await openRelogin(document, panel);
+    expect(panel.requests).toContain('/identity');
+    expect(panel.hostRequests.map((entry) => entry.path)).toEqual(['/api/xuangene/cli-identity']);
+    expect(panel.posts).toContain('/setup');
+    expect(panel.serviceCalls.find((entry) => entry.path === '/setup')?.body).toBe(null);
+    expect(panel.toasts).toContain('犇马尚未登录，将使用浏览器完成璇玑登录');
+    const wizard = wizardOf(document);
+    expect(wizard).not.toBeNull();
+    expect(wizard.textContent).toContain('登录璇玑账号');
+    expect(wizard.textContent).toContain('已在浏览器中打开，请完成登录');
+    expect(wizard.textContent).not.toContain('正在用当前犇马账号登录璇玑…');
+  });
+
+  test('setup：signed-in 取码后 POST /setup {handoffCode}，不提示回退浏览器', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: signedInIdentity,
+      cliHandoff: { status: 'handoff', centralUserId: 'central-a', origin: 'http://192.168.3.14:8080', handoffCode: CODE },
+    });
+    await openRelogin(panel.document, panel);
+    expect(panel.serviceCalls.find((entry) => entry.path === '/setup')?.body).toEqual({ handoffCode: CODE });
+    expect(panel.toasts).not.toContain('犇马尚未登录，将使用浏览器完成璇玑登录');
+    expect(JSON.stringify(panel.toasts)).not.toContain(CODE);
+  });
+
+  test('setup：handoff 期间向导显示手递文案且不出现浏览器字样，完成屏步骤通用', async () => {
+    let setupJob: JsonRow = { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'login', loginUrl: null };
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: signedInIdentity,
+      cliHandoff: { status: 'handoff', centralUserId: 'central-a', origin: 'http://192.168.3.14:8080', handoffCode: CODE },
+      setupJobId: 'job_setup',
+      jobFor: (id) => (id === 'job_setup' ? setupJob : null),
+    });
+    const document = panel.document;
+    await openRelogin(document, panel);
+    await settle();
+    const running = wizardOf(document).textContent ?? '';
+    expect(running).toContain('登录璇玑账号');
+    expect(running).toContain('正在用当前犇马账号登录璇玑…');
+    expect(running).not.toContain('浏览器');
+    expect(running).not.toContain('重新打开登录页');
+    expect(panel.serviceCalls.find((entry) => entry.path === '/setup')?.body).toEqual({ handoffCode: CODE });
+
+    setupJob = { ok: true, id: 'job_setup', kind: 'setup', state: 'done', phase: 'done', account: '崔强 (cq@example.com)' };
+    await nextPoll();
+    const done = wizardOf(document).textContent ?? '';
+    expect(done).toContain('登录璇玑账号');
+    expect(done).not.toContain('浏览器登录');
+    expect((done.match(/✓/g) ?? []).length).toBe(3);
+    expect(done).toContain('崔强 (cq@example.com)');
+  }, 20_000);
+
+  test('setup：signed-in 取码失败失败可重试，绝不回退浏览器', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: signedInIdentity,
+      cliHandoff: { status: 'unavailable' },
+    });
+    const document = panel.document;
+    await openRelogin(document, panel);
+    expect(panel.posts).not.toContain('/setup');
+    expect(panel.toasts).toContain('没能从犇马取得璇玑登录凭据，请稍后重试');
+    expect(panel.hostRequests.filter((entry) => entry.path === '/api/xuangene/cli-handoff')).toHaveLength(1);
+    // A second attempt asks for a fresh code instead of falling back to the browser.
+    await openRelogin(document, panel);
+    expect(panel.posts).not.toContain('/setup');
+    expect(panel.hostRequests.filter((entry) => entry.path === '/api/xuangene/cli-handoff')).toHaveLength(2);
+  });
+
+  test('setup：旧 CLI 跳过身份探测，直接浏览器 POST /setup', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      identityProbe: { ok: false, code: 'cli-too-old' },
+      cliIdentity: signedInIdentity,
+      setupJobId: 'job_setup',
+      jobFor: (id) => (id === 'job_setup' ? { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'login', loginUrl: null } : null),
+    });
+    await openRelogin(panel.document, panel);
+    expect(panel.posts).toContain('/setup');
+    expect(panel.serviceCalls.find((entry) => entry.path === '/setup')?.body).toBe(null);
+    expect(panel.hostRequests).toEqual([]);
+    const wizard = wizardOf(panel.document).textContent ?? '';
+    expect(wizard).toContain('登录璇玑账号');
+    expect(wizard).toContain('已在浏览器中打开，请完成登录');
+    expect(wizard).not.toContain('正在用当前犇马账号登录璇玑…');
+  });
+
+  test('安装脚本完成后取码失败：向导显示失败并可重试，不回退浏览器', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      status: { ...notInstalledStatus, installAvailable: true },
+      job: { ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'script' },
+      cliIdentity: signedInIdentity,
+      cliHandoff: { status: 'unavailable' },
+    });
+    const document = panel.document;
+    clickButton(document, '一键安装');
+    await settle();
+    panel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'done', phase: 'done' });
+    await nextPoll();
+    expect(panel.posts).not.toContain('/setup');
+    const wizard = wizardOf(document);
+    expect(wizard.textContent).toContain('没能从犇马取得璇玑登录凭据，请稍后重试');
+    clickButton(wizard, '重试');
+    await settle();
+    expect(panel.hostRequests.filter((entry) => entry.path === '/api/xuangene/cli-handoff')).toHaveLength(2);
+    expect(panel.posts).not.toContain('/setup');
+  }, 10_000);
 });
 
 describe('已完成任务的会话仍在处理中', () => {

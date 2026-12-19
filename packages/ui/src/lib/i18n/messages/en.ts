@@ -27,6 +27,7 @@ import { sessionWarmingI18n } from './session-warming.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { xuangeneSidebarI18n } from './xuangene-sidebar.i18n';
+import { xuangeneWorkspaceI18n } from './xuangene-workspace.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { overviewI18n } from './overview.i18n';
 import { isolatedSpacesI18n } from './isolated-spaces.i18n';
@@ -334,6 +335,7 @@ const baseDict = {
   ...sidebarWorkI18n.en,
   ...sidebarSectionsI18n.en,
   ...xuangeneSidebarI18n.en,
+  ...xuangeneWorkspaceI18n.en,
   ...worktreeArchiveI18n.en,
   ...overviewI18n.en,
   ...isolatedSpacesI18n.en,

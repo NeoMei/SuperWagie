@@ -26,14 +26,17 @@ const isBootstrapRequest = (req) => {
   const method = methodOf(req);
   const path = pathOf(req).toLowerCase();
   if (method === 'OPTIONS' || isMobileOfficialAuthRequest(req)) return true;
-  if (method === 'GET' && ['/api/platform-account', '/api/platform-account/session', '/api/platform-account/auth-methods', '/api/platform-account/start', '/api/platform-account/callback'].includes(path)) return true;
-  if (method === 'POST' && ['/api/platform-account/register', '/api/platform-account/password-login', '/api/platform-account/device/authorize', '/api/platform-account/device/mfa', '/api/platform-account/device/code/send', '/api/platform-account/device/code/resend', '/api/platform-account/device/code/verify', '/api/platform-account/device/poll', '/api/platform-account/login', '/api/platform-account/logout'].includes(path)) return true;
+  if (method === 'GET' && ['/api/platform-account', '/api/platform-account/session', '/api/platform-account/auth-methods', '/api/platform-account/start', '/api/platform-account/callback', '/api/platform-account/xuangene/web-origin'].includes(path)) return true;
+  if (method === 'POST' && ['/api/platform-account/register', '/api/platform-account/password-login', '/api/platform-account/device/authorize', '/api/platform-account/device/mfa', '/api/platform-account/device/code/send', '/api/platform-account/device/code/resend', '/api/platform-account/device/code/verify', '/api/platform-account/device/poll', '/api/platform-account/login', '/api/platform-account/logout', '/api/platform-account/xuangene/web-handoff'].includes(path)) return true;
   if (method === 'PUT' && path === '/api/platform-account/account') return true;
 
   // Runtime pairing/client-token flows must remain reachable before the UniHub
   // user session exists. Their own handlers still enforce pairing credentials.
   if (method === 'POST' && ['/api/client-auth/clients', '/api/client-auth/pairing/redeem'].includes(path)) return true;
   if (method === 'GET' && ['/api/client-auth/connection/candidates', '/api/client-auth/pairing/transports'].includes(path)) return true;
+  // The first-party Xuangene panel must reach its own fixed host handlers
+  // before platform login; the route itself allows only those two paths.
+  if (method === 'POST' && path === '/api/guests/openchamber-builtin-xuangene/request') return true;
 
   // Discovery and the public shell need to learn the endpoint before login.
   if (method === 'GET' && (path === '/api/version' || path === '/api/system/info')) return true;

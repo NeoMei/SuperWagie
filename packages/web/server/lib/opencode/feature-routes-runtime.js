@@ -297,6 +297,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
       guestWorkflowScope = null,
       computerUseRuntime = null,
       guestNotifier = null,
+      platformAccountRuntime = null,
     } = routeDependencies;
 
     registerSettingsUtilityRoutes(app, {
@@ -810,6 +811,7 @@ export const createFeatureRoutesRuntime = (dependencies) => {
         refreshManagedConfig,
       },
       scheduledTaskService, creationProjectService, weatherService, projectContextRuntime, agentWikiMcpBridge, computerUseRuntime,
+      resolvePlatformIdentity, platformAccountRuntime,
       workflowReads: workflowRuntime && guestWorkflowScope
         ? { ...guestWorkflowScope, list: workflowRuntime.list, resolveSessionDirectory: openChamberControlService.resolveSessionDirectory }
         : null,

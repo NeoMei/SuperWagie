@@ -8,8 +8,10 @@ import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import { copyTextToClipboard } from '@/lib/clipboard';
+import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
+import { openXuangenePlatformUrl } from '@/lib/guests/xuangene/workspaceStore';
 import { cn, getRevealLabelKey } from '@/lib/utils';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
 import { useSessionActivityStartedAt } from '@/sync/session-activity-timing';
@@ -235,9 +237,20 @@ export const XuangeneTaskRow: React.FC<{
   };
   const openLink = (url: string | null) => {
     if (url === null) return;
-    void openExternalUrl(url).then((opened) => {
-      if (!opened) toast.error(t('sessions.sidebar.xuangene.taskMenu.openLinkFailed'));
-    }).catch(() => toast.error(t('sessions.sidebar.xuangene.taskMenu.openLinkFailed')));
+    void (async () => {
+      try {
+        if (!openXuangenePanel(task.directory)) {
+          const opened = await openExternalUrl(url);
+          if (!opened) toast.error(t('sessions.sidebar.xuangene.taskMenu.openLinkFailed'));
+          return;
+        }
+        if (await openXuangenePlatformUrl(url)) return;
+        const opened = await openExternalUrl(url);
+        if (!opened) toast.error(t('sessions.sidebar.xuangene.taskMenu.openLinkFailed'));
+      } catch {
+        toast.error(t('sessions.sidebar.xuangene.taskMenu.openLinkFailed'));
+      }
+    })();
   };
   const sessionId = task.sessionId;
   const trigger = clickable

@@ -61,6 +61,8 @@ export function registerDeviceAccountRoutes(app, {
   app.post(prefix + '/device/poll', route(async (identity, _req, res) => res.json(await runtime.poll(identity))));
   app.post(prefix + '/logout', route(async (identity, _req, res) => res.json(await runtime.logout(identity))));
   app.post(prefix + '/agentwiki/web-handoff', body, route(async (identity, req, res) => res.json(await runtime.agentwikiWebHandoff(identity, req.body))));
+  app.get(prefix + '/xuangene/web-origin', route(async (_identity, _req, res) => res.json({ origin: await runtime.xuangeneWebOrigin() })));
+  app.post(prefix + '/xuangene/web-handoff', body, route(async (identity, req, res) => res.json(await runtime.xuangeneWebHandoff(identity, req.body))));
   const forward = (endpoint, afterSuccess, { awaitAfterSuccess = false } = {}) => route(async (identity, req, res) => {
     const result = await runtime.commerce(identity, endpoint, req.method, req.body);
     if (result.status >= 200 && result.status < 300 && afterSuccess) {

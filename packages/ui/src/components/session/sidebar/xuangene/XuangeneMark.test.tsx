@@ -41,6 +41,11 @@ Object.assign(globalThis, {
 
 mock.module('@/lib/clipboard', () => ({ copyTextToClipboard: async () => ({ ok: true, method: 'clipboard' }) }));
 mock.module('@/components/ui', () => ({ toast: { success() {}, error() {} } }));
+mock.module('@/lib/guests/xuangene/openPanel', () => ({ openXuangenePanel: () => null }));
+mock.module('@/lib/guests/xuangene/workspaceStore', () => ({
+  openXuangenePlatformUrl: async () => false,
+}));
+mock.module('@/lib/url', () => ({ openExternalUrl: async () => true }));
 // The header row shares its module with the session rows, which read live
 // session state; this test only needs the mark, so keep those stores unloaded.
 mock.module('@/sync/global-session-status', () => ({ useSessionTurnActivity: () => null }));

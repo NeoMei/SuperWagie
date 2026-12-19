@@ -339,13 +339,13 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       if (view.mobileVariant) actions.setSessionSwitcherOpen(false);
       return;
     }
-    openXuangenePanel(task.directory);
+    openXuangenePanel(task.directory, { preferLocal: true });
   }, [actions, view.mobileVariant]);
 
   // The badge is the only sidebar way into the workbench once an arrival card
   // is gone. With no project open there is nowhere to put it, so say so.
   const openXuangeneWorkbench = React.useCallback((): void => {
-    if (openXuangenePanel(null)) return;
+    if (openXuangenePanel(null, { preferLocal: true })) return;
     toast.error(t('sessions.sidebar.xuangene.workbenchNeedsProject'));
   }, [t]);
 
@@ -433,14 +433,14 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
             });
           });
         } : undefined}
-        onOpenPanel={() => openXuangenePanel(row.task.directory)}
+        onOpenPanel={() => openXuangenePanel(row.task.directory, { preferLocal: true })}
         workspaceLabel={row.workspaceLabel}
       />;
     }
     if (row.kind === 'xuangene-message') {
       return <XuangeneMessageRow
         messageId={row.messageId}
-        onOpen={row.messageId === 'empty' ? undefined : () => openXuangenePanel(null)}
+        onOpen={row.messageId === 'empty' ? undefined : () => openXuangenePanel(null, { preferLocal: true })}
       />;
     }
     if (row.kind === 'activity-header') {

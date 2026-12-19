@@ -44,6 +44,31 @@ mock.module('@/components/ui', () => ({
   },
 }));
 
+const openPanelCalls: Array<string | null> = [];
+let openPanelReturn: string | null = '/repo';
+const platformUrlCalls: string[] = [];
+let platformUrlHandled = true;
+const externalLinkOpens: string[] = [];
+let externalLinkOpensOk = true;
+mock.module('@/lib/guests/xuangene/openPanel', () => ({
+  openXuangenePanel: (directory: string | null) => {
+    openPanelCalls.push(directory);
+    return openPanelReturn;
+  },
+}));
+mock.module('@/lib/guests/xuangene/workspaceStore', () => ({
+  openXuangenePlatformUrl: async (url: string) => {
+    platformUrlCalls.push(url);
+    return platformUrlHandled;
+  },
+}));
+mock.module('@/lib/url', () => ({
+  openExternalUrl: async (url: string) => {
+    externalLinkOpens.push(url);
+    return externalLinkOpensOk;
+  },
+}));
+
 // The row tail reads live session state, and the counter runs its own ticker:
 // the tests decide the activity and record what the counter was handed.
 let turnActivity: 'running' | 'workflow' | 'subagent' | 'shell' | null = null;
@@ -161,6 +186,12 @@ describe('XuangeneRows', () => {
     turnStartedAt = undefined;
     currentSessionId = null;
     clipboardOk = true;
+    openPanelCalls.length = 0;
+    openPanelReturn = '/repo';
+    platformUrlCalls.length = 0;
+    platformUrlHandled = true;
+    externalLinkOpens.length = 0;
+    externalLinkOpensOk = true;
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
@@ -409,6 +440,42 @@ describe('XuangeneRows', () => {
     const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
 
     expect(menu.textContent).not.toContain('View this run in Xuangene');
+  });
+
+  test('the run link opens the workbench panel first and falls back to the browser only when needed', async () => {
+    const runUrl = 'https://kf.example/wf/1?tab=runs&run=2';
+    await render(<XuangeneTaskRow
+      task={task({ runUrl })}
+      clickable
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    const clickRun = async () => {
+      const menu = await openMenu(host.querySelector('[title="修一下登录页"]')!);
+      const item = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find((entry) => entry.textContent === 'View this run in Xuangene')!;
+      await act(async () => {
+        item.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+
+    await clickRun();
+    expect(openPanelCalls).toEqual(['/repo']);
+    expect(platformUrlCalls).toEqual([runUrl]);
+    expect(externalLinkOpens).toEqual([]);
+
+    openPanelReturn = null;
+    await clickRun();
+    expect(openPanelCalls).toEqual(['/repo', '/repo']);
+    expect(platformUrlCalls).toEqual([runUrl]);
+    expect(externalLinkOpens).toEqual([runUrl]);
+
+    openPanelReturn = '/repo';
+    platformUrlHandled = false;
+    await clickRun();
+    expect(platformUrlCalls).toEqual([runUrl, runUrl]);
+    expect(externalLinkOpens).toEqual([runUrl, runUrl]);
   });
 
   test('the menu opens the task folder when a handler is supplied', async () => {

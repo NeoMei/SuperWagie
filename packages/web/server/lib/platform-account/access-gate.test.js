@@ -15,6 +15,13 @@ describe('UniHub global access gate', () => {
     expect(isBootstrapRequest(request('GET', '/api/platform-account/session'))).toBe(true);
     expect(isBootstrapRequest(request('GET', '/API/platform-account/session'))).toBe(true);
     expect(isBootstrapRequest(request('POST', '/api/platform-account/password-login'))).toBe(true);
+    expect(isBootstrapRequest(request('GET', '/api/platform-account/xuangene/web-origin'))).toBe(true);
+    expect(isBootstrapRequest(request('POST', '/api/platform-account/xuangene/web-handoff'))).toBe(true);
+    expect(isBootstrapRequest(request('POST', '/api/guests/openchamber-builtin-xuangene/request'))).toBe(true);
+    expect(isBootstrapRequest(request('POST', '/api/guests/openchamber-builtin-agentwiki/request'))).toBe(false);
+    expect(isBootstrapRequest(request('GET', '/api/guests/openchamber-builtin-xuangene/request'))).toBe(false);
+    expect(isBootstrapRequest(request('GET', '/api/platform-account/xuangene/web-handoff'))).toBe(false);
+    expect(isBootstrapRequest(request('POST', '/api/platform-account/xuangene/web-origin'))).toBe(false);
     expect(isBootstrapRequest(request('GET', '/api/system/info'))).toBe(true);
     expect(isBootstrapRequest(request('GET', '/api/config/settings'))).toBe(false);
     expect(isBootstrapRequest(request('GET', '/api/platform-account/session/extra'))).toBe(false);
@@ -137,6 +144,23 @@ describe('UniHub global access gate', () => {
     let reached = false;
     await gate.middleware(api, res, () => { reached = true; });
     expect(reached).toBe(true);
+  });
+
+  it('lets xuangene handoff routes report signed-out before a platform session exists', async () => {
+    const gate = createPlatformAccessGate({
+      resolveIdentity: async () => ({ type: 'client', token: 'fixture' }),
+      getAccountRuntime: () => ({ actor() { const error = new Error(); error.code = 'platform_session_expired'; throw error; } }),
+    });
+    for (const [method, path] of [
+      ['GET', '/api/platform-account/xuangene/web-origin'],
+      ['POST', '/api/platform-account/xuangene/web-handoff'],
+    ]) {
+      const res = response(); let reached = false;
+      await gate.middleware(request(method, path), res, () => { reached = true; });
+      expect(reached).toBe(true);
+      expect(res.statusCode).toBe(200);
+    }
+    gate.dispose();
   });
 
   it('keeps callback exceptions behind both exact routing and service authority', async () => {

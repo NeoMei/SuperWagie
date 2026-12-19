@@ -56,6 +56,7 @@ const PluginPane = React.lazy(() => import('./PluginPane').then((module) => ({ d
 const GuestSurfacePane = React.lazy(() => import('./GuestSurfacePane').then((module) => ({ default: module.GuestSurfacePane })));
 const ClawWorkspacePane = React.lazy(() => import('./ClawWorkspacePane').then((module) => ({ default: module.ClawWorkspacePane })));
 const AgentWikiWorkspacePane = React.lazy(() => import('./AgentWikiWorkspacePane').then((module) => ({ default: module.AgentWikiWorkspacePane })));
+const XuangeneWorkspacePane = React.lazy(() => import('./XuangeneWorkspacePane').then((module) => ({ default: module.XuangeneWorkspacePane })));
 
 // The workbench panel is the agentsbb web app itself, not a sandboxed guest
 // page: it must render in a real webview inside this panel slot. The launcher
@@ -63,6 +64,7 @@ const AgentWikiWorkspacePane = React.lazy(() => import('./AgentWikiWorkspacePane
 // swaps this slot to the same webview.
 const CLAW_WORKSPACE_GUEST_ID = 'openchamber-builtin-clawmessenger';
 const AGENTWIKI_WORKSPACE_GUEST_ID = 'openchamber-builtin-agentwiki';
+const XUANGENE_WORKSPACE_GUEST_ID = 'openchamber-builtin-xuangene';
 
 // How an extension page sits beside its shared surface: flex direction puts
 // the page first on top/left and last on bottom/right; the page's size is
@@ -802,7 +804,14 @@ export const ContextSurfacePanes: React.FC = () => {
             className={cn('absolute inset-0', shown ? 'block' : 'hidden')}
           >
             <React.Suspense fallback={null}>
-              {guestId === AGENTWIKI_WORKSPACE_GUEST_ID ? (
+              {guestId === XUANGENE_WORKSPACE_GUEST_ID ? (
+                <ContextPanelHeaderSlotProvider value={headerSlotFor(pluginZone.zone, shown)}>
+                  <XuangeneWorkspacePane
+                    mode={tab.mode}
+                    visible={shown && pluginZone.isOpen}
+                  />
+                </ContextPanelHeaderSlotProvider>
+              ) : guestId === AGENTWIKI_WORKSPACE_GUEST_ID ? (
                 <ContextPanelHeaderSlotProvider value={headerSlotFor(pluginZone.zone, shown)}>
                   <AgentWikiWorkspacePane directory={effectiveDirectory || null} visible={shown && pluginZone.isOpen} />
                 </ContextPanelHeaderSlotProvider>

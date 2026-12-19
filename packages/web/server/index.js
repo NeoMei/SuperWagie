@@ -3531,6 +3531,7 @@ async function main(options = {}) {
     isRequestOriginAllowed,
     resolvePlatformIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
     resolveAuthContext: (req, res, options) => uiAuthController.resolveAuthContext(req, res, options),
+    platformAccountRuntime: deviceAccount ?? platformAccountRuntime,
     sessionWarmingRuntime,
     sessionTodosRuntime,
     crypto,
