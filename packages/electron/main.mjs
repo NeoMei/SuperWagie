@@ -4732,68 +4732,6 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       return result.filePath;
     }
 
-    case 'desktop_read_file': {
-      const rawPath = typeof args.path === 'string' ? args.path : '';
-      if (!rawPath) throw new Error('Path is required');
-      // Defense in depth behind the IPC origin gate: even our own UI (or a
-      // prompt-injected agent) can't read credential stores. Resolve the
-      // path, require it under $HOME or tmpdir, and refuse known secret dirs
-      // / dotfiles commonly holding keys.
-      const resolvedInput = path.resolve(rawPath);
-      const filePath = await fsp.realpath(resolvedInput);
-      const rawHome = os.homedir() || '';
-      const rawTmp = os.tmpdir() || '';
-      const home = rawHome ? await fsp.realpath(rawHome).catch(() => path.resolve(rawHome)) : '';
-      const tmp = rawTmp ? await fsp.realpath(rawTmp).catch(() => path.resolve(rawTmp)) : '';
-      const foldCase = process.platform === 'darwin' || process.platform === 'win32';
-      const cmpPath = foldCase ? filePath.toLowerCase() : filePath;
-      const cmpHome = foldCase ? home.toLowerCase() : home;
-      const cmpTmp = foldCase ? tmp.toLowerCase() : tmp;
-      const underHome = cmpHome && (cmpPath === cmpHome || cmpPath.startsWith(cmpHome + path.sep));
-      const underTmp = cmpTmp && (cmpPath === cmpTmp || cmpPath.startsWith(cmpTmp + path.sep));
-      if (!underHome && !underTmp) {
-        throw new Error('File is outside the allowed workspace');
-      }
-      const DENIED_SEGMENTS = ['.ssh', '.aws', '.gnupg', '.gpg', '.config/gh', '.config/openchamber/credentials'];
-      const relFromHome = underHome ? cmpPath.slice(cmpHome.length + 1) : '';
-      const relNormalized = relFromHome.split(path.sep).join('/');
-      if (DENIED_SEGMENTS.some((segment) => relNormalized === segment || relNormalized.startsWith(`${segment}/`))) {
-        throw new Error('Access to this path is not allowed');
-      }
-      const basename = path.basename(filePath).toLowerCase();
-      if (basename === '.env' || basename.startsWith('.env.') || basename.endsWith('.pem') || basename.endsWith('.key')) {
-        throw new Error('Access to this path is not allowed');
-      }
-      const stats = await fsp.stat(filePath);
-      if (stats.size > 50 * 1024 * 1024) {
-        throw new Error('File is too large. Maximum size is 50MB.');
-      }
-      const bytes = await fsp.readFile(filePath);
-      const ext = path.extname(filePath).toLowerCase();
-      const mime = ({
-        '.png': 'image/png',
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.gif': 'image/gif',
-        '.webp': 'image/webp',
-        '.svg': 'image/svg+xml',
-        '.bmp': 'image/bmp',
-        '.ico': 'image/x-icon',
-        '.pdf': 'application/pdf',
-        '.txt': 'text/plain',
-        '.md': 'text/markdown',
-        '.json': 'application/json',
-        '.js': 'text/javascript',
-        '.ts': 'text/typescript',
-        '.tsx': 'text/typescript-jsx',
-        '.jsx': 'text/javascript-jsx',
-        '.html': 'text/html',
-        '.css': 'text/css',
-        '.py': 'text/x-python',
-      })[ext] || 'application/octet-stream';
-      return { mime, base64: bytes.toString('base64'), size: bytes.length };
-    }
-
     case 'desktop_notify': {
       // Stamp the forwarding window's own host identity: the renderer of a
       // direct host window cannot name its host (it sees only the API URL).
