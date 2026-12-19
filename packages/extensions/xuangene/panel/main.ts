@@ -303,6 +303,8 @@ let pollingJobId: string | null = null;
 // The install wizard owns the screen while it is up: no status poll, no input
 // rebuilds, and its own 1.5s job poll repaints only the dialog.
 let wizardOpen = false;
+// The current setup signs in with the host handoff instead of a browser.
+let setupByHandoff = false;
 let wizardNode: HTMLElement | null = null;
 // The job the user closed the wizard on: /status.busy must not reopen it.
 let wizardClosedId: string | null = null;
@@ -837,6 +839,7 @@ const guardedDaemonAction = async (action: 'start' | 'restart', okText: string, 
 type JobStart = { path: '/install' | '/reinstall' | '/update' | '/setup'; kind: 'install' | 'update' | 'setup'; body?: JsonRow };
 
 const startJob = async ({ path, kind, body }: JobStart): Promise<void> => {
+  if (kind !== 'setup') setupByHandoff = false;
   acting = true;
   render();
   try {
@@ -892,6 +895,7 @@ const startSetupWithIdentity = async (): Promise<void> => {
       const code = jsonText(identityState.code);
       if (code === 'cli-too-old') {
         syncing = false;
+        setupByHandoff = false;
         render();
         await startJob({ path: '/setup', kind: 'setup' });
         return;
@@ -908,6 +912,7 @@ const startSetupWithIdentity = async (): Promise<void> => {
     const identity = await fetchCliIdentity();
     if (identity.status === 'signed-out' || identity.status === 'unsupported') {
       syncing = false;
+      setupByHandoff = false;
       toast(t('identity.setupFallback'), 'info');
       render();
       await startJob({ path: '/setup', kind: 'setup' });
@@ -923,6 +928,7 @@ const startSetupWithIdentity = async (): Promise<void> => {
       return;
     }
     syncing = false;
+    setupByHandoff = true;
     render();
     await startJob({
       path: '/setup',
@@ -2523,7 +2529,12 @@ const installFailureCopy = (view: JobView): string => {
 
 const wizardLogin = (view: StatusView | null): HTMLElement => {
   const wrap = el('div', 'wiz-login');
-  wrap.append(el('div', 'hint', job?.phase === 'workspace' ? t('installwiz.workspace.hint') : t('installwiz.login.hint')));
+  const hint = job?.phase === 'workspace'
+    ? t('installwiz.workspace.hint')
+    : job?.kind === 'setup' && setupByHandoff
+      ? t('installwiz.login.handoffHint')
+      : t('installwiz.login.hint');
+  wrap.append(el('div', 'hint', hint));
   if (view?.desktopSession === false) wrap.append(el('div', 'hint', t('installwiz.remote')));
   const url = job?.loginUrl;
   if (url) {
@@ -2615,6 +2626,7 @@ const cancelJob = async (): Promise<void> => {
 
 const closeWizard = (): void => {
   wizardOpen = false;
+  setupByHandoff = false;
   cancelArmed = false;
   if (job?.state === 'running') wizardClosedId = job.id;
   else job = null;

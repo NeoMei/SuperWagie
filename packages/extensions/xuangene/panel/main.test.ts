@@ -2171,11 +2171,13 @@ describe('安装向导', () => {
         await nextPoll();
         expect(panel.posts).toContain('/setup');
         expect(panel.toasts).toContain('犇马尚未登录，将使用浏览器完成璇玑登录');
+        expect(wizardOf(document).textContent).toContain('登录璇玑账号');
 
         setupJob = { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'login', loginUrl: 'https://app/login?cli_callback=x' };
         await nextPoll();
         expect(wizardOf(document).textContent).toContain('已在浏览器中打开，请完成登录');
         expect(wizardOf(document).textContent).toContain('重新打开登录页');
+        expect(wizardOf(document).textContent).not.toContain('正在用当前犇马账号登录璇玑…');
 
         setupJob = { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'daemon' };
         await nextPoll();
@@ -2482,6 +2484,8 @@ describe('璇玑 CLI 身份同步', () => {
     const panel = await mountPanel({
       state: 'ready', projects: [], status: stoppedStatus,
       cliIdentity: { status: 'signed-out' },
+      setupJobId: 'job_setup',
+      jobFor: (id) => (id === 'job_setup' ? { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'login', loginUrl: null } : null),
     });
     const document = panel.document;
     await openRelogin(document, panel);
@@ -2490,7 +2494,11 @@ describe('璇玑 CLI 身份同步', () => {
     expect(panel.posts).toContain('/setup');
     expect(panel.serviceCalls.find((entry) => entry.path === '/setup')?.body).toBe(null);
     expect(panel.toasts).toContain('犇马尚未登录，将使用浏览器完成璇玑登录');
-    expect(document.querySelector('[data-role="install-wizard"]')).not.toBeNull();
+    const wizard = wizardOf(document);
+    expect(wizard).not.toBeNull();
+    expect(wizard.textContent).toContain('登录璇玑账号');
+    expect(wizard.textContent).toContain('已在浏览器中打开，请完成登录');
+    expect(wizard.textContent).not.toContain('正在用当前犇马账号登录璇玑…');
   });
 
   test('setup：signed-in 取码后 POST /setup {handoffCode}，不提示回退浏览器', async () => {
@@ -2504,6 +2512,34 @@ describe('璇玑 CLI 身份同步', () => {
     expect(panel.toasts).not.toContain('犇马尚未登录，将使用浏览器完成璇玑登录');
     expect(JSON.stringify(panel.toasts)).not.toContain(CODE);
   });
+
+  test('setup：handoff 期间向导显示手递文案且不出现浏览器字样，完成屏步骤通用', async () => {
+    let setupJob: JsonRow = { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'login', loginUrl: null };
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: signedInIdentity,
+      cliHandoff: { status: 'handoff', centralUserId: 'central-a', origin: 'http://192.168.3.14:8080', handoffCode: CODE },
+      setupJobId: 'job_setup',
+      jobFor: (id) => (id === 'job_setup' ? setupJob : null),
+    });
+    const document = panel.document;
+    await openRelogin(document, panel);
+    await settle();
+    const running = wizardOf(document).textContent ?? '';
+    expect(running).toContain('登录璇玑账号');
+    expect(running).toContain('正在用当前犇马账号登录璇玑…');
+    expect(running).not.toContain('浏览器');
+    expect(running).not.toContain('重新打开登录页');
+    expect(panel.serviceCalls.find((entry) => entry.path === '/setup')?.body).toEqual({ handoffCode: CODE });
+
+    setupJob = { ok: true, id: 'job_setup', kind: 'setup', state: 'done', phase: 'done', account: '崔强 (cq@example.com)' };
+    await nextPoll();
+    const done = wizardOf(document).textContent ?? '';
+    expect(done).toContain('登录璇玑账号');
+    expect(done).not.toContain('浏览器登录');
+    expect((done.match(/✓/g) ?? []).length).toBe(3);
+    expect(done).toContain('崔强 (cq@example.com)');
+  }, 20_000);
 
   test('setup：signed-in 取码失败失败可重试，绝不回退浏览器', async () => {
     const panel = await mountPanel({
@@ -2527,11 +2563,17 @@ describe('璇玑 CLI 身份同步', () => {
       state: 'ready', projects: [], status: stoppedStatus,
       identityProbe: { ok: false, code: 'cli-too-old' },
       cliIdentity: signedInIdentity,
+      setupJobId: 'job_setup',
+      jobFor: (id) => (id === 'job_setup' ? { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'login', loginUrl: null } : null),
     });
     await openRelogin(panel.document, panel);
     expect(panel.posts).toContain('/setup');
     expect(panel.serviceCalls.find((entry) => entry.path === '/setup')?.body).toBe(null);
     expect(panel.hostRequests).toEqual([]);
+    const wizard = wizardOf(panel.document).textContent ?? '';
+    expect(wizard).toContain('登录璇玑账号');
+    expect(wizard).toContain('已在浏览器中打开，请完成登录');
+    expect(wizard).not.toContain('正在用当前犇马账号登录璇玑…');
   });
 
   test('安装脚本完成后取码失败：向导显示失败并可重试，不回退浏览器', async () => {

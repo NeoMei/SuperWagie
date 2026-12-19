@@ -23,9 +23,13 @@ const messages = {
 
   'installwiz.title': { 'zh-CN': '安装璇玑 CLI', en: 'Install the Xuangene CLI' },
   'installwiz.step.script': { 'zh-CN': '安装 CLI', en: 'Install the CLI' },
-  'installwiz.step.login': { 'zh-CN': '浏览器登录', en: 'Sign in with the browser' },
+  'installwiz.step.login': { 'zh-CN': '登录璇玑账号', en: 'Sign in to Xuangene' },
   'installwiz.step.daemon': { 'zh-CN': '启动守护进程', en: 'Start the daemon' },
   'installwiz.login.hint': { 'zh-CN': '已在浏览器中打开，请完成登录', en: 'The browser is open; finish signing in there' },
+  'installwiz.login.handoffHint': {
+    'zh-CN': '正在用当前犇马账号登录璇玑…',
+    en: 'Signing in to Xuangene as your Ben Ma account…',
+  },
   'installwiz.workspace.hint': {
     'zh-CN': '账号下还没有工作区，已在浏览器打开创建页，完成后自动继续',
     en: 'This account has no workspace yet; the creation page is open in your browser and this continues by itself',
