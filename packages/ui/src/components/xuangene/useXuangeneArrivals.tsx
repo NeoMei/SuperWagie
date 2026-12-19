@@ -72,7 +72,7 @@ export const useXuangeneArrivals = (): void => {
           onPickUp={() => {
             // The panel picks the directory; the queued handoff must name that
             // same directory, and the workspace the task came from.
-            const target = openXuangenePanel(task.directory);
+            const target = openXuangenePanel(task.directory, { preferLocal: true });
             setOpenTaskIntent({
               taskId: task.taskId,
               directory: task.directory ?? target,

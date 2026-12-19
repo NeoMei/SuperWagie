@@ -4,6 +4,11 @@ import { z } from 'zod';
 import { PlatformAccountError } from './runtime.js';
 import { createDeviceSessionStore } from './device-session-store.js';
 import { createDeviceProfileRuntime } from './profile.js';
+import {
+  resolveTrustedXuangeneWebOrigin,
+  resolveXuangeneWebOrigin,
+  sanitizeXuangeneReturnTo,
+} from './xuangene-web-origin.js';
 
 const user = z.object({ id: z.string().min(1), name: z.string(), email: z.string(), phone: z.string().optional() });
 const upstreamSession = z.object({
@@ -133,6 +138,10 @@ const registrationInput = z.object({
   idempotencyKey: z.string().min(1).max(128).refine(value => value.trim() === value),
 }).strict();
 const agentwikiHandoffInput = z.object({
+  origin: z.string().trim().max(256).optional(),
+  returnTo: z.string().trim().max(512).optional(),
+}).strict();
+const xuangeneHandoffInput = z.object({
   origin: z.string().trim().max(256).optional(),
   returnTo: z.string().trim().max(512).optional(),
 }).strict();
@@ -619,11 +628,8 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return signedOut;
   }
 
-  async function agentwikiWebHandoff(identity, input = {}) {
+  async function seamlessWebHandoff(identity, targetOrigin, safeReturnTo) {
     const key = keyFor(identity);
-    const body = parseInput(agentwikiHandoffInput, input ?? {});
-    const targetOrigin = resolveTrustedAgentWikiOrigin(body.origin, env.OPENCHAMBER_AGENTWIKI_WEB_ORIGIN);
-    const safeReturnTo = sanitizeAgentWikiReturnTo(body.returnTo);
     const directUrl = `${targetOrigin}${safeReturnTo}`;
 
     const session = sessionFor(key);
@@ -666,7 +672,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
         }
       }
     } catch {
-      // Older or temporarily unreachable AgentWiki endpoints fall back cleanly to direct navigation.
+      // Older or temporarily unreachable web endpoints fall back cleanly to direct navigation.
     }
 
     return {
@@ -676,7 +682,32 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     };
   }
 
-  return { appId, authMethods, begin, poll, passwordLogin, sendVerificationCode, resendVerificationCode, verifyVerificationCode, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout, agentwikiWebHandoff,
+  async function agentwikiWebHandoff(identity, input = {}) {
+    const body = parseInput(agentwikiHandoffInput, input ?? {});
+    const targetOrigin = resolveTrustedAgentWikiOrigin(body.origin, env.OPENCHAMBER_AGENTWIKI_WEB_ORIGIN);
+    const safeReturnTo = sanitizeAgentWikiReturnTo(body.returnTo);
+    return seamlessWebHandoff(identity, targetOrigin, safeReturnTo);
+  }
+
+  async function xuangeneWebOrigin() {
+    return resolveXuangeneWebOrigin({ env, fetchImpl });
+  }
+
+  async function xuangeneWebHandoff(identity, input = {}) {
+    const body = parseInput(xuangeneHandoffInput, input ?? {});
+    let targetOrigin;
+    if (body.origin !== undefined) {
+      targetOrigin = resolveTrustedXuangeneWebOrigin(body.origin, env);
+      if (!targetOrigin) throw denied('invalid_xuangene_origin', 400);
+    } else {
+      targetOrigin = await resolveXuangeneWebOrigin({ env, fetchImpl });
+    }
+    const safeReturnTo = sanitizeXuangeneReturnTo(body.returnTo, targetOrigin);
+    const handoff = await seamlessWebHandoff(identity, targetOrigin, safeReturnTo);
+    return { ...handoff, origin: targetOrigin };
+  }
+
+  return { appId, authMethods, begin, poll, passwordLogin, sendVerificationCode, resendVerificationCode, verifyVerificationCode, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout, agentwikiWebHandoff, xuangeneWebOrigin, xuangeneWebHandoff,
     monitor,
     instancePrincipal: (identity) => ({ issuer: origin.origin, userId: actor(identity).actingUserId }),
   };

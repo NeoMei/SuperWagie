@@ -64,6 +64,7 @@ import { openGuestCommit, readCurrentBranch } from '@/lib/guests/open-commit';
 import { resolveOpenFileTarget } from '@/lib/guests/openFileTarget';
 import { openGuestSurface } from '@/lib/guests/open-surface';
 import { openGuestUrl } from '@/lib/guests/open-url';
+import { openXuangenePlatformUrl } from '@/lib/guests/xuangene/workspaceStore';
 import { openGuestWalkthrough, readWalkthroughRepository, supportsGuestWalkthrough } from '@/lib/guests/open-walkthrough';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { runtimeFetch } from '@/lib/runtime-fetch';
@@ -837,6 +838,9 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         openUrl: async (url) => {
           if (guestIdRef.current === CLAW_GUEST_ID && isClawWorkspaceUrl(url)) {
             useUIStore.getState().openClawWorkspace(url);
+            return true;
+          }
+          if (guestIdRef.current === XUANGENE_GUEST_ID && await openXuangenePlatformUrl(url)) {
             return true;
           }
           // Local addresses (a dev server, a container port) open in the browser panel, like chat links.

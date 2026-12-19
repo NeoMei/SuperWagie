@@ -1,3 +1,5 @@
+import { useXuangeneWorkspaceStore } from '@/lib/guests/xuangene/workspaceStore';
+
 /**
  * One queued "open this task's handoff" request. The sidebar parks it; the
  * panel that is already listening claims it with `takeOpenTaskIntent`, so an
@@ -10,6 +12,9 @@ const listeners = new Set<() => void>();
 
 /** Park an intent and wake any listening panel. Listeners claim it via take. */
 export const setOpenTaskIntent = (intent: XgOpenTaskIntent): void => {
+  // A task handoff is only consumed by the local workbench frame; showing the
+  // embedded platform view at the same time would hide that frame.
+  useXuangeneWorkspaceStore.getState().preferLocal();
   pending = intent;
   for (const listener of listeners) listener();
 };
