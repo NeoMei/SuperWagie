@@ -66,3 +66,7 @@ The server reads `.claude` directories only for skills, so either `OPENCODE_DISA
 `bun-patches` pins exact upstream package versions and breaks `bun install` on every OpenCode bump. A `Bun.build` plugin in `prepare-opencode-server.mjs` matches upstream source markers structurally and fails the build loudly if any expected target disappears on a new OpenCode release.
 
 TypeScript plugin entries can import sibling files and directory indexes using Bun's resolution order. The bundled loader and the folder trust assessment share the ordered file candidates. The fallback applies to unresolved relative ESM imports from installed TypeScript or an OpenCode-marked local plugin. Node keeps its normal behavior for CommonJS and other modules.
+
+### Why prepared SQLite statements bypass Effect Cache
+
+Effect SQL's `Cache.makeWith` keeps completed lookup entries that retain request fibers and spans, holding full session transcripts in memory during long conversations. `prepare-opencode-server.mjs` replaces it in `@effect/sql-sqlite-node`'s `SqliteClient` with `sqlite-statements.mjs`, which caches only the prepared statement per connection with the same capacity, TTL and LRU eviction.

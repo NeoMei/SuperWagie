@@ -41,6 +41,34 @@ const optionalVersion = (parentDir, name) => {
   return version;
 };
 
+const sqliteStatementsPlugin = (rewritten) => ({
+  name: 'opencode-sqlite-statements',
+  setup(build) {
+    build.onResolve({ filter: /^openchamber:sqlite-statements$/ }, () => ({
+      path: path.join(electronRoot, 'opencode-server', 'sqlite-statements.mjs'),
+    }));
+    build.onLoad({ filter: /[/\\]@effect[/\\]sql-sqlite-node[/\\]dist[/\\]SqliteClient\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      const cache = `const prepareCache = yield* Cache.makeWith(prepare, {
+      capacity: options.prepareCacheSize ?? 200,
+      timeToLive: exit => Exit.isSuccess(exit) ? prepareCacheTTL : Duration.zero
+    });`;
+      const lookup = 'Cache.get(prepareCache, sql)';
+      const prepare = `const prepare = sql => Effect.try({
+      try: () => db.prepare(sql),`;
+      if (!code.includes(cache) || code.split(lookup).length !== 3 || !code.includes(prepare)) {
+        throw new Error('SQLite preparation changed. Check whether cached queries still retain Effect fibers.');
+      }
+      const next = code
+        .replace(prepare, 'const prepare = (sql, source = db) => Effect.try({ try: () => source.prepare(sql),')
+        .replace(cache, 'const cached = { prepare: cacheStatements(db, options.prepareCacheSize ?? 200, Duration.toMillis(prepareCacheTTL)) };')
+        .replaceAll(lookup, 'prepare(sql, cached)');
+      rewritten.add(args.path);
+      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\n${next}` };
+    });
+  },
+});
+
 // external: https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli/src/node/target.ts
 const nativeTargets = (platform, arch) => {
   const linux = platform === 'linux';
@@ -351,6 +379,7 @@ const main = async () => {
   const mcpIdentity = createOpenCodeMcpIdentityPlugin({ clientVersion: appVersion });
   const generateLocations = new Set();
   const preserveRevertFiles = new Set();
+  const sqliteClients = new Set();
   const rewrittenPluginOptions = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
@@ -371,6 +400,7 @@ const main = async () => {
       generateLocationPlugin(generateLocations),
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(electronRoot, 'opencode-server', 'plugin-secrets.mjs')),
       nativeLoaderPlugin,
+      sqliteStatementsPlugin(sqliteClients),
       preserveRevertFilesPlugin(preserveRevertFiles),
       mcpIdentity.plugin,
     ],
@@ -382,6 +412,7 @@ const main = async () => {
   mcpIdentity.assertAllApplied();
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
+  if (!sqliteClients.size) throw new Error('Failed to isolate SQLite statements from request contexts');
   if (rewrittenPluginOptions.size === 0) {
     throw new Error('Failed to rewrite OpenCode plugin option resolution');
   }
