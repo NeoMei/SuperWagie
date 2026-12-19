@@ -122,7 +122,7 @@ type DaemonStatus = 'unknown' | 'ready' | 'starting' | 'stopped';
 
 const toolbarIconClass = 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-base)] disabled:pointer-events-none disabled:opacity-40';
 const tabClass = 'inline-flex h-[22px] shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11.5px] font-semibold leading-none text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-base)] focus-visible:ring-offset-1 data-[selected=true]:bg-background data-[selected=true]:text-foreground data-[selected=true]:shadow-xs';
-const hiddenLayerClass = 'invisible pointer-events-none';
+const hiddenLayerClass = 'z-0 opacity-0 pointer-events-none';
 
 export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
   mode,
@@ -836,7 +836,7 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
           data-xuangene-layer="local"
           className={cn(
             'absolute inset-0 min-h-0 min-w-0 bg-background',
-            !localActive && hiddenLayerClass,
+            localActive ? 'z-10' : hiddenLayerClass,
           )}
         >
           <PluginPane mode={mode} />
@@ -853,7 +853,7 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
             data-xuangene-layer="platform"
             className={cn(
               'absolute inset-0 min-h-0 min-w-0 bg-background',
-              !platformActive && hiddenLayerClass,
+              platformActive ? 'z-10' : hiddenLayerClass,
             )}
           >
             {showNotice ? (

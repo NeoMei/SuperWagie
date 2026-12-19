@@ -217,6 +217,8 @@ test('defaults to the local workbench, renders one header toolbar, and keeps bot
     const localLayer = container.querySelector('[data-xuangene-layer="local"]');
     expect(localLayer?.getAttribute('aria-hidden')).toBe('false');
     expect(localLayer?.hasAttribute('inert')).toBe(false);
+    expect(localLayer?.className).toContain('z-10');
+    expect(localLayer?.className).not.toContain('opacity-0');
     expect(container.querySelector('[data-xuangene-layer="platform"]')).toBeNull();
     expect(headerSlot.querySelectorAll('[data-xuangene-toolbar]')).toHaveLength(1);
     expect(container.querySelector('[data-xuangene-toolbar]')).toBeNull();
@@ -248,8 +250,12 @@ test('defaults to the local workbench, renders one header toolbar, and keeps bot
 
     expect(localLayer?.getAttribute('aria-hidden')).toBe('true');
     expect(localLayer?.hasAttribute('inert')).toBe(true);
-    expect(localLayer?.className).toContain('invisible');
+    expect(localLayer?.className).toContain('z-0');
+    expect(localLayer?.className).toContain('opacity-0');
     expect(localLayer?.className).toContain('pointer-events-none');
+    expect(localLayer?.className).not.toContain('invisible');
+    expect(platformLayer?.className).toContain('z-10');
+    expect(platformLayer?.className).not.toContain('opacity-0');
     expect(container.querySelector('[data-fake-plugin-pane]')).toBe(fakePane);
 
     await act(async () => {
@@ -271,6 +277,10 @@ test('defaults to the local workbench, renders one header toolbar, and keeps bot
     expect(useXuangeneWorkspaceStore.getState().segment).toBe('local');
     expect(container.querySelector('[data-xuangene-layer="platform"]')?.getAttribute('aria-hidden')).toBe('true');
     expect(container.querySelector('[data-xuangene-layer="platform"]')?.hasAttribute('inert')).toBe(true);
+    expect(container.querySelector('[data-xuangene-layer="platform"]')?.className).toContain('opacity-0');
+    expect(container.querySelector('[data-xuangene-layer="platform"]')?.className).toContain('z-0');
+    expect(container.querySelector('[data-xuangene-layer="platform"]')?.className).not.toContain('invisible');
+    expect(container.querySelector('[data-xuangene-layer="local"]')?.className).toContain('z-10');
     expect(container.querySelector('iframe')).toBe(iframe);
     expect(container.querySelector('[data-fake-plugin-pane]')).toBe(fakePane);
 
@@ -281,6 +291,8 @@ test('defaults to the local workbench, renders one header toolbar, and keeps bot
     expect(handoffCalls).toHaveLength(1);
     expect(container.querySelector('iframe')).toBe(iframe);
     expect(container.querySelector('[data-xuangene-layer="platform"]')?.getAttribute('aria-hidden')).toBe('false');
+    expect(container.querySelector('[data-xuangene-layer="platform"]')?.className).toContain('z-10');
+    expect(container.querySelector('[data-xuangene-layer="local"]')?.className).toContain('opacity-0');
   });
 });
 
