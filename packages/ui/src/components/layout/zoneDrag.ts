@@ -59,10 +59,14 @@ export const beginZoneDrag = (drag: Omit<ActiveZoneDrag, 'targets' | 'frames'>):
     right: openZoneCard('right'),
     bottom: openZoneCard('bottom'),
   };
+  const workStatusColumn = rectOf(
+    document.querySelector('[data-context-zone="right"][data-work-status-column="true"]'),
+  );
   const rtl = getComputedStyle(rowElement).direction === 'rtl';
+  const rightSlotOccupied = Boolean(cards.right || workStatusColumn);
   const targets = computeZoneDropTargets(row, chatColumn, {
-    left: Boolean(rtl ? cards.right : cards.left),
-    right: Boolean(rtl ? cards.left : cards.right),
+    left: Boolean(rtl ? rightSlotOccupied : cards.left),
+    right: Boolean(rtl ? cards.left : rightSlotOccupied),
   }, rectOf(bottomZone));
   const frames = {
     left: cards.left ?? insetLikeCard(targets.left),
