@@ -341,4 +341,112 @@ describe('createOpenCodeWatcherRuntime', () => {
 
     expect(onDisconnect).toHaveBeenCalledTimes(2);
   });
+
+  it('does not subscribe or deliver events when stopped while waiting for readiness on a shared hub', async () => {
+    const gate = Promise.withResolvers();
+    const events = new Set();
+    const statuses = new Set();
+    let hubStartCalls = 0;
+    const onPayload = vi.fn();
+    const onConnect = vi.fn();
+
+    const watcher = createOpenCodeWatcherRuntime({
+      waitForOpenCodePort: () => gate.promise,
+      buildOpenCodeUrl: () => {
+        throw new Error('No network is needed');
+      },
+      getOpenCodeAuthHeaders: () => ({}),
+      onPayload,
+      onConnect,
+      globalEventHub: {
+        start() { hubStartCalls += 1; },
+        isConnected: () => true,
+        subscribeEvent(listener) { events.add(listener); return () => events.delete(listener); },
+        subscribeStatus(listener) { statuses.add(listener); return () => statuses.delete(listener); },
+      },
+    });
+
+    const starting = watcher.start();
+    watcher.stop();
+    await starting;
+    gate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    for (const receive of events) receive({ payload: { type: 'fixture.event' } });
+
+    expect(events.size).toBe(0);
+    expect(statuses.size).toBe(0);
+    expect(hubStartCalls).toBe(0);
+    expect(onPayload).not.toHaveBeenCalled();
+    expect(onConnect).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late readiness rejection after stop and restarts cleanly', async () => {
+    const firstGate = Promise.withResolvers();
+    const secondGate = Promise.withResolvers();
+    let waitCalls = 0;
+    const events = new Set();
+    const statuses = new Set();
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const watcher = createOpenCodeWatcherRuntime({
+        waitForOpenCodePort: () => {
+          waitCalls += 1;
+          return waitCalls === 1 ? firstGate.promise : secondGate.promise;
+        },
+        buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        onPayload: vi.fn(),
+        globalEventHub: {
+          start() {},
+          isConnected: () => false,
+          subscribeEvent(listener) { events.add(listener); return () => events.delete(listener); },
+          subscribeStatus(listener) { statuses.add(listener); return () => statuses.delete(listener); },
+        },
+      });
+      const firstStart = watcher.start();
+      watcher.stop();
+      const secondStart = watcher.start();
+      firstGate.reject(new Error('late timeout'));
+      await firstStart;
+      expect(events.size).toBe(0);
+      secondGate.resolve();
+      await secondStart;
+      expect(waitCalls).toBe(2);
+      expect(events.size).toBe(1);
+      expect(statuses.size).toBe(1);
+      watcher.stop();
+      expect(events.size).toBe(0);
+      expect(statuses.size).toBe(0);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('suppresses deferred onConnect after stop', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const statuses = new Set();
+    const onConnect = vi.fn();
+    const watcher = createOpenCodeWatcherRuntime({
+      waitForOpenCodePort: async () => {},
+      buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      onPayload: vi.fn(),
+      onConnect,
+      globalEventHub: {
+        start() {},
+        isConnected: () => false,
+        subscribeEvent: () => () => {},
+        subscribeStatus(listener) { statuses.add(listener); return () => statuses.delete(listener); },
+      },
+    });
+    await watcher.start();
+    for (const listener of statuses) listener({ type: 'connect' });
+    watcher.stop();
+    await Promise.resolve();
+    expect(onConnect).not.toHaveBeenCalled();
+  });
 });
