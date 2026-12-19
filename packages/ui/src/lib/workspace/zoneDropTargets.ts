@@ -19,7 +19,12 @@ const BOTTOM_TARGET_SHARE = 0.35;
  * card); with nothing there, it is a strip of the chat's edge that stops
  * above the bottom target. No two targets overlap.
  */
-export const computeZoneDropTargets = (row: ZoneRect, chatColumn: ZoneRect, bottomZone: ZoneRect | null = null): ZoneDropTargets => {
+export const computeZoneDropTargets = (
+  row: ZoneRect,
+  chatColumn: ZoneRect,
+  openSides: { left: boolean; right: boolean },
+  bottomZone: ZoneRect | null = null,
+): ZoneDropTargets => {
   const rowRight = row.left + row.width;
   const chatRight = chatColumn.left + chatColumn.width;
   const chatBottom = chatColumn.top + chatColumn.height;
@@ -28,8 +33,9 @@ export const computeZoneDropTargets = (row: ZoneRect, chatColumn: ZoneRect, bott
     : chatBottom - Math.min(BOTTOM_TARGET_MAX, chatColumn.height * BOTTOM_TARGET_SHARE);
   // A strip taken from the chat itself stays narrow beside a narrow chat.
   const strip = Math.min(SIDE_TARGET_MAX, row.width * SIDE_TARGET_SHARE, chatColumn.width / 4);
-  const leftOccupied = chatColumn.left - row.left >= 1;
-  const rightOccupied = rowRight - chatRight >= 1;
+  // A closed panel can still reserve a gutter beside the chat.
+  const leftOccupied = openSides.left && chatColumn.left > row.left;
+  const rightOccupied = openSides.right && rowRight > chatRight;
   const stripHeight = Math.max(0, bottomTop - row.top);
   const leftRight = leftOccupied ? chatColumn.left : row.left + strip;
   const rightLeft = rightOccupied ? chatRight : rowRight - strip;
