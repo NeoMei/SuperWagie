@@ -49,7 +49,7 @@ export const isXuangenePlatformWorkUrl = (rawUrl: string, origin: string): boole
   }
 };
 
-export const readXuangeneWorkspaceSegment = (): XuangeneWorkspaceSegment => {
+const readXuangeneWorkspaceSegment = (): XuangeneWorkspaceSegment => {
   try {
     return globalThis.localStorage?.getItem(XUANGENE_WORKSPACE_SEGMENT_STORAGE_KEY) === 'platform'
       ? 'platform'
