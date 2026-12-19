@@ -8,6 +8,8 @@ import http from 'node:http';
 // cannot reach this machine's 127.0.0.1 would break them.
 
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1'];
+const BRACKETED_IPV6_LOOPBACK = '[::1]';
+const nodeNoProxy = (noProxy) => (noProxy === '*' ? noProxy : `${noProxy},${BRACKETED_IPV6_LOOPBACK}`);
 
 const readVariable = (env, name) => String(env[name] ?? env[name.toLowerCase()] ?? '').trim();
 
@@ -19,9 +21,15 @@ export const resolveOutboundProxyEnv = (env) => {
   const httpProxy = readVariable(env, 'HTTP_PROXY');
   const httpsProxy = readVariable(env, 'HTTPS_PROXY');
   if (!httpProxy && !httpsProxy) return null;
-  const bypass = readVariable(env, 'NO_PROXY').split(',').map((entry) => entry.trim()).filter(Boolean);
-  for (const host of LOOPBACK_HOSTS) {
-    if (!bypass.includes(host)) bypass.push(host);
+  const entries = readVariable(env, 'NO_PROXY')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry && entry !== BRACKETED_IPV6_LOOPBACK);
+  const bypass = entries.includes('*') ? ['*'] : entries;
+  if (bypass[0] !== '*') {
+    for (const host of LOOPBACK_HOSTS) {
+      if (!bypass.includes(host)) bypass.push(host);
+    }
   }
   const proxyEnv = { NO_PROXY: bypass.join(',') };
   if (httpProxy) proxyEnv.HTTP_PROXY = httpProxy;
@@ -43,7 +51,7 @@ export const applyOutboundProxyFromEnv = ({ env = process.env, httpModule = http
   // Node 24 and Electron's Node apply this to fetch and http(s); Bun's fetch
   // reads the variables directly.
   try {
-    httpModule.setGlobalProxyFromEnv?.(proxyEnv);
+    httpModule.setGlobalProxyFromEnv?.({ ...proxyEnv, NO_PROXY: nodeNoProxy(proxyEnv.NO_PROXY) });
   } catch (error) {
     console.warn('Could not apply the proxy from HTTP_PROXY/HTTPS_PROXY:', error?.message || error);
     return false;

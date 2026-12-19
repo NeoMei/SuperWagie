@@ -14,6 +14,14 @@ describe('resolveOutboundProxyEnv', () => {
       NO_PROXY: 'corp.example,127.0.0.1,localhost,::1',
     });
   });
+
+  it.each([
+    ['localhost,127.0.0.1,::1', 'localhost,127.0.0.1,::1'],
+    ['corp.example,[::1],[fd00::1],.internal:8080', 'corp.example,[fd00::1],.internal:8080,localhost,127.0.0.1,::1'],
+    ['[::1],*', '*'],
+  ])('keeps the bracketed loopback that httpx rejects out of NO_PROXY=%s', (noProxy, expected) => {
+    expect(resolveOutboundProxyEnv({ HTTP_PROXY: 'http://127.0.0.1:2051', NO_PROXY: noProxy }).NO_PROXY).toBe(expected);
+  });
 });
 
 describe('applyOutboundProxyFromEnv', () => {
@@ -29,7 +37,7 @@ describe('applyOutboundProxyFromEnv', () => {
     expect(applyOutboundProxyFromEnv({ env, httpModule: { setGlobalProxyFromEnv } })).toBe(true);
     expect(env.NO_PROXY).toBe('localhost,127.0.0.1,::1');
     expect(env.no_proxy).toBe('localhost,127.0.0.1,::1');
-    expect(setGlobalProxyFromEnv).toHaveBeenCalledWith({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: 'localhost,127.0.0.1,::1' });
+    expect(setGlobalProxyFromEnv).toHaveBeenCalledWith({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: 'localhost,127.0.0.1,::1,[::1]' });
   });
 
   it('sends fetch through the proxy and keeps loopback direct in a real Node process', () => {
