@@ -22,7 +22,7 @@ This module provides OpenCode server integration utilities for the web server ru
 ## Standard engine API contract
 
 The standard runtime pins the official client, schema and packaged CLI to
-2.6.3. External and standalone engines must be 2.2.4 or newer within 2.x;
+2.6.4. External and standalone engines must be 2.2.4 or newer within 2.x;
 `compatibility.js` owns this minimum and the VS Code CLI preflight uses the
 same predicate. The frozen Intel local source retains its separate 2.1.4
 engine and compatibility guard until it is ported independently.
@@ -76,7 +76,7 @@ than the packaged CLI and then the bundled CLI remain bounded compatibility
 fallbacks. A missing server and CLI fails managed startup with
 `OPENCODE_BINARY_MISSING`; it never falls through to a system installation.
 
-The bundled server is staged from the pinned `@opencode/server@2.6.3` package
+The bundled server is staged from the pinned `@opencode/server@2.6.4` package
 and its platform-native assets. Its launch entry owns the server-only contract
 and carries SuperWagie's MCP client identity rewrites, so Desktop keeps using
 the bundled server and skips automatic downloads of unbranded official
