@@ -438,6 +438,22 @@ describe('Next on a waiting form\'s Tabs', () => {
         await frame();
         expect(targets.at(-1)).toBe(1238);
     });
+
+    test('a question form in the chat taller than the screen shows its end, where Submit and Cancel are, above the composer', async () => {
+        await render('visible'); await frame();
+        node.scrollTop = 300;
+        const { block, targets } = waitingPage(1100);
+        const footer = document.createElement('div');
+        footer.dataset.listRow = 'footer';
+        const tailReserve = document.createElement('div');
+        tailReserve.dataset.tailReserve = '';
+        Object.defineProperty(tailReserve, 'getBoundingClientRect', { value: () => ({ height: 100 }) });
+        node.append(footer);
+        footer.append(block, tailReserve);
+        act(() => dispatchPageWaiting(block));
+        await frame();
+        expect(targets).toEqual([1400]);
+    });
 });
 
 // The list reports a new total before it moves the viewport for rows above

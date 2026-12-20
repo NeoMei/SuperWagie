@@ -423,6 +423,7 @@ const ChatViewport = React.memo(({
                 queued message) left the last line under the row. */}
             <div
                 ref={registerComposerInsetReader}
+                data-tail-reserve=""
                 className="flex-shrink-0"
                 style={{
                     height: floatingComposer
