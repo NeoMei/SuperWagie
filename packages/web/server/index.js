@@ -850,7 +850,6 @@ let uiAuthController = null;
 // switch is off, and then nothing of the feature runs (decision 19 in the module's DOCUMENTATION.md).
 let spacesHost = null;
 let activeTunnelController = null;
-let globalWatcherStartPromise = null;
 const tunnelProviderRegistry = createTunnelProviderRegistry([
   createCloudflareTunnelProvider(),
   createNgrokTunnelProvider(),
@@ -2513,16 +2512,7 @@ const openChamberControlService = createOpenChamberControlService({
 });
 
 const ensureGlobalWatcherStarted = async () => {
-  if (globalWatcherStartPromise) {
-    return globalWatcherStartPromise;
-  }
-
-  globalWatcherStartPromise = openCodeWatcherRuntime.start().catch((error) => {
-    globalWatcherStartPromise = null;
-    throw error;
-  });
-
-  return globalWatcherStartPromise;
+  if (!isShuttingDown) await openCodeWatcherRuntime.start();
 };
 const bootstrapOpenCodeAtStartup = async (...args) => {
   if (!ENV_SKIP_OPENCODE_START && process.env.OPENCHAMBER_DISABLE_COMPUTER_USE_AUTOSTART !== '1') {
