@@ -1,7 +1,14 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.1 · 20 December 2026</p>
+    <p class="lead">Current stable release 2.8.2 · 20 December 2026</p>
+    <h2>2.8.2 · Workbench prompt forwarding, sidebar work visibility, and model config error reporting</h2>
+    <ul>
+      <li>Forwarded workbench composer text into <code>需求.md</code> and the opening message when starting Write Doc, Make PPT, Make Video, or Make Web (clamped while preserving prompt instructions), clearing the draft before navigation and restoring it if opening fails untouched. Only the bundled built-in workbench may forward this text.</li>
+      <li>Changed the default <code>keepWorkInPlace</code> setting to <code>true</code> with a v10→v11 persisted state migration so active work sessions stay visible inside their project folders after upgrading.</li>
+      <li>Preserved upstream HTTP 5xx and catalog unavailability error codes during account-key configuration, displaying temporary-unavailability guidance while keeping local configuration untouched and retaining the zero-credit Sync model configuration retry button.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.2">View the full 2.8.2 release information</a></p>
     <h2>2.8.1 · Bundled engine 2.6.4 and stability and security fixes</h2>
     <ul>
       <li>Upgraded the bundled agent engine to 2.6.4 while keeping conversation-only rewind from modifying files and preserving SuperWagie brand identity across MCP rewrites, and isolated prepared SQLite statement caching to prevent long-session memory growth.</li>
