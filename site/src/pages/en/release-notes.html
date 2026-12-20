@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.0 · 19 December 2026</p>
+    <p class="lead">Current stable release 2.8.1 · 20 December 2026</p>
+    <h2>2.8.1 · Bundled engine 2.6.4 and stability and security fixes</h2>
+    <ul>
+      <li>Upgraded the bundled agent engine to 2.6.4 while keeping conversation-only rewind from modifying files and preserving SuperWagie brand identity across MCP rewrites, and isolated prepared SQLite statement caching to prevent long-session memory growth.</li>
+      <li>Removed the unused desktop <code>desktop_read_file</code> IPC command and added Windows <code>ES_SYSTEM_REQUIRED</code> stay-awake requests during active runs.</li>
+      <li>Hardened Git form-urlencoded secret redaction, realtime proxy close-code normalization, a 16 MiB raw UTF-8 upstream SSE event cap with backoff preservation, bracketed IPv6 loopback removal from inherited <code>NO_PROXY</code>, watcher startup cancellation on shutdown, and single turn-end error notifications.</li>
+      <li>Fixed Lead shared worktree guidance and sleep-compaction inbox checks, Windows workflow directory filtering, full-height right drop targets over the inline work-status column, tall question form action reveal, and auto-opened Chats section hiding and reconciliation.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.1">View the full 2.8.1 release information</a></p>
     <h2>2.8.0 · Bundled engine upgrade, Leads Overview, and cross-platform polish</h2>
     <ul>
       <li>Upgraded the bundled agent engine with safer managed-process cleanup, readiness-gated background task/goal recovery, hardened Git path/stash transactions and ignored-folder revert protection, and cross-origin and extension isolation security fixes.</li>
