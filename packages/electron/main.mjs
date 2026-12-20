@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import updaterPkg from 'electron-updater';
 import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
-import { createKeepAwake, watchLocalWork } from './keep-awake.mjs';
+import { createKeepAwake, createWindowsStayAwake, watchLocalWork } from './keep-awake.mjs';
 import { ElectronSshManager } from './ssh-manager.mjs';
 import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openchamber/web/server/lib/diagnostics/local-files.js';
 import { replaceFileWithRetry } from './windows-file-replace.mjs';
@@ -347,7 +347,7 @@ const state = {
 };
 
 const keepAwake = createKeepAwake({
-  blocker: powerSaveBlocker,
+  blocker: process.platform === 'win32' ? createWindowsStayAwake({ log }) : powerSaveBlocker,
   power: powerMonitor,
   watch: (report) => (state.serverHandle?.subscribeDesktopWork
     ? state.serverHandle.subscribeDesktopWork(report)
