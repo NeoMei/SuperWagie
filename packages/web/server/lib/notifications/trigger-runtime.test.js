@@ -681,3 +681,33 @@ describe('ready notification job authority', () => {
     expect(reads.some((url) => url.searchParams.has('parentID'))).toBe(false);
   });
 });
+
+describe('error notification on v2 turn end', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('announces only the terminal turn failure, not retried step failures', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async (input) => Response.json({ data: new URL(String(input)).pathname === '/api/experimental/job' ? [] : {} })));
+    const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnError: true, notifyOnCompletion: true } });
+    const dropped = { type: 'provider.transport', message: 'Timed out waiting for response data' };
+    await runtime.maybeSendPushForTrigger({
+      type: 'message.updated',
+      properties: { sessionID: 'ses_5', info: { id: 'msg_5a', sessionID: 'ses_5', role: 'assistant', finish: 'error', error: dropped, time: { completed: 2 } } },
+    });
+    await runtime.maybeSendPushForTrigger(stepStarted('ses_5', 'msg_5b'));
+    await runtime.maybeSendPushForTrigger(stepEnded('ses_5', 'msg_5b'));
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_5'));
+    await runtime.maybeSendPushForTrigger({
+      type: 'message.updated',
+      properties: { sessionID: 'ses_6', info: { id: 'msg_6a', sessionID: 'ses_6', role: 'assistant', finish: 'error', error: dropped, time: { completed: 2 } } },
+    });
+    await runtime.maybeSendPushForTrigger({
+      type: 'session.error',
+      properties: { sessionID: 'ses_6', error: dropped },
+    });
+    expect(emitDesktopNotification.mock.calls.map(([payload]) => [payload.kind, payload.sessionId])).toEqual([
+      ['ready', 'ses_5'],
+      ['error', 'ses_6'],
+    ]);
+  });
+});

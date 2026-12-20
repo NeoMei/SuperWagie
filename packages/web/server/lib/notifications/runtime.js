@@ -649,7 +649,7 @@ export const createNotificationTriggerRuntime = (deps) => {
         );
       }
 
-      if (info?.role === 'assistant' && info?.finish === 'error' && sessionId) {
+      if (info?.role === 'assistant' && info?.finish === 'error' && sessionId && payload.properties?.turnEnded === true) {
         const settings = await readSettingsFromDisk();
         if (settings.notifyOnError === false) return;
 
