@@ -48,16 +48,30 @@ const openZoneCard = (zone: ContextZone): ZoneRect | null => (
 
 /** Shows the drop targets. False when the layout has no workspace to drop into. */
 export const beginZoneDrag = (drag: Omit<ActiveZoneDrag, 'targets' | 'frames'>): boolean => {
-  const row = rectOf(document.querySelector('[data-workspace-row]'));
+  const rowElement = document.querySelector('[data-workspace-row]');
+  const row = rectOf(rowElement);
   const chatColumn = rectOf(document.querySelector('[data-workspace-chat]'));
-  if (!row || !chatColumn) return false;
+  if (!rowElement || !row || !chatColumn) return false;
   // The bottom zone's aside, card and gutters: the whole band it holds.
   const bottomZone = document.querySelector('[data-context-zone="bottom"][data-context-panel-open="true"]');
-  const targets = computeZoneDropTargets(row, chatColumn, rectOf(bottomZone));
+  const cards = {
+    left: openZoneCard('left'),
+    right: openZoneCard('right'),
+    bottom: openZoneCard('bottom'),
+  };
+  const workStatusColumn = rectOf(
+    document.querySelector('[data-context-zone="right"][data-work-status-column="true"]'),
+  );
+  const rtl = getComputedStyle(rowElement).direction === 'rtl';
+  const rightSlotOccupied = Boolean(cards.right || workStatusColumn);
+  const targets = computeZoneDropTargets(row, chatColumn, {
+    left: Boolean(rtl ? rightSlotOccupied : cards.left),
+    right: Boolean(rtl ? cards.left : rightSlotOccupied),
+  }, rectOf(bottomZone));
   const frames = {
-    left: openZoneCard('left') ?? insetLikeCard(targets.left),
-    right: openZoneCard('right') ?? insetLikeCard(targets.right),
-    bottom: openZoneCard('bottom') ?? insetLikeCard(targets.bottom),
+    left: cards.left ?? insetLikeCard(targets.left),
+    right: cards.right ?? insetLikeCard(targets.right),
+    bottom: cards.bottom ?? insetLikeCard(targets.bottom),
   };
   useZoneDragStore.setState({ drag: { ...drag, targets, frames }, hovered: null });
   return true;

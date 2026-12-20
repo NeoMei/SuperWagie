@@ -1229,6 +1229,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
       data-context-zone={zone}
       data-right-slot={zone === 'right' ? '' : undefined}
       data-context-panel-open={isOpen ? 'true' : 'false'}
+      data-work-status-column={workStatusColumn ? 'true' : undefined}
       tabIndex={-1}
       className={cn(
         // `overflow-clip` on both axes, never `hidden`: a `hidden` axis makes
