@@ -24,6 +24,11 @@ const DOWNLOAD_URLS = {
 let CSS_VERSION = '';
 let JS_VERSION = '';
 let DOWNLOAD_PLATFORM_VERSION = '';
+let LOGO_VERSION = '';
+
+// Browsers cache the PNG for 30 days. Keep the public OAuth logo URI stable.
+const LOGO_PATH = '/assets/brand-logo.png';
+const versionLogo = (text) => text.replaceAll(LOGO_PATH, `${LOGO_PATH}?v=${LOGO_VERSION}`);
 
 const LANGS = {
   zh: {
@@ -546,14 +551,14 @@ ${footerHtml(lang)}
 
   const out = path.join(DIST, hrefFor(lang, slug).replace(/^\//, ''), 'index.html');
   await fs.mkdir(path.dirname(out), { recursive: true });
-  await fs.writeFile(out, html);
+  await fs.writeFile(out, versionLogo(html));
 };
 
 const OAUTH_CLIENT_METADATA = Object.freeze({
   client_id: `${SITE}/oauth/superwagie/client.json`,
   client_name: 'SuperWagie',
   client_uri: SITE,
-  logo_uri: `${SITE}/assets/brand-logo.png`,
+  logo_uri: `${SITE}${LOGO_PATH}`,
   application_type: 'native',
   redirect_uris: [
     'http://127.0.0.1/callback',
@@ -580,7 +585,7 @@ const run = async () => {
   const helpCatalog = JSON.parse(helpContent.toString('utf8'));
   const helpCatalogs = projectProductHelpCatalogs(helpCatalog);
   const versionOf = async (file) => createHash('sha256').update(await fs.readFile(file)).digest('hex').slice(0, 10);
-  CSS_VERSION = await versionOf(path.join(SRC, 'site.css'));
+  LOGO_VERSION = await versionOf(path.join(SRC, LOGO_PATH));
   JS_VERSION = await versionOf(path.join(SRC, 'site.js'));
   DOWNLOAD_PLATFORM_VERSION = await versionOf(path.join(SRC, 'download-platform.mjs'));
   await fs.rm(DIST, { recursive: true, force: true });
@@ -591,7 +596,9 @@ const run = async () => {
     await fs.mkdir(helpDirectory, { recursive: true });
     await fs.writeFile(path.join(helpDirectory, 'catalog.json'), catalog.bytes);
   }
-  await fs.copyFile(path.join(SRC, 'site.css'), path.join(DIST, 'styles.css'));
+  const cssPath = path.join(DIST, 'styles.css');
+  await fs.writeFile(cssPath, versionLogo(await fs.readFile(path.join(SRC, 'site.css'), 'utf8')));
+  CSS_VERSION = await versionOf(cssPath);
   const siteJs = await fs.readFile(path.join(SRC, 'site.js'), 'utf8');
   await fs.writeFile(path.join(DIST, 'app.js'), siteJs.replace(
     "from './download-platform.mjs'",
@@ -634,7 +641,7 @@ ${navHtml('zh', ['', 'home', 'home', '', ''])}
 </div></main>
 ${footerHtml('zh')}
 </body></html>`;
-  await fs.writeFile(path.join(DIST, '404.html'), notFound);
+  await fs.writeFile(path.join(DIST, '404.html'), versionLogo(notFound));
 
   const oauthClientDir = path.join(DIST, 'oauth', 'superwagie');
   await fs.mkdir(oauthClientDir, { recursive: true });
