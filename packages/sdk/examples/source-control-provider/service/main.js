@@ -7229,7 +7229,8 @@ var guestMessageSchema = discriminatedUnion("type", [
     id: string2().min(1),
     payload: object({
       pageId: string2().trim().min(1).max(128),
-      intent: string2().trim().min(1).max(32).optional()
+      intent: string2().trim().min(1).max(32).optional(),
+      text: string2().trim().min(1).max(GUEST_COMPOSE_TEXT_MAX).optional()
     })
   }),
   object({
