@@ -113,7 +113,7 @@ git merge upstream/main
 
 ## 许可证
 
-本项目以 [Apache License 2.0](LICENSE) 发布。
+本项目自有部分以 [Apache-2.0 + NO CLAUDE 许可证（APACHE2NC-1.0）](LICENSE) 发布（source-available）。
 
 它包含来自 OpenChamber 的 MIT 代码，原始版权与许可文本保留在
 [LICENSE-MIT-OPENCHAMBER](LICENSE-MIT-OPENCHAMBER)；第三方组件（如内置的 WeKnora Lite）
