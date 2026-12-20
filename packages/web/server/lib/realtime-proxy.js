@@ -2,6 +2,14 @@ import { WebSocket, WebSocketServer } from 'ws';
 
 const PROXY_SSE_PATH = '/api/openchamber/realtime-proxy/sse';
 const PROXY_WS_PATH = '/api/openchamber/realtime-proxy/ws';
+const NORMAL_CLOSE = 1000;
+const RESERVED_CLOSE_CODES = new Set([1004, 1005, 1006, 1015]);
+
+const sendableCloseCode = (code) => (
+  (code >= 1000 && code <= 1014 && !RESERVED_CLOSE_CODES.has(code)) || (code >= 3000 && code <= 4999)
+    ? code
+    : NORMAL_CLOSE
+);
 
 const isAllowedSsePath = (pathname) => {
   return pathname === '/api/event'
@@ -233,7 +241,7 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
     });
     upstream.on('close', (code, reason) => {
       if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-        client.close(code || 1000, reason);
+        client.close(sendableCloseCode(code), reason);
       }
     });
     upstream.on('error', () => {
