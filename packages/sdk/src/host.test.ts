@@ -766,6 +766,19 @@ describe('connectHost', () => {
       data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: posted.id, ok: true },
     }));
     await expect(opening).resolves.toBeUndefined();
+
+    const openingWithText = host.openPage('openchamber-builtin-creation', 'deck', { text: '  做一个荷塘月色的讲课 ppt  ' });
+    const postedWithText = parent.posted[2];
+    if (postedWithText?.type !== 'open-page') throw new Error('expected open-page');
+    expect(postedWithText.payload).toEqual({
+      pageId: 'openchamber-builtin-creation',
+      intent: 'deck',
+      text: '做一个荷塘月色的讲课 ppt',
+    });
+    guest.dispatch(new MessageEvent('message', {
+      data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: postedWithText.id, ok: true },
+    }));
+    await expect(openingWithText).resolves.toBeUndefined();
     host.dispose();
   });
 

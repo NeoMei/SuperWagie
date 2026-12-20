@@ -1,3 +1,4 @@
+import { GUEST_COMPOSE_TEXT_MAX } from '@openchamber/sdk';
 import { toast } from 'sonner';
 
 import { CREATION_PROMPT_KEY, CREATION_TITLE_KEY, CREATION_WORK_URL_PREFIX, type CreationIntent } from '@/lib/creation';
@@ -13,7 +14,7 @@ const today = (): string => {
   return `${date.getFullYear()}-${`${date.getMonth() + 1}`.padStart(2, '0')}-${`${date.getDate()}`.padStart(2, '0')}`;
 };
 
-const briefFor = (kind: CreationIntent, title: string, t: Translate): string => [
+export const buildCreationBrief = (kind: CreationIntent, title: string, t: Translate, requestText?: string): string => [
   `# ${title}`,
   '',
   `- ${t('creation.brief.kind', { kind })}`,
@@ -21,18 +22,28 @@ const briefFor = (kind: CreationIntent, title: string, t: Translate): string => 
   '',
   `## ${t('creation.brief.user')}`,
   '',
-  t('creation.brief.empty'),
+  requestText?.trim() || t('creation.brief.empty'),
   '',
 ].join('\n');
 
-type CreationStarter = (kind: CreationIntent) => Promise<void>;
+export const buildCreationPrompt = (kind: CreationIntent, requestText: string | undefined, t: Translate): string => {
+  const base = t(CREATION_PROMPT_KEY[kind]);
+  const trimmed = requestText?.trim();
+  if (!trimmed) return base;
+  const emptySuffix = t('creation.prompt.userRequest', { text: '' });
+  const budget = Math.max(0, GUEST_COMPOSE_TEXT_MAX - base.length - emptySuffix.length);
+  return `${base}${t('creation.prompt.userRequest', { text: trimmed.slice(0, budget) })}`;
+};
+
+type CreationStartRequest = { kind: CreationIntent; text?: string };
+type CreationStarter = (kind: CreationIntent, text?: string) => Promise<void>;
 
 /**
  * Serializes creation starts so an entry clicked while a previous one is
  * preparing is handled after it finishes instead of being dropped.
  */
 export const createCreationIntentQueue = (start: CreationStarter) => {
-  const pending: CreationIntent[] = [];
+  const pending: CreationStartRequest[] = [];
   let running = false;
 
   const drain = async (): Promise<void> => {
@@ -40,9 +51,9 @@ export const createCreationIntentQueue = (start: CreationStarter) => {
     running = true;
     try {
       while (pending.length > 0) {
-        const kind = pending.shift();
-        if (kind === undefined) continue;
-        await start(kind);
+        const entry = pending.shift();
+        if (entry === undefined) continue;
+        await start(entry.kind, entry.text);
       }
     } finally {
       running = false;
@@ -51,8 +62,8 @@ export const createCreationIntentQueue = (start: CreationStarter) => {
   };
 
   return {
-    enqueue: (kind: CreationIntent) => {
-      pending.push(kind);
+    enqueue: (entry: CreationStartRequest) => {
+      pending.push(entry);
       void drain();
     },
   };
@@ -63,17 +74,18 @@ export const createCreationIntentQueue = (start: CreationStarter) => {
  * chat. The whole task is then the skill's own question-by-question flow; no
  * guide page stands between the user and the assistant.
  */
-export const startCreationChat = async (kind: CreationIntent): Promise<void> => {
+export const startCreationChat = async (kind: CreationIntent, initialText?: string): Promise<void> => {
   const isCurrent = captureRuntimeInstance();
   const { dictionary } = useI18nStore.getState();
   const t: Translate = (key, params) => formatMessage(dictionary, key, params);
   const title = t(CREATION_TITLE_KEY[kind]);
+  const requestText = initialText?.trim().slice(0, GUEST_COMPOSE_TEXT_MAX) || undefined;
   toast.loading(t('creation.start.loading'), { id: 'creation-start' });
   try {
     const response = await runtimeFetch('/api/creation/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind, title, brief: briefFor(kind, title, t) }),
+      body: JSON.stringify({ kind, title, brief: buildCreationBrief(kind, title, t, requestText) }),
     });
     if (!response.ok) throw new Error(t('creation.start.projectFailed'));
     // SAFETY: the creation route returns this small envelope; a missing id is
@@ -87,7 +99,7 @@ export const startCreationChat = async (kind: CreationIntent): Promise<void> => 
         id: t('creation.workLabel'),
         title,
         url: `${CREATION_WORK_URL_PREFIX}${kind}`,
-        text: t(CREATION_PROMPT_KEY[kind]),
+        text: buildCreationPrompt(kind, requestText, t),
         projectId: created.projectId,
         navigation: 'open',
       },

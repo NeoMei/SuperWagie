@@ -6,7 +6,7 @@ import { guestOpenCodePluginOptionsCalls, type GuestOpenCodePluginOptionsClient 
 import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import { isGuestStatusControls } from './status-controls.ts';
-import type { JsonValue, OpenWalkthroughRequest } from './contract.ts';
+import type { GuestOpenPageMessage, JsonValue, OpenWalkthroughRequest } from './contract.ts';
 import { openWalkthroughRequestSchema } from './protocol.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
 import { createPageDirtyClient, type GuestPageDirtyClient } from './page-dirty.ts';
@@ -28,6 +28,7 @@ import {
 import {
   GUEST_FILE_CONTENT_MAX,
   GUEST_CLIPBOARD_TEXT_MAX,
+  GUEST_COMPOSE_TEXT_MAX,
   GUEST_TOAST_MAX,
   GUEST_WALKTHROUGH_BASE_MAX,
   GUEST_FILE_PATH_MAX,
@@ -196,7 +197,7 @@ export type HostClient = {
    * does. The id is the guest's panel id; a page the host does not offer is
    * `NOT_FOUND`, an older host is `UNSUPPORTED`.
    */
-  openPage: (pageId: string, intent?: string) => Promise<void>;
+  openPage: (pageId: string, intent?: string, options?: { text?: string }) => Promise<void>;
   /** Open the host's create/add project dialog. Resolves when shown, before user confirmation. */
   openProjectDialog: () => Promise<void>;
   /**
@@ -1140,13 +1141,19 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       type: 'open-logs',
       id: nextId(ids),
     }),
-    openPage: (pageId, intent) => request({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: OPENCHAMBER_SDK_API_VERSION,
-      type: 'open-page',
-      id: nextId(ids),
-      payload: intent ? { pageId, intent } : { pageId },
-    }),
+    openPage: (pageId, intent, options) => {
+      const text = options?.text?.trim().slice(0, GUEST_COMPOSE_TEXT_MAX);
+      const payload: GuestOpenPageMessage['payload'] = { pageId };
+      if (intent) payload.intent = intent;
+      if (text) payload.text = text;
+      return request({
+        channel: OPENCHAMBER_SDK_CHANNEL,
+        v: OPENCHAMBER_SDK_API_VERSION,
+        type: 'open-page',
+        id: nextId(ids),
+        payload,
+      });
+    },
     previewFile: (path) => {
       const value = String(path ?? '').trim();
       if (!value || value.length > 1024 || value.startsWith('/') || value.startsWith('~/')

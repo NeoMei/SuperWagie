@@ -130,6 +130,12 @@ export const migrateSessionDisplayState = (
     // timeline view answers "what was I doing" across projects.
     delete state.showRecentSection;
   }
+  if (version < 11) {
+    // v11 keeps active work sessions listed under their projects by default:
+    // older persisted v10 snapshots stored keepWorkInPlace: false before it
+    // was wired to claim sessions out of project folders.
+    state.keepWorkInPlace = true;
+  }
   if (version < 12 && surface === 'mobile' && state.sidebarViewMode !== 'projects') {
     state.detailedZoneRows = true;
   }
@@ -153,7 +159,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       setListSessionGrouping: (grouping) => set({ listSessionGrouping: grouping }),
       sidebarGrouping: null,
       setSidebarGrouping: (grouping) => set({ sidebarGrouping: grouping }),
-      keepWorkInPlace: false,
+      keepWorkInPlace: true,
       setKeepWorkInPlace: (keep) => set({ keepWorkInPlace: keep }),
       keepPinnedInPlace: true,
       setKeepPinnedInPlace: (keep) => set({ keepPinnedInPlace: keep }),
@@ -188,7 +194,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
     }),
     {
       name: 'session-display-mode',
-      version: 10,
+      version: 11,
       // v1→v2 adds projectSortOrder using the canonical manual ordering.
       // v2→v3 replaces the previously shipped recent default with manual.
       // v3→v4 removes displayMode (single sidebar row layout).
@@ -198,6 +204,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       // v7→v8 turned Recent off by default.
       // v8→v9 adds worktreeSortOrder (manual by default).
       // v9→v10 drops showRecentSection (Recent is gone).
+      // v10→v11 restores keepWorkInPlace so work sessions stay under their projects.
       migrate: migrateSessionDisplayState,
       merge: (persisted, current) => {
         // SAFETY: `migrate` has already brought the stored state to this version's shape.

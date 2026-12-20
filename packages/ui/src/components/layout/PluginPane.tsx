@@ -900,11 +900,14 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           useXuangeneLogDialogStore.getState().open();
           return { ok: true as const };
         },
-        openPage: (pageId, intent) => {
+        openPage: (pageId, intent, text) => {
           const page = useGuestsStore.getState().guests.find((entry) => entry.id === pageId && entry.pageEntry && isGuestActive(entry));
           if (!page) return { ok: false as const, code: 'NOT_FOUND' as const, message: 'No extension page with that id.' };
           if (pageId === CREATION_GUEST_ID && isCreationIntent(intent)) {
-            useUIStore.getState().openCreation(intent);
+            const promptText = requestingGuestId === 'openchamber-builtin-workbench' && installation?.source === 'bundled'
+              ? text
+              : undefined;
+            useUIStore.getState().openCreation(intent, promptText);
           } else {
             useUIStore.getState().setOpenGuestPage(pageId);
           }

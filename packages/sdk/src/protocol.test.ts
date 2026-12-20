@@ -968,6 +968,11 @@ describe('parseGuestMessage', () => {
     expect(parseGuestMessage({ ...envelope, type: 'generate-late-listen' })?.type).toBe('generate-late-listen');
     expect(parseGuestMessage({ ...envelope, type: 'open-project-dialog', id: 'p-0' })?.type).toBe('open-project-dialog');
     expect(parseGuestMessage({ ...envelope, type: 'open-page', id: 'p-1', payload: { pageId: 'openchamber-builtin-creation' } })?.type).toBe('open-page');
+    expect(parseGuestMessage({ ...envelope, type: 'open-page', id: 'p-2', payload: { pageId: 'openchamber-builtin-creation', intent: 'deck', text: ' 做一个荷塘月色的讲课 ppt ' } })).toMatchObject({
+      type: 'open-page',
+      payload: { pageId: 'openchamber-builtin-creation', intent: 'deck', text: '做一个荷塘月色的讲课 ppt' },
+    });
+    expect(parseGuestMessage({ ...envelope, type: 'open-page', id: 'p-3', payload: { pageId: 'openchamber-builtin-creation', intent: 'deck', text: '   ' } })).toBeNull();
     const answered = { ...envelope, type: 'generate-late' as const, payload: { request: { prompt: 'Summarize' }, ok: true as const, result: { text: 'Short.' } } };
     expect(parseHostMessage(answered)).toEqual(answered);
     const failed = { ...envelope, type: 'generate-late' as const, payload: { request: { prompt: 'Summarize', system: 'Be brief' }, ok: false as const, code: 'MODEL_FAILED' as const, error: 'Failed.' } };

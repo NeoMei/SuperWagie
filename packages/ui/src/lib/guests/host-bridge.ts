@@ -95,7 +95,7 @@ type HostBridgeEffects = {
   /** Open a context panel surface; the pane owns directory and runtime support. */
   openSurface: (mode: ContextPanelMode) => GuestOpenSurfaceResult;
   /** Open another extension's full page by its guest id. */
-  openPage: (pageId: string, intent?: string) => GuestOpenSurfaceResult;
+  openPage: (pageId: string, intent?: string, text?: string) => GuestOpenSurfaceResult;
   openProjectDialog: () => GuestOpenSurfaceResult;
   /** Ask the shell for a folder; `path` is null when the user cancelled. */
   pickDirectory: () => Promise<{ path: string | null }>;
@@ -412,7 +412,7 @@ export const answerGuestMessage = async (
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
     }
     case 'open-page': {
-      const opened = effects.openPage(message.payload.pageId, message.payload.intent);
+      const opened = effects.openPage(message.payload.pageId, message.payload.intent, message.payload.text);
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
     }
     case 'preview-file': {

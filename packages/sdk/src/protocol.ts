@@ -648,6 +648,7 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
     payload: z.object({
       pageId: z.string().trim().min(1).max(128),
       intent: z.string().trim().min(1).max(32).optional(),
+      text: z.string().trim().min(1).max(GUEST_COMPOSE_TEXT_MAX).optional(),
     }),
   }),
   z.object({
