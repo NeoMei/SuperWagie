@@ -497,4 +497,47 @@ describe('createDeviceAccountKeyActivation', () => {
     );
     expect((await f.modelRuntime.resolveBinding('ocr'))?.model).toBe('PaddleOCR-VL-1.8');
   });
+
+  it('preserves catalog HTTP 502 and unreachable errors during configure without dropping the resume action', async () => {
+    const f = await createFixture();
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    await f.activation.ensureConfigured(input, { paidConfirmed: true });
+
+    const failingFetch = vi.fn(async () => new Response(JSON.stringify({ detail: 'relay catalog HTTP 401', error: 'unihub_unreachable' }), {
+      status: 502,
+      headers: { 'content-type': 'application/json' },
+    }));
+    const failingActivation = createDeviceAccountKeyActivation({
+      dataDir: f.dataDir,
+      store: f.store,
+      modelRuntime: f.modelRuntime,
+      deviceAccount: f.deviceAccount,
+      provider: f.provider,
+      fetchImpl: failingFetch,
+      env: { OPENCHAMBER_LLMROUTER_API_URL: 'https://llmrouter.quukk.com/v1' },
+    });
+
+    const configured = await failingActivation.ensureConfigured(input, { forceReconfigure: true });
+    expect(configured).toMatchObject({
+      stage: 'configure',
+      status: 'failed',
+      errorCode: 'model_configuration_provider_http_502',
+    });
+
+    const state = await failingActivation.read(input);
+    expect(state.activation).toMatchObject({
+      stage: 'configure',
+      status: 'failed',
+      errorCode: 'model_configuration_provider_http_502',
+      actions: ['resume'],
+    });
+
+    failingFetch.mockRejectedValueOnce(new Error('network down'));
+    const unreachable = await failingActivation.ensureConfigured(input, { forceReconfigure: true });
+    expect(unreachable).toMatchObject({
+      stage: 'configure',
+      status: 'failed',
+      errorCode: 'model_configuration_account_catalog_unavailable',
+    });
+  });
 });

@@ -141,6 +141,7 @@ export const MainLayout: React.FC = () => {
     const isSpaceSetupOutputDialogOpen = useSpacesStore((state) => state.setupOutputDialog !== null);
     const openGuestPageId = useUIStore((state) => state.openGuestPageId);
     const creationIntent = useUIStore((state) => state.creationIntent);
+    const creationPrompt = useUIStore((state) => state.creationPrompt);
     const guestPages = useGuestPages();
     const guestPage = useOpenGuestPage(openGuestPageId);
     useWorkbenchLanding(guestPages);
@@ -153,9 +154,9 @@ export const MainLayout: React.FC = () => {
     const creationQueue = React.useMemo(() => createCreationIntentQueue(startCreationChat), []);
     React.useEffect(() => {
         if (!creationIntent) return;
-        useUIStore.setState({ creationIntent: null });
-        creationQueue.enqueue(creationIntent);
-    }, [creationIntent, creationQueue]);
+        useUIStore.setState({ creationIntent: null, creationPrompt: null });
+        creationQueue.enqueue({ kind: creationIntent, text: creationPrompt ?? undefined });
+    }, [creationIntent, creationPrompt, creationQueue]);
     React.useEffect(() => subscribeRuntimeEndpointChanged(() => {
         resetGuestPageDirtyForRuntimeSwitch();
         useUIStore.getState().forceCloseGuestPage();

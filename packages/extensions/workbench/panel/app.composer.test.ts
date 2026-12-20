@@ -44,7 +44,7 @@ interface Device {
   releaseDraftRead?: () => void;
 }
 
-const mount = async (device?: Device, sent: StartSessionSent = 'sent') => {
+const mount = async (device?: Device, sent: StartSessionSent = 'sent', openPageOk = true) => {
   const parent = new Window();
   const window = new Window({ settings: { disableJavaScriptEvaluation: false } });
   windows.push(window, parent);
@@ -73,6 +73,10 @@ const mount = async (device?: Device, sent: StartSessionSent = 'sent') => {
       if (message.type === 'request') reply(message, { status: 503, body: '{}' });
       if (message.type === 'start-session') reply(message, { sessionId: 'ses-1', sent });
       if (message.type === 'open-session') reply(message);
+      if (message.type === 'open-page') {
+        if (openPageOk) reply(message);
+        else send({ channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id, ok: false, error: 'Unavailable', code: 'NOT_FOUND' });
+      }
       if (message.type === 'storage') {
         const { payload } = message;
         if (payload.op === 'get') {
@@ -207,5 +211,49 @@ describe('workbench composer draft', () => {
     expect(fallback.defaultPrevented).toBe(false);
     expect(page.composer().value).toBe('整理材料');
     expect(page.messages.filter((message) => message.type === 'start-session')).toHaveLength(0);
+  });
+
+  test('forwards composer text to creation chips and clears the draft', async () => {
+    const device: Device = { values: new Map() };
+    const page = await mount(device);
+    page.type('做一个荷塘月色的讲课 ppt');
+    await tick();
+
+    const deckButton = [...page.document.querySelectorAll('button')].find((button) => button.textContent === '做 PPT');
+    if (!deckButton) throw new Error('Missing Make PPT button');
+    deckButton.click();
+    for (let index = 0; index < 5; index++) await tick();
+
+    const openPage = page.messages.find((message) => message.type === 'open-page');
+    expect(openPage).toMatchObject({
+      type: 'open-page',
+      payload: {
+        pageId: 'openchamber-builtin-creation',
+        intent: 'deck',
+        text: '做一个荷塘月色的讲课 ppt',
+      },
+    });
+    expect(page.composer().value).toBe('');
+    expect(device.values.has(draftKey)).toBe(false);
+    // The storage deletion must reach the host before open-page can unmount the workbench.
+    const deleteIndex = page.messages.findIndex((message) => message.type === 'storage' && message.payload.op === 'delete' && message.payload.key === draftKey);
+    const openPageIndex = page.messages.findIndex((message) => message.type === 'open-page');
+    expect(deleteIndex).toBeGreaterThanOrEqual(0);
+    expect(deleteIndex).toBeLessThan(openPageIndex);
+  });
+
+  test('restores composer draft when opening a creation entry fails', async () => {
+    const device: Device = { values: new Map() };
+    const page = await mount(device, 'sent', false);
+    page.type('  做一个荷塘月色的讲课 ppt  ');
+    await tick();
+
+    const deckButton = [...page.document.querySelectorAll('button')].find((button) => button.textContent === '做 PPT');
+    if (!deckButton) throw new Error('Missing Make PPT button');
+    deckButton.click();
+    for (let index = 0; index < 8; index++) await tick();
+
+    expect(page.composer().value).toBe('  做一个荷塘月色的讲课 ppt  ');
+    expect(device.values.get(draftKey)).toBe('  做一个荷塘月色的讲课 ppt  ');
   });
 });

@@ -62,8 +62,8 @@ const errorCode = (error, stage) => {
   if (['platform_session_changed', 'platform_account_changed', 'platform_account_required', 'platform_session_expired'].includes(error?.code)) return 'account_key_session_changed';
   if (error?.code === 'model_configuration_revision_conflict') return 'account_key_configuration_changed';
   if (['account_key_configuration_conflict', 'model_configuration_account_provider_conflict', 'model_configuration_account_key_conflict', 'model_configuration_credential_changed'].includes(error?.code)) return 'account_key_configuration_conflict';
-  if (/^model_configuration_provider_http_(?:400|401|403|404|409|413|415|422|429)$/.test(error?.code ?? '')
-    || ['model_configuration_embedding_dimensions_mismatch', 'model_configuration_embedding_rebuild_required', 'model_configuration_unsupported_protocol', 'model_configuration_knowledge_not_ready', 'model_configuration_ocr_unavailable', 'model_configuration_probe_unavailable', 'account_key_catalog_invalid', 'account_key_chat_model_unavailable', 'app_seat_required', 'free_member_token_not_allowed'].includes(error?.code)) {
+  if (/^model_configuration_provider_http_(?:400|401|403|404|409|413|415|422|429|500|502|503|504)$/.test(error?.code ?? '')
+    || ['model_configuration_account_catalog_unavailable', 'model_configuration_embedding_dimensions_mismatch', 'model_configuration_embedding_rebuild_required', 'model_configuration_unsupported_protocol', 'model_configuration_knowledge_not_ready', 'model_configuration_ocr_unavailable', 'model_configuration_probe_unavailable', 'account_key_catalog_invalid', 'account_key_chat_model_unavailable', 'app_seat_required', 'free_member_token_not_allowed'].includes(error?.code)) {
     return error.code;
   }
   return stage === 'test' ? 'account_key_test_failed' : 'account_key_configuration_failed';

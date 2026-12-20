@@ -87,6 +87,14 @@ describe('useSessionDisplayStore view mode', () => {
     expect(migrated.projectSortOrder).toBe('a-z');
   });
 
+  test('defaults and migrates v10 to keep active work sessions under their projects', () => {
+    expect(useSessionDisplayStore.getState().keepWorkInPlace).toBe(true);
+    expect(migrateSessionDisplayState({ keepWorkInPlace: false, projectSortOrder: 'a-z' }, 10)).toEqual({
+      keepWorkInPlace: true,
+      projectSortOrder: 'a-z',
+    });
+  });
+
   test('v5→v6 drops the removed grouping key and keeps the rest', () => {
     const migrated = migrateSessionDisplayState(
       { sessionGroupingMode: 'flat', projectSortOrder: 'a-z' },
@@ -114,7 +122,7 @@ describe('useSessionDisplayStore animated activity', () => {
       await useSessionDisplayStore.persist.rehydrate();
       expect(useSessionDisplayStore.getState().animatedActivityIndicators).toBe(false);
       expect(useSessionDisplayStore.getState().sidebarViewMode).toBe('timeline');
-      expect(useSessionDisplayStore.persist.getOptions().version).toBe(10);
+      expect(useSessionDisplayStore.persist.getOptions().version).toBe(11);
       useSessionDisplayStore.getState().setAnimatedActivityIndicators(true);
       const enabledSnapshot = stored;
       useSessionDisplayStore.setState({ animatedActivityIndicators: false });

@@ -1026,6 +1026,8 @@ interface UIStore {
   openGuestPageId: string | null;
   /** The type the creation page should start with when it was opened from its sidebar section. */
   creationIntent: CreationIntent | null;
+  /** Optional initial request forwarded from the workbench composer when starting a creation work. */
+  creationPrompt: string | null;
   worktreesPageProjectId: string | null;
   /** The project whose isolated spaces fill the main area, opened from its menu in the sidebar. */
   spacesPageProjectId: string | null;
@@ -1387,7 +1389,7 @@ interface UIStore {
   setOpenGuestPage: (id: string | null) => void;
   forceCloseGuestPage: (expectedId?: string) => void;
   /** Open the creation page with one of its four entries chosen. */
-  openCreation: (kind: CreationIntent) => void;
+  openCreation: (kind: CreationIntent, text?: string) => void;
   setWorktreesPageProjectId: (projectId: string | null) => void;
   setSpacesPageProjectId: (projectId: string | null) => void;
   /** Close every full-page surface (Scheduled, Archive, Usage, Issues and PRs, Worktrees, Spaces, Multi-run). */
@@ -1662,6 +1664,7 @@ export const useUIStore = create<UIStore>()(
         isOverviewOpen: false,
         openGuestPageId: null,
         creationIntent: null,
+        creationPrompt: null,
         worktreesPageProjectId: null,
         spacesPageProjectId: null,
         isSettingsDialogOpen: false,
@@ -2761,8 +2764,8 @@ export const useUIStore = create<UIStore>()(
           const current = get().openGuestPageId;
           if (current === id) return;
           const apply = () => {
-            set(id ? { openGuestPageId: id, creationIntent: null, isScheduledTasksDialogOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null }
-              : { openGuestPageId: null, creationIntent: null });
+            set(id ? { openGuestPageId: id, creationIntent: null, creationPrompt: null, isScheduledTasksDialogOpen: false, isArchivePageOpen: false, isIntegrationsCatalogOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null }
+              : { openGuestPageId: null, creationIntent: null, creationPrompt: null });
           };
           if (current !== null) {
             guardGuestPageLeave(apply);
@@ -2776,14 +2779,16 @@ export const useUIStore = create<UIStore>()(
           if (!current) return;
           if (expectedId !== undefined && current !== expectedId) return;
           clearGuestPageDirtyForGuest(current);
-          set({ openGuestPageId: null, creationIntent: null });
+          set({ openGuestPageId: null, creationIntent: null, creationPrompt: null });
         },
 
-        openCreation: (kind) => {
+        openCreation: (kind, text) => {
+          const prompt = text?.trim() || null;
           guardGuestPageLeave(() => {
             set({
               openGuestPageId: null,
               creationIntent: kind,
+              creationPrompt: prompt,
               isScheduledTasksDialogOpen: false,
               isArchivePageOpen: false,
               isIntegrationsCatalogOpen: false,

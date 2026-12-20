@@ -1066,9 +1066,28 @@ const renderHome = (): HTMLElement => {
     const chip = el('button', 'chip', entry.label);
     chip.type = 'button';
     chip.addEventListener('click', () => {
-      void host.openPage('openchamber-builtin-creation', entry.kind).catch(() => {
-        showNotice(() => t('creationFailed'), 'warn');
-      });
+      const raw = input.value;
+      const text = raw.trim().slice(0, 16_000);
+      void (async () => {
+        let clearedRevision: number | null = null;
+        // Clear before navigation unmounts the guest; restore below if opening fails.
+        if (text && !composerComposing) {
+          const currentInput = composerInput();
+          if (currentInput) currentInput.value = '';
+          await updateComposerDraft('');
+          clearedRevision = composerDraftRevision;
+        }
+        try {
+          await host.openPage('openchamber-builtin-creation', entry.kind, text ? { text } : undefined);
+        } catch {
+          if (clearedRevision !== null && composerDraftRevision === clearedRevision && !composerComposing) {
+            const currentInput = composerInput();
+            if (currentInput && !currentInput.value) currentInput.value = raw;
+            await updateComposerDraft(raw);
+          }
+          showNotice(() => t('creationFailed'), 'warn');
+        }
+      })();
     });
     chips.append(chip);
   }

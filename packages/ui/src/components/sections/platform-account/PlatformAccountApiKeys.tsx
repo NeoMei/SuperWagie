@@ -19,6 +19,7 @@ const managedGuidanceKey = (code: string | null | undefined) => {
   if (code === 'platform_model_credits_required' || code === 'platform_insufficient_funds' || code === 'model_configuration_provider_http_402') return 'platformAccount.keySetup.managedCredits';
   if (code === 'model_configuration_test_invalid_response' || code === 'native_media_invalid_response') return 'modelConfiguration.overview.error.response';
   if (code === 'account_key_checks_stopped') return 'platformAccount.keySetup.managedStopped';
+  if (code === 'model_configuration_account_catalog_unavailable' || /^model_configuration_provider_http_5\d\d$/.test(code ?? '')) return 'platformAccount.keySetup.catalogUnavailable';
   return null;
 };
 const isCreditShortfallCode = (code: string | null | undefined) => code === 'platform_insufficient_funds'

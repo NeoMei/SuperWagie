@@ -823,3 +823,24 @@ test('managed mode omits legacy "Passed and connected" footer copy and flags app
   expect(managedPanel().textContent).toContain('Some features are not complete');
   expect(managedPanel().textContent).toContain('Passed, connection incomplete');
 });
+
+test.each([
+  'model_configuration_provider_http_502',
+  'model_configuration_account_catalog_unavailable',
+])('managed configure failure %s surfaces temporary model service guidance and keeps sync enabled', async (code) => {
+  const managedPanel = () => {
+    const panel = host?.querySelector('[role="region"][aria-label="Model connection tests"]');
+    if (!panel) throw new Error('Missing managed model connection tests region');
+    return panel;
+  };
+  const next = { ...failedState('configure'), mode: 'managed' as const };
+  if (!next.activation) throw new Error('Missing activation fixture');
+  next.activation.errorCode = code;
+  next.activation.actions = ['resume'];
+  readPayload = next;
+  await render();
+  expect(managedPanel().querySelector('[role="alert"]')?.textContent).toContain('The model service is temporarily unavailable.');
+  expect(managedPanel().textContent).not.toContain('model setup did not finish');
+  expect(findButton('Sync model configuration')?.disabled).toBe(false);
+  expect(findButton('Open Billing')).toBeUndefined();
+});
