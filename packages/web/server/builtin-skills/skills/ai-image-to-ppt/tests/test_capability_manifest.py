@@ -47,7 +47,7 @@ EXPECTED_MANIFEST = {
         {
             "provider": "doubao",
             "channel": "api",
-            "defaultModel": "doubao-seedream-5-0-pro-260628",
+            "defaultModel": "doubao-seedream-5-5-261028",
         },
     ],
     "outputs": {

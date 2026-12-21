@@ -153,6 +153,17 @@ describe('managed payload replacement', () => {
     expect(await fs.readFile(path.join(destination, '__pycache__/state.pyc'), 'utf8')).toBe('local cache');
   });
 
+  it('refreshes Python builtin skills even when runtime __pycache__ bytecode exists', async () => {
+    await write('scripts/gen_slide.py', 'print(1)');
+    await bundle();
+    await run({ name: 'ai-image-to-ppt' });
+    await write('scripts/__pycache__/gen_slide.cpython-39.pyc', 'bytecode', destination);
+    await write('SKILL.md', 'updated skill'); await bundle('1.1.0');
+    expect(await run({ name: 'ai-image-to-ppt' })).toBe('updated');
+    expect(await contents()).toBe('updated skill');
+    expect(await fs.readFile(path.join(destination, 'scripts/__pycache__/gen_slide.cpython-39.pyc'), 'utf8')).toBe('bytecode');
+  });
+
   for (const failure of ['read', 'chmod', 'first-rename', 'second-rename', 'rollback']) {
     it(`keeps a valid old copy after ${failure} failure and retries recovery`, async () => {
       await run();

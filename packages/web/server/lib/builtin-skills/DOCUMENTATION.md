@@ -300,7 +300,7 @@ Playwright remains available with its locked dependencies and prepared browser.
 
 ## Computer use and browser control skills
 
-`skills/cua-driver` (0.73.7) and `skills/browser-skill` (0.6.0) ship as ordinary
+`skills/cua-driver` (0.82.1) and `skills/browser-skill` (0.7.1) ship as ordinary
 managed Markdown skills with pinned `VENDOR-SNAPSHOT.json` receipts and bundle
 identities. Their native executables (`cua-driver` and `bsk`) ship outside ASAR
 as Electron resources and are initialized by `packages/web/server/lib/computer-use`.

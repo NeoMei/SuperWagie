@@ -84,7 +84,7 @@ gen("<prompt>", "out/slide_01.png", engine="gemini")
 
 ## Doubao model and text fidelity
 
-The API defaults to `doubao-seedream-5-0-pro-260628`, with PNG or JPEG output. Explicit
+The API defaults to `doubao-seedream-5-5-261028`, with PNG or JPEG output. Explicit
 `DOUBAO_IMAGE_MODEL` overrides remain supported; never silently switch to Lite
 when Pro is unavailable. Pro and Flash do not accept group-generation options.
 A successful API result only proves a valid image file, not correct text.
