@@ -181,6 +181,7 @@ const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useSessionPinnedStore } = await import('@/stores/useSessionPinnedStore');
 const { useGitStore } = await import('@/stores/useGitStore');
+const { createProjectIdFromPath } = await import('@/lib/projectId');
 const { getPinnedSessionKey } = await import('@/lib/sessionPins');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 
@@ -432,28 +433,47 @@ describe('SessionProjectScroller xuangene folder wiring', () => {
     return folderProps;
   };
 
-  test('an unregistered directory registers before New session and reports a failed registration', async () => {
-    const props = await renderScroller(makeModel());
+  test('an unregistered directory runs New lead, New session, and archive without registering a project', async () => {
+    const directoryGroups: Array<[string, { id: string; path: string }]> = [];
+    const archivedCalls: string[][] = [];
+    useSessionUIStore.setState({
+      archiveSessions: async (ids: string[]) => {
+        archivedCalls.push(ids);
+        return { archivedIds: ids, failedIds: [] };
+      },
+    });
+    const props = await renderScroller(makeModel({
+      getProjectGroupsForDirectory: (directory, target) => {
+        directoryGroups.push([directory, { id: target.id, path: target.path }]);
+        return [group('root', [node(session('dir-session'))])];
+      },
+    }));
+    expect(props.isRepo).toBe(false);
     expect(props.onCloseProject).toBeUndefined();
+    expect(props.onRenameStart).toBeUndefined();
+    expect(props.onManageWorktrees).toBeUndefined();
+    expect(props.onManageSpaces).toBeUndefined();
+    expect(props.onOpenSourceBoard).toBeUndefined();
 
     await act(async () => {
+      await props.onNewLead?.();
       props.onNewSession?.();
       await wait();
     });
-    expect(addProjectCalls).toEqual(['/repo']);
-    expect(actionCalls.setActiveProjectIdOnly).toEqual([['proj-new']]);
-    expect(actionCalls.openNewSessionDraft).toEqual([[{ selectedProjectId: 'proj-new', directoryOverride: '/repo' }]]);
+    expect(leadCalls).toEqual(['/repo']);
+    expect(actionCalls.setActiveProjectIdOnly).toBeUndefined();
+    expect(actionCalls.openNewSessionDraft).toEqual([[{ selectedProjectId: null, directoryOverride: '/repo' }]]);
 
-    addProjectCalls = [];
-    addProjectResult = async () => null;
-    for (const key of Object.keys(actionCalls)) delete actionCalls[key];
     await act(async () => {
-      folderProps?.onRenameStart?.();
+      props.onArchiveAll?.();
       await wait();
     });
-    expect(addProjectCalls).toEqual(['/repo']);
-    expect(actionCalls.openProjectEditDialog).toBeUndefined();
-    expect(toasts).toEqual([{ kind: 'error', text: 'Failed to add project' }]);
+    expect(confirmCalls).toHaveLength(1);
+    expect(confirmCalls[0]?.title).toContain('repo');
+    expect(directoryGroups).toEqual([['/repo', { id: createProjectIdFromPath('/repo'), path: '/repo' }]]);
+    expect(archivedCalls).toEqual([['dir-session']]);
+    expect(addProjectCalls).toEqual([]);
+    expect(useProjectsStore.getState().projects).toEqual([]);
   });
 
   test('a registered git directory edits, closes, and opens repo actions without addProject', async () => {

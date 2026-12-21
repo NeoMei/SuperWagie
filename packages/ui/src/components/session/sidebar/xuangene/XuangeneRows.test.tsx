@@ -842,17 +842,33 @@ describe('XuangeneFolderRow', () => {
     expect(restrictedLabels).toContain('Close project');
   });
 
-  test('an unregistered directory has no Close project; a registered one shows and calls it', async () => {
+  test('an unregistered directory hides Edit, Close project, and repo actions; a registered one shows and calls Close project', async () => {
     const { calls, props } = folderCallbacks();
-    const unregisteredProps = { ...props, onCloseProject: undefined };
+    const unregisteredProps = {
+      ...props,
+      onManageWorktrees: undefined,
+      onManageSpaces: undefined,
+      onOpenSourceBoard: undefined,
+      onRenameStart: undefined,
+      onCloseProject: undefined,
+    };
     await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} {...unregisteredProps} />);
     const unregisteredMenu = await openMenu(host.querySelector('[title="/repo"]')!);
-    expect(menuItem(unregisteredMenu, 'Close project')).toBeUndefined();
+    const unregisteredLabels = menuLabels(unregisteredMenu);
+    expect(unregisteredLabels).not.toContain('Edit');
+    expect(unregisteredLabels).not.toContain('Close project');
+    expect(unregisteredLabels).not.toContain('Manage worktrees');
+    expect(unregisteredLabels).not.toContain('Manage isolated spaces');
+    expect(unregisteredLabels).not.toContain('Issues and PRs');
+    expect(unregisteredLabels.slice(0, 2)).toEqual(['New lead', 'New session']);
+    expect(revealLabels.includes(unregisteredLabels[2] ?? '')).toBe(true);
+    expect(unregisteredLabels.slice(3)).toEqual(['Archive all sessions', 'Delete folder']);
 
     await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} {...props} />);
     const registeredMenu = await openMenu(host.querySelector('[title="/repo"]')!);
     const close = menuItem(registeredMenu, 'Close project');
     if (!close) throw new Error('expected the close project entry');
+    expect(menuItem(registeredMenu, 'Edit')).toBeDefined();
     await act(async () => { close.click(); });
     expect(calls).toEqual(['close-project']);
   });

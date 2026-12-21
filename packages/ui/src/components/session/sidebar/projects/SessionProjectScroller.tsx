@@ -48,12 +48,12 @@ import { SessionGroupSection, type SessionGroupSectionProps } from './SessionGro
 import type { ProjectSection } from './sessionProjectRender';
 import { formatProjectLabel, normalizePath } from '../utils';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useGitRepoStatusMap } from '@/stores/useGitStore';
+import { createProjectIdFromPath } from '@/lib/projectId';
 import { CrossfadeZoneHeader, CrossfadeZoneHeaders } from './CrossfadeZoneHeaders';
 import type { ProjectEntry } from '@/lib/api/types';
 import { prepareSessionProjectAction } from './sessionProjectActionContext';
 import { countArchiveAllOutcome, selectArchiveAllSessionIds, withArchiveAllSubtrees } from './archiveAllSessions';
-import { ensureProjectForDirectory, findProjectForDirectory, projectDirectoryPath } from './projectDirectoryMenu';
+import { findProjectForDirectory, projectDirectoryPath } from './projectDirectoryMenu';
 import { collectSessionSubtreeIds } from '../sessions/sessionSubtreeActions';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { toast } from '@/components/ui';
@@ -185,12 +185,6 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
   const spacesPageAvailable = useUIStore((state) => state.isolatedSpacesEnabled) && !isVSCodeRuntime();
   const openProjectOnBoard = useOpenProjectOnBoard();
   const registeredProjects = useProjectsStore((state) => state.projects);
-  const xuangeneDirectoryPaths = React.useMemo(() => model.rowModel.rows.flatMap((row) => {
-    if (row.kind !== 'xuangene-folder' || !row.directory) return [];
-    const normalized = normalizePath(row.directory);
-    return normalized ? [normalized] : [];
-  }), [model.rowModel.rows]);
-  const xuangeneGitRepoStatus = useGitRepoStatusMap(xuangeneDirectoryPaths, true);
   const [folderDeleteConfirm, setFolderDeleteConfirm] = React.useState<DeleteFolderConfirmState>(null);
   const [stickyIdentity, setStickyIdentity] = React.useState<string | null>(null);
   const [focusedRowKey, setFocusedRowKey] = React.useState<string | null>(null);
@@ -272,18 +266,6 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       toast.error(t('sidebarFilesTree.toast.revealFailed'));
     });
   }, [files, t]);
-
-  const runForDirectoryProject = React.useCallback(async (
-    directory: string,
-    run: (project: ProjectEntry) => void | Promise<void>,
-  ) => {
-    const project = await ensureProjectForDirectory(directory);
-    if (!project) {
-      toast.error(t('sessions.sidebar.directory.errorAddProjectTitle'));
-      return;
-    }
-    await run(project);
-  }, [t]);
 
   const stickyDescriptorIndex = React.useMemo(() => model.rowModel.stickyHeaders.findIndex(
     (descriptor) => `${descriptor.kind}:${descriptor.id}` === stickyIdentity,
@@ -411,9 +393,22 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
       const directoryProject = normalizedDirectory
         ? findProjectForDirectory(registeredProjects, normalizedDirectory)
         : null;
+      const tempProject = normalizedDirectory && !directoryProject
+        ? { id: createProjectIdFromPath(normalizedDirectory), path: normalizedDirectory }
+        : null;
+      const prepareDirectoryAction = (projectId: string | null): void => {
+        prepareSessionProjectAction({
+          projectId,
+          mobileVariant: view.mobileVariant,
+          closeMobileSwitcher: true,
+          setActiveProjectIdOnly: actions.setActiveProjectIdOnly,
+          setSessionSwitcherOpen: actions.setSessionSwitcherOpen,
+        });
+      };
       const isRepo = directoryProject
         ? Boolean(model.projectRepoStatus.get(directoryProject.id))
-        : Boolean(normalizedDirectory && xuangeneGitRepoStatus.get(normalizedDirectory)?.isGitRepo);
+        : false;
+      const leadDirectory = directoryProject ? projectDirectoryPath(directoryProject) : tempProject?.path;
       return <XuangeneFolderRow
         directory={directory}
         projectTitles={row.projectTitles}
@@ -421,55 +416,42 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         onToggle={() => actions.toggleXuangene(row.collapseKey)}
         isRepo={isRepo}
         hideDirectoryControls={view.hideDirectoryControls}
-        onNewLead={directory && leadsAvailable ? async () => {
-          await runForDirectoryProject(directory, async (project) => {
-            prepareSessionProjectAction({
-              projectId: project.id,
-              mobileVariant: view.mobileVariant,
-              closeMobileSwitcher: true,
-              setActiveProjectIdOnly: actions.setActiveProjectIdOnly,
-              setSessionSwitcherOpen: actions.setSessionSwitcherOpen,
-            });
-            await createProjectLead(projectDirectoryPath(project));
-          });
+        onNewLead={directory && leadsAvailable && leadDirectory ? async () => {
+          prepareDirectoryAction(directoryProject?.id ?? null);
+          await createProjectLead(leadDirectory);
         } : undefined}
-        onNewSession={directory ? () => {
-          void runForDirectoryProject(directory, (project) => {
-            prepareSessionProjectAction({
-              projectId: project.id,
-              mobileVariant: view.mobileVariant,
-              closeMobileSwitcher: true,
-              setActiveProjectIdOnly: actions.setActiveProjectIdOnly,
-              setSessionSwitcherOpen: actions.setSessionSwitcherOpen,
-            });
-            actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: projectDirectoryPath(project) });
-          });
+        onNewSession={tempProject ? () => {
+          prepareDirectoryAction(null);
+          actions.openNewSessionDraft({ selectedProjectId: null, directoryOverride: tempProject.path });
+        } : directoryProject ? () => {
+          prepareDirectoryAction(directoryProject.id);
+          actions.openNewSessionDraft({ selectedProjectId: directoryProject.id, directoryOverride: projectDirectoryPath(directoryProject) });
         } : undefined}
-        onManageWorktrees={directory ? () => {
-          void runForDirectoryProject(directory, (project) => actions.openWorktreesPage(project.id));
-        } : undefined}
-        onManageSpaces={directory && spacesPageAvailable ? () => {
-          void runForDirectoryProject(directory, (project) => useUIStore.getState().setSpacesPageProjectId(project.id));
-        } : undefined}
-        onOpenSourceBoard={directory && openProjectOnBoard ? () => {
-          void runForDirectoryProject(directory, (project) => openProjectOnBoard(project.id));
-        } : undefined}
+        onManageWorktrees={directoryProject ? () => actions.openWorktreesPage(directoryProject.id) : undefined}
+        onManageSpaces={directoryProject && spacesPageAvailable ? () => useUIStore.getState().setSpacesPageProjectId(directoryProject.id) : undefined}
+        onOpenSourceBoard={directoryProject && openProjectOnBoard ? () => openProjectOnBoard(directoryProject.id) : undefined}
         onOpenFolder={directory && files.revealPath ? () => openProjectFolder(directory) : undefined}
-        onRenameStart={directory ? () => {
-          void runForDirectoryProject(directory, (project) => actions.openProjectEditDialog(project.id));
-        } : undefined}
+        onRenameStart={directoryProject ? () => actions.openProjectEditDialog(directoryProject.id) : undefined}
         onArchiveAll={directory ? () => {
-          void runForDirectoryProject(directory, (project) => {
-            const groups = model.projectSections.find((section) => section.project.id === project.id)?.groups
-              ?? model.sectionsForRender.find((section) => section.project.id === project.id)?.groups
-              ?? model.getProjectGroupsForDirectory(directory, project);
+          if (directoryProject) {
+            const groups = model.projectSections.find((section) => section.project.id === directoryProject.id)?.groups
+              ?? model.sectionsForRender.find((section) => section.project.id === directoryProject.id)?.groups
+              ?? model.getProjectGroupsForDirectory(directory, directoryProject);
             const label = getProjectLabel({
-              id: project.id,
-              label: project.label,
-              normalizedPath: projectDirectoryPath(project),
+              id: directoryProject.id,
+              label: directoryProject.label,
+              normalizedPath: projectDirectoryPath(directoryProject),
             }, view.homeDirectory);
             void requestArchiveAll(label, groups);
-          });
+            return;
+          }
+          if (!tempProject) return;
+          const groups = model.getProjectGroupsForDirectory(tempProject.path, tempProject);
+          const label = getProjectLabel({
+            id: tempProject.id,
+            normalizedPath: tempProject.path,
+          }, view.homeDirectory);
+          void requestArchiveAll(label, groups);
         } : undefined}
         onCloseProject={directoryProject ? () => actions.removeProject(directoryProject.id) : undefined}
         deleteDisabled={!deletable}
@@ -759,7 +741,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
       {t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;
-  }, [actions, confirmXuangeneDelete, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, openXuangeneWorkbench, projectPickerOptions, registeredProjects, renameFolder, renderStatus, requestArchiveAll, runForDirectoryProject, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view, xuangeneGitRepoStatus]);
+  }, [actions, confirmXuangeneDelete, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, openXuangeneWorkbench, projectPickerOptions, registeredProjects, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
 
   const structuralIds = React.useMemo(() => model.rowModel.rows.flatMap((row) => {
     if (activeDrag?.kind === 'section') {
