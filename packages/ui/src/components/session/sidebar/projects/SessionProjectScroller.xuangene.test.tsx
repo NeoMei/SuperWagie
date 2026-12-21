@@ -548,7 +548,21 @@ describe('SessionProjectScroller xuangene folder wiring', () => {
     expect(draft.open).toBe(true);
     expect(draft.preserveDirectoryOverride).toBe(true);
     expect(draft.directoryOverride).toBe('/repo');
+    expect(draftTargetRef.current?.selectedDraftProject?.path).toBe('/repo');
+    expect(draftTargetRef.current?.selectedDraftProject?.unregistered).toBe(true);
+    expect(draftTargetRef.current?.draftProjectLabel).toBe('repo');
     expect(draftTargetRef.current?.selectedDraftDirectory).toBe('/repo');
+
+    await act(async () => {
+      draftTargetRef.current?.handleDraftProjectChange(otherProject.id);
+      await wait();
+    });
+
+    const switchedDraft = useSessionUIStore.getState().newSessionDraft;
+    expect(switchedDraft.selectedProjectId).toBe(otherProject.id);
+    expect(switchedDraft.directoryOverride).toBe('/other');
+    expect(switchedDraft.preserveDirectoryOverride).toBe(false);
+    expect(draftTargetRef.current?.draftProjectLabel).toBe('Other');
   });
 
   test('a registered git directory edits, closes, and opens repo actions without addProject', async () => {

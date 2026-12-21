@@ -3995,7 +3995,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         () => isDraftSendWaiting(draftRequestId) && isSpaceCreationRequest(draftRequestId),
     );
     const handleCreateSpace = React.useMemo(() => {
-        if (!isolatedSpacesEnabled || isVSCode || !selectedDraftProject || selectedDraftProject.kind === 'chat') return undefined;
+        if (!isolatedSpacesEnabled || isVSCode || !selectedDraftProject || selectedDraftProject.kind === 'chat' || selectedDraftProject.unregistered) return undefined;
         const project = { id: selectedDraftProject.id, path: selectedDraftProject.path };
         return () => setNewSpaceProject(project);
     }, [isVSCode, isolatedSpacesEnabled, selectedDraftProject]);
@@ -4004,7 +4004,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     // branch or a PR branch can be made where the sidebar has no project headers (Timeline).
     const [newWorktreeProject, setNewWorktreeProject] = React.useState<{ id: string; path: string } | null>(null);
     const handleCreateCustomWorktree = React.useMemo(() => {
-        if (!selectedDraftProject || selectedDraftProject.kind === 'chat') return undefined;
+        if (!selectedDraftProject || selectedDraftProject.kind === 'chat' || selectedDraftProject.unregistered) return undefined;
         const project = { id: selectedDraftProject.id, path: selectedDraftProject.path };
         return () => setNewWorktreeProject(project);
     }, [selectedDraftProject]);

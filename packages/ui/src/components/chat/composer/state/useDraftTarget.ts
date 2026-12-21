@@ -32,6 +32,8 @@ import {
 } from '@/lib/worktrees/worktreeManager';
 import { normalizePath } from '../attachments/filePaths';
 import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
+import { createProjectIdFromPath } from '@/lib/projectId';
+import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useI18n } from '@/lib/i18n';
 import { getGitStatus } from '@/lib/gitApi';
 import { isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
@@ -51,6 +53,7 @@ export interface DraftTargetProject {
     iconImage?: { mime: string; updatedAt: number; source: 'custom' | 'auto' } | null;
     iconBackground?: string | null;
     kind?: 'chat' | 'project';
+    unregistered?: boolean;
 }
 
 /**
@@ -72,7 +75,8 @@ export function getProjectDisplayLabel(project: { label?: string; path: string }
 }
 
 export function useDraftTarget(enabled: boolean) {
-    const configuredProjects: readonly DraftTargetProject[] = useProjectsStore((state) => state.projects);
+    const registeredProjects = useProjectsStore((state) => state.projects);
+    const configuredProjects: readonly DraftTargetProject[] = registeredProjects;
     const { t } = useI18n();
     const spacesJourney = useSpacesStore((state) => state.journey);
     const chatProject = React.useMemo<DraftTargetProject>(() => ({
@@ -81,7 +85,6 @@ export function useDraftTarget(enabled: boolean) {
         label: t('layout.mainTab.chat'),
         kind: 'chat',
     }), [t]);
-    const projects = React.useMemo(() => [chatProject, ...configuredProjects], [chatProject, configuredProjects]);
     const activeProjectId = useProjectsStore((state) => state.activeProjectId);
     const setActiveProjectIdOnly = useProjectsStore((state) => state.setActiveProjectIdOnly);
     const newSessionDraft = useSessionUIStore((s) => s.newSessionDraft);
@@ -90,6 +93,30 @@ export function useDraftTarget(enabled: boolean) {
     const fetchGitStatus = useGitStore((state) => state.fetchStatus);
     const { git: runtimeGit } = useRuntimeAPIs();
 
+    const unregisteredDraftProject = React.useMemo<DraftTargetProject | null>(() => {
+        if (newSessionDraft?.target === 'chat') return null;
+        if (newSessionDraft?.selectedProjectId && configuredProjects.some((project) => project.id === newSessionDraft.selectedProjectId)) {
+            return null;
+        }
+        const overrideDirectory = normalizePath(newSessionDraft?.bootstrapPendingDirectory ?? null)
+            ?? normalizePath(newSessionDraft?.directoryOverride ?? null);
+        if (!overrideDirectory) return null;
+        if (resolveProjectForSessionDirectory(registeredProjects, availableWorktreesByProject, overrideDirectory)) {
+            return null;
+        }
+        return {
+            id: createProjectIdFromPath(overrideDirectory),
+            path: overrideDirectory,
+            label: formatDirectoryName(overrideDirectory),
+            unregistered: true,
+        };
+    }, [availableWorktreesByProject, configuredProjects, newSessionDraft?.bootstrapPendingDirectory, newSessionDraft?.directoryOverride, newSessionDraft?.selectedProjectId, newSessionDraft?.target, registeredProjects]);
+
+    const projects = React.useMemo(
+        () => unregisteredDraftProject ? [chatProject, unregisteredDraftProject, ...configuredProjects] : [chatProject, ...configuredProjects],
+        [chatProject, configuredProjects, unregisteredDraftProject],
+    );
+
     const selectedDraftProject = React.useMemo(() => {
         if (newSessionDraft?.target === 'chat') return chatProject;
         const explicit = newSessionDraft?.selectedProjectId
@@ -97,6 +124,9 @@ export function useDraftTarget(enabled: boolean) {
             : null;
         if (explicit) {
             return explicit;
+        }
+        if (unregisteredDraftProject) {
+            return unregisteredDraftProject;
         }
 
         const active = activeProjectId
@@ -107,7 +137,7 @@ export function useDraftTarget(enabled: boolean) {
         }
 
         return configuredProjects[0] ?? chatProject;
-    }, [activeProjectId, chatProject, configuredProjects, newSessionDraft?.selectedProjectId, newSessionDraft?.target, projects]);
+    }, [activeProjectId, chatProject, configuredProjects, newSessionDraft?.selectedProjectId, newSessionDraft?.target, projects, unregisteredDraftProject]);
 
     const selectedDraftProjectPath = React.useMemo(
         () => selectedDraftProject?.kind === 'chat' ? null : normalizePath(selectedDraftProject?.path ?? null),
@@ -455,6 +485,9 @@ export function useDraftTarget(enabled: boolean) {
         if (draft?.preserveDirectoryOverride && projectId === selectedDraftProject?.id) {
             return;
         }
+        if (project.unregistered) {
+            return;
+        }
         releaseDraftDirectoryPin();
         if (project.kind === 'chat') {
             setNewSessionDraftTarget({ projectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null }, { force: true });
@@ -480,6 +513,14 @@ export function useDraftTarget(enabled: boolean) {
         // Without its pin an unlisted directory leaves the list and the draft
         // snaps to the project root, so re-picking it changes nothing.
         if (draft?.preserveDirectoryOverride && normalizePath(directory) === selectedDraftDirectory) {
+            return;
+        }
+        if (selectedDraftProject.unregistered) {
+            if (normalizePath(directory) === selectedDraftDirectory) return;
+            releaseDraftDirectoryPin();
+            setNewSessionDraftTarget({
+                directoryOverride: directory,
+            }, { force: true });
             return;
         }
         releaseDraftDirectoryPin();
