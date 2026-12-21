@@ -571,34 +571,37 @@ const AssistanceTab: React.FC = () => {
           ariaLabel={t('settings.openchamber.visual.field.draftStartersVisibleAria')}
           settingsItem="chat.draft-starters-visible"
         />
-        <SettingsCheckboxRow
-          checked={sessionRecapEnabled}
-          onChange={setSessionRecapEnabled}
-          label={t('settings.openchamber.visual.field.sessionRecap')}
-          ariaLabel={t('settings.openchamber.visual.field.sessionRecapAria')}
-          settingsItem="chat.session-recap"
-        />
-        <SettingsCheckboxRow
-          checked={sessionSuggestionEnabled}
-          onChange={setSessionSuggestionEnabled}
-          label={t('settings.openchamber.visual.field.sessionSuggestion')}
-          ariaLabel={t('settings.openchamber.visual.field.sessionSuggestionAria')}
-          settingsItem="chat.session-suggestion"
-        />
-        {/* Jev runs on the OpenChamber server, which VS Code does not have.
-            The line naming who decides sits under the label, so it reads as
-            part of this option rather than text between two checkboxes. */}
+        {/* Session recap, next-message suggestion, and Jev review offer run on
+            the server, which VS Code does not have. The line naming who decides
+            sits under the label, so it reads as part of this option rather than
+            text between two checkboxes. */}
         {isVSCode ? null : (
-          <SettingsCheckboxRow
-            checked={jevAvailable && sessionReviewOfferEnabled}
-            onChange={setSessionReviewOfferEnabled}
-            disabled={!jevAvailable}
-            label={t('settings.openchamber.visual.field.sessionReviewOffer')}
-            ariaLabel={t('settings.openchamber.visual.field.sessionReviewOffer')}
-            info={t('settings.openchamber.visual.field.sessionReviewOfferInfo')}
-            footer={<JevAccessNote />}
-            settingsItem="chat.session-review-offer"
-          />
+          <>
+            <SettingsCheckboxRow
+              checked={sessionRecapEnabled}
+              onChange={setSessionRecapEnabled}
+              label={t('settings.openchamber.visual.field.sessionRecap')}
+              ariaLabel={t('settings.openchamber.visual.field.sessionRecapAria')}
+              settingsItem="chat.session-recap"
+            />
+            <SettingsCheckboxRow
+              checked={sessionSuggestionEnabled}
+              onChange={setSessionSuggestionEnabled}
+              label={t('settings.openchamber.visual.field.sessionSuggestion')}
+              ariaLabel={t('settings.openchamber.visual.field.sessionSuggestionAria')}
+              settingsItem="chat.session-suggestion"
+            />
+            <SettingsCheckboxRow
+              checked={jevAvailable && sessionReviewOfferEnabled}
+              onChange={setSessionReviewOfferEnabled}
+              disabled={!jevAvailable}
+              label={t('settings.openchamber.visual.field.sessionReviewOffer')}
+              ariaLabel={t('settings.openchamber.visual.field.sessionReviewOffer')}
+              info={t('settings.openchamber.visual.field.sessionReviewOfferInfo')}
+              footer={<JevAccessNote />}
+              settingsItem="chat.session-review-offer"
+            />
+          </>
         )}
       </SettingsSection>
 

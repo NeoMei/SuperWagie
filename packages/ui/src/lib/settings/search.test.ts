@@ -263,6 +263,28 @@ describe('settings search', () => {
     });
     expect(results.some((result) => result.id === 'integrations.guests')).toBe(false);
   });
+
+  test('finds session recap and next-message suggestion outside VS Code while keeping new-session starters on every surface', () => {
+    for (const [context, assistAvailable] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isMobile: true }, true],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const recapIds = buildSettingsSearchResults({ query: 'recap', runtimeCtx: context, t, getPageTitle: (page) => page })
+        .filter((result) => result.page === 'chat')
+        .map((result) => result.id);
+      const suggestionIds = buildSettingsSearchResults({ query: 'follow up', runtimeCtx: context, t, getPageTitle: (page) => page })
+        .filter((result) => result.page === 'chat')
+        .map((result) => result.id);
+      const starterIds = buildSettingsSearchResults({ query: 'starters', runtimeCtx: context, t, getPageTitle: (page) => page })
+        .map((result) => result.id);
+
+      expect(recapIds.includes('chat.session-recap')).toBe(assistAvailable);
+      expect(suggestionIds.includes('chat.session-suggestion')).toBe(assistAvailable);
+      expect(starterIds.includes('chat.draft-starters-visible')).toBe(true);
+    }
+  });
 });
 
 test('conversation learning controls are searchable on server runtimes and hidden in VS Code', () => {
