@@ -24,3 +24,20 @@ export const relaunchAfterExit = ({
   });
   child.unref();
 };
+
+export const runsFromAppImage = ({ app, isLinuxPackageInstall, platform = process.platform, env = process.env }) => (
+  platform === 'linux' && app.isPackaged && Boolean(env.APPIMAGE) && !isLinuxPackageInstall()
+);
+
+export const relaunchInstalledApp = ({
+  app,
+  isLinuxPackageInstall,
+  platform = process.platform,
+  env = process.env,
+  argv = process.argv,
+  relaunch = relaunchAfterExit,
+}) => {
+  if (isLinuxPackageInstall()) relaunch({ command: argv });
+  else if (runsFromAppImage({ app, isLinuxPackageInstall, platform, env })) relaunch({ command: [env.APPIMAGE, ...argv.slice(1)] });
+  else app.relaunch();
+};
