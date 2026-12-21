@@ -10,6 +10,7 @@ import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { useI18n } from '@/lib/i18n';
 import { subscribePlatformAccountState } from '@/lib/platformAccount';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { useInputStore } from '@/sync/input-store';
@@ -26,6 +27,7 @@ const handoffResponseSchema = z.object({
   status: z.enum(['handoff', 'direct', 'signed-out']),
   centralUserId: z.string().nullable(),
   url: z.string().min(1),
+  reason: z.enum(['legacy_password_required']).optional(),
 });
 
 const serviceStatusSchema = z.object({
@@ -42,6 +44,7 @@ const serviceStatusSchema = z.object({
   runtime: z.object({
     installed: z.boolean(),
     version: z.string().nullable().optional(),
+    electronRunAsNode: z.boolean().optional(),
   }),
   recommendedCommand: z.array(z.string()).nullable(),
 });
@@ -78,6 +81,7 @@ const installJobSchema = z.object({
   ok: z.boolean().nullable().optional(),
   error: z.string().nullable().optional(),
   command: z.array(z.string()).nullable().optional(),
+  electronRunAsNode: z.boolean().optional(),
 });
 
 const errorPayloadSchema = z.object({
@@ -128,7 +132,10 @@ type AgentWikiLocation = {
 type McpSyncPayload = {
   command: string[];
   agentWikiHome?: string;
+  electronRunAsNode?: boolean;
 };
+
+type HandoffNoticeKind = 'legacy' | 'failed' | null;
 
 type AttachMetadata = {
   spaceId?: string;
@@ -263,6 +270,7 @@ const buildInPageSnapshotScript = (): string => `
 const HANDOFF_REQUEST_TIMEOUT_MS = 15_000;
 const AUTO_HANDOFF_COOLDOWN_MS = 10_000;
 const MAX_CONSECUTIVE_AUTO_HANDOFFS = 2;
+const LOGIN_RETRY_GRACE_MS = 8_000;
 
 function isAgentWikiUnauthenticatedUrl(rawUrl: string, webOrigin: string): boolean {
   try {
@@ -324,19 +332,46 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
   const [chromium] = React.useState(isChromiumHost);
 
   const [webOrigin, setWebOrigin] = React.useState<string>(readStoredWebOrigin);
+  const webOriginRef = React.useRef<string>(webOrigin);
+  webOriginRef.current = webOrigin;
+  const [runtimeEpoch, setRuntimeEpoch] = React.useState(0);
+  const runtimeEpochRef = React.useRef(runtimeEpoch);
+  runtimeEpochRef.current = runtimeEpoch;
   const [initialSrc, setInitialSrc] = React.useState<string | null>(null);
   const [iframeSrc, setIframeSrc] = React.useState<string | null>(null);
   const [iframeReloadNonce, setIframeReloadNonce] = React.useState(0);
+  const [handoffPending, setHandoffPending] = React.useState(false);
+  const [handoffNoticeKind, setHandoffNoticeKind] = React.useState<HandoffNoticeKind>(null);
+  const [noticeDismissed, setNoticeDismissed] = React.useState(false);
 
   const [webviewElement, setWebviewElement] = React.useState<WebviewElement | null>(null);
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const syncedCentralUserRef = React.useRef<string | null>(null);
+  const signedOutRef = React.useRef(false);
   const activeUrlRef = React.useRef<string>(`${webOrigin}/dashboard`);
   const handoffInFlightRef = React.useRef(false);
   const initialHandoffResolvedRef = React.useRef(false);
+  const loginRetryTimerRef = React.useRef<number | null>(null);
   const lastAutoHandoffAtRef = React.useRef(0);
   const consecutiveAutoHandoffsRef = React.useRef(0);
+  const mountedRef = React.useRef(true);
   const wasVisibleRef = React.useRef(visible);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const clearLoginRetryTimer = React.useCallback(() => {
+    if (loginRetryTimerRef.current !== null) {
+      window.clearTimeout(loginRetryTimerRef.current);
+      loginRetryTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => clearLoginRetryTimer, [clearLoginRetryTimer]);
 
   const attachWebview = React.useCallback((node: WebviewElement | null) => {
     webviewRef.current = node;
@@ -344,6 +379,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
   }, []);
 
   const navigateWorkspace = React.useCallback((targetUrl: string) => {
+    clearLoginRetryTimer();
     activeUrlRef.current = targetUrl;
     if (!chromium) {
       setIframeSrc(targetUrl);
@@ -359,7 +395,19 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     } catch {
       setInitialSrc(targetUrl);
     }
-  }, [chromium]);
+  }, [chromium, clearLoginRetryTimer]);
+
+  const updateNoticeFromDirectHandoff = React.useCallback((handoff: HandoffResponse, showWhenSignedOut: boolean) => {
+    if (handoff.reason === 'legacy_password_required') {
+      setHandoffNoticeKind('legacy');
+      setNoticeDismissed(false);
+      return;
+    }
+    if (handoff.centralUserId !== null || showWhenSignedOut) {
+      setHandoffNoticeKind('failed');
+      setNoticeDismissed(false);
+    }
+  }, []);
 
   const attemptHandoffRecovery = React.useCallback(async (reason: 'auto' | 'manual'): Promise<boolean> => {
     if (handoffInFlightRef.current) return false;
@@ -370,46 +418,81 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
       lastAutoHandoffAtRef.current = now;
       consecutiveAutoHandoffsRef.current += 1;
     } else {
+      signedOutRef.current = false;
       consecutiveAutoHandoffsRef.current = 0;
+      lastAutoHandoffAtRef.current = 0;
     }
+    const epoch = runtimeEpochRef.current;
     handoffInFlightRef.current = true;
+    setHandoffPending(true);
     try {
       const returnTo = resolveHandoffReturnTo(activeUrlRef.current, webOrigin);
       const handoff = await requestWebHandoff(webOrigin, returnTo);
+      if (!mountedRef.current || runtimeEpochRef.current !== epoch) return false;
       if (handoff.status === 'handoff') {
+        signedOutRef.current = false;
         syncedCentralUserRef.current = handoff.centralUserId;
+        setHandoffNoticeKind(null);
+        setNoticeDismissed(false);
         navigateWorkspace(handoff.url);
         return true;
       }
       if (handoff.status === 'signed-out') {
+        signedOutRef.current = true;
         syncedCentralUserRef.current = null;
+        setHandoffNoticeKind(null);
+        setNoticeDismissed(false);
+        return false;
+      }
+      updateNoticeFromDirectHandoff(handoff, reason === 'manual');
+      if (reason === 'manual') {
+        navigateWorkspace(handoff.url);
       }
       return false;
     } finally {
-      handoffInFlightRef.current = false;
+      if (runtimeEpochRef.current === epoch) {
+        handoffInFlightRef.current = false;
+        if (mountedRef.current) setHandoffPending(false);
+      }
     }
-  }, [navigateWorkspace, webOrigin]);
+  }, [navigateWorkspace, updateNoticeFromDirectHandoff, webOrigin]);
+
+  const scheduleLoginRetry = React.useCallback((origin: string) => {
+    if (loginRetryTimerRef.current !== null || signedOutRef.current) return;
+    loginRetryTimerRef.current = window.setTimeout(() => {
+      loginRetryTimerRef.current = null;
+      if (!mountedRef.current || !initialHandoffResolvedRef.current || signedOutRef.current) return;
+      if (webOriginRef.current !== origin) return;
+      if (!isAgentWikiUnauthenticatedUrl(activeUrlRef.current, origin)) return;
+      void attemptHandoffRecovery('auto');
+    }, LOGIN_RETRY_GRACE_MS);
+  }, [attemptHandoffRecovery]);
 
   const handleNavigationUrlChange = React.useCallback((nextUrl: string) => {
     if (!nextUrl) return;
     activeUrlRef.current = nextUrl;
     if (!initialHandoffResolvedRef.current) return;
     if (isAgentWikiUnauthenticatedUrl(nextUrl, webOrigin)) {
-      // If a stale persisted AgentWiki token triggered a 401 redirect back to
-      // the login landing page (which also clears localStorage), issuing a
-      // fresh handoff recovers the session automatically on the next navigation.
-      void attemptHandoffRecovery('auto');
+      // Wait for redirects or in-flight handoffs to settle before minting a
+      // recovery handoff, preventing premature exhaustion of the retry budget.
+      if (!signedOutRef.current) {
+        scheduleLoginRetry(webOrigin);
+      } else {
+        clearLoginRetryTimer();
+      }
       return;
     }
+    clearLoginRetryTimer();
     try {
       const parsed = new URL(nextUrl);
       if (parsed.origin === webOrigin && !parsed.pathname.startsWith('/unihub')) {
         consecutiveAutoHandoffsRef.current = 0;
+        setHandoffNoticeKind(null);
       }
     } catch {
       // Ignore malformed URLs.
     }
-  }, [attemptHandoffRecovery, webOrigin]);
+  }, [clearLoginRetryTimer, scheduleLoginRetry, webOrigin]);
 
   const navigation = useWebviewNavigation(webviewElement, {
     initialUrl: initialSrc ?? '',
@@ -419,15 +502,29 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
   // Resolve initial URL with automatic SuperWagie UniHub handoff (or direct persistent session).
   React.useEffect(() => {
     let cancelled = false;
+    const epoch = runtimeEpochRef.current;
     handoffInFlightRef.current = true;
+    setHandoffPending(true);
     void requestWebHandoff(webOrigin, '/dashboard').then((handoff) => {
-      handoffInFlightRef.current = false;
-      if (cancelled) return;
+      if (runtimeEpochRef.current === epoch) {
+        handoffInFlightRef.current = false;
+        if (mountedRef.current) setHandoffPending(false);
+      }
+      if (cancelled || !mountedRef.current || runtimeEpochRef.current !== epoch) return;
       initialHandoffResolvedRef.current = true;
-      if (handoff.status === 'handoff' && handoff.centralUserId) {
+      if (handoff.status === 'handoff') {
+        signedOutRef.current = false;
         syncedCentralUserRef.current = handoff.centralUserId;
+        setHandoffNoticeKind(null);
+        setNoticeDismissed(false);
       } else if (handoff.status === 'signed-out') {
+        signedOutRef.current = true;
         syncedCentralUserRef.current = null;
+        setHandoffNoticeKind(null);
+        setNoticeDismissed(false);
+      } else {
+        signedOutRef.current = false;
+        updateNoticeFromDirectHandoff(handoff, false);
       }
       activeUrlRef.current = handoff.url;
       if (chromium) {
@@ -444,14 +541,14 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
       cancelled = true;
       handoffInFlightRef.current = false;
     };
-  }, [chromium, navigateWorkspace, webOrigin]);
+  }, [chromium, navigateWorkspace, runtimeEpoch, updateNoticeFromDirectHandoff, webOrigin]);
 
   // Re-attempt seamless handoff when reopening the kept-alive panel if it is
   // currently unauthenticated or never completed a handoff.
   React.useEffect(() => {
     const becameVisible = visible && !wasVisibleRef.current;
     wasVisibleRef.current = visible;
-    if (!becameVisible || !initialHandoffResolvedRef.current) return;
+    if (!becameVisible || !initialHandoffResolvedRef.current || signedOutRef.current) return;
     if (isAgentWikiUnauthenticatedUrl(activeUrlRef.current, webOrigin) || syncedCentralUserRef.current === null) {
       consecutiveAutoHandoffsRef.current = 0;
       lastAutoHandoffAtRef.current = 0;
@@ -459,23 +556,47 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     }
   }, [attemptHandoffRecovery, visible, webOrigin]);
 
-  // Keep embedded AgentWiki signed into the same UniHub account when SuperWagie's user signs in or switches.
+  // Keep embedded AgentWiki signed into the same UniHub account when SuperWagie's user signs in, switches, or signs out.
   React.useEffect(() => subscribePlatformAccountState((state) => {
     if (state.status !== 'signed-in') {
+      const hadSyncedUser = syncedCentralUserRef.current !== null;
+      signedOutRef.current = true;
+      clearLoginRetryTimer();
       syncedCentralUserRef.current = null;
       consecutiveAutoHandoffsRef.current = 0;
+      lastAutoHandoffAtRef.current = 0;
+      setHandoffNoticeKind(null);
+      setNoticeDismissed(false);
+      if (hadSyncedUser && initialHandoffResolvedRef.current) {
+        navigateWorkspace(`${webOrigin}/unihub?logout=1`);
+      }
       return;
     }
-    if (syncedCentralUserRef.current === state.user.id) return;
+    signedOutRef.current = false;
+    const previousSyncedUser = syncedCentralUserRef.current;
+    if (previousSyncedUser === state.user.id) return;
     const returnTo = resolveHandoffReturnTo(activeUrlRef.current, webOrigin);
+    const epoch = runtimeEpochRef.current;
     void requestWebHandoff(webOrigin, returnTo).then((handoff) => {
+      if (!mountedRef.current || runtimeEpochRef.current !== epoch) return;
       if (handoff.status === 'handoff') {
         syncedCentralUserRef.current = handoff.centralUserId ?? state.user.id;
         consecutiveAutoHandoffsRef.current = 0;
+        lastAutoHandoffAtRef.current = 0;
+        setHandoffNoticeKind(null);
+        setNoticeDismissed(false);
         navigateWorkspace(handoff.url);
+        return;
+      }
+      syncedCentralUserRef.current = null;
+      if (handoff.status === 'direct') {
+        updateNoticeFromDirectHandoff(handoff, false);
+      }
+      if (previousSyncedUser !== null) {
+        navigateWorkspace(`${webOrigin}/unihub?logout=1&returnTo=${encodeURIComponent(returnTo)}`);
       }
     });
-  }), [navigateWorkspace, webOrigin]);
+  }), [clearLoginRetryTimer, navigateWorkspace, updateNoticeFromDirectHandoff, webOrigin]);
 
   // --- MCP status & lightweight header popover state ------------------------
   const [popoverOpen, setPopoverOpen] = React.useState(false);
@@ -540,7 +661,22 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
 
   React.useEffect(() => {
     void refreshMcpState();
-  }, [refreshMcpState]);
+  }, [refreshMcpState, runtimeEpoch]);
+
+  // Reset handoff and MCP state when switching between local and remote host runtimes.
+  React.useEffect(() => subscribeRuntimeEndpointChanged(() => {
+    clearLoginRetryTimer();
+    syncedCentralUserRef.current = null;
+    signedOutRef.current = false;
+    initialHandoffResolvedRef.current = false;
+    handoffInFlightRef.current = false;
+    consecutiveAutoHandoffsRef.current = 0;
+    lastAutoHandoffAtRef.current = 0;
+    setHandoffPending(false);
+    setHandoffNoticeKind(null);
+    setNoticeDismissed(false);
+    setRuntimeEpoch((epoch) => epoch + 1);
+  }), [clearLoginRetryTimer]);
 
   // Dismiss MCP popover on outside click or Escape.
   React.useEffect(() => {
@@ -611,6 +747,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
       : null;
 
     let command = statusData?.recommendedCommand ?? null;
+    let electronRunAsNode = statusData?.runtime.electronRunAsNode === true;
     const agentWikiHome = statusData?.agentWikiHome ?? '';
 
     if (!command) {
@@ -631,6 +768,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
         if (job?.running) continue;
         if (job?.ok && job.command) {
           command = job.command;
+          electronRunAsNode = job.electronRunAsNode === true;
           break;
         }
         throw new Error(job?.error || (zh ? '本地网关运行时安装失败' : 'Gateway runtime installation failed'));
@@ -645,6 +783,9 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     const syncBody: McpSyncPayload = { command };
     if (agentWikiHome) {
       syncBody.agentWikiHome = agentWikiHome;
+    }
+    if (electronRunAsNode) {
+      syncBody.electronRunAsNode = true;
     }
     const syncRes = await proxyGuestRequest(AGENTWIKI_WORKSPACE_GUEST_ID, {
       method: 'POST',
@@ -1270,6 +1411,49 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
       ) : null}
 
       <div className="relative min-h-0 flex-1 bg-background">
+        {handoffNoticeKind && !noticeDismissed ? (
+          <div
+            data-agentwiki-handoff-notice={handoffNoticeKind}
+            role="status"
+            className="absolute inset-x-2 top-2 z-20 flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--status-warning)_35%,transparent)] bg-background/95 px-2.5 py-2 text-xs text-foreground shadow-sm backdrop-blur-sm"
+          >
+            <span
+              aria-hidden="true"
+              className="mt-1 size-1.5 shrink-0 rounded-full bg-[var(--status-warning)]"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="font-medium leading-snug">
+                {handoffNoticeKind === 'legacy'
+                  ? t('builtins.agentwiki.handoff.legacyTitle')
+                  : t('builtins.agentwiki.handoff.failedTitle')}
+              </div>
+              <div className="text-[11px] leading-snug text-muted-foreground">
+                {handoffNoticeKind === 'legacy'
+                  ? t('builtins.agentwiki.handoff.legacyBody')
+                  : t('builtins.agentwiki.handoff.failedBody')}
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              disabled={handoffPending}
+              onClick={() => void attemptHandoffRecovery('manual')}
+              className="h-6 shrink-0 px-2 text-[11px]"
+            >
+              {t('builtins.agentwiki.handoff.retry')}
+            </Button>
+            <button
+              type="button"
+              aria-label={t('builtins.agentwiki.handoff.dismiss')}
+              title={t('builtins.agentwiki.handoff.dismiss')}
+              onClick={() => setNoticeDismissed(true)}
+              className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-base)]"
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
+        ) : null}
         {chromium ? (
           initialSrc ? (
             <webview

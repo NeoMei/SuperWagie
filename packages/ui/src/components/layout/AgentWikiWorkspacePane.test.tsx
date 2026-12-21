@@ -21,7 +21,15 @@ const serviceProxyReqSchema = z.object({
 });
 
 async function withDomHarness(
-  options: { electron?: boolean },
+  options: {
+    electron?: boolean;
+    handoffPayload?: {
+      status: 'handoff' | 'direct' | 'signed-out';
+      centralUserId: string | null;
+      url?: string;
+      reason?: 'legacy_password_required';
+    };
+  },
   run: (ctx: { headerSlot: HTMLDivElement; container: HTMLDivElement; requests: Array<{ url: string; body: string }> }) => Promise<void>,
 ) {
   const dom = new Window({ url: 'http://agentwiki-pane.test', settings: { disableIframePageLoading: true } });
@@ -57,6 +65,12 @@ async function withDomHarness(
     if (url.includes('/api/platform-account/agentwiki/web-handoff')) {
       const parsedReq = body ? handoffMockReqSchema.safeParse(JSON.parse(body)) : null;
       const returnTo = parsedReq?.success && parsedReq.data.returnTo ? parsedReq.data.returnTo : '/dashboard';
+      if (options.handoffPayload) {
+        return Response.json({
+          ...options.handoffPayload,
+          url: options.handoffPayload.url ?? `https://agentwiki.quukk.com${returnTo}`,
+        });
+      }
       return Response.json({
         status: 'handoff',
         centralUserId: 'central-user-1',
@@ -260,7 +274,33 @@ test('recovers AgentWiki login on reload after an initial direct fallback withou
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
 
+    expect(loadedUrls.some((u) => u.includes('/unihub?logout=1'))).toBe(true);
     expect(loadedUrls.some((u) => u.includes('seamless_handoff='))).toBe(true);
     expect(reloadCalls).toHaveLength(0);
   });
+});
+
+test('shows dismissible legacy account notice when web-handoff reports legacy_password_required', async () => {
+  await withDomHarness(
+    {
+      electron: true,
+      handoffPayload: {
+        status: 'direct',
+        centralUserId: 'central-legacy-1',
+        reason: 'legacy_password_required',
+      },
+    },
+    async ({ container }) => {
+      const notice = container.querySelector('[data-agentwiki-handoff-notice="legacy"]');
+      expect(notice).not.toBeNull();
+      const dismissBtn = Array.from(notice!.querySelectorAll('button')).find(
+        (b) => b.getAttribute('aria-label') === '关闭' || b.getAttribute('aria-label') === 'Dismiss',
+      );
+      expect(dismissBtn).toBeDefined();
+      await act(async () => {
+        dismissBtn?.click();
+      });
+      expect(container.querySelector('[data-agentwiki-handoff-notice]')).toBeNull();
+    },
+  );
 });

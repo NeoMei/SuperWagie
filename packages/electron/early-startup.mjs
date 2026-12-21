@@ -29,6 +29,7 @@ import { createShellEnvironmentLoader } from './shell-environment.mjs';
 import { isSplashColor } from './remote-page-policy.mjs';
 import { clearAppImageArgv0FromProcessEnv } from '@openchamber/web/server/lib/inherited-env.js';
 import { WINDOWS_REGISTRY_PATH_KEYS, expandWindowsEnvReferences, parseWindowsRegistryPath, windowsRegistryPathQuery } from '@openchamber/web/server/lib/opencode/windows-registry-path.js';
+import { parseWindowsSystemProxy, windowsSystemProxyQuery } from '@openchamber/web/server/lib/outbound-proxy.js';
 import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
 import { APP_NAME, DEEP_LINK_PROTOCOL } from './branding.mjs';
 
@@ -601,8 +602,31 @@ const readWindowsRegistryPath = async (key) => {
   }
 };
 
+const hasExplicitProxyEnv = (env = process.env) => Boolean(
+  (env.HTTP_PROXY || env.http_proxy || env.HTTPS_PROXY || env.https_proxy || env.ALL_PROXY || env.all_proxy || '').trim(),
+);
+
+const readWindowsSystemProxy = async () => {
+  if (hasExplicitProxyEnv(process.env)) return {};
+  const { command, args } = windowsSystemProxyQuery();
+  try {
+    const { stdout } = await execFileAsync(command, args, {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5_000,
+      signal: shellEnvironmentAbort.signal,
+    });
+    return parseWindowsSystemProxy(stdout);
+  } catch {
+    return {};
+  }
+};
+
 const loadWindowsEnv = async () => {
-  const registryPaths = await Promise.all(WINDOWS_REGISTRY_PATH_KEYS.map(readWindowsRegistryPath));
+  const [registryPaths, proxyEnv] = await Promise.all([
+    Promise.all(WINDOWS_REGISTRY_PATH_KEYS.map(readWindowsRegistryPath)),
+    readWindowsSystemProxy(),
+  ]);
   const homeDir = os.homedir();
   const localAppData = process.env.LOCALAPPDATA || path.join(homeDir, 'AppData', 'Local');
   const appData = process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
@@ -615,6 +639,7 @@ const loadWindowsEnv = async () => {
     path.join(appData, 'npm'),
   ];
   return {
+    ...proxyEnv,
     PATH: [...registryPaths, process.env.PATH, ...commonPaths]
       .filter(Boolean)
       .map(expandWindowsEnvReferences)
