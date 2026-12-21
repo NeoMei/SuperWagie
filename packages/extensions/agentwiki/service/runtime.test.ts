@@ -90,6 +90,7 @@ describe('agentwiki gateway runtime resolution and bundled installer', () => {
           '#!/bin/sh',
           'if [ "$BUN_BE_BUN" != "1" ]; then exit 2; fi',
           'if [ "$1" = "--version" ]; then echo "1.4.4"; exit 0; fi',
+          'if [ "$1" = "install" ] && [ "$2" = "--help" ]; then echo "Usage: bun install [flags]"; exit 0; fi',
           'if [ "$1" = "install" ]; then',
           `  printf "%s\\n" "$@" > "${argsLog}"`,
           '  /bin/mkdir -p node_modules/@neomei/agentwiki-local-sync/dist',
@@ -186,6 +187,52 @@ describe('agentwiki gateway runtime resolution and bundled installer', () => {
       const argsText = await readFile(npmArgsLog, 'utf8');
       expect(argsText).toContain('--prefix');
       expect(argsText).toContain('@neomei/agentwiki-local-sync@0.13.8');
+    });
+
+    it('skips Node-based compatibility opencode launchers that do not support BUN_BE_BUN install', async () => {
+      const home = await makeTempDir('agentwiki-runtime-intel-compat-');
+      const compatCliDir = join(home, 'compat-opencode-cli');
+      const pathBinDir = join(home, 'path-bin');
+      await mkdir(compatCliDir, { recursive: true });
+      await mkdir(pathBinDir, { recursive: true });
+
+      const compatLauncher = join(compatCliDir, 'opencode');
+      await writeFile(
+        compatLauncher,
+        [
+          '#!/bin/sh',
+          'case "${1:-}" in',
+          '  serve|--version|-v|--help|-h) echo "2.1.4"; exit 0 ;;',
+          '  *) exit 64 ;;',
+          'esac',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      await chmod(compatLauncher, 0o755);
+
+      const workingBun = join(pathBinDir, 'bun');
+      await writeFile(
+        workingBun,
+        [
+          '#!/bin/sh',
+          'if [ "$BUN_BE_BUN" = "1" ] && [ "$1" = "install" ] && [ "$2" = "--help" ]; then',
+          '  echo "Usage: bun install [flags]"',
+          '  exit 0',
+          'fi',
+          'exit 1',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      await chmod(workingBun, 0o755);
+
+      const selected = await resolveBunPackageInstaller({
+        HOME: home,
+        PATH: pathBinDir,
+        OPENCHAMBER_BUNDLED_OPENCODE_CLI_DIR: compatCliDir,
+      });
+      expect(selected).toEndWith('/path-bin/bun');
     });
   }
 });

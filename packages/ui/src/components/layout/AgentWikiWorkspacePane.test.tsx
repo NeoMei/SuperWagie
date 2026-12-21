@@ -291,6 +291,46 @@ test('shows dismissible legacy account notice when web-handoff reports legacy_pa
       },
     },
     async ({ container }) => {
+    const notice = container.querySelector('[data-agentwiki-handoff-notice="legacy"]');
+      expect(notice).not.toBeNull();
+
+      // Simulate fallback /dashboard navigation before AgentWiki redirects to login:
+      // notice must remain visible when in-page auth is not confirmed, then clear once confirmed.
+      const webview = container.querySelector('webview');
+      expect(webview).not.toBeNull();
+      let isAuthenticatedInPage = false;
+      Object.assign(webview!, {
+        getURL: () => 'https://agentwiki.quukk.com/dashboard',
+        executeJavaScript: async () => isAuthenticatedInPage,
+      });
+
+      await act(async () => {
+        webview!.dispatchEvent(Object.assign(new Event('did-navigate'), { url: 'https://agentwiki.quukk.com/dashboard' }));
+        await new Promise((resolve) => setTimeout(resolve, 160));
+      });
+      expect(container.querySelector('[data-agentwiki-handoff-notice="legacy"]')).not.toBeNull();
+
+      isAuthenticatedInPage = true;
+      await act(async () => {
+        webview!.dispatchEvent(Object.assign(new Event('did-navigate-in-page'), { url: 'https://agentwiki.quukk.com/dashboard' }));
+        await new Promise((resolve) => setTimeout(resolve, 160));
+      });
+      expect(container.querySelector('[data-agentwiki-handoff-notice]')).toBeNull();
+    },
+  );
+});
+
+test('allows manually dismissing legacy account notice', async () => {
+  await withDomHarness(
+    {
+      electron: true,
+      handoffPayload: {
+        status: 'direct',
+        centralUserId: 'central-legacy-2',
+        reason: 'legacy_password_required',
+      },
+    },
+    async ({ container }) => {
       const notice = container.querySelector('[data-agentwiki-handoff-notice="legacy"]');
       expect(notice).not.toBeNull();
       const dismissBtn = Array.from(notice!.querySelectorAll('button')).find(

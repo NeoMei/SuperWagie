@@ -227,6 +227,41 @@ const TianshuMark: React.FC<{ className?: string }> = ({ className }) => (
   </svg>
 );
 
+const buildInPageAuthCheckScript = (): string => `
+(() => {
+  try {
+    const path = String(window.location.pathname || '');
+    const hash = String(window.location.hash || '').toLowerCase();
+    if (path.startsWith('/unihub') || path.startsWith('/login') || hash.includes('login')) {
+      return false;
+    }
+    let token = '';
+    const rawSession = window.localStorage.getItem('agentwiki.auth.session');
+    if (rawSession) {
+      const parsed = JSON.parse(rawSession);
+      if (parsed && typeof parsed.token === 'string') {
+        token = parsed.token.trim();
+      }
+    }
+    if (!token) {
+      token = String(window.localStorage.getItem('token') || '').trim();
+    }
+    if (!token) return false;
+    const segments = token.split('.');
+    if (segments.length === 3 && segments[1]) {
+      const base64 = segments[1].replace(/-/g, '+').replace(/_/g, '/');
+      const payload = JSON.parse(atob(base64));
+      if (payload && typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+})();
+`;
+
 const buildInPageSnapshotScript = (): string => `
 (async () => {
   const url = String(window.location.href || '');
@@ -271,6 +306,7 @@ const HANDOFF_REQUEST_TIMEOUT_MS = 15_000;
 const AUTO_HANDOFF_COOLDOWN_MS = 10_000;
 const MAX_CONSECUTIVE_AUTO_HANDOFFS = 2;
 const LOGIN_RETRY_GRACE_MS = 8_000;
+const AUTH_CONFIRM_SETTLE_MS = 120;
 
 function isAgentWikiUnauthenticatedUrl(rawUrl: string, webOrigin: string): boolean {
   try {
@@ -352,6 +388,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
   const handoffInFlightRef = React.useRef(false);
   const initialHandoffResolvedRef = React.useRef(false);
   const loginRetryTimerRef = React.useRef<number | null>(null);
+  const authConfirmTimerRef = React.useRef<number | null>(null);
   const lastAutoHandoffAtRef = React.useRef(0);
   const consecutiveAutoHandoffsRef = React.useRef(0);
   const mountedRef = React.useRef(true);
@@ -371,7 +408,17 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     }
   }, []);
 
-  React.useEffect(() => clearLoginRetryTimer, [clearLoginRetryTimer]);
+  const clearAuthConfirmTimer = React.useCallback(() => {
+    if (authConfirmTimerRef.current !== null) {
+      window.clearTimeout(authConfirmTimerRef.current);
+      authConfirmTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => () => {
+    clearLoginRetryTimer();
+    clearAuthConfirmTimer();
+  }, [clearAuthConfirmTimer, clearLoginRetryTimer]);
 
   const attachWebview = React.useCallback((node: WebviewElement | null) => {
     webviewRef.current = node;
@@ -444,6 +491,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
         setNoticeDismissed(false);
         return false;
       }
+      syncedCentralUserRef.current = null;
       updateNoticeFromDirectHandoff(handoff, reason === 'manual');
       if (reason === 'manual') {
         navigateWorkspace(handoff.url);
@@ -473,6 +521,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     activeUrlRef.current = nextUrl;
     if (!initialHandoffResolvedRef.current) return;
     if (isAgentWikiUnauthenticatedUrl(nextUrl, webOrigin)) {
+      clearAuthConfirmTimer();
       // Wait for redirects or in-flight handoffs to settle before minting a
       // recovery handoff, preventing premature exhaustion of the retry budget.
       if (!signedOutRef.current) {
@@ -486,13 +535,39 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     try {
       const parsed = new URL(nextUrl);
       if (parsed.origin === webOrigin && !parsed.pathname.startsWith('/unihub')) {
-        consecutiveAutoHandoffsRef.current = 0;
-        setHandoffNoticeKind(null);
+        if (syncedCentralUserRef.current !== null) {
+          clearAuthConfirmTimer();
+          consecutiveAutoHandoffsRef.current = 0;
+          setHandoffNoticeKind(null);
+          return;
+        }
+        if (chromium) {
+          clearAuthConfirmTimer();
+          const epoch = runtimeEpochRef.current;
+          const expectedOrigin = webOrigin;
+          authConfirmTimerRef.current = window.setTimeout(() => {
+            authConfirmTimerRef.current = null;
+            if (!mountedRef.current || runtimeEpochRef.current !== epoch) return;
+            if (isAgentWikiUnauthenticatedUrl(activeUrlRef.current, expectedOrigin)) return;
+            const webview = webviewRef.current;
+            if (!webview) return;
+            void Promise.race([
+              webview.executeJavaScript(buildInPageAuthCheckScript(), false),
+              new Promise<false>((resolve) => window.setTimeout(() => resolve(false), 1500)),
+            ]).then((confirmed) => {
+              if (!mountedRef.current || runtimeEpochRef.current !== epoch) return;
+              if (confirmed === true && !isAgentWikiUnauthenticatedUrl(activeUrlRef.current, expectedOrigin)) {
+                consecutiveAutoHandoffsRef.current = 0;
+                setHandoffNoticeKind(null);
+              }
+            }).catch(() => undefined);
+          }, AUTH_CONFIRM_SETTLE_MS);
+        }
       }
     } catch {
       // Ignore malformed URLs.
     }
-  }, [clearLoginRetryTimer, scheduleLoginRetry, webOrigin]);
+  }, [chromium, clearAuthConfirmTimer, clearLoginRetryTimer, scheduleLoginRetry, webOrigin]);
 
   const navigation = useWebviewNavigation(webviewElement, {
     initialUrl: initialSrc ?? '',
@@ -563,6 +638,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
       const hadSyncedUser = syncedCentralUserRef.current !== null;
       signedOutRef.current = true;
       clearLoginRetryTimer();
+      clearAuthConfirmTimer();
       syncedCentralUserRef.current = null;
       consecutiveAutoHandoffsRef.current = 0;
       lastAutoHandoffAtRef.current = 0;
@@ -597,7 +673,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
         navigateWorkspace(`${webOrigin}/unihub?logout=1&returnTo=${encodeURIComponent(returnTo)}`);
       }
     });
-  }), [clearLoginRetryTimer, navigateWorkspace, updateNoticeFromDirectHandoff, webOrigin]);
+  }), [clearAuthConfirmTimer, clearLoginRetryTimer, navigateWorkspace, updateNoticeFromDirectHandoff, webOrigin]);
 
   // --- MCP status & lightweight header popover state ------------------------
   const [popoverOpen, setPopoverOpen] = React.useState(false);
@@ -667,6 +743,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
   // Reset handoff and MCP state when switching between local and remote host runtimes.
   React.useEffect(() => subscribeRuntimeEndpointChanged(() => {
     clearLoginRetryTimer();
+    clearAuthConfirmTimer();
     syncedCentralUserRef.current = null;
     signedOutRef.current = false;
     initialHandoffResolvedRef.current = false;
@@ -677,7 +754,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     setHandoffNoticeKind(null);
     setNoticeDismissed(false);
     setRuntimeEpoch((epoch) => epoch + 1);
-  }), [clearLoginRetryTimer]);
+  }), [clearAuthConfirmTimer, clearLoginRetryTimer]);
 
   // Dismiss MCP popover on outside click or Escape.
   React.useEffect(() => {

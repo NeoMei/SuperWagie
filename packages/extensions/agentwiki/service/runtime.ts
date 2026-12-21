@@ -315,12 +315,12 @@ async function isExecutableBunCarrier(candidate: string, env: NodeJS.ProcessEnv)
   try {
     const resolved = await realpath(candidate).catch(() => candidate);
     await access(resolved, process.platform === 'win32' ? constants.R_OK : constants.X_OK);
-    const { stdout } = await execFileAsync(resolved, ['--version'], {
+    const { stdout } = await execFileAsync(resolved, ['install', '--help'], {
       env: { ...env, BUN_BE_BUN: '1' },
       timeout: 6_000,
       windowsHide: true,
     });
-    if (/^\d+\.\d+\.\d+/u.test(stdout.trim())) return resolved;
+    if (/\bbun install\b/iu.test(stdout)) return resolved;
   } catch {
     return null;
   }
