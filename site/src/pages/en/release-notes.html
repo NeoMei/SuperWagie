@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.5 · 21 December 2026</p>
+    <p class="lead">Current stable release 2.8.6 · 22 December 2026</p>
+    <h2>2.8.6 · Diff header parsing, isolated Git status errors, Android terminal Enter, TTS acronym detection, and atomic AppImage updates</h2>
+    <ul>
+      <li>Unified diff parsing distinguishes code lines starting with <code>++</code> or <code>--</code> from file headers and recognizes matching bare relative headers (such as <code>--- second.ts</code> / <code>+++ second.ts</code>), preventing short hunks from absorbing subsequent files or offsetting quick-open line numbers. Concurrent Git status reads reject only callers passing <code>throwOnError</code>, keeping background <code>ensureAll()</code> refreshes clean.</li>
+      <li>Standalone Android soft-keyboard <code>insertLineBreak</code> edits encode as Enter (including Kitty release events) and avoid duplicating multi-line insertions. Display-only hosts stop suggesting <code>browser.resize</code> when <code>browser.open</code> times out waiting for a view. Development servers accept the built-in preview host origin only when dev-origin flags are enabled, while released builds keep rejecting it and lookalike hosts.</li>
+      <li>VS Code hides server-only session recap and next-message suggestion toggles and search keywords while keeping new-session starters. Server TTS language detection excludes technical acronyms and mixed-case labels (such as <code>API</code> and <code>OpenAI</code>) from the CJK ratio denominator. Linux AppImage updates re-verify SHA-512, atomically replace the active launch path, and relaunch from <code>APPIMAGE</code>.</li>
+      <li>The Apple silicon macOS package is signed with a Developer ID certificate and notarized by Apple. The Windows x64 installer is unsigned.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.6">View the full 2.8.6 release information</a></p>
     <h2>2.8.5 · Bundled engine 2.6.6 and built-in skill upgrades, Xuangene folder menus, and staged ImageChoice confirmation</h2>
     <ul>
       <li>Upgraded the bundled agent engine and client SDK to <code>2.6.6</code>; upgraded SuperPPT to <code>0.3.11</code> with native editable HTML presentation support; upgraded BrowserSkill to <code>0.7.1</code> and Cua computer-use driver to <code>0.82.1</code>; updated <code>ai-image-to-ppt</code> defaults to <code>doubao-seedream-5-5-261028</code> and preserved Python bytecode caches across managed skill refreshes.</li>
