@@ -46,10 +46,14 @@ import { removeFolderFromSections, saveSidebarSections } from '../sections/secti
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { SessionGroupSection, type SessionGroupSectionProps } from './SessionGroupSection';
 import type { ProjectSection } from './sessionProjectRender';
-import { formatProjectLabel } from '../utils';
+import { formatProjectLabel, normalizePath } from '../utils';
+import { useProjectsStore } from '@/stores/useProjectsStore';
+import { createProjectIdFromPath } from '@/lib/projectId';
 import { CrossfadeZoneHeader, CrossfadeZoneHeaders } from './CrossfadeZoneHeaders';
+import type { ProjectEntry } from '@/lib/api/types';
 import { prepareSessionProjectAction } from './sessionProjectActionContext';
 import { countArchiveAllOutcome, selectArchiveAllSessionIds, withArchiveAllSubtrees } from './archiveAllSessions';
+import { findProjectForDirectory, projectDirectoryPath } from './projectDirectoryMenu';
 import { collectSessionSubtreeIds } from '../sessions/sessionSubtreeActions';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { toast } from '@/components/ui';
@@ -125,6 +129,8 @@ type SessionProjectScrollerModel = {
   xuangeneReveal: { rowKey: string; token: number } | null;
   /** The Xuangene task row drawn highlighted for a couple of seconds. */
   xuangeneHighlightTaskId: string | null;
+  /** Groups for a just-registered directory before its project section renders. */
+  getProjectGroupsForDirectory: (directory: string, project: ProjectEntry) => SessionGroup[];
 };
 
 type View = {
@@ -178,6 +184,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
   const leadsAvailable = useLeadAvailability();
   const spacesPageAvailable = useUIStore((state) => state.isolatedSpacesEnabled) && !isVSCodeRuntime();
   const openProjectOnBoard = useOpenProjectOnBoard();
+  const registeredProjects = useProjectsStore((state) => state.projects);
   const [folderDeleteConfirm, setFolderDeleteConfirm] = React.useState<DeleteFolderConfirmState>(null);
   const [stickyIdentity, setStickyIdentity] = React.useState<string | null>(null);
   const [focusedRowKey, setFocusedRowKey] = React.useState<string | null>(null);
@@ -381,12 +388,72 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     }
     if (row.kind === 'xuangene-folder') {
       const deletable = xuangeneFolderDeletable(row.tasks);
+      const directory = row.directory;
+      const normalizedDirectory = normalizePath(directory);
+      const directoryProject = normalizedDirectory
+        ? findProjectForDirectory(registeredProjects, normalizedDirectory)
+        : null;
+      const tempProject = normalizedDirectory && !directoryProject
+        ? { id: createProjectIdFromPath(normalizedDirectory), path: normalizedDirectory }
+        : null;
+      const prepareDirectoryAction = (projectId: string | null): void => {
+        prepareSessionProjectAction({
+          projectId,
+          mobileVariant: view.mobileVariant,
+          closeMobileSwitcher: true,
+          setActiveProjectIdOnly: actions.setActiveProjectIdOnly,
+          setSessionSwitcherOpen: actions.setSessionSwitcherOpen,
+        });
+      };
+      const isRepo = directoryProject
+        ? Boolean(model.projectRepoStatus.get(directoryProject.id))
+        : false;
+      const leadDirectory = directoryProject ? projectDirectoryPath(directoryProject) : tempProject?.path;
       return <XuangeneFolderRow
-        directory={row.directory}
+        directory={directory}
         projectTitles={row.projectTitles}
         collapsed={row.collapsed}
         onToggle={() => actions.toggleXuangene(row.collapseKey)}
-        onOpenFolder={row.directory && files.revealPath ? () => openProjectFolder(row.directory) : undefined}
+        isRepo={isRepo}
+        hideDirectoryControls={view.hideDirectoryControls}
+        onNewLead={directory && leadsAvailable && leadDirectory ? async () => {
+          prepareDirectoryAction(directoryProject?.id ?? null);
+          await createProjectLead(leadDirectory);
+        } : undefined}
+        onNewSession={tempProject ? () => {
+          prepareDirectoryAction(null);
+          actions.openNewSessionDraft({ selectedProjectId: null, directoryOverride: tempProject.path, preserveDirectoryOverride: true });
+        } : directoryProject ? () => {
+          prepareDirectoryAction(directoryProject.id);
+          actions.openNewSessionDraft({ selectedProjectId: directoryProject.id, directoryOverride: projectDirectoryPath(directoryProject) });
+        } : undefined}
+        onManageWorktrees={directoryProject ? () => actions.openWorktreesPage(directoryProject.id) : undefined}
+        onManageSpaces={directoryProject && spacesPageAvailable ? () => useUIStore.getState().setSpacesPageProjectId(directoryProject.id) : undefined}
+        onOpenSourceBoard={directoryProject && openProjectOnBoard ? () => openProjectOnBoard(directoryProject.id) : undefined}
+        onOpenFolder={directory && files.revealPath ? () => openProjectFolder(directory) : undefined}
+        onRenameStart={directoryProject ? () => actions.openProjectEditDialog(directoryProject.id) : undefined}
+        onArchiveAll={directory ? () => {
+          if (directoryProject) {
+            const groups = model.projectSections.find((section) => section.project.id === directoryProject.id)?.groups
+              ?? model.sectionsForRender.find((section) => section.project.id === directoryProject.id)?.groups
+              ?? model.getProjectGroupsForDirectory(directory, directoryProject);
+            const label = getProjectLabel({
+              id: directoryProject.id,
+              label: directoryProject.label,
+              normalizedPath: projectDirectoryPath(directoryProject),
+            }, view.homeDirectory);
+            void requestArchiveAll(label, groups);
+            return;
+          }
+          if (!tempProject) return;
+          const groups = model.getProjectGroupsForDirectory(tempProject.path, tempProject);
+          const label = getProjectLabel({
+            id: tempProject.id,
+            normalizedPath: tempProject.path,
+          }, view.homeDirectory);
+          void requestArchiveAll(label, groups);
+        } : undefined}
+        onCloseProject={directoryProject ? () => actions.removeProject(directoryProject.id) : undefined}
         deleteDisabled={!deletable}
         onDelete={() => {
           // The row greys this out already; the guard keeps a disabled row
@@ -674,7 +741,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
       {t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;
-  }, [actions, confirmXuangeneDelete, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, openXuangeneWorkbench, projectPickerOptions, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
+  }, [actions, confirmXuangeneDelete, deleteFolder, files, leadsAvailable, model, openProjectFolder, openProjectOnBoard, openXuangeneTask, openXuangeneWorkbench, projectPickerOptions, registeredProjects, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, spacesPageAvailable, t, toggleFolderCollapse, view]);
 
   const structuralIds = React.useMemo(() => model.rowModel.rows.flatMap((row) => {
     if (activeDrag?.kind === 'section') {
