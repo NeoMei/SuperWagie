@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.3 · 21 December 2026</p>
+    <p class="lead">Current stable release 2.8.4 · 21 December 2026</p>
+    <h2>2.8.4 · ClawMessenger in-panel pairing and local agent binding, Xuangene empty-list switch, and Apple notarized macOS builds</h2>
+    <ul>
+      <li>Trusted ClawMessenger pairing links in chat now open an in-app authorization dialog that claims and binds nodes using the active SuperWagie account assertion, cancelling pending claim polling immediately when dismissed; added an “Add agents” wizard to detect installed local agent platforms and bind them without a pairing code, plus automatic ClawMessenger CLI update checks before starting the supervisor.</li>
+      <li>Host sign-out and account switches now clear persisted browser partition data strictly for the ClawMessenger origin without disturbing AgentWiki, Xuangene, or Browser panel sessions, re-minting seamless sign-in URLs on account change; the built-in ClawMessenger service also inherits outbound HTTP/HTTPS proxy settings.</li>
+      <li>Fixed initial baseline tracking in Xuangene when the first task snapshot is empty so the first newly arriving pending task switches from the platform view back to the local workbench.</li>
+      <li>The Apple silicon macOS application bundle and DMG installer are signed with a Developer ID certificate and notarized by Apple. The Windows x64 installer is unsigned.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.4">View the full 2.8.4 release information</a></p>
     <h2>2.8.3 · Clean-setup AgentWiki sign-in and legacy linking, zero-external-Node gateway, and Windows system proxy</h2>
     <ul>
       <li>Extended the handoff retry grace window to 8 seconds for first-launch cold starts on clean Windows setups, added inline password verification and a dismissible bilingual notice banner for unlinked legacy AgentWiki accounts (preserved until authentication is confirmed), cleared active-runtime persisted partition sessions via <code>/unihub?logout=1</code> on host sign-out or account switch, and added phone-password sign-in to the embedded login panel.</li>
