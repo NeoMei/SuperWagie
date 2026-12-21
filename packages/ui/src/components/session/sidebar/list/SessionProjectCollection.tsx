@@ -19,7 +19,7 @@ import {
 import { repositoryBindingOwner } from '@/lib/source-control/repository-binding';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
-import type { SourceControlReadContext } from '@/lib/api/types';
+import type { ProjectEntry, SourceControlReadContext } from '@/lib/api/types';
 import { limitSourceControlDiscoveryCandidates } from '../sourceControlDiscovery';
 import { reconcileRegisteredContextDirectories, type RegisteredContextDirectories } from './registeredContextDirectories';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
@@ -301,6 +301,54 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     runKeyBySessionId,
   });
   const { getSessionsForProject, getArchivedSessionsForProject } = useProjectSessionLists({ ownership });
+  // A directory menu can register a project and act before the next render
+  // publishes its section; build that project's groups on demand with the same
+  // ownership and grouping helpers the section uses.
+  const getProjectGroupsForDirectory = React.useCallback((directory: string, project: ProjectEntry): SessionGroup[] => {
+    const normalizedDirectory = normalizePath(directory) ?? directory;
+    const normalizedProjectPath = normalizePath(project.path) ?? normalizedDirectory;
+    const projects = topology.projects.some((entry) => entry.id === project.id)
+      ? topology.projects
+      : [...topology.projects, {
+        id: project.id,
+        path: project.path,
+        label: project.label,
+        normalizedPath: normalizedProjectPath,
+        icon: project.icon ?? undefined,
+        color: project.color ?? undefined,
+        iconImage: project.iconImage ?? undefined,
+        iconBackground: project.iconBackground ?? undefined,
+      }];
+    const directoryOwnership = createSessionOwnershipIndex(
+      collection.sessions,
+      projects,
+      topology.availableWorktreesByProject,
+      topology.isVSCode,
+      collection.archivedSessions,
+      authoritativeProjects,
+      spaceList,
+    );
+    const active = directoryOwnership.sessionsByProject.get(project.id) ?? [];
+    const archived = directoryOwnership.archivedSessionsByProject.get(project.id) ?? [];
+    return buildGroupedSessions(
+      [...active, ...archived],
+      normalizedProjectPath,
+      topology.availableWorktreesByProject.get(normalizedProjectPath) ?? [],
+      topology.projectRootBranches.get(project.id) ?? null,
+      Boolean(topology.projectRepoStatus.get(project.id)),
+    );
+  }, [
+    authoritativeProjects,
+    buildGroupedSessions,
+    collection.archivedSessions,
+    collection.sessions,
+    spaceList,
+    topology.availableWorktreesByProject,
+    topology.isVSCode,
+    topology.projectRepoStatus,
+    topology.projectRootBranches,
+    topology.projects,
+  ]);
   const knownChatsRoot = useChatsRoot();
   // Built before the sections hook runs, because that hook owns the search data
   // for every group the sidebar renders — the chats group included. A group the
@@ -1190,7 +1238,9 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     groupProps,
     xuangeneReveal,
     xuangeneHighlightTaskId: xuangeneHighlight?.taskId ?? null,
+    getProjectGroupsForDirectory,
   }), [
+    getProjectGroupsForDirectory,
     groupProps,
     xuangeneReveal,
     xuangeneHighlight,

@@ -16,6 +16,7 @@ import { cn, getRevealLabelKey } from '@/lib/utils';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
 import { useSessionActivityStartedAt } from '@/sync/session-activity-timing';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { ProjectDirectoryMenuItems } from '../projects/projectDirectoryMenuItems';
 import { sessionTreeTextInset } from '../sessions/sessionTreeGeometry';
 import {
   XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
@@ -80,10 +81,24 @@ export const XuangeneFolderRow: React.FC<{
   projectTitles: readonly (string | null)[];
   collapsed: boolean;
   onToggle: () => void;
+  isRepo?: boolean;
+  hideDirectoryControls?: boolean;
+  onNewLead?: () => Promise<void>;
+  onNewSession?: () => void;
+  onManageWorktrees?: () => void;
+  onManageSpaces?: () => void;
+  onOpenSourceBoard?: () => void;
   onOpenFolder?: () => void;
+  onRenameStart?: () => void;
+  onArchiveAll?: () => void;
+  onCloseProject?: () => void;
   onDelete?: () => void;
   deleteDisabled?: boolean;
-}> = ({ directory, projectTitles, collapsed, onToggle, onOpenFolder, onDelete, deleteDisabled }) => {
+}> = ({
+  directory, projectTitles, collapsed, onToggle, isRepo, hideDirectoryControls,
+  onNewLead, onNewSession, onManageWorktrees, onManageSpaces, onOpenSourceBoard,
+  onOpenFolder, onRenameStart, onArchiveAll, onCloseProject, onDelete, deleteDisabled,
+}) => {
   const { t } = useI18n();
   const untitled = t('sessions.sidebar.xuangene.untitledProject');
   const label = directoryLabel(directory, t('sessions.sidebar.xuangene.noDirectory'));
@@ -128,21 +143,38 @@ export const XuangeneFolderRow: React.FC<{
       )}
     >{projectLabel()}</span>
   </button></div>;
+  const hasProjectItems = Boolean(
+    onNewLead || onNewSession || onManageWorktrees || onManageSpaces || onOpenSourceBoard
+    || onOpenFolder || onRenameStart || onArchiveAll || onCloseProject,
+  );
   return <ContextMenu>
     <ContextMenuTrigger render={trigger} />
-    <ContextMenuContent>
-      {onOpenFolder ? <>
-        <ContextMenuItem onClick={onOpenFolder}>{t(getRevealLabelKey())}</ContextMenuItem>
-        <ContextMenuSeparator />
+    <ContextMenuContent className="min-w-[180px]">
+      {hasProjectItems ? <ProjectDirectoryMenuItems
+        Item={ContextMenuItem}
+        hideDirectoryControls={hideDirectoryControls}
+        isRepo={Boolean(isRepo)}
+        onNewLead={onNewLead}
+        onNewSession={onNewSession}
+        onManageWorktrees={onManageWorktrees}
+        onManageSpaces={onManageSpaces}
+        onOpenSourceBoard={onOpenSourceBoard}
+        onOpenFolder={onOpenFolder}
+        onRenameStart={onRenameStart}
+        onArchiveAll={onArchiveAll}
+        onClose={onCloseProject}
+      /> : null}
+      {onDelete ? <>
+        {hasProjectItems ? <ContextMenuSeparator /> : null}
+        <ContextMenuItem
+          className="text-destructive focus:text-destructive"
+          disabled={deleteDisabled}
+          title={deleteDisabled ? t('sessions.sidebar.xuangene.directoryMenu.deleteFolderBlocked') : undefined}
+          onClick={onDelete}
+        >
+          {t('sessions.sidebar.xuangene.directoryMenu.deleteFolder')}
+        </ContextMenuItem>
       </> : null}
-      {onDelete ? <ContextMenuItem
-        className="text-destructive focus:text-destructive"
-        disabled={deleteDisabled}
-        title={deleteDisabled ? t('sessions.sidebar.xuangene.directoryMenu.deleteFolderBlocked') : undefined}
-        onClick={onDelete}
-      >
-        {t('sessions.sidebar.xuangene.directoryMenu.deleteFolder')}
-      </ContextMenuItem> : null}
     </ContextMenuContent>
   </ContextMenu>;
 };

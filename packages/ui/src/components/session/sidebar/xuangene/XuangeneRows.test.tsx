@@ -763,4 +763,117 @@ describe('XuangeneFolderRow', () => {
     await act(async () => { del.click(); });
     expect(calls).toEqual(['delete']);
   });
+
+  const menuLabels = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .map((item) => item.textContent?.trim() ?? '');
+
+  const folderCallbacks = () => {
+    const calls: string[] = [];
+    return {
+      calls,
+      props: {
+        onNewLead: async () => { calls.push('new-lead'); },
+        onNewSession: () => { calls.push('new-session'); },
+        onManageWorktrees: () => { calls.push('worktrees'); },
+        onManageSpaces: () => { calls.push('spaces'); },
+        onOpenSourceBoard: () => { calls.push('source-board'); },
+        onOpenFolder: () => { calls.push('open-folder'); },
+        onRenameStart: () => { calls.push('edit'); },
+        onArchiveAll: () => { calls.push('archive-all'); },
+        onCloseProject: () => { calls.push('close-project'); },
+        onDelete: () => { calls.push('delete'); },
+      },
+    };
+  };
+
+  test('a non-repo folder shows the project directory menu followed by Delete folder', async () => {
+    const { props } = folderCallbacks();
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} {...props} />);
+    const menu = await openMenu(host.querySelector('[title="/repo"]')!);
+    const labels = menuLabels(menu);
+
+    expect(labels.slice(0, 2)).toEqual(['New lead', 'New session']);
+    expect(revealLabels.includes(labels[2] ?? '')).toBe(true);
+    expect(labels.slice(3)).toEqual(['Edit', 'Archive all sessions', 'Close project', 'Delete folder']);
+    expect(labels).not.toContain('Manage worktrees');
+  });
+
+  test('a git-repo folder shows the repo actions instead of New session and Delete folder stays last', async () => {
+    const { props } = folderCallbacks();
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} isRepo {...props} />);
+    const menu = await openMenu(host.querySelector('[title="/repo"]')!);
+    const labels = menuLabels(menu);
+
+    expect(labels.slice(0, 4)).toEqual(['New lead', 'Manage worktrees', 'Manage isolated spaces', 'Issues and PRs']);
+    expect(revealLabels.includes(labels[4] ?? '')).toBe(true);
+    expect(labels.slice(5)).toEqual(['Edit', 'Archive all sessions', 'Close project', 'Delete folder']);
+    expect(labels).not.toContain('New session');
+  });
+
+  test('the shared directory menu runs each folder callback and hides create actions without directory controls', async () => {
+    const { calls, props } = folderCallbacks();
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} {...props} />);
+    const labels = ['New lead', 'New session', 'Edit', 'Archive all sessions', 'Close project', 'Delete folder'];
+    for (const label of labels) {
+      const currentMenu = await openMenu(host.querySelector('[title="/repo"]')!);
+      const item = menuItem(currentMenu, label);
+      if (!item) throw new Error(`expected ${label}`);
+      await act(async () => {
+        item.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    expect(calls).toEqual(['new-lead', 'new-session', 'edit', 'archive-all', 'close-project', 'delete']);
+
+    await render(<XuangeneFolderRow
+      directory="/repo"
+      projectTitles={[]}
+      collapsed={false}
+      onToggle={() => {}}
+      hideDirectoryControls
+      {...props}
+    />);
+    const restricted = await openMenu(host.querySelector('[title="/repo"]')!);
+    const restrictedLabels = menuLabels(restricted);
+    expect(restrictedLabels).not.toContain('New lead');
+    expect(restrictedLabels).not.toContain('New session');
+    expect(restrictedLabels).toContain('Edit');
+    expect(restrictedLabels).toContain('Archive all sessions');
+    expect(restrictedLabels).toContain('Close project');
+  });
+
+  test('an unregistered directory has no Close project; a registered one shows and calls it', async () => {
+    const { calls, props } = folderCallbacks();
+    const unregisteredProps = { ...props, onCloseProject: undefined };
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} {...unregisteredProps} />);
+    const unregisteredMenu = await openMenu(host.querySelector('[title="/repo"]')!);
+    expect(menuItem(unregisteredMenu, 'Close project')).toBeUndefined();
+
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} {...props} />);
+    const registeredMenu = await openMenu(host.querySelector('[title="/repo"]')!);
+    const close = menuItem(registeredMenu, 'Close project');
+    if (!close) throw new Error('expected the close project entry');
+    await act(async () => { close.click(); });
+    expect(calls).toEqual(['close-project']);
+  });
+
+  test('Delete folder stays last and keeps its unfinished-task guard after the shared items', async () => {
+    const { calls, props } = folderCallbacks();
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} deleteDisabled {...props} />);
+    const disabledMenu = await openMenu(host.querySelector('[title="/repo"]')!);
+    const disabledLabels = menuLabels(disabledMenu);
+    expect(disabledLabels.at(-1)).toBe('Delete folder');
+    const disabledDelete = menuItem(disabledMenu, 'Delete folder');
+    expect(disabledDelete?.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { disabledDelete?.click(); });
+    expect(calls).toEqual([]);
+
+    await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} {...props} />);
+    const enabledMenu = await openMenu(host.querySelector('[title="/repo"]')!);
+    const enabledLabels = menuLabels(enabledMenu);
+    expect(enabledLabels.at(-1)).toBe('Delete folder');
+    const enabledDelete = menuItem(enabledMenu, 'Delete folder');
+    await act(async () => { enabledDelete?.click(); });
+    expect(calls).toEqual(['delete']);
+  });
 });

@@ -1,5 +1,3 @@
-import { toast } from '@/components/ui';
-import { useLeadStrings } from '@/sync/session-lead';
 import { DirectoryActionIndicator } from '../sessions/DirectoryActionIndicator';
 import React from 'react';
 import { useSortable } from '@dnd-kit/sortable';
@@ -13,11 +11,12 @@ import {
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { Icon } from '@/components/icon/Icon';
-import { cn, getRevealLabelKey } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import { CrossfadeZoneHeader } from './CrossfadeZoneHeaders';
+import { ProjectDirectoryMenuItems } from './projectDirectoryMenuItems';
 import { useProjectFolderMissing } from './useProjectFolderMissing';
 
 export type SortableDragHandleProps = {
@@ -201,64 +200,22 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
     setOpenSidebarMenuKey(open ? menuInstanceKey : null);
   }, [menuInstanceKey, setOpenSidebarMenuKey]);
 
-  const leadText = useLeadStrings();
   const renderProjectMenuItems = (Item: React.ElementType) => (
-    <>
-      {showCreateButtons && !hideDirectoryControls && onNewLead ? (
-        <Item onClick={() => {
-          void onNewLead().catch((error: Error) => {
-            toast.error(leadText['sessions.sidebar.session.lead.failed'], { description: error.message });
-          });
-        }}>
-          <Icon name="team" className="me-1 h-4 w-4" />
-          {leadText['sessions.sidebar.project.actions.newLead']}
-        </Item>
-      ) : null}
-      {showCreateButtons && !isRepo && !hideDirectoryControls && onNewSession && (
-        <Item onClick={onNewSession}>
-          <Icon name="add" className="me-1.5 h-4 w-4" />
-          {t('sessions.sidebar.project.actions.newSession')}
-        </Item>
-      )}
-      {isRepo && !hideDirectoryControls && onManageWorktrees && (
-        <Item onClick={onManageWorktrees}>
-          <Icon name="node-tree" className="me-1.5 h-4 w-4" />
-          {t('sessions.sidebar.project.actions.manageWorktrees')}
-        </Item>
-      )}
-      {isRepo && !hideDirectoryControls && onManageSpaces && (
-        <Item onClick={onManageSpaces}>
-          <Icon name="box-3" className="me-1.5 h-4 w-4" />
-          {t('spaces.page.menuItem')}
-        </Item>
-      )}
-      {isRepo && !hideDirectoryControls && onOpenSourceBoard && (
-        <Item onClick={onOpenSourceBoard}>
-          <Icon name="git-pull-request" className="me-1.5 h-4 w-4" />
-          {t('sourceBoard.title')}
-        </Item>
-      )}
-      {onOpenFolder && (
-        <Item onClick={onOpenFolder}>
-          <Icon name="folder-received" className="me-1.5 h-4 w-4" />
-          {t(getRevealLabelKey())}
-        </Item>
-      )}
-      <Item onClick={onRenameStart}>
-        <Icon name="pencil-ai" className="me-1.5 h-4 w-4" />
-        {t('sessions.sidebar.project.actions.edit')}
-      </Item>
-      {onArchiveAll && (
-        <Item onClick={onArchiveAll}>
-          <Icon name="archive" className="me-1.5 h-4 w-4" />
-          {t('sessions.sidebar.project.actions.archiveAll')}
-        </Item>
-      )}
-      <Item onClick={onClose} className="text-destructive focus:text-destructive">
-        <Icon name="close" className="me-1.5 h-4 w-4" />
-        {t('sessions.sidebar.project.actions.closeProject')}
-      </Item>
-    </>
+    <ProjectDirectoryMenuItems
+      Item={Item}
+      showCreateButtons={showCreateButtons}
+      hideDirectoryControls={hideDirectoryControls}
+      isRepo={isRepo}
+      onNewLead={onNewLead}
+      onNewSession={onNewSession}
+      onManageWorktrees={onManageWorktrees}
+      onManageSpaces={onManageSpaces}
+      onOpenSourceBoard={onOpenSourceBoard}
+      onOpenFolder={onOpenFolder}
+      onRenameStart={onRenameStart}
+      onArchiveAll={onArchiveAll}
+      onClose={onClose}
+    />
   );
 
   const handleMenuTriggerClick = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
