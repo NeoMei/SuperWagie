@@ -146,5 +146,46 @@ describe('agentwiki gateway runtime resolution and bundled installer', () => {
       expect(status.electronRunAsNode).toBe(true);
       expect(status.command?.[0]).toContain('SuperWagieApp');
     });
+
+    it('preserves PATH npm fallback for standalone Node installations without sibling npm-cli.js or Bun', async () => {
+      const home = await makeTempDir('agentwiki-runtime-path-npm-');
+      const binDir = join(home, 'standalone-bin');
+      await mkdir(binDir, { recursive: true });
+
+      const fakeNode = join(binDir, 'node');
+      await writeFile(fakeNode, '#!/bin/sh\necho "v24.22.0"\n', 'utf8');
+      await chmod(fakeNode, 0o755);
+
+      const npmArgsLog = join(home, 'npm-args.txt');
+      const fakeNpm = join(binDir, 'npm');
+      await writeFile(
+        fakeNpm,
+        [
+          '#!/bin/sh',
+          `printf "%s\\n" "$@" > "${npmArgsLog}"`,
+          '/bin/mkdir -p node_modules/@neomei/agentwiki-local-sync/dist',
+          'printf \'{"name":"@neomei/agentwiki-local-sync","version":"0.13.8"}\\n\' > node_modules/@neomei/agentwiki-local-sync/package.json',
+          'printf \'#!/usr/bin/env node\\n\' > node_modules/@neomei/agentwiki-local-sync/dist/cli.js',
+          'exit 0',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      await chmod(fakeNpm, 0o755);
+
+      const installed = await ensureGatewayRuntime(home, {
+        version: '0.13.8',
+        env: {
+          HOME: home,
+          PATH: binDir,
+          OPENCHAMBER_AGENTWIKI_SKIP_PROCESS_EXEC_NODE: '1',
+        },
+      });
+      expect(installed.version).toBe('0.13.8');
+      expect(installed.electronRunAsNode).toBe(false);
+      const argsText = await readFile(npmArgsLog, 'utf8');
+      expect(argsText).toContain('--prefix');
+      expect(argsText).toContain('@neomei/agentwiki-local-sync@0.13.8');
+    });
   }
 });

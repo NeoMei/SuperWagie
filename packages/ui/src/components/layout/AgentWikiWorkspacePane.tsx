@@ -10,7 +10,7 @@ import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { useI18n } from '@/lib/i18n';
 import { subscribePlatformAccountState } from '@/lib/platformAccount';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { useInputStore } from '@/sync/input-store';
@@ -557,7 +557,8 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
   }, [attemptHandoffRecovery, visible, webOrigin]);
 
   // Keep embedded AgentWiki signed into the same UniHub account when SuperWagie's user signs in, switches, or signs out.
-  React.useEffect(() => subscribePlatformAccountState((state) => {
+  React.useEffect(() => subscribePlatformAccountState((state, runtimeKey) => {
+    if (runtimeKey !== getRuntimeKey()) return;
     if (state.status !== 'signed-in') {
       const hadSyncedUser = syncedCentralUserRef.current !== null;
       signedOutRef.current = true;

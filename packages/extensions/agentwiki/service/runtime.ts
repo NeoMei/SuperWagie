@@ -268,10 +268,41 @@ async function resolveNpmCli(nodePath: string, env: NodeJS.ProcessEnv): Promise<
       ? join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js')
       : join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
   );
+  const pathEnv = env.PATH || env.Path || '';
+  const separator = process.platform === 'win32' ? ';' : ':';
+  for (const dir of pathEnv.split(separator).filter(Boolean)) {
+    if (!isAbsolute(dir)) continue;
+    if (process.platform === 'win32') {
+      candidates.push(join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js'));
+    } else {
+      const resolvedBin = await realpath(join(dir, 'npm')).catch(() => '');
+      if (resolvedBin.endsWith('npm-cli.js')) {
+        candidates.push(resolvedBin);
+      }
+      candidates.push(join(dir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
+    }
+  }
   for (const candidate of candidates) {
     try {
       const info = await stat(candidate);
       if (info.isFile() && candidate.endsWith('npm-cli.js')) return candidate;
+    } catch {
+      // continue
+    }
+  }
+  return null;
+}
+
+async function resolvePathNpmExecutable(env: NodeJS.ProcessEnv): Promise<string | null> {
+  if (process.platform === 'win32') return null;
+  const pathEnv = env.PATH || env.Path || '';
+  for (const dir of pathEnv.split(':').filter(Boolean)) {
+    if (!isAbsolute(dir)) continue;
+    const candidate = join(dir, 'npm');
+    try {
+      await access(candidate, constants.X_OK);
+      const info = await stat(candidate);
+      if (info.isFile()) return candidate;
     } catch {
       // continue
     }
@@ -374,11 +405,15 @@ export async function ensureGatewayRuntime(
     );
 
     const npmCli = electronRunAsNode ? null : await resolveNpmCli(nodePath, env);
-    if (npmCli) {
+    const pathNpm = !electronRunAsNode && !npmCli ? await resolvePathNpmExecutable(env) : null;
+    if (npmCli || pathNpm) {
       const cache = join(root, '.npm-cache');
       await mkdir(cache, { recursive: true, mode: 0o700 }).catch(() => undefined);
+      const separator = process.platform === 'win32' ? ';' : ':';
+      const existingPath = env.PATH || env.Path || '';
       const npmEnv: NodeJS.ProcessEnv = {
         ...env,
+        PATH: [dirname(nodePath), existingPath].filter(Boolean).join(separator),
         npm_config_cache: cache,
         npm_config_audit: 'false',
         npm_config_fund: 'false',
@@ -395,17 +430,27 @@ export async function ensureGatewayRuntime(
         '--no-fund',
         '--loglevel=error',
       ];
-      await execFileAsync(nodePath, [npmCli, ...installArgs], {
-        cwd: staging,
-        env: npmEnv,
-        timeout: INSTALL_TIMEOUT_MS,
-        maxBuffer: 8 * 1024 * 1024,
-        windowsHide: true,
-      });
+      if (npmCli) {
+        await execFileAsync(nodePath, [npmCli, ...installArgs], {
+          cwd: staging,
+          env: npmEnv,
+          timeout: INSTALL_TIMEOUT_MS,
+          maxBuffer: 8 * 1024 * 1024,
+          windowsHide: true,
+        });
+      } else if (pathNpm) {
+        await execFileAsync(pathNpm, installArgs, {
+          cwd: staging,
+          env: npmEnv,
+          timeout: INSTALL_TIMEOUT_MS,
+          maxBuffer: 8 * 1024 * 1024,
+          windowsHide: true,
+        });
+      }
     } else {
       const bunCarrier = await resolveBunPackageInstaller(env);
       if (!bunCarrier) {
-        throw new Error('PACKAGE_INSTALLER_NOT_FOUND: neither npm-cli.js nor bundled Bun runtime is available');
+        throw new Error('PACKAGE_INSTALLER_NOT_FOUND: neither npm nor bundled Bun runtime is available');
       }
       const bunCache = join(root, '.bun-cache');
       await mkdir(bunCache, { recursive: true, mode: 0o700 }).catch(() => undefined);

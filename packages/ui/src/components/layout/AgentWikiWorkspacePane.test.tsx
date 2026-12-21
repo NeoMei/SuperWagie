@@ -304,3 +304,23 @@ test('shows dismissible legacy account notice when web-handoff reports legacy_pa
     },
   );
 });
+
+test('ignores platform account sign-out events emitted for an inactive runtime key', async () => {
+  await withDomHarness({ electron: true }, async ({ container }) => {
+    const webview = container.querySelector('webview');
+    expect(webview).not.toBeNull();
+
+    const loadedUrls: string[] = [];
+    Object.assign(webview!, {
+      loadURL: (url: string) => { loadedUrls.push(url); },
+      getURL: () => 'https://agentwiki.quukk.com/dashboard',
+    });
+
+    await act(async () => {
+      notifyPlatformAccountState({ status: 'signed-out' }, `${getRuntimeKey()}::inactive-previous-runtime`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(loadedUrls.some((u) => u.includes('/unihub?logout=1'))).toBe(false);
+  });
+});
