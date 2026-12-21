@@ -8,6 +8,7 @@ import type { ChangeRequestTerm, SourceControlProviderDescriptor } from '@/lib/s
 import { canCopyImageToClipboard } from '@/components/chat/message/imageExportTarget';
 import type { SettingsPageSlug, SettingsRuntimeContext } from './metadata';
 import { getSettingsPageMeta } from './metadata';
+import { CHAT_ASSISTANCE_SEARCH_ITEMS } from './search-chat-assistance';
 
 /**
  * A title is a translated key, or a literal for an entry named after a
@@ -18,12 +19,13 @@ type SettingsSearchTitle =
   | { titleKey: I18nKey; titleParams?: I18nParams; literalTitle?: never }
   | { literalTitle: string; titleKey?: never; titleParams?: never };
 
-type SettingsSearchItem = SettingsSearchTitle & {
+export type SettingsSearchItem = SettingsSearchTitle & {
   id: string;
   page: SettingsPageSlug;
   descriptionKey?: I18nKey;
   descriptionParams?: I18nParams;
   keywords?: string[];
+  keywordsOutsideVSCode?: string[];
   isAvailable?: (ctx: SettingsSearchAvailabilityContext) => boolean;
 };
 
@@ -299,33 +301,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.visual.section.messageStreamTransport',
     keywords: ['streaming', 'sse', 'websocket'],
   },
-  {
-    id: 'chat.session-recap',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.sessionRecap',
-    keywords: ['recap', 'assist', 'small model', 'summary'],
-  },
-  {
-    id: 'chat.session-assistance',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.section.sessionAssistance',
-    keywords: ['recap', 'suggestion', 'subagent'],
-  },
-  {
-    id: 'chat.session-suggestion',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.sessionSuggestion',
-    keywords: ['suggestion', 'assist', 'small model', 'follow up'],
-  },
-  {
-    id: 'chat.session-review-offer',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.sessionReviewOffer',
-    descriptionKey: 'settings.openchamber.visual.field.sessionReviewOfferInfo',
-    keywords: ['review', 'walkthrough', 'changes', 'diff', 'jev', 'classification'],
-    // Jev runs on the OpenChamber server; VS Code has no such offer.
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
+  ...CHAT_ASSISTANCE_SEARCH_ITEMS,
   {
     id: 'chat.session-goal',
     page: 'chat',
@@ -1867,6 +1843,7 @@ export function buildSettingsSearchResults({
       description,
       getPageTitle(item.page),
       ...(item.keywords ?? []),
+      ...(runtimeCtx.isVSCode ? [] : item.keywordsOutsideVSCode ?? []),
     ].filter(Boolean).join(' '));
 
     if (!terms.every((term) => haystack.includes(term))) {
