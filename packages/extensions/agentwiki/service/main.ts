@@ -35,6 +35,43 @@ import {
 // Stay out of the package directory so Windows upgrades can replace it cleanly.
 process.chdir(os.tmpdir());
 
+interface OutboundProxyConfig {
+  NO_PROXY: string;
+  HTTP_PROXY?: string;
+  HTTPS_PROXY?: string;
+}
+
+function applyOutboundProxyFromEnv(env: NodeJS.ProcessEnv = process.env): void {
+  const httpProxy = (env.HTTP_PROXY ?? env.http_proxy ?? '').trim();
+  const httpsProxy = (env.HTTPS_PROXY ?? env.https_proxy ?? '').trim();
+  if (!httpProxy && !httpsProxy) return;
+  const entries = (env.NO_PROXY ?? env.no_proxy ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry && entry !== '[::1]');
+  const bypass = entries.includes('*') ? ['*'] : entries;
+  if (bypass[0] !== '*') {
+    for (const host of ['localhost', '127.0.0.1', '::1']) {
+      if (!bypass.includes(host)) bypass.push(host);
+    }
+  }
+  const cleanNoProxy = bypass.join(',');
+  env.NO_PROXY = cleanNoProxy;
+  env.no_proxy = cleanNoProxy;
+  const proxyEnv: OutboundProxyConfig = {
+    NO_PROXY: cleanNoProxy === '*' ? '*' : `${cleanNoProxy},[::1]`,
+  };
+  if (httpProxy) proxyEnv.HTTP_PROXY = httpProxy;
+  if (httpsProxy) proxyEnv.HTTPS_PROXY = httpsProxy;
+  try {
+    http.setGlobalProxyFromEnv?.({ ...proxyEnv });
+  } catch {
+    // Older runtimes without setGlobalProxyFromEnv fall back to direct fetch.
+  }
+}
+
+applyOutboundProxyFromEnv();
+
 const port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 const token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? '';
 if (!port || !token) {
@@ -51,6 +88,7 @@ interface RuntimeInstallJob {
   error: string | null;
   version: string | null;
   command: string[] | null;
+  electronRunAsNode: boolean;
 }
 
 let installJob: RuntimeInstallJob = {
@@ -59,6 +97,7 @@ let installJob: RuntimeInstallJob = {
   error: null,
   version: null,
   command: null,
+  electronRunAsNode: false,
 };
 
 function parseRole(raw: string): AgentAccessRole {
@@ -117,7 +156,7 @@ async function requireMcpClient(connectionId?: string): Promise<{ client: AgentW
 
 function startRuntimeInstall(connectionId?: string): RuntimeInstallJob {
   if (installJob.running) return installJob;
-  installJob = { running: true, ok: null, error: null, version: null, command: null };
+  installJob = { running: true, ok: null, error: null, version: null, command: null, electronRunAsNode: false };
   void ensureGatewayRuntime(HOME)
     .then(async (runtime) => {
       const config = await loadLocalConfig(HOME);
@@ -128,6 +167,7 @@ function startRuntimeInstall(connectionId?: string): RuntimeInstallJob {
         error: null,
         version: runtime.version,
         command: id ? localGatewayCommand(runtime, id) : null,
+        electronRunAsNode: runtime.electronRunAsNode === true,
       };
     })
     .catch((error: Error | string) => {
@@ -137,6 +177,7 @@ function startRuntimeInstall(connectionId?: string): RuntimeInstallJob {
         error: redactSecrets(error instanceof Error ? error.message : String(error)),
         version: null,
         command: null,
+        electronRunAsNode: false,
       };
     });
   return installJob;

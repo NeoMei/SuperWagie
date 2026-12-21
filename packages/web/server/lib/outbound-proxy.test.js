@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 
-import { applyOutboundProxyFromEnv, resolveOutboundProxyEnv } from './outbound-proxy.js';
+import {
+  WINDOWS_INTERNET_SETTINGS_KEY,
+  applyOutboundProxyFromEnv,
+  parseWindowsSystemProxy,
+  resolveOutboundProxyEnv,
+  windowsSystemProxyQuery,
+} from './outbound-proxy.js';
 
 describe('resolveOutboundProxyEnv', () => {
   it('is null without a proxy', () => {
@@ -71,5 +77,49 @@ describe('applyOutboundProxyFromEnv', () => {
       process.exit(0);
     `], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
     expect(result.status, result.stderr).toBe(0);
+  });
+});
+
+describe('parseWindowsSystemProxy', () => {
+  it('builds a reg.exe query against WinINET Internet Settings', () => {
+    expect(windowsSystemProxyQuery('C:\\Windows')).toEqual({
+      command: 'C:\\Windows\\System32\\reg.exe',
+      args: ['query', WINDOWS_INTERNET_SETTINGS_KEY],
+    });
+  });
+
+  it('returns empty object when ProxyEnable is 0 or missing', () => {
+    expect(parseWindowsSystemProxy('')).toEqual({});
+    expect(parseWindowsSystemProxy(`
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings
+    ProxyEnable    REG_DWORD    0x0
+    ProxyServer    REG_SZ    127.0.0.1:7890
+`)).toEqual({});
+  });
+
+  it('normalizes host:port ProxyServer and ProxyOverride with <local> and wildcards', () => {
+    expect(parseWindowsSystemProxy(`
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    127.0.0.1:7890
+    ProxyOverride    REG_SZ    localhost;127.*;*.corp.example;<local>
+`)).toEqual({
+      HTTP_PROXY: 'http://127.0.0.1:7890',
+      HTTPS_PROXY: 'http://127.0.0.1:7890',
+      NO_PROXY: 'localhost,.corp.example,127.0.0.1,::1',
+    });
+  });
+
+  it('parses per-protocol WinINET ProxyServer entries', () => {
+    expect(parseWindowsSystemProxy(`
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    http=127.0.0.1:7890;https=127.0.0.1:7891;socks=127.0.0.1:7892
+`)).toEqual({
+      HTTP_PROXY: 'http://127.0.0.1:7890',
+      HTTPS_PROXY: 'http://127.0.0.1:7891',
+      ALL_PROXY: 'socks5://127.0.0.1:7892',
+      NO_PROXY: 'localhost,127.0.0.1,::1',
+    });
   });
 });

@@ -83,6 +83,37 @@ describe('agentwiki-mcp host bridge', () => {
     expect(refresh).toHaveBeenCalledTimes(3);
   });
 
+  it('injects ELECTRON_RUN_AS_NODE=1 when gateway command uses the desktop host executable', async () => {
+    const store = new Map();
+    const bridge = createAgentWikiMcpBridge({
+      getMcpConfig: (name) => store.get(name) ?? null,
+      createMcpConfig: (name, entry) => { store.set(name, entry); },
+      updateMcpConfig: (name, entry) => { store.set(name, entry); },
+      deleteMcpConfig: (name) => { store.delete(name); },
+      refreshOpenCodeAfterConfigChange: async () => ({ external: false }),
+      resolveAgentWikiHome: () => '/Users/test',
+    });
+
+    const macHostCmd = [
+      '/Applications/犇马.app/Contents/MacOS/犇马',
+      VALID_CMD[1],
+      'gateway',
+      '--connection',
+      'conn_abcdef123456',
+    ];
+    await bridge.sync({ command: macHostCmd, agentWikiHome: '/Users/test' });
+    expect(store.get(AGENTWIKI_MCP_NAME)?.environment).toEqual({
+      AGENTWIKI_HOME: '/Users/test',
+      ELECTRON_RUN_AS_NODE: '1',
+    });
+
+    // Switching back to a standalone node executable omits ELECTRON_RUN_AS_NODE
+    await bridge.sync({ command: VALID_CMD, agentWikiHome: '/Users/test' });
+    expect(store.get(AGENTWIKI_MCP_NAME)?.environment).toEqual({
+      AGENTWIKI_HOME: '/Users/test',
+    });
+  });
+
   it('refuses to overwrite or delete an unrelated agentwiki MCP entry', async () => {
     const store = new Map([
       [AGENTWIKI_MCP_NAME, { type: 'local', command: ['/usr/bin/custom-wiki-mcp'], disabled: false }],

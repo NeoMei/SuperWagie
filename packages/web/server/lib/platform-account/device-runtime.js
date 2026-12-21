@@ -151,6 +151,9 @@ const agentwikiHandoffReady = z.object({
   status: z.literal('ready'),
   handoffCode: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/),
 });
+const agentwikiLegacyPasswordRequired = z.object({
+  status: z.literal('legacy_password_required'),
+});
 const DEFAULT_AGENTWIKI_WEB_ORIGIN = 'https://agentwiki.quukk.com';
 const sanitizeAgentWikiReturnTo = (raw) => {
   const parsed = optionalTrimmedString.safeParse(raw);
@@ -630,7 +633,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
   }
 
   const handoffEndpoint = (targetOrigin) => new URL('/api/auth/unihub/seamless/device-handoff', targetOrigin);
-  async function seamlessHandoffCode(session, targetOrigin) {
+  async function seamlessHandoffOutcome(session, targetOrigin) {
     const response = await fetchImpl(handoffEndpoint(targetOrigin), {
       method: 'POST',
       headers: {
@@ -641,9 +644,16 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       redirect: 'error',
       signal: AbortSignal.timeout(10000),
     });
-    if (!response.ok) return null;
-    const parsedPayload = agentwikiHandoffReady.safeParse(await response.json().catch(() => null));
-    return parsedPayload.success ? parsedPayload.data.handoffCode : null;
+    if (!response.ok) return { kind: 'unavailable' };
+    const payload = await response.json().catch(() => null);
+    const parsedReady = agentwikiHandoffReady.safeParse(payload);
+    if (parsedReady.success) {
+      return { kind: 'ready', handoffCode: parsedReady.data.handoffCode };
+    }
+    if (agentwikiLegacyPasswordRequired.safeParse(payload).success) {
+      return { kind: 'legacy_password_required' };
+    }
+    return { kind: 'unavailable' };
   }
 
   async function seamlessWebHandoff(identity, targetOrigin, safeReturnTo) {
@@ -667,12 +677,21 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
 
     const centralUserId = session.verified.user.id;
-    const handoffCode = await seamlessHandoffCode(session, targetOrigin).catch(() => null);
-    if (handoffCode) {
+    const outcome = await seamlessHandoffOutcome(session, targetOrigin).catch(() => ({ kind: 'unavailable' }));
+    if (outcome.kind === 'ready') {
       return {
         status: 'handoff',
         centralUserId,
-        url: `${targetOrigin}/unihub?seamless_handoff=${encodeURIComponent(handoffCode)}&returnTo=${encodeURIComponent(safeReturnTo)}`,
+        url: `${targetOrigin}/unihub?seamless_handoff=${encodeURIComponent(outcome.handoffCode)}&returnTo=${encodeURIComponent(safeReturnTo)}`,
+      };
+    }
+
+    if (outcome.kind === 'legacy_password_required') {
+      return {
+        status: 'direct',
+        centralUserId,
+        url: directUrl,
+        reason: 'legacy_password_required',
       };
     }
 
@@ -727,9 +746,9 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     } catch {
       return { status: 'unavailable' };
     }
-    const handoffCode = await seamlessHandoffCode(verified.session, origin).catch(() => null);
-    if (!handoffCode) return { status: 'unavailable' };
-    return { status: 'handoff', centralUserId: verified.session.verified.user.id, origin, handoffCode };
+    const outcome = await seamlessHandoffOutcome(verified.session, origin).catch(() => ({ kind: 'unavailable' }));
+    if (outcome.kind !== 'ready') return { status: 'unavailable' };
+    return { status: 'handoff', centralUserId: verified.session.verified.user.id, origin, handoffCode: outcome.handoffCode };
   }
 
   async function xuangeneWebOrigin() {

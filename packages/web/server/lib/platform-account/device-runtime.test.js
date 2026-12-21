@@ -691,17 +691,20 @@ describe('UniHub device runtime', () => {
   });
 
   it('mints an AgentWiki web handoff URL for trusted origins, falls back on 404, and rejects untrusted origins', async () => {
-    let agentwikiStatus = 200;
+    let agentwikiMode = 'ready';
     const forwardedBearers = [];
     const originalAuthority = authority;
     authority = async (url, init) => {
       if (url.pathname === '/api/auth/unihub/seamless/device-handoff') {
         const parsed = JSON.parse(init.body);
         forwardedBearers.push({ origin: url.origin, accessToken: parsed.accessToken });
-        if (agentwikiStatus === 404) {
+        if (agentwikiMode === '404') {
           return Response.json({ message: 'Not Found' }, { status: 404 });
         }
-        return Response.json({ status: 'ready', handoffCode: 'h'.repeat(43), expiresIn: 30 });
+        if (agentwikiMode === 'legacy_password_required') {
+          return Response.json({ status: 'legacy_password_required', maskedEmail: 'a***@example.com' });
+        }
+        return Response.json({ status: 'ready', handoffCode: 'h'.repeat(43), expiresIn: 90 });
       }
       return originalAuthority(url, init);
     };
@@ -750,8 +753,21 @@ describe('UniHub device runtime', () => {
     });
     expect(forwardedBearers).toEqual([{ origin: 'https://agentwiki.quukk.com', accessToken: grant.accessToken }]);
 
+    // Pre-deploy legacy_password_required response without handoffCode surfaces reason
+    agentwikiMode = 'legacy_password_required';
+    const legacyRes = await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/dashboard' })
+      .expect(200);
+    expect(legacyRes.body).toEqual({
+      status: 'direct',
+      centralUserId: 'actor',
+      url: 'https://agentwiki.quukk.com/dashboard',
+      reason: 'legacy_password_required',
+    });
+
     // Pre-deploy 404 falls back cleanly to direct URL
-    agentwikiStatus = 404;
+    agentwikiMode = '404';
     const fallbackRes = await request(app)
       .post('/api/platform-account/agentwiki/web-handoff')
       .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/dashboard' })

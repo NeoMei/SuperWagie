@@ -1,4 +1,5 @@
 import http from 'node:http';
+import path from 'node:path';
 
 // Outbound requests from the server follow the standard proxy variables
 // (HTTP_PROXY, HTTPS_PROXY, NO_PROXY, either case), so usage quotas, catalogs
@@ -35,6 +36,108 @@ export const resolveOutboundProxyEnv = (env) => {
   if (httpProxy) proxyEnv.HTTP_PROXY = httpProxy;
   if (httpsProxy) proxyEnv.HTTPS_PROXY = httpsProxy;
   return proxyEnv;
+};
+
+export const WINDOWS_INTERNET_SETTINGS_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
+
+export const windowsSystemProxyQuery = (systemRoot = process.env.SystemRoot) => ({
+  command: path.win32.join(systemRoot || 'C:\\Windows', 'System32', 'reg.exe'),
+  args: ['query', WINDOWS_INTERNET_SETTINGS_KEY],
+});
+
+const normalizeWinInetProxyEndpoint = (raw, defaultScheme = 'http') => {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? trimmed
+    : `${defaultScheme}://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (!parsed.hostname) return '';
+    return candidate;
+  } catch {
+    return '';
+  }
+};
+
+const normalizeWinInetBypassEntry = (raw) => {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || trimmed.toLowerCase() === '<local>') return '';
+  if (trimmed === '*') return '*';
+  if (trimmed.startsWith('*.') && !trimmed.slice(2).includes('*')) {
+    return trimmed.slice(1);
+  }
+  if (trimmed.includes('*')) return '';
+  return trimmed;
+};
+
+/**
+ * Parse `reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings"`
+ * output into standard HTTP_PROXY / HTTPS_PROXY / ALL_PROXY / NO_PROXY env variables.
+ * Returns an empty object when ProxyEnable is 0 or absent.
+ */
+export const parseWindowsSystemProxy = (stdout) => {
+  const text = String(stdout ?? '');
+  const [, enableRaw = ''] = /^[ \t]*ProxyEnable[ \t]+REG_DWORD[ \t]+(0x[0-9a-f]+|\d+)\s*$/im.exec(text) ?? [];
+  if (!enableRaw) return {};
+  const enabled = enableRaw.toLowerCase().startsWith('0x')
+    ? Number.parseInt(enableRaw, 16)
+    : Number.parseInt(enableRaw, 10);
+  if (!Number.isFinite(enabled) || enabled === 0) return {};
+
+  const [, serverRaw = ''] = /^[ \t]*ProxyServer[ \t]+REG_\S+[ \t]+(.+?)\s*$/im.exec(text) ?? [];
+  const server = serverRaw.trim();
+  if (!server) return {};
+
+  let httpProxy = '';
+  let httpsProxy = '';
+  let allProxy = '';
+
+  if (server.includes('=')) {
+    for (const part of server.split(';')) {
+      const eq = part.indexOf('=');
+      if (eq <= 0) continue;
+      const scheme = part.slice(0, eq).trim().toLowerCase();
+      const target = part.slice(eq + 1).trim();
+      if (scheme === 'http') {
+        httpProxy = normalizeWinInetProxyEndpoint(target, 'http');
+      } else if (scheme === 'https') {
+        httpsProxy = normalizeWinInetProxyEndpoint(target, 'http');
+      } else if (scheme === 'socks' || scheme === 'socks5') {
+        allProxy = normalizeWinInetProxyEndpoint(target, 'socks5');
+      }
+    }
+  } else {
+    const normalized = normalizeWinInetProxyEndpoint(server, 'http');
+    httpProxy = normalized;
+    httpsProxy = normalized;
+  }
+
+  if (!httpProxy && !httpsProxy && !allProxy) return {};
+
+  const [, overrideRaw = ''] = /^[ \t]*ProxyOverride[ \t]+REG_\S+[ \t]+(.+?)\s*$/im.exec(text) ?? [];
+  const bypassEntries = overrideRaw
+    .split(/[;,]/u)
+    .map(normalizeWinInetBypassEntry)
+    .filter(Boolean);
+
+  const resolved = resolveOutboundProxyEnv({
+    HTTP_PROXY: httpProxy,
+    HTTPS_PROXY: httpsProxy,
+    NO_PROXY: bypassEntries.join(','),
+  });
+
+  const out = {};
+  if (resolved) {
+    Object.assign(out, resolved);
+  } else {
+    const fallbackBypass = bypassEntries.includes('*')
+      ? ['*']
+      : [...new Set([...bypassEntries, ...LOOPBACK_HOSTS])];
+    out.NO_PROXY = fallbackBypass.join(',');
+  }
+  if (allProxy) out.ALL_PROXY = allProxy;
+  return out;
 };
 
 /**

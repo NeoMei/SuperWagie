@@ -10,7 +10,12 @@ const CONNECTION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const syncPayloadSchema = z.object({
   command: z.array(z.string().min(1)).length(5),
   agentWikiHome: z.string().min(1).optional(),
+  electronRunAsNode: z.boolean().optional(),
 }).passthrough();
+
+const isStandaloneNodeExecutable = (executablePath) => (
+  /^node(?:\.exe)?$/i.test(path.posix.basename(String(executablePath).replace(/\\/g, '/')))
+);
 
 const mcpEntrySchema = z.object({
   command: z.array(z.string()).optional(),
@@ -88,10 +93,15 @@ export const createAgentWikiMcpBridge = ({
       throw error;
     }
 
+    const environment = { AGENTWIKI_HOME: requestedHome };
+    if (parsed.data.electronRunAsNode === true || !isStandaloneNodeExecutable(parsed.data.command[0])) {
+      environment.ELECTRON_RUN_AS_NODE = '1';
+    }
+
     const entry = {
       type: 'local',
       command: parsed.data.command,
-      environment: { AGENTWIKI_HOME: requestedHome },
+      environment,
       disabled: false,
       timeout: { execution: AGENTWIKI_MCP_EXECUTION_TIMEOUT_MS },
     };

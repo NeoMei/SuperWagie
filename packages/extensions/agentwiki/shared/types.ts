@@ -21,6 +21,7 @@ export interface RuntimeStatus {
   nodePath: string | null;
   cliPath: string | null;
   command: string[] | null;
+  electronRunAsNode?: boolean;
 }
 
 export interface ServiceStatusPayload {
