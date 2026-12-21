@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { isXiashuoAppUrl, isXiashuoSignedOutUrl } from './ClawWorkspacePane';
+import { isXiashuoAppUrl, isXiashuoSignedOutUrl } from '@/lib/xiashuoUrls';
 
 describe('ClawWorkspacePane auth URL detection', () => {
   test('recognizes the signed-in workbench url', () => {

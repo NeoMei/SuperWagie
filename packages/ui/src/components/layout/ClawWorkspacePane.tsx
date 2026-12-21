@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { openXiashuoAddAgentDialog } from '@/components/chat/xiashuoAddAgentDialogStore';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { subscribePlatformAccountState } from '@/lib/platformAccount';
+import { isXiashuoAppUrl, isXiashuoSignedOutUrl } from '@/lib/xiashuoUrls';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { ContextPanelHeaderToolbar } from './contextPanelHeaderSlot';
@@ -83,37 +84,6 @@ const resolveLoginUrl = async (): Promise<ResolvedLoginUrl | null> => {
   return null;
 };
 
-const normalizedPath = (url: URL): string => url.pathname.replace(/\/+$/, '') || '/';
-
-/** True when the webview is showing the signed-in 虾说 workbench. */
-export const isXiashuoAppUrl = (rawUrl: string, webBase = WEB_URL): boolean => {
-  try {
-    const url = new URL(rawUrl);
-    const base = new URL(webBase);
-    return url.origin === base.origin && normalizedPath(url) === '/app';
-  } catch {
-    return false;
-  }
-};
-
-/**
- * True when the webview landed on a signed-out 虾说 page: the marketing home
- * (`/`) after the in-app logout redirect, or a login route. The transient
- * `/?login_ticket=...` landing used by LoginTicketBootstrap is not signed-out.
- */
-export const isXiashuoSignedOutUrl = (rawUrl: string, webBase = WEB_URL): boolean => {
-  try {
-    const url = new URL(rawUrl);
-    const base = new URL(webBase);
-    if (url.origin !== base.origin) return false;
-    if (url.searchParams.get('login_ticket')) return false;
-    const path = normalizedPath(url);
-    return path === '/' || path === '/login';
-  } catch {
-    return false;
-  }
-};
-
 type ClawWorkspacePaneProps = {
   /** Whether this panel slot is the active tab in its zone. */
   visible?: boolean;
@@ -121,11 +91,8 @@ type ClawWorkspacePaneProps = {
   url?: string | null;
 };
 
-const isChromiumHost = (): boolean => Boolean(globalThis.window?.__OPENCHAMBER_ELECTRON__);
-
 export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspacePaneProps) => {
   const [mintedSrc, setMintedSrc] = React.useState<string | null>(null);
-  const [chromium] = React.useState(isChromiumHost);
   const src = url || mintedSrc;
   const [webviewElement, setWebviewElement] = React.useState<WebviewElement | null>(null);
   const webviewRef = React.useRef<WebviewElement | null>(null);
@@ -307,7 +274,6 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
    // 各项都必须容忍缺省：加载态用 isLoading 本地变量，URL 回落到最近已知值。
    const nav = navigation ?? undefined;
    const isLoading = Boolean(nav?.status && nav.status.kind === 'loading');
-   const currentUrl = nav?.url || activeUrlRef.current || WEB_URL;
  
    const toolbar = (
      <>
