@@ -4,12 +4,14 @@ import { z } from 'zod';
 import { useWebviewNavigation } from '@/components/browser/useWebviewNavigation';
 import { Icon } from '@/components/icon/Icon';
 import { XuangeneMark } from '@/components/session/sidebar/xuangene/XuangeneMark';
+import { xuangeneGroupTasks } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { loadGuestServiceStatus } from '@/lib/guests/service';
+import { getXuangeneTasks, subscribeXuangeneTasks } from '@/lib/guests/xuangene/taskFeed';
 import {
   normalizeXuangeneWebOrigin,
   resolveXuangenePlatformOrigin,
@@ -612,6 +614,30 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
     focusSegmentTabRef.current = focusTab;
     store.setSegment(next);
   }, [blurLayer]);
+
+  // A new pending task while the platform tab is showing brings the user back
+  // to the local workbench once; the first list only sets the baseline.
+  React.useEffect(() => {
+    let pendingIds: Set<string> | null = null;
+    const syncPending = () => {
+      const section = getXuangeneTasks().section;
+      if (section?.kind !== 'groups') {
+        pendingIds = null;
+        return;
+      }
+      const pending = section.groups.find((group) => group.id === 'pending');
+      const current = new Set(pending ? xuangeneGroupTasks(pending).map((task) => task.taskId) : []);
+      const previous = pendingIds;
+      if (previous !== null
+        && [...current].some((taskId) => !previous.has(taskId))
+        && useXuangeneWorkspaceStore.getState().segment === 'platform') {
+        switchSegment('local');
+      }
+      pendingIds = current;
+    };
+    syncPending();
+    return subscribeXuangeneTasks(syncPending);
+  }, [switchSegment]);
 
   const previousSegmentRef = React.useRef(segment);
   React.useEffect(() => {

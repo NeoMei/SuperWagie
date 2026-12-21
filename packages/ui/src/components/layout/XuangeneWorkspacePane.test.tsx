@@ -2,10 +2,23 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
+import type { XgSidebarGroupId, XgSidebarSection, XgSidebarTask } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import type { ThemeContextValue } from '@/contexts/theme-system-context';
 
 const ORIGIN = 'https://xuangene.quukk.com';
 const REAL_ORIGIN = 'https://www.xuangene.com';
+
+let feedSection: XgSidebarSection | null = null;
+let feedListener: (() => void) | null = null;
+mock.module('@/lib/guests/xuangene/taskFeed', () => ({
+  getXuangeneTasks: () => ({ section: feedSection, pending: 0, revision: 0 }),
+  subscribeXuangeneTasks: (listener: () => void) => {
+    feedListener = listener;
+    return () => {
+      if (feedListener === listener) feedListener = null;
+    };
+  },
+}));
 
 const externalOpens: string[] = [];
 mock.module('@/lib/url', () => ({
@@ -45,6 +58,47 @@ const handoffResponse = (returnTo: string, centralUserId = 'central-user-1', sta
 });
 
 const wait = (ms = 25) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const feedTask = (taskId: string, bucket: XgSidebarGroupId): XgSidebarTask => ({
+  taskId,
+  workspaceId: null,
+  workspaceName: null,
+  title: taskId,
+  issueNumber: null,
+  sessionId: null,
+  directory: null,
+  time: null,
+  createdAt: null,
+  status: null,
+  attempt: null,
+  projectId: null,
+  projectTitle: null,
+  runUrl: null,
+  bucket,
+});
+
+const tasksSection = (groups: Partial<Record<XgSidebarGroupId, string[]>>): XgSidebarSection => {
+  const buckets: XgSidebarGroupId[] = ['pending', 'running', 'completed'];
+  const built = buckets.map((id) => {
+    const ids = groups[id] ?? [];
+    return {
+      id,
+      count: ids.length,
+      projects: ids.length === 0
+        ? []
+        : [{ projectId: null, projectTitle: null, tasks: ids.map((taskId) => feedTask(taskId, id)), directories: [] }],
+    };
+  });
+  return { kind: 'groups', total: built.reduce((sum, group) => sum + group.count, 0), groups: built };
+};
+
+const emitFeed = async (section: XgSidebarSection | null) => {
+  feedSection = section;
+  await act(async () => {
+    feedListener?.();
+    await wait(15);
+  });
+};
 
 const makeThemeValue = (theme: 'light' | 'dark'): ThemeContextValue => {
   const currentTheme = getDefaultTheme(theme === 'dark');
@@ -201,6 +255,8 @@ async function withPaneHarness(
 
 beforeEach(() => {
   externalOpens.length = 0;
+  feedSection = null;
+  feedListener = null;
 });
 
 afterEach(() => {
@@ -634,6 +690,56 @@ test('a webview that finishes loading after the timeout clears the failure overl
     });
     await act(async () => { await wait(15); });
     expect(container.querySelector('[data-xuangene-failed]')).toBeNull();
+  });
+});
+
+test('a new pending task switches platform to local once, while baseline, same ids, and running/completed do not', async () => {
+  feedSection = tasksSection({ pending: ['a'] });
+  await withPaneHarness({ initialSegment: 'platform' }, async () => {
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
+    await emitFeed(tasksSection({ pending: ['a'] }));
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
+
+    await emitFeed(tasksSection({ pending: ['a', 'b'] }));
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('local');
+
+    await act(async () => {
+      useXuangeneWorkspaceStore.getState().setSegment('platform');
+      await wait(15);
+    });
+    await emitFeed(tasksSection({ pending: ['a', 'b'] }));
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
+
+    await emitFeed(tasksSection({ pending: ['a', 'b'], running: ['r1'], completed: ['c1'] }));
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
+
+    // A task moved from running back to pending is a new pending task.
+    await emitFeed(tasksSection({ pending: ['a', 'b', 'r1'] }));
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('local');
+
+    // A message section resets the baseline; the next list only baselines again.
+    await act(async () => {
+      useXuangeneWorkspaceStore.getState().setSegment('platform');
+      await wait(15);
+    });
+    await emitFeed({ kind: 'message', total: 0, messageId: 'unreachable' });
+    await emitFeed(tasksSection({ pending: ['a', 'b', 'r1'] }));
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
+  });
+});
+
+test('a new pending task while already local does not switch when the user later returns to platform', async () => {
+  feedSection = tasksSection({ pending: ['a'] });
+  await withPaneHarness({}, async () => {
+    await emitFeed(tasksSection({ pending: ['a', 'b'] }));
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('local');
+
+    await act(async () => {
+      useXuangeneWorkspaceStore.getState().setSegment('platform');
+      await wait(15);
+    });
+    await emitFeed(tasksSection({ pending: ['a', 'b'] }));
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
   });
 });
 
