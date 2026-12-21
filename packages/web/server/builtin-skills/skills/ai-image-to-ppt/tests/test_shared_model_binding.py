@@ -62,6 +62,20 @@ class SharedModelBindingTests(unittest.TestCase):
             self.assertEqual(request.get_header('Authorization'), 'Bearer fixture-image-key')
             self.assertEqual(json.loads(request.data)['model'], 'selected-image')
 
+    def test_unconfigured_openai_adapter_still_rejects_reference_images(self):
+        generator = importlib.import_module('gen_slide_openai')
+        with tempfile.TemporaryDirectory() as directory:
+            ref = Path(directory) / 'ref.png'
+            Image.new('RGB', (160, 90), 'navy').save(ref, format='PNG')
+            target = str(Path(directory, 'slide.png'))
+            with patch.object(generator, 'configured_image_binding', return_value=None), \
+                 patch.object(generator, '_load_api_key', return_value='fixture-openai-key'), \
+                 patch.object(generator, 'open_provider_request') as send:
+                result = generator.generate_result('slide', target, retries=0, reference_images=[str(ref)])
+            self.assertFalse(result.ok)
+            self.assertEqual(result.status.value, 'unavailable')
+            send.assert_not_called()
+
     def test_authenticated_image_requests_never_follow_cross_origin_redirects(self):
         private_key = 'fixture-private-redirect-key'
         forwarded = []

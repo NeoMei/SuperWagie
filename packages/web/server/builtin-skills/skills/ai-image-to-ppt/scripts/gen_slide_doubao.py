@@ -26,7 +26,7 @@ from reference_images import encode_reference_images
 
 SECRET_PATH = Path("~/.secrets/doubao_api_key").expanduser()
 URL = "https://ark.cn-beijing.volces.com/api/v3/images/generations"
-MODEL = "doubao-seedream-5-0-pro-260628"
+MODEL = "doubao-seedream-5-5-261028"
 SIZE = "2560x1440"
 DOWNLOAD_TIMEOUT = 120
 DOUBAO_POLICY_CODES = frozenset({"content_filter", "content_policy_violation", "input_text_risk", "output_image_risk"})
@@ -190,8 +190,8 @@ def _gen_owned(prompt: str, target: PreparedTarget, retries: int = 2, overwrite:
         "size": SIZE, "response_format": "url", "output_format": requested_format,
         "watermark": False,
     }
-    # Pro/Flash only generate a single image and reject group-generation options.
-    if not model.startswith(("doubao-seedream-5-0-pro-", "doubao-seedream-5-0-flash-")):
+    # Seedream 5.5 and 5.0 Pro/Flash generate a single image and reject group-generation options.
+    if not model.startswith(("doubao-seedream-5-5-", "doubao-seedream-5-0-pro-", "doubao-seedream-5-0-flash-")):
         payload["sequential_image_generation"] = "disabled"
     if reference_images:
         payload["image"] = reference_images

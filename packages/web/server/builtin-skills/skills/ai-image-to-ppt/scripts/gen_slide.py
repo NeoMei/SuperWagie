@@ -89,6 +89,7 @@ def generate_result(
     reference_images: Optional[Sequence[str]] = None,
 ) -> GenerationResult:
     """Generate through one API provider and return its structured result."""
+    binding = None
     try:
         binding = load_model_binding("image-generation", ("openai-compatible", "aliyun", "gemini", "volcengine", "managed-media"))
         if binding:
@@ -117,7 +118,15 @@ def generate_result(
     module_name = _module_for_engine(engine)
     if reference_images is not None and not isinstance(reference_images, (list, tuple)):
         return _result(GenerationStatus.INVALID_INPUT, engine, "invalid reference image list")
-    if reference_images and engine != "doubao":
+    binding_supports_references = bool(
+        binding
+        and (
+            binding.get("providerId") in ("superwagie", "llmrouter")
+            or binding.get("protocol") == "aliyun"
+            or str(binding.get("model", "")).startswith(("doubao-seedream-", "qwen-image-"))
+        )
+    )
+    if reference_images and engine != "doubao" and not binding_supports_references:
         return _result(GenerationStatus.UNAVAILABLE, engine, "requested API adapter cannot preserve reference images")
     try:
         provider = importlib.import_module(module_name)

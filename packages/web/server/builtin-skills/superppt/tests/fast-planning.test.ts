@@ -5,7 +5,7 @@ import { publishPlan, samplePrompts, selectionPath } from '../src/workflow/plann
 import { readTask, readTaskJson, updateTask, writeTaskJson } from '../src/project/task-store.js';
 import { taskReply, continueTask } from '../src/workflow/continue.js';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { writeStyleSelectionView } from '../src/styles/selection-view.js';
 import { styleSelection } from '../src/styles/selection.js';
@@ -20,15 +20,15 @@ test('combined planning has one decision and preserves page content and art dire
   for (const prompt of Object.values(samplePrompts(plan))) { assert.match(prompt, /标题/); assert.doesNotMatch(prompt, /canonical JSON/); }
 });
 test('published and resumed plan replies expose one usable selector without mutating task state', async () => {
-  const { root } = await fixtureTask(), plan = await fixturePlan();
+  const { root } = await fixtureTask(), plan = await fixturePlan(3, { includeHtmlStyles: true });
   const published = await publishPlan(root, plan);
   assert.equal(published.kind, 'decision');
   if (published.kind !== 'decision') throw new Error('decision expected');
   const details = published.details as any;
-  assert.equal(details.selection.styles.length, 11);
+  assert.equal(details.selection.styles.length, 12);
   assert.equal(details.selectionPath, `planning/${(await readTask(root)).contentRevision}/style-selection.html`);
   const selectorAbsolutePath = await realpath(join(root, details.selectionPath));
-  assert.ok(published.view.includes(`<${pathToFileURL(selectorAbsolutePath).href}>`));
+  assert.ok(published.view.includes(pathToFileURL(selectorAbsolutePath).href));
   assert.match(await readFile(join(root, details.selectionPath), 'utf8'), /选择创意拼贴，3 档，基准中线/);
   const before = await readTask(root);
   const resumed = await taskReply(root);
@@ -36,6 +36,19 @@ test('published and resumed plan replies expose one usable selector without muta
   assert.deepEqual(await readTask(root), before);
   assert.equal(before.activeJobId, null);
   assert.equal((await readTask(root)).pendingDecision?.id, before.pendingDecision?.id);
+});
+test('plans inside an Obsidian vault expose the selector as a vault link on publish and resume', async () => {
+  const { root } = await fixtureTask(), plan = await fixturePlan();
+  const vault = dirname(root);
+  await mkdir(join(vault, '.obsidian'));
+  const published = await publishPlan(root, plan);
+  assert.equal(published.kind, 'decision');
+  if (published.kind !== 'decision') throw new Error('decision expected');
+  const details = published.details as { selectionPath: string; obsidianVaultRoot: string };
+  assert.equal(details.obsidianVaultRoot, await realpath(vault));
+  assert.ok(published.view.includes(`[[task/${details.selectionPath}|打开本地 HTML]]`));
+  assert.doesNotMatch(published.view, /file:\/\//);
+  assert.deepEqual(await taskReply(root), published);
 });
 test('default planning work explicitly requires the complete built-in catalog', async () => {
   const { root } = await fixtureTask();

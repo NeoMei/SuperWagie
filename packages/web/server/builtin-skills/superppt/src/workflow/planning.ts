@@ -12,7 +12,7 @@ import { writeStyleSelectionView } from '../styles/selection-view.js';
 import { taskPath } from '../project/task-store.js';
 import { readPlanningContext } from '../planning/context.js';
 import { buildReviewModel, type ReviewModel } from '../planning/review-model.js';
-import { markdownFileLink } from '../project/markdown-link.js';
+import { findObsidianVault, markdownFileLink } from '../project/markdown-link.js';
 import { loadRemoteStyleAssets, type RemoteStyleAssets } from '../styles/remote-assets.js';
 import { chatInteractionEnabled, chatPlanReview } from '../planning/chat-review.js';
 
@@ -25,7 +25,7 @@ export const samplePrompts = (plan: PlanBundle) => Object.fromEntries(plan.style
 export const selectionPath = (revision: string) => `planning/${revision}/style-selection.html`;
 export const reviewModelPath = (revision: string) => `planning/${revision}/review-model.json`;
 export const planDetails = (plan: PlanBundle, revision: string, publishedSelectionPath?: string, publishedReviewModelPath?: string) => ({
-  chatInteractions: chatInteractionEnabled(process.env),
+  chatInteractions: chatInteractionEnabled(process.env) && Boolean(publishedReviewModelPath),
   contentRevision: revision,
   planPath: `planning/${revision}/plan.json`,
   samplePromptsPath: `planning/${revision}/sample-prompts.json`,
@@ -38,8 +38,8 @@ export const planDetails = (plan: PlanBundle, revision: string, publishedSelecti
   submissionNote: submissionNote(plan.brief), referenceDirection,
   selectionOrder: ['styleId', 'level', 'paletteId'],
   previewBase: builtInStyleAssetsRoot(),
-  styles: plan.styles.map(({id,name,tiers,palettes,previews}) => ({
-    id, name, tiers: tiers.map(({level}) => ({level})),
+  styles: plan.styles.map(({id,name,engine,tiers,palettes,previews}) => ({
+    id, name, engine: engine ?? 'image', tiers: tiers.map(({level}) => ({level})),
     palettes: palettes.map(({id,name}) => ({id,name})), previews,
   })),
   selection: styleSelection(plan.styles),
@@ -48,50 +48,15 @@ export const planDetails = (plan: PlanBundle, revision: string, publishedSelecti
   representativeSlideId: plan.representativeSlideId, references: plan.references,
   callBudget: 1, executor: 'ai-image-to-ppt', output: 'generation',
 });
-export function renderPlanReview(plan: PlanBundle, selectionAbsolutePath?: string): string {
+export function renderPlanReview(plan: PlanBundle, selectionAbsolutePath?: string, vaultRoot?: string): string {
   return [`完整方案：${plan.brief.title} · ${plan.brief.targetSlides} 页`, `受众：${plan.brief.audience}；目标：${plan.brief.purpose}`,
     ...plan.outline.slides.map(s => { const detail = plan.slides.find(p => p.slideId === s.id)!; return `${s.order + 1}. ${s.title}：${detail.coreMessage}\n   内容关系：${detail.relationships.join('；')}\n   文字：${detail.requiredText.join('；')}`; }),
     `风格单选：${plan.styles.map(s => s.name).join(' / ')}`,
-    selectionAbsolutePath ? `两轮选款页：${markdownFileLink('打开本地 HTML', selectionAbsolutePath)}` : '',
-    '图片可能需要联网加载。选款顺序：风格 → 档位 → 配色；回复确认选款元组即授权 1 次样页生图；在现有 plan-review 边界披露确切样页 prompt、预算 1 和输出位置后直接提交样页任务，不另行索要授权。',
+    selectionAbsolutePath ? `两轮选款页：${markdownFileLink('打开本地 HTML', selectionAbsolutePath, vaultRoot)}` : '',
+    '图片可能需要联网加载。选款顺序：风格 → 档位 → 配色；回复确认选款元组即授权生成样页。专业风格使用 HTML，生图预算为 0 次；生图风格预算为 1 次。在现有 plan-review 边界披露确切样页 prompt、预算和输出位置后直接提交样页任务，不另行索要授权。',
   ].join('\n');
 }
 
-// One image per style, so the first round fits a chat reply. The exact
-// style/level/palette round stays in the HTML page and the text tuples.
-function renderStyleImageChoice(selection: ReturnType<typeof styleSelection>, remote: RemoteStyleAssets): string | null {
-  const options: string[] = [];
-  for (const style of selection.styles) {
-    const path = style.card.imagePath;
-    const image = path && Object.hasOwn(remote, path) ? remote[path]!.url : null;
-    if (!image) continue;
-    const label = `选择${style.name}`;
-    const caption = style.name;
-    options.push(`  {label: ${JSON.stringify(label)}, caption: ${JSON.stringify(caption)}, image: ${JSON.stringify(image)}}`);
-  }
-  if (!options.length) return null;
-  return [
-    '```openui-lang',
-    'root = Stack([styles])',
-    'styles = ImageChoice("style", [',
-    options.join(',\n'),
-    '], "点击图片选择风格；此为风格单选，后续档位与配色仍按文本元组确认")',
-    '```',
-  ].join('\n');
-}
-
-async function planReviewView(plan: PlanBundle, absolutePath?: string): Promise<string> {
-  const rendered = renderPlanReview(plan, absolutePath);
-  if (!chatInteractionEnabled(process.env)) return rendered;
-  let remote: RemoteStyleAssets;
-  try {
-    remote = await loadRemoteStyleAssets(builtInStyleAssetsRoot());
-  } catch {
-    return rendered;
-  }
-  const block = renderStyleImageChoice(styleSelection(plan.styles), remote);
-  return block ? `${rendered}\n\n${block}` : rendered;
-}
 export async function planReviewReply(root: string, plan: PlanBundle, revision: string, decisionId: string): Promise<WorkflowReply> {
   const path = selectionPath(revision);
   let absolutePath: string | undefined;
@@ -111,6 +76,7 @@ export async function planReviewReply(root: string, plan: PlanBundle, revision: 
   } catch (error: unknown) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
+  const obsidianVaultRoot = await findObsidianVault(root);
   let view: string;
   if (chatInteractionEnabled(process.env) && publishedReviewModelPath) {
     const review = await readTaskJson(root, publishedReviewModelPath) as ReviewModel;
@@ -121,8 +87,9 @@ export async function planReviewReply(root: string, plan: PlanBundle, revision: 
       remote = {};
     }
     view = chatPlanReview(review, styleSelection(plan.styles), remote, absolutePath ? markdownFileLink('详细回看与 HTML 选款', absolutePath) : undefined);
-  } else view = renderPlanReview(plan, absolutePath);
-  return { kind: 'decision', id: decisionId, stage: 'plan-review', view, details: planDetails(plan, revision, absolutePath ? path : undefined, publishedReviewModelPath) };
+  } else view = renderPlanReview(plan, absolutePath, obsidianVaultRoot);
+  const details = planDetails(plan, revision, absolutePath ? path : undefined, publishedReviewModelPath);
+  return { kind: 'decision', id: decisionId, stage: 'plan-review', view, details: { ...details, ...(obsidianVaultRoot ? { obsidianVaultRoot } : {}) } };
 }
 export async function publishPlan(root: string, raw: unknown): Promise<WorkflowReply> {
   return withTaskLock(root, async () => {
