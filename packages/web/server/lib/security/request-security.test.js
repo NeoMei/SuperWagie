@@ -147,6 +147,18 @@ describe('request security runtime', () => {
     expect(allowsLocalDevOrigins({ OPENCHAMBER_ELECTRON_DEV: '1' })).toBe(true);
   });
 
+  test('a development server trusts the preview host of the built-in browser, and no lookalike', async () => {
+    const devRuntime = createRequestSecurityRuntime({ readSettingsFromDiskMigrated: async () => ({}), allowLocalDevOrigins: true });
+    const releaseRuntime = createRuntime();
+    const requestFor = (origin) => ({ headers: { origin, host: '127.0.0.1:3902' }, socket: {} });
+    expect(await devRuntime.isRequestOriginAllowed(requestFor('http://openchamber-preview.localhost:42889'))).toBe(true);
+    expect(await devRuntime.isRequestOriginAllowed(requestFor('http://app.localhost:42889'))).toBe(false);
+    expect(await devRuntime.isRequestOriginAllowed(requestFor('http://openchamber-preview.localhost.evil.com:80'))).toBe(false);
+    expect(await devRuntime.isRequestOriginAllowed(requestFor('http://localhost.evil.com:80'))).toBe(false);
+    expect(await devRuntime.isRequestOriginAllowed(requestFor('http://openchamber-previewxlocalhost:80'))).toBe(false);
+    expect(await releaseRuntime.isRequestOriginAllowed(requestFor('http://openchamber-preview.localhost:42889'))).toBe(false);
+  });
+
   test('without a UI password, refuses a socket a foreign page opens and keeps non-browser clients', async () => {
     const runtime = createRuntime();
     const allowed = (headers) => isPasswordlessSocketOriginAllowed({ headers, socket: {} }, runtime.isRequestOriginAllowed);
