@@ -1,4 +1,4 @@
-export type XiashuoPairDialogRequest = {
+type XiashuoPairDialogRequest = {
   code: string;
   origin: string;
   url: string;

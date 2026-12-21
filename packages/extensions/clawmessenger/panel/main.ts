@@ -184,13 +184,13 @@ let updating = false;
 let launching = false;
 let offline = false;
 let pollTimer = 0;
-let inflight = false;
 let copied = false;
 type InstallProgress = { phase: string; received: number; total: number };
 let installing = false;
 let installProgress: InstallProgress | null = null;
 let installDetail = '';
 let updatePollTimer = 0;
+let refreshPromise: Promise<void> | null = null;
 let checkPromise: Promise<void> | null = null;
 let updatePromise: Promise<boolean> | null = null;
 
@@ -229,31 +229,26 @@ const startAndOpen = async (): Promise<void> => {
   launching = true;
   render();
   try {
-    // Rule: the CLI must be the latest release before it is launched. If the
-    // check has not completed yet, wait for it; if an update is available (or
-    // already running), finish updating first and only then start the daemon.
-    if (!status) await refresh();
-    const cli = asRow(asRow(status?.cli ?? null).agentsbb ?? null);
-    if (cli.installed === true) {
-      if (checkPromise) await checkPromise;
-      else if (!update) await checkUpdate();
-      // A failed check leaves the version unknown: treat it as a failed gate
-      // instead of launching an unverified CLI.
-      if (update?.error) throw new Error('cli version check failed');
-      if (update?.available === true || updating) {
-        const updated = await doUpdate();
-        if (!updated) throw new Error('cli update failed');
-      }
-    }
-    const bridge = asRow(status?.bridge ?? null);
-    if (asText(bridge.state) !== 'running') {
-      try {
-        const raw = await host.serviceRequest({ method: 'POST', path: '/daemon/start' });
-        const result = asRow(parse(raw.body));
-        if (result.ok === false) throw new Error('daemon start failed');
-      } catch {
-        // The local service may be unavailable; still open the web workspace
-        // below so the launcher works even without the daemon.
+    // Rule: the CLI must be the latest release before it is launched. Wait for
+    // any in-flight or fresh status check first; if an update is available (or
+    // already running), finish updating before starting the daemon.
+    await refresh();
+    if (status) {
+      const cli = asRow(asRow(status.cli ?? null).agentsbb ?? null);
+      if (cli.installed === true) {
+        if (checkPromise) await checkPromise;
+        else if (!update) await checkUpdate();
+        if (update?.error) throw new Error('cli version check failed');
+        if (update?.available === true || updating) {
+          const updated = await doUpdate();
+          if (!updated) throw new Error('cli update failed');
+        }
+        const bridge = asRow(status.bridge ?? null);
+        if (asText(bridge.state) !== 'running') {
+          const raw = await host.serviceRequest({ method: 'POST', path: '/daemon/start' });
+          const result = asRow(parse(raw.body));
+          if (result.ok === false) throw new Error('daemon start failed');
+        }
       }
     }
     await openWorkspace();
@@ -527,10 +522,9 @@ const schedule = (): void => {
   pollTimer = window.setTimeout(() => void refresh(), 30_000);
 };
 
-const refresh = async (): Promise<void> => {
-  // Awaitable: Start's update gate must observe the freshest status, including
-  // a request already in flight from a visibility retry.
-  const run = async (): Promise<void> => {
+const refresh = (): Promise<void> => {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
     try {
       const raw = await host.serviceRequest({ method: 'GET', path: '/status' });
       if (raw.status >= 400) throw new Error(`HTTP ${raw.status}`);
@@ -540,12 +534,12 @@ const refresh = async (): Promise<void> => {
       offline = true;
       status = null;
     } finally {
-      inflight = false;
+      refreshPromise = null;
       render();
       schedule();
     }
-  };
-  await run();
+  })();
+  return refreshPromise;
 };
 
 const onVisibilityChange = (): void => {

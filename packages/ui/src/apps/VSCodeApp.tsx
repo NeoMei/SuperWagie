@@ -9,8 +9,6 @@ import { ConfigUpdateOverlay } from '@/components/ui/ConfigUpdateOverlay';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { OpenCodeUpdateToast } from '@/components/update/OpenCodeUpdateToast';
 import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
-import { XiashuoPairDialog } from '@/components/chat/XiashuoPairDialog';
-import { XiashuoAddAgentDialog } from '@/components/chat/XiashuoAddAgentDialog';
 import { SharedTrustConfirmDialog } from '@/components/projects/SharedTrustConfirmDialog';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { VSCodeLayout } from '@/components/layout/VSCodeLayout';
@@ -149,8 +147,6 @@ export function VSCodeApp({ apis }: VSCodeAppProps) {
                   </>
                 )}
                 <AppLinkConfirmDialog />
-                  <XiashuoPairDialog />
-                  <XiashuoAddAgentDialog />
                 <SharedTrustConfirmDialog />
                 <OpenCodeTrustDialog />
                   <OpenCodeUpdateToast />

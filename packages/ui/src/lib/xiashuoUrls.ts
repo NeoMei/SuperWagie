@@ -1,7 +1,56 @@
-const WEB_URL = 'https://agentsbb.quukk.com';
+import { z } from 'zod';
+
+export const DEFAULT_XIASHUO_WEB_URL = 'https://agentsbb.quukk.com';
+
+const assertionClaimsSchema = z.object({
+  sub: z.string().min(1),
+});
+
+export const resolveXiashuoOrigin = (rawUrl: string | null | undefined, fallback = DEFAULT_XIASHUO_WEB_URL): string => {
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall back to the configured default origin.
+    }
+  }
+  return new URL(fallback).origin;
+};
+
+const decodeBase64Url = (input: string): string | null => {
+  try {
+    const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=');
+    const binary = globalThis.atob(padded);
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+};
+
+/** Extracts the UniHub user subject (`sub`) from a launcher-minted `/api/auth/benma/assert?assertion=...` URL. */
+export const extractXiashuoAssertionSubject = (rawUrl: string | null | undefined): string | null => {
+  if (!rawUrl) return null;
+  try {
+    const url = new URL(rawUrl);
+    const token = url.searchParams.get('assertion') ?? '';
+    const dot = token.indexOf('.');
+    if (dot <= 0) return null;
+    const jsonText = decodeBase64Url(token.slice(0, dot));
+    if (!jsonText) return null;
+    const parsed = assertionClaimsSchema.safeParse(JSON.parse(jsonText));
+    return parsed.success ? parsed.data.sub : null;
+  } catch {
+    return null;
+  }
+};
 
 /** True when the webview is showing the signed-in 虾说 workbench (`/app`). */
-export const isXiashuoAppUrl = (rawUrl: string, webBase = WEB_URL): boolean => {
+export const isXiashuoAppUrl = (rawUrl: string, webBase = DEFAULT_XIASHUO_WEB_URL): boolean => {
   try {
     const url = new URL(rawUrl);
     const base = new URL(webBase);
@@ -16,7 +65,7 @@ export const isXiashuoAppUrl = (rawUrl: string, webBase = WEB_URL): boolean => {
  * (`/`) after the in-app logout redirect, or a login route. The transient
  * `/?login_ticket=...` landing used by LoginTicketBootstrap is not signed-out.
  */
-export const isXiashuoSignedOutUrl = (rawUrl: string, webBase = WEB_URL): boolean => {
+export const isXiashuoSignedOutUrl = (rawUrl: string, webBase = DEFAULT_XIASHUO_WEB_URL): boolean => {
   try {
     const url = new URL(rawUrl);
     const base = new URL(webBase);

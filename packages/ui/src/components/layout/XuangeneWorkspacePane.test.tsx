@@ -725,6 +725,12 @@ test('a new pending task switches platform to local once, while baseline, same i
     await emitFeed({ kind: 'message', total: 0, messageId: 'unreachable' });
     await emitFeed(tasksSection({ pending: ['a', 'b', 'r1'] }));
     expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
+
+    // A successful empty list preserves an empty baseline so the next pending arrival switches to local.
+    await emitFeed({ kind: 'message', total: 0, messageId: 'empty' });
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
+    await emitFeed(tasksSection({ pending: ['first-after-empty'] }));
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('local');
   });
 });
 

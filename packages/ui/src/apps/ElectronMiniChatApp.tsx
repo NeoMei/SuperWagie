@@ -7,8 +7,6 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from '@/components/ui/sonner';
 import { MiniChatLayout } from '@/components/mini-chat/MiniChatLayout';
 import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
-import { XiashuoPairDialog } from '@/components/chat/XiashuoPairDialog';
-import { XiashuoAddAgentDialog } from '@/components/chat/XiashuoAddAgentDialog';
 import { SharedTrustConfirmDialog } from '@/components/projects/SharedTrustConfirmDialog';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
@@ -371,8 +369,6 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
             <div className="h-full text-foreground bg-background">
               <ElectronMiniChatContent config={config} />
               <AppLinkConfirmDialog />
-                  <XiashuoPairDialog />
-                  <XiashuoAddAgentDialog />
               <SharedTrustConfirmDialog />
               <OpenCodeTrustDialog />
               <Toaster />

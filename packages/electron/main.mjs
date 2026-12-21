@@ -4665,14 +4665,27 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       if (partition !== BROWSER_PANEL_PARTITION && spaceIdOfPreviewPartition(partition) === null) {
         throw new Error('Unsupported browser partition');
       }
+      let origin = '';
+      if (args.origin !== undefined && args.origin !== null && String(args.origin).trim() !== '') {
+        let parsedOrigin;
+        try {
+          parsedOrigin = new URL(String(args.origin).trim());
+        } catch {
+          throw new Error('Invalid browser storage origin');
+        }
+        if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+          throw new Error('Unsupported browser storage origin protocol');
+        }
+        origin = parsedOrigin.origin;
+      }
       const storages = [];
       if (args.cookies === true) storages.push('cookies');
       if (args.cache === true) storages.push('localstorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage');
       if (storages.length === 0) return { cleared: false };
 
       const browserSession = session.fromPartition(partition);
-      await browserSession.clearStorageData({ storages });
-      if (args.cache === true) await browserSession.clearCache();
+      await browserSession.clearStorageData(origin ? { origin, storages } : { storages });
+      if (args.cache === true && !origin) await browserSession.clearCache();
       return { cleared: true };
     }
 

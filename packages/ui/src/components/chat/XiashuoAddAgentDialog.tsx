@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { toast } from 'sonner';
+import { z } from 'zod';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -12,6 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
+import { useI18n } from '@/lib/i18n';
 import {
   closeXiashuoAddAgentDialog,
   getXiashuoAddAgentDialogSnapshot,
@@ -20,77 +22,91 @@ import {
 
 const CLAW_GUEST_ID = 'openchamber-builtin-clawmessenger';
 
-type LocalAgent = { name: string; path: string };
-type BindConflict = { agent: string; ownerName: string; ownerAccount: string; ownerId: string };
+const localAgentSchema = z.object({
+  name: z.string().min(1),
+  path: z.string().optional().default(''),
+});
 
-const asRecord = (value: unknown): Record<string, unknown> => (
-  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
-);
+type LocalAgent = z.infer<typeof localAgentSchema>;
 
-const parseBody = (raw: unknown): Record<string, unknown> => {
-  if (typeof raw !== 'string' || !raw) return {};
-  try {
-    return asRecord(JSON.parse(raw));
-  } catch {
-    return {};
-  }
+const localAgentsResponseSchema = z.object({
+  ok: z.boolean().optional(),
+  code: z.string().optional(),
+  detail: z.string().optional(),
+  message: z.string().optional(),
+  agents: z.array(localAgentSchema).optional(),
+});
+
+const bindConflictSchema = z.object({
+  agent: z.string().min(1),
+  ownerName: z.string().optional().default(''),
+  ownerAccount: z.string().optional().default(''),
+  ownerId: z.string().optional().default(''),
+});
+
+type BindConflict = z.infer<typeof bindConflictSchema>;
+const emptyConflicts: BindConflict[] = [];
+
+const pairPlatformsStartSchema = z.object({
+  ok: z.boolean().optional(),
+  code: z.string().optional(),
+  detail: z.string().optional(),
+  message: z.string().optional(),
+});
+
+const pairPlatformsResultSchema = z.object({
+  ok: z.boolean().optional(),
+  code: z.string().optional(),
+  message: z.string().optional(),
+  warning: z.string().optional(),
+  data: z.object({
+    bound: z.array(z.object({ agent: z.string().optional() })).optional(),
+  }).nullable().optional(),
+  detail: z.union([
+    z.string().transform((text) => ({ detailText: text, conflicts: emptyConflicts })),
+    z.object({ conflicts: z.array(bindConflictSchema).optional() }).transform((obj) => ({
+      detailText: undefined,
+      conflicts: obj.conflicts ?? emptyConflicts,
+    })),
+  ]).nullable().optional(),
+});
+
+const pairPlatformsStateSchema = z.object({
+  running: z.boolean().optional(),
+  phase: z.string().optional(),
+  result: pairPlatformsResultSchema.nullable().optional(),
+});
+
+type ErrorFields = {
+  code?: string;
+  detail?: string;
+  message?: string;
 };
 
-const requestService = async (
+const requestRawService = async (
   method: 'GET' | 'POST',
   path: string,
-  options?: { body?: string },
-): Promise<Record<string, unknown>> => {
+  body?: string,
+): Promise<{ ok: true; text: string } | { ok: false; code: string; message: string }> => {
   try {
     const proxy = await proxyGuestServiceRequest(CLAW_GUEST_ID, {
       method,
       path,
-      ...(options?.body ? { body: options.body } : {}),
+      body,
     });
     if (!proxy.ok) return { ok: false, code: proxy.code, message: proxy.message };
-    const result = proxy.result as { body?: string };
-    return parseBody(result.body);
+    return { ok: true, text: 'body' in proxy.result ? proxy.result.body : '' };
   } catch (error) {
-    return { ok: false, code: 'request-failed', message: error instanceof Error ? error.message : String(error) };
+    return {
+      ok: false,
+      code: 'request-failed',
+      message: error instanceof Error ? error.message : String(error),
+    };
   }
 };
 
-const errorText = (body: Record<string, unknown>): string => {
-  const code = typeof body.code === 'string' ? body.code : '';
-  const message = typeof body.message === 'string' ? body.message : '';
-  switch (code) {
-    case 'cli-not-installed':
-      return '未检测到虾说 CLI，请先安装后再添加智能体。';
-    case 'no-assert-secret':
-      return '当前设备未配置犇马身份密钥，无法使用免配对码绑定。';
-    case 'no-platform-user':
-      return '请先在犇马登录 unihub 账号，再绑定智能体。';
-    case 'no-agents':
-      return '请至少选择一个智能体平台。';
-    case 'bad-code':
-    case 'pair-start-failed':
-    case 'pair-bind-failed':
-    case 'pair-platforms-failed':
-    case 'agents-list-failed':
-      if (typeof body.detail === 'string' && body.detail) return body.detail;
-      break;
-  }
-  if (code === 'conflict') return '部分智能体已绑定其他账号，确认后可改绑到当前账号。';
-  return message || '操作失败，请稍后重试。';
-};
-
-const PHASE_TEXT: Record<string, string> = {
-  starting: '正在识别本机环境并创建配对会话…',
-  binding: '正在将所选智能体绑定到当前账号…',
-  restarting: '正在重启虾说守护进程，使智能体上线…',
-};
-
-/**
- * 犇马内的「添加智能体」。虾说抽屉里的配对码流程在犇马桌面端被接管：
- * 直接列出本机识别到的 agent 平台，勾选后由本地 service 自动配对并用
- * 当前犇马（unihub）用户绑定，不需要用户复制/输入配对码或打开网页。
- */
 export const XiashuoAddAgentDialog = () => {
+  const { t } = useI18n();
   const open = React.useSyncExternalStore(
     subscribeXiashuoAddAgentDialog,
     getXiashuoAddAgentDialogSnapshot,
@@ -106,9 +122,36 @@ export const XiashuoAddAgentDialog = () => {
   const [conflicts, setConflicts] = React.useState<BindConflict[]>([]);
   const [done, setDone] = React.useState<string[] | null>(null);
   const [reloadToken, setReloadToken] = React.useState(0);
+  const runEpochRef = React.useRef(0);
+
+  const resolveErrorText = React.useCallback((fields: ErrorFields): string => {
+    switch (fields.code) {
+      case 'cli-not-installed':
+        return t('builtins.clawmessenger.addAgent.errorCliMissing');
+      case 'no-assert-secret':
+        return t('builtins.clawmessenger.addAgent.errorNoSecret');
+      case 'no-platform-user':
+        return t('builtins.clawmessenger.addAgent.errorNoUser');
+      case 'no-agents':
+        return t('builtins.clawmessenger.addAgent.errorNoAgents');
+      case 'bad-code':
+      case 'pair-start-failed':
+      case 'pair-bind-failed':
+      case 'pair-platforms-failed':
+      case 'agents-list-failed':
+        if (fields.detail) return fields.detail;
+        break;
+    }
+    if (fields.code === 'conflict') return t('builtins.clawmessenger.pair.errorConflict');
+    return fields.message || t('builtins.clawmessenger.pair.errorGeneric');
+  }, [t]);
 
   React.useEffect(() => {
-    if (!open) return;
+    runEpochRef.current += 1;
+    if (!open) {
+      setBinding(false);
+      return;
+    }
     let cancelled = false;
     setLoadingAgents(true);
     setAgents([]);
@@ -119,26 +162,34 @@ export const XiashuoAddAgentDialog = () => {
     setError('');
     setConflicts([]);
     setDone(null);
-    void requestService('GET', '/local-agents').then((body) => {
+    void requestRawService('GET', '/local-agents').then((raw) => {
       if (cancelled) return;
       setLoadingAgents(false);
-      if (body.ok === true && Array.isArray(body.agents)) {
-        const list = body.agents
-          .map((item) => asRecord(item))
-          .map((item) => ({ name: String(item.name ?? ''), path: String(item.path ?? '') }))
-          .filter((item) => item.name.length > 0);
-        setAgents(list);
-        setSelected(list.map((item) => item.name));
+      if (!raw.ok) {
+        setLoadError(raw.message || t('builtins.clawmessenger.addAgent.loadFailed'));
+        return;
+      }
+      let parsed: ReturnType<typeof localAgentsResponseSchema.safeParse>;
+      try {
+        parsed = localAgentsResponseSchema.safeParse(JSON.parse(raw.text));
+      } catch {
+        setLoadError(t('builtins.clawmessenger.addAgent.loadFailed'));
+        return;
+      }
+      if (parsed.success && parsed.data.ok === true && parsed.data.agents) {
+        setAgents(parsed.data.agents);
+        setSelected(parsed.data.agents.map((item) => item.name));
       } else {
-        setLoadError(typeof body.detail === 'string' && body.detail
-          ? body.detail
-          : '无法识别本机智能体平台，请确认虾说 CLI 已安装。');
+        setLoadError(
+          (parsed.success && parsed.data.detail) || t('builtins.clawmessenger.addAgent.loadFailed'),
+        );
       }
     });
     return () => {
       cancelled = true;
+      runEpochRef.current += 1;
     };
-  }, [open, reloadToken]);
+  }, [open, reloadToken, t]);
 
   const toggleAgent = (name: string, on: boolean): void => {
     setSelected((prev) => (on ? Array.from(new Set([...prev, name])) : prev.filter((item) => item !== name)));
@@ -147,66 +198,92 @@ export const XiashuoAddAgentDialog = () => {
   const startBind = async (force: boolean): Promise<void> => {
     if (binding) return;
     if (selected.length === 0) {
-      setError('请至少选择一个智能体平台。');
+      setError(t('builtins.clawmessenger.addAgent.errorNoAgents'));
       return;
     }
+    const epoch = runEpochRef.current + 1;
+    runEpochRef.current = epoch;
+    const capturedSelected = [...selected];
     setBinding(true);
     setError('');
     setConflicts([]);
     setDone(null);
     setPhase('starting');
     try {
-      const start = await requestService('POST', '/pair-platforms', {
-        body: JSON.stringify({ agents: selected, force }),
-      });
-      if (start.ok !== true) {
-        setError(errorText(start));
-        setBinding(false);
+      const startRaw = await requestRawService(
+        'POST',
+        '/pair-platforms',
+        JSON.stringify({ agents: capturedSelected, force }),
+      );
+      if (runEpochRef.current !== epoch) return;
+      if (!startRaw.ok) {
+        setError(resolveErrorText(startRaw));
+        return;
+      }
+      let parsedStart: ReturnType<typeof pairPlatformsStartSchema.safeParse>;
+      try {
+        parsedStart = pairPlatformsStartSchema.safeParse(JSON.parse(startRaw.text));
+      } catch {
+        setError(t('builtins.clawmessenger.pair.errorGeneric'));
+        return;
+      }
+      if (!parsedStart.success || parsedStart.data.ok !== true) {
+        setError(resolveErrorText(parsedStart.success ? parsedStart.data : {}));
         return;
       }
       for (;;) {
         await new Promise((resolve) => window.setTimeout(resolve, 1500));
-        const state = await requestService('GET', '/pair-platforms-state');
-        if (typeof state.phase === 'string' && state.phase) setPhase(state.phase);
-        if (state.running === true) continue;
-        const result = asRecord(state.result);
-        if (result.ok === true) {
-          const data = asRecord(result.data);
-          const bound = Array.isArray(data.bound)
-            ? data.bound.map((item) => String(asRecord(item).agent ?? '')).filter(Boolean)
-            : [];
-          setDone(bound.length > 0 ? bound : selected);
-          const warning = typeof result.warning === 'string' ? result.warning : '';
-          toast.success(warning ? `已绑定，但守护进程重启可能未生效：${warning}` : '智能体已绑定到当前犇马账号');
-        } else if (result.code === 'conflict') {
-          const detail = asRecord(result.detail);
-          const list = Array.isArray(detail.conflicts)
-            ? detail.conflicts.map((item) => {
-                const conflict = asRecord(item);
-                return {
-                  agent: String(conflict.agent ?? ''),
-                  ownerName: String(conflict.ownerName ?? ''),
-                  ownerAccount: String(conflict.ownerAccount ?? ''),
-                  ownerId: String(conflict.ownerId ?? ''),
-                };
-              }).filter((item) => item.agent.length > 0)
-            : [];
-          setConflicts(list);
-          setError(errorText(result));
+        if (runEpochRef.current !== epoch || !getXiashuoAddAgentDialogSnapshot()) return;
+        const pollRaw = await requestRawService('GET', '/pair-platforms-state');
+        if (runEpochRef.current !== epoch) return;
+        if (!pollRaw.ok) continue;
+        let parsedState: ReturnType<typeof pairPlatformsStateSchema.safeParse>;
+        try {
+          parsedState = pairPlatformsStateSchema.safeParse(JSON.parse(pollRaw.text));
+        } catch {
+          continue;
+        }
+        if (!parsedState.success) continue;
+        if (parsedState.data.phase) setPhase(parsedState.data.phase);
+        if (parsedState.data.running === true) continue;
+        const result = parsedState.data.result;
+        if (result?.ok === true) {
+          const bound = (result.data?.bound ?? [])
+            .map((item) => item.agent ?? '')
+            .filter((name) => name.length > 0);
+          setDone(bound.length > 0 ? bound : capturedSelected);
+          toast.success(
+            result.warning
+              ? t('builtins.clawmessenger.addAgent.doneWarnToast', { warning: result.warning })
+              : t('builtins.clawmessenger.addAgent.doneToast'),
+          );
+        } else if (result?.code === 'conflict') {
+          setConflicts(result.detail?.conflicts ?? []);
+          setError(resolveErrorText({ code: result.code, message: result.message }));
         } else {
-          setError(errorText(result));
+          setError(resolveErrorText({ code: result?.code, detail: result?.detail?.detailText, message: result?.message }));
         }
         break;
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (runEpochRef.current === epoch) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setBinding(false);
+      if (runEpochRef.current === epoch) {
+        setBinding(false);
+      }
     }
   };
 
   const busy = binding;
-  const phaseLabel = PHASE_TEXT[phase] || '正在绑定智能体…';
+  const phaseLabel = phase === 'starting'
+    ? t('builtins.clawmessenger.addAgent.phaseStarting')
+    : phase === 'binding'
+      ? t('builtins.clawmessenger.addAgent.phaseBinding')
+      : phase === 'restarting'
+        ? t('builtins.clawmessenger.addAgent.phaseRestarting')
+        : t('builtins.clawmessenger.addAgent.phaseDefault');
 
   return (
     <Dialog
@@ -217,27 +294,29 @@ export const XiashuoAddAgentDialog = () => {
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>添加智能体</DialogTitle>
+          <DialogTitle>{t('builtins.clawmessenger.addAgent.title')}</DialogTitle>
           <DialogDescription>
-            已识别本机已安装的智能体平台。选择要接入虾说的平台并绑定到当前犇马账号，无需配对码。
+            {t('builtins.clawmessenger.addAgent.description')}
           </DialogDescription>
         </DialogHeader>
         {loadingAgents ? (
-          <div className="text-sm text-muted-foreground">正在识别本机智能体平台…</div>
+          <div className="text-sm text-muted-foreground">{t('builtins.clawmessenger.addAgent.loading')}</div>
         ) : done ? (
           <div className="rounded-lg bg-[var(--surface-muted)] px-3 py-2 text-sm leading-relaxed">
-            已绑定：{done.join('、')}。守护进程已重启，智能体即将在虾说上线。
+            {t('builtins.clawmessenger.addAgent.done', { agents: done.join('、') })}
           </div>
         ) : (
           <div className="space-y-3">
             {loadError ? (
               <div className="space-y-2 rounded-lg bg-[var(--surface-muted)] px-3 py-2 text-xs leading-relaxed text-[var(--destructive)]">
                 <div>{loadError}</div>
-                <Button variant="ghost" size="sm" onClick={() => setReloadToken((value) => value + 1)}>重新识别</Button>
+                <Button variant="ghost" size="sm" onClick={() => setReloadToken((value) => value + 1)}>
+                  {t('builtins.clawmessenger.addAgent.retryDetect')}
+                </Button>
               </div>
             ) : agents.length > 0 ? (
               <div className="space-y-2">
-                <div className="text-sm font-medium">选择要绑定的智能体平台</div>
+                <div className="text-sm font-medium">{t('builtins.clawmessenger.addAgent.selectPlatforms')}</div>
                 <div className="max-h-64 space-y-1 overflow-auto rounded-lg border border-border p-2">
                   {agents.map((agent) => (
                     <label
@@ -261,7 +340,7 @@ export const XiashuoAddAgentDialog = () => {
                 </div>
               </div>
             ) : (
-              <div className="text-sm text-muted-foreground">未检测到本机智能体 CLI。</div>
+              <div className="text-sm text-muted-foreground">{t('builtins.clawmessenger.addAgent.empty')}</div>
             )}
             {busy ? (
               <div className="rounded-lg bg-[var(--surface-muted)] px-3 py-2 text-xs leading-relaxed text-muted-foreground">
@@ -270,10 +349,10 @@ export const XiashuoAddAgentDialog = () => {
             ) : null}
             {conflicts.length > 0 ? (
               <div className="space-y-1 rounded-lg border border-border p-2 text-xs">
-                <div className="font-medium">以下智能体当前归属其他账号：</div>
+                <div className="font-medium">{t('builtins.clawmessenger.pair.conflictsTitle')}</div>
                 {conflicts.map((conflict) => (
                   <div key={`${conflict.agent}-${conflict.ownerId}`}>
-                    {conflict.agent} → {conflict.ownerName || conflict.ownerAccount || conflict.ownerId || '其他账号'}
+                    {conflict.agent} → {conflict.ownerName || conflict.ownerAccount || conflict.ownerId || t('builtins.clawmessenger.pair.otherAccount')}
                   </div>
                 ))}
               </div>
@@ -287,13 +366,17 @@ export const XiashuoAddAgentDialog = () => {
         )}
         <DialogFooter>
           {done ? (
-            <Button variant="default" onClick={closeXiashuoAddAgentDialog}>完成</Button>
+            <Button variant="default" onClick={closeXiashuoAddAgentDialog}>
+              {t('builtins.clawmessenger.pair.finish')}
+            </Button>
           ) : (
             <>
-              <Button variant="ghost" disabled={busy} onClick={closeXiashuoAddAgentDialog}>取消</Button>
+              <Button variant="ghost" disabled={busy} onClick={closeXiashuoAddAgentDialog}>
+                {t('builtins.clawmessenger.pair.cancel')}
+              </Button>
               {conflicts.length > 0 ? (
                 <Button variant="default" disabled={busy} onClick={() => void startBind(true)}>
-                  {busy ? '绑定中…' : '改绑到当前账号'}
+                  {busy ? t('builtins.clawmessenger.addAgent.binding') : t('builtins.clawmessenger.pair.rebind')}
                 </Button>
               ) : (
                 <Button
@@ -301,7 +384,7 @@ export const XiashuoAddAgentDialog = () => {
                   disabled={busy || loadingAgents || Boolean(loadError) || selected.length === 0}
                   onClick={() => void startBind(false)}
                 >
-                  {busy ? '绑定中…' : '绑定所选平台'}
+                  {busy ? t('builtins.clawmessenger.addAgent.binding') : t('builtins.clawmessenger.addAgent.bindSelected')}
                 </Button>
               )}
             </>

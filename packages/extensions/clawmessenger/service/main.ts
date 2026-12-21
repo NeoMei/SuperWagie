@@ -9,6 +9,43 @@ import path from 'node:path';
 // The host spawns services with cwd = package directory; stay out of it.
 process.chdir(os.tmpdir());
 
+interface OutboundProxyConfig {
+  NO_PROXY: string;
+  HTTP_PROXY?: string;
+  HTTPS_PROXY?: string;
+}
+
+const applyOutboundProxyFromEnv = (env: NodeJS.ProcessEnv = process.env): void => {
+  const httpProxy = (env.HTTP_PROXY ?? env.http_proxy ?? '').trim();
+  const httpsProxy = (env.HTTPS_PROXY ?? env.https_proxy ?? '').trim();
+  if (!httpProxy && !httpsProxy) return;
+  const entries = (env.NO_PROXY ?? env.no_proxy ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry && entry !== '[::1]');
+  const bypass = entries.includes('*') ? ['*'] : entries;
+  if (bypass[0] !== '*') {
+    for (const host of ['localhost', '127.0.0.1', '::1']) {
+      if (!bypass.includes(host)) bypass.push(host);
+    }
+  }
+  const cleanNoProxy = bypass.join(',');
+  env.NO_PROXY = cleanNoProxy;
+  env.no_proxy = cleanNoProxy;
+  const proxyEnv: OutboundProxyConfig = {
+    NO_PROXY: cleanNoProxy === '*' ? '*' : `${cleanNoProxy},[::1]`,
+  };
+  if (httpProxy) proxyEnv.HTTP_PROXY = httpProxy;
+  if (httpsProxy) proxyEnv.HTTPS_PROXY = httpsProxy;
+  try {
+    http.setGlobalProxyFromEnv?.({ ...proxyEnv });
+  } catch {
+    // Older runtimes without setGlobalProxyFromEnv fall back to direct fetch.
+  }
+};
+
+applyOutboundProxyFromEnv();
+
 const port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 const token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? '';
 if (!port || !token) {
@@ -207,7 +244,7 @@ const startInstall = (): Json => {
   installJob = { running: true, phase: 'download', received: 0, total: 0, result: null };
   void installCli().then((result) => {
     installJob = { ...installJob, running: false, result };
-  }).catch((error: unknown) => {
+  }).catch((error) => {
     installJob = {
       ...installJob,
       running: false,
@@ -233,10 +270,26 @@ const send = (res: http.ServerResponse, status: number, body: Json | string, raw
   res.end(raw ? String(body) : JSON.stringify(body));
 };
 
-const row = (value: Json | null): Row =>
-  value && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : {};
+const isRow = (value: Json | undefined): value is Row => (
+  value !== null
+  && value !== undefined
+  && !Array.isArray(value)
+  && Object.getPrototypeOf(value) === Object.prototype
+);
 
-const str = (value: Json | undefined): string => (typeof value === 'string' ? value : '');
+const row = (value: Json | undefined): Row => (isRow(value) ? value : {});
+
+const str = (value: Json | undefined): string => (String(value) === value ? value : '');
+
+const parseJsonText = (text: string): Json => {
+  if (!text) return null;
+  try {
+    // SAFETY: JSON.parse returns values within the JSON data model represented by Json.
+    return JSON.parse(text) as Json;
+  } catch {
+    return null;
+  }
+};
 
 type RunResult = { ok: boolean; missing: boolean; stdout: string; stderr: string };
 
@@ -386,27 +439,27 @@ type PlatformUser = { id: string; email: string; name: string };
 const readPlatformUser = async (): Promise<PlatformUser | null> => {
   try {
     const raw = (await fs.readFile(OC_SETTINGS, 'utf8')).replace(/^\uFEFF/, '');
-    const settings = JSON.parse(raw) as Record<string, unknown>;
-    const token = typeof settings.desktopLocalClientToken === 'string' ? settings.desktopLocalClientToken : '';
+    const settings = row(parseJsonText(raw));
+    const clientToken = str(settings.desktopLocalClientToken);
     const parsedPort = Number(settings.desktopLocalPort);
     const rawPort = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535
       ? parsedPort
       : DEFAULT_DESKTOP_PORT;
-    if (!token) return null;
+    if (!clientToken) return null;
     const res = await fetch(`http://127.0.0.1:${rawPort}/api/platform-account/session`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${clientToken}` },
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;
-    const body = await res.json() as Record<string, unknown>;
-    const data = body && typeof body.data === 'object' && body.data !== null ? body.data as Record<string, unknown> : body;
-    const user = data && typeof data.user === 'object' && data.user !== null ? data.user as Record<string, unknown> : null;
-    const id = user && typeof user.id === 'string' ? user.id : '';
+    const body = row(parseJsonText(await res.text()));
+    const data = isRow(body.data) ? body.data : body;
+    const user = row(data.user);
+    const id = str(user.id);
     if (!id) return null;
     return {
       id,
-      email: user && typeof user.email === 'string' ? user.email : '',
-      name: user && typeof user.name === 'string' ? user.name : '',
+      email: str(user.email),
+      name: str(user.name),
     };
   } catch {
     return null;
@@ -475,15 +528,12 @@ const loginUrl = async (): Promise<Json> => {
       body: JSON.stringify({ externalUserId: EXTERNAL_USER_ID }),
       signal: AbortSignal.timeout(10000),
     });
-    const body = row(await res.json().catch(() => ({})));
+    const body = row(parseJsonText(await res.text().catch(() => '')));
     if (!res.ok) {
       return { ok: false, code: 'ticket-failed', status: res.status, detail: body };
     }
-    // The server wraps the payload in { code, message, data: {...} }; older
-    // builds returned loginUrl at the top level. Accept both shapes so the
-    // guest panel always finds the one-shot URL.
-    const data = body.data ? row(body.data) : body;
-    const url = typeof data.loginUrl === 'string' ? data.loginUrl : '';
+    const data = isRow(body.data) ? body.data : body;
+    const url = str(data.loginUrl);
     if (!url) return { ok: false, code: 'no-login-url', detail: body };
     return { ok: true, url };
   } catch (error) {
@@ -508,28 +558,54 @@ const pairAssertion = async (): Promise<{ assertion: string } | { error: Json }>
   return { assertion: signAssertion(secret, user) };
 };
 
-/** Resolve the agentsbb API base: an https origin from the pairing link wins (self-hosted support). */
-const pairApiBase = (rawOrigin: string): string | null => {
+const normalizePairOrigin = (rawOrigin: string): string | null => {
+  if (!rawOrigin) return null;
   try {
     const url = new URL(rawOrigin);
-    return url.protocol === 'https:' ? url.origin : null;
+    if (url.protocol === 'https:') return url.origin;
+    if (
+      url.protocol === 'http:'
+      && (url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]')
+    ) {
+      return url.origin;
+    }
+    return null;
   } catch {
     return null;
   }
 };
 
-const pairInfo = async (rawCode: string, rawOrigin: string): Promise<Json> => {
+const DEFAULT_PAIR_ORIGIN = normalizePairOrigin(ASSERT_WEB_BASE) ?? 'https://agentsbb.quukk.com';
+const TRUSTED_PAIR_ORIGINS = new Set<string>(
+  [DEFAULT_PAIR_ORIGIN, normalizePairOrigin(WEB_BASE)].filter((value): value is string => Boolean(value)),
+);
+
+/** Resolve and authorize the agentsbb API base before minting any assertion. */
+const resolveTrustedPairBase = (
+  rawOrigin = '',
+): { ok: true; base: string } | { ok: false; error: Json } => {
+  const trimmed = rawOrigin.trim();
+  if (!trimmed) return { ok: true, base: DEFAULT_PAIR_ORIGIN };
+  const normalized = normalizePairOrigin(trimmed);
+  if (!normalized || !TRUSTED_PAIR_ORIGINS.has(normalized)) {
+    return { ok: false, error: { ok: false, code: 'untrusted-origin', message: 'Untrusted pairing origin' } };
+  }
+  return { ok: true, base: normalized };
+};
+
+const pairInfo = async (rawCode: string, rawOrigin = ''): Promise<Json> => {
   const code = rawCode.trim().toUpperCase();
   if (!PAIR_CODE_PATTERN.test(code)) return { ok: false, code: 'bad-code' };
-  const base = pairApiBase(rawOrigin) ?? ASSERT_WEB_BASE;
+  const target = resolveTrustedPairBase(rawOrigin);
+  if (!target.ok) return target.error;
   const signed = await pairAssertion();
   if ('error' in signed) return signed.error;
   try {
-    const res = await fetch(`${base}/api/claw/pairing/code/${code}`, {
+    const res = await fetch(`${target.base}/api/claw/pairing/code/${code}`, {
       headers: { Accept: 'application/json', 'X-Benma-Assertion': signed.assertion },
       signal: AbortSignal.timeout(15000),
     });
-    const body = row(await res.json().catch(() => ({})));
+    const body = row(parseJsonText(await res.text().catch(() => '')));
     if (!res.ok || Number(body.code) !== 200) {
       return {
         ok: false,
@@ -548,14 +624,15 @@ const pairInfo = async (rawCode: string, rawOrigin: string): Promise<Json> => {
 const pairBind = async (payload: Row): Promise<Json> => {
   const code = str(payload.code).trim().toUpperCase();
   if (!PAIR_CODE_PATTERN.test(code)) return { ok: false, code: 'bad-code' };
-  const base = pairApiBase(str(payload.origin)) ?? ASSERT_WEB_BASE;
+  const target = resolveTrustedPairBase(str(payload.origin));
+  if (!target.ok) return target.error;
   const agents = Array.isArray(payload.agents) ? payload.agents.map((value) => str(value)).filter(Boolean) : [];
   if (agents.length === 0) return { ok: false, code: 'no-agents' };
   const force = payload.force === true;
   const signed = await pairAssertion();
   if ('error' in signed) return signed.error;
   try {
-    const res = await fetch(`${base}/api/claw/pairing/code/${code}/bind`, {
+    const res = await fetch(`${target.base}/api/claw/pairing/code/${code}/bind`, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -563,11 +640,9 @@ const pairBind = async (payload: Row): Promise<Json> => {
         'X-Benma-Assertion': signed.assertion,
       },
       body: JSON.stringify({ agents, force }),
-      // Keep headroom under the guest proxy's 20s deadline: the settings read
-      // inside pairAssertion may already have used up to 5s.
       signal: AbortSignal.timeout(10000),
     });
-    const body = row(await res.json().catch(() => ({})));
+    const body = row(parseJsonText(await res.text().catch(() => '')));
     if (res.ok && Number(body.code) === 200) return { ok: true, data: body.data ?? null };
     const data = row(body.data);
     // A 409 means either an owner conflict (data.conflicts present) or the
@@ -608,9 +683,9 @@ const listLocalAgents = async (): Promise<Json> => {
   // the managed OpenCode runtime that the desktop app installs, and surface it
   // at the top of the picker so users can bind 犇马 from the same dialog.
   const candidates = [
+    path.join(OPENCHAMBER_DATA_DIR, 'opencode-private'),
     path.join(OPENCHAMBER_DATA_DIR, 'opencode-runtime'),
-    path.join(HOME, '.config', 'openchamber', 'opencode-runtime'),
-    path.join(HOME, '.config', 'openchamber', 'managed-opencode'),
+    path.join(OPENCHAMBER_DATA_DIR, 'managed-opencode'),
   ];
   for (const dir of candidates) {
     try {
@@ -810,7 +885,7 @@ const startPairPlatforms = (payload: Row): Json => {
       phase: row(result).ok === true ? 'done' : 'failed',
       result,
     };
-  }).catch((error: unknown) => {
+  }).catch((error) => {
     pairPlatformsJob = {
       running: false,
       phase: 'failed',
@@ -857,7 +932,7 @@ const readJsonBody = async (req: http.IncomingMessage): Promise<Row> => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     const text = Buffer.concat(chunks).toString('utf8');
-    if (text) return row(JSON.parse(text) as Json);
+    if (text) return row(parseJsonText(text));
   } catch {
     // Invalid JSON: treat as an empty body.
   }
@@ -935,15 +1010,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     return;
   }
   if (route === 'POST /open') {
-    let body: Row = {};
-    try {
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(Buffer.from(chunk));
-      const text = Buffer.concat(chunks).toString('utf8');
-      if (text) body = row(JSON.parse(text) as Json);
-    } catch {
-      // Empty/invalid body: fall through with no URL -> bad-url.
-    }
+    const body = await readJsonBody(req);
     send(res, 200, await openInBrowser(str(body.url)));
     return;
   }
@@ -959,7 +1026,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
 };
 
 const server = http.createServer((req, res) => {
-  void handle(req, res).catch((error: unknown) => {
+  void handle(req, res).catch((error) => {
     console.error('clawmessenger service request failed:', error instanceof Error ? error.message : String(error));
     if (!res.headersSent) send(res, 500, { ok: false, code: 'internal-error' });
     else res.end();

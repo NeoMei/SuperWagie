@@ -50,7 +50,7 @@ export function useOpenChatLink(directory: string) {
     // 拦截只在本地桌面壳（有 Claw service、非 VS Code / mobile / web）下生效；
     // 其它渲染器没有桌面断言能力，pair 链接按普通链接处理。
     if (inWorkspace && !mobile && isDesktopShell() && !isVSCodeRuntime() && !isMobileSurfaceRuntime()) {
-      const pair = parseXiashuoPairUrl(url);
+      const pair = parseXiashuoPairUrl(url, [useUIStore.getState().clawWorkspaceUrl]);
       if (pair) {
         openXiashuoPairDialog({ code: pair.code, origin: pair.origin, url: pair.url, directory: directory || null });
         return;
