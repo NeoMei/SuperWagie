@@ -36,6 +36,7 @@ for (const [name, value] of Object.entries({
 }
 
 let pollBehavior: 'fail' | 'running' = 'fail';
+let startBusy = false;
 let pollCount = 0;
 
 mock.module('@/lib/guests/service', () => ({
@@ -57,12 +58,22 @@ mock.module('@/lib/guests/service', () => ({
       };
     }
     if (req.path === '/pair-platforms') {
+      if (startBusy) {
+        return {
+          ok: true,
+          result: {
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: false, code: 'already-running' }),
+          },
+        };
+      }
       return {
         ok: true,
         result: {
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify({ ok: true }),
+          body: JSON.stringify({ ok: true, code: 'started', jobId: 1 }),
         },
       };
     }
@@ -101,6 +112,7 @@ let host: HTMLDivElement;
 
 beforeEach(() => {
   pollBehavior = 'fail';
+  startBusy = false;
   pollCount = 0;
   closeXiashuoAddAgentDialog();
   useI18nStore.getState().setLocale('en');
@@ -198,4 +210,31 @@ test('Cancel remains enabled and aborts polling while binding is in progress', a
   });
 
   expect(getXiashuoAddAgentDialogSnapshot()).toBe(false);
+});
+
+test('overlapping request while an earlier job is still running surfaces busy error without polling', async () => {
+  startBusy = true;
+  await act(async () => {
+    root.render(
+      <I18nProvider>
+        <XiashuoAddAgentDialog />
+      </I18nProvider>,
+    );
+  });
+
+  await act(async () => {
+    openXiashuoAddAgentDialog();
+    await wait();
+  });
+
+  const bindBtn = findButtonByText('Bind selected');
+  if (!bindBtn) throw new Error('Expected Bind selected button');
+
+  await act(async () => {
+    bindBtn.click();
+    await wait(30);
+  });
+
+  expect(pollCount).toBe(0);
+  expect(document.body.textContent).toContain('previous binding request is still finishing');
 });

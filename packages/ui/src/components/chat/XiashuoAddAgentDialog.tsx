@@ -50,6 +50,7 @@ const emptyConflicts: BindConflict[] = [];
 const pairPlatformsStartSchema = z.object({
   ok: z.boolean().optional(),
   code: z.string().optional(),
+  jobId: z.number().int().optional(),
   detail: z.string().optional(),
   message: z.string().optional(),
 });
@@ -72,6 +73,7 @@ const pairPlatformsResultSchema = z.object({
 });
 
 const pairPlatformsStateSchema = z.object({
+  jobId: z.number().int().optional(),
   running: z.boolean().optional(),
   phase: z.string().optional(),
   result: pairPlatformsResultSchema.nullable().optional(),
@@ -142,6 +144,8 @@ export const XiashuoAddAgentDialog = () => {
         return t('builtins.clawmessenger.addAgent.errorNoUser');
       case 'no-agents':
         return t('builtins.clawmessenger.addAgent.errorNoAgents');
+      case 'already-running':
+        return t('builtins.clawmessenger.addAgent.errorBusy');
       case 'bad-code':
       case 'pair-start-failed':
       case 'pair-bind-failed':
@@ -261,6 +265,7 @@ export const XiashuoAddAgentDialog = () => {
         setError(resolveErrorText(parsedStart.success ? parsedStart.data : {}));
         return;
       }
+      const startedJobId = parsedStart.data.jobId;
       const deadline = Date.now() + 90_000;
       let consecutiveFailures = 0;
       let settled = false;
@@ -300,6 +305,15 @@ export const XiashuoAddAgentDialog = () => {
           continue;
         }
         consecutiveFailures = 0;
+        if (
+          startedJobId !== undefined
+          && parsedState.data.jobId !== undefined
+          && parsedState.data.jobId !== startedJobId
+        ) {
+          setError(t('builtins.clawmessenger.addAgent.errorBusy'));
+          settled = true;
+          break;
+        }
         if (parsedState.data.phase) setPhase(parsedState.data.phase);
         if (parsedState.data.running === true) continue;
         settled = true;

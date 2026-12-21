@@ -704,10 +704,12 @@ const listLocalAgents = async (): Promise<Json> => {
 };
 
 type PairPlatformsPhase = 'starting' | 'binding' | 'restarting' | 'done' | 'failed';
-type PairPlatformsJob = { running: boolean; phase: PairPlatformsPhase; result: Json | null };
-let pairPlatformsJob: PairPlatformsJob = { running: false, phase: 'starting', result: null };
+type PairPlatformsJob = { jobId: number; running: boolean; phase: PairPlatformsPhase; result: Json | null };
+let nextPairPlatformsJobId = 0;
+let pairPlatformsJob: PairPlatformsJob = { jobId: 0, running: false, phase: 'starting', result: null };
 
 const pairPlatformsStatus = (): Json => ({
+  jobId: pairPlatformsJob.jobId,
   running: pairPlatformsJob.running,
   phase: pairPlatformsJob.phase,
   result: pairPlatformsJob.result,
@@ -895,27 +897,31 @@ const runPairPlatforms = async (agents: string[], force: boolean): Promise<Json>
 };
 
 const startPairPlatforms = (payload: Row): Json => {
-  if (pairPlatformsJob.running) return { ok: true, code: 'already-running' };
+  if (pairPlatformsJob.running) return { ok: false, code: 'already-running' };
   const agents = Array.isArray(payload.agents)
     ? payload.agents.map((value) => str(value).trim()).filter(Boolean)
     : [];
   if (agents.length === 0) return { ok: false, code: 'no-agents' };
   const force = payload.force === true;
-  pairPlatformsJob = { running: true, phase: 'starting', result: null };
+  const jobId = nextPairPlatformsJobId + 1;
+  nextPairPlatformsJobId = jobId;
+  pairPlatformsJob = { jobId, running: true, phase: 'starting', result: null };
   void runPairPlatforms(agents, force).then((result) => {
     pairPlatformsJob = {
+      jobId,
       running: false,
       phase: row(result).ok === true ? 'done' : 'failed',
       result,
     };
   }).catch((error) => {
     pairPlatformsJob = {
+      jobId,
       running: false,
       phase: 'failed',
       result: { ok: false, code: 'pair-platforms-failed', detail: error instanceof Error ? error.message : String(error) },
     };
   });
-  return { ok: true, code: 'started' };
+  return { ok: true, code: 'started', jobId };
 };
 
 // Open a URL in the system browser instead of the host's chat-side browser

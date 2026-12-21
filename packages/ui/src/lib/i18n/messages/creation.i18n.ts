@@ -106,6 +106,7 @@ export const creationI18n = {
     "builtins.clawmessenger.addAgent.errorNoSecret": "SuperWagie identity secret is not configured on this device.",
     "builtins.clawmessenger.addAgent.errorNoUser": "Sign in to your UniHub account in SuperWagie before binding agents.",
     "builtins.clawmessenger.addAgent.errorNoAgents": "Select at least one agent platform.",
+    "builtins.clawmessenger.addAgent.errorBusy": "A previous binding request is still finishing. Wait a moment and try again.",
     "builtins.clawmessenger.addAgent.bindSelected": "Bind selected platforms",
     "builtins.clawmessenger.addAgent.binding": "Binding…"
   },
@@ -215,6 +216,7 @@ export const creationI18n = {
     "builtins.clawmessenger.addAgent.errorNoSecret": "当前设备未配置犇马身份密钥，无法使用免配对码绑定。",
     "builtins.clawmessenger.addAgent.errorNoUser": "请先在犇马登录 UniHub 账号，再绑定智能体。",
     "builtins.clawmessenger.addAgent.errorNoAgents": "请至少选择一个智能体平台。",
+    "builtins.clawmessenger.addAgent.errorBusy": "上一次绑定请求仍在收尾中，请稍候再试。",
     "builtins.clawmessenger.addAgent.bindSelected": "绑定所选平台",
     "builtins.clawmessenger.addAgent.binding": "绑定中…"
   }
