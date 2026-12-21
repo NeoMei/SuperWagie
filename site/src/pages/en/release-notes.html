@@ -1,7 +1,14 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.2 · 20 December 2026</p>
+    <p class="lead">Current stable release 2.8.3 · 21 December 2026</p>
+    <h2>2.8.3 · Clean-setup AgentWiki sign-in and legacy linking, zero-external-Node gateway, and Windows system proxy</h2>
+    <ul>
+      <li>Extended the handoff retry grace window to 8 seconds for first-launch cold starts on clean Windows setups, added inline password verification and a dismissible bilingual notice banner for unlinked legacy AgentWiki accounts (preserved until authentication is confirmed), cleared active-runtime persisted partition sessions via <code>/unihub?logout=1</code> on host sign-out or account switch, and added phone-password sign-in to the embedded login panel.</li>
+      <li>Automatically falls back to the desktop app’s bundled Node 24 runtime and verified silent package installer when Node 24+ is absent or an older Node 20/22 installation is present, while preserving the PATH <code>npm</code> fallback for standalone Node installations.</li>
+      <li>Reads WinINET registry proxy settings in parallel during early startup and propagates HTTP/HTTPS proxy configuration across the main process, embedded server, and AgentWiki extension service while keeping <code>localhost</code> and <code>127.0.0.1</code> loopback traffic direct.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.3">View the full 2.8.3 release information</a></p>
     <h2>2.8.2 · Workbench prompt forwarding, sidebar work visibility, and model config error reporting</h2>
     <ul>
       <li>Forwarded workbench composer text into <code>需求.md</code> and the opening message when starting Write Doc, Make PPT, Make Video, or Make Web (clamped while preserving prompt instructions), clearing the draft before navigation and restoring it if opening fails untouched. Only the bundled built-in workbench may forward this text.</li>
