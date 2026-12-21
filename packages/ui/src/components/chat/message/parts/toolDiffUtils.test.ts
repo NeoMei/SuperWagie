@@ -307,6 +307,15 @@ describe('toolDiffUtils', () => {
 
         const code = '--- a/calc.js\n+++ b/calc.js\n@@ -1 +1 @@\n--- a/b;\n+++ b/c;\n@@ -10 +10 @@\n-old\n+new';
         expect(getDiffPatchEntries(undefined, code, (path) => path).map((entry) => entry.title)).toEqual(['calc.js']);
+
+        const bareFirst = '--- first.ts\n+++ first.ts\n@@ -1,2 +1,2 @@\n-old\n+new';
+        const bareSecond = '--- second.ts\n+++ second.ts\n@@ -10 +10 @@\n-left\n+right';
+        expect(getDiffPatchEntries(undefined, `${bareFirst}\n${bareSecond}`, (path) => path).map((entry) => entry.title))
+            .toEqual(['first.ts', 'second.ts']);
+
+        const nestedSecond = '--- src/second.ts\n+++ src/second.ts\n@@ -10 +10 @@\n-left\n+right';
+        expect(getDiffPatchEntries(undefined, `${bareFirst}\n${nestedSecond}`, (path) => path).map((entry) => entry.title))
+            .toEqual(['first.ts', 'src/second.ts']);
     });
 
     test('a file header after a hunk is not a changed line', () => {

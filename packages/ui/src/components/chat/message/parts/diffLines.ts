@@ -1,11 +1,18 @@
 const HUNK_RANGES = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
 
+const RELATIVE_FILE_PATH = /^[\w./@-]+$/;
+
 const namesOneFile = (oldHeader: string, newHeader: string): boolean => {
     const oldPath = oldHeader.slice(4).trim();
     const newPath = newHeader.slice(4).trim();
     if (oldPath === '/dev/null' || newPath === '/dev/null') return true;
     if (oldPath.startsWith('a/')) return newPath === `b/${oldPath.slice(2)}`;
-    return oldPath.startsWith('/') && newPath === oldPath;
+    if (oldPath.startsWith('/')) return newPath === oldPath;
+    // Bare relative headers (e.g. `--- second.ts` / `+++ second.ts`) omit `a/`/`b/`;
+    // require path shape so matching comment lines like `--- note` / `+++ note` stay code.
+    return oldPath === newPath
+        && RELATIVE_FILE_PATH.test(oldPath)
+        && (oldPath.includes('/') || /[^.]\.[^.]+$/.test(oldPath));
 };
 
 type DiffLine = { kind: 'file' | 'hunk' | 'added' | 'removed' | 'other'; line: string };
