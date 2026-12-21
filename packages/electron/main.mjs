@@ -83,7 +83,8 @@ import { probeDirectHostWithRetry } from './host-probe-policy.mjs';
 import { probeElectronHostWithDeadline } from './electron-host-probe.mjs';
 import { requestRemoteHostUpdate } from './remote-host-update.mjs';
 import { assertUpdaterCapability, readLinuxPackageType } from './updater-capability.mjs';
-import { relaunchAfterExit } from './linux-relaunch.mjs';
+import { makeAppImageInstallAtomic } from './appimage-install.mjs';
+import { relaunchInstalledApp, runsFromAppImage } from './linux-relaunch.mjs';
 import { installLinuxPackage } from './linux-package-install.mjs';
 import { checkForDesktopUpdate, checkForMacUpdate, fetchDesktopUpdateNotes, downloadPendingDesktopUpdate, markDesktopUpdateDownloaded, runDesktopUpdateDownload, pendingMacDesktopUpdate } from './updater-check.mjs';
 import { buildSwapScript, downloadMacUpdateZip, findAppBundle, launchSwap, readBundleInfo, removeMacUpdateStaging, unpackZip, withMacUpdateStaging, validateStagedApp } from './macos-self-update.mjs';
@@ -522,10 +523,7 @@ const isLinuxPackageInstall = () => process.platform === 'linux'
   && app.isPackaged
   && ['deb', 'rpm'].includes(readLinuxPackageType());
 
-const relaunchApp = () => {
-  if (isLinuxPackageInstall()) relaunchAfterExit();
-  else app.relaunch();
-};
+const relaunchApp = () => relaunchInstalledApp({ app, isLinuxPackageInstall });
 
 const performConfirmedQuit = async ({ relaunch = false } = {}) => {
   if (state.updateInstallPending) {
@@ -3711,6 +3709,7 @@ const setupAutoUpdater = () => {
   autoUpdater.fullChangelog = true;
   autoUpdater.disableWebInstaller = false;
   autoUpdater.logger = log;
+  if (runsFromAppImage({ app, isLinuxPackageInstall })) makeAppImageInstallAtomic({ updater: autoUpdater, log });
 
   const testBuild = typeof __OPENCHAMBER_UPDATER_E2E_BUILD__ !== 'undefined'
     && __OPENCHAMBER_UPDATER_E2E_BUILD__ === true;
