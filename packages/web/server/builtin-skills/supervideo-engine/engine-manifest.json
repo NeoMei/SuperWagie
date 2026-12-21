@@ -202,7 +202,7 @@
     {
       "path": "src/providers/bailian.mjs",
       "size": 9056,
-      "sha256": "cbd8e35558959e81a89f530925c9a214a800956ea408fef995aa1d108e702378"
+      "sha256": "de0834966aa5d7070957acdf29baba8c9662c58bd2721ebbbee2ffdde7397a2a"
     },
     {
       "path": "src/providers/doctor.mjs",
@@ -221,8 +221,8 @@
     },
     {
       "path": "src/providers/model-configuration.mjs",
-      "size": 8491,
-      "sha256": "9ed95fe9324ba79a001caf53cfb69f8a80b8ff191d0f39218daf294585a3de2c"
+      "size": 8581,
+      "sha256": "f6a12d51d5c61ad060a9c29f4b4efd0b7560d67405cd7a19e26e6ea315421087"
     },
     {
       "path": "src/providers/openmontage.mjs",

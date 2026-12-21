@@ -351,7 +351,7 @@ describe('a Steps block', () => {
   });
 });
 
-test('pressing an image choice in a reply sends its label as the decision', async () => {
+test('selecting image choices allows switching styles freely before confirming', async () => {
   const answers: { answer: ReplyAnswer; text: string }[] = [];
   const source = 'root = Stack([styles])\n'
     + 'styles = ImageChoice("style", ['
@@ -360,16 +360,88 @@ test('pressing an image choice in a reply sends its label as the decision', asyn
     + '], "点击图片选择风格")';
   await drawReply(source, async (answer, text) => { answers.push({ answer, text }); });
   expect(host.textContent).toContain('点击图片选择风格');
-  const tiles = [...host.querySelectorAll<HTMLElement>('button[aria-pressed]')];
+  const tiles = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')];
   expect(tiles).toHaveLength(2);
-  const first = tiles[0];
-  if (!first) throw new Error('Expected first image choice tile');
+  const [first, second] = tiles;
+  if (!first || !second) throw new Error('Expected two image choice tiles');
   expect(first.querySelector('img')?.getAttribute('src')).toBe('https://g.imgtg.com/uploads/a.png');
+
+  const confirm = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Confirm');
+  expect(confirm()?.disabled).toBe(true);
+
+  // First click selects style 1 without auto-submitting or locking other tiles.
   await act(async () => first.click());
+  expect(answers).toHaveLength(0);
+  expect(first.getAttribute('aria-pressed')).toBe('true');
+  expect(second.disabled).toBe(false);
+  expect(confirm()?.disabled).toBe(false);
+  expect(host.textContent).toContain('Selected: 玻璃');
+
+  // Clicking style 2 switches the active draft selection to style 2.
+  await act(async () => second.click());
+  expect(answers).toHaveLength(0);
+  expect(first.getAttribute('aria-pressed')).toBe('false');
+  expect(second.getAttribute('aria-pressed')).toBe('true');
+  expect(host.textContent).toContain('Selected: 商务风格');
+
+  // Clicking style 2 again clears the selection and disables Confirm until re-selected.
+  await act(async () => second.click());
+  expect(second.getAttribute('aria-pressed')).toBe('false');
+  expect(confirm()?.disabled).toBe(true);
+
+  // Re-select style 1 and click Confirm to submit.
+  await act(async () => first.click());
+  await act(async () => confirm()?.click());
   expect(answers).toHaveLength(1);
   expect(answers[0].answer.picks).toEqual([{ button: '选择玻璃', value: 'style' }]);
   expect(answers[0].text).toContain('- style: 选择玻璃');
   expect(host.textContent).toContain('Sent');
+  expect(confirm()).toBeUndefined();
+});
+
+test('a waiting page includes all staged image choices in values and summary with or without explicit buttons', async () => {
+  const withButtonAnswers: Answer[] = [];
+  const pageWithButton = 'root = Stack([styles, action])\n'
+    + 'styles = ImageChoice("style", ['
+    + '{label: "glass", caption: "Glass", image: "https://g.imgtg.com/uploads/a.png"},'
+    + '{label: "business", caption: "Business", image: "https://g.imgtg.com/uploads/b.png"}'
+    + '], "Slide style")\n'
+    + 'action = Button("Approve", "primary", "approve")';
+  await draw(pageWithButton, async (answer) => { withButtonAnswers.push(answer); });
+  const pageTiles = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')];
+  await act(async () => pageTiles[1]?.click());
+  const approve = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Approve');
+  await act(async () => approve?.click());
+  expect(withButtonAnswers).toHaveLength(1);
+  expect(withButtonAnswers[0]?.data).toEqual({
+    button: 'Approve',
+    value: 'approve',
+    values: { style: 'business' },
+  });
+  expect(withButtonAnswers[0]?.summary).toBe('Slide style: business');
+
+  const multiGridAnswers: Answer[] = [];
+  const multiGridPage = 'root = Stack([styles, palettes])\n'
+    + 'styles = ImageChoice("style", ['
+    + '{label: "glass", caption: "Glass", image: "https://g.imgtg.com/uploads/a.png"}'
+    + '], "Slide style")\n'
+    + 'palettes = ImageChoice("palette", ['
+    + '{label: "cool", caption: "Cool", image: "https://g.imgtg.com/uploads/c.png"},'
+    + '{label: "warm", caption: "Warm", image: "https://g.imgtg.com/uploads/d.png"}'
+    + '], "Palette")';
+  await draw(multiGridPage, async (answer) => { multiGridAnswers.push(answer); });
+  const gridTiles = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')];
+  await act(async () => gridTiles[0]?.click());
+  await act(async () => gridTiles[2]?.click());
+  const confirm = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Confirm');
+  await act(async () => confirm?.click());
+  expect(multiGridAnswers).toHaveLength(1);
+  expect(multiGridAnswers[0]?.data).toEqual({
+    button: 'glass',
+    value: 'style',
+    values: { style: 'glass', palette: 'warm' },
+  });
+  expect(multiGridAnswers[0]?.summary).toBe('glass · style\nPalette: warm');
 });
 
 test('reopening a recovered reply shows its previously saved answer and keeps the form frozen', async () => {

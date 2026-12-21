@@ -6,8 +6,8 @@
 profile bridging, optional verified download, and local stdio MCP registration
 for SuperWagie's two built-in automation guests:
 
-- `openchamber-builtin-cua` (`cua-driver` `0.73.7`, MCP server `cua-driver`)
-- `openchamber-builtin-browserskill` (`bsk` `0.6.0`, MCP server `browser-skill`)
+- `openchamber-builtin-cua` (`cua-driver` `0.82.1`, MCP server `cua-driver`)
+- `openchamber-builtin-browserskill` (`bsk` `0.7.1`, MCP server `browser-skill`)
 
 Guest UI panels communicate exclusively through host-local guest routes handled
 in `packages/web/server/lib/guests/routes.js` (`/api/cua/*` and

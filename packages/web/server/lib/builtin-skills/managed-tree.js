@@ -6,6 +6,7 @@ import { z } from 'zod';
 export const RECEIPT = '.superwagie-managed.json';
 export const BUNDLE = '.superwagie-bundle.json';
 const owner = 'superwagie-builtin-skills';
+const PYTHON_CACHE_SKILLS = new Set(['WPSComposer', 'ai-image-to-ppt', 'superwriter', 'obsidian-excalidraw']);
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const identity = (value) => hash(JSON.stringify(value));
 const validPath = (value) => value.length > 0
@@ -306,7 +307,7 @@ export async function refreshManagedTree({ name, kind = 'skill', source, destina
         if ((receipt && !receipt.opaque.includes('node_modules')) || (!receipt && !['superweb', 'superppt'].includes(name))) throw preserved('untracked dependency directory; preserved');
         opaque.push('node_modules');
       }
-      previous = await inventory(destination, { io, opaque, allowCache: name === 'WPSComposer' });
+      previous = await inventory(destination, { io, opaque, allowCache: PYTHON_CACHE_SKILLS.has(name) });
       opaque = previous.opaque;
       if (receipt) {
         const comparable = receipt.entries.filter((entry) => !opaque.some((p) => entry[0] === p || entry[0].startsWith(`${p}/`)));
@@ -334,7 +335,7 @@ export async function refreshManagedTree({ name, kind = 'skill', source, destina
     await writeJson(path.join(paths.stage, RECEIPT), nextReceipt, io);
     await assertDestination(root, destination, io);
     if (present) {
-      const final = await inventory(destination, { io, opaque, allowCache: name === 'WPSComposer' });
+      const final = await inventory(destination, { io, opaque, allowCache: PYTHON_CACHE_SKILLS.has(name) });
       if (!same(final, previous)) throw preserved('installed files changed during refresh; preserved');
       if (!same(await readReceipt(destination, name, kind, io), receipt)) throw preserved('managed receipt changed during refresh');
     } else if (await statOrNull(destination, io)) throw preserved('destination appeared during refresh');
