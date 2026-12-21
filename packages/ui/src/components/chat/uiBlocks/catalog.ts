@@ -691,5 +691,19 @@ export function blockImageChoices(root: BlockValue): ImageChoiceCatalog {
   return choices;
 }
 
+/** ImageChoice fields in reading order so page answers include staged image selections alongside form fields. */
+export function blockImageChoiceFields(root: BlockValue): BlockField[] {
+  const fields: BlockField[] = [];
+  eachNode(root, (node) => {
+    if (node.typeName !== 'ImageChoice') return;
+    const parsed = blockProps.ImageChoice.safeParse(node.props);
+    if (!parsed.success || parsed.data.options.length === 0) return;
+    if (!fields.some((known) => known.name === parsed.data.name)) {
+      fields.push({ name: parsed.data.name, label: parsed.data.label || parsed.data.name });
+    }
+  });
+  return fields;
+}
+
 /** The decisions a reply's block asks for, in reading order (`decisionOf`). */
 export const blockDecisions = (root: BlockValue): string[] => decisionsIn(root, decisionTitles(root)).decisions;

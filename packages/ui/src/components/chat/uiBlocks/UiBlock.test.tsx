@@ -399,6 +399,51 @@ test('selecting image choices allows switching styles freely before confirming',
   expect(confirm()).toBeUndefined();
 });
 
+test('a waiting page includes all staged image choices in values and summary with or without explicit buttons', async () => {
+  const withButtonAnswers: Answer[] = [];
+  const pageWithButton = 'root = Stack([styles, action])\n'
+    + 'styles = ImageChoice("style", ['
+    + '{label: "glass", caption: "Glass", image: "https://g.imgtg.com/uploads/a.png"},'
+    + '{label: "business", caption: "Business", image: "https://g.imgtg.com/uploads/b.png"}'
+    + '], "Slide style")\n'
+    + 'action = Button("Approve", "primary", "approve")';
+  await draw(pageWithButton, async (answer) => { withButtonAnswers.push(answer); });
+  const pageTiles = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')];
+  await act(async () => pageTiles[1]?.click());
+  const approve = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Approve');
+  await act(async () => approve?.click());
+  expect(withButtonAnswers).toHaveLength(1);
+  expect(withButtonAnswers[0]?.data).toEqual({
+    button: 'Approve',
+    value: 'approve',
+    values: { style: 'business' },
+  });
+  expect(withButtonAnswers[0]?.summary).toBe('Slide style: business');
+
+  const multiGridAnswers: Answer[] = [];
+  const multiGridPage = 'root = Stack([styles, palettes])\n'
+    + 'styles = ImageChoice("style", ['
+    + '{label: "glass", caption: "Glass", image: "https://g.imgtg.com/uploads/a.png"}'
+    + '], "Slide style")\n'
+    + 'palettes = ImageChoice("palette", ['
+    + '{label: "cool", caption: "Cool", image: "https://g.imgtg.com/uploads/c.png"},'
+    + '{label: "warm", caption: "Warm", image: "https://g.imgtg.com/uploads/d.png"}'
+    + '], "Palette")';
+  await draw(multiGridPage, async (answer) => { multiGridAnswers.push(answer); });
+  const gridTiles = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')];
+  await act(async () => gridTiles[0]?.click());
+  await act(async () => gridTiles[2]?.click());
+  const confirm = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Confirm');
+  await act(async () => confirm?.click());
+  expect(multiGridAnswers).toHaveLength(1);
+  expect(multiGridAnswers[0]?.data).toEqual({
+    button: 'glass',
+    value: 'style',
+    values: { style: 'glass', palette: 'warm' },
+  });
+  expect(multiGridAnswers[0]?.summary).toBe('glass · style\nPalette: warm');
+});
+
 test('reopening a recovered reply shows its previously saved answer and keeps the form frozen', async () => {
   const { MarkdownContent } = await import('../MarkdownRendererImpl');
   const { fenceReplyUiBlocks } = await import('./taggedBlocks');
