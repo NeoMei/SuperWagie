@@ -32,8 +32,10 @@ import {
 } from '@/lib/worktrees/worktreeManager';
 import { normalizePath } from '../attachments/filePaths';
 import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
+import type { ProjectEntry } from '@/lib/api/types';
 import { createProjectIdFromPath } from '@/lib/projectId';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
+import type { WorktreeMetadata } from '@/types/worktree';
 import { useI18n } from '@/lib/i18n';
 import { getGitStatus } from '@/lib/gitApi';
 import { isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
@@ -74,6 +76,39 @@ export function getProjectDisplayLabel(project: { label?: string; path: string }
     return project.label?.trim() || formatDirectoryName(project.path);
 }
 
+export type DraftOverrideResolution =
+    | { kind: 'none' }
+    | { kind: 'registered'; project: ProjectEntry; directory: string }
+    | { kind: 'unregistered'; directory: string };
+
+export function resolveDraftOverrideResolution(
+    draft: {
+        target?: 'chat' | 'project';
+        selectedProjectId?: string | null;
+        bootstrapPendingDirectory?: string | null;
+        directoryOverride?: string | null;
+    } | null | undefined,
+    registeredProjects: ProjectEntry[],
+    availableWorktreesByProject: Map<string, WorktreeMetadata[]>,
+): DraftOverrideResolution {
+    if (!draft || draft.target === 'chat') {
+        return { kind: 'none' };
+    }
+    if (draft.selectedProjectId && registeredProjects.some((project) => project.id === draft.selectedProjectId)) {
+        return { kind: 'none' };
+    }
+    const overrideDirectory = normalizePath(draft.bootstrapPendingDirectory ?? null)
+        ?? normalizePath(draft.directoryOverride ?? null);
+    if (!overrideDirectory) {
+        return { kind: 'none' };
+    }
+    const resolvedProject = resolveProjectForSessionDirectory(registeredProjects, availableWorktreesByProject, overrideDirectory);
+    if (resolvedProject) {
+        return { kind: 'registered', project: resolvedProject, directory: overrideDirectory };
+    }
+    return { kind: 'unregistered', directory: overrideDirectory };
+}
+
 export function useDraftTarget(enabled: boolean) {
     const registeredProjects = useProjectsStore((state) => state.projects);
     const configuredProjects: readonly DraftTargetProject[] = registeredProjects;
@@ -93,24 +128,23 @@ export function useDraftTarget(enabled: boolean) {
     const fetchGitStatus = useGitStore((state) => state.fetchStatus);
     const { git: runtimeGit } = useRuntimeAPIs();
 
+    const draftOverrideResolution = React.useMemo(
+        () => resolveDraftOverrideResolution(newSessionDraft, registeredProjects, availableWorktreesByProject),
+        [availableWorktreesByProject, newSessionDraft, registeredProjects],
+    );
+
     const unregisteredDraftProject = React.useMemo<DraftTargetProject | null>(() => {
-        if (newSessionDraft?.target === 'chat') return null;
-        if (newSessionDraft?.selectedProjectId && configuredProjects.some((project) => project.id === newSessionDraft.selectedProjectId)) {
+        if (draftOverrideResolution.kind !== 'unregistered') {
             return null;
         }
-        const overrideDirectory = normalizePath(newSessionDraft?.bootstrapPendingDirectory ?? null)
-            ?? normalizePath(newSessionDraft?.directoryOverride ?? null);
-        if (!overrideDirectory) return null;
-        if (resolveProjectForSessionDirectory(registeredProjects, availableWorktreesByProject, overrideDirectory)) {
-            return null;
-        }
+        const overrideDirectory = draftOverrideResolution.directory;
         return {
             id: createProjectIdFromPath(overrideDirectory),
             path: overrideDirectory,
             label: formatDirectoryName(overrideDirectory),
             unregistered: true,
         };
-    }, [availableWorktreesByProject, configuredProjects, newSessionDraft?.bootstrapPendingDirectory, newSessionDraft?.directoryOverride, newSessionDraft?.selectedProjectId, newSessionDraft?.target, registeredProjects]);
+    }, [draftOverrideResolution]);
 
     const projects = React.useMemo(
         () => unregisteredDraftProject ? [chatProject, unregisteredDraftProject, ...configuredProjects] : [chatProject, ...configuredProjects],
@@ -125,6 +159,12 @@ export function useDraftTarget(enabled: boolean) {
         if (explicit) {
             return explicit;
         }
+        if (draftOverrideResolution.kind === 'registered') {
+            const matched = projects.find((project) => project.id === draftOverrideResolution.project.id) ?? null;
+            if (matched) {
+                return matched;
+            }
+        }
         if (unregisteredDraftProject) {
             return unregisteredDraftProject;
         }
@@ -137,7 +177,7 @@ export function useDraftTarget(enabled: boolean) {
         }
 
         return configuredProjects[0] ?? chatProject;
-    }, [activeProjectId, chatProject, configuredProjects, newSessionDraft?.selectedProjectId, newSessionDraft?.target, projects, unregisteredDraftProject]);
+    }, [activeProjectId, chatProject, configuredProjects, draftOverrideResolution, newSessionDraft?.selectedProjectId, newSessionDraft?.target, projects, unregisteredDraftProject]);
 
     const selectedDraftProjectPath = React.useMemo(
         () => selectedDraftProject?.kind === 'chat' ? null : normalizePath(selectedDraftProject?.path ?? null),
@@ -559,7 +599,7 @@ export function useReconcileDraftTarget(options: {
     const setNewSessionDraftTarget = useSessionUIStore((s) => s.setNewSessionDraftTarget);
 
     React.useEffect(() => {
-        if (!showDraftTargetSelectors || !selectedDraftProject || selectedDraftProject.kind === 'chat' || !selectedDraftDirectory) {
+        if (!showDraftTargetSelectors || !selectedDraftProject || selectedDraftProject.kind === 'chat' || selectedDraftProject.unregistered || !selectedDraftDirectory) {
             return;
         }
         if (newSessionDraft?.pendingWorktreeRequestId || newSessionDraft?.bootstrapPendingDirectory || newSessionDraft?.preserveDirectoryOverride) {
