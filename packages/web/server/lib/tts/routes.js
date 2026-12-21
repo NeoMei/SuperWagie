@@ -150,7 +150,8 @@ export function registerTtsRoutes(app, { sayTTSCapability, resolveModelBinding =
         res.setHeader('Content-Length', result.buffer.length);
         return res.send(result.buffer);
       }
-      const voice = binding?.parameters.voice || req.body?.voice || 'nova';
+      const isQwenTts = /^qwen\d*-tts/i.test(binding?.model ?? '');
+      const voice = binding?.parameters.voice || req.body?.voice || (isQwenTts ? 'Cherry' : 'nova');
       const model = binding?.model || req.body?.model || 'gpt-4o-mini-tts';
       const baseURL = binding?.baseUrl || req.body?.baseURL;
       const normalizedBaseURLResult = normalizeCustomOpenAIBaseURL(baseURL, { allowConfiguredRemote: Boolean(binding) });
@@ -268,7 +269,7 @@ export function registerTtsRoutes(app, { sayTTSCapability, resolveModelBinding =
         configuredBinding: Boolean(binding),
         available: managed ? managedReady : Boolean(binding) || (!enterpriseMode && !requireUnifiedModels() && await ttsService.isAvailable()),
         enterpriseMode,
-        voices: managed || isBailianSpeechBinding(binding) ? [binding?.parameters?.voice || 'Cherry'] : binding?.protocol === 'minimax' ? [binding.parameters.voice || 'male-qn-qingse'] : [
+        voices: managed || isBailianSpeechBinding(binding) || /^qwen\d*-tts/i.test(binding?.model ?? '') ? [binding?.parameters?.voice || 'Cherry'] : binding?.protocol === 'minimax' ? [binding.parameters.voice || 'male-qn-qingse'] : [
           'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable',
           'nova', 'onyx', 'sage', 'shimmer', 'verse', 'marin', 'cedar'
         ]

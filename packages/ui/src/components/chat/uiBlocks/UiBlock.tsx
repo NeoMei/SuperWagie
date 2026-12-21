@@ -27,7 +27,7 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { axisTicks } from './axisTicks';
 import { dispatchTabStep } from '../lib/scroll/timelineScrollIntent';
 import {
-  blockDecisions, blockFields, cardDecision, choiceOption, DEFAULT_TIME, decisionOf, decisionTitles, blockName, blockNode, blockPath, blockProps, noteSlot, parseUiBlock, sliderStart, type BlockName, type BlockPath, type BlockValue, type ImageChoiceOption, tones,
+  blockDecisions, blockFields, blockImageChoiceFields, blockImageChoices, cardDecision, choiceOption, DEFAULT_TIME, decisionOf, decisionTitles, blockName, blockNode, blockPath, blockProps, noteSlot, parseUiBlock, sliderStart, type BlockName, type BlockPath, type BlockValue, type ImageChoiceCatalog, type ImageChoiceOption, tones,
 } from './catalog';
 import {
   describeUiBlockAnswer,
@@ -67,9 +67,17 @@ type Chosen = ReadonlyMap<string, string | null>;
 /** The user's note per decision, on a card in a reply. */
 type Notes = ReadonlyMap<string, string>;
 
-const chosenFrom = (host: UiBlockHost): Chosen => {
+const chosenFrom = (host: UiBlockHost, imageChoices: ImageChoiceCatalog): Chosen => {
   if (!host.answered) return new Map();
-  if (host.kind === 'page') return new Map([[host.answered.value ?? '', host.answered.button]]);
+  if (host.kind === 'page') {
+    const entries: Array<[string, string | null]> = [];
+    for (const [name, options] of imageChoices) {
+      const saved = host.answered.values[name];
+      if (saved && !Array.isArray(saved) && options.has(saved)) entries.push([name, saved]);
+    }
+    entries.push([host.answered.value ?? '', host.answered.button]);
+    return new Map(entries);
+  }
   return new Map(host.answered.picks.map((pick) => [pick.value ?? '', pick.button ?? null]));
 };
 
@@ -81,6 +89,7 @@ type FormState = {
   values: Record<string, UiBlockFieldValue>;
   setValue: (name: string, value: UiBlockFieldValue) => void;
   press: (button: string, value?: string) => void;
+  selectChoice: (button: string, decision: string) => void;
   disabled: boolean;
   chosen: Chosen;
   /** A reply's decision cards fold once answered and take a note each. */
@@ -99,6 +108,7 @@ const FormContext = React.createContext<FormState>({
   values: {},
   setValue: () => {},
   press: () => {},
+  selectChoice: () => {},
   disabled: true,
   chosen: new Map(),
   folds: false,
@@ -1330,7 +1340,7 @@ function Button({ props }: NodeProps) {
   );
 }
 
-/** Image options in a reply: pressing one chooses it with a single click. */
+/** Image options in a block: pressing tiles switches or clears the draft selection until confirmed. */
 function ImageChoice({ props }: NodeProps) {
   const value = useBlockProps(blockProps.ImageChoice, props);
   const form = React.useContext(FormContext);
@@ -1350,10 +1360,10 @@ function ImageChoice({ props }: NodeProps) {
               aria-pressed={active}
               title={option.caption || option.label}
               disabled={form.disabled}
-              onClick={() => form.press(answer, value.name)}
+              onClick={() => form.selectChoice(answer, value.name)}
               className={cn(
                 "flex min-w-0 flex-col overflow-hidden rounded-md border text-start transition-colors",
-                active ? "border-primary ring-2 ring-primary/40" : "border-border hover:border-primary/60",
+                active ? "border-primary bg-primary/5 ring-2 ring-primary/40" : "border-border hover:border-primary/60",
                 form.disabled && "cursor-not-allowed opacity-60",
               )}
             >
@@ -1362,7 +1372,10 @@ function ImageChoice({ props }: NodeProps) {
               ) : (
                 <span className="flex aspect-video w-full items-center justify-center bg-muted text-xs text-muted-foreground">?</span>
               )}
-              <span className="truncate px-2 py-1 text-xs font-medium">{option.caption || option.label}</span>
+              <span className="flex items-center justify-between gap-1 px-2 py-1 text-xs font-medium">
+                <span className="truncate">{option.caption || option.label}</span>
+                {active ? <Icon name="check" className="size-3.5 shrink-0 text-primary" /> : null}
+              </span>
             </button>
           );
         })}
@@ -1481,8 +1494,10 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions }
   React.useEffect(() => {
     if (notDrawnErrors) onNotDrawn?.(notDrawnErrors);
   }, [notDrawnErrors, onNotDrawn]);
+  const root = parsed.kind === 'ready' ? parsed.root : null;
+  const imageChoices = React.useMemo<ImageChoiceCatalog>(() => (root ? blockImageChoices(root) : new Map()), [root]);
   const [values, setValues] = React.useState<Record<string, UiBlockFieldValue>>(() => host.answered?.values ?? {});
-  const [chosen, setChosen] = React.useState<Chosen>(() => chosenFrom(host));
+  const [chosen, setChosen] = React.useState<Chosen>(() => chosenFrom(host, imageChoices));
   const [notes, setNotes] = React.useState<Notes>(() => notesFrom(host));
   const [sending, setSending] = React.useState(false);
   const [sent, setSent] = React.useState(host.answered !== null);
@@ -1497,16 +1512,17 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions }
     setShownAnswer(host.answered);
     if (host.answered) {
       setValues(host.answered.values);
-      setChosen(chosenFrom(host));
+      setChosen(chosenFrom(host, imageChoices));
       setNotes(notesFrom(host));
       setNote(pageNote(host.answered));
       setNoteOpen(pageNote(host.answered) !== '');
       setSent(true);
     }
   }
-  const root = parsed.kind === 'ready' ? parsed.root : null;
   const fields = React.useMemo(() => (root && complete ? blockFields(root) : []), [root, complete]);
+  const imageChoiceFields = React.useMemo(() => (root && complete ? blockImageChoiceFields(root) : []), [root, complete]);
   const decisions = React.useMemo(() => (root ? blockDecisions(root) : []), [root]);
+  const hasImageChoice = imageChoices.size > 0;
   const titles = React.useMemo(() => (root ? decisionTitles(root) : new Set<string>()), [root]);
   // A field the agent prefilled (a date, a slider's start) answers with that until the user changes it.
   const answerValues = React.useMemo<Record<string, UiBlockFieldValue>>(() => ({
@@ -1558,6 +1574,24 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions }
     void deliver(() => submit(answer, describeUiBlockReplyAnswer(fields, answer)));
   }, [host, replyAnswer, fields, deliver]);
 
+  const pageAnswerValues = React.useCallback((currentChosen: Chosen): UiBlockAnswerData['values'] => {
+    if (!hasImageChoice) return answerValues;
+    const staged: UiBlockAnswerData['values'] = { ...answerValues };
+    for (const name of imageChoices.keys()) {
+      const picked = currentChosen.get(name);
+      if (picked) staged[name] = picked;
+    }
+    return staged;
+  }, [answerValues, hasImageChoice, imageChoices]);
+  const pageSummaryFields = React.useMemo(
+    () => [...fields, ...imageChoiceFields.filter((field) => !fields.some((known) => known.name === field.name))],
+    [fields, imageChoiceFields],
+  );
+  const pageButtonDecisionCount = React.useMemo(
+    () => decisions.filter((decision) => !imageChoices.has(decision)).length,
+    [decisions, imageChoices],
+  );
+
   const form = React.useMemo<FormState>(() => ({
     values: answerValues,
     disabled,
@@ -1571,12 +1605,19 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions }
       if (disabled) return;
       const next = new Map(chosen).set(decision, null);
       setChosen(next);
-      if (decisions.every((item) => next.has(item))) sendReply(next);
+      if (!hasImageChoice && decisions.every((item) => next.has(item))) sendReply(next);
     },
     reopen: (decision) => {
       if (disabled) return;
       const next = new Map(chosen);
       next.delete(decision);
+      setChosen(next);
+    },
+    selectChoice: (button, decision) => {
+      if (disabled) return;
+      const next = new Map(chosen);
+      if (next.get(decision) === button) next.delete(decision);
+      else next.set(decision, button);
       setChosen(next);
     },
     press: (button, value) => {
@@ -1586,12 +1627,15 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions }
         if (!host.submit) return;
         const { submit } = host;
         const trimmedNote = note.trim();
-        const data: UiBlockAnswerData = { button, values: answerValues };
+        const nextChosen = new Map(chosen);
+        nextChosen.set(decision, button);
+        const valuesForPage = pageAnswerValues(nextChosen);
+        const data: UiBlockAnswerData = { button, values: valuesForPage };
         if (value) data.value = value;
         if (trimmedNote) data.note = trimmedNote;
-        setChosen(new Map([[decision, button]]));
+        setChosen(nextChosen);
         // The form's own Send, or a lone button that only sends the fields, stays out of the summary.
-        void deliver(() => submit({ summary: describeUiBlockAnswer(fields, data, t('chat.uiBlock.note.label'), pageAnswerNamesButton(decisions.length, fields.length)), data }));
+        void deliver(() => submit({ summary: describeUiBlockAnswer(pageSummaryFields, data, t('chat.uiBlock.note.label'), pageAnswerNamesButton(pageButtonDecisionCount, pageSummaryFields.length)), data }));
         return;
       }
       // A press chooses; pressing the chosen button again clears the choice.
@@ -1599,9 +1643,9 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions }
       if (next.get(decision) === button) next.delete(decision);
       else next.set(decision, button);
       setChosen(next);
-      if (decisions.every((item) => next.has(item))) sendReply(next);
+      if (!hasImageChoice && decisions.every((item) => next.has(item))) sendReply(next);
     },
-  }), [answerValues, disabled, chosen, titles, notes, host, fields, decisions, deliver, sendReply, note, t]);
+  }), [answerValues, disabled, chosen, titles, notes, host, pageAnswerValues, pageSummaryFields, pageButtonDecisionCount, decisions, hasImageChoice, deliver, sendReply, note, t]);
   // Sending what is chosen so far, or again after a failed send.
   // Every waiting form lets the user qualify their answer, whether or not the
   // agent thought to ask: "this option, and also ...". It sits before the
@@ -1623,16 +1667,46 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions }
     />
   ) : !disabled ? <NoteToggle onOpen={() => setNoteOpen(true)} /> : null;
   const slot = slotPlace && noteElement ? { ...slotPlace, element: noteElement } : null;
-  const canSendChosen = host.kind === 'reply' && !sent && chosen.size > 0 && (chosen.size < decisions.length || failed);
+  const allImagesChosen = hasImageChoice && [...imageChoices.keys()].every((name) => Boolean(chosen.get(name)));
+  const selectedImageSummary = React.useMemo(() => {
+    if (!hasImageChoice) return '';
+    const captions: string[] = [];
+    for (const [name, options] of imageChoices) {
+      const picked = chosen.get(name);
+      if (picked) captions.push(options.get(picked) ?? picked);
+    }
+    return captions.join(' · ');
+  }, [chosen, hasImageChoice, imageChoices]);
+  const canSendChosen = host.kind === 'reply' && !sent && chosen.size > 0
+    && (hasImageChoice ? !allImagesChosen : (chosen.size < decisions.length || failed));
   // Only a press answers a page, so a waiting form the agent gave no button
   // gets one; without it the user could not answer at all. A frame that
   // answers is that press already, unless the user wrote a note and no press.
   const sendButton = host.kind === 'page' && complete && decisions.length === 0 && Boolean(host.submit || sent)
     ? { label: host.answered?.button ?? t('chat.uiBlock.send'), variant: 'primary' }
     : null;
-  // Fields in a reply answer through a press too, and a block without a Button
-  // has no decision that would ever send them.
+  const pageImageOnly = host.kind === 'page' && complete && hasImageChoice && decisions.length === imageChoices.size && Boolean(host.submit || sent);
+  const submitPageImageChoice = () => {
+    if (host.kind !== 'page' || !host.submit) return;
+    const pickedEntries = [...imageChoices.keys()].flatMap((name) => {
+      const picked = chosen.get(name);
+      return picked ? [[name, picked] as const] : [];
+    });
+    if (pickedEntries.length === 0) return;
+    const [firstDecision, firstPicked] = pickedEntries[0];
+    const { submit } = host;
+    const trimmedNote = note.trim();
+    const data: UiBlockAnswerData = { button: firstPicked, value: firstDecision, values: pageAnswerValues(chosen) };
+    if (trimmedNote) data.note = trimmedNote;
+    const summaryFields = pageSummaryFields.filter((field) => field.name !== firstDecision || fields.some((known) => known.name === field.name));
+    void deliver(() => submit({
+      summary: describeUiBlockAnswer(summaryFields, data, t('chat.uiBlock.note.label'), true),
+      data,
+    }));
+  };
+  // Fields and image choices in a reply answer through an explicit confirm press.
   const replyForm = host.kind === 'reply' && complete && decisions.length === 0 && fields.length > 0 && Boolean(host.submit || sent);
+  const imageReplyForm = host.kind === 'reply' && complete && hasImageChoice && Boolean(host.submit || sent);
   const hasValue = Object.values(answerValues).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ''));
   const fallback = <NotDrawn source={source} errors={notDrawnErrors ?? []} />;
   // A form that ends with Tabs sends from their last tab, where Next stood on the
@@ -1678,20 +1752,30 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions }
       ) : null}
       {/* The button is the reply's whole answer, so once sent it goes away
           and the Sent line stays alone. */}
-      {replyForm && !sent ? (
-        <div className="mt-2">
-          <UiButton type="button" className="w-fit" disabled={disabled || !hasValue} onClick={() => sendReply(chosen)}>
-            {t('chat.uiBlock.send')}
+      {(replyForm || imageReplyForm || pageImageOnly) && !sent ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2.5">
+          <UiButton
+            type="button"
+            className="w-fit"
+            disabled={disabled || (hasImageChoice ? !allImagesChosen : !hasValue)}
+            onClick={() => (pageImageOnly ? submitPageImageChoice() : sendReply(chosen))}
+          >
+            {t(hasImageChoice ? 'chat.uiBlock.confirmChoice' : 'chat.uiBlock.send')}
           </UiButton>
+          {hasImageChoice && selectedImageSummary ? (
+            <span className="typography-meta text-muted-foreground">
+              {t('chat.uiBlock.selectedChoice', { choice: selectedImageSummary })}
+            </span>
+          ) : null}
         </div>
       ) : null}
       {/* A block that sends keeps one line for what happened, so the reply does not jump. */}
-      {replyForm || (decisions.length > 0 && host.kind === 'reply' && (host.submit || sent)) ? (
+      {replyForm || imageReplyForm || (decisions.length > 0 && host.kind === 'reply' && (host.submit || sent)) ? (
         <div className="mt-1 flex min-h-6 items-center gap-2 typography-meta text-muted-foreground" aria-live="polite" data-export-ignore>
           {/* Cleared fields leave a form nothing to retry; a press or a frame can always try again. */}
-          {failed && (!replyForm || hasValue) ? <span className="text-[var(--status-error)]">{t('chat.uiBlock.sendFailed')}</span>
+          {failed && (hasImageChoice ? chosen.size > 0 : (!replyForm || hasValue)) ? <span className="text-[var(--status-error)]">{t('chat.uiBlock.sendFailed')}</span>
             : sent ? <span>{t('chat.uiBlock.sent')}</span>
-              : chosen.size > 0 && decisions.length > 1
+              : chosen.size > 0 && decisions.length > 1 && (!hasImageChoice || !allImagesChosen)
                 ? <span>{t('chat.uiBlock.chosenCount', { count: chosen.size, total: decisions.length })}</span>
                 : null}
           {canSendChosen ? (

@@ -1,7 +1,11 @@
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const applications = new Set();
+
+function isTruthyFlag(value) {
+  return ['1', 'true', 'yes'].includes(String(value ?? '').trim().toLowerCase());
+}
 
 function prepareMacSigning(context, adhoc) {
   if (context.electronPlatformName !== 'darwin') return;
@@ -26,11 +30,35 @@ function afterAllArtifactBuild(result) {
   const hasMacTarget = [...result.platformToTargets.keys()].some(platform => platform.nodeName === 'darwin');
   if (!hasMacTarget) return [];
   if (applications.size === 0) throw new Error('No macOS application was recorded for final signature verification.');
+  const requireNotarize = isTruthyFlag(process.env.SUPERWAGIE_REQUIRE_NOTARIZE);
   for (const app of applications) {
     try {
       execFileSync('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app], { encoding: 'utf8', timeout: 120_000 });
     } catch (error) {
       throw new Error(`macOS signature verification failed for ${app}`, { cause: error });
+    }
+    if (requireNotarize) {
+      const details = spawnSync('codesign', ['-dv', '--verbose=4', app], { encoding: 'utf8', timeout: 30_000 });
+      if (details.error || details.status !== 0) {
+        throw new Error(`Failed to inspect macOS signature details for ${app}`, { cause: details.error });
+      }
+      const combined = `${details.stdout || ''}\n${details.stderr || ''}`;
+      if (/^Signature=adhoc$/m.test(combined) || /^TeamIdentifier=not set$/m.test(combined)) {
+        throw new Error(`Developer ID signature required for notarized release, but ${app} is ad-hoc signed.`);
+      }
+      if (!/^CodeDirectory\b.*flags=.*\bruntime\b/m.test(combined)) {
+        throw new Error(`Hardened Runtime flag is required for notarized release on ${app}.`);
+      }
+      try {
+        execFileSync('xcrun', ['stapler', 'validate', app], { encoding: 'utf8', timeout: 60_000 });
+      } catch (error) {
+        throw new Error(`Apple notarization ticket validation failed for ${app}`, { cause: error });
+      }
+      try {
+        execFileSync('spctl', ['-a', '-vvv', '-t', 'exec', app], { encoding: 'utf8', timeout: 60_000 });
+      } catch (error) {
+        throw new Error(`macOS Gatekeeper assessment (spctl) failed for ${app}`, { cause: error });
+      }
     }
   }
   applications.clear();

@@ -78,6 +78,20 @@ describe('single Key Bailian speech consumers', () => {
     expect(requests.every((entry) => entry.url === '/v1/native/bailian/audio/speech' && entry.authorization === 'Bearer private-native-speech-key' && entry.body.model === 'qwen3-tts-flash' && entry.body.input.voice === 'Cherry')).toBe(true);
   });
 
+  it('defaults openai-compatible qwen3-tts-flash bindings without speechOperation to Cherry', async () => {
+    const voice = await configuredDefaultVoice({
+      resolveBinding: async () => ({
+        protocol: 'openai-compatible',
+        baseUrl: 'https://llmrouter.quukk.com/v1',
+        apiKey: 'private-superwagie-key',
+        model: 'qwen3-tts-flash',
+        parameters: {},
+      }),
+    });
+    expect(voice).toEqual({ provider: 'openai-compatible', model: 'qwen3-tts-flash', voice: 'Cherry' });
+    expect(validateVoice(voice)).toBe(voice);
+  });
+
   it('refuses a changed destination, stale model or deleted encrypted Key before dispatch', async () => {
     const { dataDir, environment, secretStore, secret, requests } = await fixture(true);
     const input = JSON.stringify({ text: 'Hello', expectedModel: 'qwen3-tts-flash', expectedVoice: 'Cherry' });
