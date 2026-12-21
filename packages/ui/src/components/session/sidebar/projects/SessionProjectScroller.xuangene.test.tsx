@@ -28,6 +28,12 @@ Object.assign(globalThis, {
 
 type FolderRowProps = {
   directory: string;
+  projectId?: string | null;
+  projectLabel?: string | null;
+  projectIcon?: string | null;
+  projectColor?: string | null;
+  projectIconImage?: { mime: string; updatedAt: number; source: 'custom' | 'auto' } | null;
+  projectIconBackground?: string | null;
   isRepo?: boolean;
   hideDirectoryControls?: boolean;
   onNewLead?: () => Promise<void>;
@@ -219,12 +225,12 @@ const section = (project: ProjectEntry, groups: SessionGroup[]) => ({
   groups,
 });
 
-const folderRow = {
+const makeFolderRow = (directory = '/repo') => ({
   kind: 'xuangene-folder' as const,
-  key: 'xg:folder:/repo',
+  key: `xg:folder:${directory}`,
   estimateSize: 30,
-  collapseKey: 'xg:folder:/repo',
-  directory: '/repo',
+  collapseKey: `xg:folder:${directory}`,
+  directory,
   projectTitles: [],
   count: 1,
   collapsed: false,
@@ -235,7 +241,7 @@ const folderRow = {
     title: 'Task',
     issueNumber: null,
     sessionId: null,
-    directory: '/repo',
+    directory,
     time: null,
     createdAt: null,
     status: null,
@@ -245,7 +251,9 @@ const folderRow = {
     runUrl: null,
     bucket: 'completed' as const,
   }],
-};
+});
+
+const folderRow = makeFolderRow();
 
 const makeModel = (overrides: Partial<Model> = {}): Model => {
   const rowModel = {
@@ -371,8 +379,8 @@ describe('SessionProjectScroller xuangene folder wiring', () => {
   const originalArchiveSessions = useSessionUIStore.getState().archiveSessions;
   const originalPinned = useSessionPinnedStore.getState().ids;
   const originalGitDirectories = useGitStore.getState().directories;
-  let addProjectCalls: string[] = [];
-  let addProjectResult: (directory: string) => Promise<ProjectEntry | null>;
+  let addProjectCalls: Array<[string, { label?: string } | undefined]> = [];
+  let addProjectResult: (directory: string, options?: { label?: string }) => Promise<ProjectEntry | null>;
   let root: ReturnType<typeof createRoot> | null = null;
   let container: HTMLDivElement | null = null;
 
@@ -387,12 +395,12 @@ describe('SessionProjectScroller xuangene folder wiring', () => {
     openPanelCalls.length = 0;
     for (const key of Object.keys(actionCalls)) delete actionCalls[key];
     addProjectCalls = [];
-    addProjectResult = async (directory) => ({ id: 'proj-new', path: directory, label: 'repo' });
+    addProjectResult = async (directory, options) => ({ id: 'proj-new', path: directory, label: options?.label });
     useProjectsStore.setState({
       projects: [],
-      addProject: async (directory: string) => {
-        addProjectCalls.push(directory);
-        return addProjectResult(directory);
+      addProject: async (directory: string, options?: { label?: string }) => {
+        addProjectCalls.push([directory, options]);
+        return addProjectResult(directory, options);
       },
     });
     useSessionPinnedStore.setState({ ids: new Set() });
@@ -433,7 +441,7 @@ describe('SessionProjectScroller xuangene folder wiring', () => {
     return folderProps;
   };
 
-  test('an unregistered directory runs New lead, New session, and archive without registering a project', async () => {
+  test('an unregistered directory archives by directory without registering a project', async () => {
     const directoryGroups: Array<[string, { id: string; path: string }]> = [];
     const archivedCalls: string[][] = [];
     useSessionUIStore.setState({
@@ -450,19 +458,11 @@ describe('SessionProjectScroller xuangene folder wiring', () => {
     }));
     expect(props.isRepo).toBe(false);
     expect(props.onCloseProject).toBeUndefined();
-    expect(props.onRenameStart).toBeUndefined();
+    expect(props.onRenameStart).toBeDefined();
     expect(props.onManageWorktrees).toBeUndefined();
     expect(props.onManageSpaces).toBeUndefined();
     expect(props.onOpenSourceBoard).toBeUndefined();
-
-    await act(async () => {
-      await props.onNewLead?.();
-      props.onNewSession?.();
-      await wait();
-    });
-    expect(leadCalls).toEqual(['/repo']);
-    expect(actionCalls.setActiveProjectIdOnly).toBeUndefined();
-    expect(actionCalls.openNewSessionDraft).toEqual([[{ selectedProjectId: null, directoryOverride: '/repo' }]]);
+    expect(addProjectCalls).toEqual([]);
 
     await act(async () => {
       props.onArchiveAll?.();
@@ -474,6 +474,117 @@ describe('SessionProjectScroller xuangene folder wiring', () => {
     expect(archivedCalls).toEqual([['dir-session']]);
     expect(addProjectCalls).toEqual([]);
     expect(useProjectsStore.getState().projects).toEqual([]);
+  });
+
+  test('an unregistered directory ensures its project for Edit, New session, and New lead only when clicked', async () => {
+    const props = await renderScroller(makeModel({
+      rowModel: {
+        ...makeModel().rowModel,
+        rows: [makeFolderRow('/repo/t4')],
+        rowIndexByKey: new Map([[`xg:folder:/repo/t4`, 0]]),
+      },
+    }));
+    expect(addProjectCalls).toEqual([]);
+
+    await act(async () => {
+      props.onRenameStart?.();
+      await wait();
+    });
+    expect(addProjectCalls).toEqual([['/repo/t4', { label: 'repo/t4' }]]);
+    expect(actionCalls.openProjectEditDialog).toEqual([['proj-new']]);
+
+    addProjectCalls = [];
+    for (const key of Object.keys(actionCalls)) delete actionCalls[key];
+    await act(async () => {
+      props.onNewSession?.();
+      await wait();
+    });
+    expect(addProjectCalls).toEqual([['/repo/t4', { label: 'repo/t4' }]]);
+    expect(actionCalls.setActiveProjectIdOnly).toEqual([['proj-new']]);
+    expect(actionCalls.openNewSessionDraft).toEqual([[{ selectedProjectId: 'proj-new', directoryOverride: '/repo/t4' }]]);
+
+    addProjectCalls = [];
+    for (const key of Object.keys(actionCalls)) delete actionCalls[key];
+    await act(async () => {
+      await props.onNewLead?.();
+      await wait();
+    });
+    expect(addProjectCalls).toEqual([['/repo/t4', { label: 'repo/t4' }]]);
+    expect(leadCalls).toEqual(['/repo/t4']);
+    expect(actionCalls.setActiveProjectIdOnly).toEqual([['proj-new']]);
+    expect(toasts).toEqual([]);
+  });
+
+  test('a failed ensure skips the directory action without a toast', async () => {
+    addProjectResult = async () => null;
+    const props = await renderScroller(makeModel({
+      rowModel: {
+        ...makeModel().rowModel,
+        rows: [makeFolderRow('/repo/t4')],
+        rowIndexByKey: new Map([[`xg:folder:/repo/t4`, 0]]),
+      },
+    }));
+
+    await act(async () => {
+      props.onRenameStart?.();
+      props.onNewSession?.();
+      await props.onNewLead?.();
+      await wait();
+    });
+    expect(addProjectCalls).toEqual([
+      ['/repo/t4', { label: 'repo/t4' }],
+      ['/repo/t4', { label: 'repo/t4' }],
+      ['/repo/t4', { label: 'repo/t4' }],
+    ]);
+    expect(actionCalls.openProjectEditDialog).toBeUndefined();
+    expect(actionCalls.openNewSessionDraft).toBeUndefined();
+    expect(leadCalls).toEqual([]);
+    expect(toasts).toEqual([]);
+  });
+
+  test('a saved project identity shows on the folder row and closing restores the directory default', async () => {
+    const props = await renderScroller(makeModel({
+      rowModel: {
+        ...makeModel().rowModel,
+        rows: [makeFolderRow('/repo/t4')],
+        rowIndexByKey: new Map([[`xg:folder:/repo/t4`, 0]]),
+      },
+    }));
+    expect(props.projectLabel).toBeUndefined();
+    expect(props.onCloseProject).toBeUndefined();
+
+    await act(async () => {
+      useProjectsStore.setState({
+        projects: [{
+          id: 'proj-new',
+          path: '/repo/t4',
+          label: 'Renamed',
+          icon: 'rocket',
+          color: '#ff0000',
+          iconBackground: '#112233',
+        }],
+      });
+      await wait();
+    });
+    expect(folderProps?.projectId).toBe('proj-new');
+    expect(folderProps?.projectLabel).toBe('Renamed');
+    expect(folderProps?.projectIcon).toBe('rocket');
+    expect(folderProps?.projectColor).toBe('#ff0000');
+    expect(folderProps?.projectIconBackground).toBe('#112233');
+    expect(folderProps?.onCloseProject).toBeDefined();
+
+    await act(async () => {
+      folderProps?.onCloseProject?.();
+      await wait();
+    });
+    expect(actionCalls.removeProject).toEqual([['proj-new']]);
+
+    await act(async () => {
+      useProjectsStore.setState({ projects: [] });
+      await wait();
+    });
+    expect(folderProps?.projectLabel).toBeUndefined();
+    expect(folderProps?.onCloseProject).toBeUndefined();
   });
 
   test('a registered git directory edits, closes, and opens repo actions without addProject', async () => {

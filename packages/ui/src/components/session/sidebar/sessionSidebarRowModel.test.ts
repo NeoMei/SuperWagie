@@ -51,8 +51,8 @@ const group = (sessions: SessionNode[], overrides: Partial<SessionGroup> = {}): 
   ...overrides,
 });
 
-const project = (groups: SessionGroup[]): ProjectSection => ({
-  project: { id: 'project-a', normalizedPath: '/repo' },
+const project = (groups: SessionGroup[], normalizedPath = '/repo'): ProjectSection => ({
+  project: { id: 'project-a', normalizedPath },
   groups,
 });
 
@@ -944,7 +944,7 @@ const xuangeneKinds = (input: SessionSidebarRowModelArgs): string[] => (
 
 describe('Xuangene sidebar group', () => {
   test('sits above the In work zone and the projects, one folder row per directory', () => {
-    const input = args([project([group([node('chat')])])]);
+    const input = args([project([group([node('chat')])], '/workspace')]);
     input.xuangene = xuangeneSection;
 
     const rows = buildSessionSidebarRowModel(input).rows;
@@ -964,7 +964,7 @@ describe('Xuangene sidebar group', () => {
   });
 
   test('sits above the In work zone and the projects in the grouped view', () => {
-    const input = args([project([group([node('chat')])])]);
+    const input = args([project([group([node('chat')])], '/workspace')]);
     input.xuangene = xuangeneSection;
     input.workItems = [timelineItem('working')];
 
@@ -979,7 +979,7 @@ describe('Xuangene sidebar group', () => {
   });
 
   test('sits above the In work zone and the projects in the timeline project view', () => {
-    const input = args([project([group([node('chat')])])]);
+    const input = args([project([group([node('chat')])], '/workspace')]);
     input.viewMode = 'timeline';
     input.xuangene = xuangeneSection;
     input.workItems = [timelineItem('working')];
@@ -1137,6 +1137,125 @@ describe('Xuangene folder rows', () => {
       ? [row.directory, row.collapseKey, row.tasks.map((task) => task.taskId)]
       : [])))
       .toEqual([['/repo', xuangeneFolderKey('/repo'), ['r1', 'd1']]]);
+  });
+
+  const directoryWithTask = (): XgSidebarSection => ({
+    kind: 'groups',
+    total: 1,
+    groups: [
+      { id: 'pending', count: 0, projects: [] },
+      { id: 'running', count: 1, projects: [{ projectId: null, projectTitle: null, tasks: [], directories: [{ directory: '/repo', tasks: [
+        xgTask({ taskId: 'task-1', title: '任务', sessionId: 'task-session', directory: '/repo', bucket: 'running' }),
+      ] }] }] },
+      { id: 'completed', count: 0, projects: [] },
+    ],
+  });
+
+  const sessionInDirectory = (id: string, directory: string, archived = false): SessionNode => ({
+    session: {
+      ...session(id),
+      directory,
+      time: archived ? { created: 1, updated: 1, archived: 1 } : { created: 1, updated: 1 },
+    },
+    children: [],
+    worktree: null,
+  });
+
+  const directorySessionsInput = (): SessionSidebarRowModelArgs => {
+    const input = args([project([group([
+      sessionInDirectory('local', '/repo'),
+      sessionInDirectory('task-session', '/repo'),
+      sessionInDirectory('archived', '/repo', true),
+      sessionInDirectory('subdir', '/repo/sub'),
+    ], { directory: '/repo', folderScopeKey: '/repo' })])]);
+    input.xuangene = directoryWithTask();
+    return input;
+  };
+
+  test('a directory with a Xuangene folder renders once under Xuangene with its local sessions before tasks', () => {
+    const model = buildSessionSidebarRowModel(directorySessionsInput());
+    const rows = model.rows;
+
+    expect(rows.some((row) => row.kind === 'project-header')).toBe(false);
+    const sessionRows = rows.filter((row) => row.kind === 'session');
+    expect(sessionRows.map((row) => (row.kind === 'session' ? row.node.session.id : ''))).toEqual(['local']);
+    const localRow = sessionRows[0];
+    if (localRow?.kind !== 'session') throw new Error('expected local session row');
+    expect(localRow.projectId).toBe('project-a');
+    expect(localRow.groupDirectory).toBe('/repo');
+    expect(localRow.renderContext).toBe('project');
+    expect(localRow.ownerKey).toBe('project-a');
+    expect(localRow.selectionScopeKey).toBe('project-a');
+
+    const folderIndex = rows.findIndex((row) => row.kind === 'xuangene-folder');
+    const localIndex = rows.findIndex((row) => row.kind === 'session');
+    const taskIndex = rows.findIndex((row) => row.kind === 'xuangene-task');
+    expect(folderIndex).toBeGreaterThanOrEqual(0);
+    expect(localIndex).toBeGreaterThan(folderIndex);
+    expect(taskIndex).toBeGreaterThan(localIndex);
+    expect(model.selectionEntries.filter((entry) => entry.id === 'local')).toHaveLength(1);
+    expect(model.sessionById.get('local')?.id).toBe('local');
+  });
+
+  test('collapsing the folder hides its local sessions and tasks together', () => {
+    const input = directorySessionsInput();
+    input.collapsedXuangene = new Set([xuangeneFolderKey('/repo')]);
+    const rows = buildSessionSidebarRowModel(input).rows;
+
+    expect(rows.some((row) => row.kind === 'xuangene-folder')).toBe(true);
+    expect(rows.some((row) => row.kind === 'session')).toBe(false);
+    expect(rows.some((row) => row.kind === 'xuangene-task')).toBe(false);
+  });
+
+  test('a project without a matching Xuangene folder keeps its project section', () => {
+    const otherFolder = {
+      ...directoryWithTask(),
+      groups: [
+        { id: 'pending' as const, count: 0, projects: [] },
+        { id: 'running' as const, count: 1, projects: [{ projectId: null, projectTitle: null, tasks: [], directories: [{ directory: '/other', tasks: [
+          xgTask({ taskId: 'other-task', title: '其他', directory: '/other', bucket: 'running' }),
+        ] }] }] },
+        { id: 'completed' as const, count: 0, projects: [] },
+      ],
+    };
+    const input = args([project([group([node('chat')])])]);
+    input.xuangene = otherFolder;
+    expect(buildSessionSidebarRowModel(input).rows.some((row) => row.kind === 'project-header')).toBe(true);
+
+    input.xuangene = null;
+    expect(buildSessionSidebarRowModel(input).rows.some((row) => row.kind === 'project-header')).toBe(true);
+  });
+
+  test('search keeps the project section so a session in a Xuangene directory stays findable', () => {
+    const matchNode = node('findme');
+    const main = group([matchNode]);
+    const input = args([project([main])]);
+    input.mode = 'search';
+    input.normalizedQuery = 'findme';
+    input.xuangene = xuangeneSection;
+    input.groupSearchDataByGroup.set(main, {
+      filteredNodes: [matchNode],
+      matchedSessionCount: countSessionSearchMatches([matchNode], 'findme'),
+      folderNameMatchCount: 0,
+      groupMatches: false,
+      hasMatch: true,
+    });
+
+    const model = buildSessionSidebarRowModel(input);
+    expect(model.rows.some((row) => row.kind === 'xuangene-header')).toBe(false);
+    expect(model.rows.some((row) => row.kind === 'project-header')).toBe(true);
+    expect(model.rows.flatMap((row) => (row.kind === 'session' ? [row.node.session.id] : []))).toEqual(['findme']);
+    expect(model.searchMatchCount).toBe(1);
+  });
+
+  test('a folder whose project was closed keeps its tasks but not the sessions', () => {
+    const input = args([]);
+    input.xuangene = directoryWithTask();
+    const rows = buildSessionSidebarRowModel(input).rows;
+
+    expect(rows.some((row) => row.kind === 'xuangene-folder')).toBe(true);
+    expect(rows.some((row) => row.kind === 'xuangene-task')).toBe(true);
+    expect(rows.some((row) => row.kind === 'session')).toBe(false);
   });
 });
 
