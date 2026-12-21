@@ -227,7 +227,7 @@ import { unconfirmedSends, type UnconfirmedSendRecovery } from '@/lib/unconfirme
 import { attachmentBasename } from '@/lib/attachmentIdentity';
 import { flushDeferredStorage } from '@/stores/utils/safeStorage';
 import { useDictationOrigin } from './composer/state/useDictationOrigin';
-import { useDraftTarget } from './composer/state/useDraftTarget';
+import { useDraftTarget, useReconcileDraftTarget } from './composer/state/useDraftTarget';
 import { useMobileComposerShell } from './composer/state/useMobileComposerShell';
 import { useMobileViewportPin } from './composer/state/useMobileViewportPin';
 import { MobileCommentComposer } from './composer/comment/MobileCommentComposer';
@@ -591,7 +591,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const draftPermissionMode = useSessionUIStore((s) => (
         s.newSessionDraft?.open ? s.newSessionDraft.permissionMode : undefined
     ));
-    const setNewSessionDraftTarget = useSessionUIStore((s) => s.setNewSessionDraftTarget);
     const setDraftPermissionMode = useSessionUIStore((s) => s.setDraftPermissionMode);
     const prepareChatDraftDirectory = useSessionUIStore((s) => s.prepareChatDraftDirectory);
     const abortPromptSessionId = useSessionUIStore((s) => s.abortPromptSessionId);
@@ -4046,22 +4045,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         draftPresentationExiting && 'pointer-events-none opacity-0',
     );
 
-    React.useEffect(() => {
-        if (!showDraftTargetSelectors || !selectedDraftProject || selectedDraftProject.kind === 'chat' || !selectedDraftDirectory) {
-            return;
-        }
-        if (newSessionDraft?.pendingWorktreeRequestId || newSessionDraft?.bootstrapPendingDirectory || newSessionDraft?.preserveDirectoryOverride) {
-            return;
-        }
-        const valid = draftBranchItems.some((option) => option.value === selectedDraftDirectory);
-        if (valid) {
-            return;
-        }
-        setNewSessionDraftTarget({
-            projectId: selectedDraftProject.id,
-            directoryOverride: selectedDraftProject.path,
-        });
-    }, [draftBranchItems, newSessionDraft?.bootstrapPendingDirectory, newSessionDraft?.pendingWorktreeRequestId, newSessionDraft?.preserveDirectoryOverride, selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget, showDraftTargetSelectors]);
+    useReconcileDraftTarget({
+        showDraftTargetSelectors,
+        selectedDraftProject,
+        selectedDraftDirectory,
+        draftBranchItems,
+    });
 
 
     // The record-and-send overlay holds the composer open until its submit

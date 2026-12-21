@@ -422,7 +422,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
         } : undefined}
         onNewSession={tempProject ? () => {
           prepareDirectoryAction(null);
-          actions.openNewSessionDraft({ selectedProjectId: null, directoryOverride: tempProject.path });
+          actions.openNewSessionDraft({ selectedProjectId: null, directoryOverride: tempProject.path, preserveDirectoryOverride: true });
         } : directoryProject ? () => {
           prepareDirectoryAction(directoryProject.id);
           actions.openNewSessionDraft({ selectedProjectId: directoryProject.id, directoryOverride: projectDirectoryPath(directoryProject) });

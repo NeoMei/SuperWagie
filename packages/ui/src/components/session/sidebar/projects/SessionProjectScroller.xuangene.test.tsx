@@ -462,7 +462,7 @@ describe('SessionProjectScroller xuangene folder wiring', () => {
     });
     expect(leadCalls).toEqual(['/repo']);
     expect(actionCalls.setActiveProjectIdOnly).toBeUndefined();
-    expect(actionCalls.openNewSessionDraft).toEqual([[{ selectedProjectId: null, directoryOverride: '/repo' }]]);
+    expect(actionCalls.openNewSessionDraft).toEqual([[{ selectedProjectId: null, directoryOverride: '/repo', preserveDirectoryOverride: true }]]);
 
     await act(async () => {
       props.onArchiveAll?.();
@@ -474,6 +474,81 @@ describe('SessionProjectScroller xuangene folder wiring', () => {
     expect(archivedCalls).toEqual([['dir-session']]);
     expect(addProjectCalls).toEqual([]);
     expect(useProjectsStore.getState().projects).toEqual([]);
+  });
+
+  test('New session on an unregistered directory preserves the folder override through composer draft reconciliation when another project is registered', async () => {
+    const { useDraftTarget, useReconcileDraftTarget } = await import('@/components/chat/composer/state/useDraftTarget');
+    const otherProject: ProjectEntry = { id: 'proj-other', path: '/other', label: 'Other' };
+    useProjectsStore.setState({ projects: [otherProject], activeProjectId: otherProject.id });
+    useGitStore.setState({
+      directories: new Map([
+        ['/other', {
+          isGitRepo: true,
+          status: null,
+          branches: { all: ['main'], current: 'main', branches: {} },
+          log: null,
+          identity: null,
+          diffCache: new Map(),
+          indexRevision: 0,
+          lastRepoCheckAt: Date.now(),
+          lastStatusFetch: 0,
+          lastStatusChange: 0,
+          lastLogFetch: 0,
+          lastBranchesFetch: Date.now(),
+          lastIdentityFetch: 0,
+          logMaxCount: 0,
+          isLoadingStatus: false,
+          isLoadingLog: false,
+          isLoadingBranches: false,
+          isLoadingIdentity: false,
+        }],
+      ]),
+    });
+
+    const draftTargetRef = React.createRef<ReturnType<typeof useDraftTarget>>();
+    const ComposerDraftProbe = () => {
+      const target = useDraftTarget(true);
+      draftTargetRef.current = target;
+      useReconcileDraftTarget({
+        showDraftTargetSelectors: true,
+        selectedDraftProject: target.selectedDraftProject,
+        selectedDraftDirectory: target.selectedDraftDirectory,
+        draftBranchItems: target.draftBranchItems,
+      });
+      return null;
+    };
+
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <SessionProjectScroller
+            model={makeModel()}
+            view={makeView()}
+            actions={{
+              ...makeActions(),
+              openNewSessionDraft: (options) => useSessionUIStore.getState().openNewSessionDraft(options),
+            }}
+          />
+          <ComposerDraftProbe />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => { await wait(); });
+    if (!folderProps) throw new Error('expected the xuangene folder row to render');
+
+    await act(async () => {
+      folderProps?.onNewSession?.();
+      await wait();
+    });
+
+    const draft = useSessionUIStore.getState().newSessionDraft;
+    expect(draft.open).toBe(true);
+    expect(draft.preserveDirectoryOverride).toBe(true);
+    expect(draft.directoryOverride).toBe('/repo');
+    expect(draftTargetRef.current?.selectedDraftDirectory).toBe('/repo');
   });
 
   test('a registered git directory edits, closes, and opens repo actions without addProject', async () => {

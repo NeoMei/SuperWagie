@@ -506,3 +506,31 @@ export function useDraftTarget(enabled: boolean) {
         refreshDraftTarget,
     };
 }
+
+export function useReconcileDraftTarget(options: {
+    showDraftTargetSelectors: boolean;
+    selectedDraftProject: DraftTargetProject | null | undefined;
+    selectedDraftDirectory: string | null;
+    draftBranchItems: ReadonlyArray<{ value: string; label: string }>;
+}) {
+    const { showDraftTargetSelectors, selectedDraftProject, selectedDraftDirectory, draftBranchItems } = options;
+    const newSessionDraft = useSessionUIStore((s) => s.newSessionDraft);
+    const setNewSessionDraftTarget = useSessionUIStore((s) => s.setNewSessionDraftTarget);
+
+    React.useEffect(() => {
+        if (!showDraftTargetSelectors || !selectedDraftProject || selectedDraftProject.kind === 'chat' || !selectedDraftDirectory) {
+            return;
+        }
+        if (newSessionDraft?.pendingWorktreeRequestId || newSessionDraft?.bootstrapPendingDirectory || newSessionDraft?.preserveDirectoryOverride) {
+            return;
+        }
+        const valid = draftBranchItems.some((option) => option.value === selectedDraftDirectory);
+        if (valid) {
+            return;
+        }
+        setNewSessionDraftTarget({
+            projectId: selectedDraftProject.id,
+            directoryOverride: selectedDraftProject.path,
+        });
+    }, [draftBranchItems, newSessionDraft?.bootstrapPendingDirectory, newSessionDraft?.pendingWorktreeRequestId, newSessionDraft?.preserveDirectoryOverride, selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget, showDraftTargetSelectors]);
+}
