@@ -123,6 +123,14 @@ export const XiashuoAddAgentDialog = () => {
   const [done, setDone] = React.useState<string[] | null>(null);
   const [reloadToken, setReloadToken] = React.useState(0);
   const runEpochRef = React.useRef(0);
+  const wakePollRef = React.useRef<(() => void) | null>(null);
+
+  const abortPolling = React.useCallback(() => {
+    runEpochRef.current += 1;
+    const wake = wakePollRef.current;
+    wakePollRef.current = null;
+    wake?.();
+  }, []);
 
   const resolveErrorText = React.useCallback((fields: ErrorFields): string => {
     switch (fields.code) {
@@ -147,7 +155,7 @@ export const XiashuoAddAgentDialog = () => {
   }, [t]);
 
   React.useEffect(() => {
-    runEpochRef.current += 1;
+    abortPolling();
     if (!open) {
       setBinding(false);
       return;
@@ -187,9 +195,31 @@ export const XiashuoAddAgentDialog = () => {
     });
     return () => {
       cancelled = true;
-      runEpochRef.current += 1;
+      abortPolling();
     };
-  }, [open, reloadToken, t]);
+  }, [abortPolling, open, reloadToken, t]);
+
+  const dismissDialog = (): void => {
+    abortPolling();
+    setBinding(false);
+    closeXiashuoAddAgentDialog();
+  };
+
+  const sleepWithAbort = (ms: number, epoch: number): Promise<boolean> => new Promise((resolve) => {
+    if (runEpochRef.current !== epoch) {
+      resolve(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (wakePollRef.current === abort) wakePollRef.current = null;
+      resolve(runEpochRef.current === epoch);
+    }, ms);
+    const abort = () => {
+      window.clearTimeout(timer);
+      resolve(false);
+    };
+    wakePollRef.current = abort;
+  });
 
   const toggleAgent = (name: string, on: boolean): void => {
     setSelected((prev) => (on ? Array.from(new Set([...prev, name])) : prev.filter((item) => item !== name)));
@@ -231,21 +261,48 @@ export const XiashuoAddAgentDialog = () => {
         setError(resolveErrorText(parsedStart.success ? parsedStart.data : {}));
         return;
       }
-      for (;;) {
-        await new Promise((resolve) => window.setTimeout(resolve, 1500));
-        if (runEpochRef.current !== epoch || !getXiashuoAddAgentDialogSnapshot()) return;
+      const deadline = Date.now() + 90_000;
+      let consecutiveFailures = 0;
+      let settled = false;
+      while (Date.now() < deadline) {
+        const alive = await sleepWithAbort(1500, epoch);
+        if (!alive || runEpochRef.current !== epoch || !getXiashuoAddAgentDialogSnapshot()) return;
         const pollRaw = await requestRawService('GET', '/pair-platforms-state');
         if (runEpochRef.current !== epoch) return;
-        if (!pollRaw.ok) continue;
+        if (!pollRaw.ok) {
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= 3) {
+            setError(resolveErrorText(pollRaw));
+            settled = true;
+            break;
+          }
+          continue;
+        }
         let parsedState: ReturnType<typeof pairPlatformsStateSchema.safeParse>;
         try {
           parsedState = pairPlatformsStateSchema.safeParse(JSON.parse(pollRaw.text));
         } catch {
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= 3) {
+            setError(t('builtins.clawmessenger.pair.errorGeneric'));
+            settled = true;
+            break;
+          }
           continue;
         }
-        if (!parsedState.success) continue;
+        if (!parsedState.success) {
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= 3) {
+            setError(t('builtins.clawmessenger.pair.errorGeneric'));
+            settled = true;
+            break;
+          }
+          continue;
+        }
+        consecutiveFailures = 0;
         if (parsedState.data.phase) setPhase(parsedState.data.phase);
         if (parsedState.data.running === true) continue;
+        settled = true;
         const result = parsedState.data.result;
         if (result?.ok === true) {
           const bound = (result.data?.bound ?? [])
@@ -264,6 +321,9 @@ export const XiashuoAddAgentDialog = () => {
           setError(resolveErrorText({ code: result?.code, detail: result?.detail?.detailText, message: result?.message }));
         }
         break;
+      }
+      if (!settled && runEpochRef.current === epoch) {
+        setError(t('builtins.clawmessenger.pair.errorGeneric'));
       }
     } catch (err) {
       if (runEpochRef.current === epoch) {
@@ -289,7 +349,7 @@ export const XiashuoAddAgentDialog = () => {
     <Dialog
       open={open}
       onOpenChange={(nextOpen: boolean) => {
-        if (!nextOpen && !busy) closeXiashuoAddAgentDialog();
+        if (!nextOpen) dismissDialog();
       }}
     >
       <DialogContent>
@@ -366,12 +426,12 @@ export const XiashuoAddAgentDialog = () => {
         )}
         <DialogFooter>
           {done ? (
-            <Button variant="default" onClick={closeXiashuoAddAgentDialog}>
+            <Button variant="default" onClick={dismissDialog}>
               {t('builtins.clawmessenger.pair.finish')}
             </Button>
           ) : (
             <>
-              <Button variant="ghost" disabled={busy} onClick={closeXiashuoAddAgentDialog}>
+              <Button variant="ghost" onClick={dismissDialog}>
                 {t('builtins.clawmessenger.pair.cancel')}
               </Button>
               {conflicts.length > 0 ? (
