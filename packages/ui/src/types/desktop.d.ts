@@ -31,6 +31,7 @@ declare global {
     isDevToolsOpened(): boolean;
     executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
     capturePage(): Promise<{ toDataURL(): string }>;
+    clearStorageData(options: { storages?: string[] }): Promise<void>;
   }
 
   namespace JSX {

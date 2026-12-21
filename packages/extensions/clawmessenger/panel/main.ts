@@ -48,7 +48,7 @@ const ZH = {
   toastOpened: '已启动并打开虾说面板',
   toastFailed: '打开失败，请在系统浏览器中访问',
   toastStartFailed: '守护进程启动失败，请查看日志',
-  toastUpdateOk: '升级完成，请重新启动',
+  toastUpdateOk: '升级完成',
   toastUpdateFailed: '升级失败，请查看日志',
   toastCheckFailed: '版本检查失败，请稍后重试',
 } as const;
@@ -90,7 +90,7 @@ const EN = {
   toastOpened: 'Started and opened the workspace',
   toastFailed: 'Failed to open; visit the URL in your browser',
   toastStartFailed: 'Could not start the daemon; check the log',
-  toastUpdateOk: 'Update finished; press Start to continue',
+  toastUpdateOk: 'Update finished',
   toastUpdateFailed: 'Update failed; check the log',
   toastCheckFailed: 'Version check failed; try again later',
 } as const;
@@ -191,6 +191,8 @@ let installing = false;
 let installProgress: InstallProgress | null = null;
 let installDetail = '';
 let updatePollTimer = 0;
+let checkPromise: Promise<void> | null = null;
+let updatePromise: Promise<boolean> | null = null;
 
 // --- layout ---------------------------------------------------------------
 // The host panel frame already carries the title, logo and subtitle; the panel
@@ -227,6 +229,22 @@ const startAndOpen = async (): Promise<void> => {
   launching = true;
   render();
   try {
+    // Rule: the CLI must be the latest release before it is launched. If the
+    // check has not completed yet, wait for it; if an update is available (or
+    // already running), finish updating first and only then start the daemon.
+    if (!status) await refresh();
+    const cli = asRow(asRow(status?.cli ?? null).agentsbb ?? null);
+    if (cli.installed === true) {
+      if (checkPromise) await checkPromise;
+      else if (!update) await checkUpdate();
+      // A failed check leaves the version unknown: treat it as a failed gate
+      // instead of launching an unverified CLI.
+      if (update?.error) throw new Error('cli version check failed');
+      if (update?.available === true || updating) {
+        const updated = await doUpdate();
+        if (!updated) throw new Error('cli update failed');
+      }
+    }
     const bridge = asRow(status?.bridge ?? null);
     if (asText(bridge.state) !== 'running') {
       try {
@@ -248,64 +266,84 @@ const startAndOpen = async (): Promise<void> => {
   }
 };
 
-const checkUpdate = async (force = false): Promise<void> => {
-  if (checking) return;
+const checkUpdate = (force = false): Promise<void> => {
+  if (checkPromise) return checkPromise;
   checking = true;
   render();
-  try {
-    // An explicit check must bypass the service's 30-minute cache; the
-    // automatic one on panel load keeps using it.
-    const raw = await host.serviceRequest({ method: 'GET', path: force ? '/update-check?force=1' : '/update-check' });
-    update = normalizeUpdate(parse(raw.body));
-    if (update.error) void host.toast({ kind: 'error', message: t('toastCheckFailed') }).catch(() => {});
-  } catch {
-    update = { available: false, current: null, latest: null, detail: '', checkedAt: null, error: 'check-failed' };
-  } finally {
-    checking = false;
-    render();
-  }
+  checkPromise = (async () => {
+    try {
+      // An explicit check must bypass the service's 30-minute cache; the
+      // automatic one on panel load keeps using it.
+      const raw = await host.serviceRequest({ method: 'GET', path: force ? '/update-check?force=1' : '/update-check' });
+      update = normalizeUpdate(parse(raw.body));
+      if (update.error) void host.toast({ kind: 'error', message: t('toastCheckFailed') }).catch(() => {});
+    } catch {
+      update = { available: false, current: null, latest: null, detail: '', checkedAt: null, error: 'check-failed' };
+    } finally {
+      checking = false;
+      checkPromise = null;
+      render();
+    }
+  })();
+  return checkPromise;
 };
 
-const pollUpdate = async (): Promise<void> => {
-  try {
-    const raw = await host.serviceRequest({ method: 'GET', path: '/update-status' });
-    const job = asRow(parse(raw.body));
-    if (job.running === true) {
-      updatePollTimer = window.setTimeout(() => void pollUpdate(), 2000);
-      return;
-    }
-    // Terminal state: a successful run clears the cached version check.
-    updating = false;
-    if (job.ok === true) {
-      update = null;
-      void host.toast({ kind: 'success', message: t('toastUpdateOk') }).catch(() => {});
-    } else {
-      void host.toast({ kind: 'error', message: t('toastUpdateFailed') }).catch(() => {});
-    }
-    render();
-    await refresh();
-  } catch {
-    // Transient proxy error: keep polling until the service answers.
-    updatePollTimer = window.setTimeout(() => void pollUpdate(), 2000);
-  }
-};
-
-const doUpdate = async (): Promise<void> => {
-  if (updating) return;
+/**
+ * Run `agentsbb update` in the background and resolve with whether the CLI is
+ * now up to date. The host kills a service request after 20s while an upgrade
+ * can take minutes, so the job is started first and /update-status polled.
+ */
+const doUpdate = (): Promise<boolean> => {
+  if (updatePromise) return updatePromise;
   updating = true;
   render();
-  try {
-    const raw = await host.serviceRequest({ method: 'POST', path: '/update' });
-    const result = asRow(parse(raw.body));
-    if (result.ok === false) throw new Error('update failed');
-    // Upgrade runs in the background on the service side; poll for completion
-    // instead of holding one request open past the host's 20s deadline.
-    updatePollTimer = window.setTimeout(() => void pollUpdate(), 1500);
-  } catch {
-    updating = false;
-    void host.toast({ kind: 'error', message: t('toastUpdateFailed') }).catch(() => {});
-    render();
-  }
+  updatePromise = (async () => {
+    try {
+      const raw = await host.serviceRequest({ method: 'POST', path: '/update' });
+      const result = asRow(parse(raw.body));
+      if (result.ok === false) throw new Error('update failed');
+      // Upgrade runs in the background on the service side; poll for completion
+      // instead of holding one request open past the host's 20s deadline.
+      return await new Promise<boolean>((resolve) => {
+        const poll = async (): Promise<void> => {
+          try {
+            const stateRaw = await host.serviceRequest({ method: 'GET', path: '/update-status' });
+            const job = asRow(parse(stateRaw.body));
+            if (job.running === true) {
+              updatePollTimer = window.setTimeout(() => void poll(), 2000);
+              return;
+            }
+            const ok = job.ok === true;
+            updating = false;
+            if (ok) {
+              update = null;
+              void host.toast({ kind: 'success', message: t('toastUpdateOk') }).catch(() => {});
+            } else {
+              void host.toast({ kind: 'error', message: t('toastUpdateFailed') }).catch(() => {});
+            }
+            render();
+            await refresh();
+            if (ok) void checkUpdate(true);
+            resolve(ok);
+          } catch {
+            // Transient proxy error: keep polling until the service answers.
+            updatePollTimer = window.setTimeout(() => void poll(), 2000);
+          }
+        };
+        updatePollTimer = window.setTimeout(() => void poll(), 1500);
+      });
+    } catch {
+      updating = false;
+      void host.toast({ kind: 'error', message: t('toastUpdateFailed') }).catch(() => {});
+      render();
+      return false;
+    } finally {
+      updating = false;
+      updatePromise = null;
+      render();
+    }
+  })();
+  return updatePromise;
 };
 
 const openLogs = (): void => {
@@ -410,7 +448,7 @@ const render = (): void => {
   if (versionBits.length > 0) facts.append(el('span', needsUpdate ? 'facts warn' : 'facts', versionBits.join(' · ')));
   if (installed) {
     const action = el('button', `link${needsUpdate ? ' warn' : ''}`,
-      checking ? t('checking') : needsUpdate ? t('update', { version: update?.latest ?? '' }) : t('check'));
+      updating ? t('updating') : checking ? t('checking') : needsUpdate ? t('update', { version: update?.latest ?? '' }) : t('check'));
     action.disabled = checking || updating || launching;
     action.addEventListener('click', () => void (needsUpdate ? doUpdate() : checkUpdate(true)));
     facts.append(action);
@@ -468,15 +506,15 @@ const render = (): void => {
         note.append(link);
       }
     }
-  } else if (needsUpdate) {
-    note.classList.add('warn');
-    note.textContent = t('outdatedHint');
-  } else if (!running && !updating) {
-    note.classList.add('warn');
-    note.textContent = t('stoppedHint');
   } else if (updating) {
     note.classList.add('hint');
     note.textContent = t('updating');
+  } else if (needsUpdate) {
+    note.classList.add('warn');
+    note.textContent = t('outdatedHint');
+  } else if (!running) {
+    note.classList.add('warn');
+    note.textContent = t('stoppedHint');
   } else {
     note.style.display = 'none';
   }
@@ -490,21 +528,24 @@ const schedule = (): void => {
 };
 
 const refresh = async (): Promise<void> => {
-  if (inflight) return;
-  inflight = true;
-  try {
-    const raw = await host.serviceRequest({ method: 'GET', path: '/status' });
-    if (raw.status >= 400) throw new Error(`HTTP ${raw.status}`);
-    status = asRow(parse(raw.body));
-    offline = false;
-  } catch {
-    offline = true;
-    status = null;
-  } finally {
-    inflight = false;
-    render();
-    schedule();
-  }
+  // Awaitable: Start's update gate must observe the freshest status, including
+  // a request already in flight from a visibility retry.
+  const run = async (): Promise<void> => {
+    try {
+      const raw = await host.serviceRequest({ method: 'GET', path: '/status' });
+      if (raw.status >= 400) throw new Error(`HTTP ${raw.status}`);
+      status = asRow(parse(raw.body));
+      offline = false;
+    } catch {
+      offline = true;
+      status = null;
+    } finally {
+      inflight = false;
+      render();
+      schedule();
+    }
+  };
+  await run();
 };
 
 const onVisibilityChange = (): void => {
@@ -531,6 +572,12 @@ host.onReady((context: HostReadyContext) => {
 
 void refresh().then(() => {
   // Auto-check once per panel load; the service caches the answer for 30 min.
+  // When a newer CLI exists, update it immediately so the app never launches
+  // an outdated CLI.
   const cli = asRow(asRow(status?.cli ?? null).agentsbb ?? null);
-  if (cli.installed === true) void checkUpdate();
+  if (cli.installed === true) {
+    void checkUpdate().then(() => {
+      if (update?.available === true) void doUpdate();
+    });
+  }
 });

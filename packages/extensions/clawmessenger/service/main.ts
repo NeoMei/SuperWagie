@@ -369,7 +369,13 @@ const readAppSecret = async (): Promise<string> => {
 // short-lived HMAC assertion that the 虾说 server verifies. This stays within
 // the guest service — no host core / asar modification, and no app-secret.
 // The shared secret lives in ~/.agentsbb/assert-secret (or env), never bundled.
-const OC_SETTINGS = path.join(HOME, '.config', 'openchamber', 'settings.json');
+// The host may relocate the data root (OPENCHAMBER_DATA_DIR); the service
+// inherits that env so the settings file and the virtual-agent markers stay
+// authoritative for the running instance (see guest service env whitelist).
+const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
+  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
+  : path.join(HOME, '.config', 'openchamber');
+const OC_SETTINGS = path.join(OPENCHAMBER_DATA_DIR, 'settings.json');
 const DEFAULT_DESKTOP_PORT = 57123;
 const ASSERT_SECRET_FILE = path.join(HOME, '.agentsbb', 'assert-secret');
 const ASSERT_WEB_BASE = process.env.AGENTSBB_WEB_BASE_URL || 'https://agentsbb.quukk.com';
@@ -425,7 +431,7 @@ const signAssertion = (secret: string, user: PlatformUser): string => {
     email: user.email,
     name: user.name,
     iat: now,
-    exp: now + 30,
+    exp: now + 120,
     nonce: crypto.randomBytes(16).toString('base64url'),
   };
   const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
@@ -485,6 +491,335 @@ const loginUrl = async (): Promise<Json> => {
   }
 };
 
+// --- 犇马面板内配对授权 ----------------------------------------------------
+// `agentsbb pair` prints https://agentsbb.quukk.com/pair?code=XXXXXXXX and the
+// web verify page binds to whichever account its browser session holds, which
+// can differ from the account signed in to 犇马. The panel instead authorizes
+// in place: its local service signs a benma assertion for the current platform
+// (unihub) user and calls the pairing APIs with X-Benma-Assertion, so the
+// device always binds to 犇马's account without any browser round-trip.
+const PAIR_CODE_PATTERN = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/;
+
+const pairAssertion = async (): Promise<{ assertion: string } | { error: Json }> => {
+  const secret = await readAssertSecret();
+  if (!secret) return { error: { ok: false, code: 'no-assert-secret' } };
+  const user = await readPlatformUser();
+  if (!user) return { error: { ok: false, code: 'no-platform-user' } };
+  return { assertion: signAssertion(secret, user) };
+};
+
+/** Resolve the agentsbb API base: an https origin from the pairing link wins (self-hosted support). */
+const pairApiBase = (rawOrigin: string): string | null => {
+  try {
+    const url = new URL(rawOrigin);
+    return url.protocol === 'https:' ? url.origin : null;
+  } catch {
+    return null;
+  }
+};
+
+const pairInfo = async (rawCode: string, rawOrigin: string): Promise<Json> => {
+  const code = rawCode.trim().toUpperCase();
+  if (!PAIR_CODE_PATTERN.test(code)) return { ok: false, code: 'bad-code' };
+  const base = pairApiBase(rawOrigin) ?? ASSERT_WEB_BASE;
+  const signed = await pairAssertion();
+  if ('error' in signed) return signed.error;
+  try {
+    const res = await fetch(`${base}/api/claw/pairing/code/${code}`, {
+      headers: { Accept: 'application/json', 'X-Benma-Assertion': signed.assertion },
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = row(await res.json().catch(() => ({})));
+    if (!res.ok || Number(body.code) !== 200) {
+      return {
+        ok: false,
+        code: 'pair-info-failed',
+        status: res.status,
+        message: str(body.message),
+        detail: body.data ?? null,
+      };
+    }
+    return { ok: true, data: body.data ?? null };
+  } catch (error) {
+    return { ok: false, code: 'pair-info-failed', detail: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+const pairBind = async (payload: Row): Promise<Json> => {
+  const code = str(payload.code).trim().toUpperCase();
+  if (!PAIR_CODE_PATTERN.test(code)) return { ok: false, code: 'bad-code' };
+  const base = pairApiBase(str(payload.origin)) ?? ASSERT_WEB_BASE;
+  const agents = Array.isArray(payload.agents) ? payload.agents.map((value) => str(value)).filter(Boolean) : [];
+  if (agents.length === 0) return { ok: false, code: 'no-agents' };
+  const force = payload.force === true;
+  const signed = await pairAssertion();
+  if ('error' in signed) return signed.error;
+  try {
+    const res = await fetch(`${base}/api/claw/pairing/code/${code}/bind`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'X-Benma-Assertion': signed.assertion,
+      },
+      body: JSON.stringify({ agents, force }),
+      // Keep headroom under the guest proxy's 20s deadline: the settings read
+      // inside pairAssertion may already have used up to 5s.
+      signal: AbortSignal.timeout(10000),
+    });
+    const body = row(await res.json().catch(() => ({})));
+    if (res.ok && Number(body.code) === 200) return { ok: true, data: body.data ?? null };
+    const data = row(body.data);
+    // A 409 means either an owner conflict (data.conflicts present) or the
+    // pairing session was still pending; only the former is a rebind prompt.
+    const isConflict = res.status === 409 && Array.isArray(data.conflicts);
+    return {
+      ok: false,
+      code: isConflict ? 'conflict' : 'pair-bind-failed',
+      status: res.status,
+      message: str(body.message),
+      detail: body.data ?? null,
+    };
+  } catch (error) {
+    return { ok: false, code: 'pair-bind-failed', detail: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+// --- 犇马 host: local platform detection + direct bind -----------------------
+// 「添加智能体」 in the 犇马 webview skips the pairing-code page: the host detects
+// the agent CLIs installed on this machine and binds the platforms the user
+// selects to the current 犇马 (unihub) account via a benma assertion.
+type LocalAgent = { name: string; path: string };
+
+const listLocalAgents = async (): Promise<Json> => {
+  const result = await runCli(['agents'], 10000);
+  const agents: Json[] = [];
+  if (result.ok) {
+    for (const line of result.stdout.split(/\r?\n/)) {
+      const idx = line.indexOf('\t');
+      const name = (idx >= 0 ? line.slice(0, idx) : line).trim();
+      const bin = (idx >= 0 ? line.slice(idx + 1) : '').trim();
+      if (name) agents.push({ name, path: bin } satisfies LocalAgent);
+    }
+  }
+  // 犇马 itself is a "virtual" agent: the desktop app exposes an HTTP turn
+  // endpoint (localhost:60502) instead of a spawnable CLI, so `agentsbb agents`
+  // (a PATH scan over KNOWN_AGENT_CLIS) can never list it. Detect this host by
+  // the managed OpenCode runtime that the desktop app installs, and surface it
+  // at the top of the picker so users can bind 犇马 from the same dialog.
+  const candidates = [
+    path.join(OPENCHAMBER_DATA_DIR, 'opencode-runtime'),
+    path.join(HOME, '.config', 'openchamber', 'opencode-runtime'),
+    path.join(HOME, '.config', 'openchamber', 'managed-opencode'),
+  ];
+  for (const dir of candidates) {
+    try {
+      if ((await fs.stat(dir)).isDirectory()) {
+        agents.unshift({ name: 'superwagie', path: '犇马（本机应用）' } satisfies LocalAgent);
+        break;
+      }
+    } catch {
+      // Directory absent: this machine does not run the 犇马 desktop app.
+    }
+  }
+  if (!result.ok && agents.length === 0) {
+    return { ok: false, code: 'agents-list-failed', detail: result.stderr || result.stdout || 'agentsbb agents failed' };
+  }
+  return { ok: true, agents };
+};
+
+type PairPlatformsPhase = 'starting' | 'binding' | 'restarting' | 'done' | 'failed';
+type PairPlatformsJob = { running: boolean; phase: PairPlatformsPhase; result: Json | null };
+let pairPlatformsJob: PairPlatformsJob = { running: false, phase: 'starting', result: null };
+
+const pairPlatformsStatus = (): Json => ({
+  running: pairPlatformsJob.running,
+  phase: pairPlatformsJob.phase,
+  result: pairPlatformsJob.result,
+});
+
+const CLI_PAIR_CODE_RE = /pair\?code=([A-Z2-9]{8})/;
+const CLI_PAIR_CODE_CN_RE = /配对码[^\nA-Z0-9]*([A-Z2-9]{8})/;
+
+const resolveCliExecutable = async (): Promise<string> => {
+  try {
+    await fs.access(AGENTSBB_EXE_PATH);
+    return AGENTSBB_EXE_PATH;
+  } catch {
+    return 'agentsbb';
+  }
+};
+
+/** Spawn `agentsbb pair --no-start` and resolve with the pairing code it prints. */
+const spawnPairCommand = async (agents: string[]): Promise<
+  | { ok: true; code: string; exited: Promise<void>; kill: () => void }
+  | { ok: false; detail: string }
+> => {
+  const exe = await resolveCliExecutable();
+  let child: ReturnType<typeof spawn>;
+  try {
+    // --agents 报告设备真实可用的 agent 清单：绑定接口只接受这份清单里的
+    // 平台，superwagie（虚拟 agent，无 CLI）必须由设备自己上报才能绑定。
+    child = spawn(exe, ['pair', '--no-start', '--agents', ...agents], {
+      cwd: os.tmpdir(),
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
+  let output = '';
+  let errors = '';
+  const exited = new Promise<void>((resolve) => {
+    child.once('exit', () => resolve());
+    child.once('error', () => resolve());
+  });
+  const kill = (): void => {
+    try {
+      child.kill();
+    } catch {
+      // Already gone.
+    }
+  };
+  const code = await new Promise<string | null>((resolve) => {
+    const timer = setTimeout(() => resolve(null), 60000);
+    const check = (): void => {
+      const match = output.match(CLI_PAIR_CODE_RE) ?? output.match(CLI_PAIR_CODE_CN_RE);
+      if (match) {
+        clearTimeout(timer);
+        resolve(match[1]);
+      }
+    };
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      output += String(chunk);
+      check();
+    });
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      errors += String(chunk);
+    });
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.once('error', () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+  });
+  if (!code) {
+    kill();
+    return { ok: false, detail: (errors || output).trim().slice(0, 400) || 'pairing session did not start' };
+  }
+  return { ok: true, code, exited, kill };
+};
+
+const CREDENTIALS_FILE = path.join(HOME, '.agentsbb', 'credentials.json');
+
+const readCredentialsSnapshot = async (): Promise<string | null> => {
+  try {
+    return await fs.readFile(CREDENTIALS_FILE, 'utf8');
+  } catch {
+    return null;
+  }
+};
+
+const restoreCredentialsSnapshot = async (snapshot: string | null): Promise<void> => {
+  try {
+    if (snapshot === null) await fs.rm(CREDENTIALS_FILE, { force: true });
+    else await fs.writeFile(CREDENTIALS_FILE, snapshot, 'utf8');
+  } catch {
+    // Best effort: never let rollback mask the original failure.
+  }
+};
+
+// The CLI prints the pairing code BEFORE it registers and claims the device
+// session, and the bind endpoint rejects a session that is still pending. Wait
+// until the server reports the session as claimed before calling bind.
+const waitForPairClaimed = async (code: string, timeoutMs = 20000): Promise<{ claimed: boolean; error?: Json }> => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const info = row(await pairInfo(code));
+    if (info.ok === true) {
+      const status = str(row(info.data).status);
+      if (status === 'claimed') return { claimed: true };
+      if (status === 'expired' || status === 'cancelled') return { claimed: false };
+    } else {
+      const codeName = str(info.code);
+      if (codeName === 'no-assert-secret' || codeName === 'no-platform-user') {
+        return { claimed: false, error: info };
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  return { claimed: false };
+};
+
+const runPairPlatforms = async (agents: string[], force: boolean): Promise<Json> => {
+  const probe = await probeInstalledCli();
+  if (!probe.installed) return { ok: false, code: 'cli-not-installed' };
+  const previousCredentials = await readCredentialsSnapshot();
+  pairPlatformsJob.phase = 'starting';
+  const pair = await spawnPairCommand(agents);
+  if (!pair.ok) {
+    await restoreCredentialsSnapshot(previousCredentials);
+    return { ok: false, code: 'pair-start-failed', detail: pair.detail };
+  }
+  const claimed = await waitForPairClaimed(pair.code);
+  if (!claimed.claimed) {
+    pair.kill();
+    await restoreCredentialsSnapshot(previousCredentials);
+    return claimed.error ?? { ok: false, code: 'pair-not-claimed', detail: '设备尚未完成注册，请稍后重试' };
+  }
+  pairPlatformsJob.phase = 'binding';
+  const bound = await pairBind({ code: pair.code, agents, force });
+  if (row(bound).ok !== true) {
+    pair.kill();
+    await restoreCredentialsSnapshot(previousCredentials);
+    return bound;
+  }
+  // Let the CLI observe the binding and exit (its device poll runs every ~2s).
+  await Promise.race([
+    pair.exited,
+    new Promise<void>((resolve) => setTimeout(resolve, 10000)),
+  ]);
+  pair.kill();
+  // Restart the supervisor so the newly bound platforms come online.
+  pairPlatformsJob.phase = 'restarting';
+  const restarted = await runCli(['daemon', 'restart'], 30000);
+  if (!restarted.ok) {
+    return {
+      ok: true,
+      data: row(bound).data ?? null,
+      warning: restarted.stderr || restarted.stdout || 'supervisor restart failed',
+    };
+  }
+  return bound;
+};
+
+const startPairPlatforms = (payload: Row): Json => {
+  if (pairPlatformsJob.running) return { ok: true, code: 'already-running' };
+  const agents = Array.isArray(payload.agents)
+    ? payload.agents.map((value) => str(value).trim()).filter(Boolean)
+    : [];
+  if (agents.length === 0) return { ok: false, code: 'no-agents' };
+  const force = payload.force === true;
+  pairPlatformsJob = { running: true, phase: 'starting', result: null };
+  void runPairPlatforms(agents, force).then((result) => {
+    pairPlatformsJob = {
+      running: false,
+      phase: row(result).ok === true ? 'done' : 'failed',
+      result,
+    };
+  }).catch((error: unknown) => {
+    pairPlatformsJob = {
+      running: false,
+      phase: 'failed',
+      result: { ok: false, code: 'pair-platforms-failed', detail: error instanceof Error ? error.message : String(error) },
+    };
+  });
+  return { ok: true, code: 'started' };
+};
+
 // Open a URL in the system browser instead of the host's chat-side browser
 // panel. `host.openUrl` follows the user's "open links in browser panel"
 // setting, which squeezes the full workspace into a narrow side panel; the
@@ -515,6 +850,18 @@ const openInBrowser = async (rawUrl: string): Promise<Json> => {
   return spawned
     ? { ok: true, url: target }
     : { ok: false, code: 'open-failed' };
+};
+
+const readJsonBody = async (req: http.IncomingMessage): Promise<Row> => {
+  try {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const text = Buffer.concat(chunks).toString('utf8');
+    if (text) return row(JSON.parse(text) as Json);
+  } catch {
+    // Invalid JSON: treat as an empty body.
+  }
+  return {};
 };
 
 const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
@@ -565,6 +912,26 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (route === 'GET /login-url') {
     send(res, 200, await loginUrl());
+    return;
+  }
+  if (route === 'GET /pair-info') {
+    send(res, 200, await pairInfo(url.searchParams.get('code') ?? '', url.searchParams.get('origin') ?? ''));
+    return;
+  }
+  if (route === 'POST /pair-bind') {
+    send(res, 200, await pairBind(await readJsonBody(req)));
+    return;
+  }
+  if (route === 'GET /local-agents') {
+    send(res, 200, await listLocalAgents());
+    return;
+  }
+  if (route === 'GET /pair-platforms-state') {
+    send(res, 200, pairPlatformsStatus());
+    return;
+  }
+  if (route === 'POST /pair-platforms') {
+    send(res, 200, startPairPlatforms(await readJsonBody(req)));
     return;
   }
   if (route === 'POST /open') {

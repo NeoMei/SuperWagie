@@ -1,5 +1,6 @@
 import { isDesktopShell } from '@/lib/desktop';
 import { isLoopbackHttpUrl, openExternalUrl } from '@/lib/url';
+import { parseXiashuoPairUrl } from '@/lib/xiashuoPair';
 import { useUIStore } from '@/stores/useUIStore';
 
 type GuestUrlTarget = 'browser-panel' | 'system';
@@ -19,7 +20,7 @@ type GuestUrlContext = {
  * preview does; any other link follows the same setting as links in chat.
  */
 export const guestUrlTarget = (url: string, { panelAvailable, directory, linksInPanel }: GuestUrlContext): GuestUrlTarget => (
-  panelAvailable && directory && (linksInPanel || isLoopbackHttpUrl(url)) ? 'browser-panel' : 'system'
+  panelAvailable && directory && (linksInPanel || isLoopbackHttpUrl(url) || parseXiashuoPairUrl(url) !== null) ? 'browser-panel' : 'system'
 );
 
 export const openGuestUrl = async (url: string, directory: string | null, supported: boolean): Promise<boolean> => {
