@@ -192,7 +192,12 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
-          KEYCHAIN_PATH=$RUNNER_TEMP/electron-signing.keychain-db
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            echo "Error: APPLE_CERTIFICATE secret is required for signed & notarized macOS releases."
+            exit 1
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/electron-signing.keychain-db"
           KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
 
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
@@ -205,9 +210,10 @@ jobs:
             -A -t cert -f pkcs12 \
             -k "$KEYCHAIN_PATH"
 
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          rm -f "$RUNNER_TEMP/certificate.p12"
 
       - name: Prepare native Hy resources
         working-directory: packages/electron
@@ -221,14 +227,28 @@ jobs:
       - name: Build Electron app
         working-directory: packages/electron
         env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY_BASE64 }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SUPERWAGIE_REQUIRE_NOTARIZE: '1'
+          OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
           # rebuild-native.mjs reads this to target the right arch when
           # preparing the native component dependencies for this matrix target.
           ELECTRON_BUILDER_ARCH: ${{ matrix.arch }}
+          OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL: ${{ vars.OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL }}
         run: |
+          set -euo pipefail
+          bun run prepare:presentation
+          bun run prepare:superweb
           bun run build:web-assets
+          bun run prepare:opencode-server
+          bun run verify:opencode-server
           bun run prepare:opencode-cli
           bun run verify:opencode-cli
           bun run prepare:ripgrep
@@ -240,9 +260,9 @@ jobs:
           # target Electron ABI before packaging, otherwise node-pty/bun-pty
           # crash on require inside the packaged app.
           bun run rebuild:native
-          bun run prepare:presentation
+          bun run prepare:macos-speech
           bun run prepare:computer-use -- --target=darwin-${{ matrix.arch }}
-          bunx electron-builder --mac --${{ matrix.arch }} --publish=never
+          node ./scripts/package.mjs --mac --${{ matrix.arch }} --publish=never
           bun run verify:opencode-cli:packaged
 
       - name: Verify signature + entitlements + notarization
@@ -270,18 +290,22 @@ jobs:
             exit 1
           fi
 
-          # Require notary ticket stapled
+          # Require notary ticket stapled + Gatekeeper approval
           xcrun stapler validate "$APP_PATH"
+          spctl -a -vvv -t exec "$APP_PATH"
 
-          ENTITLEMENTS=$(codesign -d --entitlements :- "$APP_PATH" 2>&1 || true)
-          if echo "$ENTITLEMENTS" | grep -q "com.apple.security.app-sandbox"; then
+          ENTITLEMENTS=$(codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null || codesign -d --entitlements :- "$APP_PATH" 2>&1 || true)
+          if echo "$ENTITLEMENTS" | grep -q "<key>com.apple.security.app-sandbox</key>"; then
             echo "Error: app sandbox entitlement is present"
             exit 1
           fi
           for key in \
             com.apple.security.cs.allow-jit \
             com.apple.security.cs.allow-unsigned-executable-memory \
-            com.apple.security.cs.disable-library-validation
+            com.apple.security.cs.disable-library-validation \
+            com.apple.security.device.audio-input \
+            com.apple.security.device.camera \
+            com.apple.security.automation.apple-events
           do
             if ! echo "$ENTITLEMENTS" | grep -q "<key>$key</key>"; then
               echo "Error: required entitlement missing: $key"

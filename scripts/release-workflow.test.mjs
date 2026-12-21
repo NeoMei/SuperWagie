@@ -165,8 +165,9 @@ test('desktop release and smoke jobs prepare the knowledge worker before packagi
     for (const name of [macJob, linuxJob]) {
       const steps = config.jobs[name].steps;
       const script = steps.map((step) => step.run || '').join('\n');
+      const packageIndex = Math.max(script.indexOf('node ./scripts/package.mjs'), script.indexOf('electron-builder --mac'));
       assert.ok(script.includes('bun run prepare:embedded-knowledge'), `${file} ${name} does not prepare the knowledge worker`);
-      assert.ok(script.indexOf('bun run prepare:embedded-knowledge') < script.indexOf('electron-builder --mac') || name === linuxJob);
+      assert.ok(packageIndex > script.indexOf('bun run prepare:embedded-knowledge'), `${file} ${name} must prepare the knowledge worker before packaging`);
       assert.ok(steps.some((step) => String(step.uses || '').startsWith('actions/setup-go@')));
       assert.ok(steps.some((step) => String(step.uses || '').startsWith('dtolnay/rust-toolchain@')));
     }
@@ -457,5 +458,51 @@ test('Windows release and build workflows wire SSL.com eSigner before update fee
     );
     assert.equal(steps[verifyIndex].if, "steps.windows_signing.outputs.enabled == 'true'", file);
     assert.match(steps[verifyIndex].run, /verify-windows-signature\.ps1/, file);
+  }
+});
+
+test('macOS release, smoke and DMG workflows wire Developer ID signing, Apple notarization secrets and Gatekeeper checks', () => {
+  for (const [file, job, buildStepName] of [
+    ['release.yml', 'build-desktop-electron-macos', 'Build Electron app'],
+    ['release-desktop-smoke.yml', 'build-macos-electron', 'Build Electron app'],
+    ['build-macos-arm64-dmg.yml', 'build-macos-dmg-arm64-electron', 'Build Electron app (arm64)'],
+  ]) {
+    const config = yaml.parse(fs.readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8'));
+    const steps = config.jobs[job].steps;
+    const certIndex = steps.findIndex((step) => step.name === 'Install Apple Certificate');
+    const buildIndex = steps.findIndex((step) => step.name === buildStepName);
+    const verifyIndex = steps.findIndex((step) => step.name === 'Verify signature + entitlements + notarization');
+
+    assert.ok(certIndex > 0 && buildIndex > certIndex && verifyIndex > buildIndex, file);
+    assert.match(steps[certIndex].run, /security list-keychain -d user -s "\$KEYCHAIN_PATH" login\.keychain-db/, file);
+
+    for (const secretName of [
+      'APPLE_API_KEY_ID',
+      'APPLE_API_ISSUER',
+      'APPLE_API_KEY_BASE64',
+      'APP_STORE_CONNECT_KEY_ID',
+      'APP_STORE_CONNECT_ISSUER_ID',
+      'APP_STORE_CONNECT_PRIVATE_KEY_BASE64',
+      'APPLE_ID',
+      'APPLE_TEAM_ID',
+    ]) {
+      assert.equal(steps[buildIndex].env[secretName], `\${{ secrets.${secretName} }}`, `${file} missing ${secretName}`);
+    }
+    assert.equal(steps[buildIndex].env.APPLE_APP_SPECIFIC_PASSWORD, '${{ secrets.APPLE_PASSWORD }}', file);
+
+    for (const requiredCommand of [
+      'bun run prepare:presentation',
+      'bun run prepare:superweb',
+      'bun run prepare:opencode-server',
+      'bun run prepare:opencode-cli',
+      'bun run prepare:ripgrep',
+      'bun run prepare:embedded-knowledge',
+      'bun run prepare:macos-speech',
+      'node ./scripts/package.mjs --mac',
+    ]) {
+      assert.ok(steps[buildIndex].run.includes(requiredCommand), `${file} missing "${requiredCommand}"`);
+    }
+    assert.match(steps[verifyIndex].run, /xcrun stapler validate "\$APP_PATH"/, file);
+    assert.match(steps[verifyIndex].run, /spctl -a -vvv -t exec "\$APP_PATH"/, file);
   }
 });

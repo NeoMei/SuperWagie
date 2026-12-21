@@ -1,7 +1,7 @@
 ---
 mode: primary
 hidden: true
-model: opencode-go/mimo-v2.5
+model: superwagie/glm-5.3-flash
 color: "#c4920a"
 permissions:
   - { action: "*", resource: "*", effect: deny }

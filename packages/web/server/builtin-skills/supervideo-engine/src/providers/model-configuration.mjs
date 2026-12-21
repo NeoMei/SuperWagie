@@ -33,7 +33,10 @@ export async function resolveSpeechBinding() {
 export async function configuredDefaultVoice({ resolveBinding = resolveSpeechBinding } = {}) {
   const binding = await resolveBinding();
   if (!binding) return null;
-  const defaultVoice = binding.protocol === 'managed-media' || binding.parameters.speechOperation === 'bailian.audio.speech.create' ? 'Cherry' : 'alloy';
+  const isBailianSpeech = binding.protocol === 'managed-media'
+    || binding.parameters.speechOperation === 'bailian.audio.speech.create'
+    || /^qwen\d*-tts/i.test(binding.model);
+  const defaultVoice = isBailianSpeech ? 'Cherry' : 'alloy';
   return { provider: binding.protocol, model: binding.model, voice: binding.parameters.voice || (binding.protocol === 'minimax' ? 'male-qn-qingse' : defaultVoice) };
 }
 

@@ -351,7 +351,7 @@ describe('a Steps block', () => {
   });
 });
 
-test('pressing an image choice in a reply sends its label as the decision', async () => {
+test('selecting image choices allows switching styles freely before confirming', async () => {
   const answers: { answer: ReplyAnswer; text: string }[] = [];
   const source = 'root = Stack([styles])\n'
     + 'styles = ImageChoice("style", ['
@@ -360,16 +360,43 @@ test('pressing an image choice in a reply sends its label as the decision', asyn
     + '], "点击图片选择风格")';
   await drawReply(source, async (answer, text) => { answers.push({ answer, text }); });
   expect(host.textContent).toContain('点击图片选择风格');
-  const tiles = [...host.querySelectorAll<HTMLElement>('button[aria-pressed]')];
+  const tiles = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')];
   expect(tiles).toHaveLength(2);
-  const first = tiles[0];
-  if (!first) throw new Error('Expected first image choice tile');
+  const [first, second] = tiles;
+  if (!first || !second) throw new Error('Expected two image choice tiles');
   expect(first.querySelector('img')?.getAttribute('src')).toBe('https://g.imgtg.com/uploads/a.png');
+
+  const confirm = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Confirm');
+  expect(confirm()?.disabled).toBe(true);
+
+  // First click selects style 1 without auto-submitting or locking other tiles.
   await act(async () => first.click());
+  expect(answers).toHaveLength(0);
+  expect(first.getAttribute('aria-pressed')).toBe('true');
+  expect(second.disabled).toBe(false);
+  expect(confirm()?.disabled).toBe(false);
+  expect(host.textContent).toContain('Selected: 玻璃');
+
+  // Clicking style 2 switches the active draft selection to style 2.
+  await act(async () => second.click());
+  expect(answers).toHaveLength(0);
+  expect(first.getAttribute('aria-pressed')).toBe('false');
+  expect(second.getAttribute('aria-pressed')).toBe('true');
+  expect(host.textContent).toContain('Selected: 商务风格');
+
+  // Clicking style 2 again clears the selection and disables Confirm until re-selected.
+  await act(async () => second.click());
+  expect(second.getAttribute('aria-pressed')).toBe('false');
+  expect(confirm()?.disabled).toBe(true);
+
+  // Re-select style 1 and click Confirm to submit.
+  await act(async () => first.click());
+  await act(async () => confirm()?.click());
   expect(answers).toHaveLength(1);
   expect(answers[0].answer.picks).toEqual([{ button: '选择玻璃', value: 'style' }]);
   expect(answers[0].text).toContain('- style: 选择玻璃');
   expect(host.textContent).toContain('Sent');
+  expect(confirm()).toBeUndefined();
 });
 
 test('reopening a recovered reply shows its previously saved answer and keeps the form frozen', async () => {

@@ -1,13 +1,13 @@
 import { mediaError } from './assets.mjs';
 
-export const BAILIAN_MODEL = 'qwen3-tts-flash-2025-11-27';
-export const BAILIAN_INSTRUCT_MODEL = 'qwen3-tts-instruct-flash-2026-01-26';
+export const BAILIAN_MODEL = 'qwen3-tts-flash';
+export const BAILIAN_INSTRUCT_MODEL = 'qwen3-tts-instruct-flash';
 export const BAILIAN_DEFAULT_VOICE = Object.freeze({provider:'bailian',model:BAILIAN_MODEL,voice:'Cherry',language:'Chinese'});
 const ENDPOINT = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation';
 const OUTPUT_HOSTS = new Set(['dashscope-result-bj.oss-cn-beijing.aliyuncs.com','dashscope-result-wlcb.oss-cn-wulanchabu.aliyuncs.com']);
 const LANGUAGES = ['Auto','Chinese','English','German','Italian','Portuguese','Spanish','Japanese','Korean','French','Russian'];
-const PLAIN_MODELS = [BAILIAN_MODEL,'qwen3-tts-flash'];
-const MODELS = [...PLAIN_MODELS,BAILIAN_INSTRUCT_MODEL,'qwen3-tts-instruct-flash'];
+const PLAIN_MODELS = [BAILIAN_MODEL,'qwen3-tts-flash-2025-11-27'];
+const MODELS = [...PLAIN_MODELS,BAILIAN_INSTRUCT_MODEL,'qwen3-tts-instruct-flash-2026-01-26'];
 
 export function validateBailianVoice(voice) {
   if (!MODELS.includes(voice.model) || !LANGUAGES.includes(voice.language) || typeof voice.voice !== 'string' || !/^[A-Za-z][A-Za-z ]{0,79}$/.test(voice.voice)) throw mediaError('INVALID_VOICE','Bailian requires a supported model, system voice and language');
