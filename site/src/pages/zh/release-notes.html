@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.8.4 · 2026年12月21日</p>
+    <p class="lead">当前正式版本 2.8.5 · 2026年12月21日</p>
+    <h2>2.8.5 · 内置引擎 2.6.6 与核心技能全面升级、玄鲸文件夹共享目录菜单与图片选项预选确认</h2>
+    <ul>
+      <li>内置智能体引擎与客户端 SDK 同步升级至 <code>2.6.6</code>；内置 SuperPPT 升级至 <code>0.3.11</code> 并新增 HTML 专业原生可编辑演示文稿风格；浏览器操控 BrowserSkill 升级至 <code>0.7.1</code>，桌面操控 Cua 驱动升级至 <code>0.82.1</code>；<code>ai-image-to-ppt</code> 默认切换至 <code>doubao-seedream-5-5-261028</code>，并在托管技能热更新时保留 Python 运行期字节码缓存。</li>
+      <li>侧边栏玄鲸文件夹复用统一的项目目录菜单，无需注册永久项目即可发起新建负责人、新建会话与全部归档；在未注册文件夹上新建会话时，输入框直接展示并锁定该文件夹目标，拦截未注册草稿上的多模型并行运行以防落入其他活跃项目，同时支持手动切换至任意已注册项目。</li>
+      <li>聊天回复与等待页中的 <code>ImageChoice</code> 图片单选网格改为点击预选高亮、确认后统一提交全部已选网格结果；原生 Qwen TTS 与 SuperVideo 百炼配音自动回退至 <code>Cherry</code> 音色并补充 <code>superwagie-*</code> 模型预设。</li>
+      <li>Apple 芯片版 macOS 安装包已使用 Developer ID 正式代码签名并通过 Apple 公证。Windows x64 安装包未签名。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.5">查看 2.8.5 的完整发布信息</a></p>
     <h2>2.8.4 · 虾说工作台面板免浏览器配对与本机平台直连、玄鲸空列表自动切换及 macOS Apple 正式签名公证</h2>
     <ul>
       <li>聊天中的受信任虾说配对链接可直接在工作台内拉起授权弹窗，基于当前犇马账号签名断言完成节点认领与绑定（关闭或取消弹窗即刻中止待认领轮询）；面板内新增“添加智能体”向导，自动识别本机已安装的智能体平台并免配对码直连绑定，守护进程启动前自动检查并更新虾说 CLI。</li>

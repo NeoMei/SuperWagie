@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.4 · 21 December 2026</p>
+    <p class="lead">Current stable release 2.8.5 · 21 December 2026</p>
+    <h2>2.8.5 · Bundled engine 2.6.6 and built-in skill upgrades, Xuangene folder menus, and staged ImageChoice confirmation</h2>
+    <ul>
+      <li>Upgraded the bundled agent engine and client SDK to <code>2.6.6</code>; upgraded SuperPPT to <code>0.3.11</code> with native editable HTML presentation support; upgraded BrowserSkill to <code>0.7.1</code> and Cua computer-use driver to <code>0.82.1</code>; updated <code>ai-image-to-ppt</code> defaults to <code>doubao-seedream-5-5-261028</code> and preserved Python bytecode caches across managed skill refreshes.</li>
+      <li>Shared the project directory menu with Xuangene sidebar folders for New lead, New session, and Archive all without registering permanent projects; opening a New session draft on an unregistered folder displays and pins that folder as the active composer target, blocks parallel multi-model runs from falling back to unrelated active projects, and allows manual switching to any registered project.</li>
+      <li>Staged <code>ImageChoice</code> tile selections in chat replies and waiting pages for explicit confirmation and included all selected grids in page answers; added <code>Cherry</code> voice fallback for native Qwen TTS routes and SuperVideo Bailian speech alongside new <code>superwagie-*</code> model presets.</li>
+      <li>The Apple silicon macOS package is signed with a Developer ID certificate and notarized by Apple. The Windows x64 installer is unsigned.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.5">View the full 2.8.5 release information</a></p>
     <h2>2.8.4 · ClawMessenger in-panel pairing and local agent binding, Xuangene empty-list switch, and Apple notarized macOS builds</h2>
     <ul>
       <li>Trusted ClawMessenger pairing links in chat now open an in-app authorization dialog that claims and binds nodes using the active SuperWagie account assertion, cancelling pending claim polling immediately when dismissed; added an “Add agents” wizard to detect installed local agent platforms and bind them without a pairing code, plus automatic ClawMessenger CLI update checks before starting the supervisor.</li>
