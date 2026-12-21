@@ -15,8 +15,8 @@ another host skill directory (`~/.claude/skills`, `~/.agents/skills`).
 | image-to-editable-pptx | https://github.com/NeoMei/image-to-editable-pptx | No license file in the source repository; © NeoMei |
 | obsidian-excalidraw | Bundled Obsidian Excalidraw skill | See `skills/obsidian-excalidraw/LICENSE` |
 | grilling, grill-me, grill-with-docs, to-spec, domain-modeling | https://github.com/mattpocock/skills, v1.3.2 | MIT (`LICENSES/MattPocockSkills-LICENSE` and each installed skill's `LICENSE`) |
-| cua-driver | https://github.com/trycua/cua, cua-driver-rs-v0.73.7 | MIT (`LICENSES/CuaDriver-LICENSE` and `skills/cua-driver/LICENSE`) |
-| browser-skill | https://github.com/Tencent/BrowserSkill, cli-v0.6.0 | MIT (`LICENSES/BrowserSkill-LICENSE` and `skills/browser-skill/LICENSE`) |
+| cua-driver | https://github.com/trycua/cua, cua-driver-rs-v0.82.1 | MIT (`LICENSES/CuaDriver-LICENSE` and `skills/cua-driver/LICENSE`) |
+| browser-skill | https://github.com/Tencent/BrowserSkill, cli-v0.7.1 | MIT (`LICENSES/BrowserSkill-LICENSE` and `skills/browser-skill/LICENSE`) |
 
 SuperWriter also declares `obsidian-excalidraw`, `WPSComposer`, and the
 grilling family as dependencies. They are bundled here so the writing and
@@ -24,12 +24,13 @@ presentation flows work without a separate installer.
 
 ## Snapshot provenance
 
-SuperPPT v0.3.8, SuperWeb v1.2.0 and WPSComposer v0.10.0 are pinned to
+SuperPPT v0.3.11, SuperWeb v1.2.0 and WPSComposer v0.10.0 are pinned to
 the official release commits recorded in each `VENDOR-SNAPSHOT.json`. These
 receipts list the upstream and shipped SHA-256 for every owned file and name
 each SuperWagie adaptation. They contain no local installation paths.
 
-SuperPPT retains encoded local Markdown links. SuperWeb launches Chrome with
+SuperPPT retains encoded local Markdown links and passes
+`--disable-features=MacAppCodeSignClone` when launching headless Chrome on macOS.
 SuperPPT's managed launchers declare the shared chat reply-block capability.
 Its plan review then carries overall, selected-slide and exact style-variant
 answers through the current decision identity. Other agents retain HTML and

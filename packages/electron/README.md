@@ -1163,7 +1163,7 @@ The Settings overlay registers a higher-priority close target while open. A file
 
 ## Bundled computer-use and browser-control runtimes
 
-`prepare:computer-use` stages pinned `cua-driver` (`0.73.7`) and `bsk` (`0.6.0`)
+`prepare:computer-use` stages pinned `cua-driver` (`0.82.1`) and `bsk` (`0.7.1`)
 executables into `resources/cua-driver` and `resources/browserskill` against
 `packages/web/server/lib/computer-use/runtimes.lock.json`. `afterPack` verifies
 manifest target architecture and pre-signing digests; remote-client distributions
