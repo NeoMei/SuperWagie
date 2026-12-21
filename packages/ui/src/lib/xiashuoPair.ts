@@ -1,5 +1,6 @@
 export type XiashuoPairLink = {
   code: string;
+  origin: string;
   url: string;
 };
 
@@ -22,5 +23,5 @@ export const parseXiashuoPairUrl = (raw: string): XiashuoPairLink | null => {
   if (parsed.pathname.replace(/\/+$/, '') !== '/pair') return null;
   const code = (parsed.searchParams.get('code') ?? '').trim().toUpperCase();
   if (!PAIR_CODE_PATTERN.test(code)) return null;
-  return { code, url: parsed.toString() };
+  return { code, origin: parsed.origin, url: parsed.toString() };
 };

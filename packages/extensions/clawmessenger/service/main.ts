@@ -369,7 +369,13 @@ const readAppSecret = async (): Promise<string> => {
 // short-lived HMAC assertion that the 虾说 server verifies. This stays within
 // the guest service — no host core / asar modification, and no app-secret.
 // The shared secret lives in ~/.agentsbb/assert-secret (or env), never bundled.
-const OC_SETTINGS = path.join(HOME, '.config', 'openchamber', 'settings.json');
+// The host may relocate the data root (OPENCHAMBER_DATA_DIR); the service
+// inherits that env so the settings file and the virtual-agent markers stay
+// authoritative for the running instance (see guest service env whitelist).
+const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
+  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
+  : path.join(HOME, '.config', 'openchamber');
+const OC_SETTINGS = path.join(OPENCHAMBER_DATA_DIR, 'settings.json');
 const DEFAULT_DESKTOP_PORT = 57123;
 const ASSERT_SECRET_FILE = path.join(HOME, '.agentsbb', 'assert-secret');
 const ASSERT_WEB_BASE = process.env.AGENTSBB_WEB_BASE_URL || 'https://agentsbb.quukk.com';
@@ -502,13 +508,24 @@ const pairAssertion = async (): Promise<{ assertion: string } | { error: Json }>
   return { assertion: signAssertion(secret, user) };
 };
 
-const pairInfo = async (rawCode: string): Promise<Json> => {
+/** Resolve the agentsbb API base: an https origin from the pairing link wins (self-hosted support). */
+const pairApiBase = (rawOrigin: string): string | null => {
+  try {
+    const url = new URL(rawOrigin);
+    return url.protocol === 'https:' ? url.origin : null;
+  } catch {
+    return null;
+  }
+};
+
+const pairInfo = async (rawCode: string, rawOrigin: string): Promise<Json> => {
   const code = rawCode.trim().toUpperCase();
   if (!PAIR_CODE_PATTERN.test(code)) return { ok: false, code: 'bad-code' };
+  const base = pairApiBase(rawOrigin) ?? ASSERT_WEB_BASE;
   const signed = await pairAssertion();
   if ('error' in signed) return signed.error;
   try {
-    const res = await fetch(`${ASSERT_WEB_BASE}/api/claw/pairing/code/${code}`, {
+    const res = await fetch(`${base}/api/claw/pairing/code/${code}`, {
       headers: { Accept: 'application/json', 'X-Benma-Assertion': signed.assertion },
       signal: AbortSignal.timeout(15000),
     });
@@ -531,13 +548,14 @@ const pairInfo = async (rawCode: string): Promise<Json> => {
 const pairBind = async (payload: Row): Promise<Json> => {
   const code = str(payload.code).trim().toUpperCase();
   if (!PAIR_CODE_PATTERN.test(code)) return { ok: false, code: 'bad-code' };
+  const base = pairApiBase(str(payload.origin)) ?? ASSERT_WEB_BASE;
   const agents = Array.isArray(payload.agents) ? payload.agents.map((value) => str(value)).filter(Boolean) : [];
   if (agents.length === 0) return { ok: false, code: 'no-agents' };
   const force = payload.force === true;
   const signed = await pairAssertion();
   if ('error' in signed) return signed.error;
   try {
-    const res = await fetch(`${ASSERT_WEB_BASE}/api/claw/pairing/code/${code}/bind`, {
+    const res = await fetch(`${base}/api/claw/pairing/code/${code}/bind`, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -545,7 +563,9 @@ const pairBind = async (payload: Row): Promise<Json> => {
         'X-Benma-Assertion': signed.assertion,
       },
       body: JSON.stringify({ agents, force }),
-      signal: AbortSignal.timeout(15000),
+      // Keep headroom under the guest proxy's 20s deadline: the settings read
+      // inside pairAssertion may already have used up to 5s.
+      signal: AbortSignal.timeout(10000),
     });
     const body = row(await res.json().catch(() => ({})));
     if (res.ok && Number(body.code) === 200) return { ok: true, data: body.data ?? null };
@@ -588,6 +608,7 @@ const listLocalAgents = async (): Promise<Json> => {
   // the managed OpenCode runtime that the desktop app installs, and surface it
   // at the top of the picker so users can bind 犇马 from the same dialog.
   const candidates = [
+    path.join(OPENCHAMBER_DATA_DIR, 'opencode-runtime'),
     path.join(HOME, '.config', 'openchamber', 'opencode-runtime'),
     path.join(HOME, '.config', 'openchamber', 'managed-opencode'),
   ];
@@ -894,7 +915,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     return;
   }
   if (route === 'GET /pair-info') {
-    send(res, 200, await pairInfo(url.searchParams.get('code') ?? ''));
+    send(res, 200, await pairInfo(url.searchParams.get('code') ?? '', url.searchParams.get('origin') ?? ''));
     return;
   }
   if (route === 'POST /pair-bind') {

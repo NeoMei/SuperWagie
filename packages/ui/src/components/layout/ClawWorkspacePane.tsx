@@ -232,13 +232,25 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     if (state.status !== 'signed-in') {
       syncedUserIdRef.current = null;
       consecutiveAutoReloginsRef.current = 0;
+      // Security: the persisted agentsbb session must not survive a 犇马
+      // sign-out — clear this webview's cookies/storage so the next viewer
+      // cannot inherit the previous account's session.
+      const webview = webviewRef.current;
+      if (webview) {
+        try {
+          void webview.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb'] });
+          webview.reload();
+        } catch {
+          // Not attached yet.
+        }
+      }
       return;
     }
-    if (syncedUserIdRef.current === state.user.id) return;
-    syncedUserIdRef.current = state.user.id;
     if (!initialResolvedRef.current) return;
     consecutiveAutoReloginsRef.current = 0;
-    void attemptRelogin('manual');
+    void attemptRelogin('manual').then((recovered) => {
+      if (recovered) syncedUserIdRef.current = state.user.id;
+    });
   }), [attemptRelogin]);
 
   // 犇马 special handling for 虾说's 「添加智能体」 entry (see ADD_AGENT_HOOK_SCRIPT).

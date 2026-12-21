@@ -237,6 +237,9 @@ const startAndOpen = async (): Promise<void> => {
     if (cli.installed === true) {
       if (checkPromise) await checkPromise;
       else if (!update) await checkUpdate();
+      // A failed check leaves the version unknown: treat it as a failed gate
+      // instead of launching an unverified CLI.
+      if (update?.error) throw new Error('cli version check failed');
       if (update?.available === true || updating) {
         const updated = await doUpdate();
         if (!updated) throw new Error('cli update failed');
@@ -525,21 +528,24 @@ const schedule = (): void => {
 };
 
 const refresh = async (): Promise<void> => {
-  if (inflight) return;
-  inflight = true;
-  try {
-    const raw = await host.serviceRequest({ method: 'GET', path: '/status' });
-    if (raw.status >= 400) throw new Error(`HTTP ${raw.status}`);
-    status = asRow(parse(raw.body));
-    offline = false;
-  } catch {
-    offline = true;
-    status = null;
-  } finally {
-    inflight = false;
-    render();
-    schedule();
-  }
+  // Awaitable: Start's update gate must observe the freshest status, including
+  // a request already in flight from a visibility retry.
+  const run = async (): Promise<void> => {
+    try {
+      const raw = await host.serviceRequest({ method: 'GET', path: '/status' });
+      if (raw.status >= 400) throw new Error(`HTTP ${raw.status}`);
+      status = asRow(parse(raw.body));
+      offline = false;
+    } catch {
+      offline = true;
+      status = null;
+    } finally {
+      inflight = false;
+      render();
+      schedule();
+    }
+  };
+  await run();
 };
 
 const onVisibilityChange = (): void => {

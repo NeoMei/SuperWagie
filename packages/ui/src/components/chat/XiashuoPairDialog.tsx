@@ -14,6 +14,7 @@ import {
 import { isDesktopShell } from '@/lib/desktop';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { openExternalUrl } from '@/lib/url';
+import { useChatSurfaceMode } from '@/components/chat/useChatSurfaceMode';
 import { useUIStore } from '@/stores/useUIStore';
 import {
   closeXiashuoPairDialog,
@@ -111,6 +112,7 @@ export const XiashuoPairDialog = () => {
     getXiashuoPairDialogSnapshot,
   );
   const code = request?.code ?? '';
+  const chatSurfaceMode = useChatSurfaceMode();
   const [loading, setLoading] = React.useState(false);
   const [info, setInfo] = React.useState<PairInfo | null>(null);
   const [selected, setSelected] = React.useState<string[]>([]);
@@ -118,6 +120,8 @@ export const XiashuoPairDialog = () => {
   const [binding, setBinding] = React.useState(false);
   const [conflicts, setConflicts] = React.useState<BindConflict[]>([]);
   const [done, setDone] = React.useState(false);
+  /** Track when the pairing session has been claimed; bind is gated on it. */
+  const [claimed, setClaimed] = React.useState(false);
 
   React.useEffect(() => {
     if (!request) return;
@@ -128,7 +132,7 @@ export const XiashuoPairDialog = () => {
     setError('');
     setConflicts([]);
     setDone(false);
-    void requestService('GET', '/pair-info', { query: { code: request.code } }).then((body) => {
+    void requestService('GET', '/pair-info', { query: { code: request.code, origin: request.origin } }).then((body) => {
       if (cancelled) return;
       setLoading(false);
       if (body.ok === true) {
@@ -151,6 +155,28 @@ export const XiashuoPairDialog = () => {
 
   const bind = async (force: boolean) => {
     if (!request || binding) return;
+    // A link opened right after `agentsbb pair` can still be pending; poll
+    // until the session is claimed so /pair-bind never hits the 409.
+    if (!claimed) {
+      setError('正在等待设备完成注册…');
+      const deadline = Date.now() + 20000;
+      let nowClaimed = false;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        const body = await requestService('GET', '/pair-info', { query: { code: request.code, origin: request.origin } });
+        const data = asRecord(body.data) as PairInfo;
+        if (body.ok === true && data.status === 'claimed') {
+          setClaimed(true);
+          setInfo(data);
+          nowClaimed = true;
+          break;
+        }
+      }
+      if (!nowClaimed) {
+        setError('设备尚未完成注册，请稍后重试。');
+        return;
+      }
+    }
     if (selected.length === 0) {
       setError('请至少选择一个智能体。');
       return;
@@ -159,7 +185,7 @@ export const XiashuoPairDialog = () => {
     setError('');
     try {
       const body = await requestService('POST', '/pair-bind', {
-        body: JSON.stringify({ code: request.code, agents: selected, force }),
+        body: JSON.stringify({ code: request.code, origin: request.origin, agents: selected, force }),
       });
       if (body.ok === true) {
         setConflicts([]);
@@ -183,7 +209,9 @@ export const XiashuoPairDialog = () => {
   const openInBrowser = () => {
     if (!request) return;
     const directory = request.directory;
-    if (isDesktopShell() && directory) {
+    // Mini-chat has no rendered browser panel: openContextPreview would only
+    // set state that never displays. Route that surface to the system browser.
+    if (isDesktopShell() && directory && chatSurfaceMode !== 'mini-chat') {
       useUIStore.getState().openContextPreview(directory, request.url);
     } else {
       void openExternalUrl(request.url);

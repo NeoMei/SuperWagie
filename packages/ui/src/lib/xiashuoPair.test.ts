@@ -6,6 +6,7 @@ describe('parseXiashuoPairUrl', () => {
   test('recognizes a pairing code link and normalizes the code', () => {
     expect(parseXiashuoPairUrl('https://agentsbb.quukk.com/pair?code=abcd2345')).toEqual({
       code: 'ABCD2345',
+      origin: 'https://agentsbb.quukk.com',
       url: 'https://agentsbb.quukk.com/pair?code=abcd2345',
     });
   });

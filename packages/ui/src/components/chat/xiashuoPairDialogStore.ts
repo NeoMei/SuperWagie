@@ -1,5 +1,6 @@
 export type XiashuoPairDialogRequest = {
   code: string;
+  origin: string;
   url: string;
   directory: string | null;
 };
