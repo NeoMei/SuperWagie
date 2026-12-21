@@ -725,9 +725,14 @@ const resolveCliExecutable = async (): Promise<string> => {
   }
 };
 
+type PairExitResult = {
+  exitCode: number | null;
+  detail: string;
+};
+
 /** Spawn `agentsbb pair --no-start` and resolve with the pairing code it prints. */
 const spawnPairCommand = async (agents: string[]): Promise<
-  | { ok: true; code: string; exited: Promise<void>; kill: () => void }
+  | { ok: true; code: string; exited: Promise<PairExitResult>; kill: () => void }
   | { ok: false; detail: string }
 > => {
   const exe = await resolveCliExecutable();
@@ -745,9 +750,18 @@ const spawnPairCommand = async (agents: string[]): Promise<
   }
   let output = '';
   let errors = '';
-  const exited = new Promise<void>((resolve) => {
-    child.once('exit', () => resolve());
-    child.once('error', () => resolve());
+  const exited = new Promise<PairExitResult>((resolve) => {
+    let settled = false;
+    const finish = (exitCode: number | null, extra = ''): void => {
+      if (settled) return;
+      settled = true;
+      resolve({
+        exitCode,
+        detail: (extra || errors || output).trim().slice(0, 400),
+      });
+    };
+    child.once('exit', (exitCode) => finish(exitCode));
+    child.once('error', (err) => finish(null, err instanceof Error ? err.message : String(err)));
   });
   const kill = (): void => {
     try {
@@ -852,12 +866,21 @@ const runPairPlatforms = async (agents: string[], force: boolean): Promise<Json>
     await restoreCredentialsSnapshot(previousCredentials);
     return bound;
   }
-  // Let the CLI observe the binding and exit (its device poll runs every ~2s).
-  await Promise.race([
-    pair.exited,
-    new Promise<void>((resolve) => setTimeout(resolve, 10000)),
+  // Let the CLI observe the binding, persist credentials, and exit cleanly (its device poll runs every ~2s).
+  const completion = await Promise.race([
+    pair.exited.then((res) => ({ timedOut: false, ...res })),
+    new Promise<{ timedOut: true; exitCode: null; detail: string }>((resolve) => (
+      setTimeout(() => resolve({ timedOut: true, exitCode: null, detail: '' }), 15000)
+    )),
   ]);
   pair.kill();
+  if (completion.timedOut || completion.exitCode !== 0) {
+    await restoreCredentialsSnapshot(previousCredentials);
+    const reason = completion.timedOut
+      ? 'local pairing CLI timed out saving credentials'
+      : (completion.detail || `local pairing CLI exited with code ${String(completion.exitCode)}`);
+    return { ok: false, code: 'pair-platforms-failed', detail: reason };
+  }
   // Restart the supervisor so the newly bound platforms come online.
   pairPlatformsJob.phase = 'restarting';
   const restarted = await runCli(['daemon', 'restart'], 30000);

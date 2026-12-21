@@ -237,7 +237,7 @@ const startAndOpen = async (): Promise<void> => {
       const cli = asRow(asRow(status.cli ?? null).agentsbb ?? null);
       if (cli.installed === true) {
         if (checkPromise) await checkPromise;
-        else if (!update) await checkUpdate();
+        else if (!update || update.error) await checkUpdate();
         if (update?.error) throw new Error('cli version check failed');
         if (update?.available === true || updating) {
           const updated = await doUpdate();
