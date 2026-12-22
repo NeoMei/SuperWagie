@@ -292,56 +292,13 @@ jobs:
             ~/go/pkg/mod
           key: ${{ steps.memory_backend_cache.outputs.cache-primary-key }}
 
-      - name: Cache locked Hy runtime archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: packages/electron/.cache/hy-memory
-          key: hy-memory-windows-x64-${{ hashFiles('packages/electron/scripts/hy-memory-runtime.lock.json') }}
-
-      - name: Prepare the native Hy runtime
-        working-directory: packages/electron
-        shell: pwsh
-        env:
-          OPENCHAMBER_TARGET_ARCH: x64
-        run: |
-          $ErrorActionPreference = 'Stop'
-          bun run prepare:hy-memory
-          if ($LASTEXITCODE -ne 0) { throw 'Native Hy runtime preparation failed' }
-
-      - name: Exercise native Hy memory with the shared backend
+      - name: Verify desktop release workflow contracts
         timeout-minutes: 3
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           node --test scripts/release-workflow.test.mjs
-          if ($LASTEXITCODE -ne 0) { throw 'Windows memory workflow contract failed' }
-          $backend = (Resolve-Path 'packages/electron/resources/embedded-knowledge/embedded-knowledge-server.exe').Path
-          $backendRoot = (Resolve-Path 'packages/electron/resources/embedded-knowledge').Path
-          $python = (Resolve-Path 'packages/electron/resources/hy-memory/runtime/python.exe').Path
-          $env:PYTHONDONTWRITEBYTECODE = '1'
-          $env:OPENCHAMBER_HY_MEMORY_WORKER_SCRIPT = (Resolve-Path 'packages/electron/resources/hy-memory/python/worker.py').Path
-          $dateProbe = @'
-          import json
-          from datetime import datetime, timezone
-          def probe(value, aware=False):
-              try:
-                  instant = datetime.fromtimestamp(value, timezone.utc) if aware else datetime.fromtimestamp(value)
-                  return abs(instant.timestamp() - value) < 0.001, None
-              except Exception as error:
-                  return False, type(error).__name__
-          first_day, first_error = probe(0.1)
-          first_utc, utc_error = probe(0.1, True)
-          modern, modern_error = probe(1768478400)
-          print(json.dumps({'firstDayRoundTrip': first_day, 'firstDayErrorClass': first_error, 'firstDayUtcRoundTrip': first_utc, 'firstDayUtcErrorClass': utc_error, 'modernRoundTrip': modern, 'modernErrorClass': modern_error}))
-          '@
-          & $python -I -B -c $dateProbe
-          if ($LASTEXITCODE -ne 0) { throw 'Native Python datetime probe failed' }
-          & $python -B -m unittest discover -s packages/web/server/lib/hy-memory/python/tests
-          if ($LASTEXITCODE -ne 0) { throw 'Native Hy algorithm and protocol tests failed' }
-          node packages/web/scripts/hy-memory-smoke.mjs "--backend=$backend" "--backend-root=$backendRoot" "--python=$python"
-          if ($LASTEXITCODE -ne 0) { throw 'Native Hy capture/migration/withdrawal smoke failed' }
-          node packages/web/scripts/hy-memory-s2-smoke.mjs "--backend=$backend" "--backend-root=$backendRoot" "--python=$python"
-          if ($LASTEXITCODE -ne 0) { throw 'Native Hy automatic S2/recovery smoke failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Windows release workflow contract failed' }
 
       - name: Build web assets
         working-directory: packages/electron
@@ -452,7 +409,6 @@ jobs:
           import path from 'node:path';
           import { matchesWindowsKnowledgePatch } from './packages/electron/scripts/embedded-knowledge-windows.mjs';
           import { matchesMemoryIndexOverlay } from './packages/electron/scripts/embedded-knowledge-memory/apply.mjs';
-          import { verifyHyMemoryResources } from './packages/electron/scripts/prepare-hy-memory.mjs';
           import knowledgePins from './packages/electron/scripts/embedded-knowledge-pin.cjs';
 
           const { knowledgeSourcePin } = knowledgePins;
@@ -498,11 +454,7 @@ jobs:
               }
             }
           };
-          const hyPath = path.join(resources, 'hy-memory');
-          const hyManifest = verifyHyMemoryResources(hyPath, { target: 'win32-x64' });
-          assert.equal(hyManifest.runtimeVerified, true, 'Hy must complete a native Windows handshake');
-          assert.deepEqual(hyManifest, readJson(path.join(electronRoot, 'resources/hy-memory/manifest.json')));
-          for (const name of ['embedded-knowledge', 'superweb', 'hy-memory', 'cua-driver', 'browserskill']) {
+          for (const name of ['embedded-knowledge', 'superweb', 'cua-driver', 'browserskill']) {
             await compareFiles(path.join(electronRoot, 'resources', name), path.join(resources, name), name);
           }
           for (const name of ['collect-windows-diagnostics.ps1', 'collect-windows-diagnostics.cmd']) {
@@ -516,7 +468,6 @@ jobs:
             knowledge: manifest,
             knowledgeArchitecture: 'x64',
             knowledgeCompatibility: 'Native x64',
-            hy: { target: hyManifest.target, sourceSha256: hyManifest.sourceSha256, runtimeVerified: hyManifest.runtimeVerified },
             verifiedFiles: verified,
           };
           fs.writeFileSync(path.join(electronRoot, 'dist', `windows-${arch}-resources.json`), `${JSON.stringify(receipt, null, 2)}\n`);

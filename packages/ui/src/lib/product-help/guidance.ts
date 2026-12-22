@@ -31,7 +31,7 @@ const LOCATIONS = {
   'mcp': { destination: { kind: 'settings', page: 'mcp' }, itemId: 'settings-page.mcp', titleKey: 'settings.page.mcp.title', descriptionKey: 'productHelp.guidance.productLocation' },
   'permissions': { destination: { kind: 'settings', page: 'sessions' }, itemId: 'sessions.permission-default', titleKey: 'settings.sessions.permissions.defaultMode', descriptionKey: 'productHelp.guidance.productLocation' },
   'voice': { destination: { kind: 'settings', page: 'voice' }, itemId: 'voice.speech-recognition', titleKey: 'settings.page.voice.title', descriptionKey: 'productHelp.guidance.productLocation' },
-  'memory': { destination: { kind: 'settings', page: 'knowledge-library' }, itemId: 'knowledge-library.conversation-memory-enabled', titleKey: 'conversationMemory.enabled', descriptionKey: 'productHelp.guidance.productLocation' },
+  'memory': { destination: { kind: 'settings', page: 'general' }, itemId: 'sessions.agent-memory-tool', titleKey: 'settings.openchamber.tools.field.agentMemoryTool', descriptionKey: 'productHelp.guidance.productLocation' },
   'remote': { destination: { kind: 'settings', page: 'remote-instances' }, itemId: 'settings-page.remote-instances', titleKey: 'settings.page.remoteInstances.title', descriptionKey: 'productHelp.guidance.productLocation' },
   'tunnel': { destination: { kind: 'settings', page: 'tunnel' }, itemId: 'tunnel.provider', titleKey: 'settings.page.tunnel.title', descriptionKey: 'productHelp.guidance.productLocation' },
   'chat': { destination: { kind: 'surface', surface: 'chat' }, itemId: 'chat', titleKey: 'layout.mainTab.chat', descriptionKey: 'productHelp.guidance.productLocation' },

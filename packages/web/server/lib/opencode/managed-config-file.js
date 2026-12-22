@@ -179,7 +179,7 @@ export const createManagedConfigRuntime = ({
     const includeControl = settings?.agentControlToolEnabled !== false;
     const includeSchedule = settings?.agentScheduleToolEnabled !== false;
     const includeWeb = settings?.agentWebToolEnabled !== false;
-    const includeMemory = isAgentMemoryAvailable() && settings?.agentMemoryToolEnabled === true;
+    const includeMemory = isAgentMemoryAvailable() && settings?.agentMemoryToolEnabled !== false;
     const includeKnowledge = settings?.agentKnowledgeToolEnabled !== false;
     const includeLibrary = settings?.agentLibraryToolEnabled !== false;
     const includeNotify = settings?.agentNotifyToolEnabled === true;

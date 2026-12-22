@@ -112,8 +112,6 @@ jobs:
             'Prepare the macOS 12 local OpenCode engine and ripgrep',
             'Prepare Intel SuperWeb',
             'Prepare the current Intel knowledge backend',
-            'Prepare the native Intel memory runtime',
-            'Exercise native memory with the shared backend',
             'Build the Intel UI and native modules',
             'Build the macOS 12 native speech module',
             'Package the Intel local application',

@@ -17,7 +17,6 @@ resources/embedded-knowledge/*
 !resources/embedded-knowledge/.gitkeep
 resources/cua-driver/
 resources/browserskill/
-resources/hy-memory/
 .cache/
 
 # OS-specific

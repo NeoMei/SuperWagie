@@ -208,8 +208,8 @@ export const SETTINGS_PAGE_METADATA: readonly SettingsPageMeta[] = [
     title: 'Knowledge library',
     group: 'content',
     kind: 'single',
-    keywords: ['knowledge', 'library', 'folders', 'documents', 'index', 'embedding', 'search', 'wiki', 'graph', 'gallery', 'memory', 'experiences', '资料库', '知识库', '图谱', '画廊', '经验'],
-    isAvailable: (ctx) => !ctx.isVSCode,
+    keywords: ['knowledge', 'library', 'folders', 'documents', 'index', 'embedding', 'search', 'wiki', 'graph', 'gallery', '资料库', '知识库', '图谱', '画廊'],
+    isAvailable: (ctx) => ctx.isDesktop,
   },
   {
     slug: 'routing',

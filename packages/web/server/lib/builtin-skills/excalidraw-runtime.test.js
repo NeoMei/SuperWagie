@@ -9,12 +9,12 @@ afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { 
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'excalidraw 中文 ')); roots.push(root);
   const driver = path.join(root, 'superweb/vendor/node_modules/playwright-core');
-  const python = path.join(root, 'hy-memory/runtime/bin/python3');
+  const python = path.join(root, 'bin/python3');
   await fs.mkdir(driver, { recursive: true }); await fs.mkdir(path.dirname(python), { recursive: true });
   await fs.writeFile(path.join(driver, 'package.json'), JSON.stringify({ name: 'playwright-core', version: '1.64.1' }));
   for (const name of ['index.mjs', 'LICENSE', 'NOTICE']) await fs.writeFile(path.join(driver, name), 'fixture');
   await fs.writeFile(python, '', { mode: 0o755 });
-  return { root, driver, python, options: { resourcesPath: root, executable: process.execPath, electron: true, platform: 'darwin' } };
+  return { root, driver, python, options: { resourcesPath: root, executable: process.execPath, electron: true, platform: 'darwin', pythonExecutable: python } };
 }
 it('binds only the owned physical driver and interpreter with captured Electron', async () => {
   const { driver, python, options } = await fixture();
@@ -22,6 +22,10 @@ it('binds only the owned physical driver and interpreter with captured Electron'
     SUPERWAGIE_EXCALIDRAW_NODE: process.execPath, SUPERWAGIE_EXCALIDRAW_NODE_MODE: 'electron',
     SUPERWAGIE_EXCALIDRAW_PLAYWRIGHT: driver, SUPERWAGIE_EXCALIDRAW_PYTHON: python,
   });
+});
+it('falls back to the standalone route when Electron has no host Python 3.11+ on PATH', async () => {
+  const { root } = await fixture();
+  expect(await excalidrawChildEnvironment({ resourcesPath: root, executable: process.execPath, electron: true, platform: 'darwin', searchPath: '' })).toEqual({});
 });
 it('fails the managed preview binding when the driver is missing or has a foreign identity', async () => {
   const { driver, options } = await fixture();

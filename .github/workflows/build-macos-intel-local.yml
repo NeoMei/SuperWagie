@@ -193,28 +193,6 @@ jobs:
             ~/go/pkg/mod
           key: ${{ steps.memory_backend_cache.outputs.cache-primary-key }}
 
-      - name: Cache locked Intel memory runtime archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: packages/electron/.cache/hy-memory
-          key: hy-memory-darwin-x64-${{ hashFiles('packages/electron/scripts/hy-memory-runtime.lock.json') }}
-
-      - name: Prepare the native Intel memory runtime
-        working-directory: packages/electron
-        run: bun run prepare:hy-memory
-
-      - name: Exercise native memory with the shared backend
-        timeout-minutes: 4
-        run: |
-          set -euo pipefail
-          backend="$PWD/packages/electron/resources/embedded-knowledge/embedded-knowledge-server"
-          backend_root="$PWD/packages/electron/resources/embedded-knowledge"
-          python="$PWD/packages/electron/resources/hy-memory/runtime/bin/python3"
-          export OPENCHAMBER_HY_MEMORY_WORKER_SCRIPT="$PWD/packages/electron/resources/hy-memory/python/worker.py"
-          "$python" -B -m unittest discover -s packages/web/server/lib/hy-memory/python/tests
-          node packages/web/scripts/hy-memory-smoke.mjs "--backend=$backend" "--backend-root=$backend_root" "--python=$python"
-          node packages/web/scripts/hy-memory-s2-smoke.mjs "--backend=$backend" "--backend-root=$backend_root" "--python=$python"
-
       - name: Build the Intel UI and native modules
         working-directory: packages/electron
         run: |

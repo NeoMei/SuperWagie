@@ -116,7 +116,6 @@ jobs:
             assert.equal(receipt.sourceCommit, source);
             assert.equal(receipt.version, '2.7.40-intel');
             assert.equal(receipt.engine.runtime.kind, 'electron-node24');
-            assert.equal(receipt.hy.runtimeVerified, true);
             assert.equal(receipt.passed, true);
           }
           const engine = readJson('intel-local-engine.json');

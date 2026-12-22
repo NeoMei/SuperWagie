@@ -1122,6 +1122,25 @@ export const createSettingsRuntime = (deps) => {
     return { settings: { ...settings, agentScheduleToolEnabled: false }, changed: true };
   };
 
+  // Agent memory used to default to off in `useUIStore`, which auto-saved
+  // `agentMemoryToolEnabled: false` into existing installs before memory became
+  // the unified default-on feature. Promote it once on upgrade; any explicit
+  // write records `agentMemoryToolDefaultEnabledMigrated: true` so a later
+  // opt-out stays off.
+  const migrateSettingsEnableDefaultAgentMemoryTool = (settings) => {
+    if (settings?.agentMemoryToolEnabled !== false || settings?.agentMemoryToolDefaultEnabledMigrated === true) {
+      return { settings, changed: false };
+    }
+    return {
+      settings: {
+        ...settings,
+        agentMemoryToolEnabled: true,
+        agentMemoryToolDefaultEnabledMigrated: true,
+      },
+      changed: true,
+    };
+  };
+
   let hasCleanedOrphanedTempFiles = false;
 
   const readSettingsFromDiskMigrated = async ({ surface = null } = {}) => {
@@ -1145,17 +1164,23 @@ export const createSettingsRuntime = (deps) => {
     const migration7 = await migrateSettingsToDeterministicProjectIds(migration6.settings);
     const migration8 = migrateSettingsRemoveApprovedDirectories(migration7.settings);
     const migration9 = migrateSettingsScheduleToolFromControl(migration8.settings);
-    if (migration1.changed || migration2.changed || migration3.changed || migration4.changed || migration5.changed || migration6.changed || migration7.changed || migration8.changed || migration9.changed) {
+    const migration10 = migrateSettingsEnableDefaultAgentMemoryTool(migration9.settings);
+    if (migration1.changed || migration2.changed || migration3.changed || migration4.changed || migration5.changed || migration6.changed || migration7.changed || migration8.changed || migration9.changed || migration10.changed) {
       try {
-        await writeSettingsToDisk(migration9.settings, { expectedText: text });
+        await writeSettingsToDisk(migration10.settings, { expectedText: text });
       } catch (error) {
         if (!(error instanceof SettingsSnapshotError)) throw error;
         return readSettingsFromDisk({ surface, seedPreferences: false });
       }
+      if (migration10.changed) {
+        await Promise.resolve(onManagedPluginSettingsChanged(migration10.settings)).catch((error) => {
+          console.warn('Failed to refresh the managed OpenCode config:', error?.message ?? error);
+        });
+      }
     }
     // Migrations run on the base view; a surface asks for its own resolution
     // of the per-surface keys on top of the migrated files.
-    return normalizeSettingsSurface(surface) ? readSettingsFromDisk({ surface }) : migration9.settings;
+    return normalizeSettingsSurface(surface) ? readSettingsFromDisk({ surface }) : migration10.settings;
   };
 
   const persistSettings = async (changes, { surface = null, knowledgeProvisioning = false, beforeWrite } = {}) => {
@@ -1199,6 +1224,17 @@ export const createSettingsRuntime = (deps) => {
       const approvedDirectoriesMigration = migrateSettingsRemoveApprovedDirectories(next);
       if (approvedDirectoriesMigration.changed) {
         next = approvedDirectoriesMigration.settings;
+      }
+
+      let agentMemoryDefaultMigrated = false;
+      if (Object.prototype.hasOwnProperty.call(sanitized, 'agentMemoryToolEnabled')) {
+        next = { ...next, agentMemoryToolDefaultEnabledMigrated: true };
+      } else {
+        const agentMemoryDefaultMigration = migrateSettingsEnableDefaultAgentMemoryTool(next);
+        if (agentMemoryDefaultMigration.changed) {
+          next = agentMemoryDefaultMigration.settings;
+          agentMemoryDefaultMigrated = true;
+        }
       }
 
       // Validating project paths hits the filesystem for every entry, so only
@@ -1248,6 +1284,9 @@ export const createSettingsRuntime = (deps) => {
       }
 
       const changedKeys = Object.keys(sanitized);
+      if (agentMemoryDefaultMigrated && !changedKeys.includes('agentMemoryToolEnabled')) {
+        changedKeys.push('agentMemoryToolEnabled');
+      }
       if ((projectMembership.removedProjectIds.length > 0 || Object.keys(projectMembership.projectRemovals).length > 0) && !changedKeys.includes('projects')) {
         changedKeys.push('projects');
       }

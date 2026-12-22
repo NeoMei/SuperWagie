@@ -312,7 +312,6 @@ export const createSessionKnowledgeRuntime = (dependencies) => {
     // signal)`. Both are idempotent there, so writing an unchanged value tells
     // the agent nothing. The signal cancels requests after preparation expires.
     instructionEntries = null,
-    recallConversationMemory = null,
   } = dependencies;
 
   const requireMetadataStore = () => {
@@ -466,19 +465,6 @@ export const createSessionKnowledgeRuntime = (dependencies) => {
    * some context, a failed send costs the user their message. One entry that
    * will not write does not hold back the others.
    */
-  const recallRevisions = new Map();
-  const recallWrites = new Map();
-  const writeRecall = (sessionId, directory, revision, text, signal) => {
-    const previous = recallWrites.get(sessionId) ?? Promise.resolve();
-    const next = previous.catch(() => {}).then(() => {
-      if (signal.aborted || recallRevisions.get(sessionId) !== revision) return;
-      return text ? instructionEntries.put(sessionId, directory, 'openchamber.recalled', text, signal)
-        : instructionEntries.remove(sessionId, directory, 'openchamber.recalled', signal);
-    });
-    recallWrites.set(sessionId, next);
-    void next.finally(() => { if (recallWrites.get(sessionId) === next) recallWrites.delete(sessionId); }).catch(() => {});
-    return next;
-  };
   const readLeadContext = async (sessionId, session) => {
     if (!session) return undefined;
     if (!readLead(session.metadata)) return null;
@@ -492,7 +478,7 @@ export const createSessionKnowledgeRuntime = (dependencies) => {
     return true;
   };
 
-  const sync = async (sessionId, directory, query = '', { signal: callerSignal } = {}) => {
+  const sync = async (sessionId, directory, _query = '', { signal: callerSignal } = {}) => {
     if (!instructionEntries || !sessionId || callerSignal?.aborted) return false;
     const controller = new AbortController();
     const { signal } = controller;
@@ -502,8 +488,6 @@ export const createSessionKnowledgeRuntime = (dependencies) => {
     });
     const deadline = setTimeout(cancel, 5000);
     callerSignal?.addEventListener('abort', cancel, { once: true });
-    const revision = (recallRevisions.get(sessionId) ?? 0) + 1;
-    recallRevisions.set(sessionId, revision);
     const prepare = async () => {
       try {
         const session = await readStoredSession(sessionId).catch(() => null);
@@ -514,22 +498,14 @@ export const createSessionKnowledgeRuntime = (dependencies) => {
         ]);
         const entries = buildKnowledgeEntries({ ...collected, lead });
         if (signal.aborted) return false;
-        let recalled = '';
-        if (recallConversationMemory && query.trim()) {
-          try { recalled = await recallConversationMemory({ sessionId, directory, query }); }
-          catch { /* Failed retrieval removes the previous prompt's recall. */ }
-        }
-        if (signal.aborted) return false;
-        const writes = await Promise.allSettled([...Object.entries(entries).map(([key, text]) => (text
+        const writes = await Promise.allSettled(Object.entries(entries).map(([key, text]) => (text
           ? instructionEntries.put(sessionId, directory, key, text, signal)
-          : instructionEntries.remove(sessionId, directory, key, signal))), writeRecall(sessionId, directory, revision, recalled, signal)]);
+          : instructionEntries.remove(sessionId, directory, key, signal))));
         if (signal.aborted) return false;
         const failed = writes.find((write) => write.status === 'rejected');
         if (failed) console.warn('[session-knowledge] entry write failed:', failed.reason?.message || failed.reason);
         return !failed;
       } catch (error) {
-        if (signal.aborted) return false;
-        await writeRecall(sessionId, directory, revision, '', signal).catch(() => {});
         if (signal.aborted) return false;
         console.warn('[session-knowledge] sync failed:', error?.message || error);
         return false;

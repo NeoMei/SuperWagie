@@ -106,15 +106,6 @@ jobs:
           rm -f "$RUNNER_TEMP/certificate.p12"
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare native Hy resources
-        working-directory: packages/electron
-        shell: bash
-        env:
-          OPENCHAMBER_TARGET_ARCH: arm64
-        run: |
-          bun run prepare:hy-memory -- --target=darwin-arm64
-          node --input-type=module -e "import { verifyHyMemoryResources } from './scripts/prepare-hy-memory.mjs'; verifyHyMemoryResources('resources/hy-memory', { target: 'darwin-' + process.env.OPENCHAMBER_TARGET_ARCH });"
-
       - name: Build Electron app (arm64)
         working-directory: packages/electron
         env:

@@ -246,7 +246,7 @@ export const useKnowledgeLibrarySurfaceShown = (tabs: readonly { mode: ContextPa
   return !isVSCodeRuntime() && (available || tabs.some((tab) => tab.mode === 'library'));
 };
 
-export type KnowledgeLibraryTab = 'documents' | 'wiki' | 'graph' | 'gallery' | 'experiences';
+export type KnowledgeLibraryTab = 'documents' | 'wiki' | 'graph' | 'gallery';
 
 type KnowledgeLibraryTabIntentState = {
   tab: KnowledgeLibraryTab | null;

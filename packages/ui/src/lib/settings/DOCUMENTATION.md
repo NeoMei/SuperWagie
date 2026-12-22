@@ -38,13 +38,3 @@
 4. Add the Settings control and search entry per `.agents/skills/settings-ui-patterns`.
 
 `DesktopSettings`, `SettingsPayload`, the client sanitizer, the mirror, the apply step and the auto-save all follow from step 1; there is no second list to update.
-
-## Conversation learning search
-
-Conversation learning is a backend-owned domain setting reached through the
-knowledge-library page under the Library group. It has a search entry and stable
-anchor for activation (`knowledge-library.conversation-memory-enabled`) on every
-server runtime; detailed entry search and session-history import live in the
-knowledge-library panel's Experiences tab. It does not add a settings-registry
-field or a broad-store copy of backend status. VS Code hides the page and its
-search targets.
