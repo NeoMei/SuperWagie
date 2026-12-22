@@ -257,7 +257,7 @@ const HOME_FAQS = {
     },
     {
       question: '资料库会把我的本地文件或模型 Key 上传到云端吗？',
-      answer: '不会。文件留在原文件夹，犇马仅在本机建立只读索引，Agent 检索回答时附带原文件路径且不会修改资料；模型密钥保存在本机应用数据目录中。',
+      answer: '原始文件留在原文件夹，犇马仅在本机建立只读索引（Agent 检索回答附带原文件路径且不修改资料），模型密钥保存在本机应用数据目录；进行文档解析、向量嵌入或对话生成时，会向你所配置的模型服务商发送所需的文本内容。',
     },
     {
       question: '犇马既能处理日常办公又能写代码吗？',
@@ -275,7 +275,7 @@ const HOME_FAQS = {
     },
     {
       question: 'Does the local library upload my files or model keys?',
-      answer: 'No. Your files remain in their original folders with a local read-only index, answers cite original file paths, and model keys stay in local app data on your machine.',
+      answer: 'Original files remain in their folders with a local read-only index (answers cite original paths without modifying files) and model keys stay in local app data; document parsing, embedding, and chat requests send the required text content to the model provider you configured.',
     },
     {
       question: 'Can SuperWagie handle both office work and coding?',
@@ -350,13 +350,13 @@ const structuredData = ({ lang, slug, canonical, title, description, body }) => 
       featureList: lang === 'zh'
         ? [
             '本地 Markdown 任务工作台、日历与即时贴',
-            '原文件夹只读资料库索引、语义检索与经验学习提炼',
+            '原文件夹只读资料库按需索引、语义检索与独立项目知识记忆工具',
             '一句话创作文档、PPT、视频与网页并落盘本机工作目录',
             '内置终端、代码检索、测试执行与 Git 变更逐条审阅',
           ]
         : [
             'Local Markdown task workbench, calendar, and sticky notes',
-            'In-place read-only local library indexing, semantic search, and experience learning',
+            'On-demand in-place read-only local library indexing, semantic search, and unified Project Knowledge Memory',
             'One-prompt creation for documents, decks, videos, and web pages in local work folders',
             'Built-in terminal, code search, test execution, and Git diff review',
           ],
@@ -758,45 +758,15 @@ ${footerHtml('zh')}
     '# 犇马 SuperWagie — Local AI Workbench for Office Work & Code',
     '',
     'User-agent: *',
-    'Allow: /',
-    'Disallow: /downloads/',
-    '',
     'User-agent: Googlebot',
-    'Allow: /',
-    'Disallow: /downloads/',
-    '',
     'User-agent: Bingbot',
-    'Allow: /',
-    'Disallow: /downloads/',
-    '',
     'User-agent: Baiduspider',
-    'Allow: /',
-    'Disallow: /downloads/',
-    '',
     'User-agent: GPTBot',
-    'Allow: /',
-    'Disallow: /downloads/',
-    '',
     'User-agent: OAI-SearchBot',
-    'Allow: /',
-    'Disallow: /downloads/',
-    '',
     'User-agent: ChatGPT-User',
-    'Allow: /',
-    'Disallow: /downloads/',
-    '',
     'User-agent: ClaudeBot',
-    'Allow: /',
-    'Disallow: /downloads/',
-    '',
     'User-agent: PerplexityBot',
-    'Allow: /',
-    'Disallow: /downloads/',
-    '',
     'User-agent: Google-Extended',
-    'Allow: /',
-    'Disallow: /downloads/',
-    '',
     'User-agent: Applebot-Extended',
     'Allow: /',
     'Disallow: /downloads/',
@@ -832,7 +802,7 @@ ${enLinks}
 
 ## 隐私与安全边界
 
-- 资料库仅在原文件夹位置建立本机只读索引，Agent 只读引用并标注原文件路径，不自动上传原始文件夹、不改写用户原文件。
+- 资料库仅在原文件夹位置建立本机只读索引，Agent 只读引用并标注原文件路径，不自动上传原始文件夹、不改写用户原文件；文档解析、向量化与对话请求会向用户配置的模型服务发送所需文本内容。
 - 全局任务与项目任务（项目根目录 \`任务.md\`）均保存为本机普通 Markdown 文件，创作成果落在 \`~/Documents/SuperWagie/\`。
 - 模型供应商密钥保存在本机应用数据目录，安装包不含任何用户密钥。
 `;
@@ -855,10 +825,10 @@ ${enLinks}
 - 打开应用即可看到当日到期任务、日历视图、即时贴与最近交付成果。
 - 任务直接存储为本机普通 Markdown 文件（含全局任务列表与项目根目录 \`任务.md\`），外部编辑器手改后工作台自动监听重读，零专有格式锁定。
 
-### 2.2 本地只读资料库与经验学习（Local Library & Experience Learning）
-- 指向本机任意合同、汇报或参考资料文件夹，原地建立文件名与语义混合索引，支持 Wiki 主题合成与关系图谱浏览。
-- **严格只读保护**：资料库对智能体只读，回答附带原文件路径溯源，绝不篡改或误删原文件。
-- **自动经验学习**：开启资料库后可从日常对话会话中提炼可复用的项目经验，支持按需暂停、恢复或导入历史会话。
+### 2.2 本地只读资料库与统一项目知识记忆（Local Library & Unified Project Memory）
+- 指向本机任意合同、汇报或参考资料文件夹，按需启停并原地建立文件名与语义混合索引，支持 Wiki 主题合成与关系图谱浏览。
+- **只读与模型处理边界**：原始文件留在原文件夹且对智能体只读（回答附带原文件路径溯源，不修改原文件）；文档解析、向量化与模型推理仅向用户所选模型供应商发送所需的文本片段。
+- **统一项目知识记忆**：v2.8.7 起提供独立于资料库开关的统一项目知识记忆与默认开启的智能体记忆工具（Agent Memory tool），让跨会话工作上下文在项目维度持续沉淀。
 
 ### 2.3 一句话多模态创作（Creation）
 - 从一句话需求出发生成长文档、可编辑演示文稿（PPTX）、视频或交互网页。
@@ -883,7 +853,7 @@ ${zhLinks}
 
 ## 6. English Summary & Full Page Directory
 
-SuperWagie (${SITE}/en/) is a local-first desktop AI agent workbench by quukk (https://www.quukk.com/en/) for macOS (Apple silicon, notarized) and Windows 10/11 x64 (stable release v${SITE_VERSION}). It unifies plain-Markdown daily tasks, calendar, read-only local folder semantic indexing, one-prompt document/deck/video/web creation, and full coding agent workflows (terminal, code search, tests, Git diff review) while keeping files, indexes, and model keys on the user's machine.
+SuperWagie (${SITE}/en/) is a local-first desktop AI agent workbench by quukk (https://www.quukk.com/en/) for macOS (Apple silicon, notarized) and Windows 10/11 x64 (stable release v${SITE_VERSION}). It unifies plain-Markdown daily tasks, calendar, on-demand read-only local folder semantic indexing, unified Project Knowledge Memory with a default-enabled Agent Memory tool, one-prompt document/deck/video/web creation, and full coding agent workflows (terminal, code search, tests, Git diff review). Original files, library indexes, and model keys remain on the user's machine, while parsing, embedding, and model calls send only the needed text to the user's configured model provider.
 
 ${enLinks}
 `;
@@ -927,15 +897,16 @@ ${enLinks}
     },
     capabilities: [
       'local-markdown-task-workbench',
-      'read-only-local-folder-semantic-library',
-      'session-experience-learning',
+      'on-demand-read-only-local-folder-semantic-library',
+      'unified-project-knowledge-memory-and-agent-memory-tool',
       'multimodal-deliverable-creation-docx-pptx-video-web',
       'coding-agent-terminal-git-diff-test-runner',
     ],
     privacy_boundaries: {
-      local_files_uploaded_by_library: false,
+      original_files_and_index_location: 'local-filesystem-only',
       library_agent_access: 'read-only-with-path-citations',
       model_keys_storage: 'local-app-data-only',
+      remote_model_processing_disclosure: 'parsing, embedding, and chat requests send required text content to the user-configured model provider',
     },
     pages: {
       zh: PAGES.zh.map(([slug, , , title, description]) => ({
