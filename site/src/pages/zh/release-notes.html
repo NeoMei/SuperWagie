@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.8.6 · 2026年12月22日</p>
+    <p class="lead">当前正式版本 2.8.7 · 2026年12月22日</p>
+    <h2>2.8.7 · 统一项目记忆与默认开启智能体记忆工具、资料库按需启停及桌面安装包瘦身</h2>
+    <ul>
+      <li>下线资料库中的对话经验与内置 Hy 记忆 Python 运行时，「项目知识 → 记忆」现作为唯一的跨会话记忆入口，采用原子本地 JSON 存储并在检测到旧版共享标记时只读回迁已有手动记忆；「设置 → 会话 → 智能体记忆工具」在全新安装与存量升级环境中均默认开启，后续手动关闭仍会持久保留。</li>
+      <li>资料库专注本地文件夹索引、知识百科、关系图谱与图片画廊，关闭「启用资料库」开关后立即停止嵌入式知识库进程，不再受后台经验任务牵引；智能体资料库工具收敛为只读文档检索与片段读取，并自动过滤历史残留的托管经验记录。</li>
+      <li>移除桌面安装包中的便携 Python 与 Hy 记忆运行时依赖，大幅缩减安装包体积；内置 Excalidraw 流程图预览复用内置 Playwright 驱动并自动探测宿主机 <code>PATH</code> 上的 Python 3.11 及以上版本，未安装时自动回退至技能自带的 <code>uv</code> 独立运行路径。</li>
+      <li>Apple 芯片版 macOS 安装包已使用 Developer ID 正式代码签名并通过 Apple 公证。Windows x64 安装包未签名。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.7">查看 2.8.7 的完整发布信息</a></p>
     <h2>2.8.6 · 差异头解析与 Git 状态错误隔离、Android 终端 Enter 编码、TTS 缩写语种识别及 AppImage 原子更新</h2>
     <ul>
       <li>统一差异解析区分代码块内以 <code>++</code> 或 <code>--</code> 开头的正文行与文件头，并识别无前缀的成对相对路径文件头（如 <code>--- second.ts</code> / <code>+++ second.ts</code>），防止短差异块吞并后续文件或偏移快速打开行号；并发 Git 状态读取仅向显式传入 <code>throwOnError</code> 的调用方抛出异常，后台 <code>ensureAll()</code> 刷新不再受其他调用失败影响。</li>
