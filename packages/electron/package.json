@@ -1,13 +1,13 @@
 {
   "name": "@openchamber/electron",
-  "version": "2.8.3",
+  "version": "2.8.6",
   "private": true,
   "description": "Desktop client for SuperWagie",
   "author": "QUUKK",
   "type": "module",
   "main": "./dist-bundle/entry.mjs",
   "opencodeCli": {
-    "version": "2.6.4"
+    "version": "2.6.6"
   },
   "dependencies": {
     "@openchamber/web": "workspace:*",
@@ -19,10 +19,10 @@
   "devDependencies": {
     "@effect/platform-node": "4.1.0",
     "@electron/rebuild": "^4.2.0",
-    "@opencode/plugin": "2.6.4",
-    "@opencode/schema": "2.6.4",
-    "@opencode/server": "2.6.4",
-    "@opencode/util": "2.6.4",
+    "@opencode/plugin": "2.6.6",
+    "@opencode/schema": "2.6.6",
+    "@opencode/server": "2.6.6",
+    "@opencode/util": "2.6.6",
     "effect": "4.1.0",
     "electron": "^44.9.3",
     "electron-builder": "^26.0.0",
@@ -60,7 +60,7 @@
     "prepare:macos-speech": "node ./scripts/prepare-arm64-speech.mjs",
     "test": "node ../../scripts/run-isolated-tests.mjs .",
     "test:architecture": "node --test ./electron-dev-mode.test.mjs ./startup-url-selection.test.mjs ./menu-locales.test.mjs ./scripts/target-architecture.test.mjs ./scripts/windows-executable.test.mjs ./scripts/verify-linux-appimage.test.mjs ./scripts/verify-update-manifest.test.mjs ./scripts/ensure-electron.test.mjs ./scripts/prepare-computer-use-runtimes.test.mjs",
-    "test:updater": "node --test ./updater-capability.test.mjs ./updater-check.test.mjs ./updater-differential-download.test.mjs ./updater-feed.test.mjs ./scripts/finalize-latest-yml.test.mjs ./scripts/updater-e2e-fixture.test.mjs",
+    "test:updater": "node --test ./appimage-install.test.mjs ./linux-relaunch.test.mjs ./updater-capability.test.mjs ./updater-check.test.mjs ./updater-differential-download.test.mjs ./updater-feed.test.mjs ./scripts/finalize-latest-yml.test.mjs ./scripts/updater-e2e-fixture.test.mjs",
     "test:linux-desktop": "node --test ./linux-autostart.test.mjs ./linux-desktop-entry.test.mjs && node ./scripts/smoke-linux-app-discovery.mjs && node ./scripts/smoke-path-open-utils.mjs",
     "updater:e2e:fixture": "node ./scripts/updater-e2e-fixture.mjs",
     "verify:update-manifest": "node ./scripts/verify-update-manifest.mjs",
@@ -70,7 +70,8 @@
     "lint": "node -e \"process.exit(0)\"",
     "prepare:superweb": "node ./scripts/prepare-superweb-resource.mjs",
     "prepare:presentation": "node ./scripts/prepare-presentation-runtimes.mjs",
-    "prepare:computer-use": "node ./scripts/prepare-computer-use-runtimes.mjs"
+    "prepare:computer-use": "node ./scripts/prepare-computer-use-runtimes.mjs",
+    "doctor:macos-signing": "node ./scripts/macos-sign-doctor.mjs"
   },
   "build": {
     "appId": "com.quukk.superwagie",
@@ -206,13 +207,15 @@
       "extendInfo": {
         "NSLocalNetworkUsageDescription": "SuperWagie needs access to devices and services on your local network.",
         "NSAppleEventsUsageDescription": "SuperWagie uses Automation to drive desktop applications when requested.",
+        "NSMicrophoneUsageDescription": "SuperWagie uses the microphone for voice input and real-time dictation.",
+        "NSCameraUsageDescription": "SuperWagie uses the camera when you capture media in a workspace or browser panel.",
         "CFBundleDisplayName": "SuperWagie"
       },
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "entitlements": "resources/entitlements.mac.plist",
       "entitlementsInherit": "resources/entitlements.mac.plist",
-      "notarize": false,
+      "notarize": true,
       "target": [
         "dmg",
         "zip"
@@ -271,7 +274,7 @@
       "installerHeaderIcon": "resources/icons/icon.ico"
     },
     "dmg": {
-      "sign": true,
+      "sign": false,
       "title": "${productName} ${version}",
       "backgroundColor": "#FFFCF0",
       "iconSize": 100,

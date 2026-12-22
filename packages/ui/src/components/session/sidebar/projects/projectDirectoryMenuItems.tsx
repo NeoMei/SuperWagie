@@ -5,7 +5,7 @@ import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { getRevealLabelKey } from '@/lib/utils';
 
-export type ProjectDirectoryMenuItemsProps = {
+type ProjectDirectoryMenuItemsProps = {
   Item: React.ElementType;
   showCreateButtons?: boolean;
   hideDirectoryControls?: boolean;

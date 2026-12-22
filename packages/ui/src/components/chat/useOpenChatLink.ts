@@ -9,8 +9,10 @@ import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { commitShaOfUrl } from '@/lib/source-control/repositoryLinks';
 import { openExternalUrl } from '@/lib/url';
+import { parseXiashuoPairUrl } from '@/lib/xiashuoPair';
 import { useUIStore } from '@/stores/useUIStore';
 import { useChatSurfaceMode } from './useChatSurfaceMode';
+import { openXiashuoPairDialog } from './xiashuoPairDialogStore';
 
 /**
  * Where a plain click on a web link in chat content goes. On desktop, a link
@@ -43,6 +45,17 @@ export function useOpenChatLink(directory: string) {
   }, [directory, inWorkspace, mobile, showTrackerItem]);
 
   return React.useCallback((url: string) => {
+    // 犇马面板专用：agentsbb pair 授权链接不走默认浏览器（浏览器里的账号
+    // 可能与犇马登录账号不一致），改为在面板内弹窗用犇马身份直接授权。
+    // 拦截只在本地桌面壳（有 Claw service、非 VS Code / mobile / web）下生效；
+    // 其它渲染器没有桌面断言能力，pair 链接按普通链接处理。
+    if (inWorkspace && !mobile && isDesktopShell() && !isVSCodeRuntime() && !isMobileSurfaceRuntime()) {
+      const pair = parseXiashuoPairUrl(url, [useUIStore.getState().clawWorkspaceUrl]);
+      if (pair) {
+        openXiashuoPairDialog({ code: pair.code, origin: pair.origin, url: pair.url, directory: directory || null });
+        return;
+      }
+    }
     // Desktop only: whether the repository has the commit is known after a
     // git read, and a browser lets a new tab open only right inside the click,
     // so on the web a commit the repository lacked would open nowhere. The

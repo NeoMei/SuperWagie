@@ -184,7 +184,7 @@ const Choice = defineComponent({
 });
 const ImageChoice = defineComponent({
   name: 'ImageChoice',
-  description: 'name keys the answer; one option per image, label is what the press sends, caption is what shows',
+  description: 'name keys the answer; one option per image, label is what confirming sends, caption is what shows',
   props: blockProps.ImageChoice,
   component: null,
 });
@@ -643,28 +643,66 @@ export const decisionOf = (titles: ReadonlySet<string>, cardTitle: string, butto
 const decisionsIn = (root: BlockValue, titles: ReadonlySet<string>) => {
   const decisions: string[] = [];
   let fields = false;
+  let imageChoices = false;
   eachNode(root, (node, cardTitle) => {
     if (fieldOf(node)) fields = true;
     const button = node.typeName === 'Button' ? blockProps.Button.safeParse(node.props) : null;
     const decision = button?.success ? decisionOf(titles, cardTitle, button.data.value) : null;
     if (decision !== null && !decisions.includes(decision)) decisions.push(decision);
-    // Every image option shares the component's name, so one press answers it.
+    // Image options share the component's name and stage a selection until confirmed.
     const imageChoice = node.typeName === 'ImageChoice' ? blockProps.ImageChoice.safeParse(node.props) : null;
-    if (imageChoice?.success && imageChoice.data.options.length && !decisions.includes(imageChoice.data.name)) {
-      decisions.push(imageChoice.data.name);
+    if (imageChoice?.success && imageChoice.data.options.length) {
+      imageChoices = true;
+      if (!decisions.includes(imageChoice.data.name)) {
+        decisions.push(imageChoice.data.name);
+      }
     }
   });
-  return { decisions, fields };
+  return { decisions, fields, imageChoices };
 };
 
 /**
- * The one decision a card in a reply asks for, when it holds no fields. Once
- * answered the card folds to one line; a card with fields stays open so they
- * stay readable. null for a card with no buttons, several decisions, or fields.
+ * The one decision a card in a reply asks for, when it holds no fields or image
+ * grids. Once answered the card folds to one line; a card with fields or
+ * switchable image tiles stays open so they remain interactive before confirm.
  */
 export function cardDecision(card: BlockValue, titles: ReadonlySet<string>): string | null {
-  const { decisions, fields } = decisionsIn(card, titles);
-  return !fields && decisions.length === 1 ? decisions[0] : null;
+  const { decisions, fields, imageChoices } = decisionsIn(card, titles);
+  return !fields && !imageChoices && decisions.length === 1 ? decisions[0] : null;
+}
+
+export type ImageChoiceCatalog = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
+/** ImageChoice decisions in reading order, mapping each option's answer label to its display caption. */
+export function blockImageChoices(root: BlockValue): ImageChoiceCatalog {
+  const choices = new Map<string, Map<string, string>>();
+  eachNode(root, (node) => {
+    if (node.typeName !== 'ImageChoice') return;
+    const parsed = blockProps.ImageChoice.safeParse(node.props);
+    if (!parsed.success || parsed.data.options.length === 0) return;
+    const options = choices.get(parsed.data.name) ?? new Map<string, string>();
+    for (const option of parsed.data.options) {
+      if (!options.has(option.label)) {
+        options.set(option.label, option.caption || option.label);
+      }
+    }
+    choices.set(parsed.data.name, options);
+  });
+  return choices;
+}
+
+/** ImageChoice fields in reading order so page answers include staged image selections alongside form fields. */
+export function blockImageChoiceFields(root: BlockValue): BlockField[] {
+  const fields: BlockField[] = [];
+  eachNode(root, (node) => {
+    if (node.typeName !== 'ImageChoice') return;
+    const parsed = blockProps.ImageChoice.safeParse(node.props);
+    if (!parsed.success || parsed.data.options.length === 0) return;
+    if (!fields.some((known) => known.name === parsed.data.name)) {
+      fields.push({ name: parsed.data.name, label: parsed.data.label || parsed.data.name });
+    }
+  });
+  return fields;
 }
 
 /** The decisions a reply's block asks for, in reading order (`decisionOf`). */

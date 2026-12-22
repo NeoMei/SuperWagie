@@ -1,7 +1,31 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.8.3 · 2026年12月21日</p>
+    <p class="lead">当前正式版本 2.8.6 · 2026年12月22日</p>
+    <h2>2.8.6 · 差异头解析与 Git 状态错误隔离、Android 终端 Enter 编码、TTS 缩写语种识别及 AppImage 原子更新</h2>
+    <ul>
+      <li>统一差异解析区分代码块内以 <code>++</code> 或 <code>--</code> 开头的正文行与文件头，并识别无前缀的成对相对路径文件头（如 <code>--- second.ts</code> / <code>+++ second.ts</code>），防止短差异块吞并后续文件或偏移快速打开行号；并发 Git 状态读取仅向显式传入 <code>throwOnError</code> 的调用方抛出异常，后台 <code>ensureAll()</code> 刷新不再受其他调用失败影响。</li>
+      <li>Android 软键盘产生的独立换行输入经 Enter 键编码器发送（含 Kitty 释放序列），避免进入续行提示或重复提交多行文本；只读客户端在 <code>browser.open</code> 等待视图超时后不再提示调用不可用的 <code>browser.resize</code>；仅在开发模式环境变量开启时允许内置预览域的本地端口发起跨源请求，正式版继续拦截该域名及仿冒主机。</li>
+      <li>VS Code 扩展界面与搜索结果隐藏依赖后端的会话回顾与下条消息建议开关（保留新建会话引导项）；服务端 TTS 语种检测在计算中文/日文占比时排除英文缩写与混排产品名（如 <code>API</code>、<code>OpenAI</code>）；Linux AppImage 更新复验 SHA-512 并原子替换当前启动路径，重启时直接拉起 <code>APPIMAGE</code> 文件。</li>
+      <li>Apple 芯片版 macOS 安装包已使用 Developer ID 正式代码签名并通过 Apple 公证。Windows x64 安装包未签名。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.6">查看 2.8.6 的完整发布信息</a></p>
+    <h2>2.8.5 · 内置引擎 2.6.6 与核心技能全面升级、玄鲸文件夹共享目录菜单与图片选项预选确认</h2>
+    <ul>
+      <li>内置智能体引擎与客户端 SDK 同步升级至 <code>2.6.6</code>；内置 SuperPPT 升级至 <code>0.3.11</code> 并新增 HTML 专业原生可编辑演示文稿风格；浏览器操控 BrowserSkill 升级至 <code>0.7.1</code>，桌面操控 Cua 驱动升级至 <code>0.82.1</code>；<code>ai-image-to-ppt</code> 默认切换至 <code>doubao-seedream-5-5-261028</code>，并在托管技能热更新时保留 Python 运行期字节码缓存。</li>
+      <li>侧边栏玄鲸文件夹复用统一的项目目录菜单，无需注册永久项目即可发起新建负责人、新建会话与全部归档；在未注册文件夹上新建会话时，输入框直接展示并锁定该文件夹目标，拦截未注册草稿上的多模型并行运行以防落入其他活跃项目，同时支持手动切换至任意已注册项目。</li>
+      <li>聊天回复与等待页中的 <code>ImageChoice</code> 图片单选网格改为点击预选高亮、确认后统一提交全部已选网格结果；原生 Qwen TTS 与 SuperVideo 百炼配音自动回退至 <code>Cherry</code> 音色并补充 <code>superwagie-*</code> 模型预设。</li>
+      <li>Apple 芯片版 macOS 安装包已使用 Developer ID 正式代码签名并通过 Apple 公证。Windows x64 安装包未签名。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.5">查看 2.8.5 的完整发布信息</a></p>
+    <h2>2.8.4 · 虾说工作台面板免浏览器配对与本机平台直连、玄鲸空列表自动切换及 macOS Apple 正式签名公证</h2>
+    <ul>
+      <li>聊天中的受信任虾说配对链接可直接在工作台内拉起授权弹窗，基于当前犇马账号签名断言完成节点认领与绑定（关闭或取消弹窗即刻中止待认领轮询）；面板内新增“添加智能体”向导，自动识别本机已安装的智能体平台并免配对码直连绑定，守护进程启动前自动检查并更新虾说 CLI。</li>
+      <li>宿主退登或切换账号时仅按虾说源站精确清理持久化浏览器分区内的会话数据，不影响天书、玄鲸及内置浏览器的登录态，切号后自动重新签发免登地址；虾说内置扩展服务同步继承宿主 HTTP/HTTPS 系统代理配置。</li>
+      <li>修复玄鲸首次任务快照为空列表占位时未建立初始空基线的问题，确保首条新待处理任务到达时可从平台视图自动切回本地工作台。</li>
+      <li>Apple 芯片版 macOS 安装包（应用本体与 DMG 镜像）已使用 Developer ID 正式代码签名并通过 Apple 公证。Windows x64 安装包未签名。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.4">查看 2.8.4 的完整发布信息</a></p>
     <h2>2.8.3 · 全新环境天书面板免登与老账号引导、零外部 Node 网关及 Windows 系统代理继承</h2>
     <ul>
       <li>延长全新 Windows 环境首屏免登重试宽限期至 8 秒，支持未关联原天书老账号在面板内直接输入原密码完成一次性绑定并展示可关闭的双语提示横幅（确认登录成功后自动消除）；宿主退登或切号时自动通过 <code>/unihub?logout=1</code> 清理当前运行时的持久化分区会话，内嵌登录面板同步支持手机号密码登录。</li>

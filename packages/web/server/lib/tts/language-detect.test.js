@@ -38,6 +38,12 @@ describe('detectTextLanguage', () => {
     expect(detectTextLanguage('').language).toBe('en');
   });
 
+  it('keeps a Chinese or Japanese voice for a short sentence made mostly of acronyms', () => {
+    expect(detectTextLanguage('使用 OpenAI API。').language).toBe('zh');
+    expect(detectTextLanguage('OpenAI API を使用').language).toBe('ja');
+    expect(detectTextLanguage('The API name 使用 means use here').language).toBe('en');
+  });
+
   it('does not let a single quoted foreign word flip an English paragraph', () => {
     const text = 'The façade of the building is the part that you see from the street, and it is not the same as the interior.';
     expect(detectTextLanguage(text).language).toBe('en');

@@ -1,24 +1,54 @@
 {
   "component": "SuperPPT",
-  "version": "0.3.8",
+  "version": "0.3.11",
   "repository": "https://github.com/NeoMei/SuperPPT",
-  "tag": "v0.3.8",
-  "commit": "41592a54f9715df3ea47dc7a603c84679ea534df",
-  "archiveSha256": "a95abc495f54eed76141d9c378ccdd53eb78e1484ee7332543461b4d50df68c9",
-  "archiveUrl": "https://codeload.github.com/NeoMei/SuperPPT/tar.gz/refs/tags/v0.3.8",
+  "tag": "v0.3.11",
+  "commit": "bd0a4b9ef3188381edea2211c139da11a5b4e8de",
+  "archiveSha256": "7e3bcba11389b608679e418e7bf7567d998616d04ceafac4f997683f0dba68e2",
+  "archiveUrl": "https://codeload.github.com/NeoMei/SuperPPT/tar.gz/refs/tags/v0.3.11",
   "adaptations": [
-    "src/project/markdown-link.ts and its two call sites preserve URL-encoded local Markdown links.",
-    "tests/markdown-link.test.ts uses the upstream node:test runner; fast-planning selector assertion expects a file URL.",
-    "Machine-specific RELEASE-INSTALL.json is omitted.",
+    "src/deck-revisions/task-deck.ts uses markdownNamedFileLink to preserve URL-encoded local Markdown links.",
+    "src/html-deck/chrome.ts passes --disable-features=MacAppCodeSignClone on macOS headless Chrome launches.",
+    "Machine-specific RELEASE-INSTALL.json and repository CI dotfiles are omitted.",
     "Managed launchers invoke the captured server executable without system Node/npm. Compiled offline boundary is explicit in instructions.",
-    "Plan review uses managed chat reply blocks when launchers declare SUPERPPT_CHAT_INTERACTIONS=1. Other hosts retain HTML and ordinary text. src/planning/chat-review.ts and its tests bind comments and exact style variants to the current decision."
+    "Plan review uses managed chat reply blocks when launchers declare SUPERPPT_CHAT_INTERACTIONS=1. Other hosts retain HTML and ordinary text."
   ],
   "files": [
     {
       "path": ".codex-plugin/plugin.json",
-      "shippedSha256": "cbcbda68408a01f0d60e327e474e5682dbb9f6a349f93b633fc6348c51364ad6",
+      "shippedSha256": "993e816274c46dabae8e50e3920761493853a9b24bbe34ebc60997bd4ddcb381",
       "sourcePath": ".codex-plugin/plugin.json",
-      "upstreamSha256": "cbcbda68408a01f0d60e327e474e5682dbb9f6a349f93b633fc6348c51364ad6"
+      "upstreamSha256": "993e816274c46dabae8e50e3920761493853a9b24bbe34ebc60997bd4ddcb381"
+    },
+    {
+      "path": "LICENSE",
+      "shippedSha256": "f14e7132353f15002e025f465911c53c708c7cd188405431304fa2e25eabe33d",
+      "sourcePath": "LICENSE",
+      "upstreamSha256": "f14e7132353f15002e025f465911c53c708c7cd188405431304fa2e25eabe33d"
+    },
+    {
+      "path": "README.md",
+      "shippedSha256": "8b70bc79d11988d3c100b53f8e86052d725693211ab0cd2007dd79b5361357e5",
+      "sourcePath": "README.md",
+      "upstreamSha256": "8b70bc79d11988d3c100b53f8e86052d725693211ab0cd2007dd79b5361357e5"
+    },
+    {
+      "path": "SECURITY.md",
+      "shippedSha256": "f532cf8ed9e3b0bd27fe65b1a22b3426ef272c22e16996444ce7b5c3988c81c9",
+      "sourcePath": "SECURITY.md",
+      "upstreamSha256": "f532cf8ed9e3b0bd27fe65b1a22b3426ef272c22e16996444ce7b5c3988c81c9"
+    },
+    {
+      "path": "docs/Windows交接与验证指南.md",
+      "shippedSha256": "83b9a16cf9f7288048186c760b2a5a47bb45bca9af7532ccd1f177f108f0af1c",
+      "sourcePath": "docs/Windows交接与验证指南.md",
+      "upstreamSha256": "83b9a16cf9f7288048186c760b2a5a47bb45bca9af7532ccd1f177f108f0af1c"
+    },
+    {
+      "path": "docs/design/visual-presets/README.md",
+      "shippedSha256": "59631df72b5fa95814481255123972e77c38f9c503a5271e553a7648ec660833",
+      "sourcePath": "docs/design/visual-presets/README.md",
+      "upstreamSha256": "59631df72b5fa95814481255123972e77c38f9c503a5271e553a7648ec660833"
     },
     {
       "path": "docs/design/visual-presets/aurora-gradient.visual-style.md",
@@ -75,12 +105,6 @@
       "upstreamSha256": "76f4f4028713f62c356666c3a556d249648ff4df5c61631d852430e1e10196bb"
     },
     {
-      "path": "docs/design/visual-presets/README.md",
-      "shippedSha256": "59631df72b5fa95814481255123972e77c38f9c503a5271e553a7648ec660833",
-      "sourcePath": "docs/design/visual-presets/README.md",
-      "upstreamSha256": "59631df72b5fa95814481255123972e77c38f9c503a5271e553a7648ec660833"
-    },
-    {
       "path": "docs/macOS交接与接力开发指南.md",
       "shippedSha256": "1e2724779f4c7107a6ab2a9494f16a35c05f821a7ae6c68ae15afd4d25f6e9ef",
       "sourcePath": "docs/macOS交接与接力开发指南.md",
@@ -103,6 +127,18 @@
       "shippedSha256": "2dbf4e90bf67506f7bbe383912c27393d5e3fbf5c34546d083e6546cb183644c",
       "sourcePath": "docs/releases/v0.3.1.md",
       "upstreamSha256": "2dbf4e90bf67506f7bbe383912c27393d5e3fbf5c34546d083e6546cb183644c"
+    },
+    {
+      "path": "docs/releases/v0.3.10.md",
+      "shippedSha256": "17ed27f640f5d7f560c1bcb1651798a11a31779eeda6dd37847f70df4ffc8e0b",
+      "sourcePath": "docs/releases/v0.3.10.md",
+      "upstreamSha256": "17ed27f640f5d7f560c1bcb1651798a11a31779eeda6dd37847f70df4ffc8e0b"
+    },
+    {
+      "path": "docs/releases/v0.3.11.md",
+      "shippedSha256": "650256fdf96b572f0d399eb0531220515a773b5f795baa99bd62442aeea1c011",
+      "sourcePath": "docs/releases/v0.3.11.md",
+      "upstreamSha256": "650256fdf96b572f0d399eb0531220515a773b5f795baa99bd62442aeea1c011"
     },
     {
       "path": "docs/releases/v0.3.2.md",
@@ -147,6 +183,18 @@
       "upstreamSha256": "ffb50cad6f77514f2cebfccb88d233a9c99e302eb3e6f51174f4f7d72c4b7f58"
     },
     {
+      "path": "docs/releases/v0.3.9.md",
+      "shippedSha256": "c9fa745302708cb75d67fcece40c83403823f3e269d106dff5c795874a73450b",
+      "sourcePath": "docs/releases/v0.3.9.md",
+      "upstreamSha256": "c9fa745302708cb75d67fcece40c83403823f3e269d106dff5c795874a73450b"
+    },
+    {
+      "path": "docs/specs/README.md",
+      "shippedSha256": "0be6b81287a64ac73585801bfb2ad62bf435b9b264d2b294f897466a28f8e585",
+      "sourcePath": "docs/specs/README.md",
+      "upstreamSha256": "0be6b81287a64ac73585801bfb2ad62bf435b9b264d2b294f897466a28f8e585"
+    },
+    {
       "path": "docs/specs/business-style-layout.md",
       "shippedSha256": "0958a095880134bc9eb143abff647ada3dc7ee6511c8e018d5a4fa38bf84a989",
       "sourcePath": "docs/specs/business-style-layout.md",
@@ -157,12 +205,6 @@
       "shippedSha256": "aa5137c2511db00ec93340c50965a0b092b18ce069046d95aaec5b2df17c0fec",
       "sourcePath": "docs/specs/decisions.md",
       "upstreamSha256": "aa5137c2511db00ec93340c50965a0b092b18ce069046d95aaec5b2df17c0fec"
-    },
-    {
-      "path": "docs/specs/README.md",
-      "shippedSha256": "423bf2f83904d14a6af2f466ef2ca1264c5ed50d5f54a853cb623b44e21d3d98",
-      "sourcePath": "docs/specs/README.md",
-      "upstreamSha256": "423bf2f83904d14a6af2f466ef2ca1264c5ed50d5f54a853cb623b44e21d3d98"
     },
     {
       "path": "docs/specs/style-art-directions.md",
@@ -279,35 +321,17 @@
       "upstreamSha256": "8845af8557d2f9b29f79a5c5be69ba63ea2865b9b489663dcccfd02e45b150f9"
     },
     {
-      "path": "docs/Windows交接与验证指南.md",
-      "shippedSha256": "83b9a16cf9f7288048186c760b2a5a47bb45bca9af7532ccd1f177f108f0af1c",
-      "sourcePath": "docs/Windows交接与验证指南.md",
-      "upstreamSha256": "83b9a16cf9f7288048186c760b2a5a47bb45bca9af7532ccd1f177f108f0af1c"
-    },
-    {
-      "path": "LICENSE",
-      "shippedSha256": "f14e7132353f15002e025f465911c53c708c7cd188405431304fa2e25eabe33d",
-      "sourcePath": "LICENSE",
-      "upstreamSha256": "f14e7132353f15002e025f465911c53c708c7cd188405431304fa2e25eabe33d"
-    },
-    {
       "path": "package-lock.json",
-      "shippedSha256": "bfd320442399548d13b438cf4401b40188dfffb323de068f983e445ad923f817",
+      "shippedSha256": "a25028a96e26a63da471c8e567a556d53a46520987858b33996a15efc69735a8",
       "sourcePath": "package-lock.json",
-      "upstreamSha256": "bfd320442399548d13b438cf4401b40188dfffb323de068f983e445ad923f817"
+      "upstreamSha256": "a25028a96e26a63da471c8e567a556d53a46520987858b33996a15efc69735a8"
     },
     {
       "path": "package.json",
-      "shippedSha256": "9fbe08c591156c43465b8d814bf6948c5c309e019c06c4d93f707c4002a9a8aa",
+      "shippedSha256": "9b5e8a2f307ceb1c3873af8330ad019ceae15d2f61ddf3fe07a7d45feed4396e",
       "sourcePath": "package.json",
-      "upstreamSha256": "ad6ec6c9b70ee87daca67727ba15217453d82cf7e900c9bf6dc553f43abaaba9",
+      "upstreamSha256": "5f071477a9fbea2f768d85c9cb29d787e165fd78b234786812421e64b93d72e6",
       "origin": "SuperWagie retains official documentation in the vendored package"
-    },
-    {
-      "path": "README.md",
-      "shippedSha256": "68ac0e50a8423225cd13fa00ad311e6867c949dcba928cafdc51d8a8aa4b85de",
-      "sourcePath": "README.md",
-      "upstreamSha256": "68ac0e50a8423225cd13fa00ad311e6867c949dcba928cafdc51d8a8aa4b85de"
     },
     {
       "path": "references/dependencies.json",
@@ -323,9 +347,9 @@
     },
     {
       "path": "scripts/build-style-catalog.mjs",
-      "shippedSha256": "f266c5e192df369fbae0dda8185f703efc16a0c3414f3b459fa85e288bee284a",
+      "shippedSha256": "c136efb25b3b9673314121815442f86b4220c6eaac0ea2e19b6137c4a4e5c482",
       "sourcePath": "scripts/build-style-catalog.mjs",
-      "upstreamSha256": "f266c5e192df369fbae0dda8185f703efc16a0c3414f3b459fa85e288bee284a"
+      "upstreamSha256": "c136efb25b3b9673314121815442f86b4220c6eaac0ea2e19b6137c4a4e5c482"
     },
     {
       "path": "scripts/build.mjs",
@@ -370,10 +394,10 @@
       "upstreamSha256": "0a81be93e2286e87011e4d7b949dc9c03323039596110140c8fcff35813e9a2f"
     },
     {
-      "path": "SECURITY.md",
-      "shippedSha256": "f532cf8ed9e3b0bd27fe65b1a22b3426ef272c22e16996444ce7b5c3988c81c9",
-      "sourcePath": "SECURITY.md",
-      "upstreamSha256": "f532cf8ed9e3b0bd27fe65b1a22b3426ef272c22e16996444ce7b5c3988c81c9"
+      "path": "skills/superppt/SKILL.md",
+      "shippedSha256": "41304949ac4cead173708c4e5f2ae1884eb0c07d1a34c0050f0ecb1b73c9f33d",
+      "sourcePath": "skills/superppt/SKILL.md",
+      "upstreamSha256": "3bb3886fd84e88407a14919e18e402d3958538cbc615a0d44c3b853544d66846"
     },
     {
       "path": "skills/superppt/agents/openai.yaml",
@@ -382,10 +406,16 @@
       "upstreamSha256": "35a4e40eebefcf3d08a39c3ac7568c8bba850f02edf10e406599d37633b24e7c"
     },
     {
+      "path": "skills/superppt/assets/styles/README.md",
+      "shippedSha256": "316eebd13ed06b1e5e59d5d1b7293f8fca10ab18079cad70b2765ffecbe923ad",
+      "sourcePath": "skills/superppt/assets/styles/README.md",
+      "upstreamSha256": "316eebd13ed06b1e5e59d5d1b7293f8fca10ab18079cad70b2765ffecbe923ad"
+    },
+    {
       "path": "skills/superppt/assets/styles/catalog.json",
-      "shippedSha256": "f7c0f5f75e75e1f9c9641a981ae9d84c68cd20a39eed3cb1937a9e50b8d7d8a5",
+      "shippedSha256": "a4a6d764adcfae04561941853fa4d1a4b94095b14a0ea15bbe6c66941456ee2b",
       "sourcePath": "skills/superppt/assets/styles/catalog.json",
-      "upstreamSha256": "f7c0f5f75e75e1f9c9641a981ae9d84c68cd20a39eed3cb1937a9e50b8d7d8a5"
+      "upstreamSha256": "a4a6d764adcfae04561941853fa4d1a4b94095b14a0ea15bbe6c66941456ee2b"
     },
     {
       "path": "skills/superppt/assets/styles/provenance.json",
@@ -394,22 +424,22 @@
       "upstreamSha256": "2bec775c5d4af72ff0b5e63e25adedb6819f9b325b0ab8f8b8ba479e2de41c32"
     },
     {
-      "path": "skills/superppt/assets/styles/README.md",
-      "shippedSha256": "316eebd13ed06b1e5e59d5d1b7293f8fca10ab18079cad70b2765ffecbe923ad",
-      "sourcePath": "skills/superppt/assets/styles/README.md",
-      "upstreamSha256": "316eebd13ed06b1e5e59d5d1b7293f8fca10ab18079cad70b2765ffecbe923ad"
-    },
-    {
       "path": "skills/superppt/assets/styles/remote-assets.json",
       "shippedSha256": "63ba7d93542245873d1673538d8bec937dc847ada33f7a9b8c865d7f1d145d60",
       "sourcePath": "skills/superppt/assets/styles/remote-assets.json",
       "upstreamSha256": "63ba7d93542245873d1673538d8bec937dc847ada33f7a9b8c865d7f1d145d60"
     },
     {
+      "path": "skills/superppt/references/专业风格与HTML生成规范.md",
+      "shippedSha256": "3a5e404f7d86fbadc9e2f9fff87c460580f9feb8541a0fd8b85f011b22320381",
+      "sourcePath": "skills/superppt/references/专业风格与HTML生成规范.md",
+      "upstreamSha256": "3a5e404f7d86fbadc9e2f9fff87c460580f9feb8541a0fd8b85f011b22320381"
+    },
+    {
       "path": "skills/superppt/references/依赖说明.md",
-      "shippedSha256": "f73d07d34f62e0e20893131d687b04ca379c906be5f747ac6b35c772b4997918",
+      "shippedSha256": "72f2e438663dc114e618a066e11b975e1f2d61bd7c5d71cd6d5c3492e4b1b481",
       "sourcePath": "skills/superppt/references/依赖说明.md",
-      "upstreamSha256": "a69de6c73a7e9a9448b15724f3361a12ead92aa55ccc6f3679b2ee494eb5ab77"
+      "upstreamSha256": "f31d36d77c5726f0d56e15dd84d7b730eb03304de5d874aec5c304b3f19256b0"
     },
     {
       "path": "skills/superppt/references/修改路由.md",
@@ -436,12 +466,6 @@
       "upstreamSha256": "0eadf18265ae84b2da334c80b053dc640b0c989d1cac2ab7a2fbe4c4830707ad"
     },
     {
-      "path": "skills/superppt/SKILL.md",
-      "shippedSha256": "ed3d8fe9226d0a7a158b4feaf4bc345c3fddb2a1846b9f0d1317555d0b6f129a",
-      "sourcePath": "skills/superppt/SKILL.md",
-      "upstreamSha256": "2502daefa0f5dddd8441f5bac6f63093137e4e052e68d31a71a192c1ac296c8e"
-    },
-    {
       "path": "src/cli.ts",
       "shippedSha256": "7af63f98b3018a7c41e4a93a13cc2a5dd026d58c9a6b6ddd2f0572ff3db8eec4",
       "sourcePath": "src/cli.ts",
@@ -449,9 +473,9 @@
     },
     {
       "path": "src/deck-revisions/archive.ts",
-      "shippedSha256": "caef8a3e7f058c94eed03f5212917e7b1c377ce4cae54dd749cb9a03e7be8f6c",
+      "shippedSha256": "e3434e477b406bc323ec3351239e5c318e6dc145c475b3eb6f8a911a7b4beab7",
       "sourcePath": "src/deck-revisions/archive.ts",
-      "upstreamSha256": "caef8a3e7f058c94eed03f5212917e7b1c377ce4cae54dd749cb9a03e7be8f6c"
+      "upstreamSha256": "e3434e477b406bc323ec3351239e5c318e6dc145c475b3eb6f8a911a7b4beab7"
     },
     {
       "path": "src/deck-revisions/ooxml.ts",
@@ -467,15 +491,15 @@
     },
     {
       "path": "src/deck-revisions/shape-tree.ts",
-      "shippedSha256": "a8bfd9cec6f5151f1950d7ef5d4ffc8408edf4db5bd9aa99a7e07b772b234a30",
+      "shippedSha256": "7078f3710cbbcdb2b5f210875dd90f340b27755079045f6faf07b0dd4d7d705d",
       "sourcePath": "src/deck-revisions/shape-tree.ts",
-      "upstreamSha256": "a8bfd9cec6f5151f1950d7ef5d4ffc8408edf4db5bd9aa99a7e07b772b234a30"
+      "upstreamSha256": "7078f3710cbbcdb2b5f210875dd90f340b27755079045f6faf07b0dd4d7d705d"
     },
     {
       "path": "src/deck-revisions/task-deck.ts",
-      "shippedSha256": "2a1be927e594d2143ec209bd6ea1a08d2cc6edfa3e7deb9a432307ecb37aa9d6",
+      "shippedSha256": "90dfdc0aaefc7b940154101a018efecd62b8d6c6cf9f1344427f8a52decd694a",
       "sourcePath": "src/deck-revisions/task-deck.ts",
-      "upstreamSha256": "89137d07d6648fbf7e2b5f43a25f96a16d9b71e61b07c1c71dc6522fb6d3ea45"
+      "upstreamSha256": "9d1123187d587dec5d0e124ec61fb42921304e49d7fb761e258c07b84921873b"
     },
     {
       "path": "src/deck-revisions/task-edit.ts",
@@ -497,9 +521,9 @@
     },
     {
       "path": "src/deck-revisions/task-splice.ts",
-      "shippedSha256": "56a5682b7418d4a81c14701d73d7da6599fe4b8f7ad8765e815c91e4e2a04f2b",
+      "shippedSha256": "60058cd147e7f21097ff6ec33712c8ec1a1d81aa8032ece5d9bf4bde9569a9df",
       "sourcePath": "src/deck-revisions/task-splice.ts",
-      "upstreamSha256": "56a5682b7418d4a81c14701d73d7da6599fe4b8f7ad8765e815c91e4e2a04f2b"
+      "upstreamSha256": "60058cd147e7f21097ff6ec33712c8ec1a1d81aa8032ece5d9bf4bde9569a9df"
     },
     {
       "path": "src/deck-revisions/topology.ts",
@@ -569,21 +593,69 @@
     },
     {
       "path": "src/generation/style-reference.ts",
-      "shippedSha256": "c851821c79d4c0a34ebf2fd0fc9dd55250c9bc330b4c9ee2b6b85d91041fbe08",
+      "shippedSha256": "be5be95afc2bfd6e1f01aa649b89216a40dbdfcf06fd9580b73a951b798b8022",
       "sourcePath": "src/generation/style-reference.ts",
-      "upstreamSha256": "c851821c79d4c0a34ebf2fd0fc9dd55250c9bc330b4c9ee2b6b85d91041fbe08"
+      "upstreamSha256": "be5be95afc2bfd6e1f01aa649b89216a40dbdfcf06fd9580b73a951b798b8022"
     },
     {
       "path": "src/generation/task-batch.ts",
-      "shippedSha256": "5248bc2b8e4d9477f8c46561534cc6a287b5fb04893cec02e125844f16241d49",
+      "shippedSha256": "8f8e0f5ecc9274670ba24a6c42c2f4e14137a639fd7a34b7fc40ce9b313b212b",
       "sourcePath": "src/generation/task-batch.ts",
-      "upstreamSha256": "5248bc2b8e4d9477f8c46561534cc6a287b5fb04893cec02e125844f16241d49"
+      "upstreamSha256": "8f8e0f5ecc9274670ba24a6c42c2f4e14137a639fd7a34b7fc40ce9b313b212b"
+    },
+    {
+      "path": "src/html-deck/chrome.ts",
+      "shippedSha256": "b479a8bef12f44e4d5f55f3eb72695258409c2739fed4b864bc2ace0273661e6",
+      "sourcePath": "src/html-deck/chrome.ts",
+      "upstreamSha256": "c846b1efb17f603e18cd976d80200818646a7cb18321268394d0dbf9e443fc59"
+    },
+    {
+      "path": "src/html-deck/dom-extractor.ts",
+      "shippedSha256": "f3c5bbbb0a2df1a323cd6c9ff9a72ada1b372b92f73df7d50f40ea57fcd80e94",
+      "sourcePath": "src/html-deck/dom-extractor.ts",
+      "upstreamSha256": "f3c5bbbb0a2df1a323cd6c9ff9a72ada1b372b92f73df7d50f40ea57fcd80e94"
+    },
+    {
+      "path": "src/html-deck/html-to-pptx.ts",
+      "shippedSha256": "30f946b00548c2db2acfa8160b6a998a9cf21da2200e1ed90f887b4773d0b11e",
+      "sourcePath": "src/html-deck/html-to-pptx.ts",
+      "upstreamSha256": "30f946b00548c2db2acfa8160b6a998a9cf21da2200e1ed90f887b4773d0b11e"
+    },
+    {
+      "path": "src/html-deck/index.ts",
+      "shippedSha256": "304b948d9f389187b6a1feb97b068a8161097cd1474d5eae3b5b303413ce666c",
+      "sourcePath": "src/html-deck/index.ts",
+      "upstreamSha256": "304b948d9f389187b6a1feb97b068a8161097cd1474d5eae3b5b303413ce666c"
+    },
+    {
+      "path": "src/html-deck/ooxml-craft.ts",
+      "shippedSha256": "9ed3c1bbda1cf8103fb20443f4b1566032a241033008d5545a912a83119769f0",
+      "sourcePath": "src/html-deck/ooxml-craft.ts",
+      "upstreamSha256": "9ed3c1bbda1cf8103fb20443f4b1566032a241033008d5545a912a83119769f0"
+    },
+    {
+      "path": "src/html-deck/schemas.ts",
+      "shippedSha256": "d51f3e84d2fd2dae4671c15fbd441e2ca6ee591b1197def7d09e826610395d7a",
+      "sourcePath": "src/html-deck/schemas.ts",
+      "upstreamSha256": "d51f3e84d2fd2dae4671c15fbd441e2ca6ee591b1197def7d09e826610395d7a"
+    },
+    {
+      "path": "src/html-deck/svg-assets.ts",
+      "shippedSha256": "4f7ffd18c1614ea473699092895c9017796f249ffe68629570292f5d8cd567a3",
+      "sourcePath": "src/html-deck/svg-assets.ts",
+      "upstreamSha256": "4f7ffd18c1614ea473699092895c9017796f249ffe68629570292f5d8cd567a3"
+    },
+    {
+      "path": "src/html-deck/verify-pptx.ts",
+      "shippedSha256": "97a82c7d36d7b2604de2d8794a40e24ebd912e1ab9b9825a5821bb10f6a7bff0",
+      "sourcePath": "src/html-deck/verify-pptx.ts",
+      "upstreamSha256": "97a82c7d36d7b2604de2d8794a40e24ebd912e1ab9b9825a5821bb10f6a7bff0"
     },
     {
       "path": "src/planning/chat-review.ts",
-      "shippedSha256": "4515fc0a333dbc0c4f9bedf263ff2b1c2658a41616cf61b63967e69e7490767f",
+      "shippedSha256": "c9f8a5423034159ecd7c3610c230598ee34aed1847a1b3de3be71e1821cbedc3",
       "sourcePath": "src/planning/chat-review.ts",
-      "origin": "SuperWagie plan-review adaptation"
+      "upstreamSha256": "c9f8a5423034159ecd7c3610c230598ee34aed1847a1b3de3be71e1821cbedc3"
     },
     {
       "path": "src/planning/context.ts",
@@ -593,15 +665,15 @@
     },
     {
       "path": "src/planning/review-model.ts",
-      "shippedSha256": "7379ee31a7028f3e8f0bdbf7682dade9c40b567924cb5d55cba9a07522714ec9",
+      "shippedSha256": "c080c64bebde70aa5d840da063aec4d0616dee3f5e615c648a98fb4dee7f28ed",
       "sourcePath": "src/planning/review-model.ts",
-      "upstreamSha256": "7379ee31a7028f3e8f0bdbf7682dade9c40b567924cb5d55cba9a07522714ec9"
+      "upstreamSha256": "c080c64bebde70aa5d840da063aec4d0616dee3f5e615c648a98fb4dee7f28ed"
     },
     {
       "path": "src/planning/review-view.ts",
-      "shippedSha256": "20d7c00df431532dc6c8ed893ad70505d2e46e1554b31fa406988d3896fc8ba8",
+      "shippedSha256": "fda63744ff2598357da46db1c82b60c2c08f30ca30d3acccc1bdb8d3860dab87",
       "sourcePath": "src/planning/review-view.ts",
-      "upstreamSha256": "20d7c00df431532dc6c8ed893ad70505d2e46e1554b31fa406988d3896fc8ba8"
+      "upstreamSha256": "fda63744ff2598357da46db1c82b60c2c08f30ca30d3acccc1bdb8d3860dab87"
     },
     {
       "path": "src/planning/schemas.ts",
@@ -623,9 +695,9 @@
     },
     {
       "path": "src/project/markdown-link.ts",
-      "shippedSha256": "84bf9a28ca25346d5ded2014b6b8f29c80ed5c2b4b2dad81e37f5254c1ef25e2",
+      "shippedSha256": "4f719e7a294a7c6e288d97f2f7335a774a0235bccafb929ab0bfc567e2a9cbc4",
       "sourcePath": "src/project/markdown-link.ts",
-      "origin": "SuperWagie plan-review adaptation"
+      "upstreamSha256": "4f719e7a294a7c6e288d97f2f7335a774a0235bccafb929ab0bfc567e2a9cbc4"
     },
     {
       "path": "src/project/paths.ts",
@@ -653,9 +725,9 @@
     },
     {
       "path": "src/styles/catalog.ts",
-      "shippedSha256": "143040d6a4bc80f9f0054c8ab6677c9d0de0ba0969480c29ffce03f408cf8a06",
+      "shippedSha256": "0c7701368a1146daad08b4d75cd4625b118acf5c2783ea977ba344f9b3a7918e",
       "sourcePath": "src/styles/catalog.ts",
-      "upstreamSha256": "143040d6a4bc80f9f0054c8ab6677c9d0de0ba0969480c29ffce03f408cf8a06"
+      "upstreamSha256": "0c7701368a1146daad08b4d75cd4625b118acf5c2783ea977ba344f9b3a7918e"
     },
     {
       "path": "src/styles/prompt-compiler.ts",
@@ -671,27 +743,27 @@
     },
     {
       "path": "src/styles/schemas.ts",
-      "shippedSha256": "f36052ca2257f63eec185165f0fc59629dc6cd840b943c79eab4e80160c7042b",
+      "shippedSha256": "3cd77bd9a6ed648a18ed1a229c38a1a933f93d4a0df1a20bc5162352e4872794",
       "sourcePath": "src/styles/schemas.ts",
-      "upstreamSha256": "f36052ca2257f63eec185165f0fc59629dc6cd840b943c79eab4e80160c7042b"
+      "upstreamSha256": "3cd77bd9a6ed648a18ed1a229c38a1a933f93d4a0df1a20bc5162352e4872794"
     },
     {
       "path": "src/styles/selection-view.ts",
-      "shippedSha256": "a41c32f47ff3b0cc99dfd981fd85d2ac1b836df07d240b8e7806f04e1fcc3bd7",
+      "shippedSha256": "93cf97390857c51cebf4844b1e5a8977c6e308f29b502f3b757c97cf1782efee",
       "sourcePath": "src/styles/selection-view.ts",
-      "upstreamSha256": "a41c32f47ff3b0cc99dfd981fd85d2ac1b836df07d240b8e7806f04e1fcc3bd7"
+      "upstreamSha256": "93cf97390857c51cebf4844b1e5a8977c6e308f29b502f3b757c97cf1782efee"
     },
     {
       "path": "src/styles/selection.ts",
-      "shippedSha256": "44c76cc8c5faaa331a2370fa0aca24b5080fc6635760f5aaf62daafc0b300ae0",
+      "shippedSha256": "51390cd77126199f2c67f2d2a37e756e976c140c0d3dcad2ac512d6dddc1c584",
       "sourcePath": "src/styles/selection.ts",
-      "upstreamSha256": "44c76cc8c5faaa331a2370fa0aca24b5080fc6635760f5aaf62daafc0b300ae0"
+      "upstreamSha256": "51390cd77126199f2c67f2d2a37e756e976c140c0d3dcad2ac512d6dddc1c584"
     },
     {
       "path": "src/workflow/continue.ts",
-      "shippedSha256": "f26aa153a66bd3f27bddf802a4900f7d6d6778c10633861ef1ce650f09053b5b",
+      "shippedSha256": "6e455f3d62575695dd6687204a1ecb85d864874d1cbcf5bfa2e9fdb70450522a",
       "sourcePath": "src/workflow/continue.ts",
-      "upstreamSha256": "f26aa153a66bd3f27bddf802a4900f7d6d6778c10633861ef1ce650f09053b5b"
+      "upstreamSha256": "6e455f3d62575695dd6687204a1ecb85d864874d1cbcf5bfa2e9fdb70450522a"
     },
     {
       "path": "src/workflow/contracts.ts",
@@ -701,21 +773,21 @@
     },
     {
       "path": "src/workflow/decide.ts",
-      "shippedSha256": "a7b760587a359ae5bf7379c462387c986311747f9cc8f6af4352a1a399078f26",
+      "shippedSha256": "c287c239beb0c40e8297f337a8d5f45c5fc8806926c567894f3498c41d2383e2",
       "sourcePath": "src/workflow/decide.ts",
-      "upstreamSha256": "a7b760587a359ae5bf7379c462387c986311747f9cc8f6af4352a1a399078f26"
+      "upstreamSha256": "c287c239beb0c40e8297f337a8d5f45c5fc8806926c567894f3498c41d2383e2"
     },
     {
       "path": "src/workflow/planning.ts",
-      "shippedSha256": "2b3e4d85e5d00dee9f7ba3a8d4948ce0fe2fc2b7f1fef8ce0c0a172cfa2d6ec6",
+      "shippedSha256": "0612a368789523148ba23afc52cde6a3e293b763cc0ddd8ba436ca2bcae8a82d",
       "sourcePath": "src/workflow/planning.ts",
-      "upstreamSha256": "63ab76a742fdffc45970f3f3d5c00135664cc1e717b640baf12531c51d19c477"
+      "upstreamSha256": "0612a368789523148ba23afc52cde6a3e293b763cc0ddd8ba436ca2bcae8a82d"
     },
     {
       "path": "src/workflow/reuse.ts",
-      "shippedSha256": "7327079a942212430fb91b925e901122e07a3861d08e1a4beb5bb6468e8380a9",
+      "shippedSha256": "a31fe943af7d967f80190e70250adb31d23f10702b4556b94a17c4bdd580e991",
       "sourcePath": "src/workflow/reuse.ts",
-      "upstreamSha256": "7327079a942212430fb91b925e901122e07a3861d08e1a4beb5bb6468e8380a9"
+      "upstreamSha256": "a31fe943af7d967f80190e70250adb31d23f10702b4556b94a17c4bdd580e991"
     },
     {
       "path": "superwagie-cli.ps1",
@@ -743,33 +815,33 @@
     },
     {
       "path": "tests/batch-progress.test.ts",
-      "shippedSha256": "e17f3220961c1b9d9752c5b0cde11e0c7ccc1c4ae3a81edf5f843afe6fad0d1a",
+      "shippedSha256": "2809cd47965183c85b763a20cb3a293a004a0ad41f72eb1099880cc5626a8648",
       "sourcePath": "tests/batch-progress.test.ts",
-      "upstreamSha256": "e17f3220961c1b9d9752c5b0cde11e0c7ccc1c4ae3a81edf5f843afe6fad0d1a"
+      "upstreamSha256": "2809cd47965183c85b763a20cb3a293a004a0ad41f72eb1099880cc5626a8648"
     },
     {
       "path": "tests/business-style-source.test.ts",
-      "shippedSha256": "c47f3114cb3752a79840b8cca2a480af3aa259856f2dc182b0679e4f17b2fab6",
+      "shippedSha256": "a2bdfa7acaf72a3f36d4691fda74a7b7d3a42a2144283e9c0fbc91512983643e",
       "sourcePath": "tests/business-style-source.test.ts",
-      "upstreamSha256": "c47f3114cb3752a79840b8cca2a480af3aa259856f2dc182b0679e4f17b2fab6"
+      "upstreamSha256": "a2bdfa7acaf72a3f36d4691fda74a7b7d3a42a2144283e9c0fbc91512983643e"
     },
     {
       "path": "tests/chat-plan-review-assets.test.ts",
       "shippedSha256": "6cfd4fb63561ebb0aae8f4438f778762a22c26acc1b200f5a5da0af0ad29c3cd",
       "sourcePath": "tests/chat-plan-review-assets.test.ts",
-      "origin": "SuperWagie plan-review adaptation"
+      "upstreamSha256": "6cfd4fb63561ebb0aae8f4438f778762a22c26acc1b200f5a5da0af0ad29c3cd"
     },
     {
       "path": "tests/chat-plan-review.test.ts",
-      "shippedSha256": "07e8649d3b37045d62d87cda4048f291ad8c341e05acdcb146b71a751520cf2a",
+      "shippedSha256": "bdc4d13900a561e756240065d4716ca3961f61aa70dcf9c404076b1566eeffb1",
       "sourcePath": "tests/chat-plan-review.test.ts",
-      "origin": "SuperWagie plan-review adaptation"
+      "upstreamSha256": "9aa42379e3ca58d388f9aed3a7b20f9c1f3bda2c580160927732898077267376"
     },
     {
       "path": "tests/fast-cli.test.ts",
-      "shippedSha256": "d72dbd78e0e9486cb2dcaf676f4b88d0d9cfc5dd77b41ab74b8ca96e69a5b2a8",
+      "shippedSha256": "584a67f03a98905ac5c8c8bbfe5b019b987b54df66a47f9663e42c36075904f2",
       "sourcePath": "tests/fast-cli.test.ts",
-      "upstreamSha256": "d72dbd78e0e9486cb2dcaf676f4b88d0d9cfc5dd77b41ab74b8ca96e69a5b2a8"
+      "upstreamSha256": "584a67f03a98905ac5c8c8bbfe5b019b987b54df66a47f9663e42c36075904f2"
     },
     {
       "path": "tests/fast-contract.test.ts",
@@ -785,9 +857,9 @@
     },
     {
       "path": "tests/fast-editing.test.ts",
-      "shippedSha256": "d16a646d3c8838b78f5cf348415d4b675c293173287404fc4999ff657e36bb57",
+      "shippedSha256": "85233894e2226c535beef7fcd288c7cf87b667b4f8b2d3036f8c3865388a0559",
       "sourcePath": "tests/fast-editing.test.ts",
-      "upstreamSha256": "d16a646d3c8838b78f5cf348415d4b675c293173287404fc4999ff657e36bb57"
+      "upstreamSha256": "85233894e2226c535beef7fcd288c7cf87b667b4f8b2d3036f8c3865388a0559"
     },
     {
       "path": "tests/fast-generation.test.ts",
@@ -797,9 +869,9 @@
     },
     {
       "path": "tests/fast-planning.test.ts",
-      "shippedSha256": "d94deae47736174bfcfff6e3d9d42eef68cdd73d4fb72706f7067c8a2502c609",
+      "shippedSha256": "26cf94ab121a406cee14b36da36149d03eb3b261534afaab80761be92876f45e",
       "sourcePath": "tests/fast-planning.test.ts",
-      "upstreamSha256": "d211632da7f0147b816977f456e33483441f09116db42957aca43d4a10b35edc"
+      "upstreamSha256": "26cf94ab121a406cee14b36da36149d03eb3b261534afaab80761be92876f45e"
     },
     {
       "path": "tests/fast-recovery.test.ts",
@@ -905,15 +977,39 @@
     },
     {
       "path": "tests/helpers/fast-task.ts",
-      "shippedSha256": "446a5825d49d2067599cfed0310b84acc5b645e12f70b0f4cc2971ac22c888d6",
+      "shippedSha256": "467c585fb3913580459df15778e400728608c19f58539c149adc2615483ff857",
       "sourcePath": "tests/helpers/fast-task.ts",
-      "upstreamSha256": "446a5825d49d2067599cfed0310b84acc5b645e12f70b0f4cc2971ac22c888d6"
+      "upstreamSha256": "467c585fb3913580459df15778e400728608c19f58539c149adc2615483ff857"
     },
     {
       "path": "tests/helpers/style-selection-assets.ts",
       "shippedSha256": "ec9e91cc0f5f3864e1c397023c6fae6e68b5ba2747fa5bd960b482998e669ee0",
       "sourcePath": "tests/helpers/style-selection-assets.ts",
       "upstreamSha256": "ec9e91cc0f5f3864e1c397023c6fae6e68b5ba2747fa5bd960b482998e669ee0"
+    },
+    {
+      "path": "tests/html-chart-splice.test.ts",
+      "shippedSha256": "695a0ce3b8d9d8a78a72d192f8f9a60976d9ec71b3dfa36680c25f9e5c4edc26",
+      "sourcePath": "tests/html-chart-splice.test.ts",
+      "upstreamSha256": "695a0ce3b8d9d8a78a72d192f8f9a60976d9ec71b3dfa36680c25f9e5c4edc26"
+    },
+    {
+      "path": "tests/html-deck.test.ts",
+      "shippedSha256": "31369627fa26ebf1b012f09d0e14057bb23c7464f02342480159fff5b0fe3673",
+      "sourcePath": "tests/html-deck.test.ts",
+      "upstreamSha256": "31369627fa26ebf1b012f09d0e14057bb23c7464f02342480159fff5b0fe3673"
+    },
+    {
+      "path": "tests/html-dom.test.ts",
+      "shippedSha256": "cfc7d4e224c4137415f354431b05fe59d64bde5cc46326313fdf6b06871015c9",
+      "sourcePath": "tests/html-dom.test.ts",
+      "upstreamSha256": "cfc7d4e224c4137415f354431b05fe59d64bde5cc46326313fdf6b06871015c9"
+    },
+    {
+      "path": "tests/html-pptx-preview.test.ts",
+      "shippedSha256": "ff182d3cc824a37d878abcdbaa0f94a7d61cafa443ae5858d87892d2227aeb6e",
+      "sourcePath": "tests/html-pptx-preview.test.ts",
+      "upstreamSha256": "ff182d3cc824a37d878abcdbaa0f94a7d61cafa443ae5858d87892d2227aeb6e"
     },
     {
       "path": "tests/image-intent.test.ts",
@@ -929,15 +1025,15 @@
     },
     {
       "path": "tests/markdown-link.test.ts",
-      "shippedSha256": "8483445a19f3a876549b5a82a5c5d7fc1634ba599b535ad8c9dc0a5f4044cdf5",
+      "shippedSha256": "9fb2674743812d25388f495263ddfd34ecb255d2777a5b0047b84bacae0961e3",
       "sourcePath": "tests/markdown-link.test.ts",
-      "origin": "SuperWagie plan-review adaptation"
+      "upstreamSha256": "9fb2674743812d25388f495263ddfd34ecb255d2777a5b0047b84bacae0961e3"
     },
     {
       "path": "tests/plan-review.test.ts",
-      "shippedSha256": "4a2faff9232fa07bce8cfcd25bbd7488b0f054d7654252c29ccb11c0da7c5172",
+      "shippedSha256": "efe2b9f573048c4546d17220d0f24559ae59befe7c480a722e7f898ef989e426",
       "sourcePath": "tests/plan-review.test.ts",
-      "upstreamSha256": "fb22a21ae049e07b0a4e4d73174868436f32c90f84edb64da4d67a0a20eab69b"
+      "upstreamSha256": "efe2b9f573048c4546d17220d0f24559ae59befe7c480a722e7f898ef989e426"
     },
     {
       "path": "tests/planning-context.test.ts",
@@ -953,9 +1049,9 @@
     },
     {
       "path": "tests/release-install.test.ts",
-      "shippedSha256": "9980a216109cb4230aad4aa1a53769b36721a696729a419588331005dff9776d",
+      "shippedSha256": "22b5a5b5b15d5110a89460081b72913418d30f3ae809dbe74108e950c07b3a30",
       "sourcePath": "tests/release-install.test.ts",
-      "upstreamSha256": "9980a216109cb4230aad4aa1a53769b36721a696729a419588331005dff9776d"
+      "upstreamSha256": "22b5a5b5b15d5110a89460081b72913418d30f3ae809dbe74108e950c07b3a30"
     },
     {
       "path": "tests/remote-style-assets.test.ts",
@@ -977,9 +1073,9 @@
     },
     {
       "path": "tests/sample-visual-qa.test.ts",
-      "shippedSha256": "e766a9861eb9fe3a400bd9693357809e6a7ddc29d52d5a21b15abca1db042c39",
+      "shippedSha256": "001eda25d33a17ec23e2b60dc9fa85b87bc2dc19ccff28e38022b06ef3796815",
       "sourcePath": "tests/sample-visual-qa.test.ts",
-      "upstreamSha256": "e766a9861eb9fe3a400bd9693357809e6a7ddc29d52d5a21b15abca1db042c39"
+      "upstreamSha256": "001eda25d33a17ec23e2b60dc9fa85b87bc2dc19ccff28e38022b06ef3796815"
     },
     {
       "path": "tests/slide-size.test.ts",
@@ -989,9 +1085,9 @@
     },
     {
       "path": "tests/style-catalog.test.ts",
-      "shippedSha256": "8d2a8613ba85acccb26f3d3162980b01288422e18c577876ffebfd1cc768da20",
+      "shippedSha256": "9f3c0fd6a3076ff5fc385c8d40e41c3a576c31ec6aecbce60f50b6a72b694707",
       "sourcePath": "tests/style-catalog.test.ts",
-      "upstreamSha256": "8d2a8613ba85acccb26f3d3162980b01288422e18c577876ffebfd1cc768da20"
+      "upstreamSha256": "9f3c0fd6a3076ff5fc385c8d40e41c3a576c31ec6aecbce60f50b6a72b694707"
     },
     {
       "path": "tests/style-options.test.ts",
@@ -1007,9 +1103,9 @@
     },
     {
       "path": "tests/style-selection.test.ts",
-      "shippedSha256": "320d39186f2a83a0b70fc1f009321d5f81fbc70e77f1ead5244021254cfc4e37",
+      "shippedSha256": "969de6d123f02bcc7a583a5bf1b04fa72ee411d378a85722a7dd44ca1c3b7d8f",
       "sourcePath": "tests/style-selection.test.ts",
-      "upstreamSha256": "320d39186f2a83a0b70fc1f009321d5f81fbc70e77f1ead5244021254cfc4e37"
+      "upstreamSha256": "969de6d123f02bcc7a583a5bf1b04fa72ee411d378a85722a7dd44ca1c3b7d8f"
     },
     {
       "path": "tests/style-workflow.test.ts",

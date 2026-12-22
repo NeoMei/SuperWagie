@@ -7,14 +7,51 @@ const { createRequire } = require('node:module');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 
-const runPackage = (t, args) => {
+const runPackage = (t, args, extraEnv = {}) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'superwagie-package-signing-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const bun = path.join(directory, 'bun');
   const output = path.join(directory, 'arguments.json');
-  fs.writeFileSync(bun, `#!${process.execPath}\nrequire('node:fs').writeFileSync(process.env.PACKAGE_ARGUMENTS, JSON.stringify({ args: process.argv.slice(2), adhoc: process.env.SUPERWAGIE_MACOS_ADHOC }));\n`, { mode: 0o755 });
+  fs.writeFileSync(
+    bun,
+    `#!${process.execPath}
+const fs = require('node:fs');
+const apiKey = process.env.APPLE_API_KEY || '';
+fs.writeFileSync(process.env.PACKAGE_ARGUMENTS, JSON.stringify({
+  args: process.argv.slice(2),
+  adhoc: process.env.SUPERWAGIE_MACOS_ADHOC,
+  appleApiKey: apiKey,
+  appleApiKeyExistsDuringBuild: apiKey ? fs.existsSync(apiKey) : false,
+  appleApiKeyMode: apiKey && fs.existsSync(apiKey) ? (fs.statSync(apiKey).mode & 0o777) : null,
+  appleApiKeyContent: apiKey && fs.existsSync(apiKey) ? fs.readFileSync(apiKey, 'utf8') : null,
+  appleApiKeyId: process.env.APPLE_API_KEY_ID || '',
+  appleApiIssuer: process.env.APPLE_API_ISSUER || '',
+  appleAppSpecificPassword: process.env.APPLE_APP_SPECIFIC_PASSWORD || '',
+  appleKeychainProfile: process.env.APPLE_KEYCHAIN_PROFILE || '',
+}));
+`,
+    { mode: 0o755 },
+  );
+  const cleanEnv = { ...process.env };
+  for (const key of [
+    'APPLE_ID',
+    'APPLE_PASSWORD',
+    'APPLE_APP_SPECIFIC_PASSWORD',
+    'APPLE_TEAM_ID',
+    'APPLE_API_KEY',
+    'APPLE_API_KEY_BASE64',
+    'APPLE_API_KEY_ID',
+    'APPLE_API_ISSUER',
+    'APPLE_KEYCHAIN_PROFILE',
+    'APP_STORE_CONNECT_KEY_ID',
+    'APP_STORE_CONNECT_ISSUER_ID',
+    'APP_STORE_CONNECT_PRIVATE_KEY_BASE64',
+    'SUPERWAGIE_REQUIRE_NOTARIZE',
+  ]) {
+    delete cleanEnv[key];
+  }
   const result = spawnSync(process.execPath, [path.join(__dirname, 'package.mjs'), ...args], {
-    env: { ...process.env, npm_execpath: bun, PACKAGE_ARGUMENTS: output },
+    env: { ...cleanEnv, HOME: directory, npm_execpath: bun, PACKAGE_ARGUMENTS: output, ...extraEnv },
     encoding: 'utf8',
   });
   return { result, forwarded: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, 'utf8')) : null };
@@ -25,6 +62,7 @@ test('explicit ad-hoc packaging consumes its flag and requires full signing with
   assert.equal(result.status, 0, result.stderr);
   assert.equal(forwarded.args.includes('--adhoc'), false);
   assert(forwarded.args.includes('--config.mac.identity=-'));
+  assert(forwarded.args.includes('--config.mac.notarize=false'));
   assert(forwarded.args.includes('--config.forceCodeSigning=true'));
   assert(forwarded.args.includes('--config.mac.strictVerify=true'));
   assert(forwarded.args.includes('--publish=never'));
@@ -38,6 +76,7 @@ test('explicit ad-hoc packaging consumes its flag and requires full signing with
   const { validateConfiguration } = builderRequire('app-builder-lib/out/util/config/config');
   await validateConfiguration(options.config, { isEnabled: false });
   assert.equal(options.config.mac.identity, '-');
+  assert.equal(options.config.mac.notarize, false);
   assert.equal(options.config.mac.strictVerify, true);
   assert.equal(options.config.forceCodeSigning, true);
   assert.equal(options.publish, 'never');
@@ -47,14 +86,94 @@ test('explicit ad-hoc packaging consumes its flag and requires full signing with
   assert.equal(await resolveFunction('module', options.config.afterAllArtifactBuild, 'afterAllArtifactBuild', path.resolve(__dirname, '../../..')), hooks.afterAllArtifactBuild);
 });
 
-test('normal macOS packaging retains certificate selection and still installs the final verifier', { skip: process.platform !== 'darwin' }, (t) => {
-  const { result, forwarded } = runPackage(t, ['--mac', '--arm64', '--config.mac.identity=Developer ID Application: Fixture']);
+test('normal macOS packaging retains certificate selection, notarization config, and cleans up ephemeral .p8 keys', { skip: process.platform !== 'darwin' }, (t) => {
+  const sampleP8 = '-----BEGIN PRIVATE KEY-----\nFIXTURE\n-----END PRIVATE KEY-----\n';
+  const { result, forwarded } = runPackage(
+    t,
+    ['--mac', '--arm64', '--config.mac.identity=Developer ID Application: Fixture'],
+    {
+      APP_STORE_CONNECT_KEY_ID: 'ABC1234567',
+      APP_STORE_CONNECT_ISSUER_ID: '00000000-0000-0000-0000-000000000000',
+      APP_STORE_CONNECT_PRIVATE_KEY_BASE64: Buffer.from(sampleP8, 'utf8').toString('base64'),
+      APPLE_PASSWORD: 'xxxx-xxxx-xxxx-xxxx',
+      SUPERWAGIE_REQUIRE_NOTARIZE: '1',
+    },
+  );
   assert.equal(result.status, 0, result.stderr);
   assert(forwarded.args.includes('--config.mac.identity=Developer ID Application: Fixture'));
   assert.equal(forwarded.args.includes('--config.mac.identity=-'), false);
+  assert.equal(forwarded.args.includes('--config.mac.notarize=false'), false);
   assert.equal(forwarded.args.includes('--publish=never'), false);
   assert(forwarded.args.some(argument => argument.startsWith('--config.afterAllArtifactBuild=')));
   assert.equal(forwarded.adhoc, '0');
+  assert.equal(forwarded.appleApiKeyId, 'ABC1234567');
+  assert.equal(forwarded.appleApiIssuer, '00000000-0000-0000-0000-000000000000');
+  assert.equal(forwarded.appleAppSpecificPassword, 'xxxx-xxxx-xxxx-xxxx');
+  assert.equal(forwarded.appleApiKeyExistsDuringBuild, true);
+  assert.equal(forwarded.appleApiKeyMode, 0o600);
+  assert.equal(forwarded.appleApiKeyContent, sampleP8);
+  assert.equal(fs.existsSync(forwarded.appleApiKey), false, 'ephemeral .p8 file must be deleted on exit');
+});
+
+test('SUPERWAGIE_REQUIRE_NOTARIZE=1 fails fast on --adhoc or missing notarization credentials', { skip: process.platform !== 'darwin' }, (t) => {
+  const adhocRun = runPackage(t, ['--mac', '--arm64', '--adhoc'], { SUPERWAGIE_REQUIRE_NOTARIZE: '1' });
+  assert.notEqual(adhocRun.result.status, 0);
+  assert.match(adhocRun.result.stderr, /SUPERWAGIE_REQUIRE_NOTARIZE=1 cannot be combined with --adhoc/);
+  assert.equal(adhocRun.forwarded, null);
+
+  const missingCredsRun = runPackage(t, ['--mac', '--arm64'], { SUPERWAGIE_REQUIRE_NOTARIZE: '1' });
+  assert.notEqual(missingCredsRun.result.status, 0);
+  assert.match(missingCredsRun.result.stderr, /SUPERWAGIE_REQUIRE_NOTARIZE=1 requires Apple notarization credentials/);
+  assert.equal(missingCredsRun.forwarded, null);
+
+  const keychainProfileRun = runPackage(t, ['--mac', '--arm64'], {
+    SUPERWAGIE_REQUIRE_NOTARIZE: '1',
+    APPLE_KEYCHAIN_PROFILE: 'SuperWagieNotary',
+  });
+  assert.equal(keychainProfileRun.result.status, 0, keychainProfileRun.result.stderr);
+  assert.equal(keychainProfileRun.forwarded.appleKeychainProfile, 'SuperWagieNotary');
+
+  const homeWithMetadata = fs.mkdtempSync(path.join(os.tmpdir(), 'superwagie-home-signing-'));
+  t.after(() => fs.rmSync(homeWithMetadata, { recursive: true, force: true }));
+  const metaDir = path.join(homeWithMetadata, '.config', 'superwagie-apple-signing');
+  fs.mkdirSync(metaDir, { recursive: true });
+  fs.writeFileSync(path.join(metaDir, 'metadata.json'), JSON.stringify({ notaryKeychainProfile: 'SuperWagieNotary' }));
+  const autoDiscoveredRun = runPackage(t, ['--mac', '--arm64'], {
+    HOME: homeWithMetadata,
+    SUPERWAGIE_REQUIRE_NOTARIZE: '1',
+  });
+  assert.equal(autoDiscoveredRun.result.status, 0, autoDiscoveredRun.result.stderr);
+  assert.equal(autoDiscoveredRun.forwarded.appleKeychainProfile, 'SuperWagieNotary');
+});
+
+test('macOS entitlements, TCC usage descriptions, and DMG notarization settings follow Developer ID rules', { skip: process.platform !== 'darwin' }, () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.equal(pkg.build.mac.hardenedRuntime, true);
+  assert.equal(pkg.build.mac.notarize, true);
+  assert.equal(pkg.build.dmg.sign, false);
+  for (const key of [
+    'NSLocalNetworkUsageDescription',
+    'NSAppleEventsUsageDescription',
+    'NSMicrophoneUsageDescription',
+    'NSCameraUsageDescription',
+  ]) {
+    assert.ok(typeof pkg.build.mac.extendInfo[key] === 'string' && pkg.build.mac.extendInfo[key].length > 0, `missing ${key}`);
+  }
+  const entitlementsPath = path.join(__dirname, '..', pkg.build.mac.entitlements);
+  execFileSync('plutil', ['-lint', entitlementsPath], { stdio: 'pipe' });
+  const entitlements = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', entitlementsPath], { encoding: 'utf8' }));
+  assert.equal('com.apple.security.app-sandbox' in entitlements, false);
+  assert.equal('com.apple.security.inherit' in entitlements, false);
+  for (const key of [
+    'com.apple.security.cs.allow-jit',
+    'com.apple.security.cs.allow-unsigned-executable-memory',
+    'com.apple.security.cs.disable-library-validation',
+    'com.apple.security.device.audio-input',
+    'com.apple.security.device.camera',
+    'com.apple.security.automation.apple-events',
+  ]) {
+    assert.equal(entitlements[key], true, `missing entitlement ${key}`);
+  }
 });
 
 test('ad-hoc packaging rejects non-Mac targets before invoking the builder', (t) => {
@@ -136,6 +255,18 @@ test('builder signing seals nested code and preserves resource bytes; the final 
   assert.equal(crypto.createHash('sha256').update(fs.readFileSync(payload)).digest('hex'), JSON.parse(fs.readFileSync(manifest, 'utf8')).sha256);
   assert.deepEqual(afterAllArtifactBuild(result), []);
   assert.equal(spawnSync('codesign', ['--verify', '--deep', '--strict', helper]).status, 0);
+
+  // Notarized release gate must reject ad-hoc signed bundles even when codesign --verify passes.
+  prepareMacSigning(context, true);
+  const previousRequireNotarize = process.env.SUPERWAGIE_REQUIRE_NOTARIZE;
+  process.env.SUPERWAGIE_REQUIRE_NOTARIZE = '1';
+  try {
+    assert.throws(() => afterAllArtifactBuild(result), /Developer ID signature required for notarized release/);
+  } finally {
+    if (previousRequireNotarize === undefined) delete process.env.SUPERWAGIE_REQUIRE_NOTARIZE;
+    else process.env.SUPERWAGIE_REQUIRE_NOTARIZE = previousRequireNotarize;
+  }
+  assert.deepEqual(afterAllArtifactBuild(result), []);
 
   // Ordinary certificate selection does not inherit the ad-hoc resource exclusion.
   mac.identity = 'Developer ID Application: Fixture';

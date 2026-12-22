@@ -3,13 +3,17 @@
 
 import argparse
 import http.client
+import io
 import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable, Optional, Sequence
+
+from PIL import Image
 
 from generation_result import (
     GenerationResult,
@@ -18,8 +22,11 @@ from generation_result import (
     safe_message,
 )
 from image_output import (
+    MAX_IMAGE_BYTES,
+    PIL_FORMATS,
     ImageOutputError,
     ImageStreamError,
+    _load_image_data,
     decode_base64,
     output_format,
     parse_json_response,
@@ -27,6 +34,7 @@ from image_output import (
     prepared_lock_target,
     preflight_output,
     publish_bytes,
+    read_bounded_image_stream,
     read_response_body,
     resolve_output_path,
     validate_image_bytes,
@@ -34,6 +42,7 @@ from image_output import (
 )
 from output_lock import OutputLockError, output_lock
 from provider_credentials import APIKeyError, load_api_key, validate_api_key, configured_image_binding, image_endpoint, open_provider_request, ProviderRedirectError
+from reference_images import encode_reference_images
 from retry_delay import retry_delay
 
 API_URL = "https://api.openai.com/v1/images/generations"
@@ -100,7 +109,18 @@ def _error_message(error: urllib.error.HTTPError, key: str) -> str:
     return _error_details(error, key)[1]
 
 
-def _decode_image_response(result: object) -> bytes:
+def _is_unified_gateway_binding(binding: Optional[dict]) -> bool:
+    return bool(
+        binding
+        and (
+            binding.get("protocol") == "aliyun"
+            or binding.get("providerId") in ("superwagie", "llmrouter")
+            or str(binding.get("model", "")).startswith(("doubao-seedream-", "qwen-image-"))
+        )
+    )
+
+
+def _decode_image_response(result: object, *, allow_url_fallback: bool = False) -> bytes:
     if not isinstance(result, dict):
         raise ValueError("response envelope must be an object")
     data = result.get("data")
@@ -110,9 +130,31 @@ def _decode_image_response(result: object) -> bytes:
     if not isinstance(first, dict):
         raise ValueError("response image entry must be an object")
     encoded = first.get("b64_json")
-    if not isinstance(encoded, str) or not encoded:
-        raise ValueError("response b64_json must be a non-empty string")
-    return decode_base64(encoded)
+    if isinstance(encoded, str) and encoded:
+        return decode_base64(encoded)
+    if allow_url_fallback:
+        image_url = first.get("url")
+        if isinstance(image_url, str) and image_url:
+            parsed = urllib.parse.urlsplit(image_url)
+            if parsed.scheme != "https" or not parsed.netloc:
+                raise ValueError("response image URL must use HTTPS")
+            with open_provider_request(urllib.request.Request(image_url), timeout=120) as response:
+                return read_bounded_image_stream(response, max_bytes=MAX_IMAGE_BYTES)
+    raise ValueError("response b64_json must be a non-empty string")
+
+
+def _normalize_gateway_format(image: bytes, output_format_value: str) -> bytes:
+    loaded = _load_image_data(image, verify=True, copy_image=True)
+    expected = PIL_FORMATS[output_format_value]
+    if loaded.image_format == expected or loaded.image is None:
+        return image
+    converted = loaded.image
+    if expected == "JPEG" and converted.mode not in ("RGB", "L"):
+        converted = converted.convert("RGB")
+    buffer = io.BytesIO()
+    save_kwargs = {"quality": 95} if expected in ("JPEG", "WEBP") else {}
+    converted.save(buffer, format=expected, **save_kwargs)
+    return buffer.getvalue()
 
 
 def _result(
@@ -136,6 +178,7 @@ def _gen_owned(
     retries: int = 2,
     overwrite: bool = False,
     progress: Optional[Callable[[str], None]] = None,
+    reference_images=None,
 ) -> GenerationResult:
     """Generate while the caller owns a prepared output lock."""
     try:
@@ -149,6 +192,13 @@ def _gen_owned(
         binding = configured_image_binding("openai")
     except APIKeyError as error:
         return _result(GenerationStatus.AUTH_UNAVAILABLE, str(error))
+    is_unified_gateway = _is_unified_gateway_binding(binding)
+    if reference_images and not is_unified_gateway:
+        return _result(
+            GenerationStatus.UNAVAILABLE,
+            "requested API adapter cannot preserve reference images",
+            secrets=redaction_secrets,
+        )
     key = binding["apiKey"] if binding else _load_api_key()
     secrets = tuple(redaction_secrets) + ((key,) if isinstance(key, str) and key else ())
     if not key:
@@ -174,8 +224,20 @@ def _gen_owned(
         "quality": os.environ.get("OPENAI_IMAGE_QUALITY", DEFAULT_QUALITY),
         "output_format": output_format_value,
     }
-    if binding and (binding["protocol"] == "aliyun" or binding.get("providerId") in ("superwagie", "llmrouter")):
-        payload = {"model": binding["model"], "prompt": prompt, "size": os.environ.get("OPENAI_IMAGE_SIZE", DEFAULT_SIZE), "response_format": "b64_json", "n": 1}
+    if is_unified_gateway:
+        is_seedream = str(binding["model"]).startswith("doubao-seedream-")
+        default_size = "2560x1440" if is_seedream else DEFAULT_SIZE
+        payload = {
+            "model": binding["model"],
+            "prompt": prompt,
+            "size": os.environ.get("OPENAI_IMAGE_SIZE", default_size),
+            "response_format": "b64_json",
+            "n": 1,
+        }
+        if is_seedream and output_format_value in ("png", "jpeg"):
+            payload["output_format"] = output_format_value
+        if reference_images:
+            payload["image"] = reference_images
     endpoint = image_endpoint(binding, "openai") if binding else API_URL
     body = json.dumps(payload).encode("utf-8")
 
@@ -254,9 +316,13 @@ def _gen_owned(
             )
 
         try:
-            image = _decode_image_response(result)
+            image = _decode_image_response(result, allow_url_fallback=is_unified_gateway)
+            if is_unified_gateway:
+                image = _normalize_gateway_format(image, output_format_value)
             validate_image_bytes(image, target)
-        except (ImageOutputError, KeyError, IndexError, TypeError, ValueError) as error:
+        except ProviderRedirectError:
+            return _result(GenerationStatus.INVALID_OUTPUT, "provider redirects are not supported", secrets=secrets)
+        except (ImageOutputError, KeyError, IndexError, TypeError, ValueError, OSError) as error:
             return _result(
                 GenerationStatus.INVALID_OUTPUT,
                 f"invalid image response: {_redact(error, key)}",
@@ -291,15 +357,17 @@ def _generate_result_with_lock(
     retries: int,
     overwrite: bool,
     progress: Optional[Callable[[str], None]],
+    reference_images=None,
 ) -> GenerationResult:
     try:
+        encoded_references = encode_reference_images(reference_images)
         retries = validate_retries(retries)
         if not isinstance(prompt, str) or not prompt.strip():
             raise ImageOutputError("prompt must be non-empty text")
         if not isinstance(overwrite, bool):
             raise ImageOutputError("overwrite must be a boolean")
         _output_format(out_path)
-    except (ImageOutputError, TypeError, ValueError):
+    except (ImageOutputError, TypeError, ValueError, OSError):
         return _result(GenerationStatus.INVALID_INPUT, "invalid generation arguments")
 
     try:
@@ -311,6 +379,7 @@ def _generate_result_with_lock(
                 retries,
                 overwrite,
                 progress,
+                **({"reference_images": encoded_references} if encoded_references else {}),
             )
     except (
         ImageOutputError,
@@ -336,8 +405,9 @@ def generate_result(
     retries: int = 2,
     overwrite: bool = False,
     progress: Optional[Callable[[str], None]] = None,
+    reference_images=None,
 ) -> GenerationResult:
-    return _generate_result_with_lock(prompt, out_path, retries, overwrite, progress)
+    return _generate_result_with_lock(prompt, out_path, retries, overwrite, progress, reference_images)
 
 
 def gen(

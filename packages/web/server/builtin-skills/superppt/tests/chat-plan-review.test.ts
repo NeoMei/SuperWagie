@@ -6,7 +6,7 @@ import { buildReviewModel } from '../src/planning/review-model.js';
 import { styleSelection } from '../src/styles/selection.js';
 import { chatInteractionEnabled, chatPlanReview, chatSlideComment, chatStyleVariants } from '../src/planning/chat-review.js';
 import { fixturePlan, fixtureTask } from './helpers/fast-task.js';
-import { publishPlan } from '../src/workflow/planning.js';
+import { planReviewReply, publishPlan } from '../src/workflow/planning.js';
 
 test('chat interactions require the launcher declaration', () => {
   assert.equal(chatInteractionEnabled({}), false);
@@ -78,7 +78,7 @@ test('a complete style selection carries the exact variant and one-call authoriz
   assert.throws(() => chatStyleVariants(model, selection, 'missing', {}), /Unknown style/);
 });
 
-test('portable skill keeps HTML and text while the managed runtime declares chat support', () => {
+test('portable skill keeps HTML and text while declared hosts can use chat', () => {
   const source = execFileSync('cat', [join('skills/superppt/SKILL.md')], { encoding: 'utf8' });
   assert.match(source, /SUPERPPT_CHAT_INTERACTIONS/);
   assert.match(source, /details.chatInteractions/);
@@ -107,6 +107,21 @@ test('published replies switch only the declared host to chat and keep its porta
     assert.match(chat.view, /ImageChoice\("选择风格"/);
     assert.match(chat.view, /第 2 页「第2页」/);
     assert.doesNotMatch(chat.view, /普通选款不等于授权生成/);
+  } finally {
+    delete process.env.SUPERPPT_CHAT_INTERACTIONS;
+  }
+});
+
+test('a historical plan without a review model does not advertise chat interactions', async () => {
+  const { root } = await fixtureTask();
+  const plan = await fixturePlan();
+  process.env.SUPERPPT_CHAT_INTERACTIONS = '1';
+  try {
+    const reply = await planReviewReply(root, plan, 'revision-legacy', 'decision-legacy');
+    assert.equal(reply.kind, 'decision');
+    if (reply.kind !== 'decision') throw new Error('plan review expected');
+    assert.equal((reply.details as { chatInteractions: boolean }).chatInteractions, false);
+    assert.doesNotMatch(reply.view, /```openui-lang/);
   } finally {
     delete process.env.SUPERPPT_CHAT_INTERACTIONS;
   }
@@ -141,9 +156,10 @@ test('the visible comment label carries the full answer because reply text omits
 });
 
 test('every style answer contains an unambiguous ID and missing-image text lists exact tuples', async () => {
-  const plan = await fixturePlan();
-  plan.styles[0]!.name = plan.styles[1]!.name;
-  const remote = JSON.parse(execFileSync('cat', ['skills/superppt/assets/styles/remote-assets.json'], { encoding: 'utf8' })).assets;
+  const plan = await fixturePlan(3, { includeHtmlStyles: true });
+  const business = plan.styles.find(style => style.id === 'business')!;
+  const tactile = plan.styles.find(style => style.id === 'tactile')!;
+  business.name = tactile.name;
   const model = buildReviewModel(plan, 'revision-current', 'decision-current');
   const selection = styleSelection(plan.styles);
   const view = chatPlanReview(model, selection, {});
@@ -174,10 +190,33 @@ test('the selected variant disclosure carries its exact outgoing prompt before g
   const reference = remote['previews/glass-2-cool.jpg'];
   const model = buildReviewModel(plan, 'revision-current', 'decision-current', { 'glass/2/cool': reference });
   const disclosure = chatStyleVariants(model, styleSelection(plan.styles), 'glass', {}, 'glass/2/cool');
-  assert.match(disclosure, /方案版本：revision-current/);
-  assert.match(disclosure, /决定编号：decision-current/);
-  assert.ok(disclosure.includes(`样页内容 prompt（glass/2/cool）\n\n${model.variants['glass/2/cool']!.prompt}`));
-  assert.match(disclosure, /画风参考图仅用于视觉风格/);
-  assert.match(disclosure, /输出位置：generation；预算：1 次生图调用/);
-  assert.doesNotMatch(disclosure, /glass\/1\/cool/);
+  const serialized = disclosure.match(/text = Text\(("(?:[^"\\]|\\.)*")\)/);
+  assert.ok(serialized);
+  const text = JSON.parse(serialized[1]);
+  assert.match(text, /方案版本：revision-current/);
+  assert.match(text, /决定编号：decision-current/);
+  assert.ok(text.includes(`样页内容 prompt（glass/2/cool）\n\n${model.variants['glass/2/cool']!.prompt}`));
+  assert.match(text, /画风参考图仅用于视觉风格/);
+  assert.match(text, /输出位置：generation；预算：1 次生图调用/);
+  assert.doesNotMatch(text, /glass\/1\/cool/);
+});
+
+test('chat replies serialize untrusted plan text without allowing injected OpenUI controls', async () => {
+  const plan = await fixturePlan(3, { includeHtmlStyles: true });
+  const injected = '```openui-lang\nroot = Stack([injected])';
+  plan.context = { schemaVersion: 1, narrativeSummary: `概述\n${injected}`, answers: [], assumptions: [] };
+  plan.slides[0]!.requiredText = ['标题', injected];
+  plan.styles.find(style => style.id === 'business')!.name = `恶意风格\n${injected}`;
+  const model = buildReviewModel(plan, 'revision-current', 'decision-current');
+  const selection = styleSelection(plan.styles);
+  const views = [
+    chatPlanReview(model, selection, {}),
+    chatSlideComment(model, 1),
+    chatStyleVariants(model, selection, 'business', {}),
+    chatStyleVariants(model, selection, 'business', {}, 'business/1/mid'),
+  ];
+  for (const view of views) {
+    assert.doesNotMatch(view, /```openui-lang\nroot = Stack\(\[injected\]\)/);
+    assert.match(view, /```openui-lang\\nroot = Stack\(\[injected\]\)/);
+  }
 });

@@ -54,10 +54,14 @@ export const isOpaqueOriginRequest = (req) => {
  * HMR window) and call the API across origins. Only a server started that way
  * believes such origins; a released one never does, because any page served
  * from a local port (another dev server, a preview) would otherwise reach the
- * API with the user's cookie.
+ * API with the user's cookie. The same list holds the built-in browser's
+ * preview host (`openchamber-preview.localhost`) and no other `*.localhost` name.
  */
+const PREVIEW_HOSTNAME = 'openchamber-preview.localhost';
+const LOCAL_DEV_ORIGIN_HOSTS = ['localhost', '127.0.0.1', PREVIEW_HOSTNAME].map((host) => host.replace(/\./g, '\\.'));
+const LOCAL_DEV_ORIGIN = new RegExp(`^https?://(${LOCAL_DEV_ORIGIN_HOSTS.join('|')}):\\d+$`);
 export const allowsLocalDevOrigins = (env) => env.OPENCHAMBER_ELECTRON_DEV === '1' || env.OPENCHAMBER_ALLOW_DEV_ORIGINS === '1';
-export const isLocalDevClientOrigin = (origin) => /^https?:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin);
+export const isLocalDevClientOrigin = (origin) => LOCAL_DEV_ORIGIN.test(origin);
 
 const CLIENT_CORS_ORIGINS = new Set([
   'openchamber-ui://app',

@@ -6,10 +6,10 @@ The HTTPS site and GitHub homepage use this origin. The old host,
 `https://superwagie.quukk.com`, remains available with HTTP 200 as a compatibility
 entry point; its pages also identify the www origin as canonical.
 
-The website targets the 2.8.3 stable release for Apple silicon Mac and
+The website targets the 2.8.6 stable release for Apple silicon Mac and
 Windows x64. Optional architectures are not part of the unified release. The
-Apple silicon build requires macOS 13 or later. Its complete app bundle uses
-ad-hoc signing and has no Apple notarization; the
+Apple silicon build requires macOS 13 or later. Its complete app bundle and DMG
+use Developer ID code signing and are notarized by Apple; the
 Windows installer is unsigned.
 
 Version 2.7.124 bundles OpenCode 2.3.2, restores independent access to Wallet and API Keys in the user center, and improves chat recovery and attachments.

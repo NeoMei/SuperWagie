@@ -105,6 +105,8 @@ const pickByMarkers = (text, markers) => {
  * @param {string} text
  * @returns {{ language: string, script: string }} BCP-47 primary language subtag and the dominant script.
  */
+const TECHNICAL_LABELS = /(?<![A-Za-z])(?:[A-Z]{2,}|[A-Za-z]*[a-z][A-Z][A-Za-z]*)(?![A-Za-z])/g;
+
 export function detectTextLanguage(text) {
   const source = typeof text === 'string' ? text : '';
   const counts = SCRIPT_RANGES.map(([script, pattern]) => [script, countMatches(source, pattern)]);
@@ -112,10 +114,13 @@ export function detectTextLanguage(text) {
   if (letters === 0) return { language: 'en', script: 'latin' };
 
   // Kana settles Japanese even when Han dominates the character count.
+  // Technical acronyms and mixed-case product names are excluded from the
+  // denominator so short CJK sentences naming them stay CJK.
   const kana = counts.find(([script]) => script === 'kana')?.[1] ?? 0;
   const han = counts.find(([script]) => script === 'han')?.[1] ?? 0;
-  if (kana > 0 && kana + han >= letters * 0.3) return { language: 'ja', script: 'kana' };
-  if (han > 0 && han >= letters * 0.3) return { language: 'zh', script: 'han' };
+  const prose = letters - (source.match(TECHNICAL_LABELS) ?? []).join('').length;
+  if (kana > 0 && kana + han >= prose * 0.3) return { language: 'ja', script: 'kana' };
+  if (han > 0 && han >= prose * 0.3) return { language: 'zh', script: 'han' };
 
   const [script] = counts.reduce((best, entry) => (entry[1] > best[1] ? entry : best));
 

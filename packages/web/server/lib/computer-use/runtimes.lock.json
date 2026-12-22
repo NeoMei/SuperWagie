@@ -1,66 +1,66 @@
 {
   "schemaVersion": 1,
   "cuaDriver": {
-    "version": "0.73.7",
-    "tag": "cua-driver-rs-v0.73.7",
+    "version": "0.82.1",
+    "tag": "cua-driver-rs-v0.82.1",
     "repository": "https://github.com/trycua/cua",
     "targets": {
       "darwin-arm64": {
-        "filename": "cua-driver-rs-0.73.7-darwin-arm64.tar.gz",
-        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-darwin-arm64.tar.gz",
-        "sha256": "6606a4c3fc9915f704f72d930ec4282851ebf0478a9ae786371d180e96e3f417"
+        "filename": "cua-driver-rs-0.82.1-darwin-arm64.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-0.82.1-darwin-arm64.tar.gz",
+        "sha256": "cee062a47806f6b38ede6dba5847e2f6060712675478a26e67ef3a2c9abc0a8e"
       },
       "darwin-x64": {
-        "filename": "cua-driver-rs-0.73.7-darwin-x86_64.tar.gz",
-        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-darwin-x86_64.tar.gz",
-        "sha256": "636ba400da679d391abb5434bb58381e179b5829a493b4ee56834f70b275eb2e"
+        "filename": "cua-driver-rs-0.82.1-darwin-x86_64.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-0.82.1-darwin-x86_64.tar.gz",
+        "sha256": "c5ae91ad16f43d4ceba54919bb3a5ee9e471f2c0ac547af3f0be30f630ba2b96"
       },
       "linux-x64": {
-        "filename": "cua-driver-rs-0.73.7-linux-x86_64-binary.tar.gz",
-        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-linux-x86_64-binary.tar.gz",
-        "sha256": "dd1fe766084961b7b13117b87321d7fc501ace870eb2d50330ef94921ba1081e"
+        "filename": "cua-driver-rs-0.82.1-linux-x86_64-binary.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-0.82.1-linux-x86_64-binary.tar.gz",
+        "sha256": "0e9bdfb6d26342e5585c2fd52888de71440f123105d1356f278589f9b80caefd"
       },
       "linux-arm64": {
-        "filename": "cua-driver-rs-0.73.7-linux-arm64-binary.tar.gz",
-        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-linux-arm64-binary.tar.gz",
-        "sha256": "78fb9aa5808d9957a5d2fa1f6d65bd490ca1a724806760a71d38c51afd26d680"
+        "filename": "cua-driver-rs-0.82.1-linux-arm64-binary.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-0.82.1-linux-arm64-binary.tar.gz",
+        "sha256": "a078777839b883b2c68b47cd62100d964628effc1f5c56f83dd4e775b1e40aef"
       },
       "win32-x64": {
-        "filename": "cua-driver-rs-0.73.7-windows-x86_64-binary.zip",
-        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-windows-x86_64-binary.zip",
-        "sha256": "6c631eabe1504c613d16567a2df245c441a7f37f11ca7818416e5085f9b2d8c3"
+        "filename": "cua-driver-rs-0.82.1-windows-x86_64-binary.zip",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-0.82.1-windows-x86_64-binary.zip",
+        "sha256": "3ce6a9f4efb1c27e9dedda8d80755b294a1d8bcad2e854b58eda574f8c176b82"
       }
     }
   },
   "browserskill": {
-    "version": "0.6.0",
-    "tag": "cli-v0.6.0",
+    "version": "0.7.1",
+    "tag": "cli-v0.7.1",
     "repository": "https://github.com/Tencent/BrowserSkill",
     "targets": {
       "darwin-arm64": {
-        "filename": "bsk-v0.6.0-aarch64-apple-darwin.tar.gz",
-        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.6.0/bsk-v0.6.0-aarch64-apple-darwin.tar.gz",
-        "sha256": "e79ccbf61ba91bc430418938435026d6c18a27386b202d717a42084ddd5d8828"
+        "filename": "bsk-v0.7.1-aarch64-apple-darwin.tar.gz",
+        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.7.1/bsk-v0.7.1-aarch64-apple-darwin.tar.gz",
+        "sha256": "5b5a8232db2f60f32a19fee5c06d744869ee2ec336c77bb028ce4e14335b3fe2"
       },
       "darwin-x64": {
-        "filename": "bsk-v0.6.0-x86_64-apple-darwin.tar.gz",
-        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.6.0/bsk-v0.6.0-x86_64-apple-darwin.tar.gz",
-        "sha256": "ffc4b1108a81048d8779900b7915e1235b495366babf2fe73c100eebd5b3201d"
+        "filename": "bsk-v0.7.1-x86_64-apple-darwin.tar.gz",
+        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.7.1/bsk-v0.7.1-x86_64-apple-darwin.tar.gz",
+        "sha256": "be3a72a407d47af1eeaa1d8168ada10fba514ee1ddedc267ac0bd6fcb07b74b4"
       },
       "linux-x64": {
-        "filename": "bsk-v0.6.0-x86_64-unknown-linux-musl.tar.gz",
-        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.6.0/bsk-v0.6.0-x86_64-unknown-linux-musl.tar.gz",
-        "sha256": "59a4ead3ef8ec6e9239a71dd2afc5dd8c8f6a455e08881d78f28778be3ecedb7"
+        "filename": "bsk-v0.7.1-x86_64-unknown-linux-musl.tar.gz",
+        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.7.1/bsk-v0.7.1-x86_64-unknown-linux-musl.tar.gz",
+        "sha256": "79e1ef6d86752585430c9baf49abbc3dbce35a6a29b77254c6701be8e49540fe"
       },
       "linux-arm64": {
-        "filename": "bsk-v0.6.0-aarch64-unknown-linux-musl.tar.gz",
-        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.6.0/bsk-v0.6.0-aarch64-unknown-linux-musl.tar.gz",
-        "sha256": "4466b7f663fcb68309422d3f3b401e6e615108a2893558eb3b1deefb0435029d"
+        "filename": "bsk-v0.7.1-aarch64-unknown-linux-musl.tar.gz",
+        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.7.1/bsk-v0.7.1-aarch64-unknown-linux-musl.tar.gz",
+        "sha256": "cba170d571fed0cd468fa1e0694f88d659b52dc8d4eeabbb2107bc3bc4723e00"
       },
       "win32-x64": {
-        "filename": "bsk-v0.6.0-x86_64-pc-windows-msvc.zip",
-        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.6.0/bsk-v0.6.0-x86_64-pc-windows-msvc.zip",
-        "sha256": "0eced2d87fc33a9abb072544eb983d5155f6ab3a81bcd78c10f3ad07bf0d4541"
+        "filename": "bsk-v0.7.1-x86_64-pc-windows-msvc.zip",
+        "url": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.7.1/bsk-v0.7.1-x86_64-pc-windows-msvc.zip",
+        "sha256": "d03b674b8051bf9fb20419030600d53dbf1efa46ea4bdbf2291e44b6c53ec7a2"
       }
     }
   }

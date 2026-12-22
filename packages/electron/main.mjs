@@ -83,7 +83,8 @@ import { probeDirectHostWithRetry } from './host-probe-policy.mjs';
 import { probeElectronHostWithDeadline } from './electron-host-probe.mjs';
 import { requestRemoteHostUpdate } from './remote-host-update.mjs';
 import { assertUpdaterCapability, readLinuxPackageType } from './updater-capability.mjs';
-import { relaunchAfterExit } from './linux-relaunch.mjs';
+import { makeAppImageInstallAtomic } from './appimage-install.mjs';
+import { relaunchInstalledApp, runsFromAppImage } from './linux-relaunch.mjs';
 import { installLinuxPackage } from './linux-package-install.mjs';
 import { checkForDesktopUpdate, checkForMacUpdate, fetchDesktopUpdateNotes, downloadPendingDesktopUpdate, markDesktopUpdateDownloaded, runDesktopUpdateDownload, pendingMacDesktopUpdate } from './updater-check.mjs';
 import { buildSwapScript, downloadMacUpdateZip, findAppBundle, launchSwap, readBundleInfo, removeMacUpdateStaging, unpackZip, withMacUpdateStaging, validateStagedApp } from './macos-self-update.mjs';
@@ -522,10 +523,7 @@ const isLinuxPackageInstall = () => process.platform === 'linux'
   && app.isPackaged
   && ['deb', 'rpm'].includes(readLinuxPackageType());
 
-const relaunchApp = () => {
-  if (isLinuxPackageInstall()) relaunchAfterExit();
-  else app.relaunch();
-};
+const relaunchApp = () => relaunchInstalledApp({ app, isLinuxPackageInstall });
 
 const performConfirmedQuit = async ({ relaunch = false } = {}) => {
   if (state.updateInstallPending) {
@@ -3711,6 +3709,7 @@ const setupAutoUpdater = () => {
   autoUpdater.fullChangelog = true;
   autoUpdater.disableWebInstaller = false;
   autoUpdater.logger = log;
+  if (runsFromAppImage({ app, isLinuxPackageInstall })) makeAppImageInstallAtomic({ updater: autoUpdater, log });
 
   const testBuild = typeof __OPENCHAMBER_UPDATER_E2E_BUILD__ !== 'undefined'
     && __OPENCHAMBER_UPDATER_E2E_BUILD__ === true;
@@ -4665,14 +4664,27 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       if (partition !== BROWSER_PANEL_PARTITION && spaceIdOfPreviewPartition(partition) === null) {
         throw new Error('Unsupported browser partition');
       }
+      let origin = '';
+      if (args.origin !== undefined && args.origin !== null && String(args.origin).trim() !== '') {
+        let parsedOrigin;
+        try {
+          parsedOrigin = new URL(String(args.origin).trim());
+        } catch {
+          throw new Error('Invalid browser storage origin');
+        }
+        if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+          throw new Error('Unsupported browser storage origin protocol');
+        }
+        origin = parsedOrigin.origin;
+      }
       const storages = [];
       if (args.cookies === true) storages.push('cookies');
       if (args.cache === true) storages.push('localstorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage');
       if (storages.length === 0) return { cleared: false };
 
       const browserSession = session.fromPartition(partition);
-      await browserSession.clearStorageData({ storages });
-      if (args.cache === true) await browserSession.clearCache();
+      await browserSession.clearStorageData(origin ? { origin, storages } : { storages });
+      if (args.cache === true && !origin) await browserSession.clearCache();
       return { cleared: true };
     }
 

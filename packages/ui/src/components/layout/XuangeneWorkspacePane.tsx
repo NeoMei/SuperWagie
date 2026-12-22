@@ -616,16 +616,19 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
   }, [blurLayer]);
 
   // A new pending task while the platform tab is showing brings the user back
-  // to the local workbench once; the first list only sets the baseline.
+  // to the local workbench once; the first list (including an empty list) only sets the baseline.
   React.useEffect(() => {
     let pendingIds: Set<string> | null = null;
     const syncPending = () => {
       const section = getXuangeneTasks().section;
-      if (section?.kind !== 'groups') {
+      const isEmptyList = section?.kind === 'message' && section.messageId === 'empty';
+      if (section?.kind !== 'groups' && !isEmptyList) {
         pendingIds = null;
         return;
       }
-      const pending = section.groups.find((group) => group.id === 'pending');
+      const pending = section.kind === 'groups'
+        ? section.groups.find((group) => group.id === 'pending')
+        : undefined;
       const current = new Set(pending ? xuangeneGroupTasks(pending).map((task) => task.taskId) : []);
       const previous = pendingIds;
       if (previous !== null

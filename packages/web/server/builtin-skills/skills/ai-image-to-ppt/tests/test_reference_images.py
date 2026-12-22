@@ -77,7 +77,7 @@ class ReferenceImageTests(unittest.TestCase):
             network.assert_not_called()
 
     def test_pro_and_flash_omit_unsupported_group_parameter(self):
-        for model in [None, 'doubao-seedream-5-0-flash-260915', 'doubao-seedream-5-0-pro-260628']:
+        for model in [None, 'doubao-seedream-5-5-261028', 'doubao-seedream-5-0-flash-260915', 'doubao-seedream-5-0-pro-260628']:
             with tempfile.TemporaryDirectory() as directory, mock.patch.dict('os.environ', {'OPENCHAMBER_DATA_DIR': directory}, clear=True):
                 if model:
                     import os
@@ -87,8 +87,37 @@ class ReferenceImageTests(unittest.TestCase):
                     result = gen_slide.generate_result('exact prompt', str(Path(directory) / 'out.png'), engine='doubao', retries=0)
                 self.assertTrue(result.ok)
                 body = json.loads(network.call_args.args[0].data)
-                self.assertEqual(body['model'], model or 'doubao-seedream-5-0-pro-260628')
+                self.assertEqual(body['model'], model or 'doubao-seedream-5-5-261028')
                 self.assertNotIn('sequential_image_generation', body)
+
+    def test_superwagie_unified_openai_compatible_seedream_preserves_reference_images(self):
+        import gen_slide_openai
+        with tempfile.TemporaryDirectory() as directory:
+            ref = Path(directory) / 'reference.png'
+            Image.new('RGB', (160, 90), 'teal').save(ref)
+            out_jpeg = io.BytesIO()
+            Image.new('RGB', (160, 90), 'navy').save(out_jpeg, format='JPEG')
+            response = Response(json.dumps({'data': [{'b64_json': base64.b64encode(out_jpeg.getvalue()).decode()}]}).encode())
+            binding = {
+                'providerId': 'superwagie',
+                'protocol': 'openai-compatible',
+                'model': 'doubao-seedream-5-5-261028',
+                'apiKey': 'fixture-superwagie-key',
+                'baseUrl': 'https://llmrouter.quukk.com/v1',
+                'parameters': {},
+            }
+            target_png = Path(directory) / 'out.png'
+            with mock.patch.object(gen_slide, 'load_model_binding', return_value=binding), \
+                 mock.patch.object(gen_slide_openai, 'configured_image_binding', return_value=binding), \
+                 mock.patch.object(gen_slide_openai, 'open_provider_request', return_value=response) as network:
+                result = gen_slide.generate_result('exact prompt', str(target_png), engine='doubao', retries=0, reference_images=[str(ref)])
+            self.assertTrue(result.ok, result.safe_message)
+            self.assertTrue(target_png.is_file())
+            body = json.loads(network.call_args.args[0].data)
+            self.assertEqual(body['model'], 'doubao-seedream-5-5-261028')
+            self.assertEqual(body['size'], '2560x1440')
+            self.assertEqual(body['output_format'], 'png')
+            self.assertEqual(body['image'], ['data:image/png;base64,' + base64.b64encode(ref.read_bytes()).decode()])
 
     def test_lite_override_retains_legacy_request(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.dict('os.environ', {'DOUBAO_IMAGE_MODEL': 'doubao-seedream-5-0-260128'}):

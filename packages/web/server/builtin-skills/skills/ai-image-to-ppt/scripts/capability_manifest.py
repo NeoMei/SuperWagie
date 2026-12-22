@@ -21,7 +21,7 @@ EXPECTED_ROUTES = (
     ("gemini", "host", "host-owned"),
     ("gemini", "api", "gemini-3.1-flash-image"),
     ("doubao", "host", "host-owned"),
-    ("doubao", "api", "doubao-seedream-5-0-pro-260628"),
+    ("doubao", "api", "doubao-seedream-5-5-261028"),
 )
 EXPECTED_OUTPUTS = {
     "normalizedSlide": {"format": "image", "width": 1920, "height": 1080},

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { NO_EXTENSION_BLOCKS, collectExtensionBlocks, blockDecisions, blockFields, blockNode, cardDecision, decisionTitles, blockProps, noteSlot, parseUiBlock, type BlockValue, type UiBlockParse } from './catalog';
+import { NO_EXTENSION_BLOCKS, collectExtensionBlocks, blockDecisions, blockFields, blockImageChoices, blockNode, cardDecision, decisionTitles, blockProps, noteSlot, parseUiBlock, type BlockValue, type UiBlockParse } from './catalog';
 
 const program = `root = Stack([note, flow])
 note = Callout("Routers rewrite **MAC** addresses", "info")
@@ -387,6 +387,11 @@ styles = ImageChoice("style", [
     'https://g.imgtg.com/uploads/b.png',
   ]);
   expect(blockDecisions(parsed.root)).toEqual(['style']);
+  expect(blockImageChoices(parsed.root).get('style')?.get('选择玻璃')).toBe('玻璃');
+  const wrapped = parseUiBlock(`root = Stack([c])\nc = Card("选款", [styles])\n${source.split('\n').slice(1).join('\n')}`, true);
+  if (wrapped.kind !== 'ready') throw new Error(`expected ready, got ${wrapped.kind}`);
+  const [card] = childrenOf(wrapped.root);
+  expect(cardDecision(card, decisionTitles(wrapped.root))).toBeNull();
 });
 
 test('ImageChoice rejects an insecure image URL when complete', () => {

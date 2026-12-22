@@ -227,7 +227,7 @@ import { unconfirmedSends, type UnconfirmedSendRecovery } from '@/lib/unconfirme
 import { attachmentBasename } from '@/lib/attachmentIdentity';
 import { flushDeferredStorage } from '@/stores/utils/safeStorage';
 import { useDictationOrigin } from './composer/state/useDictationOrigin';
-import { useDraftTarget } from './composer/state/useDraftTarget';
+import { resolveDraftOverrideResolution, useDraftTarget, useReconcileDraftTarget } from './composer/state/useDraftTarget';
 import { useMobileComposerShell } from './composer/state/useMobileComposerShell';
 import { useMobileViewportPin } from './composer/state/useMobileViewportPin';
 import { MobileCommentComposer } from './composer/comment/MobileCommentComposer';
@@ -591,7 +591,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const draftPermissionMode = useSessionUIStore((s) => (
         s.newSessionDraft?.open ? s.newSessionDraft.permissionMode : undefined
     ));
-    const setNewSessionDraftTarget = useSessionUIStore((s) => s.setNewSessionDraftTarget);
     const setDraftPermissionMode = useSessionUIStore((s) => s.setDraftPermissionMode);
     const prepareChatDraftDirectory = useSessionUIStore((s) => s.prepareChatDraftDirectory);
     const abortPromptSessionId = useSessionUIStore((s) => s.abortPromptSessionId);
@@ -1318,21 +1317,36 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const focusComposer = React.useCallback(() => composerRef.current?.focus(), []);
     usePendingComposerText({ enabled: !isBtwActive, target: mailboxTarget, setMessage, focus: focusComposer });
 
+    const registeredProjectsForDraft = useProjectsStore((state) => state.projects);
+    const availableWorktreesByProjectForDraft = useSessionUIStore((state) => state.availableWorktreesByProject);
+    const draftOverrideResolutionForParallel = React.useMemo(
+        () => newSessionDraftOpen
+            ? resolveDraftOverrideResolution(newSessionDraft, registeredProjectsForDraft, availableWorktreesByProjectForDraft)
+            : { kind: 'none' as const },
+        [availableWorktreesByProjectForDraft, newSessionDraft, newSessionDraftOpen, registeredProjectsForDraft],
+    );
+    const isUnregisteredDirectoryDraft = newSessionDraftOpen && draftOverrideResolutionForParallel.kind === 'unregistered';
+    const parallelProjectId = newSessionDraft?.selectedProjectId
+        ?? (newSessionDraftOpen && draftOverrideResolutionForParallel.kind === 'registered'
+            ? draftOverrideResolutionForParallel.project.id
+            : null);
+
     const parallel = useParallelComposer({
         enabled: !isMobile && !isBtwActive,
-        draftOpen: newSessionDraftOpen && newSessionDraft?.target !== 'chat',
-        draftProjectId: newSessionDraft?.selectedProjectId ?? null,
+        draftOpen: newSessionDraftOpen && newSessionDraft?.target !== 'chat' && !isUnregisteredDirectoryDraft,
+        draftProjectId: parallelProjectId,
+        isDirectoryOnlyDraft: isUnregisteredDirectoryDraft,
         attachmentDraft: chatDraftIdentity,
         restoreDraft,
         message,
         setMessage,
         resetEditorHistory,
     });
-    const parallelProjectId = newSessionDraft?.selectedProjectId ?? null;
     const parallelProject = useProjectsStore(React.useCallback((state) => {
+        if (isUnregisteredDirectoryDraft) return null;
         const project = state.projects.find((entry) => entry.id === (parallelProjectId ?? state.activeProjectId));
         return project ? `${project.id}\n${project.path}` : null;
-    }, [parallelProjectId]));
+    }, [isUnregisteredDirectoryDraft, parallelProjectId]));
     const parallelProjectRef = React.useMemo(() => {
         if (!parallelProject) return null;
         const [id, path] = parallelProject.split('\n');
@@ -1344,10 +1358,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         largeTextPasteGesture.invalidate();
     }, [largeTextPasteGesture, parallel.state?.active, parallel.isActive, newSessionDraftOpen, newSessionDraft?.target, mobileComposerExpanded, isExpandedInput]);
     const handleRunInParallel = React.useCallback(() => {
+        if (isUnregisteredDirectoryDraft) {
+            toast.error(t('multirun.launcher.project.empty'));
+            return;
+        }
         // The picker offers it everywhere; a run always starts from a new-session draft.
         if (newSessionDraftOpen && newSessionDraft?.target !== 'chat') enterParallel();
         else openParallelComposer(messageRef.current);
-    }, [enterParallel, newSessionDraft?.target, newSessionDraftOpen]);
+    }, [enterParallel, isUnregisteredDirectoryDraft, newSessionDraft?.target, newSessionDraftOpen, t]);
 
     // A linked reference is attached context, not decoration: the submission
     // builder serializes it into the outgoing message, so a composer holding
@@ -3996,7 +4014,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         () => isDraftSendWaiting(draftRequestId) && isSpaceCreationRequest(draftRequestId),
     );
     const handleCreateSpace = React.useMemo(() => {
-        if (!isolatedSpacesEnabled || isVSCode || !selectedDraftProject || selectedDraftProject.kind === 'chat') return undefined;
+        if (!isolatedSpacesEnabled || isVSCode || !selectedDraftProject || selectedDraftProject.kind === 'chat' || selectedDraftProject.unregistered) return undefined;
         const project = { id: selectedDraftProject.id, path: selectedDraftProject.path };
         return () => setNewSpaceProject(project);
     }, [isVSCode, isolatedSpacesEnabled, selectedDraftProject]);
@@ -4005,7 +4023,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     // branch or a PR branch can be made where the sidebar has no project headers (Timeline).
     const [newWorktreeProject, setNewWorktreeProject] = React.useState<{ id: string; path: string } | null>(null);
     const handleCreateCustomWorktree = React.useMemo(() => {
-        if (!selectedDraftProject || selectedDraftProject.kind === 'chat') return undefined;
+        if (!selectedDraftProject || selectedDraftProject.kind === 'chat' || selectedDraftProject.unregistered) return undefined;
         const project = { id: selectedDraftProject.id, path: selectedDraftProject.path };
         return () => setNewWorktreeProject(project);
     }, [selectedDraftProject]);
@@ -4046,22 +4064,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         draftPresentationExiting && 'pointer-events-none opacity-0',
     );
 
-    React.useEffect(() => {
-        if (!showDraftTargetSelectors || !selectedDraftProject || selectedDraftProject.kind === 'chat' || !selectedDraftDirectory) {
-            return;
-        }
-        if (newSessionDraft?.pendingWorktreeRequestId || newSessionDraft?.bootstrapPendingDirectory || newSessionDraft?.preserveDirectoryOverride) {
-            return;
-        }
-        const valid = draftBranchItems.some((option) => option.value === selectedDraftDirectory);
-        if (valid) {
-            return;
-        }
-        setNewSessionDraftTarget({
-            projectId: selectedDraftProject.id,
-            directoryOverride: selectedDraftProject.path,
-        });
-    }, [draftBranchItems, newSessionDraft?.bootstrapPendingDirectory, newSessionDraft?.pendingWorktreeRequestId, newSessionDraft?.preserveDirectoryOverride, selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget, showDraftTargetSelectors]);
+    useReconcileDraftTarget({
+        showDraftTargetSelectors,
+        selectedDraftProject,
+        selectedDraftDirectory,
+        draftBranchItems,
+    });
 
 
     // The record-and-send overlay holds the composer open until its submit
@@ -4786,7 +4794,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                         modelSessionId={btwComposerSessionId}
                         btwSelection={effectiveBtwSelection}
                         pinnedSelection={pinnedComposerSelection}
-                        onRunInParallel={!isMobile && !isBtwActive && !columnPinned ? handleRunInParallel : undefined}
+                        onRunInParallel={!isMobile && !isBtwActive && !columnPinned && !isUnregisteredDirectoryDraft ? handleRunInParallel : undefined}
                         parallelRun={parallelRun}
                         waitingForOpenCode={waitingForOpenCode}
                     />

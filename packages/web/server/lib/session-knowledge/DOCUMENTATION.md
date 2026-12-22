@@ -210,13 +210,9 @@ the attempt from the only person able to judge it.
 Patterns, not a model — this runs on every index build. That buys the blunt
 cases only, which is the honest expectation.
 
-## Shipping dark
+## Availability
 
-Agent memory is complete but unreleased. `OPENCHAMBER_MEMORY_ENABLE` decides
-whether it exists in a given process at all: unset, there is no tool, no routes,
-no session index, no settings row and no panel tab — absent rather than switched
-off, which would invite turning on something never announced. The setting itself
-also defaults to off, so setting the variable does not enable memory by itself.
+Native manual memory is available on the server and defaults to off behind the persisted `agentMemoryToolEnabled` setting (`../agent-memory/DOCUMENTATION.md`). When disabled, the session memory index and tool guidance are omitted while product instructions and pinned context remain active.
 
 Pinned notes and plans are unaffected by the memory switch and remain scoped to
 the session that pinned them.

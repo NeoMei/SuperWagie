@@ -62,6 +62,7 @@ export function useParallelComposer(input: {
   enabled: boolean;
   draftOpen: boolean;
   draftProjectId: string | null;
+  isDirectoryOnlyDraft?: boolean;
   attachmentDraft: ChatDraftIdentity | null;
   restoreDraft: (target: ChatDraftIdentity | null, text: string, mentions: Set<string>) => void;
   message: string;
@@ -69,7 +70,17 @@ export function useParallelComposer(input: {
   resetEditorHistory: () => void;
 }) {
   const { t } = useI18n();
-  const { enabled, draftOpen, draftProjectId, attachmentDraft, restoreDraft, message, setMessage, resetEditorHistory } = input;
+  const {
+    enabled,
+    draftOpen,
+    draftProjectId,
+    isDirectoryOnlyDraft = false,
+    attachmentDraft,
+    restoreDraft,
+    message,
+    setMessage,
+    resetEditorHistory,
+  } = input;
   const [state, setState] = React.useState<ParallelComposerState | null>(null);
   const [isLaunching, setIsLaunching] = React.useState(false);
   const messageRef = React.useRef(message);
@@ -78,6 +89,10 @@ export function useParallelComposer(input: {
   attachmentDraftRef.current = attachmentDraft;
 
   const enter = React.useCallback((text = '') => {
+    if (isDirectoryOnlyDraft) {
+      toast.error(t('multirun.launcher.project.empty'));
+      return;
+    }
     const config = useConfigStore.getState();
     const providerID = config.currentProviderId;
     const modelID = config.currentModelId;
@@ -87,22 +102,22 @@ export function useParallelComposer(input: {
       : [];
     if (text) setMessage(text);
     setState({ variants: [{ id: 'A', text: '', models: seed }], active: 0, isolate: false, baseBranch: '', setupCommands: null, fuse: null });
-  }, [setMessage]);
+  }, [isDirectoryOnlyDraft, setMessage, t]);
 
   const exit = React.useCallback(() => setState(null), []);
 
   // Leaving the draft (or a surface where the mode is not offered) ends it.
   React.useEffect(() => {
-    if (!enabled || !draftOpen) setState(null);
-  }, [draftOpen, enabled]);
+    if (!enabled || !draftOpen || isDirectoryOnlyDraft) setState(null);
+  }, [draftOpen, enabled, isDirectoryOnlyDraft]);
 
   // Launcher entry points (sidebar, palette, message actions) ask through the UI store.
   const request = useUIStore((store) => store.parallelComposerRequest);
   React.useEffect(() => {
-    if (!request || !enabled || !draftOpen) return;
+    if (!request || !enabled || !draftOpen || isDirectoryOnlyDraft) return;
     useUIStore.getState().consumeParallelComposerRequest(request.id);
     enter(request.prompt);
-  }, [draftOpen, enabled, enter, request]);
+  }, [draftOpen, enabled, enter, isDirectoryOnlyDraft, request]);
 
   const update = React.useCallback((recipe: (current: ParallelComposerState) => ParallelComposerState) => {
     setState((current) => (current ? recipe(current) : current));
@@ -196,6 +211,10 @@ export function useParallelComposer(input: {
       return;
     }
     const projects = useProjectsStore.getState();
+    if (isDirectoryOnlyDraft) {
+      toast.error(t('multirun.launcher.project.empty'));
+      return;
+    }
     const projectId = draftProjectId ?? projects.activeProjectId;
     if (!projectId || !projects.projects.some((project) => project.id === projectId)) {
       toast.error(t('multirun.launcher.project.empty'));
@@ -263,7 +282,7 @@ export function useParallelComposer(input: {
     } finally {
       setIsLaunching(false);
     }
-  }, [attachmentDraft, draftProjectId, isLaunching, restoreDraft, setMessage, state, t]);
+  }, [attachmentDraft, draftProjectId, isDirectoryOnlyDraft, isLaunching, restoreDraft, setMessage, state, t]);
 
   return {
     state,
