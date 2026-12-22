@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/context-menu';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
+import { withXuangeneRunFocus } from '@/lib/guests/xuangene/runLink';
 import { useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { openXuangenePlatformUrl } from '@/lib/guests/xuangene/workspaceStore';
@@ -341,7 +342,9 @@ export const XuangeneTaskRow: React.FC<{
           </ContextMenuItem>;
         }
         if (entry.id === 'open-run') {
-          return <ContextMenuItem key={entry.id} onClick={() => openLink(task.runUrl)}>
+          return <ContextMenuItem key={entry.id} onClick={() => {
+            if (task.runUrl !== null) openLink(withXuangeneRunFocus(task.runUrl));
+          }}>
             {t('sessions.sidebar.xuangene.taskMenu.openRun')}
           </ContextMenuItem>;
         }

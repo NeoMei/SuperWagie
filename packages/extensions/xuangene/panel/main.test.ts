@@ -85,6 +85,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   const requests: string[] = [];
   const posts: string[] = [];
   const opened: string[] = [];
+  const openedUrls: string[] = [];
   const toasts: string[] = [];
   const hostRequests: JsonRow[] = [];
   const serviceCalls: Array<{ method: string; path: string; body: JsonRow | null }> = [];
@@ -149,6 +150,11 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       }
       if (message.type === 'toast') {
         toasts.push(message.payload.message);
+        reply(message);
+        return;
+      }
+      if (message.type === 'open-url') {
+        openedUrls.push(message.payload.url);
         reply(message);
         return;
       }
@@ -317,6 +323,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     requests,
     posts,
     opened,
+    openedUrls,
     toasts,
     hostRequests,
     serviceCalls,
@@ -909,6 +916,10 @@ describe('handoff directory picker', () => {
     const link = panel.document.querySelector<HTMLElement>('.it.run .link');
     expect(link?.textContent).toBe('在璇玑平台查看运行 ↗');
     expect(link?.title).toBe('在浏览器中打开璇玑平台，查看这次任务在工作流里的运行情况');
+
+    link?.click();
+    await tick();
+    expect(panel.openedUrls).toEqual(['https://kf.example/run/1?focus=flow']);
   });
 
   test('运行中卡片：轮次、失联标签和首轮未送达的说明都还在', async () => {

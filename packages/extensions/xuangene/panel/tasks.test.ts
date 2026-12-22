@@ -20,6 +20,7 @@ import {
   taskRowTitle,
   taskShowPath,
   watchedSessionIds,
+  withXuangeneRunFocus,
   HANDOFF_MAX_CHARS,
   type TaskBuckets,
   type TaskItem,
@@ -673,6 +674,23 @@ describe('directoryCandidates', () => {
     expect(candidates[0].label).toBe('订单中心 — D:\\order');
     expect(candidates[1].label).toBe('D:\\t5（上次用过）');
     expect(candidates).toHaveLength(2);
+  });
+});
+
+describe('withXuangeneRunFocus', () => {
+  test('打开运行链接时追加 focus=flow，保留已有参数与 hash', () => {
+    expect(withXuangeneRunFocus('https://kf.example/wf/1?tab=runs&run=2'))
+      .toBe('https://kf.example/wf/1?tab=runs&run=2&focus=flow');
+    expect(withXuangeneRunFocus('https://kf.example/wf/1?run=2&focus=graph#node-3'))
+      .toBe('https://kf.example/wf/1?run=2&focus=flow#node-3');
+  });
+
+  test('已有 focus=flow 幂等，非法或相对 URL 原样返回', () => {
+    const url = 'https://kf.example/wf/1?focus=flow';
+    expect(withXuangeneRunFocus(url)).toBe(url);
+    for (const raw of ['', 'not a url', '/wf/1?run=2']) {
+      expect(withXuangeneRunFocus(raw)).toBe(raw);
+    }
   });
 });
 

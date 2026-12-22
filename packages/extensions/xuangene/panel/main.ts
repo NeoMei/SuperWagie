@@ -11,7 +11,7 @@ import {
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
   completedBusyRows, directoryCandidates, directoryTails, groupByDirectory, hasNewPending, normalizeDirectory, normalizeTaskList, pendingWork,
-  pathTail, runningRows, taskAvailability, taskData, taskRowTitle, taskTitle, watchedSessionIds,
+  pathTail, runningRows, taskAvailability, taskData, taskRowTitle, taskTitle, watchedSessionIds, withXuangeneRunFocus,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem, type WorkspaceView,
 } from './tasks.ts';
@@ -1853,7 +1853,9 @@ const tasksView = (
         const runUrl = row.task.runUrl;
         const runLink = runUrl ? {
           label: t('tasks.viewRun'),
-          onClick: () => { void host.openUrl(runUrl).catch(() => toast(t('tasks.openFailed'), 'error')); },
+          onClick: () => {
+            void host.openUrl(withXuangeneRunFocus(runUrl)).catch(() => toast(t('tasks.openFailed'), 'error'));
+          },
         } : null;
         box.append(runningRow(row, runLink, handlers, now, tag));
       }
