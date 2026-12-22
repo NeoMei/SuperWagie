@@ -86,7 +86,7 @@ const effects = (overrides: Partial<HandoffEffects> = {}): Tracked => {
     claim: async () => ({ ok: true, issueId: 'iss_1' }),
     directoryUsable: async () => true,
     create: async () => ({ sessionId: 'ses_9', sent: 'sent', directory: 'D:\\work\\order center' }),
-    bind: async () => true,
+    bind: async () => ({ ok: true, code: null, message: null }),
     release: async () => true,
     saveFailure: async (_taskId, value) => { saved.push(value); },
     clearFailure: async (taskId) => { cleared.push(taskId); },
@@ -212,11 +212,22 @@ describe('runHandoff', () => {
   });
 
   test('claim 其它失败：不建会话、不写失败原因', async () => {
-    const fx = effects({ claim: async () => ({ ok: false, conflict: null, code: 'daemon-unavailable' }) });
+    const fx = effects({ claim: async () => ({ ok: false, conflict: null, code: 'daemon-unavailable', message: null }) });
     const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
-    expect(outcome).toEqual({ ok: false, error: { kind: 'claim-failed', code: 'daemon-unavailable' } });
+    expect(outcome).toEqual({ ok: false, error: { kind: 'claim-failed', code: 'daemon-unavailable', message: null } });
     expect(fx.calls).toEqual(['claim']);
     expect(fx.saved).toEqual([]);
+  });
+
+  test('claim 失败把服务端 code 与 message 带进错误', async () => {
+    const fx = effects({
+      claim: async () => ({ ok: false, conflict: null, code: 'claim-rejected', message: 'task is locked' }),
+    });
+    const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
+    expect(outcome).toEqual({
+      ok: false,
+      error: { kind: 'claim-failed', code: 'claim-rejected', message: 'task is locked' },
+    });
   });
 
   test('冲突文案只看 taskStatus，五值各一路', () => {
@@ -276,7 +287,7 @@ describe('runHandoff', () => {
   });
 
   test('bind 失败：保留会话、目录与失败原因，供「重试确认」使用', async () => {
-    const fx = effects({ bind: async () => false });
+    const fx = effects({ bind: async () => ({ ok: false, code: null, message: null }) });
     const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
     expect(outcome).toEqual({
       ok: false,
@@ -294,6 +305,16 @@ describe('runHandoff', () => {
       },
     });
     expect(fx.calls).toEqual(['claim', 'create', 'bind', 'save']);
+  });
+
+  test('bind 失败把服务端 code/message 拼进 failure.message 并截断到 300 字符', async () => {
+    const fx = effects({ bind: async () => ({ ok: false, code: 'bind-rejected', message: 'x'.repeat(350) }) });
+    const outcome = await runHandoff({ taskId: 'tsk_01', detail: detail(), choice: choice() }, fx);
+    if (!outcome.ok && outcome.error.kind === 'bind-failed') {
+      expect(outcome.error.failure.message).toBe(`绑定失败（bind-rejected: ${'x'.repeat(300)}）`);
+    } else {
+      throw new Error('expected bind-failed');
+    }
   });
 
   test('重试确认：任务行没有目录、也没送达标记时，用失败时那份', () => {
@@ -424,7 +445,7 @@ describe('runHandoff', () => {
 describe('retryBind / returnToTodo / failuresToClear', () => {
   test('重试确认成功才清失败原因', async () => {
     const cleared: string[] = [];
-    const bind = async () => true;
+    const bind = async () => ({ ok: true, code: null, message: null });
     expect(await retryBind(
       { taskId: 'tsk_01', sessionId: 'ses_9', directory: 'D:\\x', promptDispatched: true, workspaceId: null },
       { bind, clearFailure: async (id) => { cleared.push(id); } },
@@ -464,7 +485,7 @@ describe('retryInNewDirectory', () => {
         calls.push('create');
         return { sessionId: 'ses_new', sent: true, directory };
       },
-      bind: async () => { calls.push('bind'); return true; },
+      bind: async () => { calls.push('bind'); return { ok: true, code: null, message: null }; },
       clearFailure: async () => { calls.push('clear'); },
       saveFailure: async () => { calls.push('save'); },
       now: () => 1000,
@@ -483,7 +504,7 @@ describe('retryInNewDirectory', () => {
         text = value;
         return { sessionId: 'ses_new', sent: true, directory };
       },
-      bind: async (input) => { fx.calls.push('bind'); bound = input; return true; },
+      bind: async (input) => { fx.calls.push('bind'); bound = input; return { ok: true, code: null, message: null }; },
     });
     const outcome = await retryInNewDirectory({ task: item({ status: 'running', sessionId: 'ses_old', promptDispatched: false, workspaceId: 'ws_42' }), directory: 'D:\\new' }, fx);
     expect(outcome).toEqual({ ok: true, sessionId: 'ses_new', directory: 'D:\\new' });
@@ -538,12 +559,18 @@ describe('retryInNewDirectory', () => {
   test('rebind 失败：留下新会话的失败记录', async () => {
     const saved: TaskFailure[] = [];
     const fx = retryFx({
-      bind: async () => { fx.calls.push('bind'); return false; },
+      bind: async () => { fx.calls.push('bind'); return { ok: false, code: 'bind-rejected', message: 'still bound' }; },
       saveFailure: async (_taskId, value) => { fx.calls.push('save'); saved.push(value); },
     });
     const outcome = await retryInNewDirectory({ task: item({ status: 'running', sessionId: 'ses_old', promptDispatched: false }), directory: 'D:\\new' }, fx);
     expect(outcome.ok).toBe(false);
-    expect(saved[0]).toMatchObject({ code: 'bind-failed', sessionId: 'ses_new', directory: 'D:\\new', promptDispatched: true });
+    expect(saved[0]).toMatchObject({
+      code: 'bind-failed',
+      message: '绑定失败（bind-rejected: still bound）',
+      sessionId: 'ses_new',
+      directory: 'D:\\new',
+      promptDispatched: true,
+    });
     expect(fx.calls).toEqual(['create', 'bind', 'save']);
   });
 });

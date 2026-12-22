@@ -35,7 +35,7 @@ const pendingTask = (directory: string | null) => ({
 /** Only the show-payload fields a handoff case needs to override. */
 type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' }; cliIdentity?: JsonRow; cliHandoff?: JsonRow; identityProbe?: JsonRow; respondService?: (method: string, path: string, body: JsonRow | null) => JsonRow | null; holdIdentity?: boolean; setupJobId?: string; jobFor?: (id: string) => JsonRow | null | undefined }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' }; cliIdentity?: JsonRow; cliHandoff?: JsonRow; identityProbe?: JsonRow; respondService?: (method: string, path: string, body: JsonRow | null) => JsonRow | null; failService?: (method: string, path: string) => string | null; holdIdentity?: boolean; setupJobId?: string; jobFor?: (id: string) => JsonRow | null | undefined }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -230,6 +230,13 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
         if (isPost) posts.push(path);
         const body = message.payload.body ? jsonRow(parseJson(message.payload.body)) : null;
         serviceCalls.push({ method: message.payload.method, path, body });
+        const failMessage = options.failService?.(message.payload.method, path);
+        if (failMessage) {
+          if ('id' in message) {
+            send({ channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id, ok: false, code: 'REQUEST_FAILED', error: failMessage });
+          }
+          return;
+        }
         const custom = options.respondService?.(message.payload.method, path, body);
         if (custom) {
           reply(message, { status: 200, body: JSON.stringify(custom) });
@@ -594,6 +601,70 @@ describe('handoff directory picker', () => {
 
     expect(panel.opened).toEqual([]);
     expect(panel.document.querySelector('.dlg')).not.toBeNull();
+  });
+
+  test('认领失败把服务端 code 与 message 透出到对话框', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: (_method, path) => (path === '/task/claim'
+        ? { ok: false, code: 'claim-rejected', message: 'task is locked' }
+        : null),
+    });
+    await completeHandoff(panel);
+
+    expect(panel.started).toHaveLength(0);
+    expect(panel.document.querySelector('.dlg .error')?.textContent)
+      .toBe('认领失败，稍后再试（claim-rejected: task is locked）');
+  });
+
+  test('认领请求异常把 err.message 透出，code 为空时不带前缀', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      failService: (_method, path) => (path === '/task/claim' ? 'connection reset' : null),
+    });
+    await completeHandoff(panel);
+
+    expect(panel.document.querySelector('.dlg .error')?.textContent)
+      .toBe('认领失败，稍后再试（connection reset）');
+  });
+
+  test('认领 not-found 仍关闭弹窗并刷新', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: (_method, path) => (path === '/task/claim'
+        ? { ok: false, code: 'not-found', message: 'task vanished' }
+        : null),
+    });
+    const taskRequestsBefore = panel.requests.filter((path) => path === '/tasks').length;
+    await completeHandoff(panel);
+
+    expect(panel.document.querySelector('.dlg')).toBeNull();
+    expect(panel.toasts).toEqual(['这个任务已经不在当前机器上了，刷新一下']);
+    expect(panel.requests.filter((path) => path === '/tasks').length).toBeGreaterThan(taskRequestsBefore);
+  });
+
+  test('绑定失败把服务端 code 与 message 拼进失败提示', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: (_method, path) => (path === '/task/bind'
+        ? { ok: false, code: 'bind-conflict', message: 'session already bound elsewhere' }
+        : null),
+    });
+    await completeHandoff(panel);
+
+    expect(panel.document.querySelector('.dlg')?.textContent)
+      .toContain('会话已建好，但绑定回执没有收到，可以重试确认（bind-conflict: session already bound elsewhere）');
+  });
+
+  test('绑定请求异常把 err.message 拼进失败提示', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      failService: (_method, path) => (path === '/task/bind' ? 'bind transport failed' : null),
+    });
+    await completeHandoff(panel);
+
+    expect(panel.document.querySelector('.dlg')?.textContent)
+      .toContain('会话已建好，但绑定回执没有收到，可以重试确认（bind transport failed）');
   });
 
   test('目录不存在时拦在 claim 之前', async () => {
