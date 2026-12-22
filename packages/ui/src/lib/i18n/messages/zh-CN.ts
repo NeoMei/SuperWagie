@@ -45,7 +45,6 @@ import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
 import { knowledgeLibraryI18n } from './knowledge-library.i18n';
 import { knowledgeLibraryPanelI18n } from './knowledge-library-panel.i18n';
-import { conversationMemoryI18n } from './conversation-memory.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { workflowsI18n } from './workflows.i18n';
@@ -344,7 +343,6 @@ const baseDict = {
   ...diffFindI18n['zh-CN'],
   ...knowledgeLibraryI18n['zh-CN'],
   ...knowledgeLibraryPanelI18n['zh-CN'],
-  ...conversationMemoryI18n['zh-CN'],
   ...markdownGithubI18n['zh-CN'],
   ...autocompleteScopeI18n['zh-CN'],
   ...workflowsI18n['zh-CN'],
@@ -4261,33 +4259,6 @@ const baseDict = {
   "sessions.sidebar.worktreeKeep.partial": "已确认 {count} 个会话位于主项目中，相关标签页保持打开。重试前请核对全部会话位置。",
   'sessions.sidebar.worktreeKeep.removeFailed': '工作树删除失败，已迁移的会话仍保留在主项目中。',
   'chat.toolPart.foreground.stop': '停止此命令。同一会话中其他阻塞命令和子代理会转到后台继续。',
-  "hyTidy.unsupported": "记忆审阅仅支持已连接服务器上的普通项目，不支持隔离空间。",
-  "hyTidy.historyUnavailable": "部分修订无法核实来源，已暂时停用对应的撤回操作。",
-  "hyTidy.exportChanged": "规则文件已被修改。请审阅更新后的差异，再次确认写入。",
-  "hyTidy.open": "审阅记忆",
-  "hyTidy.description": "审阅本地格式与重复段落建议，选择条目后提交。每条记忆保留原类型、来源与验证状态。",
-  "hyTidy.apply": "应用所选修改",
-  "hyTidy.export": "预览导出 AGENTS.md",
-  "hyTidy.exportDescription": "确认后会写入所展示的 AGENTS.md。请核对规则及来源，再向代理授予新指令。",
-  "hyTidy.confirmExport": "确认写入文件",
-  "hyTidy.cancelExport": "取消导出",
-  "hyTidy.before": "当前内容",
-  "hyTidy.after": "建议内容",
-  "hyTidy.manual": "手工记忆",
-  "hyTidy.inference": "来源推断",
-  "hyTidy.history": "已应用修订",
-  "hyTidy.undo": "撤回此条",
-  "hyTidy.empty": "未找到符合条件的项目记忆。",
-  "hyTidy.unavailable": "有 {count} 条记忆无法核实来源，已暂不展示。",
-  "hyTidy.bounded": "本次最多审阅 200 条项目记忆，每次最多导出 30 条所选内容。",
-  "hyTidy.reason.whitespace": "去除首尾空白",
-  "hyTidy.reason.repeated_paragraph": "合并完全重复的正文段落",
-  "hyTidy.reason.unchanged": "无格式修改建议，可选择导出",
-  "hyTidy.result.applied": "修改已应用",
-  "hyTidy.result.undone": "修订已撤回",
-  "hyTidy.result.conflict": "条目已有新修改，已保留当前内容。",
-  "hyTidy.result.source_changed": "来源已变更或无法读取，未写入。",
-  "hyTidy.result.written": "规则文件已写入",
   'references.picker.error.lookupTimeout': '条目读取超时，链接已保留为原文。',
   'references.picker.error.pasteLimit': '每次粘贴最多读取 16 个条目，其余链接保留为原文。',
   'references.pasted.description': '链接仍在草稿中时，这些内容会随下一条消息发送。',

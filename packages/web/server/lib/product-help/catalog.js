@@ -129,7 +129,7 @@ const articles = [
   },
   {
     id: 'memory',
-    match: /记忆|对话学习|项目经验|遗忘|(?:conversation|agent|project|stored|saved|enable|recall|forget).{0,24}\bmemory\b|\bmemory\b.{0,24}(?:conversation|agent|project|recall|forget|setting|enable)|conversation learning|learn.*conversation|forget.*(?:entry|experience)/i,
+    match: /记忆|遗忘|(?:agent|project|global|stored|saved|enable|disable|view|manage|delete|clear|forget).{0,24}\bmemory\b|\bmemory\b.{0,24}(?:agent|project|global|tool|panel|setting|enable|disable|view|manage|delete|clear|forget)/i,
   },
   {
     id: 'remote-instances',

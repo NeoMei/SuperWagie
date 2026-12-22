@@ -30,7 +30,6 @@ const startFakeBackend = async ({ images = [], wikiPages = [], wikiPageDetails =
   const server = http.createServer((req, res) => {
     calls.push({ method: req.method, url: req.url });
     if (req.url === '/health') return respond(res, 200, { status: 'ok' });
-    if (req.url === '/api/v1/knowledge-bases/kb1/memory-index/capabilities') return respond(res, 200, { data: { engine: 'sqlite-vec', version: 1 } });
     if (req.url.startsWith('/api/v1/knowledge-bases/kb1/images?')) return respond(res, 200, { data: images, total: images.length });
     if (req.url.startsWith('/api/v1/knowledgebase/kb1/wiki/pages?')) return respond(res, 200, { pages: wikiPages, total: wikiPages.length });
     if (req.url.startsWith('/api/v1/knowledgebase/kb1/wiki/pages/')) {
@@ -950,65 +949,33 @@ describe('knowledge library runtime end to end', () => {
   });
 });
 
-describe('shared memory backend demand', () => {
-  const setupMemoryOnly = async () => {
+describe('disabled knowledge library shutdown', () => {
+  it('keeps the backend stopped and document APIs closed while the library is disabled', async () => {
     const { runtime, backend, libraryRoot, settings, dataDir } = await setup();
     settings.knowledgeLibraryEnabled = false;
     const store = createKnowledgeLibraryStore({ dataDir });
-    await store.writeLibraries([{ id: 'retained', root: libraryRoot, name: 'Retained files', slug: 'retained', enabled: true }]);
-    await store.writeDocuments({ retained: { id: 'retained', libraryId: 'retained', absPath: path.join(libraryRoot, 'a.md'), relPath: 'a.md', state: 'queued' } });
-    return { runtime, backend, libraryRoot, settings, store, dataDir };
-  };
+    await store.writeLibraries([
+      { id: 'retained', root: libraryRoot, name: 'Retained files', slug: 'retained', enabled: true },
+      { id: 'conversation-memory:p', root: path.join(dataDir, 'knowledge-library', 'managed', 'p'), name: 'Conversation memory', slug: 'conversation-memory-p', enabled: true, managedBy: 'conversation-memory', projectId: 'p' },
+    ]);
+    await store.writeDocuments({
+      retained: { id: 'retained', libraryId: 'retained', absPath: path.join(libraryRoot, 'a.md'), relPath: 'a.md', state: 'queued' },
+      managed: { id: 'conversation-memory:p:1', libraryId: 'conversation-memory:p', absPath: '/tmp/legacy.md', relPath: 'legacy.md', managedBy: 'conversation-memory', projectId: 'p', state: 'ready', knowledgeId: 'k1' },
+    });
 
-  it('starts memory storage with the document library disabled and keeps document APIs closed', async () => {
-    const { runtime, backend, libraryRoot } = await setupMemoryOnly();
     expect((await runtime.start()).enabled).toBe(false);
     expect(runtime.isReady()).toBe(false);
-    const response = await runtime.memoryIndex('capabilities');
-    expect(response).toMatchObject({ engine: 'sqlite-vec' });
-    expect(runtime.status()).toMatchObject({ enabled: false, backend: { state: 'running' } });
+    expect(runtime.status()).toMatchObject({ enabled: false, backend: { state: 'stopped' } });
+    expect((await runtime.readLibraries()).map((entry) => entry.id)).toEqual(['retained']);
     expect(await runtime.listImages()).toEqual({ error: 'backend_unavailable' });
     await expect(runtime.addLibrary(libraryRoot)).rejects.toMatchObject({ code: 'knowledge_library_disabled' });
     await new Promise((resolve) => setTimeout(resolve, 25));
     expect(backend.calls.some((call) => call.url.includes('/knowledge/ref') || call.url.includes('/hybrid-search') || call.url.includes('/images?'))).toBe(false);
-  });
 
-  it('library toggles preserve a demanded memory process and resume only document activity', async () => {
-    const { runtime, backend, settings } = await setupMemoryOnly();
-    await runtime.setMemoryDemand(true);
-    expect(runtime.isReady()).toBe(true);
-    settings.knowledgeLibraryEnabled = true; await runtime.start();
-    expect(runtime.status().enabled).toBe(true);
-    settings.knowledgeLibraryEnabled = false; await runtime.start();
-    expect(runtime.status()).toMatchObject({ enabled: false, backend: { state: 'running' } });
-    await expect(runtime.memoryIndex('capabilities')).resolves.toMatchObject({ engine: 'sqlite-vec' });
-    await runtime.setMemoryDemand(false);
-    expect(runtime.isReady()).toBe(false);
-    expect(runtime.status().backend.state).toBe('stopped');
-    expect(backend.calls.filter((call) => call.url.includes('/memory-index/capabilities'))).toHaveLength(1);
-  });
-
-  it('legacy managed cleanup remains available while document activity is disabled', async () => {
-    const { runtime, backend, store } = await setupMemoryOnly();
-    await runtime.setMemoryDemand(true);
-    await store.writeDocuments({});
-    await expect(runtime.removeManagedDocument({ projectId: 'p', id: 'new-hy-card' })).resolves.toEqual({ removed: false });
-    expect(backend.calls.some((call) => call.method === 'DELETE')).toBe(false);
-  });
-
-  it('removes retained managed document content and its backend row in memory-only mode', async () => {
-    const { runtime, backend, store, dataDir } = await setupMemoryOnly();
-    await runtime.setMemoryDemand(true);
-    const hash = (text) => createHash('sha256').update(text).digest('hex');
-    const id = `conversation-memory:${hash('p')}:${hash('legacy')}`;
-    const file = path.join(dataDir, 'knowledge-library', 'managed', hash('p'), `${hash('legacy')}.md`);
-    await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, 'Retained source prose.');
-    await store.writeDocuments({ [id]: { id, libraryId: `conversation-memory:${hash('p')}`, absPath: file,
-      relPath: `${hash('legacy')}.md`, knowledgeId: 'k1', state: 'ready' } });
-    await expect(runtime.removeManagedDocument({ projectId: 'p', id: 'legacy' })).resolves.toEqual({ removed: true, documentId: id });
-    expect(await store.readDocuments()).toEqual({});
-    await expect(fs.access(file)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(backend.calls.filter((call) => call.method === 'DELETE')).toEqual([{ method: 'DELETE', url: '/api/v1/knowledge/k1' }]);
+    settings.knowledgeLibraryEnabled = true;
+    await runtime.start();
+    const visible = await runtime.listDocuments({ projectId: 'p' });
+    expect(visible.documents.every((entry) => entry.id !== 'conversation-memory:p:1')).toBe(true);
   });
 });
 

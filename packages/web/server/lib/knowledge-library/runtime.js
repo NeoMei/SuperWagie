@@ -55,21 +55,6 @@ const DEFAULT_BACKEND_PORT = 17_808;
 const STABILITY_MS = 1_500;
 const INGEST_PUMP_MS = 2_000;
 const MANAGED_BY = 'conversation-memory';
-const managedIdentitySchema = z.object({
-  projectId: z.string().min(1).max(200).regex(/^[a-z\d][a-z\d._:-]*$/i),
-  id: z.string().min(1).max(200).regex(/^[a-z\d][a-z\d._:-]*$/i),
-});
-const managedDocumentSchema = managedIdentitySchema.extend({
-  title: z.string().trim().min(1).max(500),
-  markdown: z.string().min(1).max(2_000_000),
-});
-const knowledgeBaseDerivationPoliciesSchema = z.array(z.object({
-  id: z.string(),
-  indexing_strategy: z.object({
-    wiki_enabled: z.boolean().optional(),
-    graph_enabled: z.boolean().optional(),
-  }).optional().catch(undefined),
-}));
 const hashText = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const isWithin = (parent, candidate) => {
   const relative = path.relative(parent, candidate);
@@ -125,7 +110,6 @@ export function createKnowledgeLibraryRuntime({
   let settings = {};
   let enabled = false;
   let keyConnected = false;
-  let memoryDemand = false;
   let supported = false;
   let provisionError = null;
   let startError = null;
@@ -456,13 +440,13 @@ export function createKnowledgeLibraryRuntime({
     }
   };
 
-  const consumeBackend = (consume, { allowMemory = false } = {}) => {
+  const consumeBackend = (consume) => {
     const operation = consumerQueue.then(async () => {
       if (!started) {
         await loadSettings();
         enabled = await resolveEffectiveEnabled();
       }
-      if (!enabled && !allowMemory) throw new ProvisionError('knowledge_library_disabled', 'The document library is disabled');
+      if (!enabled) throw new ProvisionError('knowledge_library_disabled', 'The document library is disabled');
       return consume();
     });
     consumerQueue = operation.catch(() => {});
@@ -580,7 +564,7 @@ export function createKnowledgeLibraryRuntime({
     supported = Boolean(binaryPath);
     keyConnected = await resolveKeyConnected();
 
-    if ((!enabled && !memoryDemand) || !supported) {
+    if (!enabled || !supported) {
       await stopInternal();
       notify({ type: 'status' });
       return status();
@@ -592,8 +576,7 @@ export function createKnowledgeLibraryRuntime({
     if (nextManagedLane && provisioned() && settings.embeddedKnowledgeManaged !== true) throw new ProvisionError('knowledge_work_storage_unavailable', 'Use an isolated managed knowledge profile');
     if (started && nextManagedLane !== managedLane) await stopInternal();
     if (started && initializationComplete) {
-      if (enabled) await startDocumentActivity();
-      else stopDocumentActivity();
+      await startDocumentActivity();
       notify({ type: 'status' });
       return status();
     }
@@ -692,7 +675,7 @@ export function createKnowledgeLibraryRuntime({
       await readNativeWikiState();
     }
     initializationComplete = true;
-    if (enabled) await startDocumentActivity();
+    await startDocumentActivity();
     notify({ type: 'status' });
     return status();
   };
@@ -1233,14 +1216,13 @@ export function createKnowledgeLibraryRuntime({
     return failure ?? { ok: true };
   };
 
-  const visibleDocuments = async (projectId, execution) => {
+  const visibleDocuments = async (_projectId, execution) => {
     const namespace = execution?.identity && managedWork ? (await managedWork.captureScope(execution.identity, execution.context)).namespace : null;
     const libraries = new Map((await store.readLibraries()).map((library) => [library.id, library]));
     const documents = Object.values(await store.readDocuments()).filter((document) => {
       const library = libraries.get(document.libraryId);
       if (document.managedBilling || library?.managedBilling) return Boolean(namespace) && document.namespace === namespace && library?.namespace === namespace;
-      if (!isManaged(document) && !isManaged(library)) return true;
-      return Boolean(projectId) && (library?.projectId ?? document.projectId) === projectId && document.state !== 'deleting';
+      return !isManaged(document) && !isManaged(library);
     });
     if (namespace) await managedWork.captureScope(execution.identity, execution.context);
     return documents;
@@ -1874,202 +1856,13 @@ export function createKnowledgeLibraryRuntime({
 
   // ── search and provisioning ────────────────────────────────────────────────
 
-  const managedLocation = ({ projectId, id }) => {
-    const projectKey = hashText(projectId);
-    const documentKey = hashText(id);
-    const root = path.join(managedRoot, projectKey);
-    return {
-      root,
-      libraryId: `conversation-memory:${projectKey}`,
-      documentId: `conversation-memory:${projectKey}:${documentKey}`,
-      relPath: `${documentKey}.md`,
-      absPath: path.join(root, `${documentKey}.md`),
-    };
-  };
-
-  const managedResult = (document) => {
-    const result = {
-      documentId: document.id,
-      state: ['ready', 'parsing', 'failed'].includes(document.state) ? document.state : document.state === 'deleting' ? 'failed' : 'pending',
-    };
-    if (document.knowledgeId) result.knowledgeId = document.knowledgeId;
-    if (document.lastError) result.error = document.lastError;
-    return result;
-  };
-
-  const assertManagedAccess = () => {
-    if (isEnterpriseMode()) throw new ProvisionError('enterprise_mode', 'Conversation memory indexing is unavailable in enterprise mode');
-  };
-
-  const assertManagedDerivationScope = async () => {
-    const unavailable = () => new ProvisionError('managed_derivation_scope_unavailable', 'The current knowledge base must explicitly disable Wiki and graph derivation before indexing conversation memory');
-    let parsed;
-    try {
-      parsed = knowledgeBaseDerivationPoliciesSchema.safeParse(await client.listKnowledgeBases());
-    } catch {
-      throw unavailable();
-    }
-    const strategy = parsed.success ? parsed.data.find((base) => base.id === knowledgeBaseId())?.indexing_strategy : null;
-    if (strategy?.wiki_enabled !== false || strategy?.graph_enabled !== false) throw unavailable();
-  };
-
-  // Managed entries advance only through explicit calls from conversation memory.
-  // Ordinary sweeps and the user-library pump cannot recreate or index them.
-  const indexManagedDocument = async (documentId) => {
-    const documents = await store.readDocuments();
-    const document = documents[documentId];
-    if (!document || document.state === 'deleting') return null;
-    if (!client || !enabled || !provisioned()) {
-      return { ...managedResult(document), error: { code: 'backend_unavailable' } };
-    }
-    try {
-      assertManagedAccess();
-      await syncConfiguredModels();
-      if (['pending', 'queued', 'failed'].includes(document.state)) await assertManagedDerivationScope();
-      const markdown = await fsImpl.readFile(managedLocation({ projectId: document.projectId, id: document.managedId }).absPath, 'utf8');
-      if (hashText(markdown) !== document.contentHash) {
-        throw new ProvisionError('managed_document_write_incomplete', 'Write the stored managed document again before indexing it');
-      }
-      if (document.state === 'failed' || document.state === 'pending') {
-        const retryFailedParse = document.state === 'failed';
-        document.state = 'queued';
-        // A failed parse must run again even when its bytes have not changed.
-        if (retryFailedParse) document.sha256 = null;
-        document.lastError = undefined;
-        await store.writeDocuments(documents);
-      }
-      if (document.state !== 'ready') {
-        const queue = createIngestQueue({
-          client,
-          store: scopedIngestStore((entry) => entry.id === documentId),
-          getLibraries: async () => (await store.readLibraries()).map((library) => ({ ...library, knowledgeBaseId: knowledgeBaseId() })),
-          fsPromises: fsImpl,
-          now,
-          onDocumentChange: (entry) => notify({ type: 'document', documentId: entry.id }),
-        });
-        await queue.processOnce();
-      }
-    } catch (error) {
-      const current = await store.readDocuments();
-      current[documentId].state = 'failed';
-      current[documentId].lastError = { code: error?.code ?? 'ingest_failed' };
-      await store.writeDocuments(current);
-    }
-    return managedResult((await store.readDocuments())[documentId]);
-  };
-
-  const upsertManagedDocument = (input) => consumeBackend(async () => {
-    const parsed = managedDocumentSchema.parse(input);
-    assertManagedAccess();
-    const location = managedLocation(parsed);
-    await fsImpl.mkdir(location.root, { recursive: true, mode: 0o700 });
-    await fsImpl.chmod(managedRoot, 0o700);
-    await fsImpl.chmod(location.root, 0o700);
-    const libraries = await store.readLibraries();
-    let library = libraries.find((entry) => entry.id === location.libraryId);
-    if (!library) {
-      library = {
-        id: location.libraryId, root: location.root, name: 'Conversation memory',
-        slug: `conversation-memory-${hashText(parsed.projectId)}`, enabled: true,
-        managedBy: MANAGED_BY, projectId: parsed.projectId, createdAt: now(), lastScanAt: null,
-      };
-      libraries.push(library);
-      await store.writeLibraries(libraries);
-      librariesRef = libraries;
-    }
-    const documents = await store.readDocuments();
-    const previous = documents[location.documentId];
-    if (previous?.state === 'deleting') throw new ProvisionError('cleanup_pending', 'Remove the previous managed document before indexing it again');
-    const contentHash = hashText(parsed.markdown);
-    let existingMarkdown = null;
-    if (previous) {
-      try {
-        existingMarkdown = await fsImpl.readFile(location.absPath, 'utf8');
-      } catch (error) {
-        if (error?.code !== 'ENOENT') throw error;
-      }
-    }
-    if (!previous || previous.contentHash !== contentHash || existingMarkdown !== parsed.markdown) {
-      documents[location.documentId] = {
-        ...previous,
-        id: location.documentId, libraryId: location.libraryId,
-        relPath: location.relPath, absPath: location.absPath,
-        managedBy: MANAGED_BY, projectId: parsed.projectId, managedId: parsed.id,
-        title: parsed.title, contentHash, size: Buffer.byteLength(parsed.markdown),
-        state: 'pending', attempts: 0, lastError: undefined,
-      };
-      // Hide the old revision before replacing its local reference. A failed
-      // ledger commit after rename must leave no ready citation to stale bytes.
-      await store.writeDocuments(documents);
-      const temporary = `${location.absPath}.${crypto.randomUUID()}.tmp`;
-      try {
-        await fsImpl.writeFile(temporary, parsed.markdown, { mode: 0o600 });
-        await fsImpl.rename(temporary, location.absPath);
-      } finally {
-        await fsImpl.rm(temporary, { force: true });
-      }
-      const stat = await fsImpl.stat(location.absPath);
-      Object.assign(documents[location.documentId], { size: stat.size, mtimeMs: stat.mtimeMs, state: 'queued' });
-      await store.writeDocuments(documents);
-    } else if (previous.title !== parsed.title) {
-      previous.title = parsed.title;
-      await store.writeDocuments(documents);
-    }
-    return indexManagedDocument(location.documentId);
-  });
-
-  const ensureManagedDocumentIndexed = (input) => consumeBackend(async () => {
-    const identity = managedIdentitySchema.parse(input);
-    return indexManagedDocument(managedLocation(identity).documentId);
-  });
-
-  const readManagedDocument = async (input) => {
-    const identity = managedIdentitySchema.parse(input);
-    const location = managedLocation(identity);
-    const document = (await store.readDocuments())[location.documentId];
-    if (!document || document.state === 'deleting') return null;
-    return { ...managedResult(document), title: document.title, markdown: await fsImpl.readFile(location.absPath, 'utf8') };
-  };
-
-  const removeManagedDocument = (input) => consumeBackend(async () => {
-    const identity = managedIdentitySchema.parse(input);
-    const location = managedLocation(identity);
-    const documents = await store.readDocuments();
-    const document = documents[location.documentId];
-    if (!document) return { removed: false };
-    document.state = 'deleting';
-    document.lastError = { code: 'cleanup_pending' };
-    await store.writeDocuments(documents);
-    notify({ type: 'document', documentId: document.id });
-    if (document.knowledgeId) {
-      if (!client) throw new ProvisionError('backend_unavailable', 'The knowledge backend is unavailable for cleanup');
-      try {
-        await client.deleteKnowledge(document.knowledgeId);
-      } catch (error) {
-        if (error?.code !== 'not_found') throw error;
-      }
-    }
-    await fsImpl.rm(location.absPath, { force: true });
-    delete documents[document.id];
-    await store.writeDocuments(documents);
-    notify({ type: 'document', documentId: document.id });
-    return { removed: true, documentId: document.id };
-  }, { allowMemory: true });
-
-  const searchManagedDocuments = async (input) => {
-    const { projectId } = managedIdentitySchema.pick({ projectId: true }).parse(input);
-    assertManagedAccess();
-    return searchDocuments({ ...input, projectId, managedOnly: true, limit: input.limit ?? 5 });
-  };
-
   const searchDocuments = async (input) => {
     if ((await resolveModelBinding('embedding'))?.protocol === 'managed-media') return consumeBackend(() => searchManagedLibrary(input));
     await assertNativeStorage();
-    const scoped = isEnterpriseMode() ? { ...input, projectId: undefined } : input;
-    const local = () => createSearch({ store, getKnowledgeBaseId: knowledgeBaseId }).search(scoped);
+    const local = () => createSearch({ store, getKnowledgeBaseId: knowledgeBaseId }).search(input);
     if (!search) return local();
     try {
-      return await withConfiguredModels(() => search.search(scoped));
+      return await withConfiguredModels(() => search.search(input));
     } catch (error) {
       const result = await local();
       const reason = ['model_configuration_knowledge_restart_required', 'enterprise_mode'].includes(error?.code) ? error.code : 'semantic_unavailable';
@@ -2293,36 +2086,6 @@ export function createKnowledgeLibraryRuntime({
     readContent: (id, options) => consumeBackend(() => readContent(id, options)),
     findDocument: (input) => consumeBackend(() => findDocument(input)),
     getFile: (id, options) => consumeBackend(() => getFile(id, options)),
-    upsertManagedDocument,
-    ensureManagedDocumentIndexed,
-    readManagedDocument,
-    removeManagedDocument,
-    searchManagedDocuments,
-    setMemoryDemand: (next) => consumeBackend(async () => {
-      memoryDemand = z.boolean().parse(next);
-      return start();
-    }, { allowMemory: true }),
-    memoryIndex: async (action, input = {}) => {
-      if (action === 'embed') assertManagedAccess();
-      return consumeBackend(async () => {
-        memoryDemand = true;
-        // Account OCR/model-owner recovery must still fail start. Memory embed
-        // may use an already running backend and its stored model set.
-        await start().catch((error) => {
-          if (error?.code !== 'account_key_consumer_owner_unavailable') throw error;
-        });
-        if (!client || supervisor?.getState() !== 'running') throw new ProvisionError('memory_backend_unavailable', 'The shared memory backend is unavailable');
-        if (action === 'embed' || action === 'capabilities' && !isEnterpriseMode()) {
-          await syncConfiguredModels().catch((error) => {
-            if (error?.code !== 'account_key_consumer_owner_unavailable') throw error;
-            log.warn?.('[KnowledgeLibrary] memory embed uses existing backend models', error?.message ?? error);
-          });
-        }
-        const id = knowledgeBaseId();
-        if (!id) throw new ProvisionError('memory_backend_unavailable', 'The shared memory backend is not configured');
-        return client.memoryIndex({ knowledgeBaseId: id, action, input });
-      }, { allowMemory: true });
-    },
     search: searchDocuments,
     provision,
     prepareModelBindingChange: async (purpose, next) => {
@@ -2337,12 +2100,12 @@ export function createKnowledgeLibraryRuntime({
       }
       return modelBindings.prepareModelBindingChange(purpose, next);
     },
-    syncModelBindings: () => consumeBackend(syncConfiguredModels, { allowMemory: memoryDemand }),
+    syncModelBindings: () => consumeBackend(syncConfiguredModels),
     reconnect,
     rebuild: () => consumeBackend(rebuild),
-    readLibraries: async ({ projectId, execution } = {}) => {
+    readLibraries: async ({ execution } = {}) => {
       const namespace = execution?.identity && managedWork ? (await managedWork.captureScope(execution.identity, execution.context)).namespace : null;
-      const libraries = (await readLibraries()).filter((library) => library.managedBilling ? Boolean(namespace) && library.namespace === namespace : !isManaged(library) || (projectId && library.projectId === projectId));
+      const libraries = (await readLibraries()).filter((library) => library.managedBilling ? Boolean(namespace) && library.namespace === namespace : !isManaged(library));
       if (namespace) await managedWork.captureScope(execution.identity, execution.context);
       return libraries;
     },

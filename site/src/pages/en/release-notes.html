@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.6 · 22 December 2026</p>
+    <p class="lead">Current stable release 2.8.7 · 22 December 2026</p>
+    <h2>2.8.7 · Unified Project Knowledge Memory, default-enabled Agent Memory tool, on-demand Knowledge Library, and lighter installers</h2>
+    <ul>
+      <li>Retired duplicate library conversation experiences and the bundled Hy memory Python runtime. Project Knowledge Memory is now the single cross-session memory store backed by atomic local JSON files, with automatic read-only SQLite back-migration for previously shared manual entries. The Agent Memory tool in Settings → Sessions now defaults to on across both fresh and upgraded installs while preserving subsequent manual opt-outs.</li>
+      <li>The Knowledge Library now focuses strictly on local folder indexing, Wiki, Graph, and Gallery. Turning off Enable Knowledge Library stops the embedded knowledge process immediately without background memory demand, and the agent library tool now provides clean read-only document search and passage reads while excluding legacy managed experience rows.</li>
+      <li>Removed the bundled portable Python and Hy memory payload from desktop packages to substantially reduce installer size. Built-in Excalidraw previews reuse the owned Playwright driver and probe a physical host Python 3.11+ on <code>PATH</code>, falling back automatically to the skill’s standalone <code>uv</code> route when none is installed.</li>
+      <li>The Apple silicon macOS package is signed with a Developer ID certificate and notarized by Apple. The Windows x64 installer is unsigned.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.7">View the full 2.8.7 release information</a></p>
     <h2>2.8.6 · Diff header parsing, isolated Git status errors, Android terminal Enter, TTS acronym detection, and atomic AppImage updates</h2>
     <ul>
       <li>Unified diff parsing distinguishes code lines starting with <code>++</code> or <code>--</code> from file headers and recognizes matching bare relative headers (such as <code>--- second.ts</code> / <code>+++ second.ts</code>), preventing short hunks from absorbing subsequent files or offsetting quick-open line numbers. Concurrent Git status reads reject only callers passing <code>throwOnError</code>, keeping background <code>ensureAll()</code> refreshes clean.</li>

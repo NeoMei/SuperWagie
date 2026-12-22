@@ -66,17 +66,28 @@ const createService = (overrides = {}) => {
 };
 
 describe('OpenChamber control service', () => {
-  it('keeps candidate inspection and exact-title reads available through the scoped library service', async () => {
+  it('routes library document search and read through the scoped library service', async () => {
     const { service } = createService({
-      knowledgeLibraryRuntime: { isReady: () => false },
-      conversationMemoryRuntime: { retrieve: async ({ directory, title, mode }) => {
-        if (directory !== '/repo' || mode !== 'inspect') throw new Error('wrong scope');
-        return { entries: title ? [{ id: 'candidate', title, body: 'Stored proposal', kind: 'methodology', status: 'candidate', indexState: 'failed', verification: 'unverified', sourceHash: 'r1', sourceReferences: [], sourcePartIds: [], limitations: ['Requires confirmation.'], availability: { state: 'unverified', reason: 'candidate' } }] : [], scope: { projectId: 'project-1' }, availability: { state: 'degraded', reason: 'semantic_unavailable' } };
-      } },
+      resolveProjectContextId: async (directory) => (directory === '/repo' ? 'project-1' : undefined),
+      knowledgeLibraryRuntime: {
+        isReady: () => true,
+        readLibraries: async () => [],
+        search: async ({ query, projectId }) => ({
+          query,
+          documents: [{ path: '/repo/doc.md', title: 'doc.md', relPath: 'doc.md', libraryId: projectId ?? 'l1' }],
+          passages: [],
+        }),
+        findDocument: async ({ path }) => (path === '/repo/doc.md' ? { id: 'doc-1', absPath: path, relPath: 'doc.md' } : null),
+        readContent: async () => ({ content: 'Document body', truncated: false }),
+      },
     });
-    await expect(service.execute('library.inspect', { title: 'Architecture', projectId: 'project-other' }, '/repo')).resolves.toMatchObject({ memories: [{ entryId: 'candidate', verification: 'unverified' }], scope: { projectId: 'project-1' } });
-    await expect(service.execute('library.read', { title: 'Architecture' }, '/repo')).resolves.toMatchObject({ memory: { content: 'Stored proposal', availability: { state: 'unverified', reason: 'candidate' } } });
-    await expect(service.execute('library.status', {}, '/repo')).resolves.toMatchObject({ memories: { state: 'degraded', reason: 'semantic_unavailable' }, scope: { projectId: 'project-1' } });
+    await expect(service.execute('library.search', { query: 'Architecture', projectId: 'project-other' }, '/repo')).resolves.toMatchObject({
+      documents: [{ path: '/repo/doc.md', libraryId: 'project-1' }],
+    });
+    await expect(service.execute('library.read', { path: '/repo/doc.md' }, '/repo')).resolves.toMatchObject({
+      path: '/repo/doc.md',
+      content: 'Document body',
+    });
   });
   it('creates a target task with inherited selection and accepts retargeting on update', async () => {
     const { service, scheduledTaskService } = createService();

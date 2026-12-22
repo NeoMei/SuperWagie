@@ -449,6 +449,25 @@ describe('settings runtime', () => {
     }
   });
 
+  it('promotes the legacy false agentMemoryToolEnabled default once and preserves later opt-outs', async () => {
+    const onManagedPluginSettingsChanged = vi.fn(async () => {});
+    const { runtime, cleanup } = await createRuntime({ onManagedPluginSettingsChanged });
+    try {
+      await runtime.writeSettingsToDisk({ agentMemoryToolEnabled: false });
+      const migrated = await runtime.readSettingsFromDiskMigrated();
+      expect(migrated).toMatchObject({
+        agentMemoryToolEnabled: true,
+        agentMemoryToolDefaultEnabledMigrated: true,
+      });
+      expect(onManagedPluginSettingsChanged).toHaveBeenCalledTimes(1);
+
+      await runtime.persistSettings({ agentMemoryToolEnabled: false });
+      expect((await runtime.readSettingsFromDiskMigrated()).agentMemoryToolEnabled).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('turns a stored last directory into a project only while one is stored', async () => {
     const { runtime, tempRoot, cleanup } = await createRuntime();
     try {

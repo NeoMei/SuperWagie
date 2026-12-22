@@ -2,7 +2,6 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { formatKnowledgeLibraryPreviewMessage } from '@/components/layout/panels/knowledgeLibraryEstimate';
-import { ConversationMemorySection } from '@/components/layout/panels/ConversationMemorySection';
 import {
   SETTINGS_HELPER_CLASS,
   SETTINGS_OPTION_STACK_CLASS,
@@ -52,11 +51,8 @@ import {
   type KnowledgeLibraryStatus,
 } from '@/lib/knowledgeLibrary';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
-import { normalizePath } from '@/lib/pathNormalization';
 import { updateDesktopSettings } from '@/lib/persistence';
-import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
@@ -77,7 +73,7 @@ type Action =
   | 'settings'
   | 'wiki';
 
-/** Server-owned learning is shared; local backend and folder controls render on desktop. */
+/** Local knowledge library backend and folder controls render on desktop only. */
 export const KnowledgeLibrarySettings: React.FC = () => {
   const { runtime } = useRuntimeAPIs();
   const [runtimeEpoch, setRuntimeEpoch] = React.useState(0);
@@ -85,32 +81,10 @@ export const KnowledgeLibrarySettings: React.FC = () => {
     setRuntimeEpoch((epoch) => epoch + 1);
   }), []);
   const directory = useSettingsDirectory();
-  const sessionId = useSessionUIStore((state) => state.currentSessionId);
   const sessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
-  const worktrees = useSessionUIStore((state) => state.availableWorktreesByProject);
-  const projects = useProjectsStore((state) => state.projects);
-  const selectedProject = resolveProjectForSessionDirectory(projects, worktrees, directory);
-  const sessionProject = resolveProjectForSessionDirectory(projects, worktrees, sessionDirectory);
-  const sameProject = Boolean(directory && sessionDirectory && (
-    normalizePath(directory) === normalizePath(sessionDirectory)
-    || selectedProject && selectedProject.id === sessionProject?.id
-  ));
-  if (runtime.isVSCode) return null;
-  const isDesktop = runtime.isDesktop || isDesktopShell();
+  if (runtime.isVSCode || !(runtime.isDesktop || isDesktopShell())) return null;
   const panelDirectory = resolveEffectiveDirectory() ?? sessionDirectory ?? directory;
-  return (
-    <>
-      {isDesktop ? <KnowledgeLibraryBackendSettings key={runtimeEpoch} panelDirectory={panelDirectory} /> : null}
-      <ConversationMemorySection
-        settings
-        directory={directory}
-        panelDirectory={panelDirectory}
-        sessionId={sameProject ? sessionId : null}
-        captureDirectory={sameProject ? sessionDirectory : null}
-        divider={isDesktop}
-      />
-    </>
-  );
+  return <KnowledgeLibraryBackendSettings key={runtimeEpoch} panelDirectory={panelDirectory} />;
 };
 
 const KnowledgeLibraryBackendSettings: React.FC<{ panelDirectory: string | null }> = ({ panelDirectory }) => {

@@ -422,41 +422,126 @@ describe('user corrections', () => {
   });
 });
 
-describe('shared persistence', () => {
-  test('uses the injected owner for writes and preserves distinct restatements', async () => {
-    let saved = { version: 1, entries: [] };
-    const shared = createAgentMemoryRuntime({
-      fsPromises, path,
+describe('legacy shared SQLite back-migration', () => {
+  const createSharedDatabase = async (dbPath, { kbId = 'kb-1', records = [] } = {}) => {
+    const { DatabaseSync } = await import('node:sqlite');
+    await fsPromises.mkdir(path.dirname(dbPath), { recursive: true });
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(`
+        CREATE TABLE hy_memory_namespaces(tenant_id INTEGER NOT NULL, kb_id TEXT NOT NULL, namespace TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant_id, kb_id, namespace));
+        CREATE TABLE hy_memory_records(tenant_id INTEGER NOT NULL, kb_id TEXT NOT NULL, namespace TEXT NOT NULL, collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(tenant_id, kb_id, namespace, collection, id));
+      `);
+      db.prepare('INSERT INTO hy_memory_namespaces(tenant_id, kb_id, namespace, revision) VALUES (1, ?, ?, 1)')
+        .run(kbId, 'superwagie:memory');
+      const insert = db.prepare('INSERT INTO hy_memory_records(tenant_id, kb_id, namespace, collection, id, value) VALUES (1, ?, ?, ?, ?, ?)');
+      records.forEach((record, index) => {
+        insert.run(kbId, 'superwagie:memory', 'entry', `hy:record-${index}`, JSON.stringify(record));
+      });
+    } finally {
+      db.close();
+    }
+  };
+
+  test('migrates a shared project scope back to memory.json and removes .shared-state', async () => {
+    const dbPath = path.join(rootDir, 'embedded-knowledge', 'embedded-knowledge.db');
+    await writeJson(projectPath(), {
+      version: 1,
+      entries: [{ id: 'stale-local', title: 'Stale local', body: 'Should be replaced by shared ledger.', createdAt: 1, updatedAt: 1 }],
+    });
+    await writeJson(`${projectPath()}.shared-state`, { version: 1, scope: 'project', state: 'shared' });
+    await createSharedDatabase(dbPath, {
+      records: [
+        { collection: 'manual-scope', id: 'legacy-v1', projectId: PROJECT_ID, value: { version: 1, scope: 'project' } },
+        {
+          collection: 'manual',
+          id: 'mem-shared-1',
+          projectId: PROJECT_ID,
+          value: {
+            id: 'mem-shared-1',
+            scope: 'project',
+            title: 'Uses bun test',
+            body: 'Run bun test on individual files while iterating.',
+            type: 'preference',
+            createdAt: 100,
+            updatedAt: 250,
+            sessionId: 'ses_abc',
+          },
+        },
+      ],
+    });
+
+    const migrating = createAgentMemoryRuntime({
+      fsPromises,
+      path,
       userConfigRoot: path.join(rootDir, 'config'),
       projectsDirPath: path.join(rootDir, 'config', 'projects'),
-      createId: () => `shared-${++idCounter}`,
-      persistence: {
-        read: async () => structuredClone(saved),
-        async update(_resolved, _readLegacy, change) {
-          const result = change(structuredClone(saved));
-          if (result) saved = { version: 1, entries: result.entries };
-          return result;
-        },
-      },
+      sharedDatabasePath: dbPath,
+      resolveKnowledgeBaseId: () => 'kb-1',
     });
-    const first = await shared.create(PROJECT, {
-      title: 'Run UI tests per file',
-      body: 'UI tests must run one file at a time because module mocks leak between files.',
-    });
-    const second = await shared.create(PROJECT, {
-      title: 'UI tests run one file at a time',
-      body: 'Because module mocks leak between files, UI tests must run per file.',
-    });
-    expect(second.replaced).toBe(false);
-    expect(second.related).toEqual([]);
-    expect((await shared.read(PROJECT)).entries).toHaveLength(2);
-    await expect(fsPromises.access(projectPath())).rejects.toThrow();
 
-    const replaced = await shared.create(PROJECT, { title: first.entry.title, body: 'Corrected explicitly.' });
-    expect(replaced.replaced).toBe(true);
-    expect(replaced.entry.id).toBe(first.entry.id);
-    expect(replaced.entry.createdAt).toBe(first.entry.createdAt);
-    await shared.remove(PROJECT, second.entry.id);
-    expect((await shared.read(PROJECT)).entries.map((entry) => entry.body)).toEqual(['Corrected explicitly.']);
+    const firstRead = await migrating.read(PROJECT);
+    expect(firstRead.entries).toEqual([{
+      id: 'mem-shared-1',
+      title: 'Uses bun test',
+      body: 'Run bun test on individual files while iterating.',
+      type: 'preference',
+      createdAt: 100,
+      updatedAt: 250,
+      sessionId: 'ses_abc',
+    }]);
+    await expect(fsPromises.access(`${projectPath()}.shared-state`)).rejects.toThrow();
+
+    // Once migrated back, local JSON is authoritative without the SQLite database.
+    await fsPromises.rm(dbPath, { force: true });
+    expect((await migrating.read(PROJECT)).entries.map((entry) => entry.id)).toEqual(['mem-shared-1']);
+  });
+
+  test('clears an uncommitted pending marker and preserves existing local memory', async () => {
+    const dbPath = path.join(rootDir, 'embedded-knowledge', 'embedded-knowledge.db');
+    await writeJson(globalPath(), {
+      version: 1,
+      entries: [{ id: 'local-1', title: 'Local preference', body: 'Keep replies concise.', type: 'preference', createdAt: 10, updatedAt: 10 }],
+    });
+    await writeJson(`${globalPath()}.shared-state`, { version: 1, scope: 'global', state: 'pending' });
+
+    const migrating = createAgentMemoryRuntime({
+      fsPromises,
+      path,
+      userConfigRoot: path.join(rootDir, 'config'),
+      projectsDirPath: path.join(rootDir, 'config', 'projects'),
+      sharedDatabasePath: dbPath,
+    });
+
+    expect((await migrating.read(GLOBAL)).entries.map((entry) => entry.id)).toEqual(['local-1']);
+    await expect(fsPromises.access(`${globalPath()}.shared-state`)).rejects.toThrow();
+  });
+
+  test('fails closed for a shared scope whose SQLite database is unavailable without hiding healthy scopes', async () => {
+    await writeJson(globalPath(), {
+      version: 1,
+      entries: [{ id: 'g-1', title: 'Healthy global', body: 'Works independently.', createdAt: 1, updatedAt: 1 }],
+    });
+    await writeJson(projectPath(), {
+      version: 1,
+      entries: [{ id: 'stale', title: 'Old copy', body: 'Must not resurrect.', createdAt: 1, updatedAt: 1 }],
+    });
+    await writeJson(`${projectPath()}.shared-state`, { version: 1, scope: 'project', state: 'shared' });
+
+    const migrating = createAgentMemoryRuntime({
+      fsPromises,
+      path,
+      userConfigRoot: path.join(rootDir, 'config'),
+      projectsDirPath: path.join(rootDir, 'config', 'projects'),
+      sharedDatabasePath: path.join(rootDir, 'missing.db'),
+    });
+
+    await expect(migrating.read(PROJECT)).rejects.toThrow('unavailable');
+    const both = await migrating.readAll(PROJECT_ID);
+    expect(both.global.map((entry) => entry.id)).toEqual(['g-1']);
+    expect(both.globalFailed).toBe(false);
+    expect(both.project).toEqual([]);
+    expect(both.projectFailed).toBe(true);
+    await fsPromises.access(`${projectPath()}.shared-state`);
   });
 });

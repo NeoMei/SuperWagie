@@ -10,10 +10,8 @@ import { poolActions } from '../pools/actions.js';
  * visible in a shared schema.
  */
 export const OPENCHAMBER_LIBRARY_ACTION_DEFINITIONS = Object.freeze([
-  { action: 'library.search', title: 'Search documents and project experiences', description: 'File-name, semantic and eligible project memory search. Optional library restricts documents; limit 1..20. Availability explains degraded retrieval' },
-  { action: 'library.read', title: 'Read a document or stored experience', description: 'documentId or path reads a document; entryId or exact title inspects a memory with its verification and availability. maxChars 1000..200000, default 20000' },
-  { action: 'library.inspect', title: 'Inspect stored project experiences', description: 'Current project ledger, including candidate, pending and failed records with availability reasons. Optional query, exact title or entryId. Read-only; never confirms a candidate' },
-  { action: 'library.status', title: 'Check project retrieval availability', description: 'Current project scope and retrieval availability for documents and conversation memories' },
+  { action: 'library.search', title: 'Search indexed documents', description: 'File-name and semantic passage search across indexed document libraries. Optional library restricts scope; limit 1..20. Availability explains degraded retrieval' },
+  { action: 'library.read', title: 'Read an indexed document', description: 'Read indexed text by documentId or path. maxChars 1000..200000, default 20000' },
 ]);
 
 export const OPENCHAMBER_LIBRARY_ACTIONS = Object.freeze(

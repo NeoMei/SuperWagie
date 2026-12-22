@@ -1,8 +1,7 @@
 /**
  * Agent memory validation and scoped mutations.
  *
- * The shared persistence adapter owns storage when supplied. The legacy files
- * remain the fallback for runtimes without that adapter, in two scopes:
+ * Entries live in local JSON files in two scopes:
  *
  * - **project** — `<projectsDir>/<projectId>/memory.json`. How this codebase
  *   works, what was decided, where things live. `<projectId>` is the bounded
@@ -171,7 +170,7 @@ const bodyFitsLimit = (value) => (asNonEmptyString(value)?.length ?? 0) <= MEMOR
 
 const limitForScope = (scope) => (scope === 'global' ? GLOBAL_MEMORY_MAX_ITEMS : PROJECT_MEMORY_MAX_ITEMS);
 
-const sanitizeEntries = (value, now, scope, preserveFlags = false) => {
+const sanitizeEntries = (value, now, scope) => {
   if (!Array.isArray(value)) return [];
 
   const result = [];
@@ -201,7 +200,7 @@ const sanitizeEntries = (value, now, scope, preserveFlags = false) => {
       updatedAt: Number.isFinite(entry.updatedAt) && entry.updatedAt >= 0 ? entry.updatedAt : createdAt,
       // Re-checked on every read, not trusted from the file: an entry written
       // before a pattern existed, or edited on disk since, is judged now.
-      ...((preserveFlags && entry.flagged === true) || findThreatPattern(`${title}\n${body}`) ? { flagged: true } : {}),
+      ...(findThreatPattern(`${title}\n${body}`) ? { flagged: true } : {}),
       ...(sessionId ? { sessionId } : {}),
     });
   }
@@ -211,8 +210,108 @@ const sanitizeEntries = (value, now, scope, preserveFlags = false) => {
 
 const createEmptyMemory = () => ({ version: MEMORY_VERSION, entries: [] });
 
+const SHARED_LEDGER_NAMESPACE = 'superwagie:memory';
+
+const parseSharedAuthority = (raw, expectedScope) => {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('Stored agent memory shared marker is malformed');
+  }
+  if (
+    !isObjectRecord(parsed)
+    || parsed.version !== 1
+    || parsed.scope !== expectedScope
+    || (parsed.state !== 'pending' && parsed.state !== 'shared')
+  ) {
+    throw new Error('Stored agent memory shared marker is malformed');
+  }
+  return parsed;
+};
+
+const readSharedLedgerScope = async ({ sharedDatabasePath, resolveKnowledgeBaseId, resolved }) => {
+  if (!asNonEmptyString(sharedDatabasePath)) return { found: false };
+  const { DatabaseSync } = await import('node:sqlite');
+  let db;
+  try {
+    db = new DatabaseSync(sharedDatabasePath, { readOnly: true });
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || /unable to open database file/i.test(String(error.message)))) {
+      return { found: false };
+    }
+    throw error;
+  }
+  try {
+    const hasTable = db.prepare(
+      "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'hy_memory_records'",
+    ).get();
+    if (!hasTable) return { found: false };
+
+    const configuredKbId = resolveKnowledgeBaseId
+      ? asNonEmptyString(await Promise.resolve(resolveKnowledgeBaseId()).catch(() => null))
+      : null;
+    const namespaces = db.prepare(
+      'SELECT DISTINCT tenant_id, kb_id FROM hy_memory_namespaces WHERE namespace = ?',
+    ).all(SHARED_LEDGER_NAMESPACE);
+    if (namespaces.length === 0) return { found: false };
+
+    const matching = configuredKbId
+      ? namespaces.filter((row) => row.kb_id === configuredKbId)
+      : namespaces;
+    const candidates = matching.length > 0 ? matching : namespaces;
+    if (candidates.length !== 1) {
+      throw new Error('Shared agent memory namespace is ambiguous');
+    }
+    const [{ tenant_id: tenantId, kb_id: kbId }] = candidates;
+
+    const rows = db.prepare(
+      "SELECT value FROM hy_memory_records WHERE tenant_id = ? AND kb_id = ? AND namespace = ? AND collection = 'entry' AND id LIKE 'hy:%'",
+    ).all(tenantId, kbId, SHARED_LEDGER_NAMESPACE);
+
+    const ledgerProjectId = resolved.scope === 'global' ? 'global' : resolved.projectId;
+    let scopeImported = false;
+    const rawEntries = [];
+    for (const row of rows) {
+      const rawValue = asNonEmptyString(row?.value);
+      if (!rawValue) {
+        throw new Error('Shared agent memory record is malformed');
+      }
+      const record = JSON.parse(rawValue);
+      if (!isObjectRecord(record) || record.projectId !== ledgerProjectId) continue;
+      if (record.collection === 'manual-scope' && record.id === 'legacy-v1') {
+        if (!isObjectRecord(record.value) || record.value.version !== 1 || record.value.scope !== resolved.scope) {
+          throw new Error('Shared agent memory scope mismatch');
+        }
+        scopeImported = true;
+      } else if (record.collection === 'manual') {
+        if (!isObjectRecord(record.value) || record.value.scope !== resolved.scope || record.value.id !== record.id) {
+          throw new Error('Shared agent memory identity mismatch');
+        }
+        rawEntries.push(record.value);
+      }
+    }
+
+    if (!scopeImported) return { found: false };
+    return {
+      found: true,
+      entries: sanitizeEntries(rawEntries, Date.now(), resolved.scope),
+    };
+  } finally {
+    db.close();
+  }
+};
+
 export const createAgentMemoryRuntime = (deps) => {
-  const { fsPromises, path, projectsDirPath, userConfigRoot, createId, persistence } = deps;
+  const {
+    fsPromises,
+    path,
+    projectsDirPath,
+    userConfigRoot,
+    createId,
+    sharedDatabasePath = null,
+    resolveKnowledgeBaseId = null,
+  } = deps;
 
   const idFactory = typeof createId === 'function'
     ? createId
@@ -271,7 +370,7 @@ export const createAgentMemoryRuntime = (deps) => {
     const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
     try {
-      await fsPromises.writeFile(temporaryPath, JSON.stringify(value, null, 2), 'utf8');
+      await fsPromises.writeFile(temporaryPath, JSON.stringify(value, null, 2), { encoding: 'utf8', mode: 0o600 });
       await fsPromises.rename(temporaryPath, filePath);
     } catch (error) {
       await fsPromises.rm(temporaryPath, { force: true }).catch(() => {});
@@ -297,15 +396,50 @@ export const createAgentMemoryRuntime = (deps) => {
     }
   };
 
+  const migrateSharedScopeIfNeeded = async (resolved) => {
+    const markerPath = `${resolved.filePath}.shared-state`;
+    let rawMarker;
+    try {
+      rawMarker = await fsPromises.readFile(markerPath, 'utf8');
+    } catch (error) {
+      if (error && error.code === 'ENOENT') return;
+      throw error;
+    }
+
+    const authority = parseSharedAuthority(rawMarker, resolved.scope);
+    const shared = await readSharedLedgerScope({ sharedDatabasePath, resolveKnowledgeBaseId, resolved });
+    if (!shared.found) {
+      if (authority.state === 'pending') {
+        await fsPromises.unlink(markerPath);
+        return;
+      }
+      throw new Error('Authoritative shared agent memory scope is unavailable');
+    }
+
+    await writeJsonAtomic(resolved.filePath, { version: MEMORY_VERSION, entries: shared.entries });
+    await fsPromises.unlink(markerPath);
+  };
+
+  const ensureLocalScope = async (resolved) => {
+    const markerPath = `${resolved.filePath}.shared-state`;
+    try {
+      await fsPromises.lstat(markerPath);
+    } catch (error) {
+      if (error && error.code === 'ENOENT') return;
+      throw error;
+    }
+    await withWriteLock(resolved.key, () => migrateSharedScopeIfNeeded(resolved));
+  };
+
   /**
    * Missing is authoritative empty; malformed is a failure. An agent that reads
    * "no memory" from a corrupt file would cheerfully rewrite everything it
    * thought it had lost.
    */
-  const readLegacy = async (resolved) => {
+  const readLocal = async (resolved) => {
     const stored = await readJson(resolved.filePath);
 
-    if (!stored.missing && (!stored.value || (persistence && !Array.isArray(stored.value.entries)))) {
+    if (!stored.missing && !stored.value) {
       throw new Error('Stored agent memory is malformed');
     }
     if (stored.missing) {
@@ -314,18 +448,19 @@ export const createAgentMemoryRuntime = (deps) => {
 
     return {
       version: MEMORY_VERSION,
-      entries: sanitizeEntries(stored.value.entries, Date.now(), resolved.scope, Boolean(persistence)),
+      entries: sanitizeEntries(stored.value.entries, Date.now(), resolved.scope),
     };
   };
 
   const read = async (target) => {
     const resolved = resolveTarget(target);
-    return persistence ? persistence.read(resolved, () => readLegacy(resolved)) : readLegacy(resolved);
+    await ensureLocalScope(resolved);
+    return readLocal(resolved);
   };
 
   const mutate = async (resolved, change) => {
-    if (persistence) return persistence.update(resolved, () => readLegacy(resolved), change, (value) => writeJsonAtomic(resolved.filePath, value));
-    const current = await readLegacy(resolved);
+    await migrateSharedScopeIfNeeded(resolved);
+    const current = await readLocal(resolved);
     const result = change(current);
     if (result && result.entries !== current.entries) {
       await writeJsonAtomic(resolved.filePath, { version: MEMORY_VERSION, entries: result.entries });
@@ -356,9 +491,7 @@ export const createAgentMemoryRuntime = (deps) => {
       //
       // Checked before the capacity limit, because replacing an entry does not
       // grow the store — a full store must still be able to correct itself.
-      const existing = persistence
-        ? current.entries.find((entry) => entry.title.toLowerCase() === title.toLowerCase())
-        : findSupersededEntry(current.entries, title, body);
+      const existing = findSupersededEntry(current.entries, title, body);
       if (existing) {
         const updated = {
           ...existing,
@@ -399,7 +532,7 @@ export const createAgentMemoryRuntime = (deps) => {
         ...(findThreatPattern(`${title}\n${body}`) ? { flagged: true } : {}),
         ...(sessionId ? { sessionId } : {}),
       };
-      const related = persistence ? [] : findRelatedEntries(current.entries, title, body);
+      const related = findRelatedEntries(current.entries, title, body);
       const entries = [entry, ...current.entries];
       return { entry, entries, replaced: false, related };
     }));

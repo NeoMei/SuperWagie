@@ -36,7 +36,7 @@ test('local validation requires source-bound successful build stages and isolate
   assert.match(step.run, /has timed out after 8 minutes/);
   assert.match(step.run, /Staged\/package resource mismatch: ripgrep/);
   assert.match(step.run, /path: '\.gitkeep'/);
-  for (const name of ['Exercise native memory with the shared backend', 'Build the macOS 12 native speech module', 'Package the Intel local application', 'Upload Intel local installers']) assert.ok(step.run.includes(name));
+  for (const name of ['Prepare the current Intel knowledge backend', 'Build the macOS 12 native speech module', 'Package the Intel local application', 'Upload Intel local installers']) assert.ok(step.run.includes(name));
   assert.match(step.run, /testSourceCommit: process\.env\.VALIDATION_COMMIT/);
   assert.match(step.run, /testScripts/);
   assert.match(step.run, /RUNNER_TEMP, 'intel-local-validation-provenance\.json'/);

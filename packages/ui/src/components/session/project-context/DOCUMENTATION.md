@@ -430,22 +430,3 @@ not VS Code). The transcript continues the field's text instead of adding the
 entry, so a misheard word can be fixed first. It does not answer the
 `toggle_dictation` shortcut: that key belongs to the chat composer, and two
 listeners would start two recordings.
-
-## Memory review
-
-The "Review memory" action opens a project-scoped local proposal dialog beside
-existing explicit Tidy up. It shows each item's original type and verification,
-source message references, current/proposed content and reasons. Checkbox
-selection controls apply and the separate rule-export preview. Each committed
-revision has its own undo action; conflicts preserve later edits.
-
-AGENTS.md export has its own displayed target and complete before/after content.
-Cancellation writes nothing. A file-version conflict refreshes that diff and
-requires another confirmation. Review never writes a skill or exports as a side
-effect of applying memory changes.
-
-The dialog loads only after an explicit click. Read failures remain errors;
-unavailable proposal and revision sources remain visible warnings. Changing
-project/runtime or closing the dialog retires its requests and clears its data.
-The shared context panel supplies this UI to web, Electron, hosted mobile and
-Capacitor. VS Code and isolated spaces show a disabled action with a reason.

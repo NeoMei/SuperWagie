@@ -102,41 +102,6 @@ describe('writing the knowledge into a session', () => {
     expect(instructionEntries.held.has(PINNED)).toBe(false);
   });
 
-  test('a slow earlier recall write cannot restore an entry after a newer clear', async () => {
-    const instructionEntries = createEntriesStub();
-    const put = instructionEntries.put;
-    let release;
-    let entered;
-    const waiting = new Promise((resolve) => { release = resolve; });
-    const started = new Promise((resolve) => { entered = resolve; });
-    instructionEntries.put = async (...args) => {
-      if (args[2] === 'openchamber.recalled') { entered(); await waiting; }
-      return put(...args);
-    };
-    const runtime = createRuntime({ ...pinnedStore(), instructionEntries, recallConversationMemory: async () => 'Old recall' });
-    const first = runtime.sync('ses_a', DIRECTORY, 'old question');
-    await started;
-    const second = runtime.sync('ses_a', DIRECTORY, '');
-    await new Promise((resolve) => setImmediate(resolve));
-    release();
-    await Promise.all([first, second]);
-    expect(instructionEntries.held.has('openchamber.recalled')).toBe(false);
-  });
-  test('recalls against this prompt and clears previous recall after failure or disable', async () => {
-    const instructionEntries = createEntriesStub();
-    let available = true;
-    const runtime = createRuntime({ ...pinnedStore(), instructionEntries, recallConversationMemory: async ({ query, directory }) => {
-      expect(directory).toBe(DIRECTORY);
-      if (!available) throw new Error('retrieval unavailable');
-      return query ? 'Historical observation with a source.' : '';
-    } });
-    await runtime.sync('ses_a', DIRECTORY, 'Fix the timeout');
-    expect(instructionEntries.held.get('openchamber.recalled')).toContain('Historical observation');
-    available = false;
-    await runtime.sync('ses_a', DIRECTORY, 'A different problem');
-    expect(instructionEntries.held.has('openchamber.recalled')).toBe(false);
-    expect(instructionEntries.held.get(PINNED)).toContain('Pinned note');
-  });
   test('puts each source under its own key and removes the empty ones', async () => {
     const instructionEntries = createEntriesStub();
     const runtime = createRuntime({ ...pinnedStore(), instructionEntries });
@@ -238,9 +203,8 @@ describe('writing the knowledge into a session', () => {
     expect(collectedEntries.calls.every((call) => call[1] === 'ses_ready')).toBe(true);
   }, 8000);
 
-  test('caller cancellation prevents a late collection from writing or clearing recall', async () => {
+  test('caller cancellation prevents a late collection from writing instruction entries', async () => {
     const instructionEntries = createEntriesStub();
-    instructionEntries.held.set('openchamber.recalled', 'Previous reference');
     let release;
     let entered;
     const waiting = new Promise((resolve) => { release = resolve; });
@@ -265,56 +229,19 @@ describe('writing the knowledge into a session', () => {
     }
     await new Promise((resolve) => setImmediate(resolve));
     expect(instructionEntries.calls).toEqual([]);
-    expect(instructionEntries.held.get('openchamber.recalled')).toBe('Previous reference');
   });
 
-  test('passes one live cancellation signal to put, remove and serialized recall', async () => {
+  test('passes one live cancellation signal to put and remove', async () => {
     const instructionEntries = createEntriesStub();
     const signals = [];
     const put = instructionEntries.put;
     const remove = instructionEntries.remove;
     instructionEntries.put = async (...args) => { signals.push(args[4]); return put(...args); };
     instructionEntries.remove = async (...args) => { signals.push(args[3]); return remove(...args); };
-    const runtime = createRuntime({ ...pinnedStore(), instructionEntries, recallConversationMemory: async () => 'Current reference' });
+    const runtime = createRuntime({ ...pinnedStore(), instructionEntries });
     expect(await runtime.sync('ses_a', DIRECTORY, 'Current prompt')).toBe(true);
-    expect(instructionEntries.held.get('openchamber.recalled')).toBe('Current reference');
     expect(signals.length).toBeGreaterThan(1);
     expect(signals.every((signal) => signal instanceof AbortSignal && signal === signals[0] && !signal.aborted)).toBe(true);
-  });
-
-  test('cancels an in-flight recall write and lets the next serialized clear finish', async () => {
-    const instructionEntries = createEntriesStub();
-    instructionEntries.held.set('openchamber.recalled', 'Previous reference');
-    const put = instructionEntries.put;
-    let entered;
-    let release;
-    const started = new Promise((resolve) => { entered = resolve; });
-    instructionEntries.put = async (...args) => {
-      if (args[2] === 'openchamber.recalled') {
-        const signal = args[4];
-        entered(signal);
-        await new Promise((resolve, reject) => {
-          release = resolve;
-          signal?.addEventListener('abort', () => reject(new Error('request aborted')), { once: true });
-        });
-      }
-      return put(...args);
-    };
-    const runtime = createRuntime({ ...pinnedStore(), instructionEntries, recallConversationMemory: async () => 'Old reference' });
-    const controller = new AbortController();
-    const pending = runtime.sync('ses_a', DIRECTORY, 'Old prompt', { signal: controller.signal });
-    try {
-      expect(await started).toBeInstanceOf(AbortSignal);
-      controller.abort();
-      expect(await pending).toBe(false);
-      expect(instructionEntries.held.get('openchamber.recalled')).toBe('Previous reference');
-      expect(await runtime.sync('ses_a', DIRECTORY)).toBe(true);
-      expect(instructionEntries.held.has('openchamber.recalled')).toBe(false);
-    } finally {
-      controller.abort();
-      release();
-      await pending;
-    }
   });
 });
 

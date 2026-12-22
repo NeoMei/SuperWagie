@@ -273,16 +273,18 @@ it from ASAR into the physical skill directory. Edited copies and custom files
 retain the ordinary managed-tree preservation rules.
 
 `excalidraw-runtime.js` supplies 4 child-only bindings for captured Node, its
-mode, owned Playwright and Python. Lifecycle removes inherited values for only
-these keys before current-host injection. Missing desktop resources produce an
-unavailable binding; a partial or failed binding cannot select standalone code.
-Source hosts without a complete owned binding retain the explicit standalone
-Python Playwright route. Hosted/mobile clients execute on their server. VS Code
-and external OpenCode gain no injection; remote-client desktop gains no local
+mode, owned Playwright and a verified physical host Python 3.11+ found on
+`PATH`. Lifecycle removes inherited values for only these keys before
+current-host injection. Missing or modified desktop Playwright resources produce
+an unavailable binding; a partial or failed Playwright binding cannot select
+standalone code. When no physical host Python 3.11+ is available on `PATH`, the
+runtime emits no injection so the skill uses its standalone `uv` Python
+Playwright route. Hosted/mobile clients execute on their server. VS Code and
+external OpenCode gain no injection; remote-client desktop gains no local
 runtime requirement.
 
-Managed preview reuses physical SuperWeb Playwright and packaged Hy Python
-read-only, with an existing Chrome/Edge. Preflight must render the local
+Managed preview reuses physical SuperWeb Playwright and a probed physical host
+Python 3.11+ read-only, with an existing Chrome/Edge. Preflight must render the local
 multilingual fixture and prove custom glyph use. Preview enforces input,
 geometry, element and pixel limits, verifies the renderer/font inventory, blocks
 external requests/service workers/WebSockets, and publishes a verified PNG by

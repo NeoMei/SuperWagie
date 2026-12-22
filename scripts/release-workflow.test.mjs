@@ -10,7 +10,6 @@ import yaml from 'yaml';
 import knowledgePins from '../packages/electron/scripts/embedded-knowledge-pin.cjs';
 import { memoryIndexOverlayDigest, matchesMemoryIndexOverlay } from '../packages/electron/scripts/embedded-knowledge-memory/apply.mjs';
 import { matchesWindowsKnowledgePatch, windowsPatchIdentity } from '../packages/electron/scripts/embedded-knowledge-windows.mjs';
-import { verifyHyMemoryResources } from '../packages/electron/scripts/prepare-hy-memory.mjs';
 
 const workflowPath = fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url));
 const workflow = yaml.parse(fs.readFileSync(workflowPath, 'utf8'));
@@ -79,45 +78,6 @@ test('Windows preparation, cache and packaged readback share the resolved source
   assert.ok(steps.find((step) => step.id === 'memory_backend_cache').with.key.includes('${{ steps.knowledge_source.outputs.sha256 }}'));
 });
 
-test('all desktop release jobs stage and verify the exact Hy target before packaging', (t) => {
-  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow Hy targets '));
-  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
-  for (const [file, jobs] of [
-    ['release.yml', { 'build-desktop-electron-macos': 'darwin', 'build-desktop-electron-linux': 'linux', 'build-desktop-electron-windows': 'win32' }],
-    ['release-desktop-smoke.yml', { 'build-macos-electron': 'darwin', 'build-linux-electron': 'linux', 'build-windows-electron': 'win32' }],
-  ]) {
-    const config = yaml.parse(fs.readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8'));
-    for (const [name, platform] of Object.entries(jobs)) {
-      const steps = config.jobs[name].steps;
-      const staging = steps.findIndex((step) => step.run?.includes('bun run prepare:hy-memory'));
-      const packaging = steps.findIndex((step) => /electron-builder --mac|node \.\/scripts\/package\.mjs/.test(step.run ?? ''));
-      assert.ok(staging > 0 && packaging >= staging, `${file} ${name} must stage Hy before packaging`);
-      assert.equal(steps[staging]['working-directory'], 'packages/electron');
-      assert.equal(steps[staging].env.OPENCHAMBER_TARGET_ARCH, '${{ matrix.arch }}');
-      assert.ok(steps[staging].run.includes(`--target=${platform}-` + '${{ matrix.arch }}'));
-      assert.ok(steps[staging].run.includes('verifyHyMemoryResources'));
-      assert.ok(steps[staging].run.includes(`target: '${platform}-' + process.env.OPENCHAMBER_TARGET_ARCH`));
-      const validation = steps[staging].run.match(/node --input-type=module -e "([^"\n]+)"/)?.[1];
-      assert.ok(validation);
-      const expression = validation.slice(validation.indexOf(';') + 1);
-      for (const target of config.jobs[name].strategy.matrix.include) {
-        assert.ok(['x64', 'arm64'].includes(target.arch));
-        const directory = path.join(fixture, file, name, target.arch);
-        const files = ['python/worker.py', platform === 'win32' ? 'runtime/python.exe' : 'runtime/bin/python3'];
-        for (const file of files) { fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true }); fs.writeFileSync(path.join(directory, file), 'fixture'); }
-        const manifest = { schemaVersion: 1, target: `${platform}-${target.arch}`, files: files.sort().map((file) => ({ path: file, sha256: crypto.createHash('sha256').update('fixture').digest('hex'), size: 7 })) };
-        const manifestPath = path.join(directory, 'manifest.json');
-        fs.writeFileSync(manifestPath, JSON.stringify(manifest));
-        const verify = (resource, options) => { assert.equal(resource, 'resources/hy-memory'); return verifyHyMemoryResources(directory, options); };
-        const execute = () => vm.runInNewContext(expression, { verifyHyMemoryResources: verify, process: { env: { OPENCHAMBER_TARGET_ARCH: target.arch } } });
-        execute();
-        fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, target: `${platform}-wrong` }));
-        assert.throws(execute, /does not match package target/);
-      }
-    }
-  }
-});
-
 test('manifests combine after partial build failures while publication stays strict', () => {
   assert.equal(
     workflow.jobs['combine-electron-manifests'].if,
@@ -178,29 +138,21 @@ test('desktop release and smoke jobs prepare the knowledge worker before packagi
   }
 });
 
-test('Windows packages rebuild the memory backend and validate the native Hy runtime', () => {
+test('Windows packages rebuild the knowledge backend and validate workflow contracts', () => {
   const source = fs.readFileSync(new URL('../.github/workflows/windows-build.yml', import.meta.url), 'utf8');
   const config = yaml.parse(source);
   const steps = config.jobs['build-windows'].steps;
   const backend = steps.findIndex((step) => step.name === 'Prepare the current Windows knowledge backend');
-  const hy = steps.findIndex((step) => step.name === 'Prepare the native Hy runtime');
-  const smoke = steps.findIndex((step) => step.name === 'Exercise native Hy memory with the shared backend');
+  const workflowContracts = steps.findIndex((step) => step.name === 'Verify desktop release workflow contracts');
   const webAssets = steps.findIndex((step) => step.name === 'Build web assets');
   const packaging = steps.findIndex((step) => step.name === 'Build Windows app');
-  assert.ok(backend > 0 && hy > backend && smoke > hy && webAssets > smoke && packaging > webAssets);
+  assert.ok(backend > 0 && workflowContracts > backend && webAssets > workflowContracts && packaging > webAssets);
   assert.match(steps[backend].run, /bun run prepare:embedded-knowledge/);
-  assert.match(steps[hy].run, /bun run prepare:hy-memory/);
-  assert.match(steps[smoke].run, /hy-memory-smoke\.mjs/);
-  assert.match(steps[smoke].run, /hy-memory-s2-smoke\.mjs/);
-  assert.match(steps[smoke].run, /firstDayRoundTrip/);
-  assert.match(steps[smoke].run, /firstDayUtcRoundTrip/);
-  assert.match(steps[smoke].run, /modernRoundTrip/);
+  assert.match(steps[workflowContracts].run, /release-workflow\.test\.mjs/);
   assert.match(source, /x86_64-pc-windows-gnu/);
   assert.match(source, /sqlite3-binding\.h/);
   assert.match(source, /steps\.memory_overlay\.outputs\.sha256/);
   assert.match(source, /matchesMemoryIndexOverlay\(manifest\)/);
-  assert.match(source, /verifyHyMemoryResources\(hyPath/);
-  assert.match(source, /hyManifest\.runtimeVerified, true/);
   assert.doesNotMatch(source, /SuperWagie-2\.7\.19|bed12a528363cccb/);
 });
 
@@ -210,9 +162,9 @@ test('a completed Windows backend build is cached before later packaging stages 
   const restore = steps.find((step) => step.id === 'memory_backend_cache');
   const saveIndex = steps.findIndex((step) => step.name === 'Save the validated knowledge backend');
   const buildIndex = steps.findIndex((step) => step.name === 'Prepare the current Windows knowledge backend');
-  const hyIndex = steps.findIndex((step) => step.name === 'Prepare the native Hy runtime');
+  const webAssetsIndex = steps.findIndex((step) => step.name === 'Build web assets');
   assert.match(restore?.uses ?? '', /^actions\/cache\/restore@/);
-  assert.ok(saveIndex > buildIndex && saveIndex < hyIndex);
+  assert.ok(saveIndex > buildIndex && saveIndex < webAssetsIndex);
   const save = steps[saveIndex];
   assert.match(save.uses, /^actions\/cache\/save@/);
   assert.equal(save.if, "steps.memory_backend_cache.outputs.cache-hit != 'true'");
@@ -278,7 +230,7 @@ test('Intel remote clients package no local engine or native services', () => {
   assert.ok(packageApp > 0 && resources > packageApp && restart > resources && upload > restart);
   assert.match(steps[packageApp].run, /--config=\.\/scripts\/intel-remote-builder\.cjs/);
   const commands = steps.map(step => step.run || '').join('\n');
-  assert.doesNotMatch(commands, /prepare:opencode-cli|prepare:embedded-knowledge|prepare:hy-memory|prepare:superweb|prepare:ripgrep|rebuild:native|rustup|go version/);
+  assert.doesNotMatch(commands, /prepare:opencode-cli|prepare:embedded-knowledge|prepare:superweb|prepare:ripgrep|rebuild:native|rustup|go version/);
   assert.equal(steps.some(step => step.uses?.startsWith('actions/setup-go')), false);
   assert.equal(steps.some(step => step.uses?.startsWith('actions/cache')), false);
   assert.match(steps[restart].run, /smoke-intel-compat\.mjs/);
@@ -326,8 +278,6 @@ test('Intel local packages build every local service before exercising packaged 
     'Prepare the macOS 12 local OpenCode engine and ripgrep',
     'Prepare Intel SuperWeb',
     'Prepare the current Intel knowledge backend',
-    'Prepare the native Intel memory runtime',
-    'Exercise native memory with the shared backend',
     'Build the Intel UI and native modules',
     'Build the macOS 12 native speech module',
     'Package the Intel local application',
@@ -343,7 +293,7 @@ test('Intel local packages build every local service before exercising packaged 
     previousIndex = index;
   }
   const commands = steps.map(step => step.run || '').join('\n');
-  for (const command of ['prepare-intel-opencode.mjs', 'prepare:ripgrep', 'prepare:superweb', 'prepare:presentation', 'prepare:embedded-knowledge', 'prepare:hy-memory', 'rebuild:native', 'prepare-intel-speech.mjs', 'hy-memory-smoke.mjs', 'hy-memory-s2-smoke.mjs']) {
+  for (const command of ['prepare-intel-opencode.mjs', 'prepare:ripgrep', 'prepare:superweb', 'prepare:presentation', 'prepare:embedded-knowledge', 'rebuild:native', 'prepare-intel-speech.mjs']) {
     assert.ok(commands.includes(command), `${command} runs in the local build`);
   }
   assert.doesNotMatch(commands, /intel-remote-builder|prepare:opencode-cli|verify:opencode-cli/);
@@ -395,8 +345,8 @@ test('Intel local knowledge cache is isolated by deployment target, pinned toolc
   assert.match(build.run, /execFileSync\('otool'/);
   assert.match(build.run, /Number\(minimum\[1\]\) === 12/);
   const saveIndex = steps.findIndex(step => step.name === 'Save the macOS 12 Intel knowledge backend');
-  const memoryIndex = steps.findIndex(step => step.name === 'Prepare the native Intel memory runtime');
-  assert.ok(saveIndex > buildIndex && saveIndex < memoryIndex);
+  const uiIndex = steps.findIndex(step => step.name === 'Build the Intel UI and native modules');
+  assert.ok(saveIndex > buildIndex && saveIndex < uiIndex);
   assert.equal(steps[saveIndex].if, "steps.memory_backend_cache.outputs.cache-hit != 'true'");
   assert.equal(steps[saveIndex].with.path, restore.with.path);
   assert.equal(steps[saveIndex].with.key, '${{ steps.memory_backend_cache.outputs.cache-primary-key }}');

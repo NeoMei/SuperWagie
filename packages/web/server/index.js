@@ -144,16 +144,6 @@ import { sourceControlProviderDescriptors } from './lib/source-control/provider-
 import { createSessionKnowledgeRuntime } from './lib/session-knowledge/runtime.js';
 import { createMessageSearchRuntime } from './lib/message-search/runtime.js';
 import { applyOwnedArchiveState } from './lib/opencode/proxy.js';
-import { createConversationMemoryRuntime } from './lib/conversation-memory/runtime.js';
-import { readConversationSegments } from './lib/conversation-memory/reader.js';
-import { readConversationSource } from './lib/conversation-memory/source.js';
-import { renderCardMarkdown } from './lib/conversation-memory/extractor.js';
-import { createSharedMemoryStore } from './lib/hy-memory/store.js';
-import { createHyMemoryOrganizer } from './lib/hy-memory/organizer.js';
-import { createMemoryProjection } from './lib/hy-memory/projection.js';
-import { createSharedAgentMemoryPersistence } from './lib/hy-memory/manual.js';
-import { createManualMemoryIndex } from './lib/hy-memory/manual-index.js';
-import { createHySpaceMaintenance } from './lib/hy-memory/spaces.js';
 import { createKnowledgeLibraryRuntime, resolveEmbeddedKnowledgeBinaryPath } from './lib/knowledge-library/runtime.js';
 import { createManagedWorkAdmission } from './lib/knowledge-library/managed-work.js';
 import { createScheduledTasksRuntime } from './lib/scheduled-tasks/runtime.js';
@@ -562,12 +552,10 @@ const settingsRuntime = createSettingsRuntime({
   // Declared further down; settings are only saved once the server serves requests.
   onMessageSearchEnabledChanged: (enabled) => messageSearchRuntime.setEnabled(enabled),
   onMessageSearchReasoningChanged: (enabled) => messageSearchRuntime.setReasoningEnabled(enabled),
-  onKnowledgeLibraryEnabledChanged: (enabled, wasEnabled) => {
+  onKnowledgeLibraryEnabledChanged: () => {
     void knowledgeLibraryRuntime.start().catch((error) => {
       console.warn(`[knowledge-library] failed to apply enabled setting: ${error?.code ?? error?.message ?? error}`);
     });
-    if (isDesktopRuntime()) return conversationMemoryRuntime.followKnowledgeLibraryEnabled(enabled === true, wasEnabled !== false);
-    return undefined;
   },
   // Running spaces hear the new default at once; the save does not wait for them.
   onPermissionDefaultModeChanged: (mode) => {
@@ -797,8 +785,8 @@ const agentMemoryRuntime = createAgentMemoryRuntime({
   path,
   projectsDirPath: OPENCHAMBER_PROJECTS_CONFIG_DIR,
   userConfigRoot: OPENCHAMBER_USER_CONFIG_ROOT,
-  persistence: createSharedAgentMemoryPersistence({ store: () => sharedMemoryStore,
-    onChanged: (projectId) => { void conversationMemoryRuntime.syncManual({ projectId }).catch(() => {}); } }),
+  sharedDatabasePath: path.join(OPENCHAMBER_DATA_DIR, 'embedded-knowledge', 'embedded-knowledge.db'),
+  resolveKnowledgeBaseId: async () => (await readSettingsFromDiskMigrated().catch(() => null))?.embeddedKnowledgeBaseId ?? null,
 });
 
 /**
@@ -813,7 +801,7 @@ const isAgentMemoryEnabled = async () => {
     return false;
   }
   const settings = await readSettingsFromDiskMigrated().catch(() => null);
-  return settings?.agentMemoryToolEnabled === true;
+  return settings?.agentMemoryToolEnabled !== false;
 };
 
 // HMR-persistent state via globalThis
@@ -1304,13 +1292,6 @@ const sessionKnowledgeRuntime = createSessionKnowledgeRuntime({
   // Called, not captured: the resolver is declared further down, and taking a
   // reference here would read it before it exists.
   resolveProjectId: (directory) => resolveMemoryProjectId(directory),
-  recallConversationMemory: async ({ sessionId, directory, query }) => {
-    if (isEnterpriseMode() || !(await conversationMemoryRuntime.status()).enabled) return '';
-    const session = await openCodeSessionClient(directory).session.get({ sessionID: sessionId }, { signal: AbortSignal.timeout(1000) });
-    const actualDirectory = session?.location?.directory;
-    if (!actualDirectory || await resolveMemoryProjectId(actualDirectory) !== await resolveMemoryProjectId(directory)) return '';
-    return conversationMemoryRuntime.recall({ directory: actualDirectory, query });
-  },
   isAgentMemoryEnabled,
   // The plugin carrying the tool exists only in an OpenCode we launched.
   isSessionLinkingAvailable: isManagedControlToolEnabled,
@@ -1621,50 +1602,6 @@ const knowledgeLibraryRuntime = createKnowledgeLibraryRuntime({
         uiOpenChamberEventClients.delete(client);
       }
     }
-  },
-});
-
-const memoryBackend = (action, input) => knowledgeLibraryRuntime.memoryIndex(action, input);
-const sharedMemoryStore = createSharedMemoryStore({ dataDir: OPENCHAMBER_DATA_DIR, backend: memoryBackend });
-const memorySpaces = createHySpaceMaintenance({ store: sharedMemoryStore, backend: memoryBackend, canProcess: () => conversationMemoryRuntime.isActive() });
-const hyMemoryOrganizer = createHyMemoryOrganizer({
-  backend: memoryBackend,
-  readState: () => sharedMemoryStore.read(),
-  ensureSpace: (input) => memorySpaces.ensure(input),
-  generate: async (input) => { const { generateSmallModelText } = await import('./lib/small-model/index.js'); return generateSmallModelText(input); },
-  isBlocked: () => isEnterpriseMode(),
-});
-const memoryProjection = createMemoryProjection({ backend: memoryBackend, legacyLibrary: knowledgeLibraryRuntime, ensureSpace: (input) => memorySpaces.ensure(input) });
-const manualMemoryIndex = createManualMemoryIndex({ store: sharedMemoryStore, backend: memoryBackend });
-const conversationMemoryRuntime = createConversationMemoryRuntime({
-  dataDir: OPENCHAMBER_DATA_DIR,
-  store: sharedMemoryStore,
-  manualIndex: manualMemoryIndex,
-  isManualEnabled: isAgentMemoryEnabled,
-  organizer: hyMemoryOrganizer,
-  memoryBackend,
-  resolveProjectId: (directory) => resolveMemoryProjectId(directory),
-  createClient: openCodeSessionClient,
-  resolveSessionDirectory: async ({ sessionId, directoryHint }) => {
-    const session = await openCodeSessionClient(directoryHint).session.get({ sessionID: sessionId });
-    return session?.location?.directory ?? '';
-  },
-  readSessionSource: ({ sessionId, directoryHint, checkpoint, signal }) => readConversationSource({
-    client: openCodeSessionClient(directoryHint), sessionId, checkpoint, signal,
-  }),
-  readSegments: readConversationSegments,
-  renderMarkdown: renderCardMarkdown,
-  knowledgeLibrary: memoryProjection,
-  globalEventHub: globalMessageStreamHub,
-  isBlocked: () => isEnterpriseMode(),
-  persistKnowledgeLibraryEnabled: (value) => persistSettings({ knowledgeLibraryEnabled: value }).catch(() => {}),
-  readKnowledgeLibraryEnabled: async () => {
-    if (!isDesktopRuntime()) return undefined;
-    const settings = await readSettingsFromDiskStrict().catch(() => null);
-    if (!settings) return null;
-    if (settings.knowledgeLibraryEnabled === true) return true;
-    if (settings.knowledgeLibraryEnabled === false) return false;
-    return knowledgeLibraryRuntime.hasUserLibraries();
   },
 });
 
@@ -2126,7 +2063,7 @@ const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
     ...(managedConfigRuntime ? await managedConfigRuntime.buildManagedChildEnv() : {}),
     OPENCHAMBER_UNIHUB_MODE: isPlatformServiceEnabled() ? 'on' : isDeviceAccountEnabled() ? 'device' : 'off',
     ...modelConfigurationChildEnvironment({ serverDirectory: __dirname, dataDir: OPENCHAMBER_DATA_DIR, openCodePort: port, openCodeHostname: hostname }),
-    ...await excalidrawChildEnvironment({ serverDirectory: __dirname, resourcesPath: process.resourcesPath }),
+    ...await excalidrawChildEnvironment({ serverDirectory: __dirname, resourcesPath: process.resourcesPath, searchPath: buildAugmentedPath() }),
   }),
   getUserEnvironment: () => environmentRuntime.forOpenCode(),
 });
@@ -2452,7 +2389,6 @@ const openChamberControlService = createOpenChamberControlService({
   },
   // Paired with the folder panel: same backend, same switch default.
   knowledgeLibraryRuntime,
-  conversationMemoryRuntime,
   isLibraryToolEnabled: async () => {
     const settings = await readSettingsFromDiskMigrated().catch(() => null);
     return settings?.agentLibraryToolEnabled !== false;
@@ -2575,7 +2511,6 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   dispatchResultsRuntime,
   workflowRuntime: poolRuntime,
   messageSearchRuntime,
-  conversationMemoryRuntime,
   knowledgeLibraryRuntime,
   sessionRuntime,
   getHealthCheckInterval: () => healthCheckInterval,
@@ -2799,9 +2734,6 @@ async function main(options = {}) {
         await knowledgeLibraryRuntime.start().catch(() => {});
       }
       knowledgeLibraryRuntime.notifyStatusChanged();
-      await conversationMemoryRuntime.start().catch(() => {
-        console.warn('[ConversationMemory] Runtime state is unavailable');
-      });
     },
   }) : null;
   managedConfigRuntime = createManagedConfigRuntime({
@@ -3258,9 +3190,6 @@ async function main(options = {}) {
         if (!productModelProxy) await modelBootstrapRuntime.accountKey.read({ identity, owner: identity, accountId: platformAccountRuntime.actor(identity).billingAccountId });
         const state = knowledgeLibraryRuntime.status();
         if (state.backend.state === 'running' && [state.error, state.backend.error].includes('account_key_consumer_owner_unavailable')) await knowledgeLibraryRuntime.start();
-        await conversationMemoryRuntime.start().catch(() => {
-          console.warn('[ConversationMemory] Runtime state is unavailable');
-        });
       },
       isRequestOriginAllowed,
       resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
@@ -3508,7 +3437,6 @@ async function main(options = {}) {
     environmentRuntime,
     listConfiguredProjects,
     messageSearchRuntime,
-    conversationMemoryRuntime,
     knowledgeLibraryRuntime,
     readUniHubModelSummary: () => listUniHubModelsFromDisk({ dataDir: OPENCHAMBER_DATA_DIR }),
     accountKey: productModelProxy ? null : platformAccountKeyActivation,
@@ -3729,21 +3657,15 @@ async function main(options = {}) {
   }
 
   // The desktop renderer can use the listening server while the knowledge
-  // worker initializes its database and extensions. Memory follows the library.
-  const startKnowledgeAndMemory = async () => {
+  // worker initializes its database and extensions.
+  const startKnowledgeLibrary = async () => {
     try {
       await knowledgeLibraryRuntime.start();
     } catch (error) {
       console.warn('[KnowledgeLibrary] Failed to start runtime:', error?.message || error);
     }
-    if (isShuttingDown) return;
-    try {
-      await conversationMemoryRuntime.start();
-    } catch {
-      console.warn('[ConversationMemory] Runtime state is unavailable');
-    }
   };
-  const knowledgeStartup = startKnowledgeAndMemory();
+  const knowledgeStartup = startKnowledgeLibrary();
   if (!isDesktopRuntime()) await knowledgeStartup;
 
   // Only opens a relay control socket when the user opted in (config enabled).

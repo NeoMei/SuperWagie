@@ -1787,7 +1787,7 @@ export const useUIStore = create<UIStore>()(
         agentLibraryToolEnabled: true,
         messageSearchReasoningEnabled: false,
         browserProvider: 'builtin',
-        agentMemoryToolEnabled: false,
+        agentMemoryToolEnabled: true,
         agentKnowledgeToolEnabled: true,
         agentNotifyToolEnabled: false,
         agentRenderToolEnabled: true,
@@ -3749,7 +3749,7 @@ export const useUIStore = create<UIStore>()(
       {
         name: 'ui-store',
         storage: createDeferredSafeJSONStorage(),
-        version: 31,
+        version: 32,
         merge: (persistedState, currentState) => {
           const merged = Object.assign({}, currentState, persistedState);
           const helpPanel = merged.contextPanelByDirectory?.[PRODUCT_HELP_PANEL_KEY];
@@ -3767,6 +3767,12 @@ export const useUIStore = create<UIStore>()(
             return persistedState;
           }
           const state = persistedState as Record<string, unknown>;
+
+          // v31 -> v32: agent memory is now on by default. Clear the legacy off
+          // default from local storage; an explicit server choice still applies on sync.
+          if (version < 32) {
+            state.agentMemoryToolEnabled = true;
+          }
 
           // v29 -> v30: migrate boolean savePastedImagesAsFiles to attachmentSaveMode.
           if (version < 30) {

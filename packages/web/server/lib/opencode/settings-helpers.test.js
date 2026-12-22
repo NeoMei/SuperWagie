@@ -770,6 +770,20 @@ describe('settings helpers', () => {
     expect(response.collapsibleThinkingBlocks).toBe(true);
   });
 
+  it('defaults agentMemoryToolEnabled to true in formatSettingsResponse and preserves explicit false', () => {
+    const helpers = createTestHelpers();
+
+    expect(helpers.formatSettingsResponse({}).agentMemoryToolEnabled).toBe(true);
+    expect(helpers.formatSettingsResponse({
+      agentMemoryToolEnabled: false,
+      agentMemoryToolDefaultEnabledMigrated: true,
+    })).toMatchObject({ agentMemoryToolEnabled: false });
+    expect(helpers.formatSettingsResponse({
+      agentMemoryToolEnabled: true,
+      agentMemoryToolDefaultEnabledMigrated: true,
+    })).not.toHaveProperty('agentMemoryToolDefaultEnabledMigrated');
+  });
+
   it('includes transient desktop LAN access runtime status in desktop settings response', () => {
     const helpers = createTestHelpers();
     const previousRuntime = process.env.OPENCHAMBER_RUNTIME;

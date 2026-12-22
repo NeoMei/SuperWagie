@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { verifyHyMemoryResources } from '../packages/electron/scripts/prepare-hy-memory.mjs';
 import { canReuseStagedKnowledge } from '../packages/electron/scripts/prepare-embedded-knowledge.mjs';
 import { assertIntelCompatibility } from './verify-intel-compat.mjs';
 
@@ -95,7 +94,7 @@ async function main() {
   const asar = openAsar(path.join(resources, 'app.asar'));
   const appPackage = JSON.parse(asar.read('package.json')), webPackage = JSON.parse(asar.read('node_modules/@openchamber/web/package.json'));
   assert.equal(appPackage.version, VERSION); assert.equal(webPackage.version, VERSION);
-  const sourceNames = ['platform-model/store.js', 'platform-model/writer-lock.js', 'platform-model/runtime.js', 'conversation-memory/runtime.js', 'conversation-memory/extractor.js', 'conversation-memory/methodology.js', 'hy-memory/results.js', 'opencode/bundled-runtime.js', 'opencode/env-runtime.js', 'opencode/model-configuration-env.js', 'knowledge-library/runtime.js'];
+  const sourceNames = ['platform-model/store.js', 'platform-model/writer-lock.js', 'platform-model/runtime.js', 'opencode/bundled-runtime.js', 'opencode/env-runtime.js', 'opencode/model-configuration-env.js', 'knowledge-library/runtime.js'];
   const sourceFiles = sourceNames.map(name => {
     const file = `packages/web/server/lib/${name}`;
     const bytes = execFileSync('git', ['show', `${source}:${file}`], { cwd: root, maxBuffer: 8 * 1024 * 1024 });
@@ -127,19 +126,6 @@ async function main() {
     assert.equal(entry.size, file.size, `Engine file size differs: ${file.path}`);
     assert.equal(entry.sha256, file.sha256, `Engine file checksum differs: ${file.path}`);
   }
-  const hy = verifyHyMemoryResources(path.join(resources, 'hy-memory'), { target: 'darwin-x64' });
-  assert.equal(hy.runtimeVerified, true);
-  const hyPrefix = 'packages/web/server/lib/hy-memory/';
-  const hySourcePaths = execFileSync('git', ['ls-tree', '-r', '-z', '--name-only', source, '--', `${hyPrefix}python`, `${hyPrefix}vendor`, `${hyPrefix}requirements.txt`], { cwd: root, encoding: 'utf8' }).split('\0')
-    .filter(file => file && !file.split('/').some(segment => segment === 'tests' || segment === '__pycache__') && !/\.(?:pyc|pyo)$/.test(file));
-  const hySourceFiles = hy.files.filter(file => file.path.startsWith('python/') || file.path.startsWith('vendor/') || file.path === 'requirements.txt');
-  assert.equal(hySourceFiles.length, hySourcePaths.length, 'Packaged memory source file count differs from frozen Git');
-  for (const file of hySourcePaths) {
-    const relative = file.slice(hyPrefix.length), entry = hySourceFiles.find(item => item.path === relative);
-    assert(entry, `Missing frozen memory source: ${relative}`);
-    const bytes = execFileSync('git', ['show', `${source}:${file}`], { cwd: root, maxBuffer: 8 * 1024 * 1024 });
-    assert.equal(entry.sha256, hash(bytes), `Frozen memory source mismatch: ${file}`); assert.equal(entry.size, bytes.length);
-  }
   const knowledge = JSON.parse(fs.readFileSync(path.join(resources, 'embedded-knowledge/manifest.json')));
   assert(canReuseStagedKnowledge({ manifest: knowledge, directory: path.join(resources, 'embedded-knowledge'), binaryName: 'embedded-knowledge-server', repository: 'https://github.com/NeoMei/embedded-knowledge', ref: 'embedded-knowledge', pinnedCommit: 'f5adb9eac166e7d3da7dceed7aa50049d4c4db1f', tags: 'sqlite_fts5,anydoc', platform: 'darwin' }), 'Incomplete or stale knowledge backend');
   const files = inventory(app), native = [];
@@ -148,30 +134,29 @@ async function main() {
   };
   for (const file of files) if (file.link === undefined) inspect(fs.readFileSync(path.join(app, file.path)), file.path);
   for (const [name, entry] of asar.entries) if (!entry.unpacked) inspect(asar.read(name), `Contents/Resources/app.asar/${name}`);
-  for (const required of ['Contents/MacOS/', '/Electron Framework', '/ripgrep/rg', '/embedded-knowledge/embedded-knowledge-server', '/hy-memory/runtime/bin/python', 'pty.node', 'sherpa-onnx.node', '/superweb/']) {
+  for (const required of ['Contents/MacOS/', '/Electron Framework', '/ripgrep/rg', '/embedded-knowledge/embedded-knowledge-server', 'pty.node', 'sherpa-onnx.node', '/superweb/']) {
     assert(native.some(file => file.path.includes(required)), `Missing native payload: ${required}`);
   }
   const uiFiles = files.filter(file => file.path.startsWith('Contents/Resources/web-dist/') && file.path.endsWith('.js'));
-  const markers = ['superwagie.unihub.login-username.v1:', 'SuperWagie memory engine · {state}', 'SuperWagie 记忆引擎 · {state}'];
+  const markers = ['superwagie.unihub.login-username.v1:'];
   const foundMarkers = new Set();
   for (const file of uiFiles) {
     const text = fs.readFileSync(path.join(app, file.path), 'utf8');
     for (const marker of markers) if (text.includes(marker)) foundMarkers.add(marker);
-    assert(!text.includes('Memory engine {name} {version}') && !text.includes('记忆引擎 {name} {version}'), `Old visible engine template: ${file.path}`);
   }
-  assert.equal(foundMarkers.size, markers.length, 'Missing username cache or memory engine labels');
+  assert.equal(foundMarkers.size, markers.length, 'Missing username cache marker');
   if (options['ci-receipt']) {
     const ci = JSON.parse(fs.readFileSync(options['ci-receipt']));
     assert.equal(ci.sourceCommit, source); assert.equal(ci.version, VERSION); assert.equal(ci.passed, true);
     assert.deepEqual(files, ci.files, 'Actual installer differs from the CI package inventory');
   } else if (!options['installed-only']) {
-    for (const name of ['web-dist', 'opencode-cli', 'ripgrep', 'embedded-knowledge', 'hy-memory', 'superweb']) {
+    for (const name of ['web-dist', 'opencode-cli', 'ripgrep', 'embedded-knowledge', 'superweb']) {
       const staged = stagedResourceInventory(path.join(root, 'packages/electron/resources', name));
       assert.deepEqual(inventory(path.join(resources, name)), staged, `Staged/package resource mismatch: ${name}`);
     }
     for (const name of ['dist-bundle/entry.mjs', 'dist-bundle/main.mjs', 'dist-bundle/early-startup.mjs', 'preload.mjs', 'browser-panel-preload.cjs']) assert(asar.read(name).equals(fs.readFileSync(path.join(root, 'packages/electron', name))), `Staged/package Electron bundle mismatch: ${name}`);
   }
-  const receipt = { schemaVersion: 1, passed: true, validationInputs: { frozenSource: true, stagedResourcesCompared: !options['installed-only'] && !options['ci-receipt'], previousInventoryCompared: Boolean(options['ci-receipt']) }, verifiedAt: new Date().toISOString(), sourceCommit: source, version: VERSION, target: 'darwin-x64', electronVersion: ELECTRON, minimumSystemVersion: info.LSMinimumSystemVersion, bundleVersion: info.CFBundleShortVersionString, asarSha256: hash(fs.readFileSync(path.join(resources, 'app.asar'))), sourceFiles, native, files, hy: { sourceSha256: hy.sourceSha256, sourceFiles: hySourceFiles.length, sourceBytesMatch: true, runtimeVerified: hy.runtimeVerified, files: hy.files.length }, knowledge, engine, productMarkers: [...foundMarkers].sort(), oldVisibleEngineStatusAbsent: true, limits: ['Mach-O deployment targets and package bytes are checked here; native runtime execution and macOS 12 hardware acceptance are separate checks.'] };
+  const receipt = { schemaVersion: 1, passed: true, validationInputs: { frozenSource: true, stagedResourcesCompared: !options['installed-only'] && !options['ci-receipt'], previousInventoryCompared: Boolean(options['ci-receipt']) }, verifiedAt: new Date().toISOString(), sourceCommit: source, version: VERSION, target: 'darwin-x64', electronVersion: ELECTRON, minimumSystemVersion: info.LSMinimumSystemVersion, bundleVersion: info.CFBundleShortVersionString, asarSha256: hash(fs.readFileSync(path.join(resources, 'app.asar'))), sourceFiles, native, files, knowledge, engine, productMarkers: [...foundMarkers].sort(), limits: ['Mach-O deployment targets and package bytes are checked here; native runtime execution and macOS 12 hardware acceptance are separate checks.'] };
   fs.mkdirSync(path.dirname(path.resolve(options.receipt)), { recursive: true });
   fs.writeFileSync(options.receipt, `${JSON.stringify(receipt, null, 2)}\n`);
   console.log(JSON.stringify({ passed: true, sourceCommit: source, version: VERSION, files: files.length, nativeFiles: native.length, receipt: options.receipt }));
