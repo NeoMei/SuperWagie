@@ -11,8 +11,7 @@ The user-facing feature over the embedded knowledge backend:
 - `watcher.js` — event hints, debounced reconcile, periodic sweep.
 - `search.js` — merged file-name and semantic results.
 - `runtime.js` — settings-driven composition: supervisor, provisioning,
-  libraries, reconcile/ingest loop, search, content and project-scoped managed
-  Markdown references.
+  libraries, reconcile/ingest loop, search and content.
 - `routes.js` — the HTTP surface for the panel, the settings page and the
   agent tool.
 
@@ -21,27 +20,9 @@ The user-facing feature over the embedded knowledge backend:
 
 ## Invariants
 
-- The document-library setting controls document APIs, watchers and ingestion.
-  Internal memory demand can keep the same owned backend running while that
-  setting is off. The start routine reconciles document-setting changes;
-  `setMemoryDemand(false)` releases memory demand. Full server shutdown calls
-  `stop()`. Memory-only startup creates no document watcher or ingest queue.
-  On desktop, a committed true library write enables conversation learning when
-  its shared state has no recorded decision. Startup applies that one-time
-  migration when the library is already on, including an upgraded install whose
-  settings file has no library key. A missing key reads as enabled, and a strict
-  settings read failure produces no library transition. Repeating a true write
-  preserves an explicit learning pause across restarts. A real false-to-true
-  library transition resumes learning after a pause. Disabling the library
-  leaves learning on, and disabling learning leaves the library on. A settings
-  save waits for the same learning state commit, and a coupling failure appears
-  as `library_coupling_failed` in learning status.
-- Cleanup of an old managed memory document remains available with document
-  activity disabled. It uses the managed identity and original document ledger;
-  an absent old document needs no model or backend mutation.
-- Private memory-index operations share the authorized KB transport and SQLite
-  service. Document Wiki and graph policy never gate typed memory-node writes.
-  Memory source eligibility remains the conversation owner's responsibility.
+- The `knowledgeLibraryEnabled` setting controls the backend supervisor,
+  document APIs, watchers and ingestion. Disabling it stops the watchers,
+  ingest queue and owned backend process. Full server shutdown calls `stop()`.
 - The panel and settings use the full visible document inventory for batch
   counts. The client reads up to 5,000 entries per request. A repeated page,
   missing page or change in the total during pagination invalidates the read.
@@ -93,49 +74,25 @@ The user-facing feature over the embedded knowledge backend:
   broad token and time ranges without parsing files or calling a model. Managed
   TXT preview also freezes the bounded file bytes for exact confirmation.
 - On desktop the chat window can open while the knowledge worker initializes
-  its database and installs its extensions. Conversation memory starts after
-  the library startup attempt. Shutdown cancels pending worker readiness and
-  drains memory before stopping a running worker.
+  its database and installs its extensions. Shutdown cancels pending worker
+  readiness before stopping a running worker.
 - A failed start keeps its error code and backend log path in status. An
   explicit retry returns that status after a second failure so the settings
   page and library panel can show the cause.
 - The stored enable switch is shown from the server status once it is read.
   A local default or stale client value cannot make a disabled backend look
   switched on.
-- Managed conversation libraries and documents carry
-  `managedBy: 'conversation-memory'` and a trusted `projectId`. Ordinary
-  library lists, document lists and direct reads exclude them. A matching
-  server-resolved project may read them. A model-provided project identifier
-  never establishes that scope.
+- Legacy ledger records marked `managedBy: 'conversation-memory'` and any paths
+  under the retired `managed/` subtree are excluded from library lists,
+  document lists, direct reads, searches and directory scans. Managed roots
+  cannot be added as user libraries.
 - Search computes eligible ready knowledge IDs before backend topK and checks
-  returned hits against the same set. A project query includes ordinary
-  libraries and its own managed entries; an unscoped query excludes every
-  managed entry. An empty document selection performs no backend search.
+  returned hits against the same set. An empty document selection performs no
+  backend search.
 - A semantic or model-configuration failure preserves ready local title/name
   matches and returns `availability.state: 'degraded'` with a stable reason.
   A stopped backend still permits local lookup. An empty passage list with
   degraded availability does not establish that no matching content exists.
-- Ordinary scans and ingestion never advance managed entries. Scans exclude
-  the managed subtree even when an ancestor or symlink alias is registered as
-  a user library. Managed roots cannot be added as ordinary libraries.
-- Managed Markdown is atomically replaced with mode `0600` under a mode `0700`
-  directory. The runtime derives every path from hashes of validated opaque
-  IDs. Its managed APIs accept no caller-selected file path.
-- A managed content replacement first hides its old ready revision. Failed
-  writes remain pending and indexing verifies the stored content hash before
-  using the local reference. A missing file can be restored from the same body
-  without embedding identical indexed bytes again.
-- Each managed reference registration or reparse reads the current
-  knowledge-base strategy. Parse status polls reuse the existing ingestion
-  without another policy read.
-  Wiki and graph derivation must both be explicitly disabled. Enabled, unknown
-  or unreadable policies fail with `managed_derivation_scope_unavailable`
-  before registering or reparsing the reference. Retained Markdown can be
-  retried after the policy is resolved. User knowledge-base settings stay intact.
-- Forget persists `deleting` before backend or disk cleanup. That state is
-  absent from searches and ordinary reads. Cleanup errors propagate and keep
-  the row for retry. A successful result follows backend deletion, local file
-  removal and ledger deletion. Sweeps cannot recreate a removed document.
 
 ## Decisions
 
@@ -528,54 +485,6 @@ callback and final disclosure. The local model catalog is shape validation;
 it cannot attest the live route. Offline synthetic tests establish host wiring,
 not deployed gateway, provider, installed application or billing acceptance.
 
-## Managed document contract
-
-The conversation-memory runtime calls these server methods with a trusted
-project ID. IDs contain 1 to 200 ASCII letters, digits, `.`, `_`, `:` or `-`,
-start with a letter or digit and cannot select a path.
-
-- `upsertManagedDocument({ projectId, id, title, markdown })` persists the
-  canonical Markdown and performs one indexing pass. Identical bodies reuse
-  the document path, ledger ID and backend knowledge ID. Changed bodies reparse
-  the existing reference. Failed parses explicitly retry using that same ID.
-- `ensureManagedDocumentIndexed({ projectId, id })` advances or polls the
-  stored reference once, without generating or replacing its body. It returns
-  `null` for an absent or deleting entry. Callers retain pending/parsing jobs
-  and invoke it again; elapsed time alone never establishes readiness.
-- Both indexing operations return `{ documentId, knowledgeId?, state, error? }`.
-  `state` is `pending`, `parsing`, `ready` or `failed`; `error` contains a code
-  and may contain the backend parse message. An unavailable backend leaves
-  persisted pending work and returns `backend_unavailable`.
-- `readManagedDocument({ projectId, id })` returns that state with `title` and
-  `markdown`, or `null` for an absent or deleting entry. Source-write or read
-  failures propagate. Only ready entries may supply indexed quotations.
-- `searchManagedDocuments({ projectId, query, limit = 5, documentIds? })`
-  returns the usual `{ query, documents, passages }` for that project's managed
-  entries only. `documentIds` contains stable ledger IDs, further intersected
-  with the project scope.
-- `removeManagedDocument({ projectId, id })` returns
-  `{ removed: true, documentId }` only after actual cleanup, or
-  `{ removed: false }` when absent. A deleting entry rejects upsert with
-  `cleanup_pending`; its cleanup can be retried with the same identity.
-
-The ordinary `search`, `findDocument`, `readContent`, `getFile`,
-`listDocuments` and `readLibraries` methods accept an optional trusted
-`projectId`. Search additionally accepts `documentIds`, `managedDocumentIds`
-and `managedOnly`. A supplied `managedDocumentIds` is an active-entry allowlist
-that limits managed results while retaining ordinary user libraries. An empty
-allowlist excludes every managed entry. The conversation runtime supplies it
-to agent searches after applying source reset, disabled and forget records.
-Existing unscoped callers continue to see user libraries. Direct managed
-indexed-content reads refuse pending, parsing, failed and deleting revisions.
-
-Managed indexing and managed-only search fail closed with `enterprise_mode`.
-The backend can retain legacy external model records, so a missing explicit
-binding cannot prove that generated conversation content stays on this machine.
-Ordinary searches omit managed entries in enterprise mode even when a project
-is supplied. Deletion remains available. Web, Electron, hosted mobile and
-Capacitor use this server enforcement; VS Code has no knowledge backend here.
-Turning capture off does not delete retained Markdown or its index records.
-
 ### Why completion recovery shares the runtime consumer queue
 
 One admission owns one journal and its serialization tail, including reads,
@@ -590,7 +499,7 @@ The persisted managed profile, managed ledger ownership and durable storage
 anchor survive model-selection changes. Ordinary backend startup, model sync,
 search, provisioning, rebuild and retry refuse that store before backend IO.
 Clearing or replacing an embedding binding is refused for an existing managed
-store. Native profiles retain their library and conversation-memory behavior.
+store. Native profiles retain their local folder indexing behavior.
 Managed worker IO and final source disclosure require the supervisor's current
 owned child to remain alive. Health alone cannot establish that ownership.
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { I18nKey, I18nParams } from '@/lib/i18n/store';
 import { acmeTrackerDescriptor, linearLikeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import { acmeDescriptor, githubLikeDescriptor, gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
+import { useUIStore } from '@/stores/useUIStore';
 import { buildSettingsSearchResults } from './search';
 
 const trackers = [linearLikeTrackerDescriptor()];
@@ -287,12 +288,17 @@ describe('settings search', () => {
   });
 });
 
-test('conversation learning controls are searchable on server runtimes and hidden in VS Code', () => {
-  for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isMobile: true }, { ...runtimeCtx, isVSCode: true }]) {
-    const results = buildSettingsSearchResults({ query: 'conversation learning', runtimeCtx: context, t, getPageTitle: (page) => page });
-    expect(results.some((result) => result.id === 'knowledge-library.conversation-memory-enabled')).toBe(!context.isVSCode);
-    expect(results.some((result) => result.id === 'knowledge-library.conversation-memory-history')).toBe(false);
-    expect(results.some((result) => result.id === 'knowledge-library.conversation-memory-search')).toBe(false);
+test('agent memory tool control is searchable on server runtimes and hidden in VS Code', () => {
+  const previous = useUIStore.getState().agentMemoryFeatureAvailable;
+  useUIStore.setState({ agentMemoryFeatureAvailable: true });
+  try {
+    for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isMobile: true }, { ...runtimeCtx, isVSCode: true }]) {
+      const results = buildSettingsSearchResults({ query: '项目记忆', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.some((result) => result.id === 'sessions.agent-memory-tool' && result.page === 'general')).toBe(!context.isVSCode);
+      expect(results.some((result) => result.id.startsWith('knowledge-library.conversation-memory'))).toBe(false);
+    }
+  } finally {
+    useUIStore.setState({ agentMemoryFeatureAvailable: previous });
   }
 });
 

@@ -44,7 +44,6 @@ import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
 import { knowledgeLibraryI18n } from './knowledge-library.i18n';
 import { knowledgeLibraryPanelI18n } from './knowledge-library-panel.i18n';
-import { conversationMemoryI18n } from './conversation-memory.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { workflowsI18n } from './workflows.i18n';
@@ -352,7 +351,6 @@ const baseDict = {
   ...diffFindI18n['en'],
   ...knowledgeLibraryI18n['en'],
   ...knowledgeLibraryPanelI18n['en'],
-  ...conversationMemoryI18n['en'],
   ...markdownGithubI18n['en'],
   ...autocompleteScopeI18n['en'],
   ...workflowsI18n['en'],
@@ -4269,33 +4267,6 @@ const baseDict = {
   "sessions.sidebar.worktreeKeep.partial": "{count} sessions were confirmed in the project. Their tabs stay open; review all session locations before retrying.",
   'sessions.sidebar.worktreeKeep.removeFailed': 'The worktree could not be removed. Moved sessions stay in the project.',
   'chat.toolPart.foreground.stop': 'Stop this command. Other blocking commands and subagents continue in the background.',
-  "hyTidy.unsupported": "Memory review is available on connected project servers outside isolated spaces.",
-  "hyTidy.historyUnavailable": "Some revision sources could not be verified. Their undo actions are withheld.",
-  "hyTidy.exportChanged": "The rule file changed. Review the refreshed diff and confirm again.",
-  "hyTidy.open": "Review memory",
-  "hyTidy.description": "Review local formatting and repeated prose suggestions. Select entries to apply. Types, source attribution and verification stay attached to each entry.",
-  "hyTidy.apply": "Apply selected changes",
-  "hyTidy.export": "Preview AGENTS.md export",
-  "hyTidy.exportDescription": "Confirming writes the displayed AGENTS.md. Review these rules and their sources before giving agents new instructions.",
-  "hyTidy.confirmExport": "Confirm file write",
-  "hyTidy.cancelExport": "Cancel export",
-  "hyTidy.before": "Current",
-  "hyTidy.after": "Proposed",
-  "hyTidy.manual": "Saved memory",
-  "hyTidy.inference": "Source-backed inference",
-  "hyTidy.history": "Applied revisions",
-  "hyTidy.undo": "Undo this entry",
-  "hyTidy.empty": "No eligible project memories were found.",
-  "hyTidy.unavailable": "{count} entries could not be verified and are withheld.",
-  "hyTidy.bounded": "This review includes up to 200 project memories. Export up to 30 selected entries at a time.",
-  "hyTidy.reason.whitespace": "Trim surrounding whitespace",
-  "hyTidy.reason.repeated_paragraph": "Remove exact repeated prose paragraphs",
-  "hyTidy.reason.unchanged": "No formatting changes suggested; available for export",
-  "hyTidy.result.applied": "Change applied",
-  "hyTidy.result.undone": "Revision undone",
-  "hyTidy.result.conflict": "Entry changed. Current edits were kept.",
-  "hyTidy.result.source_changed": "Source changed or is unavailable. Nothing was written.",
-  "hyTidy.result.written": "Rule file written",
   'references.picker.error.lookupTimeout': 'Reference lookup timed out. The link remains as text.',
   'references.picker.error.pasteLimit': 'Up to 16 links are looked up per paste. Other links remain as text.',
   'references.pasted.description': 'This context accompanies the next message while its link remains in the draft.',

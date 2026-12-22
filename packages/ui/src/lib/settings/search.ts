@@ -534,14 +534,6 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
-    id: 'knowledge-library.conversation-memory-enabled',
-    page: 'knowledge-library',
-    titleKey: 'conversationMemory.enabled',
-    descriptionKey: 'conversationMemory.info',
-    keywords: ['conversation learning', 'memory', 'experiences', 'recall', '对话学习', '记忆', '经验', '召回'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
-  {
     id: 'knowledge-library.backend',
     page: 'knowledge-library',
     titleKey: 'knowledgeLibrary.status.title',
@@ -978,7 +970,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'general',
     titleKey: 'settings.openchamber.tools.field.agentMemoryTool',
     descriptionKey: 'settings.openchamber.tools.field.agentMemoryToolInfo',
-    keywords: ['agent', 'tool', 'memory', 'remember', 'recall', 'preferences', 'openchamber'],
+    keywords: ['agent', 'tool', 'memory', 'remember', 'recall', 'preferences', 'openchamber', '记忆', '项目记忆', '智能体记忆'],
     // Unreleased: searching for a setting that is not rendered would take the
     // user to an empty spot on the page.
     isAvailable: (ctx) => !ctx.isVSCode && useUIStore.getState().agentMemoryFeatureAvailable,

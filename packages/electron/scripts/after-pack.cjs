@@ -5,7 +5,6 @@ const { verifyPackagedAppContents } = require('./packaged-app-contents.cjs');
 const { verifyEmbeddedKnowledge } = require('./embedded-knowledge-package.cjs');
 const { Arch } = require('electron-builder');
 const { setExecutableUuid } = require('./macos-executable-uuid.cjs');
-const { verifyHyMemoryResources } = require('./prepare-hy-memory.mjs');
 const { verifyComputerUseResources } = require('./prepare-computer-use-runtimes.mjs');
 
 const plistSet = (plistPath, key, value) => {
@@ -64,7 +63,6 @@ module.exports = async (context) => {
     stageProductModelOrigin(resourcesPath, process.env.OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL);
     const architecture = ({ 1: 'x64', 3: 'arm64' })[context.arch];
     verifyEmbeddedKnowledge(resourcesPath, context.electronPlatformName, architecture);
-    verifyHyMemoryResources(path.join(resourcesPath, 'hy-memory'), { target: `${context.electronPlatformName}-${Arch[context.arch]}` });
     verifyComputerUseResources(resourcesPath, { platform: context.electronPlatformName, arch: Arch[context.arch] });
     const { verifyPresentationResource, presentationNames } = await import('../../web/scripts/prepare-presentation-runtimes.mjs');
     for (const name of presentationNames) await verifyPresentationResource(path.join(resourcesPath, 'presentation-runtime', name), { platform: context.electronPlatformName, arch: Arch[context.arch] });

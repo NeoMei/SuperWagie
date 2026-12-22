@@ -1,11 +1,6 @@
 # OpenCode Module Documentation
 
 Unified model routes register after UI auth and before the OpenCode proxy.
-Conversation-memory routes share this authenticated boundary. The server starts
-their runtime after the knowledge library and stops it before that backend.
-Source session locations and small-model calls use the existing OpenCode client;
-only directories seen live or explicitly captured are repaired on reconnect.
-See `../conversation-memory/DOCUMENTATION.md` for queue and scope contracts.
 Product help routes share that feature-registration boundary. They serve bundled
 help without model access, and resolve the Small Model lazily only for a submitted
 question scoped to the UI's active directory. Requests without a directory keep
@@ -786,10 +781,15 @@ stale support, and persisted flags cannot expose controls for an unsupported hos
 
 ### Why an absent reasoning preference enables display
 
-`formatSettingsResponse` defaults `showReasoningTraces` to `true`, matching the
-shared UI default. Returning `false` for an unset profile would overwrite that
-default during hydration and hide model-provided reasoning. An explicitly saved
-boolean takes precedence, so a user's opt-out remains effective.
+`formatSettingsResponse` defaults `showReasoningTraces`,
+`collapsibleThinkingBlocks` and `agentMemoryToolEnabled` to `true`, matching the
+shared UI defaults. Returning `false` or omitting them for an unset profile
+could leave a stale local default in place during hydration. An explicitly saved
+boolean takes precedence, so a user's opt-out remains effective. On upgrade,
+`settings-runtime.js` also promotes a legacy unmigrated
+`agentMemoryToolEnabled: false` entry once and stamps
+`agentMemoryToolDefaultEnabledMigrated: true` so older auto-saved defaults enable
+memory while later explicit opt-outs stay off.
 
 - `createSettingsHelpers(dependencies)`: creates settings helper runtime for settings request/response shaping.
 - Returned API:

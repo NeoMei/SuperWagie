@@ -34,7 +34,6 @@ source:
 | `openchamber.memory` | the memory index and when to save |
 | `openchamber.guidance` | when to link, when to draw a page, where the tools are called |
 | `openchamber.checkout` | the directory and branch the session works on |
-| `openchamber.recalled` | bounded project-scoped conversation references for the current prompt |
 
 `sync` writes all of them right before a message goes out: the UI awaits it
 before the prompt request, the queue, scheduled tasks and dispatched sessions
@@ -56,13 +55,6 @@ current values, revert does not cut them, and a fork copies them. So OpenChamber
 keeps no record of what a session was told, and the knowledge is never a
 message in the transcript.
 
-Every sender also supplies its current prompt text to `sync`. Conversation
-learning retrieves source-backed project references through its own runtime.
-Disabled, failed and empty retrieval remove the old recalled entry. Recall
-writes are serialized per session and superseded requests cannot restore old
-references after a newer prompt cleared them. Existing notes and manual memory
-retain their independent entries and failure behavior.
-
 It used to be one. The block went in as a synthetic message ahead of the prompt,
 a signature in the session metadata recorded what was delivered, compaction
 re-sent it, and a revert that cut it cleared the signature. The model read that
@@ -78,23 +70,22 @@ some context; a failed send costs the user their message. `sync` never throws:
 it resolves `false` and the message goes out. One entry that fails to write does
 not hold back the others.
 
-Every `sync` has one five-second budget covering metadata, collection, recall
-and all entry writes, including calls made in process by queues, schedulers
-and dispatch. It resolves `false` when that budget expires or its optional
-fourth argument's `signal` is aborted. The HTTP route cancels that signal when
-the client disconnects before the response. Web, Electron and remote mobile
-clients use the same server boundary; direct engine connections retain their
-existing unsupported optional knowledge behavior.
+Every `sync` has one five-second budget covering metadata, collection and all
+entry writes, including calls made in process by queues, schedulers and
+dispatch. It resolves `false` when that budget expires or its optional fourth
+argument's `signal` is aborted. The HTTP route cancels that signal when the
+client disconnects before the response. Web, Electron and remote mobile clients
+use the same server boundary; direct engine connections retain their existing
+unsupported optional knowledge behavior.
 
-Cancellation stops a late collection or recall from starting entry writes. The
-same `AbortSignal` reaches every instruction-entry `put` and `remove`, including
-serialized recall writes; the dependency accepts it as its final argument and
-passes it to the OpenCode client request. Expired queued recall writes are
-skipped without breaking per-session serialization. Already committed entries
-remain valid; cancellation is not a transaction rollback. A dependency that
-ignores cancellation may finish its current operation, but cannot hold up the
-sender beyond the overall budget. Cancellation itself never clears existing
-entries, and does not retry or replay the user's prompt.
+Cancellation stops a late collection from starting entry writes. The same
+`AbortSignal` reaches every instruction-entry `put` and `remove`; the dependency
+accepts it as its final argument and passes it to the OpenCode client request.
+Already committed entries remain valid; cancellation is not a transaction
+rollback. A dependency that ignores cancellation may finish its current
+operation, but cannot hold up the sender beyond the overall budget. Cancellation
+itself never clears existing entries, and does not retry or replay the user's
+prompt.
 
 While memory is on, every session is told when to save, even with an empty
 store. The tool description alone is read only when the agent already means to
@@ -210,11 +201,15 @@ the attempt from the only person able to judge it.
 Patterns, not a model — this runs on every index build. That buys the blunt
 cases only, which is the honest expectation.
 
-## Availability
+## Memory availability
 
-Native manual memory is available on the server and defaults to off behind the persisted `agentMemoryToolEnabled` setting (`../agent-memory/DOCUMENTATION.md`). When disabled, the session memory index and tool guidance are omitted while product instructions and pinned context remain active.
+Native agent memory is always available on the server, independent of
+`OPENCHAMBER_MEMORY_ENABLE`. The persisted `agentMemoryToolEnabled` setting
+defaults to on: while it is not `false`, sessions receive `openchamber.memory`
+and the `openchamber_memory` tool. Switching it to `false` removes
+`openchamber.memory` on the next sync and refuses agent writes.
 
 Pinned notes and plans are unaffected by the memory switch and remain scoped to
 the session that pinned them.
 
-Memory titles are ordered by latest update within each scope. The memory index fits complete lines into the 8,000-character budget and reports the count of omitted older titles with a memory.list pointer. Failed scope reads retain their existing isolation. Manual memory and source-backed conversation recall keep independent persistence and authority.
+Memory titles are ordered by latest update within each scope. The memory index fits complete lines into the 8,000-character budget and reports the count of omitted older titles with a memory.list pointer. Failed scope reads retain their existing isolation.

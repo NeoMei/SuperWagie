@@ -841,54 +841,9 @@ Project colours are six-digit hex from the same presets as agents
 theme key; `resolveProjectColor` in `lib/projectMeta.ts` still paints those,
 and the colour field shows them as a selected swatch until the user picks again.
 
-## Knowledge library settings and conversation learning
+## Knowledge library settings
 
-The knowledge-library Settings page renders local knowledge-library sections on
-desktop (`runtime.isDesktop || isDesktopShell()`, because Electron reuses the web
-`RuntimeAPIs` descriptor) alongside a streamlined `ConversationMemorySection`
-shared by web, Electron, hosted mobile and Capacitor. On desktop, the page lets
-the user toggle the local knowledge service and the agent's read-only library
-search tool, manage indexed folders (add with token/cost preview, pause or resume
-watching, rescan, and remove with optional remote index deletion), toggle Wiki
-and graph synthesis or queue Wiki backfill for existing documents, and run index
-maintenance (rescan active folders, retry failed parses, clean missing records,
-or confirm a full rebuild).
-
-In Settings (`settings` prop true), `ConversationMemorySection` reads status
-only, exposes the learning switch, saved entry summary and refresh action, and
-offers a direct jump to the knowledge-library panel's Experiences tab where
-project-specific entry browsing, search, session-history import and methodology
-consolidation live. VS Code hides the page, the section and the panel tab.
-
-The backend owns the enabled setting and processing status. The section does not
-copy either into a UI settings store. Reads and mutations use the schema-validated
-`lib/conversationMemory.ts` client. A failed authoritative read retains the last
-visible entries and shows the failure. A project, session or runtime change
-clears selection and aborts old requests before their results can apply.
-Engine health appears under the localized SuperWagie memory engine name when
-the connected runtime provides it. Adapter identity and upstream version remain
-internal metadata. Candidate and blocked counts remain separate from failed processing jobs.
-Entry errors remain visible beside their indexing state, with the existing
-retry, source and confirmation actions. Older runtimes can omit these diagnostics.
-
-Settings lists the project selected in Settings. History processing is available
-only when the selected chat belongs to that project, including known worktrees,
-and sends the chat's actual directory. Merely opening the page never enables or
-processes conversations. Background capture belongs to the server runtime.
-
-A methodology proposal requires active experiences from at least 2 source
-sessions in the current results. It queues an unverified candidate for review.
-Candidate activation preserves verification. Entry details show the generated
-body, limitations and exact source-message navigation. Forgetting removes an
-entry from the normal list only after the server acknowledges the durable forget
-record. Pending or failed cleanup remains visible with a retry action, including
-after reopening the page.
-
-### Why the learning setting uses its domain route
-
-Capture jobs, forget suppression and generated entries share one server owner.
-Writing the switch through that owner's route keeps the setting and runtime
-status authoritative without introducing a second persisted UI preference.
+The knowledge-library Settings page renders on desktop only (`runtime.isDesktop || isDesktopShell()`, because Electron reuses the web `RuntimeAPIs` descriptor). It lets the user toggle the local knowledge service and the agent's read-only library search tool, manage indexed folders with token and cost preview, pause or resume watching, rescan, remove folders with optional remote index deletion, toggle Wiki and graph synthesis or queue Wiki backfill for existing documents, and run index maintenance: rescan active folders, retry failed parses, clean missing records or confirm a full rebuild.
 
 ### Why degraded search retains its result state
 

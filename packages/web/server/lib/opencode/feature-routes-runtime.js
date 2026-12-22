@@ -34,7 +34,6 @@ import { registerAgentMemoryRoutes } from '../agent-memory/routes.js';
 import { registerSessionKnowledgeRoutes } from '../session-knowledge/routes.js';
 import { registerMessageSearchRoutes } from '../message-search/routes.js';
 import { registerKnowledgeLibraryRoutes } from '../knowledge-library/routes.js';
-import { registerConversationMemoryRoutes } from '../conversation-memory/routes.js';
 import { registerModelBootstrapRoutes } from '../model-configuration/bootstrap-routes.js';
 import { registerPermissionAutoAcceptRoutes } from '../permission-auto-accept/runtime.js';
 import { registerMessageQueueRoutes } from '../message-queue/runtime.js';
@@ -217,7 +216,6 @@ export const createFeatureRoutesRuntime = (dependencies) => {
   const registerRoutes = async (app, routeDependencies) => {
     const {
       messageSearchRuntime,
-      conversationMemoryRuntime,
       knowledgeLibraryRuntime,
       accountKey,
       managedAccountKey,
@@ -875,7 +873,6 @@ export const createFeatureRoutesRuntime = (dependencies) => {
     registerSessionKnowledgeRoutes(app, { sessionKnowledgeRuntime });
     registerMessageSearchRoutes(app, { messageSearchRuntime });
     registerKnowledgeLibraryRoutes(app, { runtime: knowledgeLibraryRuntime });
-    registerConversationMemoryRoutes(app, { runtime: conversationMemoryRuntime });
     registerModelBootstrapRoutes(app, {
       accountKey, managedAccountKey,
       resolveIdentity: resolvePlatformIdentity, resolveOwner: resolveAuthContext, isRequestOriginAllowed,

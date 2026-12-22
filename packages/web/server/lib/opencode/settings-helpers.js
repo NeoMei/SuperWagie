@@ -1281,6 +1281,12 @@ export const createSettingsHelpers = (dependencies) => {
           : typeof sanitized.collapsibleThinkingBlocks === 'boolean'
             ? sanitized.collapsibleThinkingBlocks
             : true,
+      agentMemoryToolEnabled:
+        settings.agentMemoryToolEnabled === true || settings.agentMemoryToolEnabled === false
+          ? settings.agentMemoryToolEnabled
+          : sanitized.agentMemoryToolEnabled === true || sanitized.agentMemoryToolEnabled === false
+            ? sanitized.agentMemoryToolEnabled
+            : true,
     };
   };
 

@@ -47,7 +47,6 @@
     "prepare:opencode-server": "bun ./scripts/prepare-opencode-server.mjs",
     "prepare:ripgrep": "node ./scripts/prepare-ripgrep.mjs",
     "prepare:embedded-knowledge": "node ./scripts/prepare-embedded-knowledge.mjs",
-    "prepare:hy-memory": "node ./scripts/prepare-hy-memory.mjs",
     "verify:opencode-cli": "node ./scripts/verify-opencode-cli.mjs --staged",
     "verify:opencode-cli:packaged": "node ./scripts/verify-opencode-cli.mjs --packaged",
     "verify:opencode-server": "node ./scripts/verify-opencode-server.mjs --staged",
@@ -64,7 +63,7 @@
     "test:linux-desktop": "node --test ./linux-autostart.test.mjs ./linux-desktop-entry.test.mjs && node ./scripts/smoke-linux-app-discovery.mjs && node ./scripts/smoke-path-open-utils.mjs",
     "updater:e2e:fixture": "node ./scripts/updater-e2e-fixture.mjs",
     "verify:update-manifest": "node ./scripts/verify-update-manifest.mjs",
-    "package": "bun run prepare:presentation && bun run prepare:superweb && bun run build:web-assets && bun run prepare:opencode-server && bun run prepare:opencode-cli && bun run prepare:ripgrep && bun run prepare:embedded-knowledge && bun run prepare:hy-memory && bun run prepare:computer-use && bun run bundle:main && bun run rebuild:native && bun run prepare:macos-speech && node ./scripts/package.mjs",
+    "package": "bun run prepare:presentation && bun run prepare:superweb && bun run build:web-assets && bun run prepare:opencode-server && bun run prepare:opencode-cli && bun run prepare:ripgrep && bun run prepare:embedded-knowledge && bun run prepare:computer-use && bun run bundle:main && bun run rebuild:native && bun run prepare:macos-speech && node ./scripts/package.mjs",
     "finalize:latest-yml": "node ./scripts/finalize-latest-yml.mjs",
     "type-check": "node --check ./entry.mjs && node --check ./early-startup.mjs && node --check ./main.mjs && node --check ./preload.mjs && node --check ./browser-panel-preload.cjs",
     "lint": "node -e \"process.exit(0)\"",
@@ -105,7 +104,6 @@
       "!node_modules/@openchamber/web/server/**/*.test.js",
       "!node_modules/@openchamber/web/server/presentation-runtime{,/**}",
       "!node_modules/@openchamber/web/server/builtin-skills/skills/obsidian-excalidraw{,/**}",
-      "!node_modules/@openchamber/web/server/lib/hy-memory/{python,vendor}{,/**}",
       "!node_modules/node-pty/prebuilds/!(${platform}-${arch}){,/**}",
       "!**/node_modules/@vscode/ripgrep-*{,/**}",
       {
@@ -155,10 +153,6 @@
       {
         "from": "resources/embedded-knowledge",
         "to": "embedded-knowledge"
-      },
-      {
-        "from": "resources/hy-memory",
-        "to": "hy-memory"
       },
       {
         "from": "resources/cua-driver",

@@ -148,7 +148,7 @@ async function main() {
   const asar = openAsar(path.join(resources, 'app.asar'));
   const appPackage = JSON.parse(asar.read('package.json')), webPackage = JSON.parse(asar.read('node_modules/@openchamber/web/package.json'));
   assert.equal(appPackage.version, VERSION); assert.equal(webPackage.version, VERSION);
-  const sourceNames = ['platform-model/store.js', 'platform-model/writer-lock.js', 'platform-model/runtime.js', 'conversation-memory/runtime.js', 'conversation-memory/extractor.js', 'conversation-memory/methodology.js', 'hy-memory/results.js'];
+  const sourceNames = ['platform-model/store.js', 'platform-model/writer-lock.js', 'platform-model/runtime.js'];
   const sourceFiles = sourceNames.map(name => {
     const file = `packages/web/server/lib/${name}`;
     const bytes = execFileSync('git', ['show', `${source}:${file}`], { cwd: root, maxBuffer: 8 * 1024 * 1024 });
@@ -158,7 +158,7 @@ async function main() {
   assert.equal(appPackage.superwagieClientMode, 'remote-client');
   const mode = JSON.parse(fs.readFileSync(path.join(resources, 'desktop-mode.json')));
   assert.deepEqual(mode, { mode: 'remote-client' });
-  for (const directory of ['opencode-cli', 'ripgrep', 'embedded-knowledge', 'hy-memory', 'superweb', 'windows-diagnostics']) assert(!fs.existsSync(path.join(resources, directory)), `Unexpected local service resource: ${directory}`);
+  for (const directory of ['opencode-cli', 'ripgrep', 'embedded-knowledge', 'superweb', 'windows-diagnostics']) assert(!fs.existsSync(path.join(resources, directory)), `Unexpected local service resource: ${directory}`);
   const files = inventory(app), native = [];
   const inspect = (bytes, name) => {
     if (bytes.length >= 4 && machOMagic.has(bytes.readUInt32BE())) native.push({ path: name, ...assertIntelCompatibility(bytes, name) });
@@ -169,14 +169,13 @@ async function main() {
   for (const file of native) assert(file.path.startsWith('Contents/MacOS/') || file.path.startsWith('Contents/Frameworks/'), `Unexpected local engine binary: ${file.path}`);
   for (const name of asar.entries.keys()) assert(!/\/node_modules\/(?:node-pty|bun-pty|sherpa-onnx[^/]*)(?:\/|$)/.test('/'+name), `Local native dependency remains: ${name}`);
   const uiFiles = files.filter(file => file.path.startsWith('Contents/Resources/web-dist/') && file.path.endsWith('.js'));
-  const markers = ['superwagie.unihub.login-username.v1:', 'SuperWagie memory engine · {state}', 'SuperWagie 记忆引擎 · {state}'];
+  const markers = ['superwagie.unihub.login-username.v1:'];
   const foundMarkers = new Set();
   for (const file of uiFiles) {
     const text = fs.readFileSync(path.join(app, file.path), 'utf8');
     for (const marker of markers) if (text.includes(marker)) foundMarkers.add(marker);
-    assert(!text.includes('Memory engine {name} {version}') && !text.includes('记忆引擎 {name} {version}'), `Old visible engine template: ${file.path}`);
   }
-  assert.equal(foundMarkers.size, markers.length, 'Missing username cache or memory engine labels');
+  assert.equal(foundMarkers.size, markers.length, 'Missing username cache marker');
   if (options['ci-receipt']) {
     const ci = JSON.parse(fs.readFileSync(options['ci-receipt']));
     assert.equal(ci.sourceCommit, source); assert.equal(ci.version, VERSION); assert.equal(ci.passed, true);
@@ -185,7 +184,7 @@ async function main() {
     assert.deepEqual(inventory(path.join(resources, 'web-dist')), inventory(path.join(root, 'packages/electron/resources/web-dist')), 'Staged/package UI mismatch');
     for (const name of ['dist-bundle/entry.mjs', 'dist-bundle/main.mjs', 'dist-bundle/early-startup.mjs', 'preload.mjs', 'browser-panel-preload.cjs']) assert(asar.read(name).equals(fs.readFileSync(path.join(root, 'packages/electron', name))), `Staged/package Electron bundle mismatch: ${name}`);
   }
-  const receipt = { schemaVersion: 1, passed: true, verifiedAt: new Date().toISOString(), sourceCommit: source, version: VERSION, target: 'darwin-x64', mode: 'remote-client', electronVersion: ELECTRON, minimumSystemVersion: info.LSMinimumSystemVersion, bundleVersion: info.CFBundleShortVersionString, asarSha256: hash(fs.readFileSync(path.join(resources, 'app.asar'))), sourceFiles, native, files, productMarkers: [...foundMarkers].sort(), oldVisibleEngineStatusAbsent: true, limits: ['Remote SuperWagie service hosts OpenCode and owns project, knowledge and memory data', 'Mach-O deployment targets and package bytes are checked here; macOS 12 hardware acceptance remains separate'] };
+  const receipt = { schemaVersion: 1, passed: true, verifiedAt: new Date().toISOString(), sourceCommit: source, version: VERSION, target: 'darwin-x64', mode: 'remote-client', electronVersion: ELECTRON, minimumSystemVersion: info.LSMinimumSystemVersion, bundleVersion: info.CFBundleShortVersionString, asarSha256: hash(fs.readFileSync(path.join(resources, 'app.asar'))), sourceFiles, native, files, productMarkers: [...foundMarkers].sort(), limits: ['Remote SuperWagie service hosts OpenCode and owns project, knowledge and memory data', 'Mach-O deployment targets and package bytes are checked here; macOS 12 hardware acceptance remains separate'] };
   fs.mkdirSync(path.dirname(path.resolve(options.receipt)), { recursive: true });
   fs.writeFileSync(options.receipt, `${JSON.stringify(receipt, null, 2)}\n`);
   console.log(JSON.stringify({ passed: true, sourceCommit: source, version: VERSION, files: files.length, nativeFiles: native.length, receipt: options.receipt }));

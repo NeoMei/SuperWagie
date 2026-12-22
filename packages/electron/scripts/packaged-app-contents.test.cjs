@@ -223,14 +223,6 @@ test('afterPack rejects missing built-in skill instructions and referenced Markd
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-after-pack-builtin-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const resources = path.join(directory, 'resources');
-  const hyDirectory = path.join(resources, 'hy-memory');
-  const hyFiles = ['python/worker.py', 'runtime/bin/python3'];
-  for (const file of hyFiles) {
-    fs.mkdirSync(path.dirname(path.join(hyDirectory, file)), { recursive: true });
-    fs.writeFileSync(path.join(hyDirectory, file), 'fixture');
-  }
-  fs.writeFileSync(path.join(hyDirectory, 'manifest.json'), JSON.stringify({ schemaVersion: 1, target: 'linux-x64',
-    files: hyFiles.map((file) => ({ path: file, sha256: require('node:crypto').createHash('sha256').update('fixture').digest('hex'), size: 7 })) }));
   fs.mkdirSync(path.join(resources, 'ripgrep'), { recursive: true });
   fs.writeFileSync(path.join(resources, 'ripgrep', process.platform === 'win32' ? 'rg.exe' : 'rg'), 'fixture');
   for (const helper of helpers) {
@@ -280,11 +272,6 @@ test('afterPack rejects missing built-in skill instructions and referenced Markd
   const binary = Buffer.alloc(64); binary.write('\x7fELF', 0, 'latin1'); binary[4] = 2; binary[5] = 1; binary.writeUInt16LE(62, 18);
   fs.writeFileSync(path.join(knowledge, 'embedded-knowledge-server'), binary);
   fs.writeFileSync(path.join(knowledge, 'manifest.json'), JSON.stringify({ binary: 'embedded-knowledge-server', repository: 'https://github.com/NeoMei/embedded-knowledge', ref: '7ee503205c14b6a410674ff69d5646af0f778b27', commit: '7ee503205c14b6a410674ff69d5646af0f778b27', tags: 'sqlite_fts5,anydoc', binarySha256: crypto.createHash('sha256').update(binary).digest('hex'), anydocSource: { version: '0.2.4', sourceSha256: 'cf0d78e4cfe3654eb3ea04422ec5a94352000ee56e97902125e68e51f7527062', patchedTreeSha256: 'add3b7bf71d10e41e22715e32fe25183043c68eb133dbf1c1b565be0838210db' } }));
-  const hyManifest = path.join(hyDirectory, 'manifest.json');
-  const hyManifestBytes = fs.readFileSync(hyManifest);
-  fs.unlinkSync(hyManifest);
-  await assert.rejects(() => afterPack(context), (error) => error.code === 'ENOENT' && error.path === hyManifest);
-  fs.writeFileSync(hyManifest, hyManifestBytes);
   await assert.rejects(() => afterPack(context), /cua-driver manifest/);
   const computerUseLock = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../web/server/lib/computer-use/runtimes.lock.json'), 'utf8'));
   for (const [dirName, component, binName, version] of [
@@ -357,7 +344,7 @@ test('remote clients require their mode and UI, and refuse local native payloads
   fs.writeFileSync(mode, JSON.stringify({ mode: 'local' }));
   assert.throws(() => verifyPackagedAppContents(resources, { remoteClient: true }), /fixed desktop-mode/);
   fs.writeFileSync(mode, JSON.stringify({ mode: 'remote-client' }));
-  for (const resource of ['opencode-cli', 'opencode-server', 'embedded-knowledge', 'hy-memory', 'cua-driver', 'browserskill', 'presentation-runtime', 'superweb', 'ripgrep', 'windows-diagnostics']) {
+  for (const resource of ['opencode-cli', 'opencode-server', 'embedded-knowledge', 'cua-driver', 'browserskill', 'presentation-runtime', 'superweb', 'ripgrep', 'windows-diagnostics']) {
     fs.mkdirSync(path.join(resources, resource));
     assert.throws(() => verifyPackagedAppContents(resources, { remoteClient: true }), new RegExp(`must not bundle ${resource}`));
     fs.rmSync(path.join(resources, resource), { recursive: true });
@@ -376,7 +363,7 @@ test('Intel remote builder excludes local payloads without mutating the normal b
   assert.equal(config.mac.minimumSystemVersion, '12.0');
   assert.deepEqual(config.extraResources.map(resource => resource.to), ['web-dist', 'icons/icon.ico', 'icons/icon.png', 'icons/tray', 'desktop-mode.json']);
   assert.match(config.files.at(-1), /node,dylib,dll,so,exe,a/);
-  assert.equal(normal.extraResources.some(resource => resource.to === 'hy-memory'), true);
+  assert.equal(normal.extraResources.some(resource => resource.to === 'embedded-knowledge'), true);
 });
 
 test('normalized remote filters retain JS helpers and omit native dependency files', async (t) => {

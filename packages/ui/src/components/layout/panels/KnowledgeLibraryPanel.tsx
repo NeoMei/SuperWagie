@@ -71,11 +71,7 @@ const LIBRARY_TABS: ReadonlyArray<{ id: LibraryTab; icon: IconName; labelKey: I1
   { id: 'wiki', icon: 'book-open', labelKey: 'knowledgeLibrary.panel.tabs.wiki' },
   { id: 'graph', icon: 'node-tree', labelKey: 'knowledgeLibrary.panel.tabs.graph' },
   { id: 'gallery', icon: 'image', labelKey: 'knowledgeLibrary.panel.tabs.gallery' },
-  { id: 'experiences', icon: 'file-text', labelKey: 'conversationMemory.tab' },
 ];
-
-const ConversationMemoryPanelSection = React.lazy(() => import('./ConversationMemorySection')
-  .then((module) => ({ default: module.ConversationMemoryPanelSection })));
 
 const PROGRESS_POLL_MS = 2_000;
 
@@ -163,7 +159,7 @@ export const KnowledgeLibraryPanel: React.FC<{ visible?: boolean }> = ({ visible
 
 const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = true }) => {
   const { t, locale } = useI18n();
-  const { editor, runtime } = useRuntimeAPIs();
+  const { editor } = useRuntimeAPIs();
   const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const setSettingsPage = useUIStore((state) => state.setSettingsPage);
   const setSettingsDialogOpen = useUIStore((state) => state.setSettingsDialogOpen);
@@ -568,7 +564,7 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
         aria-label={t('knowledgeLibrary.panel.tabs.label')}
         className="mx-2 mt-2 mb-1 flex items-center gap-1 rounded-lg bg-[var(--surface-muted)] p-1"
       >
-        {LIBRARY_TABS.filter((entry) => entry.id !== 'experiences' || !runtime.isVSCode).map((entry) => (
+        {LIBRARY_TABS.map((entry) => (
           <button
             key={entry.id}
             type="button"
@@ -588,7 +584,7 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
         ))}
       </div>
 
-      {tab !== 'experiences' && supported && status !== null ? (
+      {supported && status !== null ? (
         <div className="mx-2 mt-1 flex items-center justify-between gap-2 rounded-md border border-border/60 bg-[var(--surface-muted)]/40 px-2.5 py-1.5">
           <span className="min-w-0 truncate typography-ui-label">{t('knowledgeLibrary.enabled.label')}</span>
           <button
@@ -657,7 +653,7 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
       </div>
       ) : null}
 
-      {tab !== 'experiences' ? <><div className={cn('flex items-center gap-2 px-2 pb-2', (tab !== 'documents' || !libraryEnabled || !keyConnected) && 'pt-2')}>
+      <div className={cn('flex items-center gap-2 px-2 pb-2', (tab !== 'documents' || !libraryEnabled || !keyConnected) && 'pt-2')}>
         {indexing ? (
           <Spinner className="size-3" aria-hidden />
         ) : (
@@ -729,13 +725,8 @@ const KnowledgeLibraryPanelBody: React.FC<{ visible?: boolean }> = ({ visible = 
       ) : null}
 
       {confirmDialog}
-      </> : null}
 
-      {tab === 'experiences' ? (
-        <React.Suspense fallback={<p className="px-2 py-2 typography-meta text-muted-foreground">{t('conversationMemory.loading')}</p>}>
-          <ConversationMemoryPanelSection visible={visible} />
-        </React.Suspense>
-      ) : !loading && status !== null && !supported ? (
+      {!loading && status !== null && !supported ? (
         <div className="flex flex-col items-start gap-2 px-3 py-4">
           <p className="typography-meta text-muted-foreground">{t('knowledgeLibrary.status.notInstalled')}</p>
         </div>

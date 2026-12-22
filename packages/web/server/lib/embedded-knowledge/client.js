@@ -133,11 +133,6 @@ export function createEmbeddedKnowledgeClient({
 
   return {
     baseUrl,
-    async memoryIndex({ knowledgeBaseId, action, input = {} }) {
-      const actions = ['capabilities', 'state/read', 'state/commit', 'nodes/upsert', 'nodes/get', 'nodes/list', 'nodes/search', 'nodes/delete', 'nodes/payload', 'embed'];
-      if (!knowledgeBaseId || !actions.includes(action)) throw new EmbeddedKnowledgeError('invalid_memory_operation', 'Unsupported memory index operation');
-      return unwrap(await request(`/api/v1/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}/memory-index/${action}`, { method: 'POST', body: input }));
-    },
 
     // The host signs these exact bytes. Keep the reply intact for inner DTO MAC verification.
     async managedRequest({ path, body, proof }) {

@@ -101,12 +101,6 @@ describe('KnowledgeLibrarySettings', () => {
       const rawBody = String(init?.body ?? '');
       calls.push({ method, path, search: url.search, body: rawBody });
 
-      if (path.endsWith('/api/conversation-memory/status')) {
-        return Response.json({ enabled: true, state: 'ready', pending: 0, failed: 170, unknown: 2, entries: 5, candidates: 0, blocked: 0, lastError: 'hy_chat_llm_unavailable' });
-      }
-      if (path.endsWith('/api/conversation-memory/entries')) {
-        throw new Error(`Settings must not load project experience entries: ${path}`);
-      }
       if (path.endsWith('/api/knowledge-library/status')) {
         return Response.json(current);
       }
@@ -335,21 +329,17 @@ describe('KnowledgeLibrarySettings', () => {
     expect(rebuildBtn?.disabled).toBe(true);
   });
 
-  test('streamlines conversation learning in Settings and jumps to the panel Experiences tab', async () => {
-    await renderStatus({
-      enabled: true,
-      provisioned: true,
-      keyConnected: true,
-      backend: { state: 'running', port: 17808, logPath: '/data/embedded-knowledge/app.log' },
-    });
-    expect(host.textContent).toContain('Ready · 5 saved entries');
-    expect(host.textContent).not.toContain('Failed jobs 170');
-    expect(host.querySelector('input[type="search"]')).toBeNull();
-
-    const manageBtn = [...host.querySelectorAll('button')].find((btn) => btn.textContent === 'Manage in panel');
-    expect(manageBtn).toBeDefined();
-    await act(async () => manageBtn?.click());
-    expect(useUIStore.getState().isSettingsDialogOpen).toBe(false);
-    expect(useKnowledgeLibraryTabIntentStore.getState().tab).toBe('experiences');
+  test('renders nothing on non-desktop web runtime', async () => {
+    await renderStatus(
+      {
+        enabled: true,
+        provisioned: true,
+        keyConnected: true,
+        backend: { state: 'running', port: 17808, logPath: '/data/embedded-knowledge/app.log' },
+      },
+      { apis: webAPIs },
+    );
+    expect(host.innerHTML).toBe('');
+    expect(calls).toEqual([]);
   });
 });

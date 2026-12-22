@@ -36,21 +36,17 @@ the user can want independently:
   `agentKnowledgeToolEnabled` is not `false`, and the control service refuses
   these actions when it is, so a stale plugin cannot keep writing. Writes are
   attributed to the session OpenCode reported, never to a payload field.
-- `openchamber_library` exposes indexed document search and project
-  conversation memories through `../openchamber-control/library.js`.
-  `library.search` keeps documents and passages and adds eligible memories
-  with provenance. `library.read` accepts document ID/path or memory entry
-  ID/exact title. `library.inspect` includes labeled candidates, pending and
-  failed records; `library.status` reports scoped retrieval availability.
-  Exact title reads and inspection work during semantic failure. Availability
-  distinguishes failure from an authoritative empty result. The calling
-  session establishes memory project scope; payload directory/project fields
-  cannot select another project. Every action is read-only, and candidates
-  never become confirmed through inspection. Enabled while
-  `agentLibraryToolEnabled` is not `false`, including for a stale plugin.
-  Managed paid document search and read additionally require a current private UI
-  prompt binding and the exact server-read native running tool record. The
-  callback token and payload contextSessionId cannot establish that authority.
+- `openchamber_library` exposes read-only indexed document search and passage
+  reads through `../openchamber-control/library.js`. `library.search` returns
+  matching ready documents, passages and availability status across user
+  libraries or a named library. `library.read` accepts a `documentId` or `path`
+  and returns bounded ready chunks. Availability distinguishes semantic
+  degradation from an authoritative empty result. Every action is read-only and
+  enabled while `agentLibraryToolEnabled` is not `false`, including for a stale
+  plugin. Managed paid document search and read additionally require a current
+  private UI prompt binding and the exact server-read native running tool
+  record. The callback token and payload contextSessionId cannot establish that
+  authority.
 - `openchamber_render` — `render.page`, a self-contained HTML page (`html`,
   `title`) the chat draws inline above the agent's answer, such as a chart or
   table. The page travels in the call's input, which OpenCode stores and

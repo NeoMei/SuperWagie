@@ -238,7 +238,6 @@ export const createOpenChamberControlService = (dependencies) => {
     resolveProjectContextId = null,
     isKnowledgeToolEnabled = async () => true,
     knowledgeLibraryRuntime = null,
-    conversationMemoryRuntime = null,
     isLibraryToolEnabled = async () => true,
     isRenderToolEnabled = async () => true,
     isSecretToolEnabled = async () => true,
@@ -377,11 +376,11 @@ export const createOpenChamberControlService = (dependencies) => {
   });
 
   const libraryActions = knowledgeLibraryRuntime
-    ? createLibraryActions({ runtime: knowledgeLibraryRuntime, isEnabled: isLibraryToolEnabled,
+    ? createLibraryActions({
+      runtime: knowledgeLibraryRuntime,
+      isEnabled: isLibraryToolEnabled,
       resolveProjectId: resolveProjectContextId,
-      allowedManagedDocuments: conversationMemoryRuntime ? (input) => conversationMemoryRuntime.allowedDocumentIds(input) : null,
-      describeManagedDocuments: conversationMemoryRuntime ? (input) => conversationMemoryRuntime.describeDocuments(input) : null,
-      retrieveMemory: conversationMemoryRuntime?.retrieve ? (input) => conversationMemoryRuntime.retrieve(input) : null })
+    })
     : null;
 
   const pageAnswers = createPageAnswers({ onWaitChange: onPageWaitChange });

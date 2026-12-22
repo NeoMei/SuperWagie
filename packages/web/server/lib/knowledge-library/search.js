@@ -46,24 +46,20 @@ const trimPassage = (content) =>
 export function createSearch({ client, store, getKnowledgeBaseId, maxDocuments = MAX_DOCUMENTS }) {
   if (!store) throw new Error('search requires a store');
 
-  const toDocument = (document, matched) => {
-    const result = {
-      documentId: document.id,
-      title: document.title ?? baseName(document.relPath),
-      path: document.absPath,
-      relPath: document.relPath,
-      libraryId: document.libraryId,
-      fileType: baseName(document.relPath).split('.').pop()?.toLowerCase() ?? '',
-      size: document.size ?? 0,
-      parseStatus: document.parseStatus ?? 'completed',
-      matched,
-    };
-    if (document.managedBy) result.managedBy = document.managedBy;
-    return result;
-  };
+  const toDocument = (document, matched) => ({
+    documentId: document.id,
+    title: document.title ?? baseName(document.relPath),
+    path: document.absPath,
+    relPath: document.relPath,
+    libraryId: document.libraryId,
+    fileType: baseName(document.relPath).split('.').pop()?.toLowerCase() ?? '',
+    size: document.size ?? 0,
+    parseStatus: document.parseStatus ?? 'completed',
+    matched,
+  });
 
   return {
-    async search({ query, libraryId, projectId, documentIds, managedDocumentIds, managedOnly = false, limit = 8 } = {}) {
+    async search({ query, libraryId, documentIds, limit = 8 } = {}) {
       const parsedQuery = z.string().safeParse(query);
       const trimmed = parsedQuery.success ? parsedQuery.data.trim() : '';
       if (!trimmed) return { query: '', documents: [], passages: [] };
@@ -72,14 +68,10 @@ export function createSearch({ client, store, getKnowledgeBaseId, maxDocuments =
       const libraries = await store.readLibraries?.() ?? [];
       const byLibraryId = new Map(libraries.map((library) => [library.id, library]));
       const selectedIds = documentIds ? new Set(documentIds) : null;
-      const activeManagedIds = managedDocumentIds ? new Set(managedDocumentIds) : null;
       const inScope = (document) => {
         const library = byLibraryId.get(document.libraryId);
         if (library?.enabled === false) return false;
-        const managed = library?.managedBy === 'conversation-memory' || document.managedBy === 'conversation-memory';
-        if (managed && (!projectId || (library?.projectId ?? document.projectId) !== projectId)) return false;
-        if (managed && activeManagedIds && !activeManagedIds.has(document.id)) return false;
-        if (managedOnly && !managed) return false;
+        if (library?.managedBy === 'conversation-memory' || document.managedBy === 'conversation-memory') return false;
         return (!libraryId || document.libraryId === libraryId) && (!selectedIds || selectedIds.has(document.id));
       };
       const scopedDocuments = documents.filter(inScope);
@@ -109,7 +101,7 @@ export function createSearch({ client, store, getKnowledgeBaseId, maxDocuments =
           knowledgeBaseId: getKnowledgeBaseId(),
           queryText: trimmed,
           matchCount: limit,
-          knowledgeIds: libraryId || projectId || documentIds || managedDocumentIds || managedOnly
+          knowledgeIds: libraryId || documentIds
             || libraries.some((library) => library.managedBy === 'conversation-memory' || library.enabled === false)
             || documents.some((document) => document.managedBy === 'conversation-memory')
             ? scoped.map((document) => document.knowledgeId) : undefined,
@@ -126,7 +118,7 @@ export function createSearch({ client, store, getKnowledgeBaseId, maxDocuments =
         const data = parsedHit.data;
         const document = byKnowledgeId.get(data.knowledge_id);
         if (!document) continue;
-        const passage = {
+        passages.push({
           documentId: document.id,
           title: document.title ?? baseName(document.relPath),
           path: document.absPath,
@@ -137,9 +129,7 @@ export function createSearch({ client, store, getKnowledgeBaseId, maxDocuments =
           chunkIndex: data.chunk_index ?? 0,
           startAt: data.start_at ?? 0,
           endAt: data.end_at ?? 0,
-        };
-        if (document.managedBy) passage.managedBy = document.managedBy;
-        passages.push(passage);
+        });
         if (passages.length >= limit) break;
       }
 

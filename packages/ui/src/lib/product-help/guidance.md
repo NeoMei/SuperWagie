@@ -71,7 +71,7 @@ The client continues to own that target's navigation and verified task flow.
   Product help docked below the chat stays visible while a main page is open,
   including after ending the guide.
 - Web and Electron use the shared Settings window. Knowledge source and search
-  guidance requires Electron; conversation memory uses the shared library controls. VS Code,
+  guidance requires Electron; agent memory guidance opens the General settings tool control. VS Code,
   hosted-mobile and Capacitor guidance returns unsupported because their
   Settings navigation uses a separate document or shell.
 
