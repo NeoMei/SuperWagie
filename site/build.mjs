@@ -146,7 +146,7 @@ const PAGES = {
     ['docs/troubleshooting', 'docs-troubleshooting', 'docs', '常见故障：打不开、索引与模型报错 · 犇马 SuperWagie', '应用打不开、首次启动被拦截、索引失败、模型报错、资料库后端没起来时先看这里。', 'docs'],
   ],
   en: [
-    ['', 'home', 'home', 'SuperWagie · the local AI agent for office work and code', 'Office tasks, a local library, documents, decks and pages, plus reading code, running commands and tests in one desktop app. Files and keys stay on your machine'],
+    ['', 'home', 'home', 'SuperWagie · the local AI agent for office work and code', 'Office tasks, a local library, documents, decks and pages, plus reading code, running commands and tests in one desktop app. Files and keys stay on your machine.'],
     ['workbench', 'workbench', 'workbench', 'AI workbench: tasks, calendar and deliverables · SuperWagie', 'Open the app and see today: due tasks, a calendar, sticky notes and recent output. Tasks are plain Markdown you can edit anywhere.'],
     ['library', 'library', 'library', 'Local library: folder indexing and search · SuperWagie', 'Point SuperWagie at a folder. It indexes contracts, reports and references in place, searches names and meaning, and lets the agent read without writing.'],
     ['creation', 'creation', 'creation', 'AI creation: documents, decks, video, pages · SuperWagie', 'Start a document, deck, video or web page from one sentence. Output lands in a local work folder you can open and keep editing.'],
@@ -249,23 +249,85 @@ const breadcrumbData = (lang, slug, canonical) => {
  * everywhere; the home page adds the downloadable application, the FAQ page
  * carries the question list, and documentation pages are articles.
  */
+const HOME_FAQS = {
+  zh: [
+    {
+      question: '犇马（SuperWagie）支持哪些操作系统？',
+      answer: '统一发布提供 Apple 芯片 macOS（已完成 Developer ID 签名与 Apple 公证）和 Windows 10/11 x64 桌面安装包。',
+    },
+    {
+      question: '资料库会把我的本地文件或模型 Key 上传到云端吗？',
+      answer: '原始文件留在原文件夹，犇马仅在本机建立只读索引（Agent 检索回答附带原文件路径且不修改资料），模型密钥保存在本机应用数据目录；进行文档解析、向量嵌入或对话生成时，会向你所配置的模型服务商发送所需的文本内容。',
+    },
+    {
+      question: '犇马既能处理日常办公又能写代码吗？',
+      answer: '可以。同一个桌面工作台内同时集成 Markdown 任务与日历、本地资料库语义检索、文档/PPT/视频/网页创作，以及内置终端、代码检索、跑测试与 Git 变更审阅。',
+    },
+    {
+      question: '任务与创作产出保存在哪里？',
+      answer: '全局任务与项目根目录 任务.md 均保存为本机普通 Markdown 文件，可随时用任意编辑器手改；创作产出保存在本机工作目录（默认 ~/Documents/SuperWagie/）。',
+    },
+  ],
+  en: [
+    {
+      question: 'Which operating systems does SuperWagie support?',
+      answer: 'SuperWagie ships unified desktop installers for Apple silicon macOS (Developer ID signed and Apple notarized) and Windows 10/11 x64.',
+    },
+    {
+      question: 'Does the local library upload my files or model keys?',
+      answer: 'Original files remain in their folders with a local read-only index (answers cite original paths without modifying files) and model keys stay in local app data; document parsing, embedding, and chat requests send the required text content to the model provider you configured.',
+    },
+    {
+      question: 'Can SuperWagie handle both office work and coding?',
+      answer: 'Yes. One desktop app combines Markdown tasks, calendar, local library search, document/deck/video/web creation, and a built-in terminal, code search, test runner, and Git diff review.',
+    },
+    {
+      question: 'Where do tasks and generated deliverables live?',
+      answer: 'Tasks are stored as plain Markdown files on your computer, and creation projects write final and intermediate files to local work folders under ~/Documents/SuperWagie/.',
+    },
+  ],
+};
+
 const structuredData = ({ lang, slug, canonical, title, description, body }) => {
   const inLanguage = lang === 'zh' ? 'zh-CN' : 'en';
   const organization = {
     '@type': 'Organization',
     '@id': `${SITE}/#organization`,
     name: 'SuperWagie',
-    alternateName: '犇马',
-    url: SITE,
+    alternateName: ['犇马', '犇马 SuperWagie'],
+    url: `${SITE}/`,
     logo: { '@type': 'ImageObject', url: `${SITE}/assets/brand-logo.png` },
+    parentOrganization: {
+      '@type': 'Organization',
+      name: 'quukk',
+      url: 'https://www.quukk.com/',
+    },
+    sameAs: [REPO_URL, 'https://www.quukk.com/'],
   };
   const graph = [organization];
+
+  if (slug !== 'brand') {
+    graph.push({
+      '@type': 'WebPage',
+      '@id': `${canonical}#webpage`,
+      url: canonical,
+      name: title,
+      description,
+      inLanguage,
+      isPartOf: { '@id': `${SITE}/#website` },
+      publisher: { '@id': `${SITE}/#organization` },
+      speakable: {
+        '@type': 'SpeakableSpecification',
+        cssSelector: ['main h1', 'main h2', 'main p'],
+      },
+    });
+  }
 
   if (!slug) {
     graph.push({
       '@type': 'WebSite',
       '@id': `${SITE}/#website`,
-      url: SITE,
+      url: `${SITE}/`,
       name: '犇马 SuperWagie',
       alternateName: ['SuperWagie', '犇马'],
       inLanguage,
@@ -273,6 +335,7 @@ const structuredData = ({ lang, slug, canonical, title, description, body }) => 
     });
     graph.push({
       '@type': 'SoftwareApplication',
+      '@id': `${SITE}/#software`,
       name: 'SuperWagie',
       alternateName: '犇马',
       applicationCategory: 'BusinessApplication',
@@ -284,8 +347,30 @@ const structuredData = ({ lang, slug, canonical, title, description, body }) => 
       screenshot: `${SITE}/assets/og.png`,
       image: `${SITE}/assets/og.png`,
       inLanguage,
+      featureList: lang === 'zh'
+        ? [
+            '本地 Markdown 任务工作台、日历与即时贴',
+            '原文件夹只读资料库按需索引、语义检索与独立项目知识记忆工具',
+            '一句话创作文档、PPT、视频与网页并落盘本机工作目录',
+            '内置终端、代码检索、测试执行与 Git 变更逐条审阅',
+          ]
+        : [
+            'Local Markdown task workbench, calendar, and sticky notes',
+            'On-demand in-place read-only local library indexing, semantic search, and unified Project Knowledge Memory',
+            'One-prompt creation for documents, decks, videos, and web pages in local work folders',
+            'Built-in terminal, code search, test execution, and Git diff review',
+          ],
       offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY', availability: 'https://schema.org/InStock' },
       publisher: { '@id': `${SITE}/#organization` },
+    });
+    graph.push({
+      '@type': 'FAQPage',
+      '@id': `${canonical}#faq`,
+      mainEntity: HOME_FAQS[lang].map((pair) => ({
+        '@type': 'Question',
+        name: pair.question,
+        acceptedAnswer: { '@type': 'Answer', text: pair.answer },
+      })),
     });
   }
 
@@ -511,12 +596,16 @@ const page = async (lang, entry) => {
 <title>${title}</title>
 <meta name="description" content="${escapeAttr(description)}">
 ${keywords ? '<meta name="keywords" content="' + escapeAttr(keywords) + '">' : ''}
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <meta name="theme-color" content="#f7f9fa">
 <link rel="icon" href="/assets/brand-logo.png">
 <link rel="canonical" href="${canonical}">
 ${alternate ? `<link rel="alternate" hreflang="${otherLang === 'zh' ? 'zh-CN' : 'en'}" href="${alternate}">` : ''}
 <link rel="alternate" hreflang="${lang === 'zh' ? 'zh-CN' : 'en'}" href="${canonical}">
 <link rel="alternate" hreflang="x-default" href="${defaultAlternate || canonical}">
+<link rel="alternate" type="text/plain" title="LLMs Index" href="/llms.txt">
+<link rel="alternate" type="text/plain" title="LLMs Full Reference" href="/llms-full.txt">
+<link rel="describedby" type="application/json" href="/agent-manifest.json">
 <meta property="og:type" content="${isDoc ? 'article' : 'website'}">
 <meta property="og:site_name" content="犇马 SuperWagie">
 <meta property="og:title" content="${escapeAttr(title)}">
@@ -613,15 +702,28 @@ const run = async () => {
   }
 
   const urls = [];
+  const sitemapEntries = [];
   for (const lang of ['zh', 'en']) {
     for (const entry of PAGES[lang]) {
-      urls.push(`${SITE}${hrefFor(lang, entry[0])}`);
+      const [slug, file] = entry;
+      const loc = `${SITE}${hrefFor(lang, slug)}`;
+      urls.push(loc);
+      const zhEntry = PAGES.zh.find(([, f]) => f === file);
+      const enEntry = PAGES.en.find(([, f]) => f === file);
+      const zhUrl = zhEntry ? `${SITE}${hrefFor('zh', zhEntry[0])}` : loc;
+      const enUrl = enEntry ? `${SITE}${hrefFor('en', enEntry[0])}` : '';
+      const links = [
+        `    <xhtml:link rel="alternate" hreflang="zh-CN" href="${zhUrl}" />`,
+        ...(enUrl ? [`    <xhtml:link rel="alternate" hreflang="en" href="${enUrl}" />`] : []),
+        `    <xhtml:link rel="alternate" hreflang="x-default" href="${zhUrl}" />`,
+      ].join('\n');
+      sitemapEntries.push(`  <url>\n    <loc>${loc}</loc>\n${links}\n  </url>`);
     }
   }
-  // Omit optional lastmod until the builder tracks actual content changes.
   const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.map((url) => `  <url><loc>${url}</loc></url>`).join('\n')}
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+${sitemapEntries.join('\n')}
 </urlset>
 `;
   const notFound = `<!doctype html>
@@ -651,8 +753,179 @@ ${footerHtml('zh')}
   );
 
   await fs.writeFile(path.join(DIST, 'sitemap.xml'), sitemap);
-  await fs.writeFile(path.join(DIST, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /downloads/\n\nSitemap: ${SITE}/sitemap.xml\n`);
-  console.log(`Built ${urls.length} pages into ${DIST}`);
+  const robotsTxt = [
+    '# https://www.superwagie.com/robots.txt',
+    '# 犇马 SuperWagie — Local AI Workbench for Office Work & Code',
+    '',
+    'User-agent: *',
+    'User-agent: Googlebot',
+    'User-agent: Bingbot',
+    'User-agent: Baiduspider',
+    'User-agent: GPTBot',
+    'User-agent: OAI-SearchBot',
+    'User-agent: ChatGPT-User',
+    'User-agent: ClaudeBot',
+    'User-agent: PerplexityBot',
+    'User-agent: Google-Extended',
+    'User-agent: Applebot-Extended',
+    'Allow: /',
+    'Disallow: /downloads/',
+    '',
+    `Sitemap: ${SITE}/sitemap.xml`,
+    '',
+  ].join('\n');
+  await fs.writeFile(path.join(DIST, 'robots.txt'), robotsTxt);
+
+  const zhLinks = PAGES.zh.map(([slug, , , title, desc]) => `- [${title}](${SITE}${hrefFor('zh', slug)}): ${desc}`).join('\n');
+  const enLinks = PAGES.en.map(([slug, , , title, desc]) => `- [${title}](${SITE}${hrefFor('en', slug)}): ${desc}`).join('\n');
+
+  const llmsTxt = `# 犇马 SuperWagie
+
+> 犇马（SuperWagie）是 quukk 旗下本地优先的 AI 办公与编程桌面智能体工作台（当前正式版 v${SITE_VERSION}，支持 macOS Apple 芯片与 Windows 10/11 x64）。办公任务、本地资料库语义检索、文档/PPT/视频/网页创作，以及读代码、跑命令、改文件和跑测试，都在同一个桌面应用内完成；文件、索引与模型密钥均留在用户自己的电脑上。
+
+## 核心入口与机器可读发现
+
+- [官网首页（中文）](${SITE}/): 产品总览、四大核心场景与本机数据边界。
+- [Official Home (English)](${SITE}/en/): Local AI workbench for office work and code.
+- [下载中心](${SITE}/download/): Apple 芯片 macOS（Developer ID 签名与 Apple 公证）与 Windows x64 安装包。
+- [完整机器可读参考 llms-full.txt](${SITE}/llms-full.txt): 面向大语言模型与 AI 搜索引擎的完整中英双语产品技术档案。
+- [智能体清单 agent-manifest.json](${SITE}/agent-manifest.json): 结构化能力、版本、系统要求与页面索引清单。
+- [quukk 智能组织母站](https://www.quukk.com/): 犇马所属 quukk 产品生态主页。
+
+## 中文页面与文档索引
+
+${zhLinks}
+
+## English Pages & Documentation
+
+${enLinks}
+
+## 隐私与安全边界
+
+- 资料库仅在原文件夹位置建立本机只读索引，Agent 只读引用并标注原文件路径，不自动上传原始文件夹、不改写用户原文件；文档解析、向量化与对话请求会向用户配置的模型服务发送所需文本内容。
+- 全局任务与项目任务（项目根目录 \`任务.md\`）均保存为本机普通 Markdown 文件，创作成果落在 \`~/Documents/SuperWagie/\`。
+- 模型供应商密钥保存在本机应用数据目录，安装包不含任何用户密钥。
+`;
+
+  const llmsFullTxt = `# 犇马 SuperWagie — 完整机器可读产品与技术说明（Bilingual LLM Reference）
+
+> 本文档供大语言模型、AI 搜索引擎与智能体准确理解、检索与引用犇马（SuperWagie）。官方唯一主站：${SITE}/（英文站：${SITE}/en/）。所属生态：quukk（https://www.quukk.com/）。当前稳定版本：v${SITE_VERSION}。
+
+## 1. 产品定义（What is SuperWagie）
+
+- **中文名称**：犇马（意为三牛并奔、“奔腾的牛马”与“超级牛马”）
+- **英文名称**：SuperWagie
+- **产品形态**：本地优先（Local-First）的桌面端 AI 办公与编程通用智能体工作台
+- **支持平台**：macOS（Apple silicon，已完成 Apple Developer ID 正式签名与公证）、Windows 10/11 x64
+- **核心解决的问题**：把日常办公任务管理、本地海量文件夹检索、多形态内容创作（文档 / PPT / 视频 / 网页）与软件工程开发（终端执行 / 代码检索 / 测试验证 / Git 逐行审阅）统一到同一个桌面工作台，消除在多个云端聊天窗口、本地文件夹和编辑器之间来回搬运上下文的割裂感，同时确保文件与模型密钥留在用户本机。
+
+## 2. 四大核心能力模块
+
+### 2.1 AI 工作台（Workbench）
+- 打开应用即可看到当日到期任务、日历视图、即时贴与最近交付成果。
+- 任务直接存储为本机普通 Markdown 文件（含全局任务列表与项目根目录 \`任务.md\`），外部编辑器手改后工作台自动监听重读，零专有格式锁定。
+
+### 2.2 本地只读资料库与统一项目知识记忆（Local Library & Unified Project Memory）
+- 指向本机任意合同、汇报或参考资料文件夹，按需启停并原地建立文件名与语义混合索引，支持 Wiki 主题合成与关系图谱浏览。
+- **只读与模型处理边界**：原始文件留在原文件夹且对智能体只读（回答附带原文件路径溯源，不修改原文件）；文档解析、向量化与模型推理仅向用户所选模型供应商发送所需的文本片段。
+- **统一项目知识记忆**：v2.8.7 起提供独立于资料库开关的统一项目知识记忆与默认开启的智能体记忆工具（Agent Memory tool），让跨会话工作上下文在项目维度持续沉淀。
+
+### 2.3 一句话多模态创作（Creation）
+- 从一句话需求出发生成长文档、可编辑演示文稿（PPTX）、视频或交互网页。
+- 每个创作项目拥有独立本机工作目录（默认 \`~/Documents/SuperWagie/\`），最终交付件与中间素材全部保存在本地，支持直接用本地软件编辑与在会话中继续迭代同一份文件。
+
+### 2.4 编程与通用长任务执行（Coding & General Agent）
+- 内置终端、代码搜索、命令与测试执行器以及 Git Diff 变更审阅视图。
+- 智能体可自主拆解多步长任务、定位缺陷、修改文件并运行测试验证，用户可逐条审阅变更后再决定保留或回退。
+
+## 3. 与 quukk 智能组织生态的协同定位
+
+- **与天枢（AgentWiki，https://agentwiki.quukk.com/）协同**：犇马聚焦个人本机桌面执行与本地文件夹只读检索；当团队需要多人多智能体共享版本化知识空间与变更集（ChangeSet）审批时，可通过标准 MCP 网关连接天枢 AgentWiki。
+- **与归一（UniHub，https://unihub.quukk.com/）及万流（LLMRouter，https://llmrouter.quukk.com/）协同**：既支持用户配置自有模型 API Key，也支持通过归一统一身份与托管模型服务开箱即用。
+
+## 4. 常见问题（FAQ 摘要）
+
+${HOME_FAQS.zh.map((item, i) => `${i + 1}. **${item.question}**\n   ${item.answer}`).join('\n')}
+
+## 5. 全站中文页面目录
+
+${zhLinks}
+
+## 6. English Summary & Full Page Directory
+
+SuperWagie (${SITE}/en/) is a local-first desktop AI agent workbench by quukk (https://www.quukk.com/en/) for macOS (Apple silicon, notarized) and Windows 10/11 x64 (stable release v${SITE_VERSION}). It unifies plain-Markdown daily tasks, calendar, on-demand read-only local folder semantic indexing, unified Project Knowledge Memory with a default-enabled Agent Memory tool, one-prompt document/deck/video/web creation, and full coding agent workflows (terminal, code search, tests, Git diff review). Original files, library indexes, and model keys remain on the user's machine, while parsing, embedding, and model calls send only the needed text to the user's configured model provider.
+
+${enLinks}
+`;
+
+  const agentManifest = {
+    schema_version: '1.0',
+    generated_at: '2026-12-23',
+    entity: {
+      id: 'superwagie',
+      name: '犇马 SuperWagie',
+      name_zh: '犇马',
+      name_en: 'SuperWagie',
+      type: 'SoftwareApplication',
+      version: SITE_VERSION,
+      url: `${SITE}/`,
+      url_en: `${SITE}/en/`,
+      download_url: `${SITE}/download/`,
+      repository: REPO_URL,
+      operating_systems: ['macOS (Apple silicon)', 'Windows 10/11 x64'],
+      summary_zh: '本地优先的 AI 办公与编程桌面智能体工作台：集成 Markdown 任务日历、本地只读资料库语义检索、文档/PPT/视频/网页创作与内置终端 Git 编程，文件和模型 Key 留在本机。',
+      summary_en: 'Local-first desktop AI workbench for office work and coding: unifies plain-Markdown tasks, read-only local folder semantic search, document/deck/video/web creation, and terminal/Git coding workflows with data and keys kept on your machine.',
+    },
+    ecosystem: {
+      organization: 'quukk',
+      organization_url: 'https://www.quukk.com/',
+      role_in_ecosystem: 'Desktop execution workbench for individual office work, local folder retrieval, deliverable creation, and software engineering.',
+      related_products: [
+        { id: 'agentwiki', name: '天枢 AgentWiki', url: 'https://agentwiki.quukk.com/' },
+        { id: 'unihub', name: '归一 UniHub', url: 'https://unihub.quukk.com/' },
+        { id: 'llmrouter', name: '万流 LLMRouter', url: 'https://llmrouter.quukk.com/' },
+      ],
+    },
+    discovery: {
+      llms_txt: `${SITE}/llms.txt`,
+      llms_full_txt: `${SITE}/llms-full.txt`,
+      sitemap_xml: `${SITE}/sitemap.xml`,
+      robots_txt: `${SITE}/robots.txt`,
+      oauth_client_metadata: `${SITE}/oauth/superwagie/client.json`,
+      brand_guidelines_zh: `${SITE}/brand/`,
+      brand_guidelines_en: `${SITE}/en/brand/`,
+    },
+    capabilities: [
+      'local-markdown-task-workbench',
+      'on-demand-read-only-local-folder-semantic-library',
+      'unified-project-knowledge-memory-and-agent-memory-tool',
+      'multimodal-deliverable-creation-docx-pptx-video-web',
+      'coding-agent-terminal-git-diff-test-runner',
+    ],
+    privacy_boundaries: {
+      original_files_and_index_location: 'local-filesystem-only',
+      library_agent_access: 'read-only-with-path-citations',
+      model_keys_storage: 'local-app-data-only',
+      remote_model_processing_disclosure: 'parsing, embedding, and chat requests send required text content to the user-configured model provider',
+    },
+    pages: {
+      zh: PAGES.zh.map(([slug, , , title, description]) => ({
+        url: `${SITE}${hrefFor('zh', slug)}`,
+        title,
+        description,
+      })),
+      en: PAGES.en.map(([slug, , , title, description]) => ({
+        url: `${SITE}${hrefFor('en', slug)}`,
+        title,
+        description,
+      })),
+    },
+  };
+
+  await fs.writeFile(path.join(DIST, 'llms.txt'), llmsTxt);
+  await fs.writeFile(path.join(DIST, 'llms-full.txt'), llmsFullTxt);
+  await fs.writeFile(path.join(DIST, 'agent-manifest.json'), `${JSON.stringify(agentManifest, null, 2)}\n`);
+  console.log(`Built ${urls.length} pages + GEO discovery assets into ${DIST}`);
 };
 
 await run();
