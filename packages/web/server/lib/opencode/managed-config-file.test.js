@@ -117,6 +117,31 @@ describe('managed OpenCode config file', () => {
     }
   });
 
+  it('gives the title agent the picked model in its own file and leaves the global OpenCode config alone', async () => {
+    const { dataDir, runtime, current, readConfigFile } = await createHarness({
+      settings: { titleModelOverride: 'gateway/titles', titleModelVariant: 'low' },
+    });
+    const globalConfig = path.join(dataDir, 'xdg', 'opencode', 'opencode.json');
+    const original = '{\n  // mine\n  "agent": { "title": { "prompt": "Name it", "model": "openai/gpt-6" } }\n}\n';
+    await fs.mkdir(path.dirname(globalConfig), { recursive: true });
+    await fs.writeFile(globalConfig, original);
+    const previousXdg = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = path.join(dataDir, 'xdg');
+    try {
+      await runtime.buildManagedChildEnv();
+      expect((await readConfigFile()).agents).toEqual({ title: { model: 'gateway/titles#low' } });
+
+      current.settings = {};
+      await runtime.refreshManagedConfigFile();
+      expect(await readConfigFile()).not.toHaveProperty('agents');
+      expect(await fs.readFile(globalConfig, 'utf8')).toBe(original);
+      expect(await fs.readdir(path.dirname(globalConfig))).toEqual(['opencode.json']);
+    } finally {
+      if (previousXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = previousXdg;
+    }
+  });
+
   it('lists the limit failover plugin only while a fallback model or an account switch is set', async () => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-managed-config-'));
     temporaryDirectories.push(dataDir);

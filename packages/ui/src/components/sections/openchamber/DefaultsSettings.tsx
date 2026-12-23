@@ -14,6 +14,7 @@ import { SessionWarmingCheckbox } from './SessionWarmingCheckbox';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { SessionWarmingModeField } from './SessionWarmingModeField';
 import { PermissionDefaultModeField } from './PermissionDefaultModeField';
+import { useSessionTitleModel } from '@/hooks/useSessionTitleModel';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -126,6 +127,7 @@ export const DefaultsSettings: React.FC = () => {
   const smallModelProviders = useCallableModelProviders() ?? [];
   const [walkthroughModelOverride, setWalkthroughModelOverride] = React.useState<string | undefined>();
   const [walkthroughModelVariant, setWalkthroughModelVariant] = React.useState<string | undefined>();
+  const titleModel = useSessionTitleModel();
   const [fallbackModel, setFallbackModel] = React.useState<string | undefined>();
   const [fallbackVariant, setFallbackVariant] = React.useState<string | undefined>();
   const [isLoading, setIsLoading] = React.useState(true);
@@ -360,6 +362,10 @@ export const DefaultsSettings: React.FC = () => {
     () => getDisplayModel(walkthroughModelOverride),
     [walkthroughModelOverride]
   );
+  const parsedTitleModel = React.useMemo(
+    () => getDisplayModel(titleModel.model),
+    [titleModel.model]
+  );
   const parsedFallbackModel = React.useMemo(() => getDisplayModel(fallbackModel), [fallbackModel]);
   const variantsOf = React.useCallback((providerId: string, modelId: string) => {
     if (!providerId || !modelId) return [];
@@ -384,6 +390,10 @@ export const DefaultsSettings: React.FC = () => {
   const walkthroughModelVariants = React.useMemo(
     () => variantsOf(parsedWalkthroughModel.providerId, parsedWalkthroughModel.modelId),
     [parsedWalkthroughModel.modelId, parsedWalkthroughModel.providerId, variantsOf]
+  );
+  const titleModelVariants = React.useMemo(
+    () => variantsOf(parsedTitleModel.providerId, parsedTitleModel.modelId),
+    [parsedTitleModel.modelId, parsedTitleModel.providerId, variantsOf]
   );
 
   if (isLoading) {
@@ -465,6 +475,29 @@ export const DefaultsSettings: React.FC = () => {
               </SettingsFieldRow>
             </>
           ) : null}
+          {isVSCode ? null : (
+            <SettingsFieldRow
+              settingsItem="sessions.title-model"
+              label={t('settings.openchamber.defaults.titleModel.title')}
+              info={t('settings.openchamber.defaults.titleModel.description')}
+              description={titleModel.renameOnly ? t('settings.openchamber.defaults.titleModel.renameOnly') : undefined}
+            >
+              <ModelSelector
+                providerId={parsedTitleModel.providerId}
+                modelId={parsedTitleModel.modelId}
+                onChange={(providerId, modelId) => titleModel.setModel(providerId && modelId ? `${providerId}/${modelId}` : undefined)}
+                allowedProviderIds={smallModelProviders}
+                placeholder={t('settings.openchamber.defaults.titleModel.default')}
+                className={SETTINGS_CUSTOM_TRIGGER_CLASS}
+              />
+              <ModelVariantSelect
+                variants={titleModelVariants}
+                value={titleModel.variant}
+                onChange={titleModel.setVariant}
+                ariaLabel={t('settings.openchamber.defaults.smallModel.thinking')}
+              />
+            </SettingsFieldRow>
+          )}
           <SettingsFieldRow
             settingsItem="sessions.walkthrough-model"
             label={t('settings.openchamber.defaults.walkthroughModel.title')}

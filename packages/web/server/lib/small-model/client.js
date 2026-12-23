@@ -2,6 +2,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { OpenCode } from '@opencode/client';
 import { asNonEmptyString, isRecord, isString } from '../shared/guards.js';
+import { parseModelSelection } from '../opencode/config-v2.js';
+import { MANAGED_CONFIG_FILE_NAME } from '../opencode/instance-dir.js';
+import { readTitleModel } from './title-model.js';
 import { fetchWithRequestTimeout } from '../shared/request-timeout.js';
 
 const isTrustRefusal = (value) => isRecord(value) && (value.code === 'opencode_trust_refused' || value.status === 403 && value.body?.code === 'opencode_trust_refused');
@@ -141,6 +144,17 @@ export async function getDefaultModelInfo(client) {
   }
 }
 
+const readUserTitleModelRef = async (client) => {
+  const entries = await client.config.get();
+  if (!Array.isArray(entries)) return null;
+  for (const entry of entries.toReversed()) {
+    if (entry?.type !== 'document' || (entry.path && path.basename(entry.path) === MANAGED_CONFIG_FILE_NAME)) continue;
+    const ref = parseModelSelection(entry.info?.agents?.title?.model);
+    if (ref) return ref;
+  }
+  return null;
+};
+
 /**
  * The model and thinking variant the user configured for OpenCode's hidden
  * `title` agent, or `null` when there is none. OpenCode 2 merges
@@ -152,6 +166,8 @@ export async function getConfiguredSmallModelRef(client) {
   try {
     const { model } = (await client.agent.get({ agentID: 'title' })).data;
     if (!model) return null;
+    const picked = readTitleModel();
+    if (picked?.providerID === model.providerID && picked.modelID === model.id) return await readUserTitleModelRef(client);
     const ref = { providerID: model.providerID, modelID: model.id };
     const variant = asNonEmptyString(model.variant);
     if (variant) ref.variant = variant;

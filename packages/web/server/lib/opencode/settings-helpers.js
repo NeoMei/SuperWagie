@@ -733,7 +733,7 @@ export const createSettingsHelpers = (dependencies) => {
     if (candidate.walkthroughModelVariant !== undefined) {
       result.walkthroughModelVariant = asNonEmptyString(candidate.walkthroughModelVariant) ?? undefined;
     }
-    for (const key of ['fallbackModel', 'fallbackVariant']) {
+    for (const key of ['titleModelOverride', 'titleModelVariant', 'fallbackModel', 'fallbackVariant']) {
       const value = z.string().trim().safeParse(candidate[key]);
       if (value.success) result[key] = value.data.length > 0 ? value.data : undefined;
     }

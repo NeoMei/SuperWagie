@@ -714,6 +714,14 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['small model', 'utility', 'summary', 'recap', 'cheap', 'override', 'thinking', 'reasoning', 'effort', 'variant'],
   },
   {
+    id: 'sessions.title-model',
+    page: 'sessions',
+    titleKey: 'settings.openchamber.defaults.titleModel.title',
+    descriptionKey: 'settings.openchamber.defaults.titleModel.description',
+    keywords: ['title', 'session title', 'title agent', 'naming', 'name', 'rename', 'model', 'override'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'sessions.walkthrough-model',
     page: 'sessions',
     titleKey: 'settings.openchamber.defaults.walkthroughModel.title',

@@ -86,6 +86,9 @@ const MANAGED_PLUGIN_SETTINGS_KEYS = new Set([
   // The limit failover plugin loads only while one of these is set.
   'fallbackModel',
   'accountSwitchProviders',
+  // The session title model is written into the managed config file.
+  'titleModelOverride',
+  'titleModelVariant',
 ]);
 
 // A reader can still serve the last accepted document when a migration cannot publish.
