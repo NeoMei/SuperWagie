@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.7 · 22 December 2026</p>
+    <p class="lead">Current stable release 2.8.8 · 23 December 2026</p>
+    <h2>2.8.8 · User Center canceled top-up compatibility and QR renewal, self-healing team seat key provisioning, and embedded AgentWiki registration preservation</h2>
+    <ul>
+      <li>Added support for canceled and auto-expired QR top-up records in the User Center store and receipt schemas so accounts with previously expired pending recharges open reliably, and mint a fresh idempotency key when renewing a closed payment QR code.</li>
+      <li>Eliminated the post-checkout race where key issuance ran before asynchronous team seat fulfillment completed, and removed the local issue-stage lock so key provisioning and model wiring recover automatically once a seat is granted. Uncertain issuance attempts now recover idempotently via key rotation on Sync model configuration without creating duplicate keys, with clear guidance when a team member lacks an assigned application seat or uses free-member access.</li>
+      <li>Preserved active <code>#register</code> navigation inside the embedded AgentWiki workspace panel instead of interrupting registration with background seamless handoff.</li>
+      <li>The Apple silicon macOS package is signed with a Developer ID certificate and notarized by Apple. The Windows x64 installer is unsigned.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.8">View the full 2.8.8 release information</a></p>
     <h2>2.8.7 · Unified Project Knowledge Memory, default-enabled Agent Memory tool, on-demand Knowledge Library, and lighter installers</h2>
     <ul>
       <li>Retired duplicate library conversation experiences and the bundled Hy memory Python runtime. Project Knowledge Memory is now the single cross-session memory store backed by atomic local JSON files, with automatic read-only SQLite back-migration for previously shared manual entries. The Agent Memory tool in Settings → Sessions now defaults to on across both fresh and upgraded installs while preserving subsequent manual opt-outs.</li>

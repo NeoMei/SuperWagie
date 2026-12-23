@@ -54,6 +54,7 @@ const statusKeys = {
   pending: 'platformAccount.paymentWaiting',
   succeeded: 'platformAccount.order.paid',
   failed: 'platformAccount.order.failed',
+  canceled: 'platformAccount.order.cancelled',
   refunded: 'platformAccount.order.refunded',
   chargeback: 'platformAccount.shortState.review',
 } as const;
@@ -62,6 +63,7 @@ const topupStatusBadgeClass = {
   succeeded: 'bg-[color-mix(in_srgb,var(--status-success,var(--chart-2))_14%,transparent)] text-[var(--status-success,var(--chart-2))]',
   pending: 'bg-[color-mix(in_srgb,var(--status-warning,var(--chart-5))_16%,transparent)] text-[var(--status-warning-text,var(--status-warning))]',
   failed: 'bg-[color-mix(in_srgb,var(--status-error,var(--destructive))_12%,transparent)] text-[var(--status-error-text,var(--destructive))]',
+  canceled: 'bg-muted text-muted-foreground',
   refunded: 'bg-muted text-muted-foreground',
   chargeback: 'bg-[color-mix(in_srgb,var(--status-warning,var(--chart-5))_16%,transparent)] text-[var(--status-warning-text,var(--status-warning))]',
 } as const satisfies Record<keyof typeof statusKeys, string>;
@@ -143,7 +145,16 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
         if (!current()) return;
         refreshModelConfiguration();
       } else {
-        const next = await submitDeviceTopup(intent.input);
+        let next = await submitDeviceTopup(intent.input);
+        if (next.status === 'canceled') {
+          const freshIntent: DeviceIntent = {
+            ...intent,
+            input: { ...intent.input, idempotencyKey: crypto.randomUUID() },
+          };
+          localStorage.setItem(storageKey, JSON.stringify(freshIntent));
+          setOriginal(freshIntent);
+          next = await submitDeviceTopup(freshIntent.input);
+        }
         if (!current()) return;
         setWalletPayment(next);
         setWalletPaymentReadFailed(false);
@@ -200,7 +211,7 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
       localStorage.removeItem(storageKey);
       setOriginal(null);
       await refresh();
-      setError('platformAccount.order.failed');
+      setError(payment.status === 'canceled' ? 'platformAccount.checkoutClosed' : 'platformAccount.order.failed');
       return;
     }
     setResumeTopup(payment);
@@ -587,13 +598,18 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
                   input: {
                     provider: walletPayment.provider,
                     amountMinor: walletPayment.amountMinor,
-                    idempotencyKey: walletPayment.idempotencyKey,
+                    idempotencyKey: walletPayment.status === 'pending' ? walletPayment.idempotencyKey : crypto.randomUUID(),
                   },
                 })}
               />
               {walletPayment.status === 'succeeded' && (
                 <p role="status" className="text-center typography-ui-label font-medium text-[var(--status-success)]">
                   {t('platformAccount.order.paid')}
+                </p>
+              )}
+              {walletPayment.status !== 'pending' && walletPayment.status !== 'succeeded' && (
+                <p role="status" className="text-center typography-ui-label font-medium text-muted-foreground">
+                  {t(statusKeys[walletPayment.status])}
                 </p>
               )}
               {walletPaymentReadFailed && unavailable('platformAccount.refreshPaymentStatus')}
