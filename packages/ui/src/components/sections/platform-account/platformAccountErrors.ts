@@ -7,7 +7,7 @@ export const platformAccountErrorKey = (error: PlatformAccountError | null, fall
     case 'platform_runtime_auth_required': return 'platformAccount.runtimeCredential';
     case 'expired_token': case 'platform_login_expired': return 'platformAccount.deviceExpired';
     case 'access_denied': return 'platformAccount.deviceDenied';
-    case 'invalid_credentials': case 'invalid_password': return 'platformAccount.error.credentials';
+    case 'invalid_credentials': case 'invalid_password': case 'user_not_found': return 'platformAccount.error.credentials';
     case 'invalid_verification_code': return 'platformAccount.error.invalidVerificationCode';
     case 'invalid_referral_code': return 'platformAccount.error.invalidReferralCode';
     case 'verification_code_expired': return 'platformAccount.error.verificationCodeExpired';
