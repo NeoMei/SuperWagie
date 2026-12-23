@@ -17,6 +17,7 @@ import {
   type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
 } from './xuangene/xuangeneSidebarModel';
 import type { VisibleSidebarSection } from './sections/sectionMembership';
+import { normalizePath } from './utils';
 
 export type SessionSidebarActivityItem = {
   node: SessionNode;
@@ -841,6 +842,16 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       ?? args.authoritativeSections.find((section) => section.project.id === args.singleProjectId)
     : undefined;
   const sections = args.singleProjectMode ? selectedSection ? [selectedSection] : [] : args.sections;
+  // A directory with Xuangene tasks lives in the Xuangene block only; its
+  // project section is not drawn beside it. Search keeps the project section
+  // because the Xuangene block is hidden while searching.
+  const xuangeneDedupedDirectories = new Set<string>(
+    !search && categoryMode && args.xuangene?.kind === 'groups'
+      ? xuangeneFolders(args.xuangene)
+        .map((folder) => normalizePath(folder.directory))
+        .filter((directory): directory is string => Boolean(directory))
+      : [],
+  );
 
   const appendXuangene = (): void => {
     const section = args.xuangene;
@@ -876,6 +887,13 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       for (const task of folder.tasks) workspaceIds.add(task.workspaceId ?? '');
     }
     const labelWorkspace = workspaceIds.size > 1;
+    const projectSectionsByDirectory = new Map<string, ProjectSection>();
+    for (const projectSection of [...args.authoritativeSections, ...args.sections]) {
+      const directory = normalizePath(projectSection.project.normalizedPath);
+      if (directory && !projectSectionsByDirectory.has(directory)) {
+        projectSectionsByDirectory.set(directory, projectSection);
+      }
+    }
     for (const folder of folders) {
       const folderCollapsed = collapsed.has(folder.key);
       push({
@@ -884,6 +902,44 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         count: folder.tasks.length, collapsed: folderCollapsed, tasks: folder.tasks,
       });
       if (folderCollapsed) continue;
+      const normalizedDirectory = normalizePath(folder.directory);
+      const projectSection = normalizedDirectory ? projectSectionsByDirectory.get(normalizedDirectory) : undefined;
+      if (projectSection && normalizedDirectory) {
+        const taskSessionIds = new Set(folder.tasks.flatMap((task) => (task.sessionId ? [task.sessionId] : [])));
+        const localNodesById = new Map<string, SessionNode>();
+        for (const group of projectSection.groups) {
+          if (group.isArchivedBucket) continue;
+          for (const node of group.sessions) {
+            const session = node.session;
+            if (session.time?.archived) continue;
+            if (normalizePath(session.directory) !== normalizedDirectory) continue;
+            if (taskSessionIds.has(session.id) || isMovedToZone(session.id)) continue;
+            if (!localNodesById.has(session.id)) localNodesById.set(session.id, node);
+          }
+        }
+        const localNodes = [...localNodesById.values()]
+          .sort((left, right) => compareNodes(left, right, pinned, args.sessionOrderIndex));
+        if (localNodes.length > 0) {
+          const indexed = indexNodes(localNodes);
+          const selectionPoolOffset = selectionDescendantIds.length;
+          selectionDescendantIds.push(...indexed.preorderIds);
+          for (const [id, session] of indexed.sessionsById) sessionById.set(id, session);
+          const ownerKey = getSessionFolderOwnerKey(projectSection.project.id, folder.directory);
+          appendSessions({
+            nodes: localNodes,
+            containerKey: folder.key,
+            projectId: projectSection.project.id,
+            groupDirectory: folder.directory,
+            ownerKey,
+            selectionScopeKey: ownerKey,
+            archived: false,
+            renderContext: 'project',
+            indexedNodes: indexed,
+            selectionPoolOffset,
+            baseDepth: 0,
+          });
+        }
+      }
       for (const task of folder.tasks) {
         push({
           kind: 'xuangene-task', key: keyFor(`xuangene:task:${task.taskId}`), estimateSize: SESSION_ESTIMATE,
@@ -912,6 +968,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   const timelineIncrement = args.sessionBatchSize ?? SESSIONS_INCREMENT;
 
   const appendTimelineProject = (section: ProjectSection): void => {
+    const projectDirectory = normalizePath(section.project.normalizedPath);
+    if (projectDirectory && xuangeneDedupedDirectories.has(projectDirectory)) return;
     const projectId = section.project.id;
     const items = timelineItemsByProject.get(projectId) ?? [];
     if (search && items.length === 0 && !args.singleProjectMode) return;
@@ -951,6 +1009,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   };
 
   const appendProjectSection = (section: ProjectSection): void => {
+    const projectDirectory = normalizePath(section.project.normalizedPath);
+    if (projectDirectory && xuangeneDedupedDirectories.has(projectDirectory)) return;
     const descriptors = buildGroupRenderDescriptors(section, { mainWorkspaceOnly: args.showOnlyMainWorkspace });
     // A project whose only matches moved to a zone shows no empty header.
     if (search && !descriptors.some((descriptor) => groupSearchMatches(descriptor.group) > 0)) return;

@@ -842,27 +842,29 @@ describe('XuangeneFolderRow', () => {
     expect(restrictedLabels).toContain('Close project');
   });
 
-  test('an unregistered directory hides Edit, Close project, and repo actions; a registered one shows and calls Close project', async () => {
+  test('an unregistered directory still shows Edit but hides Close project and repo actions; a registered one shows them', async () => {
     const { calls, props } = folderCallbacks();
     const unregisteredProps = {
       ...props,
       onManageWorktrees: undefined,
       onManageSpaces: undefined,
       onOpenSourceBoard: undefined,
-      onRenameStart: undefined,
       onCloseProject: undefined,
     };
     await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} {...unregisteredProps} />);
     const unregisteredMenu = await openMenu(host.querySelector('[title="/repo"]')!);
     const unregisteredLabels = menuLabels(unregisteredMenu);
-    expect(unregisteredLabels).not.toContain('Edit');
     expect(unregisteredLabels).not.toContain('Close project');
     expect(unregisteredLabels).not.toContain('Manage worktrees');
     expect(unregisteredLabels).not.toContain('Manage isolated spaces');
     expect(unregisteredLabels).not.toContain('Issues and PRs');
     expect(unregisteredLabels.slice(0, 2)).toEqual(['New lead', 'New session']);
     expect(revealLabels.includes(unregisteredLabels[2] ?? '')).toBe(true);
-    expect(unregisteredLabels.slice(3)).toEqual(['Archive all sessions', 'Delete folder']);
+    expect(unregisteredLabels.slice(3)).toEqual(['Edit', 'Archive all sessions', 'Delete folder']);
+    const edit = menuItem(unregisteredMenu, 'Edit');
+    if (!edit) throw new Error('expected the edit entry');
+    await act(async () => { edit.click(); });
+    expect(calls).toEqual(['edit']);
 
     await render(<XuangeneFolderRow directory="/repo" projectTitles={[]} collapsed={false} onToggle={() => {}} {...props} />);
     const registeredMenu = await openMenu(host.querySelector('[title="/repo"]')!);
@@ -870,7 +872,26 @@ describe('XuangeneFolderRow', () => {
     if (!close) throw new Error('expected the close project entry');
     expect(menuItem(registeredMenu, 'Edit')).toBeDefined();
     await act(async () => { close.click(); });
-    expect(calls).toEqual(['close-project']);
+    expect(calls).toEqual(['edit', 'close-project']);
+  });
+
+  test('a folder row shows the project label, icon, and color when its directory has a project record', async () => {
+    await render(<XuangeneFolderRow
+      directory="/repo/t4"
+      projectTitles={[]}
+      collapsed={false}
+      onToggle={() => {}}
+      projectId="proj-1"
+      projectLabel="Renamed"
+      projectIcon="rocket"
+      projectColor="#ff0000"
+    />);
+    expect(host.textContent).toContain('Renamed');
+    expect(host.textContent).not.toContain('repo/t4');
+    const iconUse = host.querySelector('use[href="#oc-rocket"]');
+    expect(iconUse).not.toBeNull();
+    const iconSvg = iconUse?.closest('svg');
+    expect(iconSvg?.getAttribute('style') ?? '').toContain('color');
   });
 
   test('Delete folder stays last and keeps its unfinished-task guard after the shared items', async () => {

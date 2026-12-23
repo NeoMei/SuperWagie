@@ -141,6 +141,13 @@ const normalizeXuangeneDirectory = (directory: string): string => (
 /** One key per folder; the collapse store keeps this key. */
 export const xuangeneFolderKey = (directory: string): string => `xuangene:folder:${normalizeXuangeneDirectory(directory)}`;
 
+/** The directory label shown on a folder row until its project has a label. */
+export const xuangeneDirectoryLabel = (directory: string, fallback: string): string => {
+  if (!directory) return fallback;
+  const parts = directory.split(/[\\/]+/).filter(Boolean);
+  return parts.slice(-2).join('/') || directory;
+};
+
 export const XUANGENE_HEADER_KEY = 'xuangene:header';
 
 // The service forwards the CLI's JSON untouched, so the shape is parsed here

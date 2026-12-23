@@ -13,13 +13,15 @@ import { useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { openXuangenePlatformUrl } from '@/lib/guests/xuangene/workspaceStore';
 import { cn, getRevealLabelKey } from '@/lib/utils';
+import { PROJECT_ICON_MAP, ProjectIconImage, resolveProjectColor } from '@/lib/projectMeta';
+import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
 import { useSessionActivityStartedAt } from '@/sync/session-activity-timing';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { ProjectDirectoryMenuItems } from '../projects/projectDirectoryMenuItems';
 import { sessionTreeTextInset } from '../sessions/sessionTreeGeometry';
 import {
-  XG_MESSAGE_KEY, xuangeneTaskMenuEntries, xuangeneTaskMeta,
+  XG_MESSAGE_KEY, xuangeneDirectoryLabel, xuangeneTaskMenuEntries, xuangeneTaskMeta,
   type XgSidebarMessageId, type XgSidebarTask,
 } from './xuangeneSidebarModel';
 import { XuangeneMark } from './XuangeneMark';
@@ -63,12 +65,6 @@ export const XuangeneHeaderRow: React.FC<{
   </div>;
 };
 
-const directoryLabel = (directory: string, fallback: string): string => {
-  if (!directory) return fallback;
-  const parts = directory.split(/[\\/]+/).filter(Boolean);
-  return parts.slice(-2).join('/') || directory;
-};
-
 /**
  * One directory of tasks. Its name, icon and label sit where a 犇马 project's
  * do, so both halves of the sidebar read as one list; the project names on the
@@ -81,6 +77,12 @@ export const XuangeneFolderRow: React.FC<{
   projectTitles: readonly (string | null)[];
   collapsed: boolean;
   onToggle: () => void;
+  projectId?: string | null;
+  projectLabel?: string | null;
+  projectIcon?: string | null;
+  projectColor?: string | null;
+  projectIconImage?: { mime: string; updatedAt: number; source: 'custom' | 'auto' } | null;
+  projectIconBackground?: string | null;
   isRepo?: boolean;
   hideDirectoryControls?: boolean;
   onNewLead?: () => Promise<void>;
@@ -95,14 +97,19 @@ export const XuangeneFolderRow: React.FC<{
   onDelete?: () => void;
   deleteDisabled?: boolean;
 }> = ({
-  directory, projectTitles, collapsed, onToggle, isRepo, hideDirectoryControls,
+  directory, projectTitles, collapsed, onToggle, projectId, projectLabel, projectIcon, projectColor,
+  projectIconImage, projectIconBackground, isRepo, hideDirectoryControls,
   onNewLead, onNewSession, onManageWorktrees, onManageSpaces, onOpenSourceBoard,
   onOpenFolder, onRenameStart, onArchiveAll, onCloseProject, onDelete, deleteDisabled,
 }) => {
   const { t } = useI18n();
+  const theme = useOptionalThemeSystem();
   const untitled = t('sessions.sidebar.xuangene.untitledProject');
-  const label = directoryLabel(directory, t('sessions.sidebar.xuangene.noDirectory'));
-  const projectLabel = (): string => {
+  const label = projectLabel?.trim() || xuangeneDirectoryLabel(directory, t('sessions.sidebar.xuangene.noDirectory'));
+  const projectIconName = projectIcon ? PROJECT_ICON_MAP[projectIcon] : null;
+  const iconColor = resolveProjectColor(projectColor);
+  const iconVisibilityClassName = collapsed ? 'hidden' : 'transition-opacity group-hover/project:opacity-0';
+  const projectTitlesLabel = (): string => {
     if (projectTitles.length === 0) return t('sessions.sidebar.xuangene.noProject');
     if (projectTitles.length === 1) return projectTitles[0] ?? untitled;
     return t('sessions.sidebar.xuangene.manyProjects', { count: projectTitles.length });
@@ -126,13 +133,41 @@ export const XuangeneFolderRow: React.FC<{
           collapsed ? '' : 'opacity-0 transition-opacity group-hover/project:opacity-100',
         )}
       />
-      <Icon
-        name="folder"
-        className={cn(
-          'h-3.5 w-3.5 text-muted-foreground/80',
-          collapsed ? 'hidden' : 'transition-opacity group-hover/project:opacity-0',
-        )}
-      />
+      {projectIconImage ? (
+        <span
+          className={cn(
+            'h-3.5 w-3.5 items-center justify-center overflow-hidden rounded-[3px]',
+            collapsed ? 'hidden' : 'inline-flex transition-opacity group-hover/project:opacity-0',
+          )}
+          style={projectIconBackground ? { backgroundColor: projectIconBackground } : undefined}
+        >
+          <ProjectIconImage
+            project={{ id: projectId ?? directory, iconImage: projectIconImage }}
+            options={{
+              themeVariant: theme?.currentTheme.metadata.variant,
+              iconColor: theme?.currentTheme.colors.surface.foreground,
+            }}
+            className="h-full w-full object-contain"
+            fallback={projectIconName ? (
+              <Icon name={projectIconName} className="h-3.5 w-3.5" style={iconColor ? { color: iconColor } : undefined} />
+            ) : (
+              <Icon name="folder" className="h-3.5 w-3.5 text-muted-foreground/80" style={iconColor ? { color: iconColor } : undefined} />
+            )}
+          />
+        </span>
+      ) : projectIconName ? (
+        <Icon
+          name={projectIconName}
+          className={cn('h-3.5 w-3.5', iconVisibilityClassName)}
+          style={iconColor ? { color: iconColor } : undefined}
+        />
+      ) : (
+        <Icon
+          name="folder"
+          className={cn('h-3.5 w-3.5 text-muted-foreground/80', iconVisibilityClassName)}
+          style={iconColor ? { color: iconColor } : undefined}
+        />
+      )}
     </span>
     <span className="min-w-0 truncate typography-ui-header font-semibold text-foreground">{label}</span>
     <span
@@ -141,7 +176,7 @@ export const XuangeneFolderRow: React.FC<{
         'ms-auto max-w-32 shrink-0 truncate text-[11px]',
         projectTitles.length === 0 ? 'text-muted-foreground/70' : 'text-muted-foreground',
       )}
-    >{projectLabel()}</span>
+    >{projectTitlesLabel()}</span>
   </button></div>;
   const hasProjectItems = Boolean(
     onNewLead || onNewSession || onManageWorktrees || onManageSpaces || onOpenSourceBoard
