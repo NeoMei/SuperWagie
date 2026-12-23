@@ -96,9 +96,21 @@ export type TaskStatus = 'pending' | 'claimed' | 'running' | 'completed' | 'stop
 
 export type ConflictInfo = { taskStatus: TaskStatus };
 
+export type BindResult = { ok: boolean; code: string | null; message: string | null };
+
+export const HANDOFF_DIAGNOSTIC_MAX = 300;
+
+/** Parenthesised `code: message` suffix for handoff failures; empty message adds nothing. */
+export const handoffDiagnostic = (code: string | null, message: string | null): string => {
+  const trimmed = message?.trim() ?? '';
+  if (!trimmed) return '';
+  const detail = trimmed.length > HANDOFF_DIAGNOSTIC_MAX ? trimmed.slice(0, HANDOFF_DIAGNOSTIC_MAX) : trimmed;
+  return `（${code ? `${code}: ` : ''}${detail}）`;
+};
+
 export type HandoffError =
   | { kind: 'show-failed' }
-  | { kind: 'claim-failed'; code: string | null }
+  | { kind: 'claim-failed'; code: string | null; message: string | null }
   | { kind: 'submit-failed' }
   | { kind: 'directory-missing' }
   | { kind: 'prompt-not-sent'; failure: TaskFailure }
@@ -165,7 +177,11 @@ export type HandoffEffects = {
   claim: (
     taskId: string,
     workspaceId: string | null,
-  ) => Promise<{ ok: true; issueId: string | null } | { ok: false; conflict: ConflictInfo | null; code: string | null }>;
+  ) => Promise<
+    | { ok: true; issueId: string | null }
+    | { ok: false; conflict: ConflictInfo; code: string | null }
+    | { ok: false; conflict: null; code: string | null; message: string | null }
+  >;
   /** True only for an existing directory; a failed check is not usable. */
   directoryUsable: (path: string) => Promise<boolean>;
   create: (input: {
@@ -183,7 +199,7 @@ export type HandoffEffects = {
     promptDispatched: boolean;
     rebind: boolean;
     workspaceId: string | null;
-  }) => Promise<boolean>;
+  }) => Promise<BindResult>;
   release: (taskId: string, workspaceId: string | null) => Promise<boolean>;
   saveFailure: (taskId: string, failure: TaskFailure) => Promise<void>;
   clearFailure: (taskId: string) => Promise<void>;
@@ -239,7 +255,7 @@ export const runHandoff = async (
       ok: false,
       error: claimed.conflict
         ? { kind: 'conflict', conflict: claimed.conflict }
-        : { kind: 'claim-failed', code: claimed.code },
+        : { kind: 'claim-failed', code: claimed.code, message: claimed.message },
     };
   }
 
@@ -299,12 +315,12 @@ export const runHandoff = async (
     rebind: false,
     workspaceId,
   });
-  if (!bound) {
+  if (!bound.ok) {
     // The server has no session row yet, so it cannot tell the user which
     // directory to retry with; keep the bind arguments with the reason.
     const failure: TaskFailure = {
       code: 'bind-failed',
-      message: effects.messages.bindFailed,
+      message: `${effects.messages.bindFailed}${handoffDiagnostic(bound.code, bound.message)}`,
       at: effects.now(),
       sessionId,
       directory: sessionDirectory,
@@ -323,8 +339,8 @@ export const retryBind = async (
   effects: Pick<HandoffEffects, 'bind' | 'clearFailure'>,
 ): Promise<boolean> => {
   const bound = await effects.bind({ ...input, rebind: true });
-  if (bound) await effects.clearFailure(input.taskId);
-  return bound;
+  if (bound.ok) await effects.clearFailure(input.taskId);
+  return bound.ok;
 };
 
 export type RetryDirectoryEffects = Pick<
@@ -398,10 +414,10 @@ export const retryInNewDirectory = async (
     rebind: true,
     workspaceId: task.workspaceId,
   });
-  if (!bound) {
+  if (!bound.ok) {
     const failure: TaskFailure = {
       code: 'bind-failed',
-      message: effects.messages.bindFailed,
+      message: `${effects.messages.bindFailed}${handoffDiagnostic(bound.code, bound.message)}`,
       at: effects.now(),
       sessionId,
       directory: sessionDirectory,

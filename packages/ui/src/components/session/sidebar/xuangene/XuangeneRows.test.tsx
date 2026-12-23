@@ -444,6 +444,7 @@ describe('XuangeneRows', () => {
 
   test('the run link opens the workbench panel first and falls back to the browser only when needed', async () => {
     const runUrl = 'https://kf.example/wf/1?tab=runs&run=2';
+    const focusedRunUrl = 'https://kf.example/wf/1?tab=runs&run=2&focus=flow';
     await render(<XuangeneTaskRow
       task={task({ runUrl })}
       clickable
@@ -462,20 +463,20 @@ describe('XuangeneRows', () => {
 
     await clickRun();
     expect(openPanelCalls).toEqual(['/repo']);
-    expect(platformUrlCalls).toEqual([runUrl]);
+    expect(platformUrlCalls).toEqual([focusedRunUrl]);
     expect(externalLinkOpens).toEqual([]);
 
     openPanelReturn = null;
     await clickRun();
     expect(openPanelCalls).toEqual(['/repo', '/repo']);
-    expect(platformUrlCalls).toEqual([runUrl]);
-    expect(externalLinkOpens).toEqual([runUrl]);
+    expect(platformUrlCalls).toEqual([focusedRunUrl]);
+    expect(externalLinkOpens).toEqual([focusedRunUrl]);
 
     openPanelReturn = '/repo';
     platformUrlHandled = false;
     await clickRun();
-    expect(platformUrlCalls).toEqual([runUrl, runUrl]);
-    expect(externalLinkOpens).toEqual([runUrl, runUrl]);
+    expect(platformUrlCalls).toEqual([focusedRunUrl, focusedRunUrl]);
+    expect(externalLinkOpens).toEqual([focusedRunUrl, focusedRunUrl]);
   });
 
   test('the menu opens the task folder when a handler is supplied', async () => {

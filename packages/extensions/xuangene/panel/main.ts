@@ -11,7 +11,7 @@ import {
 import { createFailureStore, type TaskFailure } from './failures.ts';
 import {
   completedBusyRows, directoryCandidates, directoryTails, groupByDirectory, hasNewPending, normalizeDirectory, normalizeTaskList, pendingWork,
-  pathTail, runningRows, taskAvailability, taskData, taskRowTitle, taskTitle, watchedSessionIds,
+  pathTail, runningRows, taskAvailability, taskData, taskRowTitle, taskTitle, watchedSessionIds, withXuangeneRunFocus,
   HANDOFF_MAX_CHARS, taskShowPath,
   type RunningKind, type RunningRow, type TaskAction, type TaskBuckets, type TaskItem, type WorkspaceView,
 } from './tasks.ts';
@@ -19,7 +19,7 @@ import { agoText, platformMeta, projectAware, projectGroups, workflowRows, type 
 import { previewText } from './preview.ts';
 import {
   attachmentPreview, beginHandoff, canCancel, conflictKey, detailFailed, detailLoaded, failuresToClear,
-  formatSize, hydratePlan, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, retryInNewDirectory, runHandoff,
+  formatSize, handoffDiagnostic, hydratePlan, normalizeHandoffDetail, retryConfirmInput, returnToTodo, retryBind, retryInNewDirectory, runHandoff,
   submitBlock, taskSessionRequest, taskStatusFrom,
   type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView, type RetryDirectoryEffects,
 } from './handoff.ts';
@@ -1853,7 +1853,9 @@ const tasksView = (
         const runUrl = row.task.runUrl;
         const runLink = runUrl ? {
           label: t('tasks.viewRun'),
-          onClick: () => { void host.openUrl(runUrl).catch(() => toast(t('tasks.openFailed'), 'error')); },
+          onClick: () => {
+            void host.openUrl(withXuangeneRunFocus(runUrl)).catch(() => toast(t('tasks.openFailed'), 'error'));
+          },
         } : null;
         box.append(runningRow(row, runLink, handlers, now, tag));
       }
@@ -1908,6 +1910,7 @@ const handoffEffects = {
       const payload = await postJson('/task/claim', body);
       if (payload.ok === true) return { ok: true, issueId: jsonText(taskData(payload).issueId) };
       const code = jsonText(payload.code);
+      const message = jsonText(payload.message);
       const conflict = jsonRow(payload.conflict);
       // Only `code: conflict` carries a conflict block; the CLI's holder is
       // never read here because a conflict is always this machine's own state.
@@ -1917,9 +1920,14 @@ const handoffEffects = {
           code,
           conflict: { taskStatus: taskStatusFrom(conflict?.taskStatus) },
         }
-        : { ok: false, conflict: null, code };
-    } catch {
-      return { ok: false, conflict: null, code: null };
+        : { ok: false, conflict: null, code, message };
+    } catch (err) {
+      return {
+        ok: false,
+        conflict: null,
+        code: null,
+        message: err instanceof Error ? err.message : String(err),
+      };
     }
   },
   create: async ({ detail, directory, model, text }: {
@@ -1954,9 +1962,9 @@ const handoffEffects = {
       if (input.rebind) body.rebind = true;
       if (input.workspaceId) body.workspaceId = input.workspaceId;
       const payload = await postJson('/task/bind', body);
-      return payload.ok !== false;
-    } catch {
-      return false;
+      return { ok: payload.ok !== false, code: jsonText(payload.code), message: jsonText(payload.message) };
+    } catch (err) {
+      return { ok: false, code: null, message: err instanceof Error ? err.message : String(err) };
     }
   },
   release: async (taskId: string, workspaceId: string | null) => {
@@ -2262,10 +2270,14 @@ const handoffErrorText = (view: HandoffView): string => {
   if (!error) return '';
   switch (error.kind) {
     case 'show-failed': return t('handoff.loadFailed');
-    case 'claim-failed':
-      if (error.code === 'daemon-unavailable') return t('handoff.daemonDown');
-      if (error.code === 'cli-too-old') return t('handoff.cliTooOld');
-      return t('handoff.claimFailed');
+    case 'claim-failed': {
+      const text = error.code === 'daemon-unavailable'
+        ? t('handoff.daemonDown')
+        : error.code === 'cli-too-old'
+          ? t('handoff.cliTooOld')
+          : t('handoff.claimFailed');
+      return `${text}${handoffDiagnostic(error.code, error.message)}`;
+    }
     case 'submit-failed': return t('handoff.submitFailed');
     case 'directory-missing': return t('handoff.directoryMissing');
     case 'prompt-not-sent': return error.failure.message;
