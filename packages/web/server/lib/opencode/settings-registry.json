@@ -702,6 +702,12 @@
     "walkthroughModelVariant": {
       "scope": "profile"
     },
+    "titleModelOverride": {
+      "scope": "profile"
+    },
+    "titleModelVariant": {
+      "scope": "profile"
+    },
     "fallbackModel": {
       "scope": "profile"
     },

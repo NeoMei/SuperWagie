@@ -18,7 +18,7 @@ mock.module('@/lib/configSync', () => ({
   subscribeToConfigChanges: () => () => {},
 }));
 
-const { useSmallModelStore, selectSmallModelAvailability } = await import('./useSmallModelStore');
+const { useSmallModelStore, selectSmallModelAvailability, selectTitleModelAvailability } = await import('./useSmallModelStore');
 
 describe('useSmallModelStore', () => {
   beforeEach(() => {
@@ -36,6 +36,17 @@ describe('useSmallModelStore', () => {
     expect(calls).toEqual(['/api/small-model?directory=%2Fp']);
   });
 
+  test('titles can be available on their own model while the small model is not', async () => {
+    responses = [{ status: 200, body: { available: false, titlesAvailable: true } }];
+    await useSmallModelStore.getState().ensureFresh('/p');
+    expect(selectSmallModelAvailability(useSmallModelStore.getState(), '/p')).toBe('unavailable');
+    expect(selectTitleModelAvailability(useSmallModelStore.getState(), '/p')).toBe('available');
+
+    responses = [{ status: 200, body: { available: false } }];
+    await useSmallModelStore.getState().ensureFresh('/older-server');
+    expect(selectTitleModelAvailability(useSmallModelStore.getState(), '/older-server')).toBe('unavailable');
+  });
+
   test('a fresh answer is not fetched again, and concurrent callers share one request', async () => {
     responses = [{ status: 200, body: { available: true } }];
     await Promise.all([
@@ -50,7 +61,7 @@ describe('useSmallModelStore', () => {
     responses = [{ status: 200, body: { available: true } }];
     await useSmallModelStore.getState().ensureFresh('/p');
     useSmallModelStore.setState((state) => ({
-      byKey: { ...state.byKey, 'runtime-a::/p': { availability: 'available', fetchedAt: 0 } },
+      byKey: { ...state.byKey, 'runtime-a::/p': { availability: 'available', titles: 'available', fetchedAt: 0 } },
     }));
     responses = [{ status: 500, body: { error: 'down' } }];
     await useSmallModelStore.getState().ensureFresh('/p');
