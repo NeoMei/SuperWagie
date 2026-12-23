@@ -19,8 +19,9 @@ const card = z.object({
   }),
   display: z.object({ name: z.string(), description: z.string(), benefits: z.array(z.string()) }),
 });
+const topupStatus = z.enum(['pending', 'succeeded', 'failed', 'canceled', 'refunded', 'chargeback']);
 const topup = z.object({
-  id: uuid, provider, amountMinor: units, status: z.enum(['pending', 'succeeded', 'failed', 'refunded', 'chargeback']),
+  id: uuid, provider, amountMinor: units, status: topupStatus,
 });
 const receipt = topup.extend({
   idempotencyKey: uuid, checkoutSession: z.object({ kind: z.literal('qrcode'), codeUrl: z.string().min(1), expiresAt: z.iso.datetime({ offset: true }) }).nullable(),
@@ -63,6 +64,7 @@ export type DeviceIntent = z.infer<typeof intent>;
 export type DeviceCheckoutTarget = z.infer<typeof checkoutTarget>;
 type DeviceCheckoutInput = z.infer<typeof checkout>;
 export type DevicePaymentProvider = z.infer<typeof provider>;
+export type DeviceTopupStatus = z.infer<typeof topupStatus>;
 export type DeviceBillingCycle = z.infer<typeof billingCycle>;
 export type DeviceStore = z.infer<typeof store>;
 export type DeviceTopup = z.infer<typeof receipt>;

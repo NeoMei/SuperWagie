@@ -3255,7 +3255,10 @@ async function main(options = {}) {
         resolveIdentity: (req, res) => uiAuthController.resolvePlatformAuthContext(req, res),
         onSessionRead: restoreDeviceAutoKey,
         onStoreRead: (identity, storeBody) => ensureDeviceAutoKey(identity, { storeBody }),
-        onCheckoutSucceeded: (identity) => ensureDeviceAutoKey(identity, { paidConfirmed: true }),
+        onCheckoutSucceeded: (identity, responseBody) => {
+          if (responseBody?.order?.status === 'confirmed') return;
+          return ensureDeviceAutoKey(identity, { paidConfirmed: true });
+        },
       });
     } else {
       app.get('/api/platform-account/session', async (req, res) => {

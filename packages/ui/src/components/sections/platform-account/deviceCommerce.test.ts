@@ -1,10 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import {
   deviceCreditPackEyebrow,
   deviceCreditPackPriceMinor,
   deviceCreditPackSummary,
   deviceDiscountPercent,
   partitionDeviceCatalog,
+  readDeviceStore,
+  readDeviceTopup,
   type DeviceOffer,
 } from './deviceCommerce';
 
@@ -91,5 +93,91 @@ describe('deviceCreditPackSummary & deviceCreditPackEyebrow', () => {
     };
     expect(deviceCreditPackSummary(customPack)).toBe('Short term pack');
     expect(deviceCreditPackEyebrow(customPack)).toBe('Day pack');
+  });
+});
+
+describe('readDeviceStore & readDeviceTopup canceled topup contract', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  test('accepts UniHub canceled topups in /api/platform-account/device/store and /topups/:id', async () => {
+    const accountId = '11111111-1111-4111-8111-111111111111';
+    const userId = '22222222-2222-4222-8222-222222222222';
+    const appId = '909e1319-20f9-492c-a659-5d3d24bdcf9a';
+    const canceledId = '33333333-3333-4333-8333-333333333333';
+    const idempotencyKey = '44444444-4444-4444-8444-444444444444';
+
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith('/api/platform-account/device/store')) {
+        return Response.json({
+          account: { id: accountId, name: '个人账户', kind: 'personal', canPurchase: true, canRecharge: true },
+          user: { id: userId, name: 'Alice', email: 'alice@example.com' },
+          appId,
+          provider: { id: 'superwagie', name: 'SuperWagie' },
+          currency: 'CNY',
+          catalog: { versionId: '55555555-5555-4555-8555-555555555555', cards: fourPacks },
+          wallet: { availableMinor: '0', arrearsMinor: '0', frozenReason: null },
+          credits: { availableUnits: '200000000', heldUnits: '0' },
+          memberships: [],
+          orders: [],
+          providers: ['wechat', 'alipay'],
+          topups: [
+            {
+              id: canceledId,
+              idempotencyKey,
+              amountMinor: '10000',
+              status: 'canceled',
+              provider: 'wechat',
+              createdAt: '2026-12-22T12:00:00.000Z',
+              canceledAt: '2026-12-22T12:35:00.000Z',
+              expiresAt: null,
+              qrExpired: false,
+            },
+          ],
+          errors: [],
+        });
+      }
+      if (url.endsWith(`/api/platform-account/device/topups/${canceledId}`)) {
+        return Response.json({
+          id: canceledId,
+          idempotencyKey,
+          amountMinor: '10000',
+          currency: 'CNY',
+          status: 'canceled',
+          provider: 'wechat',
+          createdAt: '2026-12-22T12:00:00.000Z',
+          canceledAt: '2026-12-22T12:35:00.000Z',
+          expiresAt: null,
+          qrExpired: false,
+          checkoutSession: null,
+        });
+      }
+      return Response.json({ error: 'not_found' }, { status: 404 });
+    });
+
+    const parsedStore = await readDeviceStore();
+    expect(parsedStore.topups).toEqual([
+      {
+        id: canceledId,
+        amountMinor: '10000',
+        status: 'canceled',
+        provider: 'wechat',
+      },
+    ]);
+
+    const parsedReceipt = await readDeviceTopup(canceledId);
+    expect(parsedReceipt).toEqual({
+      id: canceledId,
+      idempotencyKey,
+      amountMinor: '10000',
+      status: 'canceled',
+      provider: 'wechat',
+      checkoutSession: null,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });

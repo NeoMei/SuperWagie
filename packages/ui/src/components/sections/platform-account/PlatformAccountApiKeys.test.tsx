@@ -844,3 +844,48 @@ test.each([
   expect(findButton('Sync model configuration')?.disabled).toBe(false);
   expect(findButton('Open Billing')).toBeUndefined();
 });
+
+test('managed issue failure for missing team seat surfaces seat guidance, enables sync retry, and hides test-cost copy', async () => {
+  const managedPanel = () => {
+    const panel = host?.querySelector('[role="region"][aria-label="Model connection tests"]');
+    if (!panel) throw new Error('Missing managed model connection tests region');
+    return panel;
+  };
+  const issueFailed: PlatformAccountKeySetupState = {
+    accountId: 'account-a',
+    enterpriseMode: false,
+    mode: 'managed',
+    fundingMode: 'credits',
+    nativeCredits: { ready: true },
+    activation: {
+      operationId: 'issue-seat-missing',
+      status: 'failed',
+      stage: 'issue',
+      key: null,
+      modelId: null,
+      connectionId: 'superwagie',
+      providerId: 'superwagie',
+      test: null,
+      testRunId: null,
+      tests: [],
+      errorCode: 'app_seat_required',
+      actions: ['resume'],
+    },
+  };
+  readPayload = issueFailed;
+  writePayload = { ...readyState(), mode: 'managed' };
+  await render();
+
+  expect(managedPanel().querySelector('[role="alert"]')?.textContent).toContain('no application seat is assigned to your member account yet');
+  expect(managedPanel().textContent).not.toContain('Each test sends a sample request');
+  expect(findButton('Test all models')).toBeUndefined();
+  expect(findButton('Sync model configuration')?.disabled).toBe(false);
+
+  await click('Sync model configuration');
+  expect(JSON.parse(String(mutations()[0]?.body))).toEqual({
+    accountId: 'account-a',
+    action: 'resume',
+    fundingMode: 'credits',
+  });
+  expect(findButton('Test all models')?.disabled).toBe(false);
+});
