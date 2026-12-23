@@ -13,6 +13,7 @@ import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged,
 import { answeredQuestionKey, LEAD_ANSWER_METADATA_KEY, leadReplyText, withDismissedSuggestions, type LeadReply } from '@/lib/sessionLead';
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import { commitStagedRevert, createSession, patchSessionMetadata } from './session-actions';
+import { useSessionUIStore } from './session-ui-store';
 
 const endpoint = (id: string) => `/api/openchamber/sessions/${encodeURIComponent(id)}/lead`;
 const errorSchema = z.object({ error: z.string() });
@@ -58,6 +59,12 @@ export async function mutateLead(sessionId: string, directory: string, mutation:
   if (response.ok) return;
   const body = errorSchema.safeParse(await response.json().catch(() => null));
   throw new Error(body.data?.error ?? `Lead request failed (${response.status})`);
+}
+
+export function setDraftLead(lead: boolean): void {
+  const { newSessionDraft } = useSessionUIStore.getState();
+  if (!newSessionDraft.open || (newSessionDraft.lead === true) === lead) return;
+  useSessionUIStore.setState({ newSessionDraft: { ...newSessionDraft, lead: lead ? true : undefined } });
 }
 
 export async function createProjectLead(directory: string): Promise<void> {
