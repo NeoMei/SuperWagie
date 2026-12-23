@@ -32,6 +32,8 @@ const createFixture = async ({
   catalogModels,
   probeStatus = 200,
   chatProbeError = null,
+  now = Date.now,
+  catalogRefreshTtlMs = 5 * 60_000,
 } = {}) => {
   const dataDir = await makeTempDir();
   const store = createModelBootstrapStore({ dataDir });
@@ -186,6 +188,8 @@ const createFixture = async ({
     provider,
     fetchImpl,
     env,
+    now,
+    catalogRefreshTtlMs,
   });
   const identity = { type: 'session', token: 'browser-session-token' };
 
@@ -647,5 +651,158 @@ describe('createDeviceAccountKeyActivation', () => {
       key: { id: 'rotated-key-id-2', last4: 'R8k4' },
       actions: ['retest'],
     });
+  });
+
+  it('refreshes chat models without paid probes when the live catalog adds k3.2-flash, throttled by TTL', async () => {
+    let clock = 1_000_000;
+    const catalogModels = [
+      { id: 'deepseek-v4-flash', object: 'model', operations: ['chat'] },
+      { id: 'text-embedding-v4', object: 'model', operations: ['embedding'] },
+    ];
+    const f = await createFixture({ catalogModels, now: () => clock, catalogRefreshTtlMs: 60_000 });
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+
+    await f.activation.ensureConfigured(input, { paidConfirmed: true });
+    expect(f.configuredProviders.get('superwagie')?.models.map((m) => m.id)).toEqual(['deepseek-v4-flash']);
+    const modelCallsAfterInit = f.fetchCalls.filter((c) => c.url.endsWith('/models')).length;
+    expect(modelCallsAfterInit).toBe(1);
+
+    // Upstream adds k3.2-flash, but TTL is still fresh -> zero upstream /models call.
+    catalogModels.push({ id: 'k3.2-flash', object: 'model', operations: ['chat'] });
+    clock += 10_000;
+    await f.activation.refreshCatalog(input);
+    expect(f.fetchCalls.filter((c) => c.url.endsWith('/models')).length).toBe(1);
+    expect(f.configuredProviders.get('superwagie')?.models.map((m) => m.id)).toEqual(['deepseek-v4-flash']);
+
+    // Once TTL expires, refreshCatalog updates OpenCode models with zero paid probes and preserves current selection.
+    clock += 60_000;
+    const refreshed = await f.activation.refreshCatalog(input);
+    expect(f.fetchCalls.filter((c) => c.url.endsWith('/models')).length).toBe(2);
+    expect(f.configuredProviders.get('superwagie')?.models.map((m) => m.id)).toEqual(['deepseek-v4-flash', 'k3.2-flash']);
+    expect(refreshed?.models.map((m) => m.id)).toEqual(['deepseek-v4-flash', 'k3.2-flash', 'text-embedding-v4']);
+    expect(f.selectedNative.agent?.modelId).toBe('deepseek-v4-flash');
+    expect(f.selectedNative.auxiliary?.modelId).toBe('deepseek-v4-flash');
+    expect(f.provider.probe).not.toHaveBeenCalled();
+
+    // If a currently selected superwagie model disappears, force refresh switches selection to a valid live model.
+    catalogModels.splice(0, 1);
+    const afterRemoval = await f.activation.refreshCatalog(input, { force: true });
+    expect(f.configuredProviders.get('superwagie')?.models.map((m) => m.id)).toEqual(['k3.2-flash']);
+    expect(afterRemoval?.modelId).toBe('k3.2-flash');
+    expect(f.selectedNative.agent?.modelId).toBe('k3.2-flash');
+    expect(f.selectedNative.auxiliary?.modelId).toBe('k3.2-flash');
+  });
+
+  it('keeps existing provider catalog intact when refreshCatalog fails or returns no chat models', async () => {
+    let clock = 2_000_000;
+    const f = await createFixture({ now: () => clock, catalogRefreshTtlMs: 60_000 });
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    await f.activation.ensureConfigured(input, { paidConfirmed: true });
+    const originalModels = f.configuredProviders.get('superwagie')?.models.map((m) => m.id);
+
+    // 502 from gateway preserves existing catalog.
+    clock += 60_000;
+    f.provider.configure.mockClear();
+    const failing = createDeviceAccountKeyActivation({
+      dataDir: f.dataDir,
+      store: f.store,
+      modelRuntime: f.modelRuntime,
+      deviceAccount: f.deviceAccount,
+      provider: f.provider,
+      fetchImpl: async () => new Response('down', { status: 502 }),
+      env: { OPENCHAMBER_LLMROUTER_API_URL: 'https://llmrouter.quukk.com/v1' },
+      now: () => clock,
+      catalogRefreshTtlMs: 60_000,
+    });
+    const afterError = await failing.refreshCatalog(input, { force: true });
+    expect(afterError?.chatModels.map((m) => m.id)).toEqual(originalModels);
+    expect(f.provider.configure).not.toHaveBeenCalled();
+
+    // Empty chat catalog preserves existing catalog.
+    const emptyChat = createDeviceAccountKeyActivation({
+      dataDir: f.dataDir,
+      store: f.store,
+      modelRuntime: f.modelRuntime,
+      deviceAccount: f.deviceAccount,
+      provider: f.provider,
+      fetchImpl: async () => new Response(JSON.stringify({ object: 'list', data: [{ id: 'text-embedding-v4', operations: ['embedding'] }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+      env: { OPENCHAMBER_LLMROUTER_API_URL: 'https://llmrouter.quukk.com/v1' },
+      now: () => clock,
+      catalogRefreshTtlMs: 60_000,
+    });
+    const afterEmpty = await emptyChat.refreshCatalog(input, { force: true });
+    expect(afterEmpty?.chatModels.map((m) => m.id)).toEqual(originalModels);
+    expect(f.provider.configure).not.toHaveBeenCalled();
+  });
+
+  it('triggers throttled catalog refresh inside ensureConfigured once TTL expires', async () => {
+    let clock = 3_000_000;
+    const catalogModels = [
+      { id: 'deepseek-v4-flash', object: 'model', operations: ['chat'] },
+    ];
+    const f = await createFixture({ catalogModels, now: () => clock, catalogRefreshTtlMs: 60_000 });
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    await f.activation.ensureConfigured(input, { paidConfirmed: true });
+    expect(f.configuredProviders.get('superwagie')?.models.map((m) => m.id)).toEqual(['deepseek-v4-flash']);
+
+    catalogModels.push({ id: 'k3.2-flash', object: 'model', operations: ['chat'] });
+    clock += 61_000;
+    await f.activation.ensureConfigured(input);
+    expect(f.configuredProviders.get('superwagie')?.models.map((m) => m.id)).toEqual(['deepseek-v4-flash', 'k3.2-flash']);
+    expect(f.provider.probe).not.toHaveBeenCalled();
+  });
+
+  it('retries removed-model selection repair on the next refresh after a transient OpenCode error', async () => {
+    let clock = 4_000_000;
+    const catalogModels = [
+      { id: 'deepseek-v4-flash', object: 'model', operations: ['chat'] },
+      { id: 'k3.2-flash', object: 'model', operations: ['chat'] },
+    ];
+    const f = await createFixture({ catalogModels, now: () => clock, catalogRefreshTtlMs: 60_000 });
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    await f.activation.ensureConfigured(input, { paidConfirmed: true });
+    expect(f.selectedNative.agent?.modelId).toBe('deepseek-v4-flash');
+
+    // Remove the selected model while OpenCode selection reads transiently fail.
+    catalogModels.splice(0, 1);
+    const originalRead = f.provider.readConfiguredModels.getMockImplementation();
+    f.provider.readConfiguredModels.mockRejectedValueOnce(
+      Object.assign(new Error('model_configuration_account_provider_unavailable'), { code: 'model_configuration_account_provider_unavailable' }),
+    );
+    await f.activation.refreshCatalog(input, { force: true });
+    expect(f.configuredProviders.get('superwagie')?.models.map((m) => m.id)).toEqual(['k3.2-flash']);
+    expect(f.selectedNative.agent?.modelId).toBe('deepseek-v4-flash');
+
+    // Once OpenCode recovers, the next refresh retries selection repair even though chatModels already matches.
+    f.provider.readConfiguredModels.mockImplementation(originalRead);
+    clock += 61_000;
+    await f.activation.refreshCatalog(input);
+    expect(f.selectedNative.agent?.modelId).toBe('k3.2-flash');
+    expect(f.selectedNative.auxiliary?.modelId).toBe('k3.2-flash');
+
+    // Treat resolved unavailable native rows as incomplete repairs and retry on subsequent refreshes.
+    catalogModels.push({ id: 'k3.3-flash', object: 'model', operations: ['chat'] });
+    catalogModels.shift();
+    f.provider.readConfiguredModels.mockResolvedValue({
+      models: [
+        { id: 'native-agent', purpose: 'agent', providerId: 'superwagie', modelId: 'k3.3-flash' },
+        { id: 'native-auxiliary', purpose: 'auxiliary', providerId: null, modelId: null, status: 'skipped', errorCode: 'model_configuration_account_provider_unavailable' },
+      ],
+      settings: {},
+      nativeSelections: { agent: null, auxiliary: null },
+    });
+    const incomplete = await f.activation.refreshCatalog(input, { force: true });
+    expect(incomplete?.pendingSelectionRepair).toBe(true);
+    expect(f.selectedNative.auxiliary?.modelId).toBe('k3.2-flash');
+
+    f.provider.readConfiguredModels.mockImplementation(originalRead);
+    clock += 61_000;
+    const repaired = await f.activation.refreshCatalog(input);
+    expect(repaired?.pendingSelectionRepair).toBeUndefined();
+    expect(f.selectedNative.agent?.modelId).toBe('k3.3-flash');
+    expect(f.selectedNative.auxiliary?.modelId).toBe('k3.3-flash');
   });
 });

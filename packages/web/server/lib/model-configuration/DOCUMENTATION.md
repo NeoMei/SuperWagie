@@ -295,6 +295,18 @@ Account-key selection and convergence upgrade saved `PaddleOCR-VL-1.6` OCR
 bindings to `PaddleOCR-VL-1.8` when the gateway catalog publishes the newer
 model.
 
+### Why account-key chat catalog refreshes without re-running probes
+
+`device-account-key.js` keeps a per-process 5-minute TTL after reading
+`/v1/models` and runs a zero-credit `refreshCatalog` after local session
+recovery and healthy `ensureConfigured` checks. When the live chat list changes,
+it updates the OpenCode `superwagie` provider catalog and persists the updated
+model list while preserving existing test results, status, and any selected
+model still present in the catalog. A failed or empty catalog fetch leaves the
+existing provider and receipt intact. Replacing the catalog only on explicit
+`retest` or `resume` left existing installations unable to see newly published
+gateway models until the user ran paid connectivity tests again.
+
 ### Why a separate credential store and not existing general settings
 
 The general settings parser is not a credential boundary and may be browser-readable. A focused private file can reject malformed state, validate references and project only credential presence. Native Agent credentials remain in their authoritative OpenCode owner instead of duplicating OAuth access tokens.
