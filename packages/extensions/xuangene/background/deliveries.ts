@@ -2,7 +2,9 @@
 // entry polls `/deliveries` on its own timer, injects each message into its
 // session in order, then acks. Old CLIs, missing daemons and ack failures stay
 // quiet: the server's lease either expires or the next tick claims fresh work.
-import { jsonRow, jsonText, type JsonRow } from '../shared/json.ts';
+// Event-loop items are already claimed by the daemon; they join the same FIFO
+// and single-flight worker without another claim.
+import { jsonRow, jsonText, type JsonRow, type JsonValue } from '../shared/json.ts';
 
 export type Delivery = {
   messageId: string;
@@ -38,11 +40,36 @@ export type DeliveryEffects = {
   ack: (input: DeliveryAck) => Promise<void>;
 };
 
-const NON_RETRYABLE_CODES = new Set(['NOT_FOUND', 'NO_MODEL', 'LOCATION_MISSING']);
+type ProcessedAck =
+  | { status: 'delivered' }
+  | { status: 'failed'; code?: string; error?: string; retryable: false };
+
+const NON_RETRYABLE_CODES = new Set(['NOT_OWNED', 'NO_MODEL', 'LOCATION_MISSING']);
 const FALLBACK_ERROR = 'prompt failed';
 const MALFORMED_ERROR = 'malformed delivery';
 const BACKOFF_AFTER = 3;
 const BACKOFF_MS = 60_000;
+const PROCESSED_TTL_MS = 30 * 60_000;
+
+export const deliveryFromRow = (raw: JsonValue | undefined): Delivery | null => {
+  const row = jsonRow(raw);
+  const messageId = jsonText(row?.messageId)?.trim() ?? '';
+  const workspaceId = jsonText(row?.workspaceId)?.trim() ?? '';
+  const leaseToken = jsonText(row?.leaseToken)?.trim() ?? '';
+  if (!messageId || !workspaceId || !leaseToken) return null;
+  const sessionId = jsonText(row?.sessionId)?.trim() || null;
+  const injectText = jsonText(row?.injectText) || null;
+  return { messageId, workspaceId, leaseToken, sessionId, injectText };
+};
+
+export const deliveriesFromRows = (rows: JsonValue[]): Delivery[] => {
+  const deliveries: Delivery[] = [];
+  for (const raw of rows) {
+    const delivery = deliveryFromRow(raw);
+    if (delivery) deliveries.push(delivery);
+  }
+  return deliveries;
+};
 
 /**
  * Reads the service's `{ ok, payload: { deliveries } }` shape. A failed read is
@@ -57,29 +84,59 @@ export const deliveriesFromReply = (reply: JsonRow | null): DeliveryRead => {
   }
   const payload = jsonRow(reply.payload);
   const rows = Array.isArray(payload?.deliveries) ? payload.deliveries : [];
-  const deliveries: Delivery[] = [];
-  for (const raw of rows) {
-    const row = jsonRow(raw);
-    const messageId = jsonText(row?.messageId)?.trim() ?? '';
-    const workspaceId = jsonText(row?.workspaceId)?.trim() ?? '';
-    const leaseToken = jsonText(row?.leaseToken)?.trim() ?? '';
-    if (!messageId || !workspaceId || !leaseToken) continue;
-    const sessionId = jsonText(row?.sessionId)?.trim() || null;
-    const injectText = jsonText(row?.injectText) || null;
-    deliveries.push({ messageId, workspaceId, leaseToken, sessionId, injectText });
-  }
-  return { kind: 'ok', deliveries };
+  return { kind: 'ok', deliveries: deliveriesFromRows(rows) };
 };
 
-export type Deliveries = { runOnce: () => Promise<void> };
+export type Deliveries = {
+  runOnce: () => Promise<void>;
+  wake: (events: Delivery[]) => Promise<void>;
+};
 
 export const createDeliveries = (
   effects: DeliveryEffects,
   now: () => number = Date.now,
 ): Deliveries => {
-  let running = false;
+  let busy = false;
   let consecutiveBackoffs = 0;
   let cooldownUntil = 0;
+  const processed = new Map<string, { at: number; ack: ProcessedAck }>();
+  const queue: Delivery[] = [];
+
+  const enqueue = (deliveries: Delivery[]): void => {
+    for (const delivery of deliveries) {
+      if (queue.some((item) => item.messageId === delivery.messageId)) continue;
+      queue.push(delivery);
+    }
+  };
+
+  const rememberProcessed = (messageId: string, ack: ProcessedAck): void => {
+    const cutoff = now() - PROCESSED_TTL_MS;
+    for (const [id, entry] of processed) {
+      if (entry.at <= cutoff) processed.delete(id);
+    }
+    processed.set(messageId, { at: now(), ack });
+  };
+
+  const processedAckOf = (messageId: string): ProcessedAck | null => {
+    const entry = processed.get(messageId);
+    if (!entry) return null;
+    if (now() - entry.at >= PROCESSED_TTL_MS) {
+      processed.delete(messageId);
+      return null;
+    }
+    return entry.ack;
+  };
+
+  const ackFromProcessed = (
+    identity: { messageId: string; workspaceId: string; leaseToken: string },
+    template: ProcessedAck,
+  ): DeliveryAck => {
+    if (template.status === 'delivered') return { ...identity, status: 'delivered' };
+    const ack: DeliveryAck = { ...identity, status: 'failed', retryable: false };
+    if (template.code) ack.code = template.code;
+    if (template.error) ack.error = template.error;
+    return ack;
+  };
 
   const deliver = async (delivery: Delivery): Promise<void> => {
     const identity = {
@@ -87,6 +144,11 @@ export const createDeliveries = (
       workspaceId: delivery.workspaceId,
       leaseToken: delivery.leaseToken,
     };
+    const prior = processedAckOf(delivery.messageId);
+    if (prior) {
+      await effects.ack(ackFromProcessed(identity, prior)).catch(() => {});
+      return;
+    }
     const sessionId = delivery.sessionId;
     const injectText = delivery.injectText;
     if (!sessionId || !injectText) {
@@ -99,14 +161,16 @@ export const createDeliveries = (
     try {
       const result = await effects.prompt(sessionId, injectText);
       if (result.sent === 'sent') {
+        rememberProcessed(delivery.messageId, { status: 'delivered' });
         ack = { ...identity, status: 'delivered' };
       } else {
-        ack = {
-          ...identity,
-          status: 'failed',
-          code: result.code,
-          retryable: !NON_RETRYABLE_CODES.has(result.code),
-        };
+        const retryable = !NON_RETRYABLE_CODES.has(result.code);
+        if (!retryable) {
+          rememberProcessed(delivery.messageId, {
+            status: 'failed', code: result.code, retryable: false,
+          });
+        }
+        ack = { ...identity, status: 'failed', code: result.code, retryable };
       }
     } catch (error) {
       const message = (error instanceof Error ? error.message : String(error)).trim();
@@ -117,25 +181,52 @@ export const createDeliveries = (
     await effects.ack(ack).catch(() => {});
   };
 
-  const runOnce = async (): Promise<void> => {
-    if (running) return;
-    if (now() < cooldownUntil) return;
-    running = true;
-    try {
-      const read = await effects.readDeliveries().catch((): DeliveryRead => ({ kind: 'skip' }));
-      if (read.kind === 'backoff') {
-        consecutiveBackoffs += 1;
-        if (consecutiveBackoffs >= BACKOFF_AFTER) cooldownUntil = now() + BACKOFF_MS;
-        return;
-      }
-      if (read.kind === 'skip') return;
-      consecutiveBackoffs = 0;
-      cooldownUntil = 0;
-      for (const delivery of read.deliveries) await deliver(delivery);
-    } finally {
-      running = false;
+  const drainQueue = async (): Promise<void> => {
+    while (queue.length > 0) {
+      const delivery = queue.shift();
+      if (delivery) await deliver(delivery);
     }
   };
 
-  return { runOnce };
+  type RoundOutcome = 'non-empty' | 'empty' | 'backoff' | 'skip';
+
+  const pollRound = async (): Promise<RoundOutcome> => {
+    const read = await effects.readDeliveries().catch((): DeliveryRead => ({ kind: 'skip' }));
+    if (read.kind === 'backoff') {
+      consecutiveBackoffs += 1;
+      if (consecutiveBackoffs >= BACKOFF_AFTER) cooldownUntil = now() + BACKOFF_MS;
+      return 'backoff';
+    }
+    if (read.kind === 'skip') return 'skip';
+    consecutiveBackoffs = 0;
+    cooldownUntil = 0;
+    enqueue(read.deliveries);
+    return read.deliveries.length > 0 ? 'non-empty' : 'empty';
+  };
+
+  const runOnce = async (): Promise<void> => {
+    if (busy) return;
+    if (now() < cooldownUntil) return;
+    busy = true;
+    try {
+      await pollRound();
+      await drainQueue();
+    } finally {
+      busy = false;
+    }
+  };
+
+  const wake = async (events: Delivery[]): Promise<void> => {
+    if (events.length === 0) return;
+    enqueue(events);
+    if (busy) return;
+    busy = true;
+    try {
+      await drainQueue();
+    } finally {
+      busy = false;
+    }
+  };
+
+  return { runOnce, wake };
 };

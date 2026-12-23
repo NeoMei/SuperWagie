@@ -134,8 +134,8 @@ describe('createDeliveries', () => {
     ]);
   });
 
-  test('NOT_FOUND / NO_MODEL / LOCATION_MISSING：ack failed 非重试并带 code', async () => {
-    for (const code of ['NOT_FOUND', 'NO_MODEL', 'LOCATION_MISSING']) {
+  test('NO_MODEL / LOCATION_MISSING / NOT_OWNED：ack failed 非重试并带 code', async () => {
+    for (const code of ['NO_MODEL', 'LOCATION_MISSING', 'NOT_OWNED']) {
       const run = harness({ prompt: async () => ({ sent: 'failed', code }) });
       await run.auto.runOnce();
       expect(run.acks).toEqual([
@@ -144,11 +144,11 @@ describe('createDeliveries', () => {
     }
   });
 
-  test('NOT_OWNED：ack failed 可重试并带 code NOT_OWNED', async () => {
-    const run = harness({ prompt: async () => ({ sent: 'failed', code: 'NOT_OWNED' }) });
+  test('NOT_FOUND：所有来源统一 ack failed 可重试并带 code NOT_FOUND', async () => {
+    const run = harness({ prompt: async () => ({ sent: 'failed', code: 'NOT_FOUND' }) });
     await run.auto.runOnce();
     expect(run.acks).toEqual([
-      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_1', status: 'failed', code: 'NOT_OWNED', retryable: true },
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_1', status: 'failed', code: 'NOT_FOUND', retryable: true },
     ]);
   });
 
@@ -295,6 +295,292 @@ describe('createDeliveries', () => {
     expect(acks).toEqual(['msg_1', 'msg_2']);
     expect(delivered).toEqual([
       { messageId: 'msg_2', workspaceId: 'ws_1', leaseToken: 'lease_1', status: 'delivered' },
+    ]);
+  });
+});
+
+describe('createDeliveries wake and processed map', () => {
+  test('wake(events) 与 12s poll 同刻到达：单飞只跑一轮，事件 item 进同一队列', async () => {
+    let reads = 0;
+    let release!: (value: DeliveryRead) => void;
+    const gate = new Promise<DeliveryRead>((resolve) => { release = resolve; });
+    const prompts: string[] = [];
+    const acks: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => { reads += 1; return gate; },
+      prompt: async (_sessionId, text) => { prompts.push(text); return { sent: 'sent' }; },
+      ack: async (input) => { acks.push(input); },
+    });
+    const poll = auto.runOnce();
+    const wake = auto.wake([delivery({ messageId: 'msg_event', leaseToken: 'lease_event', injectText: 'event text' })]);
+    expect(reads).toBe(1);
+    release(ok([]));
+    await Promise.all([poll, wake]);
+    expect(reads).toBe(1);
+    expect(prompts).toEqual(['event text']);
+    expect(acks).toEqual([
+      { messageId: 'msg_event', workspaceId: 'ws_1', leaseToken: 'lease_event', status: 'delivered' },
+    ]);
+  });
+
+  test('events 非空直接处理 item：只 prompt+ack，不重复调用 readDeliveries/claim', async () => {
+    let reads = 0;
+    const prompts: { sessionId: string; text: string }[] = [];
+    const acks: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => { reads += 1; throw new Error('must not claim event items'); },
+      prompt: async (sessionId, text) => { prompts.push({ sessionId, text }); return { sent: 'sent' }; },
+      ack: async (input) => { acks.push(input); },
+    });
+    await auto.wake([delivery({ leaseToken: 'lease_event' })]);
+    expect(reads).toBe(0);
+    expect(prompts).toEqual([{ sessionId: 'ses_1', text: '来自项目经理的消息' }]);
+    expect(acks).toEqual([
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_event', status: 'delivered' },
+    ]);
+  });
+
+  test('事件与 12s poll 同刻同一 messageId（不同 leaseToken）：只 prompt+ack 一次', async () => {
+    let release!: (value: DeliveryRead) => void;
+    const gate = new Promise<DeliveryRead>((resolve) => { release = resolve; });
+    const prompts: string[] = [];
+    const acks: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => gate,
+      prompt: async (_sessionId, text) => { prompts.push(text); return { sent: 'sent' }; },
+      ack: async (input) => { acks.push(input); },
+    });
+    const poll = auto.runOnce();
+    const wake = auto.wake([delivery({ messageId: 'msg_1', leaseToken: 'lease_event', injectText: 'event text' })]);
+    release(ok([delivery({ messageId: 'msg_1', leaseToken: 'lease_poll', injectText: 'poll text' })]));
+    await Promise.all([poll, wake]);
+    expect(prompts).toEqual(['event text']);
+    expect(acks).toEqual([
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_event', status: 'delivered' },
+    ]);
+  });
+
+  test('malformed event item 维持 failed retryable:true，不 prompt、不写 processed', async () => {
+    const acks: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => ok([]),
+      prompt: async () => ({ sent: 'sent' }),
+      ack: async (input) => { acks.push(input); },
+    });
+    await auto.wake([delivery({ sessionId: null })]);
+    await auto.wake([delivery({ sessionId: null, leaseToken: 'lease_2' })]);
+    expect(acks).toEqual([
+      {
+        messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_1',
+        status: 'failed', error: 'malformed delivery', retryable: true,
+      },
+      {
+        messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_2',
+        status: 'failed', error: 'malformed delivery', retryable: true,
+      },
+    ]);
+  });
+
+  test('processed TTL 30min：未过期命中只补 ack 不 prompt；到期后可再次 prompt', async () => {
+    let clock = 0;
+    const prompts: string[] = [];
+    const acks: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => ok([]),
+      prompt: async (_sessionId, text) => { prompts.push(text); return { sent: 'sent' }; },
+      ack: async (input) => { acks.push(input); },
+    }, () => clock);
+    await auto.wake([delivery({ leaseToken: 'lease_1' })]);
+    expect(prompts).toHaveLength(1);
+    clock = 29 * 60_000;
+    await auto.wake([delivery({ leaseToken: 'lease_2' })]);
+    expect(prompts).toHaveLength(1);
+    expect(acks).toEqual([
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_1', status: 'delivered' },
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_2', status: 'delivered' },
+    ]);
+    clock = 30 * 60_000;
+    await auto.wake([delivery({ leaseToken: 'lease_3' })]);
+    expect(prompts).toHaveLength(2);
+    expect(acks[2]).toEqual({
+      messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_3', status: 'delivered',
+    });
+  });
+
+  test('prompt 成功但 ack 抛错：已写 processed；同 messageId 新 leaseToken 不 prompt 只补 ack 成功', async () => {
+    let prompts = 0;
+    let acksAttempted = 0;
+    const succeeded: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => ok([]),
+      prompt: async () => { prompts += 1; return { sent: 'sent' }; },
+      ack: async (input) => {
+        acksAttempted += 1;
+        if (acksAttempted === 1) throw new Error('network down');
+        succeeded.push(input);
+      },
+    });
+    await auto.wake([delivery({ leaseToken: 'lease_1' })]);
+    expect(prompts).toBe(1);
+    expect(succeeded).toEqual([]);
+    await auto.wake([delivery({ leaseToken: 'lease_2' })]);
+    expect(prompts).toBe(1);
+    expect(acksAttempted).toBe(2);
+    expect(succeeded).toEqual([
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_2', status: 'delivered' },
+    ]);
+  });
+
+  test('processed 命中补 ack 再失败也不重复 prompt；下一次重投继续补', async () => {
+    let prompts = 0;
+    let attempts = 0;
+    const succeeded: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => ok([]),
+      prompt: async () => { prompts += 1; return { sent: 'sent' }; },
+      ack: async (input) => {
+        attempts += 1;
+        if (attempts <= 2) throw new Error('ack still down');
+        succeeded.push(input);
+      },
+    });
+    await auto.wake([delivery({ leaseToken: 'lease_1' })]);
+    await auto.wake([delivery({ leaseToken: 'lease_2' })]);
+    await auto.wake([delivery({ leaseToken: 'lease_3' })]);
+    expect(prompts).toBe(1);
+    expect(attempts).toBe(3);
+    expect(succeeded).toEqual([
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_3', status: 'delivered' },
+    ]);
+  });
+
+  test('不可重试 failed 写 processed：同 messageId 新 lease 不 prompt 只补 ack，且用当前 delivery 身份', async () => {
+    let prompts = 0;
+    const acks: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => ok([]),
+      prompt: async () => {
+        prompts += 1;
+        return prompts === 1 ? { sent: 'failed', code: 'NOT_OWNED' } : { sent: 'sent' };
+      },
+      ack: async (input) => { acks.push(input); },
+    });
+    await auto.wake([delivery({ leaseToken: 'lease_1' })]);
+    await auto.wake([delivery({ workspaceId: 'ws_2', leaseToken: 'lease_2' })]);
+    expect(prompts).toBe(1);
+    expect(acks).toEqual([
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_1', status: 'failed', code: 'NOT_OWNED', retryable: false },
+      { messageId: 'msg_1', workspaceId: 'ws_2', leaseToken: 'lease_2', status: 'failed', code: 'NOT_OWNED', retryable: false },
+    ]);
+  });
+
+  test('retryable failed（NOT_FOUND）不写 processed：同 messageId 新 lease 再次 prompt 并成功', async () => {
+    const prompts: string[] = [];
+    const acks: DeliveryAck[] = [];
+    let first = true;
+    const auto = createDeliveries({
+      readDeliveries: async () => ok([]),
+      prompt: async (_sessionId, text) => {
+        prompts.push(text);
+        if (first) {
+          first = false;
+          return { sent: 'failed', code: 'NOT_FOUND' };
+        }
+        return { sent: 'sent' };
+      },
+      ack: async (input) => { acks.push(input); },
+    });
+    await auto.wake([delivery({ leaseToken: 'lease_1' })]);
+    await auto.wake([delivery({ leaseToken: 'lease_2' })]);
+    expect(prompts).toHaveLength(2);
+    expect(acks).toEqual([
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_1', status: 'failed', code: 'NOT_FOUND', retryable: true },
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_2', status: 'delivered' },
+    ]);
+  });
+
+  test('NOT_FOUND poll 来源同样 retryable:true、不写 processed；新 lease 重投可成功', async () => {
+    const prompts: string[] = [];
+    const acks: DeliveryAck[] = [];
+    let round = 0;
+    let first = true;
+    const auto = createDeliveries({
+      readDeliveries: async () => {
+        round += 1;
+        return ok([delivery({ messageId: 'msg_1', leaseToken: `lease_${round}` })]);
+      },
+      prompt: async (_sessionId, text) => {
+        prompts.push(text);
+        if (first) {
+          first = false;
+          return { sent: 'failed', code: 'NOT_FOUND' };
+        }
+        return { sent: 'sent' };
+      },
+      ack: async (input) => { acks.push(input); },
+    });
+    await auto.runOnce();
+    await auto.runOnce();
+    expect(prompts).toHaveLength(2);
+    expect(acks).toEqual([
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_1', status: 'failed', code: 'NOT_FOUND', retryable: true },
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_2', status: 'delivered' },
+    ]);
+  });
+
+  test('终态任务投递：delivery 行没有任务状态字段也照常 prompt→ack delivered', async () => {
+    const raw = rawDelivery({ messageId: 'msg_terminal', leaseToken: 'lease_t', injectText: '终态后的消息' });
+    expect(raw.status).toBeUndefined();
+    const parsed = deliveriesFromReply({ ok: true, payload: { deliveries: [raw] } });
+    const prompts: string[] = [];
+    const acks: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => parsed,
+      prompt: async (_sessionId, text) => { prompts.push(text); return { sent: 'sent' }; },
+      ack: async (input) => { acks.push(input); },
+    });
+    await auto.runOnce();
+    expect(prompts).toEqual(['终态后的消息']);
+    expect(acks).toEqual([
+      { messageId: 'msg_terminal', workspaceId: 'ws_1', leaseToken: 'lease_t', status: 'delivered' },
+    ]);
+  });
+});
+
+describe('createDeliveries wake edge cases', () => {
+  test('wake([]) 视为 events 为空：不触发 readDeliveries/claim、不 prompt/ack', async () => {
+    let reads = 0;
+    let prompts = 0;
+    const acks: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => { reads += 1; return ok([delivery()]); },
+      prompt: async () => { prompts += 1; return { sent: 'sent' }; },
+      ack: async (input) => { acks.push(input); },
+    });
+    await auto.wake([]);
+    expect(reads).toBe(0);
+    expect(prompts).toBe(0);
+    expect(acks).toEqual([]);
+  });
+
+  test('同 messageId 重复入队合并：只处理最先入队的一条', async () => {
+    let release!: (value: DeliveryRead) => void;
+    const gate = new Promise<DeliveryRead>((resolve) => { release = resolve; });
+    const prompts: string[] = [];
+    const acks: DeliveryAck[] = [];
+    const auto = createDeliveries({
+      readDeliveries: async () => gate,
+      prompt: async (_sessionId, text) => { prompts.push(text); return { sent: 'sent' }; },
+      ack: async (input) => { acks.push(input); },
+    });
+    const poll = auto.runOnce();
+    const first = auto.wake([delivery({ leaseToken: 'lease_old', injectText: 'old' })]);
+    const second = auto.wake([delivery({ leaseToken: 'lease_new', injectText: 'new' })]);
+    release(ok([]));
+    await Promise.all([poll, first, second]);
+    expect(prompts).toEqual(['old']);
+    expect(acks).toEqual([
+      { messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_old', status: 'delivered' },
     ]);
   });
 });

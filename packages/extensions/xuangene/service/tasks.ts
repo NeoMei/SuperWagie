@@ -233,6 +233,37 @@ export const createTaskReplyCache = (ttlMs: number): TaskReplyCache => {
   };
 };
 
+export type WorkspaceCooldown = {
+  record: (workspaceId: string) => void;
+  isCooling: (workspaceId: string) => boolean;
+};
+
+/** Wrong-instance NOT_FOUND ack backs this workspace off so the next 12s poll does not steal its lease. */
+export const createWorkspaceCooldown = (
+  durationMs = 60_000,
+  now: () => number = Date.now,
+): WorkspaceCooldown => {
+  const until = new Map<string, number>();
+  return {
+    record: (workspaceId) => {
+      if (workspaceId) until.set(workspaceId, now() + durationMs);
+    },
+    isCooling: (workspaceId) => {
+      const deadline = until.get(workspaceId);
+      if (deadline === undefined) return false;
+      if (now() >= deadline) {
+        until.delete(workspaceId);
+        return false;
+      }
+      return true;
+    },
+  };
+};
+
+export const isNotFoundRetryableAck = (request: DeliveryAckRequest | null): boolean => (
+  request !== null && request.status === 'failed' && request.retryable === true && request.code === 'NOT_FOUND'
+);
+
 /**
  * Team-message delivery pull. Workspaces are isolated: one failing or slow CLI
  * only drops that workspace's batch; the others still deliver and ack. A
@@ -241,13 +272,16 @@ export const createTaskReplyCache = (ttlMs: number): TaskReplyCache => {
 export const collectWorkspaceDeliveries = async (
   workspaces: WorkspaceRef[],
   run: (workspaceId: string) => Promise<TaskReply>,
+  isCooling?: (workspaceId: string) => boolean,
 ): Promise<TaskReply> => {
   if (workspaces.length === 0) {
     return { ok: false, code: 'workspace-list-empty', message: 'no workspace to read deliveries from' };
   }
-  const slots = Array.from({ length: workspaces.length }, (): JsonValue[] => []);
+  const active = isCooling ? workspaces.filter((workspace) => !isCooling(workspace.id ?? '')) : workspaces;
+  if (active.length === 0) return { ok: true, payload: { deliveries: [] } };
+  const slots = Array.from({ length: active.length }, (): JsonValue[] => []);
   const failures: TaskFailure[] = [];
-  await runPool(workspaces, async (workspace, index) => {
+  await runPool(active, async (workspace, index) => {
     const reply = await run(workspace.id);
     if (!reply.ok) {
       failures.push(reply);
@@ -257,7 +291,7 @@ export const collectWorkspaceDeliveries = async (
     const list = payload?.deliveries;
     if (Array.isArray(list)) slots[index] = list;
   });
-  if (failures.length === workspaces.length) {
+  if (failures.length === active.length) {
     return failures[0] ?? { ok: false, code: 'deliveries-failed', message: 'no workspace could be read' };
   }
   return { ok: true, payload: { deliveries: slots.flat() } };
