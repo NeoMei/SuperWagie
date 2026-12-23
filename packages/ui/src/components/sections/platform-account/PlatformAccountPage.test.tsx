@@ -692,6 +692,9 @@ describe('PlatformAccountPage', () => {
     passwordLoginFailed = true;
     await fill('unihub-username', 'mistyped-account'); await fill('unihub-password', 'WrongSyntheticPassword9!'); await submit();
     expect(host.querySelector<HTMLInputElement>('#unihub-password')?.value).toBe('');
+    const alertBox = host.querySelector('[role="alert"]');
+    expect(alertBox?.textContent).toContain('Create a new account');
+    expect(alertBox?.textContent).toContain('Forgot password?');
     await act(async () => root.unmount()); host.remove(); await render();
     expect(host.querySelector<HTMLInputElement>('#unihub-username')?.value).toBe('alice');
     expect(host.querySelector<HTMLInputElement>('#unihub-password')?.value).toBe('');

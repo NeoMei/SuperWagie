@@ -473,6 +473,9 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       return await nativeExchange(key, attempt, null, 'native/login', upstreamBody, nativeLoginResult);
     } catch (error) {
       if (attempts.get(key) === attempt) attempts.delete(key);
+      if (error instanceof PlatformAccountError && error.code === 'user_not_found') {
+        throw denied('invalid_credentials', 401);
+      }
       throw error;
     }
   }
@@ -497,6 +500,9 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       return challenge;
     } catch (error) {
       if (attempts.get(key) === attempt) attempts.delete(key);
+      if (body.intent === 'login' && error instanceof PlatformAccountError && error.code === 'user_not_found') {
+        throw denied('invalid_credentials', 401);
+      }
       throw error;
     }
   }
