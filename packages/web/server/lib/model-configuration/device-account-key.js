@@ -499,7 +499,7 @@ export const createDeviceAccountKeyActivation = ({
       ...postNative.models.filter((row) => row.purpose !== 'agent').map((row) => ({ id: row.id, purpose: row.purpose, ...nativeCandidate(row) })),
     ];
     const plan = planAccountKeyTests(record, latestConfig, legacy, nativeRows, catalog);
-    const { previousChatModels: _prev, ...cleanRecord } = record;
+    const { previousChatModels: _prev, pendingSelectionRepair: _pending, ...cleanRecord } = record;
     const initialTests = plan.map((row) => ({
       id: row.id,
       purpose: row.purpose,
@@ -562,10 +562,45 @@ export const createDeviceAccountKeyActivation = ({
     if (!Array.isArray(catalog) || new Set(catalog.map((model) => model.id)).size !== catalog.length) return record;
     const nextChatModels = catalog.filter(isAccountChatModel).map(accountChatModel);
     if (nextChatModels.length === 0) return record;
-    if (isDeepStrictEqual(record.chatModels, nextChatModels)) return record;
-
     const chatIds = new Set(nextChatModels.map((model) => model.id));
     const nextModelId = chatIds.has(record.modelId) ? record.modelId : nextChatModels[0].id;
+    const repairSelections = async (targetRecord) => {
+      if (!provider.readConfiguredModels || !provider.selectConfiguredModel) return true;
+      try {
+        let currentNative = await provider.readConfiguredModels({ assertCurrent: ctx.assertCurrent });
+        for (const purpose of ['agent', 'auxiliary']) {
+          const currentRow = currentNative.models.find((row) => row.purpose === purpose);
+          if (currentRow?.providerId === targetRecord.providerId && currentRow.modelId && !chatIds.has(currentRow.modelId)) {
+            await provider.selectConfiguredModel(
+              providerRequest(ctx, targetRecord, apiKey),
+              {
+                purpose,
+                modelId: nextModelId,
+                expectedSettings: currentNative.settings,
+                expectedNativeSelections: currentNative.nativeSelections,
+              },
+            );
+            currentNative = await provider.readConfiguredModels({ assertCurrent: ctx.assertCurrent });
+          }
+        }
+        return true;
+      } catch (error) {
+        if (['account_key_session_changed', 'platform_session_changed', 'enterprise_mode'].includes(error?.code)) throw error;
+        return false;
+      }
+    };
+
+    if (isDeepStrictEqual(record.chatModels, nextChatModels)) {
+      if (!record.pendingSelectionRepair) return record;
+      const repaired = await repairSelections(record);
+      if (!repaired) return record;
+      const { pendingSelectionRepair: _cleared, ...repairedRecord } = record;
+      const saved = await persist(ctx, repairedRecord);
+      rememberConsumerOwner(ctx, saved);
+      await onConfigured?.().catch(() => {});
+      return saved;
+    }
+
     const catalogById = new Map(catalog.map((model) => [model.id, model]));
     const nextModelsMap = new Map(nextChatModels.map(({ id: modelId, name }) => [modelId, { id: modelId, name }]));
     for (const entry of Array.isArray(record.purposeModels) ? record.purposeModels : []) {
@@ -595,30 +630,11 @@ export const createDeviceAccountKeyActivation = ({
     ctx.assertCurrent();
 
     const removedAny = (record.chatModels ?? []).some((model) => !chatIds.has(model.id));
-    if (removedAny && provider.readConfiguredModels && provider.selectConfiguredModel) {
-      try {
-        let currentNative = await provider.readConfiguredModels({ assertCurrent: ctx.assertCurrent });
-        for (const purpose of ['agent', 'auxiliary']) {
-          const currentRow = currentNative.models.find((row) => row.purpose === purpose);
-          if (currentRow?.providerId === record.providerId && currentRow.modelId && !chatIds.has(currentRow.modelId)) {
-            await provider.selectConfiguredModel(
-              providerRequest(ctx, candidate, apiKey),
-              {
-                purpose,
-                modelId: nextModelId,
-                expectedSettings: currentNative.settings,
-                expectedNativeSelections: currentNative.nativeSelections,
-              },
-            );
-            currentNative = await provider.readConfiguredModels({ assertCurrent: ctx.assertCurrent });
-          }
-        }
-      } catch (error) {
-        if (['account_key_session_changed', 'platform_session_changed', 'enterprise_mode', ...runtimeErrorCodes].includes(error?.code)) throw error;
-      }
-    }
+    const needsRepair = record.pendingSelectionRepair === true || removedAny;
+    const repaired = needsRepair ? await repairSelections(candidate) : true;
 
-    const { previousChatModels: _prev, ...cleanRecord } = candidate;
+    const { previousChatModels: _prev, pendingSelectionRepair: _pending, ...cleanRecord } = candidate;
+    if (!repaired) cleanRecord.pendingSelectionRepair = true;
     const saved = await persist(ctx, cleanRecord);
     rememberConsumerOwner(ctx, saved);
     await onConfigured?.().catch(() => {});

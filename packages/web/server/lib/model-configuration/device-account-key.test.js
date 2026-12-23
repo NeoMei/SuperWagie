@@ -754,4 +754,33 @@ describe('createDeviceAccountKeyActivation', () => {
     expect(f.configuredProviders.get('superwagie')?.models.map((m) => m.id)).toEqual(['deepseek-v4-flash', 'k3.2-flash']);
     expect(f.provider.probe).not.toHaveBeenCalled();
   });
+
+  it('retries removed-model selection repair on the next refresh after a transient OpenCode error', async () => {
+    let clock = 4_000_000;
+    const catalogModels = [
+      { id: 'deepseek-v4-flash', object: 'model', operations: ['chat'] },
+      { id: 'k3.2-flash', object: 'model', operations: ['chat'] },
+    ];
+    const f = await createFixture({ catalogModels, now: () => clock, catalogRefreshTtlMs: 60_000 });
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    await f.activation.ensureConfigured(input, { paidConfirmed: true });
+    expect(f.selectedNative.agent?.modelId).toBe('deepseek-v4-flash');
+
+    // Remove the selected model while OpenCode selection reads transiently fail.
+    catalogModels.splice(0, 1);
+    const originalRead = f.provider.readConfiguredModels.getMockImplementation();
+    f.provider.readConfiguredModels.mockRejectedValueOnce(
+      Object.assign(new Error('model_configuration_account_provider_unavailable'), { code: 'model_configuration_account_provider_unavailable' }),
+    );
+    await f.activation.refreshCatalog(input, { force: true });
+    expect(f.configuredProviders.get('superwagie')?.models.map((m) => m.id)).toEqual(['k3.2-flash']);
+    expect(f.selectedNative.agent?.modelId).toBe('deepseek-v4-flash');
+
+    // Once OpenCode recovers, the next refresh retries selection repair even though chatModels already matches.
+    f.provider.readConfiguredModels.mockImplementation(originalRead);
+    clock += 61_000;
+    await f.activation.refreshCatalog(input);
+    expect(f.selectedNative.agent?.modelId).toBe('k3.2-flash');
+    expect(f.selectedNative.auxiliary?.modelId).toBe('k3.2-flash');
+  });
 });
