@@ -80,12 +80,14 @@ function materializeHistoryAttachment(attachment: InputHistoryAttachment): Attac
 export function mapInputHistoryEntriesToValues(
   entries: readonly InputHistoryEntry[],
 ): Array<MessageHistoryValue<AttachedFile>> {
-  return entries.map((entry) => ({
-    text: entry.text,
-    attachments: entry.restorableAttachments
-      .map(materializeHistoryAttachment)
-      .filter((attachment): attachment is AttachedFile => attachment !== null),
-  }));
+  return entries
+    .map((entry) => ({
+      text: entry.text,
+      attachments: entry.restorableAttachments
+        .map(materializeHistoryAttachment)
+        .filter((attachment): attachment is AttachedFile => attachment !== null),
+    }))
+    .filter((value) => value.attachments.length > 0 || value.text.trim().length > 0);
 }
 
 /**
@@ -103,11 +105,21 @@ export function mergeSessionInputHistory(
     ...transcript
       .filter((prompt) => !persistedTexts.has(prompt.text))
       .map((prompt) => ({ at: prompt.createdAt, value: { text: prompt.text, attachments: [] } })),
-    ...mapInputHistoryEntriesToValues(entries)
-      // submittedAt is milliseconds × 1000 plus a sequence number.
-      .map((value, index) => ({ at: Math.floor(entries[index]!.submittedAt / 1000), value })),
+    ...entries
+      .map((entry) => ({
+        at: Math.floor(entry.submittedAt / 1000),
+        value: {
+          text: entry.text,
+          attachments: entry.restorableAttachments
+            .map(materializeHistoryAttachment)
+            .filter((attachment): attachment is AttachedFile => attachment !== null),
+        },
+      })),
   ];
-  return timed.sort((left, right) => left.at - right.at).map((item) => item.value);
+  return timed
+    .sort((left, right) => left.at - right.at)
+    .map((item) => item.value)
+    .filter((value) => value.attachments.length > 0 || value.text.trim().length > 0);
 }
 
 export function buildInputHistoryNavigatorIdentity(

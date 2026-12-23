@@ -31,6 +31,7 @@ import { useDeviceInfo } from '@/lib/device';
 import { usePwaDetection } from '@/hooks/usePwaDetection';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { CODE_FONT_OPTIONS, CUSTOM_FONT_ID, DEFAULT_MONO_FONT, DEFAULT_UI_FONT, UI_FONT_OPTIONS, type MonoFontOption, type UiFontOption } from '@/lib/fontOptions';
+import { DEFAULT_CHAT_LINE_HEIGHT, MAX_CHAT_LINE_HEIGHT, MIN_CHAT_LINE_HEIGHT } from '@/lib/typography';
 import { useI18n } from '@/lib/i18n';
 import { useI18nStore } from '@/lib/i18n/store';
 import { beginGuidanceAction, reportGuidanceAction } from '@/lib/product-help/guidance-store';
@@ -203,6 +204,8 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     const webFontsBlocked = useEnterpriseMode();
     const padding = useUIStore(state => state.padding);
     const setPadding = useUIStore(state => state.setPadding);
+    const chatLineHeight = useUIStore(state => state.chatLineHeight);
+    const setChatLineHeight = useUIStore(state => state.setChatLineHeight);
     const inputBarOffset = useUIStore(state => state.inputBarOffset);
     const setInputBarOffset = useUIStore(state => state.setInputBarOffset);
     const mobileKeyboardMode = useUIStore(state => state.mobileKeyboardMode);
@@ -1003,6 +1006,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                         {shouldShow('spacing') || (shouldShow('inputBarOffset') && isMobile) ? (
                             <SettingsTwoColumn>
                                 {shouldShow('spacing') && (
+                                    <>
                                     <SettingsStackedField
                                         label={t('settings.openchamber.visual.field.spacingDensity')}
                                         settingsItem="appearance.spacing-density"
@@ -1031,6 +1035,37 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                             </Button>
                                         </div>
                                     </SettingsStackedField>
+                                    <SettingsStackedField
+                                        label={t('settings.openchamber.visual.field.chatLineHeight')}
+                                        settingsItem="appearance.chat-line-height"
+                                        controlClassName="w-full"
+                                    >
+                                        <div className={SETTINGS_NUMBER_STEPPER_ROW_CLASS}>
+                                            <NumberInput
+                                                value={chatLineHeight}
+                                                onValueChange={setChatLineHeight}
+                                                deferExternalValueWhileFocused
+                                                min={MIN_CHAT_LINE_HEIGHT}
+                                                max={MAX_CHAT_LINE_HEIGHT}
+                                                step={5}
+                                                className={SETTINGS_NUMBER_INPUT_CLASS}
+                                                aria-label={t('settings.openchamber.visual.field.chatLineHeightPercentageAria')}
+                                            />
+                                            <span className={SETTINGS_NUMBER_UNIT_CLASS}>%</span>
+                                            <Button size="sm"
+                                                type="button"
+                                                variant="ghost"
+                                                onClick={() => setChatLineHeight(DEFAULT_CHAT_LINE_HEIGHT)}
+                                                disabled={chatLineHeight === DEFAULT_CHAT_LINE_HEIGHT}
+                                                className={SETTINGS_ICON_BUTTON_CLASS}
+                                                aria-label={t('settings.openchamber.visual.actions.resetChatLineHeightAria')}
+                                                title={t('settings.common.actions.reset')}
+                                            >
+                                                <Icon name="restart" className="h-3.5 w-3.5" />
+                                            </Button>
+                                        </div>
+                                    </SettingsStackedField>
+                                    </>
                                 )}
                                 {shouldShow('inputBarOffset') && isMobile && (
                                     <SettingsStackedField

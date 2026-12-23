@@ -26,6 +26,7 @@ import { useDraftHeading } from './useDraftHeading';
 import { useInputStore } from '@/sync/input-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { getChatLineHeightStyle } from '@/lib/typography';
 import { Skeleton } from '@/components/ui/skeleton';
 import { KeepAlive } from '@/components/ui/KeepAlive';
 import ChatEmptyState from './ChatEmptyState';
@@ -1392,6 +1393,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     const [chatSearch, setChatSearch] = React.useState({ open: false, focusRequest: 0 });
     const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
     const messageSearchEnabled = useUIStore((state) => state.messageSearchEnabled);
+    const chatLineHeightStyle = useUIStore((state) => getChatLineHeightStyle(state.chatLineHeight));
     React.useEffect(() => {
         if (!active || !currentSessionId || !messageSearchEnabled || isVSCodeRuntime()) return;
         const combo = getEffectiveShortcutCombo('find_in_file', shortcutOverrides);
@@ -1894,6 +1896,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
 			data-chat-column={pinned ? 'pinned' : 'main'}
 			data-chat-session-id={pinned ? currentSessionId ?? undefined : undefined}
 			data-chat-working={pinned && sessionIsWorking ? 'true' : undefined}
+			data-chat-line-height={chatLineHeightStyle ? '' : undefined}
+			style={chatLineHeightStyle}
 			className="flex h-full min-h-0 bg-background"
 		>
         <FormDockModeContext.Provider value={resolveFormDockMode(formsInChat, showScrollButton)}>
