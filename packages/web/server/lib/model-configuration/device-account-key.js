@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 
 import { isEnterpriseMode } from '../enterprise-mode.js';
@@ -6,6 +7,7 @@ import { ModelConfigurationError } from './runtime.js';
 import { llmRouterInferenceApiUrl } from './bootstrap-endpoints.js';
 import { createAccountKeyStore } from './account-key-store.js';
 import { readAccountKeyCatalog } from './account-key-catalog.js';
+import { accountChatModel, isAccountChatModel } from './account-key-models.js';
 import { selectAccountKeyModels, planAccountKeyTests } from './account-key-test-plan.js';
 import { fundingModeSchema } from './native-credit-contract.js';
 
@@ -38,6 +40,7 @@ const stopErrorCodes = new Set([
 ]);
 const PRODUCT_PROVIDER_ID = 'superwagie';
 const PRODUCT_PROVIDER_NAME = 'SuperWagie';
+const DEFAULT_CATALOG_REFRESH_TTL_MS = 5 * 60_000;
 const isFreeOrManagedProvider = (providerId) => !providerId
   || providerId === PRODUCT_PROVIDER_ID
   || providerId === 'opencode'
@@ -99,15 +102,23 @@ export const createDeviceAccountKeyActivation = ({
   env = process.env,
   enterpriseOptions,
   now = Date.now,
+  catalogRefreshTtlMs = DEFAULT_CATALOG_REFRESH_TTL_MS,
   onConfigured,
 }) => {
   const journal = receiptStore ?? createAccountKeyStore({ dataDir });
   const consumerOwners = new Map();
   const credentialOwners = new Map();
   const inFlightEnsure = new Map();
+  const inFlightCatalogRefresh = new Map();
+  const catalogCheckedAt = new Map();
   const timestamp = () => new Date(now()).toISOString();
   const enterprise = () => isEnterpriseMode(enterpriseOptions);
   const requireEntry = () => { if (enterprise()) fail('enterprise_mode', 403); };
+  const isCatalogFresh = (ctx, force = false) => {
+    if (force) return false;
+    const lastChecked = catalogCheckedAt.get(ctx.receiptId);
+    return lastChecked !== undefined && (now() - lastChecked) < catalogRefreshTtlMs;
+  };
 
   const rememberConsumerOwner = (ctx, record) => {
     if (!record?.key || !record.keyFingerprint) return;
@@ -509,8 +520,109 @@ export const createDeviceAccountKeyActivation = ({
       tests: preserveTests && record.testRunId && record.tests.length ? record.tests : initialTests,
     });
     rememberConsumerOwner(ctx, record);
+    catalogCheckedAt.set(ctx.receiptId, now());
     await onConfigured?.().catch(() => {});
     return { record, apiKey, plan, configuration: latestConfig, nativeState: postNative };
+  };
+
+  /**
+   * Zero-credit, throttled model-catalog refresh for an already active account
+   * key. Updates OpenCode's `superwagie` model list when the gateway adds,
+   * renames, or removes chat models without re-running paid probes or
+   * overwriting valid user selections.
+   */
+  const syncCatalogLocked = async (ctx, record, { force = false } = {}) => {
+    if (!provider || enterprise() || !record?.key || record.stage !== 'test' || !record.modelId) return record;
+    if (record.providerId !== PRODUCT_PROVIDER_ID || record.connectionId !== PRODUCT_PROVIDER_ID) return record;
+    if (record.baseUrl !== llmRouterInferenceApiUrl(env)) return record;
+    if (isCatalogFresh(ctx, force)) return record;
+
+    const apiKey = await store.getSecret(record.secretRef);
+    if (!apiKey || store.fingerprint(apiKey) !== record.keyFingerprint) return record;
+
+    let catalog;
+    try {
+      catalog = await readKeyCatalog({
+        apiKey,
+        baseUrl: record.baseUrl,
+        instanceId: record.instanceId,
+        assertCurrent: ctx.assertCurrent,
+        fetchImpl,
+        env,
+        enterpriseOptions,
+      });
+    } catch (error) {
+      if (['account_key_session_changed', 'platform_session_changed', 'enterprise_mode'].includes(error?.code)) throw error;
+      catalogCheckedAt.set(ctx.receiptId, now());
+      return record;
+    }
+    ctx.assertCurrent();
+    catalogCheckedAt.set(ctx.receiptId, now());
+
+    if (!Array.isArray(catalog) || new Set(catalog.map((model) => model.id)).size !== catalog.length) return record;
+    const nextChatModels = catalog.filter(isAccountChatModel).map(accountChatModel);
+    if (nextChatModels.length === 0) return record;
+    if (isDeepStrictEqual(record.chatModels, nextChatModels)) return record;
+
+    const chatIds = new Set(nextChatModels.map((model) => model.id));
+    const nextModelId = chatIds.has(record.modelId) ? record.modelId : nextChatModels[0].id;
+    const catalogById = new Map(catalog.map((model) => [model.id, model]));
+    const nextModelsMap = new Map(nextChatModels.map(({ id: modelId, name }) => [modelId, { id: modelId, name }]));
+    for (const entry of Array.isArray(record.purposeModels) ? record.purposeModels : []) {
+      if (entry?.modelId && !entry.errorCode && catalogById.has(entry.modelId) && !nextModelsMap.has(entry.modelId)) {
+        const meta = catalogById.get(entry.modelId);
+        nextModelsMap.set(entry.modelId, { id: meta.id, name: meta.name });
+      }
+    }
+
+    const previousChatModels = Array.isArray(record.chatModels) && record.chatModels.length > 0
+      ? record.chatModels
+      : undefined;
+    const candidate = {
+      ...record,
+      modelId: nextModelId,
+      chatModels: nextChatModels,
+      models: [...nextModelsMap.values()],
+    };
+    if (previousChatModels) candidate.previousChatModels = previousChatModels;
+
+    try {
+      await provider.configure({ ...providerRequest(ctx, candidate, apiKey), name: PRODUCT_PROVIDER_NAME });
+    } catch (error) {
+      if (['account_key_session_changed', 'platform_session_changed', 'enterprise_mode'].includes(error?.code)) throw error;
+      return record;
+    }
+    ctx.assertCurrent();
+
+    const removedAny = (record.chatModels ?? []).some((model) => !chatIds.has(model.id));
+    if (removedAny && provider.readConfiguredModels && provider.selectConfiguredModel) {
+      try {
+        let currentNative = await provider.readConfiguredModels({ assertCurrent: ctx.assertCurrent });
+        for (const purpose of ['agent', 'auxiliary']) {
+          const currentRow = currentNative.models.find((row) => row.purpose === purpose);
+          if (currentRow?.providerId === record.providerId && currentRow.modelId && !chatIds.has(currentRow.modelId)) {
+            await provider.selectConfiguredModel(
+              providerRequest(ctx, candidate, apiKey),
+              {
+                purpose,
+                modelId: nextModelId,
+                expectedSettings: currentNative.settings,
+                expectedNativeSelections: currentNative.nativeSelections,
+              },
+            );
+            currentNative = await provider.readConfiguredModels({ assertCurrent: ctx.assertCurrent });
+          }
+        }
+      } catch (error) {
+        if (['account_key_session_changed', 'platform_session_changed', 'enterprise_mode', ...runtimeErrorCodes].includes(error?.code)) throw error;
+      }
+    }
+
+    const { previousChatModels: _prev, ...cleanRecord } = candidate;
+    const saved = await persist(ctx, cleanRecord);
+    rememberConsumerOwner(ctx, saved);
+    await onConfigured?.().catch(() => {});
+    return saved;
   };
 
   const runProbes = async (ctx, record, apiKey, plan, configuration, nativeState) => {
@@ -783,7 +895,7 @@ export const createDeviceAccountKeyActivation = ({
             const observed = await observe(ctx, record);
             const needsConvergence = await needsBindingConvergence(observed);
             if (!forceReconfigure && !needsConvergence && observed?.stage === 'test' && observed.modelId) {
-              return observed;
+              return syncCatalogLocked(ctx, observed);
             }
             record = observed ?? record;
           } else {
@@ -986,5 +1098,38 @@ export const createDeviceAccountKeyActivation = ({
     return { id: ctx.consumerId, assertCurrent };
   };
 
-  return { read, activate, ensureConfigured, restoreExisting, captureConsumerOwner };
+  const refreshCatalog = async (input, { force = false } = {}) => {
+    const ctx = context(input);
+    if (enterprise() || !provider) return null;
+    if (ctx.actor.accessTier === 'free' || ctx.actor.usageMode === 'included') return null;
+    if (isCatalogFresh(ctx, force)) {
+      return unsavedTests.get(ctx.receiptId) ?? await journal.read(ctx.storageId);
+    }
+    if (inFlightCatalogRefresh.has(ctx.activeId)) return inFlightCatalogRefresh.get(ctx.activeId);
+    if (active.has(ctx.activeId)) return null;
+
+    const task = (async () => {
+      if (active.has(ctx.activeId)) return null;
+      active.add(ctx.activeId);
+      try {
+        return await journal.withLock(ctx.lockId, async () => {
+          const record = unsavedTests.get(ctx.receiptId) ?? await journal.read(ctx.storageId);
+          assertOwner(ctx, record);
+          ctx.assertCurrent();
+          if (!record?.key || record.stage !== 'test' || !record.modelId) return record ?? null;
+          rememberConsumerOwner(ctx, record);
+          return syncCatalogLocked(ctx, record, { force });
+        });
+      } finally {
+        active.delete(ctx.activeId);
+      }
+    })().finally(() => {
+      inFlightCatalogRefresh.delete(ctx.activeId);
+    });
+
+    inFlightCatalogRefresh.set(ctx.activeId, task);
+    return task;
+  };
+
+  return { read, activate, ensureConfigured, restoreExisting, refreshCatalog, captureConsumerOwner };
 };

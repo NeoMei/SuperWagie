@@ -3236,6 +3236,13 @@ async function main(options = {}) {
         );
         if (needsReconfigure) {
           void ensureDeviceAutoKey(identity).catch(() => {});
+        } else if (restored?.key && restored.stage === 'test' && restored.modelId) {
+          void deviceAccountKeyActivation.refreshCatalog?.({
+            identity,
+            owner: identity,
+            accountId: actor.billingAccountId,
+            fundingMode: 'credits',
+          }).catch(() => {});
         }
       };
       const ensureDeviceAutoKey = async (identity, options = {}) => {
