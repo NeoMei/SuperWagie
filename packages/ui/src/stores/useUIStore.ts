@@ -12,6 +12,7 @@ import type { SidebarSection } from '@/constants/sidebar';
 import { createDeferredSafeJSONStorage } from './utils/safeStorage';
 import { SEMANTIC_TYPOGRAPHY, getTypographyVariable, type SemanticTypographyKey } from '@/lib/typography';
 import type { ShortcutCombo } from '@/lib/shortcuts';
+import { clampChatLineHeight, DEFAULT_CHAT_LINE_HEIGHT } from '@/lib/typography';
 import type { DraftStarterRef } from '@/lib/draftStarters';
 import type { CustomProviderIcon } from '@/lib/customProviderIcons';
 import { DEFAULT_MONO_FONT, DEFAULT_UI_FONT, type MonoFontOption, type UiFontOption } from '@/lib/fontOptions';
@@ -1132,6 +1133,7 @@ interface UIStore {
   customUiFont: string;
   customMonoFont: string;
   padding: number;
+  chatLineHeight: number;
   cornerRadius: number;
   inputBarOffset: number;
   mobileKeyboardMode: MobileKeyboardMode;
@@ -1453,6 +1455,7 @@ interface UIStore {
   setCustomUiFont: (family: string) => void;
   setCustomMonoFont: (family: string) => void;
   setPadding: (size: number) => void;
+  setChatLineHeight: (percent: number) => void;
   setCornerRadius: (radius: number) => void;
   setInputBarOffset: (offset: number) => void;
   setMobileKeyboardMode: (mode: MobileKeyboardMode) => void;
@@ -1725,6 +1728,7 @@ export const useUIStore = create<UIStore>()(
         customUiFont: '',
         customMonoFont: '',
         padding: 100,
+        chatLineHeight: DEFAULT_CHAT_LINE_HEIGHT,
         cornerRadius: 18,
         inputBarOffset: 0,
         mobileKeyboardMode: getStoredMobileKeyboardMode(),
@@ -3091,6 +3095,11 @@ export const useUIStore = create<UIStore>()(
           get().applyPadding();
         },
 
+        setChatLineHeight: (percent) => {
+          if (!Number.isFinite(percent)) return;
+          set({ chatLineHeight: clampChatLineHeight(percent) });
+        },
+
         setCornerRadius: (radius) => {
           set({ cornerRadius: radius });
         },
@@ -4150,6 +4159,7 @@ export const useUIStore = create<UIStore>()(
           customUiFont: state.customUiFont,
           customMonoFont: state.customMonoFont,
           padding: state.padding,
+          chatLineHeight: state.chatLineHeight,
           cornerRadius: state.cornerRadius,
           favoriteModels: state.favoriteModels,
           hiddenModels: state.hiddenModels,
