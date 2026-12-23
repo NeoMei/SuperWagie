@@ -2,7 +2,8 @@ import React from 'react';
 import type { ExtraProps } from 'streamdown';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { getExternalFaviconUrl, isAppLinkUrl, isExternalHttpUrl, isLoopbackHttpUrl } from '@/lib/url';
+import { isAppLinkUrl, isExternalHttpUrl, isLoopbackHttpUrl } from '@/lib/url';
+import { LinkFavicon } from './LinkFavicon';
 import { parseSessionLink } from '@/lib/sessionLinks';
 import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
@@ -76,21 +77,6 @@ export function MarkdownLink(props: React.ComponentProps<'a'> & ExtraProps) {
   return <ScreenMarkdownLink {...props} />;
 }
 
-// The favicon sits before its link, framed, loads lazily, and goes away when
-// the site has none; a broken-image icon would read as a broken link.
-function LinkFavicon({ src }: { src: string }) {
-  const [failed, setFailed] = React.useState(false);
-  if (failed) return null;
-  return (
-    <span
-      data-message-image-export-exclude="true"
-      className="me-1 inline-flex size-[18px] items-center justify-center rounded border border-[var(--border)] bg-[var(--interactive-hover)] align-middle"
-    >
-      <img src={src} alt="" aria-hidden="true" loading="lazy" decoding="async" className="size-3.5 rounded-sm" onError={() => setFailed(true)} />
-    </span>
-  );
-}
-
 const textOf = (node: ExtraProps['node']): string => {
   if (!node) return '';
   let text = '';
@@ -143,7 +129,6 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const external = isExternalHttpUrl(href);
   // A host's own reference (`#12`, a commit) reads as part of the text, without the site's mark.
   const reference = node?.properties.dataOcReference !== undefined;
-  const favicon = external && !path && !reference ? getExternalFaviconUrl(href) : null;
   const showPreview = presentation.loopbackPreview && isLoopbackHttpUrl(href) && directory
     && !(isDesktopShell() && openLinksInBrowserPanel);
   const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -215,7 +200,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   }
   return (
     <>
-      {favicon && <LinkFavicon src={favicon} />}
+      {external && !path && !reference && <LinkFavicon href={href} />}
       <a
         {...props}
         href={href}

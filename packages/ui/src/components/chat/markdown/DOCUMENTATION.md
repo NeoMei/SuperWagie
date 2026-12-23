@@ -22,6 +22,16 @@ access and authorization.
 
 ## Decisions
 
+### Why link icons wait for a policy check
+
+Markdown and web fetch rows share local GitHub, GitLab and globe symbols. Only
+visible public HTTP(S) hostnames may replace the globe with a Google favicon.
+Each visibility batch checks the current runtime policy before assigning any
+image URL so a startup snapshot cannot outlive a policy change. Enterprise mode,
+an unavailable policy, an IP address, credentials or a private name keep the
+local symbol. Name checks cannot identify every private service hosted under a
+public domain.
+
 ### Why the resolver takes an input kind
 
 The href `50%25off.md` identifies `50%off.md`; native path text may identify a
