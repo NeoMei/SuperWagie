@@ -232,7 +232,13 @@ const buildInPageAuthCheckScript = (): string => `
   try {
     const path = String(window.location.pathname || '');
     const hash = String(window.location.hash || '').toLowerCase();
-    if (path.startsWith('/unihub') || path.startsWith('/login') || hash.includes('login')) {
+    if (
+      path.startsWith('/unihub')
+      || path.startsWith('/login')
+      || path.startsWith('/register')
+      || hash.includes('login')
+      || hash.includes('register')
+    ) {
       return false;
     }
     let token = '';
@@ -308,13 +314,28 @@ const MAX_CONSECUTIVE_AUTO_HANDOFFS = 2;
 const LOGIN_RETRY_GRACE_MS = 8_000;
 const AUTH_CONFIRM_SETTLE_MS = 120;
 
+function isAgentWikiRegisterUrl(rawUrl: string, webOrigin: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.origin !== webOrigin) return false;
+    if (parsed.pathname === '/register') return true;
+    return parsed.hash.toLowerCase().includes('register')
+      || parsed.searchParams.get('mode') === 'register';
+  } catch {
+    return false;
+  }
+}
+
 function isAgentWikiUnauthenticatedUrl(rawUrl: string, webOrigin: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.origin !== webOrigin) return false;
-    if (parsed.pathname === '/login') return true;
+    if (parsed.pathname === '/login' || parsed.pathname === '/register') return true;
     if (parsed.pathname === '/' || parsed.pathname === '') {
-      return parsed.hash.toLowerCase().includes('login')
+      const lowerHash = parsed.hash.toLowerCase();
+      return lowerHash.includes('login')
+        || lowerHash.includes('register')
+        || parsed.searchParams.get('mode') === 'register'
         || parsed.searchParams.get('intent') === 'workspace'
         || parsed.searchParams.has('returnTo')
         || parsed.search === '';
@@ -512,6 +533,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
       if (!mountedRef.current || !initialHandoffResolvedRef.current || signedOutRef.current) return;
       if (webOriginRef.current !== origin) return;
       if (!isAgentWikiUnauthenticatedUrl(activeUrlRef.current, origin)) return;
+      if (isAgentWikiRegisterUrl(activeUrlRef.current, origin)) return;
       void attemptHandoffRecovery('auto');
     }, LOGIN_RETRY_GRACE_MS);
   }, [attemptHandoffRecovery]);
@@ -520,6 +542,11 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     if (!nextUrl) return;
     activeUrlRef.current = nextUrl;
     if (!initialHandoffResolvedRef.current) return;
+    if (isAgentWikiRegisterUrl(nextUrl, webOrigin)) {
+      clearAuthConfirmTimer();
+      clearLoginRetryTimer();
+      return;
+    }
     if (isAgentWikiUnauthenticatedUrl(nextUrl, webOrigin)) {
       clearAuthConfirmTimer();
       // Wait for redirects or in-flight handoffs to settle before minting a
@@ -624,6 +651,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     const becameVisible = visible && !wasVisibleRef.current;
     wasVisibleRef.current = visible;
     if (!becameVisible || !initialHandoffResolvedRef.current || signedOutRef.current) return;
+    if (isAgentWikiRegisterUrl(activeUrlRef.current, webOrigin)) return;
     if (isAgentWikiUnauthenticatedUrl(activeUrlRef.current, webOrigin) || syncedCentralUserRef.current === null) {
       consecutiveAutoHandoffsRef.current = 0;
       lastAutoHandoffAtRef.current = 0;
