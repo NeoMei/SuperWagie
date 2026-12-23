@@ -123,12 +123,14 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
   const unsubscribe = subscribeRuntimeEndpointWillChange(() => { runtimeChanged = true; });
   const isCurrentRuntime = () => !runtimeChanged && getRuntimeKey() === runtimeKey;
   useSessionRetentionRunStore.setState({ isRunning: true });
+  let reachedCandidates = false;
   try {
     await useGlobalSessionsStore.getState().loadSessions();
     if (!isCurrentRuntime()) return { ...result, skippedReason: 'runtime-changed' };
     if (useGlobalSessionsStore.getState().status !== 'ready') {
       throw new Error('Session retention requires a complete session list');
     }
+    reachedCandidates = true;
     const candidateIds = buildSessionRetentionCandidates({
       sessions: [...useGlobalSessionsStore.getState().entityById.values()],
       currentSessionId: useSessionUIStore.getState().currentSessionId,
@@ -196,7 +198,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
     }
     return result;
   } finally {
-    if (isCurrentRuntime()) settings.setAutoDeleteLastRunAt(Date.now());
+    if (reachedCandidates && isCurrentRuntime()) settings.setAutoDeleteLastRunAt(Date.now());
     unsubscribe();
     useSessionRetentionRunStore.setState({ isRunning: false });
   }
