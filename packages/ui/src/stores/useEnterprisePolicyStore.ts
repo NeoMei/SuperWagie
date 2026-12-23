@@ -45,6 +45,20 @@ const fetchEnterprisePolicy = async (): Promise<EnterprisePolicy | null> => {
   return enterprisePolicySchema.parse(await response.json());
 };
 
+/**
+ * Fresh check against the connected runtime's enterprise policy.
+ * Returns null when unavailable (404, transport error, or invalid payload)
+ * so privacy-sensitive callers fail closed.
+ */
+export const readConfirmedEnterpriseMode = async (): Promise<boolean | null> => {
+  try {
+    const policy = await fetchEnterprisePolicy();
+    return policy ? policy.enterpriseMode : null;
+  } catch {
+    return null;
+  }
+};
+
 interface EnterprisePolicyStoreState extends EnterprisePolicy {
   load: () => Promise<void>;
   resetForRuntime: () => void;

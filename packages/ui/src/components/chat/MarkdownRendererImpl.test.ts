@@ -285,13 +285,12 @@ test('links keep the old renderer behaviour: inert when unsafe, bare URLs LTR, f
   const bare = anchors.find((anchor) => anchor.textContent === 'https://example.com/docs');
   expect(bare?.getAttribute('dir')).toBe('ltr');
   expect(anchors.find((anchor) => anchor.textContent === 'named')?.hasAttribute('dir')).toBe(false);
-  // The favicon sits before its link in a frame, loads lazily and is not part of the link.
+  // The icon sits before its link as a local globe. No image request runs before visibility and policy checks.
   const favicon = bare?.previousElementSibling;
   expect(favicon?.getAttribute('data-message-image-export-exclude')).toBe('true');
-  expect(favicon?.querySelector('img')?.getAttribute('loading')).toBe('lazy');
+  expect(favicon?.querySelector('use')?.getAttribute('href')).toBe('#oc-global');
+  expect(favicon?.querySelector('img')).toBeNull();
   expect(bare?.querySelector('img')).toBeNull();
-  await act(async () => { favicon?.querySelector('img')?.dispatchEvent(new window.Event('error')); });
-  expect(bare?.previousElementSibling?.querySelector('img')).toBeFalsy();
   const footnote = anchors.find((anchor) => anchor.getAttribute('href')?.startsWith('#'));
   const click = new window.MouseEvent('click', { bubbles: true, cancelable: true });
   footnote?.dispatchEvent(click);
