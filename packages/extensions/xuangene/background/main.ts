@@ -13,6 +13,10 @@ import {
 import {
   createDeliveries, deliveriesFromReply, type DeliveryAck, type DeliveryEffects,
 } from './deliveries.ts';
+import {
+  createTeamEventsLoop, teamEventsFromReply, TEAM_EVENTS_WAIT_MS, UNAVAILABLE_BACKOFF_MS,
+  type TeamEventsEffects,
+} from './teamEvents.ts';
 import { createAutoUpdate, type AutoUpdateEffects } from './update.ts';
 
 const host = connectHost();
@@ -144,6 +148,23 @@ const autoDeliveries = createDeliveries({
   ack: ackDelivery,
 });
 
+const readTeamEvents: TeamEventsEffects['read'] = async (cursor) => {
+  const query = new URLSearchParams({ wait: String(TEAM_EVENTS_WAIT_MS) });
+  if (cursor) query.set('after', cursor);
+  try {
+    const result = await host.serviceRequest({ method: 'GET', path: `/team/events?${query.toString()}` });
+    const parsed = result.body ? parseJson(result.body) : null;
+    return teamEventsFromReply(jsonRow(parsed), result.status);
+  } catch {
+    return { kind: 'unavailable' };
+  }
+};
+
+const teamEvents = createTeamEventsLoop({
+  read: readTeamEvents,
+  wake: (events) => { void autoDeliveries.wake(events).catch(() => {}); },
+});
+
 const UPDATE_FIRST_MS = 60_000;
 const UPDATE_EVERY_MS = 30 * 60_000;
 const UPDATE_JOB_POLL_MS = 5_000;
@@ -201,6 +222,55 @@ let deliveryTimer: ReturnType<typeof setTimeout> | null = null;
 let deliveryLoop: ReturnType<typeof setInterval> | null = null;
 let updateTimer: ReturnType<typeof setTimeout> | null = null;
 let updateLoop: ReturnType<typeof setInterval> | null = null;
+let teamEventsStarted = false;
+let teamEventsStopped = false;
+let teamEventsTimer: ReturnType<typeof setTimeout> | null = null;
+let teamEventsSleepResolve: (() => void) | null = null;
+
+const sleepTeamEvents = (ms: number): Promise<void> => new Promise((resolve) => {
+  if (teamEventsStopped) {
+    resolve();
+    return;
+  }
+  teamEventsSleepResolve = resolve;
+  teamEventsTimer = setTimeout(() => {
+    teamEventsTimer = null;
+    teamEventsSleepResolve = null;
+    resolve();
+  }, ms);
+});
+
+const stopTeamEvents = (): void => {
+  teamEventsStopped = true;
+  if (teamEventsTimer !== null) clearTimeout(teamEventsTimer);
+  teamEventsTimer = null;
+  const resolveSleep = teamEventsSleepResolve;
+  teamEventsSleepResolve = null;
+  resolveSleep?.();
+};
+
+const runTeamEvents = async (): Promise<void> => {
+  let errorBackoff = 0;
+  while (!teamEventsStopped) {
+    let delay = 0;
+    try {
+      delay = await teamEvents.step();
+      errorBackoff = 0;
+    } catch {
+      const index = Math.min(errorBackoff, UNAVAILABLE_BACKOFF_MS.length - 1);
+      delay = UNAVAILABLE_BACKOFF_MS[index] ?? 30_000;
+      errorBackoff += 1;
+    }
+    if (teamEventsStopped) return;
+    if (delay > 0) await sleepTeamEvents(delay);
+  }
+};
+
+const startTeamEvents = (): void => {
+  if (teamEventsStarted) return;
+  teamEventsStarted = true;
+  void runTeamEvents();
+};
 
 host.onReady(() => {
   if (timer !== null) return;
@@ -215,6 +285,7 @@ host.onReady(() => {
   deliveryTimer = setTimeout(() => {
     deliveryTimer = null;
     void autoDeliveries.runOnce();
+    startTeamEvents();
     deliveryLoop = setInterval(() => { void autoDeliveries.runOnce(); }, DELIVERY_EVERY_MS);
   }, DELIVERY_FIRST_MS);
 });
@@ -232,6 +303,7 @@ host.onReady(() => {
 });
 
 window.addEventListener('pagehide', () => {
+  stopTeamEvents();
   if (timer !== null) clearInterval(timer);
   timer = null;
   if (deliveryTimer !== null) clearTimeout(deliveryTimer);

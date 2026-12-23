@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 
 import type { RunResult } from './cli.ts';
 import {
-  collectWorkspaceDeliveries, collectWorkspaceTasks, createTaskReplyCache, interpretRun, interpretWorkspaceList,
-  maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs, taskDeliveriesArgs, taskDeliveryAckArgs, taskListArgs,
-  taskShowArgs, workspaceListArgs, type TaskReply,
+  collectWorkspaceDeliveries, collectWorkspaceTasks, createTaskReplyCache, createWorkspaceCooldown, interpretRun,
+  interpretWorkspaceList, isNotFoundRetryableAck, maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs,
+  taskDeliveriesArgs, taskDeliveryAckArgs, taskListArgs, taskShowArgs, workspaceListArgs, type TaskReply,
 } from './tasks.ts';
 import { jsonRow, type JsonRow } from '../shared/json.ts';
 
@@ -516,5 +516,66 @@ describe('createTaskReplyCache', () => {
     expect(await cache.get('fp', async () => { runs += 1; return reply('after-claim'); }))
       .toEqual(reply('after-claim'));
     expect(runs).toBe(2);
+  });
+});
+
+describe('workspace delivery cooldown', () => {
+  test('只有 failed + NOT_FOUND + retryable:true 触发冷却', () => {
+    const base = {
+      messageId: 'msg_1', workspaceId: 'ws_1', leaseToken: 'lease_1', status: 'failed' as const,
+      code: 'NOT_FOUND', retryable: true,
+    };
+    expect(isNotFoundRetryableAck(base)).toBe(true);
+    expect(isNotFoundRetryableAck({ ...base, retryable: false })).toBe(false);
+    expect(isNotFoundRetryableAck({ ...base, code: 'NO_MODEL' })).toBe(false);
+    expect(isNotFoundRetryableAck({ ...base, status: 'delivered', retryable: undefined })).toBe(false);
+    expect(isNotFoundRetryableAck(null)).toBe(false);
+  });
+
+  test('60s 冷却：同 workspace 冷却，其他照常，到期自动恢复', () => {
+    let now = 1_000;
+    const cooldown = createWorkspaceCooldown(60_000, () => now);
+    cooldown.record('ws_1');
+    expect(cooldown.isCooling('ws_1')).toBe(true);
+    expect(cooldown.isCooling('ws_2')).toBe(false);
+    now += 59_999;
+    expect(cooldown.isCooling('ws_1')).toBe(true);
+    now += 1;
+    expect(cooldown.isCooling('ws_1')).toBe(false);
+    cooldown.record('ws_1');
+    expect(cooldown.isCooling('ws_1')).toBe(true);
+    expect(cooldown.isCooling('ws_2')).toBe(false);
+  });
+
+  test('冷却期内跳过该 workspace 的 CLI claim，其他 workspace 照常；全冷却返回空成功', async () => {
+    const workspaces = [
+      { id: 'ws_1', name: '崔强的空间', slug: 'deimos' },
+      { id: 'ws_2', name: 'inceribali', slug: 'incri' },
+    ];
+    const raw = (messageId: string, workspaceId: string): JsonRow => ({
+      messageId, workspaceId, leaseToken: `lease_${messageId}`, sessionId: 'ses_1', injectText: `text ${messageId}`,
+    });
+    const deliveries = (rows: JsonRow[]) => ({ ok: true as const, payload: { deliveries: rows } });
+    const calls: string[] = [];
+    const run = async (workspaceId: string) => {
+      calls.push(workspaceId);
+      return deliveries([raw(`msg_${workspaceId}`, workspaceId)]);
+    };
+    const partially = await collectWorkspaceDeliveries(
+      workspaces,
+      run,
+      (workspaceId) => workspaceId === 'ws_1',
+    );
+    expect(calls).toEqual(['ws_2']);
+    expect(partially).toEqual({ ok: true, payload: { deliveries: [raw('msg_ws_2', 'ws_2')] } });
+
+    const noneCalled: string[] = [];
+    const allCooling = await collectWorkspaceDeliveries(
+      workspaces,
+      async (workspaceId) => { noneCalled.push(workspaceId); return deliveries([]); },
+      () => true,
+    );
+    expect(noneCalled).toEqual([]);
+    expect(allCooling).toEqual({ ok: true, payload: { deliveries: [] } });
   });
 });

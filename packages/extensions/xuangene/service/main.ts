@@ -23,11 +23,12 @@ import {
 } from './status.ts';
 import { CLI_UPDATE_TIMEOUT_MS, cliUpdate } from './update.ts';
 import {
-  collectWorkspaceDeliveries, collectWorkspaceTasks, createTaskReplyCache, interpretRun, interpretWorkspaceList,
-  maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs, taskDeliveriesArgs, taskDeliveryAckArgs, taskListArgs,
-  taskShowArgs, workspaceListArgs,
+  collectWorkspaceDeliveries, collectWorkspaceTasks, createTaskReplyCache, createWorkspaceCooldown, interpretRun,
+  interpretWorkspaceList, isNotFoundRetryableAck, maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs,
+  taskDeliveriesArgs, taskDeliveryAckArgs, taskListArgs, taskShowArgs, workspaceListArgs,
   type BindRequest, type DeliveryAckRequest, type TaskReply, type WorkspaceProbe,
 } from './tasks.ts';
+import { clampWait, createTeamEventsClient, readDaemonStatus } from './teamEvents.ts';
 
 // Windows refuses to rename a directory that some process uses as its cwd, and
 // the host spawns services with cwd = package directory. Leaving it keeps the
@@ -496,6 +497,11 @@ const tasksReply = async (): Promise<TaskReply> => {
   return tasksCache.get(fingerprint, aggregateTasks);
 };
 
+const deliveryCooldown = createWorkspaceCooldown();
+const teamEvents = createTeamEventsClient({
+  readStatus: () => readDaemonStatus({ resolveBinary, managedByOf, runCli }),
+});
+
 /**
  * Deliveries use the same 5-minute `workspace list` cache as `/tasks`, then one
  * `task deliveries` per workspace. It deliberately has no `/tasks`-style cache:
@@ -514,7 +520,7 @@ const aggregateDeliveries = async (): Promise<TaskReply> => {
     const args = taskDeliveriesArgs(workspaceId);
     if (!args) return Promise.resolve({ ok: false, code: 'usage', message: 'workspaceId is required' });
     return taskCall(args);
-  });
+  }, (workspaceId) => deliveryCooldown.isCooling(workspaceId));
 };
 
 const workspaceIdOf = (value: JsonRow | null): string | null => jsonText(value?.workspaceId)?.trim() || null;
@@ -640,6 +646,21 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
 
   if (route === 'GET /deliveries') { json(res, 200, await aggregateDeliveries()); return; }
 
+  if (route === 'GET /team/events') {
+    const wait = clampWait(url.searchParams.get('wait'));
+    const afterParam = url.searchParams.get('after');
+    const after = afterParam === null || afterParam === '' ? null : afterParam;
+    const outcome = await teamEvents.poll({ after, wait });
+    if (outcome.busy) {
+      res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '2' });
+      res.end(JSON.stringify({ ok: false, code: 'busy', retry_after_ms: 2000 }));
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    json(res, 200, outcome.body);
+    return;
+  }
+
   if (route === 'POST /deliveries/ack') {
     const request = deliveryAckOf(await readBody(req));
     const args = request ? taskDeliveryAckArgs(request) : null;
@@ -649,6 +670,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
       });
       return;
     }
+    if (request && isNotFoundRetryableAck(request)) deliveryCooldown.record(request.workspaceId);
     json(res, 200, await taskCall(args));
     return;
   }
