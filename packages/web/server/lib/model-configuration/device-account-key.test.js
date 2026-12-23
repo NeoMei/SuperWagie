@@ -782,5 +782,27 @@ describe('createDeviceAccountKeyActivation', () => {
     await f.activation.refreshCatalog(input);
     expect(f.selectedNative.agent?.modelId).toBe('k3.2-flash');
     expect(f.selectedNative.auxiliary?.modelId).toBe('k3.2-flash');
+
+    // Treat resolved unavailable native rows as incomplete repairs and retry on subsequent refreshes.
+    catalogModels.push({ id: 'k3.3-flash', object: 'model', operations: ['chat'] });
+    catalogModels.shift();
+    f.provider.readConfiguredModels.mockResolvedValue({
+      models: [
+        { id: 'native-agent', purpose: 'agent', providerId: 'superwagie', modelId: 'k3.3-flash' },
+        { id: 'native-auxiliary', purpose: 'auxiliary', providerId: null, modelId: null, status: 'skipped', errorCode: 'model_configuration_account_provider_unavailable' },
+      ],
+      settings: {},
+      nativeSelections: { agent: null, auxiliary: null },
+    });
+    const incomplete = await f.activation.refreshCatalog(input, { force: true });
+    expect(incomplete?.pendingSelectionRepair).toBe(true);
+    expect(f.selectedNative.auxiliary?.modelId).toBe('k3.2-flash');
+
+    f.provider.readConfiguredModels.mockImplementation(originalRead);
+    clock += 61_000;
+    const repaired = await f.activation.refreshCatalog(input);
+    expect(repaired?.pendingSelectionRepair).toBeUndefined();
+    expect(f.selectedNative.agent?.modelId).toBe('k3.3-flash');
+    expect(f.selectedNative.auxiliary?.modelId).toBe('k3.3-flash');
   });
 });

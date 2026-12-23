@@ -570,6 +570,9 @@ export const createDeviceAccountKeyActivation = ({
         let currentNative = await provider.readConfiguredModels({ assertCurrent: ctx.assertCurrent });
         for (const purpose of ['agent', 'auxiliary']) {
           const currentRow = currentNative.models.find((row) => row.purpose === purpose);
+          if (currentRow?.errorCode && currentRow.errorCode !== 'model_configuration_account_model_unconfigured') {
+            return false;
+          }
           if (currentRow?.providerId === targetRecord.providerId && currentRow.modelId && !chatIds.has(currentRow.modelId)) {
             await provider.selectConfiguredModel(
               providerRequest(ctx, targetRecord, apiKey),
