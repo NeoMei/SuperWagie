@@ -14,6 +14,7 @@ import { persist } from 'zustand/middleware';
 type ModelPickerSectionsStore = {
   collapsedSections: Record<string, boolean>;
   toggleSection: (key: string) => void;
+  setSectionCollapsed: (key: string, collapsed: boolean) => void;
 };
 
 export const useModelPickerSectionsStore = create<ModelPickerSectionsStore>()(
@@ -25,6 +26,18 @@ export const useModelPickerSectionsStore = create<ModelPickerSectionsStore>()(
           const next = { ...state.collapsedSections };
           if (next[key]) delete next[key];
           else next[key] = true;
+          return { collapsedSections: next };
+        }),
+      setSectionCollapsed: (key, collapsed) =>
+        set((state) => {
+          const next = { ...state.collapsedSections };
+          if (collapsed) {
+            delete next[`open:${key}`];
+            next[key] = true;
+          } else {
+            delete next[key];
+            next[`open:${key}`] = true;
+          }
           return { collapsedSections: next };
         }),
     }),
