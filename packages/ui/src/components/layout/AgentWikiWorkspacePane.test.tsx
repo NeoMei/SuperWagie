@@ -364,3 +364,36 @@ test('ignores platform account sign-out events emitted for an inactive runtime k
     expect(loadedUrls.some((u) => u.includes('/unihub?logout=1'))).toBe(false);
   });
 });
+
+test('does not interrupt active #register flow with automatic login retry timer', async () => {
+  await withDomHarness(
+    {
+      electron: true,
+      handoffPayload: {
+        status: 'direct',
+        centralUserId: null,
+        url: 'https://agentwiki.quukk.com/?intent=workspace#login',
+      },
+    },
+    async ({ container, requests }) => {
+      const webview = container.querySelector('webview');
+      expect(webview).not.toBeNull();
+
+      const initialHandoffCalls = requests.filter((r) => r.url.includes('/api/platform-account/agentwiki/web-handoff')).length;
+      Object.assign(webview!, {
+        getURL: () => 'https://agentwiki.quukk.com/?intent=workspace#register',
+      });
+
+      await act(async () => {
+        webview!.dispatchEvent(
+          Object.assign(new Event('did-navigate-in-page'), {
+            url: 'https://agentwiki.quukk.com/?intent=workspace#register',
+          }),
+        );
+      });
+
+      const afterRegisterNavCalls = requests.filter((r) => r.url.includes('/api/platform-account/agentwiki/web-handoff')).length;
+      expect(afterRegisterNavCalls).toBe(initialHandoffCalls);
+    },
+  );
+});
