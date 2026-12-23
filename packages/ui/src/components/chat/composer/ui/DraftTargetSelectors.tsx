@@ -45,6 +45,7 @@ import { shortcutRegistry } from '@/lib/shortcuts';
 import { useKeybind } from '@/hooks/useKeybind';
 import type { Theme } from '@/types/theme';
 import { normalizePath } from '../attachments/filePaths';
+import { DraftKindToggle } from './DraftKindToggle';
 import { getProjectDisplayLabel, type DraftTargetProject } from '../state/useDraftTarget';
 import { useProjectsInSidebarOrder } from '@/components/session/sidebar/list/useProjectsInSidebarOrder';
 
@@ -509,6 +510,9 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                     </SelectContent>
                 </Select>
             ) : null}
+            <div className="ms-auto flex shrink-0 items-center gap-2">
+                <DraftKindToggle />
+            </div>
         </div>
     );
 }
@@ -543,6 +547,9 @@ export function MobileDraftTargetTriggers(
                     <Icon name="arrow-down-s" className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
                 </button>
             ) : null}
+            <div className="ms-auto flex shrink-0 items-center">
+                <DraftKindToggle compact />
+            </div>
         </div>
     );
 }

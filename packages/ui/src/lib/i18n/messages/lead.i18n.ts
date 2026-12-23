@@ -111,6 +111,10 @@ export const leadI18n = {
     "chat.sessionNotice.leadAnswer": "You answered “{question}”: {answer}",
     "chat.sessionNotice.leadReply": "You replied to the lead",
     "chat.sessionNotice.leadHandover": "You handed this lead “{title}”",
+    "chat.draftKind.label": "Session type",
+    "chat.draftKind.session": "Session",
+    "chat.draftKind.lead": "Lead",
+    "chat.draftKind.leadTooltip": "A lead runs a whole direction of work: it hands tasks to its own sessions, checks what comes back and keeps a summary for you.",
   },
   'zh-CN': {
     "brief": "任务说明",
@@ -223,5 +227,9 @@ export const leadI18n = {
     "chat.sessionNotice.leadAnswer": "你回答了“{question}”：{answer}",
     "chat.sessionNotice.leadReply": "你回复了负责人",
     "chat.sessionNotice.leadHandover": "你把“{title}”交给了这个负责人",
+    "chat.draftKind.label": "会话类型",
+    "chat.draftKind.session": "会话",
+    "chat.draftKind.lead": "负责人",
+    "chat.draftKind.leadTooltip": "负责人主导一整条工作方向：把任务交给自己的会话，检查返回的结果，并为你维护一份摘要。",
   },
 } as const;

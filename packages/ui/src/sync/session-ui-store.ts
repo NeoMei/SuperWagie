@@ -18,6 +18,7 @@ import { attachmentBasename, attachmentWireName } from "@/lib/attachmentIdentity
 import type { ComposerSendProgress } from "@/lib/unconfirmedSends"
 import type { ContextPartMetadata } from "@/lib/messages/contextParts"
 import { create } from "zustand"
+import { newLeadMarker } from "@/lib/sessionLead"
 import { type Metadata, type Part, type Session, type TextPart } from "@/lib/opencode/model"
 import type { AttachedFile, SessionWorktreeAttachment } from "@/stores/types/sessionTypes"
 import { permissionModeForNewSession, type PermissionMode } from "@/stores/utils/permissionAutoAccept"
@@ -581,6 +582,8 @@ export type NewSessionDraftState = {
   syntheticParts?: SyntheticContextPart[]
   targetFolderId?: string
   projectContextPins?: { notes: string[]; plans: string[] }
+  /** True when the draft will start as a Lead session on its first send. */
+  lead?: boolean
   target: NewSessionDraftTarget
   preparedChatDirectory?: string | null
   /**
@@ -1282,9 +1285,9 @@ const draftSessionCreateSelection = (selection: DraftSessionSelection): SessionC
 
 const draftSessionMetadata = (draft: NewSessionDraftState): Metadata | undefined => {
   const draftPins = draft.projectContextPins ?? { notes: [], plans: [] }
-  return draftPins.notes.length > 0 || draftPins.plans.length > 0
-    ? { openchamber: { project_context_pins: draftPins } }
-    : undefined
+  const pins = draftPins.notes.length > 0 || draftPins.plans.length > 0 ? { project_context_pins: draftPins } : null
+  const lead = draft.lead ? { lead: newLeadMarker(Date.now()) } : null
+  return pins || lead ? { openchamber: { ...pins, ...lead } } : undefined
 }
 
 /**
@@ -1898,6 +1901,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       syntheticParts: options?.syntheticParts,
       targetFolderId: options?.targetFolderId,
       projectContextPins: options?.projectContextPins,
+      lead: options?.lead === true ? true : undefined,
     }
 
     set({
