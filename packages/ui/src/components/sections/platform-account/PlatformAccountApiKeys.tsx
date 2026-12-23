@@ -15,6 +15,8 @@ type SetupStage = NonNullable<PlatformAccountKeySetupState['activation']>['stage
 type StepStatus = 'pending' | 'running' | 'completed' | 'partial' | 'failed' | 'unconfirmed';
 const stages: SetupStage[] = ['issue', 'configure', 'test'];
 const managedGuidanceKey = (code: string | null | undefined) => {
+  if (code === 'app_seat_required') return 'platformAccount.keySetup.seatRequired';
+  if (code === 'free_member_token_not_allowed') return 'platformAccount.keySetup.freeMemberDenied';
   if (code === 'product_membership_expired') return 'platformAccount.productWallet.modelMembershipExpired';
   if (code === 'platform_model_credits_required' || code === 'platform_insufficient_funds' || code === 'model_configuration_provider_http_402') return 'platformAccount.keySetup.managedCredits';
   if (code === 'model_configuration_test_invalid_response' || code === 'native_media_invalid_response') return 'modelConfiguration.overview.error.response';
@@ -201,12 +203,12 @@ export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?
       <h3 className="typography-ui-label text-foreground">{title}</h3>
       {managed && activation && <div className="space-y-2">
         <div className="flex flex-wrap gap-2">
-          {activation.stage === 'configure' && activation.actions.includes('resume')
+          {(activation.stage === 'issue' || activation.stage === 'configure') && activation.actions.includes('resume')
             ? <Button disabled={busy || reading || creditsUnavailable || Boolean(error) || state?.enterpriseMode} onClick={() => void run('resume')}>{t('platformAccount.keySetup.managedSync')}</Button>
             : <Button disabled={busy || reading || creditsUnavailable || Boolean(error) || state?.enterpriseMode || !activation.actions.includes('retest')} onClick={() => void run('retest')}>{t('platformAccount.keySetup.managedCheck')}</Button>}
           {needsRecharge && <Button variant="outline" onClick={onOpenBilling}>{t('platformAccount.keySetup.openBilling')}</Button>}
         </div>
-        {activation.stage !== 'configure' && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.managedCost')}</p>}
+        {activation.stage === 'test' && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.managedCost')}</p>}
       </div>}
       <div className="space-y-2" aria-live="polite">
         {error && <p className="text-[var(--status-error)]" role="alert">{t(error)}</p>}
@@ -215,7 +217,7 @@ export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?
         {partial && <p role="alert" className="text-[var(--status-warning)]">{t('platformAccount.keySetup.partial')}</p>}
         {applicationIncomplete && <p role="alert" className="text-[var(--status-warning)]">{t('platformAccount.keySetup.applicationIncomplete')}</p>}
         {!busy && !error && !awaitingRun && !applicationIncomplete && activation?.status === 'failed' && <p role="alert" className="text-[var(--status-error)]">{t(runtimeGuidanceKey(activation.errorCode) ?? (managed ? managedGuidanceKey(activation.errorCode) : null) ?? (activation.errorCode === 'account_key_scope_limit' ? 'platformAccount.keySetup.scopeLimit' : activation.errorCode === 'account_key_scope_unavailable' ? 'platformAccount.keySetup.scopeUnavailable' : activation.stage === 'issue' ? 'platformAccount.keySetup.issueFailed' : activation.stage === 'configure' ? 'platformAccount.keySetup.configureFailed' : managed ? 'platformAccount.keySetup.managedFailed' : 'platformAccount.keySetup.testFailed'))}</p>}
-        {!busy && !error && !awaitingRun && (!managed || activation?.testRunId) && (activation?.status === 'unknown' || activation?.status === 'interrupted') && <p role="alert" className="text-[var(--status-warning)]">{t(runtimeGuidanceKey(activation.errorCode) ?? (activation.errorCode === 'account_key_apply_required' ? 'platformAccount.keySetup.applyRequired' : activation.stage === 'issue' ? 'platformAccount.keySetup.issueUnknown' : activation.stage === 'test' ? 'platformAccount.keySetup.testUnknown' : 'platformAccount.keySetup.configureInterrupted'))}</p>}
+        {!busy && !error && !awaitingRun && (!managed || activation?.stage !== 'test' || activation?.testRunId) && (activation?.status === 'unknown' || activation?.status === 'interrupted') && <p role="alert" className="text-[var(--status-warning)]">{t(runtimeGuidanceKey(activation.errorCode) ?? (activation.errorCode === 'account_key_apply_required' ? 'platformAccount.keySetup.applyRequired' : activation.stage === 'issue' ? 'platformAccount.keySetup.issueUnknown' : activation.stage === 'test' ? 'platformAccount.keySetup.testUnknown' : 'platformAccount.keySetup.configureInterrupted'))}</p>}
         {state?.enterpriseMode && <p className={SETTINGS_HELPER_CLASS} role="status">{t('platformAccount.keySetup.enterprise')}</p>}
       </div>
       {!managed && <ol className="grid grid-cols-3 gap-3" aria-label={t('platformAccount.keySetup.progress')} aria-busy={busy}>

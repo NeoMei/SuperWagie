@@ -341,7 +341,7 @@ export function DeviceCheckoutDialog({
           persistIntent(null);
           await onRefreshStore();
           if (mounted.current && runtime() && openRef.current) {
-            setError('platformAccount.order.failed');
+            setError(next.status === 'canceled' ? 'platformAccount.checkoutClosed' : 'platformAccount.order.failed');
             setStage('configure');
           }
           return;
@@ -422,17 +422,38 @@ export function DeviceCheckoutDialog({
     }
     let handedOff = false;
     try {
-      const next = await submitDeviceTopup(topupIntent.input);
+      let activeIntent = topupIntent;
+      let next = await submitDeviceTopup(activeIntent.input);
+      if (reuseKey && next.status === 'canceled') {
+        activeIntent = {
+          ...topupIntent,
+          input: { ...topupIntent.input, idempotencyKey: crypto.randomUUID() },
+        };
+        if (!persistIntent(activeIntent)) return;
+        next = await submitDeviceTopup(activeIntent.input);
+      }
       if (!mounted.current || !runtime()) return;
-      sessionCache.current.set(cacheKey, next);
+      if (next.status === 'pending') {
+        sessionCache.current.set(cacheKey, next);
+      } else {
+        sessionCache.current.delete(cacheKey);
+      }
       setPayment(next);
       setPendingTarget(target);
-      persistIntent({ ...topupIntent, topupId: next.id });
+      persistIntent({ ...activeIntent, topupId: next.id });
       if (next.status === 'succeeded') {
         await onRefreshStore();
         if (!mounted.current || !runtime()) return;
         handedOff = true;
         void executeCheckout(target, true);
+        return;
+      }
+      if (next.status !== 'pending') {
+        persistIntent(null);
+        await onRefreshStore();
+        if (!mounted.current || !runtime()) return;
+        setError(next.status === 'canceled' ? 'platformAccount.checkoutClosed' : 'platformAccount.order.failed');
+        setStage('configure');
         return;
       }
       setStage('qr');
@@ -477,7 +498,7 @@ export function DeviceCheckoutDialog({
         persistIntent(null);
         await onRefreshStore();
         if (mounted.current && runtime()) {
-          setError('platformAccount.order.failed');
+          setError(next.status === 'canceled' ? 'platformAccount.checkoutClosed' : 'platformAccount.order.failed');
           setStage('configure');
         }
       }
@@ -894,7 +915,12 @@ export function DeviceCheckoutDialog({
               renewDisabled={busy}
               onRenew={() => {
                 if (pendingTarget) {
-                  void startQrPayment(payment.provider, pendingTarget, payment.amountMinor, payment.idempotencyKey);
+                  void startQrPayment(
+                    payment.provider,
+                    pendingTarget,
+                    payment.amountMinor,
+                    payment.status === 'pending' ? payment.idempotencyKey : undefined,
+                  );
                 }
               }}
             />

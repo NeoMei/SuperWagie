@@ -257,9 +257,11 @@ export const createDeviceAccountKeyActivation = ({
       }
       if (status === 'configuring') { status = 'interrupted'; code = 'account_key_configuration_interrupted'; }
     }
-    const actions = active.has(ctx.activeId) || enterprise() || !record.key
+    const actions = active.has(ctx.activeId) || enterprise()
       ? []
-      : stage === 'configure' ? ['resume'] : stage === 'test' ? ['retest'] : [];
+      : (!record.key || stage === 'issue' || stage === 'configure')
+        ? ['resume']
+        : stage === 'test' ? ['retest'] : [];
     return {
       accountId: ctx.ownership.accountId,
       enterpriseMode: enterprise(),
@@ -285,7 +287,8 @@ export const createDeviceAccountKeyActivation = ({
     };
   };
 
-  const issueDeviceKey = async (ctx) => {
+  const issueDeviceKey = async (ctx, existingRecord = null) => {
+    const recoveringUnknown = existingRecord?.stage === 'issue' && existingRecord.status === 'unknown';
     const operationId = randomUUID();
     const baseUrl = llmRouterInferenceApiUrl(env);
     let record = await persist(ctx, {
@@ -312,15 +315,31 @@ export const createDeviceAccountKeyActivation = ({
       test: null,
       testRunId: null,
       tests: [],
-      createdAt: timestamp(),
+      createdAt: existingRecord?.createdAt ?? timestamp(),
     });
     try {
       ctx.assertCurrent();
-      const reply = await deviceAccount.commerce(ctx.identity, 'keys', 'POST', { name: 'SuperWagie' });
+      let reply;
+      if (recoveringUnknown) {
+        const listed = await deviceAccount.commerce(ctx.identity, 'keys', 'GET');
+        ctx.assertCurrent();
+        if (listed.status < 200 || listed.status >= 300 || !Array.isArray(listed.body?.keys)) {
+          fail('account_key_issue_unknown', 502);
+        }
+        const orphan = listed.body.keys.find(
+          (item) => item?.status === 'active' && item?.name === 'SuperWagie' && item?.accountId === record.accountId && typeof item?.id === 'string',
+        );
+        if (orphan) {
+          reply = await deviceAccount.commerce(ctx.identity, `keys/${encodeURIComponent(orphan.id)}/rotate`, 'POST', {});
+        }
+      }
+      if (!reply) {
+        reply = await deviceAccount.commerce(ctx.identity, 'keys', 'POST', { name: 'SuperWagie' });
+      }
       ctx.assertCurrent();
       if (reply.status < 200 || reply.status >= 300) {
         const upstreamCode = typeof reply.body?.error === 'string' ? reply.body.error : 'account_key_issue_unknown';
-        if (['free_member_token_not_allowed', 'app_seat_required'].includes(upstreamCode)) {
+        if (['free_member_token_not_allowed', 'app_seat_required', 'account_forbidden'].includes(upstreamCode)) {
           return persist(ctx, { ...record, status: 'failed', stage: 'issue', errorCode: upstreamCode });
         }
         fail('account_key_issue_unknown', 502);
@@ -759,9 +778,8 @@ export const createDeviceAccountKeyActivation = ({
           assertOwner(ctx, record);
           ctx.assertCurrent();
 
-          if (record) {
+          if (record?.key && record.stage !== 'issue') {
             rememberConsumerOwner(ctx, record);
-            if (record.stage === 'issue') return record;
             const observed = await observe(ctx, record);
             const needsConvergence = await needsBindingConvergence(observed);
             if (!forceReconfigure && !needsConvergence && observed?.stage === 'test' && observed.modelId) {
@@ -769,14 +787,17 @@ export const createDeviceAccountKeyActivation = ({
             }
             record = observed ?? record;
           } else {
+            if (record?.stage === 'issue' && record.status === 'unknown' && !forceReconfigure) {
+              return record;
+            }
             const hasPaidAccess = paidConfirmed
               ? true
               : storeBody !== undefined
                 ? hasPaidStoreAccess(storeBody)
                 : (await readEligibility(ctx, null)).hasPaidAccess;
-            if (!hasPaidAccess) return null;
-            record = await issueDeviceKey(ctx);
-            if (record.stage === 'issue') return record;
+            if (!hasPaidAccess) return record ?? null;
+            record = await issueDeviceKey(ctx, record);
+            if (record.stage === 'issue' || !record.key) return record;
           }
 
           try {
@@ -808,7 +829,7 @@ export const createDeviceAccountKeyActivation = ({
     let record = unsavedTests.get(ctx.receiptId) ?? await journal.read(ctx.storageId);
     assertOwner(ctx, record);
     const eligibility = await readEligibility(ctx, record);
-    if (!record && eligibility.hasPaidAccess && provider && !enterprise()) {
+    if ((!record || (record.stage === 'issue' && record.status === 'failed')) && eligibility.hasPaidAccess && provider && !enterprise() && !active.has(ctx.activeId)) {
       try {
         const ensured = await ensureConfigured(input);
         if (ensured) record = ensured;
@@ -847,7 +868,7 @@ export const createDeviceAccountKeyActivation = ({
     assertOwner(ctx, existing);
     const eligibility = await readEligibility(ctx, existing);
     if (eligibility.includedOnly) fail('free_member_token_not_allowed', 403);
-    if (!existing && !eligibility.hasPaidAccess) fail('native_credits_unavailable', 409);
+    if (!existing?.key && !eligibility.hasPaidAccess) fail('native_credits_unavailable', 409);
     if (active.has(ctx.activeId)) fail('account_key_busy', 409);
 
     if (action === 'activate' || action === 'resume') {
@@ -865,13 +886,9 @@ export const createDeviceAccountKeyActivation = ({
         let record = unsavedTests.get(ctx.receiptId) ?? await journal.read(ctx.storageId);
         assertOwner(ctx, record);
         ctx.assertCurrent();
-        if (!record) {
-          record = await issueDeviceKey(ctx);
-          if (record.stage === 'issue') { started = record; return; }
-        }
-        if (record.stage === 'issue') {
-          started = { ...record, status: 'unknown', errorCode: 'account_key_issue_unknown' };
-          return;
+        if (!record || !record.key || record.stage === 'issue') {
+          record = await issueDeviceKey(ctx, record);
+          if (record.stage === 'issue' || !record.key) { started = record; return; }
         }
         let configured;
         try {

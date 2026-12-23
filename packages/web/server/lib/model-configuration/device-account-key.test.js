@@ -540,4 +540,112 @@ describe('createDeviceAccountKeyActivation', () => {
       errorCode: 'model_configuration_account_catalog_unavailable',
     });
   });
+
+  it('recovers automatically from an enterprise app_seat_required issue failure once the seat is granted', async () => {
+    const f = await createFixture();
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    let seatAssigned = false;
+    const originalCommerce = f.deviceAccount.commerce.getMockImplementation();
+    f.deviceAccount.commerce.mockImplementation(async (identity, endpoint, method, body) => {
+      if (endpoint === 'keys' && method === 'POST' && !seatAssigned) {
+        return { status: 403, body: { error: 'app_seat_required' } };
+      }
+      return originalCommerce(identity, endpoint, method, body);
+    });
+
+    // Premature checkout hook or unassigned enterprise member hits 403 app_seat_required.
+    const initial = await f.activation.ensureConfigured(input, { paidConfirmed: true });
+    expect(initial).toMatchObject({
+      stage: 'issue',
+      status: 'failed',
+      errorCode: 'app_seat_required',
+      key: null,
+    });
+    expect(f.issuedKeys).toHaveLength(0);
+
+    // While seat is still missing, read() keeps resume action enabled and surfaces app_seat_required.
+    const blocked = await f.activation.read(input);
+    expect(blocked.activation).toMatchObject({
+      stage: 'issue',
+      status: 'failed',
+      errorCode: 'app_seat_required',
+      key: null,
+      actions: ['resume'],
+    });
+
+    // Once outbox fulfillment or team admin grants the seat, read() self-heals and wires all models.
+    seatAssigned = true;
+    const recovered = await f.activation.read(input);
+    expect(f.issuedKeys).toHaveLength(1);
+    expect(recovered.activation).toMatchObject({
+      stage: 'test',
+      key: { last4: 'A9z7' },
+      providerId: 'superwagie',
+      connectionId: 'superwagie',
+      actions: ['retest'],
+    });
+    expect(f.selectedNative.agent?.providerId).toBe('superwagie');
+  });
+
+  it('recovers from an uncertain issue outcome on explicit resume by rotating an orphan SuperWagie key without duplicating', async () => {
+    const f = await createFixture();
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    const originalCommerce = f.deviceAccount.commerce.getMockImplementation();
+    let failFirstIssue = true;
+    const orphanKey = {
+      id: 'orphan-key-id-1',
+      accountId: f.accountId,
+      appId: f.deviceAccount.appId,
+      name: 'SuperWagie',
+      status: 'active',
+      createdAt: '2026-12-02T12:00:00.000Z',
+    };
+    const rotatedKeys = [];
+
+    f.deviceAccount.commerce.mockImplementation(async (identity, endpoint, method, body) => {
+      if (endpoint === 'keys' && method === 'POST' && failFirstIssue) {
+        failFirstIssue = false;
+        return { status: 502, body: { error: 'platform_unavailable' } };
+      }
+      if (endpoint === 'keys' && method === 'GET') {
+        return { status: 200, body: { keys: [orphanKey] } };
+      }
+      if (endpoint === `keys/${orphanKey.id}/rotate` && method === 'POST') {
+        const key = { ...orphanKey, id: 'rotated-key-id-2', createdAt: '2026-12-02T12:02:00.000Z' };
+        const plaintextKey = 'uh_live_rotated_device_secret_key_0002R8k4';
+        rotatedKeys.push({ key, plaintextKey });
+        return { status: 201, body: { key, plaintextKey, rotatedFromId: orphanKey.id } };
+      }
+      return originalCommerce(identity, endpoint, method, body);
+    });
+
+    const uncertain = await f.activation.read(input);
+    expect(uncertain.activation).toMatchObject({
+      stage: 'issue',
+      status: 'unknown',
+      errorCode: 'account_key_issue_unknown',
+      key: null,
+      actions: ['resume'],
+    });
+
+    // Passive read does not retry an uncertain POST automatically.
+    const postKeyCallsBefore = f.deviceAccount.commerce.mock.calls.filter(
+      ([, endpoint, method]) => endpoint === 'keys' && method === 'POST',
+    ).length;
+    await f.activation.read(input);
+    const postKeyCallsAfter = f.deviceAccount.commerce.mock.calls.filter(
+      ([, endpoint, method]) => endpoint === 'keys' && method === 'POST',
+    ).length;
+    expect(postKeyCallsAfter).toBe(postKeyCallsBefore);
+
+    // Explicit resume rotates the orphan key instead of creating a duplicate key.
+    const resumed = await f.activation.activate({ ...input, action: 'resume' });
+    expect(rotatedKeys).toHaveLength(1);
+    expect(f.issuedKeys).toHaveLength(0);
+    expect(resumed.activation).toMatchObject({
+      stage: 'test',
+      key: { id: 'rotated-key-id-2', last4: 'R8k4' },
+      actions: ['retest'],
+    });
+  });
 });
