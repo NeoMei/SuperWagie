@@ -1339,4 +1339,47 @@ describe('session.link parameter normalization', () => {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
   });
+
+  it('runs the lead compaction hook using managed tool env without throwing', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    const prepared = await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false });
+    const hooks = {};
+    await loadTools(dataDir, 'lead-compaction-hook', hooks);
+    expect(typeof hooks.compaction).toBe('function');
+
+    const received = [];
+    const app = express();
+    app.post('/api/openchamber/agent-tool/lead-compaction', express.json(), (req, res) => {
+      received.push({ auth: req.headers.authorization, body: req.body });
+      res.json({ summary: 'refreshed brief' });
+    });
+    const server = await new Promise((resolve) => {
+      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    const previousUrl = process.env.OPENCHAMBER_AGENT_TOOL_URL;
+    const previousToken = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+    try {
+      delete process.env.OPENCHAMBER_AGENT_TOOL_URL;
+      delete process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+      const missingEnvDraft = { sessionID: 'ses_no_env' };
+      await expect(hooks.compaction(missingEnvDraft)).resolves.toBeUndefined();
+      expect(missingEnvDraft.result).toBeUndefined();
+
+      process.env.OPENCHAMBER_AGENT_TOOL_URL = `http://127.0.0.1:${server.address().port}/api/openchamber/agent-tool`;
+      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = prepared.OPENCHAMBER_AGENT_TOOL_TOKEN;
+      const draft = { sessionID: 'ses_lead_1' };
+      await hooks.compaction(draft);
+      expect(received).toEqual([{
+        auth: `Bearer ${prepared.OPENCHAMBER_AGENT_TOOL_TOKEN}`,
+        body: { sessionID: 'ses_lead_1' },
+      }]);
+      expect(draft.result).toEqual({ summary: 'refreshed brief' });
+    } finally {
+      if (previousUrl === undefined) delete process.env.OPENCHAMBER_AGENT_TOOL_URL;
+      else process.env.OPENCHAMBER_AGENT_TOOL_URL = previousUrl;
+      if (previousToken === undefined) delete process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+      else process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = previousToken;
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
 });
