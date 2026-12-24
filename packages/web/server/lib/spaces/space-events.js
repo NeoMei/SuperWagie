@@ -84,7 +84,7 @@ const leftForUserSchema = z.object({
   type: z.literal(LEFT_FOR_USER),
   properties: z.object({ permissionId: z.string().min(1), sessionId: z.string().min(1), directory: z.string().nullable() }),
 });
-const queueUpdateSchema = z.object({
+export const queueUpdateSchema = z.object({
   type: z.literal(QUEUE_UPDATED),
   properties: z.object({
     revision: z.number(),
@@ -94,6 +94,16 @@ const queueUpdateSchema = z.object({
       items: z.array(z.unknown()),
       sendingId: z.string().nullable(),
     }),
+  }),
+});
+
+export const autoReviewUpdateSchema = z.object({
+  type: z.literal('openchamber:auto-review.updated'),
+  properties: z.object({
+    sessionId: z.string(),
+    directory: z.string(),
+    revision: z.number(),
+    state: z.unknown(),
   }),
 });
 

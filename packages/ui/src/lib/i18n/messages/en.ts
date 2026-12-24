@@ -51,6 +51,13 @@ import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
 import { leadI18n } from './lead.i18n';
+import { machineDelegationI18n } from './machine-delegation.i18n';
+import { machineSatellitesI18n } from './machine-satellites.i18n';
+import { machineUpdateI18n } from './machine-update.i18n';
+import { machineUsageI18n } from './machine-usage.i18n';
+import { machineWorkI18n } from './machine-work.i18n';
+import { machinesInWindowI18n } from './machines-in-window.i18n';
+import { machinesUnifiedI18n } from './machines-unified.i18n';
 
 const baseDict = {
   'mobile.official.desktopSelectionOnly': 'Select material in the desktop app running on this host.',
@@ -4278,6 +4285,17 @@ const baseDict = {
   'references.pasted.close': 'Close',
 } as const;
 
-export const dict = { ...baseDict, ...chatStreamI18n.en, ...leadI18n.en } as const;
+export const dict = {
+  ...baseDict,
+  ...chatStreamI18n.en,
+  ...leadI18n.en,
+  ...machineDelegationI18n.en,
+  ...machineSatellitesI18n.en,
+  ...machineUpdateI18n.en,
+  ...machineUsageI18n.en,
+  ...machineWorkI18n.en,
+  ...machinesInWindowI18n.en,
+  ...machinesUnifiedI18n.en,
+} as const;
 
 export type I18nKey = keyof typeof dict;

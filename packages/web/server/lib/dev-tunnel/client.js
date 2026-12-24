@@ -13,6 +13,9 @@
  */
 import net from 'node:net';
 import { WebSocket } from 'ws';
+import { z } from 'zod';
+
+const portAddressSchema = z.object({ port: z.number() });
 
 /**
  * What one connection may buffer while its WebSocket is still connecting.
@@ -24,6 +27,153 @@ import { WebSocket } from 'ws';
 const MAX_PENDING_BYTES = 256 * 1024;
 /** A handshake that has not completed by now is not going to. */
 const HANDSHAKE_TIMEOUT_MS = 15_000;
+const MAX_QUEUED_BYTES = 1024 * 1024;
+const END_GRACE_MS = 5_000;
+
+export const listenTunnel = async ({
+  remotePort,
+  dial,
+  logger = console,
+  handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS,
+  maxPendingBytes = MAX_PENDING_BYTES,
+  maxQueuedBytes = MAX_QUEUED_BYTES,
+  endGraceMs = END_GRACE_MS,
+  onConnection,
+  onConnectionClosed,
+}) => {
+  const sockets = new Set();
+
+  const server = net.createServer((socket) => {
+    socket.setNoDelay(true);
+    sockets.add(socket);
+    onConnection?.();
+
+    let state = 'connecting';
+    let pendingWrites = [];
+    let pendingBytes = 0;
+    let upstream = null;
+    let endTimer = null;
+
+    const handshakeTimer = setTimeout(() => {
+      logger.warn?.(`[dev-tunnel] handshake timed out for port ${remotePort}`);
+      teardown();
+    }, handshakeTimeoutMs);
+
+    function teardown() {
+      if (state === 'closed') return;
+      state = 'closed';
+      clearTimeout(handshakeTimer);
+      if (endTimer !== null) clearTimeout(endTimer);
+      pendingWrites = [];
+      pendingBytes = 0;
+      sockets.delete(socket);
+      try { socket.destroy(); } catch { void 0; }
+      try { upstream?.resume(); } catch { void 0; }
+      try { upstream?.close(); } catch { void 0; }
+      onConnectionClosed?.();
+    }
+
+    const send = (chunk) => {
+      const sent = upstream?.send(chunk);
+      if (!sent) return;
+      socket.pause();
+      sent.then(() => { if (state === 'open') socket.resume(); }, () => { if (state === 'open') teardown(); });
+    };
+
+    const endAfterUpstream = () => {
+      if (state !== 'open') {
+        teardown();
+        return;
+      }
+      state = 'ending';
+      socket.end();
+      endTimer = setTimeout(teardown, endGraceMs);
+      endTimer.unref?.();
+    };
+
+    try {
+      upstream = dial({
+        open: () => {
+          if (state !== 'connecting') return;
+          state = 'open';
+          clearTimeout(handshakeTimer);
+          const queued = pendingWrites;
+          pendingWrites = [];
+          pendingBytes = 0;
+          for (const chunk of queued) send(chunk);
+          socket.resume();
+        },
+        data: (chunk) => {
+          if (state !== 'open' || socket.destroyed) return;
+          if (socket.write(chunk)) return;
+          if (socket.writableLength > maxQueuedBytes) {
+            logger.warn?.(`[dev-tunnel] dropped a connection whose browser fell too far behind on port ${remotePort}`);
+            teardown();
+            return;
+          }
+          upstream?.pause();
+        },
+        error: (error) => {
+          logger.warn?.(`[dev-tunnel] upstream failed for port ${remotePort}: ${error?.message || error}`);
+          teardown();
+        },
+        close: endAfterUpstream,
+      });
+    } catch (error) {
+      logger.warn?.(`[dev-tunnel] failed to dial upstream for port ${remotePort}: ${error?.message || error}`);
+      teardown();
+      return;
+    }
+
+    socket.on('data', (chunk) => {
+      if (state === 'open') {
+        send(chunk);
+        return;
+      }
+      if (state !== 'connecting') return;
+      pendingWrites.push(chunk);
+      pendingBytes += chunk.length;
+      if (pendingBytes > maxPendingBytes) {
+        logger.warn?.(`[dev-tunnel] dropped a connection that buffered too much for port ${remotePort}`);
+        teardown();
+        return;
+      }
+      socket.pause();
+    });
+    socket.on('drain', () => { if (state === 'open') upstream?.resume(); });
+    socket.on('error', teardown);
+    socket.on('close', teardown);
+  });
+
+  const localPort = await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      const address = portAddressSchema.safeParse(server.address());
+      if (!address.success) {
+        reject(new Error('Failed to bind a local tunnel port'));
+        return;
+      }
+      resolve(address.data.port);
+    });
+  });
+
+  server.on('error', (error) => {
+    logger.warn?.(`[dev-tunnel] listener error for port ${remotePort}: ${error?.message || error}`);
+  });
+
+  return {
+    server,
+    sockets,
+    localPort,
+    close: () => {
+      for (const socket of sockets) {
+        try { socket.destroy(); } catch { void 0; }
+      }
+      try { server.close(); } catch { void 0; }
+    },
+  };
+};
 
 const SPACE_ID = /^[0-9a-f]{12}$/;
 

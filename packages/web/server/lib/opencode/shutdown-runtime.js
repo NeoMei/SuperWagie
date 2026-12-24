@@ -1,3 +1,5 @@
+import { closeMachinesRuntimes } from '../nodes/wiring.js';
+
 export const createGracefulShutdownRuntime = (dependencies) => {
   const {
     process,
@@ -92,6 +94,7 @@ export const createGracefulShutdownRuntime = (dependencies) => {
       () => getRealtimeProxyRuntime()?.stop(),
       // The isolated-spaces host, when the switch is on: its connections into spaces end here.
       () => getSpacesHost()?.close(),
+      () => closeMachinesRuntimes(),
       () => getRelayService()?.stop(),
       () => getDictationRuntime()?.stop(),
       () => openCodeWatcherRuntime.stop(),

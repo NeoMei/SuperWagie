@@ -1,5 +1,7 @@
 import { poolActions } from '../pools/actions.js';
 
+export const REPORT_TOOL = 'openchamber_report';
+
 /**
  * Two capabilities, two tools.
  *
@@ -24,6 +26,7 @@ export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
   { action: 'watch.read', title: 'Read watch activity', description: 'Full reports for this session, oldest first. Optional watchId and limit, at most 100. Pass the returned cursor to continue.' },
   { action: 'watch.stop', title: 'Stop watching', description: 'Stop watchId or all watches in this session. Pending scheduled results arrive together. History remains readable.' },
   ...poolActions,
+  { action: 'machines.list', title: 'List connected machines', description: 'Machines available for delegation and their live status, slots, and projects' },
   { action: 'projects.list', title: 'List configured projects', description: 'No parameters' },
   { action: 'models.list', title: 'Show model preferences', description: 'Default, favorite and recent models; no parameters' },
   { action: 'models.search', title: 'Search models', description: 'The model catalog, favorites and recent models first; optional query, provider, all, limit, offset' },
