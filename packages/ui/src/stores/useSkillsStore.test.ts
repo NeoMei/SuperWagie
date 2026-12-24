@@ -61,7 +61,7 @@ mock.module('./utils/safeStorage', () => ({
   }),
 }));
 
-const { invalidateSkillsLoadCache, selectAvailableSkillsForDirectory, useSkillsStore } = await import('./useSkillsStore');
+const { invalidateSkillsLoadCache, selectAvailableSkillsForDirectory, selectSkillsForDirectory, useSkillsStore } = await import('./useSkillsStore');
 
 describe('useSkillsStore directory resolution', () => {
   beforeEach(() => {
@@ -371,5 +371,44 @@ describe('useSkillsStore directory resolution', () => {
       { id: 'shipped', enabled: false, scope: 'project' },
       { id: 'repo-local-skill', enabled: true, scope: 'project' },
     ]);
+  });
+
+  test('UI selectors hide upstream OpenCode and Report built-in skills with stable array references', () => {
+    const repoSkill = {
+      id: 'repo-local-skill',
+      name: 'repo-local-skill',
+      path: `${activeProjectPath}/.opencode/skills/repo-local-skill/SKILL.md`,
+      scope: 'project' as const,
+      source: 'opencode' as const,
+      description: 'Repo local skill',
+    };
+    const openCodeBuiltIn = {
+      id: 'opencode',
+      name: 'OpenCode',
+      path: 'skill://opencode/SKILL.md',
+      scope: 'user' as const,
+      source: 'opencode' as const,
+      description: 'OpenCode docs',
+    };
+    const reportBuiltIn = {
+      id: 'report',
+      name: 'Report',
+      path: 'skill://report/SKILL.md',
+      scope: 'user' as const,
+      source: 'opencode' as const,
+      description: 'Report bug',
+    };
+    useSkillsStore.setState({
+      skills: [openCodeBuiltIn, reportBuiltIn, repoSkill],
+      skillsByDirectory: { [activeProjectPath]: [openCodeBuiltIn, reportBuiltIn, repoSkill] },
+      policiesByDirectory: { [activeProjectPath]: [] },
+    });
+
+    const state = useSkillsStore.getState();
+    const visible = selectSkillsForDirectory(state);
+    expect(visible).toEqual([repoSkill]);
+    expect(selectSkillsForDirectory(state)).toBe(visible);
+    expect(selectAvailableSkillsForDirectory(state)).toEqual([repoSkill]);
+    expect(state.skillsByDirectory[activeProjectPath]).toHaveLength(3);
   });
 });
