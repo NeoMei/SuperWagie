@@ -7,7 +7,7 @@ import { xuangeneGroupTasks } from '@/components/session/sidebar/xuangene/xuange
 
 import {
   getXuangeneTasks, resetXuangeneTaskFeed, subscribeXuangeneTasks, takeXuangeneArrivals,
-  takeXuangeneResumeNotices,
+  takeXuangeneResumeNotices, type TaskEventsFeedRead,
 } from './taskFeed';
 
 type StatusAnswer =
@@ -62,6 +62,14 @@ type FakeFeed = {
   delays: () => number[];
   scheduled: () => number;
   runNext: () => Promise<void>;
+  readTaskEvents?: (after: number | null) => Promise<TaskEventsFeedRead>;
+  scheduleEventRetry?: (callback: () => void, delay: number) => () => void;
+  eventAfters: () => Array<number | null>;
+  pendingEvents: () => number;
+  resolveEvent: (read: TaskEventsFeedRead) => void;
+  eventTimerDelays: () => number[];
+  eventTimers: () => number;
+  runEventTimer: () => void;
 };
 
 const flush = async (): Promise<void> => {
@@ -95,7 +103,7 @@ const sameEndpoint = (key: string): RuntimeEndpointChangedDetail => ({
   previousRuntimeKey: `url:${key}.test`,
 });
 
-const createFakeFeed = (): FakeFeed => {
+const createFakeFeed = (options: { events?: boolean } = {}): FakeFeed => {
   let status: ServiceStatus = 'ready';
   let tasksBody = envelope({});
   let answer: 'ok' | 'failed' | 'garbage' | 'cli' | 'not-installed' = 'ok';
@@ -112,8 +120,12 @@ const createFakeFeed = (): FakeFeed => {
   const delays: number[] = [];
   const visibleListeners = new Set<() => void>();
   const runtimeListeners = new Set<(detail: RuntimeEndpointChangedDetail) => void>();
-
-  return {
+  const eventAfters: Array<number | null> = [];
+  const pendingEvents: Array<{ after: number | null; resolve: (read: TaskEventsFeedRead) => void }> = [];
+  const eventTimers = new Map<number, () => void>();
+  const eventDelays: number[] = [];
+  let nextEventTimer = 1;
+  const fake: FakeFeed = {
     readStatus: async (): Promise<StatusAnswer> => ({ ok: true, result: { status } }),
     readTasks: async (): Promise<GuestRequestProxyResult> => {
       reads += 1;
@@ -214,7 +226,39 @@ const createFakeFeed = (): FakeFeed => {
       callback();
       await flush();
     },
+    eventAfters: () => [...eventAfters],
+    pendingEvents: () => pendingEvents.length,
+    resolveEvent: (read) => {
+      const pending = pendingEvents.shift();
+      if (!pending) throw new Error('no pending task event read');
+      pending.resolve(read);
+    },
+    eventTimerDelays: () => [...eventDelays],
+    eventTimers: () => eventTimers.size,
+    runEventTimer: () => {
+      const first = eventTimers.entries().next();
+      if (first.done) throw new Error('no event timer');
+      const [id, callback] = first.value;
+      eventTimers.delete(id);
+      callback();
+    },
   };
+  if (options.events) {
+    fake.readTaskEvents = (after) => {
+      eventAfters.push(after);
+      return new Promise((resolve) => {
+        pendingEvents.push({ after, resolve });
+      });
+    };
+    fake.scheduleEventRetry = (callback, delay) => {
+      const id = nextEventTimer;
+      nextEventTimer += 1;
+      eventDelays.push(delay);
+      eventTimers.set(id, callback);
+      return () => { eventTimers.delete(id); };
+    };
+  }
+  return fake;
 };
 
 const subscribe = (fake: FakeFeed): (() => void) => (
@@ -897,5 +941,143 @@ describe('stopping a terminal task', () => {
 
   test('a completed row with a missing status still polls at 5 seconds', async () => {
     expect(await delayFor({ completed: [rawTask('dn', { status: null, sessionId: 'ses_1' })] })).toBe(5_000);
+  });
+});
+
+describe('xuangene task event long poll', () => {
+  const settleFeed = async (): Promise<void> => {
+    for (let index = 0; index < 4; index += 1) await flush();
+  };
+
+  const startEvents = async (fake: FakeFeed): Promise<() => void> => {
+    fake.setTasks({ pending: [rawTask('a')] });
+    const off = subscribe(fake);
+    await settleFeed();
+    expect(fake.taskReads()).toBe(1);
+    expect(fake.eventAfters()).toEqual([null]);
+    fake.resolveEvent({ kind: 'ok', seq: 0, retryAfterMs: null });
+    await settleFeed();
+    expect(fake.eventAfters()).toEqual([null, 0]);
+    expect(fake.pendingEvents()).toBe(1);
+    return off;
+  };
+
+  test('a wake reads tasks immediately (skipping the 5s timer) and keeps the arrival behavior', async () => {
+    const evented = createFakeFeed({ events: true });
+    const off = await startEvents(evented);
+    evented.setTasks({ pending: [rawTask('a'), rawTask('b')] });
+    evented.resolveEvent({ kind: 'ok', seq: 1, retryAfterMs: null });
+    await settleFeed();
+    expect(evented.taskReads()).toBe(2);
+    expect(takeXuangeneArrivals().map((task) => task.taskId)).toEqual(['b']);
+    expect(evented.eventAfters()).toEqual([null, 0, 1]);
+    expect(evented.scheduled()).toBe(1);
+    off();
+  });
+
+  test('hidden keeps long polling and updates arrivals before the 60s fallback', async () => {
+    const fake = createFakeFeed({ events: true });
+    fake.setHidden(true);
+    const off = await startEvents(fake);
+    expect(fake.delays()).toContain(60_000);
+    fake.setTasks({ pending: [rawTask('a'), rawTask('h2')] });
+    fake.resolveEvent({ kind: 'ok', seq: 1, retryAfterMs: null });
+    await settleFeed();
+    expect(fake.taskReads()).toBe(2);
+    expect(takeXuangeneArrivals().map((task) => task.taskId)).toEqual(['h2']);
+    expect(fake.eventAfters()).toEqual([null, 0, 1]);
+    off();
+  });
+
+  test('disabled backs off 30s, unavailable backs off 1s→2s, and recovery resets backoff', async () => {
+    const fake = createFakeFeed({ events: true });
+    const off = await startEvents(fake);
+
+    fake.resolveEvent({ kind: 'disabled' });
+    await settleFeed();
+    expect(fake.pendingEvents()).toBe(0);
+    expect(fake.eventTimerDelays()).toEqual([30_000]);
+    expect(fake.eventTimers()).toBe(1);
+    expect(fake.scheduled()).toBe(1);
+    expect(fake.taskReads()).toBe(1);
+
+    fake.runEventTimer();
+    await settleFeed();
+    expect(fake.eventAfters()).toEqual([null, 0, 0]);
+    fake.resolveEvent({ kind: 'unavailable' });
+    await settleFeed();
+    expect(fake.eventTimerDelays()).toEqual([30_000, 1_000]);
+    expect(fake.eventTimers()).toBe(1);
+
+    fake.runEventTimer();
+    await settleFeed();
+    expect(fake.eventAfters()).toEqual([null, 0, 0, 0]);
+    fake.resolveEvent({ kind: 'unavailable' });
+    await settleFeed();
+    expect(fake.eventTimerDelays()).toEqual([30_000, 1_000, 2_000]);
+
+    fake.runEventTimer();
+    await settleFeed();
+    fake.setTasks({ pending: [rawTask('a'), rawTask('recovered')] });
+    fake.resolveEvent({ kind: 'ok', seq: 1, retryAfterMs: null });
+    await settleFeed();
+    expect(fake.taskReads()).toBe(2);
+    expect(takeXuangeneArrivals().map((task) => task.taskId)).toEqual(['recovered']);
+    expect(fake.eventAfters()).toEqual([null, 0, 0, 0, 0, 1]);
+
+    fake.resolveEvent({ kind: 'unavailable' });
+    await settleFeed();
+    expect(fake.eventTimerDelays().at(-1)).toBe(1_000);
+    off();
+  });
+
+  test('a wake during an in-flight tick marks one pending rerun instead of overlapping', async () => {
+    const fake = createFakeFeed({ events: true });
+    const off = await startEvents(fake);
+
+    fake.holdTasks();
+    fake.fireVisible();
+    await settleFeed();
+    expect(fake.taskReads()).toBe(2);
+    expect(fake.scheduled()).toBe(0);
+
+    fake.resolveEvent({ kind: 'ok', seq: 1, retryAfterMs: null });
+    await settleFeed();
+    expect(fake.taskReads()).toBe(2);
+
+    fake.setTasks({ pending: [rawTask('a'), rawTask('after-flight')] });
+    fake.releaseTasks();
+    await settleFeed();
+    await settleFeed();
+    expect(fake.taskReads()).toBe(3);
+    expect(takeXuangeneArrivals().map((task) => task.taskId)).toEqual(['after-flight']);
+    off();
+  });
+
+  test('a runtime switch rebuilds the subscription and ignores the old in-flight reply; teardown ignores late replies', async () => {
+    const fake = createFakeFeed({ events: true });
+    const off = await startEvents(fake);
+    expect(fake.taskReads()).toBe(1);
+
+    fake.fireRuntimeChange(switchingFrom('old', 'new'));
+    await settleFeed();
+    expect(fake.taskReads()).toBe(2);
+    expect(fake.eventAfters()).toEqual([null, 0, null]);
+    expect(fake.pendingEvents()).toBe(2);
+
+    fake.resolveEvent({ kind: 'ok', seq: 5, retryAfterMs: null });
+    await settleFeed();
+    expect(fake.taskReads()).toBe(2);
+
+    fake.resolveEvent({ kind: 'ok', seq: 1, retryAfterMs: null });
+    await settleFeed();
+    expect(fake.taskReads()).toBe(3);
+    expect(fake.eventAfters()).toEqual([null, 0, null, 1]);
+
+    off();
+    expect(fake.pendingEvents()).toBe(1);
+    fake.resolveEvent({ kind: 'ok', seq: 2, retryAfterMs: null });
+    await settleFeed();
+    expect(fake.taskReads()).toBe(3);
   });
 });

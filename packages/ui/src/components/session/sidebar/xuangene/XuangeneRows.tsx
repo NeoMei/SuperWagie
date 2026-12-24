@@ -222,12 +222,19 @@ export const XuangeneFolderRow: React.FC<{
  * background command is still in its turn, and the counter must not settle.
  * Idle sessions render nothing: no counter and no state of their own.
  */
-const XuangeneTaskActivity: React.FC<{ sessionId: string; title?: string }> = ({ sessionId, title }) => {
+const XuangeneTaskActivity: React.FC<{ sessionId: string; title?: string; meta?: string }> = ({
+  sessionId,
+  title,
+  meta,
+}) => {
   const activity = useSessionTurnActivity(sessionId);
+  const startedAt = useSessionActivityStartedAt(sessionId);
   if (activity === null) return null;
   return <span title={title} className="ms-auto flex shrink-0 items-center gap-1 text-[11px] text-[var(--status-info)]">
     <SessionActivityIndicator state={activity} />
-    <SessionActivityDuration sessionId={sessionId} running className="typography-micro" />
+    {startedAt !== undefined
+      ? <SessionActivityDuration sessionId={sessionId} running className="typography-micro" />
+      : meta ? <span className="shrink-0 text-muted-foreground">{meta}</span> : null}
   </span>;
 };
 
@@ -284,7 +291,9 @@ export const XuangeneTaskRow: React.FC<{
         meta={xuangeneTaskMeta(task, t)}
       />;
     }
-    if (task.sessionId !== null) return <XuangeneTaskActivity sessionId={task.sessionId} />;
+    if (task.sessionId !== null) {
+      return <XuangeneTaskActivity sessionId={task.sessionId} meta={xuangeneTaskMeta(task, t)} />;
+    }
     return <span className="ms-auto shrink-0 text-[11px] text-muted-foreground">{t('sessions.sidebar.xuangene.claiming')}</span>;
   };
   const content = <>
