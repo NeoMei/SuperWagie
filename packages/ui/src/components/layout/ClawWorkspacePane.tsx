@@ -36,6 +36,7 @@ const ADD_AGENT_HOOK_SCRIPT = [
   '(() => {',
   '  if (window.__ocBenmaAddAgentHook) return;',
   '  window.__ocBenmaAddAgentHook = true;',
+  '  try { window.sessionStorage.setItem("xiashuo.benmaEmbed", "1"); } catch {}',
   "  const labels = new Set(['添加智能体', 'Add agent', 'Add Agent']);",
   '  const findTarget = (node) => {',
   '    let el = node && node.nodeType === 1 ? node : (node && node.parentElement) || null;',
