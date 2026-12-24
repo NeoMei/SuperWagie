@@ -281,4 +281,37 @@ describe('createAutoResume', () => {
     expect(run.calls.prompt).toEqual([]);
     expect(run.calls.bind).toEqual([]);
   });
+
+  test('运行中再次 runOnce：合并标记，结束后补跑一次', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    const claimed: string[] = [];
+    let current = payload([rawTask({ taskId: 'tsk_1' })]);
+    const run = harness({
+      readTasks: async () => {
+        reads += 1;
+        const snapshot = current;
+        if (reads === 1) await gate;
+        return snapshot;
+      },
+      claim: async (taskId) => {
+        claimed.push(taskId);
+        return { kind: 'ok', issueId: 'iss_1' };
+      },
+    });
+    const first = run.auto.runOnce();
+    await Promise.resolve();
+    await Promise.resolve();
+    // The first pass is in flight; two wakes merge into one rerun.
+    current = payload([rawTask({ taskId: 'tsk_2' })]);
+    expect(await run.auto.runOnce()).toBeUndefined();
+    expect(await run.auto.runOnce()).toBeUndefined();
+    expect(reads).toBe(1);
+    release();
+    await first;
+    expect(reads).toBe(2);
+    expect(claimed).toEqual(['tsk_1', 'tsk_2']);
+    expect(run.calls.prompt).toHaveLength(2);
+  });
 });

@@ -2,7 +2,7 @@ import { connectHost, GUEST_SESSION_ACTIVITIES_MAX, HostRequestError, type Guest
 import { applyHostReady, mountSpinner } from '@openchamber/sdk/ui';
 
 import { readAutoUpdate, writeAutoUpdate } from '../shared/auto-update.ts';
-import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
+import { jsonNumber, jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
 import { errorKey, joinSentences, noteFor, panelLocale, setPanelLocale, t, type MessageKey, type PanelPhase } from './i18n.ts';
 import {
   archMismatch, jobOutcome, kindOf, normalizeCheck, normalizeJob, normalizeStatus, versionMismatch,
@@ -337,12 +337,20 @@ const TASKS_TTL_MS = 5_000;
 // `/tasks` cannot ride the status poll: at 30s idle it would show an arrival a
 // half-minute late. This timer is independent and screened while a dialog is up.
 const TASKS_TICK_MS = 5_000;
+const TASK_EVENTS_WAIT_MS = 8_000;
+const TASK_EVENTS_UNAVAILABLE_BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 let lastTasks = 0;
 /** Last successful `/tasks` body; an unchanged body must not repaint the panel. */
 let lastTasksBody: string | null = null;
 /** Pending ids from the last read; null until the first read records a baseline. */
 let pendingIds: Set<string> | null = null;
 let tasksInflight = false;
+let pendingTaskRefresh = false;
+let taskEventsActive = false;
+let taskEventsGeneration = 0;
+let taskEventsRetryTimer = 0;
+let taskEventsSleepResolve: (() => void) | null = null;
+let taskEventsSeq: number | null = null;
 /** Pending rows already checked for a rework round: taskId → directory usable. */
 const pendingDirectories = new Map<string, boolean>();
 /** Last `/tasks` failure code, null when the last read worked. */
@@ -537,6 +545,7 @@ const loadTasks = async (): Promise<void> => {
   } finally {
     tasksInflight = false;
     if (changed && !screenOwned()) render();
+    if (pendingTaskRefresh && !screenOwned()) scheduleTasks();
   }
 };
 
@@ -570,11 +579,92 @@ const refreshWithTasks = (): void => {
 const scheduleTasks = (): void => {
   clearTimeout(tasksTimer);
   if (screenOwned() || !status?.binary) return;
+  if (pendingTaskRefresh && !tasksInflight) {
+    pendingTaskRefresh = false;
+    lastTasks = 0;
+    void loadTasks().finally(scheduleTasks);
+    return;
+  }
   tasksTimer = window.setTimeout(() => {
     // The dialog may have opened during the wait; never read under it.
     if (Date.now() - lastTasks >= TASKS_TTL_MS) void loadTasks().finally(scheduleTasks);
     else scheduleTasks();
   }, TASKS_TICK_MS);
+};
+
+const wakeTasks = (): void => {
+  lastTasks = 0;
+  clearTimeout(tasksTimer);
+  pendingTaskRefresh = true;
+  scheduleTasks();
+};
+
+const sleepTaskEvents = (ms: number, generation: number): Promise<void> => new Promise((resolve) => {
+  if (!taskEventsActive || generation !== taskEventsGeneration) {
+    resolve();
+    return;
+  }
+  taskEventsSleepResolve = resolve;
+  taskEventsRetryTimer = window.setTimeout(() => {
+    taskEventsRetryTimer = 0;
+    taskEventsSleepResolve = null;
+    resolve();
+  }, ms);
+});
+
+const stopTaskEvents = (): void => {
+  taskEventsGeneration += 1;
+  taskEventsActive = false;
+  if (taskEventsRetryTimer) clearTimeout(taskEventsRetryTimer);
+  taskEventsRetryTimer = 0;
+  const resolveSleep = taskEventsSleepResolve;
+  taskEventsSleepResolve = null;
+  resolveSleep?.();
+};
+
+const runTaskEvents = async (generation: number): Promise<void> => {
+  let backoff = 0;
+  const nextUnavailableDelay = (): number => {
+    const index = Math.min(backoff, TASK_EVENTS_UNAVAILABLE_BACKOFF_MS.length - 1);
+    const delay = TASK_EVENTS_UNAVAILABLE_BACKOFF_MS[index] ?? 30_000;
+    backoff += 1;
+    return delay;
+  };
+  while (taskEventsActive && generation === taskEventsGeneration) {
+    const query = taskEventsSeq === null
+      ? `/task/events?wait=${TASK_EVENTS_WAIT_MS}`
+      : `/task/events?after=${taskEventsSeq}&wait=${TASK_EVENTS_WAIT_MS}`;
+    let delay = 0;
+    try {
+      const payload = await requestJson('GET', query);
+      if (!taskEventsActive || generation !== taskEventsGeneration) return;
+      const rawSeq = jsonNumber(payload.seq);
+      const seq = rawSeq !== null && rawSeq >= 0 ? Math.trunc(rawSeq) : null;
+      if (payload.disabled === true) {
+        backoff = 0;
+        delay = 30_000;
+      } else if (payload.ok === true && seq !== null) {
+        backoff = 0;
+        const changed = taskEventsSeq === null ? seq > 0 : seq !== taskEventsSeq;
+        taskEventsSeq = seq;
+        if (changed) wakeTasks();
+        continue;
+      } else {
+        delay = nextUnavailableDelay();
+      }
+    } catch {
+      if (!taskEventsActive || generation !== taskEventsGeneration) return;
+      delay = nextUnavailableDelay();
+    }
+    if (delay > 0) await sleepTaskEvents(delay, generation);
+  }
+};
+
+const startTaskEvents = (): void => {
+  if (taskEventsActive || document.visibilityState === 'hidden' || !status?.binary) return;
+  taskEventsActive = true;
+  const generation = ++taskEventsGeneration;
+  void runTaskEvents(generation);
 };
 
 const schedule = (): void => {
@@ -645,6 +735,7 @@ const refresh = async (): Promise<void> => {
     schedule();
   }
   if (status?.binary) {
+    startTaskEvents();
     // A check is about the binary it ran against. An upgrade elsewhere (or by
     // the job below) leaves a verdict about the previous version; the panel then
     // says "update to vX" while already running vX.
@@ -653,6 +744,8 @@ const refresh = async (): Promise<void> => {
       update = null;
       lastCheck = 0;
     }
+  } else {
+    stopTaskEvents();
   }
   if (status?.binary && Date.now() - lastTasks > TASKS_TTL_MS) void loadTasks();
   if (status?.binary && (update === null || Date.now() - lastCheck > CHECK_TTL_MS)) void checkUpdate();
@@ -2810,13 +2903,16 @@ document.addEventListener('visibilitychange', () => {
     // A hidden panel must not keep polling the job either.
     clearTimeout(jobTimer);
     jobTimer = 0;
+    stopTaskEvents();
     stopSessionActivities();
     return;
   }
+  lastTasks = 0;
   if (!screenOwned()) {
     if (taskState.list) syncSessionActivities(taskState.list);
     void refresh();
   }
+  startTaskEvents();
   // The job may have finished while hidden, and refresh alone would leave a
   // stale "running" job card; one poll settles it.
   if (job?.state === 'running' && pollingJobId) startJobPolling(pollingJobId);
@@ -2846,6 +2942,7 @@ window.addEventListener('pagehide', () => {
   clearTimeout(tasksTimer);
   clearTimeout(confirmTimer);
   clearTimeout(jobTimer);
+  stopTaskEvents();
   stopSessionActivities();
   host.dispose();
 });

@@ -29,6 +29,10 @@ import {
   type BindRequest, type DeliveryAckRequest, type TaskReply, type WorkspaceProbe,
 } from './tasks.ts';
 import { clampWait, createTeamEventsClient, readDaemonStatus } from './teamEvents.ts';
+import {
+  clampServiceWait, createTaskEventsDaemonClient, createTaskEventsHub, createTaskEventsLoop,
+  parseTaskEventsAfter,
+} from './taskEvents.ts';
 
 // Windows refuses to rename a directory that some process uses as its cwd, and
 // the host spawns services with cwd = package directory. Leaving it keeps the
@@ -502,6 +506,40 @@ const teamEvents = createTeamEventsClient({
   readStatus: () => readDaemonStatus({ resolveBinary, managedByOf, runCli }),
 });
 
+const taskEventsHub = createTaskEventsHub({ invalidate: () => tasksCache.invalidate() });
+const taskEventsLoop = createTaskEventsLoop({
+  client: createTaskEventsDaemonClient({
+    readStatus: () => readDaemonStatus({ resolveBinary, managedByOf, runCli }),
+  }),
+  hub: taskEventsHub,
+});
+let taskEventsStarted = false;
+let taskEventsFirstSettled: () => void = () => {};
+const taskEventsFirst = new Promise<void>((resolve) => { taskEventsFirstSettled = resolve; });
+const runTaskEvents = async (): Promise<void> => {
+  let first = true;
+  for (;;) {
+    let delay = 0;
+    try {
+      delay = await taskEventsLoop.step();
+    } catch {
+      delay = 30_000;
+    }
+    if (first) {
+      first = false;
+      taskEventsFirstSettled();
+    }
+    if (delay > 0) await new Promise<void>((resolve) => { setTimeout(resolve, delay); });
+  }
+};
+const ensureTaskEvents = (): Promise<void> => {
+  if (!taskEventsStarted) {
+    taskEventsStarted = true;
+    void runTaskEvents();
+  }
+  return taskEventsFirst;
+};
+
 /**
  * Deliveries use the same 5-minute `workspace list` cache as `/tasks`, then one
  * `task deliveries` per workspace. It deliberately has no `/tasks`-style cache:
@@ -658,6 +696,16 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     }
     res.setHeader('Cache-Control', 'no-store');
     json(res, 200, outcome.body);
+    return;
+  }
+
+  if (route === 'GET /task/events') {
+    await ensureTaskEvents();
+    const wait = clampServiceWait(url.searchParams.get('wait'));
+    const after = parseTaskEventsAfter(url.searchParams.get('after'));
+    const reply = await taskEventsHub.wait(after, wait);
+    res.setHeader('Cache-Control', 'no-store');
+    json(res, 200, reply);
     return;
   }
 

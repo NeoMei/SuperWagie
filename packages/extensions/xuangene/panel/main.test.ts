@@ -35,7 +35,7 @@ const pendingTask = (directory: string | null) => ({
 /** Only the show-payload fields a handoff case needs to override. */
 type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' }; cliIdentity?: JsonRow; cliHandoff?: JsonRow; identityProbe?: JsonRow; respondService?: (method: string, path: string, body: JsonRow | null) => JsonRow | null; failService?: (method: string, path: string) => string | null; holdIdentity?: boolean; setupJobId?: string; jobFor?: (id: string) => JsonRow | null | undefined }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' }; cliIdentity?: JsonRow; cliHandoff?: JsonRow; identityProbe?: JsonRow; respondService?: (method: string, path: string, body: JsonRow | null) => JsonRow | null; failService?: (method: string, path: string) => string | null; holdIdentity?: boolean; setupJobId?: string; jobFor?: (id: string) => JsonRow | null | undefined; taskEvents?: (path: string, respond: (body: JsonRow) => void) => void }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -91,6 +91,8 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   const serviceCalls: Array<{ method: string; path: string; body: JsonRow | null }> = [];
   let heldHost: Extract<GuestMessage, { type: 'request' }> | null = null;
   let heldOpenSession: Extract<GuestMessage, { type: 'open-session' }> | null = null;
+  let holdTasksNow = false;
+  const heldTasks: Extract<GuestMessage, { type: 'service-request' }>[] = [];
   let logOpens = 0;
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
   const reply = (message: GuestMessage, payload?: HostResultPayload) => {
@@ -242,6 +244,10 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           reply(message, { status: 200, body: JSON.stringify(custom) });
           return;
         }
+        if (path.startsWith('/task/events') && options.taskEvents) {
+          options.taskEvents(path, (payload) => reply(message, { status: 200, body: JSON.stringify(payload) }));
+          return;
+        }
         if (path === '/identity') {
           reply(message, { status: 200, body: JSON.stringify(options.identityProbe ?? { ok: true, authenticated: false, code: 'identity_required' }) });
           return;
@@ -276,6 +282,10 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           const customJob = options.jobFor?.(id);
           reply(message, { status: 200, body: JSON.stringify(customJob ?? jobPayload ?? { ok: true, state: 'running', phase: 'script' }) });
         } else if (path === '/tasks') {
+          if (holdTasksNow) {
+            heldTasks.push(message);
+            return;
+          }
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: tasksPayload }) });
         } else if (path.startsWith('/task/show')) {
           reply(message, { status: 200, body: JSON.stringify({ ok: true, payload: {
@@ -360,6 +370,14 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       publishProjects();
     },
     setTasks: (workspaces: unknown[]) => { tasksPayload = { workspaces }; },
+    setPending: (pending: unknown[]) => { tasksPayload = { daemon: { status: 'online' }, roles: [], pending, claimed: [], running: [], completed: [] }; },
+    holdTasks: () => { holdTasksNow = true; },
+    releaseTasks: () => {
+      holdTasksNow = false;
+      for (const held of heldTasks.splice(0)) {
+        reply(held, { status: 200, body: JSON.stringify({ ok: true, payload: tasksPayload }) });
+      }
+    },
     setActivities: (next: GuestSessionActivitiesSnapshot['activities']) => { activities = { ...next }; publishActivities(); },
     activitySubscribes,
     activityUnsubscribes,
@@ -2847,5 +2865,186 @@ describe('已完成任务的会话仍在处理中', () => {
     expect(panel.activitySubscribes).toHaveLength(2);
     expect(panel.activityIds).toEqual(['ses_done']);
     expect(panel.document.querySelector('.it.run .rk-stat')?.textContent).toBe('会话处理中');
+  });
+});
+
+describe('任务状态实时推送（panel）', () => {
+  type EventCall = { path: string; respond: (body: JsonRow) => void };
+  const rawPending = (taskId: string, title: string): JsonRow => ({
+    taskId, issueTitle: title, directory: T5, createdAt: '2026-12-24T00:00:00Z',
+  });
+  const taskReads = (panel: { requests: string[] }): number =>
+    panel.requests.filter((path) => path === '/tasks').length;
+  const eventRequests = (panel: { requests: string[] }): number =>
+    panel.requests.filter((path) => path.startsWith('/task/events')).length;
+
+  test('唤醒立即强制读 /tasks（跳过 5s TTL），并继续用新 after 长轮询', async () => {
+    const calls: EventCall[] = [];
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      pending: [rawPending('tsk_a', '任务 A')],
+      taskEvents: (path, respond) => { calls.push({ path, respond }); },
+    });
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.path).toBe('/task/events?wait=8000');
+    const readsBefore = taskReads(panel);
+
+    panel.setPending([rawPending('tsk_b', '新到任务 B')]);
+    calls[0]?.respond({ ok: true, seq: 1 });
+    await settle();
+    expect(taskReads(panel)).toBe(readsBefore + 1);
+    expect(panel.document.body.textContent).toContain('新到任务 B');
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.path).toBe('/task/events?after=1&wait=8000');
+
+    // Same seq is not a wake: polling continues without another read.
+    calls[1]?.respond({ ok: true, seq: 1 });
+    await settle();
+    expect(taskReads(panel)).toBe(readsBefore + 1);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.path).toBe('/task/events?after=1&wait=8000');
+  });
+
+  test('tasksInflight 时唤醒记 pendingRefresh，当前读完补一次', async () => {
+    const calls: EventCall[] = [];
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      pending: [rawPending('tsk_a', '任务 A')],
+      taskEvents: (path, respond) => { calls.push({ path, respond }); },
+    });
+    await settle();
+    panel.holdTasks();
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'hidden', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle();
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'visible', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle();
+    await settle();
+    const readsWithHeld = taskReads(panel);
+    expect(readsWithHeld).toBeGreaterThanOrEqual(2);
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+
+    panel.setPending([rawPending('tsk_b', '补读任务 B')]);
+    calls.at(-1)?.respond({ ok: true, seq: 1 });
+    await settle();
+    expect(taskReads(panel)).toBe(readsWithHeld);
+
+    panel.releaseTasks();
+    await settle();
+    await settle();
+    expect(taskReads(panel)).toBe(readsWithHeld + 1);
+    expect(panel.document.body.textContent).toContain('补读任务 B');
+  });
+
+  test('dialog 打开时唤醒只记 pendingRefresh，不打断输入；关闭后补读一次', async () => {
+    const calls: EventCall[] = [];
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      pending: [rawPending('tsk_a', '任务 A')],
+      taskEvents: (path, respond) => { calls.push({ path, respond }); },
+    });
+    await settle();
+    takeButton(panel.document).click();
+    await settle();
+    expect(panel.document.querySelector('.dlg')).not.toBeNull();
+    const readsBefore = taskReads(panel);
+
+    panel.setPending([rawPending('tsk_b', '关闭后补读 B')]);
+    calls.at(-1)?.respond({ ok: true, seq: 1 });
+    await settle();
+    expect(taskReads(panel)).toBe(readsBefore);
+    expect(panel.document.querySelector('.dlg')).not.toBeNull();
+
+    panel.document.dispatchEvent(new panel.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle();
+    await settle();
+    expect(panel.document.querySelector('.dlg')).toBeNull();
+    expect(taskReads(panel)).toBe(readsBefore + 1);
+    expect(panel.document.body.textContent).toContain('关闭后补读 B');
+  });
+
+  test('hidden 停止长轮询并忽略在途响应；visible 重建订阅并刷新', async () => {
+    const calls: EventCall[] = [];
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      pending: [rawPending('tsk_a', '任务 A')],
+      taskEvents: (path, respond) => { calls.push({ path, respond }); },
+    });
+    await settle();
+    expect(calls).toHaveLength(1);
+
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'hidden', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle();
+    const readsBefore = taskReads(panel);
+    calls[0]?.respond({ ok: true, seq: 1 });
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(taskReads(panel)).toBe(readsBefore);
+
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'visible', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle();
+    await settle();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.path).toBe('/task/events?wait=8000');
+    expect(taskReads(panel)).toBeGreaterThan(readsBefore);
+  });
+
+  test('disabled 不热循环；重新可见重建后可恢复实时唤醒', async () => {
+    const calls: EventCall[] = [];
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      pending: [rawPending('tsk_a', '任务 A')],
+      taskEvents: (path, respond) => { calls.push({ path, respond }); },
+    });
+    await settle();
+    calls[0]?.respond({ ok: true, disabled: true });
+    await settle();
+    expect(calls).toHaveLength(1);
+
+    panel.setPending([rawPending('tsk_b', '恢复实时 B')]);
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'hidden', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle();
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'visible', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle();
+    await settle();
+    expect(calls).toHaveLength(2);
+    const readsBefore = taskReads(panel);
+    calls[1]?.respond({ ok: true, seq: 1 });
+    await settle();
+    expect(taskReads(panel)).toBe(readsBefore + 1);
+    expect(panel.document.body.textContent).toContain('恢复实时 B');
+  });
+
+  test('长轮询失败退回轮询并按 1s 退避重试，恢复后重新实时', async () => {
+    const calls: EventCall[] = [];
+    let failEvents = true;
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      pending: [rawPending('tsk_a', '任务 A')],
+      failService: (_method, path) => (path.startsWith('/task/events') && failEvents ? 'service down' : null),
+      taskEvents: (path, respond) => { calls.push({ path, respond }); },
+    });
+    await settle();
+    expect(eventRequests(panel)).toBe(1);
+    expect(calls).toHaveLength(0);
+
+    failEvents = false;
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.path).toBe('/task/events?wait=8000');
+
+    panel.setPending([rawPending('tsk_b', '退避后恢复 B')]);
+    const readsBefore = taskReads(panel);
+    calls[0]?.respond({ ok: true, seq: 1 });
+    await settle();
+    expect(taskReads(panel)).toBe(readsBefore + 1);
+    expect(panel.document.body.textContent).toContain('退避后恢复 B');
   });
 });
