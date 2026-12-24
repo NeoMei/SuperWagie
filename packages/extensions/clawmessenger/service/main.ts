@@ -131,6 +131,66 @@ const startUpdate = (): Json => {
 
 const updateStatus = (): Json => ({ ...updateJob, code: updateJob.code ?? null, detail: updateJob.detail });
 
+// --- IM token auto-recovery ----------------------------------------------
+// The RongCloud token issued at pairing has a limited lifetime. When it
+// expires, the supervisor's IM bridge fails ("sidecar is closed" loops) and
+// the device shows offline in 虾说 even though the daemon is running. The CLI
+// can mint a fresh token with `agentsbb login` — no browser interaction needed.
+// Detect the broken state via /status (`token: missing`) plus the running
+// daemon, refresh, and restart the supervisor. Gated: one attempt per 10 min,
+// max 3 consecutive (a manual restart resets the counter).
+type LoginJob = { running: boolean; ok: boolean | null; detail: string; finishedAt: number | null };
+let loginJob: LoginJob = { running: false, ok: null, detail: '', finishedAt: null };
+let loginAttempts = 0;
+let lastLoginAttemptAt = 0;
+const LOGIN_COOLDOWN_MS = 10 * 60_000;
+const MAX_LOGIN_ATTEMPTS = 3;
+
+const loginStatus = (): Json => ({ ...loginJob, attempts: loginAttempts });
+
+const needsTokenRecovery = (st: Row): boolean => {
+  const daemonLine = str(st.daemon);
+  const running = /running/i.test(daemonLine);
+  const tokenMissing = str(st.token).toLowerCase() !== 'present';
+  return running && tokenMissing;
+};
+
+const startLogin = (): Json => {
+  const now = Date.now();
+  if (loginJob.running) return { ok: true, code: 'already-running' };
+  if (now - lastLoginAttemptAt < LOGIN_COOLDOWN_MS || loginAttempts >= MAX_LOGIN_ATTEMPTS) {
+    return { ok: false, code: 'login-cooldown', detail: '自动登录已达重试上限，请手动执行 agentsbb login' };
+  }
+  lastLoginAttemptAt = now;
+  loginAttempts += 1;
+  loginJob = { running: true, ok: null, detail: '', finishedAt: null };
+  void (async () => {
+    const login = await runCli(['login'], 30_000);
+    const refreshed = login.ok;
+    let restarted = false;
+    if (refreshed) {
+      const restart = await runCli(['daemon', 'restart'], 60_000);
+      restarted = restart.ok;
+    }
+    loginJob = {
+      running: false,
+      ok: refreshed && restarted,
+      detail: refreshed
+        ? (restarted ? 'token refreshed, supervisor restarted' : 'token refreshed; supervisor restart failed')
+        : (login.stderr || login.stdout || 'agentsbb login failed'),
+      finishedAt: Date.now(),
+    };
+  })().catch((error: unknown) => {
+    loginJob = {
+      running: false,
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+      finishedAt: Date.now(),
+    };
+  });
+  return { ok: true, code: 'started' };
+};
+
 // --- CLI install ----------------------------------------------------------
 // One-click install from the panel: the official install.ps1 scripts now
 // provision the multica CLI, which this panel does not drive. Download the
@@ -327,6 +387,13 @@ const readAgentStatus = async (): Promise<Row> => {
 
 const status = async (): Promise<Json> => {
   const [cli, st] = await Promise.all([probeInstalledCli(), readAgentStatus()]);
+  // IM token 过期会让设备在虾说侧显示离线（daemon 还在跑）。检测到这种状态
+  // 就自动刷新 token 并重启 supervisor；有冷却与次数上限，不会无限循环。
+  if (needsTokenRecovery(st)) {
+    startLogin();
+  } else if (str(st.token).toLowerCase() === 'present') {
+    loginAttempts = 0;
+  }
 
   const daemonLine = str(st.daemon);
   const pidMatch = daemonLine.match(/PID\s+(\d+)/i);
@@ -992,6 +1059,10 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (route === 'GET /update-status') {
     send(res, 200, updateStatus());
+    return;
+  }
+  if (route === 'GET /login-status') {
+    send(res, 200, loginStatus());
     return;
   }
   if (route === 'POST /install') {
