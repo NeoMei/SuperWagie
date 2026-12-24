@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 
 import {
   FALLBACK_GUEST_ICON,
+  GUEST_BRAND_COLORS,
+  guestBrandColor,
   guestPackageIconSrc,
   isGuestPackageSvgIcon,
   resolveGuestIconName,
@@ -58,5 +61,23 @@ describe('guestPackageIconSrc', () => {
 
   test('skips Remixicon names', () => {
     expect(guestPackageIconSrc('gitlab', 'gitlab', (path) => path)).toBe(undefined);
+  });
+});
+
+describe('guestBrandColor', () => {
+  test('returns official brand colors matching each extension icon.svg', () => {
+    const xuangeneSvg = readFileSync(new URL('../../../../extensions/xuangene/panel/icon.svg', import.meta.url), 'utf8');
+    const clawSvg = readFileSync(new URL('../../../../extensions/clawmessenger/panel/icon.svg', import.meta.url), 'utf8');
+
+    expect(guestBrandColor('openchamber-builtin-xuangene')).toBe('#C45634');
+    expect(xuangeneSvg).toContain(`fill="${GUEST_BRAND_COLORS['openchamber-builtin-xuangene']}"`);
+    expect(guestBrandColor('openchamber-builtin-clawmessenger')).toBe('#E8622B');
+    expect(clawSvg).toContain(`fill="${GUEST_BRAND_COLORS['openchamber-builtin-clawmessenger']}"`);
+  });
+
+  test('ignores unknown guests and Object.prototype keys', () => {
+    expect(guestBrandColor(undefined)).toBeUndefined();
+    expect(guestBrandColor('some-other-guest')).toBeUndefined();
+    expect(guestBrandColor('toString')).toBeUndefined();
   });
 });

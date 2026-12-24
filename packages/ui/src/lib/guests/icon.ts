@@ -36,6 +36,19 @@ export const guestPackageIconSrc = (
     : undefined
 );
 
+/**
+ * Official product logo colors for built-in panels whose rail/header glyphs
+ * should match their brand instead of inheriting the active theme primary.
+ */
+export const GUEST_BRAND_COLORS: Readonly<Record<string, string>> = {
+  'openchamber-builtin-xuangene': '#C45634',
+  'openchamber-builtin-clawmessenger': '#E8622B',
+};
+
+export const guestBrandColor = (guestId: string | undefined): string | undefined => (
+  guestId && Object.hasOwn(GUEST_BRAND_COLORS, guestId) ? GUEST_BRAND_COLORS[guestId] : undefined
+);
+
 /** What `GuestIcon` draws: a host sprite name, or a package SVG under `iconSrc` (masked in `currentColor`). */
 type GuestToolIcon = {
   icon: IconName;
