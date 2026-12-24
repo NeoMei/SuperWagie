@@ -1,84 +1,72 @@
 {
   "component": "cua-driver",
-  "version": "0.82.1",
+  "version": "0.85.0",
   "repository": "https://github.com/trycua/cua",
-  "tag": "cua-driver-rs-v0.82.1",
-  "commit": "9daf84643781286443a1fcb949c0e76abfa9bd75",
-  "archiveUrl": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-v0.82.1-skills.tar.gz",
-  "archiveSha256": "fdbace8d8f52f285bb5d0c60624addadee6e54d8781f878ffbb962d155cc4a72",
+  "tag": "cua-driver-rs-v0.85.0",
+  "commit": "202c54051f97dd5f1533a4377aa9bb3860662232",
+  "archiveUrl": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-v0.85.0-skills.tar.gz",
+  "archiveSha256": "389d2c11ca274ac34aff12ced8bfcee1e667407e7f9ccfa0424a8cb2420e09ae",
   "adaptations": {},
   "files": [
     {
       "path": "BROWSER.md",
-      "sourcePath": "BROWSER.md",
-      "upstreamSha256": "4aea6aa2dbfed2e0c8d0cc7922c1b116f2ed2b326566ab9b3f83aea8464b3e7e",
-      "shippedSha256": "4aea6aa2dbfed2e0c8d0cc7922c1b116f2ed2b326566ab9b3f83aea8464b3e7e"
+      "upstreamSha256": "7c76cb423beb2ec24fdec1e6d076d1a06c8026a156578529982baa2bde76bdd3",
+      "shippedSha256": "7c76cb423beb2ec24fdec1e6d076d1a06c8026a156578529982baa2bde76bdd3"
     },
     {
       "path": "EMBEDDING.md",
-      "sourcePath": "EMBEDDING.md",
       "upstreamSha256": "37ea6d154a4c919574c889278310498ec0c93b3e15b2f172d49ebdfe1467a17f",
       "shippedSha256": "37ea6d154a4c919574c889278310498ec0c93b3e15b2f172d49ebdfe1467a17f"
     },
     {
       "path": "LICENSE",
-      "sourcePath": "LICENSE",
       "upstreamSha256": "c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9",
       "shippedSha256": "c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9"
     },
     {
       "path": "LINUX.md",
-      "sourcePath": "LINUX.md",
-      "upstreamSha256": "5f61a782e022df4b44edf0d60534059a6c6bf6bd8ccb68a85851046fa786a540",
-      "shippedSha256": "5f61a782e022df4b44edf0d60534059a6c6bf6bd8ccb68a85851046fa786a540"
+      "upstreamSha256": "5fba57346156a731694f15df8a7f2f85452eb40b5f7f117ff6efd9910b5978b0",
+      "shippedSha256": "5fba57346156a731694f15df8a7f2f85452eb40b5f7f117ff6efd9910b5978b0"
     },
     {
       "path": "MACOS.md",
-      "sourcePath": "MACOS.md",
-      "upstreamSha256": "2b70c1f18e5b457a540c6f81a11521c2aaa02ac5def33e6a38d45d5885788873",
-      "shippedSha256": "2b70c1f18e5b457a540c6f81a11521c2aaa02ac5def33e6a38d45d5885788873"
+      "upstreamSha256": "f57a2c745cf4c10232ff041ac059bad5953896a692caf006d55694c30c0551fa",
+      "shippedSha256": "f57a2c745cf4c10232ff041ac059bad5953896a692caf006d55694c30c0551fa"
     },
     {
       "path": "README.md",
-      "sourcePath": "README.md",
-      "upstreamSha256": "bbdc4b5b8f4cfe07354ad9da2c092c9fcca1f0694c42534e1891233da7f8507b",
-      "shippedSha256": "bbdc4b5b8f4cfe07354ad9da2c092c9fcca1f0694c42534e1891233da7f8507b"
+      "upstreamSha256": "4c942d80ff2c186949bc84935f73713e616f20cc9fb3bb74ccf1a6764427a5a7",
+      "shippedSha256": "4c942d80ff2c186949bc84935f73713e616f20cc9fb3bb74ccf1a6764427a5a7"
     },
     {
       "path": "RECORDING.md",
-      "sourcePath": "RECORDING.md",
       "upstreamSha256": "cae96325785e2bb9ebec3b9ee8f058884a0b1b1cc9677a6487be3ec7b8eaf3f3",
       "shippedSha256": "cae96325785e2bb9ebec3b9ee8f058884a0b1b1cc9677a6487be3ec7b8eaf3f3"
     },
     {
       "path": "RUNTIME.md",
-      "sourcePath": "RUNTIME.md",
-      "upstreamSha256": "7635c7b30293c760a9ae5010a9d5eff2c3d29a67c5423d8059f7575ce426556b",
-      "shippedSha256": "7635c7b30293c760a9ae5010a9d5eff2c3d29a67c5423d8059f7575ce426556b"
+      "upstreamSha256": "f8f4984520c86c66f08dd387c926b3506f1a14bb7fce73fed8be0c2982009a07",
+      "shippedSha256": "f8f4984520c86c66f08dd387c926b3506f1a14bb7fce73fed8be0c2982009a07"
     },
     {
       "path": "SKILL.md",
-      "sourcePath": "SKILL.md",
-      "upstreamSha256": "e1d4d6271a11022ec251d401b9915f153776a9190c56c33c2195136e7be01576",
-      "shippedSha256": "e1d4d6271a11022ec251d401b9915f153776a9190c56c33c2195136e7be01576"
+      "upstreamSha256": "a94fbed9210828b91d05729316e43137b0e6fe8c72298f55c93377f7e49dfe1f",
+      "shippedSha256": "a94fbed9210828b91d05729316e43137b0e6fe8c72298f55c93377f7e49dfe1f"
     },
     {
       "path": "VISUAL.md",
-      "sourcePath": "VISUAL.md",
-      "upstreamSha256": "732962783ca01353887a3a131bd8760619ff042f89933e9077b9fa3ecfc32cf1",
-      "shippedSha256": "732962783ca01353887a3a131bd8760619ff042f89933e9077b9fa3ecfc32cf1"
+      "upstreamSha256": "83a3f15ade6a437ecf793498812d3f9ab0947362b9e62fe57a5164d6653ce077",
+      "shippedSha256": "83a3f15ade6a437ecf793498812d3f9ab0947362b9e62fe57a5164d6653ce077"
     },
     {
       "path": "WINDOWS.md",
-      "sourcePath": "WINDOWS.md",
-      "upstreamSha256": "d8222da7619643076feb57abb16a3d482a14928858c41ad98eee2eb6f6d4a550",
-      "shippedSha256": "d8222da7619643076feb57abb16a3d482a14928858c41ad98eee2eb6f6d4a550"
+      "upstreamSha256": "18f6b1181789cc5444dcd1f2306a7d103806664851b6c636d52d781af05b2c73",
+      "shippedSha256": "18f6b1181789cc5444dcd1f2306a7d103806664851b6c636d52d781af05b2c73"
     },
     {
       "path": "WORKFLOW.md",
-      "sourcePath": "WORKFLOW.md",
-      "upstreamSha256": "ee56667dbcff15ce14771e3450414c5612f13ae2ad5c5cec809645566b6415e3",
-      "shippedSha256": "ee56667dbcff15ce14771e3450414c5612f13ae2ad5c5cec809645566b6415e3"
+      "upstreamSha256": "c3870dc3b1eb76227a36cd5211e11339c8b26650f78c88e044c9e97493baa12e",
+      "shippedSha256": "c3870dc3b1eb76227a36cd5211e11339c8b26650f78c88e044c9e97493baa12e"
     }
   ]
 }
