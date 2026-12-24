@@ -1,7 +1,17 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.9 · 24 December 2026</p>
+    <p class="lead">Current stable release 2.8.10 · 24 December 2026</p>
+    <h2>2.8.10 · Multi-machine selection, cross-machine session move, remote dispatch, and realtime Xuangene delivery</h2>
+    <ul>
+      <li>Added a machine picker to the new-session draft composer with Least busy machine, This computer, and online remote computers. Switching machines keeps the draft text intact and immediately updates the project and branch selectors for the target machine.</li>
+      <li>Least busy machine picks among reachable computers by fewest active busy/retry sessions, breaks ties by lowest probe latency, and falls back to this computer when no remote machine is available.</li>
+      <li>Added Settings → Machines management supporting pairing links, direct URLs, Private Relay E2EE, and SSH forwarding while keeping UniHub as the sole account system. Added unified session list aggregation, live node-stream state sync, cross-machine session move dialogs, and remote Pool/Lead dispatch.</li>
+      <li>Connected the desktop app to the local machine store with non-destructive import from legacy <code>settings.json</code> hosts and SSH entries. Fixed server-side settings persistence for local agent slots, auto-including this computer, projects folder, and preview domain. Kept the unauthenticated recovery connection dialog from requesting machine lists.</li>
+      <li>Added realtime Xuangene task state event delivery, keeping task events active across transient status read failures, holding reveal requests until the task snapshot arrives, and hiding completed rows without a session from the sidebar.</li>
+      <li>The Apple silicon macOS package is signed with a Developer ID certificate and notarized by Apple. The Windows x64 installer is unsigned.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.10">View the full 2.8.10 release information</a></p>
     <h2>2.8.9 · Automatic model catalog refresh, model picker rail, session title model, chat line height, and local link icons</h2>
     <ul>
       <li>Healthy installations now run a zero-credit <code>/v1/models</code> check on a 5-minute TTL after local session recovery, automatically surfacing newly published gateway models such as Kimi K3.2 Flash (<code>k3.2-flash</code> / <code>kimi-k3.2-flash</code>) without requiring a manual retest. Transient read or selection repair failures remain pending and retry on subsequent refreshes.</li>
