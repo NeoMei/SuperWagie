@@ -3021,6 +3021,61 @@ describe('任务状态实时推送（panel）', () => {
     expect(panel.document.body.textContent).toContain('恢复实时 B');
   });
 
+  test('status 瞬态失败（null）不停止事件循环；确认无 binary 才停止', async () => {
+    const calls: EventCall[] = [];
+    let failStatus = false;
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      pending: [rawPending('tsk_a', '任务 A')],
+      failService: (_method, path) => (path === '/status' && failStatus ? 'status down' : null),
+      taskEvents: (path, respond) => { calls.push({ path, respond }); },
+    });
+    await settle();
+    expect(calls).toHaveLength(1);
+
+    failStatus = true;
+    takeButton(panel.document).click();
+    await settle();
+    panel.document.dispatchEvent(new panel.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle();
+    await settle();
+    expect(panel.document.querySelector('.dlg')).toBeNull();
+
+    calls[0]?.respond({ ok: true, seq: 1 });
+    await settle();
+    expect(calls).toHaveLength(2);
+  });
+
+  test('status 确认无 binary 时停止事件循环，忽略在途响应且不再续读', async () => {
+    const calls: EventCall[] = [];
+    let withBinary = true;
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      pending: [rawPending('tsk_a', '任务 A')],
+      respondService: (_method, path) => {
+        if (path !== '/status') return null;
+        return withBinary
+          ? { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }
+          : { ok: true, running: { running: false, state: 'stopped' } };
+      },
+      taskEvents: (path, respond) => { calls.push({ path, respond }); },
+    });
+    await settle();
+    expect(calls).toHaveLength(1);
+
+    withBinary = false;
+    takeButton(panel.document).click();
+    await settle();
+    panel.document.dispatchEvent(new panel.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle();
+    await settle();
+    expect(panel.document.querySelector('.dlg')).toBeNull();
+
+    calls[0]?.respond({ ok: true, seq: 1 });
+    await settle();
+    expect(calls).toHaveLength(1);
+  });
+
   test('长轮询失败退回轮询并按 1s 退避重试，恢复后重新实时', async () => {
     const calls: EventCall[] = [];
     let failEvents = true;

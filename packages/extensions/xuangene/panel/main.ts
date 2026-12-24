@@ -509,6 +509,7 @@ const loadTasks = async (): Promise<void> => {
   // A dialog must never repaint under itself: its inputs would lose focus.
   if (tasksInflight || screenOwned()) return;
   tasksInflight = true;
+  pendingTaskRefresh = false;
   lastTasks = Date.now();
   // Failures always repaint; a successful body that has not changed does not.
   let changed = true;
@@ -744,7 +745,7 @@ const refresh = async (): Promise<void> => {
       update = null;
       lastCheck = 0;
     }
-  } else {
+  } else if (status) {
     stopTaskEvents();
   }
   if (status?.binary && Date.now() - lastTasks > TASKS_TTL_MS) void loadTasks();
