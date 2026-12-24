@@ -5,6 +5,7 @@ import { readEventPayload, useWebviewNavigation } from '@/components/browser/use
 import { openXiashuoAddAgentDialog } from '@/components/chat/xiashuoAddAgentDialogStore';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui';
 import { isDesktopShell } from '@/lib/desktop';
 import { invokeDesktopCommand } from '@/lib/desktopNative';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
@@ -369,6 +370,17 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
             kind: 'issue',
             data: { source: 'xiashuo', benmaKind: payload.kind ?? 'conversation' },
           });
+          // 确认引用目标：把内嵌面板导航到被引用的会话，用户当场就能核对
+          // 「引用的是不是这个 agent 的对话」。智能体（kind=agent）没有会话页，
+          // 跳到通讯录。
+          if (payload.url) {
+            try {
+              webview.loadURL(payload.url);
+            } catch {
+              // Not attached yet.
+            }
+          }
+          toast.success('已引用到对话；请在右侧虾说面板中核对该会话');
         } catch {
           // Malformed payload: ignore.
         }
