@@ -9,6 +9,7 @@ import { isDesktopShell } from '@/lib/desktop';
 import { invokeDesktopCommand } from '@/lib/desktopNative';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { useI18n } from '@/lib/i18n';
+import { useInputStore } from '@/sync/input-store';
 import { readPlatformIdentitySession, subscribePlatformAccountState } from '@/lib/platformAccount';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
@@ -19,6 +20,7 @@ import {
   isXiashuoAppUrl,
   isXiashuoSignedOutUrl,
   resolveXiashuoOrigin,
+  withXiashuoBenmaEmbed,
 } from '@/lib/xiashuoUrls';
 import { useUIStore } from '@/stores/useUIStore';
 import { ContextPanelHeaderToolbar } from './contextPanelHeaderSlot';
@@ -29,6 +31,7 @@ const AUTO_RELOGIN_COOLDOWN_MS = 10_000;
 const MAX_CONSECUTIVE_AUTO_RELOGINS = 2;
 
 const BENMA_ADD_AGENT_REQUEST = '__OC_BENMA_ADD_AGENT__';
+const BENMA_ATTACH_PREFIX = '__OC_BENMA_ATTACH__::';
 const ADD_AGENT_HOOK_SCRIPT = [
   '(() => {',
   '  if (window.__ocBenmaAddAgentHook) return;',
@@ -70,7 +73,7 @@ const resolveLoginUrl = async (): Promise<ResolvedLoginUrl | null> => {
     if (proxy.ok && 'body' in proxy.result) {
       const parsed = loginUrlSuccessSchema.safeParse(JSON.parse(proxy.result.body));
       if (parsed.success) {
-        return { url: parsed.data.url, sub: parsed.data.sub ?? null };
+        return { url: withXiashuoBenmaEmbed(parsed.data.url), sub: parsed.data.sub ?? null };
       }
     }
   } catch {
@@ -340,6 +343,30 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     const onConsoleMessage = (event: Event): void => {
       const detail = readEventPayload<{ message?: string }>(event);
       if (String(detail.message ?? '') === BENMA_ADD_AGENT_REQUEST) openXiashuoAddAgentDialog();
+      const message = String(detail.message ?? '');
+      if (message.startsWith(BENMA_ATTACH_PREFIX)) {
+        try {
+          const payload = JSON.parse(message.slice(BENMA_ATTACH_PREFIX.length)) as {
+            kind?: string;
+            id?: string;
+            title?: string;
+            url?: string;
+            text?: string;
+          };
+          if (!payload.id || !payload.title) return;
+          useInputStore.getState().setPendingGuestIssue({
+            providerId: CLAW_GUEST_ID,
+            id: `${payload.kind ?? 'conversation'}:${payload.id}`,
+            title: payload.title,
+            url: payload.url ?? '',
+            text: payload.text,
+            kind: 'issue',
+            data: { source: 'xiashuo', benmaKind: payload.kind ?? 'conversation' },
+          });
+        } catch {
+          // Malformed payload: ignore.
+        }
+      }
     };
     webview.addEventListener('dom-ready', onDomReady);
     webview.addEventListener('console-message', onConsoleMessage);
