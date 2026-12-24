@@ -226,43 +226,32 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
    * 把文本写进内嵌虾说 webview 的 composer 并触发发送 —— 消息经虾说 IM 通道
    * 送达被引用会话的智能体。
    */
-  const forwardToXiashuo = React.useCallback(async (text: string): Promise<boolean> => {
-    const webview = webviewRef.current;
-    if (!webview) return false;
-    const script = [
-      '(() => {',
-      '  const textarea = document.querySelector(\'textarea\');',
-      '  if (!textarea) { console.log(\'__OC_BENMA_SEND_FAIL__::no-textarea\'); return; }',
-      '  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, \'value\');',
-      '  if (!setter || !setter.set) { console.log(\'__OC_BENMA_SEND_FAIL__::no-setter\'); return; }',
-      '  setter.call(textarea, ' + JSON.stringify(text) + ');',
-      "  textarea.dispatchEvent(new Event('input', { bubbles: true }));",
-      '  setTimeout(() => {',
-      "    const btn = Array.from(document.querySelectorAll('button')).find((b) => {",
-      "      const label = (b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '');",
-      "      return label.includes('发送');",
-      '    });',
-      '    if (btn) { btn.click(); console.log(\'__OC_BENMA_SEND_OK__\'); }',
-      "    else { console.log('__OC_BENMA_SEND_FAIL__::no-send-button'); }",
-      '  }, 400);',
-    '})();',
-    ].join("\n");
-    try {
-      await webview.executeJavaScript(script, false);
-      return true;
-    } catch {
-      return false;
-    }
-  }, []);
-
   const handleForward = React.useCallback(async () => {
     const text = forwardText.trim();
     if (!text || !forwardTarget || forwardBusy) return;
     setForwardBusy(true);
-    const sent = await forwardToXiashuo(text);
-    setForwardBusy(false);
-    if (sent) setForwardText('');
-  }, [forwardText, forwardTarget, forwardBusy, forwardToXiashuo]);
+    try {
+      const raw = await host.serviceRequest({
+        method: 'POST',
+        path: '/xiashuo-agent-message',
+        body: JSON.stringify({ to: forwardTarget.id, text }),
+      });
+      const body = asRow(parse(raw.body));
+      if (body.ok === true) {
+        toast.success(`已送达 ${forwardTarget.title}`);
+        setForwardText('');
+      } else {
+        const code = typeof body.code === 'string' ? body.code : '';
+        toast.error(code === 'no-device-secret' || code === 'cli-not-paired'
+          ? '设备凭据缺失，无法转发到虾说智能体'
+          : `转发失败：${typeof body.detail === 'string' ? body.detail : code}`);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '转发失败');
+    } finally {
+      setForwardBusy(false);
+    }
+  }, [forwardText, forwardTarget, forwardBusy]);
 
   const openInBrowserWithCurrentUser = React.useCallback(async () => {
     let target = activeUrlRef.current || workspaceOriginRef.current || DEFAULT_XIASHUO_WEB_URL;
@@ -435,7 +424,9 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
               // Not attached yet.
             }
           }
-          toast.success('已在右侧面板打开该会话，请与被引用的智能体继续对话');
+          toast.success(payload.url
+            ? '已引用该会话，请在右侧面板中与该智能体继续对话'
+            : '已引用该智能体；可在左侧「我的智能体」中点开它的会话进行对话');
         } catch {
           // Malformed payload: ignore.
         }

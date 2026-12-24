@@ -625,6 +625,112 @@ const pairAssertion = async (): Promise<{ assertion: string } | { error: Json }>
   return { assertion: signAssertion(secret, user) };
 };
 
+
+// --- 犇马 → 虾说智能体消息桥 ----------------------------------------------
+// 用户在犇马输入框引用某条虾说会话后发送的消息，经本服务用机器设备凭据
+// （credentials.json）调用虾说的 agent-messages 接口转发给目标智能体：
+//   1. POST /api/claw/agent-messages/route —— 鉴权 + 解析目标路由
+//   2. POST /api/claw/agent-messages —— 服务端签 agent_request 信封投递给
+//      目标智能体节点，智能体在本机执行回合
+//   3. POST /api/claw/agent-messages/status —— 轮询 agent_reply 回执
+type MachineCredentials = { nodeId: string; token: string; credentialId: string; deviceSecret?: string; serverUrl: string };
+
+const CREDENTIALS_FILE = path.join(HOME, '.agentsbb', 'credentials.json');
+
+const readMachineCredentials = async (): Promise<MachineCredentials | null> => {
+  try {
+    const raw = JSON.parse(await fs.readFile(CREDENTIALS_FILE, 'utf8')) as Partial<MachineCredentials>;
+    if (!raw.nodeId || !raw.credentialId || !raw.serverUrl) return null;
+    return {
+      nodeId: raw.nodeId,
+      token: raw.token ?? '',
+      credentialId: raw.credentialId,
+      deviceSecret: raw.deviceSecret ?? '',
+      serverUrl: raw.serverUrl,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const agentApiCall = async (
+  base: string,
+  method: 'GET' | 'POST',
+  path: string,
+  creds: MachineCredentials,
+  body?: Record<string, unknown>,
+): Promise<{ status: number; body: Row }> => {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      Accept: 'application/json',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(15000),
+  });
+  const raw = await res.text().catch(() => '');
+  let parsed: Row = {};
+  try { parsed = row(JSON.parse(raw)); } catch { parsed = { raw }; }
+  return { status: res.status, body: parsed };
+};
+
+const xiashuoAgentMessage = async (payload: Row): Promise<Json> => {
+  const creds = await readMachineCredentials();
+  if (!creds || !creds.credentialId) return { ok: false, code: 'cli-not-paired' };
+  const deviceSecret = creds.deviceSecret ?? '';
+  if (!deviceSecret) return { ok: false, code: 'no-device-secret' };
+  const to = str(payload.to).trim();
+  const text = str(payload.text).trim();
+  if (!to || !text) return { ok: false, code: 'bad-request' };
+  const base = creds.serverUrl.replace(/\/+$/, '');
+  try {
+    const route = await agentApiCall(base, 'POST', '/api/claw/agent-messages/route', creds, {
+      nodeId: creds.nodeId,
+      credentialId: creds.credentialId,
+      secret: deviceSecret,
+      to,
+    });
+    if (route.status !== 200) {
+      return { ok: false, code: 'route-failed', status: route.status, detail: route.body };
+    }
+    const sessionId = `benma-${Date.now()}`;
+    const send = await agentApiCall(base, 'POST', '/api/claw/agent-messages', creds, {
+      nodeId: creds.nodeId,
+      credentialId: creds.credentialId,
+      secret: deviceSecret,
+      to,
+      sessionId,
+      content: text,
+      timeoutSeconds: 240,
+    });
+    if (send.status !== 200) {
+      return { ok: false, code: 'send-failed', status: send.status, detail: send.body };
+    }
+    // 回执异步产生：轮询 status 端点直到 agent_reply 就绪或超时。
+    const deadline = Date.now() + 240_000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      const status = await agentApiCall(base, 'POST', '/api/claw/agent-messages/status', creds, {
+        nodeId: creds.nodeId,
+        credentialId: creds.credentialId,
+        secret: deviceSecret,
+        sessionId,
+      });
+      const sdata = row(status.body.data ?? status.body);
+      if (sdata.status === 'done' || sdata.status === 'replied') {
+        return { ok: true, data: sdata };
+      }
+      if (status.status !== 200) {
+        return { ok: false, code: 'status-failed', detail: status.body };
+      }
+    }
+    return { ok: true, data: { status: 'timeout', note: '已送达，回执超时' } };
+  } catch (error) {
+    return { ok: false, code: 'bridge-error', detail: error instanceof Error ? error.message : String(error) };
+  }
+};
+
 const normalizePairOrigin = (rawOrigin: string): string | null => {
   if (!rawOrigin) return null;
   try {
@@ -871,7 +977,7 @@ const spawnPairCommand = async (agents: string[]): Promise<
   return { ok: true, code, exited, kill };
 };
 
-const CREDENTIALS_FILE = path.join(HOME, '.agentsbb', 'credentials.json');
+
 
 const readCredentialsSnapshot = async (): Promise<string | null> => {
   try {
@@ -1095,6 +1201,10 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (route === 'POST /pair-bind') {
     send(res, 200, await pairBind(await readJsonBody(req)));
+    return;
+  }
+  if (route === 'POST /xiashuo-agent-message') {
+    send(res, 200, await xiashuoAgentMessage(await readJsonBody(req)));
     return;
   }
   if (route === 'GET /local-agents') {
