@@ -467,14 +467,15 @@ const tick = async (deps: FeedDeps, runGeneration: number): Promise<void> => {
     }
   } finally {
     if (runGeneration === generation) ticking = false;
-    if (!active || runGeneration !== generation) return;
-    if (pendingTick) {
-      pendingTick = false;
-      void tick(deps, runGeneration);
-      return;
+    if (active && runGeneration === generation) {
+      if (pendingTick) {
+        pendingTick = false;
+        void tick(deps, runGeneration);
+      } else {
+        // A listener that throws must not break the polling chain for good.
+        scheduleNext(deps, runGeneration);
+      }
     }
-    // A listener that throws must not break the polling chain for good.
-    scheduleNext(deps, runGeneration);
   }
 };
 
