@@ -640,6 +640,19 @@ export const createSettingsHelpers = (dependencies) => {
       const normalizedDays = Math.max(1, Math.min(365, Math.round(candidate.autoDeleteAfterDays)));
       result.autoDeleteAfterDays = normalizedDays;
     }
+    const parsedSlots = z.number().int().min(1).max(64).safeParse(candidate.nodeAgentSlots);
+    if (parsedSlots.success) {
+      result.nodeAgentSlots = parsedSlots.data;
+    }
+    if (isBoolean(candidate.autoIncludesLocal)) {
+      result.autoIncludesLocal = candidate.autoIncludesLocal;
+    }
+    if (isString(candidate.nodeProjectsRoot)) {
+      result.nodeProjectsRoot = candidate.nodeProjectsRoot.trim().slice(0, 4096);
+    }
+    if (isString(candidate.machinePreviewDomain)) {
+      result.machinePreviewDomain = candidate.machinePreviewDomain.trim().slice(0, 512);
+    }
     if (candidate.sessionRetentionAction === 'archive' || candidate.sessionRetentionAction === 'delete') {
       result.sessionRetentionAction = candidate.sessionRetentionAction;
     }

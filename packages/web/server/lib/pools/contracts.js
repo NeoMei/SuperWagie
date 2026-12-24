@@ -65,6 +65,9 @@ export const report = z.strictObject({
   question: text.optional(),
   target: key.optional(),
 });
+export const workerReport = report.extend({
+  artifacts: z.array(z.unknown()).optional(),
+});
 const outcomeSchema = z.object({
   state: z.enum(['completed', 'error', 'cancelled']),
   text: z.string(),

@@ -52,6 +52,25 @@ export const decodeDeliveryAck = (payload) => {
   return bytes;
 };
 
+export const encodeDeliveryAck = (receivedBytes) => {
+  if (!Number.isSafeInteger(receivedBytes) || receivedBytes < 0) throw new Error('invalid delivery acknowledgement');
+  const payload = new Uint8Array(8);
+  new DataView(payload.buffer).setBigUint64(0, BigInt(receivedBytes));
+  return payload;
+};
+
+export const createStreamIdAllocator = () => {
+  let next = 1;
+  return {
+    next() {
+      if (next > MAX_STREAM_ID) throw new TunnelCodecError('stream id space exhausted');
+      const id = next;
+      next += 2;
+      return id;
+    },
+  };
+};
+
 export class TunnelCodecError extends Error {
   constructor(message) {
     super(message);
@@ -82,6 +101,8 @@ export const encodeTunnelFrame = (frameType, streamId, payload, hasMoreFragments
   return frame;
 };
 
+export const frameStreamId = (frame) => ((frame[1] << 24) | (frame[2] << 16) | (frame[3] << 8) | frame[4]) >>> 0;
+
 /**
  * @param {Uint8Array} frame
  * @returns {{ frameType: number, streamId: number, payload: Uint8Array, hasMoreFragments: boolean }}
@@ -96,7 +117,7 @@ export const decodeTunnelFrame = (frame) => {
   if (!isTunnelFrameType(frameType)) {
     throw new TunnelCodecError(`unknown tunnel frame type ${frameType}`);
   }
-  const streamId = ((frame[1] << 24) | (frame[2] << 16) | (frame[3] << 8) | frame[4]) >>> 0;
+  const streamId = frameStreamId(frame);
   return {
     frameType,
     streamId,
@@ -295,7 +316,7 @@ const BUFFERED_FRAME_TYPES = new Set([
 
 // See the TS mirror (tunnel-codec.ts) for the 150ms rationale: the chat render pipeline's
 // 100ms input throttle + ~64ms paced-reveal smoothing make a 150ms batch window invisible.
-const DEFAULT_BATCH_WINDOW_MS = 150;
+export const DEFAULT_BATCH_WINDOW_MS = 150;
 const DEFAULT_BATCH_MAX_BYTES = 24 * 1024;
 const DEFAULT_BATCH_MAX_FRAMES = 32;
 

@@ -50,6 +50,8 @@ import { applyRecoverableQuestionEvents, deriveRecoveredQuestions, noteQuestionF
 import { adoptSessionMove, setActionRefs } from "./session-actions"
 import { setSyncRefs, getAllSyncSessions, emitSyncConfigChanged, getDirectoryState } from "./sync-refs"
 import { useSessionUIStore } from "./session-ui-store"
+import { useNodesStore } from "@/lib/locations/nodes-store"
+import { nodeIdOfLocation } from "@/lib/locations/location"
 import { stripSessionDiffSnapshots } from "./sanitize"
 import { upsertSessionRecord } from "./session-records"
 import {
@@ -3323,6 +3325,20 @@ export function SyncProvider(props: {
           }
         } finally {
           publishDirectoryEventBatch(batch)
+        }
+      },
+      onNodeStream: ({ nodeId, status, wasReady }) => {
+        if (status === "list") {
+          void useGlobalSessionsStore.getState().refreshSessionHead().catch(() => undefined)
+          return
+        }
+        if (status !== "gap") useNodesStore.getState().noteStream(nodeId, status)
+        if (status === "disconnected" || wasReady === false) return
+        void useGlobalSessionsStore.getState().refreshSessionHead().catch(() => undefined)
+        const directories = Array.from(useGlobalSessionsStore.getState().sessionsByDirectory.keys())
+          .filter((directory) => nodeIdOfLocation(directory) === nodeId)
+        if (directories.length > 0) {
+          void useGlobalSessionsStore.getState().refreshSessionsForDirectories(directories).catch(() => undefined)
         }
       },
       onSpaceStream: ({ spaceId, status }) => {

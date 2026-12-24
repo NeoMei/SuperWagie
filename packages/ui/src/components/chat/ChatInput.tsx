@@ -478,7 +478,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const closeAutocomplete = React.useCallback(() => setOpenAutocomplete(null), []);
     const [mobileControlsPanel, setMobileControlsPanel] = React.useState<MobileControlsPanel>(null);
     const [mobileAttachMenuOpen, setMobileAttachMenuOpen] = React.useState(false);
-    const [mobileDraftPicker, setMobileDraftPicker] = React.useState<'project' | 'branch' | null>(null);
+    const [mobileDraftPicker, setMobileDraftPicker] = React.useState<'machine' | 'project' | 'branch' | null>(null);
     // Message history navigation state (up/down arrow to recall previous messages)
     const composerRef = React.useRef<ComposerEditorHandle>(null);
     // The mobile composer swaps between the collapsed pill and the full
@@ -3987,6 +3987,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     // Which project and directory a new session will target.
     const {
         projects: draftProjects,
+        selectedMachineId,
+        machineOptions,
+        handleDraftMachineChange,
         selectedDraftProject,
         draftProjectLabel,
         selectedDraftDirectory,
@@ -3995,6 +3998,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         selectedDraftDirectoryHasUncommittedChanges,
         projectRootBranchOption,
         worktreeBranchOptions,
+        machineBranchOptions,
+        machineWorktreeOptions,
         draftBranchItems,
         shouldShowDraftBranchSelector,
         handleDraftProjectChange,
@@ -4002,7 +4007,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         refreshDraftTarget,
     } = useDraftTarget(showDraftTargetSelectors);
 
-    const handleMobileDraftPickerChange = React.useCallback((picker: 'project' | 'branch' | null) => {
+    const handleMobileDraftPickerChange = React.useCallback((picker: 'machine' | 'project' | 'branch' | null) => {
         if (picker === 'branch') {
             refreshDraftTarget();
         }
@@ -4491,6 +4496,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     <div className={draftPresentationClassName}>
                         <DraftTargetSelectors
                             projects={draftProjects}
+                            selectedMachineId={selectedMachineId}
+                            machineOptions={machineOptions}
+                            onMachineChange={handleDraftMachineChange}
                             selectedProject={selectedDraftProject}
                             selectedDirectory={selectedDraftDirectory}
                             selectedBranchLabel={selectedDraftBranchLabel}
@@ -4498,6 +4506,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                             hasUncommittedChanges={selectedDraftDirectoryHasUncommittedChanges}
                             projectRootBranchOption={projectRootBranchOption}
                             worktreeBranchOptions={worktreeBranchOptions}
+                            machineBranchOptions={machineBranchOptions}
+                            machineWorktreeOptions={machineWorktreeOptions}
                             branchItems={draftBranchItems}
                             showBranchSelector={shouldShowDraftBranchSelector}
                             onProjectChange={handleDraftProjectChange}
@@ -4511,6 +4521,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 ) : null}
                 {isMobile && showDraftTargetSelectors && selectedDraftProject ? (
                     <MobileDraftTargetTriggers
+                        selectedMachineId={selectedMachineId}
+                        machineOptions={machineOptions}
                         selectedProject={selectedDraftProject}
                         selectedBranchLabel={selectedDraftBranchLabel}
                         showBranchSelector={shouldShowDraftBranchSelector}
@@ -4994,6 +5006,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         {isMobile && showDraftTargetSelectors && selectedDraftProject ? (
             <MobileDraftTargetSheets
                 projects={draftProjects}
+                selectedMachineId={selectedMachineId}
+                machineOptions={machineOptions}
+                onMachineChange={handleDraftMachineChange}
                 selectedProject={selectedDraftProject}
                 selectedDirectory={selectedDraftDirectory}
                 selectedBranchLabel={selectedDraftBranchLabel}
@@ -5001,6 +5016,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 hasUncommittedChanges={selectedDraftDirectoryHasUncommittedChanges}
                 projectRootBranchOption={projectRootBranchOption}
                 worktreeBranchOptions={worktreeBranchOptions}
+                machineBranchOptions={machineBranchOptions}
+                machineWorktreeOptions={machineWorktreeOptions}
                 branchItems={draftBranchItems}
                 showBranchSelector={shouldShowDraftBranchSelector}
                 onProjectChange={handleDraftProjectChange}

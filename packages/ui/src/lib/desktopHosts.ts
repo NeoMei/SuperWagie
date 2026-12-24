@@ -55,6 +55,10 @@ export type DesktopHost = {
   relay?: DesktopHostRelay;
   /** The native SSH manager currently forwards this host's API. Not stored. */
   sshForwarded?: boolean;
+  /** Optional hub node id when linked into the local machine registry. */
+  nodeId?: string;
+  /** Optional remote server id for matching across window lists and node marks. */
+  serverId?: string;
 };
 
 /** Display-only pseudo-URL for a relay host (never fetched). */
