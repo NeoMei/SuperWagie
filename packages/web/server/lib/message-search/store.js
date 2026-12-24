@@ -128,8 +128,9 @@ export const buildSnippet = (text, terms, radius = SNIPPET_RADIUS) => {
   let end = Math.min(text.length, anchor[1] + radius);
   // Whole words at the edges read better than a cut one.
   if (start > 0) {
-    const space = text.lastIndexOf(' ', anchor[0]);
-    if (space > start) start = space + 1;
+    const space = text.lastIndexOf(' ', start);
+    if (space >= 0 && start - space < 20) start = space + 1;
+    else if (space < 0 && start < 20) start = 0;
   }
   if (end < text.length) {
     const space = text.indexOf(' ', end);

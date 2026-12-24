@@ -22,9 +22,11 @@ import {
 } from './chatColumnSession';
 import { MobileCommentComposerContext, useMobileCommentComposerOwner } from './composer/comment/MobileCommentComposerContext';
 import { DraftPresetChips } from './DraftPresetChips';
+import { useDraftHeading } from './useDraftHeading';
 import { useInputStore } from '@/sync/input-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { getChatLineHeightStyle } from '@/lib/typography';
 import { Skeleton } from '@/components/ui/skeleton';
 import { KeepAlive } from '@/components/ui/KeepAlive';
 import ChatEmptyState from './ChatEmptyState';
@@ -783,7 +785,6 @@ const renderDraftTitle = (title: string, projectLabel: string | null): React.Rea
 };
 
 const DraftWelcome: React.FC<{ exiting?: boolean }> = ({ exiting = false }) => {
-    const { t } = useI18n();
     const draftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
     const selectedProjectId = useSessionUIStore((state) => state.newSessionDraft.selectedProjectId ?? null);
     const projectLabel = useProjectsStore(React.useCallback((state) => {
@@ -794,6 +795,7 @@ const DraftWelcome: React.FC<{ exiting?: boolean }> = ({ exiting = false }) => {
             : null) ?? state.projects[0] ?? null;
         return project ? getProjectDisplayLabel(project) : null;
     }, [draftTarget, selectedProjectId]));
+    const draftHeading = useDraftHeading(projectLabel);
 
     return (
         <div className={cn(
@@ -801,12 +803,7 @@ const DraftWelcome: React.FC<{ exiting?: boolean }> = ({ exiting = false }) => {
             exiting && 'pointer-events-none opacity-0',
         )}>
             <h1 className="text-balance text-3xl font-normal tracking-tight text-foreground">
-                {renderDraftTitle(
-                    projectLabel
-                        ? t('chat.emptyState.draftTitleWithProject', { project: projectLabel })
-                        : t('chat.emptyState.draftTitle'),
-                    projectLabel,
-                )}
+                {renderDraftTitle(draftHeading, projectLabel)}
             </h1>
             <DraftPresetChips
                 onSubmit={(starter) => useInputStore.getState().requestPresetSubmit(starter.submitText, starter.ref.type)}
@@ -1396,6 +1393,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     const [chatSearch, setChatSearch] = React.useState({ open: false, focusRequest: 0 });
     const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
     const messageSearchEnabled = useUIStore((state) => state.messageSearchEnabled);
+    const chatLineHeightStyle = useUIStore((state) => getChatLineHeightStyle(state.chatLineHeight));
     React.useEffect(() => {
         if (!active || !currentSessionId || !messageSearchEnabled || isVSCodeRuntime()) return;
         const combo = getEffectiveShortcutCombo('find_in_file', shortcutOverrides);
@@ -1898,6 +1896,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
 			data-chat-column={pinned ? 'pinned' : 'main'}
 			data-chat-session-id={pinned ? currentSessionId ?? undefined : undefined}
 			data-chat-working={pinned && sessionIsWorking ? 'true' : undefined}
+			data-chat-line-height={chatLineHeightStyle ? '' : undefined}
+			style={chatLineHeightStyle}
 			className="flex h-full min-h-0 bg-background"
 		>
         <FormDockModeContext.Provider value={resolveFormDockMode(formsInChat, showScrollButton)}>

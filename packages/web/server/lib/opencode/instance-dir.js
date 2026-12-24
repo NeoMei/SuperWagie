@@ -1,3 +1,5 @@
+export const MANAGED_CONFIG_FILE_NAME = 'opencode.managed.json';
+
 /**
  * Where this server keeps the files its managed OpenCode child reads: the
  * generated agent-tool plugin and the managed config layer.

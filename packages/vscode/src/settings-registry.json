@@ -671,6 +671,10 @@
       "scope": "profile",
       "perSurface": true
     },
+    "chatLineHeight": {
+      "scope": "profile",
+      "perSurface": true
+    },
     "cornerRadius": {
       "scope": "profile",
       "perSurface": true
@@ -700,6 +704,12 @@
       "scope": "profile"
     },
     "walkthroughModelVariant": {
+      "scope": "profile"
+    },
+    "titleModelOverride": {
+      "scope": "profile"
+    },
+    "titleModelVariant": {
       "scope": "profile"
     },
     "fallbackModel": {

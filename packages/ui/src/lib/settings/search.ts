@@ -180,6 +180,12 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['density', 'compact', 'comfortable', 'spacing'],
   },
   {
+    id: 'appearance.chat-line-height',
+    page: 'appearance',
+    titleKey: 'settings.openchamber.visual.field.chatLineHeight',
+    keywords: ['line height', 'leading', 'chat', 'spacing', 'readability'],
+  },
+  {
     id: 'appearance.input-bar-offset',
     page: 'appearance',
     titleKey: 'settings.openchamber.visual.field.inputBarOffset',
@@ -706,6 +712,14 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.defaults.smallModel.title',
     descriptionKey: 'settings.openchamber.defaults.smallModel.description',
     keywords: ['small model', 'utility', 'summary', 'recap', 'cheap', 'override', 'thinking', 'reasoning', 'effort', 'variant'],
+  },
+  {
+    id: 'sessions.title-model',
+    page: 'sessions',
+    titleKey: 'settings.openchamber.defaults.titleModel.title',
+    descriptionKey: 'settings.openchamber.defaults.titleModel.description',
+    keywords: ['title', 'session title', 'title agent', 'naming', 'name', 'rename', 'model', 'override'],
+    isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
     id: 'sessions.walkthrough-model',

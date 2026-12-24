@@ -33,6 +33,8 @@ export const useSessionAutoCleanup = ({ autoRun = true, enabled = true }: Cleanu
   const isRunning = useSessionRetentionRunStore((state) => state.isRunning);
   // Pin changes must refresh the Settings preview of what cleanup would take.
   const pinnedIds = useSessionPinnedStore((state) => state.ids);
+  const backoffRef = React.useRef({ failedAt: 0 });
+  const attemptBackedOff = () => Date.now() - backoffRef.current.failedAt < RETENTION_INTERVAL_MS;
 
   React.useEffect(() => {
     if (needsGlobalSessions) void ensureGlobalSessionsLoaded();
@@ -49,10 +51,17 @@ export const useSessionAutoCleanup = ({ autoRun = true, enabled = true }: Cleanu
   }), [activeSessions, archivedSessions, currentSessionId, autoDeleteAfterDays, action, onlyArchived, activeSessionIds, pinnedIds]);
 
   React.useEffect(() => {
+    if (!autoDeleteEnabled) backoffRef.current = { failedAt: 0 };
+  }, [autoDeleteEnabled]);
+
+  React.useEffect(() => {
     if (!enabled || !autoRun || !autoDeleteEnabled || autoDeleteAfterDays <= 0
       || isLoading || status !== 'ready' || isRunning) return;
     if (autoDeleteLastRunAt && Date.now() - autoDeleteLastRunAt < RETENTION_INTERVAL_MS) return;
+    if (attemptBackedOff()) return;
+    const backoff = backoffRef.current;
     void runSessionRetentionCleanup().catch((error) => {
+      backoff.failedAt = Date.now();
       console.error('[SessionRetention] Cleanup failed', error);
     });
   }, [enabled, autoRun, autoDeleteEnabled, autoDeleteAfterDays, isLoading, status, isRunning, autoDeleteLastRunAt]);

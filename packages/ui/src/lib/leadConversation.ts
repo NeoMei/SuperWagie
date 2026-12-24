@@ -3,7 +3,7 @@ import { readContextPart } from './messages/contextParts';
 import { parseMetadata } from './metadataParse';
 import type { Message, Metadata, Part } from './opencode/model';
 import { readPromptOrigin } from './opencode/prompt-origin';
-import { renderedPage } from './opencode/tools';
+import { isShownInPlace, renderedPage } from './opencode/tools';
 import { LEAD_ANSWER_METADATA_KEY, leadReplySchema } from './sessionLead';
 import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord } from './uiBlockReply';
 
@@ -94,12 +94,15 @@ function replyBoundary(record: Entry): Entry {
 
 export const mayHaveReplyBlock = (part: Part) => part.type === 'text' && (part.text.includes('openui') || /root[ \t]*=[ \t]*Stack[ \t]*\(/.test(part.text));
 
+export const isLeadChatCard = (part: Extract<Part, { type: 'tool' }>) =>
+  (part.tool === 'openchamber_render' || part.tool === 'openchamber_secret') && isShownInPlace(part.tool, part.state);
+
 function publication(record: Entry, full: boolean, blocks?: Blocks): Entry[] {
   const cached = publications.get(record);
   if (cached && cached.full === full && cached.blocks === blocks) return cached.entries;
   const parts: Part[] = [];
   for (const part of record.parts) {
-    if (part.type === 'tool' && renderedPage(part.tool, part.state)) parts.push(part);
+    if (part.type === 'tool' && isLeadChatCard(part)) parts.push(part);
     if (part.type !== 'text') continue;
     if (full) parts.push(part);
     else if (blocks && mayHaveReplyBlock(part)) {

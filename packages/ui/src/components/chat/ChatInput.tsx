@@ -116,6 +116,7 @@ import { trackerReferenceSource, type TrackerReferenceSource } from '@/component
 import type { ComposerTrackerPicker } from './composer/ui/ComposerAttachmentControls';
 import { Icon } from "@/components/icon/Icon";
 import { DraftPresetChips } from './DraftPresetChips';
+import { useDraftHeading } from './useDraftHeading';
 import type { ResolvedStarter } from './useDraftStarters';
 import { useChatSearchDirectory } from '@/hooks/useChatSearchDirectory';
 import { useGuestAttachItems, useGuestCommands } from '@/hooks/useGuestSurfaces';
@@ -220,7 +221,7 @@ import {
 } from './composer/submit/slashCommands';
 import { runForkCommand } from './composer/submit/forkCommand';
 import { useAutocompletePosition } from './composer/state/useAutocompletePosition';
-import { useMessageHistory } from './composer/state/useMessageHistory';
+import { useMessageHistory, type MessageHistoryValue } from './composer/state/useMessageHistory';
 import { useComposerDraft } from './composer/state/useComposerDraft';
 import { useUnconfirmedSendRecovery } from './composer/state/useUnconfirmedSendRecovery';
 import { unconfirmedSends, type UnconfirmedSendRecovery } from '@/lib/unconfirmedSends';
@@ -1167,6 +1168,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         [inputHistoryIdentity, inputHistoryScope],
     );
     const messageHistory = useMessageHistory<AttachedFile>(historyValues, messageHistoryIdentity);
+    const recalledHistoryRef = React.useRef<MessageHistoryValue<AttachedFile> | null>(null);
 
     // Keep messageRef in sync with message state
     React.useEffect(() => {
@@ -2816,10 +2818,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // ArrowUp: only when cursor at start (position 0) or input is empty
         // ArrowDown: also works when cursor at end (to cycle forward through history)
         const isAnyAutocompleteOpen = openAutocomplete !== null;
-        const cursorAtStart = composerRef.current?.getSelection().start === 0 && composerRef.current?.getSelection().end === 0;
-        const cursorAtEnd = composerRef.current?.getSelection().start === message.length && composerRef.current?.getSelection().end === message.length;
-        const canNavigateHistoryUp = !isAnyAutocompleteOpen && (message.length === 0 || cursorAtStart);
-        const canNavigateHistoryDown = !isAnyAutocompleteOpen && (message.length === 0 || cursorAtEnd);
 
         // Markdown-aware auto-pairing (source mode), normal input only.
         if (inputMode === 'normal' && !isAnyAutocompleteOpen && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -2843,26 +2841,34 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             }
         }
 
-        if (e.key === 'ArrowUp' && canNavigateHistoryUp) {
-            e.preventDefault();
-            const recalled = messageHistory.older({ text: message, attachments: attachedFiles });
-            if (recalled !== null) {
-                setMessage(recalled.text);
-                useInputStore.getState().setAttachedFiles([...recalled.attachments]);
-                // Caret to the start, so the recalled message reads from its
-                // beginning rather than from wherever the draft's caret was.
-                requestAnimationFrame(() => composerRef.current?.setSelection(0, 0));
+        if (!isAnyAutocompleteOpen && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+            const older = e.key === 'ArrowUp';
+            const selection = composerRef.current?.getSelection();
+            if (inputMode === 'normal') {
+                if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+                const recalled = recalledHistoryRef.current;
+                const canBrowse = !hasDrafts && (
+                    !messageHistory.isBrowsing
+                        ? (message.length === 0 && attachedFiles.length === 0)
+                        : (recalled?.text === message
+                            && recalled.attachments.length === attachedFiles.length
+                            && recalled.attachments.every((file, index) => file === attachedFiles[index]))
+                );
+                if (!canBrowse) return;
+                if (selection && (selection.start !== selection.end || (selection.start !== 0 && selection.start !== message.length))) return;
+            } else {
+                const boundary = older ? 0 : message.length;
+                if (message.length && (selection?.start !== boundary || selection.end !== boundary)) return;
             }
-            return;
-        }
-
-        if (e.key === 'ArrowDown' && canNavigateHistoryDown) {
             e.preventDefault();
-            const recalled = messageHistory.newer({ text: message, attachments: attachedFiles });
+            const step = older ? messageHistory.older : messageHistory.newer;
+            const recalled = step({ text: message, attachments: attachedFiles });
             if (recalled !== null) {
+                recalledHistoryRef.current = recalled;
                 setMessage(recalled.text);
                 useInputStore.getState().setAttachedFiles([...recalled.attachments]);
-                requestAnimationFrame(() => composerRef.current?.setSelection(recalled.text.length, recalled.text.length));
+                const targetPosition = older ? 0 : recalled.text.length;
+                requestAnimationFrame(() => composerRef.current?.setSelection(targetPosition, targetPosition));
             }
             return;
         }
@@ -4059,6 +4065,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         && !isMobile
         && !isVSCode
         && !isMiniChatSurface;
+    const draftHeading = useDraftHeading(draftProjectLabel);
     const draftPresentationClassName = cn(
         'transition-opacity duration-[120ms] ease-out motion-reduce:transition-none',
         draftPresentationExiting && 'pointer-events-none opacity-0',
@@ -4471,12 +4478,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             {showDesktopDraftPresentation ? (
                 <div className={cn('chat-input-column mb-7 text-center', draftPresentationClassName)}>
                     <h1 className="text-balance text-2xl font-normal tracking-tight text-foreground md:text-3xl">
-                        {renderDraftTitle(
-                            draftProjectLabel
-                                ? t('chat.emptyState.draftTitleWithProject', { project: draftProjectLabel })
-                                : t('chat.emptyState.draftTitle'),
-                            draftProjectLabel,
-                        )}
+                        {renderDraftTitle(draftHeading, draftProjectLabel)}
                     </h1>
                 </div>
             ) : null}

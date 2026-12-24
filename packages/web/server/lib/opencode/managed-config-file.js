@@ -3,6 +3,9 @@ import { appendManagedPermissions, appendManagedPlugin } from './managed-plugin-
 import { managedPermissionRules } from '../agent-tool/runtime.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { materializeSessionTitlePlugin } from './session-title-plugin.js';
+import { formatModelSelection } from './config-v2.js';
+import { MANAGED_CONFIG_FILE_NAME } from './instance-dir.js';
+import { titleModelOf } from '../small-model/title-model.js';
 import { materializeSessionSkillGuidancePlugin } from './session-skill-guidance-plugin.js';
 import { materializeSkillModelPolicyPlugin } from './skill-model-policy-plugin.js';
 import { materializeAgentShellPlugin } from '../environment/agent-shell.js';
@@ -10,7 +13,7 @@ import { isEnterpriseMode } from '../enterprise-mode.js';
 import { isString } from '../shared/guards.js';
 import { PLUGIN_SECRETS_DIR_ENV, isPluginSecretMarker } from '../guests/plugin-secret-vault.js';
 
-export const MANAGED_CONFIG_FILE_NAME = 'opencode.managed.json';
+export { MANAGED_CONFIG_FILE_NAME };
 const PLUGIN_RELOAD_GRACE_MS = 5_000;
 
 const withoutPluginSecretMarkers = (entries) => entries.map((entry) => {
@@ -148,11 +151,12 @@ export const createManagedConfigRuntime = ({
 
   const activeRetiredPolicies = () => (allowAccountKeyProviders ? retiredManagedProxyPolicies : retiredProviderPolicies);
 
-  const writeConfigFile = async (targetDir, { directories, extensionPlugins = [], permissions = [] }) => {
+  const writeConfigFile = async (targetDir, { directories, extensionPlugins = [], permissions = [], titleModel = null }) => {
     const targetFilePath = path.join(targetDir, MANAGED_CONFIG_FILE_NAME);
     await fsPromises.mkdir(targetDir, { recursive: true });
     const providers = platformModelRuntime?.enabled() ? platformModelRuntime.providerConfig() : {};
     const config = { plugins: [...DISABLED_BUILTIN_PLUGINS, ...directories, ...extensionPlugins] };
+    if (titleModel) config.agents = { title: { model: titleModel } };
     if (Object.keys(providers).length) config.providers = providers;
     if (permissions.length > 0) config.permissions = permissions;
     if (disablePlatformProviders) config.policies = activeRetiredPolicies();
@@ -213,7 +217,7 @@ export const createManagedConfigRuntime = ({
     const extensionPlugins = getOpenCodePluginSecretSupport?.() === false
       ? withoutPluginSecretMarkers(listedExtensionPlugins)
       : listedExtensionPlugins;
-    return { directories, extensionPlugins, permissions };
+    return { directories, extensionPlugins, permissions, titleModel: formatModelSelection(titleModelOf(settings)) };
   };
 
   const writeLatestConfigFile = () => {

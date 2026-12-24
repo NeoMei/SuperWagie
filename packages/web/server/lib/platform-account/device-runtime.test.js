@@ -238,6 +238,22 @@ describe('UniHub device runtime', () => {
     }
   });
 
+  it('normalizes upstream 404 user_not_found during pre-verification login into 401 invalid_credentials', async () => {
+    nativeHandler = async () => Response.json({ error: 'user_not_found' }, { status: 404 });
+
+    await expect(runtime.passwordLogin(owner, {
+      identifierType: 'email',
+      identifier: 'unregistered@example.test',
+      password: 'WrongPassword9!',
+    })).rejects.toMatchObject({ code: 'invalid_credentials', status: 401 });
+
+    await expect(runtime.sendVerificationCode(owner, {
+      intent: 'login',
+      identifierType: 'email',
+      identifier: 'unregistered@example.test',
+    })).rejects.toMatchObject({ code: 'invalid_credentials', status: 401 });
+  });
+
   it('returns account selection without signing in and authorizes only the initiating identity', async () => {
     nativeHandler = async (pathname) => Response.json(pathname.endsWith('/login')
       ? accountRequired('authorization-account') : { status: 'issued', ...grant });

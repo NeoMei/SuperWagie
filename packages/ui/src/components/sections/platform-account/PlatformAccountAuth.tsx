@@ -1359,16 +1359,27 @@ export const PlatformAccountAuth: React.FC<{ onSignedIn: (state: PlatformIdentit
                 {t('platformAccount.recovery.tryCode')} →
               </button>
             )}
-            {loginAuthMode === 'code' && methods?.registration && (
+            {methods?.registration && (
               <button
                 type="button"
                 className="font-medium underline underline-offset-4"
-                onClick={() => { setMode('register'); resetTransient(); }}
+                onClick={() => {
+                  const signUpIds = methods.signUp?.identifiers ?? [];
+                  if (activeSignInMethod?.identifier && signUpIds.includes(activeSignInMethod.identifier)) {
+                    setRegisterIdentifierType(activeSignInMethod.identifier);
+                  } else if (username.includes('@') && signUpIds.includes('email')) {
+                    setRegisterIdentifierType('email');
+                  } else if (isPhoneLikeIdentifier(username) && signUpIds.includes('phone')) {
+                    setRegisterIdentifierType('phone');
+                  }
+                  setMode('register');
+                  resetTransient();
+                }}
               >
                 {t('platformAccount.recovery.createAccount')} →
               </button>
             )}
-            {loginAuthMode === 'password' && methods?.passwordRecoveryUrl && (
+            {methods?.passwordRecoveryUrl && (
               <button
                 type="button"
                 className="font-medium underline underline-offset-4"

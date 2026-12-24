@@ -733,7 +733,7 @@ export const createSettingsHelpers = (dependencies) => {
     if (candidate.walkthroughModelVariant !== undefined) {
       result.walkthroughModelVariant = asNonEmptyString(candidate.walkthroughModelVariant) ?? undefined;
     }
-    for (const key of ['fallbackModel', 'fallbackVariant']) {
+    for (const key of ['titleModelOverride', 'titleModelVariant', 'fallbackModel', 'fallbackVariant']) {
       const value = z.string().trim().safeParse(candidate[key]);
       if (value.success) result[key] = value.data.length > 0 ? value.data : undefined;
     }
@@ -919,6 +919,9 @@ export const createSettingsHelpers = (dependencies) => {
     }
     if (typeof candidate.padding === 'number' && Number.isFinite(candidate.padding)) {
       result.padding = Math.max(50, Math.min(200, Math.round(candidate.padding)));
+    }
+    if (Number.isFinite(candidate.chatLineHeight)) {
+      result.chatLineHeight = Math.max(75, Math.min(150, Math.round(candidate.chatLineHeight)));
     }
     if (typeof candidate.cornerRadius === 'number' && Number.isFinite(candidate.cornerRadius)) {
       result.cornerRadius = Math.max(0, Math.min(32, Math.round(candidate.cornerRadius)));

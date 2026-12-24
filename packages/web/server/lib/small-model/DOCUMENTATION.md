@@ -80,6 +80,9 @@ Five things are decided here, in order:
    on to another model then; one it does not list yet (a plugin model still
    loading) is kept. Like the settings override, it is a choice the
    user made on purpose, so it may leave the caller's provider.
+   While a session title model is picked in settings, OpenCode's `title` agent
+   carries that pick, so this step reads the user's own config documents
+   (`GET /api/config`) instead.
 4. The small model of the caller's provider (`preferredProviderID`: the
    session's, or the composer's for commit messages, PR descriptions, spoken
    summaries, the diff walkthrough and extensions) —
@@ -244,6 +247,34 @@ refuses before the user pays for a failed request. A model OpenCode does not
 list at all is not evidence either way, so it counts as usable.
 
 Returns `null` when OpenCode is not reachable.
+
+## Session title model
+
+`titleModelOverride` and `titleModelVariant` (Settings → Sessions, read by
+`title-model.js`) name the model for session titles alone. It reaches both
+title paths:
+
+- New sessions: `../opencode/managed-config-file.js` writes it as
+  `agents.title.model` into `opencode.managed.json`, so OpenCode applies it
+  without a restart. A project's own `agents.title.model` still wins there.
+- Rename with AI: the UI sends `purpose: 'session-title'` to
+  `POST /api/small-model/generate`, and the route turns it into an explicit
+  request model ahead of the Small Model override. `GET /api/small-model`
+  answers `titlesAvailable` for the rename control.
+
+### Why the pick goes into the managed config and not the user's config
+
+The user's `opencode.json` is shared with their own CLI and TUI, and an app
+setting must not change those. When OpenCode does not read the managed config
+(`GET /api/guests` `opencodePlugins.delivery !== 'file'`), new sessions keep the
+automatic title model and the Settings row says so.
+
+### Why the default small model looks past the pick
+
+The default small model is read from OpenCode's `title` agent. Without this
+rule, picking a title model would move goal checks, recaps and commit messages
+onto it. Only config documents are inspected while a title model is picked; a
+title model set only in a `title.md` agent file falls through to step 4.
 
 ## Registration
 

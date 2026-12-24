@@ -25,6 +25,7 @@ const recordSchema = z.object({
   models: z.array(z.object({ id, name: id }).strict()).max(1000),
   chatModels: z.array(accountModelSchema).min(1).max(1000).optional(),
   previousChatModels: z.array(accountModelSchema).min(1).max(1000).optional(),
+  pendingSelectionRepair: z.boolean().optional(),
   purposeModels: z.array(z.object({ purpose: z.enum(PURPOSE_IDS), modelId: id.nullable(), parameters: z.object({ dimensions: z.number().int().min(1).max(65536).optional(), voice: id.optional(), language: id.optional(), speechOperation: z.literal('bailian.audio.speech.create').optional() }).strict(), errorCode: id.nullable() }).strict()).max(PURPOSE_IDS.length).default([]),
   testRunId: z.string().uuid().nullable().default(null),
   tests: z.array(z.object({ id, purpose: z.enum(PURPOSE_IDS), modelId: z.string().min(1).max(256).nullable(), status: z.enum(['queued', 'testing', 'verified', 'failed', 'unknown', 'skipped']), testedAt: date.nullable(), errorCode: id.nullable(), applied: z.boolean().default(false), applicationError: z.object({ status: z.enum(['failed', 'unknown']), errorCode: id }).strict().optional() }).strict().refine((row) => !row.applicationError || row.status === 'verified' && !row.applied)).max(PURPOSE_IDS.length + 1).default([]),

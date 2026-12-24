@@ -12,7 +12,6 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
-    DropdownMenuLabel,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -25,7 +24,9 @@ import { Icon } from "@/components/icon/Icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ArrowsMerge } from '@/components/icons/ArrowsMerge';
 import type { IconName } from "@/components/icon/icons";
+import { CopyModelIdButton } from './CopyModelIdButton';
 import { ModelPickerList, type ModelPickerEntry } from '@/components/model-picker/ModelPickerList';
+import { ThinkingLevelMenu } from '@/components/model-picker/ThinkingLevelMenu';
 import { useIsVSCodeRuntime } from '@/hooks/useRuntimeAPIs';
 import { isDesktopShell } from '@/lib/desktop';
 import { useAgentColors } from '@/hooks/useAgentColors';
@@ -2540,30 +2541,27 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 className="model-controls__model-trigger flex-shrink-0"
             />;
         }
-        const handleThinkingVariantKey = (e: React.KeyboardEvent, selectedItem: ModelPickerEntry) => {
-            keyboardOwnsModelSelectionRef.current = true;
-            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return false;
-
-            const { providerID, modelID } = selectedItem;
+        const cycleThinkingVariant = (
+            entry: ModelPickerEntry,
+            direction: 1 | -1,
+            options?: { applyImmediatelyIfSelected?: boolean },
+        ) => {
+            const { providerID, modelID } = entry;
             const canonicalProvider = useConfigStore.getState().providers.find((provider) => provider.id === providerID);
             const canonicalModel = canonicalProvider?.models.find((model) => model.id === modelID) as { variants?: ModelVariantSource } | undefined;
             const variantKeys = canonicalModel?.variants ? listModelVariantIds(canonicalModel.variants) : getModelVariantOptions(providerID, modelID);
             if (variantKeys.length === 0) return false;
 
-            e.preventDefault();
-            e.stopPropagation();
-
             const mapKey = buildModelRefKey(providerID, modelID);
             const hasPendingVariant = pendingThinkingVariants.has(mapKey);
             const currentPending = pendingThinkingVariants.get(mapKey);
-            const activeModelVariant = hasPendingVariant ? currentPending : (currentProviderId === providerID && currentModelId === modelID ? currentVariant : undefined);
+            const activeModelVariant = hasPendingVariant
+                ? currentPending
+                : (currentProviderId === providerID && currentModelId === modelID ? currentVariant : resolveModelVariantSelection(providerID, modelID) ?? undefined);
 
             const variantsWithDefault: Array<string | undefined> = [undefined, ...variantKeys];
             const currentVariantIndex = variantsWithDefault.indexOf(activeModelVariant);
             const safeCurrentIndex = currentVariantIndex >= 0 ? currentVariantIndex : 0;
-            // The next level lies toward the end of the line: right in LTR, left in RTL.
-            const forwardKey = isRightToLeft(e.currentTarget) ? 'ArrowLeft' : 'ArrowRight';
-            const direction = e.key === forwardKey ? 1 : -1;
             const nextVariantIndex = (safeCurrentIndex + direction + variantsWithDefault.length) % variantsWithDefault.length;
             const nextVariant = variantsWithDefault[nextVariantIndex];
 
@@ -2577,7 +2575,24 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 next.add(mapKey);
                 return next;
             });
+            if (options?.applyImmediatelyIfSelected && providerID === currentProviderId && modelID === currentModelId) {
+                handleVariantSelect(nextVariant);
+            }
             setModelPickerRenderVersion((version) => version + 1);
+            return true;
+        };
+
+        const handleThinkingVariantKey = (e: React.KeyboardEvent, selectedItem: ModelPickerEntry) => {
+            keyboardOwnsModelSelectionRef.current = true;
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return false;
+
+            // The next level lies toward the end of the line: right in LTR, left in RTL.
+            const forwardKey = isRightToLeft(e.currentTarget) ? 'ArrowLeft' : 'ArrowRight';
+            const direction = e.key === forwardKey ? 1 : -1;
+            if (!cycleThinkingVariant(selectedItem, direction)) return false;
+
+            e.preventDefault();
+            e.stopPropagation();
             return true;
         };
 
@@ -2637,29 +2652,42 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             costPerMillion: t('chat.modelControls.costPerMillion'),
         };
 
-        const renderThinkingSlot = (entry: ModelPickerEntry, { isHighlighted, isSelected }: { isHighlighted: boolean; isSelected: boolean }) => {
-            const hasThinkingVariants = getModelVariantOptions(entry.providerID, entry.modelID).length > 0;
+        const renderModelActions = (entry: ModelPickerEntry, { isHighlighted, isSelected }: { isHighlighted: boolean; isSelected: boolean }) => {
+            if ((!isHighlighted && !isSelected) || isAutoModel(entry.providerID, entry.modelID)) return null;
             const mapKey = buildModelRefKey(entry.providerID, entry.modelID);
             const wasAdjusted = adjustedThinkingModels.has(mapKey);
-            if (!hasThinkingVariants || (!isHighlighted && !isSelected)) return null;
-
-            const hasPendingVariant = pendingThinkingVariants.has(mapKey);
-            const pendingVariant = pendingThinkingVariants.get(mapKey);
-            const effectiveVariant = hasPendingVariant ? pendingVariant : (isSelected ? currentVariant : undefined);
-            const displayLabel = effectiveVariant
-                ? effectiveVariant.charAt(0).toUpperCase() + effectiveVariant.slice(1)
-                : 'Default';
-
-            return (
-                <span className={cn(
-                    'typography-micro whitespace-nowrap',
-                    isHighlighted
-                        ? (wasAdjusted ? 'text-interactive-selection-foreground' : 'text-interactive-selection-foreground/70')
-                        : (wasAdjusted ? 'text-foreground' : 'text-muted-foreground'),
-                )}>
-                    Thinking: {displayLabel}
-                </span>
+            const effectiveVariant = pendingThinkingVariants.has(mapKey)
+                ? pendingThinkingVariants.get(mapKey)
+                : (isSelected ? currentVariant : resolveModelVariantSelection(entry.providerID, entry.modelID) ?? undefined);
+            const displayLabel = effectiveVariant ? formatEffortLabel(effectiveVariant) : t('chat.modelControls.default');
+            const thinking = getModelVariantOptions(entry.providerID, entry.modelID).length > 0 && (
+                <button
+                    type="button"
+                    data-model-picker-thinking-button="true"
+                    aria-label={`${t('chat.modelControls.thinking')}: ${displayLabel}`}
+                    title={t('chat.modelControls.thinking')}
+                    onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
+                    onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        cycleThinkingVariant(entry, 1, { applyImmediatelyIfSelected: true });
+                    }}
+                    className={cn(
+                        'typography-micro whitespace-nowrap lowercase rounded px-1 -mx-1 transition-colors cursor-pointer hover:bg-interactive-hover',
+                        isHighlighted
+                            ? (wasAdjusted ? 'text-interactive-selection-foreground' : 'text-interactive-selection-foreground/70 hover:text-interactive-selection-foreground')
+                            : (wasAdjusted ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'),
+                    )}
+                >
+                    <span aria-hidden="true" className="opacity-60">/ </span>{displayLabel}
+                </button>
             );
+            return isHighlighted ? (
+                <span className="flex items-center gap-2">
+                    {thinking}
+                    <CopyModelIdButton entry={entry} variant={effectiveVariant} isSelected={isSelected} />
+                </span>
+            ) : thinking;
         };
 
         return (
@@ -2722,25 +2750,13 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                         </TooltipTrigger>
                         <DropdownMenuContent
                             side={modelMenuSide}
-                            className="w-[min(380px,calc(100vw-2rem))] p-0 flex flex-col overflow-hidden"
+                            className="w-[min(424px,calc(100vw-2rem))] p-0 flex flex-col overflow-hidden"
                             align="end"
                             alignOffset={-40}
                             constrainToMain
                             collisionAvoidance={{ side: 'none', align: 'shift' }}
                             onKeyDownCapture={handleModelShortcutKeyDownCapture}
                         >
-                            {!selection && <div className="p-1 border-b border-border/40">
-                                <button
-                                    type="button"
-                                    onClick={openAddProviderSettings}
-                                    className="typography-meta group flex w-full items-center gap-1 rounded-md px-2 py-1.5 cursor-pointer hover:bg-interactive-hover/50"
-                                >
-                                    <span className="flex size-4 items-center justify-center text-muted-foreground">
-                                        <Icon name="add" className="size-4 -me-0.5" />
-                                    </span>
-                                    <span className="font-medium text-foreground">{t('chat.modelControls.addNewProvider')}</span>
-                                </button>
-                            </div>}
                             <ModelPickerList
                                 providers={providers}
                                 favoriteModels={favoriteModelsList}
@@ -2751,6 +2767,13 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                 labels={modelPickerLabels}
                                 selectedModel={currentProviderId && currentModelId ? { providerID: currentProviderId, modelID: currentModelId } : null}
                                 leadingEntry={autoEntry}
+                                sectionRail
+                                stickyHeaders={false}
+                                searchAction={selection ? null : {
+                                    label: t('chat.modelControls.addNewProvider'),
+                                    icon: 'add',
+                                    onSelect: openAddProviderSettings,
+                                }}
                                 leadingAction={onRunInParallel ? {
                                     label: t('chat.modelControls.runInParallel'),
                                     icon: <ArrowsMerge className="h-3.5 w-3.5 flex-shrink-0" />,
@@ -2765,7 +2788,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                 onVariantKey={handleThinkingVariantKey}
                                 isFavorite={(entry) => isFavoriteModel(entry.providerID, entry.modelID)}
                                 onToggleFavorite={(entry) => toggleFavoriteModel(entry.providerID, entry.modelID)}
-                                renderRowEnd={renderThinkingSlot}
+                                renderRowEnd={renderModelActions}
                                 renderVersion={modelPickerRenderVersion}
                                 onReorderFavorite={(active, over) => reorderFavoriteModel(
                                     active.providerID,
@@ -2773,8 +2796,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                     over.providerID,
                                     over.modelID,
                                 )}
-                                reorderFavoriteAriaLabel={t('chat.modelControls.reorderFavoriteAria')}
-                                reorderFavoriteTitle={t('chat.modelControls.reorderFavoriteTitle')}
                                 providerOrder={providerOrder}
                                 onReorderProvider={setProviderOrder}
                                 reorderProviderTitle={t('chat.modelControls.reorderProviderTitle')}
@@ -2784,7 +2805,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                         : false;
 
                                     return (
-                                        <div className="flex items-center gap-x-2 whitespace-nowrap overflow-hidden">
+                                        <div className="flex items-center gap-x-4 whitespace-nowrap overflow-hidden">
                                             <span>{t('chat.modelControls.keyboardHintNavigate')}</span>
                                             {!selection && <span>{t('chat.modelControls.keyboardHintSwitchAgent', { shortcut: 'Tab' })}</span>}
                                             {activeHasThinkingVariants ? <span>{t('chat.modelControls.keyboardHintThinking')}</span> : null}
@@ -3022,62 +3043,37 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         }
 
         return (
-            <Tooltip delayDuration={600}>
-                <DropdownMenu>
-                    <TooltipTrigger asChild>
-                        <DropdownMenuTrigger asChild nativeButton={false}>
-                            <div
-                                className={cn(
-                                    'model-controls__variant-trigger flex items-center gap-1.5 transition-colors cursor-pointer select-none hover:bg-transparent hover:opacity-70 min-w-0',
-                                    buttonHeight,
-                                )}
-                            >
-                                <Icon name="brain-ai-3" className={cn(controlIconSize, 'flex-shrink-0', colorClass)} />
-                                <span
-                                    className={cn(
-                                        'model-controls__variant-label',
-                                        controlTextSize,
-                                        'font-medium min-w-0 truncate',
-                                        isDesktop ? 'max-w-[180px]' : undefined,
-                                        colorClass,
-                                    )}
-                                >
-                                    {displayVariant}
-                                </span>
-                            </div>
-                        </DropdownMenuTrigger>
-                    </TooltipTrigger>
-                    <DropdownMenuContent side="top" align="end" alignOffset={-40} className="w-[min(180px,calc(100vw-2rem))]">
-                        <DropdownMenuLabel className="typography-ui-header font-semibold text-foreground">{t('chat.modelControls.thinking')}</DropdownMenuLabel>
-                        <DropdownMenuItem className="typography-meta" onSelect={() => handleVariantSelect(undefined)}>
-                            <div className="flex items-center justify-between gap-2 w-full min-w-0">
-                                <span className="typography-meta font-medium text-foreground truncate min-w-0">{t('chat.modelControls.default')}</span>
-                                {isDefault && <Icon name="check" className="size-4 text-primary flex-shrink-0" />}
-                            </div>
-                        </DropdownMenuItem>
-                        {displayVariants.length > 0 && <DropdownMenuSeparator />}
-                        {displayVariants.map((variant) => {
-                            const selected = currentVariant === variant;
-                            const label = formatEffortLabel(variant);
-                            return (
-                                <DropdownMenuItem
-                                    key={variant}
-                                    className="typography-meta"
-                                    onSelect={() => handleVariantSelect(variant)}
-                                >
-                                    <div className="flex items-center justify-between gap-2 w-full min-w-0">
-                                        <span className="typography-meta font-medium text-foreground truncate min-w-0">{label}</span>
-                                        {selected && <Icon name="check" className="size-4 text-inherit flex-shrink-0" />}
-                                    </div>
-                                </DropdownMenuItem>
-                            );
-                        })}
-                    </DropdownMenuContent>
-                </DropdownMenu>
-                <TooltipContent side="top">
-                    <p className="typography-meta">{tooltipText}</p>
-                </TooltipContent>
-            </Tooltip>
+            <ThinkingLevelMenu
+                variants={displayVariants}
+                value={currentVariant}
+                onSelect={handleVariantSelect}
+                triggerIsButton={false}
+                contentProps={{ side: 'top', align: 'end', alignOffset: -40 }}
+                tooltip={<p className="typography-meta">{tooltipText}</p>}
+                trigger={(
+                    <div
+                        aria-label={tooltipText}
+                        className={cn(
+                            'model-controls__variant-trigger group flex flex-shrink-0 items-center gap-1 cursor-pointer select-none hover:bg-transparent overflow-hidden',
+                            buttonHeight,
+                        )}
+                    >
+                        <Icon name="brain-ai-3" className={cn('model-controls__variant-icon flex-shrink-0 text-muted-foreground group-hover:text-foreground', controlIconSize)} />
+                        <span aria-hidden="true" className={cn('model-controls__variant-slash text-muted-foreground/60', controlTextSize)}>/</span>
+                        <span
+                            className={cn(
+                                'model-controls__variant-label',
+                                controlTextSize,
+                                'font-medium min-w-0 truncate lowercase',
+                                isDesktop ? 'max-w-[120px]' : undefined,
+                                colorClass,
+                            )}
+                        >
+                            {displayVariant}
+                        </span>
+                    </div>
+                )}
+            />
         );
     };
 

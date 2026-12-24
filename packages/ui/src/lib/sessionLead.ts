@@ -198,6 +198,8 @@ export const readSessionReport = (session: Session | null | undefined): SessionR
   parseMetadata(reportSchema, session?.metadata).data?.openchamber.report ?? null
 );
 
+export const newLeadMarker = (now: number) => ({ at: now });
+
 export const withDismissedSuggestions = (metadata: Metadata, items: readonly string[]): Metadata => {
   const lead = readLead(metadata);
   if (!lead) return metadata;

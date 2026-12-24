@@ -4,7 +4,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { useIsSessionAiRenamePending, useSessionAiRename } from '@/sync/use-session-ai-rename';
-import { useSmallModelAvailability } from '@/hooks/useSmallModelAvailability';
+import { useTitleModelAvailability } from '@/hooks/useSmallModelAvailability';
 
 /** Menus and mobile swipe actions check history only while their controls are open. */
 export function useSessionAiRenameAction(sessionID: string, directory: string | null | undefined, open: boolean) {
@@ -15,8 +15,7 @@ export function useSessionAiRenameAction(sessionID: string, directory: string | 
   const unsupported = isVSCodeRuntime();
   // Renaming runs on the small model; without one the item is disabled with
   // the reason rather than failing after the click.
-  const smallModel = useSmallModelAvailability(directory, open && !unsupported);
-  const noSmallModel = smallModel === 'unavailable';
+  const noSmallModel = useTitleModelAvailability(directory, open && !unsupported) === 'unavailable';
 
   useEffect(() => {
     if (!open || !directory || unsupported || pending) return;

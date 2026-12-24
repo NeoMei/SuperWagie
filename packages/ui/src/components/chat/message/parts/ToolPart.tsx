@@ -29,6 +29,7 @@ import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import type { ToolPopupContent } from '../types';
 import { PlainDiffFallback } from './PlainDiffFallback';
+import { readDiffLines } from './diffLines';
 import { isToolDiffPreviewOversized } from './toolDiffPreview';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 
@@ -267,17 +268,9 @@ const parseDiffStats = (metadata?: Metadata): { added: number; removed: number }
 
     let added = 0;
     let removed = 0;
-    let lineStart = 0;
-
-    for (let index = 0; index <= diffText.length; index += 1) {
-        if (index < diffText.length && diffText.charCodeAt(index) !== 10) {
-            continue;
-        }
-
-        const line = diffText.slice(lineStart, index);
-        if (line.startsWith('+') && !line.startsWith('+++')) added++;
-        if (line.startsWith('-') && !line.startsWith('---')) removed++;
-        lineStart = index + 1;
+    for (const { kind } of readDiffLines(diffText)) {
+        if (kind === 'added') added++;
+        if (kind === 'removed') removed++;
     }
 
     if (added === 0 && removed === 0) return null;
