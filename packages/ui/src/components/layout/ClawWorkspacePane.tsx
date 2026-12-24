@@ -126,6 +126,11 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   const initialResolvedRef = React.useRef(false);
   const authEpochRef = React.useRef(0);
   const mountedRef = React.useRef(true);
+  // 与被引用的虾说智能体直接对话：附加会话后，工具栏出现转发输入框，
+  // 文本通过注入脚本写进内嵌 webview 的 composer 并发送（消息走虾说 IM 通道）。
+  const [forwardTarget, setForwardTarget] = React.useState<{ conversationId: string; title: string } | null>(null);
+  const [forwardText, setForwardText] = React.useState('');
+  const [forwardBusy, setForwardBusy] = React.useState(false);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -216,6 +221,48 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   const handleBackToLauncher = React.useCallback(() => {
     useUIStore.getState().closeClawWorkspace();
   }, []);
+
+  /**
+   * 把文本写进内嵌虾说 webview 的 composer 并触发发送 —— 消息经虾说 IM 通道
+   * 送达被引用会话的智能体。
+   */
+  const forwardToXiashuo = React.useCallback(async (text: string): Promise<boolean> => {
+    const webview = webviewRef.current;
+    if (!webview) return false;
+    const script = [
+      '(() => {',
+      '  const textarea = document.querySelector(\'textarea\');',
+      '  if (!textarea) { console.log(\'__OC_BENMA_SEND_FAIL__::no-textarea\'); return; }',
+      '  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, \'value\');',
+      '  if (!setter || !setter.set) { console.log(\'__OC_BENMA_SEND_FAIL__::no-setter\'); return; }',
+      '  setter.call(textarea, ' + JSON.stringify(text) + ');',
+      "  textarea.dispatchEvent(new Event('input', { bubbles: true }));",
+      '  setTimeout(() => {',
+      "    const btn = Array.from(document.querySelectorAll('button')).find((b) => {",
+      "      const label = (b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '');",
+      "      return label.includes('发送');",
+      '    });',
+      '    if (btn) { btn.click(); console.log(\'__OC_BENMA_SEND_OK__\'); }',
+      "    else { console.log('__OC_BENMA_SEND_FAIL__::no-send-button'); }",
+      '  }, 400);',
+    '})();',
+    ].join("\n");
+    try {
+      await webview.executeJavaScript(script, false);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handleForward = React.useCallback(async () => {
+    const text = forwardText.trim();
+    if (!text || !forwardTarget || forwardBusy) return;
+    setForwardBusy(true);
+    const sent = await forwardToXiashuo(text);
+    setForwardBusy(false);
+    if (sent) setForwardText('');
+  }, [forwardText, forwardTarget, forwardBusy, forwardToXiashuo]);
 
   const openInBrowserWithCurrentUser = React.useCallback(async () => {
     let target = activeUrlRef.current || workspaceOriginRef.current || DEFAULT_XIASHUO_WEB_URL;
@@ -361,6 +408,14 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
             text?: string;
           };
           if (!payload.id || !payload.title) return;
+          // 记录被引用的会话 id + 通知工具栏启用「发送到虾说」。
+          const conversationId = payload.kind === undefined || payload.kind === 'conversation' ? payload.id : null;
+          window.dispatchEvent(new CustomEvent('oc:benma-attached', { detail: { conversationId, title: payload.title } }));
+          if (conversationId) {
+            setForwardTarget({ conversationId, title: payload.title });
+          } else {
+            setForwardTarget(null);
+          }
           useInputStore.getState().setPendingGuestIssue({
             providerId: CLAW_GUEST_ID,
             id: `${payload.kind ?? 'conversation'}:${payload.id}`,
@@ -384,6 +439,12 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
         } catch {
           // Malformed payload: ignore.
         }
+      }
+      if (message === '__OC_BENMA_SEND_OK__') {
+        toast.success('已发送到虾说智能体');
+      }
+      if (message.startsWith('__OC_BENMA_SEND_FAIL__')) {
+        toast.error('发送失败：' + message.split('::').slice(1).join('::'));
       }
     };
     webview.addEventListener('dom-ready', onDomReady);
@@ -457,6 +518,34 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
           </div>
         </div>
       </ContextPanelHeaderToolbar>
+      {forwardTarget ? (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-2 py-1.5">
+          <span className="truncate text-[11px] text-muted-foreground" title={forwardTarget.title}>
+            → {forwardTarget.title}
+          </span>
+          <input
+            value={forwardText}
+            onChange={(e) => setForwardText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void handleForward();
+              }
+            }}
+            placeholder={forwardBusy ? '发送中…' : '发送消息到该智能体（虾说）…'}
+            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-[var(--interactive-focus-ring)]"
+          />
+          <Button
+            type="button"
+            variant="default"
+            size="xs"
+            disabled={forwardBusy || forwardText.trim() === ''}
+            onClick={() => void handleForward()}
+          >
+            {forwardBusy ? '…' : '发送'}
+          </Button>
+        </div>
+      ) : null}
       {src ? (
         <webview
           ref={attachWebview}
