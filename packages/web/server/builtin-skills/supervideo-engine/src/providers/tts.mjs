@@ -24,11 +24,12 @@ export function validateVoice(voice) {
  return voice;
 }
 
-const isUnifiedUniHubMode = (env = process.env) => {
+export const isUnifiedUniHubMode = (env = process.env) => {
   if (env.OPENCHAMBER_UNIHUB_DISABLED === '1') return false;
   if (['1', 'true', 'yes'].includes(String(env.OPENCHAMBER_ENTERPRISE_MODE || '').trim().toLowerCase())) return false;
-  if (env.OPENCHAMBER_UNIHUB_MODE === 'device') return true;
-  if (['off', 'on'].includes(env.OPENCHAMBER_UNIHUB_MODE)) return false;
+  if (env.OPENCHAMBER_UNIHUB_MODE === 'device' || env.OPENCHAMBER_UNIHUB_MODE === 'on') return true;
+  if (env.OPENCHAMBER_UNIHUB_MODE === 'off') return false;
+  if (env.SUPERWAGIE_MODEL_RESOLVER) return true;
   return env.OPENCHAMBER_RUNTIME === 'desktop' || env.OPENCHAMBER_ELECTRON_DEV === '1';
 };
 
