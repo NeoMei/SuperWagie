@@ -31,6 +31,32 @@ type SkillLike = { name: string; path: string };
 
 const CLAUDE_ROOT = /(^|\/)\.claude\//;
 const AGENTS_ROOT = /(^|\/)\.agents\//;
+const BUILT_IN_SKILL_IDS_HIDDEN_IN_UI = new Set(['opencode', 'report']);
+
+const isBuiltInSkillPath = (skillPath: string): boolean => {
+  const normalized = skillPath.replace(/\\/g, '/');
+  return (
+    normalized === '<built-in>' ||
+    normalized.startsWith('/builtin/') ||
+    normalized.startsWith('skill://')
+  );
+};
+
+export const isHiddenBuiltInSkill = (
+  skill: { id?: string; name: string; path: string },
+): boolean => {
+  if (!isBuiltInSkillPath(skill.path)) return false;
+  const id = skill.id?.trim().toLowerCase();
+  const name = skill.name.trim().toLowerCase();
+  return (id ? BUILT_IN_SKILL_IDS_HIDDEN_IN_UI.has(id) : false) || BUILT_IN_SKILL_IDS_HIDDEN_IN_UI.has(name);
+};
+
+export const filterVisibleUiSkills = <T extends { id?: string; name: string; path: string }>(
+  skills: T[],
+): T[] => {
+  const visible = skills.filter((skill) => !isHiddenBuiltInSkill(skill));
+  return visible.length === skills.length ? skills : visible;
+};
 
 type SkillRoot = 'claude' | 'agents' | 'opencode';
 

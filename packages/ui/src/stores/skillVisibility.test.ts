@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { filterSkillsByRuntimeFlags, resolveSkillRoot } from './skillVisibility';
+import {
+  filterSkillsByRuntimeFlags,
+  filterVisibleUiSkills,
+  isHiddenBuiltInSkill,
+  resolveSkillRoot,
+} from './skillVisibility';
 
 const skill = (name: string, path: string) => ({ name, path });
 
@@ -99,5 +104,36 @@ describe('filterSkillsByRuntimeFlags', () => {
     const result = filterSkillsByRuntimeFlags([WIN_CLAUDE('dup'), WIN_AGENTS('dup')], ENABLED);
     expect(result).toHaveLength(1);
     expect(result[0].path).toContain('.agents');
+  });
+});
+
+describe('filterVisibleUiSkills', () => {
+  test('hides upstream OpenCode and Report built-in skills across built-in path formats', () => {
+    const hidden = [
+      { id: 'opencode', name: 'OpenCode', path: 'skill://opencode/SKILL.md' },
+      { id: 'report', name: 'Report', path: 'skill://report/SKILL.md' },
+      { id: 'opencode', name: 'OpenCode', path: '/builtin/opencode.md' },
+      { id: 'OpenCode', name: 'OpenCode', path: '<built-in>' },
+      { id: 'report', name: 'Report', path: '<built-in>' },
+    ];
+    for (const entry of hidden) {
+      expect(isHiddenBuiltInSkill(entry)).toBe(true);
+    }
+
+    const visible = [
+      { id: 'browser', name: 'Browser skill', path: 'skill://browser/SKILL.md' },
+      { id: 'report', name: 'report', path: '/repo/.agents/skills/report/SKILL.md' },
+      { id: 'opencode', name: 'opencode', path: '/home/u/.config/opencode/skills/opencode/SKILL.md' },
+    ];
+    for (const entry of visible) {
+      expect(isHiddenBuiltInSkill(entry)).toBe(false);
+    }
+
+    expect(filterVisibleUiSkills([...hidden, ...visible])).toEqual(visible);
+  });
+
+  test('returns the original array reference when nothing is hidden', () => {
+    const skills = [{ id: 'demo', name: 'demo', path: '/repo/.agents/skills/demo/SKILL.md' }];
+    expect(filterVisibleUiSkills(skills)).toBe(skills);
   });
 });
