@@ -305,6 +305,7 @@ describe('XuangeneRows', () => {
   });
 
   test('a running session row shows the activity indicator and the live duration', async () => {
+    turnStartedAt = Date.now() - 30_000;
     for (const activity of ['running', 'workflow', 'subagent', 'shell'] as const) {
       turnActivity = activity;
       durationRunning.length = 0;
@@ -314,6 +315,36 @@ describe('XuangeneRows', () => {
       expect(host.querySelector('[data-testid="session-duration"]')).not.toBe(null);
       expect(durationRunning).toEqual([true]);
     }
+  });
+
+  test('a running row without a start time falls back to the task time, without a duplicate', async () => {
+    const threeMinutesAgo = new Date(Date.now() - 3 * 60_000).toISOString();
+    turnActivity = 'running';
+    await render(<XuangeneTaskRow
+      task={task({ time: threeMinutesAgo })}
+      clickable
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    expect(host.querySelector('[data-session-activity-indicator]')?.getAttribute('data-session-activity-indicator')).toBe('running');
+    expect(host.querySelector('[data-testid="session-duration"]')).toBe(null);
+    const meta = host.querySelector('.text-muted-foreground');
+    expect(meta?.textContent).toBe('3m ago');
+    expect(host.textContent?.split('3m ago').length).toBe(2);
+  });
+
+  test('a running row with a start time shows the live duration instead of the meta fallback', async () => {
+    const threeMinutesAgo = new Date(Date.now() - 3 * 60_000).toISOString();
+    turnActivity = 'running';
+    turnStartedAt = Date.now() - 30_000;
+    await render(<XuangeneTaskRow
+      task={task({ time: threeMinutesAgo })}
+      clickable
+      onOpen={() => {}}
+      onOpenPanel={() => {}}
+    />);
+    expect(host.querySelector('[data-testid="session-duration"]')).not.toBe(null);
+    expect(host.textContent).not.toContain('3m ago');
   });
 
   test('an idle session row shows neither a duration nor a claiming label', async () => {

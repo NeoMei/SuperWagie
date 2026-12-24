@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 import {
   XUANGENE_GUEST_ID, newArrivals, parseXuangeneTasks, xuangeneGroupTasks, xuangeneStopTargets, xuangeneTickPlan, xuangeneVisibleSection,
   type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
@@ -28,6 +30,11 @@ type XgResumeNotice = {
   kind: 'resumed' | 'restarted';
 };
 
+export type TaskEventsFeedRead =
+  | { kind: 'ok'; seq: number | null; retryAfterMs: number | null }
+  | { kind: 'disabled' }
+  | { kind: 'unavailable' };
+
 type FeedDeps = {
   readStatus: () => Promise<StatusAnswer>;
   readTasks: () => Promise<TasksAnswer>;
@@ -41,6 +48,61 @@ type FeedDeps = {
   /** Interrupts the session's current turn; false means nothing was running. */
   abortSession: (sessionId: string, directory: string | null) => Promise<boolean>;
   sessionActivity: (sessionId: string) => 'unknown' | 'idle' | 'active';
+  /** Long poll for service task-change wakes; absent in older hosts/tests. */
+  readTaskEvents?: (after: number | null) => Promise<TaskEventsFeedRead>;
+  /** Event-loop retry timer; tests inject it to keep timers fake. */
+  scheduleEventRetry?: (callback: () => void, delay: number) => () => void;
+};
+
+const TASK_EVENTS_WAIT_MS = 8_000;
+const TASK_EVENTS_DISABLED_RECHECK_MS = 30_000;
+const TASK_EVENTS_UNAVAILABLE_BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
+
+const taskEventsFeedReplySchema = z.object({
+  ok: z.boolean().optional(),
+  disabled: z.literal(true).optional(),
+  code: z.string().optional(),
+  seq: z.number().optional(),
+  retryAfterMs: z.number().optional(),
+  retry_after_ms: z.number().optional(),
+});
+
+const defaultReadTaskEvents = async (after: number | null): Promise<TaskEventsFeedRead> => {
+  const query = new URLSearchParams({ wait: String(TASK_EVENTS_WAIT_MS) });
+  if (after !== null) query.set('after', String(after));
+  try {
+    const answer = await proxyGuestServiceRequest(XUANGENE_GUEST_ID, {
+      method: 'GET',
+      path: `/task/events?${query.toString()}`,
+    });
+    if (!answer.ok) return { kind: 'unavailable' };
+    let payload: z.infer<typeof taskEventsFeedReplySchema> | null = null;
+    try {
+      const parsed = taskEventsFeedReplySchema.safeParse(answer.result.body ? JSON.parse(answer.result.body) : null);
+      payload = parsed.success ? parsed.data : null;
+    } catch {
+      payload = null;
+    }
+    if (answer.result.status === 429 || payload?.ok !== true) {
+      const reported = payload?.retry_after_ms ?? payload?.retryAfterMs;
+      const retry = reported !== undefined && reported > 0 ? Math.trunc(reported) : null;
+      if (answer.result.status === 429 || payload?.code === 'busy' || retry !== null) {
+        return { kind: 'ok', seq: null, retryAfterMs: retry ?? 2_000 };
+      }
+      return { kind: 'unavailable' };
+    }
+    if (payload.disabled === true) return { kind: 'disabled' };
+    const seq = payload.seq;
+    if (seq === undefined || !Number.isFinite(seq) || seq < 0) return { kind: 'unavailable' };
+    return { kind: 'ok', seq: Math.trunc(seq), retryAfterMs: null };
+  } catch {
+    return { kind: 'unavailable' };
+  }
+};
+
+const defaultScheduleEventRetry = (callback: () => void, delay: number): (() => void) => {
+  const handle = globalThis.setTimeout(callback, delay);
+  return () => globalThis.clearTimeout(handle);
 };
 
 // Two independent 5s readers (sidebar + workspace panel) still drift by up to
@@ -84,6 +146,8 @@ const defaultFeedDeps: FeedDeps = {
   // The session's own directory, never the one the UI happens to show.
   abortSession: (sessionId, directory) => opencodeClient.abortSession(sessionId, directory ?? undefined),
   sessionActivity: (sessionId) => getSessionLiveActivity(sessionId),
+  readTaskEvents: defaultReadTaskEvents,
+  scheduleEventRetry: defaultScheduleEventRetry,
 };
 
 let snapshot: XgTasksSnapshot = { section: null, pending: 0, revision: 0 };
@@ -106,6 +170,11 @@ let generation = 0;
 let timer: (() => void) | null = null;
 let visibilityOff: (() => void) | null = null;
 let runtimeOff: (() => void) | null = null;
+let ticking = false;
+let pendingTick = false;
+let taskEventsSeq: number | null = null;
+let taskEventsGeneration = 0;
+let eventWaitCancel: (() => void) | null = null;
 
 export const getXuangeneTasks = (): XgTasksSnapshot => snapshot;
 
@@ -276,9 +345,93 @@ const scheduleNext = (deps: FeedDeps, runGeneration: number): void => {
   timer = deps.schedule(() => { void tick(deps, runGeneration); }, nextDelay(deps));
 };
 
+const stopTaskEventsWatch = (): void => {
+  taskEventsGeneration += 1;
+  const cancel = eventWaitCancel;
+  eventWaitCancel = null;
+  cancel?.();
+};
+
+const sleepTaskEvents = (deps: FeedDeps, delay: number): Promise<void> => new Promise((resolve) => {
+  let done = false;
+  const finish = (): void => {
+    if (done) return;
+    done = true;
+    eventWaitCancel = null;
+    resolve();
+  };
+  const schedule = deps.scheduleEventRetry ?? defaultScheduleEventRetry;
+  const cancel = schedule(finish, delay);
+  eventWaitCancel = () => {
+    if (done) return;
+    done = true;
+    cancel();
+    resolve();
+  };
+});
+
+const startTaskEventsWatch = (deps: FeedDeps, runGeneration: number): void => {
+  const read = deps.readTaskEvents;
+  if (!read) return;
+  const token = ++taskEventsGeneration;
+  const alive = (): boolean => active && runGeneration === generation && token === taskEventsGeneration;
+  const run = async (): Promise<void> => {
+    let backoff = 0;
+    while (alive()) {
+      let outcome: TaskEventsFeedRead;
+      try {
+        outcome = await read(taskEventsSeq);
+      } catch {
+        outcome = { kind: 'unavailable' };
+      }
+      if (!alive()) return;
+      let delay = 0;
+      if (outcome.kind === 'disabled') {
+        backoff = 0;
+        delay = TASK_EVENTS_DISABLED_RECHECK_MS;
+      } else if (outcome.kind === 'unavailable') {
+        const index = Math.min(backoff, TASK_EVENTS_UNAVAILABLE_BACKOFF_MS.length - 1);
+        delay = TASK_EVENTS_UNAVAILABLE_BACKOFF_MS[index] ?? 30_000;
+        backoff += 1;
+      } else if (outcome.retryAfterMs !== null && outcome.retryAfterMs > 0) {
+        backoff = 0;
+        delay = Math.trunc(outcome.retryAfterMs);
+      } else {
+        backoff = 0;
+        if (outcome.seq !== null) {
+          const changed = taskEventsSeq === null ? outcome.seq > 0 : outcome.seq !== taskEventsSeq;
+          taskEventsSeq = outcome.seq;
+          if (changed) wakeFeed(deps, runGeneration);
+        }
+        continue;
+      }
+      if (delay > 0) await sleepTaskEvents(deps, delay);
+    }
+  };
+  void run();
+};
+
+const wakeFeed = (deps: FeedDeps, runGeneration: number): void => {
+  if (!active || runGeneration !== generation) return;
+  if (timer !== null) {
+    timer();
+    timer = null;
+  }
+  if (ticking) {
+    pendingTick = true;
+    return;
+  }
+  void tick(deps, runGeneration);
+};
+
 const tick = async (deps: FeedDeps, runGeneration: number): Promise<void> => {
   timer = null;
   if (!active || runGeneration !== generation) return;
+  if (ticking) {
+    pendingTick = true;
+    return;
+  }
+  ticking = true;
   try {
     const status = await deps.readStatus();
     if (!active || runGeneration !== generation) return;
@@ -313,8 +466,16 @@ const tick = async (deps: FeedDeps, runGeneration: number): Promise<void> => {
       showFirstFailure();
     }
   } finally {
-    // A listener that throws must not break the polling chain for good.
-    scheduleNext(deps, runGeneration);
+    if (runGeneration === generation) ticking = false;
+    if (active && runGeneration === generation) {
+      if (pendingTick) {
+        pendingTick = false;
+        void tick(deps, runGeneration);
+      } else {
+        // A listener that throws must not break the polling chain for good.
+        scheduleNext(deps, runGeneration);
+      }
+    }
   }
 };
 
@@ -341,6 +502,7 @@ const clearFeedState = (): void => {
 };
 
 const teardownSubscriptions = (): void => {
+  stopTaskEventsWatch();
   if (visibilityOff !== null) {
     visibilityOff();
     visibilityOff = null;
@@ -354,6 +516,9 @@ const teardownSubscriptions = (): void => {
 const beginRun = (deps: FeedDeps): void => {
   teardownSubscriptions();
   active = true;
+  ticking = false;
+  pendingTick = false;
+  taskEventsSeq = null;
   startupChecks = 0;
   generation += 1;
   const runGeneration = generation;
@@ -381,11 +546,14 @@ const beginRun = (deps: FeedDeps): void => {
     beginRun(deps);
   });
   void tick(deps, runGeneration);
+  startTaskEventsWatch(deps, runGeneration);
 };
 
 const stop = (): void => {
   active = false;
   generation += 1;
+  ticking = false;
+  pendingTick = false;
   teardownSubscriptions();
   if (timer !== null) {
     timer();
