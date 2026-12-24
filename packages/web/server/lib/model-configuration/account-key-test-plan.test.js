@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planAccountKeyTests, selectAccountKeyModels } from './account-key-test-plan.js';
+import { orderedChatFallbackCandidates, orderedPurposeFallbackCandidates, planAccountKeyTests, selectAccountKeyModels } from './account-key-test-plan.js';
 
 const model = (id, operations, rest = {}) => ({ id, name: id, operations, ...rest });
 const configuration = { revision: 7, connections: [{ id: 'previous', providerId: 'private-provider', baseUrl: 'https://previous.example/v1' }], bindings: [] };
@@ -237,5 +237,32 @@ describe('account key candidate test plan', () => {
       tts: 'doubao-tts',
       'image-generation': 'doubao-seedream-5-5-261028',
     });
+  });
+
+  it('prefers SuperWagie default chat models ahead of arbitrary catalog order and honors exclusions', () => {
+    const catalog = [
+      model('random-first', ['chat']),
+      model('qwen3.7-plus', ['chat']),
+      model('deepseek-flash', ['chat']),
+      model('qwen3.8-max', ['chat']),
+      model('glm-5.3', ['chat']),
+    ];
+    expect(selectAccountKeyModels(catalog, configuration, []).modelId).toBe('deepseek-flash');
+    expect(selectAccountKeyModels(catalog, configuration, [], [], { excludedChatIds: ['deepseek-flash'] }).modelId).toBe('qwen3.8-max');
+    // If every chat model is excluded, fall back gracefully instead of returning null.
+    expect(selectAccountKeyModels([model('deepseek-flash', ['chat'])], configuration, [], [], { excludedChatIds: ['deepseek-flash'] }).modelId).toBe('deepseek-flash');
+    expect(orderedChatFallbackCandidates(catalog, { primaryId: 'deepseek-flash', limit: 2 }).map((entry) => entry.id)).toEqual(['qwen3.8-max', 'glm-5.3']);
+  });
+
+  it('orders purpose fallback candidates excluding the failing model and honoring limits', () => {
+    const catalog = [
+      model('qwen3-vl-plus', ['chat'], { input_modalities: ['text', 'image'] }),
+      model('qwen-vl-ocr', ['chat'], { input_modalities: ['text', 'image'] }),
+      model('vision-extra', ['chat'], { input_modalities: ['text', 'image'] }),
+      model('PaddleOCR-VL-1.6', ['ocr_parse']),
+      model('PaddleOCR-VL-1.8', ['ocr_parse']),
+    ];
+    expect(orderedPurposeFallbackCandidates(catalog, 'vision', { primaryId: 'qwen3-vl-plus', limit: 2 }).map((entry) => entry.id)).toEqual(['qwen-vl-ocr', 'vision-extra']);
+    expect(orderedPurposeFallbackCandidates(catalog, 'ocr', { primaryId: 'PaddleOCR-VL-1.8', limit: 2 }).map((entry) => entry.id)).toEqual(['PaddleOCR-VL-1.6']);
   });
 });
