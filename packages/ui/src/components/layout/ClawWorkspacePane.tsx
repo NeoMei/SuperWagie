@@ -380,7 +380,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
               // Not attached yet.
             }
           }
-          toast.success('已引用到对话；请在右侧虾说面板中核对该会话');
+          toast.success('已在右侧面板打开该会话，请与被引用的智能体继续对话');
         } catch {
           // Malformed payload: ignore.
         }
