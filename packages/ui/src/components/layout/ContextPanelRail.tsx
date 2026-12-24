@@ -52,6 +52,7 @@ import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUISto
 import { useGuestSurfaces } from '@/hooks/useGuestSurfaces';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
+import { guestBrandColor } from '@/lib/guests/icon';
 import { productHelpPanelKey } from '@/lib/surfaces/panel-key';
 import { shownContextModes, zoneOfMode } from '@/lib/workspace/zones';
 import { ContextRailSurfacesDialog } from './ContextRailSurfacesDialog';
@@ -112,6 +113,9 @@ const ContextPanelRailItem: React.FC<RailItemProps> = ({
   });
 
   const displayBadgeCount = badgeCount != null && badgeCount > 0 ? formatRailBadgeCount(badgeCount) : null;
+  const activeBrandColor = isActive && isPluginContextPanelMode(surface.mode)
+    ? guestBrandColor(pluginIdFromMode(surface.mode))
+    : undefined;
 
   return (
     <div
@@ -132,10 +136,11 @@ const ContextPanelRailItem: React.FC<RailItemProps> = ({
             aria-label={badgeAriaLabel ?? label}
             aria-pressed={isActive}
             data-context-surface={surface.id}
+            style={activeBrandColor ? { color: activeBrandColor } : undefined}
             className={cn(
               'flex h-7 w-7 touch-none select-none items-center justify-center rounded-md transition-colors',
               isActive
-                ? 'text-primary'
+                ? (activeBrandColor ? '' : 'text-primary')
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >
