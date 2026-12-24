@@ -1582,14 +1582,18 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
   if (!draft) {
     return (
       <SettingsPageLayout title={t('settings.page.remoteInstances.title')}>
-        <MachinesSection
-          onAdd={() => setWebAddingMachine(true)}
-          canAdd={remoteMachinesAllowed}
-          onConnectPhone={clientAuth ? () => void openAddDevice() : undefined}
-          webAdding={webAddingMachine}
-          onWebAddingDone={() => setWebAddingMachine(false)}
-        />
-        <ThisComputerSection />
+        {clientAuth ? (
+          <>
+            <MachinesSection
+              onAdd={() => setWebAddingMachine(true)}
+              canAdd={remoteMachinesAllowed}
+              onConnectPhone={() => void openAddDevice()}
+              webAdding={webAddingMachine}
+              onWebAddingDone={() => setWebAddingMachine(false)}
+            />
+            <ThisComputerSection />
+          </>
+        ) : null}
         {clientAuth ? (
           <SettingsSection
             title={t('settings.remoteInstances.clientAuth.title')}
