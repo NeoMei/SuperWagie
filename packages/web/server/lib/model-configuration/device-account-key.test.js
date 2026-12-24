@@ -805,4 +805,111 @@ describe('createDeviceAccountKeyActivation', () => {
     expect(f.selectedNative.agent?.modelId).toBe('k3.3-flash');
     expect(f.selectedNative.auxiliary?.modelId).toBe('k3.3-flash');
   });
+
+  it('auto-repairs failing default chat/auxiliary models during retest with shared probe cache and fallback', async () => {
+    const catalogModels = [
+      { id: 'deepseek-flash', object: 'model', operations: ['chat'] },
+      { id: 'qwen3.8-max', object: 'model', operations: ['chat'] },
+      { id: 'glm-5.3', object: 'model', operations: ['chat'] },
+      { id: 'text-embedding-v4', object: 'model', operations: ['embedding'] },
+    ];
+    const f = await createFixture({ catalogModels });
+    const probed = [];
+    f.provider.probe.mockImplementation(async (req) => {
+      probed.push(req.modelId);
+      if (req.modelId === 'deepseek-flash') {
+        throw Object.assign(new Error('model_configuration_account_probe_unknown'), { code: 'model_configuration_account_probe_unknown' });
+      }
+      return { status: 'verified', testedAt: '2026-12-24T10:00:00.000Z' };
+    });
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    await f.activation.ensureConfigured(input, { paidConfirmed: true });
+    expect(f.selectedNative.agent?.modelId).toBe('deepseek-flash');
+    expect(f.selectedNative.auxiliary?.modelId).toBe('deepseek-flash');
+
+    await f.activation.activate({ ...input, action: 'retest' });
+    let latest;
+    for (let i = 0; i < 40; i++) {
+      latest = await f.activation.read(input);
+      if (latest.activation?.status !== 'testing') break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    // deepseek-flash is probed only once (cached between agent and auxiliary), then qwen3.8-max heals both.
+    expect(probed).toEqual(['deepseek-flash', 'qwen3.8-max']);
+    expect(latest.activation?.status).toBe('ready');
+    expect(latest.activation?.modelId).toBe('qwen3.8-max');
+    expect(f.selectedNative.agent?.modelId).toBe('qwen3.8-max');
+    expect(f.selectedNative.auxiliary?.modelId).toBe('qwen3.8-max');
+    const byPurpose = Object.fromEntries(latest.activation.tests.map((row) => [row.purpose, row]));
+    expect(byPurpose.agent).toMatchObject({ status: 'verified', modelId: 'qwen3.8-max', repairedFrom: 'deepseek-flash', applied: true });
+    expect(byPurpose.auxiliary).toMatchObject({ status: 'verified', modelId: 'qwen3.8-max', repairedFrom: 'deepseek-flash', applied: true });
+  });
+
+  it('exposes repair action when chat probes fail and actively excludes the broken model on explicit repair', async () => {
+    const catalogModels = [
+      { id: 'deepseek-flash', object: 'model', operations: ['chat'] },
+      { id: 'qwen3.8-max', object: 'model', operations: ['chat'] },
+    ];
+    const f = await createFixture({ catalogModels });
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    await f.activation.ensureConfigured(input, { paidConfirmed: true });
+
+    // First run: every chat model fails -> exposes ['repair', 'retest'].
+    f.provider.probe.mockImplementation(async () => {
+      throw Object.assign(new Error('model_configuration_account_probe_failed'), { code: 'model_configuration_account_probe_failed' });
+    });
+    await f.activation.activate({ ...input, action: 'retest' });
+    let failed;
+    for (let i = 0; i < 40; i++) {
+      failed = await f.activation.read(input);
+      if (failed.activation?.status !== 'testing') break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(failed.activation?.status).toBe('failed');
+    expect(failed.activation?.actions).toEqual(['repair', 'retest']);
+
+    // Second run: deepseek-flash still broken, qwen3.8-max recovers; explicit repair starts straight from qwen3.8-max.
+    f.provider.probe.mockImplementation(async (req) => {
+      if (req.modelId === 'deepseek-flash') {
+        throw Object.assign(new Error('model_configuration_account_probe_failed'), { code: 'model_configuration_account_probe_failed' });
+      }
+      return { status: 'verified', testedAt: '2026-12-24T10:05:00.000Z' };
+    });
+    await f.activation.activate({ ...input, action: 'repair' });
+    let repaired;
+    for (let i = 0; i < 40; i++) {
+      repaired = await f.activation.read(input);
+      if (repaired.activation?.status !== 'testing') break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(repaired.activation?.status).toBe('ready');
+    expect(repaired.activation?.modelId).toBe('qwen3.8-max');
+    expect(f.selectedNative.agent?.modelId).toBe('qwen3.8-max');
+    expect(f.selectedNative.auxiliary?.modelId).toBe('qwen3.8-max');
+  });
+
+  it('does not attempt model fallback when stopped by HTTP 402 insufficient credits', async () => {
+    const catalogModels = [
+      { id: 'deepseek-flash', object: 'model', operations: ['chat'] },
+      { id: 'qwen3.8-max', object: 'model', operations: ['chat'] },
+    ];
+    const f = await createFixture({
+      catalogModels,
+      probeStatus: 402,
+      chatProbeError: Object.assign(new Error('model_configuration_provider_http_402'), { code: 'model_configuration_provider_http_402' }),
+    });
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    await f.activation.ensureConfigured(input, { paidConfirmed: true });
+    await f.activation.activate({ ...input, action: 'retest' });
+    let latest;
+    for (let i = 0; i < 40; i++) {
+      latest = await f.activation.read(input);
+      if (latest.activation?.status !== 'testing') break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(latest.activation?.errorCode).toBe('platform_insufficient_funds');
+    expect(f.provider.probe).toHaveBeenCalledTimes(1);
+    expect(f.provider.probe.mock.calls[0][0].modelId).toBe('deepseek-flash');
+  });
 });

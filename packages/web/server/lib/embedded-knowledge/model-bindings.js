@@ -295,9 +295,9 @@ export function createKnowledgeModelBindings({ createClient, getState, readDocum
       let modelId = existing?.id;
       if (existing) {
         await context.client.updateModel(existing.id, model);
-        if (purpose === 'rerank' && isAccountGatewayBinding(binding)) {
+        if ((purpose === 'rerank' || purpose === 'vision') && isAccountGatewayBinding(binding)) {
           for (const extra of context.models) {
-            if (extra.type !== TYPES.rerank || extra.id === existing.id) continue;
+            if (extra.type !== TYPES[purpose] || extra.id === existing.id) continue;
             await context.client.updateModel(extra.id, {
               ...model,
               parameters: knowledgeModelParameters(purpose, binding, extra.parameters),
