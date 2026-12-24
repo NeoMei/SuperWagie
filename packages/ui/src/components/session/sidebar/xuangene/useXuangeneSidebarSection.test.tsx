@@ -15,6 +15,7 @@ import { xuangeneGroupTasks } from './xuangeneSidebarModel';
 
 let statusCalls = 0;
 let taskCalls = 0;
+let eventCalls = 0;
 let taskGate: Promise<void> | null = null;
 let openTaskGate: (() => void) | null = null;
 
@@ -38,7 +39,14 @@ mock.module('@/lib/guests/service', () => ({
     statusCalls += 1;
     return { ok: true, result: { status: 'ready' } };
   },
-  proxyGuestServiceRequest: async () => {
+  proxyGuestServiceRequest: async (_guestId: string, request: { path?: string }) => {
+    if (request?.path?.startsWith('/task/events')) {
+      eventCalls += 1;
+      return {
+        ok: true,
+        result: { status: 200, body: JSON.stringify({ ok: true, disabled: true }) },
+      };
+    }
     taskCalls += 1;
     const held = taskGate;
     if (held) await held;
@@ -213,6 +221,7 @@ beforeEach(() => {
   releaseTaskRead();
   statusCalls = 0;
   taskCalls = 0;
+  eventCalls = 0;
   runtimeHandlers.clear();
 });
 
@@ -222,6 +231,7 @@ afterEach(() => {
   releaseTaskRead();
   statusCalls = 0;
   taskCalls = 0;
+  eventCalls = 0;
   runtimeHandlers.clear();
 });
 
@@ -292,12 +302,17 @@ describe('useXuangeneSidebarSection', () => {
       await flush();
       expect(statusCalls).toBeGreaterThanOrEqual(1);
       expect(taskCalls).toBe(1);
+      expect(eventCalls).toBe(1);
     } finally {
       await probe.close();
     }
     const settled = statusCalls;
+    const settledTasks = taskCalls;
+    const settledEvents = eventCalls;
     await flush();
     expect(statusCalls).toBe(settled);
+    expect(taskCalls).toBe(settledTasks);
+    expect(eventCalls).toBe(settledEvents);
   });
 
   test('returns null when the Xuangene CLI is not installed or not yet confirmed', async () => {
