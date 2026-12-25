@@ -53,8 +53,9 @@ describe('model bootstrap account-key routes', () => {
     });
     await request(app).get('/api/model-configuration/bootstrap/account-key?accountId=account-1&fundingMode=credits').expect(200);
     await request(app).post('/api/model-configuration/bootstrap/account-key').send({ accountId: 'account-1', action: 'activate', fundingMode: 'credits' }).expect(200);
-    expect(seen.map((input) => input.fundingMode)).toEqual(['credits', 'credits']);
+    await request(app).post('/api/model-configuration/bootstrap/account-key').send({ accountId: 'account-1', action: 'repair', fundingMode: 'credits' }).expect(200);
+    expect(seen.map((input) => input.fundingMode)).toEqual(['credits', 'credits', 'credits']);
     await request(app).post('/api/model-configuration/bootstrap/account-key').send({ accountId: 'account-1', action: 'activate', fundingMode: 'unknown' }).expect(400);
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(3);
   });
 });

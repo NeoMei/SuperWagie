@@ -295,6 +295,9 @@ test('defaults to the local workbench, renders one header toolbar, and keeps bot
     expect(tabs[0]?.getAttribute('aria-controls')).toBe(localLayer?.id);
     expect(tabs[0]?.querySelector('[data-xuangene-daemon-status]')?.getAttribute('data-xuangene-daemon-status')).toBe('ready');
     expect(headerSlot.querySelector('[data-xuangene-platform-actions]')).toBeNull();
+    const brandMark = headerSlot.querySelector('[data-xuangene-brand-mark]');
+    expect(brandMark?.className).toContain('bg-[#C45634]');
+    expect(brandMark?.className).not.toContain('bg-gradient-to-br');
     expect(headerSlot.querySelector('[data-xuangene-brand-title]')?.textContent?.trim()).toBeTruthy();
     expect(headerSlot.querySelector('[data-xuangene-brand-title]')?.className).toContain('@min-[308px]/xuangene-toolbar:inline');
 

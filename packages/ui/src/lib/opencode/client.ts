@@ -33,7 +33,9 @@ import { getRuntimeUrlResolver } from "@/lib/runtime-url"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { isRelayModeActive } from "@/lib/relay/runtime-tunnel"
 import { isSpaceDirectory, spaceIdOfDirectory } from "@/lib/spaces/space-route"
+import { traitsOf } from "@/lib/locations/traits"
 import { getSpaceMark, spaceMarkSchema, type SpaceMark } from "@/lib/spaces/spaces-store"
+import { nodeMarkSchema, parseNodeMark, type NodeMark } from "@/lib/locations/nodes-store"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
 import { markStartupTrace } from "@/lib/startupTrace"
@@ -561,10 +563,13 @@ export type SessionPage = {
    * feature is on. Absent on a per-directory page and while the feature is off.
    */
   spaces?: SpaceMark[]
+  /** The remote machines the host merged into a global page, one mark per machine. */
+  nodes?: NodeMark[]
 }
 
-// The global list carries the mark beside the SDK's own fields; the SDK types do not know it.
+// The global list carries the marks beside the SDK's own fields; the SDK types do not know them.
 const sessionPageSpacesSchema = z.object({ spaces: z.array(spaceMarkSchema).optional() })
+const sessionPageNodesSchema = z.object({ nodes: z.array(nodeMarkSchema).optional() })
 
 export type SessionListOptions = {
   directory?: string | null
@@ -1107,11 +1112,15 @@ class OpencodeService {
       }),
     )
     const spaces = options.global ? sessionPageSpacesSchema.safeParse(response).data?.spaces : undefined
-    return {
+    const rawNodes = options.global ? sessionPageNodesSchema.safeParse(response).data?.nodes : undefined
+    const nodes = rawNodes ? rawNodes.flatMap((entry) => parseNodeMark(entry) ?? []) : undefined
+    const page: SessionPage = {
       sessions: response.data.map(projectSession),
       cursor: pageCursor(response.cursor),
-      ...(spaces ? { spaces } : {}),
     }
+    if (spaces) page.spaces = spaces
+    if (nodes) page.nodes = nodes
+    return page
   }
 
   /** First page of sessions for the current directory. */
@@ -1837,7 +1846,7 @@ class OpencodeService {
    */
   async getActiveSessionStatuses(directory?: string | null): Promise<Record<string, SessionStatus> | null> {
     try {
-      const client = isSpaceDirectory(directory) && directory ? this.getScopedSdkClient(directory) : this.client
+      const client = directory && traitsOf(directory).ownServer ? this.getScopedSdkClient(directory) : this.client
       const active = activeSessionSnapshotSchema.parse(await call("session.active", () => client.session.active()))
       const statuses: Record<string, SessionStatus> = {}
       for (const sessionID of Object.keys(active)) statuses[sessionID] = { type: "busy" }
@@ -1850,7 +1859,7 @@ class OpencodeService {
   /** Destructive moves require fresh agent, request, inbox and background-job coverage. */
   async readSessionActivity(sessionIds: string[], directory: string, signal: AbortSignal): Promise<'active' | 'idle'> {
     const client = this.clientFor(directory)
-    const globalClient = isSpaceDirectory(directory) ? client : this.client
+    const globalClient = traitsOf(directory).ownServer ? client : this.client
     const ids = new Set(sessionIds)
     const [active, permissions, forms, jobs, inboxes] = await Promise.all([
       call('session.active', () => globalClient.session.active({ signal })).then((value) => activeSessionSnapshotSchema.parse(value)),

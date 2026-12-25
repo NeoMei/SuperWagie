@@ -191,6 +191,11 @@ import { createAgentMemoryActions } from './lib/agent-memory/actions.js';
 import { createMemoryProjectResolver } from './lib/agent-memory/project-resolution.js';
 import { isAgentMemoryFeatureAvailable } from './lib/agent-memory/feature-flag.js';
 import { createSpacesHost } from './lib/spaces/host.js';
+import { createMachinesRuntime, mergeMachineSessions } from './lib/nodes/wiring.js';
+import { refuseNodeDirectory } from './lib/nodes/paths.js';
+import { createRelayIdentityRuntime } from './lib/relay/identity.js';
+import { superwagieMachineWorkExtension, createOpenCodeMoveAccess } from './lib/machine-work/superwagie-extension.js';
+import { createProjectIdFromPath } from './lib/projects/project-id.js';
 import { createSpaceArchive } from './lib/spaces/space-archive.js';
 import { readIdleStopSetting, startIdleStop } from './lib/spaces/idle-stop.js';
 import { permissionDefaultOf, readSpacePermissionDefault } from './lib/spaces/space-permission-default.js';
@@ -455,7 +460,7 @@ let readTrustEnvironment = () => process.env;
 const openCodeTrust = createOpenCodeTrust({
   storePath: path.join(OPENCHAMBER_DATA_DIR, 'opencode-trust.json'),
   getEnvironment: () => readTrustEnvironment(),
-  allowDirectory: (directory) => !spacesHost?.refuseDirectory(directory),
+  allowDirectory: (directory) => !spacesHost?.refuseDirectory(directory) && !refuseNodeDirectory(directory),
 });
 const PUSH_SUBSCRIPTIONS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'push-subscriptions.json');
 const APNS_TOKENS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'apns-tokens.json');
@@ -519,8 +524,8 @@ const projectDirectoryRuntime = createProjectDirectoryRuntime({
   normalizeDirectoryPath,
   getReadSettingsFromDiskMigrated: () => readSettingsFromDiskMigrated,
   sanitizeProjects,
-  // A space's directory never runs on the host, whatever route carries it.
-  refuseDirectory: (candidate) => spacesHost?.refuseDirectory(candidate) ?? null,
+  // A space's or remote machine's directory never runs on the host, whatever route carries it.
+  refuseDirectory: (candidate) => spacesHost?.refuseDirectory(candidate) ?? refuseNodeDirectory(candidate) ?? null,
   noProjectDirectory: OPENCHAMBER_CHATS_DIR,
 });
 
@@ -837,6 +842,7 @@ let uiAuthController = null;
 // The isolated-spaces host: the place, the manager and the dispatcher. Null while the feature's
 // switch is off, and then nothing of the feature runs (decision 19 in the module's DOCUMENTATION.md).
 let spacesHost = null;
+let machinesRuntime = null;
 let activeTunnelController = null;
 const tunnelProviderRegistry = createTunnelProviderRegistry([
   createCloudflareTunnelProvider(),
@@ -1770,7 +1776,9 @@ const serverUtilsRuntime = createServerUtilsRuntime({
   getStoredSessionMetadata: () => sessionMetadataStore.listUnmigrated(),
   // Isolated spaces: with the switch on, the session list carries every space's sessions and
   // the global SSE stream their events. Called, not captured: the host is made in `main`.
-  getMergeSpaceSessionList: () => (spacesHost ? (payload) => spacesHost.mergeSessionList(payload) : null),
+  getMergeSpaceSessionList: () => (payload) => Promise.resolve(
+    spacesHost ? spacesHost.mergeSessionList(payload) : payload,
+  ).then((merged) => mergeMachineSessions(merged)),
   getSpaceEventHub: () => (spacesHost ? globalMessageStreamHub : null),
   fs,
   os,
@@ -3174,7 +3182,7 @@ async function main(options = {}) {
     agentToolRuntime,
     limitFailoverRuntime,
     desktopUpdater,
-    skipBodyParsing: (req) => spacesHost?.skipsBodyParsing(req) === true,
+    skipBodyParsing: (req) => spacesHost?.skipsBodyParsing(req) === true || machinesRuntime?.skipsBodyParsing(req) === true,
   });
   uiAuthController = bootstrapResult.uiAuthController;
   desktopWork.registerRoute(app, {
@@ -3322,7 +3330,8 @@ async function main(options = {}) {
   // on and off live: with no host it passes every request on and no upgrade is taken.
   // An archived chat of a deleted space is read and deleted, never run or changed.
   app.use(spaceArchive.guard);
-  app.use((req, res, next) => (spacesHost ? spacesHost.middleware(req, res, next) : next()));
+  const spacesMiddleware = (req, res, next) => (spacesHost ? spacesHost.middleware(req, res, next) : next());
+  app.use((req, res, next) => (machinesRuntime ? machinesRuntime.routeRemotes(spacesMiddleware)(req, res, next) : spacesMiddleware(req, res, next)));
   mobileOfficialAccess?.register(app);
   const nativeOfficialSelections = mobileOfficialAccess ? registerMobileOfficialRoutes(app, {
     dataDir: OPENCHAMBER_DATA_DIR,
@@ -3420,6 +3429,87 @@ async function main(options = {}) {
   });
   relayServiceInstance = relayService;
   relayService.registerRoutes(app);
+
+  const relayIdentityRuntime = createRelayIdentityRuntime({ crypto, relayKeyStore });
+  const moveAccess = createOpenCodeMoveAccess({
+    buildOpenCodeUrl,
+    getOpenCodeAuthHeaders,
+    isManaged: () => !ENV_SKIP_OPENCODE_START && !isExternalOpenCode,
+    launchSpec: () => resolveManagedOpenCodeLaunchSpec(lastOpenCodeLaunchDiagnostics?.sourceBinary || resolvedOpencodeBinary),
+  });
+  machinesRuntime = createMachinesRuntime({
+    dataDir: OPENCHAMBER_DATA_DIR,
+    version: OPENCHAMBER_VERSION,
+    readSettings: (readOptions) => readSettingsFromDiskMigrated(readOptions),
+    readSessionStates: () => sessionRuntime.getSessionStateSnapshot(),
+    openCodeClient: () => openCodeSessionClient(),
+    getServerId: () => relayService.getServerId(),
+    getRelayIdentity: () => relayIdentityRuntime.getRelayIdentity(),
+    authenticateClientToken: (token, req) => remoteClientAuthRuntime.authenticateBearerToken(token, req),
+    agentsOff: {
+      hubs: () => remoteClientAuthRuntime.listAgentsOffHubs(),
+      subscribe: (listener) => remoteClientAuthRuntime.subscribeAgentsOff(listener),
+    },
+    readSessionMetadata: (sessionId) => sessionMetadataStore.get(sessionId),
+    updateSessionMetadata: (sessionId, decide) => sessionMetadataStore.updateSessionMetadata(sessionId, decide),
+    globalEventHub: globalMessageStreamHub,
+    broadcastUiEvent: (event, optionsArg) => broadcastOpenChamberUiEvent(event, optionsArg),
+    isSpaceSessionId: (sessionId) => spacesHost?.hasSession?.(sessionId) === true,
+    buildOpenCodeUrl,
+    getOpenCodeAuthHeaders,
+    isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
+    writeSlotSetting: async (total) => {
+      await persistSettings({ nodeAgentSlots: total });
+    },
+    updateSettings: async (updater) => {
+      const current = await readSettingsFromDiskMigrated();
+      const next = await updater(current);
+      if (next && next !== current) await persistSettings(next);
+      return next;
+    },
+    desktopForward: options.desktopSshForward ?? null,
+    extend: superwagieMachineWorkExtension({
+      validateDirectory: async (directory) => validateDirectoryPath(directory),
+      sessions: {
+        openCode: moveAccess.openCode,
+        assertIdle: async (sessionId) => {
+          const states = sessionRuntime.getSessionStateSnapshot();
+          if (states[sessionId]?.status === 'busy') {
+            throw new Error('This session is still working');
+          }
+        },
+        prepareImportDurability: moveAccess.prepareImportDurability,
+      },
+      registerProject: async ({ directory, label }) => {
+        const current = await readSettingsFromDiskMigrated();
+        const existing = Array.isArray(current.projects) ? current.projects : [];
+        if (existing.some((entry) => entry?.path === directory)) {
+          return { id: createProjectIdFromPath(directory), path: directory, label };
+        }
+        const entry = { id: createProjectIdFromPath(directory), path: directory };
+        if (label) entry.label = label;
+        await persistSettings({ projects: [...existing, entry] });
+        return entry;
+      },
+      secrets: {
+        fields: (sessionId, callId) => openChamberControlService.secretFields(sessionId, callId),
+        answer: (sessionId, callId, values) => openChamberControlService.answerSecret(sessionId, callId, values),
+        forgetSaved: async () => ({ ok: false }),
+      },
+    }),
+  });
+  machinesRuntime.registerRoutes(app, express, tunnelAuthController, {
+    sessions: workflowAgentSessions,
+    schemaEnabled: () => true,
+  });
+  const handleNodeUpgrade = machinesRuntime.routeUpgrades(
+    { uiAuthController, tunnelAuthController, isRequestOriginAllowed },
+    () => {},
+  );
+  server.prependListener('upgrade', (...args) => { handleNodeUpgrade(...args); });
+  void machinesRuntime.start().catch((error) => {
+    console.warn(`[nodes] could not start machines runtime: ${error?.message ?? error}`);
+  });
 
   registerBrowserControlRoutes(app, { express, broker: browserControlBroker });
 

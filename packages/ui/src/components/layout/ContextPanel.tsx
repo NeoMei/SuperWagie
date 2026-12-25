@@ -51,7 +51,7 @@ import { GuestIcon } from './GuestRailIcon';
 import type { InstalledGuest } from '@/lib/guests/types';
 import { useGuestsStore } from '@/lib/guests/store';
 import { localizeBuiltInGuest } from '@/lib/guests/built-in-copy';
-import { FALLBACK_GUEST_ICON } from '@/lib/guests/icon';
+import { FALLBACK_GUEST_ICON, guestBrandColor } from '@/lib/guests/icon';
 import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
 import { productHelpPanelKey } from '@/lib/surfaces/panel-key';
 import { CONTEXT_SURFACE_WIDTHS, getContextSurfaceDefaultWidth } from '@/lib/surfaces/registry';
@@ -221,7 +221,15 @@ const getTabLabel = (
 const ContextGuestIcon: React.FC<{ mode: ContextPanelMode }> = ({ mode }) => {
   const surfaces = useGuestSurfaces();
   const surface = surfaces.find((entry) => entry.mode === mode);
-  return <GuestIcon icon={surface?.icon ?? FALLBACK_GUEST_ICON} iconSrc={surface?.iconSrc} className="h-3.5 w-3.5" />;
+  const brandColor = isPluginContextPanelMode(mode) ? guestBrandColor(pluginIdFromMode(mode)) : undefined;
+  return (
+    <GuestIcon
+      icon={surface?.icon ?? FALLBACK_GUEST_ICON}
+      iconSrc={surface?.iconSrc}
+      className="h-3.5 w-3.5"
+      style={brandColor ? { color: brandColor } : undefined}
+    />
+  );
 };
 
 // A chat tab shows its session's live activity in place of the chat icon, so a

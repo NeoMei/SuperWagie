@@ -11,7 +11,7 @@ description: Use when creating, revising, previewing, or delivering narrated vid
 
 先读 [对话引导](references/guidance.md)。新作品先明确观众、用途和看完后应达到的结果，再展示简短制作简报；得到用户对方向的确认或明确委托后，才展开完整讲稿与制作。每轮只问一个会改变结果的关键问题，给出易选择的建议；已知信息直接复用。资料完整时直接展示简报，不机械走问卷。
 
-已有工程先执行 `status`，读取现有制作简报与对话授权。局部修改沿用已确认方向，直接定位改动；恢复任务从当前阶段继续。只有新工程才执行 `start`。保留用户已选声音及有效语音缓存；没有声音选择的新工程使用引擎当前的百炼默认旁白。
+已有工程先执行 `status`，读取现有制作简报与对话授权。局部修改沿用已确认方向，直接定位改动；恢复任务从当前阶段继续。只有新工程才执行 `start`。保留用户已选声音及有效语音缓存；没有声音选择的新工程默认使用 **SuperWagie UniHub 当前配置的 `tts` 模型与默认音色**，不回退到直连第三方 `DASHSCOPE_API_KEY` / `ELEVENLABS_API_KEY`，除非用户显式指定其他声音或运行在独立非托管环境。
 
 按产出意图选择一种模式，并且本轮只加载对应指南：[PPT](references/ppt.md)、[绘本](references/book.md)、[网站操作](references/website.md)或[教学](references/lesson.md)。输入格式不决定模式，同一份 Word 或 Markdown 可以用于绘本或教学。
 

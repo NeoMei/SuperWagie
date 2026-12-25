@@ -1,3 +1,4 @@
+import { machineAgentPort } from '../nodes/workflow-agents.js';
 import { z } from 'zod';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { WORKFLOW_PARKED } from '../workflows/agent-session.js';
@@ -95,7 +96,37 @@ export function createPoolRuntime(options) {
     });
     const execute = async () => {
       if (pool.state === 'stopping' && !attempt.sessionId && !attempt.placed) throw new Error('Stopped before dispatch');
-      if (profile.target?.kind === 'node') throw new Error('Remote machine pools are unavailable in this runtime');
+      if (profile.target?.kind === 'node' || profile.target?.kind === 'auto') {
+        const port = machineAgentPort();
+        if (!port) throw new Error('Remote machine pools are unavailable in this runtime');
+        const requestId = fence.replaceAll('-', '');
+        const place = attempt.placed
+          ? { nodeId: attempt.placed.nodeId, name: attempt.placed.name, directory: attempt.placed.directory }
+          : await port.select({
+            target: profile.target,
+            directory,
+            model: profile.model,
+            requiredCapability: 'node.squad.v1',
+          });
+        if (!attempt.placed) checkpoint({ placed: place });
+        const remote = {
+          nodeId: place.nodeId,
+          requestId,
+          runId: poolId,
+          agentKey: item.key,
+          directory: place.directory,
+          parentSessionId: owner,
+          title: `Pool: ${item.key}`,
+          agent: 'build',
+          model: profile.model,
+          text: prompt,
+          signal,
+          onSession: (sessionId) => checkpoint({ sessionId }),
+          onPrompt,
+        };
+        if (attempt.sessionId && attempt.admitted) return port.attach(remote);
+        return port.start(remote);
+      }
       const admission = { id: `msg_${fence.replaceAll('-', '')}`, afterIdleId: null, beforePrompt: async () => {} };
       const onPrompt = () => checkpoint({ admitted: true });
       if (attempt.sessionId && (attempt.admitted || !attempt.placed)) {
@@ -167,7 +198,9 @@ export function createPoolRuntime(options) {
           started = true;
         }
         if (pool.state === 'stopping') {
-          if (attempt.sessionId) void agents.interrupt(attempt.placed?.directory ?? pool.directory, attempt.sessionId);
+          if (attempt.placed) {
+            void machineAgentPort()?.interrupt?.({ nodeId: attempt.placed.nodeId, directory: attempt.placed.directory, sessionId: attempt.sessionId, requestId: attempt.fence.replaceAll('-', '') });
+          } else if (attempt.sessionId) void agents.interrupt(pool.directory, attempt.sessionId);
           else live.get(attempt.fence)?.abort();
         }
       }

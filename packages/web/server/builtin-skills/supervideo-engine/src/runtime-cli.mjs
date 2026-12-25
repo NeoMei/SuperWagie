@@ -377,7 +377,12 @@ export async function runRuntime(argv, adapters = {}) {
       if (request.viewport !== undefined && !request.url) throw failure('INVALID_REQUEST', 'viewport applies only to URL ingestion');
       const {BAILIAN_DEFAULT_VOICE} = await import('./providers/bailian.mjs');
       const {configuredDefaultVoice} = await import('./providers/model-configuration.mjs');
-      const selectedVoice = request.voice ?? await configuredDefaultVoice() ?? BAILIAN_DEFAULT_VOICE;
+      const {isUnifiedUniHubMode} = await import('./providers/tts.mjs');
+      const configuredVoice = await configuredDefaultVoice();
+      if (!request.voice && !configuredVoice && isUnifiedUniHubMode()) {
+        throw failure('MODEL_CONFIGURATION_UNAVAILABLE', 'SuperWagie UniHub narration model is not configured; activate UniHub or pass an explicit voice.');
+      }
+      const selectedVoice = request.voice ?? configuredVoice ?? BAILIAN_DEFAULT_VOICE;
       await createProject(root, {mode: request.mode, output: request.output});
       artifacts.push('project.json');
       let project = await readProject(root);

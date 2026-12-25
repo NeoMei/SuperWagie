@@ -9,7 +9,7 @@ from typing import Callable, Optional, Sequence
 
 from generation_result import GenerationResult, GenerationStatus, safe_message
 from image_output import MAX_RETRIES, ImageOutputError, validate_retries
-from provider_credentials import APIKeyError, load_model_binding, generate_managed_image
+from provider_credentials import APIKeyError, is_unified_unihub_mode, load_model_binding, generate_managed_image
 from image_output import ImageOutputError, prepare_target, preflight_output, publish_bytes, resolve_output_path, validate_image_bytes, prepared_lock_target
 from output_lock import OutputLockError, output_lock
 
@@ -96,6 +96,12 @@ def generate_result(
             if binding.get("protocol") == "managed-media":
                 return _generate_managed_result(prompt, out_path, binding, overwrite)
             engine = {"openai-compatible": "openai", "aliyun": "openai", "gemini": "gemini", "volcengine": "doubao"}[binding["protocol"]]
+        elif is_unified_unihub_mode():
+            return _result(
+                GenerationStatus.AUTH_UNAVAILABLE,
+                "unihub",
+                "SuperWagie UniHub image-generation model is not configured; check your UniHub account key",
+            )
     except APIKeyError as error:
         return _result(GenerationStatus.AUTH_UNAVAILABLE, engine, str(error))
     try:
@@ -203,8 +209,10 @@ def gen(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Generate a 16:9 slide image through an API/CLI adapter; "
-            "does not use host capabilities (default: OpenAI GPT Image 2)."
+            "Generate a 16:9 slide image through SuperWagie UniHub by default, "
+            "or an explicit API/CLI adapter outside managed sessions; "
+            "does not use host capabilities "
+            "(fallback default: OpenAI GPT Image 2.6 Sunburst)."
         )
     )
     parser.add_argument(
@@ -235,6 +243,11 @@ def _parser() -> argparse.ArgumentParser:
         help="replace an existing output only after a valid image is ready",
     )
     parser.add_argument(
+        "--check-request",
+        action="store_true",
+        help="Check the Gemini request body offline before allocating a call",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="emit one structured API-adapter result as JSON",
@@ -243,7 +256,20 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.check_request:
+        if args.engine != "gemini":
+            parser.error("--check-request currently requires --engine gemini")
+        import json
+        from gen_slide_gemini import check_request
+
+        failure = check_request(args.prompt, args.out_path, args.reference_image)
+        if args.json:
+            print(failure.to_json() if failure else json.dumps({"status": "ready"}))
+        else:
+            print(_human_summary(failure) if failure else "Ready")
+        return 1 if failure else 0
     if args.json:
         with redirect_stdout(_DiscardTextSink()):
             result = generate_result(

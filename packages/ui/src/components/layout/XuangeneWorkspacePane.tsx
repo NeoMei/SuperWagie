@@ -782,8 +782,9 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
         >
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <span
+              data-xuangene-brand-mark=""
               title={t('sessions.sidebar.xuangene.workspace.title')}
-              className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-[7px] bg-gradient-to-br from-[#2f6fed] via-[#2e8de0] to-[#1fb19a] text-white shadow-sm"
+              className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-[7px] bg-[#C45634] text-white shadow-sm"
             >
               <XuangeneMark className="size-3.5" />
             </span>

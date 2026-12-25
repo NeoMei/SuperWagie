@@ -16,6 +16,7 @@ const modelTestSchema = z.object({
   applied: z.boolean().default(false),
   testedAt: timestamp.nullable(),
   errorCode: z.string().nullable(),
+  repairedFrom: z.string().min(1).optional(),
   applicationError: z.object({ status: z.enum(['failed', 'unknown']), errorCode: z.string().min(1) }).optional(),
 }).refine((result) => (result.status !== 'verified' || Boolean(result.modelId && result.testedAt))
   && (!result.applicationError || result.status === 'verified' && !result.applied));
@@ -39,12 +40,12 @@ const setupStateSchema = z.object({
     testRunId: z.string().min(1).nullable().default(null),
     tests: z.array(modelTestSchema).refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length).default([]),
     errorCode: z.string().nullable(),
-    actions: z.array(z.enum(['resume', 'retest'])),
+    actions: z.array(z.enum(['resume', 'retest', 'repair'])),
   }).nullable(),
 });
 
 export type PlatformAccountKeySetupState = z.infer<typeof setupStateSchema>;
-export type PlatformAccountKeySetupAction = 'activate' | 'resume' | 'retest';
+export type PlatformAccountKeySetupAction = 'activate' | 'resume' | 'retest' | 'repair';
 type PlatformAccountKeySetupInput = { accountId: string; action: PlatformAccountKeySetupAction; fundingMode?: PlatformKeyFundingMode };
 const path = '/api/model-configuration/bootstrap/account-key';
 const schemaForAccount = (accountId: string, fundingMode?: PlatformKeyFundingMode) => setupStateSchema.refine((result) => result.accountId === accountId

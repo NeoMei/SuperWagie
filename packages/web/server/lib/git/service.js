@@ -325,7 +325,7 @@ const resolveGitBinary = () => {
   return resolvedGitBinary;
 };
 
-const getGitBinary = () => resolveGitBinary();
+export const getGitBinary = () => resolveGitBinary();
 
 const isSocketPath = async (candidate) => {
   if (!candidate || typeof candidate !== 'string') {

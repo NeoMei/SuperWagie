@@ -52,7 +52,7 @@ export const exportPublicKeyJwk = async (key) => {
 };
 
 /** @param {JsonWebKey} jwk */
-const importEcdhPublicKey = async (jwk) => {
+export const importEcdhPublicKey = async (jwk) => {
   if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || typeof jwk.x !== 'string' || typeof jwk.y !== 'string') {
     throw new RelayCryptoError('invalid ECDH public key JWK');
   }
