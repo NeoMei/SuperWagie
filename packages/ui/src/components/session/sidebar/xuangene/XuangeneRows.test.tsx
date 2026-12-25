@@ -99,6 +99,7 @@ const { XuangeneFolderRow, XuangeneHeaderRow, XuangeneTaskRow } = await import('
 
 const task = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   taskId: 'task-1',
+  issueId: null,
   workspaceId: null,
   workspaceName: null,
   title: '修一下登录页',

@@ -11,6 +11,13 @@ import { Spinner } from '@/components/ui/spinner';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { loadGuestServiceStatus } from '@/lib/guests/service';
+import {
+  CLEAR_COLLAB_MENTION_HASH_SCRIPT,
+  COLLAB_MENTION_TYPE,
+  handleCollabMention,
+  parseCollabMentionHash,
+  stripCollabMentionHash,
+} from '@/lib/guests/xuangene/collabMention';
 import { getXuangeneTasks, subscribeXuangeneTasks } from '@/lib/guests/xuangene/taskFeed';
 import {
   normalizeXuangeneWebOrigin,
@@ -35,6 +42,8 @@ const HANDOFF_REQUEST_TIMEOUT_MS = 15_000;
 const AUTO_HANDOFF_COOLDOWN_MS = 10_000;
 const MAX_CONSECUTIVE_AUTO_HANDOFFS = 2;
 const PLATFORM_LOAD_TIMEOUT_MS = 20_000;
+// Platform page cannot rely on UA (our webview session strips Electron from it) to choose its bridge.
+const INJECT_HOST_MARKER_SCRIPT = 'window.__openchamberHost = "electron"';
 const DAEMON_STATUS_POLL_MS = 5_000;
 // The platform login page can take a few seconds to redirect to the workspace after /unihub.
 const LOGIN_RETRY_GRACE_MS = 8_000;
@@ -46,6 +55,11 @@ const platformMessageSchema = z.union([
     search: z.string().optional(),
   }).passthrough(),
   z.object({ type: z.literal('xuangene:logout') }).passthrough(),
+  z.object({
+    type: z.literal(COLLAB_MENTION_TYPE),
+    nodeId: z.string(),
+    nodeName: z.string(),
+  }).passthrough(),
 ]);
 
 const handoffResponseSchema = z.object({
@@ -309,8 +323,22 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
     }, LOGIN_RETRY_GRACE_MS);
   }, [attemptHandoff]);
 
-  const handleNavigationUrlChange = React.useCallback((nextUrl: string) => {
-    if (!nextUrl) return;
+  const handleNavigationUrlChange = React.useCallback((rawNextUrl: string) => {
+    if (!rawNextUrl) return;
+    let nextUrl = rawNextUrl;
+    const mention = parseCollabMentionHash(rawNextUrl);
+    if (mention) {
+      nextUrl = stripCollabMentionHash(rawNextUrl);
+      handleCollabMention(mention);
+      const webview = webviewRef.current;
+      if (webview) {
+        try {
+          void Promise.resolve(webview.executeJavaScript(CLEAR_COLLAB_MENTION_HASH_SCRIPT)).catch(() => {});
+        } catch {
+          // Webview not ready; activeUrlRef already carries the clean URL.
+        }
+      }
+    }
     activeUrlRef.current = nextUrl;
     if (!initialResolvedRef.current) return;
     const origin = webOriginRef.current;
@@ -496,13 +524,15 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
   React.useEffect(() => {
     if (!chromium || !webviewElement) return;
     const pushTheme = () => {
-      try {
-        const result = webviewElement.executeJavaScript(
-          `window.__xuangeneEmbedBridge?.setTheme(${JSON.stringify(theme)})`,
-        );
-        void Promise.resolve(result).catch(() => {});
-      } catch {
-        // View not ready.
+      for (const script of [
+        INJECT_HOST_MARKER_SCRIPT,
+        `window.__xuangeneEmbedBridge?.setTheme(${JSON.stringify(theme)})`,
+      ]) {
+        try {
+          void Promise.resolve(webviewElement.executeJavaScript(script)).catch(() => {});
+        } catch {
+          // View not ready.
+        }
       }
     };
     const onDomReady = () => pushTheme();
@@ -563,6 +593,10 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
         } else {
           clearLoginRetryTimer();
         }
+        return;
+      }
+      if (data.type === COLLAB_MENTION_TYPE) {
+        handleCollabMention(data);
         return;
       }
       // Platform page cleared its own session; drop our sync marker so the next

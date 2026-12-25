@@ -236,6 +236,7 @@ const makeFolderRow = (directory = '/repo') => ({
   collapsed: false,
   tasks: [{
     taskId: 'task-1',
+    issueId: null,
     workspaceId: null,
     workspaceName: null,
     title: 'Task',

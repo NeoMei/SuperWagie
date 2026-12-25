@@ -27,6 +27,8 @@ export const xuangeneWorkspaceI18n = {
     'sessions.sidebar.xuangene.workspace.dismiss': 'Dismiss',
     'sessions.sidebar.xuangene.workspace.loadFailed': 'Could not load the Xuangene platform',
     'sessions.sidebar.xuangene.workspace.loadFailedHint': 'Check the network connection, then retry or open it in your browser.',
+    'chat.xuangeneCollab.button': 'Collab',
+    'chat.xuangeneCollab.tooltip': 'Collaboration contacts',
   },
   'zh-CN': {
     'sessions.sidebar.xuangene.workspace.title': '璇玑工作台',
@@ -51,5 +53,7 @@ export const xuangeneWorkspaceI18n = {
     'sessions.sidebar.xuangene.workspace.dismiss': '关闭',
     'sessions.sidebar.xuangene.workspace.loadFailed': '无法加载璇玑平台',
     'sessions.sidebar.xuangene.workspace.loadFailedHint': '请检查网络连接后重试，或在浏览器中打开。',
+    'chat.xuangeneCollab.button': '协作',
+    'chat.xuangeneCollab.tooltip': '协作对象',
   },
 } as const;
