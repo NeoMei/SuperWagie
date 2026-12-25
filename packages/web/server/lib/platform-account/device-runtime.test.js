@@ -870,3 +870,132 @@ describe('UniHub device runtime', () => {
     expect(registerPayloads[0].referralCode).toBe('UH7K9M2P');
   });
 });
+
+describe('UniHub OAuth 2.1 refresh token rotation', () => {
+  it('rotates refreshToken single-flight before/after accessToken expiry, retries 401 commerce, preserves token on 503, clears on invalid_grant, and revokes on logout', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'unihub-refresh-test-'));
+    try {
+      let clock = Date.now();
+      let currentAccess = 'access-1';
+      let currentRefresh = 'refresh-1';
+      const refreshExpiresAt = new Date(clock + 30 * 24 * 3600_000).toISOString();
+      let oauthTokenCalls = 0;
+      let oauthRevokeCalls = [];
+      let refreshMode = 'ok';
+      let storeCalls = 0;
+
+      const rt = createDeviceAccountRuntime({
+        dataDir: dir,
+        env,
+        now: () => clock,
+        fetchImpl: async (url, init) => {
+          const parsed = new URL(String(url));
+          if (parsed.pathname === '/api/device/native/login') {
+            return Response.json({
+              status: 'issued',
+              accessToken: currentAccess,
+              expiresAt: new Date(clock + 3600_000).toISOString(),
+              refreshToken: currentRefresh,
+              refreshExpiresAt,
+            });
+          }
+          if (parsed.pathname === '/api/device/session') {
+            if (init.headers.Authorization !== `Bearer ${currentAccess}`) {
+              return Response.json({ error: 'invalid_token' }, { status: 401 });
+            }
+            return Response.json({
+              user: { id: 'actor', name: 'User', email: 'u@example.test' },
+              accountId: 'payer',
+              expiresAt: new Date(clock + 3600_000).toISOString(),
+            });
+          }
+          if (parsed.pathname === '/api/device/store') {
+            storeCalls += 1;
+            if (init.headers.Authorization !== `Bearer ${currentAccess}`) {
+              return Response.json({ error: 'invalid_token' }, { status: 401 });
+            }
+            return Response.json({ ok: true });
+          }
+          if (parsed.pathname === '/oauth/token') {
+            oauthTokenCalls += 1;
+            const body = JSON.parse(init.body);
+            expect(body.grant_type).toBe('refresh_token');
+            expect(body.client_id).toBe(env.OPENCHAMBER_UNIHUB_APP_ID);
+            expect(body.refresh_token).toBe(currentRefresh);
+            await new Promise((r) => setTimeout(r, 15));
+            if (refreshMode === '503') {
+              return Response.json({ error: 'temporarily_unavailable' }, { status: 503 });
+            }
+            if (refreshMode === 'invalid_grant') {
+              return Response.json({ error: 'invalid_grant', reason: 'token_reuse_detected' }, { status: 400 });
+            }
+            currentAccess = `access-${oauthTokenCalls + 1}`;
+            currentRefresh = `refresh-${oauthTokenCalls + 1}`;
+            return Response.json({
+              access_token: currentAccess,
+              expires_at: new Date(clock + 3600_000).toISOString(),
+              refresh_token: currentRefresh,
+              refresh_expires_at: refreshExpiresAt,
+            });
+          }
+          if (parsed.pathname === '/oauth/revoke') {
+            oauthRevokeCalls.push(JSON.parse(init.body));
+            return Response.json({});
+          }
+          if (parsed.pathname === '/api/device/logout') {
+            return new Response(null, { status: 204 });
+          }
+          throw new Error(`Unexpected URL: ${parsed.pathname}`);
+        },
+      });
+
+      const signedIn = await rt.passwordLogin(owner, loginInput);
+      expect(signedIn.status).toBe('signed-in');
+
+      // Advance past the 1h access expiry AND 2-min freshness window:
+      // actor() must stay alive while refreshToken is valid, and concurrent verify() shares ONE rotation.
+      clock += 2 * 3600_000;
+      expect(rt.actor(owner).actingUserId).toBe('actor');
+      await new Promise((r) => setTimeout(r, 40));
+      expect(oauthTokenCalls).toBe(1);
+
+      // Concurrent 401 commerce requests coalesce into ONE refresh call and both retry cleanly.
+      const prevAccess = currentAccess;
+      currentAccess = 'invalidated-by-server';
+      const [s1, s2] = await Promise.all([
+        rt.commerce(owner, 'store', 'GET'),
+        rt.commerce(owner, 'store', 'GET'),
+      ]);
+      expect(s1.status).toBe(200);
+      expect(s2.status).toBe(200);
+      expect(oauthTokenCalls).toBe(2);
+      expect(currentAccess).not.toBe(prevAccess);
+      expect(storeCalls).toBeGreaterThanOrEqual(3);
+
+      // Transient 503 preserves refreshToken (does NOT log user out).
+      clock += 2 * 3600_000;
+      refreshMode = '503';
+      await expect(rt.refreshSession(owner, { force: true })).rejects.toMatchObject({ code: 'platform_unavailable' });
+      refreshMode = 'ok';
+      const recovered = await rt.refreshSession(owner, { force: true });
+      expect(recovered.actingUserId).toBe('actor');
+      expect(oauthTokenCalls).toBe(4);
+
+      // logout() revokes refreshToken via /oauth/revoke.
+      const tokenToRevoke = currentRefresh;
+      await rt.logout(owner);
+      expect(oauthRevokeCalls).toEqual([{ client_id: env.OPENCHAMBER_UNIHUB_APP_ID, token: tokenToRevoke }]);
+
+      // invalid_grant clears the session completely.
+      currentAccess = 'access-new';
+      currentRefresh = 'refresh-new';
+      await rt.passwordLogin(owner, loginInput);
+      clock += 2 * 3600_000;
+      refreshMode = 'invalid_grant';
+      await expect(rt.refreshSession(owner, { force: true })).rejects.toMatchObject({ code: 'platform_session_expired' });
+      expect(await rt.identitySession(owner)).toEqual({ status: 'signed-out', deviceAccount: true });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

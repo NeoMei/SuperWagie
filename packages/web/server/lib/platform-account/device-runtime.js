@@ -17,7 +17,19 @@ const upstreamSession = z.object({
   accessTier: z.enum(['free', 'paid']).default('paid'),
   usageMode: z.enum(['included', 'paid']).default('paid'),
 });
-const credential = z.object({ accessToken: z.string().min(1), expiresAt: z.iso.datetime({ offset: true }) });
+const credential = z.object({
+  accessToken: z.string().min(1),
+  expiresAt: z.iso.datetime({ offset: true }),
+  refreshToken: z.string().min(1).optional(),
+  refreshExpiresAt: z.iso.datetime({ offset: true }).optional(),
+});
+const oauthTokenResponse = z.object({
+  access_token: z.string().min(1),
+  expires_at: z.iso.datetime({ offset: true }).optional(),
+  expires_in: z.number().int().positive().optional(),
+  refresh_token: z.string().min(1).optional(),
+  refresh_expires_at: z.iso.datetime({ offset: true }).optional(),
+});
 const authorizationId = z.string().min(1).max(128);
 const nativeAccountRequired = z.object({
   status: z.literal('account_required'), authorizationId, user,
@@ -214,6 +226,7 @@ const parseResponse = (schema, value) => {
 };
 const signedOut = { status: 'signed-out', deviceAccount: true };
 const freshness = 60_000;
+const refreshLeewayMs = 5 * 60_000;
 const nativeAuthorizationLifetime = 5 * 60_000;
 
 export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchImpl = fetch, now = Date.now }) {
@@ -236,6 +249,12 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     sessions.delete(key);
     store.remove(key);
   };
+  const hasLiveRefreshToken = (grant) => Boolean(
+    grant?.refreshToken && (!grant.refreshExpiresAt || Date.parse(grant.refreshExpiresAt) > now()),
+  );
+  const accessTokenNeedsRefresh = (grant) => Boolean(
+    hasLiveRefreshToken(grant) && Date.parse(grant.expiresAt) <= now() + refreshLeewayMs,
+  );
   const sessionFor = (key) => {
     let session = sessions.get(key);
     if (!session) {
@@ -255,12 +274,27 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       session = { grant: parsed.data };
       sessions.set(key, session);
     }
-    if (Date.parse(session.grant.expiresAt) <= now()) {
+    if (Date.parse(session.grant.expiresAt) <= now() && !hasLiveRefreshToken(session.grant)) {
       forget(key);
       return null;
     }
     return session;
   };
+
+  async function oauthRequest(endpoint, body) {
+    try {
+      const res = await fetchImpl(new URL('/oauth/' + endpoint, origin), {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      });
+      return { status: res.status, body: res.status === 204 ? null : await res.json().catch(() => null) };
+    } catch {
+      throw denied('platform_unavailable', 502);
+    }
+  }
 
   async function request(endpoint, method, body, token, readImage) {
     const headers = { Accept: readImage ? 'image/png,image/jpeg' : 'application/json' };
@@ -292,11 +326,65 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     if (sessions.get(key) !== session) throw denied('platform_session_changed', 409);
   };
 
+  function rotateGrant(key, session) {
+    if (session.rotating) return session.rotating;
+    const refreshToken = session.grant.refreshToken;
+    if (!refreshToken || !hasLiveRefreshToken(session.grant)) {
+      return Promise.reject(denied('platform_session_expired', 401));
+    }
+    session.rotating = (async () => {
+      const reply = await oauthRequest('token', {
+        grant_type: 'refresh_token',
+        client_id: appId,
+        refresh_token: refreshToken,
+      });
+      checkCurrent(key, session);
+      if (reply.status === 400 && ['invalid_grant', 'unauthorized_client'].includes(reply.body?.error)
+        || reply.status === 401) {
+        forget(key);
+        throw denied('platform_session_expired', 401);
+      }
+      if (reply.status < 200 || reply.status >= 300) {
+        // Keep the refresh token on transient 429/5xx so the user isn't logged out.
+        throw denied('platform_unavailable', reply.status >= 400 ? reply.status : 502);
+      }
+      const parsed = oauthTokenResponse.safeParse(reply.body);
+      if (!parsed.success) throw denied('platform_response_invalid', 502);
+      const nextExpiresAt = parsed.data.expires_at
+        ?? new Date(now() + (parsed.data.expires_in ?? 3600) * 1000).toISOString();
+      const nextGrant = {
+        accessToken: parsed.data.access_token,
+        expiresAt: nextExpiresAt,
+        refreshToken: parsed.data.refresh_token ?? refreshToken,
+        refreshExpiresAt: parsed.data.refresh_expires_at ?? session.grant.refreshExpiresAt,
+      };
+      store.write(key, nextGrant);
+      session.grant = nextGrant;
+      return nextGrant;
+    })().finally(() => { delete session.rotating; });
+    return session.rotating;
+  }
+
   function verify(key, session) {
     if (session.verifying) return session.verifying;
     session.verifying = (async () => {
-      const reply = await request('session?appId=' + appId, 'GET', undefined, session.grant.accessToken);
+      if (accessTokenNeedsRefresh(session.grant)) {
+        try {
+          await rotateGrant(key, session);
+        } catch (error) {
+          if (error instanceof PlatformAccountError && error.code === 'platform_session_expired') throw error;
+          if (Date.parse(session.grant.expiresAt) <= now()) throw error;
+        }
+        checkCurrent(key, session);
+      }
+      let reply = await request('session?appId=' + appId, 'GET', undefined, session.grant.accessToken);
       checkCurrent(key, session);
+      if ((reply.status === 401 || reply.status === 403) && hasLiveRefreshToken(session.grant)) {
+        await rotateGrant(key, session);
+        checkCurrent(key, session);
+        reply = await request('session?appId=' + appId, 'GET', undefined, session.grant.accessToken);
+        checkCurrent(key, session);
+      }
       if (reply.status === 401 || reply.status === 403) {
         forget(key);
         throw denied('platform_session_expired', 401);
@@ -364,7 +452,13 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     checkNativeAttempt(key, attempt, expectedAuthorizationId);
     const response = parseResponse(schema, result(reply));
     if (response.status === 'issued') {
-      return persistGrant(key, { accessToken: response.accessToken, expiresAt: response.expiresAt }, attempt, expectedAuthorizationId);
+      const nextGrant = {
+        accessToken: response.accessToken,
+        expiresAt: response.expiresAt,
+        ...(response.refreshToken ? { refreshToken: response.refreshToken } : {}),
+        ...(response.refreshExpiresAt ? { refreshExpiresAt: response.refreshExpiresAt } : {}),
+      };
+      return persistGrant(key, nextGrant, attempt, expectedAuthorizationId);
     }
     attempt.authorizationId = response.authorizationId;
     return response;
@@ -560,10 +654,15 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
   function actor(identity) {
     const key = keyFor(identity);
     const session = sessions.get(key);
-    if (!session?.verified || Date.parse(session.verified.expiresAt) <= now() || session.checked + 2 * freshness <= now()) {
+    if (!session?.verified) throw denied('platform_session_expired', 401);
+    const accessAlive = Date.parse(session.verified.expiresAt) > now();
+    const refreshAlive = hasLiveRefreshToken(session.grant);
+    const checkFresh = session.checked + 2 * freshness > now();
+    if ((!accessAlive && !refreshAlive) || (!checkFresh && !refreshAlive)) {
       throw denied('platform_session_expired', 401);
     }
-    if (session.checked + freshness <= now() && !session.verifying && (!session.retryAt || session.retryAt <= now())) {
+    if ((!checkFresh || session.checked + freshness <= now() || accessTokenNeedsRefresh(session.grant))
+      && !session.verifying && (!session.retryAt || session.retryAt <= now())) {
       session.retryAt = now() + 5000;
       void verify(key, session).catch(() => {});
     }
@@ -577,13 +676,30 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     const key = keyFor(identity);
     const session = sessionFor(key);
     if (!session) throw denied('platform_session_expired', 401);
-    if (force || !session.verified || session.checked + freshness <= now()) await verify(key, session);
+    if (force || !session.verified || session.checked + freshness <= now() || accessTokenNeedsRefresh(session.grant)) {
+      await verify(key, session);
+    }
     return actor(identity);
   }
 
   async function sessionRequest(key, session, endpoint, method, body, readImage) {
-    const reply = await request(endpoint, method, body, session.grant.accessToken, readImage);
+    if (accessTokenNeedsRefresh(session.grant)) {
+      try {
+        await rotateGrant(key, session);
+      } catch (error) {
+        if (error instanceof PlatformAccountError && error.code === 'platform_session_expired') throw error;
+        if (Date.parse(session.grant.expiresAt) <= now()) throw error;
+      }
+      checkCurrent(key, session);
+    }
+    let reply = await request(endpoint, method, body, session.grant.accessToken, readImage);
     checkCurrent(key, session);
+    if (reply.status === 401 && hasLiveRefreshToken(session.grant)) {
+      await rotateGrant(key, session);
+      checkCurrent(key, session);
+      reply = await request(endpoint, method, body, session.grant.accessToken, readImage);
+      checkCurrent(key, session);
+    }
     if (reply.status === 401) {
       forget(key);
       throw denied('platform_session_expired', 401);
@@ -633,7 +749,12 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       // The local client must be able to sign out even while UniHub is offline.
       // This bearer stays on this server. Upstream bounds its remaining lifetime.
       forget(key);
-      await request('logout', 'POST', {}, session.grant.accessToken).catch(() => {});
+      await Promise.all([
+        request('logout', 'POST', {}, session.grant.accessToken).catch(() => {}),
+        session.grant.refreshToken
+          ? oauthRequest('revoke', { client_id: appId, token: session.grant.refreshToken }).catch(() => {})
+          : Promise.resolve(),
+      ]);
     }
     return signedOut;
   }
