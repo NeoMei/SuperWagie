@@ -28,6 +28,7 @@ Object.assign(globalThis, {
 
 const task = (taskId: string, overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
   taskId,
+  issueId: null,
   workspaceId: null,
   workspaceName: null,
   title: `任务 ${taskId}`,

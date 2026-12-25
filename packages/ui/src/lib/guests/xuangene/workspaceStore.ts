@@ -72,10 +72,15 @@ let requestSequence = 0;
 let cachedOrigin: { runtimeKey: string; origin: string } | null = null;
 let inFlightOrigin: { runtimeKey: string; promise: Promise<string> } | null = null;
 
+type XuangeneCollabOrigin = { sessionId: string; directory: string | null };
+
 type XuangeneWorkspaceState = {
   segment: XuangeneWorkspaceSegment;
   platformRequest: PlatformOpenRequest | null;
   platformOrigin: string | null;
+  /** The Xuangene session whose collab entry opened the platform view. */
+  collabOrigin: XuangeneCollabOrigin | null;
+  setCollabOrigin: (origin: XuangeneCollabOrigin | null) => void;
   setSegment: (segment: XuangeneWorkspaceSegment) => void;
   preferLocal: () => void;
   requestPlatformUrl: (url: string) => void;
@@ -87,6 +92,8 @@ export const useXuangeneWorkspaceStore = create<XuangeneWorkspaceState>((set, ge
   segment: readXuangeneWorkspaceSegment(),
   platformRequest: null,
   platformOrigin: null,
+  collabOrigin: null,
+  setCollabOrigin: (origin) => set({ collabOrigin: origin }),
   setSegment: (segment) => {
     writeXuangeneWorkspaceSegment(segment);
     if (get().segment !== segment) set({ segment });
@@ -172,5 +179,6 @@ export const resetXuangeneWorkspaceStoreForTests = (): void => {
     segment: readXuangeneWorkspaceSegment(),
     platformRequest: null,
     platformOrigin: null,
+    collabOrigin: null,
   });
 };
