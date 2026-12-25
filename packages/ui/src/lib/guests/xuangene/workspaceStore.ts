@@ -72,7 +72,13 @@ let requestSequence = 0;
 let cachedOrigin: { runtimeKey: string; origin: string } | null = null;
 let inFlightOrigin: { runtimeKey: string; promise: Promise<string> } | null = null;
 
-type XuangeneCollabOrigin = { sessionId: string; directory: string | null };
+type XuangeneCollabOrigin = {
+  sessionId: string;
+  directory: string | null;
+  issueId: string | null;
+  workspaceId: string | null;
+  taskId: string | null;
+};
 
 type XuangeneWorkspaceState = {
   segment: XuangeneWorkspaceSegment;

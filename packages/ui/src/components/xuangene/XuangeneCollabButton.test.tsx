@@ -174,7 +174,9 @@ describe('XuangeneCollabButton', () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
 
-    expect(useXuangeneWorkspaceStore.getState().collabOrigin).toEqual({ sessionId: 'ses_xg', directory: '/repo/a' });
+    expect(useXuangeneWorkspaceStore.getState().collabOrigin).toEqual({
+      sessionId: 'ses_xg', directory: '/repo/a', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1',
+    });
     expect(panelCalls).toEqual(['/repo/a']);
     expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
     expect(useXuangeneWorkspaceStore.getState().platformRequest?.url)
@@ -189,7 +191,9 @@ describe('XuangeneCollabButton', () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
 
-    expect(useXuangeneWorkspaceStore.getState().collabOrigin).toEqual({ sessionId: 'ses_xg', directory: null });
+    expect(useXuangeneWorkspaceStore.getState().collabOrigin).toEqual({
+      sessionId: 'ses_xg', directory: null, issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1',
+    });
     expect(panelCalls).toEqual([null]);
     expect(useXuangeneWorkspaceStore.getState().platformRequest?.url)
       .toBe(`${ORIGIN}/kf-collab?issueId=iss-1&workspaceId=ws-1&taskId=task-1`);

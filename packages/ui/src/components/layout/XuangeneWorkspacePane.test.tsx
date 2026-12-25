@@ -261,12 +261,14 @@ beforeEach(() => {
   feedSection = null;
   feedListener = null;
   useInputStore.getState().setPendingInputText(null);
+  useInputStore.getState().setPendingSyntheticParts(null);
   useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null });
 });
 
 afterEach(() => {
   resetXuangeneWorkspaceStoreForTests();
   useInputStore.getState().setPendingInputText(null);
+  useInputStore.getState().setPendingSyntheticParts(null);
   useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null });
 });
 
@@ -603,6 +605,7 @@ test('Electron renders a webview, pushes the host theme on load, and uses the fa
       await wait();
     });
     expect(themeCalls).toContain('window.__xuangeneEmbedBridge?.setTheme("dark")');
+    expect(themeCalls).toContain('window.__openchamberHost = "electron"');
     expect(webview.getAttribute('src')).toContain('seamless_handoff=');
     expect(headerSlot.querySelector('[data-action="back"]')).not.toBeNull();
   });
@@ -783,7 +786,7 @@ test('Web iframe mention postMessage from the platform origin inserts into the o
       value: { postMessage: () => {} },
     });
 
-    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin' });
+    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1' });
     useSessionUIStore.setState({ currentSessionId: 'ses_other' });
     const switchSpy = spyOn(useSessionUIStore.getState(), 'setCurrentSession').mockImplementation((id, directoryHint) => {
       useSessionUIStore.setState({ currentSessionId: id, currentSessionDirectory: directoryHint ?? null });
@@ -803,6 +806,7 @@ test('Web iframe mention postMessage from the platform origin inserts into the o
       expect(useInputStore.getState().pendingInputText).toBe('@研发工程师 ');
       expect(useInputStore.getState().pendingInputMode).toBe('append-inline');
       expect(useInputStore.getState().pendingInputTarget).toBeNull();
+      expect(useInputStore.getState().getPendingSyntheticParts(null)?.[0]?.text).toContain('agentId=node-1');
 
       // Invalid payload, wrong origin and wrong source are all ignored.
       for (const [data, origin, source] of [
@@ -838,7 +842,7 @@ test('Electron mention hash navigations insert once, clear the hash in-page and 
       },
     });
 
-    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin' });
+    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1' });
     useSessionUIStore.setState({ currentSessionId: 'ses_origin' });
 
     const hashUrl = `${ORIGIN}/kf-collab?issueId=i1&workspaceId=w1#xuangene-mention?nodeId=node-1&nodeName=${encodeURIComponent('研发工程师')}`;

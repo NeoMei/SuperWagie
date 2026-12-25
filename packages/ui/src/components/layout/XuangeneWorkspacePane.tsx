@@ -42,6 +42,8 @@ const HANDOFF_REQUEST_TIMEOUT_MS = 15_000;
 const AUTO_HANDOFF_COOLDOWN_MS = 10_000;
 const MAX_CONSECUTIVE_AUTO_HANDOFFS = 2;
 const PLATFORM_LOAD_TIMEOUT_MS = 20_000;
+// Platform page cannot rely on UA (our webview session strips Electron from it) to choose its bridge.
+const INJECT_HOST_MARKER_SCRIPT = 'window.__openchamberHost = "electron"';
 const DAEMON_STATUS_POLL_MS = 5_000;
 // The platform login page can take a few seconds to redirect to the workspace after /unihub.
 const LOGIN_RETRY_GRACE_MS = 8_000;
@@ -522,13 +524,15 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
   React.useEffect(() => {
     if (!chromium || !webviewElement) return;
     const pushTheme = () => {
-      try {
-        const result = webviewElement.executeJavaScript(
-          `window.__xuangeneEmbedBridge?.setTheme(${JSON.stringify(theme)})`,
-        );
-        void Promise.resolve(result).catch(() => {});
-      } catch {
-        // View not ready.
+      for (const script of [
+        INJECT_HOST_MARKER_SCRIPT,
+        `window.__xuangeneEmbedBridge?.setTheme(${JSON.stringify(theme)})`,
+      ]) {
+        try {
+          void Promise.resolve(webviewElement.executeJavaScript(script)).catch(() => {});
+        } catch {
+          // View not ready.
+        }
       }
     };
     const onDomReady = () => pushTheme();

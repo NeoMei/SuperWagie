@@ -42,7 +42,13 @@ export const XuangeneCollabButton: React.FC<XuangeneCollabButtonProps> = React.m
 
   const label = t('chat.xuangeneCollab.tooltip');
   const handleClick = () => {
-    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId, directory: directory ?? null });
+    useXuangeneWorkspaceStore.getState().setCollabOrigin({
+      sessionId,
+      directory: directory ?? null,
+      issueId,
+      workspaceId,
+      taskId: task.taskId,
+    });
     openXuangenePanel(directory ?? null);
     void (async () => {
       try {
