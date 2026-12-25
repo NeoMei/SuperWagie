@@ -63,6 +63,8 @@ export const createRelayIdentityRuntime = (deps) => {
       serverId,
       hostEncPubJwk: encryption.publicJwk,
       hostEncPrivateKey,
+      signingPublicJwk: signing.publicJwk,
+      sign: (message) => signRelayMessage({ crypto }, signing.privateKey, message),
       signRelayAuth,
     };
     cachedGeneration = generation;

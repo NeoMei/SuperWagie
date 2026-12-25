@@ -48,6 +48,7 @@ import type { ClientAuthAPI, PendingPairingRecord, RemoteClientRecord } from '@/
 import { buildPairingConnectionPayload, encodePairingConnectionPayload, parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { readPairingResponse } from '@/lib/pairingResponse';
 import { RelayConflictNotice } from './RelayConflictNotice';
+import { MachinesSection, ThisComputerSection } from '@/components/sections/machines/MachinesSection';
 import {
   desktopSshLogsClear,
   desktopSshLogs,
@@ -561,6 +562,8 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
   const [sshCommandDraft, setSshCommandDraft] = React.useState('');
   const [sshNameDraft, setSshNameDraft] = React.useState('');
   const [advancedOpen, setAdvancedOpen] = React.useState(false);
+  const [webAddingMachine, setWebAddingMachine] = React.useState(false);
+  const remoteMachinesAllowed = useEnterprisePolicyStore((state) => state.status === 'known' && state.remoteMachines);
 
   React.useEffect(() => {
     void load();
@@ -1579,6 +1582,18 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
   if (!draft) {
     return (
       <SettingsPageLayout title={t('settings.page.remoteInstances.title')}>
+        {clientAuth ? (
+          <>
+            <MachinesSection
+              onAdd={() => setWebAddingMachine(true)}
+              canAdd={remoteMachinesAllowed}
+              onConnectPhone={() => void openAddDevice()}
+              webAdding={webAddingMachine}
+              onWebAddingDone={() => setWebAddingMachine(false)}
+            />
+            <ThisComputerSection />
+          </>
+        ) : null}
         {clientAuth ? (
           <SettingsSection
             title={t('settings.remoteInstances.clientAuth.title')}

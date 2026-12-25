@@ -38,6 +38,23 @@ export const childOwnerOf = (record) => {
   return link?.parentID ? { kind: 'local', sessionId: link.parentID } : null;
 };
 
+const parentIdSchema = z.object({ parentID: z.string().min(1) });
+const nestedParentSchema = z.object({ metadata: z.object({ openchamber: z.object({ parentID: z.string().min(1) }) }) });
+
+export const sessionParentId = (record) => {
+  const direct = parentIdSchema.safeParse(record);
+  if (direct.success) return direct.data.parentID;
+  const kind = isRecord(record) && isRecord(record.metadata) && isRecord(record.metadata.openchamber)
+    ? record.metadata.openchamber.kind
+    : null;
+  if (kind !== 'workflow-agent' && kind !== OPERATOR_CHILD_KIND) return null;
+  if (childOwnerOf(record)?.kind === 'remote') return null;
+  const nested = nestedParentSchema.safeParse(record);
+  return nested.success ? nested.data.metadata.openchamber.parentID : null;
+};
+
+export const isOperatorChildSession = (record) => childOwnerOf(record) !== null;
+
 const createdSchema = z.object({
   type: z.literal('session.created'),
   properties: z.object({

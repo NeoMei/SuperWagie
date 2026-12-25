@@ -40,6 +40,8 @@ import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { guestSessionActions, type GuestActionEntry } from '@/lib/guests/actions';
 import { runGuestSessionAction } from '@/lib/guests/session-action';
 import { SessionAiRenameMenuItem } from '@/components/session/SessionAiRenameMenuItem';
+import { SessionMachineMoveItems } from './SessionMachineMoveItems';
+import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
 import { useIsSessionAiRenamePending } from '@/sync/use-session-ai-rename';
 import { useSessionBlockingRequests } from '@/sync/sync-context';
@@ -1484,6 +1486,16 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                   <Icon name="add" className="me-1 h-4 w-4" />
                   {t('sessions.sidebar.session.menu.newWorktree')}
                 </Item>
+              ) : null}
+              {sessionDirectory && !isVSCode ? (
+                <SessionMachineMoveItems
+                  Item={Item}
+                  directory={machinePathOf(sessionDirectory)}
+                  source={nodeIdOfLocation(sessionDirectory)}
+                  projectLabel={formatDirectoryName(machinePathOf(sessionDirectory), null) || machinePathOf(sessionDirectory)}
+                  sessionId={session.id}
+                  title={sessionTitle}
+                />
               ) : null}
             </SubContent>
           </Sub>

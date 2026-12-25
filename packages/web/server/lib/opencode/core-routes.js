@@ -1,3 +1,7 @@
+import { registerHubExchangeRoute } from '../client-auth/hub-exchange-route.js';
+import { registerAgentsOffRoute } from '../client-auth/agents-off-route.js';
+import { resolveClientCreation } from '../client-auth/hub-clients.js';
+import { refusesClientKindByPolicy } from '../client-auth/client-policy.js';
 import { buildExternalManualRestartResponse } from './config-mutation-response.js';
 import { ThemeImportStorageError } from './theme-runtime.js';
 import { registerThemeCatalogRoutes } from './theme-catalog.js';
@@ -687,14 +691,29 @@ export const registerAuthAndAccessRoutes = (app, dependencies) => {
 
   app.post('/api/client-auth/clients', express.json({ limit: '64kb' }), async (req, res, next) => {
     await runWithClientCreateAuth(req, res, next, async () => {
+      const creation = resolveClientCreation(req.body, refusesClientKindByPolicy);
+      if (!creation.ok) return res.status(creation.status).json(creation.answer);
       const result = await remoteClientAuthRuntime.createClient({
         label: req.body?.label,
-        clientKind: req.body?.clientKind,
-        dedupeKey: req.body?.dedupeKey,
+        clientKind: creation.clientKind,
+        dedupeKey: creation.dedupeKey,
       });
       res.setHeader('Cache-Control', 'no-store');
       res.status(201).json(result);
     });
+  });
+
+  registerHubExchangeRoute(app, {
+    express,
+    uiAuthController,
+    remoteClientAuthRuntime,
+    refusesClientKind: refusesClientKindByPolicy,
+  });
+
+  registerAgentsOffRoute(app, {
+    express,
+    runWithClientManagementAuth,
+    remoteClientAuthRuntime,
   });
 
   app.delete('/api/client-auth/clients/:id', async (req, res, next) => {
@@ -839,16 +858,18 @@ export const registerAuthAndAccessRoutes = (app, dependencies) => {
         res.setHeader('Retry-After', rateLimit.retryAfter);
         return res.status(429).json({ error: 'Invalid or expired pairing session' });
       }
+      const creation = resolveClientCreation(req.body, refusesClientKindByPolicy);
+      if (!creation.ok) return res.status(creation.status).json(creation.answer);
       const result = await clientPairingRuntime.redeemPairingSession({
         pairingId: req.body?.pairingId,
         secret: req.body?.secret,
         clientLabel: req.body?.clientLabel,
-        clientKind: req.body?.clientKind,
+        clientKind: creation.clientKind ?? req.body?.clientKind,
         deviceName: req.body?.deviceName,
         devicePlatform: req.body?.devicePlatform,
         deviceModel: req.body?.deviceModel,
         appVersion: req.body?.appVersion,
-        dedupeKey: req.body?.dedupeKey,
+        dedupeKey: creation.dedupeKey ?? req.body?.dedupeKey,
       });
       clearPairingRedeemRateLimit(req);
       // The session became a device: relay demand may have moved from the pending

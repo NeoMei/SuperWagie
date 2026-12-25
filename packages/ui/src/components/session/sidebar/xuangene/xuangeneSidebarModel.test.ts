@@ -370,15 +370,36 @@ describe('xuangeneVisibleSection', () => {
     expect(visible.groups[2]?.count).toBe(2);
   });
 
-  test('rows without a session each keep their own line', () => {
+  test('completed rows without a session stay out of the visible section, while the raw section keeps them', () => {
     const section = groups(envelope({
       completed: [
-        task({ taskId: 'n1', sessionId: null, completedAt: '2026-12-02T01:00:00Z' }),
-        task({ taskId: 'n2', sessionId: null, completedAt: '2026-12-02T02:00:00Z' }),
+        task({ taskId: 'stopped', status: 'stopped', sessionId: null, completedAt: '2026-12-02T03:00:00Z' }),
+        task({ taskId: 'failed', status: 'failed', sessionId: null, completedAt: '2026-12-02T02:00:00Z' }),
+        task({ taskId: 'cancelled', status: 'cancelled', sessionId: null, completedAt: '2026-12-02T01:00:00Z' }),
+        task({ taskId: 'kept', sessionId: 'ses_kept', completedAt: '2026-12-02T00:00:00Z' }),
+      ],
+    }));
+    // The raw feed still lists every task; only the sidebar section filters them.
+    expect(completedTasks(section).map((entry) => entry.taskId)).toEqual(['stopped', 'failed', 'cancelled', 'kept']);
+    const visible = xuangeneVisibleSection(section);
+    if (visible.kind !== 'groups') throw new Error('expected groups');
+    expect(completedTasks(visible).map((entry) => entry.taskId)).toEqual(['kept']);
+    expect(visible.groups[2]?.count).toBe(1);
+    expect(visible.total).toBe(1);
+  });
+
+  test('a folder whose completed rows all have no session disappears from the visible section', () => {
+    const section = groups(envelope({
+      completed: [
+        task({ taskId: 't3-stopped', sessionId: null, directory: 'D:\\Downloads\\t3', completedAt: '2026-12-02T01:00:00Z' }),
+        task({ taskId: 't4-done', sessionId: 'ses_t4', directory: 'D:\\Downloads\\t4', completedAt: '2026-12-02T02:00:00Z' }),
       ],
     }));
     const visible = xuangeneVisibleSection(section);
-    expect(completedTasks(visible).map((entry) => entry.taskId)).toEqual(['n2', 'n1']);
+    if (visible.kind !== 'groups') throw new Error('expected groups');
+    expect(visible.groups[2].projects.flatMap((project) => project.directories).map((directory) => directory.directory))
+      .toEqual(['D:\\Downloads\\t4']);
+    expect(xuangeneFolders(visible).map((folder) => folder.directory)).toEqual(['D:\\Downloads\\t4']);
   });
 
   test('a message section is returned unchanged', () => {

@@ -19,6 +19,16 @@ import { z } from "zod"
 import { opencodeClient } from "@/lib/opencode/client"
 import { GLOBAL_EVENT_DIRECTORY, hostTurnStart, routeWireEvent, syncEventSessionID, type SyncEvent } from "@/lib/opencode/events"
 import { createTurnBoundaryOrder } from "@/lib/opencode/wire-admission"
+import { type UpstreamStream } from "./upstream-stream"
+
+const openchamberNodeStreamSchema = z.object({
+  type: z.literal("openchamber:node-stream"),
+  properties: z.object({
+    nodeId: z.string().regex(/^[0-9a-f]{12}$/),
+    state: z.enum(["connected", "disconnected", "list", "gap"]),
+    wasReady: z.boolean().optional(),
+  }),
+})
 import type { Metadata } from "@/lib/opencode/model"
 import { getRuntimeUrlResolver } from "@/lib/runtime-url"
 import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken } from "@/lib/runtime-auth"
@@ -79,6 +89,8 @@ export type EventPipelineInput = {
    * had been connected before.
    */
   onSpaceStream?: (details: { spaceId: string; status: "connected" | "disconnected"; wasReady: boolean }) => void
+  /** Called when the host announces a remote machine's event stream changed state. */
+  onNodeStream?: (details: Extract<UpstreamStream, { kind: "node" }>) => void
   /**
    * Called when the host announces a step of an isolated space's creation, `failed` with the
    * failure of the step that stopped it.
@@ -367,6 +379,7 @@ function translateWirePayload(payload: unknown, frameDirectory: string | undefin
 
 type ClassifiedStreamPayload =
   | { kind: "space-stream"; properties: z.infer<typeof openchamberSpaceStreamSchema>["properties"] }
+  | { kind: "node-stream"; properties: Extract<UpstreamStream, { kind: "node" }> }
   | { kind: "space-progress"; properties: SpaceProgress }
   | { kind: "space-setup"; spaceId: string }
   | { kind: "space-permission-stream"; spaceId: string }
@@ -389,6 +402,12 @@ export function classifyStreamPayload(payload: unknown, frameDirectory: string |
     case "openchamber:space-stream": {
       const parsed = openchamberSpaceStreamSchema.safeParse(payload)
       return parsed.success ? { kind: "space-stream", properties: parsed.data.properties } : NO_EVENTS
+    }
+    case "openchamber:node-stream": {
+      const parsed = openchamberNodeStreamSchema.safeParse(payload)
+      if (!parsed.success) return NO_EVENTS
+      const { nodeId, state, wasReady } = parsed.data.properties
+      return { kind: "node-stream", properties: { kind: "node", nodeId, status: state, wasReady } }
     }
     case "openchamber:space-progress": {
       const parsed = openchamberSpaceProgressSchema.safeParse(payload)
@@ -503,6 +522,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     onDisconnect,
     onTransportSwitch,
     onSpaceStream,
+    onNodeStream,
     onSpaceProgress,
     onSpaceSetup,
     onSpacePermissionStream,
@@ -761,6 +781,10 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     const classified = classifyStreamPayload(payload, frameDirectory, isStaleTurnBoundary)
     if (classified.kind === "space-stream") {
       onSpaceStream?.(classified.properties)
+      return
+    }
+    if (classified.kind === "node-stream") {
+      onNodeStream?.(classified.properties)
       return
     }
     if (classified.kind === "space-progress") {

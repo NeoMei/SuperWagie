@@ -17,6 +17,7 @@ import {
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import { useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
+import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
 import { ensureChatsRootDirectory, getChatsRoot } from '@/lib/chatDirectories';
 import { countSyncPerformance } from '@/sync/performance-diagnostics';
 import {
@@ -792,11 +793,13 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
         // soon as it lands and keep loading the rest silently; the complete
         // snapshot below is still the only authoritative result.
         let firstPageMerged = false;
-        // The marks of the isolated spaces the host merged in, applied with the snapshot below.
+        // The marks of the isolated spaces and remote machines the host merged in, applied with the snapshot below.
         let spaceMarks: SpaceMark[] = [];
+        let nodeMarks: NodeMark[] | null = null;
         const allSessions = await listGlobalSessionPages(listSessionPage, {
           pageSize: PAGE_SIZE,
           onSpaces: (spaces) => { spaceMarks = spaces ?? []; },
+          onNodes: (nodes) => { nodeMarks = nodes; },
           onPage: (page) => {
             if (firstPageMerged || generation !== loadGeneration) return;
             firstPageMerged = true;
@@ -819,6 +822,7 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
         // The marks first: a reader of the snapshot that asks which space a record belongs to
         // must find the space that listed it.
         useSpacesStore.getState().applyMarks(spaceMarks);
+        if (nodeMarks !== null) useNodesStore.getState().applyMarks(nodeMarks);
         set((state) => {
           const reconciled = overlayMutationsSince(state, active, archived, baselineRevision);
           return applySnapshot(state, reconciled.activeSessions, reconciled.archivedSessions, 'ready');
@@ -881,9 +885,11 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
     const headPromise = (async () => {
       try {
         let spaceMarks: SpaceMark[] = [];
+        let nodeMarks: NodeMark[] | null = null;
         const sessions = await listGlobalSessionPages(listSessionPage, {
           pageSize: HEAD_PAGE_SIZE,
           onSpaces: (spaces) => { spaceMarks = spaces ?? []; },
+          onNodes: (nodes) => { nodeMarks = nodes; },
           stopAfterPage: (page) => page.some((session) => {
             const existing = known.get(session.id);
             return existing && isSameSessionRecord(existing, mergeSessionDirectoryMetadata(session, existing));
@@ -897,6 +903,7 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
           return !existing || existing.name !== mark.name || existing.state !== mark.state
             || existing.projectDirectory !== mark.projectDirectory || existing.directory !== mark.directory;
         })) spacesState.applyMarks(spaceMarks);
+        if (nodeMarks !== null) useNodesStore.getState().applyMarks(nodeMarks);
         set((state) => {
           const mutations: GlobalSessionMutation[] = [];
           for (const session of sessions) {

@@ -7,7 +7,8 @@
   "archiveUrl": "https://codeload.github.com/NeoMei/SuperWriter/tar.gz/f279b87fe1f826e50cda140707f821f5a8da0f8f",
   "archiveSha256": "9629ccbf9064834a1d24ab9e4da8ca954b0a8b6633dc3535a1f5156bd3bf0cb1",
   "adaptations": {
-    "template-copy-safety": "Reject final destination symlinks before resolution and preserve the original copy failure when temporary-file allocation fails."
+    "template-copy-safety": "Reject final destination symlinks before resolution and preserve the original copy failure when temporary-file allocation fails.",
+    "unihub-illustration-default": "Legacy v1 illustration reference notes that SuperWagie defaults ai-image-to-ppt to UniHub models."
   },
   "scope": "The 46 previously shipped source files and the restored same-release tender_template.py helper. Repository installer and verification utilities are excluded.",
   "files": [
@@ -21,7 +22,7 @@
       "path": "references/legacy-v1/SKILL.md",
       "sourcePath": "references/legacy-v1/SKILL.md",
       "upstreamSha256": "03584182c2edfe556ea0b34f1215d526dcaa898661bbb840e93c6126d3a13c4f",
-      "shippedSha256": "03584182c2edfe556ea0b34f1215d526dcaa898661bbb840e93c6126d3a13c4f"
+      "shippedSha256": "b491f922c41b2d2644cd07238ae578e4adad940f80b1dd1cab207bf47076e288"
     },
     {
       "path": "references/legacy-v1/source.json",

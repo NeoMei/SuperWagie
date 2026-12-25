@@ -134,6 +134,8 @@ const policyFileSchema = z.object({
   // user could ship any code under an allowed one.
   allowedExtensions: z.array(z.string().trim().min(1)).max(200).optional(),
   allowLocalExtensions: z.boolean().optional(),
+  remoteMachines: z.boolean().optional(),
+  remoteMachineFiles: z.boolean().optional(),
   jev: z.object({ url: optionalText, model: optionalText, apiKey: optionalText }).optional(),
   opencodeBinary: optionalText,
   hideBuiltinSkillCatalogs: z.boolean().optional(),
@@ -157,7 +159,7 @@ const parsePolicyFile = (text) => {
     const field = issue.path.length > 0 ? `"${issue.path.join('.')}": ` : '';
     throw new Error(`${field}${issue.message}`);
   }
-  const { enterpriseMode, organization, relayUrl, allowNetworkAccess, allowedExtensions, allowLocalExtensions, jev, opencodeBinary, hideBuiltinSkillCatalogs } = parsed.data;
+  const { enterpriseMode, organization, relayUrl, allowNetworkAccess, allowedExtensions, allowLocalExtensions, remoteMachines, remoteMachineFiles, jev, opencodeBinary, hideBuiltinSkillCatalogs } = parsed.data;
   return {
     enterpriseMode: enterpriseMode === true,
     organization: organization ?? null,
@@ -165,6 +167,8 @@ const parsePolicyFile = (text) => {
     allowNetworkAccess,
     allowedExtensions,
     allowLocalExtensions,
+    remoteMachines,
+    remoteMachineFiles,
     jev: jev?.url ? { url: jev.url, model: jev.model ?? null, apiKey: jev.apiKey ?? null } : undefined,
     opencodeBinary: opencodeBinary ?? null,
     hideBuiltinSkillCatalogs: hideBuiltinSkillCatalogs === true,
@@ -235,6 +239,8 @@ export const readEnterprisePolicy = (options = {}) => {
       relayUrl: null,
       jev: null,
       allowNetworkAccess: false,
+      remoteMachines: false,
+      remoteMachineFiles: false,
       allowedExtensions: [],
       allowLocalExtensions: false,
       opencodeBinary: null,
@@ -256,6 +262,10 @@ export const readEnterprisePolicy = (options = {}) => {
   const relayUrl = fromFile?.relayUrl ?? (fileGoverns ? null : envString(env, 'OPENCHAMBER_RELAY_URL'));
   const allowNetworkAccess = fromFile?.allowNetworkAccess
     ?? (fileGoverns ? false : envFlag(env, 'OPENCHAMBER_ALLOW_NETWORK_ACCESS'));
+  const remoteMachines = fromFile?.remoteMachines
+    ?? (fileGoverns ? false : !enterpriseMode || envFlag(env, 'OPENCHAMBER_ALLOW_REMOTE_MACHINES'));
+  const remoteMachineFiles = remoteMachines && (fromFile?.remoteMachineFiles
+    ?? (fileGoverns ? false : !enterpriseMode || envFlag(env, 'OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES')));
   const allowedExtensions = fromFile?.allowedExtensions
     ?? (fileGoverns ? [] : envList(env, 'OPENCHAMBER_ALLOWED_EXTENSIONS'));
   const allowLocalExtensions = fromFile?.allowLocalExtensions
@@ -269,6 +279,8 @@ export const readEnterprisePolicy = (options = {}) => {
     relayUrl,
     jev,
     allowNetworkAccess,
+    remoteMachines,
+    remoteMachineFiles,
     allowedExtensions,
     allowLocalExtensions,
     // File only, in or out of enterprise mode: OPENCODE_BINARY already lets a
@@ -290,10 +302,46 @@ export const isNetworkAccessBlocked = (options) => {
 export const NETWORK_ACCESS_BLOCKED_ERROR = 'Enterprise mode keeps OpenChamber on this machine: it does not listen on a network address. '
   + 'An administrator can allow it with "allowNetworkAccess": true in the policy file, or OPENCHAMBER_ALLOW_NETWORK_ACCESS=1 where the environment turns enterprise mode on.';
 
+const pinnedRelayUrlOf = (policy) => {
+  const raw = policy?.relayUrl?.trim();
+  if (!raw) return null;
+  try {
+    const { protocol } = new URL(raw);
+    return protocol === 'ws:' || protocol === 'wss:' ? raw : null;
+  } catch {
+    return null;
+  }
+};
+
+const devicesBlockedBy = (policy) => policy.enterpriseMode && !policy.allowNetworkAccess && pinnedRelayUrlOf(policy) === null;
+
+export const areDevicesBlocked = (options) => devicesBlockedBy(readEnterprisePolicy(options));
+
+const DEVICES_BLOCKED_ERROR = "Your organization's policy keeps SuperWagie on this computer: no phone or other device can connect to it.";
+
+export const areRemoteMachinesBlocked = (options) => !readEnterprisePolicy(options).remoteMachines;
+
+export const areRemoteMachineFilesBlocked = (options) => !readEnterprisePolicy(options).remoteMachineFiles;
+
+export const REMOTE_MACHINE_FILES_BLOCKED_ERROR = 'The administrator turned off sending project files to other machines: files that git ignores stay on the computer they are on.';
+
+export const REMOTE_MACHINES_BLOCKED_ERROR = 'The administrator turned off other machines for this computer: it does not connect to other SuperWagie servers and they do not connect to it as a hub.';
+
 /** What a client may know about the policy; pinned endpoints and keys stay on the server. */
 export const publicEnterprisePolicy = (options) => {
-  const { enterpriseMode, source, organization, policyError, allowNetworkAccess, opencodeBinary } = readEnterprisePolicy(options);
-  return { enterpriseMode, source, organization, policyError, networkAccessBlocked: enterpriseMode && !allowNetworkAccess, opencodeBinary };
+  const policy = readEnterprisePolicy(options);
+  const { enterpriseMode, source, organization, policyError, allowNetworkAccess, opencodeBinary, remoteMachines, remoteMachineFiles } = policy;
+  return {
+    enterpriseMode,
+    source,
+    organization,
+    policyError,
+    networkAccessBlocked: enterpriseMode && !allowNetworkAccess,
+    devicesBlocked: devicesBlockedBy(policy),
+    opencodeBinary,
+    remoteMachines,
+    remoteMachineFiles,
+  };
 };
 
 // OpenCode registers every remote MCP server with OAuth as an integration
@@ -312,7 +360,19 @@ const ATTEMPT_ID = /^[A-Za-z0-9_-]+$/;
  * be decoded or is a dot segment: such a path is refused. Recheck this list
  * when OpenCode changes its router.
  */
-const routeSegments = (requestPath) => {
+export const watchEnterprisePolicy = ({ onChange, intervalMs = 15_000, read = readEnterprisePolicy }) => {
+  let last = JSON.stringify(read());
+  const timer = setInterval(() => {
+    const next = JSON.stringify(read());
+    if (next === last) return;
+    last = next;
+    onChange();
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+};
+
+export const routeSegments = (requestPath) => {
   const pathOnly = String(requestPath).split(/[?#;]/, 1)[0];
   const segments = [];
   for (const raw of pathOnly.split(/[\\/]/)) {

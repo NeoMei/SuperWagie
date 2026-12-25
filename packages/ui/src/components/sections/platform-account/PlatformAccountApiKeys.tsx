@@ -205,14 +205,19 @@ export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?
         <div className="flex flex-wrap gap-2">
           {(activation.stage === 'issue' || activation.stage === 'configure') && activation.actions.includes('resume')
             ? <Button disabled={busy || reading || creditsUnavailable || Boolean(error) || state?.enterpriseMode} onClick={() => void run('resume')}>{t('platformAccount.keySetup.managedSync')}</Button>
-            : <Button disabled={busy || reading || creditsUnavailable || Boolean(error) || state?.enterpriseMode || !activation.actions.includes('retest')} onClick={() => void run('retest')}>{t('platformAccount.keySetup.managedCheck')}</Button>}
+            : activation.actions.includes('repair')
+              ? <>
+                <Button disabled={busy || reading || creditsUnavailable || Boolean(error) || state?.enterpriseMode} onClick={() => void run('repair')}>{t('platformAccount.keySetup.managedRepair')}</Button>
+                <Button variant="outline" disabled={busy || reading || creditsUnavailable || Boolean(error) || state?.enterpriseMode || !activation.actions.includes('retest')} onClick={() => void run('retest')}>{t('platformAccount.keySetup.managedCheck')}</Button>
+              </>
+              : <Button disabled={busy || reading || creditsUnavailable || Boolean(error) || state?.enterpriseMode || !activation.actions.includes('retest')} onClick={() => void run('retest')}>{t('platformAccount.keySetup.managedCheck')}</Button>}
           {needsRecharge && <Button variant="outline" onClick={onOpenBilling}>{t('platformAccount.keySetup.openBilling')}</Button>}
         </div>
         {activation.stage === 'test' && <p className={SETTINGS_HELPER_CLASS}>{t('platformAccount.keySetup.managedCost')}</p>}
       </div>}
       <div className="space-y-2" aria-live="polite">
         {error && <p className="text-[var(--status-error)]" role="alert">{t(error)}</p>}
-        {busy && <p role="status" className="flex items-start gap-2 text-foreground"><Spinner aria-hidden="true" className="mt-0.5" /><span>{working && activation ? t('platformAccount.keySetup.working', { stage: stageLabel(activation.stage) }) : t(pendingAction === 'retest' ? 'platformAccount.keySetup.testPending' : 'platformAccount.keySetup.requestPending')}</span></p>}
+        {busy && <p role="status" className="flex items-start gap-2 text-foreground"><Spinner aria-hidden="true" className="mt-0.5" /><span>{working && activation ? t('platformAccount.keySetup.working', { stage: stageLabel(activation.stage) }) : t(pendingAction === 'repair' ? 'platformAccount.keySetup.repairPending' : pendingAction === 'retest' ? 'platformAccount.keySetup.testPending' : 'platformAccount.keySetup.requestPending')}</span></p>}
         {verified && <p role="status" className="flex items-start gap-2 font-medium text-[var(--status-success)]"><RiCheckLine aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{t('platformAccount.keySetup.verified')}</p>}
         {partial && <p role="alert" className="text-[var(--status-warning)]">{t('platformAccount.keySetup.partial')}</p>}
         {applicationIncomplete && <p role="alert" className="text-[var(--status-warning)]">{t('platformAccount.keySetup.applicationIncomplete')}</p>}
@@ -283,6 +288,7 @@ export const PlatformAccountApiKeys: React.FC<{ accountId: string; onConfigured?
                     {statusLabel}
                   </span>
                 </div>
+                {test.repairedFrom && status === 'verified' && <p className={`${SETTINGS_HELPER_CLASS} text-[var(--status-success)]`}>{t('platformAccount.keySetup.repairedFrom', { previous: test.repairedFrom })}</p>}
                 {guidance && <p className={`${SETTINGS_HELPER_CLASS} ${color}`}>{guidance}</p>}
               </li>;
             })}

@@ -34,10 +34,12 @@ from image_output import (
 )
 from output_lock import OutputLockError, output_lock
 from provider_credentials import APIKeyError, load_api_key, validate_api_key, configured_image_binding, image_endpoint, open_provider_request, ProviderRedirectError
+from reference_images import ReferenceImage, read_reference_images
 from retry_delay import retry_delay
 
 SECRET_PATH = Path("~/.secrets/gemini_api_key").expanduser()
-DEFAULT_MODEL = "gemini-3.1-flash-image"
+DEFAULT_MODEL = "gemini-nano-banana-2.1"
+MAX_INLINE_REQUEST_BYTES = 20_000_000
 URL_TEMPLATE = (
     "https://generativelanguage.googleapis.com/v1/models/"
     "{}:generateContent"
@@ -121,6 +123,8 @@ def _http_error_details(error: urllib.error.HTTPError, key: str):
         if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
             details = payload["error"]
             candidate_code = details.get("code")
+            if not isinstance(candidate_code, str):
+                candidate_code = details.get("status")
             if isinstance(candidate_code, str) and candidate_code:
                 code = candidate_code
             candidate_message = details.get("message")
@@ -171,7 +175,7 @@ def _extract_image(payload: object, target: Path, expected_mime: str) -> bytes:
         raise ImageOutputError("response parts must be a list")
 
     for part in parts:
-        if not isinstance(part, dict):
+        if not isinstance(part, dict) or part.get("thought") is True:
             continue
         inline = part.get("inlineData") or part.get("inline_data")
         if not isinstance(inline, dict) or not inline.get("data"):
@@ -185,6 +189,42 @@ def _extract_image(payload: object, target: Path, expected_mime: str) -> bytes:
             )
         return decode_base64(inline.get("data"))
     raise ImageOutputError("response contains no image data")
+
+
+class InlineRequestTooLarge(ImageOutputError):
+    pass
+
+
+def _request_body(prompt: str, image_config: dict, references: Sequence[ReferenceImage]) -> bytes:
+    parts = [{"text": prompt}]
+    parts.extend(
+        {"inlineData": {"mimeType": image.mime_type, "data": image.base64_data()}}
+        for image in references
+    )
+    body = json.dumps({
+        "contents": [{"parts": parts}],
+        "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "responseFormat": {"image": image_config},
+        },
+    }).encode("utf-8")
+    if len(body) > MAX_INLINE_REQUEST_BYTES:
+        raise InlineRequestTooLarge("Gemini inline request exceeds 20 MB")
+    return body
+
+
+def check_request(prompt: str, out_path: str, reference_images: Optional[Sequence[str]]) -> Optional[GenerationResult]:
+    """Validate the request body without credentials, network, or output writes."""
+    try:
+        if not prompt.strip():
+            raise ImageOutputError("prompt must be non-empty text")
+        _, image_config = _output_config(out_path)
+        _request_body(prompt, image_config, read_reference_images(reference_images))
+    except InlineRequestTooLarge as error:
+        return _result(GenerationStatus.UNAVAILABLE, str(error))
+    except (ImageOutputError, OSError, TypeError, ValueError):
+        return _result(GenerationStatus.INVALID_INPUT, "invalid generation arguments")
+    return None
 
 
 def _gen_owned(

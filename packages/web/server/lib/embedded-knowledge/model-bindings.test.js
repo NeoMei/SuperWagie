@@ -482,4 +482,44 @@ describe('account text-embedding-v4 batch compatibility', () => {
     expect(kbUpdates[0].config.wiki_config).toEqual({ synthesis_model_id: 'vlm-old' });
     expect(kbUpdates[0].config.image_processing_config).toEqual({ model_id: 'vlm-old' });
   });
+
+  it('syncs duplicate VLLM rows to the account gateway config and generic/none thinking_control', async () => {
+    const modelUpdates = [];
+    const models = [
+      { id: 'emb-1', name: 'text-embedding-v4', type: 'Embedding', parameters: { base_url: 'https://llmrouter.quukk.com/v1', api_key: 'uh-key', embedding_parameters: { dimension: 1024 } } },
+      { id: 'vlm-stale', name: 'qwen3-vl-plus', type: 'VLLM', parameters: { base_url: 'https://llmrouter.quukk.com/v1', api_key: 'old-key', provider: 'openai', extra_config: { thinking_control: 'off' } } },
+      { id: 'vlm-active', name: 'qwen3-vl-plus', type: 'VLLM', parameters: { base_url: 'https://llmrouter.quukk.com/v1', api_key: 'old-key', provider: 'generic', extra_config: { thinking_control: 'none' } } },
+    ];
+    const base = {
+      id: 'kb-1',
+      name: 'Library',
+      embedding_model_id: 'emb-1',
+      vlm_config: { enabled: true, model_id: 'vlm-active' },
+      indexing_strategy: { vector_enabled: true, keyword_enabled: true, wiki_enabled: true, graph_enabled: false },
+      wiki_config: { synthesis_model_id: 'vlm-active' },
+    };
+    const runtime = createKnowledgeModelBindings({
+      createClient: () => ({
+        login: async () => ({ token: 'session' }),
+        listModels: async () => models,
+        listKnowledge: async () => ({ total: 0 }),
+        getKnowledgeBase: async () => base,
+        updateModel: async (id, model) => { modelUpdates.push({ id, model }); },
+        updateKnowledgeBase: async () => {},
+      }),
+      getState: () => ({ email: 'local@example.invalid', password: 'pw', knowledgeBaseId: 'kb-1', backendReady: true }),
+      readDocuments: async () => ({}),
+      resolveModelBinding: async (purpose) => purpose === 'vision'
+        ? { purpose: 'vision', providerId: 'superwagie', protocol: 'openai-compatible', baseUrl: 'https://llmrouter.quukk.com/v1', model: 'qwen3-vl-plus', apiKey: 'uh-new', parameters: {}, revision: 2 }
+        : null,
+    });
+
+    await runtime.syncModelBindings();
+    expect(modelUpdates.map((u) => u.id)).toEqual(['vlm-active', 'vlm-stale']);
+    for (const u of modelUpdates) {
+      expect(u.model.parameters.provider).toBe('generic');
+      expect(u.model.parameters.api_key).toBe('uh-new');
+      expect(u.model.parameters.extra_config).toEqual({ thinking_control: 'none' });
+    }
+  });
 });

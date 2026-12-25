@@ -32,3 +32,10 @@ export const springEase = (spring: SpringSpec): ((progress: number) => number) =
     return springPosition(spring, settle * progress);
   };
 };
+
+export const parseCssTimeMs = (value: string): number => {
+  const match = /^(-?(?:\d+\.?\d*|\.\d+))(ms|s)$/u.exec(value.trim());
+  if (!match) return 0;
+  const amount = Number.parseFloat(match[1]);
+  return match[2] === 's' ? amount * 1000 : amount;
+};

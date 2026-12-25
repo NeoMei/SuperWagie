@@ -236,8 +236,8 @@
     },
     {
       "path": "src/providers/tts.mjs",
-      "size": 16578,
-      "sha256": "015e25be948c11ec6e69c15b93291e48e73eecdad7174d6f2df25ec3eab2a4df"
+      "size": 16661,
+      "sha256": "fc8648bb389e4d22bb89544f47c476caa7fb95a18dbb2d50631f229c20be3ccf"
     },
     {
       "path": "src/quality.mjs",
@@ -311,8 +311,8 @@
     },
     {
       "path": "src/runtime-cli.mjs",
-      "size": 41378,
-      "sha256": "ad1f5567e74d2f5fb320d2a2cb8a8900faa9cfaf2148c0a048f84669d3c3ee6e"
+      "size": 41736,
+      "sha256": "8f124c497ebf601d364545e29c442cab13ef7789b4a929d749598927370770ed"
     },
     {
       "path": "vendor/office/DOCX-PREVIEW-LICENSE",

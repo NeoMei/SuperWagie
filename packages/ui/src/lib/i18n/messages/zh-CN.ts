@@ -52,6 +52,13 @@ import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
 import { leadI18n } from './lead.i18n';
+import { machineDelegationI18n } from './machine-delegation.i18n';
+import { machineSatellitesI18n } from './machine-satellites.i18n';
+import { machineUpdateI18n } from './machine-update.i18n';
+import { machineUsageI18n } from './machine-usage.i18n';
+import { machineWorkI18n } from './machine-work.i18n';
+import { machinesInWindowI18n } from './machines-in-window.i18n';
+import { machinesUnifiedI18n } from './machines-unified.i18n';
 
 const baseDict = {
   'mobile.official.desktopSelectionOnly': '请在这台主机运行的桌面应用中选择资料。',
@@ -4270,4 +4277,15 @@ const baseDict = {
   'references.pasted.close': '关闭',
 };
 
-export const dict: Record<I18nKey, string> = { ...baseDict, ...chatStreamI18n["zh-CN"], ...leadI18n["zh-CN"] };
+export const dict: Record<I18nKey, string> = {
+  ...baseDict,
+  ...chatStreamI18n["zh-CN"],
+  ...leadI18n["zh-CN"],
+  ...machineDelegationI18n["zh-CN"],
+  ...machineSatellitesI18n["zh-CN"],
+  ...machineUpdateI18n["zh-CN"],
+  ...machineUsageI18n["zh-CN"],
+  ...machineWorkI18n["zh-CN"],
+  ...machinesInWindowI18n["zh-CN"],
+  ...machinesUnifiedI18n["zh-CN"],
+};

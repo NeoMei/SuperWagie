@@ -78,6 +78,12 @@ export const inspectSkillModelRequirements = async (skillDir) => {
   };
 };
 
+const SUPPORTED_PROTOCOLS_BY_PURPOSE = {
+  'image-generation': 'openai-compatible aliyun gemini volcengine managed-media',
+  vision: 'openai-compatible aliyun managed-media',
+  tts: 'openai-compatible minimax managed-media',
+};
+
 /**
  * Map a newly installed skill's detected model needs onto active UniHub models
  * without ever exposing plaintext credentials.
@@ -91,12 +97,13 @@ export const recommendUniHubModelsForSkill = (requirements, summary) => {
   for (const purpose of purposes) {
     const binding = summary.bindings?.[purpose];
     if (!binding) continue;
+    const protocols = SUPPORTED_PROTOCOLS_BY_PURPOSE[purpose] || 'openai-compatible';
     recommendedBindings.push({
       purpose,
       model: binding.model,
       protocol: binding.protocol,
       baseUrl: binding.baseUrl,
-      resolverCommand: `ELECTRON_RUN_AS_NODE=1 "$SUPERWAGIE_MODEL_NODE" "$SUPERWAGIE_MODEL_RESOLVER" ${purpose} openai-compatible`,
+      resolverCommand: `ELECTRON_RUN_AS_NODE=1 "$SUPERWAGIE_MODEL_NODE" "$SUPERWAGIE_MODEL_RESOLVER" ${purpose} ${protocols}`,
     });
   }
   if (recommendedBindings.length === 0) return null;

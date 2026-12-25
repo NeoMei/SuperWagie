@@ -48,7 +48,7 @@ export const mergeMetadataPatch = (current, patch) => {
   return base;
 };
 
-const isSessionNotFound = (error) => error?._tag === 'SessionNotFoundError';
+export const isSessionNotFound = (error) => error?._tag === 'SessionNotFoundError';
 
 /**
  * Reads and writes one session's metadata on OpenCode. `read` resolves `null`

@@ -8,7 +8,7 @@ import { llmRouterInferenceApiUrl } from './bootstrap-endpoints.js';
 import { createAccountKeyStore } from './account-key-store.js';
 import { readAccountKeyCatalog } from './account-key-catalog.js';
 import { accountChatModel, isAccountChatModel } from './account-key-models.js';
-import { selectAccountKeyModels, planAccountKeyTests } from './account-key-test-plan.js';
+import { selectAccountKeyModels, planAccountKeyTests, pickPreferredChatCandidate, orderedChatFallbackCandidates, orderedPurposeFallbackCandidates } from './account-key-test-plan.js';
 import { fundingModeSchema } from './native-credit-contract.js';
 
 const id = z.string().min(1).max(200);
@@ -41,6 +41,8 @@ const stopErrorCodes = new Set([
 const PRODUCT_PROVIDER_ID = 'superwagie';
 const PRODUCT_PROVIDER_NAME = 'SuperWagie';
 const DEFAULT_CATALOG_REFRESH_TTL_MS = 5 * 60_000;
+const MAX_CHAT_FALLBACK_CANDIDATES = 3;
+const MAX_PURPOSE_FALLBACK_CANDIDATES = 2;
 const isFreeOrManagedProvider = (providerId) => !providerId
   || providerId === PRODUCT_PROVIDER_ID
   || providerId === 'opencode'
@@ -268,11 +270,15 @@ export const createDeviceAccountKeyActivation = ({
       }
       if (status === 'configuring') { status = 'interrupted'; code = 'account_key_configuration_interrupted'; }
     }
+    const hasIssue = tests.some((row) => row.status === 'failed' || row.status === 'unknown' || row.applicationError)
+      || ((status === 'failed' || status === 'unknown') && Boolean(record.testRunId));
     const actions = active.has(ctx.activeId) || enterprise()
       ? []
       : (!record.key || stage === 'issue' || stage === 'configure')
         ? ['resume']
-        : stage === 'test' ? ['retest'] : [];
+        : stage === 'test'
+          ? (hasIssue ? ['repair', 'retest'] : ['retest'])
+          : [];
     return {
       accountId: ctx.ownership.accountId,
       enterpriseMode: enterprise(),
@@ -373,7 +379,7 @@ export const createDeviceAccountKeyActivation = ({
     }
   };
 
-  const discoverAndConfigure = async (ctx, record, { preserveTests = false } = {}) => {
+  const discoverAndConfigure = async (ctx, record, { preserveTests = false, excludedChatIds = null, preferDefaultChat = false } = {}) => {
     ctx.assertCurrent();
     if (!provider) fail('model_configuration_account_runtime_unavailable', 503);
     if (record.baseUrl !== llmRouterInferenceApiUrl(env)) fail('account_key_configuration_conflict');
@@ -400,7 +406,13 @@ export const createDeviceAccountKeyActivation = ({
     ctx.assertCurrent();
     if (new Set(catalog.map((model) => model.id)).size !== catalog.length) fail('account_key_catalog_invalid', 502);
 
-    const selection = selectAccountKeyModels(catalog, configuration, legacy, nativeState.models);
+    const selection = selectAccountKeyModels(
+      catalog,
+      configuration,
+      legacy,
+      nativeState.models,
+      excludedChatIds?.size ? { excludedChatIds } : undefined,
+    );
     if (!selection) fail('account_key_chat_model_unavailable', 409);
 
     const migratedProvider = record.providerId !== PRODUCT_PROVIDER_ID || record.connectionId !== PRODUCT_PROVIDER_ID;
@@ -461,7 +473,8 @@ export const createDeviceAccountKeyActivation = ({
       : nativeState;
     for (const purpose of ['agent', 'auxiliary']) {
       const currentRow = currentNative.models.find((row) => row.purpose === purpose);
-      const targetModelId = record.chatModels.some((model) => model.id === currentRow?.modelId)
+      const isExcluded = Boolean(preferDefaultChat && excludedChatIds?.has(currentRow?.modelId));
+      const targetModelId = !isExcluded && record.chatModels.some((model) => model.id === currentRow?.modelId)
         ? currentRow.modelId
         : record.modelId;
       if (canReplaceNativeModel(currentRow) && provider.selectConfiguredModel) {
@@ -490,8 +503,9 @@ export const createDeviceAccountKeyActivation = ({
     const postNative = currentNative;
     const nativeCandidate = (row) => {
       const unreadable = row?.errorCode && row.errorCode !== 'model_configuration_account_model_unconfigured';
+      const isExcluded = Boolean(preferDefaultChat && excludedChatIds?.has(row?.modelId));
       const modelId = unreadable ? row.modelId
-        : record.chatModels.some((model) => model.id === row?.modelId) ? row.modelId : record.modelId;
+        : !isExcluded && record.chatModels.some((model) => model.id === row?.modelId) ? row.modelId : record.modelId;
       return { modelId, providerId: record.providerId, errorCode: unreadable ? row.errorCode : null };
     };
     const nativeRows = [
@@ -522,7 +536,7 @@ export const createDeviceAccountKeyActivation = ({
     rememberConsumerOwner(ctx, record);
     catalogCheckedAt.set(ctx.receiptId, now());
     await onConfigured?.().catch(() => {});
-    return { record, apiKey, plan, configuration: latestConfig, nativeState: postNative };
+    return { record, apiKey, plan, configuration: latestConfig, nativeState: postNative, catalog };
   };
 
   /**
@@ -563,7 +577,9 @@ export const createDeviceAccountKeyActivation = ({
     const nextChatModels = catalog.filter(isAccountChatModel).map(accountChatModel);
     if (nextChatModels.length === 0) return record;
     const chatIds = new Set(nextChatModels.map((model) => model.id));
-    const nextModelId = chatIds.has(record.modelId) ? record.modelId : nextChatModels[0].id;
+    const nextModelId = chatIds.has(record.modelId)
+      ? record.modelId
+      : (pickPreferredChatCandidate(catalog)?.id ?? nextChatModels[0].id);
     const repairSelections = async (targetRecord) => {
       if (!provider.readConfiguredModels || !provider.selectConfiguredModel) return true;
       try {
@@ -644,11 +660,13 @@ export const createDeviceAccountKeyActivation = ({
     return saved;
   };
 
-  const runProbes = async (ctx, record, apiKey, plan, configuration, nativeState) => {
+  const runProbes = async (ctx, record, apiKey, plan, configuration, nativeState, catalog = []) => {
     const request = providerRequest(ctx, record, apiKey);
     let current = record;
     let stopped = null;
     let writes = Promise.resolve();
+    const nativeProbeInFlight = new Map();
+    const nativeProbeCache = new Map();
     const checkpoint = () => {
       const snapshot = current;
       writes = writes.then(async () => {
@@ -673,6 +691,34 @@ export const createDeviceAccountKeyActivation = ({
       const unknown = ['account_key_session_changed', 'enterprise_mode', 'account_key_test_unknown', 'account_key_configuration_changed', 'account_key_configuration_conflict', 'model_configuration_account_runtime_unavailable'].includes(safe);
       return { status: unknown ? 'unknown' : 'failed', errorCode: safe };
     };
+    const probeNativeCached = (modelId) => {
+      if (nativeProbeCache.has(modelId)) return Promise.resolve(nativeProbeCache.get(modelId));
+      const existing = nativeProbeInFlight.get(modelId);
+      if (existing) return existing;
+      const promise = (async () => {
+        let result;
+        try {
+          ctx.assertCurrent();
+          const response = await provider.probe({ ...request, modelId });
+          ctx.assertCurrent();
+          if (!date.safeParse(response?.testedAt).success || !['verified', 'failed'].includes(response?.status)) {
+            result = { status: 'unknown', errorCode: 'account_key_test_unknown', testedAt: null };
+          } else if (response.status === 'verified') {
+            result = { status: 'verified', errorCode: null, testedAt: response.testedAt };
+          } else {
+            result = { ...outcome({ code: response.errorCode ?? 'model_configuration_test_failed' }), testedAt: response.testedAt };
+            if (stopErrorCodes.has(result.errorCode)) stopped = result.errorCode;
+          }
+        } catch (error) {
+          result = { ...outcome(error), testedAt: timestamp() };
+          if (stopErrorCodes.has(result.errorCode)) stopped = result.errorCode;
+        }
+        nativeProbeCache.set(modelId, result);
+        return result;
+      })().finally(() => nativeProbeInFlight.delete(modelId));
+      nativeProbeInFlight.set(modelId, promise);
+      return promise;
+    };
 
     let cursor = 0;
     const worker = async () => {
@@ -692,31 +738,30 @@ export const createDeviceAccountKeyActivation = ({
           break;
         }
         let result;
-        try {
-          ctx.assertCurrent();
-          let response;
-          if (row.native) {
-            response = await provider.probe({ ...request, modelId: row.modelId });
-          } else {
+        if (row.native) {
+          result = await probeNativeCached(row.modelId);
+        } else {
+          try {
+            ctx.assertCurrent();
             const input = { revision: row.revision, purpose: row.purpose, model: row.binding.model, parameters: row.binding.parameters };
             if (row.binding.presetId) input.presetId = row.binding.presetId;
-            response = await modelRuntime.testConnection(row.binding.connectionId, input, {
+            const response = await modelRuntime.testConnection(row.binding.connectionId, input, {
               assertCurrent: ctx.assertCurrent,
               expectedBootstrapCredential: { connection: connectionFor(record), apiKey },
             });
-          }
-          ctx.assertCurrent();
-          if (!date.safeParse(response?.testedAt).success || !['verified', 'failed'].includes(response?.status)) {
-            result = { status: 'unknown', errorCode: 'account_key_test_unknown', testedAt: null };
-          } else if (response.status === 'verified') {
-            result = { status: 'verified', errorCode: null, testedAt: response.testedAt };
-          } else {
-            result = { ...outcome({ code: response.errorCode ?? 'model_configuration_test_failed' }), testedAt: response.testedAt };
+            ctx.assertCurrent();
+            if (!date.safeParse(response?.testedAt).success || !['verified', 'failed'].includes(response?.status)) {
+              result = { status: 'unknown', errorCode: 'account_key_test_unknown', testedAt: null };
+            } else if (response.status === 'verified') {
+              result = { status: 'verified', errorCode: null, testedAt: response.testedAt };
+            } else {
+              result = { ...outcome({ code: response.errorCode ?? 'model_configuration_test_failed' }), testedAt: response.testedAt };
+              if (stopErrorCodes.has(result.errorCode)) stopped = result.errorCode;
+            }
+          } catch (error) {
+            result = { ...outcome(error), testedAt: timestamp() };
             if (stopErrorCodes.has(result.errorCode)) stopped = result.errorCode;
           }
-        } catch (error) {
-          result = { ...outcome(error), testedAt: timestamp() };
-          if (stopErrorCodes.has(result.errorCode)) stopped = result.errorCode;
         }
         update(index, result);
         await checkpoint();
@@ -725,6 +770,150 @@ export const createDeviceAccountKeyActivation = ({
 
     await Promise.all(Array.from({ length: Math.min(3, plan.length) }, worker));
     await writes;
+
+    // Auto-repair pass: if any managed chat/auxiliary or non-embedding purpose model failed
+    // with a model-level error, probe ordered fallback candidates from the live catalog and
+    // automatically switch to the first verified healthy model.
+    const canAttemptFallback = (row) => !stopped
+      && (row?.status === 'failed' || row?.status === 'unknown')
+      && !stopErrorCodes.has(row.errorCode);
+    let currentNative = nativeState;
+    let applyRevision = configuration.revision;
+    let appliedDuringProbes = false;
+
+    if (!stopped && Array.isArray(catalog) && catalog.length > 0) {
+      const failedChatModels = new Set(
+        current.tests
+          .filter((row, index) => plan[index]?.native && canAttemptFallback(row) && row.modelId)
+          .map((row) => row.modelId),
+      );
+      let repairedChat = null;
+
+      for (let index = 0; index < plan.length && !stopped; index++) {
+        const row = plan[index];
+        const testRow = current.tests[index];
+        if (!row.native || !canAttemptFallback(testRow) || !testRow.modelId) continue;
+        const currentNativeRow = currentNative?.models?.find((entry) => entry.purpose === row.purpose);
+        if (!canReplaceNativeModel(currentNativeRow)) continue;
+
+        const failedModelId = testRow.modelId;
+        const candidates = repairedChat
+          ? [repairedChat]
+          : orderedChatFallbackCandidates(catalog, {
+            primaryId: failedModelId,
+            excludedIds: failedChatModels,
+            limit: MAX_CHAT_FALLBACK_CANDIDATES,
+          });
+        for (const candidate of candidates) {
+          if (stopped) break;
+          const fallbackResult = await probeNativeCached(candidate.id);
+          if (stopped) break;
+          if (fallbackResult.status !== 'verified') {
+            failedChatModels.add(candidate.id);
+            continue;
+          }
+          try {
+            ctx.assertCurrent();
+            if (provider.selectConfiguredModel) {
+              await provider.selectConfiguredModel(request, {
+                purpose: row.purpose,
+                modelId: candidate.id,
+                expectedSettings: currentNative?.settings,
+                expectedNativeSelections: currentNative?.nativeSelections,
+              });
+              if (provider.readConfiguredModels) {
+                currentNative = await provider.readConfiguredModels({ assertCurrent: ctx.assertCurrent });
+              }
+            }
+            repairedChat = candidate;
+            if (row.purpose === 'agent') {
+              current = { ...current, modelId: candidate.id };
+            }
+            update(index, {
+              modelId: candidate.id,
+              status: 'verified',
+              errorCode: null,
+              testedAt: fallbackResult.testedAt,
+              applied: true,
+              repairedFrom: failedModelId,
+            });
+            appliedDuringProbes = true;
+            await checkpoint();
+          } catch (error) {
+            const failed = outcome(error);
+            if (stopErrorCodes.has(failed.errorCode)) stopped = failed.errorCode;
+            else {
+              update(index, { applicationError: failed });
+              await checkpoint();
+            }
+          }
+          break;
+        }
+      }
+
+      for (let index = 0; index < plan.length && !stopped; index++) {
+        const row = plan[index];
+        const testRow = current.tests[index];
+        if (row.native || row.purpose === 'embedding' || !canAttemptFallback(testRow) || !testRow.modelId) continue;
+        const failedModelId = testRow.modelId;
+        const candidates = orderedPurposeFallbackCandidates(catalog, row.purpose, {
+          primaryId: failedModelId,
+          limit: MAX_PURPOSE_FALLBACK_CANDIDATES,
+        });
+        for (const candidate of candidates) {
+          if (stopped) break;
+          const parameters = row.purpose === 'tts' && candidate.speechOperation
+            ? { speechOperation: candidate.speechOperation }
+            : {};
+          try {
+            ctx.assertCurrent();
+            const latestConfiguration = await modelRuntime.getPublicConfiguration();
+            const response = await modelRuntime.testConnection(row.binding.connectionId, {
+              revision: latestConfiguration.revision,
+              purpose: row.purpose,
+              model: candidate.id,
+              parameters,
+            }, {
+              assertCurrent: ctx.assertCurrent,
+              expectedBootstrapCredential: { connection: connectionFor(record), apiKey },
+            });
+            ctx.assertCurrent();
+            if (response?.status !== 'verified' || !date.safeParse(response?.testedAt).success) continue;
+            const saved = await modelRuntime.saveAccountKeyConnection({
+              revision: latestConfiguration.revision,
+              connection: connectionFor(record),
+              apiKey,
+              bindings: [{ purpose: row.purpose, model: candidate.id, parameters }],
+              mode: 'replace-selected',
+              pruneNonPlatform: true,
+              assertCurrent: ctx.assertCurrent,
+            });
+            applyRevision = saved.revision;
+            const nextPurposeModels = (current.purposeModels ?? []).map((entry) => entry.purpose === row.purpose
+              ? { ...entry, modelId: candidate.id, parameters, errorCode: null }
+              : entry);
+            const nextModels = (current.models ?? []).some((entry) => entry.id === candidate.id)
+              ? current.models
+              : [...(current.models ?? []), { id: candidate.id, name: candidate.name ?? candidate.id }];
+            current = { ...current, purposeModels: nextPurposeModels, models: nextModels };
+            update(index, {
+              modelId: candidate.id,
+              status: 'verified',
+              errorCode: null,
+              testedAt: response.testedAt,
+              applied: true,
+              repairedFrom: failedModelId,
+            });
+            appliedDuringProbes = true;
+            await checkpoint();
+            break;
+          } catch (error) {
+            const failed = outcome(error);
+            if (stopErrorCodes.has(failed.errorCode)) { stopped = failed.errorCode; break; }
+          }
+        }
+      }
+    }
 
     const insufficientCredits = stopped === 'platform_insufficient_funds' || stopped === 'platform_model_credits_required' || stopped === 'product_membership_expired';
     current = {
@@ -739,9 +928,6 @@ export const createDeviceAccountKeyActivation = ({
     };
 
     // Apply any verified purpose bindings that were not already applied during auto-configure.
-    let applyRevision = configuration.revision;
-    let currentNative = nativeState;
-    let appliedDuringProbes = false;
     for (let index = 0; index < plan.length && !stopped; index++) {
       if (current.tests[index].status !== 'verified' || current.tests[index].applied) continue;
       const row = plan[index];
@@ -988,7 +1174,7 @@ export const createDeviceAccountKeyActivation = ({
 
   const activate = async (input) => {
     let ctx = context(input);
-    const action = parse(z.enum(['activate', 'resume', 'retest']), input.action, 'model_configuration_invalid_input');
+    const action = parse(z.enum(['activate', 'resume', 'retest', 'repair']), input.action, 'model_configuration_invalid_input');
     ctx.assertCurrent();
     if (!provider) fail('model_configuration_account_runtime_unavailable', 503);
     await deviceAccount.refreshSession(input.identity, { force: true });
@@ -1022,8 +1208,20 @@ export const createDeviceAccountKeyActivation = ({
           if (record.stage === 'issue' || !record.key) { started = record; return; }
         }
         let configured;
+        const isRepair = action === 'repair';
+        const excludedChatIds = isRepair
+          ? new Set(
+            (record.tests ?? [])
+              .filter((row) => ['agent', 'auxiliary'].includes(row.purpose) && (row.status === 'failed' || row.status === 'unknown') && row.modelId)
+              .map((row) => row.modelId),
+          )
+          : null;
         try {
-          configured = await discoverAndConfigure(ctx, record, { preserveTests: false });
+          configured = await discoverAndConfigure(ctx, record, {
+            preserveTests: false,
+            excludedChatIds,
+            preferDefaultChat: isRepair,
+          });
         } catch (error) {
           const code = errorCode(error, 'configure');
           started = await persist(ctx, {
@@ -1034,6 +1232,7 @@ export const createDeviceAccountKeyActivation = ({
           });
           return;
         }
+        const previousTestsById = new Map((record.tests ?? []).map((entry) => [entry.id, entry]));
         const testRunId = randomUUID();
         const testingRecord = await persist(ctx, {
           ...configured.record,
@@ -1042,15 +1241,24 @@ export const createDeviceAccountKeyActivation = ({
           test: null,
           testRunId,
           errorCode: null,
-          tests: configured.plan.map((row, idx) => ({
-            id: row.id,
-            purpose: row.purpose,
-            modelId: row.modelId,
-            status: row.status ?? 'queued',
-            errorCode: row.errorCode ?? null,
-            testedAt: null,
-            applied: configured.record.tests[idx]?.applied ?? false,
-          })),
+          tests: configured.plan.map((row, idx) => {
+            const prev = previousTestsById.get(row.id);
+            const switchedFromFailed = isRepair
+              && prev?.modelId
+              && row.modelId
+              && prev.modelId !== row.modelId
+              && (prev.status === 'failed' || prev.status === 'unknown');
+            return {
+              id: row.id,
+              purpose: row.purpose,
+              modelId: row.modelId,
+              status: row.status ?? 'queued',
+              errorCode: row.errorCode ?? null,
+              testedAt: null,
+              applied: configured.record.tests[idx]?.applied ?? false,
+              ...(switchedFromFailed ? { repairedFrom: prev.modelId } : {}),
+            };
+          }),
         });
         started = testingRecord;
         probeContext = { ...configured, record: testingRecord };
@@ -1068,6 +1276,7 @@ export const createDeviceAccountKeyActivation = ({
         probeContext.plan,
         probeContext.configuration,
         probeContext.nativeState,
+        probeContext.catalog,
       )).catch(() => {}).finally(() => {
         active.delete(ctx.activeId);
       });

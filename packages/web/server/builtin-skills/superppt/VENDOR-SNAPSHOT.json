@@ -11,7 +11,8 @@
     "src/html-deck/chrome.ts passes --disable-features=MacAppCodeSignClone on macOS headless Chrome launches.",
     "Machine-specific RELEASE-INSTALL.json and repository CI dotfiles are omitted.",
     "Managed launchers invoke the captured server executable without system Node/npm. Compiled offline boundary is explicit in instructions.",
-    "Plan review uses managed chat reply blocks when launchers declare SUPERPPT_CHAT_INTERACTIONS=1. Other hosts retain HTML and ordinary text."
+    "Plan review uses managed chat reply blocks when launchers declare SUPERPPT_CHAT_INTERACTIONS=1. Other hosts retain HTML and ordinary text.",
+    "Skill and dependency instructions default image generation and independent vision inspection to SuperWagie UniHub models when running inside SuperWagie."
   ],
   "files": [
     {
@@ -395,7 +396,7 @@
     },
     {
       "path": "skills/superppt/SKILL.md",
-      "shippedSha256": "41304949ac4cead173708c4e5f2ae1884eb0c07d1a34c0050f0ecb1b73c9f33d",
+      "shippedSha256": "b422e6fcc1e09f9858d3d37ee732af47c797f7774e889f0852271cce2c8efc78",
       "sourcePath": "skills/superppt/SKILL.md",
       "upstreamSha256": "3bb3886fd84e88407a14919e18e402d3958538cbc615a0d44c3b853544d66846"
     },
@@ -437,7 +438,7 @@
     },
     {
       "path": "skills/superppt/references/依赖说明.md",
-      "shippedSha256": "72f2e438663dc114e618a066e11b975e1f2d61bd7c5d71cd6d5c3492e4b1b481",
+      "shippedSha256": "b2537c4c4009677ea673486e0c9cf6fd5e0188e2312419f72980d0766bacd458",
       "sourcePath": "skills/superppt/references/依赖说明.md",
       "upstreamSha256": "f31d36d77c5726f0d56e15dd84d7b730eb03304de5d874aec5c304b3f19256b0"
     },

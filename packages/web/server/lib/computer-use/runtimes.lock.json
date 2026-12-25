@@ -1,34 +1,34 @@
 {
   "schemaVersion": 1,
   "cuaDriver": {
-    "version": "0.82.1",
-    "tag": "cua-driver-rs-v0.82.1",
+    "version": "0.85.0",
+    "tag": "cua-driver-rs-v0.85.0",
     "repository": "https://github.com/trycua/cua",
     "targets": {
       "darwin-arm64": {
-        "filename": "cua-driver-rs-0.82.1-darwin-arm64.tar.gz",
-        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-0.82.1-darwin-arm64.tar.gz",
-        "sha256": "cee062a47806f6b38ede6dba5847e2f6060712675478a26e67ef3a2c9abc0a8e"
+        "filename": "cua-driver-rs-0.85.0-darwin-arm64.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-darwin-arm64.tar.gz",
+        "sha256": "a75c49f955ce780761a2c8e0e831ed6d69785df12e4b08199f8ddafc00144328"
       },
       "darwin-x64": {
-        "filename": "cua-driver-rs-0.82.1-darwin-x86_64.tar.gz",
-        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-0.82.1-darwin-x86_64.tar.gz",
-        "sha256": "c5ae91ad16f43d4ceba54919bb3a5ee9e471f2c0ac547af3f0be30f630ba2b96"
+        "filename": "cua-driver-rs-0.85.0-darwin-x86_64.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-darwin-x86_64.tar.gz",
+        "sha256": "3e4c8906ae7d36b64dc4b86786a975eb70470ad0c43fee2d1a759566cda8e916"
       },
       "linux-x64": {
-        "filename": "cua-driver-rs-0.82.1-linux-x86_64-binary.tar.gz",
-        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-0.82.1-linux-x86_64-binary.tar.gz",
-        "sha256": "0e9bdfb6d26342e5585c2fd52888de71440f123105d1356f278589f9b80caefd"
+        "filename": "cua-driver-rs-0.85.0-linux-x86_64-binary.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-linux-x86_64-binary.tar.gz",
+        "sha256": "7fd27976b23f5986e9471a4536b68afa52cce120eb6eb179e5bfd31e5526e1ac"
       },
       "linux-arm64": {
-        "filename": "cua-driver-rs-0.82.1-linux-arm64-binary.tar.gz",
-        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-0.82.1-linux-arm64-binary.tar.gz",
-        "sha256": "a078777839b883b2c68b47cd62100d964628effc1f5c56f83dd4e775b1e40aef"
+        "filename": "cua-driver-rs-0.85.0-linux-arm64-binary.tar.gz",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-linux-arm64-binary.tar.gz",
+        "sha256": "ce1f75dcdefedd750b2e4a6d391ae672b32dd9827d36062140ed05841019f609"
       },
       "win32-x64": {
-        "filename": "cua-driver-rs-0.82.1-windows-x86_64-binary.zip",
-        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.82.1/cua-driver-rs-0.82.1-windows-x86_64-binary.zip",
-        "sha256": "3ce6a9f4efb1c27e9dedda8d80755b294a1d8bcad2e854b58eda574f8c176b82"
+        "filename": "cua-driver-rs-0.85.0-windows-x86_64-binary.zip",
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.85.0/cua-driver-rs-0.85.0-windows-x86_64-binary.zip",
+        "sha256": "6451f99e8b09de726c38bde5b7bf9def1e25d785f370dcdaad3c1452a96bd051"
       }
     }
   },

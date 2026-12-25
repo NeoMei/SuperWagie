@@ -22,10 +22,12 @@ def is_unified_unihub_mode(environment=None) -> bool:
     if str(env.get("OPENCHAMBER_ENTERPRISE_MODE", "")).strip().lower() in ("1", "true", "yes"):
         return False
     mode = env.get("OPENCHAMBER_UNIHUB_MODE")
-    if mode == "device":
+    if mode in ("device", "on"):
         return True
-    if mode in ("off", "on"):
+    if mode == "off":
         return False
+    if env.get("SUPERWAGIE_MODEL_RESOLVER"):
+        return True
     return env.get("OPENCHAMBER_RUNTIME") == "desktop" or env.get("OPENCHAMBER_ELECTRON_DEV") == "1"
 
 

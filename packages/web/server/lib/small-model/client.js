@@ -241,3 +241,15 @@ export async function isModelMissingFromGlobalCatalog(directory, providerID, mod
     return false;
   }
 }
+
+export async function readOpenCodeCatalog(directory) {
+  const client = getSmallModelClient(directory);
+  if (!client) throw new Error('Engine on this computer is not running');
+  const [models, providers] = await Promise.all([client.model.list(), client.provider.list()]);
+  const modelList = unwrap(models);
+  const providerList = unwrap(providers);
+  if (!Array.isArray(providerList) || !Array.isArray(modelList)) {
+    throw new Error('Engine answered no provider list');
+  }
+  return { providers: providerList, models: modelList };
+}

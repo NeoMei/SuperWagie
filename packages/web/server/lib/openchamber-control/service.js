@@ -11,6 +11,7 @@ import { createTask } from './tasks.js';
 import { createPageAnswers, createRenderPageAction } from './render-page.js';
 import { createSecretRequests } from './secret-request.js';
 import { withAssignment } from './assignment.js';
+import { machineWork } from '../nodes/wiring.js';
 import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 
 const DEFAULT_WAIT_TIMEOUT_SECONDS = 600;
@@ -899,7 +900,11 @@ export const createOpenChamberControlService = (dependencies) => {
     return result;
   };
 
-  const execute = async (action, input = {}, contextDirectory, options = {}) => {
+  const execute = (action, input = {}, contextDirectory, options = {}) => (
+    machineWork.route(action, input, contextDirectory, options, () => executeLocal(action, input, contextDirectory, options))
+  );
+
+  const executeLocal = async (action, input = {}, contextDirectory, options = {}) => {
     try {
       if (!CONTROL_ACTIONS.has(action)) {
         throw new OpenChamberControlError(`Unsupported SuperWagie action: ${action || 'missing'}`, 400);

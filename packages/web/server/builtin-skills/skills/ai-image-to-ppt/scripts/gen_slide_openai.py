@@ -46,7 +46,7 @@ from reference_images import encode_reference_images
 from retry_delay import retry_delay
 
 API_URL = "https://api.openai.com/v1/images/generations"
-DEFAULT_MODEL = "gpt-image-2"
+DEFAULT_MODEL = "gpt-image-2.6-sunburst"
 DEFAULT_SIZE = "2048x1152"
 DEFAULT_QUALITY = "medium"
 SECRET_PATH = Path("~/.secrets/openai_api_key").expanduser()

@@ -42,6 +42,8 @@ describe('enterprise policy', () => {
       allowLocalExtensions: false,
       opencodeBinary: null,
       hideBuiltinSkillCatalogs: false,
+      remoteMachines: true,
+      remoteMachineFiles: true,
     });
   });
 
@@ -72,6 +74,8 @@ describe('enterprise policy', () => {
       allowLocalExtensions: false,
       opencodeBinary: null,
       hideBuiltinSkillCatalogs: false,
+      remoteMachines: false,
+      remoteMachineFiles: false,
     });
   });
 
@@ -238,7 +242,17 @@ describe('enterprise policy', () => {
     const policy = publicEnterprisePolicy(machine({
       [LINUX_POLICY]: '{"enterpriseMode": true, "organization": "Acme", "jev": {"url": "https://x.test", "apiKey": "secret"}}',
     }));
-    expect(policy).toEqual({ enterpriseMode: true, source: 'policy-file', organization: 'Acme', policyError: null, networkAccessBlocked: true, opencodeBinary: null });
+    expect(policy).toEqual({
+      enterpriseMode: true,
+      source: 'policy-file',
+      organization: 'Acme',
+      policyError: null,
+      networkAccessBlocked: true,
+      devicesBlocked: true,
+      remoteMachines: false,
+      remoteMachineFiles: false,
+      opencodeBinary: null,
+    });
   });
 
   describe('file location', () => {

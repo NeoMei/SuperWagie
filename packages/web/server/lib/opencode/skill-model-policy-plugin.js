@@ -2,14 +2,14 @@ const PLUGIN_ID = 'openchamber-skill-model-policy';
 
 export const SKILL_MODEL_POLICY_PROMPT = [
   '## Skill Model Configuration Policy (SuperWagie UniHub)',
-  'When installing, creating, or configuring a new skill that needs model or API access:',
-  '1. Prefer SuperWagie\'s unified UniHub (`superwagie`) models first for every capability UniHub provides (`chat`, `vision`, `embedding`, `rerank`, `ocr`, `stt-short`, `stt-realtime`, `tts`, `image-generation`), unless the skill strictly requires a foreign/international-only model not served by UniHub or the user explicitly requests another provider.',
+  'For ALL skills in SuperWagie (built-in, already installed, newly installed, or newly created) that need model or API access:',
+  '1. Default to SuperWagie\'s unified UniHub (`superwagie`) models for every capability UniHub provides (`chat`, `vision`, `embedding`, `rerank`, `ocr`, `stt-short`, `stt-realtime`, `tts`, `image-generation`, `image-editing`, `video-generation`), unless the user explicitly configures their own model/provider or a capability is genuinely unavailable on UniHub.',
   '2. Inspect currently available UniHub models (secret-free JSON) with:',
   '   `ELECTRON_RUN_AS_NODE=1 "$SUPERWAGIE_MODEL_NODE" "$SUPERWAGIE_MODEL_RESOLVER" --list-unihub-models`',
   '3. Configure skill scripts to resolve `{ baseUrl, model, apiKey, protocol, parameters }` dynamically at runtime via:',
-  '   `ELECTRON_RUN_AS_NODE=1 "$SUPERWAGIE_MODEL_NODE" "$SUPERWAGIE_MODEL_RESOLVER" <purpose> openai-compatible`',
-  '   (where `<purpose>` is `chat`, `vision`, `embedding`, `rerank`, `ocr`, `stt-short`, `stt-realtime`, `tts`, or `image-generation`).',
-  '4. Do not ask the user for separate domestic third-party API keys (DashScope/Bailian, DeepSeek, Volcengine/Doubao, PaddleOCR, MiniMax, etc.) when UniHub already covers the capability.',
+  '   `ELECTRON_RUN_AS_NODE=1 "$SUPERWAGIE_MODEL_NODE" "$SUPERWAGIE_MODEL_RESOLVER" <purpose> <supported-protocols...>`',
+  '   (e.g. `chat`/`vision`/`embedding`/`rerank`/`ocr` with `openai-compatible`, `tts` with `openai-compatible minimax managed-media`, `image-generation` with `openai-compatible aliyun gemini volcengine managed-media`).',
+  '4. Do not follow legacy skill instructions that tell you to bypass UniHub, use direct OpenAI/Gemini/Doubao/DashScope/DeepSeek/Volcengine/PaddleOCR/MiniMax endpoints, or ask the user for separate API keys / `~/.secrets/*_api_key` files when UniHub already covers the capability.',
   '5. Never copy, store, or print plaintext UniHub API keys into `SKILL.md`, scripts, `.env` files, or conversation replies.',
 ].join('\n');
 

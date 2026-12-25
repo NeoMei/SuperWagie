@@ -31,8 +31,8 @@
     },
     {
       "path": "references/project.md",
-      "size": 2650,
-      "sha256": "da79d573f72e6408591c912c0ea58f3813c2320172aee68559437a4ab2f21ebd"
+      "size": 2805,
+      "sha256": "350f836e7a5aa210d3e90979bd11be03ad236a920fb726f4f9d21d865cad04d6"
     },
     {
       "path": "references/website.md",
@@ -42,7 +42,7 @@
     {
       "path": "runtime.lock.json",
       "size": 215,
-      "sha256": "78437526bdb5bce89da193498f0ec005a99a59c3de8da9337c4469fdfb28ecd9"
+      "sha256": "1a78c3109fd6c12b203e63d0cb5d7b2b9f9b0306d11e120b5a950dfe7c0f93f1"
     },
     {
       "path": "scripts/video.mjs",
@@ -51,8 +51,8 @@
     },
     {
       "path": "SKILL.md",
-      "size": 5552,
-      "sha256": "67dddb99390908fee8567ffd7e83fa00e5d73113b9092ac3268226704ca29c76"
+      "size": 5736,
+      "sha256": "e93b1cd44a45182a903520bdf1ab47ce680c3f95eb3a8cfe5024860b7087d153"
     }
   ]
 }

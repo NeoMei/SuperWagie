@@ -38,7 +38,7 @@ from provider_credentials import (
 from retry_delay import retry_delay
 
 
-DEFAULT_MODEL = "gemini-3.6-flash"
+DEFAULT_MODEL = "gemini-4-hydrogen"
 DEFAULT_QUESTION = "详细描述这张图片: 配色、布局、文字内容、任何渲染问题。"
 SECRET_PATH = Path("~/.secrets/gemini_api_key").expanduser()
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -187,7 +187,7 @@ def _parse_text(payload: object) -> str:
         if not isinstance(parts, list):
             continue
         for part in parts:
-            if not isinstance(part, dict):
+            if not isinstance(part, dict) or part.get("thought") is True:
                 continue
             text = part.get("text")
             if isinstance(text, str) and text.strip():

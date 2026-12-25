@@ -51,7 +51,7 @@ export const registerModelBootstrapRoutes = (app, { accountKey, bootstrapRuntime
     response.set('Referrer-Policy', 'no-referrer');
     if (!accountKeyService) return unsupported();
     if (managedAccountKey && !await isRequestOriginAllowed(request)) throw new ModelConfigurationError('platform_origin_forbidden', 403);
-    const result = await accountKeyService.activate({ ...body(accountKeyInput.extend({ action: z.enum(['activate', 'resume', 'retest']) }), request.body), identity: await requiredIdentity(request, response), owner: await requiredOwner(request, response) });
+    const result = await accountKeyService.activate({ ...body(accountKeyInput.extend({ action: z.enum(['activate', 'resume', 'retest', 'repair']) }), request.body), identity: await requiredIdentity(request, response), owner: await requiredOwner(request, response) });
     onAccountKeyUpdated();
     return result;
   }));

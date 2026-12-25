@@ -85,7 +85,7 @@ SuperWriter 版本为 `0.1.0`。完整安装要求 WPSComposer `0.7.2` 或更高
 - 是否需要调整
 [门 5·interaction=human]：呈现缺口清单 → 用户补喂素材 → 补写 → 复核。
 
-**阶段 6 配图**：默认用 ai-image-to-ppt（Gemini nano banana 2 / doubao-seedream）批量生成配图，产出 JPG 入 `配图/`。仅当客户或标段要求矢量可编辑源时，退化到 obsidian-excalidraw + SVG + PNG 链路。
+**阶段 6 配图**：默认用 ai-image-to-ppt（在 SuperWagie 中默认走 UniHub 当前配置的生图模型，不另配第三方 Key）批量生成配图，产出 JPG 入 `配图/`。仅当客户或标段要求矢量可编辑源时，退化到 obsidian-excalidraw + SVG + PNG 链路。
 [交互 6·配图确认]：配图生成后，系统主动分析配图质量，向用户展示分析结果，询问：
 - 配图风格是否符合预期
 - 是否需要调整

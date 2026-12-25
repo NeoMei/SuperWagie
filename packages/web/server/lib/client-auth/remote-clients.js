@@ -1,8 +1,14 @@
+import { hubServerIdOf, isClientKindAllowed, isPersonAccountDeviceKind } from './hub-clients.js';
+
 const STORE_VERSION = 1;
 const TOKEN_PREFIX = 'oc_client_';
 const TOKEN_BYTES = 32;
 const MAX_LABEL_LENGTH = 80;
 const LAST_USED_WRITE_INTERVAL_MS = 60_000;
+
+const isAccountMachineIdentity = (client) => client?.authMethod === 'account-grant'
+  && (Boolean(hubServerIdOf({ clientKind: client.clientKind ?? null, dedupeKey: client.dedupeKey ?? null }))
+    || !isPersonAccountDeviceKind(client.accountDeviceKind ?? null));
 
 const normalizeLabel = (value) => {
   if (typeof value !== 'string') return 'Remote client';
@@ -50,11 +56,13 @@ const constantTimeEqual = (left, right, crypto) => {
   return crypto.timingSafeEqual(leftBuffer, rightBuffer);
 };
 
-export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath }) => {
+export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, refusesClientKind = () => false }) => {
   const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
   const nowIso = () => new Date().toISOString();
   const generateId = () => crypto.randomBytes(12).toString('hex');
   const generateToken = () => `${TOKEN_PREFIX}${crypto.randomBytes(TOKEN_BYTES).toString('base64url')}`;
+  const agentsOffListeners = new Set();
+  const isActiveClient = (client) => !client.revokedAt && (!client.expiresAt || Date.parse(client.expiresAt) > Date.now());
   let storeMutationQueue = Promise.resolve();
 
   const withStoreMutation = async (fn) => {
@@ -86,6 +94,9 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
           expiresAt: normalizeTimestamp(client.expiresAt),
           clientKind: normalizeOptionalString(client.clientKind),
           dedupeKey: normalizeOptionalString(client.dedupeKey),
+          issuedBy: normalizeOptionalString(client.issuedBy),
+          agentsOff: client.agentsOff === true,
+          denyHubAccess: client.denyHubAccess === true,
           usesRelay: client.usesRelay === true,
           lastTransport: client.lastTransport === 'relay' || client.lastTransport === 'direct' ? client.lastTransport : null,
           ...normalizeMetadata(client),
@@ -124,23 +135,28 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     }
   };
 
-  const publicClient = (client) => ({
-    id: client.id,
-    label: client.label,
-    createdAt: client.createdAt,
-    lastUsedAt: client.lastUsedAt,
-    revokedAt: client.revokedAt,
-    expiresAt: client.expiresAt,
-    clientKind: client.clientKind,
-    authMethod: client.authMethod,
-    pairingId: client.pairingId,
-    deviceName: client.deviceName,
-    devicePlatform: client.devicePlatform,
-    deviceModel: client.deviceModel,
-    appVersion: client.appVersion,
-    usesRelay: client.usesRelay === true,
-    lastTransport: client.lastTransport ?? null,
-  });
+  const publicClient = (client) => {
+    const record = {
+      id: client.id,
+      label: client.label,
+      createdAt: client.createdAt,
+      lastUsedAt: client.lastUsedAt,
+      revokedAt: client.revokedAt,
+      expiresAt: client.expiresAt,
+      clientKind: client.clientKind,
+      issuedBy: client.issuedBy ?? null,
+      authMethod: client.authMethod,
+      pairingId: client.pairingId,
+      deviceName: client.deviceName,
+      devicePlatform: client.devicePlatform,
+      deviceModel: client.deviceModel,
+      appVersion: client.appVersion,
+      usesRelay: client.usesRelay === true,
+      lastTransport: client.lastTransport ?? null,
+    };
+    if (hubServerIdOf(client)) record.agentsOff = client.agentsOff === true;
+    return record;
+  };
 
   const listClients = async () => {
     return withStoreMutation(async () => {
@@ -173,6 +189,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     expiresAt,
     clientKind,
     dedupeKey,
+    issuedBy,
     authMethod,
     pairingId,
     deviceName,
@@ -183,15 +200,27 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
   } = {}) => {
     return withStoreMutation(async () => {
       const store = await readStore();
+      const normalizedKind = normalizeOptionalString(clientKind);
       const normalizedDedupeKey = normalizeOptionalString(dedupeKey);
+      const issuer = normalizeOptionalString(issuedBy);
+      if (!isClientKindAllowed(normalizedKind, normalizedDedupeKey, refusesClientKind)) {
+        const error = new Error('Client kind is not allowed');
+        error.statusCode = 403;
+        throw error;
+      }
       const token = generateToken();
       // A dedupe-keyed mint REPLACES the previous record for the same device,
       // so an operator-visible name must survive the replacement: an explicit
       // label wins, otherwise the replaced record's label is kept, and only a
       // first-ever mint falls back to the client-reported default.
       const existing = normalizedDedupeKey
-        ? store.clients.find((entry) => entry.dedupeKey === normalizedDedupeKey)
+        ? store.clients.find((entry) => entry.dedupeKey === normalizedDedupeKey && !entry.revokedAt)
         : null;
+      if (issuer && existing && isActiveClient(existing) && existing.issuedBy && existing.issuedBy !== issuer) {
+        const error = new Error('Another device already connected this hub');
+        error.statusCode = 403;
+        throw error;
+      }
       const client = {
         id: generateId(),
         label: normalizeLabel(normalizeOptionalString(label) || existing?.label || fallbackLabel),
@@ -200,8 +229,11 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         lastUsedAt: null,
         revokedAt: null,
         expiresAt: normalizeTimestamp(expiresAt),
-        clientKind: normalizeOptionalString(clientKind),
+        clientKind: normalizedKind,
         dedupeKey: normalizedDedupeKey,
+        issuedBy: issuer,
+        agentsOff: normalizedDedupeKey !== null && store.clients.some((entry) => entry.agentsOff && entry.dedupeKey === normalizedDedupeKey),
+        denyHubAccess: false,
         authMethod: normalizeOptionalString(authMethod),
         pairingId: normalizeOptionalString(pairingId),
         deviceName: normalizeOptionalString(deviceName),
@@ -210,15 +242,22 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         appVersion: normalizeOptionalString(appVersion),
         usesRelay: usesRelay === true,
       };
+      const replacedClientIds = normalizedDedupeKey
+        ? store.clients.filter((entry) => entry.dedupeKey === normalizedDedupeKey).map((entry) => entry.id)
+        : [];
       if (normalizedDedupeKey) {
         store.clients = store.clients.filter((entry) => entry.dedupeKey !== normalizedDedupeKey);
-        // Migrate pre-clientKind desktop tokens: a deduped, kind-tagged mint
-        // supersedes legacy records with the same label that carry neither a
-        // kind nor a dedupe key — those tokens can no longer pass the
-        // desktop-local client-create gate and would otherwise linger forever.
         if (client.clientKind) {
           store.clients = store.clients.filter((entry) =>
             !(entry.label === client.label && !entry.clientKind && !entry.dedupeKey));
+        }
+      }
+      if (replacedClientIds.length > 0) {
+        const revokedAt = nowIso();
+        for (const entry of store.clients) {
+          if (entry.issuedBy && replacedClientIds.includes(entry.issuedBy) && !entry.revokedAt) {
+            entry.revokedAt = revokedAt;
+          }
         }
       }
       store.clients.push(client);
@@ -227,7 +266,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     });
   };
 
-  const revokeClient = async (id) => {
+  const revokeClient = async (id, { denyAccess = false } = {}) => {
     if (typeof id !== 'string' || id.trim().length === 0) {
       return { revoked: false };
     }
@@ -235,7 +274,12 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const store = await readStore();
       const client = store.clients.find((entry) => entry.id === id);
       if (!client) return { revoked: false };
-      if (!client.revokedAt) client.revokedAt = nowIso();
+      const revokedAt = nowIso();
+      if (!client.revokedAt) client.revokedAt = revokedAt;
+      if (denyAccess && hubServerIdOf(client)) client.denyHubAccess = true;
+      for (const entry of store.clients) {
+        if (entry.issuedBy === id && !entry.revokedAt) entry.revokedAt = revokedAt;
+      }
       await writeStore(store);
       return { revoked: true, client: publicClient(client) };
     });
@@ -270,6 +314,11 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const client = store.clients.find((entry) => !entry.revokedAt && constantTimeEqual(entry.tokenHash, tokenHash, crypto));
       if (!client) return null;
       if (client.expiresAt && Date.parse(client.expiresAt) <= Date.now()) return null;
+      if (client.clientKind && refusesClientKind(client.clientKind)) return null;
+      if (client.issuedBy) {
+        const issuer = store.clients.find((entry) => entry.id === client.issuedBy);
+        if (!issuer || !isActiveClient(issuer)) return null;
+      }
       const now = Date.now();
       const lastUsedAt = Date.parse(client.lastUsedAt || '');
       // Self-heal the paired-over-relay flag from the authoritative signal: a
@@ -285,8 +334,39 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         client.lastTransport = transport;
         await writeStore(store);
       }
-      return { ok: true, clientId: client.id, sessionToken: client.id, client: publicClient(client) };
+      return { ok: true, clientId: client.id, sessionToken: client.id, client: publicClient(client), hubServerId: hubServerIdOf(client) };
     });
+  };
+
+  const setAgentsOff = async (id, agentsOff) => {
+    const client = await withStoreMutation(async () => {
+      const store = await readStore();
+      const hub = store.clients.find((entry) => entry.id === id);
+      if (!hub || !hubServerIdOf(hub)) return null;
+      for (const entry of store.clients) {
+        if (entry.dedupeKey === hub.dedupeKey) entry.agentsOff = agentsOff === true;
+      }
+      await writeStore(store);
+      return publicClient(hub);
+    });
+    if (client) {
+      for (const listener of agentsOffListeners) listener();
+    }
+    return client;
+  };
+
+  const listAgentsOffHubs = async () => {
+    const store = await withStoreMutation(async () => readStore());
+    return [...new Set(store.clients.flatMap((client) => (
+      client.agentsOff && isActiveClient(client) ? (hubServerIdOf(client) ?? []) : []
+    )))];
+  };
+
+  const subscribeAgentsOff = (listener) => {
+    agentsOffListeners.add(listener);
+    return () => {
+      agentsOffListeners.delete(listener);
+    };
   };
 
   return {
@@ -296,5 +376,8 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     hasActiveRelayClients,
     purgeRevokedClients,
     revokeClient,
+    setAgentsOff,
+    listAgentsOffHubs,
+    subscribeAgentsOff,
   };
 };

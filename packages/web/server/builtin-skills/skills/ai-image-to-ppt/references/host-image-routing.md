@@ -6,8 +6,17 @@ executable policy for the resulting classified attempts.
 
 ## Candidate policy
 
-The fixed candidate order is `host-openai`, `api-openai`, `host-gemini`,
-`api-gemini`, `host-doubao`, then `api-doubao`. The only fallback statuses are
+**Inside SuperWagie (default):** Always use SuperWagie's unified UniHub model
+first — either `scripts/gen_slide.py` (which resolves `image-generation` through
+`SUPERWAGIE_MODEL_RESOLVER`) or `superwagie_managed_media` when available. Do
+not fall back to standalone `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DOUBAO_API_KEY`,
+or `~/.secrets/*_api_key` in managed SuperWagie sessions; if UniHub is not
+configured, stop and surface `auth_unavailable` so the user can activate UniHub
+or explicitly configure their own model in SuperWagie Model configuration.
+
+**Standalone / outside SuperWagie only:** The fixed candidate order is
+`host-openai`, `api-openai`, `host-gemini`, `api-gemini`, `host-doubao`, then
+`api-doubao`. The only fallback statuses are
 `unavailable`, `auth_unavailable`, and `retryable_exhausted`. Stop immediately
 for `policy_refused`, `invalid_input`, `invalid_output`, or `local_failure`.
 

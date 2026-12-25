@@ -17,6 +17,18 @@ capability; it does not prove credentials or real-time host/API availability.
 
 ## Image generation routing
 
+**SuperWagie UniHub default rule:** When running inside SuperWagie, image
+generation and vision inspection MUST default to SuperWagie's unified UniHub
+models (`SUPERWAGIE_MODEL_RESOLVER` / `superwagie_managed_media`), using the
+user's active `image-generation` and `vision` bindings from Model
+configuration. Do NOT ask the user for separate `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, or `DOUBAO_API_KEY` credentials, and do NOT write or look up
+`~/.secrets/*_api_key`, unless the user explicitly configures a custom
+provider/model or runs this skill standalone outside SuperWagie.
+
+Inspect active UniHub bindings without exposing secrets via:
+`ELECTRON_RUN_AS_NODE=1 "$SUPERWAGIE_MODEL_NODE" "$SUPERWAGIE_MODEL_RESOLVER" --list-unihub-models`
+
 Before generating any slide image, read
 [references/host-image-routing.md](references/host-image-routing.md) and follow
 its candidate order, failure boundaries, artifact-import contract, and serial
@@ -24,12 +36,13 @@ sticky batch rules. That reference uses
 [`scripts/host_routing_policy.py`](scripts/host_routing_policy.py) for the
 deterministic batch state; the Skill retains host discovery and host-tool calls.
 
-- When the user selects SuperWagie's managed product image model and the current chat provides `superwagie_managed_media`, generate with `operation: image_generation`, the selected certified model, the approved text prompt and an allowed wide size. Recover pending work with the original callID. Use the returned workspace image as a host artifact in the normal import and validation flow.
-- Prefer the host's callable OpenAI image tool; it does not require an
-  `OPENAI_API_KEY`.
-- Then try the matching OpenAI API adapter only when configured or when the
-  user chooses to configure it. Configuration may be skipped.
-- Apply the same host-then-key rule to Gemini and Doubao.
+- Inside SuperWagie, call `scripts/gen_slide.py` (which resolves the active UniHub `image-generation` binding automatically via `SUPERWAGIE_MODEL_RESOLVER`) or, when the chat exposes `superwagie_managed_media`, generate with `operation: image_generation`, the selected certified model, the approved text prompt and an allowed wide size. Recover pending work with the original callID. Use the returned workspace image as a host artifact in the normal import and validation flow.
+- Outside SuperWagie (standalone/non-managed sessions only):
+  - Prefer the host's callable OpenAI image tool; it does not require an
+    `OPENAI_API_KEY`.
+  - Then try the matching OpenAI API adapter only when configured or when the
+    user chooses to configure it. Configuration may be skipped.
+  - Apply the same host-then-key rule to Gemini and Doubao.
 - Do not use browser automation, cookies, or extracted host tokens.
 - Generate page images serially. Cached pages do not change routing; a fallback
   moves only forward, and a successful page is never regenerated.
@@ -40,11 +53,13 @@ deterministic batch state; the Skill retains host discovery and host-tool calls.
 - Keep generated masters. Create exact `1280×720 PNG` files only for the
   editable-converter handoff.
 
-## Optional API/CLI-only credentials
+## Optional API/CLI-only credentials (standalone / outside SuperWagie only)
 
-The recommended host route needs no API key. `scripts/gen_slide.py` is an
-**API/CLI-only** adapter for a selected provider; it cannot call host tools.
-Each supported key may be skipped. Use Python 3.9+ and install dependencies:
+Inside SuperWagie, `scripts/gen_slide.py` and `scripts/vision_check_gemini.py`
+resolve UniHub (`superwagie`) models automatically through
+`SUPERWAGIE_MODEL_RESOLVER` and never fall back to standalone API keys or
+`~/.secrets/*_api_key`. Only outside SuperWagie (or when the user explicitly
+opts out of UniHub) should separate provider keys be configured:
 
 ```bash
 mkdir -p ~/.secrets

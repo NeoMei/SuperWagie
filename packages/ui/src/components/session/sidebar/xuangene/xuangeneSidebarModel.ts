@@ -416,9 +416,10 @@ const message = (messageId: XgSidebarMessageId): XgSidebarSection => ({ kind: 'm
 /**
  * The sidebar lists sessions, not tasks. A running session hides its finished
  * rows; a finished session keeps only its newest round. A claimed round has no
- * session until bind, so it hides the finished round it answers instead. Rows
- * without a session cannot be merged and each stay. A different session is a
- * different conversation even for the same issue, so those keep a row each.
+ * session until bind, so it hides the finished round it answers instead. A
+ * completed row without a session has nothing to open, so it is left out. A
+ * different session is a different conversation even for the same issue, so
+ * those keep a row each.
  */
 export const xuangeneVisibleSection = (section: XgSidebarSection): XgSidebarSection => {
   if (section.kind === 'message') return section;
@@ -444,14 +445,15 @@ export const xuangeneVisibleSection = (section: XgSidebarSection): XgSidebarSect
   // flight. Either way an older round of the same session stays hidden.
   const settledSessions = new Set<string>();
   for (const task of newestFirst(flatten('completed'))) {
-    if (task.sessionId !== null) {
-      if (answered.has(roundKey(task, task.attempt))) {
-        settledSessions.add(task.sessionId);
-        continue;
-      }
-      if (inFlight.has(task.sessionId) || settledSessions.has(task.sessionId)) continue;
+    // A completed row without a session has nothing to open in the sidebar:
+    // cancelled/stopped tasks that were never claimed stay out.
+    if (task.sessionId === null) continue;
+    if (answered.has(roundKey(task, task.attempt))) {
       settledSessions.add(task.sessionId);
+      continue;
     }
+    if (inFlight.has(task.sessionId) || settledSessions.has(task.sessionId)) continue;
+    settledSessions.add(task.sessionId);
     kept.push(task);
   }
   const groups = section.groups.map((group) => (

@@ -13,6 +13,17 @@ const supports = (model, purpose) => {
   return values.some((operation) => operations[purpose]?.includes(operation))
     || purpose === 'vision' && values.includes('chat') && model.input_modalities?.includes('image');
 };
+const PREFERRED_CHAT_MODELS = [
+  'deepseek-flash',
+  'qwen3.8-max',
+  'glm-5.3',
+  'kimi-k3.1-pro',
+  'qwen3.7-plus',
+  'glm-5.3-flash',
+  'deepseek-v4-pro',
+  'kimi-k2.7-code',
+  'kimi-k3.2-flash',
+];
 const PREFERRED_PURPOSE_MODELS = {
   'image-generation': [/^doubao-seedream-5[._-]5\b/i, /^doubao-seedream\b/i],
   ocr: [/^PaddleOCR-VL-1[._-]8\b/i, /^PaddleOCR-VL\b/i],
@@ -20,8 +31,55 @@ const PREFERRED_PURPOSE_MODELS = {
 const SUPERSEDED_PURPOSE_MODELS = {
   ocr: new Set(['paddleocr-vl', 'PaddleOCR-VL-1.6']),
 };
-const pickPreferredCandidate = (catalog, purpose) => {
-  const candidates = catalog.filter((model) => supports(model, purpose));
+const toIdSet = (value) => value instanceof Set ? value : new Set(Array.isArray(value) ? value : []);
+const orderChatModels = (catalog, { excludedIds } = {}) => {
+  const excluded = toIdSet(excludedIds);
+  const eligible = catalog.filter((model) => isAccountChatModel(model) && !excluded.has(model.id));
+  if (!eligible.length) return [];
+  const preferred = [];
+  const seen = new Set();
+  for (const preferredId of PREFERRED_CHAT_MODELS) {
+    const match = eligible.find((model) => model.id === preferredId);
+    if (match && !seen.has(match.id)) {
+      preferred.push(match);
+      seen.add(match.id);
+    }
+  }
+  return [...preferred, ...eligible.filter((model) => !seen.has(model.id))];
+};
+export const pickPreferredChatCandidate = (catalog, { preferredId = null, excludedIds = null } = {}) => {
+  const excluded = toIdSet(excludedIds);
+  if (preferredId && !excluded.has(preferredId)) {
+    const existing = catalog.find((model) => model.id === preferredId && isAccountChatModel(model));
+    if (existing) return existing;
+  }
+  return orderChatModels(catalog, { excludedIds: excluded })[0] ?? null;
+};
+export const orderedChatFallbackCandidates = (catalog, { primaryId = null, excludedIds = null, limit = 3 } = {}) => {
+  const excluded = toIdSet(excludedIds);
+  if (primaryId) excluded.add(primaryId);
+  return orderChatModels(catalog, { excludedIds: excluded }).slice(0, limit);
+};
+export const orderedPurposeFallbackCandidates = (catalog, purpose, { primaryId = null, excludedIds = null, limit = 2 } = {}) => {
+  const excluded = toIdSet(excludedIds);
+  if (primaryId) excluded.add(primaryId);
+  const candidates = catalog.filter((model) => supports(model, purpose) && !excluded.has(model.id));
+  if (!candidates.length) return [];
+  const preferred = [];
+  const seen = new Set();
+  for (const pattern of PREFERRED_PURPOSE_MODELS[purpose] ?? []) {
+    for (const model of candidates) {
+      if (pattern.test(model.id) && !seen.has(model.id)) {
+        preferred.push(model);
+        seen.add(model.id);
+      }
+    }
+  }
+  return [...preferred, ...candidates.filter((model) => !seen.has(model.id))].slice(0, limit);
+};
+const pickPreferredCandidate = (catalog, purpose, excludedIds = null) => {
+  const excluded = toIdSet(excludedIds);
+  const candidates = catalog.filter((model) => supports(model, purpose) && !excluded.has(model.id));
   if (!candidates.length) return null;
   for (const pattern of PREFERRED_PURPOSE_MODELS[purpose] ?? []) {
     const match = candidates.find((model) => pattern.test(model.id));
@@ -34,10 +92,11 @@ const safeParameters = (parameters = {}) => Object.fromEntries(
 );
 
 /** Select compatible models from the account key's authoritative catalog. */
-export const selectAccountKeyModels = (catalog, configuration, legacyModels, nativeModels = []) => {
+export const selectAccountKeyModels = (catalog, configuration, legacyModels, nativeModels = [], options = {}) => {
+  const excludedChatIds = toIdSet(options?.excludedChatIds);
   const defaultModel = nativeModels.find((model) => model.purpose === 'agent');
-  const chat = catalog.find((model) => model.id === defaultModel?.modelId && isAccountChatModel(model))
-    ?? catalog.find(isAccountChatModel);
+  const chat = pickPreferredChatCandidate(catalog, { preferredId: defaultModel?.modelId ?? null, excludedIds: excludedChatIds })
+    ?? (excludedChatIds.size ? pickPreferredChatCandidate(catalog, { preferredId: defaultModel?.modelId ?? null }) : null);
   if (!chat) return null;
   const chatModels = catalog.filter(isAccountChatModel);
   const selected = new Map(chatModels.map(({ id, name }) => [id, { id, name }]));

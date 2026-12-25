@@ -4,7 +4,7 @@
 
 Scene 的稳定含义是：来源、场景目标、逐句讲稿、画面素材/组件、动作提示和首尾留白。句子 ID、scene ID 和对象 ID 用于局部修改与缓存失效。时间轴来自实际音频、录制事件和媒体测量，不按字数冒充精确时长。
 
-新工程若未指定声音，`start` 写入当前 `BAILIAN_DEFAULT_VOICE` 作为 narrator；已有 `settings.voices`、用户选择的其他 provider/voice 和匹配的语音缓存保持不变。每句文本不超过 provider 的实际限制；局部语速使用 Sentence.audioRate，并在重新准备后试听。
+新工程若未指定声音，`start` 默认写入 SuperWagie UniHub 当前配置的 `tts` 模型与默认音色（托管/统一模式下未配置则拒绝回退直连百炼；仅在独立非托管环境下才回落到 `BAILIAN_DEFAULT_VOICE`）；已有 `settings.voices`、用户选择的其他 provider/voice 和匹配的语音缓存保持不变。每句文本不超过 provider 的实际限制；局部语速使用 Sentence.audioRate，并在重新准备后试听。
 
 ## BGM
 

@@ -416,6 +416,7 @@ const isLivenessHttpStatus = (status) => (status >= 200 && status <= 299) || isA
 export class ElectronSshManager {
   constructor(options) {
     this.settingsFilePath = options.settingsFilePath;
+    this.machineStore = options.machineStore || null;
     this.appVersion = options.appVersion;
     this.emit = options.emit;
     this.platform = options.platform || process.platform;
@@ -622,6 +623,14 @@ export class ElectronSshManager {
     };
   }
 
+  getReadyForwardPort(id) {
+    const status = this.statuses.get(id);
+    if (status?.phase !== 'ready' || !Number.isInteger(status.localPort) || status.localPort <= 0) {
+      return null;
+    }
+    return status.localPort;
+  }
+
   /** A ready SSH listener for this API origin, optionally belonging to one host. */
   isForwardedApiUrl(url, instanceId = null) {
     if (!url) return false;
@@ -766,18 +775,25 @@ export class ElectronSshManager {
   }
 
   readInstances() {
+    if (this.machineStore) {
+      return { instances: this.machineStore.readInstances() };
+    }
     const root = readJsonRoot(this.settingsFilePath);
     return { instances: Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [] };
   }
 
   async setInstances(config) {
+    const instances = Array.isArray(config?.instances) ? config.instances.map((instance) => this.sanitizeInstance(instance)) : [];
+    if (this.machineStore) {
+      await this.machineStore.setInstances(instances);
+      return;
+    }
     const root = readJsonRoot(this.settingsFilePath);
     const previousSshIds = new Set(
       (Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [])
         .map((entry) => String(entry?.id || '').trim())
         .filter((id) => id && id !== LOCAL_HOST_ID)
     );
-    const instances = Array.isArray(config?.instances) ? config.instances.map((instance) => this.sanitizeInstance(instance)) : [];
     root.desktopSshInstances = instances;
 
     const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts.filter(Boolean) : [];
@@ -896,6 +912,10 @@ export class ElectronSshManager {
   }
 
   async updateHostRuntime(instanceId, label, localUrl, clientToken = '') {
+    if (this.machineStore?.updateHostRuntime) {
+      await this.machineStore.updateHostRuntime(instanceId, label, localUrl, clientToken);
+      return;
+    }
     const root = readJsonRoot(this.settingsFilePath);
     const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts : [];
     const existing = hosts.find((entry) => entry?.id === instanceId);
@@ -971,6 +991,10 @@ export class ElectronSshManager {
   }
 
   async persistLocalPort(instanceId, localPort) {
+    if (this.machineStore?.persistLocalPort) {
+      await this.machineStore.persistLocalPort(instanceId, localPort);
+      return;
+    }
     const root = readJsonRoot(this.settingsFilePath);
     const instances = Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [];
     for (const instance of instances) {

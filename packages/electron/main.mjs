@@ -15,6 +15,7 @@ import updaterPkg from 'electron-updater';
 import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
 import { createKeepAwake, createWindowsStayAwake, watchLocalWork } from './keep-awake.mjs';
 import { ElectronSshManager } from './ssh-manager.mjs';
+import { createDesktopMachines } from './desktop-machines.mjs';
 import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openchamber/web/server/lib/diagnostics/local-files.js';
 import { replaceFileWithRetry } from './windows-file-replace.mjs';
 import { persistMainWindowState } from './window-state.mjs';
@@ -648,8 +649,51 @@ const refreshQuitRiskFlags = async () => {
   }
 };
 
-const sshManager = new ElectronSshManager({
+let hubLinkTimer = null;
+const scheduleHubLink = () => {
+  if (hubLinkTimer) return;
+  hubLinkTimer = setTimeout(() => {
+    hubLinkTimer = null;
+    const origin = state.localOrigin || state.sidecarUrl || '';
+    const token = readDesktopLocalClientToken();
+    if (!origin || !token) return;
+    void fetch(`${origin.replace(/\/+$/, '')}/api/openchamber/nodes/link`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: '{}',
+      signal: AbortSignal.timeout(15_000),
+    }).catch(() => {});
+  }, 150);
+  hubLinkTimer.unref?.();
+};
+
+const removeHubMachines = (ids) => {
+  const origin = state.localOrigin || state.sidecarUrl || '';
+  const token = readDesktopLocalClientToken();
+  if (!origin || !token || !Array.isArray(ids) || ids.length === 0) return;
+  for (const id of ids) {
+    void fetch(`${origin.replace(/\/+$/, '')}/api/openchamber/nodes/${encodeURIComponent(id)}?pending=1`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000),
+    }).catch(() => {});
+  }
+};
+
+let sshManager;
+const desktopMachines = createDesktopMachines({
   settingsFilePath: settingsFilePath(),
+  sanitizeSshInstance: (instance) => sshManager.sanitizeInstance(instance),
+  onWindowsChanged: () => scheduleHubLink(),
+  onMachinesRemoved: (ids) => removeHubMachines(ids),
+  log,
+});
+sshManager = new ElectronSshManager({
+  settingsFilePath: settingsFilePath(),
+  machineStore: desktopMachines.sshStore,
   appVersion: APP_VERSION,
   emit: (event, detail) => emitToAllWindows(event, detail),
 });
@@ -867,10 +911,7 @@ const buildStoredHostEntry = (entry) => {
 
 const readDesktopHostsConfig = () => {
   const root = readSettingsRoot();
-  const hostsRaw = Array.isArray(root.desktopHosts) ? root.desktopHosts : [];
-  const hosts = hostsRaw
-    .map(buildStoredHostEntry)
-    .filter(Boolean);
+  const hosts = desktopMachines.readHosts();
 
   return {
     hosts,
@@ -882,12 +923,11 @@ const readDesktopHostsConfig = () => {
 };
 
 const writeDesktopHostsConfig = async (config) => {
+  const nextHosts = Array.isArray(config?.hosts)
+    ? config.hosts.map(buildStoredHostEntry).filter(Boolean)
+    : [];
+  await desktopMachines.writeHosts(nextHosts);
   await mutateSettingsRoot((root) => {
-    root.desktopHosts = Array.isArray(config?.hosts)
-      ? config.hosts
-          .map(buildStoredHostEntry)
-          .filter(Boolean)
-      : [];
     root.desktopDefaultHostId = typeof config?.defaultHostId === 'string' && config.defaultHostId.trim()
       ? config.defaultHostId.trim()
       : null;
@@ -1665,12 +1705,17 @@ const spawnLocalServer = async () => {
     no_proxy: process.env.no_proxy || 'localhost,127.0.0.1',
   });
 
+  await desktopMachines.importFromSettings(readSettingsRoot()).catch((error) => {
+    log.warn?.('[machines] legacy settings import failed:', error?.message || error);
+  });
+
   const { startWebUiServer } = await import('@openchamber/web/server/index.js');
 
   const handle = await startWebUiServer({
     port: chosenPort,
     host: bindHost,
     uiPassword: desktopUiPassword || null,
+    desktopSshForward: async (hostId) => sshManager.getReadyForwardPort(hostId),
     attachSignals: false,
     nativeOfficialSelections: true,
     exitOnShutdown: false,

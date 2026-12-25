@@ -93,6 +93,7 @@ export const createAutoResume = (effects: ResumeEffects): AutoResume => {
   // shows as the background's own with nobody able to start it.
   const dropped = new Set<string>();
   let running = false;
+  let pending = false;
 
   const resume = async (task: TaskItem, issueId: string | null): Promise<void> => {
     const sessionId = task.resumeSessionId;
@@ -125,39 +126,51 @@ export const createAutoResume = (effects: ResumeEffects): AutoResume => {
     await bindResumed(effects, task, started.sessionId, started.directory ?? directory, true);
   };
 
+  const pass = async (): Promise<void> => {
+    const payload = await effects.readTasks().catch(() => null);
+    if (!payload) return;
+    const view = normalizeTaskList(payload);
+    // No daemon, no machine identity, no list: stay quiet until it answers.
+    if (taskAvailability(view) !== 'online') return;
+    const pendingIds = new Set(view.pending.map((task) => task.taskId));
+    for (const id of [...dropped]) {
+      if (!pendingIds.has(id)) dropped.delete(id);
+    }
+    // A directory that is gone would claim the task and leave it hanging;
+    // check first and leave it pending for a person to fix.
+    let task: TaskItem | null = null;
+    for (const candidate of view.pending) {
+      if (autoResumeCandidate([candidate], dropped) === null) continue;
+      const directory = fallbackDirectory(candidate);
+      if (!directory) continue;
+      if (!await effects.directoryUsable(directory).catch(() => false)) continue;
+      task = candidate;
+      break;
+    }
+    if (!task) return;
+
+    const claim = await effects.claim(task.taskId, task.workspaceId);
+    if (claim.kind === 'gone') {
+      dropped.add(task.taskId);
+      return;
+    }
+    if (claim.kind !== 'ok') return;
+    await resume(task, claim.issueId);
+  };
+
   const runOnce = async (): Promise<void> => {
-    if (running) return;
+    // A wake during the running pass merges into one extra pass afterwards,
+    // so a change that arrived mid-read is never swallowed.
+    if (running) {
+      pending = true;
+      return;
+    }
     running = true;
     try {
-      const payload = await effects.readTasks().catch(() => null);
-      if (!payload) return;
-      const view = normalizeTaskList(payload);
-      // No daemon, no machine identity, no list: stay quiet until it answers.
-      if (taskAvailability(view) !== 'online') return;
-      const pendingIds = new Set(view.pending.map((task) => task.taskId));
-      for (const id of [...dropped]) {
-        if (!pendingIds.has(id)) dropped.delete(id);
-      }
-      // A directory that is gone would claim the task and leave it hanging;
-      // check first and leave it pending for a person to fix.
-      let task: TaskItem | null = null;
-      for (const candidate of view.pending) {
-        if (autoResumeCandidate([candidate], dropped) === null) continue;
-        const directory = fallbackDirectory(candidate);
-        if (!directory) continue;
-        if (!await effects.directoryUsable(directory).catch(() => false)) continue;
-        task = candidate;
-        break;
-      }
-      if (!task) return;
-
-      const claim = await effects.claim(task.taskId, task.workspaceId);
-      if (claim.kind === 'gone') {
-        dropped.add(task.taskId);
-        return;
-      }
-      if (claim.kind !== 'ok') return;
-      await resume(task, claim.issueId);
+      do {
+        pending = false;
+        await pass();
+      } while (pending);
     } finally {
       running = false;
     }

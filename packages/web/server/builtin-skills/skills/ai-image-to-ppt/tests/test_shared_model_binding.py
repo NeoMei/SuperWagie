@@ -143,6 +143,22 @@ class SharedModelBindingTests(unittest.TestCase):
                     credentials.load_model_binding('image-generation', ('openai-compatible',))
                 self.assertNotIn('private-key', str(result.exception))
 
+    def test_unified_unihub_mode_covers_on_device_and_resolver_without_legacy_fallback(self):
+        self.assertTrue(credentials.is_unified_unihub_mode({'OPENCHAMBER_UNIHUB_MODE': 'on'}))
+        self.assertTrue(credentials.is_unified_unihub_mode({'OPENCHAMBER_UNIHUB_MODE': 'device'}))
+        self.assertTrue(credentials.is_unified_unihub_mode({'SUPERWAGIE_MODEL_RESOLVER': '/tmp/resolver.js'}))
+        self.assertFalse(credentials.is_unified_unihub_mode({'OPENCHAMBER_UNIHUB_MODE': 'off'}))
+        self.assertFalse(credentials.is_unified_unihub_mode({'OPENCHAMBER_UNIHUB_MODE': 'on', 'OPENCHAMBER_UNIHUB_DISABLED': '1'}))
+        with patch.dict(os.environ, {'OPENCHAMBER_UNIHUB_MODE': 'on', 'OPENAI_API_KEY': 'legacy-key'}, clear=True):
+            self.assertEqual(credentials.load_api_key('OPENAI_API_KEY', Path('/nonexistent')), '')
+        gen_slide = importlib.import_module('gen_slide')
+        with patch.dict(os.environ, {'OPENCHAMBER_UNIHUB_MODE': 'on'}, clear=True), \
+             patch.object(gen_slide, 'load_model_binding', return_value=None):
+            result = gen_slide.generate_result('slide prompt', 'out.png', retries=0)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.provider, 'unihub')
+        self.assertEqual(result.status.value, 'auth_unavailable')
+
 
 if __name__ == '__main__':
     unittest.main()

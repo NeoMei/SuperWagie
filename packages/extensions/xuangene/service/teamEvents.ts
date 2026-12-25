@@ -75,7 +75,7 @@ const loopbackHost = (hostname: string): boolean => (
   hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
 );
 
-const parseLoopbackBase = (raw: string): URL | null => {
+export const parseLoopbackBase = (raw: string): URL | null => {
   try {
     const url = new URL(raw);
     if (url.protocol !== 'http:') return null;

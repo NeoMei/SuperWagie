@@ -18,18 +18,35 @@ const enterprisePolicySchema = z.object({
   policyError: z.string().min(1).nullable(),
   // Servers from before the network rule never blocked it.
   networkAccessBlocked: z.boolean().default(false),
+  remoteMachines: z.boolean().default(false),
+  remoteMachineFiles: z.boolean().default(false),
   // OpenCode CLI path the administrator pinned; servers from before the pin have none.
   opencodeBinary: z.string().min(1).nullable().default(null),
 });
 
-type EnterprisePolicy = z.infer<typeof enterprisePolicySchema>;
+type EnterprisePolicy = z.infer<typeof enterprisePolicySchema> & { status: 'unknown' | 'known' };
 
 const NO_POLICY: EnterprisePolicy = {
+  status: 'known',
   enterpriseMode: false,
   source: null,
   organization: null,
   policyError: null,
   networkAccessBlocked: false,
+  remoteMachines: true,
+  remoteMachineFiles: true,
+  opencodeBinary: null,
+};
+
+const UNKNOWN_POLICY: EnterprisePolicy = {
+  status: 'unknown',
+  enterpriseMode: false,
+  source: null,
+  organization: null,
+  policyError: null,
+  networkAccessBlocked: false,
+  remoteMachines: false,
+  remoteMachineFiles: false,
   opencodeBinary: null,
 };
 
@@ -42,7 +59,8 @@ const fetchEnterprisePolicy = async (): Promise<EnterprisePolicy | null> => {
   const response = await runtimeFetch('/api/openchamber/enterprise-policy');
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Enterprise policy request failed (${response.status})`);
-  return enterprisePolicySchema.parse(await response.json());
+  const parsed = enterprisePolicySchema.parse(await response.json());
+  return { ...parsed, status: 'known' };
 };
 
 /**
@@ -68,7 +86,7 @@ interface EnterprisePolicyStoreState extends EnterprisePolicy {
 let loadGeneration = 0;
 
 export const useEnterprisePolicyStore = create<EnterprisePolicyStoreState>()((set) => ({
-  ...NO_POLICY,
+  ...UNKNOWN_POLICY,
 
   load: async () => {
     const generation = ++loadGeneration;
@@ -84,7 +102,7 @@ export const useEnterprisePolicyStore = create<EnterprisePolicyStoreState>()((se
 
   resetForRuntime: () => {
     loadGeneration += 1;
-    set(NO_POLICY);
+    set(UNKNOWN_POLICY);
   },
 }));
 

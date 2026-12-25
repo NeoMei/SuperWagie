@@ -1,6 +1,9 @@
 import { sessionCookieNameForRequest } from '../ui-auth/session-cookie.js';
 import { isString } from '../shared/guards.js';
+import { hasRelayProvenance } from '../relay/provenance.js';
 import { isLoopbackBindHost } from './bind-host.js';
+
+export const needsSocketAuth = (uiAuthEnabled, req) => uiAuthEnabled === true || hasRelayProvenance(req);
 
 /** @param {string | undefined} authority */
 const authorityHostname = (authority) => {

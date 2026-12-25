@@ -4,7 +4,7 @@ const SECRET_BYTES = 32;
 const FINGERPRINT_BYTES = 4;
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const MAX_LABEL_LENGTH = 80;
-const VALID_CLIENT_KINDS = new Set(['mobile', 'desktop']);
+const VALID_CLIENT_KINDS = new Set(['mobile', 'desktop', 'hub']);
 const GENERIC_REDEEM_ERROR = 'Invalid or expired pairing session';
 
 const normalizeOptionalString = (value) => {
@@ -39,9 +39,9 @@ const normalizeClientKind = (value) => {
 };
 
 const normalizeAllowedClientKinds = (value) => {
-  if (!Array.isArray(value)) return ['mobile', 'desktop'];
+  if (!Array.isArray(value)) return ['mobile', 'desktop', 'hub'];
   const kinds = value.map(normalizeClientKind).filter(Boolean);
-  return kinds.length > 0 ? Array.from(new Set(kinds)) : ['mobile', 'desktop'];
+  return kinds.length > 0 ? Array.from(new Set(kinds)) : ['mobile', 'desktop', 'hub'];
 };
 
 const safeJsonParse = (raw) => {

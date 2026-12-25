@@ -208,7 +208,7 @@ export const createManagedConfigRuntime = ({
     directories.push(await materializeSessionTitlePlugin({ fsPromises, path, instanceDir }));
     directories.push(await materializeSessionSkillGuidancePlugin({ fsPromises, path, instanceDir }));
     directories.push(await materializeAgentShellPlugin({ fsPromises, path, instanceDir }));
-    if (allowAccountKeyProviders && !isEnterpriseMode({ env })) {
+    if ((allowAccountKeyProviders || platformModelRuntime?.enabled()) && !isEnterpriseMode({ env })) {
       directories.push(await materializeSkillModelPolicyPlugin({ fsPromises, path, instanceDir }));
     }
     const listedExtensionPlugins = listExtensionPlugins

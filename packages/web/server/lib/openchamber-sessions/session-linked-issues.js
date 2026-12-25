@@ -28,6 +28,30 @@ const linkedEntrySchema = z.looseObject({
   kind: z.enum(LINKED_ISSUE_KINDS),
 });
 
+const extensionLinkScope = z.object({
+  id: z.string().trim().min(1),
+  frameDirectory: z.string().trim().min(1).optional(),
+});
+const guestLinkEntrySchema = linkedEntrySchema.extend({
+  kind: z.literal('guest'),
+  identifier: z.string().min(1),
+  url: z.string().min(1),
+  providerId: z.string().min(1).optional(),
+});
+const extensionLinkOperationSchema = z.discriminatedUnion('operation', [
+  z.object({
+    operation: z.literal('link'),
+    extension: extensionLinkScope,
+    entry: guestLinkEntrySchema,
+  }),
+  z.object({
+    operation: z.literal('unlink'),
+    extension: extensionLinkScope,
+    url: z.string().min(1),
+  }),
+]);
+export const parseExtensionLinkOperation = (payload) => extensionLinkOperationSchema.safeParse(payload);
+
 const linkOperationSchema = z.object({
   entries: z.array(linkedEntrySchema),
   linked: z.boolean(),

@@ -1059,6 +1059,10 @@ describe('settings registry gate', () => {
     pwaAppName: 'OpenChamber', pwaOrientation: 'portrait', mobileKeyboardMode: 'native', desktopWindowControlsPosition: 'left', desktopWindowControlsStyle: 'classic',
     inputBarOffset: 10,
     customProviderIcons: { 'campus-llm': 'cloud' },
+    nodeAgentSlots: 4,
+    autoIncludesLocal: true,
+    nodeProjectsRoot: '~/projects',
+    machinePreviewDomain: 'https://preview.example.com',
   };
 
   it('accepts a valid value for every persistable registry key (no server-side drift)', () => {

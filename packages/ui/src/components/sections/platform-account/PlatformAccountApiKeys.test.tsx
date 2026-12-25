@@ -889,3 +889,70 @@ test('managed issue failure for missing team seat surfaces seat guidance, enable
   });
   expect(findButton('Test all models')?.disabled).toBe(false);
 });
+
+test('managed test failure exposes Auto-repair models action and displays repairedFrom recovery notice', async () => {
+  const managedPanel = () => {
+    const panel = host?.querySelector('[role="region"][aria-label="Model connection tests"]');
+    if (!panel) throw new Error('Missing managed model connection tests region');
+    return panel;
+  };
+  readPayload = {
+    accountId: 'account-a',
+    enterpriseMode: false,
+    mode: 'managed',
+    fundingMode: 'credits',
+    nativeCredits: { ready: true },
+    activation: {
+      operationId: 'op-repair-1',
+      status: 'failed',
+      stage: 'test',
+      key: { id: 'key-1', last4: 'Br0U', createdAt: '2026-12-24T09:00:00Z', expiresAt: null },
+      modelId: 'deepseek-flash',
+      connectionId: 'superwagie',
+      providerId: 'superwagie',
+      test: { status: 'failed', testedAt: '2026-12-24T09:42:01Z', errorCode: 'account_key_test_failed' },
+      testRunId: 'run-fail-1',
+      tests: [
+        { id: 'account-chat', purpose: 'agent', modelId: 'deepseek-flash', status: 'failed', applied: true, testedAt: '2026-12-24T09:42:01Z', errorCode: 'account_key_test_failed' },
+      ],
+      errorCode: 'account_key_test_failed',
+      actions: ['repair', 'retest'],
+    },
+  };
+  writePayload = {
+    accountId: 'account-a',
+    enterpriseMode: false,
+    mode: 'managed',
+    fundingMode: 'credits',
+    nativeCredits: { ready: true },
+    activation: {
+      operationId: 'op-repair-1',
+      status: 'ready',
+      stage: 'test',
+      key: { id: 'key-1', last4: 'Br0U', createdAt: '2026-12-24T09:00:00Z', expiresAt: null },
+      modelId: 'qwen3.8-max',
+      connectionId: 'superwagie',
+      providerId: 'superwagie',
+      test: { status: 'verified', testedAt: '2026-12-24T09:45:00Z', errorCode: null },
+      testRunId: 'run-repair-2',
+      tests: [
+        { id: 'account-chat', purpose: 'agent', modelId: 'qwen3.8-max', status: 'verified', applied: true, testedAt: '2026-12-24T09:45:00Z', errorCode: null, repairedFrom: 'deepseek-flash' },
+      ],
+      errorCode: null,
+      actions: ['retest'],
+    },
+  };
+  await render();
+
+  expect(findButton('Auto-repair models')?.disabled).toBe(false);
+  expect(findButton('Test all models')?.disabled).toBe(false);
+
+  await click('Auto-repair models');
+  expect(JSON.parse(String(mutations()[0]?.body))).toEqual({
+    accountId: 'account-a',
+    action: 'repair',
+    fundingMode: 'credits',
+  });
+  expect(managedPanel().textContent).toContain('Automatically switched from deepseek-flash to a working model.');
+  expect(findButton('Auto-repair models')).toBeUndefined();
+});
