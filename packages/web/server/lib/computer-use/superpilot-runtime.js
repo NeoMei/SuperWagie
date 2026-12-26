@@ -5,6 +5,8 @@ import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isEnterpriseMode } from '../enterprise-mode.js';
+import { generateConfiguredSpeech, isBailianSpeechBinding } from '../model-configuration/speech.js';
+import { managedAudioCallID, transcribeManagedAudio } from '../tts/managed-audio.js';
 import { transcribeAudio } from '../tts/stt.js';
 import {
   CUA_SILENT_ENV,
@@ -313,6 +315,10 @@ export const createSuperPilotRuntime = ({
   desktopPermissions = null,
   mcpBridge,
   resolveUniHubBinding = null,
+  getPlatformModelRuntime = () => null,
+  getPlatformAccountRuntime = () => null,
+  isProductModelConfigured = () => false,
+  resolvePlatformIdentity = null,
   onWorkspaceDelegated = () => {},
   onConfigChanged = () => {},
   spawnImpl = spawn,
@@ -328,6 +334,8 @@ export const createSuperPilotRuntime = ({
   let reqCounter = 1;
   let feedCounter = 1;
   let startPromise = null;
+  let latestPlatformIdentity = null;
+  let lastResolvedUniHubMeta = null;
 
   let latestPerception = null;
   let voiceSessionStartedAt = null;
@@ -534,11 +542,27 @@ export const createSuperPilotRuntime = ({
     });
   });
 
+  const captureHttpContext = async ({ req, res } = {}) => {
+    if (!req || typeof resolvePlatformIdentity !== 'function') return;
+    const identity = await Promise.resolve(resolvePlatformIdentity(req, res)).catch(() => null);
+    if (identity) {
+      latestPlatformIdentity = identity;
+    }
+  };
+
   const pushActiveUniHubBinding = async () => {
     try {
       const resolved = typeof resolveUniHubBinding === 'function'
         ? await resolveUniHubBinding()
         : null;
+      if (resolved) {
+        lastResolvedUniHubMeta = {
+          unihubMode: resolved.unihubMode || (resolved.apiKey ? 'account_key' : 'unconfigured'),
+          fastModel: resolved.fastModel || 'qwen3-vl-plus',
+          asrModel: resolved.asrModel || 'qwen3-asr-flash',
+          ttsModel: resolved.ttsModel || 'qwen3-tts-flash',
+        };
+      }
       await rpcCall('pilot.configure_unihub', {
         base_url: resolved?.baseUrl || 'https://llmrouter.quukk.com/v1',
         api_key: resolved?.apiKey || null,
@@ -747,24 +771,213 @@ export const createSuperPilotRuntime = ({
     return lines.join('\n');
   };
 
+  const synthesizeUniHubSpeech = async (rawText) => {
+    const clean = String(rawText || '').trim().slice(0, 240);
+    if (!clean || typeof resolveUniHubBinding !== 'function') return null;
+    const binding = await resolveUniHubBinding().catch(() => null);
+    if (!binding) return null;
+    const ttsBinding = binding.ttsBinding || null;
+    const ttsModel = binding.ttsModel || ttsBinding?.model || 'qwen3-tts-flash';
+
+    // 1. Official UniHub Product Credits Wallet (`managed-media` via `platformModelRuntime`)
+    const platformRuntime = getPlatformModelRuntime?.();
+    if (
+      (ttsBinding?.protocol === 'managed-media' || isProductModelConfigured())
+      && platformRuntime?.admitMediaTask
+      && platformRuntime?.mediaDispatch
+      && latestPlatformIdentity
+      && platformRuntime.isMediaOperationConfigured?.(ttsModel, 'speech') === true
+    ) {
+      try {
+        const admitted = await platformRuntime.admitMediaTask(latestPlatformIdentity, {
+          model: { providerID: 'unihub', id: ttsModel },
+        });
+        const result = await platformRuntime.mediaDispatch({
+          identity: latestPlatformIdentity,
+          sessionID: admitted.sessionID,
+          callID: managedAudioCallID(undefined, 'sp_tts'),
+          model: ttsModel,
+          operation: 'speech',
+          inputs: { text: clean, voice: ttsBinding?.parameters?.voice || 'Cherry' },
+        });
+        if (result?.buffer?.length) {
+          return {
+            audioB64: Buffer.from(result.buffer).toString('base64'),
+            mimeType: result.contentType || 'audio/wav',
+            model: ttsModel,
+          };
+        }
+      } catch {
+        // Fall through to configured Account Key or offline fallback
+      }
+    }
+
+    // 2. UniHub Account Key / LLMRouter configured TTS binding (`qwen3-tts-flash` Bailian or MiniMax)
+    if (ttsBinding && (ttsBinding.protocol === 'minimax' || isBailianSpeechBinding(ttsBinding))) {
+      try {
+        const result = await generateConfiguredSpeech(ttsBinding, { text: clean }, { fetchImpl: fetchImpl || fetch });
+        if (result?.buffer?.length) {
+          return {
+            audioB64: Buffer.from(result.buffer).toString('base64'),
+            mimeType: result.contentType || 'audio/wav',
+            model: ttsBinding.model || ttsModel,
+          };
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    // 3. UniHub Account Key / LLMRouter OpenAI-compatible TTS (`doubao-tts`) or Bailian `/native/bailian/audio/speech`
+    if (typeof fetchImpl === 'function') {
+      const activeKey = ttsBinding?.apiKey || binding.apiKey;
+      const activeBase = String(ttsBinding?.baseUrl || binding.baseUrl || '').replace(/\/$/, '');
+      if (activeKey && activeBase) {
+        if (ttsBinding?.protocol === 'openai-compatible' && !isBailianSpeechBinding(ttsBinding)) {
+          try {
+            const res = await fetchImpl(`${activeBase}/audio/speech`, {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                authorization: `Bearer ${activeKey}`,
+              },
+              signal: AbortSignal.timeout(8_000),
+              body: JSON.stringify({
+                model: ttsBinding.model || ttsModel,
+                voice: ttsBinding?.parameters?.voice || 'alloy',
+                input: clean,
+              }),
+            });
+            if (res.ok) {
+              const buf = Buffer.from(await res.arrayBuffer());
+              if (buf.length > 44) {
+                return {
+                  audioB64: buf.toString('base64'),
+                  mimeType: res.headers.get('content-type')?.split(';')[0] || 'audio/mpeg',
+                  model: ttsBinding.model || ttsModel,
+                };
+              }
+            }
+          } catch {}
+        } else {
+          try {
+            const bailianBinding = {
+              protocol: 'openai-compatible',
+              baseUrl: activeBase,
+              apiKey: activeKey,
+              model: 'qwen3-tts-flash',
+              parameters: { speechOperation: 'bailian.audio.speech.create', voice: 'Cherry' },
+            };
+            const result = await generateConfiguredSpeech(bailianBinding, { text: clean }, { fetchImpl });
+            if (result?.buffer?.length) {
+              return {
+                audioB64: Buffer.from(result.buffer).toString('base64'),
+                mimeType: result.contentType || 'audio/wav',
+                model: 'qwen3-tts-flash',
+              };
+            }
+          } catch {}
+        }
+      }
+    }
+
+    return null;
+  };
+
+  const speakWithUniHubOrFallback = async (cleanText) => {
+    const synth = await synthesizeUniHubSpeech(cleanText).catch(() => null);
+    if (synth?.audioB64) {
+      await rpcCall('pilot.speak', {
+        text: cleanText,
+        audio_b64: synth.audioB64,
+        audio_mime: synth.mimeType,
+        caption: true,
+      }).catch(() => null);
+      return;
+    }
+    await rpcCall('pilot.speak', { text: cleanText, caption: true }).catch(() => null);
+  };
+
   const maybeSpeakReply = async (text, { viaVoice = false, force = false } = {}) => {
     const clean = String(text || '').trim();
     if (!clean || !ttsEnabledPref || env.VITEST || env.NODE_ENV === 'test') return;
     if (force || viaVoice || Boolean(voiceSessionStartedAt)) {
       rememberSpokenTts(clean);
-      await rpcCall('pilot.speak', { text: clean, caption: true }).catch(() => null);
+      await speakWithUniHubOrFallback(clean);
     }
   };
 
-  const callUniHubMultimodalJson = async ({ systemPrompt, userParts, maxTokens = 420, timeoutMs = 14_000 }) => {
-    if (typeof resolveUniHubBinding !== 'function' || typeof fetchImpl !== 'function') return null;
+  const completeUniHubMultimodal = async ({ messages, maxTokens = 420, temperature = 0.15, timeoutMs = 14_000 }) => {
+    if (typeof resolveUniHubBinding !== 'function') return null;
     const binding = await resolveUniHubBinding().catch(() => null);
-    if (!binding?.baseUrl || !binding?.apiKey) return null;
+    if (!binding) return null;
     const model = (!binding.fastModel || /ocr/i.test(binding.fastModel)) ? 'qwen3-vl-plus' : binding.fastModel;
     const controller = new AbortController();
     inFlightAborts.add(controller);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+
     try {
+      // 1. Official UniHub Product Credits Wallet (`productModelProxy` SSE via `platformAccountRuntime`)
+      const accountRuntime = getPlatformAccountRuntime?.();
+      if (
+        isProductModelConfigured()
+        && accountRuntime?.proxyProductModel
+        && latestPlatformIdentity
+        && await accountRuntime.usesProductCreditWallet?.(latestPlatformIdentity).catch(() => false)
+      ) {
+        const actor = accountRuntime.actor(latestPlatformIdentity);
+        if (actor?.billingAccountId) {
+          const callId = `sp_vlm_${crypto.randomUUID().replace(/-/g, '')}`;
+          const upstream = await accountRuntime.proxyProductModel(latestPlatformIdentity, {
+            accountId: actor.billingAccountId,
+            model,
+            callId,
+            operation: 'chat',
+            signal: controller.signal,
+            body: JSON.stringify({
+              model,
+              stream: true,
+              max_tokens: maxTokens,
+              temperature,
+              messages,
+            }),
+          });
+          if (upstream?.ok && upstream.body) {
+            const reader = upstream.body.getReader();
+            const decoder = new TextDecoder();
+            let sseBuf = '';
+            let assembled = '';
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                sseBuf += decoder.decode(value, { stream: true });
+                let nl;
+                while ((nl = sseBuf.indexOf('\n')) >= 0) {
+                  const line = sseBuf.slice(0, nl).trim();
+                  sseBuf = sseBuf.slice(nl + 1);
+                  if (!line.startsWith('data:')) continue;
+                  const dataStr = line.slice(5).trim();
+                  if (!dataStr || dataStr === '[DONE]') continue;
+                  try {
+                    const evt = JSON.parse(dataStr);
+                    const piece = evt?.choices?.[0]?.delta?.content;
+                    if (typeof piece === 'string') assembled += piece;
+                  } catch {}
+                }
+              }
+            } finally {
+              await reader.cancel().catch(() => {});
+            }
+            if (assembled.trim()) {
+              return assembled.trim();
+            }
+          }
+        }
+      }
+
+      // 2. UniHub Account Key / LLMRouter OpenAI-compatible `/chat/completions`
+      if (!binding.baseUrl || !binding.apiKey || typeof fetchImpl !== 'function') return null;
       const url = `${String(binding.baseUrl).replace(/\/$/, '')}/chat/completions`;
       const res = await fetchImpl(url, {
         method: 'POST',
@@ -776,11 +989,8 @@ export const createSuperPilotRuntime = ({
         body: JSON.stringify({
           model,
           max_tokens: maxTokens,
-          temperature: 0.15,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userParts },
-          ],
+          temperature,
+          messages,
         }),
       });
       if (!res.ok) return null;
@@ -794,6 +1004,18 @@ export const createSuperPilotRuntime = ({
       inFlightAborts.delete(controller);
     }
   };
+
+  const callUniHubMultimodalJson = async ({ systemPrompt, userParts, maxTokens = 420, timeoutMs = 14_000 }) => (
+    completeUniHubMultimodal({
+      maxTokens,
+      temperature: 0.15,
+      timeoutMs,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userParts },
+      ],
+    })
+  );
 
   const resolvePointWithAxSnap = (
     obj,
@@ -1369,60 +1591,34 @@ export const createSuperPilotRuntime = ({
   };
 
   const queryUniHubVision = async ({ jpegB64, prompt, activeWindows }) => {
-    if (typeof resolveUniHubBinding !== 'function' || typeof fetchImpl !== 'function') return null;
-    const binding = await resolveUniHubBinding().catch(() => null);
-    if (!binding?.baseUrl || !binding?.apiKey) return null;
     const winSummary = (activeWindows || [])
       .slice(0, 6)
       .map((w) => `${w.owner_name}${w.window_title ? `: "${w.window_title}"` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
       .join('; ');
-    const controller = new AbortController();
-    inFlightAborts.add(controller);
-    const timer = setTimeout(() => controller.abort(), 12_000);
-    try {
-      const url = `${String(binding.baseUrl).replace(/\/$/, '')}/chat/completions`;
-      const res = await fetchImpl(url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${binding.apiKey}`,
+    return completeUniHubMultimodal({
+      maxTokens: 420,
+      temperature: 0.2,
+      timeoutMs: 12_000,
+      messages: [
+        {
+          role: 'system',
+          content: '你是犇马内置的领航伴侣（SuperPilot）实时视觉与桌面识别助手。请结合屏幕截图与窗口元数据，简洁准确地告诉用户当前屏幕正在展示什么、核心关注点以及下一步可执行的操作建议（使用中文，控制在 3-5 句内）。',
         },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: (!binding.fastModel || /ocr/i.test(binding.fastModel)) ? 'qwen3-vl-plus' : binding.fastModel,
-          max_tokens: 420,
-          temperature: 0.2,
-          messages: [
+        {
+          role: 'user',
+          content: [
             {
-              role: 'system',
-              content: '你是犇马内置的领航伴侣（SuperPilot）实时视觉与桌面识别助手。请结合屏幕截图与窗口元数据，简洁准确地告诉用户当前屏幕正在展示什么、核心关注点以及下一步可执行的操作建议（使用中文，控制在 3-5 句内）。',
+              type: 'text',
+              text: `可见窗口层级: ${winSummary || '无'}\n用户请求: ${prompt || '请识别并概述当前屏幕的核心内容与活跃窗口状态。'}`,
             },
             {
-              role: 'user',
-              content: [
-                {
-                  type: 'text',
-                  text: `可见窗口层级: ${winSummary || '无'}\n用户请求: ${prompt || '请识别并概述当前屏幕的核心内容与活跃窗口状态。'}`,
-                },
-                {
-                  type: 'image_url',
-                  image_url: { url: `data:image/jpeg;base64,${jpegB64}` },
-                },
-              ],
+              type: 'image_url',
+              image_url: { url: `data:image/jpeg;base64,${jpegB64}` },
             },
           ],
-        }),
-      });
-      if (!res.ok) return null;
-      const data = await res.json().catch(() => null);
-      const content = data?.choices?.[0]?.message?.content;
-      return typeof content === 'string' && content.trim() ? content.trim() : null;
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-      inFlightAborts.delete(controller);
-    }
+        },
+      ],
+    });
   };
 
   const recognizeScreen = async ({ prompt = '', recordInFeed = true } = {}) => {
@@ -2270,11 +2466,39 @@ export const createSuperPilotRuntime = ({
   const transcribeVoiceWav = async (wavB64) => {
     if (typeof resolveUniHubBinding !== 'function') return null;
     const binding = await resolveUniHubBinding().catch(() => null);
-    if (!binding?.baseUrl || !binding?.apiKey) return null;
+    if (!binding) return null;
     const wavBuf = Buffer.from(wavB64, 'base64');
     const model = binding.asrModel || 'qwen3-asr-flash';
 
-    // Prefer SuperWagie's verified OpenAI-SDK transcription service when using real global fetch
+    // 1. Official UniHub Product Credits Wallet (`managed-media` via `platformModelRuntime`)
+    const platformRuntime = getPlatformModelRuntime?.();
+    if (
+      (binding.sttBinding?.protocol === 'managed-media' || isProductModelConfigured())
+      && platformRuntime?.admitMediaTask
+      && platformRuntime?.mediaDispatch
+      && latestPlatformIdentity
+      && platformRuntime.isMediaOperationConfigured?.(model, 'transcription') === true
+    ) {
+      try {
+        const text = await transcribeManagedAudio({
+          runtime: platformRuntime,
+          identity: latestPlatformIdentity,
+          model,
+          callID: managedAudioCallID(undefined, 'sp_stt'),
+          audio: wavBuf,
+          mimeType: 'audio/wav',
+        });
+        if (typeof text === 'string' && text.trim()) {
+          return text.trim();
+        }
+      } catch {
+        // Fall through to Account Key binding if configured
+      }
+    }
+
+    if (!binding.baseUrl || !binding.apiKey) return null;
+
+    // 2. UniHub Account Key / LLMRouter OpenAI-SDK transcription service
     if (!fetchImpl || fetchImpl === globalThis.fetch) {
       try {
         const text = await transcribeAudio({
@@ -2559,7 +2783,7 @@ export const createSuperPilotRuntime = ({
       await rpcCall('pilot.tts_control', { enable });
     }
     if (text && String(text).trim()) {
-      await rpcCall('pilot.speak', { text: String(text).trim(), caption: true });
+      await speakWithUniHubOrFallback(String(text).trim());
     }
     return getStatus();
   };
@@ -2628,8 +2852,11 @@ export const createSuperPilotRuntime = ({
       startedAt: daemonStartedAt,
       socketPath,
       mode: liveStatus?.mode || doctorReport?.default_mode || 'smart_hybrid',
-      unihubConfigured: Boolean(liveStatus?.unihub_key_configured),
-      fastModel: liveStatus?.fast_model || 'deepseek-v4.1-flash',
+      unihubConfigured: Boolean(liveStatus?.unihub_key_configured || isProductModelConfigured()),
+      unihubMode: lastResolvedUniHubMeta?.unihubMode || (isProductModelConfigured() ? 'product_credits' : (liveStatus?.unihub_key_configured ? 'account_key' : 'unconfigured')),
+      fastModel: lastResolvedUniHubMeta?.fastModel || liveStatus?.fast_model || 'qwen3-vl-plus',
+      asrModel: lastResolvedUniHubMeta?.asrModel || 'qwen3-asr-flash',
+      ttsModel: lastResolvedUniHubMeta?.ttsModel || 'qwen3-tts-flash',
       memory: liveStatus?.memory || null,
       frames: liveStatus?.frames || null,
       liveStreams: liveStatus?.live_streams || null,
@@ -2678,6 +2905,7 @@ export const createSuperPilotRuntime = ({
   };
 
   return {
+    captureHttpContext,
     discoverBinary,
     getStatus,
     runDoctor,

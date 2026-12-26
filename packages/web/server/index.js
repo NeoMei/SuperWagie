@@ -2979,6 +2979,12 @@ async function main(options = {}) {
     deleteMcpConfig,
     refreshOpenCodeAfterConfigChange,
     superPilotOverrides: {
+      getPlatformModelRuntime: () => platformModelRuntime,
+      getPlatformAccountRuntime: () => platformAccountRuntime,
+      isProductModelConfigured: () => Boolean(productModelProxy),
+      resolvePlatformIdentity: (req, res) => (
+        uiAuthController?.resolvePlatformAuthContext?.(req, res, { allowUrlToken: false }) ?? null
+      ),
       resolveUniHubBinding: async () => {
         const fallbackRuntime = !isEnterpriseMode()
           ? createModelConfigurationRuntime({
@@ -2987,37 +2993,50 @@ async function main(options = {}) {
             dataDir: OPENCHAMBER_DATA_DIR,
             readOpenCodeCredentials,
             useProductManagedMedia: () => false,
-            readModelBootstrapCredential: (ref) => modelBootstrapStore.getSecret(ref),
+            readModelBootstrapCredential: (ref) => (productModelProxy ? null : modelBootstrapStore.getSecret(ref)),
             deleteModelBootstrapCredential: (ref) => modelBootstrapStore.deleteSecret(ref),
           })
           : null;
-        const resolvePurpose = async (purpose) => (
+        const resolvePurpose = async (purpose, protocols) => (
           await modelConfigurationRuntime
-            .resolveBinding(purpose, { supportedProtocols: ['openai-compatible'] })
+            .resolveBinding(purpose, { supportedProtocols: protocols })
             .catch(() => null)
           || (fallbackRuntime
             ? await fallbackRuntime
-              .resolveBinding(purpose, { supportedProtocols: ['openai-compatible'] })
+              .resolveBinding(purpose, { supportedProtocols: protocols })
               .catch(() => null)
             : null)
         );
-        const sttRealtime = await resolvePurpose('stt-realtime');
-        const sttShort = sttRealtime || await resolvePurpose('stt-short');
-        const vision = await resolvePurpose('vision');
-        const ocr = (!vision && !sttShort) ? await resolvePurpose('ocr') : null;
-        const base = sttShort || vision || ocr;
-        if (!base?.baseUrl || !base?.apiKey) return null;
+        const sttRealtime = await resolvePurpose('stt-realtime', ['openai-compatible', 'managed-media']);
+        const sttBinding = sttRealtime || await resolvePurpose('stt-short', ['openai-compatible', 'managed-media']);
+        const visionBinding = await resolvePurpose('vision', ['openai-compatible']);
+        const ttsBinding = await resolvePurpose('tts', ['openai-compatible', 'minimax', 'managed-media']);
+        const ocrBinding = (!visionBinding && !sttBinding) ? await resolvePurpose('ocr', ['openai-compatible']) : null;
+        const managedPolicy = productModelProxy
+          ? await platformAccountRuntime?.managedModelPolicy?.().catch(() => null)
+          : null;
+        const managedModels = managedPolicy?.managed_models || null;
+
+        const base = [visionBinding, sttBinding, ttsBinding, ocrBinding].find((b) => b?.baseUrl && b?.apiKey) || null;
         // `qwen-vl-ocr` is dedicated OCR text extraction; use `qwen3-vl-plus` for multimodal GUI planning & Q&A.
-        const rawVisionModel = vision?.model || '';
+        const rawVisionModel = managedModels?.vision?.[0] || visionBinding?.model || '';
         const plannerModel = (!rawVisionModel || /ocr/i.test(rawVisionModel))
           ? 'qwen3-vl-plus'
           : rawVisionModel;
+        const asrModel = managedModels?.transcription?.[0] || sttBinding?.model || 'qwen3-asr-flash';
+        const ttsModel = managedModels?.speech?.[0] || ttsBinding?.model || 'qwen3-tts-flash';
+
+        if (!base && !productModelProxy && !sttBinding && !ttsBinding) return null;
         return {
-          baseUrl: base.baseUrl,
-          apiKey: base.apiKey,
+          baseUrl: base?.baseUrl || 'https://llmrouter.quukk.com/v1',
+          apiKey: base?.apiKey || null,
+          unihubMode: productModelProxy ? 'product_credits' : (base?.apiKey ? 'account_key' : 'unconfigured'),
           fastModel: plannerModel,
           verifyModel: plannerModel,
-          asrModel: sttShort?.model || 'qwen3-asr-flash',
+          asrModel,
+          ttsModel,
+          sttBinding,
+          ttsBinding,
         };
       },
     },

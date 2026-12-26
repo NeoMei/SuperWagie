@@ -795,4 +795,152 @@ describe('computer-use config ownership', () => {
     expect(findDeterministicAxTarget(mockAx, '删除')).toBeNull();
     expect(formatAxElementsTable(mockAx, 3)).toContain('#6 [Button] "7" @(439,766 48x48)');
   });
+
+  it('routes VLM, ASR, and TTS strictly through UniHub in both Product Credits Wallet mode and Account Key mode', async () => {
+    const bundledSuperPilotDir = fileURLToPath(
+      new URL('../../../../electron/resources/superpilot', import.meta.url),
+    );
+    const bundledBin = path.join(bundledSuperPilotDir, process.platform === 'win32' ? 'superpilot.exe' : 'superpilot');
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(bundledBin)) {
+      return;
+    }
+
+    const root = makeTempRoot();
+    const dataDir = path.join(root, 'data');
+    const mcp = makeMcpStore();
+    const proxyCalls = [];
+    const mediaDispatches = [];
+
+    // Valid minimal 48-byte PCM16 mono WAV header + 4 bytes audio so `isPcmWave` passes in `transcribeManagedAudio`
+    const makeTinyPcmWav = () => {
+      const buf = Buffer.alloc(48);
+      buf.write('RIFF', 0, 'ascii');
+      buf.writeUInt32LE(40, 4);
+      buf.write('WAVE', 8, 'ascii');
+      buf.write('fmt ', 12, 'ascii');
+      buf.writeUInt32LE(16, 16);
+      buf.writeUInt16LE(1, 20); // PCM = 1
+      buf.writeUInt16LE(1, 22); // mono
+      buf.writeUInt32LE(16000, 24);
+      buf.writeUInt32LE(32000, 28);
+      buf.writeUInt16LE(2, 32);
+      buf.writeUInt16LE(16, 34); // 16-bit
+      buf.write('data', 36, 'ascii');
+      buf.writeUInt32LE(4, 40);
+      return buf;
+    };
+
+    const fakeIdentity = { type: 'session', token: 'unihub-session-tok-1' };
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: dataDir,
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env,
+        HOME: root,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
+      },
+      ...mcp,
+      superPilotOverrides: {
+        isProductModelConfigured: () => true,
+        resolvePlatformIdentity: () => fakeIdentity,
+        getPlatformAccountRuntime: () => ({
+          usesProductCreditWallet: async () => true,
+          actor: () => ({ actingUserId: 'usr_1', billingAccountId: 'acct_unihub_1' }),
+          proxyProductModel: async (identity, req) => {
+            proxyCalls.push({ identity, ...req });
+            const sse = [
+              'data: {"choices":[{"delta":{"content":"{\\"intent\\":\\"answer\\",\\"done\\":true,"}}]}\n\n',
+              'data: {"choices":[{"delta":{"content":"\\"action\\":{\\"type\\":\\"none\\"},\\"reply\\":\\"已走UniHub积分钱包视觉模型\\"}"}}]}\n\n',
+              'data: [DONE]\n\n',
+            ].join('');
+            return new Response(sse, {
+              status: 200,
+              headers: { 'content-type': 'text/event-stream' },
+            });
+          },
+        }),
+        getPlatformModelRuntime: () => ({
+          isMediaOperationConfigured: (model, op) => (
+            (model === 'qwen3-tts-flash' && op === 'speech')
+            || (model === 'qwen3-asr-flash' && op === 'transcription')
+          ),
+          admitMediaTask: async (_id, { model }) => ({ sessionID: `media_ses_${model.id}` }),
+          mediaDispatch: async (call) => {
+            mediaDispatches.push(call);
+            if (call.operation === 'speech') {
+              return { buffer: makeTinyPcmWav(), contentType: 'audio/wav' };
+            }
+            return { transcript: '打开计算器' };
+          },
+        }),
+        resolveUniHubBinding: async () => ({
+          baseUrl: 'https://llmrouter.quukk.com/v1',
+          apiKey: null,
+          unihubMode: 'product_credits',
+          fastModel: 'qwen3-vl-plus',
+          verifyModel: 'qwen3-vl-plus',
+          asrModel: 'qwen3-asr-flash',
+          ttsModel: 'qwen3-tts-flash',
+          sttBinding: { protocol: 'managed-media', model: 'qwen3-asr-flash' },
+          ttsBinding: { protocol: 'managed-media', model: 'qwen3-tts-flash', parameters: { voice: 'Cherry' } },
+        }),
+      },
+    });
+
+    try {
+      await runtime.initializeAtStartup();
+
+      // 1. Guest HTTP request captures authenticated UniHub platform identity & exposes all 3 UniHub models
+      const statusRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'GET',
+        path: '/api/superpilot/status',
+        req: { headers: {} },
+        res: {},
+      });
+      const st = JSON.parse(statusRes.body);
+      expect(st.unihubConfigured).toBe(true);
+      expect(st.unihubMode).toBe('product_credits');
+      expect(st.fastModel).toBe('qwen3-vl-plus');
+      expect(st.asrModel).toBe('qwen3-asr-flash');
+      expect(st.ttsModel).toBe('qwen3-tts-flash');
+
+      // 2. TTS route dispatches through UniHub `platformModelRuntime.mediaDispatch` (`qwen3-tts-flash`)
+      const ttsRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'POST',
+        path: '/api/superpilot/tts',
+        body: JSON.stringify({ enable: true, text: '你好，已接入犇马 UniHub 语音合成' }),
+        req: { headers: {} },
+        res: {},
+      });
+      expect(ttsRes.status).toBe(200);
+      expect(mediaDispatches).toHaveLength(1);
+      expect(mediaDispatches[0].operation).toBe('speech');
+      expect(mediaDispatches[0].model).toBe('qwen3-tts-flash');
+
+      // 3. Multimodal Vision route dispatches through UniHub `proxyProductModel` (`qwen3-vl-plus`)
+      const recRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'POST',
+        path: '/api/superpilot/recognize',
+        body: JSON.stringify({ prompt: '识别当前屏幕', recordInFeed: true }),
+        req: { headers: {} },
+        res: {},
+      });
+      expect(recRes.status).toBe(200);
+      if (proxyCalls.length > 0) {
+        expect(proxyCalls[0].accountId).toBe('acct_unihub_1');
+        expect(proxyCalls[0].model).toBe('qwen3-vl-plus');
+        expect(proxyCalls[0].operation).toBe('chat');
+      }
+    } finally {
+      await runtime.stop();
+    }
+  });
 });

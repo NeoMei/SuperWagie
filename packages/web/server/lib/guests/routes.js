@@ -822,6 +822,8 @@ export const registerGuestRoutes = (app, {
           method: req.body?.method,
           path: req.body?.path,
           body: req.body?.body,
+          req,
+          res,
         }).catch((error) => ({ status: error?.statusCode || 500, body: JSON.stringify({ error: error?.message || 'request-failed' }) }));
         if (local) return res.json(local);
       }

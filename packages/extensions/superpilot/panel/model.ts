@@ -78,7 +78,10 @@ export interface PilotStatusView {
   version: string | null;
   mode: PilotExecutionMode;
   unihubConfigured: boolean;
+  unihubMode: string;
   fastModel: string;
+  asrModel: string;
+  ttsModel: string;
   memoryTurns: number;
   memoryTokens: number;
   memoryBudget: number;
@@ -214,7 +217,10 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
     version: typeof obj.version === 'string' ? obj.version : null,
     mode,
     unihubConfigured: Boolean(obj.unihubConfigured),
-    fastModel: typeof obj.fastModel === 'string' ? obj.fastModel : 'deepseek-v4.1-flash',
+    unihubMode: typeof obj.unihubMode === 'string' ? obj.unihubMode : 'account_key',
+    fastModel: typeof obj.fastModel === 'string' ? obj.fastModel : 'qwen3-vl-plus',
+    asrModel: typeof obj.asrModel === 'string' ? obj.asrModel : 'qwen3-asr-flash',
+    ttsModel: typeof obj.ttsModel === 'string' ? obj.ttsModel : 'qwen3-tts-flash',
     memoryTurns: Number(mem.turns ?? 0),
     memoryTokens: Number(mem.estimated_tokens ?? 0),
     memoryBudget: Number(mem.budget_tokens ?? 126976),

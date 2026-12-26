@@ -508,7 +508,7 @@ export const createComputerUseRuntime = ({
     return null;
   };
 
-  const handleGuestRequest = async ({ guest, method, path: rawPath, body }) => {
+  const handleGuestRequest = async ({ guest, method, path: rawPath, body, req = null, res = null }) => {
     if (guest?.id === CUA_GUEST_ID) {
       return handleCuaRequest({ method, path: rawPath, body });
     }
@@ -516,6 +516,9 @@ export const createComputerUseRuntime = ({
       return handleBrowserSkillRequest({ method, path: rawPath, body });
     }
     if (guest?.id === SUPERPILOT_GUEST_ID) {
+      if (req && typeof superpilot.captureHttpContext === 'function') {
+        await superpilot.captureHttpContext({ req, res }).catch(() => null);
+      }
       return handleSuperPilotRequest({ method, path: rawPath, body });
     }
     return null;

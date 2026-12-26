@@ -781,7 +781,7 @@ function render(forceScrollBottom = false): void {
         <span class="meta">${escapeHtml(view.fastModel)}</span>
       </div>
       <div class="meta">${escapeHtml(t('subtitle'))}</div>
-      <div class="meta">${escapeHtml(t('unihubManaged'))}</div>
+      <div class="meta">${escapeHtml(t('unihubManaged'))}（VLM: ${escapeHtml(view.fastModel)} · ASR: ${escapeHtml(view.asrModel)} · TTS: ${escapeHtml(view.ttsModel)}）</div>
       <div class="acts">
         <button type="button" class="btn pri" data-act="start" ${disabled ? 'disabled' : ''}>${escapeHtml(view.running ? t('restartDaemon') : t('startDaemon'))}</button>
         ${view.running ? `<button type="button" class="btn" data-act="stop" ${disabled ? 'disabled' : ''}>${escapeHtml(t('stopDaemon'))}</button>` : ''}
