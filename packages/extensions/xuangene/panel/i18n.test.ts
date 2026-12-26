@@ -167,4 +167,20 @@ describe('setPanelLocale', () => {
     expect(t('tasks.viewRun')).toBe('在璇玑平台查看运行 ↗');
     expect(t('tasks.runningFor', { duration: '12 分钟' })).toBe('已运行 12 分钟');
   });
+
+  test('项目组工作台文案中英齐全', () => {
+    const keys = [
+      'group.invitesTitle', 'group.bindingsTitle', 'group.join', 'group.rejoin', 'group.openSession',
+      'group.joinTitle', 'group.rejoinTitle', 'group.confirm', 'group.retryBind', 'group.loading',
+      'group.loadFailed', 'group.invalidInvite', 'group.done',
+    ] as const;
+    for (const key of keys) {
+      const zh = t(key);
+      expect(zh.length).toBeGreaterThan(0);
+      expect(setPanelLocale('en')).toBe(true);
+      expect(t(key)).not.toBe(zh);
+      expect(t(key).length).toBeGreaterThan(0);
+      expect(setPanelLocale('zh-CN')).toBe(true);
+    }
+  });
 });
