@@ -9,8 +9,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createComputerUseRuntime } from './index.js';
 import {
   computeBigramContainment,
+  extractJsonFromText,
   hasComputerDirectedSignal,
   isNoiseOrBackchannelUtterance,
+  readNormalizedPoint,
 } from './superpilot-runtime.js';
 import {
   BROWSERSKILL_GUEST_ID,
@@ -725,5 +727,16 @@ describe('computer-use config ownership', () => {
     // 4. TTS self-echo bigram containment detector catches partial speaker bleed
     expect(computeBigramContainment('给你画好发光圆环啦', '已经在屏幕上给你画好发光圆环啦')).toBeGreaterThan(0.8);
     expect(computeBigramContainment('打开有道云笔记', '已经在屏幕上给你画好发光圆环啦')).toBeLessThan(0.2);
+
+    // 5. Qwen3-VL malformed coordinate tuple repair (`"nx":450,250`) + `[x,y]` point array + armed voice dictation
+    const brokenVlm = '{"intent":"execute","done":false,"step_label":"点击编辑区","action":{"type":"click","nx":450,250},"reply":""}';
+    const repaired = extractJsonFromText(brokenVlm);
+    expect(repaired?.action).toMatchObject({ type: 'click', nx: 450, ny: 250 });
+    expect(readNormalizedPoint(repaired?.action)).toEqual({ nx: 450, ny: 250 });
+    expect(readNormalizedPoint({ point: [462, 318] })).toEqual({ nx: 462, ny: 318 });
+    expect(hasComputerDirectedSignal('今天下午三点产品评审会', { dictationArmed: true })).toBe(true);
+    expect(hasComputerDirectedSignal('在编辑区里面输入，今天下午三点开会。', { dictationArmed: false })).toBe(true);
+    expect(hasComputerDirectedSignal('输入，第二句零延迟直输测试！', { dictationArmed: false })).toBe(true);
+    expect(hasComputerDirectedSignal('怎么没输入呢？', { dictationArmed: false })).toBe(true);
   });
 });

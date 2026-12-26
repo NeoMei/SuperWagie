@@ -1015,7 +1015,7 @@ host.onReady((context: HostReadyContext) => {
   render();
   if (pollTimer) return;
   void loadStatus();
-  // Adaptive fast poll: 700ms during active voice sessions so spoken transcripts print immediately; 2.8s when idle
+  // Adaptive fast poll: 360ms during active voice sessions so spoken transcripts print immediately; 2.8s when idle
   let lastIdlePollAt = 0;
   pollTimer = setInterval(() => {
     if (busyAction || document.hidden) return;
@@ -1024,7 +1024,7 @@ host.onReady((context: HostReadyContext) => {
       lastIdlePollAt = now;
       void loadStatus();
     }
-  }, 700);
+  }, 360);
   // 1s local clock tick so the voice call timer (`00:01`, `00:02`...) updates smoothly
   timerTick = setInterval(() => {
     if (statusView?.micActive && !busyAction && activeTab === 'main') {
