@@ -232,7 +232,18 @@ export const verifyComputerUseResources = (resourcesPath, {
     architecture: arch,
     verifyDigests,
   });
-  return { cua, browserskill };
+  const superPilotDir = path.join(resourcesPath, 'superpilot');
+  const superpilot = fs.existsSync(path.join(superPilotDir, 'manifest.json'))
+    ? verifySingleResource(superPilotDir, {
+      component: 'superpilot',
+      expectedVersion: lock.superpilot?.version,
+      expectedBinary: platform === 'win32' ? 'superpilot.exe' : 'superpilot',
+      platform,
+      architecture: arch,
+      verifyDigests,
+    })
+    : null;
+  return { cua, browserskill, superpilot };
 };
 
 const replaceResourceDir = (stagingDir, outputDir) => {

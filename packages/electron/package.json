@@ -70,7 +70,8 @@
     "lint": "node -e \"process.exit(0)\"",
     "prepare:superweb": "node ./scripts/prepare-superweb-resource.mjs",
     "prepare:presentation": "node ./scripts/prepare-presentation-runtimes.mjs",
-    "prepare:computer-use": "node ./scripts/prepare-computer-use-runtimes.mjs"
+    "prepare:computer-use": "node ./scripts/prepare-computer-use-runtimes.mjs",
+    "prepare:superpilot": "node ./scripts/prepare-superpilot.mjs"
   },
   "build": {
     "appId": "com.quukk.superwagie",
@@ -166,6 +167,10 @@
       {
         "from": "resources/browserskill",
         "to": "browserskill"
+      },
+      {
+        "from": "resources/superpilot",
+        "to": "superpilot"
       },
       {
         "from": "resources/superweb",

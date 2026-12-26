@@ -4,9 +4,11 @@ import { extensionsPersistPath, readExtensionStore } from '../guests/persist.js'
 import { createBrowserSkillRuntime } from './browserskill-runtime.js';
 import { createCuaRuntime } from './cua-runtime.js';
 import { createComputerUseMcpBridge } from './mcp-bridge.js';
+import { createSuperPilotRuntime } from './superpilot-runtime.js';
 import {
   BROWSERSKILL_GUEST_ID,
   CUA_GUEST_ID,
+  SUPERPILOT_GUEST_ID,
   syncComputerUseCliShims,
 } from './paths.js';
 
@@ -20,6 +22,14 @@ const permissionRequestSchema = z.object({
 
 const stopSessionSchema = z.object({
   sessionId: z.string().trim().min(1).max(128),
+});
+
+const pilotModeSchema = z.object({
+  mode: z.enum(['smart_hybrid', 'background', 'drive', 'guide', 'dry_run']),
+});
+
+const pilotToggleSchema = z.object({
+  enable: z.boolean(),
 });
 
 const parseJsonBody = (body) => {
@@ -48,6 +58,7 @@ export const createComputerUseRuntime = ({
   refreshOpenCodeAfterConfigChange,
   cuaOverrides = {},
   browserSkillOverrides = {},
+  superPilotOverrides = {},
 }) => {
   const persistPath = extensionsPersistPath(openchamberDataDir);
 
@@ -63,6 +74,7 @@ export const createComputerUseRuntime = ({
 
   let cua;
   let browserskill;
+  let superpilot;
 
   let shimRevision = 0;
   const refreshCliShims = async () => {
@@ -104,6 +116,17 @@ export const createComputerUseRuntime = ({
     ...browserSkillOverrides,
   });
 
+  superpilot = createSuperPilotRuntime({
+    openchamberDataDir,
+    env,
+    platform,
+    resourcesPath,
+    desktopPermissions,
+    mcpBridge,
+    onConfigChanged: refreshCliShims,
+    ...superPilotOverrides,
+  });
+
   const isGuestDisabled = async (guestId) => {
     try {
       const store = await readExtensionStore(persistPath);
@@ -136,6 +159,16 @@ export const createComputerUseRuntime = ({
         console.warn('[computer-use] browser-skill MCP sync warning:', err?.message || err);
       });
     }
+
+    if (guestId === SUPERPILOT_GUEST_ID && superpilot.discoverBinary().found) {
+      await superpilot.syncMcp({
+        disabled: false,
+        refresh: refreshMcp,
+        respectExistingDisabled: true,
+      }).catch((err) => {
+        console.warn('[computer-use] superpilot MCP sync warning:', err?.message || err);
+      });
+    }
   };
 
   const startGuestDaemon = async (guestId) => {
@@ -153,6 +186,12 @@ export const createComputerUseRuntime = ({
         console.warn('[computer-use] browser-skill daemon startup warning:', err?.message || err);
       });
     }
+
+    if (guestId === SUPERPILOT_GUEST_ID && superpilot.discoverBinary().found) {
+      await superpilot.startDaemon().catch((err) => {
+        console.warn('[computer-use] superpilot daemon startup warning:', err?.message || err);
+      });
+    }
   };
 
   const initializeGuest = async (guestId, { refreshMcp = false } = {}) => {
@@ -166,6 +205,7 @@ export const createComputerUseRuntime = ({
     await Promise.allSettled([
       syncGuestMcp(CUA_GUEST_ID, { refreshMcp: false }),
       syncGuestMcp(BROWSERSKILL_GUEST_ID, { refreshMcp: false }),
+      syncGuestMcp(SUPERPILOT_GUEST_ID, { refreshMcp: false }),
     ]);
   };
 
@@ -174,6 +214,7 @@ export const createComputerUseRuntime = ({
     await Promise.allSettled([
       startGuestDaemon(CUA_GUEST_ID),
       startGuestDaemon(BROWSERSKILL_GUEST_ID),
+      startGuestDaemon(SUPERPILOT_GUEST_ID),
     ]);
     await refreshCliShims();
   };
@@ -184,14 +225,22 @@ export const createComputerUseRuntime = ({
   };
 
   const handleGuestActivated = async ({ guestId } = {}) => {
-    if (guestId !== CUA_GUEST_ID && guestId !== BROWSERSKILL_GUEST_ID) return;
+    if (
+      guestId !== CUA_GUEST_ID
+      && guestId !== BROWSERSKILL_GUEST_ID
+      && guestId !== SUPERPILOT_GUEST_ID
+    ) return;
     await refreshCliShims();
     await initializeGuest(guestId, { refreshMcp: true });
     await refreshCliShims();
   };
 
   const handleGuestDeactivated = async ({ guestId } = {}) => {
-    if (guestId !== CUA_GUEST_ID && guestId !== BROWSERSKILL_GUEST_ID) return false;
+    if (
+      guestId !== CUA_GUEST_ID
+      && guestId !== BROWSERSKILL_GUEST_ID
+      && guestId !== SUPERPILOT_GUEST_ID
+    ) return false;
     await refreshCliShims();
     if (guestId === CUA_GUEST_ID) {
       await cua.stopDaemon().catch(() => null);
@@ -203,6 +252,11 @@ export const createComputerUseRuntime = ({
       await browserskill.removeMcp({ refresh: true }).catch(() => null);
       return true;
     }
+    if (guestId === SUPERPILOT_GUEST_ID) {
+      await superpilot.stopDaemon({ onlyIfOwned: true }).catch(() => null);
+      await superpilot.removeMcp({ refresh: true }).catch(() => null);
+      return true;
+    }
     return false;
   };
 
@@ -210,6 +264,7 @@ export const createComputerUseRuntime = ({
     await Promise.allSettled([
       cua.stopDaemon({ onlyIfOwned: true }),
       browserskill.stopDaemon({ onlyIfOwned: true }),
+      superpilot.stopDaemon({ onlyIfOwned: true }),
     ]);
   };
 
@@ -320,6 +375,95 @@ export const createComputerUseRuntime = ({
     return null;
   };
 
+  const handleSuperPilotRequest = async ({ method, path: rawPath, body }) => {
+    if (method === 'GET' && rawPath === '/api/superpilot/status') {
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/doctor') {
+      return { status: 200, body: JSON.stringify(await superpilot.runDoctor()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/daemon/start') {
+      await superpilot.startDaemon();
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/daemon/stop') {
+      await superpilot.stopDaemon({ onlyIfOwned: false });
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/daemon/restart') {
+      await superpilot.restartDaemon();
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/emergency-stop') {
+      await superpilot.emergencyStop().catch(() => null);
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/mode') {
+      const parsed = pilotModeSchema.safeParse(parseJsonBody(body));
+      if (!parsed.success) {
+        const error = new Error('INVALID_PILOT_MODE');
+        error.statusCode = 400;
+        throw error;
+      }
+      await superpilot.startDaemon();
+      await superpilot.setMode(parsed.data.mode);
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/watch') {
+      const parsed = pilotToggleSchema.safeParse(parseJsonBody(body));
+      if (!parsed.success) {
+        const error = new Error('INVALID_WATCH_TOGGLE');
+        error.statusCode = 400;
+        throw error;
+      }
+      await superpilot.startDaemon();
+      await superpilot.setScreenWatch(parsed.data.enable);
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/mic') {
+      const parsed = pilotToggleSchema.safeParse(parseJsonBody(body));
+      if (!parsed.success) {
+        const error = new Error('INVALID_MIC_TOGGLE');
+        error.statusCode = 400;
+        throw error;
+      }
+      await superpilot.startDaemon();
+      await superpilot.setMicrophone(parsed.data.enable);
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/capture') {
+      await superpilot.startDaemon();
+      return { status: 200, body: JSON.stringify(await superpilot.captureFrame(parseJsonBody(body))) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/hud') {
+      await superpilot.startDaemon();
+      return { status: 200, body: JSON.stringify(await superpilot.drawHud(parseJsonBody(body))) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/execute') {
+      await superpilot.startDaemon();
+      return { status: 200, body: JSON.stringify(await superpilot.execute(parseJsonBody(body))) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/mcp-sync') {
+      const parsed = mcpToggleSchema.safeParse(parseJsonBody(body));
+      const enabled = parsed.success && parsed.data.enabled !== undefined ? parsed.data.enabled : true;
+      const syncResult = await superpilot.syncMcp({ disabled: !enabled, refresh: true });
+      const status = await superpilot.getStatus();
+      return {
+        status: syncResult.conflict ? 409 : 200,
+        body: JSON.stringify({ ...syncResult, runtime: status }),
+      };
+    }
+    if (method === 'DELETE' && rawPath === '/api/superpilot/mcp-sync') {
+      const removed = await superpilot.removeMcp({ refresh: true });
+      const status = await superpilot.getStatus();
+      return {
+        status: removed.conflict ? 409 : 200,
+        body: JSON.stringify({ ...removed, runtime: status }),
+      };
+    }
+    return null;
+  };
+
   const handleGuestRequest = async ({ guest, method, path: rawPath, body }) => {
     if (guest?.id === CUA_GUEST_ID) {
       return handleCuaRequest({ method, path: rawPath, body });
@@ -327,12 +471,16 @@ export const createComputerUseRuntime = ({
     if (guest?.id === BROWSERSKILL_GUEST_ID) {
       return handleBrowserSkillRequest({ method, path: rawPath, body });
     }
+    if (guest?.id === SUPERPILOT_GUEST_ID) {
+      return handleSuperPilotRequest({ method, path: rawPath, body });
+    }
     return null;
   };
 
   return {
     cua,
     browserskill,
+    superpilot,
     mcpBridge,
     refreshCliShims,
     prepareBeforeOpenCodeStart,

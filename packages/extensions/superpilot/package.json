@@ -1,0 +1,19 @@
+{
+  "name": "@openchamber/builtin-superpilot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "领航伴侣（SuperPilot）：内嵌 Rust 全双工实时音视频桌面协同、后台无感操控与智能护栏。",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.5.0" },
+    "contributes": {
+      "capabilities": ["sessions", "prompt"],
+      "panel": {
+        "id": "openchamber-builtin-superpilot",
+        "name": "领航伴侣",
+        "icon": "panel/icon.svg",
+        "entry": "panel/index.html"
+      }
+    }
+  }
+}

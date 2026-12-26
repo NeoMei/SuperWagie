@@ -87,6 +87,14 @@
       "build": [
         { "entry": "panel/main.ts", "out": "panel/main.js", "target": "browser" }
       ]
+    },
+    {
+      "id": "openchamber-builtin-superpilot",
+      "directory": "superpilot",
+      "files": ["panel/index.html", "panel/icon.svg"],
+      "build": [
+        { "entry": "panel/main.ts", "out": "panel/main.js", "target": "browser" }
+      ]
     }
   ]
 }

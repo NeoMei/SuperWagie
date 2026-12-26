@@ -32,7 +32,7 @@ import {
 } from './catalog.js';
 import { runGuestFileOperation } from './files.js';
 import { AGENTWIKI_GUEST_ID } from './agentwiki-mcp.js';
-import { BROWSERSKILL_GUEST_ID, CUA_GUEST_ID } from '../computer-use/paths.js';
+import { BROWSERSKILL_GUEST_ID, CUA_GUEST_ID, SUPERPILOT_GUEST_ID } from '../computer-use/paths.js';
 import { createGuestFrameGrants } from './frame-grants.js';
 import { registerGuestWorkflowReads } from './workflow-reads.js';
 import { injectGuestAssetTokens, parseGuestUrlToken } from './html-tokens.js';
@@ -813,7 +813,10 @@ export const registerGuestRoutes = (app, {
         });
         if (local) return res.json(local);
       }
-      if (computerUseRuntime && (guest.id === CUA_GUEST_ID || guest.id === BROWSERSKILL_GUEST_ID)) {
+      if (
+        computerUseRuntime
+        && (guest.id === CUA_GUEST_ID || guest.id === BROWSERSKILL_GUEST_ID || guest.id === SUPERPILOT_GUEST_ID)
+      ) {
         const local = await computerUseRuntime.handleGuestRequest({
           guest,
           method: req.body?.method,

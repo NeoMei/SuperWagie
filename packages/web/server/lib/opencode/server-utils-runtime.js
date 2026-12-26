@@ -143,6 +143,7 @@ export const createServerUtilsRuntime = (dependencies) => {
       resolvedDataDir ? path.join(path.resolve(resolvedDataDir), 'run', 'computer-use-bin') : '',
       getEnvValue('OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR').trim(),
       getEnvValue('OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR').trim(),
+      getEnvValue('OPENCHAMBER_BUNDLED_SUPERPILOT_DIR').trim(),
     ];
     const existing = [];
     for (const candidate of candidates) {

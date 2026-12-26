@@ -48,16 +48,21 @@ test('HMR and bundled development share private storage and require a staged eng
       assert.equal(child.OPENCODE_HOST, undefined);
       assert.equal(child.OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR, undefined);
       assert.equal(child.OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR, undefined);
+      assert.equal(child.OPENCHAMBER_BUNDLED_SUPERPILOT_DIR, undefined);
     }
     const cuaDir = path.join(electronDir, 'resources', 'cua-driver');
     const bskDir = path.join(electronDir, 'resources', 'browserskill');
+    const superPilotDir = path.join(electronDir, 'resources', 'superpilot');
     fs.mkdirSync(cuaDir, { recursive: true });
     fs.mkdirSync(bskDir, { recursive: true });
+    fs.mkdirSync(superPilotDir, { recursive: true });
     fs.writeFileSync(path.join(cuaDir, 'manifest.json'), '{}');
     fs.writeFileSync(path.join(bskDir, 'manifest.json'), '{}');
+    fs.writeFileSync(path.join(superPilotDir, 'manifest.json'), '{}');
     const stagedChild = resolveElectronDevEnvironment({ env, electronDir });
     assert.equal(stagedChild.OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR, cuaDir);
     assert.equal(stagedChild.OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR, bskDir);
+    assert.equal(stagedChild.OPENCHAMBER_BUNDLED_SUPERPILOT_DIR, superPilotDir);
     assert.equal(env.OPENCODE_HOST, 'http://127.0.0.1:4096');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

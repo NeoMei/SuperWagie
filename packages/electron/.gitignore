@@ -17,6 +17,8 @@ resources/embedded-knowledge/*
 !resources/embedded-knowledge/.gitkeep
 resources/cua-driver/
 resources/browserskill/
+resources/superpilot/*
+!resources/superpilot/.gitkeep
 resources/hy-memory/
 .cache/
 

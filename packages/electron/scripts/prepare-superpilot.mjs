@@ -1,0 +1,114 @@
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const electronDir = path.resolve(__dirname, '..');
+const outputDir = path.join(electronDir, 'resources', 'superpilot');
+const isWin = process.platform === 'win32';
+const binaryName = isWin ? 'superpilot.exe' : 'superpilot';
+
+const sha256File = (filePath) =>
+  crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+
+const listFiles = (dir) =>
+  fs.readdirSync(dir)
+    .filter((entry) => entry !== '.gitkeep' && entry !== 'manifest.json' && !entry.startsWith('.'))
+    .sort((a, b) => a.localeCompare(b, 'en'))
+    .map((entry) => {
+      const full = path.join(dir, entry);
+      const stat = fs.statSync(full);
+      return {
+        path: entry,
+        sha256: sha256File(full),
+        size: stat.size,
+      };
+    });
+
+export const stageSuperPilotResource = ({
+  sourceDir = process.env.SUPERPILOT_SOURCE_DIR
+    || path.resolve(electronDir, '..', '..', '..', 'SuperPilot'),
+  target = `${process.platform}-${process.arch}`,
+  destDir = outputDir,
+} = {}) => {
+  fs.mkdirSync(destDir, { recursive: true });
+  const existingManifestPath = path.join(destDir, 'manifest.json');
+  const existingBinPath = path.join(destDir, binaryName);
+
+  if (fs.existsSync(existingManifestPath) && fs.existsSync(existingBinPath) && !process.env.SUPERPILOT_FORCE_RESTAGE) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(existingManifestPath, 'utf8'));
+      if (
+        manifest.component === 'superpilot'
+        && manifest.target === target
+        && sha256File(existingBinPath) === manifest.binarySha256
+      ) {
+        return { reused: true, manifest };
+      }
+    } catch {}
+  }
+
+  let builtBin = process.env.SUPERPILOT_PREBUILT_BINARY || path.join(sourceDir, 'target', 'release', binaryName);
+  if (!fs.existsSync(builtBin) && fs.existsSync(path.join(sourceDir, 'Cargo.toml'))) {
+    const build = spawnSync('cargo', ['build', '--release', '-p', 'superpilot-daemon'], {
+      cwd: sourceDir,
+      stdio: 'inherit',
+    });
+    if (build.status !== 0) {
+      throw new Error(`Failed to build superpilot-daemon from ${sourceDir}`);
+    }
+    builtBin = path.join(sourceDir, 'target', 'release', binaryName);
+  }
+
+  if (!fs.existsSync(builtBin)) {
+    throw new Error(
+      `SuperPilot binary not found at ${builtBin}. Set SUPERPILOT_SOURCE_DIR or SUPERPILOT_PREBUILT_BINARY.`,
+    );
+  }
+
+  const destBin = path.join(destDir, binaryName);
+  fs.copyFileSync(builtBin, destBin);
+  if (!isWin) fs.chmodSync(destBin, 0o755);
+
+  const defaultToml = path.join(sourceDir, 'config', 'superpilot.default.toml');
+  if (fs.existsSync(defaultToml)) {
+    fs.copyFileSync(defaultToml, path.join(destDir, 'superpilot.default.toml'));
+  }
+
+  const srcLicense = path.join(sourceDir, 'LICENSE');
+  const destLicense = path.join(destDir, 'LICENSE');
+  if (fs.existsSync(srcLicense)) {
+    fs.copyFileSync(srcLicense, destLicense);
+  } else if (!fs.existsSync(destLicense)) {
+    fs.writeFileSync(destLicense, 'MIT License - QUUKK LLC. (SuperWagie Built-in SuperPilot)\n', 'utf8');
+  }
+
+  const cargoToml = fs.existsSync(path.join(sourceDir, 'Cargo.toml'))
+    ? fs.readFileSync(path.join(sourceDir, 'Cargo.toml'), 'utf8')
+    : '';
+  const versionMatch = /version\s*=\s*"([^"]+)"/.exec(cargoToml);
+  const version = versionMatch ? versionMatch[1] : '0.1.0';
+  const binarySha256 = sha256File(destBin);
+  const files = listFiles(destDir);
+
+  const manifest = {
+    schemaVersion: 1,
+    component: 'superpilot',
+    version,
+    target,
+    binary: binaryName,
+    binarySha256,
+    files,
+  };
+  fs.writeFileSync(existingManifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  return { reused: false, manifest };
+};
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const result = stageSuperPilotResource();
+  console.log(
+    `[superpilot] ${result.reused ? 'verified cached' : 'staged'} ${result.manifest.target} v${result.manifest.version} (${result.manifest.binarySha256.slice(0, 12)})`,
+  );
+}

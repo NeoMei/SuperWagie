@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createComputerUseRuntime } from './index.js';
@@ -11,6 +12,8 @@ import {
   BROWSERSKILL_MCP_NAME,
   CUA_GUEST_ID,
   CUA_MCP_NAME,
+  SUPERPILOT_GUEST_ID,
+  SUPERPILOT_MCP_NAME,
   syncComputerUseCliShims,
 } from './paths.js';
 
@@ -269,6 +272,128 @@ describe('computer-use runtime manager and MCP bridge', () => {
     });
     await expect(enterpriseRuntime.browserskill.startDaemon()).rejects.toThrow(/ENTERPRISE_MODE/);
     await expect(enterpriseRuntime.cua.installBinary()).rejects.toThrow(/ENTERPRISE_MODE/);
+    await expect(enterpriseRuntime.superpilot.startDaemon()).rejects.toThrow(/ENTERPRISE_MODE/);
+  });
+
+  it('spawns bundled SuperPilot daemon on macOS arm64, syncs MCP, injects UniHub binding, and routes live guest API requests', async () => {
+    const bundledSuperPilotDir = fileURLToPath(
+      new URL('../../../../electron/resources/superpilot', import.meta.url),
+    );
+    const bundledBin = path.join(bundledSuperPilotDir, process.platform === 'win32' ? 'superpilot.exe' : 'superpilot');
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(bundledBin)) {
+      return;
+    }
+
+    const root = makeTempRoot();
+    const dataDir = path.join(root, 'data');
+    const mcp = makeMcpStore();
+    const delegatedInstructions = [];
+
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: dataDir,
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env,
+        HOME: root,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
+      },
+      ...mcp,
+      superPilotOverrides: {
+        resolveUniHubBinding: async () => ({
+          baseUrl: 'https://llmrouter.quukk.com/v1',
+          apiKey: 'uh-test-superwagie-key',
+          fastModel: 'deepseek-v4.1-flash',
+          verifyModel: 'deepseek-v4.1-flash',
+          asrModel: 'qwen3-asr-flash',
+        }),
+        onWorkspaceDelegated: (instruction) => delegatedInstructions.push(instruction),
+      },
+    });
+
+    try {
+      await runtime.initializeAtStartup();
+      expect(mcp.entries.has(SUPERPILOT_MCP_NAME)).toBe(true);
+      expect(mcp.entries.get(SUPERPILOT_MCP_NAME)?.command).toContain('mcp');
+      expect(mcp.entries.get(SUPERPILOT_MCP_NAME)?.environment?.SUPERPILOT_EMBEDDED).toBe('1');
+      expect(mcp.entries.get(SUPERPILOT_MCP_NAME)?.environment?.SUPERPILOT_HOST_BUNDLE_ID).toBe('com.quukk.superwagie');
+
+      const statusRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'GET',
+        path: '/api/superpilot/status',
+      });
+      expect(statusRes.status).toBe(200);
+      const statusBody = JSON.parse(statusRes.body);
+      expect(statusBody.running).toBe(true);
+      expect(statusBody.embedded).toBe(true);
+      expect(statusBody.unihubConfigured).toBe(true);
+      expect(JSON.stringify(statusBody)).not.toContain('uh-test-superwagie-key');
+
+      const modeRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'POST',
+        path: '/api/superpilot/mode',
+        body: JSON.stringify({ mode: 'dry_run' }),
+      });
+      expect(JSON.parse(modeRes.body).mode).toBe('dry_run');
+
+      const execRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'POST',
+        path: '/api/superpilot/execute',
+        body: JSON.stringify({
+          instruction: '帮我整理当前仓库里的 Git 分支并跑单测',
+          delegate_workspace: true,
+        }),
+      });
+      expect(execRes.status).toBe(200);
+      expect(delegatedInstructions).toEqual(['帮我整理当前仓库里的 Git 分支并跑单测']);
+
+      const hudRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'POST',
+        path: '/api/superpilot/hud',
+        body: JSON.stringify({
+          action: 'circle',
+          x: 360,
+          y: 260,
+          radius: 36,
+          label: 'SuperWagie E2E',
+          ttl_ms: 400,
+        }),
+      });
+      expect(hudRes.status).toBe(200);
+      expect(JSON.parse(hudRes.body).ok).toBe(true);
+
+      await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'POST',
+        path: '/api/superpilot/hud',
+        body: JSON.stringify({ action: 'clear' }),
+      });
+
+      const captureRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'POST',
+        path: '/api/superpilot/capture',
+        body: JSON.stringify({ force: true, include_jpeg_b64: true }),
+      });
+      expect(captureRes.status).toBe(200);
+      const captureBody = JSON.parse(captureRes.body);
+      expect(captureBody.ok).toBe(true);
+      expect(captureBody.outcome?.accepted_by_gate).toBe(true);
+      expect(captureBody.outcome?.stored?.byte_len).toBeGreaterThan(1000);
+
+      await runtime.handleGuestDeactivated({ guestId: SUPERPILOT_GUEST_ID });
+      expect(mcp.entries.has(SUPERPILOT_MCP_NAME)).toBe(false);
+      const afterStop = await runtime.superpilot.getStatus();
+      expect(afterStop.running).toBe(false);
+    } finally {
+      await runtime.stop();
+    }
   });
 
   if (process.platform !== 'win32') {

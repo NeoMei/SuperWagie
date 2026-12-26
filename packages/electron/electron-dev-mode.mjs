@@ -21,6 +21,7 @@ export const resolveElectronDevEnvironment = ({ env, electronDir }) => {
   }
   const cuaDir = path.join(electronDir, 'resources', 'cua-driver');
   const bskDir = path.join(electronDir, 'resources', 'browserskill');
+  const superPilotDir = path.join(electronDir, 'resources', 'superpilot');
   const nextEnv = {
     ...env,
     OPENCHAMBER_BUNDLED_OPENCODE_CLI_DIR: directory,
@@ -30,6 +31,9 @@ export const resolveElectronDevEnvironment = ({ env, electronDir }) => {
   }
   if (fs.existsSync(path.join(bskDir, 'manifest.json'))) {
     nextEnv.OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR = bskDir;
+  }
+  if (fs.existsSync(path.join(superPilotDir, 'manifest.json'))) {
+    nextEnv.OPENCHAMBER_BUNDLED_SUPERPILOT_DIR = superPilotDir;
   }
   return prepareDesktopOpenCodeEnvironment({ env: nextEnv });
 };

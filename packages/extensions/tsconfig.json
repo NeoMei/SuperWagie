@@ -14,5 +14,5 @@
       "@openchamber/sdk/ui": ["../sdk/src/ui/index.ts"]
     }
   },
-  "files": ["cua/panel/main.ts", "browserskill/panel/main.ts"]
+  "files": ["cua/panel/main.ts", "browserskill/panel/main.ts", "superpilot/panel/main.ts"]
 }

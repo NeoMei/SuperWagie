@@ -50,7 +50,9 @@ export const creationI18n = {
     "builtins.cua.name": "Computer Use",
     "builtins.cua.page": "Computer Use",
     "builtins.browserskill.name": "Browser Control",
-    "builtins.browserskill.page": "Browser Control"
+    "builtins.browserskill.page": "Browser Control",
+    "builtins.superpilot.name": "SuperPilot",
+    "builtins.superpilot.page": "SuperPilot"
   },
   "zh-CN": {
     "creation.workLabel": "作品",
@@ -102,6 +104,8 @@ export const creationI18n = {
     "builtins.cua.name": "桌面操控",
     "builtins.cua.page": "桌面操控",
     "builtins.browserskill.name": "浏览器操控",
-    "builtins.browserskill.page": "浏览器操控"
+    "builtins.browserskill.page": "浏览器操控",
+    "builtins.superpilot.name": "领航伴侣",
+    "builtins.superpilot.page": "领航伴侣"
   }
 } as const;

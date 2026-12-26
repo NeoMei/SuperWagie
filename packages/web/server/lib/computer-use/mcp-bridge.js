@@ -6,6 +6,7 @@ import {
   BROWSERSKILL_MCP_NAME,
   CUA_MCP_NAME,
   CUA_SILENT_ENV,
+  SUPERPILOT_MCP_NAME,
   SUPERWAGIE_MACOS_BUNDLE_ID,
 } from './paths.js';
 
@@ -114,6 +115,35 @@ export const createComputerUseMcpBridge = ({
     disabled: Boolean(disabled),
     timeout: { execution: EXECUTION_TIMEOUT_MS },
   });
+
+  const buildSuperPilotDesiredEntry = ({ binaryPath, embedded, socketPath, rpcToken, resourcesPath, disabled = false }) => {
+    const command = [
+      binaryPath,
+      'mcp',
+      ...(socketPath ? ['--socket', socketPath] : []),
+    ];
+    const environment = { ...CUA_SILENT_ENV };
+    if (embedded) {
+      environment.SUPERPILOT_EMBEDDED = '1';
+      environment.SUPERPILOT_HOST_BUNDLE_ID = SUPERWAGIE_MACOS_BUNDLE_ID;
+    }
+    if (socketPath) {
+      environment.SUPERPILOT_SOCKET = socketPath;
+    }
+    if (rpcToken) {
+      environment.SUPERPILOT_RPC_TOKEN = rpcToken;
+    }
+    if (resourcesPath) {
+      environment.SUPERPILOT_RESOURCES_PATH = resourcesPath;
+    }
+    return {
+      type: 'local',
+      command,
+      environment,
+      disabled: Boolean(disabled),
+      timeout: { execution: EXECUTION_TIMEOUT_MS },
+    };
+  };
 
   const applySync = async ({
     mcpName,
@@ -234,6 +264,23 @@ export const createComputerUseMcpBridge = ({
       applyRemove({
         mcpName: BROWSERSKILL_MCP_NAME,
         reason: 'browser-skill mcp remove',
+        refresh,
+      })
+    ),
+    superPilotStatus: () => inspectEntry(SUPERPILOT_MCP_NAME),
+    syncSuperPilot: ({ binaryPath, embedded, socketPath, rpcToken, resourcesPath, disabled = false, refresh = true, respectExistingDisabled = false }) => (
+      applySync({
+        mcpName: SUPERPILOT_MCP_NAME,
+        desired: buildSuperPilotDesiredEntry({ binaryPath, embedded, socketPath, rpcToken, resourcesPath, disabled }),
+        reason: 'superpilot mcp sync',
+        refresh,
+        respectExistingDisabled,
+      })
+    ),
+    removeSuperPilot: ({ refresh = true } = {}) => (
+      applyRemove({
+        mcpName: SUPERPILOT_MCP_NAME,
+        reason: 'superpilot mcp remove',
         refresh,
       })
     ),

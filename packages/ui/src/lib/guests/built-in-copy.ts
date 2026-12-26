@@ -47,6 +47,13 @@ export const localizeBuiltInGuest = (
       pageTitle: t('builtins.browserskill.page'),
     };
   }
+  if (guest.id === 'openchamber-builtin-superpilot') {
+    return {
+      ...guest,
+      name: t('builtins.superpilot.name'),
+      pageTitle: t('builtins.superpilot.page'),
+    };
+  }
   return guest;
 };
 

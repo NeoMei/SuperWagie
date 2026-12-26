@@ -1610,6 +1610,8 @@ const spawnLocalServer = async () => {
   const hasBundledCuaDriver = !isDev || fs.existsSync(path.join(cuaDriverResources, 'manifest.json'));
   const browserSkillResources = path.join(resourceRoot(), 'browserskill');
   const hasBundledBrowserSkill = !isDev || fs.existsSync(path.join(browserSkillResources, 'manifest.json'));
+  const superPilotResources = path.join(resourceRoot(), 'superpilot');
+  const hasBundledSuperPilot = !isDev || fs.existsSync(path.join(superPilotResources, 'manifest.json'));
   const readDesktopComputerUsePermissions = () => {
     if (process.platform !== 'darwin') {
       return {
@@ -1655,6 +1657,7 @@ const spawnLocalServer = async () => {
     OPENCHAMBER_BUNDLED_OPENCODE_CLI_DIR: path.join(resourceRoot(), 'opencode-cli'),
     OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR: hasBundledCuaDriver ? cuaDriverResources : undefined,
     OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR: hasBundledBrowserSkill ? browserSkillResources : undefined,
+    OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: hasBundledSuperPilot ? superPilotResources : undefined,
     // OpenCode uses process cwd as a fallback directory; app userData would make
     // packaged desktop look like a separate empty workspace.
     OPENCHAMBER_OPENCODE_CWD: resolveManagedOpenCodeCwd({

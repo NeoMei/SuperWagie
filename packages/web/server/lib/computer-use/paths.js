@@ -2,12 +2,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 export const CUA_GUEST_ID = 'openchamber-builtin-cua';
 export const BROWSERSKILL_GUEST_ID = 'openchamber-builtin-browserskill';
+export const SUPERPILOT_GUEST_ID = 'openchamber-builtin-superpilot';
 export const CUA_MCP_NAME = 'cua-driver';
 export const BROWSERSKILL_MCP_NAME = 'browser-skill';
+export const SUPERPILOT_MCP_NAME = 'superpilot';
 export const SUPERWAGIE_MACOS_BUNDLE_ID = 'com.quukk.superwagie';
 
 export const CUA_SILENT_ENV = Object.freeze({
@@ -99,6 +102,49 @@ export const resolveManagedCuaEndpoint = ({
     directory: dir,
     socketPath: path.join(dir, 'cua.sock'),
     pidFile: path.join(dir, 'cua.pid'),
+  };
+};
+
+export const resolveManagedSuperPilotEndpoint = ({
+  platform = process.platform,
+  tmpdir = os.tmpdir(),
+  uid = process.getuid instanceof Function ? process.getuid() : null,
+  userProfile = resolveRealUserProfile(),
+  openchamberDataDir = '',
+} = {}) => {
+  const dataScope = readEnvText(openchamberDataDir)
+    ? `-${crypto.createHash('sha256').update(path.resolve(readEnvText(openchamberDataDir))).digest('hex').slice(0, 8)}`
+    : '';
+  if (platform === 'win32') {
+    const hash = crypto.createHash('sha256').update(`${userProfile.toLowerCase()}${dataScope}`).digest('hex').slice(0, 12);
+    const dir = path.join(tmpdir, `sw-pilot-${hash}`);
+    fs.mkdirSync(dir, { recursive: true });
+    return {
+      directory: dir,
+      socketPath: `\\\\.\\pipe\\superwagie-superpilot-${hash}`,
+      pidFile: path.join(dir, 'superpilot.pid'),
+    };
+  }
+  const suffix = uid !== null ? String(uid) : crypto.createHash('sha256').update(userProfile).digest('hex').slice(0, 10);
+  const baseTmp = fs.existsSync('/tmp') && platform === 'darwin' ? '/tmp' : tmpdir;
+  const dir = path.join(baseTmp, `sw-pilot-${suffix}${dataScope}`);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(dir);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(`Unsafe SuperPilot runtime socket directory: ${dir}`);
+  }
+  if (uid !== null && Number.isInteger(stat.uid) && stat.uid !== uid) {
+    throw new Error(`SuperPilot runtime socket directory is owned by uid ${stat.uid}, expected ${uid}`);
+  }
+  try {
+    fs.chmodSync(dir, 0o700);
+  } catch {
+    // Best-effort tightening on POSIX filesystems.
+  }
+  return {
+    directory: dir,
+    socketPath: path.join(dir, 'superpilot.sock'),
+    pidFile: path.join(dir, 'superpilot.pid'),
   };
 };
 
@@ -253,6 +299,67 @@ export const discoverBskBinary = ({
     found: false,
     source: 'missing',
     binaryPath: null,
+    manifestVersion: null,
+  };
+};
+
+export const discoverSuperPilotBinary = ({
+  env = process.env,
+  platform = process.platform,
+  resourcesPath = process.resourcesPath || '',
+  excludedDirs = [],
+} = {}) => {
+  const binaryName = platform === 'win32' ? 'superpilot.exe' : 'superpilot';
+  const defaultRepoResources = env === process.env
+    ? fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url))
+    : '';
+  const bundledDirs = [
+    readEnvText(env.OPENCHAMBER_BUNDLED_SUPERPILOT_DIR),
+    resourcesPath ? path.join(resourcesPath, 'superpilot') : '',
+    defaultRepoResources,
+  ].filter(Boolean);
+
+  for (const dir of bundledDirs) {
+    const candidate = path.join(dir, binaryName);
+    if (isRunnableFile(candidate)) {
+      const cfgPath = path.join(dir, 'superpilot.default.toml');
+      return {
+        found: true,
+        source: 'bundled',
+        binaryPath: candidate,
+        configPath: fs.existsSync(cfgPath) ? cfgPath : null,
+        manifestVersion: readBundledManifestVersion(dir),
+      };
+    }
+  }
+
+  const managedCandidate = path.join(resolveManagedInstallBinDir(env), binaryName);
+  if (isRunnableFile(managedCandidate)) {
+    return {
+      found: true,
+      source: 'local',
+      binaryPath: managedCandidate,
+      configPath: null,
+      manifestVersion: null,
+    };
+  }
+
+  const fromPath = searchSystemPath(binaryName, env, excludedDirs);
+  if (fromPath) {
+    return {
+      found: true,
+      source: 'path',
+      binaryPath: fromPath,
+      configPath: null,
+      manifestVersion: null,
+    };
+  }
+
+  return {
+    found: false,
+    source: 'missing',
+    binaryPath: null,
+    configPath: null,
     manifestVersion: null,
   };
 };

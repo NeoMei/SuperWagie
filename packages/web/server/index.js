@@ -2978,6 +2978,25 @@ async function main(options = {}) {
     updateMcpConfig,
     deleteMcpConfig,
     refreshOpenCodeAfterConfigChange,
+    superPilotOverrides: {
+      resolveUniHubBinding: async () => {
+        const vision = await modelConfigurationRuntime
+          .resolveBinding('vision', { supportedProtocols: ['openai-compatible'] })
+          .catch(() => null);
+        const stt = await modelConfigurationRuntime
+          .resolveBinding('stt-realtime', { supportedProtocols: ['openai-compatible'] })
+          .catch(() => null);
+        const base = vision || stt;
+        if (!base?.baseUrl || !base?.apiKey) return null;
+        return {
+          baseUrl: base.baseUrl,
+          apiKey: base.apiKey,
+          fastModel: vision?.model || 'deepseek-v4.1-flash',
+          verifyModel: vision?.model || 'deepseek-v4.1-flash',
+          asrModel: stt?.model || 'qwen3-asr-flash',
+        };
+      },
+    },
   });
   if (!ENV_SKIP_OPENCODE_START && process.env.OPENCHAMBER_DISABLE_COMPUTER_USE_AUTOSTART !== '1') {
     await computerUseRuntime.refreshCliShims();
