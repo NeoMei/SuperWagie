@@ -20,9 +20,11 @@ const SKIP_FOLDERS = new Set([
 ]);
 const MAX_NAMED_STATS = 8;
 const MAX_HISTORY_PAGES = 6;
+const INTERMEDIATE_OUTPUT_NAME = /(?:样片|样稿|样页|审阅版|审阅稿|草稿|初稿|过程稿|试听|预览|(?<![a-z0-9])(?:sample|draft|preview|review|wip|temp|tmp)(?![a-z0-9]))/i;
 
 const isSkippedFolder = (name: string): boolean =>
   SKIP_FOLDERS.has(name) || /^supervideo-/i.test(name);
+const finalNameRank = (name: string): number => (INTERMEDIATE_OUTPUT_NAME.test(name) ? 0 : 1);
 
 type FoundFile = { path: string; name: string; depth: number; mtime?: number };
 type WorkArtifactOpenResult =
@@ -164,6 +166,10 @@ export const openLatestWorkArtifact = async (directory: string, sessionId?: stri
   }
   const newest = found
     .filter((item) => (item.mtime ?? 0) >= 0)
-    .sort((left, right) => ((right.mtime ?? 0) - (left.mtime ?? 0)) || (left.depth - right.depth))[0];
+    .sort((left, right) =>
+      (finalNameRank(right.name) - finalNameRank(left.name))
+      || ((right.mtime ?? 0) - (left.mtime ?? 0))
+      || (left.depth - right.depth),
+    )[0];
   return newest ? openFileInPanel(newest.path) : notFound();
 };
