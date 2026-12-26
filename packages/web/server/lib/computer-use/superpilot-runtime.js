@@ -176,6 +176,53 @@ export const readNormalizedPoint = (obj) => {
   return null;
 };
 
+export const isUnrequestedDestructiveAction = ({
+  goal = '',
+  actType = '',
+  keys = '',
+  stepLabel = '',
+  thought = '',
+} = {}) => {
+  const goalStr = String(goal || '');
+  const userExplicitlyAskedDestructive =
+    /(删除|删掉|移除|移到废纸篓|移入回收站|清空.*(?:笔记|文档|文章|正文|内容|文字|输入框)|全选|剪切|退格|按删除键|\bcmd\+a\b|\bctrl\+a\b|\bcmd\+x\b)/i.test(goalStr);
+  if (userExplicitlyAskedDestructive) {
+    return { blocked: false, reason: '' };
+  }
+
+  const normAct = String(actType || '').toLowerCase();
+  const normKeys = (Array.isArray(keys) ? keys.join('+') : String(keys || ''))
+    .toLowerCase()
+    .replace(/\s+/g, '');
+
+  if (normAct === 'press') {
+    if (
+      /(?:^|\+)(?:backspace|delete|forwarddelete)(?:$|\+)/i.test(normKeys)
+      || /^(?:cmd\+a|command\+a|ctrl\+a|control\+a|cmd\+x|command\+x|ctrl\+x|control\+x|ctrl\+k|cmd\+shift\+k)$/i.test(normKeys)
+    ) {
+      return {
+        blocked: true,
+        reason: `已拦截未经授权的删除/全选快捷键（${normKeys}），严禁抹除或覆盖已有笔记与文档内容。`,
+      };
+    }
+  }
+
+  const metaText = `${stepLabel || ''} ${thought || ''}`;
+  // Allow clicking "清空×" specifically for clearing a search filter box ("清空搜索"), while blocking any note/editor wipe!
+  const isClearingSearchFilter = /搜索/.test(metaText) && !/(笔记正文|删除笔记|移到废纸篓)/.test(metaText);
+  if (
+    !isClearingSearchFilter
+    && /(全选|清空(?:当前|已有)?(?:笔记|文档|文章|正文|内容|编辑区)|删除(?:当前|已有|该|这篇)?(?:笔记|文档|文章)|移到废纸篓|移入回收站|抹掉|抹除|覆盖(?:原有|已有|旧)(?:笔记|内容))/i.test(metaText)
+  ) {
+    return {
+      blocked: true,
+      reason: `已拦截高危涂抹动作「${stepLabel || metaText.slice(0, 24)}」，严禁修改或清空已有笔记内容。`,
+    };
+  }
+
+  return { blocked: false, reason: '' };
+};
+
 const MODE_SHORT_LABELS = {
   smart_hybrid: '智能混合',
   background: '后台无感',
@@ -805,9 +852,9 @@ export const createSuperPilotRuntime = ({
             + '{"intent":"execute|answer|ignore_ambient","thought":"极简判断","done":false,"step_label":"步骤名","action":{"type":"click_and_type|open_app|web_open|click|double_click|right_click|type|press|scroll|point|wait|none","point":[500,300],"name":"","url":"","text":"","keys":"","direction":"down","amount":5},"reply":"1句简短口语中文汇报"}\n'
             + '核心准则：\n'
             + '1. 若需在某输入框/编辑区输入指定文字，优先一步输出 "type":"click_and_type", "point":[x,y], "text":"要输入的文字", "done":true（一步到位点击聚焦并粘贴文字！）。\n'
-            + '2. 若目标需先点击按钮打开新界面（例如“新建笔记”，注意有道云笔记若左侧处于搜索状态可先点“清空×”或底部“+”），点击步必须设 "done":false，等下一步看到新界面真正出现后再设 "done":true！\n'
+            + '2. 【最高铁律·零容忍抹除已有笔记】：当用户要求“新建笔记/新建文章/新建文档”时，绝对禁止全选(cmd+a)、删除(backspace/delete)、剪切(cmd+x)，也绝对禁止在当前已打开的旧笔记标题或正文里直接清空/覆盖冒充新建！在有道云笔记中：若左侧搜索框有过滤词导致看不到“+”，必须先点击搜索框右侧“清空×”或顶部面包屑“< / 全部笔记”回到列表（设 "done":false），下一步再点击右上角“+”新建按钮（设 "done":false），若弹出菜单（如“新建笔记/空白文档”）则继续点击该菜单项（设 "done":false），直到画面真正打开全新的“无标题笔记”空白页后再设 "done":true！\n'
             + '3. 若输入来自常开麦克风(viaVoice=true)且明显是与第三方打电话闲聊（绝非对助手说话；注意“怎么没输入”“你不会吗”是对助手说话，必须用 "intent":"answer" 礼貌回答，绝不可忽略！），返回 "intent":"ignore_ambient", "done":true, "action":{"type":"none"}, "reply":""。\n'
-            + '4. 严禁擅自发送 cmd+w / cmd+q / cmd+tab / cmd+space，严禁在用户未点名时向 Antigravity 或 犇马 聊天框自行打字发送消息！',
+            + '4. 严禁擅自发送 cmd+a / cmd+x / backspace / delete / cmd+w / cmd+q / cmd+tab / cmd+space，严禁在用户未点名时向 Antigravity 或 犇马 聊天框自行打字发送消息！',
           userParts: [
             {
               type: 'text',
@@ -841,6 +888,25 @@ export const createSuperPilotRuntime = ({
         const stepLabel = String(plan.step_label || plan.thought || actType).slice(0, 36);
 
         if (actType !== 'none') {
+          const destructiveCheck = isUnrequestedDestructiveAction({
+            goal,
+            actType,
+            keys: act.keys,
+            stepLabel,
+            thought: plan.thought,
+          });
+          if (destructiveCheck.blocked) {
+            finalSummary = destructiveCheck.reason;
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: '数据防抹除安全护栏',
+              ok: false,
+              text: finalSummary,
+            });
+            break;
+          }
+
           const normPt = readNormalizedPoint(act) || { nx: 500, ny: 500 };
           const { nx, ny } = normPt;
           const px = Math.round((nx / 1000) * screenW);
@@ -987,12 +1053,14 @@ export const createSuperPilotRuntime = ({
           }
         }
 
-        // Prevent premature blind completion when Step 1 only clicked a navigation/create button ("新建笔记")
+        // Prevent premature blind completion when clicking navigation/create buttons ("新建笔记" requires multi-step UI transition + visual verification!)
+        const isCreateNoteOrDocGoal = /(新建|创建).*(?:笔记|文章|文档|页面)/.test(goal);
         const needsPostClickVerify =
-          step === 1
-          && maxSteps > 1
-          && ['click', 'open_app'].includes(actType)
-          && /(新建|创建|然后|并且|接着)/.test(goal);
+          step < maxSteps
+          && (
+            (isCreateNoteOrDocGoal && ['click', 'double_click', 'open_app'].includes(actType))
+            || (step === 1 && ['click', 'open_app'].includes(actType) && /(新建|创建|然后|并且|接着)/.test(goal))
+          );
 
         if (plan.done && !needsPostClickVerify) {
           finalSummary = String(plan.reply || '').trim();
@@ -1735,7 +1803,8 @@ export const createSuperPilotRuntime = ({
         });
         void maybeSpeakReply(firstOutcome.detail || replyMsg, { viaVoice });
       } else {
-        const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: 4 });
+        const isCreateGoal = /(新建|创建).*(?:笔记|文章|文档|页面)/.test(clean);
+        const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: isCreateGoal ? 5 : 4 });
         if (loopRes?.ignoredAmbient) {
           const idx = feedItems.indexOf(userFeedEntry);
           if (idx !== -1) feedItems.splice(idx, 1);

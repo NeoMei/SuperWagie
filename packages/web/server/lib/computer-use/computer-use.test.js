@@ -12,6 +12,7 @@ import {
   extractJsonFromText,
   hasComputerDirectedSignal,
   isNoiseOrBackchannelUtterance,
+  isUnrequestedDestructiveAction,
   readNormalizedPoint,
 } from './superpilot-runtime.js';
 import {
@@ -738,5 +739,38 @@ describe('computer-use config ownership', () => {
     expect(hasComputerDirectedSignal('在编辑区里面输入，今天下午三点开会。', { dictationArmed: false })).toBe(true);
     expect(hasComputerDirectedSignal('输入，第二句零延迟直输测试！', { dictationArmed: false })).toBe(true);
     expect(hasComputerDirectedSignal('怎么没输入呢？', { dictationArmed: false })).toBe(true);
+
+    // 6. Zero-tolerance data-wipe guard: never allow unrequested Cmd+A / Backspace / Delete / clear-existing-note during "新建笔记" or typing!
+    expect(
+      isUnrequestedDestructiveAction({
+        goal: '新建一个笔记',
+        actType: 'press',
+        keys: 'cmd+a',
+        stepLabel: '全选旧笔记内容',
+      }).blocked,
+    ).toBe(true);
+    expect(
+      isUnrequestedDestructiveAction({
+        goal: '新建一个笔记',
+        actType: 'press',
+        keys: 'backspace',
+        stepLabel: '删除内容',
+      }).blocked,
+    ).toBe(true);
+    expect(
+      isUnrequestedDestructiveAction({
+        goal: '新建一个笔记',
+        actType: 'click',
+        stepLabel: '清空当前笔记正文',
+      }).blocked,
+    ).toBe(true);
+    // Clearing a search filter box ("清空搜索框") during "新建笔记" MUST remain allowed!
+    expect(
+      isUnrequestedDestructiveAction({
+        goal: '新建一个笔记',
+        actType: 'click',
+        stepLabel: '点击搜索框清空×退出搜索',
+      }).blocked,
+    ).toBe(false);
   });
 });
