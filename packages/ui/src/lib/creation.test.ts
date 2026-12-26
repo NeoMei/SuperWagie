@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { categoryOfProjectPath } from './creation';
+import { CREATION_WORK_URL_PREFIX, categoryOfProjectPath, implicitCreationWorkIssue } from './creation';
 
 describe('categoryOfProjectPath', () => {
   const root = '/Users/ada/Documents/SuperWagie';
@@ -20,5 +20,34 @@ describe('categoryOfProjectPath', () => {
 
   test('reads a Windows path', () => {
     expect(categoryOfProjectPath(String.raw`C:\Users\ada\Documents\SuperWagie\PPT\deck`)).toBe('deck');
+  });
+});
+
+describe('implicitCreationWorkIssue', () => {
+  const labels = {
+    workLabel: '作品',
+    titleOf: (kind: string) => `title:${kind}`,
+  };
+  const videoDir = '/Users/ada/Documents/SuperWagie/视频/新视频 2026-12-23';
+
+  test('provides a 作品 link for follow-up top-level sessions inside a creation folder', () => {
+    expect(implicitCreationWorkIssue({ directory: videoDir, parentID: null }, [], labels)).toEqual({
+      key: 'guest:creation:video',
+      identifier: '作品',
+      url: `${CREATION_WORK_URL_PREFIX}video`,
+      title: 'title:video',
+    });
+  });
+
+  test('does not duplicate an existing creation work link or attach to subagent sessions', () => {
+    expect(
+      implicitCreationWorkIssue({ directory: videoDir }, [`${CREATION_WORK_URL_PREFIX}video`], labels),
+    ).toBeNull();
+    expect(
+      implicitCreationWorkIssue({ directory: videoDir, parentID: 'ses_parent' }, [], labels),
+    ).toBeNull();
+    expect(
+      implicitCreationWorkIssue({ directory: '/Users/ada/projects/app' }, [], labels),
+    ).toBeNull();
   });
 });

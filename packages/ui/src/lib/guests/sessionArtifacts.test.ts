@@ -57,4 +57,18 @@ describe('sessionArtifactsInText', () => {
   test('ignores remote links and malformed file URLs', () => {
     expect(sessionArtifactsInText('[remote](//example.com/report.pdf) `file://[bad/report.pdf`', 'C:/work')).toEqual([]);
   });
+
+  test('drops supervideo export bundles, raw assets, and input materials while keeping real deliverables', () => {
+    const videoDir = '/Users/me/Documents/SuperWagie/视频/新视频 2026-12-23';
+    const text = [
+      '成片：`交付/指尖说话-参赛视频.mp4`',
+      '宣传片：[正式版](犇马宣传片/交付/犇马视频能力宣传片-正式版.mp4)',
+      '内部归档：`交付/supervideo-1f3acf49-29bf-4a1f-a574-c15b80034eef/assets/00f3.mp4`',
+      '渲染占位：`renders/…/video.mp4` `工程/素材/s06.mp4` `资料/理论设计报告.pdf` `交付/~$方案.docx`',
+    ].join('\n');
+    expect(sessionArtifactsInText(text, videoDir)).toEqual([
+      { path: `${videoDir}/交付/指尖说话-参赛视频.mp4`, name: '指尖说话-参赛视频.mp4' },
+      { path: `${videoDir}/犇马宣传片/交付/犇马视频能力宣传片-正式版.mp4`, name: '犇马视频能力宣传片-正式版.mp4' },
+    ]);
+  });
 });

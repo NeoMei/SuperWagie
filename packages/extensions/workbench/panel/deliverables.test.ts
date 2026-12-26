@@ -70,4 +70,27 @@ describe('collectDeliverables', () => {
         const host = hostFor({}, {});
         expect(await collectDeliverables(host, [project('app', '/Users/me/code/app')])).toEqual([]);
     });
+
+    test('skips supervideo archive bundles and internal asset folders inside 交付', async () => {
+        const work = '/Users/me/Documents/SuperWagie/视频/新视频 2026-12-23';
+        const host = hostFor({
+            [work]: [
+                { name: '交付', kind: 'directory' },
+                { name: '工程', kind: 'directory' },
+                { name: '资料', kind: 'directory' },
+            ],
+            [`${work}/交付`]: [
+                { name: 'supervideo-1f3acf49-29bf-4a1f-a574-c15b80034eef', kind: 'directory' },
+                { name: 'assets', kind: 'directory' },
+                { name: 'renders', kind: 'directory' },
+                { name: '指尖说话-参赛视频.mp4', kind: 'file' },
+            ],
+        }, {
+            [`${work}/交付/指尖说话-参赛视频.mp4`]: 100,
+        });
+        const result = await collectDeliverables(host, [project('v', work)]);
+        expect(result.map((item) => [item.name, item.folder, item.category])).toEqual([
+            ['指尖说话-参赛视频.mp4', '交付', '视频'],
+        ]);
+    });
 });

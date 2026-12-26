@@ -91,3 +91,26 @@ export const categoryOfProjectPath = (projectPath: string): WorkCategory => {
   }
   return 'chat';
 };
+
+/**
+ * Every top-level session inside a creation project directory exposes a 作品
+ * shortcut, even when started via the folder's "+" action rather than the
+ * initial creation entry. Sessions that already carry a creation work link or
+ * belong to a subagent task return null.
+ */
+export const implicitCreationWorkIssue = (
+  input: { directory: string | null | undefined; parentID?: string | null },
+  existingUrls: readonly string[],
+  labels: { workLabel: string; titleOf: (kind: CreationIntent) => string },
+): { key: string; identifier: string; url: string; title: string } | null => {
+  if (input.parentID || !input.directory) return null;
+  const category = categoryOfProjectPath(input.directory);
+  if (category === 'chat') return null;
+  if (existingUrls.some((url) => url.startsWith(CREATION_WORK_URL_PREFIX))) return null;
+  return {
+    key: `guest:creation:${category}`,
+    identifier: labels.workLabel,
+    url: `${CREATION_WORK_URL_PREFIX}${category}`,
+    title: labels.titleOf(category),
+  };
+};

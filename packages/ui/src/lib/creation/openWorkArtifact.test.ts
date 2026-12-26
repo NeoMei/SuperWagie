@@ -13,7 +13,9 @@ import { shownContextModes } from '@/lib/workspace/zones';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import type { SpaceEntry } from '@/lib/spaces/spaces-api';
 import { noteSpaceCreationRequest, forgetSpaceCreationRequest } from '@/lib/spaces/space-creation-requests';
-import { latestArtifactPath } from './latestArtifact';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { SessionMessageLoader, setImperativeSessionMessageLoader } from '@/sync/session-message-loader';
+import { latestArtifactPath, latestArtifactPaths } from './latestArtifact';
 import { openLatestWorkArtifact } from './openWorkArtifact';
 
 const hostA = 'C:/chat A';
@@ -223,6 +225,242 @@ test('real WebFilesAPI stats the named B artifact in B workspace, opens beside A
     useDirectoryStore.setState({ currentDirectory: previousDirectory });
     useUIStore.setState(previousUI);
     useProjectsStore.setState(previousProjects);
+    for (const directory of stores.children.keys()) stores.disposeDirectory(directory);
+  }
+});
+
+test('isolates each session deliverable past 20 follow-up messages and skips missing bare names', async () => {
+  const previousSession = useSessionUIStore.getState();
+  const previousDirectory = useDirectoryStore.getState().currentDirectory;
+  const previousUI = useUIStore.getState();
+  const previousRuntime = getRegisteredRuntimeAPIs();
+  const apis = createWebAPIs();
+  registerRuntimeAPIs(apis);
+  const stores = new ChildStoreManager();
+  setSyncRefs(OpenCode.make({ baseUrl: 'http://unused.test' }), stores, hostB);
+
+  const messages = [
+    { id: 'deliver', sessionID: 'contest', role: 'assistant' as const, time: { created: 1 }, agent: 'build', providerID: 'test', modelID: 'test' },
+    ...Array.from({ length: 20 }, (_, index) => ({
+      id: `followup-${index}`,
+      sessionID: 'contest',
+      role: 'assistant' as const,
+      time: { created: index + 2 },
+      agent: 'build',
+      providerID: 'test',
+      modelID: 'test',
+    })),
+  ];
+  const parts = Object.fromEntries([
+    ['deliver', [{
+      id: 'p-deliver',
+      messageID: 'deliver',
+      sessionID: 'contest',
+      type: 'text' as const,
+      text: '预览 `预览/v0.html` 已归档为成片 `交付/指尖说话-参赛视频.mp4`',
+    }]],
+    ...Array.from({ length: 20 }, (_, index) => [
+      `followup-${index}`,
+      [{
+        id: `p-${index}`,
+        messageID: `followup-${index}`,
+        sessionID: 'contest',
+        type: 'text' as const,
+        text: index === 19 ? '请把 `指尖说话-参赛视频.mp4` 上传到平台，正在核查积分账单。' : '继续核对 TTS 调用次数。',
+      }],
+    ] as const),
+  ]);
+  stores.ensureChild(hostB, { bootstrap: false }).setState({
+    message: { contest: messages },
+    part: parts,
+  });
+
+  expect(latestArtifactPaths('contest', hostB)).toEqual([
+    `${hostB}/指尖说话-参赛视频.mp4`,
+    `${hostB}/交付/指尖说话-参赛视频.mp4`,
+    `${hostB}/预览/v0.html`,
+  ]);
+
+  useDirectoryStore.setState({ currentDirectory: hostA });
+  useSessionUIStore.setState({ currentSessionId: null, newSessionDraft: {
+    ...previousSession.newSessionDraft, open: true, target: 'chat', preparedChatDirectory: hostA,
+    directoryOverride: null, bootstrapPendingDirectory: null, pendingWorktreeRequestId: null,
+  } });
+  useUIStore.setState({ contextPanelByDirectory: {}, openGuestPageId: null });
+
+  const stat = spyOn(apis.files, 'statFile').mockImplementation(async (path) => {
+    if (path === `${hostB}/交付/指尖说话-参赛视频.mp4`) return { path, isFile: true, size: 100, mtimeMs: 100 };
+    throw new Error('ENOENT');
+  });
+  const list = spyOn(apis.files, 'listDirectory').mockImplementation(async (path) => ({
+    directory: path,
+    entries: [{ name: '犇马视频能力宣传片-正式版.mp4', path: `${path}/犇马视频能力宣传片-正式版.mp4`, isDirectory: false, modifiedTime: 9999 }],
+  }));
+
+  try {
+    expect(await openLatestWorkArtifact(hostB, 'contest')).toMatchObject({ opened: true });
+    expect(useUIStore.getState().contextPanelByDirectory[hostA]?.tabs.map((tab) => tab.targetPath)).toEqual([
+      `${hostB}/交付/指尖说话-参赛视频.mp4`,
+    ]);
+    expect(list.mock.calls.length).toBe(0);
+  } finally {
+    stat.mockRestore();
+    list.mockRestore();
+    registerRuntimeAPIs(previousRuntime);
+    useSessionUIStore.setState(previousSession);
+    useDirectoryStore.setState({ currentDirectory: previousDirectory });
+    useUIStore.setState(previousUI);
+    for (const directory of stores.children.keys()) stores.disposeDirectory(directory);
+  }
+});
+
+test('loads cold and older session pages before falling back to shared project directory', async () => {
+  const previousSession = useSessionUIStore.getState();
+  const previousDirectory = useDirectoryStore.getState().currentDirectory;
+  const previousUI = useUIStore.getState();
+  const previousRuntime = getRegisteredRuntimeAPIs();
+  const apis = createWebAPIs();
+  registerRuntimeAPIs(apis);
+  const stores = new ChildStoreManager();
+  setSyncRefs(OpenCode.make({ baseUrl: 'http://unused.test' }), stores, hostB);
+
+  const requestedCursors: Array<string | undefined> = [];
+  const loader = new SessionMessageLoader(stores, {
+    runtimeKey: getRuntimeKey(),
+    sdk: {
+      getSessionMessages: async (_id, options) => {
+        requestedCursors.push(options?.cursor);
+        if (options?.cursor === 'page-2') {
+          return {
+            items: [{
+              info: { id: 'older', sessionID: 'cold', role: 'assistant', time: { created: 1 }, agent: 'build', providerID: 'test', modelID: 'test' },
+              parts: [{ id: 'p-older', messageID: 'older', sessionID: 'cold', type: 'text', text: '成片：`交付/指尖说话-参赛视频.mp4`' }],
+            }],
+            cursor: {},
+          };
+        }
+        return {
+          items: [
+            ...Array.from({ length: 10 }, (_, index) => ({
+              info: {
+                id: `u-${index}`,
+                sessionID: 'cold',
+                role: 'user' as const,
+                time: { created: 10 + index * 2 },
+                agent: 'build',
+                model: { providerID: 'test', modelID: 'test' },
+              },
+              parts: [{ id: `pu-${index}`, messageID: `u-${index}`, sessionID: 'cold', type: 'text' as const, text: '查一下积分' }],
+            })),
+            {
+              info: { id: 'recent', sessionID: 'cold', role: 'assistant', time: { created: 40 }, agent: 'build', providerID: 'test', modelID: 'test' },
+              parts: [{ id: 'p-recent', messageID: 'recent', sessionID: 'cold', type: 'text', text: '账单核对完毕。' }],
+            },
+          ],
+          cursor: { next: 'page-2' },
+        };
+      },
+    },
+  });
+  setImperativeSessionMessageLoader(loader);
+
+  useDirectoryStore.setState({ currentDirectory: hostA });
+  useSessionUIStore.setState({ currentSessionId: null, newSessionDraft: {
+    ...previousSession.newSessionDraft, open: true, target: 'chat', preparedChatDirectory: hostA,
+    directoryOverride: null, bootstrapPendingDirectory: null, pendingWorktreeRequestId: null,
+  } });
+  useUIStore.setState({ contextPanelByDirectory: {}, openGuestPageId: null });
+
+  const stat = spyOn(apis.files, 'statFile').mockImplementation(async (path) => ({ path, isFile: true, size: 1, mtimeMs: 10 }));
+  const list = spyOn(apis.files, 'listDirectory').mockImplementation(async (path) => ({ directory: path, entries: [] }));
+
+  try {
+    expect(await openLatestWorkArtifact(hostB, 'cold')).toMatchObject({ opened: true });
+    expect(requestedCursors).toEqual([undefined, 'page-2']);
+    expect(useUIStore.getState().contextPanelByDirectory[hostA]?.tabs.map((tab) => tab.targetPath)).toEqual([
+      `${hostB}/交付/指尖说话-参赛视频.mp4`,
+    ]);
+    expect(list.mock.calls.length).toBe(0);
+  } finally {
+    setImperativeSessionMessageLoader(null);
+    loader.dispose();
+    stat.mockRestore();
+    list.mockRestore();
+    registerRuntimeAPIs(previousRuntime);
+    useSessionUIStore.setState(previousSession);
+    useDirectoryStore.setState({ currentDirectory: previousDirectory });
+    useUIStore.setState(previousUI);
+    for (const directory of stores.children.keys()) stores.disposeDirectory(directory);
+  }
+});
+
+test('directory fallback skips supervideo export bundles inside 交付 and sorts by real statFile mtimeMs', async () => {
+  const previousSession = useSessionUIStore.getState();
+  const previousDirectory = useDirectoryStore.getState().currentDirectory;
+  const previousUI = useUIStore.getState();
+  const previousRuntime = getRegisteredRuntimeAPIs();
+  const apis = createWebAPIs();
+  registerRuntimeAPIs(apis);
+  const stores = new ChildStoreManager();
+  setSyncRefs(OpenCode.make({ baseUrl: 'http://unused.test' }), stores, hostB);
+
+  useDirectoryStore.setState({ currentDirectory: hostA });
+  useSessionUIStore.setState({ currentSessionId: null, newSessionDraft: {
+    ...previousSession.newSessionDraft, open: true, target: 'chat', preparedChatDirectory: hostA,
+    directoryOverride: null, bootstrapPendingDirectory: null, pendingWorktreeRequestId: null,
+  } });
+  useUIStore.setState({ contextPanelByDirectory: {}, openGuestPageId: null });
+
+  const listedPaths: string[] = [];
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://fs.test');
+    const path = url.searchParams.get('path') ?? '';
+    if (url.pathname === '/api/fs/list') {
+      listedPaths.push(path);
+      if (path === hostB) {
+        return Response.json({
+          path,
+          entries: [
+            { name: '交付', path: `${hostB}/交付`, isDirectory: true, isFile: false },
+            { name: '工程', path: `${hostB}/工程`, isDirectory: true, isFile: false },
+            { name: '资料', path: `${hostB}/资料`, isDirectory: true, isFile: false },
+          ],
+        });
+      }
+      if (path === `${hostB}/交付`) {
+        // Matches real /api/fs/list: no modifiedTime field, alphabetical order puts supervideo-* and V2 sample before final MP4.
+        return Response.json({
+          path,
+          entries: [
+            { name: 'supervideo-1f3acf49-29bf-4a1f-a574-c15b80034eef', path: `${hostB}/交付/supervideo-1f3acf49-29bf-4a1f-a574-c15b80034eef`, isDirectory: true, isFile: false },
+            { name: 'assets', path: `${hostB}/交付/assets`, isDirectory: true, isFile: false },
+            { name: '~$草稿.docx', path: `${hostB}/交付/~$草稿.docx`, isDirectory: false, isFile: true },
+            { name: '犇马宣传片-V2-样片.mp4', path: `${hostB}/交付/犇马宣传片-V2-样片.mp4`, isDirectory: false, isFile: true },
+            { name: '犇马视频能力宣传片-正式版.mp4', path: `${hostB}/交付/犇马视频能力宣传片-正式版.mp4`, isDirectory: false, isFile: true },
+          ],
+        });
+      }
+      throw new Error(`Should not traverse skipped directory: ${path}`);
+    }
+    if (url.pathname === '/api/fs/stat') {
+      const mtimeMs = path.endsWith('正式版.mp4') ? 2_000 : 1_000;
+      return Response.json({ path, isFile: true, size: 1024, mtimeMs });
+    }
+    throw new Error(`Unexpected route: ${url.pathname}`);
+  });
+
+  try {
+    expect(await openLatestWorkArtifact(hostB, null)).toMatchObject({ opened: true });
+    expect(listedPaths).toEqual([hostB, `${hostB}/交付`]);
+    expect(useUIStore.getState().contextPanelByDirectory[hostA]?.tabs.map((tab) => tab.targetPath)).toEqual([
+      `${hostB}/交付/犇马视频能力宣传片-正式版.mp4`,
+    ]);
+  } finally {
+    fetch.mockRestore();
+    registerRuntimeAPIs(previousRuntime);
+    useSessionUIStore.setState(previousSession);
+    useDirectoryStore.setState({ currentDirectory: previousDirectory });
+    useUIStore.setState(previousUI);
     for (const directory of stores.children.keys()) stores.disposeDirectory(directory);
   }
 });

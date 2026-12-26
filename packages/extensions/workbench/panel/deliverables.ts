@@ -21,7 +21,10 @@ const OUTPUT_FOLDERS = new Set(['导出', '交付']);
 const SKIP_FOLDERS = new Set([
     'generation', 'planning', 'jobs', 'images', 'assets', 'output',
     'node_modules', '.git', '.superppt', 'dist', 'build', 'renders',
+    'sources', 'runtime', 'audio', 'fonts', 'qa', '资料', '工程', '素材', '预览',
 ]);
+const isSkippedFolder = (name: string): boolean =>
+    SKIP_FOLDERS.has(name) || /^supervideo-/i.test(name);
 const MAX_SCAN_DEPTH = 4;
 
 const extensionOf = (name: string): string => {
@@ -92,9 +95,8 @@ export const collectDeliverables = async (
                 }
                 continue;
             }
-            if (entry.kind !== 'directory' || entry.name.startsWith('.') || depth >= MAX_SCAN_DEPTH) continue;
+            if (entry.kind !== 'directory' || entry.name.startsWith('.') || depth >= MAX_SCAN_DEPTH || isSkippedFolder(entry.name)) continue;
             const output = inOutputFolder || OUTPUT_FOLDERS.has(entry.name);
-            if (!output && SKIP_FOLDERS.has(entry.name)) continue;
             await walk(project, path, depth + 1, output);
         }
     };
