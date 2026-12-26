@@ -85,6 +85,8 @@ export interface PilotStatusView {
   maskedWindows: number;
   watchActive: boolean;
   micActive: boolean;
+  mascotVisible: boolean;
+  autoHideOnStart: boolean;
   mcpEnabled: boolean;
   probes: PilotProbeItem[];
   perception: PilotPerceptionView | null;
@@ -216,6 +218,8 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
     maskedWindows: Number(display.protected_windows_masked_now ?? 0),
     watchActive: Boolean(streams.screen_watch_active),
     micActive: Boolean(streams.microphone_active),
+    mascotVisible: Boolean(obj.mascotVisible ?? streams.mascot_visible),
+    autoHideOnStart: obj.autoHideOnStart !== undefined ? Boolean(obj.autoHideOnStart) : true,
     mcpEnabled: Boolean(mcp.enabled),
     probes: rawProbes.map((item) => {
       const p = (item ?? {}) as Record<string, unknown>;

@@ -55,6 +55,14 @@ const LANE_LABELS = {
   noop: '系统等待/节流',
 };
 
+const MODE_SHORT_LABELS = {
+  smart_hybrid: '智能混合',
+  background: '后台无感',
+  drive: '前台接管',
+  guide: '画笔教学',
+  dry_run: '演练沙盒',
+};
+
 export const createSuperPilotRuntime = ({
   openchamberDataDir,
   env = process.env,
@@ -82,6 +90,10 @@ export const createSuperPilotRuntime = ({
   let latestPerception = null;
   let voiceSessionStartedAt = null;
   let drainingUtterances = false;
+  let mascotLoopTimer = null;
+  let mascotSyncBusy = false;
+  let autoHideOnStart = true;
+  let lastKnownHostUrl = '';
   const feedItems = [];
   const pendingApprovals = new Map();
 
@@ -279,6 +291,10 @@ export const createSuperPilotRuntime = ({
           daemonPid = null;
           daemonOwned = false;
         }
+        if (mascotLoopTimer) {
+          clearInterval(mascotLoopTimer);
+          mascotLoopTimer = null;
+        }
       });
 
       const deadline = Date.now() + 6_000;
@@ -295,6 +311,7 @@ export const createSuperPilotRuntime = ({
       }
 
       await pushActiveUniHubBinding();
+      ensureMascotBackgroundLoop();
       lastError = null;
       onConfigChanged();
       return getStatus();
@@ -309,6 +326,10 @@ export const createSuperPilotRuntime = ({
 
   const stopDaemon = async ({ onlyIfOwned = false } = {}) => {
     if (onlyIfOwned && !daemonOwned) return;
+    if (mascotLoopTimer) {
+      clearInterval(mascotLoopTimer);
+      mascotLoopTimer = null;
+    }
     const { socketPath } = resolveEndpoint();
     if (await canConnectEndpoint(socketPath, 150)) {
       await rpcCall('pilot.shutdown', {}, 2_000).catch(() => null);
@@ -742,8 +763,140 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  const setVoiceSession = async ({ active }) => {
+  const hideHostMainWindow = async () => {
+    if (typeof desktopPermissions?.hideHostWindow === 'function') {
+      return desktopPermissions.hideHostWindow().catch(() => ({ hidden: false }));
+    }
+    return { hidden: false, reason: 'web-host' };
+  };
+
+  const restoreHostMainWindow = async () => {
+    if (typeof desktopPermissions?.restoreHostWindow === 'function') {
+      return desktopPermissions.restoreHostWindow().catch(() => ({ restored: false }));
+    }
+    if (platform === 'darwin' && lastKnownHostUrl && /^https?:\/\/127\.0\.0\.1:\d+/.test(lastKnownHostUrl)) {
+      await execFileImpl('/usr/bin/open', [lastKnownHostUrl]).catch(() => null);
+      return { restored: true, method: 'open-url' };
+    }
+    return { restored: false };
+  };
+
+  const formatTimerSec = (startedIso) => {
+    if (!startedIso) return '';
+    const sec = Math.max(0, Math.floor((Date.now() - Date.parse(startedIso)) / 1000));
+    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+    const ss = String(sec % 60).padStart(2, '0');
+    return `${mm}:${ss}`;
+  };
+
+  const syncMascotHudState = async ({ liveStatus = null, visibleOverride = undefined, bubble = undefined } = {}) => {
+    const st = liveStatus || await rpcCall('pilot.status').catch(() => null);
+    if (!st) return;
+    const vis = visibleOverride !== undefined
+      ? Boolean(visibleOverride)
+      : Boolean(st?.live_streams?.mascot_visible);
+    if (!vis && visibleOverride === undefined) return;
+
+    const micOn = Boolean(st?.live_streams?.microphone_active);
+    const watchOn = Boolean(st?.live_streams?.screen_watch_active);
+    const vt = st?.voice_telemetry || {};
+    const speaking = micOn && (Boolean(vt.speech_active) || Number(vt.last_rms || 0) > 0.015);
+
+    let state = 'idle';
+    let pill = '小傻犇待命';
+    if (speaking) {
+      state = 'speaking';
+      pill = `正在听辨 ${formatTimerSec(voiceSessionStartedAt)}`.trim();
+    } else if (micOn) {
+      state = 'listening';
+      pill = `听音中 ${formatTimerSec(voiceSessionStartedAt)}`.trim();
+    } else if (watchOn) {
+      state = 'watching';
+      pill = '盯屏感知中';
+    }
+
+    const payload = {
+      visible: vis,
+      voice_active: micOn,
+      state,
+      pill,
+      mode_label: MODE_SHORT_LABELS[st?.mode] || '智能混合',
+    };
+    if (bubble) {
+      payload.bubble = bubble;
+      payload.bubble_ms = 3200;
+    }
+    await rpcCall('pilot.mascot_control', payload).catch(() => null);
+  };
+
+  const setMascotVisibility = async ({ visible, autoHide = undefined, hostUrl = '', bubble = '' } = {}) => {
     await startDaemon();
+    if (hostUrl) lastKnownHostUrl = String(hostUrl);
+    if (typeof autoHide === 'boolean') autoHideOnStart = autoHide;
+    await syncMascotHudState({
+      visibleOverride: Boolean(visible),
+      bubble: bubble || (visible ? '咴~ 俺在屏幕右下角陪你干活啦！点击展开快捷操作' : undefined),
+    });
+    return getStatus();
+  };
+
+  const ensureMascotBackgroundLoop = () => {
+    if (mascotLoopTimer) return;
+    mascotLoopTimer = setInterval(async () => {
+      if (mascotSyncBusy || !daemonChild) return;
+      mascotSyncBusy = true;
+      try {
+        const drained = await rpcCall('pilot.drain_mascot_actions').catch(() => null);
+        const actions = Array.isArray(drained?.actions) ? drained.actions : [];
+        for (const act of actions) {
+          if (act === 'toggle_voice') {
+            const st = await rpcCall('pilot.status').catch(() => null);
+            const currentlyOn = Boolean(st?.live_streams?.microphone_active);
+            await setVoiceSession({ active: !currentlyOn, triggeredFromMascot: true });
+          } else if (act === 'recognize') {
+            await recognizeScreen({ recordInFeed: true });
+            const front = latestPerception?.frontmostWindow;
+            const label = front ? `${front.owner_name}${front.window_title ? ` · ${front.window_title.slice(0, 12)}` : ''}` : '当前桌面';
+            await syncMascotHudState({ bubble: `看见啦：${label}` });
+          } else if (act === 'highlight') {
+            const { label } = await highlightTargetOnHud({});
+            await syncMascotHudState({ bubble: `已为你圈出：${label}` });
+          } else if (act === 'restore_host') {
+            await restoreHostMainWindow();
+          } else if (act === 'estop') {
+            await rpcCall('pilot.stop').catch(() => null);
+            await rpcCall('pilot.mic_control', { enable: false }).catch(() => null);
+            await rpcCall('pilot.watch_control', { enable: false }).catch(() => null);
+            voiceSessionStartedAt = null;
+            await syncMascotHudState({ bubble: '已紧急制动并停用监听！' });
+          }
+        }
+
+        const st = await rpcCall('pilot.status').catch(() => null);
+        if (st?.live_streams?.microphone_active) {
+          await drainAndProcessVoiceUtterances().catch(() => null);
+        }
+        if (st?.live_streams?.mascot_visible) {
+          await syncMascotHudState({ liveStatus: st });
+        }
+      } finally {
+        mascotSyncBusy = false;
+      }
+    }, 700);
+    if (typeof mascotLoopTimer?.unref === 'function') {
+      mascotLoopTimer.unref();
+    }
+  };
+
+  const setVoiceSession = async ({
+    active,
+    hideHost = undefined,
+    hostUrl = '',
+    triggeredFromMascot = false,
+  } = {}) => {
+    await startDaemon();
+    if (hostUrl) lastKnownHostUrl = String(hostUrl);
+    if (typeof hideHost === 'boolean') autoHideOnStart = hideHost;
     const enable = Boolean(active);
     if (enable) {
       await rpcCall('pilot.watch_control', { enable: true }).catch(() => null);
@@ -752,17 +905,27 @@ export const createSuperPilotRuntime = ({
       if (!latestPerception) {
         await recognizeScreen({ recordInFeed: true }).catch(() => null);
       }
+      await syncMascotHudState({
+        visibleOverride: true,
+        bubble: triggeredFromMascot
+          ? '开始听音盯屏啦！直接开口说话~'
+          : '俺在右下角盯屏听音啦！双击俺可唤回犇马',
+      });
       pushFeedItem({
         kind: 'voice_event',
         role: 'assistant',
         lane: '语音伴侣会话已开启',
-        text: '正在实时聆听麦克风并同步感知屏幕变化；直接开口说话即可提问或操控，说话随时自动打断。',
+        text: '小傻犇已在桌面右下角悬浮待命，正在实时聆听麦克风并同步感知屏幕；直接开口说话即可提问或操控。',
       });
+      if (autoHideOnStart && !triggeredFromMascot) {
+        await hideHostMainWindow();
+      }
     } else {
       await rpcCall('pilot.mic_control', { enable: false }).catch(() => null);
       await rpcCall('pilot.watch_control', { enable: false }).catch(() => null);
       await rpcCall('pilot.hud_draw', { op: 'clear' }).catch(() => null);
       voiceSessionStartedAt = null;
+      await syncMascotHudState({ bubble: '已结束听音，俺在右下角休息待命~' });
       pushFeedItem({
         kind: 'voice_event',
         role: 'assistant',
@@ -829,6 +992,9 @@ export const createSuperPilotRuntime = ({
       memory: liveStatus?.memory || null,
       frames: liveStatus?.frames || null,
       liveStreams: liveStatus?.live_streams || null,
+      mascotVisible: Boolean(liveStatus?.live_streams?.mascot_visible),
+      autoHideOnStart,
+      hostCanAutoHide: typeof desktopPermissions?.hideHostWindow === 'function',
       voiceTelemetry: liveStatus?.voice_telemetry || null,
       voiceSessionStartedAt: liveStatus?.live_streams?.microphone_active ? voiceSessionStartedAt : null,
       display: doctorReport?.display || null,
@@ -877,6 +1043,9 @@ export const createSuperPilotRuntime = ({
     highlightTargetOnHud,
     sendChat,
     setVoiceSession,
+    setMascotVisibility,
+    hideHostMainWindow,
+    restoreHostMainWindow,
     resolveApproval,
     clearFeed,
     drawHud: (params = {}) => rpcCall('pilot.hud_draw', {

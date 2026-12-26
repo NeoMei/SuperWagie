@@ -1754,6 +1754,32 @@ const spawnLocalServer = async () => {
         await openMacPrivacyPane(pane);
         return readDesktopComputerUsePermissions();
       },
+      hideHostWindow: async () => {
+        if (process.platform === 'darwin' && typeof app?.hide === 'function') {
+          app.hide();
+          return { hidden: true, method: 'app.hide' };
+        }
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.minimize();
+        }
+        return { hidden: true, method: 'minimize' };
+      },
+      restoreHostWindow: async () => {
+        if (process.platform === 'darwin' && typeof app?.show === 'function') {
+          app.show();
+        }
+        const wins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
+        if (wins.length > 0) {
+          const target = wins[0];
+          if (target.isMinimized()) target.restore();
+          target.show();
+          target.focus();
+        }
+        if (typeof app?.focus === 'function') {
+          app.focus({ steal: true });
+        }
+        return { restored: true };
+      },
     },
   });
 

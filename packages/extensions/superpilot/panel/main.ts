@@ -25,7 +25,52 @@ const SVG = {
   shield: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>`,
   bolt: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
   keyboard: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="8" y1="15" x2="16" y2="15"/></svg>`,
+  pinCorner: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="12.5" y="11.5" width="5.5" height="5.5" rx="1.2" fill="currentColor"/></svg>`,
 };
+
+const MASCOT_CHARACTER_SVG = `
+<svg class="sp-mascot-svg" viewBox="0 0 100 98" aria-label="小傻犇领航员">
+  <ellipse class="sp-m-shadow" cx="50" cy="93" rx="22" ry="3.5" fill="currentColor" opacity=".14"/>
+  <rect class="sp-hoof-l" x="35" y="77" width="9.5" height="13" rx="4.8" fill="#C93805"/>
+  <rect class="sp-hoof-r" x="55.5" y="77" width="9.5" height="13" rx="4.8" fill="#C93805"/>
+  <path d="M25 35 C8 34, 6 14, 22 10 C26 9, 27 14, 22 17 C15 20, 17 28, 28 28 Z" fill="#FA4E0E" stroke="#B83204" stroke-width="1.5"/>
+  <path d="M75 35 C92 34, 94 14, 78 10 C74 9, 73 14, 78 17 C85 20, 83 28, 72 28 Z" fill="#FA4E0E" stroke="#B83204" stroke-width="1.5"/>
+  <g class="sp-ear-l">
+    <path d="M28 31 C24 17, 33 9, 39 14 C43 18, 42 27, 38 31 Z" fill="#FA4E0E" stroke="#B83204" stroke-width="1.5"/>
+    <path d="M31 27 C29 20, 34 15, 37 18 C39 20, 38 25, 36 28 Z" fill="#FFD7C4"/>
+  </g>
+  <g class="sp-ear-r">
+    <path d="M72 31 C76 17, 67 9, 61 14 C57 18, 58 27, 62 31 Z" fill="#FA4E0E" stroke="#B83204" stroke-width="1.5"/>
+    <path d="M69 27 C71 20, 66 15, 63 18 C61 20, 62 25, 64 28 Z" fill="#FFD7C4"/>
+  </g>
+  <path d="M22 44 C13 46, 11 54, 19 54 C12 58, 12 66, 21 64 C16 69, 18 75, 25 71 Z" fill="#E04008"/>
+  <rect x="21" y="24" width="58" height="57" rx="27" fill="#FA4E0E" stroke="#B83204" stroke-width="1.8"/>
+  <path d="M49 27 L54 42 L46 42 Z" fill="#FFFDF9" opacity=".93"/>
+  <g class="sp-goggles" transform="rotate(-5 50 34)">
+    <path d="M22 34 Q50 29 78 34" stroke="#262930" stroke-width="3.1" fill="none"/>
+    <rect x="28" y="26" width="19" height="13" rx="6" fill="#67E8F9" stroke="#262930" stroke-width="2.3"/>
+    <rect x="53" y="26" width="19" height="13" rx="6" fill="#67E8F9" stroke="#262930" stroke-width="2.3"/>
+    <line x1="32" y1="29" x2="37" y2="35" stroke="#FFF" stroke-width="1.6" stroke-linecap="round"/>
+    <line x1="57" y1="29" x2="62" y2="35" stroke="#FFF" stroke-width="1.6" stroke-linecap="round"/>
+  </g>
+  <g class="sp-eyes-blink">
+    <circle cx="38" cy="49" r="10" fill="#FFF" stroke="#8C2503" stroke-width="1.4"/>
+    <circle cx="63" cy="50" r="8.2" fill="#FFF" stroke="#8C2503" stroke-width="1.4"/>
+    <g class="sp-pupils">
+      <circle cx="41.2" cy="48.5" r="4.3" fill="#1E1E24"/>
+      <circle cx="42.6" cy="47" r="1.5" fill="#FFF"/>
+      <circle cx="60" cy="50.8" r="3.6" fill="#1E1E24"/>
+      <circle cx="61.2" cy="49.5" r="1.3" fill="#FFF"/>
+    </g>
+  </g>
+  <ellipse cx="51" cy="66.5" rx="20" ry="12" fill="#FF6E33"/>
+  <ellipse cx="44" cy="63" rx="2.5" ry="3.3" transform="rotate(-12 44 63)" fill="#FFFDF9"/>
+  <ellipse cx="58" cy="63" rx="2.5" ry="3.3" transform="rotate(12 58 63)" fill="#FFFDF9"/>
+  <rect class="sp-tooth" x="49.5" y="70" width="7.5" height="7" rx="2" fill="#FFFDF9" stroke="#B83204" stroke-width="1.1"/>
+  <path d="M39 68.5 Q51 74.5 63 68.5" stroke="#FFFDF9" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+  <path d="M78 52 Q83 65 67 69.5" stroke="#262930" stroke-width="2.1" stroke-linecap="round" fill="none"/>
+  <circle class="sp-mic-led" cx="66" cy="69.5" r="3.1" fill="#F59E0B" stroke="#18181B" stroke-width="1"/>
+</svg>`;
 
 const css = `
 *{box-sizing:border-box}
@@ -83,6 +128,41 @@ button,select,input{font:inherit;color:inherit}
 .lane-tag.rec{background:color-mix(in srgb,var(--oc-primary) 15%,transparent);color:var(--oc-fg)}
 .card-text{font-size:12.5px;white-space:pre-wrap;line-height:1.5}
 .card-thumb{width:100%;max-height:142px;object-fit:cover;border-radius:7px;border:1px solid var(--oc-border);cursor:pointer}
+
+/* Goofy Animated "小傻犇 Pilot" Mascot Card inside Panel */
+.mascot-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:12px;background:var(--oc-bg);border:1px solid var(--oc-border);position:relative}
+.mascot-left{display:flex;align-items:center;gap:9px;min-width:0;cursor:pointer}
+.mascot-avatar{width:56px;height:56px;flex:none;position:relative;display:flex;align-items:center;justify-content:center}
+.sp-mascot-svg{width:56px;height:56px;overflow:visible;animation:spBob 2.4s ease-in-out infinite}
+.voice-dock.live-call .sp-mascot-svg{animation:spBobFast 1.05s ease-in-out infinite}
+.voice-dock.live-call .sp-mic-led{fill:#22C55E}
+.mascot-avatar.poked .sp-mascot-svg{animation:spHop .45s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes spBob{0%,100%{transform:translateY(0) rotate(-1deg)}50%{transform:translateY(-4.5px) rotate(1.5deg)}}
+@keyframes spBobFast{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-4px) scale(1.04)}}
+@keyframes spHop{0%{transform:translateY(0)}35%{transform:translateY(-13px) scale(1.08) rotate(-7deg)}70%{transform:translateY(2px) scale(.96,1.04)}100%{transform:translateY(0)}}
+.sp-ear-l{transform-origin:34px 28px;animation:spEarL 3.1s ease-in-out infinite}
+.sp-ear-r{transform-origin:66px 28px;animation:spEarR 2.6s ease-in-out infinite}
+.voice-dock.live-call .sp-ear-l,.voice-dock.live-call .sp-ear-r{animation-duration:.65s}
+@keyframes spEarL{0%,84%,100%{transform:rotate(0)}90%{transform:rotate(-13deg)}95%{transform:rotate(5deg)}}
+@keyframes spEarR{0%,76%,100%{transform:rotate(0)}83%{transform:rotate(14deg)}90%{transform:rotate(-4deg)}}
+.sp-eyes-blink{transform-origin:50px 49px;animation:spBlink 4s infinite}
+@keyframes spBlink{0%,93%,98%,100%{transform:scaleY(1)}95.5%{transform:scaleY(.1)}}
+.sp-pupils{animation:spDerp 5.2s ease-in-out infinite}
+@keyframes spDerp{0%,100%{transform:translate(0,0)}30%{transform:translate(2px,-1.5px)}65%{transform:translate(-2px,1px)}}
+.voice-dock.live-call .sp-tooth{animation:spChatter .38s ease-in-out infinite}
+@keyframes spChatter{0%,100%{transform:translateY(0)}50%{transform:translateY(1.8px)}}
+.sp-hoof-l{transform-origin:40px 80px;animation:spKickL 1.5s ease-in-out infinite}
+.sp-hoof-r{transform-origin:60px 80px;animation:spKickR 1.5s ease-in-out infinite .75s}
+@keyframes spKickL{0%,100%{transform:rotate(0)}50%{transform:rotate(15deg) translateY(-2px)}}
+@keyframes spKickR{0%,100%{transform:rotate(0)}50%{transform:rotate(-15deg) translateY(-2px)}}
+.mascot-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
+.mascot-name{font-size:12px;font-weight:600;display:flex;align-items:center;gap:5px}
+.mascot-mood{font-size:11px;color:var(--oc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.float-pill{height:27px;padding:0 9px;border-radius:999px;border:1px solid var(--oc-border);background:var(--oc-elevated);font-size:11px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none}
+.float-pill:hover:not(:disabled){background:var(--oc-hover)}
+.float-pill.on{border-color:color-mix(in srgb,var(--oc-primary) 55%,var(--oc-border));background:color-mix(in srgb,var(--oc-primary) 13%,transparent);color:var(--oc-fg);font-weight:600}
+.autohide-row{display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:var(--oc-muted);cursor:pointer;user-select:none}
+.autohide-row input{accent-color:var(--oc-primary);margin:0;cursor:pointer}
 
 /* HERO VOICE COMPANION DOCK (Prominent Start / Stop Voice Stage) */
 .voice-dock{flex:none;padding:12px 14px 13px;border-top:1px solid var(--oc-border);background:var(--oc-elevated);display:flex;flex-direction:column;gap:9px}
@@ -216,6 +296,15 @@ let lastRenderedFeedKey = '';
 let lastFeedCount = 0;
 let isImeComposing = false;
 let localVoiceStartMs: number | null = null;
+let autoHidePref = true;
+let pokeQuip: string | null = null;
+let pokeTimer: ReturnType<typeof setTimeout> | null = null;
+const POKE_QUIPS = [
+  '咴~ 别戳俺的大门牙！',
+  '点下面开始语音伴侣，俺飘去右下角陪你！',
+  '主界面隐藏后双击俺就能唤回来~',
+  '俺两只眼睛各看各的，盯屏更全面！',
+];
 
 const escapeHtml = (value: string): string =>
   value
@@ -280,6 +369,14 @@ const loadStatus = async (): Promise<void> => {
         render();
         if (!autoRecognizedOnce && parsed.readiness === 'ready' && !parsed.perception) {
           autoRecognizedOnce = true;
+          const hostUrl = document.referrer ? new URL(document.referrer).origin : '';
+          void host
+            .request({
+              method: 'POST',
+              path: '/api/superpilot/mascot',
+              body: JSON.stringify({ visible: true, hostUrl }),
+            })
+            .catch(() => {});
           void runAction('auto-recognize', '/api/superpilot/recognize', { recordInFeed: true });
         }
         return;
@@ -535,7 +632,7 @@ function render(forceScrollBottom = false): void {
     if (view.feed.length === 0) {
       streamEl.innerHTML = `
         <div class="welcome">
-          <div class="welcome-orb">${SVG.micHero}</div>
+          <div style="width:76px;height:76px">${MASCOT_CHARACTER_SVG}</div>
           <div class="welcome-title">${escapeHtml(t('emptyWelcomeTitle'))}</div>
           <div class="welcome-desc">${escapeHtml(t('emptyWelcomeDesc'))}</div>
         </div>
@@ -551,12 +648,40 @@ function render(forceScrollBottom = false): void {
     }
   }
 
-  // 5. HERO VOICE COMPANION DOCK (Prominent Start / Stop Voice Stage!)
+  // 5. HERO VOICE COMPANION DOCK + Animated "小傻犇 Pilot" Mascot Bar!
   voiceDockEl.classList.toggle('live-call', voiceLive);
+  const speaking = voiceLive && (view.voiceTelemetry.speechActive || view.voiceTelemetry.lastRms > 0.015);
+  const moodText = pokeQuip
+    ? pokeQuip
+    : speaking
+      ? t('mascotMoodSpeaking')
+      : voiceLive
+        ? t('mascotMoodListening')
+        : view.watchActive
+          ? t('mascotMoodWatching')
+          : t('mascotMoodIdle');
+
+  const mascotHeaderHtml = `
+    <div class="mascot-bar">
+      <div class="mascot-left" data-act="poke-mascot">
+        <div id="sp-mascot-av" class="mascot-avatar">${MASCOT_CHARACTER_SVG}</div>
+        <div class="mascot-meta">
+          <div class="mascot-name">小傻犇领航员</div>
+          <div class="mascot-mood">${escapeHtml(moodText)}</div>
+        </div>
+      </div>
+      <button type="button" class="float-pill ${view.mascotVisible ? 'on' : ''}" data-act="toggle-mascot" ${disabled ? 'disabled' : ''}>
+        ${SVG.pinCorner}
+        <span>${escapeHtml(view.mascotVisible ? t('mascotFloatOn') : t('mascotFloatOff'))}</span>
+      </button>
+    </div>
+  `;
+
   if (voiceLive) {
-    const speaking = view.voiceTelemetry.speechActive || view.voiceTelemetry.lastRms > 0.015;
     const elapsed = formatElapsed(localVoiceStartMs ?? view.voiceSessionStartedAt);
     voiceStageEl.innerHTML = `
+      ${mascotHeaderHtml}
+      <div style="height:8px"></div>
       <div class="voice-live-bar">
         <div class="wave-wrap">
           <div class="wave-bars">
@@ -574,8 +699,14 @@ function render(forceScrollBottom = false): void {
       </button>
     `;
   } else {
+    autoHidePref = view.autoHideOnStart;
     voiceStageEl.innerHTML = `
-      <div class="voice-hint">${escapeHtml(t('voiceHeroIdleHint'))}</div>
+      ${mascotHeaderHtml}
+      <div style="height:7px"></div>
+      <label class="autohide-row">
+        <input type="checkbox" data-toggle="autohide" ${autoHidePref ? 'checked' : ''} />
+        <span>${escapeHtml(t('autoHideLabel'))}</span>
+      </label>
       <div style="height:7px"></div>
       <button type="button" class="hero-voice-btn start" data-act="voice-start" ${disabled ? 'disabled' : ''}>
         ${SVG.micHero}
@@ -767,12 +898,35 @@ root.addEventListener('click', (event) => {
   const actEl = target.closest<HTMLElement>('[data-act]');
   if (!actEl || (actEl instanceof HTMLButtonElement && actEl.disabled)) return;
   const act = actEl.dataset.act;
-  if (act === 'voice-start') {
+  const hostUrl = document.referrer ? new URL(document.referrer).origin : '';
+  if (act === 'poke-mascot') {
+    pokeQuip = POKE_QUIPS[Math.floor(Math.random() * POKE_QUIPS.length)];
+    render();
+    const av = document.getElementById('sp-mascot-av');
+    av?.classList.remove('poked');
+    void av?.offsetWidth;
+    av?.classList.add('poked');
+    if (pokeTimer) clearTimeout(pokeTimer);
+    pokeTimer = setTimeout(() => {
+      pokeQuip = null;
+      render();
+    }, 2800);
+  } else if (act === 'toggle-mascot') {
+    void runAction('mascot', '/api/superpilot/mascot', {
+      visible: !statusView?.mascotVisible,
+      hostUrl,
+    });
+  } else if (act === 'voice-start') {
     localVoiceStartMs = Date.now();
-    void runAction('voice-start', '/api/superpilot/voice-session', { active: true }, true);
+    void runAction(
+      'voice-start',
+      '/api/superpilot/voice-session',
+      { active: true, hideHost: autoHidePref, hostUrl },
+      true,
+    );
   } else if (act === 'voice-stop') {
     localVoiceStartMs = null;
-    void runAction('voice-stop', '/api/superpilot/voice-session', { active: false }, true);
+    void runAction('voice-stop', '/api/superpilot/voice-session', { active: false, hostUrl }, true);
   } else if (act === 'recognize') {
     void runAction('recognize', '/api/superpilot/recognize', { recordInFeed: true }, true);
   } else if (act === 'refresh') {
@@ -805,6 +959,12 @@ root.addEventListener('change', (event) => {
     void runAction('watch', '/api/superpilot/watch', { enable: target.checked });
   } else if (toggle === 'mic') {
     void runAction('mic', '/api/superpilot/mic', { enable: target.checked });
+  } else if (toggle === 'autohide') {
+    autoHidePref = target.checked;
+    void runAction('mascot-pref', '/api/superpilot/mascot', {
+      visible: Boolean(statusView?.mascotVisible),
+      autoHide: autoHidePref,
+    });
   }
 });
 

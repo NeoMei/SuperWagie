@@ -447,6 +447,19 @@ export const createComputerUseRuntime = ({
       const payload = parseJsonBody(body);
       return { status: 200, body: JSON.stringify(await superpilot.setVoiceSession(payload)) };
     }
+    if (method === 'POST' && rawPath === '/api/superpilot/mascot') {
+      const payload = parseJsonBody(body);
+      return { status: 200, body: JSON.stringify(await superpilot.setMascotVisibility(payload)) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/host-window') {
+      const payload = parseJsonBody(body);
+      if (payload?.action === 'hide') {
+        await superpilot.hideHostMainWindow();
+      } else if (payload?.action === 'restore') {
+        await superpilot.restoreHostMainWindow();
+      }
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
     if (method === 'POST' && rawPath === '/api/superpilot/highlight') {
       const payload = parseJsonBody(body);
       await superpilot.highlightTargetOnHud(payload);
