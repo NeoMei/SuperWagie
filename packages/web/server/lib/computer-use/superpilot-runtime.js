@@ -135,12 +135,106 @@ export const hasComputerDirectedSignal = (
 
   // 3. Explicit OS / App / Browser / HUD / Screen Vision / Memory / Workspace commands & questions
   if (
-    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|点击|点一下|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|粘贴|换行|回车|退格|撤销|保存|搜索|搜一下|查找|查一下|新建|创建|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|正文|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|写代码|改代码|跑单测|git\b|open |launch |draw |scroll |click |type |where is|what is on)/i.test(lower)
+    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|上面|前面|桌面|屏幕)|点击|点一下|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|粘贴|换行|回车|退格|撤销|保存|搜索|搜一下|查找|查一下|新建|创建|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|正文|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |where is|what is on)/i.test(lower)
   ) {
     return true;
   }
 
   return false;
+};
+
+const PRONOUN_APP_TARGETS = new Set([
+  '',
+  '它',
+  '他',
+  '她',
+  '这个',
+  '那个',
+  '该',
+  '当前',
+  '刚才',
+  '刚才那个',
+  '刚才的',
+  '刚才打开的',
+  '刚才启动的',
+  '这',
+  '那',
+  '这款',
+  '那款',
+  '这个应用',
+  '那个应用',
+  '这个软件',
+  '那个软件',
+  '这个程序',
+  '这个窗口',
+  '那个窗口',
+  '当前应用',
+  '当前窗口',
+  '刚才那个应用',
+  '刚才那个软件',
+  '刚才打开的应用',
+  '刚才打开的软件',
+  'it',
+  'this',
+  'that',
+  'this app',
+  'that app',
+]);
+
+export const extractContextualForegroundIntent = (rawText) => {
+  let s = String(rawText || '')
+    .trim()
+    .replace(/[。！!？?~～，,]+$/g, '')
+    .trim();
+  if (!s) return null;
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = s
+      .replace(/^(?:小傻犇|傻犇|领航伴侣|领航员|请帮我|麻烦帮我|麻烦你|请你|帮我|帮俺|给我|麻烦|请|去|现在|立刻|马上)[，,\s]*/i, '')
+      .trim();
+    if (next === s) break;
+    s = next;
+  }
+  s = s.replace(/(?:一下吧|一下呗|一下|好吗|可以吗|吧|呗|哈|哦|呀|呢|啦)$/i, '').trim();
+  if (!s) return null;
+
+  // 1. Direct contextual foreground requests ("放到前台", "调出来", "前台看不到", "怎么在后台")
+  if (
+    /^(?:放到前台|切到前台|切换到前台|调到前台|拉到前台|显示到前台|置顶显示|放到最前|调出来|弹出来|显示出来|切过来|前台显示|怎么在后台|在后台看不到|前台看不到|怎么看不到|没在前台)$/i.test(s)
+  ) {
+    return { kind: 'contextual', appName: '' };
+  }
+
+  // 2. "把/将 <target> 放到前台 / 调出来 / 打开到前台"
+  const baFg = s.match(
+    /^(?:把|将)\s*(.+?)\s*(?:打开到前台|切到前台|切换到前台|放到前台|放到最前|调到前台|拉到前台|置顶显示|显示到前台|显示出来|调出来|弹出来|切过来|拉出来|拿出来|放前台|置顶)$/i,
+  );
+  if (baFg?.[1]) {
+    const rawTarget = baFg[1].trim().replace(/^[“"「『《]|[”"」』》]$/g, '').trim();
+    if (PRONOUN_APP_TARGETS.has(rawTarget.toLowerCase())) {
+      return { kind: 'contextual', appName: '' };
+    }
+    const stripped = rawTarget.replace(/(?:应用程序|客户端|软件|应用|窗口|程序)$/i, '').trim();
+    if (!stripped || PRONOUN_APP_TARGETS.has(stripped.toLowerCase())) {
+      return { kind: 'contextual', appName: '' };
+    }
+    return { kind: 'named', appName: stripped };
+  }
+
+  // 3. Pronoun "把这个应用打开" / "把它打开" / "打开它"
+  const baOpenPronoun = s.match(/^(?:把|将)\s*(.+?)\s*(?:打开|唤起|启动)$/i);
+  if (baOpenPronoun?.[1]) {
+    const rawTarget = baOpenPronoun[1].trim();
+    const stripped = rawTarget.replace(/(?:应用程序|客户端|软件|应用|窗口|程序)$/i, '').trim();
+    if (PRONOUN_APP_TARGETS.has(rawTarget.toLowerCase()) || PRONOUN_APP_TARGETS.has(stripped.toLowerCase())) {
+      return { kind: 'contextual', appName: '' };
+    }
+  }
+  if (/^(?:打开|唤起)(?:它|这个应用|这个软件|这个窗口|刚才那个应用|刚才打开的应用)$/i.test(s)) {
+    return { kind: 'contextual', appName: '' };
+  }
+
+  return null;
 };
 
 export const extractJsonFromText = (raw) => {
@@ -185,6 +279,63 @@ export const readNormalizedPoint = (obj) => {
     };
   }
   return null;
+};
+
+export const resolvePointWithAxSnap = (
+  obj,
+  axElements,
+  captureW,
+  captureH,
+  captureOriginX = 0,
+  captureOriginY = 0,
+  maxSnapDistancePx = 95,
+) => {
+  const normPt = readNormalizedPoint(obj);
+  const visPt = normPt
+    ? {
+        cx: Math.round(captureOriginX + (normPt.nx / 1000) * captureW),
+        cy: Math.round(captureOriginY + (normPt.ny / 1000) * captureH),
+        nx: normPt.nx,
+        ny: normPt.ny,
+      }
+    : null;
+
+  const axId = Number(obj?.ax_id);
+  if (Number.isInteger(axId) && axId > 0 && Array.isArray(axElements)) {
+    const matched = axElements.find((el) => Number(el.id) === axId);
+    if (matched && Number.isFinite(matched.cx) && Number.isFinite(matched.cy)) {
+      const axCx = Math.round(Number(matched.cx));
+      const axCy = Math.round(Number(matched.cy));
+      // Sanity distance guard: when VLM provides both `ax_id` and visual `point`, reject hallucinated
+      // `ax_id` entries that are >95px away from the visual target (e.g. when a React portal popup item
+      // like "普通笔记" wasn't included in the top-N AX table!).
+      const withinSanityRadius =
+        !visPt || Math.hypot(axCx - visPt.cx, axCy - visPt.cy) <= maxSnapDistancePx;
+      if (withinSanityRadius) {
+        const nx = Math.round(((axCx - captureOriginX) / Math.max(1, captureW)) * 1000);
+        const ny = Math.round(((axCy - captureOriginY) / Math.max(1, captureH)) * 1000);
+        return {
+          found: true,
+          viaAx: true,
+          axElement: matched,
+          cx: axCx,
+          cy: axCy,
+          nx: Math.max(0, Math.min(1000, nx)),
+          ny: Math.max(0, Math.min(1000, ny)),
+        };
+      }
+    }
+  }
+  if (!visPt) return null;
+  return {
+    found: true,
+    viaAx: false,
+    axElement: null,
+    cx: visPt.cx,
+    cy: visPt.cy,
+    nx: visPt.nx,
+    ny: visPt.ny,
+  };
 };
 
 export const isUnrequestedDestructiveAction = ({
@@ -499,7 +650,19 @@ export const createSuperPilotRuntime = ({
   let ttsEnabledPref = true;
   let lastKnownHostUrl = '';
   let lastGroundedTarget = null;
+  let lastTargetAppName = '';
   let dictationArmedUntil = 0;
+
+  const rememberTargetAppFromDetail = (detail = '', fallbackName = '') => {
+    const m = String(detail || '').match(/「([^」]{1,32})」/);
+    const candidate = String(m?.[1] || fallbackName || '').trim();
+    if (
+      candidate
+      && !/^(?:犇马|superwagie|antigravity)$/i.test(candidate)
+    ) {
+      lastTargetAppName = candidate;
+    }
+  };
   let dictationTargetLabel = '';
   let activeLoopToken = 0;
   let activeLoopStepText = '';
@@ -1316,48 +1479,6 @@ export const createSuperPilotRuntime = ({
     })
   );
 
-  const resolvePointWithAxSnap = (
-    obj,
-    axElements,
-    captureW,
-    captureH,
-    captureOriginX = 0,
-    captureOriginY = 0,
-  ) => {
-    const axId = Number(obj?.ax_id);
-    if (Number.isInteger(axId) && axId > 0 && Array.isArray(axElements)) {
-      const matched = axElements.find((el) => Number(el.id) === axId);
-      if (matched && Number.isFinite(matched.cx) && Number.isFinite(matched.cy)) {
-        const cx = Math.round(Number(matched.cx));
-        const cy = Math.round(Number(matched.cy));
-        const nx = Math.round(((cx - captureOriginX) / Math.max(1, captureW)) * 1000);
-        const ny = Math.round(((cy - captureOriginY) / Math.max(1, captureH)) * 1000);
-        return {
-          found: true,
-          viaAx: true,
-          axElement: matched,
-          cx,
-          cy,
-          nx: Math.max(0, Math.min(1000, nx)),
-          ny: Math.max(0, Math.min(1000, ny)),
-        };
-      }
-    }
-    const normPt = readNormalizedPoint(obj);
-    if (!normPt) return null;
-    const cx = Math.round(captureOriginX + (normPt.nx / 1000) * captureW);
-    const cy = Math.round(captureOriginY + (normPt.ny / 1000) * captureH);
-    return {
-      found: true,
-      viaAx: false,
-      axElement: null,
-      cx,
-      cy,
-      nx: normPt.nx,
-      ny: normPt.ny,
-    };
-  };
-
   const locateElementOnScreenWithVlm = async ({
     queryText,
     inspected = null,
@@ -1579,12 +1700,14 @@ export const createSuperPilotRuntime = ({
     return false;
   };
 
-  const runSkydiveClosedLoop = async ({ goal, viaVoice = false, maxSteps = 5 } = {}) => {
+  const runSkydiveClosedLoop = async ({ goal, viaVoice = false, maxSteps = 6 } = {}) => {
     const myRunToken = ++activeLoopToken;
     const executedHistory = [];
     let finalSummary = '';
+    let reachedDone = false;
     let prevStepWasClick = false;
     let prevClickCoords = '';
+    const isCreateNoteOrDocGoal = /(新建|创建|写篇|建个|记个).*(?:笔记|文章|文档|页面)/.test(goal);
 
     try {
       const initStatus = await rpcCall('pilot.status').catch(() => null);
@@ -1599,6 +1722,7 @@ export const createSuperPilotRuntime = ({
           const stCheck = await rpcCall('pilot.status').catch(() => null);
           if (Number(stCheck?.human_takeover?.epoch || 0) > initialTakeoverEpoch) {
             finalSummary = '检测到你正在操作键鼠，小傻犇已自动礼让并停止后续步骤。';
+            reachedDone = true;
             pushFeedItem({
               kind: 'action',
               role: 'assistant',
@@ -1614,9 +1738,10 @@ export const createSuperPilotRuntime = ({
 
         const snap = await rpcCall('pilot.inspect_screen', {
           force: true,
-          use_prewarmed: step === 1,
+          use_prewarmed: step === 1 && !isCreateNoteOrDocGoal,
           include_jpeg_b64: true,
           include_ax: true,
+          include_ocr: isCreateNoteOrDocGoal && routingPolicy === 'local_first',
           prefer_target_window: currentMode !== 'guide',
         }).catch(() => null);
         if (!snap?.jpeg_b64 || myRunToken !== activeLoopToken) break;
@@ -1624,7 +1749,7 @@ export const createSuperPilotRuntime = ({
         if (step > 1 && prevStepWasClick) {
           const diffRatio = Number(snap?.outcome?.raw_changed_ratio ?? 1);
           if (diffRatio < 0.002) {
-            executedHistory.push(`⚠️[上一步点击${prevClickCoords}后画面无变化(0%)，未点中有效按钮或受当前界面遮挡，严禁原地重复点击，请换选正确的 ax_id 或先解除遮挡！]`);
+            executedHistory.push(`⚠️[上一步点击${prevClickCoords}后画面无变化(0%)，未点中有效按钮或弹窗控件不在无障碍表中，严禁原地重复点击或误填无关 ax_id，请改设 "ax_id":0 并用精准视觉坐标 "point":[x,y] 点击目标！]`);
           }
           prevStepWasClick = false;
         }
@@ -1639,10 +1764,23 @@ export const createSuperPilotRuntime = ({
         const suppressBgHudCursor = usingBgTarget || currentMode === 'background';
         const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
         const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
+        const ocrElements = Array.isArray(snap?.ocr_elements) ? snap.ocr_elements : [];
         const axTable = formatAxElementsTable(axElements, 62);
+        const ocrHintLines = ocrElements
+          .filter((el) => /(新建|普通笔记|空白|Markdown|脑图|无标题|请输入标题|基础格式|全部笔记)/i.test(String(el?.text || '')))
+          .slice(0, 14)
+          .map((el) => {
+            const nx = Math.max(0, Math.min(1000, Math.round(((Number(el.cx) - capX) / Math.max(1, capW)) * 1000)));
+            const ny = Math.max(0, Math.min(1000, Math.round(((Number(el.cy) - capY) / Math.max(1, capH)) * 1000)));
+            return `"${String(el.text).slice(0, 18)}" -> point:[${nx},${ny}] @(${Math.round(el.cx)},${Math.round(el.cy)})`;
+          })
+          .join('\n');
         const frontOwner = String(snap?.frontmost_window?.owner_name || wins[0]?.owner_name || '');
         const targetWin = snap?.target_window || snap?.frontmost_window || wins[0] || null;
         const activeTargetOwner = String(targetWin?.owner_name || frontOwner);
+        if (activeTargetOwner && !isSelfOrProtectedIDE(activeTargetOwner, '')) {
+          lastTargetAppName = activeTargetOwner;
+        }
         const winSummary = wins
           .slice(0, 7)
           .map((w) => `${w.owner_name}${w.window_title ? `("${w.window_title}")` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
@@ -1650,31 +1788,36 @@ export const createSuperPilotRuntime = ({
 
         const rawPlan = await callUniHubMultimodalJson({
           systemPrompt:
-            '你是犇马领航伴侣（SuperPilot）的“原生无障碍树 AX + 实时视觉”融合闭环操控智能体。若要点击/输入的控件出现在【无障碍控件表】中，请优先在 action 中填入对应整数 "ax_id":编号（将获得系统级 100% 零误差坐标，且后台无感触发不抢鼠标不抢屏幕！）；若不在控件表中则设 "ax_id":0 并使用当前截图的 0..1000 归一化坐标数组 "point":[x,y]：(0,0) 左上角，(1000,1000) 右下角。'
+            '你是犇马领航伴侣（SuperPilot）的“原生无障碍树 AX + 端侧 ANE-OCR + 实时视觉”融合闭环操控智能体。若要点击/输入的控件确切出现在【无障碍控件表】且位置吻合，可填入对应整数 "ax_id":编号；若目标（例如弹窗菜单里的“普通笔记”）不在无障碍控件表中，**必须设 "ax_id":0** 并使用当前截图的 0..1000 归一化坐标 "point":[x,y]（严禁把不在表里的按钮乱填成别的 ax_id！）。'
             + '请只输出严格合法 JSON（不要代码块或多余文字）：\n'
             + '{"intent":"execute|answer|ignore_ambient","thought":"极简判断","done":false,"step_label":"步骤名","action":{"type":"click_and_type|open_app|activate_app|web_open|click|double_click|right_click|type|press|scroll|point|wait|none","ax_id":0,"point":[500,300],"name":"","url":"","text":"","keys":"","direction":"down","amount":5},"reply":"1句简短口语中文汇报"}\n'
             + '核心准则：\n'
-            + '1. 【后台免抢铁律】：用户说“打开 X / 启动 X / 在 X 里…”时一律用 "open_app"（系统会在后台无感就绪并绑定该应用，绝不抢占用户当前屏幕焦点！）；只有当用户明确要求“切换到 X / 把 X 切到前台”时才可用 "activate_app"。\n'
-            + '2. 若需在某输入框/编辑区输入指定文字，优先一步输出 "type":"click_and_type", "ax_id":编号(或"point":[x,y]), "text":"要输入的文字", "done":true（一步到位后台无感写入！）。\n'
-            + '3. 【最高铁律·零容忍抹除已有笔记】：当用户要求“新建笔记/新建文章/新建文档”时，绝对禁止全选(cmd+a)、删除(backspace/delete)、剪切(cmd+x)，也绝对禁止在当前已打开的旧笔记标题或正文里直接清空/覆盖冒充新建！在有道云笔记中：若左侧搜索框有过滤词导致看不到“+”，必须先点击搜索框右侧“清空×”或顶部面包屑“< / 全部笔记”回到列表（设 "done":false），下一步再点击右上角“+”新建按钮（设 "done":false），若弹出菜单（如“新建笔记/空白文档”）则继续点击该菜单项（设 "done":false），直到画面真正打开全新的“无标题笔记”空白页后再设 "done":true！\n'
-            + '4. 若输入来自常开麦克风(viaVoice=true)且明显是与第三方打电话闲聊（绝非对助手说话；注意“怎么没输入”“你不会吗”是对助手说话，必须用 "intent":"answer" 礼貌回答，绝不可忽略！），返回 "intent":"ignore_ambient", "done":true, "action":{"type":"none"}, "reply":""。\n'
-            + '5. 严禁擅自发送 cmd+a / cmd+x / backspace / delete / cmd+w / cmd+q / cmd+tab / cmd+space，严禁在用户未点名时向 Antigravity 或 犇马 聊天框自行打字发送消息！',
+            + '1. 【应用唤起与前台可见规则】：在 smart_hybrid（默认）与 drive 模式下，用户说“打开 X”或要操作当前未显示在屏幕上的目标应用（例如用户在有道云笔记外说“新建笔记”，而上次目标应用或桌面是有道云笔记但被遮挡）时，先用 "open_app" 或 "activate_app" 将目标应用唤起到前台（若还有后续点击步骤则设 "done":false）；仅在 background 模式下保持纯后台不切屏。\n'
+            + '2. 若需在某输入框/编辑区输入指定文字，优先一步输出 "type":"click_and_type", "ax_id":编号(或"point":[x,y]), "text":"要输入的文字", "done":true。\n'
+            + '3. 【最高铁律·新建笔记分步闭环与零数据抹除】：当用户要求“新建笔记/新建文章/新建文档”时，绝对禁止全选(cmd+a)、删除(backspace/delete)、剪切(cmd+x)，绝不可清空旧笔记冒充新建！在有道云笔记中请严格按画面当前状态推进：\n'
+            + '   - 状态A（画面中**已经弹出**“基础格式 -> 普通笔记 / Markdown / 脑图 / 流程图”新建菜单）：**绝对不要再次点击右上角“+”号**（再点“+”会把菜单关掉！），必须立即直接点击菜单里的 **“普通笔记”**（设 "ax_id":0，用精准 "point":[x,y] 对准“普通笔记”，设 "done":false）！\n'
+            + '   - 状态B（尚未弹出菜单，且能看到搜索框右侧的“+”新建按钮）：点击“+”新建按钮（设 "done":false，等待下一步点击弹窗中的“普通笔记”）。\n'
+            + '   - 状态C（搜索框有过滤词遮住“+”）：先点搜索框清空“×”或返回“<”（设 "done":false）。\n'
+            + '   - 状态D（右侧编辑区已打开全新的空白笔记，显示“请输入标题”/“无标题笔记”且正文为空）：输出 "action":{"type":"none"}, "done":true, "reply":"已经为你新建好空白笔记啦。"！\n'
+            + '4. 若输入来自常开麦克风(viaVoice=true)且明显是与第三方打电话闲聊（注意“怎么没新建”“放到前台”“听不懂吗”是对助手说话，必须立即执行或礼貌回答，绝不可忽略！），返回 "intent":"ignore_ambient", "done":true, "action":{"type":"none"}, "reply":""。\n'
+            + '5. 严禁擅自发送 cmd+a / cmd+x / backspace / delete / cmd+w / cmd+q / cmd+tab / cmd+space，严禁在用户未点名时向 Antigravity 或 犇马 聊天框自行打字！',
           userParts: [
             {
               type: 'text',
               text:
                 `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
                 + `最近对话: ${conversationTurns.slice(-4).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n`
-                + `上次定位: ${lastGroundedTarget ? `${lastGroundedTarget.label}@[${lastGroundedTarget.nx},${lastGroundedTarget.ny}]` : '无'}\n`
+                + `最近操作应用: ${lastTargetAppName || '无'} | 上次定位: ${lastGroundedTarget ? `${lastGroundedTarget.label}@[${lastGroundedTarget.nx},${lastGroundedTarget.ny}]` : '无'}\n`
                 + `前台可见窗口: ${winSummary || '无'}\n`
-                + (usingBgTarget && targetWin ? `【当前后台无感绑定目标窗口(截图仅展示该窗口，零切屏)】: ${targetWin.owner_name}${targetWin.window_title ? `("${targetWin.window_title}")` : ''} [${capX},${capY} ${capW}x${capH}]\n` : '')
-                + (axTable ? `【目标窗口无障碍控件表(优先填入 ax_id)】:\n${axTable}\n` : '')
+                + (usingBgTarget && targetWin ? `【当前后台无感绑定目标窗口】: ${targetWin.owner_name}${targetWin.window_title ? `("${targetWin.window_title}")` : ''} [${capX},${capY} ${capW}x${capH}]\n` : '')
+                + (ocrHintLines ? `【端侧 ANE-OCR 屏幕关键文字精确坐标(点击弹窗菜单优先参考)】:\n${ocrHintLines}\n` : '')
+                + (axTable ? `【目标窗口无障碍控件表(仅当目标确切在表中时填 ax_id，否则填 0)】:\n${axTable}\n` : '')
                 + `已执行步骤: ${executedHistory.join(' -> ') || '无（第1步）'}\n`
                 + `用户目标: ${goal}`,
             },
             { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${snap.jpeg_b64}` } },
           ],
-          maxTokens: 260,
+          maxTokens: 280,
           timeoutMs: 10_000,
         });
 
@@ -1713,13 +1856,41 @@ export const createSuperPilotRuntime = ({
             break;
           }
 
-          const resolvedPt = resolvePointWithAxSnap(act, axElements, capW, capH, capX, capY) || {
+          let resolvedPt = resolvePointWithAxSnap(act, axElements, capW, capH, capX, capY) || {
             cx: Math.round(capX + 0.5 * capW),
             cy: Math.round(capY + 0.5 * capH),
             nx: 500,
             ny: 500,
             viaAx: false,
           };
+
+          // Sub-pixel ANE-OCR snap for non-AX popup items (such as Youdao Note's "普通笔记" React portal):
+          if (
+            !resolvedPt.viaAx
+            && ocrElements.length > 0
+            && ['click', 'double_click'].includes(actType)
+          ) {
+            const metaHint = `${stepLabel} ${plan.thought || ''}`;
+            for (const kw of ['普通笔记', '空白笔记', '空白文档', '新建笔记', 'Markdown']) {
+              if (metaHint.includes(kw)) {
+                const ocrRes = findDeterministicOcrTarget(ocrElements, kw);
+                if (ocrRes?.hit && !ocrRes.ambiguous) {
+                  const ocrCx = Math.round(Number(ocrRes.hit.cx));
+                  const ocrCy = Math.round(Number(ocrRes.hit.cy));
+                  resolvedPt = {
+                    found: true,
+                    viaAx: false,
+                    cx: ocrCx,
+                    cy: ocrCy,
+                    nx: Math.max(0, Math.min(1000, Math.round(((ocrCx - capX) / Math.max(1, capW)) * 1000))),
+                    ny: Math.max(0, Math.min(1000, Math.round(((ocrCy - capY) / Math.max(1, capH)) * 1000))),
+                  };
+                  break;
+                }
+              }
+            }
+          }
+
           const { nx, ny, cx: px, cy: py, viaAx } = resolvedPt;
           if (['click', 'double_click'].includes(actType)) {
             prevStepWasClick = true;
@@ -1867,6 +2038,9 @@ export const createSuperPilotRuntime = ({
                 return { handled: true, ignoredAmbient: false };
               }
               const out = rep?.outcomes?.[0];
+              if (out?.ok && (actType === 'open_app' || actType === 'activate_app' || actType === 'focus_app')) {
+                rememberTargetAppFromDetail(out?.detail, act.name);
+              }
               if (String(out?.detail || '').includes('human_mouse_busy')) {
                 finalSummary = '检测到你正在移动鼠标，小傻犇已自动礼让暂停点击，不与你争抢光标。';
                 pushFeedItem({
@@ -1892,15 +2066,15 @@ export const createSuperPilotRuntime = ({
         }
 
         // Prevent premature blind completion when clicking navigation/create buttons ("新建笔记" requires multi-step UI transition + visual verification!)
-        const isCreateNoteOrDocGoal = /(新建|创建).*(?:笔记|文章|文档|页面)/.test(goal);
         const needsPostClickVerify =
           step < maxSteps
           && (
-            (isCreateNoteOrDocGoal && ['click', 'double_click', 'open_app'].includes(actType))
-            || (step === 1 && ['click', 'open_app'].includes(actType) && /(新建|创建|然后|并且|接着)/.test(goal))
+            (isCreateNoteOrDocGoal && ['click', 'double_click', 'open_app', 'activate_app'].includes(actType))
+            || (step === 1 && ['click', 'open_app', 'activate_app'].includes(actType) && /(新建|创建|然后|并且|接着)/.test(goal))
           );
 
         if (plan.done && !needsPostClickVerify) {
+          reachedDone = true;
           finalSummary = String(plan.reply || '').trim();
           if (finalSummary) {
             pushFeedItem({
@@ -1916,16 +2090,21 @@ export const createSuperPilotRuntime = ({
           break;
         }
 
-        await sleep(380);
+        await sleep(520);
       }
 
       if (finalSummary) {
         recordConversationTurn('assistant', finalSummary);
         void maybeSpeakReply(finalSummary, { viaVoice });
       } else if (executedHistory.length > 0) {
-        const fallbackDone = `已完成 ${executedHistory.length} 步桌面操控。`;
+        const fallbackDone = reachedDone
+          ? `已完成 ${executedHistory.length} 步桌面操控。`
+          : `已尝试执行 ${executedHistory.length} 步（${executedHistory[executedHistory.length - 1]}），尚未确认最终完成态，请查看当前窗口或继续口述下一步。`;
         recordConversationTurn('assistant', fallbackDone);
-        void maybeSpeakReply(fallbackDone, { viaVoice });
+        void maybeSpeakReply(
+          reachedDone ? fallbackDone : '已尝试执行操作，请看下当前界面是否已就绪。',
+          { viaVoice },
+        );
       }
       return {
         handled: executedHistory.length > 0 || Boolean(finalSummary),
@@ -2185,6 +2364,111 @@ export const createSuperPilotRuntime = ({
         text: endMsg,
       });
       void maybeSpeakReply('已退出输入模式。', { viaVoice });
+      return getStatus();
+    }
+
+    // 0a-2b. Explicit Silent Background Open ("在后台打开有道云笔记", "静默启动计算器")
+    const explicitBgOpenMatch = clean.match(
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:在后台|静默|后台无感|悄悄)(?:打开|启动|运行|唤起)\s*[“"「]?([^”"」。！!？?]{1,24})[”"」]?[。！!？?~吧呀呢]*$/,
+    );
+    if (explicitBgOpenMatch?.[1]) {
+      const appQuery = explicitBgOpenMatch[1].trim();
+      const prevSt = await rpcCall('pilot.status').catch(() => null);
+      const prevMode = prevSt?.mode || 'smart_hybrid';
+      if (prevMode !== 'background' && prevMode !== 'dry_run' && prevMode !== 'guide') {
+        await rpcCall('pilot.set_mode', { mode: 'background' }).catch(() => null);
+      }
+      let rep;
+      try {
+        rep = await executeNormalized({
+          commands: [`open_app ${JSON.stringify(appQuery)}`],
+          deterministic_only: true,
+        });
+      } finally {
+        if (prevMode !== 'background' && prevMode !== 'dry_run' && prevMode !== 'guide') {
+          await rpcCall('pilot.set_mode', { mode: prevMode }).catch(() => null);
+        }
+      }
+      const out = rep?.outcomes?.[0];
+      const ok = Boolean(out?.ok);
+      if (ok) rememberTargetAppFromDetail(out?.detail, appQuery);
+      const msg = ok
+        ? (out?.detail || `已在后台静默启动「${appQuery}」。`)
+        : `后台打开「${appQuery}」未成功：${out?.detail || '未找到应用'}`;
+      recordConversationTurn('assistant', msg);
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: '零延迟瞬时指令',
+        tierBadge: '⚡ 端侧直达 · 0 积分',
+        ok,
+        text: msg,
+      });
+      void maybeSpeakReply(msg.replace(/（[^）]*）/g, ''), { viaVoice });
+      return getStatus();
+    }
+
+    // 0a-2c. Contextual Pronoun & Named Foreground Switch ("把这个应用放到前台", "把它调出来", "前台看不到")
+    const fgIntent = extractContextualForegroundIntent(clean);
+    if (fgIntent) {
+      let targetApp = fgIntent.kind === 'named' ? fgIntent.appName : lastTargetAppName;
+      if (!targetApp) {
+        const quickSnap = await rpcCall('pilot.inspect_screen', {
+          force: false,
+          include_jpeg_b64: false,
+          include_ax: false,
+          prefer_target_window: true,
+        }).catch(() => null);
+        const boundOwner = String(quickSnap?.target_window?.owner_name || '').trim();
+        if (boundOwner && !isSelfOrProtectedIDE(boundOwner, '')) {
+          targetApp = boundOwner;
+        } else if (Array.isArray(quickSnap?.active_windows)) {
+          const nonHostWin = quickSnap.active_windows.find(
+            (w) => w?.owner_name && !isSelfOrProtectedIDE(w.owner_name, ''),
+          );
+          if (nonHostWin?.owner_name) {
+            targetApp = String(nonHostWin.owner_name).trim();
+          }
+        }
+      }
+
+      if (!targetApp) {
+        const askMsg = '还没有记录到刚才打开的目标应用，请直接说应用名（例如：“打开有道云笔记”），我会立刻把它放到屏幕最前台。';
+        recordConversationTurn('assistant', askMsg);
+        pushFeedItem({
+          kind: 'action',
+          role: 'assistant',
+          lane: '前台窗口唤起',
+          ok: false,
+          text: askMsg,
+        });
+        void maybeSpeakReply('请直接告诉我应用名称，我马上帮你放到前台。', { viaVoice });
+        return getStatus();
+      }
+
+      const rep = await executeNormalized({
+        commands: [`activate_app ${JSON.stringify(targetApp)}`],
+        deterministic_only: true,
+      });
+      const out = rep?.outcomes?.[0];
+      const ok = Boolean(out?.ok);
+      if (ok) {
+        rememberTargetAppFromDetail(out?.detail, targetApp);
+      }
+      const shownName = lastTargetAppName || targetApp;
+      const msg = ok
+        ? `已将「${shownName}」切换到屏幕最前台显示（零抢鼠标）。`
+        : `唤起「${targetApp}」到前台未成功：${out?.detail || '未知错误'}`;
+      recordConversationTurn('assistant', msg);
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: '零延迟瞬时指令',
+        tierBadge: '⚡ 端侧直达 · 0 积分',
+        ok,
+        text: msg,
+      });
+      void maybeSpeakReply(ok ? `已把${shownName}放到前台啦。` : `未能唤起${targetApp}。`, { viaVoice });
       return getStatus();
     }
 
@@ -2744,7 +3028,14 @@ export const createSuperPilotRuntime = ({
           .map((o) => o?.detail)
           .filter(Boolean)
           .join('；');
-        if (allOk && (/(?:已启动|已在后台无感就绪|已切换并唤起)/.test(combinedDetails) || /^(?:open_app|activate_app|focus_app)\b/i.test(clean))) {
+        if (
+          allOk
+          && (
+            /(?:已启动|已在后台无感就绪|已切换并唤起|已打开并置顶显示)/.test(combinedDetails)
+            || /^(?:open_app|activate_app|focus_app)\b/i.test(clean)
+          )
+        ) {
+          rememberTargetAppFromDetail(combinedDetails);
           lastGroundedTarget = null;
           dictationArmedUntil = 0;
           dictationTargetLabel = '';
@@ -2761,10 +3052,10 @@ export const createSuperPilotRuntime = ({
           ok: allOk,
           text: replyMsg,
         });
-        void maybeSpeakReply(firstOutcome.detail || replyMsg, { viaVoice });
+        void maybeSpeakReply((firstOutcome.detail || replyMsg).replace(/（[^）]*）/g, ''), { viaVoice });
       } else {
-        const isCreateGoal = /(新建|创建).*(?:笔记|文章|文档|页面)/.test(clean);
-        const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: isCreateGoal ? 5 : 4 });
+        const isCreateGoal = /(新建|创建|写篇|建个|记个).*(?:笔记|文章|文档|页面)/.test(clean);
+        const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: isCreateGoal ? 6 : 4 });
         if (loopRes?.ignoredAmbient) {
           const idx = feedItems.indexOf(userFeedEntry);
           if (idx !== -1) feedItems.splice(idx, 1);

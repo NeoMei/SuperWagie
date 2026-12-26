@@ -11,6 +11,7 @@ import {
   cleanSenseVoiceTranscript,
   computeBigramContainment,
   evaluateLocalAsrConfidence,
+  extractContextualForegroundIntent,
   extractJsonFromText,
   extractPointingTargetProbe,
   findDeterministicAxTarget,
@@ -20,6 +21,7 @@ import {
   isNoiseOrBackchannelUtterance,
   isUnrequestedDestructiveAction,
   readNormalizedPoint,
+  resolvePointWithAxSnap,
 } from './superpilot-runtime.js';
 import {
   BROWSERSKILL_GUEST_ID,
@@ -721,6 +723,11 @@ describe('computer-use config ownership', () => {
       '停',
       '在屏幕上画个圆',
       '打开有道云笔记',
+      '把这个应用放到前台',
+      '把它调出来',
+      '前台看不到',
+      '新建一个普通笔记',
+      '新建笔记了吗？',
       '有道云笔记左上角的搜索框在哪里？',
       '当前屏幕上有什么？',
       '向下滚动',
@@ -731,6 +738,55 @@ describe('computer-use config ownership', () => {
       expect(hasComputerDirectedSignal(cmd, { hasFreshTarget: false })).toBe(true);
     }
     expect(hasComputerDirectedSignal('点一下它，输入今日待办', { hasFreshTarget: true })).toBe(true);
+
+    // 3b. Contextual pronoun foregrounding ("把这个应用放到前台", "把它调出来") vs named foregrounding
+    expect(extractContextualForegroundIntent('把这个应用放到前台。')).toEqual({
+      kind: 'contextual',
+      appName: '',
+    });
+    expect(extractContextualForegroundIntent('帮我把它调出来吧')).toEqual({
+      kind: 'contextual',
+      appName: '',
+    });
+    expect(extractContextualForegroundIntent('把刚才打开的软件切到前台')).toEqual({
+      kind: 'contextual',
+      appName: '',
+    });
+    expect(extractContextualForegroundIntent('前台看不到')).toEqual({
+      kind: 'contextual',
+      appName: '',
+    });
+    expect(extractContextualForegroundIntent('把有道云笔记放到前台')).toEqual({
+      kind: 'named',
+      appName: '有道云笔记',
+    });
+
+    // 3c. resolvePointWithAxSnap distance sanity guard rejects hallucinated far-away `ax_id` on Electron React popups
+    const popupAxList = [
+      { id: 3, role: 'AXButton', label: 'NeoMei VIP', cx: 284, cy: 169, w: 36, h: 36 },
+      { id: 12, role: 'AXButton', label: '新建', cx: 1345, cy: 176, w: 28, h: 28 },
+    ];
+    // VLM visually located "普通笔记" at normalized [741, 313] -> (1067, 282) on 1440x900, but hallucinated ax_id=3 @(284,169):
+    const rejectedHallucination = resolvePointWithAxSnap(
+      { ax_id: 3, point: [741, 313] },
+      popupAxList,
+      1440,
+      900,
+    );
+    expect(rejectedHallucination?.viaAx).toBe(false);
+    expect(rejectedHallucination?.cx).toBe(1067);
+    expect(rejectedHallucination?.cy).toBe(282);
+
+    // Valid AX snap within <=95px tolerance still snaps to exact sub-pixel AX center @(1345, 176):
+    const validSnap = resolvePointWithAxSnap(
+      { ax_id: 12, point: [930, 198] },
+      popupAxList,
+      1440,
+      900,
+    );
+    expect(validSnap?.viaAx).toBe(true);
+    expect(validSnap?.cx).toBe(1345);
+    expect(validSnap?.cy).toBe(176);
 
     // 4. TTS self-echo bigram containment detector catches partial speaker bleed
     expect(computeBigramContainment('给你画好发光圆环啦', '已经在屏幕上给你画好发光圆环啦')).toBeGreaterThan(0.8);
