@@ -7,6 +7,8 @@ import type { ThemeContextValue } from '@/contexts/theme-system-context';
 
 const ORIGIN = 'https://xuangene.quukk.com';
 const REAL_ORIGIN = 'https://www.xuangene.com';
+const GROUP_ID = '11111111-1111-4111-8111-11111111111a';
+const WS_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 let feedSection: XgSidebarSection | null = null;
 let feedListener: (() => void) | null = null;
@@ -822,6 +824,147 @@ test('Web iframe mention postMessage from the platform origin inserts into the o
     } finally {
       switchSpy.mockRestore();
     }
+  });
+});
+
+test('Web iframe project_group mention postMessage inserts the target and group hint, and missing old node fields stay ignored', async () => {
+  await withPaneHarness({}, async ({ headerSlot, container }) => {
+    const platformTab = headerSlot.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!;
+    await act(async () => {
+      platformTab.click();
+      await wait(60);
+    });
+    const iframe = container.querySelector('iframe')!;
+    expect(iframe).not.toBeNull();
+    Object.defineProperty(iframe, 'contentWindow', {
+      configurable: true,
+      value: { postMessage: () => {} },
+    });
+
+    useXuangeneWorkspaceStore.getState().setCollabOrigin({
+      sessionId: 'ses_origin',
+      directory: '/repo/origin',
+      issueId: null,
+      workspaceId: null,
+      taskId: null,
+      projectGroup: { groupId: GROUP_ID, memberId: 'mem-self', workspaceId: WS_ID },
+    });
+    useSessionUIStore.setState({ currentSessionId: 'ses_other' });
+    const switchSpy = spyOn(useSessionUIStore.getState(), 'setCurrentSession').mockImplementation((id, directoryHint) => {
+      useSessionUIStore.setState({ currentSessionId: id, currentSessionDirectory: directoryHint ?? null });
+    });
+
+    try {
+      type MentionMessage = {
+        type: string;
+        kind?: string;
+        nodeId?: string;
+        nodeName?: string;
+        groupId?: string;
+        memberId?: string;
+        memberName?: string;
+        workspaceId?: string;
+      };
+      const send = async (data: MentionMessage) => {
+        await act(async () => {
+          window.dispatchEvent(new MessageEvent('message', { data, origin: ORIGIN, source: iframe.contentWindow }));
+          await wait(15);
+        });
+      };
+
+      await send({
+        type: 'xuangene:mention',
+        kind: 'project_group',
+        groupId: GROUP_ID,
+        memberId: 'mem-other',
+        memberName: '开发工程师',
+        workspaceId: WS_ID,
+      });
+      expect(switchSpy).toHaveBeenCalledTimes(1);
+      expect(useSessionUIStore.getState().currentSessionId).toBe('ses_origin');
+      expect(useInputStore.getState().pendingInputText).toBe('@开发工程师 ');
+      expect(useInputStore.getState().pendingInputMode).toBe('append-inline');
+      expect(useInputStore.getState().pendingInputTarget).toBeNull();
+      const hint = useInputStore.getState().getPendingSyntheticParts(null)?.[0]?.text ?? '';
+      expect(hint).toContain('本条用户消息中出现 @开发工程师 时');
+      expect(hint).toContain('若 @ 的是你自己，直接在本会话回答即可，不要发协作消息。');
+      expect(hint).toContain(`若当前会话不是项目组 ${GROUP_ID} 的成员会话，忽略这条 @ 指令。`);
+
+      // Old schema branch still requires nodeId/nodeName, and mismatched group payloads are ignored.
+      useInputStore.getState().setPendingInputText(null);
+      useInputStore.getState().setPendingSyntheticParts(null);
+      await send({ type: 'xuangene:mention' });
+      await send({
+        type: 'xuangene:mention',
+        kind: 'project_group',
+        groupId: GROUP_ID,
+        memberId: 'mem-other',
+        memberName: '开发工程师',
+        workspaceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      });
+      expect(useInputStore.getState().pendingInputText).toBeNull();
+      expect(useInputStore.getState().getPendingSyntheticParts(null) ?? []).toEqual([]);
+      expect(switchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      switchSpy.mockRestore();
+    }
+  });
+});
+
+test('Electron project_group mention hash inserts once, clears the hash in-page and keeps activeUrl clean', async () => {
+  await withPaneHarness({ electron: true }, async ({ headerSlot, container, handoffCalls }) => {
+    const platformTab = headerSlot.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!;
+    await act(async () => {
+      platformTab.click();
+      await wait(60);
+    });
+    const webview = container.querySelector('webview')!;
+    expect(webview).not.toBeNull();
+    const scripts: string[] = [];
+    Object.assign(webview, {
+      executeJavaScript: async (code: string) => {
+        scripts.push(code);
+        return true;
+      },
+    });
+
+    useXuangeneWorkspaceStore.getState().setCollabOrigin({
+      sessionId: 'ses_origin',
+      directory: '/repo/origin',
+      issueId: null,
+      workspaceId: null,
+      taskId: null,
+      projectGroup: { groupId: GROUP_ID, memberId: 'mem-self', workspaceId: WS_ID },
+    });
+    useSessionUIStore.setState({ currentSessionId: 'ses_origin' });
+
+    const cleanUrl = `${ORIGIN}/kf-group-collab?groupId=${GROUP_ID}&memberId=mem-other&workspaceId=${WS_ID}`;
+    const hashUrl = `${cleanUrl}#xuangene-mention?kind=project_group&groupId=${GROUP_ID}&memberId=mem-other&memberName=${encodeURIComponent('开发工程师')}&workspaceId=${WS_ID}`;
+    const dispatchInPage = async (url: string) => {
+      const event = new Event('did-navigate-in-page');
+      Object.assign(event, { url });
+      await act(async () => {
+        webview.dispatchEvent(event);
+        await wait(20);
+      });
+    };
+
+    await dispatchInPage(hashUrl);
+    expect(useInputStore.getState().pendingInputText).toBe('@开发工程师 ');
+    expect(useInputStore.getState().getPendingSyntheticParts(null)?.[0]?.text).toContain(`若当前会话不是项目组 ${GROUP_ID} 的成员会话`);
+    expect(scripts).toContain('history.replaceState(null, "", location.pathname + location.search)');
+
+    useInputStore.getState().setPendingInputText(null);
+    useInputStore.getState().setPendingSyntheticParts(null);
+    await dispatchInPage(cleanUrl);
+    expect(useInputStore.getState().pendingInputText).toBeNull();
+
+    const reloadButton = headerSlot.querySelector<HTMLButtonElement>('[data-action="reload"]')!;
+    await act(async () => {
+      reloadButton.click();
+      await wait(40);
+    });
+    expect(handoffCalls.at(-1)?.returnTo).toBe(`/kf-group-collab?groupId=${GROUP_ID}&memberId=mem-other&workspaceId=${WS_ID}`);
   });
 });
 

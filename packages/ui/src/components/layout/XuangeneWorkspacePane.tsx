@@ -57,6 +57,14 @@ const platformMessageSchema = z.union([
   z.object({ type: z.literal('xuangene:logout') }).passthrough(),
   z.object({
     type: z.literal(COLLAB_MENTION_TYPE),
+    kind: z.literal('project_group'),
+    groupId: z.string(),
+    memberId: z.string(),
+    memberName: z.string(),
+    workspaceId: z.string(),
+  }).passthrough(),
+  z.object({
+    type: z.literal(COLLAB_MENTION_TYPE),
     nodeId: z.string(),
     nodeName: z.string(),
   }).passthrough(),
