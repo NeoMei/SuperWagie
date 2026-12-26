@@ -36,21 +36,32 @@ export const stageSuperPilotResource = ({
   fs.mkdirSync(destDir, { recursive: true });
   const existingManifestPath = path.join(destDir, 'manifest.json');
   const existingBinPath = path.join(destDir, binaryName);
+  const candidateSourceBin = process.env.SUPERPILOT_PREBUILT_BINARY
+    || process.env.SUPERPILOT_SOURCE_BINARY
+    || path.join(sourceDir, 'target', 'release', binaryName);
+  const defaultToml = process.env.SUPERPILOT_SOURCE_CONFIG
+    || path.join(sourceDir, 'config', 'superpilot.default.toml');
+  const currentSourceSha = fs.existsSync(candidateSourceBin) ? sha256File(candidateSourceBin) : null;
+  const currentConfigSha = fs.existsSync(defaultToml) ? sha256File(defaultToml) : null;
 
   if (fs.existsSync(existingManifestPath) && fs.existsSync(existingBinPath) && !process.env.SUPERPILOT_FORCE_RESTAGE) {
     try {
       const manifest = JSON.parse(fs.readFileSync(existingManifestPath, 'utf8'));
+      const sourceUnchanged = !currentSourceSha || manifest.sourceBinarySha256 === currentSourceSha;
+      const configUnchanged = !currentConfigSha || manifest.configSha256 === currentConfigSha;
       if (
         manifest.component === 'superpilot'
         && manifest.target === target
         && sha256File(existingBinPath) === manifest.binarySha256
+        && sourceUnchanged
+        && configUnchanged
       ) {
         return { reused: true, manifest };
       }
     } catch {}
   }
 
-  let builtBin = process.env.SUPERPILOT_PREBUILT_BINARY || path.join(sourceDir, 'target', 'release', binaryName);
+  let builtBin = candidateSourceBin;
   if (!fs.existsSync(builtBin) && fs.existsSync(path.join(sourceDir, 'Cargo.toml'))) {
     const build = spawnSync('cargo', ['build', '--release', '-p', 'superpilot-daemon'], {
       cwd: sourceDir,
@@ -85,7 +96,6 @@ export const stageSuperPilotResource = ({
     }
   }
 
-  const defaultToml = path.join(sourceDir, 'config', 'superpilot.default.toml');
   if (fs.existsSync(defaultToml)) {
     fs.copyFileSync(defaultToml, path.join(destDir, 'superpilot.default.toml'));
   }
@@ -113,6 +123,8 @@ export const stageSuperPilotResource = ({
     target,
     binary: binaryName,
     binarySha256,
+    sourceBinarySha256: sha256File(builtBin),
+    configSha256: fs.existsSync(defaultToml) ? sha256File(defaultToml) : null,
     files,
   };
   fs.writeFileSync(existingManifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');

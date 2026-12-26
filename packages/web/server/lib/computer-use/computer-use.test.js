@@ -8,6 +8,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createComputerUseRuntime } from './index.js';
 import {
+  computeBigramContainment,
+  hasComputerDirectedSignal,
+  isNoiseOrBackchannelUtterance,
+} from './superpilot-runtime.js';
+import {
   BROWSERSKILL_GUEST_ID,
   BROWSERSKILL_MCP_NAME,
   CUA_GUEST_ID,
@@ -654,5 +659,71 @@ describe('computer-use config ownership', () => {
     fs.writeFileSync(store, JSON.stringify({ paths: [] }));
     await open().prepareBeforeOpenCodeStart();
     expect(fs.existsSync(shim)).toBe(true);
+  });
+
+  it('filters always-on microphone noise, backchannel fillers, TTS self-echo, and WeChat phone chatter while allowing real Skydive voice commands', () => {
+    // 1. Exact backchannels & punctuation noise observed in live 80-item test log
+    for (const filler of [
+      '',
+      '。',
+      '…',
+      '嗯。',
+      '嗯嗯嗯嗯嗯。',
+      '哦。',
+      '是真的呀。',
+      '是这样的。',
+      '对，对。',
+      '随便吧。',
+      '无所谓。',
+      '不过，那个那个。',
+      '那，逗死了。',
+      '但他。',
+      '那就。',
+      '对，我也感觉是。',
+    ]) {
+      expect(isNoiseOrBackchannelUtterance(filler)).toBe(true);
+    }
+
+    // 2. Exact ambient third-party / WeChat call utterances from live test log must NOT pass computer-directed gate
+    for (const ambient of [
+      '你看了那个新疆人的那个视频了，对吧？',
+      '就是纹身性质的。',
+      '就是他，他批了那个第三档的东西，用不了。',
+      '毕竟老大被抓了，是吧。',
+      '不过，他们无所谓。',
+      '那你做到这个层面，那个利润到这个层面。',
+      '怎么可能他有钱了呀？就干这事呀。',
+      '那个园子里。',
+      '他们现在在那个。',
+      '发给别人了，我嘞个去。',
+      '我让他不要管。',
+      '慢慢修吧。',
+      '我就坐到牛马里了。',
+      '对安卓手机的应用，然后后来就改，后来不改了。',
+      '还有这个。',
+      '今天做的这个语音助手也是个傻手机。',
+    ]) {
+      expect(hasComputerDirectedSignal(ambient, { hasFreshTarget: false })).toBe(false);
+    }
+
+    // 3. Real Skydive voice commands & questions MUST pass cleanly
+    for (const cmd of [
+      '停',
+      '在屏幕上画个圆',
+      '打开有道云笔记',
+      '有道云笔记左上角的搜索框在哪里？',
+      '当前屏幕上有什么？',
+      '向下滚动',
+      '对比一下刚才和现在的画面',
+      '小傻犇，今天天气怎么样',
+    ]) {
+      expect(isNoiseOrBackchannelUtterance(cmd)).toBe(false);
+      expect(hasComputerDirectedSignal(cmd, { hasFreshTarget: false })).toBe(true);
+    }
+    expect(hasComputerDirectedSignal('点一下它，输入今日待办', { hasFreshTarget: true })).toBe(true);
+
+    // 4. TTS self-echo bigram containment detector catches partial speaker bleed
+    expect(computeBigramContainment('给你画好发光圆环啦', '已经在屏幕上给你画好发光圆环啦')).toBeGreaterThan(0.8);
+    expect(computeBigramContainment('打开有道云笔记', '已经在屏幕上给你画好发光圆环啦')).toBeLessThan(0.2);
   });
 });
