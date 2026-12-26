@@ -271,6 +271,18 @@ const runAction = async (
   }
 };
 
+const SVG = {
+  eye: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  mic: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`,
+  stop: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>`,
+  gear: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`,
+  target: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>`,
+  refresh: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><polyline points="21 3 21 8 16 8"/></svg>`,
+  shield: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>`,
+  bolt: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  frame: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>`,
+};
+
 const renderWindowChips = (windows: DetectedWindowInfo[]): string => {
   if (!windows.length) return '';
   return `<div class="win-chips">
@@ -278,7 +290,7 @@ const renderWindowChips = (windows: DetectedWindowInfo[]): string => {
       .slice(0, 4)
       .map((w) => {
         const label = `${w.owner_name}${w.window_title && !w.masked ? ` · ${w.window_title.slice(0, 10)}` : ''}`;
-        return `<button type="button" class="win-chip" data-highlight-win="${escapeHtml(w.owner_name)}" title="${escapeHtml(t('clickToHighlight'))} ${escapeHtml(label)}">🎯 ${escapeHtml(label)}</button>`;
+        return `<button type="button" class="win-chip" data-highlight-win="${escapeHtml(w.owner_name)}" title="${escapeHtml(t('clickToHighlight'))} ${escapeHtml(label)}">${SVG.target} ${escapeHtml(label)}</button>`;
       })
       .join('')}
   </div>`;
@@ -288,7 +300,7 @@ const renderFeedItem = (item: PilotFeedItem, disabled: boolean): string => {
   if (item.kind === 'user') {
     return `<div class="msg-row user">
       <div class="bubble-user">${escapeHtml(item.text)}</div>
-      ${item.attachedScreen ? `<span class="bubble-sub">📸 ${escapeHtml(t('attachScreen'))}</span>` : ''}
+      ${item.attachedScreen ? `<span class="bubble-sub">${SVG.frame} ${escapeHtml(t('attachScreen'))}</span>` : ''}
     </div>`;
   }
 
@@ -296,7 +308,7 @@ const renderFeedItem = (item: PilotFeedItem, disabled: boolean): string => {
     return `<div class="msg-row assistant">
       <div class="card-msg">
         <div class="card-head">
-          <span class="lane-tag rec">👁 ${escapeHtml(item.title || t('monitorTitle'))}</span>
+          <span class="lane-tag rec">${SVG.eye} ${escapeHtml(item.title || t('monitorTitle'))}</span>
           ${item.resolution ? `<span class="bubble-sub">${escapeHtml(item.resolution)}</span>` : ''}
         </div>
         ${item.thumbnailDataUrl ? `<img class="card-thumb" data-act="recognize" src="${item.thumbnailDataUrl}" alt="screen" />` : ''}
@@ -311,7 +323,7 @@ const renderFeedItem = (item: PilotFeedItem, disabled: boolean): string => {
     return `<div class="msg-row assistant">
       <div class="card-msg approval">
         <div class="card-head">
-          <span class="lane-tag">🛡️ ${escapeHtml(item.lane || 'SafetyGate')}</span>
+          <span class="lane-tag">${SVG.shield} ${escapeHtml(item.lane || 'SafetyGate')}</span>
           ${state !== 'pending' ? `<span class="bubble-sub">${escapeHtml(t(`${state}Badge`))}</span>` : ''}
         </div>
         <div class="card-text">${formatRichText(item.text)}</div>
@@ -331,7 +343,7 @@ const renderFeedItem = (item: PilotFeedItem, disabled: boolean): string => {
     return `<div class="msg-row assistant">
       <div class="card-msg">
         <div class="card-head">
-          <span class="lane-tag">🧭 ${escapeHtml(item.lane || 'Workspace')}</span>
+          <span class="lane-tag">${SVG.bolt} ${escapeHtml(item.lane || 'Workspace')}</span>
         </div>
         <div class="card-text">${formatRichText(item.text)}</div>
         ${
@@ -348,7 +360,7 @@ const renderFeedItem = (item: PilotFeedItem, disabled: boolean): string => {
   return `<div class="msg-row assistant">
     <div class="card-msg">
       <div class="card-head">
-        <span class="lane-tag">⚡ ${escapeHtml(item.lane || 'SuperPilot')}</span>
+        <span class="lane-tag">${SVG.bolt} ${escapeHtml(item.lane || 'SuperPilot')}</span>
       </div>
       <div class="card-text">${formatRichText(item.text)}</div>
     </div>
@@ -379,10 +391,10 @@ function render(forceScrollBottom = false): void {
         <span class="pill-state ${live ? 'live' : ''}">${escapeHtml(statePillText(view))}</span>
       </div>
       <div class="top-acts">
-        <button type="button" class="icon-pill ${view?.watchActive ? 'on' : ''}" data-act="toggle-watch-pill" ${disabled ? 'disabled' : ''}>👁 ${escapeHtml(t('btnWatchShort'))}</button>
-        <button type="button" class="icon-pill ${view?.micActive ? 'on' : ''}" data-act="toggle-mic-pill" ${disabled ? 'disabled' : ''}>🎙 ${escapeHtml(t('btnMicShort'))}</button>
-        <button type="button" class="icon-pill danger" data-act="estop" ${disabled ? 'disabled' : ''}>⏹</button>
-        <button type="button" class="icon-pill" data-tab="settings" title="${escapeHtml(t('settingsTitle'))}">⚙️</button>
+        <button type="button" class="icon-pill ${view?.watchActive ? 'on' : ''}" data-act="toggle-watch-pill" ${disabled ? 'disabled' : ''}>${SVG.eye}<span>${escapeHtml(t('btnWatchShort'))}</span></button>
+        <button type="button" class="icon-pill ${view?.micActive ? 'on' : ''}" data-act="toggle-mic-pill" ${disabled ? 'disabled' : ''}>${SVG.mic}<span>${escapeHtml(t('btnMicShort'))}</span></button>
+        <button type="button" class="icon-pill danger" data-act="estop" title="${escapeHtml(t('emergencyStop'))}" ${disabled ? 'disabled' : ''}>${SVG.stop}</button>
+        <button type="button" class="icon-pill" data-tab="settings" title="${escapeHtml(t('settingsTitle'))}">${SVG.gear}<span>${escapeHtml(t('btnSettingsShort'))}</span></button>
       </div>
     `;
   }
@@ -416,13 +428,13 @@ function render(forceScrollBottom = false): void {
     : t('noFrameYet');
   const vt = view.voiceTelemetry;
   const voiceStatus = view.micActive
-    ? `${vt.speechActive ? `🟢 ${t('speechDetected')}` : `🎙 ${t('micStatusOn')}`} · ${vt.speechSegments} ${t('segmentsCount')}`
-    : `🎙 ${t('micStatusOff')}`;
+    ? `${vt.speechActive ? `${t('speechDetected')}` : `${t('micStatusOn')}`} · ${vt.speechSegments} ${t('segmentsCount')}`
+    : `${t('micStatusOff')}`;
 
   monitorEl.innerHTML = `
     <div class="mon-head">
       <span class="mon-title">${escapeHtml(t('monitorTitle'))}</span>
-      <button type="button" class="btn" style="height:22px;font-size:11px;padding:0 8px" data-act="recognize" ${disabled ? 'disabled' : ''}>🔄 ${escapeHtml(t('refreshRecognize'))}</button>
+      <button type="button" class="btn" style="height:22px;font-size:11px;padding:0 8px" data-act="recognize" ${disabled ? 'disabled' : ''}>${SVG.refresh} ${escapeHtml(t('refreshRecognize'))}</button>
     </div>
     <div class="mon-body">
       <div class="thumb-box" data-act="recognize" title="${escapeHtml(t('refreshRecognize'))}">
@@ -467,10 +479,10 @@ function render(forceScrollBottom = false): void {
           <div class="welcome-title">${escapeHtml(t('emptyWelcomeTitle'))}</div>
           <div class="welcome-desc">${escapeHtml(t('emptyWelcomeDesc'))}</div>
           <div class="prompt-chips">
-            <button type="button" class="prompt-chip" data-prompt="${escapeHtml(t('chipRecognize'))}">👁 ${escapeHtml(t('chipRecognize'))}</button>
-            <button type="button" class="prompt-chip" data-prompt="${escapeHtml(t('chipHighlight'))}">🎯 ${escapeHtml(t('chipHighlight'))}</button>
-            <button type="button" class="prompt-chip" data-prompt="${escapeHtml(t('chipScroll'))}">📜 ${escapeHtml(t('chipScroll'))}</button>
-            <button type="button" class="prompt-chip" data-prompt="press cmd+q">🛡️ ${escapeHtml(t('chipGuard'))}</button>
+            <button type="button" class="prompt-chip" data-prompt="${escapeHtml(t('chipRecognize'))}">${SVG.eye} ${escapeHtml(t('chipRecognize'))}</button>
+            <button type="button" class="prompt-chip" data-prompt="${escapeHtml(t('chipHighlight'))}">${SVG.target} ${escapeHtml(t('chipHighlight'))}</button>
+            <button type="button" class="prompt-chip" data-prompt="${escapeHtml(t('chipScroll'))}">${SVG.bolt} ${escapeHtml(t('chipScroll'))}</button>
+            <button type="button" class="prompt-chip" data-prompt="press cmd+q">${SVG.shield} ${escapeHtml(t('chipGuard'))}</button>
           </div>
         </div>
       `;
@@ -497,7 +509,7 @@ function render(forceScrollBottom = false): void {
   }
   modeSelectEl.disabled = disabled;
 
-  attachBtnEl.textContent = `📸 ${t('attachScreen')}`;
+  attachBtnEl.innerHTML = `${SVG.frame}<span>${escapeHtml(t('attachScreen'))}</span>`;
   attachBtnEl.classList.toggle('active', attachScreen);
   clearBtnEl.textContent = view.feed.length > 0 ? t('clearChat') : '';
   clearBtnEl.style.display = view.feed.length > 0 ? 'inline-block' : 'none';
