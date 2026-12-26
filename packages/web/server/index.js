@@ -2980,20 +2980,44 @@ async function main(options = {}) {
     refreshOpenCodeAfterConfigChange,
     superPilotOverrides: {
       resolveUniHubBinding: async () => {
-        const vision = await modelConfigurationRuntime
-          .resolveBinding('vision', { supportedProtocols: ['openai-compatible'] })
-          .catch(() => null);
-        const stt = await modelConfigurationRuntime
-          .resolveBinding('stt-realtime', { supportedProtocols: ['openai-compatible'] })
-          .catch(() => null);
-        const base = vision || stt;
+        const fallbackRuntime = !isEnterpriseMode()
+          ? createModelConfigurationRuntime({
+            platformServicesEnabled: () => true,
+            requirePlatformConnections: () => false,
+            dataDir: OPENCHAMBER_DATA_DIR,
+            readOpenCodeCredentials,
+            useProductManagedMedia: () => false,
+            readModelBootstrapCredential: (ref) => modelBootstrapStore.getSecret(ref),
+            deleteModelBootstrapCredential: (ref) => modelBootstrapStore.deleteSecret(ref),
+          })
+          : null;
+        const resolvePurpose = async (purpose) => (
+          await modelConfigurationRuntime
+            .resolveBinding(purpose, { supportedProtocols: ['openai-compatible'] })
+            .catch(() => null)
+          || (fallbackRuntime
+            ? await fallbackRuntime
+              .resolveBinding(purpose, { supportedProtocols: ['openai-compatible'] })
+              .catch(() => null)
+            : null)
+        );
+        const sttRealtime = await resolvePurpose('stt-realtime');
+        const sttShort = sttRealtime || await resolvePurpose('stt-short');
+        const vision = await resolvePurpose('vision');
+        const ocr = (!vision && !sttShort) ? await resolvePurpose('ocr') : null;
+        const base = sttShort || vision || ocr;
         if (!base?.baseUrl || !base?.apiKey) return null;
+        // `qwen-vl-ocr` is dedicated OCR text extraction; use `qwen3-vl-plus` for multimodal GUI planning & Q&A.
+        const rawVisionModel = vision?.model || '';
+        const plannerModel = (!rawVisionModel || /ocr/i.test(rawVisionModel))
+          ? 'qwen3-vl-plus'
+          : rawVisionModel;
         return {
           baseUrl: base.baseUrl,
           apiKey: base.apiKey,
-          fastModel: vision?.model || 'deepseek-v4.1-flash',
-          verifyModel: vision?.model || 'deepseek-v4.1-flash',
-          asrModel: stt?.model || 'qwen3-asr-flash',
+          fastModel: plannerModel,
+          verifyModel: plannerModel,
+          asrModel: sttShort?.model || 'qwen3-asr-flash',
         };
       },
     },

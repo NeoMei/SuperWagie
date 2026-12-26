@@ -69,8 +69,21 @@ export const stageSuperPilotResource = ({
   }
 
   const destBin = path.join(destDir, binaryName);
+  // Always unlink existing Mach-O binary before copying so macOS APFS does not retain a stale kernel cs_blob on the vnode.
+  fs.rmSync(destBin, { force: true });
   fs.copyFileSync(builtBin, destBin);
   if (!isWin) fs.chmodSync(destBin, 0o755);
+  if (process.platform === 'darwin') {
+    const signIdentity = process.env.SUPERPILOT_CODESIGN_IDENTITY || 'Developer ID Application: QUUKK LLC. (UJ9QW86MZ3)';
+    const signed = spawnSync(
+      '/usr/bin/codesign',
+      ['--force', '--options', 'runtime', '--identifier', 'com.quukk.superwagie.superpilot', '--sign', signIdentity, destBin],
+      { stdio: 'ignore' },
+    );
+    if (signed.status !== 0) {
+      // Leave Apple linker's ad-hoc signature untouched if Developer ID identity is absent on a contributor machine.
+    }
+  }
 
   const defaultToml = path.join(sourceDir, 'config', 'superpilot.default.toml');
   if (fs.existsSync(defaultToml)) {

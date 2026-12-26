@@ -664,16 +664,19 @@ function render(forceScrollBottom = false): void {
 
   // 5. HERO VOICE COMPANION DOCK + Animated "小傻犇 Pilot" Mascot Bar!
   voiceDockEl.classList.toggle('live-call', voiceLive);
-  const speaking = voiceLive && (view.voiceTelemetry.speechActive || view.voiceTelemetry.lastRms > 0.015);
+  const transcribing = voiceLive && Boolean(view.voiceTelemetry.transcribing);
+  const speaking = voiceLive && (Boolean(view.voiceTelemetry.speechActive) || transcribing);
   const moodText = pokeQuip
     ? pokeQuip
-    : speaking
-      ? t('mascotMoodSpeaking')
-      : voiceLive
-        ? t('mascotMoodListening')
-        : view.watchActive
-          ? t('mascotMoodWatching')
-          : t('mascotMoodIdle');
+    : transcribing
+      ? t('voiceTranscribingStatus')
+      : speaking
+        ? t('mascotMoodSpeaking')
+        : voiceLive
+          ? t('mascotMoodListening')
+          : view.watchActive
+            ? t('mascotMoodWatching')
+            : t('mascotMoodIdle');
 
   const mascotHeaderHtml = `
     <div class="mascot-bar">
@@ -702,7 +705,7 @@ function render(forceScrollBottom = false): void {
             <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
             <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
           </div>
-          <span class="voice-live-text">${escapeHtml(speaking ? t('voiceSpeakingStatus') : t('voiceListeningStatus'))}</span>
+          <span class="voice-live-text">${escapeHtml(transcribing ? t('voiceTranscribingStatus') : speaking ? t('voiceSpeakingStatus') : t('voiceListeningStatus'))}</span>
         </div>
         <span class="voice-timer">${elapsed}</span>
       </div>
@@ -991,10 +994,16 @@ host.onReady((context: HostReadyContext) => {
   render();
   if (pollTimer) return;
   void loadStatus();
-  // Fast 2.2s poll during active voice sessions for snappy speech recognition & RMS feedback; 6s when idle
+  // Adaptive fast poll: 700ms during active voice sessions so spoken transcripts print immediately; 2.8s when idle
+  let lastIdlePollAt = 0;
   pollTimer = setInterval(() => {
-    if (!busyAction && !document.hidden) void loadStatus();
-  }, 2_200);
+    if (busyAction || document.hidden) return;
+    const now = Date.now();
+    if (statusView?.micActive || (now - lastIdlePollAt >= 2_800)) {
+      lastIdlePollAt = now;
+      void loadStatus();
+    }
+  }, 700);
   // 1s local clock tick so the voice call timer (`00:01`, `00:02`...) updates smoothly
   timerTick = setInterval(() => {
     if (statusView?.micActive && !busyAction && activeTab === 'main') {

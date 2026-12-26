@@ -5,6 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isEnterpriseMode } from '../enterprise-mode.js';
+import { transcribeAudio } from '../tts/stt.js';
 import {
   CUA_SILENT_ENV,
   SUPERWAGIE_MACOS_BUNDLE_ID,
@@ -47,12 +48,16 @@ const canConnectEndpoint = (socketPath, timeoutMs = 200) => new Promise((resolve
 const LANE_LABELS = {
   instant: '零延迟瞬时指令',
   browser_skill: 'Browser-Skill 后台语义 DOM',
-  cua_background: 'CUA 后台无感操控',
+  browser_skill_dom: 'Browser-Skill 后台语义 DOM',
+  cua_background: '本机桌面应用操控',
+  cua_background_ax: '本机桌面应用操控',
   cua_foreground: '前台接管执行',
+  foreground_drive_hid: '前台接管执行',
   guide_overlay: 'AppKit 屏幕透明画笔',
+  hud_overlay: 'AppKit 屏幕透明画笔',
   dry_run_simulated: '演练沙盒预演',
   workspace_callback: '犇马主工作区协同',
-  noop: '系统等待/节流',
+  noop: '系统响应',
 };
 
 const MODE_SHORT_LABELS = {
@@ -90,6 +95,7 @@ export const createSuperPilotRuntime = ({
   let latestPerception = null;
   let voiceSessionStartedAt = null;
   let drainingUtterances = false;
+  let voiceTranscribingCount = 0;
   let mascotLoopTimer = null;
   let mascotSyncBusy = false;
   let autoHideOnStart = true;
@@ -222,8 +228,8 @@ export const createSuperPilotRuntime = ({
       await rpcCall('pilot.configure_unihub', {
         base_url: resolved?.baseUrl || 'https://llmrouter.quukk.com/v1',
         api_key: resolved?.apiKey || null,
-        fast_model: resolved?.fastModel || 'deepseek-v4.1-flash',
-        verify_model: resolved?.verifyModel || 'deepseek-v4.1-flash',
+        fast_model: resolved?.fastModel || 'qwen3-vl-plus',
+        verify_model: resolved?.verifyModel || 'qwen3-vl-plus',
         asr_model: resolved?.asrModel || 'qwen3-asr-flash',
       });
     } catch (err) {
@@ -429,7 +435,7 @@ export const createSuperPilotRuntime = ({
         },
         signal: controller.signal,
         body: JSON.stringify({
-          model: binding.fastModel || 'deepseek-v4.1-flash',
+          model: (!binding.fastModel || /ocr/i.test(binding.fastModel)) ? 'qwen3-vl-plus' : binding.fastModel,
           max_tokens: 420,
           temperature: 0.2,
           messages: [
@@ -523,39 +529,79 @@ export const createSuperPilotRuntime = ({
 
   const highlightTargetOnHud = async ({ queryText = '', windowTarget = null } = {}) => {
     await startDaemon();
-    let targetWin = windowTarget;
-    if (!targetWin) {
-      const inspected = await rpcCall('pilot.inspect_screen', {
-        force: false,
-        include_jpeg_b64: false,
-      }).catch(() => null);
-      const wins = Array.isArray(inspected?.active_windows)
-        ? inspected.active_windows
-        : (latestPerception?.activeWindows || []);
-      const lower = String(queryText || '').toLowerCase();
-      targetWin = wins.find((w) => {
+    const doctor = await rpcCall('pilot.doctor').catch(() => null);
+    const screenW = Number(doctor?.display?.main_width || 1440);
+    const screenH = Number(doctor?.display?.main_height || 900);
+
+    const inspected = !windowTarget
+      ? await rpcCall('pilot.inspect_screen', { force: false, include_jpeg_b64: false }).catch(() => null)
+      : null;
+    const wins = Array.isArray(inspected?.active_windows)
+      ? inspected.active_windows
+      : (latestPerception?.activeWindows || []);
+
+    const rawQuery = String(queryText || '').trim();
+    const lower = rawQuery.toLowerCase();
+
+    let matchedWin = windowTarget;
+    if (!matchedWin && lower) {
+      matchedWin = wins.find((w) => {
         const owner = String(w.owner_name || '').toLowerCase();
         const title = String(w.window_title || '').toLowerCase();
         return (owner && lower.includes(owner)) || (title && title.length >= 2 && lower.includes(title));
-      }) || wins[0] || null;
+      }) || null;
     }
 
-    const cx = targetWin ? Math.round(targetWin.x + targetWin.width / 2) : 855;
-    const cy = targetWin ? Math.round(targetWin.y + Math.min(targetWin.height / 2, 220)) : 520;
-    const label = targetWin
-      ? `${targetWin.owner_name}${targetWin.window_title ? ` · ${targetWin.window_title.slice(0, 18)}` : ''}`
-      : '领航伴侣视觉引导焦点';
+    // Distinguish general "draw a circle on the screen" ("在屏幕上画个圆", "画个大圆", "在左上角画圆")
+    // from highlighting a named/focused window ("圈出浏览器", "点芯片圈点窗口").
+    const isGenericScreenCircle = !matchedWin && /(画.*(?:圆|圈)|draw.*circle)/i.test(lower);
+    const targetWin = isGenericScreenCircle ? null : (matchedWin || wins[0] || null);
+
+    let cx = Math.round(screenW * 0.5);
+    let cy = Math.round(screenH * 0.5);
+    let radius = lower.includes('大') ? 155 : (lower.includes('小') ? 58 : 112);
+    let label = '小傻犇屏幕画笔';
+    let autoCenter = false;
+
+    if (lower.includes('左上')) {
+      cx = Math.round(screenW * 0.22);
+      cy = Math.round(screenH * 0.24);
+      label = '屏幕左上角标记';
+    } else if (lower.includes('右上')) {
+      cx = Math.round(screenW * 0.78);
+      cy = Math.round(screenH * 0.24);
+      label = '屏幕右上角标记';
+    } else if (lower.includes('左下')) {
+      cx = Math.round(screenW * 0.22);
+      cy = Math.round(screenH * 0.76);
+      label = '屏幕左下角标记';
+    } else if (lower.includes('右下')) {
+      cx = Math.round(screenW * 0.78);
+      cy = Math.round(screenH * 0.76);
+      label = '屏幕右下角标记';
+    } else if (isGenericScreenCircle || /(正中|中间|中心)/.test(lower)) {
+      autoCenter = true;
+      label = '小傻犇屏幕画笔';
+    } else if (targetWin) {
+      cx = Math.round(targetWin.x + targetWin.width / 2);
+      cy = Math.round(targetWin.y + Math.min(targetWin.height / 2, 240));
+      radius = 74;
+      label = `${targetWin.owner_name}${targetWin.window_title ? ` · ${targetWin.window_title.slice(0, 18)}` : ''}`;
+    } else {
+      autoCenter = true;
+    }
 
     await rpcCall('pilot.hud_draw', {
       op: 'circle',
       x: cx,
       y: cy,
-      radius: 54,
+      center: autoCenter,
+      radius,
       label,
-      ttl_ms: 3200,
+      ttl_ms: 6500,
     });
 
-    return { cx, cy, label, targetWin };
+    return { cx, cy, radius, label, targetWin };
   };
 
   const sendChat = async ({ text = '', attachScreen = true, viaVoice = false } = {}) => {
@@ -571,25 +617,69 @@ export const createSuperPilotRuntime = ({
       attachedScreen: Boolean(attachScreen),
     });
 
+    if (viaVoice) {
+      await syncMascotHudState({ bubble: `🎙 “${clean.slice(0, 34)}”` }).catch(() => null);
+    }
+
     const lower = clean.toLowerCase();
 
-    // 1. HUD visual guide / circle target intent
-    if (/(圈出|圈点|标出|画圈|指给我看|在哪|高亮|highlight|circle)/.test(lower)) {
-      const { cx, cy, label } = await highlightTargetOnHud({ queryText: clean });
+    // 0. Clear HUD ink intent ("把圆擦掉", "清除画笔", "清除标注")
+    if (/(?:清除|清空|擦掉|关掉|去掉).*(?:圆|圈|画笔|标注|箭头)/.test(lower)) {
+      await rpcCall('pilot.hud_draw', { op: 'clear' });
       pushFeedItem({
         kind: 'action',
         role: 'assistant',
         lane: 'AppKit 屏幕透明画笔',
-        text: `已在桌面物理坐标 (${cx}, ${cy}) 用鼠标穿透透明画笔圈出「${label}」（3.2 秒自动淡出，不拦截任何鼠标点击，也不会污染后续截屏）。`,
+        ok: true,
+        text: '已清除屏幕上的透明画笔标注。',
       });
       return getStatus();
     }
 
-    // 2. Screen recognition / visual Q&A intent
+    // 1. HUD visual guide / draw circle / arrow intent ("在屏幕上画个圆", "画个大圈", "把有道云笔记圈出来", "画个箭头")
+    if (/(画.*箭头|箭头指)/.test(lower)) {
+      const doctor = await rpcCall('pilot.doctor').catch(() => null);
+      const sw = Number(doctor?.display?.main_width || 1440);
+      const sh = Number(doctor?.display?.main_height || 900);
+      const x2 = lower.includes('左上') ? Math.round(sw * 0.2) : lower.includes('右上') ? Math.round(sw * 0.8) : Math.round(sw * 0.5);
+      const y2 = (lower.includes('左上') || lower.includes('右上')) ? Math.round(sh * 0.22) : Math.round(sh * 0.48);
+      await rpcCall('pilot.hud_draw', {
+        op: 'arrow',
+        x1: Math.round(sw * 0.5),
+        y1: Math.round(sh * 0.72),
+        x2,
+        y2,
+        label: '小傻犇指示箭头',
+        ttl_ms: 6500,
+      });
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: 'AppKit 屏幕透明画笔',
+        ok: true,
+        text: `已在屏幕坐标 (${x2}, ${y2}) 绘制发光透明引导箭头（6.5 秒自动淡出）。`,
+      });
+      return getStatus();
+    }
+
+    if (/(画.*(?:圆|圈)|圈出|圈点|圈一下|标出|标一下|指给我看|高亮|highlight|draw.*circle|\bcircle\b)/i.test(lower)) {
+      const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: clean });
+      await syncMascotHudState({ bubble: `已在屏幕画圆：${label}` }).catch(() => null);
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: 'AppKit 屏幕透明画笔',
+        ok: true,
+        text: `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的双层发光透明圆环「${label}」（持续 6.5 秒自动淡出，鼠标点击可直接穿透）。`,
+      });
+      return getStatus();
+    }
+
+    // 2. Screen recognition / visual Q&A intent (never hijack action commands like 打开/画/点击/滚动!)
     const isDslLine = /^(click|double_click|right_click|move|drag|scroll|type|press|wait|open_app|web_|overlay_|delegate_workspace)\b/i.test(clean);
-    const isInstant = /^(向下滚动|往下滑|往下滚|向上滚动|往上滑|往上滚|下一个标签|上一个标签|放大|缩小|清除标注|清空画笔|打开.+|启动.+|scroll |next tab|previous tab|zoom |open |clear)/i.test(clean);
-    const isVisualQuestion = !isDslLine && !isInstant && (
-      /(识别|看屏|屏幕上|当前窗口|正在看|分析一下|这是什么|有什么内容|看到的|总结屏幕|what|screen|window)/.test(lower)
+    const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|双击|右击|滚动|往下|往上|向下|向上|输入|填写|切换|放大|缩小|画|圈|标)/.test(lower);
+    const isVisualQuestion = !isDslLine && !hasActionVerb && (
+      /(识别|看屏|屏幕有什么|屏幕上有什么|屏幕内容|当前窗口是什么|正在看什么|分析一下屏幕|这是什么|有什么内容|看到的|总结屏幕|what is on|describe.*screen)/i.test(lower)
       || (attachScreen && /[?？]/.test(clean))
     );
 
@@ -716,15 +806,37 @@ export const createSuperPilotRuntime = ({
   };
 
   const transcribeVoiceWav = async (wavB64) => {
-    if (typeof resolveUniHubBinding !== 'function' || typeof fetchImpl !== 'function') return null;
+    if (typeof resolveUniHubBinding !== 'function') return null;
     const binding = await resolveUniHubBinding().catch(() => null);
     if (!binding?.baseUrl || !binding?.apiKey) return null;
     const wavBuf = Buffer.from(wavB64, 'base64');
+    const model = binding.asrModel || 'qwen3-asr-flash';
+
+    // Prefer SuperWagie's verified OpenAI-SDK transcription service when using real global fetch
+    if (!fetchImpl || fetchImpl === globalThis.fetch) {
+      try {
+        const text = await transcribeAudio({
+          audioBuffer: wavBuf,
+          mimeType: 'audio/wav',
+          model,
+          baseURL: binding.baseUrl,
+          apiKey: binding.apiKey,
+          configured: true,
+        });
+        if (typeof text === 'string' && text.trim()) {
+          return text.trim();
+        }
+      } catch {
+        // Fall through to direct multipart fetch fallback below
+      }
+    }
+
+    if (typeof fetchImpl !== 'function') return null;
     const form = new FormData();
     form.append('file', new Blob([wavBuf], { type: 'audio/wav' }), 'utterance.wav');
-    form.append('model', binding.asrModel || 'qwen3-asr-flash');
+    form.append('model', model);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
+    const timer = setTimeout(() => controller.abort(), 12_000);
     try {
       const url = `${String(binding.baseUrl).replace(/\/$/, '')}/audio/transcriptions`;
       const res = await fetchImpl(url, {
@@ -751,7 +863,13 @@ export const createSuperPilotRuntime = ({
       const list = Array.isArray(drained?.utterances) ? drained.utterances : [];
       for (const utt of list) {
         if (!utt?.wav_b64) continue;
-        const transcript = await transcribeVoiceWav(utt.wav_b64);
+        voiceTranscribingCount += 1;
+        let transcript = null;
+        try {
+          transcript = await transcribeVoiceWav(utt.wav_b64);
+        } finally {
+          voiceTranscribingCount = Math.max(0, voiceTranscribingCount - 1);
+        }
         if (transcript) {
           await sendChat({ text: transcript, attachScreen: true, viaVoice: true });
         } else {
@@ -760,7 +878,7 @@ export const createSuperPilotRuntime = ({
             kind: 'voice_event',
             role: 'assistant',
             lane: '16kHz 实时语音捕获',
-            text: `已检测到 ${secs} 秒说话片段并完成全双工打断切片（连接 UniHub 语音模型后自动转写执行）。`,
+            text: `已捕获 ${secs} 秒语音片段，但未识别出有效文字（请靠近麦克风清晰口述，或确认 UniHub 语音模型已连接）。`,
           });
         }
       }
@@ -806,11 +924,14 @@ export const createSuperPilotRuntime = ({
     const micOn = Boolean(st?.live_streams?.microphone_active);
     const watchOn = Boolean(st?.live_streams?.screen_watch_active);
     const vt = st?.voice_telemetry || {};
-    const speaking = micOn && (Boolean(vt.speech_active) || Number(vt.last_rms || 0) > 0.015);
+    const speaking = micOn && (Boolean(vt.speech_active) || voiceTranscribingCount > 0);
 
     let state = 'idle';
     let pill = '小傻犇待命';
-    if (speaking) {
+    if (voiceTranscribingCount > 0) {
+      state = 'speaking';
+      pill = '正在转写执行…';
+    } else if (speaking) {
       state = 'speaking';
       pill = `正在听辨 ${formatTimerSec(voiceSessionStartedAt)}`.trim();
     } else if (micOn) {
@@ -888,7 +1009,7 @@ export const createSuperPilotRuntime = ({
       } finally {
         mascotSyncBusy = false;
       }
-    }, 700);
+    }, 380);
     if (typeof mascotLoopTimer?.unref === 'function') {
       mascotLoopTimer.unref();
     }
@@ -1001,7 +1122,9 @@ export const createSuperPilotRuntime = ({
       mascotVisible: Boolean(liveStatus?.live_streams?.mascot_visible),
       autoHideOnStart,
       hostCanAutoHide: typeof desktopPermissions?.hideHostWindow === 'function',
-      voiceTelemetry: liveStatus?.voice_telemetry || null,
+      voiceTelemetry: liveStatus?.voice_telemetry
+        ? { ...liveStatus.voice_telemetry, transcribing: voiceTranscribingCount > 0 }
+        : null,
       voiceSessionStartedAt: liveStatus?.live_streams?.microphone_active ? voiceSessionStartedAt : null,
       display: doctorReport?.display || null,
       probes: doctorReport?.probes || [],
@@ -1060,6 +1183,7 @@ export const createSuperPilotRuntime = ({
     }),
     setScreenWatch: (enable) => rpcCall('pilot.watch_control', { enable: Boolean(enable) }),
     setMicrophone: (enable) => rpcCall('pilot.mic_control', { enable: Boolean(enable) }),
+    pushAudioChunk: (pcm16B64) => rpcCall('pilot.audio_chunk', { pcm16_b64: String(pcm16B64 || '') }),
     approve: (ticketId) => rpcCall('pilot.approve', { ticket_id: ticketId }),
     emergencyStop: () => rpcCall('pilot.stop'),
     syncMcp,

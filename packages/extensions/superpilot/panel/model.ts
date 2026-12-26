@@ -47,6 +47,7 @@ export interface PilotVoiceTelemetry {
   speechSegments: number;
   lastSpeechDurationMs: number;
   lastRms: number;
+  transcribing: boolean;
 }
 
 export interface PilotFeedItem {
@@ -236,6 +237,7 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
       speechSegments: Number(vt.speech_segments ?? 0),
       lastSpeechDurationMs: Number(vt.last_speech_duration_ms ?? 0),
       lastRms: Number(vt.last_rms ?? 0),
+      transcribing: Boolean(vt.transcribing),
     },
     voiceSessionStartedAt:
       typeof obj.voiceSessionStartedAt === 'string' ? obj.voiceSessionStartedAt : null,
