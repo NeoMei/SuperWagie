@@ -786,7 +786,7 @@ test('Web iframe mention postMessage from the platform origin inserts into the o
       value: { postMessage: () => {} },
     });
 
-    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1' });
+    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1', projectGroup: null });
     useSessionUIStore.setState({ currentSessionId: 'ses_other' });
     const switchSpy = spyOn(useSessionUIStore.getState(), 'setCurrentSession').mockImplementation((id, directoryHint) => {
       useSessionUIStore.setState({ currentSessionId: id, currentSessionDirectory: directoryHint ?? null });
@@ -842,7 +842,7 @@ test('Electron mention hash navigations insert once, clear the hash in-page and 
       },
     });
 
-    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1' });
+    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1', projectGroup: null });
     useSessionUIStore.setState({ currentSessionId: 'ses_origin' });
 
     const hashUrl = `${ORIGIN}/kf-collab?issueId=i1&workspaceId=w1#xuangene-mention?nodeId=node-1&nodeName=${encodeURIComponent('研发工程师')}`;

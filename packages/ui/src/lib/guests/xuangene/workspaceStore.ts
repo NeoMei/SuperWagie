@@ -78,6 +78,8 @@ type XuangeneCollabOrigin = {
   issueId: string | null;
   workspaceId: string | null;
   taskId: string | null;
+  /** Set together with the three null task fields for project-group sessions. */
+  projectGroup: { groupId: string; memberId: string; workspaceId: string } | null;
 };
 
 type XuangeneWorkspaceState = {

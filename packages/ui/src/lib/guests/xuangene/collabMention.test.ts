@@ -99,7 +99,7 @@ describe('handleCollabMention', () => {
 
   test('switches back to the origin session and enqueues an inline append for the main composer', () => {
     useXuangeneWorkspaceStore.getState().setCollabOrigin({
-      sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1',
+      sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1', projectGroup: null,
     });
     switchSpy = spyOn(useSessionUIStore.getState(), 'setCurrentSession').mockImplementation((id, directoryHint) => {
       useSessionUIStore.setState({ currentSessionId: id, currentSessionDirectory: directoryHint ?? null });
@@ -118,7 +118,7 @@ describe('handleCollabMention', () => {
   test('stays put when the origin session is already current', () => {
     useSessionUIStore.setState({ currentSessionId: 'ses_origin' });
     useXuangeneWorkspaceStore.getState().setCollabOrigin({
-      sessionId: 'ses_origin', directory: null, issueId: null, workspaceId: null, taskId: null,
+      sessionId: 'ses_origin', directory: null, issueId: null, workspaceId: null, taskId: null, projectGroup: null,
     });
     switchSpy = spyOn(useSessionUIStore.getState(), 'setCurrentSession').mockImplementation(() => {});
 
@@ -140,7 +140,7 @@ describe('handleCollabMention', () => {
 
   test('silently ignores an invalid mention payload and queues no hint', () => {
     useXuangeneWorkspaceStore.getState().setCollabOrigin({
-      sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1',
+      sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1', projectGroup: null,
     });
     const existing = [{ text: 'keep me', synthetic: true }];
     useInputStore.getState().setPendingSyntheticParts(existing, null);
@@ -152,7 +152,7 @@ describe('handleCollabMention', () => {
 
   test('queues a full synthetic hint naming the full nodeName, ids and guard, without overwriting pending parts', () => {
     useXuangeneWorkspaceStore.getState().setCollabOrigin({
-      sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1',
+      sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1', projectGroup: null,
     });
     useInputStore.getState().setPendingSyntheticParts([{ text: 'previous context', synthetic: true }], null);
 
@@ -188,7 +188,7 @@ describe('handleCollabMention', () => {
 
     useInputStore.getState().setPendingSyntheticParts(null);
     useXuangeneWorkspaceStore.getState().setCollabOrigin({
-      sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: null, taskId: 'task-1',
+      sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: null, taskId: 'task-1', projectGroup: null,
     });
     handleCollabMention({ nodeId: 'node-1', nodeName: '研发工程师' });
     const partialHint = (useInputStore.getState().getPendingSyntheticParts(null) ?? [])[0]?.text ?? '';
