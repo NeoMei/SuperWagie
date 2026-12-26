@@ -337,7 +337,7 @@ export const createSuperPilotRuntime = ({
   let mascotLoopTimer = null;
   let voiceDrainTimer = null;
   let mascotSyncBusy = false;
-  let autoHideOnStart = true;
+  let autoHideOnStart = false;
   let ttsEnabledPref = true;
   let lastKnownHostUrl = '';
   let lastGroundedTarget = null;
@@ -795,30 +795,37 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  const resolvePointWithAxSnap = (obj, axElements, screenW, screenH) => {
+  const resolvePointWithAxSnap = (
+    obj,
+    axElements,
+    captureW,
+    captureH,
+    captureOriginX = 0,
+    captureOriginY = 0,
+  ) => {
     const axId = Number(obj?.ax_id);
     if (Number.isInteger(axId) && axId > 0 && Array.isArray(axElements)) {
       const matched = axElements.find((el) => Number(el.id) === axId);
       if (matched && Number.isFinite(matched.cx) && Number.isFinite(matched.cy)) {
         const cx = Math.round(Number(matched.cx));
         const cy = Math.round(Number(matched.cy));
-        const nx = Math.round((cx / Math.max(1, screenW)) * 1000);
-        const ny = Math.round((cy / Math.max(1, screenH)) * 1000);
+        const nx = Math.round(((cx - captureOriginX) / Math.max(1, captureW)) * 1000);
+        const ny = Math.round(((cy - captureOriginY) / Math.max(1, captureH)) * 1000);
         return {
           found: true,
           viaAx: true,
           axElement: matched,
           cx,
           cy,
-          nx,
-          ny,
+          nx: Math.max(0, Math.min(1000, nx)),
+          ny: Math.max(0, Math.min(1000, ny)),
         };
       }
     }
     const normPt = readNormalizedPoint(obj);
     if (!normPt) return null;
-    const cx = Math.round((normPt.nx / 1000) * screenW);
-    const cy = Math.round((normPt.ny / 1000) * screenH);
+    const cx = Math.round(captureOriginX + (normPt.nx / 1000) * captureW);
+    const cy = Math.round(captureOriginY + (normPt.ny / 1000) * captureH);
     return {
       found: true,
       viaAx: false,
@@ -830,13 +837,19 @@ export const createSuperPilotRuntime = ({
     };
   };
 
-  const locateElementOnScreenWithVlm = async ({ queryText, inspected = null, includeReply = true } = {}) => {
+  const locateElementOnScreenWithVlm = async ({
+    queryText,
+    inspected = null,
+    includeReply = true,
+    preferTargetWindow = false,
+  } = {}) => {
     // 1. Ultra-fast (<15ms) zero-VLM native Accessibility (`AXUIElement`) exact match when unambiguous!
     if (!includeReply && !inspected) {
       const fastAxSnap = await rpcCall('pilot.inspect_screen', {
         force: false,
         include_jpeg_b64: false,
         include_ax: true,
+        prefer_target_window: preferTargetWindow,
       }).catch(() => null);
       const cleanProbe = String(queryText || '').replace(/（.*?）|\(.*?\)/g, '').trim();
       const axHit = findDeterministicAxTarget(fastAxSnap?.ax_elements, cleanProbe);
@@ -851,6 +864,7 @@ export const createSuperPilotRuntime = ({
         return {
           found: true,
           viaAx: true,
+          usingBackgroundTarget: Boolean(fastAxSnap?.using_background_target),
           nx,
           ny,
           cx,
@@ -866,15 +880,21 @@ export const createSuperPilotRuntime = ({
 
     const snap = inspected || await rpcCall('pilot.inspect_screen', {
       force: true,
-      use_prewarmed: true,
+      use_prewarmed: !preferTargetWindow,
       include_jpeg_b64: true,
       include_ax: true,
+      prefer_target_window: preferTargetWindow,
     }).catch(() => null);
     const jpegB64 = snap?.jpeg_b64;
     if (!jpegB64) return null;
 
     const screenW = Number(snap?.display?.width || 1440);
     const screenH = Number(snap?.display?.height || 900);
+    const capX = Number(snap?.capture_bounds?.x || 0);
+    const capY = Number(snap?.capture_bounds?.y || 0);
+    const capW = Number(snap?.capture_bounds?.width || screenW);
+    const capH = Number(snap?.capture_bounds?.height || screenH);
+    const usingBg = Boolean(snap?.using_background_target);
     const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
     const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
     const axTable = formatAxElementsTable(axElements, 65);
@@ -889,8 +909,8 @@ export const createSuperPilotRuntime = ({
 
     const raw = await callUniHubMultimodalJson({
       systemPrompt:
-        '你是犇马领航伴侣（SuperPilot）的“原生无障碍树 AX + 屏幕视觉”融合定位引擎。请在全屏截图中精确定位用户询问或要求操作的 UI 控件。'
-        + '若目标控件出现在【前台无障碍控件表】中，请优先填入对应的整数 "ax_id"（将获得操作系统级 100% 零误差坐标！），同时给出整张截图的 0..1000 归一化相对坐标 "point":[x, y]（若不在控件表中则设 "ax_id":0，仅靠 "point":[x, y] 定位）。'
+        '你是犇马领航伴侣（SuperPilot）的“原生无障碍树 AX + 屏幕视觉”融合定位引擎。请在截图中精确定位用户询问或要求操作的 UI 控件。'
+        + '若目标控件出现在【无障碍控件表】中，请优先填入对应的整数 "ax_id"（将获得操作系统级 100% 零误差坐标！），同时给出整张截图的 0..1000 归一化相对坐标 "point":[x, y]（若不在控件表中则设 "ax_id":0，仅靠 "point":[x, y] 定位）。'
         + '只输出严格 JSON，不要任何额外文字：'
         + schemaHint,
       userParts: [
@@ -898,7 +918,8 @@ export const createSuperPilotRuntime = ({
           type: 'text',
           text:
             `活跃窗口: ${winSummary || '无'}\n`
-            + (axTable ? `【前台无障碍控件表(优先匹配 ax_id)】:\n${axTable}\n` : '')
+            + (usingBg && snap?.target_window ? `当前截图为后台无感目标窗口: ${snap.target_window.owner_name} [${capX},${capY} ${capW}x${capH}]\n` : '')
+            + (axTable ? `【无障碍控件表(优先匹配 ax_id)】:\n${axTable}\n` : '')
             + `用户定位请求: ${queryText}`,
         },
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpegB64}` } },
@@ -908,7 +929,9 @@ export const createSuperPilotRuntime = ({
     });
     const parsed = extractJsonFromText(raw);
     if (!parsed || typeof parsed !== 'object') return null;
-    const resolved = parsed.found ? resolvePointWithAxSnap(parsed, axElements, screenW, screenH) : null;
+    const resolved = parsed.found
+      ? resolvePointWithAxSnap(parsed, axElements, capW, capH, capX, capY)
+      : null;
     if (!parsed.found || !resolved) {
       return {
         found: false,
@@ -919,7 +942,20 @@ export const createSuperPilotRuntime = ({
     const radius = Math.max(30, Math.min(130, Number(parsed.radius || 48)));
     const label = String(parsed.label || resolved.axElement?.label || '目标控件').slice(0, 24);
     const reply = String(parsed.reply || `已为你定位并圈出「${label}」，需要我直接帮你点一下它吗？`);
-    return { found: true, viaAx, nx, ny, cx, cy, radius, label, reply, screenW, screenH };
+    return {
+      found: true,
+      viaAx,
+      usingBackgroundTarget: usingBg,
+      nx,
+      ny,
+      cx,
+      cy,
+      radius,
+      label,
+      reply,
+      screenW,
+      screenH,
+    };
   };
 
   const recallScreenMemoryWithVlm = async ({ prompt, viaVoice = false } = {}) => {
@@ -1013,6 +1049,7 @@ export const createSuperPilotRuntime = ({
           use_prewarmed: step === 1,
           include_jpeg_b64: true,
           include_ax: true,
+          prefer_target_window: currentMode !== 'guide',
         }).catch(() => null);
         if (!snap?.jpeg_b64 || myRunToken !== activeLoopToken) break;
 
@@ -1026,10 +1063,18 @@ export const createSuperPilotRuntime = ({
 
         const screenW = Number(snap?.display?.width || 1440);
         const screenH = Number(snap?.display?.height || 900);
+        const capX = Number(snap?.capture_bounds?.x || 0);
+        const capY = Number(snap?.capture_bounds?.y || 0);
+        const capW = Number(snap?.capture_bounds?.width || screenW);
+        const capH = Number(snap?.capture_bounds?.height || screenH);
+        const usingBgTarget = Boolean(snap?.using_background_target);
+        const suppressBgHudCursor = usingBgTarget || currentMode === 'background';
         const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
         const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
         const axTable = formatAxElementsTable(axElements, 62);
         const frontOwner = String(snap?.frontmost_window?.owner_name || wins[0]?.owner_name || '');
+        const targetWin = snap?.target_window || snap?.frontmost_window || wins[0] || null;
+        const activeTargetOwner = String(targetWin?.owner_name || frontOwner);
         const winSummary = wins
           .slice(0, 7)
           .map((w) => `${w.owner_name}${w.window_title ? `("${w.window_title}")` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
@@ -1037,14 +1082,15 @@ export const createSuperPilotRuntime = ({
 
         const rawPlan = await callUniHubMultimodalJson({
           systemPrompt:
-            '你是犇马领航伴侣（SuperPilot）的“原生无障碍树 AX + 实时视觉”融合闭环操控智能体。若要点击/输入的控件出现在【前台无障碍控件表】中，请优先在 action 中填入对应整数 "ax_id":编号（将获得系统级 100% 零误差坐标！）；若不在控件表中则设 "ax_id":0 并使用整张截图的 0..1000 归一化坐标数组 "point":[x,y]：(0,0) 左上角，(1000,1000) 右下角。'
+            '你是犇马领航伴侣（SuperPilot）的“原生无障碍树 AX + 实时视觉”融合闭环操控智能体。若要点击/输入的控件出现在【无障碍控件表】中，请优先在 action 中填入对应整数 "ax_id":编号（将获得系统级 100% 零误差坐标，且后台无感触发不抢鼠标不抢屏幕！）；若不在控件表中则设 "ax_id":0 并使用当前截图的 0..1000 归一化坐标数组 "point":[x,y]：(0,0) 左上角，(1000,1000) 右下角。'
             + '请只输出严格合法 JSON（不要代码块或多余文字）：\n'
-            + '{"intent":"execute|answer|ignore_ambient","thought":"极简判断","done":false,"step_label":"步骤名","action":{"type":"click_and_type|open_app|web_open|click|double_click|right_click|type|press|scroll|point|wait|none","ax_id":0,"point":[500,300],"name":"","url":"","text":"","keys":"","direction":"down","amount":5},"reply":"1句简短口语中文汇报"}\n'
+            + '{"intent":"execute|answer|ignore_ambient","thought":"极简判断","done":false,"step_label":"步骤名","action":{"type":"click_and_type|open_app|activate_app|web_open|click|double_click|right_click|type|press|scroll|point|wait|none","ax_id":0,"point":[500,300],"name":"","url":"","text":"","keys":"","direction":"down","amount":5},"reply":"1句简短口语中文汇报"}\n'
             + '核心准则：\n'
-            + '1. 若需在某输入框/编辑区输入指定文字，优先一步输出 "type":"click_and_type", "ax_id":编号(或"point":[x,y]), "text":"要输入的文字", "done":true（一步到位点击聚焦并粘贴文字！）。\n'
-            + '2. 【最高铁律·零容忍抹除已有笔记】：当用户要求“新建笔记/新建文章/新建文档”时，绝对禁止全选(cmd+a)、删除(backspace/delete)、剪切(cmd+x)，也绝对禁止在当前已打开的旧笔记标题或正文里直接清空/覆盖冒充新建！在有道云笔记中：若左侧搜索框有过滤词导致看不到“+”，必须先点击搜索框右侧“清空×”或顶部面包屑“< / 全部笔记”回到列表（设 "done":false），下一步再点击右上角“+”新建按钮（设 "done":false），若弹出菜单（如“新建笔记/空白文档”）则继续点击该菜单项（设 "done":false），直到画面真正打开全新的“无标题笔记”空白页后再设 "done":true！\n'
-            + '3. 若输入来自常开麦克风(viaVoice=true)且明显是与第三方打电话闲聊（绝非对助手说话；注意“怎么没输入”“你不会吗”是对助手说话，必须用 "intent":"answer" 礼貌回答，绝不可忽略！），返回 "intent":"ignore_ambient", "done":true, "action":{"type":"none"}, "reply":""。\n'
-            + '4. 严禁擅自发送 cmd+a / cmd+x / backspace / delete / cmd+w / cmd+q / cmd+tab / cmd+space，严禁在用户未点名时向 Antigravity 或 犇马 聊天框自行打字发送消息！',
+            + '1. 【后台免抢铁律】：用户说“打开 X / 启动 X / 在 X 里…”时一律用 "open_app"（系统会在后台无感就绪并绑定该应用，绝不抢占用户当前屏幕焦点！）；只有当用户明确要求“切换到 X / 把 X 切到前台”时才可用 "activate_app"。\n'
+            + '2. 若需在某输入框/编辑区输入指定文字，优先一步输出 "type":"click_and_type", "ax_id":编号(或"point":[x,y]), "text":"要输入的文字", "done":true（一步到位后台无感写入！）。\n'
+            + '3. 【最高铁律·零容忍抹除已有笔记】：当用户要求“新建笔记/新建文章/新建文档”时，绝对禁止全选(cmd+a)、删除(backspace/delete)、剪切(cmd+x)，也绝对禁止在当前已打开的旧笔记标题或正文里直接清空/覆盖冒充新建！在有道云笔记中：若左侧搜索框有过滤词导致看不到“+”，必须先点击搜索框右侧“清空×”或顶部面包屑“< / 全部笔记”回到列表（设 "done":false），下一步再点击右上角“+”新建按钮（设 "done":false），若弹出菜单（如“新建笔记/空白文档”）则继续点击该菜单项（设 "done":false），直到画面真正打开全新的“无标题笔记”空白页后再设 "done":true！\n'
+            + '4. 若输入来自常开麦克风(viaVoice=true)且明显是与第三方打电话闲聊（绝非对助手说话；注意“怎么没输入”“你不会吗”是对助手说话，必须用 "intent":"answer" 礼貌回答，绝不可忽略！），返回 "intent":"ignore_ambient", "done":true, "action":{"type":"none"}, "reply":""。\n'
+            + '5. 严禁擅自发送 cmd+a / cmd+x / backspace / delete / cmd+w / cmd+q / cmd+tab / cmd+space，严禁在用户未点名时向 Antigravity 或 犇马 聊天框自行打字发送消息！',
           userParts: [
             {
               type: 'text',
@@ -1052,8 +1098,9 @@ export const createSuperPilotRuntime = ({
                 `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
                 + `最近对话: ${conversationTurns.slice(-4).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n`
                 + `上次定位: ${lastGroundedTarget ? `${lastGroundedTarget.label}@[${lastGroundedTarget.nx},${lastGroundedTarget.ny}]` : '无'}\n`
-                + `可见窗口: ${winSummary || '无'}\n`
-                + (axTable ? `【前台无障碍控件表(优先填入 ax_id)】:\n${axTable}\n` : '')
+                + `前台可见窗口: ${winSummary || '无'}\n`
+                + (usingBgTarget && targetWin ? `【当前后台无感绑定目标窗口(截图仅展示该窗口，零切屏)】: ${targetWin.owner_name}${targetWin.window_title ? `("${targetWin.window_title}")` : ''} [${capX},${capY} ${capW}x${capH}]\n` : '')
+                + (axTable ? `【目标窗口无障碍控件表(优先填入 ax_id)】:\n${axTable}\n` : '')
                 + `已执行步骤: ${executedHistory.join(' -> ') || '无（第1步）'}\n`
                 + `用户目标: ${goal}`,
             },
@@ -1098,9 +1145,9 @@ export const createSuperPilotRuntime = ({
             break;
           }
 
-          const resolvedPt = resolvePointWithAxSnap(act, axElements, screenW, screenH) || {
-            cx: Math.round(0.5 * screenW),
-            cy: Math.round(0.5 * screenH),
+          const resolvedPt = resolvePointWithAxSnap(act, axElements, capW, capH, capX, capY) || {
+            cx: Math.round(capX + 0.5 * capW),
+            cy: Math.round(capY + 0.5 * capH),
             nx: 500,
             ny: 500,
             viaAx: false,
@@ -1114,9 +1161,9 @@ export const createSuperPilotRuntime = ({
           // Hard guard: never autonomously type or press Enter into Antigravity / SuperWagie unless explicitly asked!
           if (
             (actType === 'type' || actType === 'click_and_type' || (actType === 'press' && /enter|return/i.test(String(act.keys || ''))))
-            && isSelfOrProtectedIDE(frontOwner, goal)
+            && isSelfOrProtectedIDE(activeTargetOwner, goal)
           ) {
-            finalSummary = `检测到当前焦点位于开发环境「${frontOwner}」，为防止误注入消息已停止自动键入；如需在此窗口输入请明确点名。`;
+            finalSummary = `检测到当前目标窗口位于开发环境「${activeTargetOwner}」，为防止误注入消息已停止自动键入；如需在此窗口输入请明确点名。`;
             pushFeedItem({
               kind: 'action',
               role: 'assistant',
@@ -1158,10 +1205,12 @@ export const createSuperPilotRuntime = ({
           }
 
           if (actType === 'click_and_type' && typeof act.text === 'string' && act.text.length > 0) {
-            lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, at: Date.now() };
-            await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3400 }).catch(() => null);
+            lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, ownerName: activeTargetOwner, at: Date.now() };
+            if (!suppressBgHudCursor) {
+              await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3400 }).catch(() => null);
+            }
             await executeNormalized({ commands: [`click ${px} ${py} left`], deterministic_only: true });
-            await sleep(220);
+            await sleep(160);
             const typeRep = await executeNormalized({
               commands: [`type ${JSON.stringify(act.text)}`],
               deterministic_only: true,
@@ -1173,24 +1222,32 @@ export const createSuperPilotRuntime = ({
               role: 'assistant',
               lane: `Skydive 闭环执行 · 第 ${step} 步`,
               ok: Boolean(out?.ok ?? true),
-              text: `${stepLabel}（已在 (${px}, ${py}) 点击并输入「${act.text.slice(0, 32)}」）`,
+              text: `${stepLabel}（已在 (${px}, ${py}) 无感聚焦并输入「${act.text.slice(0, 32)}」）`,
             });
           } else {
             let dslCmd = null;
             if (actType === 'open_app' && act.name) {
               dslCmd = `open_app ${JSON.stringify(String(act.name))}`;
+            } else if ((actType === 'activate_app' || actType === 'focus_app') && act.name) {
+              dslCmd = `activate_app ${JSON.stringify(String(act.name))}`;
             } else if (actType === 'web_open' && act.url) {
               dslCmd = `web_open ${JSON.stringify(String(act.url))}`;
             } else if (actType === 'click') {
-              lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, at: Date.now() };
-              await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
+              lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, ownerName: activeTargetOwner, at: Date.now() };
+              if (!suppressBgHudCursor) {
+                await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
+              }
               dslCmd = `click ${px} ${py} left`;
             } else if (actType === 'double_click') {
-              lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, at: Date.now() };
-              await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
+              lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, ownerName: activeTargetOwner, at: Date.now() };
+              if (!suppressBgHudCursor) {
+                await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
+              }
               dslCmd = `double_click ${px} ${py}`;
             } else if (actType === 'right_click') {
-              await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
+              if (!suppressBgHudCursor) {
+                await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
+              }
               dslCmd = `click ${px} ${py} right`;
             } else if (actType === 'type' && typeof act.text === 'string' && act.text.length > 0) {
               dslCmd = `type ${JSON.stringify(act.text)}`;
@@ -1204,7 +1261,9 @@ export const createSuperPilotRuntime = ({
             } else if (actType === 'scroll') {
               const amt = Math.max(1, Math.min(20, Number(act.amount || 5)));
               const dy = String(act.direction || 'down').toLowerCase() === 'up' ? amt : -amt;
-              await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 2800 }).catch(() => null);
+              if (!suppressBgHudCursor) {
+                await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 2800 }).catch(() => null);
+              }
               dslCmd = `scroll ${px} ${py} 0 ${dy}`;
             } else if (actType === 'point') {
               lastGroundedTarget = { x: px, y: py, nx, ny, label: act.text || stepLabel, at: Date.now() };
@@ -1586,7 +1645,7 @@ export const createSuperPilotRuntime = ({
     }
 
     const isEarlyDslLine =
-      /^(?:click|double_click|right_click|move|drag|scroll|type|press|wait|open_app|open_url|web_(?:open|click|fill)|cua_menu|overlay_(?:circle|arrow|clear)|delegate_workspace)\b/i.test(clean);
+      /^(?:click|double_click|right_click|move|drag|scroll|type|press|wait|open_app|activate_app|focus_app|open_url|web_(?:open|click|fill)|cua_menu|overlay_(?:circle|arrow|clear)|delegate_workspace)\b/i.test(clean);
 
     // 0a-3. Active Voice Dictation Fast-Lane (<95ms atomic paste, ZERO VLM wait!):
     //       Triggered after user said e.g. "在编辑区里面输入" and now speaks the content to type!
@@ -1615,13 +1674,19 @@ export const createSuperPilotRuntime = ({
           .replace(/^(?:请|帮我|给我)?(?:直接)?(?:输入|写上|填入|打字|内容是)(?:文字|内容)?[，,\s：:“"「]*/, '')
           .replace(/[”"」]$/, '')
           .trim() || clean;
-        const quickSnap = await rpcCall('pilot.inspect_screen', { force: false, include_jpeg_b64: false }).catch(() => null);
-        const frontOwner = String(quickSnap?.frontmost_window?.owner_name || '');
-        if (isSelfOrProtectedIDE(frontOwner, clean)) {
+        const quickSnap = await rpcCall('pilot.inspect_screen', {
+          force: false,
+          include_jpeg_b64: false,
+          prefer_target_window: true,
+        }).catch(() => null);
+        const targetOwner = String(
+          quickSnap?.target_window?.owner_name || quickSnap?.frontmost_window?.owner_name || '',
+        );
+        if (isSelfOrProtectedIDE(targetOwner, clean)) {
           dictationArmedUntil = 0;
-          const guardMsg = `当前焦点在「${frontOwner}」，已暂停自动听写以防误发消息；请先点回目标软件窗口。`;
+          const guardMsg = `当前目标位于「${targetOwner}」，已暂停自动听写以防误发消息；请先指定或打开目标软件窗口。`;
           pushFeedItem({ kind: 'action', role: 'assistant', lane: '焦点防误触保护', ok: false, text: guardMsg });
-          void maybeSpeakReply('请先切回要输入的软件窗口。', { viaVoice });
+          void maybeSpeakReply('请先指定要输入的软件窗口。', { viaVoice });
           return getStatus();
         }
         const typeRep = await executeNormalized({
@@ -1630,7 +1695,7 @@ export const createSuperPilotRuntime = ({
         });
         dictationArmedUntil = Date.now() + 45_000;
         const ok = Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
-        const typedMsg = `已向「${dictationTargetLabel || frontOwner || '当前焦点'}」输入：${strippedDictation}`;
+        const typedMsg = `已向「${dictationTargetLabel || targetOwner || '目标输入框'}」后台无感输入：${strippedDictation}`;
         recordConversationTurn('assistant', typedMsg);
         pushFeedItem({
           kind: 'action',
@@ -1654,6 +1719,7 @@ export const createSuperPilotRuntime = ({
         const grounded = await locateElementOnScreenWithVlm({
           queryText: `${targetArea}（可输入文字的编辑区域）`,
           includeReply: false,
+          preferTargetWindow: true,
         });
         if (grounded?.found) {
           focusedLabel = grounded.label || targetArea;
@@ -1666,14 +1732,16 @@ export const createSuperPilotRuntime = ({
             isInputTarget: true,
             at: Date.now(),
           };
-          await rpcCall('pilot.hud_draw', {
-            op: 'cursor',
-            x: grounded.cx,
-            y: grounded.cy,
-            label: `聚焦：${focusedLabel}`,
-            ripple: true,
-            ttl_ms: 3600,
-          }).catch(() => null);
+          if (!grounded.usingBackgroundTarget) {
+            await rpcCall('pilot.hud_draw', {
+              op: 'cursor',
+              x: grounded.cx,
+              y: grounded.cy,
+              label: `聚焦：${focusedLabel}`,
+              ripple: true,
+              ttl_ms: 3600,
+            }).catch(() => null);
+          }
           await executeNormalized({ commands: [`click ${grounded.cx} ${grounded.cy} left`], deterministic_only: true });
         }
       } else if (targetFresh && lastGroundedTarget?.isInputTarget) {
@@ -1685,7 +1753,7 @@ export const createSuperPilotRuntime = ({
       }
       dictationArmedUntil = Date.now() + 45_000;
       dictationTargetLabel = focusedLabel;
-      const readyMsg = `已点击聚焦「${focusedLabel}」并开启语音听写，请直接说出你要输入的文字内容（说完可继续口述，说“结束输入”退出）。`;
+      const readyMsg = `已无感聚焦「${focusedLabel}」并开启语音听写，请直接说出你要输入的文字内容（说完可继续口述，说“结束输入”退出）。`;
       recordConversationTurn('assistant', readyMsg);
       pushFeedItem({
         kind: 'action',
@@ -1694,7 +1762,7 @@ export const createSuperPilotRuntime = ({
         ok: true,
         text: readyMsg,
       });
-      void maybeSpeakReply(`已点进${focusedLabel}，请直接说要输入的内容。`, { viaVoice });
+      void maybeSpeakReply(`已聚焦${focusedLabel}，请直接说要输入的内容。`, { viaVoice });
       return getStatus();
     }
 
@@ -1708,12 +1776,15 @@ export const createSuperPilotRuntime = ({
         force: false,
         include_jpeg_b64: false,
         include_ax: true,
+        prefer_target_window: true,
       }).catch(() => null);
-      const frontOwner = String(quickSnap?.frontmost_window?.owner_name || '');
-      if (isSelfOrProtectedIDE(frontOwner, clean)) {
-        const guardMsg = `当前焦点位于「${frontOwner}」，为防止误发消息未自动键入；请先切换到目标输入窗口。`;
+      const targetOwner = String(
+        quickSnap?.target_window?.owner_name || quickSnap?.frontmost_window?.owner_name || '',
+      );
+      if (isSelfOrProtectedIDE(targetOwner, clean)) {
+        const guardMsg = `当前目标位于「${targetOwner}」，为防止误发消息未自动键入；请先打开或切换到目标输入窗口。`;
         pushFeedItem({ kind: 'action', role: 'assistant', lane: '焦点防误触保护', ok: false, text: guardMsg });
-        void maybeSpeakReply('请先切到要输入文字的窗口。', { viaVoice });
+        void maybeSpeakReply('请先打开或切到要输入文字的窗口。', { viaVoice });
         return getStatus();
       }
       const axList = Array.isArray(quickSnap?.ax_elements) ? quickSnap.ax_elements : [];
@@ -1723,16 +1794,15 @@ export const createSuperPilotRuntime = ({
       if (
         targetFresh
         && lastGroundedTarget?.isInputTarget
-        && (!lastGroundedTarget.ownerName || !frontOwner || lastGroundedTarget.ownerName === frontOwner)
+        && (!lastGroundedTarget.ownerName || !targetOwner || lastGroundedTarget.ownerName === targetOwner)
         && Date.now() - lastGroundedTarget.at < 45_000
       ) {
         await executeNormalized({
           commands: [`click ${lastGroundedTarget.x} ${lastGroundedTarget.y} left`],
           deterministic_only: true,
         });
-        await sleep(140);
+        await sleep(100);
       } else if (!hasFocusedEditable && axList.length > 0) {
-        // Auto-focus primary editable area if window is frontmost but keyboard caret isn't inside an input field yet!
         const editableCandidates = axList.filter(
           (el) => ['AXTextArea', 'AXTextField', 'AXSearchField'].includes(el.role) && el.w >= 120 && el.h >= 22,
         );
@@ -1743,7 +1813,7 @@ export const createSuperPilotRuntime = ({
             commands: [`click ${Math.round(ed.cx)} ${safeY} left`],
             deterministic_only: true,
           });
-          await sleep(120);
+          await sleep(80);
         }
       }
       const typeRep = await executeNormalized({
@@ -1752,12 +1822,14 @@ export const createSuperPilotRuntime = ({
       });
       dictationArmedUntil = Date.now() + 35_000;
       const ok = Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
-      const msg = `已快速输入文字：「${payloadText}」`;
+      const msg = quickSnap?.using_background_target
+        ? `已向后台「${targetOwner}」无感写入文字：「${payloadText}」（零切屏·零抢鼠标）`
+        : `已快速输入文字：「${payloadText}」`;
       recordConversationTurn('assistant', msg);
       pushFeedItem({
         kind: 'action',
         role: 'assistant',
-        lane: '零延迟原子文本键入',
+        lane: '零延迟后台无感文本键入',
         ok,
         text: msg,
       });
@@ -1765,7 +1837,7 @@ export const createSuperPilotRuntime = ({
       return getStatus();
     }
 
-    // 0a-6. Single-Shot Spatial Typing ("在编辑区里面输入，今天下午三点开会。" / "在搜索框输入 AI编程") -> 1 lightweight VLM locate + paste (~1.5s)!
+    // 0a-6. Single-Shot Spatial Typing ("在编辑区里面输入，今天下午三点开会。" / "在搜索框输入 AI编程") -> 1 lightweight VLM locate + AX write!
     const spatialTypeMatch = clean.match(
       /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:在|到|往)(.+?)(?:里面|里|中|上|内)?(?:输入|写上|填入|打字|键入)(?:文字|内容|一段话|一句话)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
     );
@@ -1775,13 +1847,16 @@ export const createSuperPilotRuntime = ({
       const grounded = await locateElementOnScreenWithVlm({
         queryText: `${targetArea}（可输入文字的区域）`,
         includeReply: false,
+        preferTargetWindow: true,
       });
       if (grounded?.found) {
-        const { cx, cy, nx, ny, label } = grounded;
+        const { cx, cy, nx, ny, label, usingBackgroundTarget } = grounded;
         lastGroundedTarget = { x: cx, y: cy, nx, ny, label, isInputTarget: true, at: Date.now() };
-        await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `输入：${label}`, ripple: true, ttl_ms: 3600 }).catch(() => null);
+        if (!usingBackgroundTarget) {
+          await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `输入：${label}`, ripple: true, ttl_ms: 3600 }).catch(() => null);
+        }
         await executeNormalized({ commands: [`click ${cx} ${cy} left`], deterministic_only: true });
-        await sleep(220);
+        await sleep(160);
         const typeRep = await executeNormalized({
           commands: [`type ${JSON.stringify(payloadText)}`],
           deterministic_only: true,
@@ -1789,7 +1864,7 @@ export const createSuperPilotRuntime = ({
         dictationArmedUntil = Date.now() + 35_000;
         dictationTargetLabel = label;
         const ok = Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
-        const msg = `已在「${label}」(${cx}, ${cy}) 输入文字：「${payloadText}」`;
+        const msg = `已在「${label}」(${cx}, ${cy}) 无感输入文字：「${payloadText}」`;
         recordConversationTurn('assistant', msg);
         pushFeedItem({
           kind: 'action',
@@ -1803,7 +1878,7 @@ export const createSuperPilotRuntime = ({
       }
     }
 
-    // 0a-7. Zero-VLM Deterministic AX Control Click ("点击 7", "点一下等号", "点击清空") -> <25ms OS-exact hit!
+    // 0a-7. Zero-VLM Deterministic AX Control Click ("点击 7", "点一下等号", "点击清空") -> <25ms OS-exact background AXPress!
     const directClickMatch = clean.match(
       /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:点击|点一下|按一下)\s*[“"「]?([^”"」。！!？?]{1,18})[”"」]?[。！!？?]*$/,
     );
@@ -1814,7 +1889,12 @@ export const createSuperPilotRuntime = ({
       const btnQuery = directClickMatch[1].trim();
       const [modeSt, fastAxSnap] = await Promise.all([
         rpcCall('pilot.status').catch(() => null),
-        rpcCall('pilot.inspect_screen', { force: false, include_jpeg_b64: false, include_ax: true }).catch(() => null),
+        rpcCall('pilot.inspect_screen', {
+          force: false,
+          include_jpeg_b64: false,
+          include_ax: true,
+          prefer_target_window: true,
+        }).catch(() => null),
       ]);
       if (modeSt?.mode !== 'guide') {
         const axHit = findDeterministicAxTarget(fastAxSnap?.ax_elements, btnQuery);
@@ -1824,6 +1904,7 @@ export const createSuperPilotRuntime = ({
           const sw = Number(fastAxSnap?.display?.width || 1440);
           const sh = Number(fastAxSnap?.display?.height || 900);
           const label = String(axHit.label || btnQuery);
+          const usingBg = Boolean(fastAxSnap?.using_background_target);
           lastGroundedTarget = {
             x: cx,
             y: cy,
@@ -1832,15 +1913,19 @@ export const createSuperPilotRuntime = ({
             label,
             at: Date.now(),
           };
-          await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `AX精准点击：${label}`, ripple: true, ttl_ms: 2600 }).catch(() => null);
+          if (!usingBg && modeSt?.mode !== 'background') {
+            await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `AX精准点击：${label}`, ripple: true, ttl_ms: 2600 }).catch(() => null);
+          }
           const rep = await executeNormalized({ commands: [`click ${cx} ${cy} left`], deterministic_only: true });
           const ok = Boolean(rep?.outcomes?.[0]?.ok ?? true);
-          const msg = `已通过【原生 AX 无障碍精准定位】点击「${label}」(${cx}, ${cy})。`;
+          const msg = usingBg
+            ? `已在后台「${fastAxSnap?.target_window?.owner_name || '目标应用'}」通过【原生 AX 无感操控】点击「${label}」（零移鼠·零切屏）。`
+            : `已通过【原生 AX 无障碍精准定位】点击「${label}」(${cx}, ${cy})（零移鼠）。`;
           recordConversationTurn('assistant', msg);
           pushFeedItem({
             kind: 'action',
             role: 'assistant',
-            lane: '原生 AX 无障碍精准操控',
+            lane: '原生 AX 后台无感操控',
             ok,
             text: msg,
           });
@@ -2076,7 +2161,7 @@ export const createSuperPilotRuntime = ({
           .map((o) => o?.detail)
           .filter(Boolean)
           .join('；');
-        if (allOk && (/已启动并唤起应用/.test(combinedDetails) || /^open_app\b/i.test(clean))) {
+        if (allOk && (/(?:已启动|已在后台无感就绪|已切换并唤起)/.test(combinedDetails) || /^(?:open_app|activate_app|focus_app)\b/i.test(clean))) {
           lastGroundedTarget = null;
           dictationArmedUntil = 0;
           dictationTargetLabel = '';

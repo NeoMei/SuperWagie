@@ -340,6 +340,7 @@ describe('computer-use runtime manager and MCP bridge', () => {
       expect(statusBody.running).toBe(true);
       expect(statusBody.embedded).toBe(true);
       expect(statusBody.unihubConfigured).toBe(true);
+      expect(statusBody.autoHideOnStart).toBe(false);
       expect(JSON.stringify(statusBody)).not.toContain('uh-test-superwagie-key');
 
       const modeRes = await runtime.handleGuestRequest({

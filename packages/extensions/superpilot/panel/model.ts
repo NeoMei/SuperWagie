@@ -226,7 +226,7 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
     ttsSpeaking: Boolean(obj.ttsSpeaking ?? streams.tts_speaking),
     agentLoopStep: typeof obj.agentLoopStep === 'string' && obj.agentLoopStep ? obj.agentLoopStep : null,
     mascotVisible: Boolean(obj.mascotVisible ?? streams.mascot_visible),
-    autoHideOnStart: obj.autoHideOnStart !== undefined ? Boolean(obj.autoHideOnStart) : true,
+    autoHideOnStart: obj.autoHideOnStart !== undefined ? Boolean(obj.autoHideOnStart) : false,
     mcpEnabled: Boolean(mcp.enabled),
     probes: rawProbes.map((item) => {
       const p = (item ?? {}) as Record<string, unknown>;
