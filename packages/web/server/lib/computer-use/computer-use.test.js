@@ -8,9 +8,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createComputerUseRuntime } from './index.js';
 import {
+  cleanSenseVoiceTranscript,
   computeBigramContainment,
+  evaluateLocalAsrConfidence,
   extractJsonFromText,
+  extractPointingTargetProbe,
   findDeterministicAxTarget,
+  findDeterministicOcrTarget,
   formatAxElementsTable,
   hasComputerDirectedSignal,
   isNoiseOrBackchannelUtterance,
@@ -895,7 +899,7 @@ describe('computer-use config ownership', () => {
     try {
       await runtime.initializeAtStartup();
 
-      // 1. Guest HTTP request captures authenticated UniHub platform identity & exposes all 3 UniHub models
+      // 1. Guest HTTP request captures authenticated UniHub platform identity & exposes all 3 UniHub models + Local-First routing telemetry
       const statusRes = await runtime.handleGuestRequest({
         guest: { id: SUPERPILOT_GUEST_ID },
         method: 'GET',
@@ -909,8 +913,33 @@ describe('computer-use config ownership', () => {
       expect(st.fastModel).toBe('qwen3-vl-plus');
       expect(st.asrModel).toBe('qwen3-asr-flash');
       expect(st.ttsModel).toBe('qwen3-tts-flash');
+      expect(st.routingPolicy).toBe('local_first');
+      expect(st.localEngines?.visionAneReady).toBe(true);
+      if (fs.existsSync('/Applications/犇马.app/Contents/Resources/app.asar.unpacked/node_modules/sherpa-onnx-darwin-arm64/libsherpa-onnx-c-api.dylib')) {
+        expect(st.localEngines?.sherpaDylibFound).toBe(true);
+      }
 
-      // 2. TTS route dispatches through UniHub `platformModelRuntime.mediaDispatch` (`qwen3-tts-flash`)
+      const policyCloudRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'POST',
+        path: '/api/superpilot/routing-policy',
+        body: JSON.stringify({ policy: 'cloud_only' }),
+        req: { headers: {} },
+        res: {},
+      });
+      expect(JSON.parse(policyCloudRes.body).routingPolicy).toBe('cloud_only');
+
+      const policyLocalRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'POST',
+        path: '/api/superpilot/routing-policy',
+        body: JSON.stringify({ policy: 'local_first' }),
+        req: { headers: {} },
+        res: {},
+      });
+      expect(JSON.parse(policyLocalRes.body).routingPolicy).toBe('local_first');
+
+      // 2. TTS route dispatches through UniHub `platformModelRuntime.mediaDispatch` (`qwen3-tts-flash`) when local Kokoro isn't installed yet
       const ttsRes = await runtime.handleGuestRequest({
         guest: { id: SUPERPILOT_GUEST_ID },
         method: 'POST',
@@ -942,5 +971,105 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
+  });
+
+  it('evaluates Plan 1 Local-First ASR confidence & Apple Vision ANE OCR deterministic matching with automatic UniHub escalation', () => {
+    // 1. SenseVoice tag stripping & non-speech acoustic event filtering (0 UniHub credits consumed)
+    expect(cleanSenseVoiceTranscript('<|zh|><|Cough|><|NOSPEECH|>')).toEqual({
+      text: '',
+      isNonSpeechEvent: true,
+    });
+    expect(
+      evaluateLocalAsrConfidence({
+        rawLocalTranscript: '<|zh|><|Noise|><|NOSPEECH|>',
+        snrDb: 16,
+        durationMs: 900,
+      }).decision,
+    ).toBe('drop_local');
+    expect(
+      evaluateLocalAsrConfidence({
+        rawLocalTranscript: '<|zh|><|NEUTRAL|>嗯，对呀。',
+        snrDb: 15,
+        durationMs: 1100,
+      }).decision,
+    ).toBe('drop_local');
+    expect(
+      evaluateLocalAsrConfidence({
+        rawLocalTranscript: '<|zh|><|NEUTRAL|>你看了那个视频了吧',
+        snrDb: 15.5,
+        durationMs: 1800,
+        hasFreshTarget: false,
+      }).decision,
+    ).toBe('drop_local');
+
+    // 2. High-confidence local command accepted in ~25ms with 0 UniHub calls
+    expect(
+      evaluateLocalAsrConfidence({
+        rawLocalTranscript: '<|zh|><|NEUTRAL|><|Speech|>打开计算器',
+        snrDb: 16.2,
+        durationMs: 1450,
+      }),
+    ).toEqual({
+      decision: 'accept_local',
+      text: '打开计算器',
+      reason: 'high_confidence_command',
+    });
+
+    // 3. Low SNR (<10.8 dB), garbled tokens, empty local decode, or long dictation (>9.5s) escalate same WAV to UniHub `qwen3-asr-flash`
+    expect(
+      evaluateLocalAsrConfidence({
+        rawLocalTranscript: '<|zh|>打开计算器',
+        snrDb: 9.2,
+        durationMs: 1400,
+      }).decision,
+    ).toBe('escalate_unihub');
+    expect(
+      evaluateLocalAsrConfidence({
+        rawLocalTranscript: '<|zh|>帮我写一段很长的项目复盘总结',
+        snrDb: 18.0,
+        durationMs: 11_800,
+      }).decision,
+    ).toBe('escalate_unihub');
+    expect(
+      evaluateLocalAsrConfidence({
+        rawLocalTranscript: '打开\uFFFD\uFFFD笔记',
+        snrDb: 16.0,
+        durationMs: 1500,
+      }).decision,
+    ).toBe('escalate_unihub');
+
+    // 4. Pointing target probe extraction & Apple Vision ANE OCR deterministic resolution vs ambiguity escalation
+    expect(extractPointingTargetProbe('小傻犇，把“导出”按钮圈出来！')).toBe('导出');
+    expect(extractPointingTargetProbe('新建笔记按钮在哪？')).toBe('新建笔记');
+
+    const mockOcrUnique = [
+      { id: 1, text: '文件  编辑  导出  帮助', confidence: 0.96, cx: 280, cy: 36, w: 220, h: 20, subbox: false },
+      { id: 2, text: '导出', confidence: 0.96, cx: 312, cy: 36, w: 38, h: 20, subbox: true },
+      { id: 3, text: '+ 新建笔记', confidence: 0.94, cx: 148, cy: 92, w: 96, h: 28, subbox: false },
+      { id: 4, text: '删除', confidence: 0.98, cx: 520, cy: 92, w: 48, h: 28, subbox: false },
+    ];
+    // Prefers exact sub-phrase box (`subbox: true`) from `boundingBoxForRange:`
+    const exportMatch = findDeterministicOcrTarget(mockOcrUnique, '导出');
+    expect(exportMatch.ambiguous).toBe(false);
+    expect(exportMatch.hit?.id).toBe(2);
+    expect(exportMatch.hit?.cx).toBe(312);
+
+    // Matches short UI button containment ("+ 新建笔记" for query "新建笔记")
+    const newNoteMatch = findDeterministicOcrTarget(mockOcrUnique, '新建笔记');
+    expect(newNoteMatch.ambiguous).toBe(false);
+    expect(newNoteMatch.hit?.id).toBe(3);
+
+    // Blocks destructive "删除" from deterministic fast-lane auto-click
+    expect(findDeterministicOcrTarget(mockOcrUnique, '删除')).toEqual({ hit: null, ambiguous: false });
+
+    // Escalates to UniHub `qwen3-vl-plus` when >= 2 duplicate OCR buttons exist at different coordinates!
+    const mockOcrDuplicate = [
+      { id: 10, text: '导出', confidence: 0.95, cx: 220, cy: 140, w: 44, h: 24, subbox: false },
+      { id: 11, text: '导出', confidence: 0.93, cx: 780, cy: 520, w: 44, h: 24, subbox: false },
+    ];
+    const dupMatch = findDeterministicOcrTarget(mockOcrDuplicate, '导出');
+    expect(dupMatch.hit).toBeNull();
+    expect(dupMatch.ambiguous).toBe(true);
+    expect(dupMatch.count).toBe(2);
   });
 });

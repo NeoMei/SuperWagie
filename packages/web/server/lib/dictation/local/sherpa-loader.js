@@ -69,6 +69,15 @@ function resolveSherpaLibDir(platform = process.platform, arch = process.arch) {
     const unpacked = dir.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
     return existsSync(unpacked) ? unpacked : dir;
   } catch {
+    if (platform === 'darwin') {
+      const appFallback = path.join(
+        '/Applications/犇马.app/Contents/Resources/app.asar.unpacked/node_modules',
+        packageName,
+      );
+      if (existsSync(path.join(appFallback, 'package.json'))) {
+        return appFallback;
+      }
+    }
     return null;
   }
 }

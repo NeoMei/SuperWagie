@@ -7,6 +7,7 @@ import {
   type DetectedWindowInfo,
   type PilotExecutionMode,
   type PilotFeedItem,
+  type PilotRoutingPolicy,
   type PilotStatusView,
 } from './model.ts';
 
@@ -545,6 +546,7 @@ const renderFeedItem = (item: PilotFeedItem, disabled: boolean): string => {
     <div class="card-msg">
       <div class="card-head">
         <span class="lane-tag">${SVG.bolt} ${escapeHtml(item.lane || 'SuperPilot')}</span>
+        ${item.tierBadge ? `<span class="bubble-sub">${escapeHtml(item.tierBadge)}</span>` : ''}
       </div>
       <div class="card-text">${formatRichText(item.text)}</div>
     </div>
@@ -811,6 +813,61 @@ function render(forceScrollBottom = false): void {
     </div>
 
     <div class="card">
+      <div class="sec-title">${escapeHtml(t('routingTitle'))}</div>
+      <div class="mode-list">
+        <button type="button" class="mode-btn ${view.routingPolicy === 'local_first' ? 'active' : ''}" data-routing="local_first" ${disabled ? 'disabled' : ''}>
+          <span>${escapeHtml(t('routing_local_first'))}</span>
+          <span>${view.routingPolicy === 'local_first' ? '●' : ''}</span>
+        </button>
+        <button type="button" class="mode-btn ${view.routingPolicy === 'cloud_only' ? 'active' : ''}" data-routing="cloud_only" ${disabled ? 'disabled' : ''}>
+          <span>${escapeHtml(t('routing_cloud_only'))}</span>
+          <span>${view.routingPolicy === 'cloud_only' ? '●' : ''}</span>
+        </button>
+      </div>
+      <div class="probe">
+        <div class="row between">
+          <span class="meta">${escapeHtml(t('localVisionBadge'))}</span>
+          <span class="bubble-sub">${escapeHtml(view.localEngines.visionAneReady ? t('localReadyTag') : t('localCloudFallbackTag'))}</span>
+        </div>
+        <div class="row between">
+          <span class="meta">${escapeHtml(t('localAsrBadge'))}</span>
+          <span class="bubble-sub">${escapeHtml(
+            view.localEngines.senseVoiceDownloading
+              ? `${view.localEngines.senseVoiceProgress ?? 0}%`
+              : view.localEngines.senseVoiceReady
+                ? t('localReadyTag')
+                : t('localCloudFallbackTag'),
+          )}</span>
+        </div>
+        <div class="row between">
+          <span class="meta">${escapeHtml(t('localTtsBadge'))}</span>
+          <span class="bubble-sub">${escapeHtml(
+            view.localEngines.kokoroTtsDownloading
+              ? `${view.localEngines.kokoroTtsProgress ?? 0}%`
+              : view.localEngines.kokoroTtsReady
+                ? t('localReadyTag')
+                : t('localCloudFallbackTag'),
+          )}</span>
+        </div>
+      </div>
+      ${
+        !view.localEngines.senseVoiceReady || !view.localEngines.kokoroTtsReady
+          ? `<div class="acts">
+              <button type="button" class="btn" data-act="prepare-local" ${
+                disabled || view.localEngines.senseVoiceDownloading || view.localEngines.kokoroTtsDownloading
+                  ? 'disabled'
+                  : ''
+              }>${escapeHtml(
+                view.localEngines.senseVoiceDownloading || view.localEngines.kokoroTtsDownloading
+                  ? t('preparingLocalBtn')
+                  : t('prepareLocalBtn'),
+              )}</button>
+            </div>`
+          : ''
+      }
+    </div>
+
+    <div class="card">
       <div class="sec-title">${escapeHtml(t('modeTitle'))}</div>
       <div class="mode-list">${modesHtml}</div>
     </div>
@@ -927,6 +984,13 @@ root.addEventListener('click', (event) => {
     return;
   }
 
+  const routingBtn = target.closest<HTMLButtonElement>('button[data-routing]');
+  if (routingBtn && !routingBtn.disabled) {
+    const policy = routingBtn.dataset.routing as PilotRoutingPolicy;
+    void runAction(`routing:${policy}`, '/api/superpilot/routing-policy', { policy });
+    return;
+  }
+
   const actEl = target.closest<HTMLElement>('[data-act]');
   if (!actEl || (actEl instanceof HTMLButtonElement && actEl.disabled)) return;
   const act = actEl.dataset.act;
@@ -973,6 +1037,8 @@ root.addEventListener('click', (event) => {
     void runAction('stop', '/api/superpilot/daemon/stop');
   } else if (act === 'estop') {
     void runAction('estop', '/api/superpilot/emergency-stop');
+  } else if (act === 'prepare-local') {
+    void runAction('prepare-local', '/api/superpilot/local-models/prepare', { target: 'all' });
   } else if (act === 'hud') {
     void runAction('hud', '/api/superpilot/hud', {
       op: 'circle',

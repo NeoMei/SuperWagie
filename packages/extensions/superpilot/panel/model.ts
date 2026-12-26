@@ -50,6 +50,19 @@ export interface PilotVoiceTelemetry {
   transcribing: boolean;
 }
 
+export type PilotRoutingPolicy = 'local_first' | 'cloud_only';
+
+export interface PilotLocalEnginesView {
+  visionAneReady: boolean;
+  sherpaDylibFound: boolean;
+  senseVoiceReady: boolean;
+  senseVoiceDownloading: boolean;
+  senseVoiceProgress: number | null;
+  kokoroTtsReady: boolean;
+  kokoroTtsDownloading: boolean;
+  kokoroTtsProgress: number | null;
+}
+
 export interface PilotFeedItem {
   id: string;
   timestamp: string;
@@ -58,6 +71,7 @@ export interface PilotFeedItem {
   title?: string;
   text: string;
   lane?: string;
+  tierBadge?: string;
   ok?: boolean;
   viaVoice?: boolean;
   attachedScreen?: boolean;
@@ -77,6 +91,8 @@ export interface PilotStatusView {
   binaryFound: boolean;
   version: string | null;
   mode: PilotExecutionMode;
+  routingPolicy: PilotRoutingPolicy;
+  localEngines: PilotLocalEnginesView;
   unihubConfigured: boolean;
   unihubMode: string;
   fastModel: string;
@@ -196,6 +212,7 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
         title: typeof item.title === 'string' ? item.title : undefined,
         text: String(item.text ?? ''),
         lane: typeof item.lane === 'string' ? item.lane : undefined,
+        tierBadge: typeof item.tierBadge === 'string' ? item.tierBadge : undefined,
         ok: typeof item.ok === 'boolean' ? item.ok : undefined,
         viaVoice: Boolean(item.viaVoice),
         attachedScreen: Boolean(item.attachedScreen),
@@ -209,6 +226,10 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
       };
     });
 
+  const le = (obj.localEngines as Record<string, unknown> | undefined) ?? {};
+  const routingPolicy: PilotRoutingPolicy =
+    obj.routingPolicy === 'cloud_only' ? 'cloud_only' : 'local_first';
+
   return {
     readiness,
     running: Boolean(obj.running),
@@ -216,6 +237,17 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
     binaryFound: Boolean(obj.binaryFound),
     version: typeof obj.version === 'string' ? obj.version : null,
     mode,
+    routingPolicy,
+    localEngines: {
+      visionAneReady: Boolean(le.visionAneReady ?? true),
+      sherpaDylibFound: Boolean(le.sherpaDylibFound),
+      senseVoiceReady: Boolean(le.senseVoiceReady),
+      senseVoiceDownloading: Boolean(le.senseVoiceDownloading),
+      senseVoiceProgress: typeof le.senseVoiceProgress === 'number' ? le.senseVoiceProgress : null,
+      kokoroTtsReady: Boolean(le.kokoroTtsReady),
+      kokoroTtsDownloading: Boolean(le.kokoroTtsDownloading),
+      kokoroTtsProgress: typeof le.kokoroTtsProgress === 'number' ? le.kokoroTtsProgress : null,
+    },
     unihubConfigured: Boolean(obj.unihubConfigured),
     unihubMode: typeof obj.unihubMode === 'string' ? obj.unihubMode : 'account_key',
     fastModel: typeof obj.fastModel === 'string' ? obj.fastModel : 'qwen3-vl-plus',

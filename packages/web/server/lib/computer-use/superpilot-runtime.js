@@ -1,9 +1,14 @@
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import { ensureLocalTtsModel, isLocalTtsModelInstalled } from '../dictation/local/model-downloader.js';
+import { DictationWorkerClient } from '../dictation/local/worker-client.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
 import { generateConfiguredSpeech, isBailianSpeechBinding } from '../model-configuration/speech.js';
 import { managedAudioCallID, transcribeManagedAudio } from '../tts/managed-audio.js';
@@ -299,6 +304,142 @@ export const findDeterministicAxTarget = (axElements = [], rawQuery = '') => {
   return null;
 };
 
+const SENSEVOICE_NONSPEECH_TAG_RE = /<\|\s*(?:nospeech|noise|cough|sneeze|breath|laughter|applause|bgm|music)\s*\|>/i;
+const SENSEVOICE_ALL_TAG_RE = /<\|[^|>]+\|>/g;
+
+export const cleanSenseVoiceTranscript = (raw) => {
+  const str = String(raw || '').trim();
+  if (!str) return { text: '', isNonSpeechEvent: false };
+  const hasNonSpeechTag = SENSEVOICE_NONSPEECH_TAG_RE.test(str);
+  const cleaned = str.replace(SENSEVOICE_ALL_TAG_RE, ' ').replace(/\s+/g, ' ').trim();
+  return {
+    text: cleaned,
+    isNonSpeechEvent: hasNonSpeechTag && cleaned.length <= 2,
+  };
+};
+
+export const evaluateLocalAsrConfidence = ({
+  rawLocalTranscript = '',
+  snrDb = 15,
+  durationMs = 1000,
+  hasFreshTarget = false,
+  dictationArmed = false,
+} = {}) => {
+  const { text, isNonSpeechEvent } = cleanSenseVoiceTranscript(rawLocalTranscript);
+  if (isNonSpeechEvent) {
+    return { decision: 'drop_local', text: '', reason: 'nonspeech_acoustic_event' };
+  }
+  if (!text) {
+    return { decision: 'escalate_unihub', text: '', reason: 'empty_local_transcript' };
+  }
+  if (/\uFFFD|\?{2,}/.test(text)) {
+    return { decision: 'escalate_unihub', text, reason: 'garbled_tokens' };
+  }
+  if (Number(snrDb) >= 11.5 && isNoiseOrBackchannelUtterance(text)) {
+    return { decision: 'drop_local', text: '', reason: 'backchannel_filler' };
+  }
+  if (Number(snrDb) < 10.8 || Number(durationMs) > 9_500) {
+    return { decision: 'escalate_unihub', text, reason: 'low_snr_or_long_dictation' };
+  }
+  if (dictationArmed || hasComputerDirectedSignal(text, { hasFreshTarget, dictationArmed })) {
+    return { decision: 'accept_local', text, reason: 'high_confidence_command' };
+  }
+  if (Number(snrDb) >= 13.5 && text.length >= 2) {
+    return { decision: 'drop_local', text: '', reason: 'clear_ambient_chatter' };
+  }
+  return { decision: 'escalate_unihub', text, reason: 'uncertain_intent' };
+};
+
+export const extractPointingTargetProbe = (rawQuery = '') => {
+  const s = String(rawQuery || '').trim();
+  if (!s) return '';
+  let probe = s
+    .replace(/^(?:小傻犇|傻犇|领航伴侣|请帮我|帮我|麻烦|请)[，,\s]*/i, '')
+    .replace(/^(?:把|将)\s*/, '')
+    .replace(/(?:这个|那个)?(?:按钮|图标|菜单|开关|选项|标签|入口|位置|控件)?(?:给?(?:我|俺))?(?:在哪儿?|在哪里|在哪个位置|怎么开|怎么找|指给我看|指一下|圈出来|圈出|圈点|圈一下|标出来|标出|标一下|高亮显示|高亮)[。！!？?~呀啊呢吧]*$/i, '')
+    .replace(/^(?:找一下|看看|定位一下|指一下|圈一下|圈出|标出)\s*/, '')
+    .replace(/(?:按钮|图标|菜单|控件)$/, '')
+    .replace(/[“”"「」『』《》（）()？?。！!]/g, '')
+    .trim();
+  if (probe.length > 20) probe = '';
+  return probe;
+};
+
+export const findDeterministicOcrTarget = (ocrElements = [], rawQuery = '') => {
+  if (!Array.isArray(ocrElements) || ocrElements.length === 0) {
+    return { hit: null, ambiguous: false };
+  }
+  const q = String(rawQuery || '')
+    .trim()
+    .replace(/[。！!？?~“”"「」]/g, '')
+    .trim();
+  if (!q) return { hit: null, ambiguous: false };
+  const qLower = q.toLowerCase();
+  if (/(删除|移除|废纸篓|回收站|关闭窗口|退出|格式化|erase|delete|trash)/i.test(qLower)) {
+    return { hit: null, ambiguous: false };
+  }
+
+  const candidates = (AX_SPOKEN_SYNONYMS[qLower] || [qLower]).map((s) => s.toLowerCase());
+  const valid = ocrElements.filter((el) => {
+    const txt = String(el?.text || '').trim();
+    const conf = Number(el?.confidence ?? 0);
+    return (
+      txt.length > 0
+      && conf >= 0.45
+      && Number.isFinite(el.cx)
+      && Number.isFinite(el.cy)
+      && !/(删除|移除|废纸篓|回收站|格式化|move to trash)/i.test(txt)
+    );
+  });
+
+  const dedupBySpatialBucket = (items) => {
+    const buckets = [];
+    for (const item of items) {
+      const near = buckets.find((b) => Math.hypot(Number(b.cx) - Number(item.cx), Number(b.cy) - Number(item.cy)) <= 20);
+      if (!near) {
+        buckets.push(item);
+      } else if (Boolean(item.subbox) && !near.subbox) {
+        buckets[buckets.indexOf(near)] = item;
+      }
+    }
+    return buckets;
+  };
+
+  // 1. Exact text match (including exact `boundingBoxForRange:` subbox emitted by Apple Vision ANE OCR)
+  const exactMatches = dedupBySpatialBucket(
+    valid.filter((el) => candidates.includes(String(el.text || '').trim().toLowerCase())),
+  );
+  if (exactMatches.length === 1) {
+    return { hit: exactMatches[0], ambiguous: false };
+  }
+  if (exactMatches.length > 1) {
+    return { hit: null, ambiguous: true, count: exactMatches.length };
+  }
+
+  // 2. Short UI button containment (e.g. OCR read "+ 新建笔记" for query "新建笔记")
+  if (qLower.length >= 2) {
+    const contained = dedupBySpatialBucket(
+      valid.filter((el) => {
+        const txt = String(el.text || '').trim().toLowerCase();
+        return txt.length <= qLower.length + 4 && txt.includes(qLower);
+      }),
+    );
+    if (contained.length === 1) {
+      return { hit: contained[0], ambiguous: false };
+    }
+    if (contained.length > 1) {
+      return { hit: null, ambiguous: true, count: contained.length };
+    }
+  }
+
+  return { hit: null, ambiguous: false };
+};
+
+const SENSEVOICE_ARCHIVE_URL =
+  'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2';
+const SENSEVOICE_DIR_NAME = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17';
+const KOKORO_TTS_MODEL_ID = 'kokoro-multi-lang-v1_1';
+
 const MODE_SHORT_LABELS = {
   smart_hybrid: '智能混合',
   background: '后台无感',
@@ -336,6 +477,15 @@ export const createSuperPilotRuntime = ({
   let startPromise = null;
   let latestPlatformIdentity = null;
   let lastResolvedUniHubMeta = null;
+  let routingPolicy = 'local_first'; // 'local_first' (default: Local AX/ANE-OCR/Sherpa -> UniHub fallback) | 'cloud_only'
+  let localTtsWorker = null;
+  let kokoroDownloading = false;
+  let kokoroProgress = null;
+  let kokoroDownloadErr = null;
+  let senseVoiceDownloading = false;
+  let senseVoiceProgress = null;
+  let senseVoiceDownloadErr = null;
+  const speechModelsDir = path.join(openchamberDataDir, 'speech-models');
 
   let latestPerception = null;
   let voiceSessionStartedAt = null;
@@ -468,6 +618,12 @@ export const createSuperPilotRuntime = ({
     if (isEmbeddedMode()) {
       runtimeEnv.SUPERPILOT_EMBEDDED = '1';
       runtimeEnv.SUPERPILOT_HOST_BUNDLE_ID = SUPERWAGIE_MACOS_BUNDLE_ID;
+    }
+    if (runtimeEnv.SUPERPILOT_SENSEVOICE_DIR === undefined) {
+      const svDir = path.join(speechModelsDir, SENSEVOICE_DIR_NAME);
+      if (fs.existsSync(path.join(svDir, 'tokens.txt'))) {
+        runtimeEnv.SUPERPILOT_SENSEVOICE_DIR = svDir;
+      }
     }
     return runtimeEnv;
   };
@@ -707,6 +863,12 @@ export const createSuperPilotRuntime = ({
       daemonPid = null;
       daemonOwned = false;
     }
+    if (localTtsWorker) {
+      try {
+        localTtsWorker.shutdown();
+      } catch {}
+      localTtsWorker = null;
+    }
     onConfigChanged();
   };
 
@@ -884,7 +1046,143 @@ export const createSuperPilotRuntime = ({
     return null;
   };
 
+  const isSenseVoiceInstalledSync = () => {
+    const svDir = path.join(speechModelsDir, SENSEVOICE_DIR_NAME);
+    return (
+      fs.existsSync(path.join(svDir, 'tokens.txt'))
+      && (fs.existsSync(path.join(svDir, 'model.int8.onnx')) || fs.existsSync(path.join(svDir, 'model.onnx')))
+    );
+  };
+
+  const ensureSenseVoiceInstalled = async () => {
+    const svDir = path.join(speechModelsDir, SENSEVOICE_DIR_NAME);
+    if (isSenseVoiceInstalledSync()) {
+      await rpcCall('pilot.reload_local_asr', { model_dir: svDir }).catch(() => null);
+      return svDir;
+    }
+    if (senseVoiceDownloading) return null;
+    senseVoiceDownloading = true;
+    senseVoiceProgress = 0;
+    senseVoiceDownloadErr = null;
+    try {
+      const downloadsDir = path.join(speechModelsDir, '.downloads');
+      const archivePath = path.join(downloadsDir, `${SENSEVOICE_DIR_NAME}.tar.bz2`);
+      await fsPromises.mkdir(downloadsDir, { recursive: true });
+      if (!fs.existsSync(archivePath)) {
+        const res = await (fetchImpl || fetch)(SENSEVOICE_ARCHIVE_URL);
+        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+        const total = Number.parseInt(res.headers.get('content-length') || '', 10) || null;
+        let loaded = 0;
+        const tmpFile = `${archivePath}.tmp-${Date.now()}`;
+        const nodeStream = Readable.fromWeb(res.body);
+        nodeStream.on('data', (chunk) => {
+          loaded += chunk.length;
+          senseVoiceProgress = total ? Math.min(99, Math.round((loaded / total) * 100)) : null;
+        });
+        await pipeline(nodeStream, fs.createWriteStream(tmpFile));
+        await fsPromises.rename(tmpFile, archivePath);
+      }
+      const staging = path.join(speechModelsDir, `.staging-sv-${Date.now()}`);
+      await fsPromises.mkdir(staging, { recursive: true });
+      try {
+        await execFileImpl('tar', ['xf', archivePath, '-C', staging]);
+        await fsPromises.rm(svDir, { recursive: true, force: true }).catch(() => {});
+        await fsPromises.rename(path.join(staging, SENSEVOICE_DIR_NAME), svDir);
+      } finally {
+        await fsPromises.rm(staging, { recursive: true, force: true }).catch(() => {});
+      }
+      senseVoiceProgress = 100;
+      await rpcCall('pilot.reload_local_asr', { model_dir: svDir }).catch(() => null);
+      return svDir;
+    } catch (err) {
+      senseVoiceDownloadErr = err?.message || String(err);
+      return null;
+    } finally {
+      senseVoiceDownloading = false;
+    }
+  };
+
+  const prepareLocalSpeechModels = async ({ target = 'all' } = {}) => {
+    const wantTts = target === 'all' || target === 'tts';
+    const wantAsr = target === 'all' || target === 'asr';
+    if (wantTts && !kokoroDownloading) {
+      kokoroDownloading = true;
+      kokoroProgress = 0;
+      kokoroDownloadErr = null;
+      void ensureLocalTtsModel({
+        modelsDir: speechModelsDir,
+        modelId: KOKORO_TTS_MODEL_ID,
+        onProgress: (loaded, total) => {
+          kokoroProgress = total ? Math.min(99, Math.round((loaded / total) * 100)) : null;
+        },
+      })
+        .then(() => {
+          kokoroProgress = 100;
+        })
+        .catch((err) => {
+          kokoroDownloadErr = err?.message || String(err);
+        })
+        .finally(() => {
+          kokoroDownloading = false;
+        });
+    }
+    if (wantAsr && !senseVoiceDownloading) {
+      void ensureSenseVoiceInstalled();
+    }
+    return getStatus();
+  };
+
+  const setRoutingPolicy = async (input) => {
+    const policy = typeof input === 'object' && input !== null ? input.policy : input;
+    if (policy === 'local_first' || policy === 'cloud_only') {
+      routingPolicy = policy;
+    }
+    return getStatus();
+  };
+
+  const synthesizeLocalKokoroIfReady = async (rawText) => {
+    const clean = String(rawText || '').trim().slice(0, 240);
+    if (!clean || routingPolicy !== 'local_first') return null;
+    const installed = await isLocalTtsModelInstalled(speechModelsDir, KOKORO_TTS_MODEL_ID).catch(() => false);
+    if (!installed) return null;
+    try {
+      if (!localTtsWorker) {
+        localTtsWorker = new DictationWorkerClient();
+      }
+      const isMostlyEnglish = /^[\x00-\x7F\s.,!?'"-]+$/.test(clean);
+      const res = await localTtsWorker.synthesizeSpeech({
+        modelsDir: speechModelsDir,
+        modelId: KOKORO_TTS_MODEL_ID,
+        text: clean,
+        speakerId: isMostlyEnglish ? 0 : 3,
+        speed: 1.05,
+      });
+      if (res?.audio?.length > 44) {
+        return {
+          audioB64: Buffer.from(res.audio).toString('base64'),
+          mimeType: res.format || 'audio/wav',
+          source: 'local_kokoro',
+        };
+      }
+    } catch {
+      // Fall back seamlessly to UniHub TTS
+    }
+    return null;
+  };
+
   const speakWithUniHubOrFallback = async (cleanText) => {
+    // 1. Local-First Tier: 0-credit on-device `kokoro-multi-lang-v1_1` neural TTS if already installed
+    const localSynth = await synthesizeLocalKokoroIfReady(cleanText).catch(() => null);
+    if (localSynth?.audioB64) {
+      await rpcCall('pilot.speak', {
+        text: cleanText,
+        audio_b64: localSynth.audioB64,
+        audio_mime: localSynth.mimeType,
+        caption: true,
+      }).catch(() => null);
+      return;
+    }
+    // 2. Cloud Escalation Tier: UniHub `qwen3-tts-flash` / `doubao-tts`
     const synth = await synthesizeUniHubSpeech(cleanText).catch(() => null);
     if (synth?.audioB64) {
       await rpcCall('pilot.speak', {
@@ -895,6 +1193,7 @@ export const createSuperPilotRuntime = ({
       }).catch(() => null);
       return;
     }
+    // 3. Offline OS fallback
     await rpcCall('pilot.speak', { text: cleanText, caption: true }).catch(() => null);
   };
 
@@ -1065,15 +1364,21 @@ export const createSuperPilotRuntime = ({
     includeReply = true,
     preferTargetWindow = false,
   } = {}) => {
-    // 1. Ultra-fast (<15ms) zero-VLM native Accessibility (`AXUIElement`) exact match when unambiguous!
-    if (!includeReply && !inspected) {
+    const cleanProbe = includeReply
+      ? extractPointingTargetProbe(queryText)
+      : String(queryText || '').replace(/（.*?）|\(.*?\)/g, '').trim();
+
+    // Tier L0 (Local-First, 0 UniHub Credits):
+    // L0-A (<15ms): Native `AXUIElement` Accessibility Tree
+    // L0-B (~42ms): Native Apple `Vision.framework` ANE On-Device OCR (`VNRecognizeTextRequest`)
+    // Automatically escalates to UniHub `qwen3-vl-plus` on pure icons, >=2 ambiguous duplicates, or `cloud_only` policy!
+    if (routingPolicy === 'local_first' && !inspected && cleanProbe) {
       const fastAxSnap = await rpcCall('pilot.inspect_screen', {
         force: false,
         include_jpeg_b64: false,
         include_ax: true,
         prefer_target_window: preferTargetWindow,
       }).catch(() => null);
-      const cleanProbe = String(queryText || '').replace(/（.*?）|\(.*?\)/g, '').trim();
       const axHit = findDeterministicAxTarget(fastAxSnap?.ax_elements, cleanProbe);
       if (axHit) {
         const sw = Number(fastAxSnap?.display?.width || 1440);
@@ -1086,6 +1391,8 @@ export const createSuperPilotRuntime = ({
         return {
           found: true,
           viaAx: true,
+          viaLocalOcr: false,
+          tierBadge: '⚡ 端侧 AX · 0 积分',
           usingBackgroundTarget: Boolean(fastAxSnap?.using_background_target),
           nx,
           ny,
@@ -1093,7 +1400,43 @@ export const createSuperPilotRuntime = ({
           cy,
           radius: Math.max(30, Math.min(110, Math.round(Math.max(axHit.w || 40, axHit.h || 40) * 0.7))),
           label,
-          reply: `已通过原生无障碍树精确定位「${label}」(${cx}, ${cy})。`,
+          reply: `已通过端侧无障碍树精确定位「${label}」，需要我直接帮你点一下它吗？`,
+          screenW: sw,
+          screenH: sh,
+        };
+      }
+
+      const ocrSnap = await rpcCall('pilot.inspect_screen', {
+        force: true,
+        include_jpeg_b64: false,
+        include_ax: false,
+        include_ocr: true,
+        ocr_query: cleanProbe,
+        prefer_target_window: preferTargetWindow,
+      }).catch(() => null);
+      const ocrMatch = findDeterministicOcrTarget(ocrSnap?.ocr_elements, cleanProbe);
+      if (ocrMatch?.hit && !ocrMatch.ambiguous) {
+        const hit = ocrMatch.hit;
+        const sw = Number(ocrSnap?.display?.width || 1440);
+        const sh = Number(ocrSnap?.display?.height || 900);
+        const cx = Math.round(Number(hit.cx));
+        const cy = Math.round(Number(hit.cy));
+        const nx = Math.round((cx / Math.max(1, sw)) * 1000);
+        const ny = Math.round((cy / Math.max(1, sh)) * 1000);
+        const label = String(hit.text || cleanProbe || '目标文字').slice(0, 24);
+        return {
+          found: true,
+          viaAx: false,
+          viaLocalOcr: true,
+          tierBadge: '⚡ 端侧 ANE-OCR · 0 积分',
+          usingBackgroundTarget: Boolean(ocrSnap?.using_background_target),
+          nx,
+          ny,
+          cx,
+          cy,
+          radius: Math.max(32, Math.min(115, Math.round(Math.max(hit.w || 44, hit.h || 32) * 0.65))),
+          label,
+          reply: `已通过端侧神经引擎 OCR 定位「${label}」，需要我直接帮你点一下它吗？`,
           screenW: sw,
           screenH: sh,
         };
@@ -1167,6 +1510,8 @@ export const createSuperPilotRuntime = ({
     return {
       found: true,
       viaAx,
+      viaLocalOcr: false,
+      tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
       usingBackgroundTarget: usingBg,
       nx,
       ny,
@@ -1213,6 +1558,7 @@ export const createSuperPilotRuntime = ({
       kind: 'recognition',
       role: 'assistant',
       title: '128K 计算机记忆与历史画面回溯',
+      tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
       text,
       thumbnailDataUrl: snaps[0]?.jpeg_b64 ? `data:image/jpeg;base64,${snaps[0].jpeg_b64}` : null,
     });
@@ -1537,6 +1883,7 @@ export const createSuperPilotRuntime = ({
                 kind: 'action',
                 role: 'assistant',
                 lane: `Skydive 闭环执行 · 第 ${step} 步`,
+                tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
                 ok: Boolean(out?.ok ?? true),
                 text: `${stepLabel}${out?.detail ? `（${out.detail}）` : ''}`,
               });
@@ -1561,6 +1908,7 @@ export const createSuperPilotRuntime = ({
               role: 'assistant',
               title: String(plan.intent || '') === 'answer' ? 'UniHub 多模态视觉回答' : undefined,
               lane: 'Skydive 闭环校验完成',
+              tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
               ok: true,
               text: finalSummary,
             });
@@ -2074,15 +2422,19 @@ export const createSuperPilotRuntime = ({
       }
     }
 
-    // 0a-7. Zero-VLM Deterministic AX Control Click ("点击 7", "点一下等号", "点击清空") -> <25ms OS-exact background AXPress!
+    // 0a-7. Local-First Deterministic AX + Apple Vision ANE OCR Click ("点击 7", "点一下导出", "双击新建空白文档")
+    //       Executes in <15ms (AX) or ~42ms (ANE-OCR) at 0 UniHub credits; escalates to UniHub `qwen3-vl-plus`
+    //       automatically on pure icons, >=2 ambiguous matches, or `cloud_only` policy!
     const directClickMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:点击|点一下|按一下)\s*[“"「]?([^”"」。！!？?]{1,18})[”"」]?[。！!？?]*$/,
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(双击|右击|右键点击|点击|点一下|按一下)\s*[“"「]?([^”"」。！!？?]{1,18})[”"」]?[。！!？?]*$/,
     );
     if (
-      directClickMatch?.[1]
-      && !/^(?:它|那里|那儿|刚才|这个|这里)$/.test(directClickMatch[1].trim())
+      routingPolicy === 'local_first'
+      && directClickMatch?.[2]
+      && !/^(?:它|那里|那儿|刚才|这个|这里)$/.test(directClickMatch[2].trim())
     ) {
-      const btnQuery = directClickMatch[1].trim();
+      const clickVerb = directClickMatch[1];
+      const btnQuery = directClickMatch[2].trim();
       const [modeSt, fastAxSnap] = await Promise.all([
         rpcCall('pilot.status').catch(() => null),
         rpcCall('pilot.inspect_screen', {
@@ -2093,14 +2445,34 @@ export const createSuperPilotRuntime = ({
         }).catch(() => null),
       ]);
       if (modeSt?.mode !== 'guide') {
-        const axHit = findDeterministicAxTarget(fastAxSnap?.ax_elements, btnQuery);
-        if (axHit) {
-          const cx = Math.round(Number(axHit.cx));
-          const cy = Math.round(Number(axHit.cy));
-          const sw = Number(fastAxSnap?.display?.width || 1440);
-          const sh = Number(fastAxSnap?.display?.height || 900);
-          const label = String(axHit.label || btnQuery);
-          const usingBg = Boolean(fastAxSnap?.using_background_target);
+        let localHit = findDeterministicAxTarget(fastAxSnap?.ax_elements, btnQuery);
+        let hitEngine = 'AX';
+        let activeSnap = fastAxSnap;
+
+        if (!localHit) {
+          const ocrSnap = await rpcCall('pilot.inspect_screen', {
+            force: true,
+            include_jpeg_b64: false,
+            include_ax: false,
+            include_ocr: true,
+            ocr_query: btnQuery,
+            prefer_target_window: true,
+          }).catch(() => null);
+          const ocrRes = findDeterministicOcrTarget(ocrSnap?.ocr_elements, btnQuery);
+          if (ocrRes?.hit && !ocrRes.ambiguous) {
+            localHit = ocrRes.hit;
+            hitEngine = 'ANE-OCR';
+            activeSnap = ocrSnap;
+          }
+        }
+
+        if (localHit) {
+          const cx = Math.round(Number(localHit.cx));
+          const cy = Math.round(Number(localHit.cy));
+          const sw = Number(activeSnap?.display?.width || 1440);
+          const sh = Number(activeSnap?.display?.height || 900);
+          const label = String(localHit.label || localHit.text || btnQuery);
+          const usingBg = Boolean(activeSnap?.using_background_target);
           lastGroundedTarget = {
             x: cx,
             y: cy,
@@ -2110,18 +2482,32 @@ export const createSuperPilotRuntime = ({
             at: Date.now(),
           };
           if (!usingBg && modeSt?.mode !== 'background') {
-            await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `AX精准点击：${label}`, ripple: true, ttl_ms: 2600 }).catch(() => null);
+            await rpcCall('pilot.hud_draw', {
+              op: 'cursor',
+              x: cx,
+              y: cy,
+              label: `${hitEngine}直达：${label}`,
+              ripple: true,
+              ttl_ms: 2600,
+            }).catch(() => null);
           }
-          const rep = await executeNormalized({ commands: [`click ${cx} ${cy} left`], deterministic_only: true });
+          const clickDsl = clickVerb.startsWith('双')
+            ? `double_click ${cx} ${cy}`
+            : clickVerb.startsWith('右')
+              ? `click ${cx} ${cy} right`
+              : `click ${cx} ${cy} left`;
+          const rep = await executeNormalized({ commands: [clickDsl], deterministic_only: true });
           const ok = Boolean(rep?.outcomes?.[0]?.ok ?? true);
+          const engineDesc = hitEngine === 'AX' ? '端侧 AX 无障碍树' : '端侧 Apple ANE 神经引擎 OCR';
           const msg = usingBg
-            ? `已在后台「${fastAxSnap?.target_window?.owner_name || '目标应用'}」通过【原生 AX 无感操控】点击「${label}」（零移鼠·零切屏）。`
-            : `已通过【原生 AX 无障碍精准定位】点击「${label}」(${cx}, ${cy})（零移鼠）。`;
+            ? `已在后台「${activeSnap?.target_window?.owner_name || '目标应用'}」通过【${engineDesc}】触发「${label}」（零移鼠·零切屏）。`
+            : `已通过【${engineDesc}】精准触发「${label}」(${cx}, ${cy})（零移鼠）。`;
           recordConversationTurn('assistant', msg);
           pushFeedItem({
             kind: 'action',
             role: 'assistant',
-            lane: '原生 AX 后台无感操控',
+            lane: hitEngine === 'AX' ? '端侧 AX 无感直达' : '端侧 ANE-OCR 无感直达',
+            tierBadge: `⚡ 端侧 ${hitEngine} · 0 积分`,
             ok,
             text: msg,
           });
@@ -2222,7 +2608,7 @@ export const createSuperPilotRuntime = ({
     if (isSemanticElementPointing) {
       const grounded = await locateElementOnScreenWithVlm({ queryText: clean });
       if (grounded?.found) {
-        const { cx, cy, nx, ny, radius, label, reply } = grounded;
+        const { cx, cy, nx, ny, radius, label, reply, tierBadge } = grounded;
         lastGroundedTarget = { x: cx, y: cy, nx, ny, label, at: Date.now() };
         await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label, ripple: true, ttl_ms: 6500 }).catch(() => null);
         await rpcCall('pilot.hud_draw', { op: 'circle', x: cx, y: cy, radius, label, ttl_ms: 6500 }).catch(() => null);
@@ -2232,6 +2618,7 @@ export const createSuperPilotRuntime = ({
           kind: 'action',
           role: 'assistant',
           lane: 'Skydive 视觉控件精确定位',
+          tierBadge,
           ok: true,
           text: `${reply}\n（屏幕逻辑坐标: ${cx}, ${cy} · 可直接追问“帮我点一下它”）`,
         });
@@ -2370,6 +2757,7 @@ export const createSuperPilotRuntime = ({
           kind: 'action',
           role: 'assistant',
           lane: laneLabel,
+          tierBadge: report?.instant_matched ? '⚡ 端侧直达 · 0 积分' : undefined,
           ok: allOk,
           text: replyMsg,
         });
@@ -2554,20 +2942,45 @@ export const createSuperPilotRuntime = ({
       for (const utt of list) {
         if (!utt?.wav_b64 || myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) break;
         const snrDb = utt.snr_db !== undefined ? Number(utt.snr_db) : 15;
-        if (Number(utt.duration_ms || 0) < 360 || snrDb < 8.0) {
+        const durationMs = Number(utt.duration_ms || 0);
+        if (durationMs < 360 || snrDb < 8.0) {
           continue;
         }
-        voiceTranscribingCount += 1;
+
+        const targetFreshNow = Boolean(lastGroundedTarget && (Date.now() - lastGroundedTarget.at < 180_000));
+        const dictationNow = Date.now() < dictationArmedUntil;
         let transcript = null;
-        try {
-          transcript = await transcribeVoiceWav(utt.wav_b64);
-        } finally {
-          voiceTranscribingCount = Math.max(0, voiceTranscribingCount - 1);
+
+        // Tier 1 (Local-First SenseVoice ONNX): ~25ms 0-credit decode + noise/chatter screen!
+        // Automatically escalates the exact same `utt.wav_b64` to UniHub `qwen3-asr-flash` on low confidence!
+        if (routingPolicy === 'local_first' && typeof utt.local_transcript === 'string' && utt.local_transcript.trim()) {
+          const evalRes = evaluateLocalAsrConfidence({
+            rawLocalTranscript: utt.local_transcript,
+            snrDb,
+            durationMs,
+            hasFreshTarget: targetFreshNow,
+            dictationArmed: dictationNow,
+          });
+          if (evalRes.decision === 'drop_local') {
+            continue;
+          }
+          if (evalRes.decision === 'accept_local') {
+            transcript = evalRes.text;
+          }
+        }
+
+        if (!transcript) {
+          voiceTranscribingCount += 1;
+          try {
+            transcript = await transcribeVoiceWav(utt.wav_b64);
+          } finally {
+            voiceTranscribingCount = Math.max(0, voiceTranscribingCount - 1);
+          }
         }
         if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) break;
         if (transcript) {
           await sendChat({ text: transcript, attachScreen: true, viaVoice: true });
-        } else if (Number(utt.duration_ms || 0) >= 1200 && snrDb >= 12.0) {
+        } else if (durationMs >= 1200 && snrDb >= 12.0) {
           const secs = ((Number(utt.duration_ms || 0)) / 1000).toFixed(1);
           pushFeedItem({
             kind: 'voice_event',
@@ -2852,11 +3265,24 @@ export const createSuperPilotRuntime = ({
       startedAt: daemonStartedAt,
       socketPath,
       mode: liveStatus?.mode || doctorReport?.default_mode || 'smart_hybrid',
+      routingPolicy,
       unihubConfigured: Boolean(liveStatus?.unihub_key_configured || isProductModelConfigured()),
       unihubMode: lastResolvedUniHubMeta?.unihubMode || (isProductModelConfigured() ? 'product_credits' : (liveStatus?.unihub_key_configured ? 'account_key' : 'unconfigured')),
       fastModel: lastResolvedUniHubMeta?.fastModel || liveStatus?.fast_model || 'qwen3-vl-plus',
       asrModel: lastResolvedUniHubMeta?.asrModel || 'qwen3-asr-flash',
       ttsModel: lastResolvedUniHubMeta?.ttsModel || 'qwen3-tts-flash',
+      localEngines: {
+        visionAneReady: platform === 'darwin',
+        sherpaDylibFound: Boolean(liveStatus?.local_engines?.sherpa_dylib_found || doctorReport?.drivers?.sherpa_onnx?.found),
+        senseVoiceReady: Boolean(liveStatus?.local_engines?.sensevoice_ready || isSenseVoiceInstalledSync()),
+        senseVoiceDownloading,
+        senseVoiceProgress,
+        senseVoiceError: senseVoiceDownloadErr,
+        kokoroTtsReady: await isLocalTtsModelInstalled(speechModelsDir, KOKORO_TTS_MODEL_ID).catch(() => false),
+        kokoroTtsDownloading: kokoroDownloading,
+        kokoroTtsProgress: kokoroProgress,
+        kokoroTtsError: kokoroDownloadErr,
+      },
       memory: liveStatus?.memory || null,
       frames: liveStatus?.frames || null,
       liveStreams: liveStatus?.live_streams || null,
@@ -2913,8 +3339,11 @@ export const createSuperPilotRuntime = ({
     stopDaemon,
     restartDaemon,
     setMode: (mode) => rpcCall('pilot.set_mode', { mode }),
+    setRoutingPolicy,
+    prepareLocalSpeechModels,
     execute: executeNormalized,
     captureFrame: (params = {}) => rpcCall('pilot.capture_frame', params),
+    inspectScreen: (params = {}) => rpcCall('pilot.inspect_screen', params),
     recognizeScreen,
     highlightTargetOnHud,
     sendChat,

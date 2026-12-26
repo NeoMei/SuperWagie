@@ -28,6 +28,10 @@ const pilotModeSchema = z.object({
   mode: z.enum(['smart_hybrid', 'background', 'drive', 'guide', 'dry_run']),
 });
 
+const pilotRoutingPolicySchema = z.object({
+  policy: z.enum(['local_first', 'cloud_only']),
+});
+
 const pilotToggleSchema = z.object({
   enable: z.boolean(),
 });
@@ -436,6 +440,19 @@ export const createComputerUseRuntime = ({
       await superpilot.startDaemon();
       await superpilot.setTts(payload);
       return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/routing-policy') {
+      const parsed = pilotRoutingPolicySchema.safeParse(parseJsonBody(body));
+      if (!parsed.success) {
+        const error = new Error('INVALID_ROUTING_POLICY');
+        error.statusCode = 400;
+        throw error;
+      }
+      return { status: 200, body: JSON.stringify(await superpilot.setRoutingPolicy(parsed.data.policy)) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/local-models/prepare') {
+      const payload = parseJsonBody(body);
+      return { status: 200, body: JSON.stringify(await superpilot.prepareLocalSpeechModels(payload)) };
     }
     if (method === 'POST' && rawPath === '/api/superpilot/capture') {
       await superpilot.startDaemon();
