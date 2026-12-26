@@ -123,8 +123,11 @@ export const hasComputerDirectedSignal = (
   if (dictationArmed) return true;
   const lower = clean.toLowerCase();
 
-  // 1. Explicit wake-words, direct second-person assistant follow-ups, or polite requests
-  if (/(小傻犇|傻犇|领航伴侣|领航员|犇马|superpilot|skydive|帮我|帮俺|请帮|麻烦帮|麻烦你|请你|替我|教我|指给我|给我|你怎么|为什么没|怎么没|你不会|你会不会)/.test(lower)) {
+  // 1. Explicit wake-words, direct second-person assistant follow-ups, imperative "把/将...", or polite requests
+  if (
+    /(小傻犇|傻犇|领航伴侣|领航员|犇马|superpilot|skydive|帮我|帮俺|请帮|麻烦帮|麻烦你|请你|替我|教我|指给我|给我|给俺|你怎么|为什么没|怎么没|你不会|你会不会|你干嘛|你在干嘛|再来一次|再试一次|重新来|重试一下)/.test(lower)
+    || /^(?:请|麻烦)?(?:把|将)\S{1,24}(?:打开|关掉|关闭|拿出来|拉出来|调出来|弹出来|放出来|收起来|最小化|最大化|放到|切到|调到|移到|点开)/.test(lower)
+  ) {
     return true;
   }
 
@@ -135,7 +138,7 @@ export const hasComputerDirectedSignal = (
 
   // 3. Explicit OS / App / Browser / HUD / Screen Vision / Memory / Workspace commands & questions
   if (
-    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|上面|前面|桌面|屏幕)|点击|点一下|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|粘贴|换行|回车|退格|撤销|保存|搜索|搜一下|查找|查一下|新建|创建|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|正文|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |where is|what is on)/i.test(lower)
+    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|记一下|粘贴|换行|回车|退格|撤销|保存|搜索|搜一下|查找|查一下|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|正文|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |where is|what is on)/i.test(lower)
   ) {
     return true;
   }
@@ -198,16 +201,16 @@ export const extractContextualForegroundIntent = (rawText) => {
   s = s.replace(/(?:一下吧|一下呗|一下|好吗|可以吗|吧|呗|哈|哦|呀|呢|啦)$/i, '').trim();
   if (!s) return null;
 
-  // 1. Direct contextual foreground requests ("放到前台", "调出来", "前台看不到", "怎么在后台")
+  // 1. Direct contextual foreground requests ("放到前台", "调出来", "拿出来", "前台看不到", "怎么在后台")
   if (
-    /^(?:放到前台|切到前台|切换到前台|调到前台|拉到前台|显示到前台|置顶显示|放到最前|调出来|弹出来|显示出来|切过来|前台显示|怎么在后台|在后台看不到|前台看不到|怎么看不到|没在前台)$/i.test(s)
+    /^(?:放到前台|放到最前|放到最前面|切到前台|切换到前台|调到前台|拉到前台|显示到前台|显示在最前面|置顶显示|调出来|弹出来|拿出来|拉出来|放出来|显示出来|切过来|前台显示|怎么在后台|在后台看不到|前台看不到|怎么看不到|没在前台)$/i.test(s)
   ) {
     return { kind: 'contextual', appName: '' };
   }
 
-  // 2. "把/将 <target> 放到前台 / 调出来 / 打开到前台"
+  // 2. "把/将 <target> 放到前台 / 放到最前面 / 调出来 / 拿出来 / 打开到前台"
   const baFg = s.match(
-    /^(?:把|将)\s*(.+?)\s*(?:打开到前台|切到前台|切换到前台|放到前台|放到最前|调到前台|拉到前台|置顶显示|显示到前台|显示出来|调出来|弹出来|切过来|拉出来|拿出来|放前台|置顶)$/i,
+    /^(?:把|将)\s*(.+?)\s*(?:打开到前台|切到前台|切换到前台|放到前台|放到最前|放到最前面|显示在最前面|调到前台|拉到前台|置顶显示|显示到前台|显示出来|调出来|弹出来|切过来|拉出来|拿出来|放出来|放前台|放最前|置顶)$/i,
   );
   if (baFg?.[1]) {
     const rawTarget = baFg[1].trim().replace(/^[“"「『《]|[”"」』》]$/g, '').trim();
@@ -1707,7 +1710,11 @@ export const createSuperPilotRuntime = ({
     let reachedDone = false;
     let prevStepWasClick = false;
     let prevClickCoords = '';
-    const isCreateNoteOrDocGoal = /(新建|创建|写篇|建个|记个).*(?:笔记|文章|文档|页面)/.test(goal);
+    const isStatusVerificationQuestion =
+      /(?:了吗|了没|好了吗|好了没|成功了吗|搞定了吗|建好了吗|打开了吗)[？?。！!呀啊呢]*$/.test(goal);
+    const isCreateNoteOrDocGoal =
+      !isStatusVerificationQuestion
+      && /(新建|创建|先建|建一个|建个|写篇|记个).*(?:笔记|文章|文档|页面)/.test(goal);
 
     try {
       const initStatus = await rpcCall('pilot.status').catch(() => null);
@@ -2347,6 +2354,22 @@ export const createSuperPilotRuntime = ({
         ok: true,
         text: stopReply,
       });
+      return getStatus();
+    }
+
+    // 0a-1. Bare wake-word or incomplete polite opener ("小傻犇", "帮我", "请帮我") -> acknowledge immediately without running a 4-step VLM click loop!
+    if (/^(?:小傻犇|傻犇|领航伴侣|领航员|帮我|帮俺|请帮我|麻烦帮我|喂|在吗|在不在)[。！!？?~，,\s呀啊呢]*$/i.test(clean)) {
+      const wakeMsg = '我在听呢，请直接告诉我你要打开什么应用或做什么操作~';
+      recordConversationTurn('assistant', wakeMsg);
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: '全双工语音应答',
+        tierBadge: '⚡ 端侧直达 · 0 积分',
+        ok: true,
+        text: wakeMsg,
+      });
+      void maybeSpeakReply('我在听，你说~', { viaVoice });
       return getStatus();
     }
 
