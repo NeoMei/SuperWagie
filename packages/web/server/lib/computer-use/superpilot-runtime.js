@@ -1951,12 +1951,21 @@ export const createSuperPilotRuntime = ({
           }
 
           if (actType === 'click_and_type' && typeof act.text === 'string' && act.text.length > 0) {
-            lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, ownerName: activeTargetOwner, at: Date.now() };
+            lastGroundedTarget = {
+              x: px,
+              y: py,
+              nx,
+              ny,
+              label: stepLabel,
+              ownerName: activeTargetOwner,
+              isInputTarget: true,
+              at: Date.now(),
+            };
             if (!suppressBgHudCursor) {
               await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3400 }).catch(() => null);
             }
             await executeNormalized({ commands: [`click ${px} ${py} left`], deterministic_only: true });
-            await sleep(160);
+            await sleep(220);
             const typeRep = await executeNormalized({
               commands: [`type ${JSON.stringify(act.text)}`],
               deterministic_only: true,
@@ -1968,7 +1977,7 @@ export const createSuperPilotRuntime = ({
               role: 'assistant',
               lane: `Skydive 闭环执行 · 第 ${step} 步`,
               ok: Boolean(out?.ok ?? true),
-              text: `${stepLabel}（已在 (${px}, ${py}) 无感聚焦并输入「${act.text.slice(0, 32)}」）`,
+              text: `${stepLabel}（已在 (${px}, ${py}) 聚焦并输入「${act.text.slice(0, 32)}」）`,
             });
           } else {
             let dslCmd = null;
@@ -2617,11 +2626,13 @@ export const createSuperPilotRuntime = ({
       return getStatus();
     }
 
-    // 0a-5. Zero-VLM Direct Typing ("输入 今天下午三点开会" / "输入，AI编程。" / "写上 Hello") -> <95ms!
+    // 0a-5. Zero-VLM Direct Typing ("输入 今天下午三点开会" / "输入，AI编程。" / "写上 Hello") -> <250ms!
+    const META_PLACEHOLDER_PAYLOAD_RE =
+      /^(?:呀|啊|呢|吧|吗|什么|一些文字|点文字|一段文字|一些内容|一段内容|一段话|一句话|文字|内容|看看|试试)[。！!？?~呀啊吧呢嘛]*$/;
     const directTypeMatch = clean.match(
       /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:直接)?(?:输入|写上|填入|打字|键入)(?:文字|内容|一段话|一句话)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
     );
-    if (directTypeMatch?.[1] && !/^(?:呀|啊|呢|吧|吗|什么)[。！!？?~]*$/.test(directTypeMatch[1].trim())) {
+    if (directTypeMatch?.[1] && !META_PLACEHOLDER_PAYLOAD_RE.test(directTypeMatch[1].trim())) {
       const payloadText = directTypeMatch[1].trim();
       const quickSnap = await rpcCall('pilot.inspect_screen', {
         force: false,
@@ -2640,7 +2651,7 @@ export const createSuperPilotRuntime = ({
       }
       const axList = Array.isArray(quickSnap?.ax_elements) ? quickSnap.ax_elements : [];
       const hasFocusedEditable = axList.some(
-        (el) => el.focused && ['AXTextArea', 'AXTextField', 'AXSearchField', 'AXComboBox'].includes(el.role),
+        (el) => el.focused && ['AXTextArea', 'AXTextField', 'AXComboBox'].includes(el.role),
       );
       if (
         targetFresh
@@ -2652,19 +2663,22 @@ export const createSuperPilotRuntime = ({
           commands: [`click ${lastGroundedTarget.x} ${lastGroundedTarget.y} left`],
           deterministic_only: true,
         });
-        await sleep(100);
+        await sleep(140);
       } else if (!hasFocusedEditable && axList.length > 0) {
+        // NEVER include `AXSearchField` here! In Electron apps (Youdao Note, Obsidian, Feishu), the main
+        // editor is a `<div contenteditable>` (`AXGroup`) while the sidebar has a single `AXSearchField` —
+        // clicking `AXSearchField` steals focus away from the document body into the search filter!
         const editableCandidates = axList.filter(
-          (el) => ['AXTextArea', 'AXTextField', 'AXSearchField'].includes(el.role) && el.w >= 120 && el.h >= 22,
+          (el) => el.role === 'AXTextArea' && el.w >= 240 && el.h >= 120,
         );
         if (editableCandidates.length === 1) {
           const ed = editableCandidates[0];
-          const safeY = ed.h >= 120 ? Math.round(ed.y + Math.min(ed.h - 24, ed.h * 0.78)) : Math.round(ed.cy);
+          const safeY = Math.round(ed.y + Math.min(ed.h - 24, ed.h * 0.78));
           await executeNormalized({
             commands: [`click ${Math.round(ed.cx)} ${safeY} left`],
             deterministic_only: true,
           });
-          await sleep(80);
+          await sleep(120);
         }
       }
       const typeRep = await executeNormalized({
@@ -2674,13 +2688,13 @@ export const createSuperPilotRuntime = ({
       dictationArmedUntil = Date.now() + 35_000;
       const ok = Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
       const msg = quickSnap?.using_background_target
-        ? `已向后台「${targetOwner}」无感写入文字：「${payloadText}」（零切屏·零抢鼠标）`
+        ? `已向「${targetOwner}」写入文字：「${payloadText}」`
         : `已快速输入文字：「${payloadText}」`;
       recordConversationTurn('assistant', msg);
       pushFeedItem({
         kind: 'action',
         role: 'assistant',
-        lane: '零延迟后台无感文本键入',
+        lane: '零延迟文本键入',
         ok,
         text: msg,
       });
@@ -2688,11 +2702,15 @@ export const createSuperPilotRuntime = ({
       return getStatus();
     }
 
-    // 0a-6. Single-Shot Spatial Typing ("在编辑区里面输入，今天下午三点开会。" / "在搜索框输入 AI编程") -> 1 lightweight VLM locate + AX write!
+    // 0a-6. Single-Shot Spatial Typing ("在编辑区里面输入，今天下午三点开会。" / "在搜索框输入 AI编程") -> 1 lightweight VLM locate + paste!
     const spatialTypeMatch = clean.match(
       /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:在|到|往)(.+?)(?:里面|里|中|上|内)?(?:输入|写上|填入|打字|键入)(?:文字|内容|一段话|一句话)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
     );
-    if (spatialTypeMatch?.[1] && spatialTypeMatch?.[2]) {
+    if (
+      spatialTypeMatch?.[1]
+      && spatialTypeMatch?.[2]
+      && !META_PLACEHOLDER_PAYLOAD_RE.test(spatialTypeMatch[2].trim())
+    ) {
       const targetArea = spatialTypeMatch[1].trim();
       const payloadText = spatialTypeMatch[2].trim();
       const grounded = await locateElementOnScreenWithVlm({
@@ -2707,7 +2725,7 @@ export const createSuperPilotRuntime = ({
           await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `输入：${label}`, ripple: true, ttl_ms: 3600 }).catch(() => null);
         }
         await executeNormalized({ commands: [`click ${cx} ${cy} left`], deterministic_only: true });
-        await sleep(160);
+        await sleep(220);
         const typeRep = await executeNormalized({
           commands: [`type ${JSON.stringify(payloadText)}`],
           deterministic_only: true,
