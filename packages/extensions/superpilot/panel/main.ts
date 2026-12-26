@@ -31,255 +31,348 @@ const SVG = {
   pinCorner: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="12.5" y="11.5" width="5.5" height="5.5" rx="1.2" fill="currentColor"/></svg>`,
 };
 
-const MASCOT_CHARACTER_SVG = `
-<svg class="sp-mascot-svg" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="小傻犇领航员">
+type MascotPose = 'derp' | 'slurp' | 'tilt' | 'doze' | 'goggles' | 'happy' | 'shock' | 'listen' | 'talk';
+
+const buildMascotCharacterSvg = (prefix: string): string => {
+  const id = (n: string) => `${prefix}-${n}`;
+  return `
+<svg class="sp-mascot-svg" data-pose="derp" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="小傻犇领航员">
   <defs>
-    <radialGradient id="spg-shadow" cx="50%" cy="50%" r="50%">
+    <radialGradient id="${id('shadow')}" cx="50%" cy="50%" r="50%">
       <stop offset="0%" stop-color="#1C0D06" stop-opacity="0.28"/>
       <stop offset="62%" stop-color="#1C0D06" stop-opacity="0.10"/>
       <stop offset="100%" stop-color="#1C0D06" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="spg-head" cx="36%" cy="25%" r="74%" fx="32%" fy="20%">
+    <radialGradient id="${id('head')}" cx="36%" cy="25%" r="74%" fx="32%" fy="20%">
       <stop offset="0%" stop-color="#FF9152"/>
       <stop offset="34%" stop-color="#FA5415"/>
       <stop offset="76%" stop-color="#E03C05"/>
       <stop offset="100%" stop-color="#B02702"/>
     </radialGradient>
-    <linearGradient id="spg-torso" x1="64" y1="87" x2="64" y2="107" gradientUnits="userSpaceOnUse">
+    <linearGradient id="${id('torso')}" x1="64" y1="87" x2="64" y2="107" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#9A2002"/>
       <stop offset="34%" stop-color="#DF3B06"/>
       <stop offset="100%" stop-color="#B82A02"/>
     </linearGradient>
-    <linearGradient id="spg-horn-l" x1="10" y1="14" x2="32" y2="48" gradientUnits="userSpaceOnUse">
+    <linearGradient id="${id('horn-l')}" x1="10" y1="14" x2="32" y2="48" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFAD7A"/>
       <stop offset="34%" stop-color="#FA5819"/>
       <stop offset="80%" stop-color="#CE3304"/>
       <stop offset="100%" stop-color="#961F02"/>
     </linearGradient>
-    <linearGradient id="spg-horn-r" x1="118" y1="14" x2="96" y2="48" gradientUnits="userSpaceOnUse">
+    <linearGradient id="${id('horn-r')}" x1="118" y1="14" x2="96" y2="48" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFA46E"/>
       <stop offset="38%" stop-color="#F65012"/>
       <stop offset="82%" stop-color="#C72F03"/>
       <stop offset="100%" stop-color="#911E02"/>
     </linearGradient>
-    <linearGradient id="spg-horn-hi" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="${id('horn-hi')}" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#FFF7F0" stop-opacity="0.82"/>
       <stop offset="65%" stop-color="#FFC7A3" stop-opacity="0.32"/>
       <stop offset="100%" stop-color="#FFC7A3" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="spg-mane" x1="20" y1="14" x2="32" y2="88" gradientUnits="userSpaceOnUse">
+    <linearGradient id="${id('mane')}" x1="20" y1="14" x2="32" y2="88" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FF783D"/>
       <stop offset="35%" stop-color="#F0450A"/>
       <stop offset="80%" stop-color="#C62E03"/>
       <stop offset="100%" stop-color="#992002"/>
     </linearGradient>
-    <linearGradient id="spg-ear-in" x1="0%" y1="0%" x2="0%" y2="100%">
+    <linearGradient id="${id('ear-in')}" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#FFE9DC"/>
       <stop offset="58%" stop-color="#FFB594"/>
       <stop offset="100%" stop-color="#E67347"/>
     </linearGradient>
-    <radialGradient id="spg-snout" cx="44%" cy="26%" r="72%">
+    <radialGradient id="${id('snout')}" cx="44%" cy="26%" r="72%">
       <stop offset="0%" stop-color="#FFB085"/>
       <stop offset="44%" stop-color="#FF7A42"/>
       <stop offset="85%" stop-color="#EC4F14"/>
       <stop offset="100%" stop-color="#C83704"/>
     </radialGradient>
-    <radialGradient id="spg-blush" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#FF261B" stop-opacity="0.42"/>
-      <stop offset="60%" stop-color="#FF4733" stop-opacity="0.15"/>
+    <radialGradient id="${id('blush')}" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF261B" stop-opacity="0.44"/>
+      <stop offset="60%" stop-color="#FF4733" stop-opacity="0.16"/>
       <stop offset="100%" stop-color="#FF4733" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="spg-blaze" x1="64" y1="27" x2="64" y2="63" gradientUnits="userSpaceOnUse">
+    <linearGradient id="${id('blaze')}" x1="64" y1="27" x2="64" y2="63" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
       <stop offset="72%" stop-color="#FFF5EC"/>
       <stop offset="100%" stop-color="#FFDEC7"/>
     </linearGradient>
-    <radialGradient id="spg-sclera" cx="40%" cy="35%" r="65%">
+    <radialGradient id="${id('sclera')}" cx="40%" cy="35%" r="65%">
       <stop offset="0%" stop-color="#FFFFFF"/>
       <stop offset="68%" stop-color="#FFFDFB"/>
       <stop offset="89%" stop-color="#F4DFD2"/>
       <stop offset="100%" stop-color="#DC9F82"/>
     </radialGradient>
-    <radialGradient id="spg-iris" cx="44%" cy="36%" r="62%">
+    <radialGradient id="${id('iris')}" cx="44%" cy="36%" r="62%">
       <stop offset="0%" stop-color="#2E1F1B"/>
       <stop offset="52%" stop-color="#120F13"/>
       <stop offset="84%" stop-color="#57260E"/>
       <stop offset="100%" stop-color="#241109"/>
     </radialGradient>
-    <linearGradient id="spg-tooth" x1="66" y1="83.5" x2="66" y2="94" gradientUnits="userSpaceOnUse">
+    <linearGradient id="${id('lid')}" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F75214"/>
+      <stop offset="75%" stop-color="#D63804"/>
+      <stop offset="100%" stop-color="#9E2202"/>
+    </linearGradient>
+    <linearGradient id="${id('tooth')}" x1="66" y1="83.5" x2="66" y2="94" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#DFC1AC"/>
       <stop offset="22%" stop-color="#FFFDFB"/>
       <stop offset="65%" stop-color="#FFFFFF"/>
       <stop offset="100%" stop-color="#F3E1D0"/>
     </linearGradient>
-    <linearGradient id="spg-goggle-frame" x1="0%" y1="0%" x2="0%" y2="100%">
+    <radialGradient id="${id('tongue')}" cx="40%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#FECDD3"/>
+      <stop offset="42%" stop-color="#FB7185"/>
+      <stop offset="88%" stop-color="#E11D48"/>
+      <stop offset="100%" stop-color="#9F1239"/>
+    </radialGradient>
+    <linearGradient id="${id('goggle-frame')}" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#7D8696"/>
       <stop offset="26%" stop-color="#3B414C"/>
       <stop offset="74%" stop-color="#1A1D23"/>
       <stop offset="100%" stop-color="#4E5665"/>
     </linearGradient>
-    <linearGradient id="spg-goggle-bezel" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="${id('goggle-bezel')}" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#E2E8F0"/>
       <stop offset="50%" stop-color="#64748B"/>
       <stop offset="100%" stop-color="#CBD5E1"/>
     </linearGradient>
-    <radialGradient id="spg-lens" cx="34%" cy="28%" r="74%">
+    <radialGradient id="${id('lens')}" cx="34%" cy="28%" r="74%">
       <stop offset="0%" stop-color="#ECFEFF"/>
       <stop offset="30%" stop-color="#38BDF8"/>
       <stop offset="76%" stop-color="#0284C7"/>
       <stop offset="100%" stop-color="#082F49"/>
     </radialGradient>
-    <linearGradient id="spg-hoof" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="${id('hoof')}" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#6E240C"/>
       <stop offset="48%" stop-color="#3B1004"/>
       <stop offset="100%" stop-color="#1C0601"/>
     </linearGradient>
-    <radialGradient id="spg-gold-tag" cx="35%" cy="30%" r="68%">
+    <radialGradient id="${id('gold-tag')}" cx="35%" cy="30%" r="68%">
       <stop offset="0%" stop-color="#FEF9C3"/>
       <stop offset="45%" stop-color="#F59E0B"/>
       <stop offset="100%" stop-color="#B45309"/>
     </radialGradient>
-    <linearGradient id="spg-drool" x1="53" y1="82" x2="54" y2="105" gradientUnits="userSpaceOnUse">
+    <linearGradient id="${id('drool')}" x1="53" y1="82" x2="54" y2="105" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#F0FBFF" stop-opacity="0.88"/>
       <stop offset="48%" stop-color="#BAE6FD" stop-opacity="0.82"/>
       <stop offset="86%" stop-color="#38BDF8" stop-opacity="0.88"/>
       <stop offset="100%" stop-color="#0284C7" stop-opacity="0.85"/>
     </linearGradient>
+    <radialGradient id="${id('snot')}" cx="34%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="38%" stop-color="#E0F2FE" stop-opacity="0.62"/>
+      <stop offset="78%" stop-color="#38BDF8" stop-opacity="0.52"/>
+      <stop offset="93%" stop-color="#F472B6" stop-opacity="0.44"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.72"/>
+    </radialGradient>
   </defs>
 
-  <ellipse class="sp-m-shadow" cx="64" cy="120.5" rx="28.5" ry="4.2" fill="url(#spg-shadow)"/>
+  <ellipse class="sp-m-shadow" cx="64" cy="120.5" rx="28.5" ry="4.2" fill="url(#${id('shadow')})"/>
 
   <g class="sp-hoof-l">
     <path d="M44.5 96.5 C44 101.5, 43.5 105, 43.5 107.5 L55.5 107.5 C55.5 105, 55 101.5, 54.5 96.5 Z" fill="#BF2E03"/>
-    <path d="M43.2 106 C42.8 110.5, 44.2 115, 47.6 115.2 L48.7 111.3 L50.3 111.3 L51.4 115.2 C54.8 115, 56.2 110.5, 55.8 106 Z" fill="url(#spg-hoof)"/>
+    <path d="M43.2 106 C42.8 110.5, 44.2 115, 47.6 115.2 L48.7 111.3 L50.3 111.3 L51.4 115.2 C54.8 115, 56.2 110.5, 55.8 106 Z" fill="url(#${id('hoof')})"/>
     <path d="M44.9 107.3 C44.7 109.8, 45.3 112.3, 46.6 113.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2" stroke-linecap="round"/>
   </g>
   <g class="sp-hoof-r">
     <path d="M73.5 96.5 C73 101.5, 72.5 105, 72.5 107.5 L84.5 107.5 C84.5 105, 84 101.5, 83.5 96.5 Z" fill="#BF2E03"/>
-    <path d="M72.2 106 C71.8 110.5, 73.2 115, 76.6 115.2 L77.7 111.3 L79.3 111.3 L80.4 115.2 C83.8 115, 85.2 110.5, 84.8 106 Z" fill="url(#spg-hoof)"/>
+    <path d="M72.2 106 C71.8 110.5, 73.2 115, 76.6 115.2 L77.7 111.3 L79.3 111.3 L80.4 115.2 C83.8 115, 85.2 110.5, 84.8 106 Z" fill="url(#${id('hoof')})"/>
     <path d="M73.9 107.3 C73.7 109.8, 74.3 112.3, 75.6 113.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="1.2" stroke-linecap="round"/>
   </g>
 
-  <path d="M41.5 87 C40.5 98.5, 48.5 104.5, 64 104.5 C79.5 104.5, 87.5 98.5, 86.5 87 Z" fill="url(#spg-torso)"/>
+  <path d="M41.5 87 C40.5 98.5, 48.5 104.5, 64 104.5 C79.5 104.5, 87.5 98.5, 86.5 87 Z" fill="url(#${id('torso')})"/>
   <ellipse cx="64" cy="99.4" rx="11.5" ry="4.2" fill="#FFA072" opacity="0.40"/>
   <path d="M42.2 89.8 Q64 97.8 85.8 89.8" fill="none" stroke="#1F242D" stroke-width="3.8" stroke-linecap="round"/>
   <path d="M43.5 89.2 Q64 97.0 84.5 89.2" fill="none" stroke="#94A3B8" stroke-opacity="0.48" stroke-width="0.95" stroke-linecap="round"/>
-  <circle cx="64" cy="95.8" r="4.3" fill="url(#spg-gold-tag)" stroke="#78350F" stroke-width="0.8"/>
+  <circle cx="64" cy="95.8" r="4.3" fill="url(#${id('gold-tag')})" stroke="#78350F" stroke-width="0.8"/>
   <circle cx="62.7" cy="94.4" r="1.15" fill="#FFFBEB" opacity="0.92"/>
   <path d="M62.6 97.0 H65.4" fill="none" stroke="#78350F" stroke-width="0.9" stroke-linecap="round"/>
 
-  <g>
-    <path d="M32.5 36.2 C20.2 35.8, 16.4 27.6, 23.0 21.8 C27.4 17.8, 25.2 12.2, 19.2 14.0 C6.8 17.8, 4.8 38.8, 17.6 46.5 C23.0 49.7, 29.2 49.5, 34.0 47.6 Z" fill="url(#spg-horn-l)"/>
-    <path d="M21.4 15.8 C11.8 19.2, 10.2 34.0, 19.4 42.2" fill="none" stroke="url(#spg-horn-hi)" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="M95.5 36.2 C107.8 35.8, 111.6 27.6, 105.0 21.8 C100.6 17.8, 102.8 12.2, 108.8 14.0 C121.2 17.8, 123.2 38.8, 110.4 46.5 C105.0 49.7, 98.8 49.5, 94.0 47.6 Z" fill="url(#spg-horn-r)"/>
-    <path d="M106.6 15.8 C116.0 19.2, 117.6 33.6, 109.0 41.8" fill="none" stroke="url(#spg-horn-hi)" stroke-width="2.1" stroke-linecap="round"/>
-  </g>
+  <g class="sp-head-rig">
+    <g>
+      <path d="M32.5 36.2 C20.2 35.8, 16.4 27.6, 23.0 21.8 C27.4 17.8, 25.2 12.2, 19.2 14.0 C6.8 17.8, 4.8 38.8, 17.6 46.5 C23.0 49.7, 29.2 49.5, 34.0 47.6 Z" fill="url(#${id('horn-l')})"/>
+      <path d="M21.4 15.8 C11.8 19.2, 10.2 34.0, 19.4 42.2" fill="none" stroke="url(#${id('horn-hi')})" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M95.5 36.2 C107.8 35.8, 111.6 27.6, 105.0 21.8 C100.6 17.8, 102.8 12.2, 108.8 14.0 C121.2 17.8, 123.2 38.8, 110.4 46.5 C105.0 49.7, 98.8 49.5, 94.0 47.6 Z" fill="url(#${id('horn-r')})"/>
+      <path d="M106.6 15.8 C116.0 19.2, 117.6 33.6, 109.0 41.8" fill="none" stroke="url(#${id('horn-hi')})" stroke-width="2.1" stroke-linecap="round"/>
+    </g>
 
-  <path d="M29.5 52 C19.5 54, 15.2 62.2, 23.8 64.2 C15.5 68.4, 14.0 77.5, 24.4 77.8 C19.2 82.8, 21.8 89.2, 32.5 85.5 Z" fill="url(#spg-mane)"/>
-  <path d="M25.6 56.4 C20.8 58.0, 19.4 61.2, 23.2 62.6" fill="none" stroke="#FFA478" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round"/>
-  <path d="M98.5 56 C105.5 58.5, 107.2 65.5, 100.8 67.2 C106.2 71.2, 105.5 78.2, 97.5 78.5 Z" fill="url(#spg-mane)"/>
+    <path d="M29.5 52 C19.5 54, 15.2 62.2, 23.8 64.2 C15.5 68.4, 14.0 77.5, 24.4 77.8 C19.2 82.8, 21.8 89.2, 32.5 85.5 Z" fill="url(#${id('mane')})"/>
+    <path d="M25.6 56.4 C20.8 58.0, 19.4 61.2, 23.2 62.6" fill="none" stroke="#FFA478" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M98.5 56 C105.5 58.5, 107.2 65.5, 100.8 67.2 C106.2 71.2, 105.5 78.2, 97.5 78.5 Z" fill="url(#${id('mane')})"/>
 
-  <g class="sp-ear-l">
-    <path d="M34 34.5 C29.8 20.2, 37.4 9.8, 43.8 10.8 C49.4 11.8, 52.2 22.4, 48.8 33.5 Z" fill="url(#spg-head)"/>
-    <path d="M37.4 31.2 C35.2 22.2, 39.6 14.8, 43.2 15.6 C46.4 16.4, 47.6 23.6, 45.4 31 Z" fill="url(#spg-ear-in)"/>
-    <path d="M42.8 16.6 C40.8 20.6, 40.5 25.6, 41.5 29.8" fill="none" stroke="#D95326" stroke-opacity="0.28" stroke-width="1.05" stroke-linecap="round"/>
-  </g>
-  <g class="sp-ear-r">
-    <path d="M94 34.5 C98.2 20.2, 90.6 9.8, 84.2 10.8 C78.6 11.8, 75.8 22.4, 79.2 33.5 Z" fill="url(#spg-head)"/>
-    <path d="M90.6 31.2 C92.8 22.2, 88.4 14.8, 84.8 15.6 C81.6 16.4, 80.4 23.6, 82.6 31 Z" fill="url(#spg-ear-in)"/>
-    <path d="M85.2 16.6 C87.2 20.6, 87.5 25.6, 86.5 29.8" fill="none" stroke="#D95326" stroke-opacity="0.28" stroke-width="1.05" stroke-linecap="round"/>
-  </g>
+    <g class="sp-ear-l">
+      <path d="M34 34.5 C29.8 20.2, 37.4 9.8, 43.8 10.8 C49.4 11.8, 52.2 22.4, 48.8 33.5 Z" fill="url(#${id('head')})"/>
+      <path d="M37.4 31.2 C35.2 22.2, 39.6 14.8, 43.2 15.6 C46.4 16.4, 47.6 23.6, 45.4 31 Z" fill="url(#${id('ear-in')})"/>
+      <path d="M42.8 16.6 C40.8 20.6, 40.5 25.6, 41.5 29.8" fill="none" stroke="#D95326" stroke-opacity="0.28" stroke-width="1.05" stroke-linecap="round"/>
+    </g>
+    <g class="sp-ear-r">
+      <path d="M94 34.5 C98.2 20.2, 90.6 9.8, 84.2 10.8 C78.6 11.8, 75.8 22.4, 79.2 33.5 Z" fill="url(#${id('head')})"/>
+      <path d="M90.6 31.2 C92.8 22.2, 88.4 14.8, 84.8 15.6 C81.6 16.4, 80.4 23.6, 82.6 31 Z" fill="url(#${id('ear-in')})"/>
+      <path d="M85.2 16.6 C87.2 20.6, 87.5 25.6, 86.5 29.8" fill="none" stroke="#D95326" stroke-opacity="0.28" stroke-width="1.05" stroke-linecap="round"/>
+    </g>
 
-  <path d="M64 25.5 C84.5 25.5, 96.8 35.8, 99.2 54.2 C101.6 72.4, 95.8 93.2, 64 94.8 C32.2 93.2, 26.4 72.4, 28.8 54.2 C31.2 35.8, 43.5 25.5, 64 25.5 Z" fill="url(#spg-head)"/>
-  <path d="M33.4 48.5 C35.4 35.0, 46.2 28.4, 60.5 27.6" fill="none" stroke="#FFF4EB" stroke-opacity="0.52" stroke-width="2.0" stroke-linecap="round"/>
-  <ellipse cx="35.8" cy="69.5" rx="9.2" ry="6.6" fill="url(#spg-blush)"/>
-  <ellipse cx="92.2" cy="70.0" rx="9.2" ry="6.6" fill="url(#spg-blush)"/>
+    <path d="M64 25.5 C84.5 25.5, 96.8 35.8, 99.2 54.2 C101.6 72.4, 95.8 93.2, 64 94.8 C32.2 93.2, 26.4 72.4, 28.8 54.2 C31.2 35.8, 43.5 25.5, 64 25.5 Z" fill="url(#${id('head')})"/>
+    <path d="M33.4 48.5 C35.4 35.0, 46.2 28.4, 60.5 27.6" fill="none" stroke="#FFF4EB" stroke-opacity="0.52" stroke-width="2.0" stroke-linecap="round"/>
+    <ellipse cx="35.8" cy="69.5" rx="9.2" ry="6.6" fill="url(#${id('blush')})"/>
+    <ellipse cx="92.2" cy="70.0" rx="9.2" ry="6.6" fill="url(#${id('blush')})"/>
 
-  <path d="M63.6 27.8 C67.4 38.8, 70.4 48.8, 64.2 61.2 C58.2 49.0, 59.8 38.8, 63.6 27.8 Z" fill="url(#spg-blaze)"/>
-  <path d="M51.0 27.8 C50.8 20.0, 58.0 13.8, 64.2 18.6 C66.2 12.2, 74.8 12.6, 73.4 19.5 C78.0 19.4, 79.5 24.8, 76.0 28.6 C72.0 31.6, 67.4 31.0, 64.5 28.6 C61.2 31.4, 55.2 31.2, 51.0 27.8 Z" fill="url(#spg-mane)"/>
-  <path d="M55.2 22.6 C57.0 18.6, 61.2 17.6, 63.6 20.0" fill="none" stroke="#FFB28A" stroke-opacity="0.58" stroke-width="1.3" stroke-linecap="round"/>
-  <path d="M66.8 17.2 C68.4 14.6, 71.6 14.8, 71.8 17.8" fill="none" stroke="#FFB28A" stroke-opacity="0.52" stroke-width="1.15" stroke-linecap="round"/>
+    <path d="M63.6 27.8 C67.4 38.8, 70.4 48.8, 64.2 61.2 C58.2 49.0, 59.8 38.8, 63.6 27.8 Z" fill="url(#${id('blaze')})"/>
+    <path d="M51.0 27.8 C50.8 20.0, 58.0 13.8, 64.2 18.6 C66.2 12.2, 74.8 12.6, 73.4 19.5 C78.0 19.4, 79.5 24.8, 76.0 28.6 C72.0 31.6, 67.4 31.0, 64.5 28.6 C61.2 31.4, 55.2 31.2, 51.0 27.8 Z" fill="url(#${id('mane')})"/>
+    <path d="M55.2 22.6 C57.0 18.6, 61.2 17.6, 63.6 20.0" fill="none" stroke="#FFB28A" stroke-opacity="0.58" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M66.8 17.2 C68.4 14.6, 71.6 14.8, 71.8 17.8" fill="none" stroke="#FFB28A" stroke-opacity="0.52" stroke-width="1.15" stroke-linecap="round"/>
 
-  <g class="sp-goggles" transform="rotate(-5.5 64 38)">
-    <path d="M29.8 41.6 Q64 36.4 98.2 41.6" fill="none" stroke="#6E1600" stroke-opacity="0.26" stroke-width="4.6" stroke-linecap="round"/>
-    <rect x="34.6" y="32.6" width="25.2" height="16.0" rx="8" fill="#6E1600" opacity="0.24"/>
-    <rect x="68.6" y="32.6" width="25.2" height="16.0" rx="8" fill="#6E1600" opacity="0.24"/>
-    <path d="M29.0 39.8 Q64 34.5 99.0 39.8" fill="none" stroke="#232730" stroke-width="4.0" stroke-linecap="round"/>
-    <path d="M29.8 38.8 Q64 33.5 98.2 38.8" fill="none" stroke="#94A3B8" stroke-opacity="0.48" stroke-width="0.95" stroke-linecap="round"/>
-    <rect x="58.2" y="36.0" width="11.6" height="4.6" rx="2" fill="url(#spg-goggle-frame)" stroke="#94A3B8" stroke-width="0.7"/>
-    <rect x="34.0" y="30.4" width="25.5" height="16.4" rx="8.2" fill="url(#spg-goggle-frame)" stroke="#14161B" stroke-width="0.9"/>
-    <rect x="36.2" y="32.4" width="21.1" height="12.4" rx="6.2" fill="url(#spg-lens)" stroke="url(#spg-goggle-bezel)" stroke-width="1.15"/>
-    <path d="M38.8 35.3 C41.2 33.7, 45.8 33.5, 49.2 34.7 L44.2 42.1 C40.8 41.7, 38.4 39.1, 38.8 35.3 Z" fill="#FFFFFF" opacity="0.48"/>
-    <circle cx="52.4" cy="35.7" r="1.3" fill="#FFFFFF" opacity="0.90"/>
-    <rect x="68.5" y="30.4" width="25.5" height="16.4" rx="8.2" fill="url(#spg-goggle-frame)" stroke="#14161B" stroke-width="0.9"/>
-    <rect x="70.7" y="32.4" width="21.1" height="12.4" rx="6.2" fill="url(#spg-lens)" stroke="url(#spg-goggle-bezel)" stroke-width="1.15"/>
-    <path d="M73.3 35.3 C75.7 33.7, 80.3 33.5, 83.7 34.7 L78.7 42.1 C75.3 41.7, 72.9 39.1, 73.3 35.3 Z" fill="#FFFFFF" opacity="0.48"/>
-    <circle cx="86.9" cy="35.7" r="1.3" fill="#FFFFFF" opacity="0.90"/>
-  </g>
+    <g class="sp-eye-open">
+      <g class="sp-eyes-blink">
+        <circle cx="47.2" cy="59.6" r="12.5" fill="#8C1D02" opacity="0.32"/>
+        <circle cx="80.8" cy="61.0" r="10.4" fill="#8C1D02" opacity="0.32"/>
+        <circle cx="47.2" cy="58.5" r="11.9" fill="url(#${id('sclera')})" stroke="#7C1D02" stroke-opacity="0.48" stroke-width="0.95"/>
+        <circle cx="80.8" cy="60.0" r="9.8" fill="url(#${id('sclera')})" stroke="#7C1D02" stroke-opacity="0.48" stroke-width="0.95"/>
+        <g class="sp-pupils">
+          <circle cx="51.8" cy="57.6" r="5.5" fill="url(#${id('iris')})"/>
+          <circle cx="51.8" cy="57.6" r="3.0" fill="#08080C"/>
+          <path d="M48.8 60.3 A4.3 4.3 0 0 0 54.8 60.3" fill="none" stroke="#FB923C" stroke-opacity="0.50" stroke-width="1.2" stroke-linecap="round"/>
+          <ellipse cx="53.8" cy="55.3" rx="2.05" ry="1.6" transform="rotate(-22 53.8 55.3)" fill="#FFFFFF"/>
+          <circle cx="49.5" cy="59.9" r="0.9" fill="#FFFFFF" opacity="0.86"/>
+          <circle cx="76.8" cy="61.3" r="4.6" fill="url(#${id('iris')})"/>
+          <circle cx="76.8" cy="61.3" r="2.5" fill="#08080C"/>
+          <path d="M74.2 63.5 A3.6 3.6 0 0 0 79.4 63.5" fill="none" stroke="#FB923C" stroke-opacity="0.50" stroke-width="1.1" stroke-linecap="round"/>
+          <ellipse cx="78.5" cy="59.3" rx="1.7" ry="1.35" transform="rotate(-22 78.5 59.3)" fill="#FFFFFF"/>
+          <circle cx="74.9" cy="63.2" r="0.78" fill="#FFFFFF" opacity="0.86"/>
+        </g>
+        <g class="sp-pupils-shock">
+          <circle cx="48.5" cy="58.5" r="2.6" fill="#09090D"/>
+          <circle cx="49.4" cy="57.5" r="0.95" fill="#FFFFFF"/>
+          <circle cx="79.5" cy="60.0" r="2.3" fill="#09090D"/>
+          <circle cx="80.3" cy="59.1" r="0.85" fill="#FFFFFF"/>
+        </g>
+        <g class="sp-eyelids-doze">
+          <path d="M35.0 58.8 A12.2 12.2 0 0 1 59.4 58.8 Q47.2 63.2 35.0 58.8 Z" fill="url(#${id('lid')})"/>
+          <path d="M35.6 59.0 Q47.2 63.6 58.8 59.0" fill="none" stroke="#591202" stroke-width="2.1" stroke-linecap="round"/>
+          <path d="M70.7 60.2 A10.1 10.1 0 0 1 90.9 60.2 Q80.8 64.0 70.7 60.2 Z" fill="url(#${id('lid')})"/>
+          <path d="M71.3 60.4 Q80.8 64.4 90.3 60.4" fill="none" stroke="#591202" stroke-width="2.0" stroke-linecap="round"/>
+        </g>
+      </g>
+    </g>
 
-  <g class="sp-eyes-blink">
-    <circle cx="47.2" cy="59.6" r="12.5" fill="#8C1D02" opacity="0.32"/>
-    <circle cx="80.8" cy="61.0" r="10.4" fill="#8C1D02" opacity="0.32"/>
-    <circle cx="47.2" cy="58.5" r="11.9" fill="url(#spg-sclera)" stroke="#7C1D02" stroke-opacity="0.48" stroke-width="0.95"/>
-    <circle cx="80.8" cy="60.0" r="9.8" fill="url(#spg-sclera)" stroke="#7C1D02" stroke-opacity="0.48" stroke-width="0.95"/>
-    <g class="sp-pupils">
-      <circle cx="51.8" cy="57.6" r="5.5" fill="url(#spg-iris)"/>
-      <circle cx="51.8" cy="57.6" r="3.0" fill="#08080C"/>
-      <path d="M48.8 60.3 A4.3 4.3 0 0 0 54.8 60.3" fill="none" stroke="#FB923C" stroke-opacity="0.50" stroke-width="1.2" stroke-linecap="round"/>
-      <ellipse cx="53.8" cy="55.3" rx="2.05" ry="1.6" transform="rotate(-22 53.8 55.3)" fill="#FFFFFF"/>
-      <circle cx="49.5" cy="59.9" r="0.9" fill="#FFFFFF" opacity="0.86"/>
-      <circle cx="76.8" cy="61.3" r="4.6" fill="url(#spg-iris)"/>
-      <circle cx="76.8" cy="61.3" r="2.5" fill="#08080C"/>
-      <path d="M74.2 63.5 A3.6 3.6 0 0 0 79.4 63.5" fill="none" stroke="#FB923C" stroke-opacity="0.50" stroke-width="1.1" stroke-linecap="round"/>
-      <ellipse cx="78.5" cy="59.3" rx="1.7" ry="1.35" transform="rotate(-22 78.5 59.3)" fill="#FFFFFF"/>
-      <circle cx="74.9" cy="63.2" r="0.78" fill="#FFFFFF" opacity="0.86"/>
+    <g class="sp-eye-happy">
+      <path d="M37.5 59.5 Q47.2 49.5 56.8 59.5" fill="none" stroke="#8C1D02" stroke-opacity="0.30" stroke-width="4.6" stroke-linecap="round"/>
+      <path d="M37.5 58.5 Q47.2 48.5 56.8 58.5" fill="none" stroke="#4D0F01" stroke-width="3.0" stroke-linecap="round"/>
+      <path d="M39.2 57.0 Q47.2 49.5 55.0 57.0" fill="none" stroke="#FFB38A" stroke-opacity="0.45" stroke-width="1.0" stroke-linecap="round"/>
+      <path d="M72.2 60.8 Q80.8 51.8 89.4 60.8" fill="none" stroke="#8C1D02" stroke-opacity="0.30" stroke-width="4.4" stroke-linecap="round"/>
+      <path d="M72.2 59.8 Q80.8 50.8 89.4 59.8" fill="none" stroke="#4D0F01" stroke-width="2.8" stroke-linecap="round"/>
+      <path d="M73.8 58.4 Q80.8 51.8 87.8 58.4" fill="none" stroke="#FFB38A" stroke-opacity="0.45" stroke-width="0.95" stroke-linecap="round"/>
+    </g>
+
+    <ellipse cx="64" cy="83.2" rx="25.4" ry="13.8" fill="#8A1C02" opacity="0.28"/>
+    <path d="M38.2 78.2 C38.2 68.6, 49.0 65.0, 64 65.0 C79.0 65.0, 89.8 68.6, 89.8 78.2 C89.8 88.4, 78.8 92.8, 64 92.8 C49.2 92.8, 38.2 88.4, 38.2 78.2 Z" fill="url(#${id('snout')})"/>
+    <ellipse cx="63" cy="68.8" rx="13.5" ry="3.0" fill="#FFF5ED" opacity="0.34"/>
+
+    <g transform="rotate(-14 53.5 73.6)">
+      <ellipse cx="53.5" cy="74.1" rx="3.2" ry="4.2" fill="#FFCBB0" opacity="0.52"/>
+      <ellipse cx="53.5" cy="73.6" rx="2.6" ry="3.6" fill="#541203"/>
+      <ellipse cx="53.8" cy="74.3" rx="1.6" ry="2.1" fill="#2B0701"/>
+    </g>
+    <g transform="rotate(14 74.5 73.6)">
+      <ellipse cx="74.5" cy="74.1" rx="3.2" ry="4.2" fill="#FFCBB0" opacity="0.52"/>
+      <ellipse cx="74.5" cy="73.6" rx="2.6" ry="3.6" fill="#541203"/>
+      <ellipse cx="74.2" cy="74.3" rx="1.6" ry="2.1" fill="#2B0701"/>
+    </g>
+
+    <g class="sp-mouth-grin">
+      <g class="sp-tooth" transform="rotate(2.5 66.2 87.5)">
+        <path d="M61.6 83.6 H71.0 V89.8 C71.0 91.5, 69.6 92.8, 67.9 92.8 H64.7 C63.0 92.8, 61.6 91.5, 61.6 89.8 Z" fill="url(#${id('tooth')})" stroke="#8C2203" stroke-opacity="0.52" stroke-width="0.85" stroke-linejoin="round"/>
+        <rect x="63.1" y="85.2" width="2.0" height="5.6" rx="1" fill="#FFFFFF" opacity="0.88"/>
+      </g>
+      <g class="sp-tongue">
+        <path d="M48.8 81.2 C46.2 84.8, 48.2 90.2, 53.0 89.6 C56.8 89.1, 58.6 85.8, 57.6 83.2 Z" fill="url(#${id('tongue')})" stroke="#881337" stroke-opacity="0.45" stroke-width="0.8"/>
+        <path d="M52.8 83.2 Q51.6 86.2 52.2 87.8" fill="none" stroke="#9F1239" stroke-opacity="0.45" stroke-width="0.9" stroke-linecap="round"/>
+        <ellipse cx="50.4" cy="86.8" rx="1.3" ry="0.8" transform="rotate(-20 50.4 86.8)" fill="#FFFFFF" opacity="0.72"/>
+      </g>
+      <g class="sp-drool-wrap">
+        <g class="sp-drool">
+          <path d="M51.6 82.4 C51.8 88.2, 50.9 93.0, 49.8 96.5 C48.5 100.2, 50.2 103.6, 53.3 103.6 C56.4 103.6, 58.1 100.2, 56.8 96.5 C55.7 93.0, 54.8 88.2, 55.0 82.4 Z" fill="url(#${id('drool')})" stroke="#0284C7" stroke-opacity="0.32" stroke-width="0.75"/>
+          <path d="M52.5 85.0 L52.1 93.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1.0" stroke-linecap="round"/>
+          <path d="M51.7 96.6 C51.0 98.6, 51.4 101.0, 52.9 101.7" fill="none" stroke="#FFFFFF" stroke-opacity="0.95" stroke-width="1.35" stroke-linecap="round"/>
+          <circle cx="54.7" cy="99.0" r="0.85" fill="#FFFFFF" opacity="0.80"/>
+        </g>
+        <g class="sp-drool-drip">
+          <circle cx="53.3" cy="106.8" r="2.3" fill="url(#${id('drool')})" stroke="#0284C7" stroke-opacity="0.30" stroke-width="0.7"/>
+          <circle cx="52.5" cy="106.0" r="0.85" fill="#FFFFFF" opacity="0.94"/>
+        </g>
+      </g>
+      <path d="M47.8 80.5 Q64 88.4 80.2 79.6" fill="none" stroke="#591202" stroke-width="2.45" stroke-linecap="round"/>
+      <path d="M45.8 78.8 Q46.8 81.2 49.0 81.6" fill="none" stroke="#591202" stroke-width="1.65" stroke-linecap="round"/>
+      <path d="M82.0 78.0 Q81.0 80.4 78.8 80.8" fill="none" stroke="#591202" stroke-width="1.65" stroke-linecap="round"/>
+    </g>
+
+    <g class="sp-mouth-open">
+      <ellipse cx="64" cy="84.8" rx="8.8" ry="6.4" fill="#3B0802" stroke="#591202" stroke-width="1.6"/>
+      <path d="M57.6 87.8 Q64 84.2 70.4 87.8 A8.2 5.6 0 0 1 57.6 87.8 Z" fill="url(#${id('tongue')})"/>
+      <path d="M60.8 78.8 H67.6 V83.2 C67.6 84.3, 66.7 85.2, 65.6 85.2 H62.8 C61.7 85.2, 60.8 84.3, 60.8 83.2 Z" fill="url(#${id('tooth')})"/>
+    </g>
+
+    <g class="sp-mouth-focus">
+      <path d="M62.5 82.8 H69.2 V87.4 C69.2 88.6, 68.2 89.5, 67.0 89.5 H64.7 C63.5 89.5, 62.5 88.6, 62.5 87.4 Z" fill="url(#${id('tooth')})" stroke="#8C2203" stroke-opacity="0.5" stroke-width="0.8"/>
+      <path d="M51.5 81.2 Q57.8 85.6 64 81.6 Q70.2 85.6 76.5 81.2" fill="none" stroke="#591202" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <g class="sp-goggles">
+      <path d="M29.8 41.6 Q64 36.4 98.2 41.6" fill="none" stroke="#6E1600" stroke-opacity="0.26" stroke-width="4.6" stroke-linecap="round"/>
+      <rect x="34.6" y="32.6" width="25.2" height="16.0" rx="8" fill="#6E1600" opacity="0.24"/>
+      <rect x="68.6" y="32.6" width="25.2" height="16.0" rx="8" fill="#6E1600" opacity="0.24"/>
+      <path d="M29.0 39.8 Q64 34.5 99.0 39.8" fill="none" stroke="#232730" stroke-width="4.0" stroke-linecap="round"/>
+      <path d="M29.8 38.8 Q64 33.5 98.2 38.8" fill="none" stroke="#94A3B8" stroke-opacity="0.48" stroke-width="0.95" stroke-linecap="round"/>
+      <rect x="58.2" y="36.0" width="11.6" height="4.6" rx="2" fill="url(#${id('goggle-frame')})" stroke="#94A3B8" stroke-width="0.7"/>
+      <rect x="34.0" y="30.4" width="25.5" height="16.4" rx="8.2" fill="url(#${id('goggle-frame')})" stroke="#14161B" stroke-width="0.9"/>
+      <rect x="36.2" y="32.4" width="21.1" height="12.4" rx="6.2" fill="url(#${id('lens')})" stroke="url(#${id('goggle-bezel')})" stroke-width="1.15"/>
+      <path class="sp-lens-glint" d="M38.8 35.3 C41.2 33.7, 45.8 33.5, 49.2 34.7 L44.2 42.1 C40.8 41.7, 38.4 39.1, 38.8 35.3 Z" fill="#FFFFFF" opacity="0.48"/>
+      <circle cx="52.4" cy="35.7" r="1.3" fill="#FFFFFF" opacity="0.90"/>
+      <rect x="68.5" y="30.4" width="25.5" height="16.4" rx="8.2" fill="url(#${id('goggle-frame')})" stroke="#14161B" stroke-width="0.9"/>
+      <rect x="70.7" y="32.4" width="21.1" height="12.4" rx="6.2" fill="url(#${id('lens')})" stroke="url(#${id('goggle-bezel')})" stroke-width="1.15"/>
+      <path class="sp-lens-glint" d="M73.3 35.3 C75.7 33.7, 80.3 33.5, 83.7 34.7 L78.7 42.1 C75.3 41.7, 72.9 39.1, 73.3 35.3 Z" fill="#FFFFFF" opacity="0.48"/>
+      <circle cx="86.9" cy="35.7" r="1.3" fill="#FFFFFF" opacity="0.90"/>
+    </g>
+
+    <g class="sp-prop-snot">
+      <g class="sp-snot-ball">
+        <circle cx="42.5" cy="75.8" r="9.4" fill="url(#${id('snot')})" stroke="#38BDF8" stroke-opacity="0.72" stroke-width="0.85"/>
+        <ellipse cx="39.2" cy="72.0" rx="2.7" ry="1.55" transform="rotate(-32 39.2 72.0)" fill="#FFFFFF" opacity="0.94"/>
+        <circle cx="46.0" cy="79.2" r="1.15" fill="#FFFFFF" opacity="0.70"/>
+      </g>
+      <g class="sp-zzz">
+        <path d="M97 19 H104 L97 27 H104.5" fill="none" stroke="#0284C7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M107 8 H112.5 L107 14.5 H113" fill="none" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+    </g>
+
+    <g class="sp-prop-question">
+      <path d="M96.5 9.5 C96.5 5.2, 104.5 5.0, 104.5 9.6 C104.5 12.6, 100.5 13.3, 100.5 16.0" fill="none" stroke="#F59E0B" stroke-width="2.9" stroke-linecap="round"/>
+      <circle cx="100.5" cy="20.4" r="1.7" fill="#F59E0B"/>
+    </g>
+
+    <g class="sp-prop-stars">
+      <path d="M27 11 L28.7 15.5 L33.2 17.2 L28.7 18.9 L27 23.4 L25.3 18.9 L20.8 17.2 L25.3 15.5 Z" fill="#F59E0B"/>
+      <path d="M101 8 L102.4 11.8 L106.2 13.2 L102.4 14.6 L101 18.4 L99.6 14.6 L95.8 13.2 L99.6 11.8 Z" fill="#FB923C"/>
+      <circle cx="19" cy="9" r="1.7" fill="#FBBF24"/>
+    </g>
+
+    <g class="sp-prop-shock">
+      <path d="M58 5 L60 12 M68 4 L67 11.5 M77 7 L73.5 13" fill="none" stroke="#F59E0B" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+
+    <g>
+      <rect x="96.8" y="57.5" width="5.6" height="11.5" rx="2.8" transform="rotate(6 99.6 63.2)" fill="url(#${id('goggle-frame')})" stroke="#0F172A" stroke-width="0.8"/>
+      <path d="M99.4 65.5 C103.4 76.8, 95.4 84.2, 84.2 84.8" fill="none" stroke="#1E222B" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M99.1 65.2 C102.9 76.2, 95.2 83.5, 84.4 84.1" fill="none" stroke="#CBD5E1" stroke-opacity="0.58" stroke-width="0.85" stroke-linecap="round"/>
+      <rect x="78.0" y="81.6" width="7.6" height="5.8" rx="2.9" fill="#18181B" stroke="#475569" stroke-width="0.75"/>
+      <circle class="sp-mic-led" cx="81.8" cy="84.5" r="2.1" fill="#F59E0B"/>
+      <circle cx="81.1" cy="83.8" r="0.75" fill="#FFFFFF" opacity="0.88"/>
     </g>
   </g>
-
-  <ellipse cx="64" cy="83.2" rx="25.4" ry="13.8" fill="#8A1C02" opacity="0.28"/>
-  <path d="M38.2 78.2 C38.2 68.6, 49.0 65.0, 64 65.0 C79.0 65.0, 89.8 68.6, 89.8 78.2 C89.8 88.4, 78.8 92.8, 64 92.8 C49.2 92.8, 38.2 88.4, 38.2 78.2 Z" fill="url(#spg-snout)"/>
-  <ellipse cx="63" cy="68.8" rx="13.5" ry="3.0" fill="#FFF5ED" opacity="0.34"/>
-
-  <g transform="rotate(-14 53.5 73.6)">
-    <ellipse cx="53.5" cy="74.1" rx="3.2" ry="4.2" fill="#FFCBB0" opacity="0.52"/>
-    <ellipse cx="53.5" cy="73.6" rx="2.6" ry="3.6" fill="#541203"/>
-    <ellipse cx="53.8" cy="74.3" rx="1.6" ry="2.1" fill="#2B0701"/>
-  </g>
-  <g transform="rotate(14 74.5 73.6)">
-    <ellipse cx="74.5" cy="74.1" rx="3.2" ry="4.2" fill="#FFCBB0" opacity="0.52"/>
-    <ellipse cx="74.5" cy="73.6" rx="2.6" ry="3.6" fill="#541203"/>
-    <ellipse cx="74.2" cy="74.3" rx="1.6" ry="2.1" fill="#2B0701"/>
-  </g>
-
-  <g class="sp-tooth" transform="rotate(2.5 66.2 87.5)">
-    <path d="M61.6 83.6 H71.0 V89.8 C71.0 91.5, 69.6 92.8, 67.9 92.8 H64.7 C63.0 92.8, 61.6 91.5, 61.6 89.8 Z" fill="url(#spg-tooth)" stroke="#8C2203" stroke-opacity="0.52" stroke-width="0.85" stroke-linejoin="round"/>
-    <rect x="63.1" y="85.2" width="2.0" height="5.6" rx="1" fill="#FFFFFF" opacity="0.88"/>
-  </g>
-
-  <g class="sp-drool">
-    <path d="M51.6 82.4 C51.8 88.2, 50.9 93.0, 49.8 96.5 C48.5 100.2, 50.2 103.6, 53.3 103.6 C56.4 103.6, 58.1 100.2, 56.8 96.5 C55.7 93.0, 54.8 88.2, 55.0 82.4 Z" fill="url(#spg-drool)" stroke="#0284C7" stroke-opacity="0.32" stroke-width="0.75"/>
-    <path d="M52.5 85.0 L52.1 93.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1.0" stroke-linecap="round"/>
-    <path d="M51.7 96.6 C51.0 98.6, 51.4 101.0, 52.9 101.7" fill="none" stroke="#FFFFFF" stroke-opacity="0.95" stroke-width="1.35" stroke-linecap="round"/>
-    <circle cx="54.7" cy="99.0" r="0.85" fill="#FFFFFF" opacity="0.80"/>
-  </g>
-  <g class="sp-drool-drip">
-    <circle cx="53.3" cy="106.8" r="2.3" fill="url(#spg-drool)" stroke="#0284C7" stroke-opacity="0.30" stroke-width="0.7"/>
-    <circle cx="52.5" cy="106.0" r="0.85" fill="#FFFFFF" opacity="0.94"/>
-  </g>
-
-  <path d="M47.8 80.5 Q64 88.4 80.2 79.6" fill="none" stroke="#591202" stroke-width="2.45" stroke-linecap="round"/>
-  <path d="M45.8 78.8 Q46.8 81.2 49.0 81.6" fill="none" stroke="#591202" stroke-width="1.65" stroke-linecap="round"/>
-  <path d="M82.0 78.0 Q81.0 80.4 78.8 80.8" fill="none" stroke="#591202" stroke-width="1.65" stroke-linecap="round"/>
-
-  <g>
-    <rect x="96.8" y="57.5" width="5.6" height="11.5" rx="2.8" transform="rotate(6 99.6 63.2)" fill="url(#spg-goggle-frame)" stroke="#0F172A" stroke-width="0.8"/>
-    <path d="M99.4 65.5 C103.4 76.8, 95.4 84.2, 84.2 84.8" fill="none" stroke="#1E222B" stroke-width="2.5" stroke-linecap="round"/>
-    <path d="M99.1 65.2 C102.9 76.2, 95.2 83.5, 84.4 84.1" fill="none" stroke="#CBD5E1" stroke-opacity="0.58" stroke-width="0.85" stroke-linecap="round"/>
-    <rect x="78.0" y="81.6" width="7.6" height="5.8" rx="2.9" fill="#18181B" stroke="#475569" stroke-width="0.75"/>
-    <circle class="sp-mic-led" cx="81.8" cy="84.5" r="2.1" fill="#F59E0B"/>
-    <circle cx="81.1" cy="83.8" r="0.75" fill="#FFFFFF" opacity="0.88"/>
-  </g>
 </svg>`;
+};
 
 const css = `
 *{box-sizing:border-box}
@@ -338,42 +431,107 @@ button,select,input{font:inherit;color:inherit}
 .card-text{font-size:12.5px;white-space:pre-wrap;line-height:1.5}
 .card-thumb{width:100%;max-height:142px;object-fit:cover;border-radius:7px;border:1px solid var(--oc-border);cursor:pointer}
 
-/* Goofy-Yet-Exquisitely-Crafted Designer Vinyl "小傻犇 Pilot" Mascot Card inside Panel */
+/* Goofy-Yet-Exquisitely-Crafted 7-Pose Designer Vinyl "小傻犇 Pilot" Mascot Card */
 .mascot-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 11px;border-radius:13px;background:var(--oc-bg);border:1px solid var(--oc-border);position:relative}
 .mascot-left{display:flex;align-items:center;gap:10px;min-width:0;cursor:pointer}
 .mascot-avatar{width:62px;height:62px;flex:none;position:relative;display:flex;align-items:center;justify-content:center;border-radius:14px;background:radial-gradient(circle at 50% 44%,color-mix(in srgb,var(--oc-primary) 11%,transparent),transparent 74%)}
-.sp-mascot-svg{width:62px;height:62px;overflow:visible;filter:drop-shadow(0 3px 6px rgb(0 0 0/.14));animation:spBob 2.5s ease-in-out infinite}
+.sp-mascot-svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 3px 6px rgb(0 0 0/.14));animation:spBob 2.5s ease-in-out infinite}
 .voice-dock.live-call .sp-mascot-svg{animation:spBobFast 1.08s ease-in-out infinite}
 .voice-dock.live-call .sp-mic-led{fill:#22C55E}
-.mascot-avatar.poked .sp-mascot-svg{animation:spHop .46s cubic-bezier(.2,.9,.3,1.2)}
+.mascot-avatar.poked .sp-mascot-svg,.sp-mascot-svg[data-pose="shock"]{animation:spHop .48s cubic-bezier(.2,.9,.3,1.2)}
 @keyframes spBob{0%,100%{transform:translateY(0) rotate(-.8deg)}50%{transform:translateY(-4px) rotate(1.2deg)}}
 @keyframes spBobFast{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-4px) scale(1.035)}}
-@keyframes spHop{0%{transform:translateY(0)}35%{transform:translateY(-12px) scale(1.07) rotate(-6deg)}70%{transform:translateY(2px) scale(.96,1.03)}100%{transform:translateY(0)}}
+@keyframes spHop{0%{transform:translateY(0)}32%{transform:translateY(-13px) scale(1.08) rotate(-6deg)}68%{transform:translateY(2px) scale(.95,1.04)}100%{transform:translateY(0)}}
 .sp-m-shadow{transform-origin:64px 120.5px;animation:spShadow 2.5s ease-in-out infinite}
 @keyframes spShadow{0%,100%{transform:scaleX(1);opacity:1}50%{transform:scaleX(.86);opacity:.72}}
+.sp-head-rig{transform-origin:64px 90px;transition:transform .34s cubic-bezier(.3,1.3,.35,1)}
+.sp-goggles{transform-origin:64px 38px;transform:rotate(-5.5deg);transition:transform .32s cubic-bezier(.3,1.3,.35,1)}
 .sp-ear-l{transform-origin:42px 33px;animation:spEarL 3.2s ease-in-out infinite}
 .sp-ear-r{transform-origin:86px 33px;animation:spEarR 2.7s ease-in-out infinite}
-.voice-dock.live-call .sp-ear-l,.voice-dock.live-call .sp-ear-r{animation-duration:.68s}
+.voice-dock.live-call .sp-ear-l,.voice-dock.live-call .sp-ear-r,.sp-mascot-svg[data-pose="listen"] .sp-ear-l,.sp-mascot-svg[data-pose="listen"] .sp-ear-r{animation-duration:.65s}
 @keyframes spEarL{0%,84%,100%{transform:rotate(0)}90%{transform:rotate(-12deg)}95%{transform:rotate(4deg)}}
 @keyframes spEarR{0%,76%,100%{transform:rotate(0)}83%{transform:rotate(13deg)}90%{transform:rotate(-4deg)}}
 .sp-eyes-blink{transform-origin:64px 59px;animation:spBlink 4.2s infinite}
 @keyframes spBlink{0%,93%,98%,100%{transform:scaleY(1)}95.5%{transform:scaleY(.08)}}
-.sp-pupils{animation:spDerp 5.4s ease-in-out infinite}
+.sp-pupils{transition:transform .28s ease;animation:spDerp 5.4s ease-in-out infinite}
 @keyframes spDerp{0%,100%{transform:translate(0,0)}30%{transform:translate(2.2px,-1.5px)}65%{transform:translate(-2.2px,1.2px)}}
 .sp-tooth{transform-origin:66px 84px}
-.voice-dock.live-call .sp-tooth{animation:spChatter .38s ease-in-out infinite}
-@keyframes spChatter{0%,100%{transform:translateY(0)}50%{transform:translateY(1.8px)}}
 .sp-drool{transform-origin:53.3px 82.6px;animation:spDroolYoYo 3.3s ease-in-out infinite}
-.voice-dock.live-call .sp-drool{animation:spDroolSlurp 1.1s ease-in-out infinite}
 @keyframes spDroolYoYo{0%,100%{transform:scaleY(.45)}58%{transform:scaleY(1.16)}70%{transform:scaleY(1.24)}86%{transform:scaleY(.32)}}
-@keyframes spDroolSlurp{0%,100%{transform:scaleY(.28)}50%{transform:scaleY(.62)}}
 .sp-drool-drip{animation:spDripFall 3.3s ease-in infinite}
-.voice-dock.live-call .sp-drool-drip{opacity:0;animation:none}
 @keyframes spDripFall{0%,64%{opacity:0;transform:translateY(0) scale(.6)}70%{opacity:1;transform:translateY(1px) scale(1)}92%{opacity:0;transform:translateY(13px) scale(.75)}100%{opacity:0}}
 .sp-hoof-l{transform-origin:49.5px 98px;animation:spKickL 1.6s ease-in-out infinite}
 .sp-hoof-r{transform-origin:78.5px 98px;animation:spKickR 1.6s ease-in-out infinite .8s}
 @keyframes spKickL{0%,100%{transform:rotate(0)}50%{transform:rotate(14deg) translateY(-1.8px)}}
 @keyframes spKickR{0%,100%{transform:rotate(0)}50%{transform:rotate(-14deg) translateY(-1.8px)}}
+
+/* Multi-Expression & Multi-Action Pose States */
+.sp-eye-happy,.sp-pupils-shock,.sp-eyelids-doze,.sp-tongue,.sp-mouth-open,.sp-mouth-focus,.sp-prop-snot,.sp-prop-question,.sp-prop-stars,.sp-prop-shock{display:none}
+
+/* Pose: slurp (吸溜哈喇子舔嘴) */
+.sp-mascot-svg[data-pose="slurp"] .sp-drool-wrap{display:none}
+.sp-mascot-svg[data-pose="slurp"] .sp-tongue{display:inline;transform-origin:53px 83px;animation:spLick .55s ease-in-out infinite}
+.sp-mascot-svg[data-pose="slurp"] .sp-pupils{animation:none;transform:translate(-2.6px,2.4px)}
+@keyframes spLick{0%,100%{transform:rotate(-6deg) scale(1)}50%{transform:rotate(10deg) scale(1.08,.92)}}
+
+/* Pose: tilt (歪头冒问号偷瞄) */
+.sp-mascot-svg[data-pose="tilt"] .sp-head-rig{transform:rotate(9.5deg)}
+.sp-mascot-svg[data-pose="tilt"] .sp-pupils{animation:spPeek 1.8s ease-in-out infinite}
+.sp-mascot-svg[data-pose="tilt"] .sp-drool-wrap{display:none}
+.sp-mascot-svg[data-pose="tilt"] .sp-prop-question{display:inline;transform-origin:100px 18px;animation:spPopQ 1.3s ease-in-out infinite}
+@keyframes spPeek{0%,100%{transform:translate(3.4px,-1.6px)}50%{transform:translate(-3px,-1.2px)}}
+@keyframes spPopQ{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-3.5px) rotate(6deg)}}
+
+/* Pose: doze (犯困半眯眼吹七彩鼻涕泡) */
+.sp-mascot-svg[data-pose="doze"]{animation:spSleepBob 3.6s ease-in-out infinite}
+.sp-mascot-svg[data-pose="doze"] .sp-head-rig{transform:translateY(2.5px) rotate(-3.5deg)}
+.sp-mascot-svg[data-pose="doze"] .sp-eyes-blink{animation:none}
+.sp-mascot-svg[data-pose="doze"] .sp-eyelids-doze{display:inline}
+.sp-mascot-svg[data-pose="doze"] .sp-mouth-grin{display:none}
+.sp-mascot-svg[data-pose="doze"] .sp-mouth-open{display:inline}
+.sp-mascot-svg[data-pose="doze"] .sp-prop-snot{display:inline}
+.sp-mascot-svg[data-pose="doze"] .sp-snot-ball{transform-origin:51px 74px;animation:spSnotBreath 2.4s ease-in-out infinite}
+.sp-mascot-svg[data-pose="doze"] .sp-zzz{animation:spZzzFloat 2.4s ease-in-out infinite}
+.sp-mascot-svg[data-pose="doze"] .sp-hoof-l,.sp-mascot-svg[data-pose="doze"] .sp-hoof-r{animation-duration:3.4s}
+@keyframes spSleepBob{0%,100%{transform:translateY(0)}50%{transform:translateY(2px)}}
+@keyframes spSnotBreath{0%,100%{transform:scale(.52)}55%{transform:scale(1.12)}80%{transform:scale(.95)}}
+@keyframes spZzzFloat{0%,100%{transform:translate(0,1px);opacity:.55}50%{transform:translate(2px,-4px);opacity:1}}
+
+/* Pose: goggles (拉下护目镜认真巡检/盯屏) */
+.sp-mascot-svg[data-pose="goggles"] .sp-eye-open{display:none}
+.sp-mascot-svg[data-pose="goggles"] .sp-goggles{transform:translateY(19.5px) rotate(0deg)}
+.sp-mascot-svg[data-pose="goggles"] .sp-lens-glint{animation:spLensSweep 1.35s ease-in-out infinite}
+.sp-mascot-svg[data-pose="goggles"] .sp-mouth-grin{display:none}
+.sp-mascot-svg[data-pose="goggles"] .sp-mouth-focus{display:inline}
+@keyframes spLensSweep{0%,100%{transform:translateX(-1.5px);opacity:.42}50%{transform:translateX(3px);opacity:.86}}
+
+/* Pose: happy (弯眼得意晃牛角踢踏舞) */
+.sp-mascot-svg[data-pose="happy"] .sp-eye-open{display:none}
+.sp-mascot-svg[data-pose="happy"] .sp-eye-happy{display:inline}
+.sp-mascot-svg[data-pose="happy"] .sp-drool-wrap{display:none}
+.sp-mascot-svg[data-pose="happy"] .sp-prop-stars{display:inline;transform-origin:64px 16px;animation:spTwinkle .9s ease-in-out infinite}
+.sp-mascot-svg[data-pose="happy"] .sp-head-rig{animation:spHappySway .85s ease-in-out infinite}
+.sp-mascot-svg[data-pose="happy"] .sp-hoof-l,.sp-mascot-svg[data-pose="happy"] .sp-hoof-r{animation-duration:.62s}
+@keyframes spHappySway{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}
+@keyframes spTwinkle{0%,100%{transform:scale(.88);opacity:.75}50%{transform:scale(1.12);opacity:1}}
+
+/* Pose: shock (被戳受惊瞪眼炸毛) */
+.sp-mascot-svg[data-pose="shock"] .sp-eyes-blink{animation:none}
+.sp-mascot-svg[data-pose="shock"] .sp-pupils{display:none}
+.sp-mascot-svg[data-pose="shock"] .sp-pupils-shock{display:inline}
+.sp-mascot-svg[data-pose="shock"] .sp-mouth-grin{display:none}
+.sp-mascot-svg[data-pose="shock"] .sp-mouth-open{display:inline}
+.sp-mascot-svg[data-pose="shock"] .sp-goggles{transform:translateY(-3.5px) rotate(7.5deg)}
+.sp-mascot-svg[data-pose="shock"] .sp-prop-shock{display:inline}
+
+/* Pose: listen & talk (语音聆听竖耳 / 播报说话张合嘴) */
+.sp-mascot-svg[data-pose="listen"] .sp-drool-wrap{display:none}
+.sp-mascot-svg[data-pose="listen"] .sp-head-rig{transform:rotate(-2.5deg)}
+.sp-mascot-svg[data-pose="talk"] .sp-drool-wrap{display:none}
+.sp-mascot-svg[data-pose="talk"] .sp-mouth-grin{animation:spTalkClosed .34s steps(1,end) infinite}
+.sp-mascot-svg[data-pose="talk"] .sp-mouth-open{display:inline;animation:spTalkOpen .34s steps(1,end) infinite}
+@keyframes spTalkClosed{0%,49%{opacity:0}50%,100%{opacity:1}}
+@keyframes spTalkOpen{0%,49%{opacity:1}50%,100%{opacity:0}}
 .mascot-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
 .mascot-name{font-size:12px;font-weight:600;display:flex;align-items:center;gap:5px}
 .mascot-mood{font-size:11px;color:var(--oc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -517,13 +675,88 @@ let isImeComposing = false;
 let localVoiceStartMs: number | null = null;
 let autoHidePref = false;
 let pokeQuip: string | null = null;
+let pokePose: MascotPose | null = null;
+let pokeIndex = 0;
 let pokeTimer: ReturnType<typeof setTimeout> | null = null;
-const POKE_QUIPS = [
-  '吸溜~ 哈喇子差点滴你键盘上！',
-  '咴~ 别戳俺的大门牙！',
-  '点下面开始语音伴侣，俺飘去右下角陪你！',
-  '俺两只眼睛各看各的，盯屏更全面！',
+let celebrateUntil = 0;
+let idleStepIndex = 0;
+let idleTheaterTimer: ReturnType<typeof setTimeout> | null = null;
+let voiceStageMounted = false;
+
+const IDLE_THEATER_STEPS: Array<{ pose: MascotPose; ms: number; mood: string }> = [
+  { pose: 'derp', ms: 4400, mood: '发呆流哈喇子中 · 戳我试试' },
+  { pose: 'slurp', ms: 2600, mood: '吸溜~ 把哈喇子舔回去' },
+  { pose: 'tilt', ms: 3800, mood: '歪头偷瞄你在干啥…' },
+  { pose: 'goggles', ms: 3200, mood: '拉下护目镜假装很专业' },
+  { pose: 'doze', ms: 4500, mood: '犯困打盹…呼噜吹个鼻涕泡' },
+  { pose: 'happy', ms: 3100, mood: '开心晃牛角踢踏小分蹄~' },
 ];
+
+const POKE_REACTIONS: Array<{ pose: MascotPose; quip: string }> = [
+  { pose: 'shock', quip: '咴？！吓得俺大门牙都差点蹦出来！' },
+  { pose: 'happy', quip: '嘿嘿~ 挠痒痒好舒服呀！' },
+  { pose: 'goggles', quip: '别闹，拉下护目镜严肃执勤中！' },
+  { pose: 'slurp', quip: '吸溜~ 哈喇子差点滴你鼠标上！' },
+  { pose: 'tilt', quip: '嗯？有啥活儿要派给小傻犇吗？' },
+  { pose: 'doze', quip: '困死啦…让俺再吹个鼻涕泡~' },
+];
+
+const computeActiveMascotState = (view: PilotStatusView | null): { pose: MascotPose; mood: string } => {
+  if (pokePose && pokeQuip) {
+    return { pose: pokePose, mood: pokeQuip };
+  }
+  const voiceLive = Boolean(view?.micActive);
+  const transcribing = voiceLive && Boolean(view?.voiceTelemetry.transcribing);
+  const speaking = Boolean(view?.ttsSpeaking) || (voiceLive && (Boolean(view?.voiceTelemetry.speechActive) || transcribing));
+  if (busyAction === 'recognize' || busyAction === 'chat' || busyAction === 'highlight' || view?.agentLoopStep) {
+    return {
+      pose: 'goggles',
+      mood: view?.agentLoopStep || '拉下护目镜专注执行中…',
+    };
+  }
+  if (Date.now() < celebrateUntil) {
+    return { pose: 'happy', mood: '搞定啦！得意晃晃小牛角~' };
+  }
+  if (speaking) {
+    return {
+      pose: 'talk',
+      mood: transcribing ? t('voiceTranscribingStatus') : t('mascotMoodSpeaking'),
+    };
+  }
+  if (voiceLive) {
+    return { pose: 'listen', mood: t('mascotMoodListening') };
+  }
+  if (view?.watchActive) {
+    return { pose: 'goggles', mood: t('mascotMoodWatching') };
+  }
+  const step = IDLE_THEATER_STEPS[idleStepIndex % IDLE_THEATER_STEPS.length];
+  return { pose: step.pose, mood: step.mood };
+};
+
+const syncAllMascotPoses = (): void => {
+  const { pose, mood } = computeActiveMascotState(statusView);
+  document.querySelectorAll<SVGElement>('.sp-mascot-svg').forEach((svg) => {
+    if (svg.getAttribute('data-pose') !== pose) {
+      svg.setAttribute('data-pose', pose);
+    }
+  });
+  const moodNode = document.getElementById('sp-mascot-mood');
+  if (moodNode && moodNode.textContent !== mood) {
+    moodNode.textContent = mood;
+  }
+};
+
+const scheduleNextIdleTheaterStep = (): void => {
+  if (idleTheaterTimer) clearTimeout(idleTheaterTimer);
+  const step = IDLE_THEATER_STEPS[idleStepIndex % IDLE_THEATER_STEPS.length];
+  idleTheaterTimer = setTimeout(() => {
+    if (!document.hidden) {
+      idleStepIndex = (idleStepIndex + 1) % IDLE_THEATER_STEPS.length;
+      syncAllMascotPoses();
+    }
+    scheduleNextIdleTheaterStep();
+  }, step.ms);
+};
 
 const escapeHtml = (value: string): string =>
   value
@@ -846,14 +1079,17 @@ function render(forceScrollBottom = false): void {
     const wasNearBottom =
       streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 60;
     const prevTop = streamEl.scrollTop;
-    const addedNew = view.feed.length > lastFeedCount;
+    const addedNew = view.feed.length > lastFeedCount && lastFeedCount > 0;
     lastFeedCount = view.feed.length;
     lastRenderedFeedKey = feedKey;
+    if (addedNew) {
+      celebrateUntil = Date.now() + 2600;
+    }
 
     if (view.feed.length === 0) {
       streamEl.innerHTML = `
         <div class="welcome">
-          <div style="width:76px;height:76px">${MASCOT_CHARACTER_SVG}</div>
+          <div style="width:76px;height:76px">${buildMascotCharacterSvg('spw')}</div>
           <div class="welcome-title">${escapeHtml(t('emptyWelcomeTitle'))}</div>
           <div class="welcome-desc">${escapeHtml(t('emptyWelcomeDesc'))}</div>
         </div>
@@ -869,83 +1105,109 @@ function render(forceScrollBottom = false): void {
     }
   }
 
-  // 5. HERO VOICE COMPANION DOCK + Animated "小傻犇 Pilot" Mascot Bar!
+  // 5. HERO VOICE COMPANION DOCK + Persistent Non-Resetting Animated "小傻犇 Pilot" Mascot Bar!
   voiceDockEl.classList.toggle('live-call', voiceLive);
   const transcribing = voiceLive && Boolean(view.voiceTelemetry.transcribing);
   const speaking = voiceLive && (Boolean(view.voiceTelemetry.speechActive) || transcribing);
-  const moodText = pokeQuip
-    ? pokeQuip
-    : view.agentLoopStep
-      ? view.agentLoopStep
-      : transcribing
-        ? t('voiceTranscribingStatus')
-        : speaking
-          ? t('mascotMoodSpeaking')
-          : voiceLive
-            ? t('mascotMoodListening')
-            : view.watchActive
-              ? t('mascotMoodWatching')
-              : t('mascotMoodIdle');
 
-  const mascotHeaderHtml = `
-    <div class="mascot-bar">
-      <div class="mascot-left" data-act="poke-mascot">
-        <div id="sp-mascot-av" class="mascot-avatar">${MASCOT_CHARACTER_SVG}</div>
-        <div class="mascot-meta">
-          <div class="mascot-name">小傻犇领航员</div>
-          <div class="mascot-mood">${escapeHtml(moodText)}</div>
-        </div>
-      </div>
-      <div style="display:flex;align-items:center;gap:5px;flex:none">
-        <button type="button" class="float-pill ${view.ttsEnabled ? 'on' : ''}" data-act="toggle-tts" title="${escapeHtml(t('ttsToggleLabel'))}" ${disabled ? 'disabled' : ''}>
-          ${view.ttsEnabled ? SVG.speakerOn : SVG.speakerOff}
-          <span>${escapeHtml(view.ttsEnabled ? t('ttsShortOn') : t('ttsShortOff'))}</span>
-        </button>
-        <button type="button" class="float-pill ${view.mascotVisible ? 'on' : ''}" data-act="toggle-mascot" ${disabled ? 'disabled' : ''}>
-          ${SVG.pinCorner}
-          <span>${escapeHtml(view.mascotVisible ? '悬浮开' : '悬浮关')}</span>
-        </button>
-      </div>
-    </div>
-  `;
-
-  if (voiceLive) {
-    const elapsed = formatElapsed(localVoiceStartMs ?? view.voiceSessionStartedAt);
+  if (!voiceStageMounted) {
+    voiceStageMounted = true;
     voiceStageEl.innerHTML = `
-      ${mascotHeaderHtml}
-      <div style="height:8px"></div>
-      <div class="voice-live-bar">
-        <div class="wave-wrap">
-          <div class="wave-bars">
-            <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
-            <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
+      <div class="mascot-bar">
+        <div class="mascot-left" data-act="poke-mascot" title="戳一戳小傻犇换个动作！">
+          <div id="sp-mascot-av" class="mascot-avatar">${buildMascotCharacterSvg('spd')}</div>
+          <div class="mascot-meta">
+            <div class="mascot-name">小傻犇领航员</div>
+            <div id="sp-mascot-mood" class="mascot-mood"></div>
           </div>
-          <span class="voice-live-text">${escapeHtml(transcribing ? t('voiceTranscribingStatus') : speaking ? t('voiceSpeakingStatus') : t('voiceListeningStatus'))}</span>
         </div>
-        <span class="voice-timer">${elapsed}</span>
+        <div style="display:flex;align-items:center;gap:5px;flex:none">
+          <button type="button" id="sp-tts-pill" class="float-pill" data-act="toggle-tts"></button>
+          <button type="button" id="sp-float-pill" class="float-pill" data-act="toggle-mascot"></button>
+        </div>
       </div>
-      <div style="height:8px"></div>
-      <button type="button" class="hero-voice-btn stop" data-act="voice-stop" ${disabled ? 'disabled' : ''}>
-        ${SVG.hangupHero}
-        <span>${escapeHtml(t('stopVoiceHero'))}</span>
-      </button>
-    `;
-  } else {
-    autoHidePref = view.autoHideOnStart;
-    voiceStageEl.innerHTML = `
-      ${mascotHeaderHtml}
       <div style="height:7px"></div>
-      <label class="autohide-row">
-        <input type="checkbox" data-toggle="autohide" ${autoHidePref ? 'checked' : ''} />
-        <span>${escapeHtml(t('autoHideLabel'))}</span>
-      </label>
-      <div style="height:7px"></div>
-      <button type="button" class="hero-voice-btn start" data-act="voice-start" ${disabled ? 'disabled' : ''}>
-        ${SVG.micHero}
-        <span>${escapeHtml(t('startVoiceHero'))}</span>
-      </button>
+      <div id="sp-live-bar-wrap" class="hidden">
+        <div class="voice-live-bar">
+          <div class="wave-wrap">
+            <div class="wave-bars">
+              <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
+              <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
+            </div>
+            <span id="sp-voice-live-txt" class="voice-live-text"></span>
+          </div>
+          <span class="voice-timer">00:00</span>
+        </div>
+        <div style="height:8px"></div>
+      </div>
+      <div id="sp-autohide-wrap">
+        <label class="autohide-row">
+          <input type="checkbox" id="sp-autohide-cb" data-toggle="autohide" />
+          <span id="sp-autohide-lbl"></span>
+        </label>
+        <div style="height:7px"></div>
+      </div>
+      <button type="button" id="sp-hero-voice-btn" class="hero-voice-btn start" data-act="voice-start"></button>
     `;
   }
+
+  const ttsPill = document.getElementById('sp-tts-pill') as HTMLButtonElement | null;
+  if (ttsPill) {
+    ttsPill.className = `float-pill ${view.ttsEnabled ? 'on' : ''}`;
+    ttsPill.title = t('ttsToggleLabel');
+    ttsPill.disabled = disabled;
+    ttsPill.innerHTML = `${view.ttsEnabled ? SVG.speakerOn : SVG.speakerOff}<span>${escapeHtml(view.ttsEnabled ? t('ttsShortOn') : t('ttsShortOff'))}</span>`;
+  }
+
+  const floatPill = document.getElementById('sp-float-pill') as HTMLButtonElement | null;
+  if (floatPill) {
+    floatPill.className = `float-pill ${view.mascotVisible ? 'on' : ''}`;
+    floatPill.disabled = disabled;
+    floatPill.innerHTML = `${SVG.pinCorner}<span>${escapeHtml(view.mascotVisible ? '悬浮开' : '悬浮关')}</span>`;
+  }
+
+  const liveBarWrap = document.getElementById('sp-live-bar-wrap');
+  const autohideWrap = document.getElementById('sp-autohide-wrap');
+  const heroBtn = document.getElementById('sp-hero-voice-btn') as HTMLButtonElement | null;
+
+  if (voiceLive) {
+    liveBarWrap?.classList.remove('hidden');
+    autohideWrap?.classList.add('hidden');
+    const liveTxt = document.getElementById('sp-voice-live-txt');
+    if (liveTxt) {
+      liveTxt.textContent = transcribing
+        ? t('voiceTranscribingStatus')
+        : speaking
+          ? t('voiceSpeakingStatus')
+          : t('voiceListeningStatus');
+    }
+    const timerNode = voiceStageEl.querySelector('.voice-timer');
+    if (timerNode) {
+      timerNode.textContent = formatElapsed(localVoiceStartMs ?? view.voiceSessionStartedAt);
+    }
+    if (heroBtn) {
+      heroBtn.className = 'hero-voice-btn stop';
+      heroBtn.dataset.act = 'voice-stop';
+      heroBtn.disabled = disabled;
+      heroBtn.innerHTML = `${SVG.hangupHero}<span>${escapeHtml(t('stopVoiceHero'))}</span>`;
+    }
+  } else {
+    autoHidePref = view.autoHideOnStart;
+    liveBarWrap?.classList.add('hidden');
+    autohideWrap?.classList.remove('hidden');
+    const cb = document.getElementById('sp-autohide-cb') as HTMLInputElement | null;
+    if (cb) cb.checked = autoHidePref;
+    const lbl = document.getElementById('sp-autohide-lbl');
+    if (lbl) lbl.textContent = t('autoHideLabel');
+    if (heroBtn) {
+      heroBtn.className = 'hero-voice-btn start';
+      heroBtn.dataset.act = 'voice-start';
+      heroBtn.disabled = disabled;
+      heroBtn.innerHTML = `${SVG.micHero}<span>${escapeHtml(t('startVoiceHero'))}</span>`;
+    }
+  }
+
+  syncAllMascotPoses();
 
   // Collapsed-by-default Secondary Text Input Drawer
   textDrawerEl.classList.toggle('hidden', !showTextFallback);
@@ -1199,17 +1461,22 @@ root.addEventListener('click', (event) => {
   const act = actEl.dataset.act;
   const hostUrl = safeReferrerOrigin();
   if (act === 'poke-mascot') {
-    pokeQuip = POKE_QUIPS[Math.floor(Math.random() * POKE_QUIPS.length)];
-    render();
+    const reaction = POKE_REACTIONS[pokeIndex % POKE_REACTIONS.length];
+    pokeIndex += 1;
+    pokePose = reaction.pose;
+    pokeQuip = reaction.quip;
+    syncAllMascotPoses();
     const av = document.getElementById('sp-mascot-av');
     av?.classList.remove('poked');
     void av?.offsetWidth;
     av?.classList.add('poked');
     if (pokeTimer) clearTimeout(pokeTimer);
     pokeTimer = setTimeout(() => {
+      pokePose = null;
       pokeQuip = null;
-      render();
-    }, 2800);
+      av?.classList.remove('poked');
+      syncAllMascotPoses();
+    }, 3000);
   } else if (act === 'toggle-tts') {
     void runAction('tts', '/api/superpilot/tts', {
       enable: !statusView?.ttsEnabled,
@@ -1282,6 +1549,7 @@ host.onReady((context: HostReadyContext) => {
   applyHostReady(context, document.documentElement);
   setPanelLocale(context.locale);
   render();
+  scheduleNextIdleTheaterStep();
   if (pollTimer) return;
   void loadStatus();
   // Adaptive fast poll: 360ms during active voice sessions so spoken transcripts print immediately; 2.8s when idle
