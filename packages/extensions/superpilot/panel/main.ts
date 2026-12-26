@@ -68,6 +68,12 @@ const MASCOT_CHARACTER_SVG = `
   <ellipse cx="58" cy="63" rx="2.5" ry="3.3" transform="rotate(12 58 63)" fill="#FFFDF9"/>
   <rect class="sp-tooth" x="49.5" y="70" width="7.5" height="7" rx="2" fill="#FFFDF9" stroke="#B83204" stroke-width="1.1"/>
   <path d="M39 68.5 Q51 74.5 63 68.5" stroke="#FFFDF9" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+  <path d="M40.2 69.8 Q43.2 72.6 46.4 70.7" fill="#BAE6FD" stroke="#0284C7" stroke-width=".9" stroke-linecap="round"/>
+  <g class="sp-drool">
+    <path d="M41.7 70.9 L41.9 81.2 C40.2 82.9, 40.5 86.5, 43.2 86.5 C45.9 86.5, 46.2 82.9, 44.5 81.2 L44.7 70.9 Z" fill="#7DD3FC" stroke="#0284C7" stroke-width="1.15" stroke-linejoin="round"/>
+    <circle cx="42.3" cy="83.5" r="1.1" fill="#FFF"/>
+  </g>
+  <circle class="sp-drool-drip" cx="43.2" cy="87.8" r="2.1" fill="#7DD3FC" stroke="#0284C7" stroke-width="1"/>
   <path d="M78 52 Q83 65 67 69.5" stroke="#262930" stroke-width="2.1" stroke-linecap="round" fill="none"/>
   <circle class="sp-mic-led" cx="66" cy="69.5" r="3.1" fill="#F59E0B" stroke="#18181B" stroke-width="1"/>
 </svg>`;
@@ -151,6 +157,13 @@ button,select,input{font:inherit;color:inherit}
 @keyframes spDerp{0%,100%{transform:translate(0,0)}30%{transform:translate(2px,-1.5px)}65%{transform:translate(-2px,1px)}}
 .voice-dock.live-call .sp-tooth{animation:spChatter .38s ease-in-out infinite}
 @keyframes spChatter{0%,100%{transform:translateY(0)}50%{transform:translateY(1.8px)}}
+.sp-drool{transform-origin:43px 70.8px;animation:spDroolYoYo 3.2s ease-in-out infinite}
+.voice-dock.live-call .sp-drool{animation:spDroolSlurp 1.1s ease-in-out infinite}
+@keyframes spDroolYoYo{0%,100%{transform:scaleY(.42)}58%{transform:scaleY(1.18)}70%{transform:scaleY(1.26)}85%{transform:scaleY(.3)}}
+@keyframes spDroolSlurp{0%,100%{transform:scaleY(.28)}50%{transform:scaleY(.65)}}
+.sp-drool-drip{animation:spDripFall 3.2s ease-in infinite}
+.voice-dock.live-call .sp-drool-drip{opacity:0;animation:none}
+@keyframes spDripFall{0%,64%{opacity:0;transform:translateY(0) scale(.6)}70%{opacity:1;transform:translateY(1px) scale(1)}92%{opacity:0;transform:translateY(12px) scale(.75)}100%{opacity:0}}
 .sp-hoof-l{transform-origin:40px 80px;animation:spKickL 1.5s ease-in-out infinite}
 .sp-hoof-r{transform-origin:60px 80px;animation:spKickR 1.5s ease-in-out infinite .75s}
 @keyframes spKickL{0%,100%{transform:rotate(0)}50%{transform:rotate(15deg) translateY(-2px)}}
@@ -300,9 +313,9 @@ let autoHidePref = true;
 let pokeQuip: string | null = null;
 let pokeTimer: ReturnType<typeof setTimeout> | null = null;
 const POKE_QUIPS = [
+  '吸溜~ 哈喇子差点滴你键盘上！',
   '咴~ 别戳俺的大门牙！',
   '点下面开始语音伴侣，俺飘去右下角陪你！',
-  '主界面隐藏后双击俺就能唤回来~',
   '俺两只眼睛各看各的，盯屏更全面！',
 ];
 
