@@ -26,6 +26,7 @@ describe('creation projects', () => {
     expect(isCreationProject(project('a', '/Users/me/Documents/SuperWagie/文档/新文档 2026-10-21'))).toBe(true);
     expect(isCreationProject(project('b', 'C:\\Users\\me\\Documents\\SuperWagie\\PPT\\季度汇报 2026-10-21'))).toBe(true);
     expect(isCreationProject(project('c', '/Users/me/code/app'))).toBe(false);
+    expect(isCreationProject(project('d', '/Users/me/Documents/SuperWagie/113config'))).toBe(false);
   });
 
   test('lists only creation project ids', () => {

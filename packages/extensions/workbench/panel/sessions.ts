@@ -1,10 +1,10 @@
 import type { GuestProject, GuestSessionRecord } from '@openchamber/sdk';
 
-/** The fixed root every creation work lives under; a work is its own project. */
-const CREATION_ROOT = '/Documents/SuperWagie/';
+/** The fixed category folders every creation work lives under; a work is its own project. */
+const CREATION_CATEGORY_PATH = /\/Documents\/SuperWagie\/(?:文档|PPT|视频|网页)\//;
 
 export const isCreationProject = (project: GuestProject): boolean =>
-  project.directory.replace(/\\/g, '/').includes(CREATION_ROOT);
+  CREATION_CATEGORY_PATH.test(project.directory.replace(/\\/g, '/'));
 
 export const creationProjectIds = (projects: readonly GuestProject[]): string[] =>
   projects.filter(isCreationProject).map((project) => project.id);
