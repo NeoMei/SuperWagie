@@ -18,6 +18,7 @@ import {
   findDeterministicOcrTarget,
   formatAxElementsTable,
   hasComputerDirectedSignal,
+  isCompoundOrReasoningGoal,
   isNoiseOrBackchannelUtterance,
   isUnrequestedDestructiveAction,
   readNormalizedPoint,
@@ -1086,6 +1087,27 @@ describe('computer-use config ownership', () => {
       text: '打开计算器',
       reason: 'high_confidence_command',
     });
+
+    // 2b. Unscripted non-gossip utterance at high SNR is accepted for VLM Brain semantic intent evaluation instead of dropped
+    expect(
+      evaluateLocalAsrConfidence({
+        rawLocalTranscript: '<|zh|><|NEUTRAL|>调小一点屏幕字号',
+        snrDb: 15.8,
+        durationMs: 1500,
+      }).decision,
+    ).toBe('accept_local');
+
+    // 2c. Compound / multi-step / cross-app / reasoning goals bypass single-step regex fast-lanes for VLM Planner Brain
+    expect(isCompoundOrReasoningGoal('打开有道云笔记')).toBe(false);
+    expect(isCompoundOrReasoningGoal('在屏幕上画个圆')).toBe(false);
+    expect(isCompoundOrReasoningGoal('保存笔记')).toBe(false);
+    expect(isCompoundOrReasoningGoal('帮我打开计算器，算一下 358 乘以 24 等于多少，把结果告诉我')).toBe(true);
+    expect(
+      isCompoundOrReasoningGoal(
+        '先去浏览器打开网址 example.com 看看页面大标题写了什么，然后打开有道云笔记新建一篇笔记，把刚才看到的英文标题写成笔记标题，最后保存',
+      ),
+    ).toBe(true);
+    expect(isCompoundOrReasoningGoal('在有道云笔记里新建一篇笔记，标题写周日计划，正文写三条待办并保存')).toBe(true);
 
     // 3. Low SNR (<10.8 dB), garbled tokens, empty local decode, or long dictation (>9.5s) escalate same WAV to UniHub `qwen3-asr-flash`
     expect(

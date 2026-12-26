@@ -77,7 +77,7 @@ const normalizeSpeechChars = (raw) =>
     .toLowerCase()
     .replace(/[\s\p{P}\p{S}]+/gu, '');
 
-const BACKCHANNEL_FILLER_RE = /^(?:嗯+|哦+|噢+|啊+|呃+|额+|唉+|哎+|诶+|哈+|嘿+|唔+|噢噢+|对+|对呀|对啊|对的|(?:对)+|是+|是的|是呀|是啊|是真的呀?|是这样的|好+|好的|好吧|好呀|行+|行吧|可以|没问题|随便吧?|无所谓|没有+|不是|不知道|那就|不过|(?:不过)?(?:那个|这个)+|然后|所以|但是|但他|她|他|我|那|这|我嘞个去|逗死了|那逗死了|我也感觉是|对我也感觉是|ok|okay|yeah|yep|uhhuh|hmm+|uh+|um+)$/i;
+const BACKCHANNEL_FILLER_RE = /^(?:(?:嗯+|哦+|噢+|啊+|呃+|额+)(?:对呀|对啊|对的|对+|是呀|是啊|是的|好呀|好的|好吧|行吧|行+|可以)?|嗯+|哦+|噢+|啊+|呃+|额+|唉+|哎+|诶+|哈+|嘿+|唔+|噢噢+|对+|对呀|对啊|对的|(?:对)+|是+|是的|是呀|是啊|是真的呀?|是这样的|好+|好的|好吧|好呀|行+|行吧|可以|没问题|随便吧?|无所谓|没有+|不是|不知道|那就|不过|(?:不过)?(?:那个|这个)+|然后|所以|但是|但他|她|他|我|那|这|我嘞个去|逗死了|那逗死了|我也感觉是|对我也感觉是|ok|okay|yeah|yep|uhhuh|hmm+|uh+|um+)$/i;
 
 const INSTANT_STOP_RE = /^(?:停|停止|停下|别动|算了|取消|打住|闭嘴|安静|stop|cancel)[。！!,.~？?\s]*$/i;
 
@@ -136,13 +136,54 @@ export const hasComputerDirectedSignal = (
     return true;
   }
 
-  // 3. Explicit OS / App / Browser / HUD / Screen Vision / Memory / Workspace commands & questions
+  // 3. Explicit OS / App / Browser / HUD / Screen Vision / Memory / Reasoning / Daily Task commands & questions
   if (
-    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|刷新|后退|返回上一页|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写一句|再写|接着写|继续写|补充一句|写笔记|写标题|写正文|标题|正文|记一下|粘贴|换行|回车|退格|撤销|保存|搜索|搜一下|查找|查一下|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |save\b|where is|what is on)/i.test(lower)
+    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|刷新|后退|返回上一页|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写一句|再写|接着写|继续写|补充一句|写笔记|写标题|写正文|标题|正文|记一下|记下来|抄下来|添一条|加一条|列一下|整理|翻译|复制|粘贴|选择|选一下|勾选|回车|换行|退格|撤销|保存|搜索|搜一下|查找|查一下|看看|算一下|计算|乘以|除以|加上|减去|等于多少|结果告诉|告诉我|汇报一下|计算器|备忘录|日历|提醒事项|终端|访达|系统设置|音量|亮度|蓝牙|wifi|天气|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用|标题)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |save\b|calculate |where is|what is on)/i.test(lower)
   ) {
     return true;
   }
 
+  return false;
+};
+
+export const isLikelyThirdPartyGossip = (rawText = '') => {
+  const s = String(rawText || '').trim();
+  if (!s) return true;
+  if (isNoiseOrBackchannelUtterance(s)) return true;
+  if (hasComputerDirectedSignal(s)) return false;
+  // Clear third-person conversational gossip / narrative markers from ambient phone calls
+  if (
+    /(?:对吧[？?]?$|是吧[。？?]?$|他们(?:无所谓|现在)|他批了|老大被抓|纹身性质|发给别人|我让他不要|慢慢修吧|坐到牛马|傻手机|那个视频|那个园子|那个利润|他有钱了)/.test(s)
+    || /^(?:就是|毕竟|不过|那你|他们|还有这个)/.test(s)
+  ) {
+    return true;
+  }
+  return false;
+};
+
+export const isCompoundOrReasoningGoal = (rawText = '') => {
+  const s = String(rawText || '').trim();
+  if (!s) return false;
+  // 1. Multi-step sequential connectors, cross-app data flow, or calculation/extraction/summarization reasoning
+  if (
+    /(?:然后|接着|并且|之后|随后|紧接着|再把|再去|再打开|再点|再写|再输|再按|先去|先打开|先在|先看|先查|最后|顺便|同时|写完后?|输入完|打开后|跳转后|加载后|搜出来后)/.test(s)
+    || /(?:算一下|计算一下|乘以|除以|加上|减去|等于多少|告诉我|汇报一下|读出来|念给我|整理成|总结成|提取出|对比一下|记下来|抄下来|写成笔记|作为标题|看到的.*写)/.test(s)
+    || (/(?:标题)/.test(s) && /(?:正文|内容|保存|第一行|第二行)/.test(s))
+    || (/(?:新建|创建)/.test(s) && /(?:标题|正文|输入|写上|保存)/.test(s))
+    || (/(?:打开|去|访问)/.test(s) && /(?:看看|查查|找找|新建|标题|正文|保存|算一下|乘以|除以|加上|减去)/.test(s))
+  ) {
+    return true;
+  }
+  // 2. Two or more distinct action clauses separated by punctuation (exclude single "换行，再写..." continuation!)
+  if (!/^(?:请|帮我|给我)?(?:换行|另起一行|回车)[，,\s]*(?:再|接着|继续)?(?:写|输入)/.test(s)) {
+    const clauses = s.split(/[，,；;。！!]+/).map((c) => c.trim()).filter(Boolean);
+    if (clauses.length >= 2) {
+      const actionClauses = clauses.filter((c) =>
+        /(打开|启动|切换|访问|跳转|点击|点一下|双击|输入|写|填|新建|创建|搜索|搜|查|看|算|保存|回车|换行|滚动|下滑|上滑|复制|粘贴|选择|把|将|去|到)/.test(c),
+      );
+      if (actionClauses.length >= 2) return true;
+    }
+  }
   return false;
 };
 
@@ -652,8 +693,13 @@ export const evaluateLocalAsrConfidence = ({
   if (dictationArmed || hasComputerDirectedSignal(text, { hasFreshTarget, dictationArmed })) {
     return { decision: 'accept_local', text, reason: 'high_confidence_command' };
   }
-  if (Number(snrDb) >= 13.5 && text.length >= 2) {
+  if (isLikelyThirdPartyGossip(text)) {
     return { decision: 'drop_local', text: '', reason: 'clear_ambient_chatter' };
+  }
+  // Never blindly drop an unscripted clear sentence just because it lacked a hardcoded keyword —
+  // accept the clean local transcript and let the VLM Closed-Loop Brain decide `execute | answer | ignore_ambient`!
+  if (Number(snrDb) >= 12.5 && text.length >= 4) {
+    return { decision: 'accept_local', text, reason: 'unscripted_utterance_for_brain' };
   }
   return { decision: 'escalate_unihub', text, reason: 'uncertain_intent' };
 };
@@ -1857,9 +1903,11 @@ export const createSuperPilotRuntime = ({
     return false;
   };
 
-  const runSkydiveClosedLoop = async ({ goal, viaVoice = false, maxSteps = 6 } = {}) => {
+  const runSkydiveClosedLoop = async ({ goal, viaVoice = false, maxSteps = 10 } = {}) => {
     const myRunToken = ++activeLoopToken;
     const executedHistory = [];
+    const workingMemoryNotes = [];
+    let announcedPlan = false;
     let finalSummary = '';
     let reachedDone = false;
     let prevStepWasClick = false;
@@ -1869,61 +1917,64 @@ export const createSuperPilotRuntime = ({
     const isCreateNoteOrDocGoal =
       !isStatusVerificationQuestion
       && /(新建|创建|先建|建一个|建个|写篇|记个).*(?:笔记|文章|文档|页面)/.test(goal);
+    const isCompoundGoal = isCompoundOrReasoningGoal(goal);
+    const effectiveMaxSteps = Math.max(maxSteps, isCompoundGoal ? 12 : 8);
+
+    const runPreCreateYoudaoCleanup = async () => {
+      if (!isCreateNoteOrDocGoal) return;
+      const preSnap = await rpcCall('pilot.inspect_screen', {
+        force: false,
+        include_jpeg_b64: false,
+        include_ax: true,
+        prefer_target_window: true,
+      }).catch(() => null);
+      const preOwner = String(
+        preSnap?.target_window?.owner_name || preSnap?.frontmost_window?.owner_name || '',
+      );
+      if (/有道/.test(preOwner) && Array.isArray(preSnap?.ax_elements)) {
+        const searchField = preSnap.ax_elements.find(
+          (e) => e.label === '搜索' && String(e.value || '').trim().length > 0,
+        );
+        const clearEl = preSnap.ax_elements.find((e) => e.label === '清空');
+        if (searchField && clearEl) {
+          await executeNormalized({
+            commands: [`click ${Math.round(clearEl.cx)} ${Math.round(clearEl.cy)} left`],
+            deterministic_only: true,
+          }).catch(() => null);
+          executedHistory.push('0.清空左侧搜索框过滤(ok)');
+          await sleep(420);
+        }
+        const refreshedSnap = await rpcCall('pilot.inspect_screen', {
+          force: false,
+          include_jpeg_b64: false,
+          include_ax: true,
+          prefer_target_window: true,
+        }).catch(() => null);
+        const axNow = Array.isArray(refreshedSnap?.ax_elements) ? refreshedSnap.ax_elements : [];
+        const allNotesCrumb = axNow.find(
+          (e) => e.label === '全部笔记' && Number(e.cy) < 155 && Number(e.cx) > 620,
+        );
+        if (allNotesCrumb) {
+          await executeNormalized({
+            commands: [`click ${Math.round(allNotesCrumb.cx)} ${Math.round(allNotesCrumb.cy)} left`],
+            deterministic_only: true,
+          }).catch(() => null);
+          executedHistory.push('0.点击顶部全部笔记面包屑回到新建列表(ok)');
+          await sleep(480);
+        }
+      }
+    };
 
     try {
       const initStatus = await rpcCall('pilot.status').catch(() => null);
       const currentMode = initStatus?.mode || 'smart_hybrid';
       const initialTakeoverEpoch = Number(initStatus?.human_takeover?.epoch || 0);
 
-      // Pre-loop deterministic cleanup for Youdao Note "新建笔记":
-      // 1) If sidebar search filter is active (`清空` visible), click `清空` first so the note list reappears.
-      // 2) If a note editor is open in full-pane mode hiding the list `+` button (`全部笔记` breadcrumb visible
-      //    at top `y < 145` while no `新建` / `+` button is exposed), click `全部笔记` breadcrumb to reveal `+`!
       if (isCreateNoteOrDocGoal && currentMode !== 'guide' && currentMode !== 'dry_run') {
-        const preSnap = await rpcCall('pilot.inspect_screen', {
-          force: false,
-          include_jpeg_b64: false,
-          include_ax: true,
-          prefer_target_window: true,
-        }).catch(() => null);
-        const preOwner = String(
-          preSnap?.target_window?.owner_name || preSnap?.frontmost_window?.owner_name || '',
-        );
-        if (/有道/.test(preOwner) && Array.isArray(preSnap?.ax_elements)) {
-          const searchField = preSnap.ax_elements.find(
-            (e) => e.label === '搜索' && String(e.value || '').trim().length > 0,
-          );
-          const clearEl = preSnap.ax_elements.find((e) => e.label === '清空');
-          if (searchField && clearEl) {
-            await executeNormalized({
-              commands: [`click ${Math.round(clearEl.cx)} ${Math.round(clearEl.cy)} left`],
-              deterministic_only: true,
-            }).catch(() => null);
-            executedHistory.push('0.清空左侧搜索框过滤(ok)');
-            await sleep(420);
-          }
-          const refreshedSnap = await rpcCall('pilot.inspect_screen', {
-            force: false,
-            include_jpeg_b64: false,
-            include_ax: true,
-            prefer_target_window: true,
-          }).catch(() => null);
-          const axNow = Array.isArray(refreshedSnap?.ax_elements) ? refreshedSnap.ax_elements : [];
-          const allNotesCrumb = axNow.find(
-            (e) => e.label === '全部笔记' && Number(e.cy) < 155 && Number(e.cx) > 620,
-          );
-          if (allNotesCrumb) {
-            await executeNormalized({
-              commands: [`click ${Math.round(allNotesCrumb.cx)} ${Math.round(allNotesCrumb.cy)} left`],
-              deterministic_only: true,
-            }).catch(() => null);
-            executedHistory.push('0.点击顶部全部笔记面包屑回到新建列表(ok)');
-            await sleep(480);
-          }
-        }
+        await runPreCreateYoudaoCleanup();
       }
 
-      for (let step = 1; step <= maxSteps; step += 1) {
+      for (let step = 1; step <= effectiveMaxSteps; step += 1) {
         if (myRunToken !== activeLoopToken) {
           break;
         }
@@ -1942,15 +1993,15 @@ export const createSuperPilotRuntime = ({
             break;
           }
         }
-        activeLoopStepText = `闭环执行第 ${step}/${maxSteps} 步…`;
+        activeLoopStepText = `模型思考执行第 ${step}/${effectiveMaxSteps} 步…`;
         await syncMascotHudState({ liveStatus: initStatus }).catch(() => null);
 
         const snap = await rpcCall('pilot.inspect_screen', {
           force: true,
-          use_prewarmed: step === 1 && !isCreateNoteOrDocGoal,
+          use_prewarmed: step === 1 && !isCreateNoteOrDocGoal && !isCompoundGoal,
           include_jpeg_b64: true,
           include_ax: true,
-          include_ocr: isCreateNoteOrDocGoal && routingPolicy === 'local_first',
+          include_ocr: routingPolicy === 'local_first',
           prefer_target_window: currentMode !== 'guide',
         }).catch(() => null);
         if (!snap?.jpeg_b64 || myRunToken !== activeLoopToken) break;
@@ -1958,7 +2009,7 @@ export const createSuperPilotRuntime = ({
         if (step > 1 && prevStepWasClick) {
           const diffRatio = Number(snap?.outcome?.raw_changed_ratio ?? 1);
           if (diffRatio < 0.002) {
-            executedHistory.push(`⚠️[上一步点击${prevClickCoords}后画面无变化(0%)，未点中有效按钮或弹窗控件不在无障碍表中，严禁原地重复点击或误填无关 ax_id，请改设 "ax_id":0 并用精准视觉坐标 "point":[x,y] 点击目标！]`);
+            executedHistory.push(`⚠️[上一步点击${prevClickCoords}后画面无变化(0%)，未点中有效按钮或弹窗控件不在无障碍表中，严禁原地重复点击或误填无关 ax_id，请改设 "ax_id":0 并用精准视觉坐标 "point":[x,y] 或 OCR 坐标点击目标！]`);
           }
           prevStepWasClick = false;
         }
@@ -1974,14 +2025,17 @@ export const createSuperPilotRuntime = ({
         const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
         const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
         const ocrElements = Array.isArray(snap?.ocr_elements) ? snap.ocr_elements : [];
-        const axTable = formatAxElementsTable(axElements, 62);
+        const axTable = formatAxElementsTable(axElements, 75);
         const ocrHintLines = ocrElements
-          .filter((el) => /(新建|普通笔记|空白|Markdown|脑图|无标题|请输入标题|基础格式|全部笔记)/i.test(String(el?.text || '')))
-          .slice(0, 14)
+          .filter((el) => {
+            const t = String(el?.text || '').trim();
+            return t.length >= 1 && t.length <= 36 && Number(el?.confidence ?? 0) >= 0.5;
+          })
+          .slice(0, 24)
           .map((el) => {
             const nx = Math.max(0, Math.min(1000, Math.round(((Number(el.cx) - capX) / Math.max(1, capW)) * 1000)));
             const ny = Math.max(0, Math.min(1000, Math.round(((Number(el.cy) - capY) / Math.max(1, capH)) * 1000)));
-            return `"${String(el.text).slice(0, 18)}" -> point:[${nx},${ny}] @(${Math.round(el.cx)},${Math.round(el.cy)})`;
+            return `"${String(el.text).slice(0, 26)}" -> point:[${nx},${ny}] @(${Math.round(el.cx)},${Math.round(el.cy)})`;
           })
           .join('\n');
         const frontOwner = String(snap?.frontmost_window?.owner_name || wins[0]?.owner_name || '');
@@ -1997,19 +2051,20 @@ export const createSuperPilotRuntime = ({
 
         const rawPlan = await callUniHubMultimodalJson({
           systemPrompt:
-            '你是犇马领航伴侣（SuperPilot）的“原生无障碍树 AX + 端侧 ANE-OCR + 实时视觉”融合闭环操控智能体。若要点击/输入的控件确切出现在【无障碍控件表】且位置吻合，可填入对应整数 "ax_id":编号；若目标（例如弹窗菜单里的“普通笔记”）不在无障碍控件表中，**必须设 "ax_id":0** 并使用当前截图的 0..1000 归一化坐标 "point":[x,y]（严禁把不在表里的按钮乱填成别的 ax_id！）。'
+            '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器自主规划智能体（System-2 Multimodal ReAct Brain）。用户的指令千变万化，绝不能靠死记硬背，你必须先理解用户的完整意图，把任务拆解成清晰的动作序列，结合【实时截图 + 无障碍树 AX + 端侧 ANE-OCR 文字坐标 + 已执行步骤 + 跨步记忆便签】一步步推进并视觉校验最终结果！\n'
             + '请只输出严格合法 JSON（不要代码块或多余文字）：\n'
-            + '{"intent":"execute|answer|ignore_ambient","thought":"极简判断","done":false,"step_label":"步骤名","action":{"type":"click_and_type|open_app|activate_app|web_open|click|double_click|right_click|type|press|scroll|point|wait|none","ax_id":0,"point":[500,300],"name":"","url":"","text":"","keys":"","direction":"down","amount":5},"reply":"1句简短口语中文汇报"}\n'
-            + '核心准则：\n'
-            + '1. 【应用唤起与前台可见规则】：在 smart_hybrid（默认）与 drive 模式下，用户说“打开 X”或要操作当前未显示在屏幕上的目标应用（例如用户在有道云笔记外说“新建笔记”，而上次目标应用或桌面是有道云笔记但被遮挡）时，先用 "open_app" 或 "activate_app" 将目标应用唤起到前台（若还有后续点击步骤则设 "done":false）；仅在 background 模式下保持纯后台不切屏。\n'
-            + '2. 若需在某输入框/编辑区输入指定文字，优先一步输出 "type":"click_and_type", "ax_id":编号(或"point":[x,y]), "text":"要输入的文字", "done":true。\n'
-            + '3. 【最高铁律·新建笔记分步闭环与零数据抹除】：当用户要求“新建笔记/新建文章/新建文档”时，绝对禁止全选(cmd+a)、删除(backspace/delete)、剪切(cmd+x)，绝不可清空旧笔记冒充新建！在有道云笔记中请严格按画面当前状态推进：\n'
-            + '   - 状态A（画面中**已经弹出**“基础格式 -> 普通笔记 / Markdown / 脑图 / 流程图”新建菜单）：**绝对不要再次点击右上角“+”号**（再点“+”会把菜单关掉！），必须立即直接点击菜单里的 **“普通笔记”**（设 "ax_id":0，用精准 "point":[x,y] 对准“普通笔记”，设 "done":false）！\n'
-            + '   - 状态B（尚未弹出菜单，且能看到搜索框右侧的“+”新建按钮）：点击“+”新建按钮（设 "done":false，等待下一步点击弹窗中的“普通笔记”）。\n'
-            + '   - 状态C（搜索框有过滤词遮住“+”）：先点搜索框清空“×”或返回“<”（设 "done":false）。\n'
-            + '   - 状态D（右侧编辑区已打开全新的空白笔记，显示“请输入标题”/“无标题笔记”且正文为空）：输出 "action":{"type":"none"}, "done":true, "reply":"已经为你新建好空白笔记啦。"！\n'
-            + '4. 若输入来自常开麦克风(viaVoice=true)且明显是与第三方打电话闲聊（注意“怎么没新建”“放到前台”“听不懂吗”是对助手说话，必须立即执行或礼貌回答，绝不可忽略！），返回 "intent":"ignore_ambient", "done":true, "action":{"type":"none"}, "reply":""。\n'
-            + '5. 严禁擅自发送 cmd+a / cmd+x / backspace / delete / cmd+w / cmd+q / cmd+tab / cmd+space，严禁在用户未点名时向 Antigravity 或 犇马 聊天框自行打字！',
+            + '{"intent":"execute|answer|ignore_ambient","thought":"当前画面观察与推理判断","plan_steps":["1. ...","2. ..."],"memory_note":"需要跨窗口记住的读取信息（如网页标题/计算结果，无则留空）","done":false,"step_label":"本步动作简述","actions":[{"type":"click_and_type|triple_click_and_type|open_app|activate_app|open_url|click|double_click|right_click|type|press|scroll|point|wait|none","ax_id":0,"point":[500,300],"name":"","url":"","text":"","replace_line":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报（含所查询/计算的具体答案）"}\n'
+            + '核心思考与执行准则：\n'
+            + '1. 【意图拆解与完成判定】：仔细阅读【用户目标】里的每一个子要求（例如：打开A看信息 -> 打开B新建 -> 写标题 -> 写多行正文 -> 保存，或打开计算器算算式 -> 读结果告诉用户）。只有当**所有子要求都已实际执行，且在最新截图/AX表中亲眼确认结果无误**时，才能设 "done":true（此时设 "actions":[{"type":"none"}] 并在 "reply" 中完整汇报结果）！凡是刚执行完打开应用、跳转网页、点击弹窗、输入或计算动作，还未看到执行后的新画面确认时，一律设 "done":false！\n'
+            + '2. 【跨应用工作记忆】：若用户要求从当前页面/应用读取某信息（如大标题、数字、文本）再去另一个应用使用，必须在看到该信息时立即写入 "memory_note"（例如 "网页大标题=Example Domain"），后续切换窗口后直接从【跨步记忆便签】取用！\n'
+            + '3. 【控件定位与单步连贯动作 actions】：\n'
+            + '   - 若控件确切在【无障碍控件表】且位置吻合，填整数 "ax_id":编号；若目标（如弹窗菜单项“普通笔记”或网页无标签元素）不在表中，**必须设 "ax_id":0** 并参考【端侧 ANE-OCR 坐标】或截图 0..1000 归一化坐标填 "point":[x,y]！\n'
+            + '   - 当同一窗口内多个目标控件**已经在当前画面全部可见**（例如空白笔记已打开，要依次写标题、写多行正文、按 cmd+s 保存；或计算器已打开，依次点击/按键全部清除、数字、乘号、数字、等于），可在 "actions" 数组中一次给出 1~10 个连贯动作（如：[{"type":"triple_click_and_type","ax_id":标题id,"text":"标题内容"},{"type":"click_and_type","ax_id":0,"point":[520,350],"text":"第一行","press_enter":true},{"type":"type","text":"第二行"},{"type":"press","keys":"cmd+s"}]），一次性连贯完成！注意：在有道云笔记空白页中，value 含“无标题笔记”的 TextField 即为标题框（填其 ax_id），其正下方的正文区不在 AX 表中（必须设 "ax_id":0，point 横坐标取 480~560 居中偏左区域、纵坐标取 340~380，切勿点顶部 y<160 或右侧边缘 x>850）！\n'
+            + '   - 替换单行默认占位标题（如“无标题笔记(1)”）时，使用 "type":"triple_click_and_type"（或 "replace_line":true），切勿使用 cmd+a！\n'
+            + '   - 凡涉及切换窗口/打开应用(open_app/activate_app)、打开网址(open_url)、或点击会弹出子菜单的按钮（如点击“+”新建），本轮 "actions" **只放这 1 个动作**并设 "done":false，等下一轮看到新画面后再操作下一步！\n'
+            + '4. 【新建笔记零数据抹除铁律】：当用户要求“新建笔记/新建文档”时，严禁发送 cmd+a / backspace / delete 清空已有旧笔记冒充新建！在有道云笔记中：若未见“+”号（处于单篇全屏或有搜索词），先点顶部“全部笔记”面包屑或搜索框清空；见到搜索框旁“+”新建按钮则点“+”；画面已弹出“普通笔记”菜单时**绝不可再点“+”**，直接点菜单里的“普通笔记”（设 "ax_id":0，用 OCR/视觉坐标）！\n'
+            + '5. 【计算器与通用软件技巧】：操作 macOS 计算器(Calculator)时，将其打开到前台后，既可点击无障碍表中的数字/运算符按钮（"乘"、"加"、"等于"），也可依次发送 press 按键（如 "escape" 清零，或逐个数字/"*"/"+"/"-"/"/"/"return"），下一轮从截图或无障碍表读取显示屏结果并在 "reply" 汇报。\n'
+            + '6. 若 viaVoice=true 且明显是与第三方旁人闲聊（非对助手下指令或提问），设 "intent":"ignore_ambient", "done":true, "actions":[{"type":"none"}]。严禁擅自发送 cmd+w / cmd+q / cmd+tab / cmd+space，严禁未点名向 Antigravity / 犇马 输入文字！',
           userParts: [
             {
               type: 'text',
@@ -2017,17 +2072,18 @@ export const createSuperPilotRuntime = ({
                 `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
                 + `最近对话: ${conversationTurns.slice(-4).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n`
                 + `最近操作应用: ${lastTargetAppName || '无'} | 上次定位: ${lastGroundedTarget ? `${lastGroundedTarget.label}@[${lastGroundedTarget.nx},${lastGroundedTarget.ny}]` : '无'}\n`
+                + `跨步记忆便签: ${workingMemoryNotes.join(' | ') || '无'}\n`
                 + `前台可见窗口: ${winSummary || '无'}\n`
                 + (usingBgTarget && targetWin ? `【当前后台无感绑定目标窗口】: ${targetWin.owner_name}${targetWin.window_title ? `("${targetWin.window_title}")` : ''} [${capX},${capY} ${capW}x${capH}]\n` : '')
-                + (ocrHintLines ? `【端侧 ANE-OCR 屏幕关键文字精确坐标(点击弹窗菜单优先参考)】:\n${ocrHintLines}\n` : '')
+                + (ocrHintLines ? `【端侧 ANE-OCR 屏幕文字精确坐标】:\n${ocrHintLines}\n` : '')
                 + (axTable ? `【目标窗口无障碍控件表(仅当目标确切在表中时填 ax_id，否则填 0)】:\n${axTable}\n` : '')
                 + `已执行步骤: ${executedHistory.join(' -> ') || '无（第1步）'}\n`
                 + `用户目标: ${goal}`,
             },
             { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${snap.jpeg_b64}` } },
           ],
-          maxTokens: 280,
-          timeoutMs: 10_000,
+          maxTokens: 480,
+          timeoutMs: 12_000,
         });
 
         if (myRunToken !== activeLoopToken) break;
@@ -2038,14 +2094,60 @@ export const createSuperPilotRuntime = ({
           return { handled: false, ignoredAmbient: true };
         }
 
-        const act = (plan.action && typeof plan.action === 'object') ? plan.action : { type: 'none' };
-        let actType = String(act.type || 'none').toLowerCase();
-        if (actType === 'click' && typeof act.text === 'string' && act.text.trim().length > 0) {
-          actType = 'click_and_type';
+        if (typeof plan.memory_note === 'string' && plan.memory_note.trim()) {
+          const note = plan.memory_note.trim().slice(0, 140);
+          if (!workingMemoryNotes.includes(note)) {
+            workingMemoryNotes.push(note);
+          }
         }
-        const stepLabel = String(plan.step_label || plan.thought || actType).slice(0, 36);
 
-        if (actType !== 'none') {
+        if (
+          !announcedPlan
+          && step === 1
+          && (Array.isArray(plan.plan_steps) && plan.plan_steps.length >= 2 || (isCompoundGoal && plan.thought))
+        ) {
+          announcedPlan = true;
+          const stepsList = Array.isArray(plan.plan_steps) && plan.plan_steps.length > 0
+            ? plan.plan_steps.map((s) => String(s).trim()).filter(Boolean).join('\n')
+            : '';
+          const thoughtHdr = String(plan.thought || '').trim();
+          pushFeedItem({
+            kind: 'action',
+            role: 'assistant',
+            lane: '🧠 模型意图理解与动作拆解',
+            tierBadge: `☁️ UniHub 规划 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
+            ok: true,
+            text: [thoughtHdr, stepsList].filter(Boolean).join('\n'),
+          });
+        }
+
+        const rawActions = Array.isArray(plan.actions) && plan.actions.length > 0
+          ? plan.actions.slice(0, 10)
+          : (plan.action && typeof plan.action === 'object' ? [plan.action] : [{ type: 'none' }]);
+
+        let mutatedUiThisTurn = false;
+        let stoppedLoopEarly = false;
+        let lastActTypeThisTurn = 'none';
+
+        for (let aIdx = 0; aIdx < rawActions.length; aIdx += 1) {
+          const act = (rawActions[aIdx] && typeof rawActions[aIdx] === 'object') ? rawActions[aIdx] : { type: 'none' };
+          let actType = String(act.type || 'none').toLowerCase();
+          if (actType === 'web_open') actType = 'open_url';
+          if (actType === 'click' && typeof act.text === 'string' && act.text.trim().length > 0) {
+            actType = act.replace_line ? 'triple_click_and_type' : 'click_and_type';
+          }
+          if (actType === 'click_and_type' && act.replace_line) {
+            actType = 'triple_click_and_type';
+          }
+          lastActTypeThisTurn = actType;
+          const stepLabel = String(
+            (rawActions.length > 1 && act.step_label)
+              ? act.step_label
+              : (plan.step_label || plan.thought || actType),
+          ).slice(0, 42);
+
+          if (actType === 'none') continue;
+
           const destructiveCheck = isUnrequestedDestructiveAction({
             goal,
             actType,
@@ -2062,6 +2164,7 @@ export const createSuperPilotRuntime = ({
               ok: false,
               text: finalSummary,
             });
+            stoppedLoopEarly = true;
             break;
           }
 
@@ -2108,7 +2211,7 @@ export const createSuperPilotRuntime = ({
 
           // Hard guard: never autonomously type or press Enter into Antigravity / SuperWagie unless explicitly asked!
           if (
-            (actType === 'type' || actType === 'click_and_type' || (actType === 'press' && /enter|return/i.test(String(act.keys || ''))))
+            (actType === 'type' || actType === 'click_and_type' || actType === 'triple_click_and_type' || (actType === 'press' && /enter|return/i.test(String(act.keys || ''))))
             && isSelfOrProtectedIDE(activeTargetOwner, goal)
           ) {
             finalSummary = `检测到当前目标窗口位于开发环境「${activeTargetOwner}」，为防止误注入消息已停止自动键入；如需在此窗口输入请明确点名。`;
@@ -2119,11 +2222,12 @@ export const createSuperPilotRuntime = ({
               ok: false,
               text: finalSummary,
             });
+            stoppedLoopEarly = true;
             break;
           }
 
           // In Guide mode (`画笔教学`), convert mutating GUI actions into visual step-by-step teaching overlays!
-          if (currentMode === 'guide' && ['click', 'click_and_type', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
+          if (currentMode === 'guide' && ['click', 'click_and_type', 'triple_click_and_type', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
             await rpcCall('pilot.hud_draw', {
               op: 'cursor',
               x: px,
@@ -2149,12 +2253,27 @@ export const createSuperPilotRuntime = ({
               ok: true,
               text: finalSummary,
             });
+            stoppedLoopEarly = true;
             break;
           }
 
-          if (actType === 'click_and_type' && typeof act.text === 'string' && act.text.length > 0) {
+          if ((actType === 'click_and_type' || actType === 'triple_click_and_type') && typeof act.text === 'string' && act.text.length > 0) {
+            mutatedUiThisTurn = true;
+            // Auto-upgrade single-line default placeholder ("无标题笔记(1)") to `triple_click` so title is cleanly replaced!
+            const matchedAx = Number.isInteger(Number(act.ax_id)) && Number(act.ax_id) > 0
+              ? axElements.find((e) => Number(e.id) === Number(act.ax_id))
+              : axElements.find((e) => Math.hypot(Number(e.cx) - px, Number(e.cy) - py) <= 28 && Number(e.h || 0) <= 72);
+            const curAxVal = String(matchedAx?.value || matchedAx?.label || '').trim();
+            const shouldTripleClick =
+              actType === 'triple_click_and_type'
+              || Boolean(act.replace_line)
+              || /^(?:无标题(?:笔记|文档)?(?:\(\d+\))?|Untitled(?:\s*\d+)?)$/i.test(curAxVal);
+            const safeClickX = shouldTripleClick && matchedAx?.x !== undefined
+              ? Math.round(Math.min(px, Number(matchedAx.x) + 110))
+              : px;
+
             lastGroundedTarget = {
-              x: px,
+              x: safeClickX,
               y: py,
               nx,
               ny,
@@ -2164,22 +2283,30 @@ export const createSuperPilotRuntime = ({
               at: Date.now(),
             };
             if (!suppressBgHudCursor) {
-              await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3400 }).catch(() => null);
+              await rpcCall('pilot.hud_draw', { op: 'cursor', x: safeClickX, y: py, label: stepLabel, ripple: true, ttl_ms: 3400 }).catch(() => null);
             }
-            await executeNormalized({ commands: [`click ${px} ${py} left`], deterministic_only: true });
-            await sleep(220);
+            const focusClickCmd = shouldTripleClick
+              ? `triple_click ${safeClickX} ${py}`
+              : `click ${safeClickX} ${py} left`;
+            await executeNormalized({ commands: [focusClickCmd], deterministic_only: true });
+            await sleep(200);
             const typeRep = await executeNormalized({
               commands: [`type ${JSON.stringify(act.text)}`],
               deterministic_only: true,
             });
+            if (act.press_enter) {
+              await sleep(90);
+              await executeNormalized({ commands: ['press return'], deterministic_only: true });
+            }
             const out = typeRep?.outcomes?.[0];
             executedHistory.push(`${step}.${stepLabel}(${out?.ok ? 'ok' : 'err'})`);
             pushFeedItem({
               kind: 'action',
               role: 'assistant',
               lane: `Skydive 闭环执行 · 第 ${step} 步`,
+              tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
               ok: Boolean(out?.ok ?? true),
-              text: `${stepLabel}（已在 (${px}, ${py}) 聚焦并输入「${act.text.slice(0, 32)}」）`,
+              text: `${stepLabel}（已在 (${safeClickX}, ${py}) ${shouldTripleClick ? '替换' : '聚焦并'}输入「${act.text.slice(0, 32)}」${act.press_enter ? ' + 回车' : ''}）`,
             });
           } else {
             let dslCmd = null;
@@ -2187,8 +2314,9 @@ export const createSuperPilotRuntime = ({
               dslCmd = `open_app ${JSON.stringify(String(act.name))}`;
             } else if ((actType === 'activate_app' || actType === 'focus_app') && act.name) {
               dslCmd = `activate_app ${JSON.stringify(String(act.name))}`;
-            } else if (actType === 'web_open' && act.url) {
-              dslCmd = `web_open ${JSON.stringify(String(act.url))}`;
+            } else if (actType === 'open_url' && act.url) {
+              const resolvedUrl = resolveSpokenUrlTarget(String(act.url)) || String(act.url).trim();
+              dslCmd = `web_open ${JSON.stringify(resolvedUrl)}`;
             } else if (actType === 'click') {
               lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, ownerName: activeTargetOwner, at: Date.now() };
               if (!suppressBgHudCursor) {
@@ -2201,6 +2329,9 @@ export const createSuperPilotRuntime = ({
                 await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
               }
               dslCmd = `double_click ${px} ${py}`;
+            } else if (actType === 'triple_click') {
+              lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, ownerName: activeTargetOwner, at: Date.now() };
+              dslCmd = `triple_click ${px} ${py}`;
             } else if (actType === 'right_click') {
               if (!suppressBgHudCursor) {
                 await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
@@ -2234,13 +2365,19 @@ export const createSuperPilotRuntime = ({
                 ok: true,
                 text: finalSummary,
               });
+              stoppedLoopEarly = true;
               break;
             } else if (actType === 'wait') {
-              await sleep(400);
+              await sleep(Math.max(200, Math.min(2000, Number(act.ms || 500))));
             }
 
             if (dslCmd) {
+              mutatedUiThisTurn = true;
               const rep = await executeNormalized({ commands: [dslCmd], deterministic_only: true });
+              if (actType === 'type' && act.press_enter) {
+                await sleep(90);
+                await executeNormalized({ commands: ['press return'], deterministic_only: true });
+              }
               if (rep?.blocked_approval_ticket) {
                 const ticketId = rep.blocked_approval_ticket;
                 const approvalNote = (rep?.notifications || []).find((n) => n?.event === 'approval_required');
@@ -2258,6 +2395,10 @@ export const createSuperPilotRuntime = ({
               const out = rep?.outcomes?.[0];
               if (out?.ok && (actType === 'open_app' || actType === 'activate_app' || actType === 'focus_app')) {
                 rememberTargetAppFromDetail(out?.detail, act.name);
+                if (/有道/.test(String(act.name || '')) && isCreateNoteOrDocGoal && currentMode !== 'guide' && currentMode !== 'dry_run') {
+                  await sleep(450);
+                  await runPreCreateYoudaoCleanup();
+                }
               }
               if (String(out?.detail || '').includes('human_mouse_busy')) {
                 finalSummary = '检测到你正在移动鼠标，小傻犇已自动礼让暂停点击，不与你争抢光标。';
@@ -2268,6 +2409,7 @@ export const createSuperPilotRuntime = ({
                   ok: true,
                   text: finalSummary,
                 });
+                stoppedLoopEarly = true;
                 break;
               }
               executedHistory.push(`${step}.${stepLabel}(${out?.ok ? 'ok' : 'err'})`);
@@ -2281,17 +2423,36 @@ export const createSuperPilotRuntime = ({
               });
             }
           }
+
+          // After any window/app/URL transition action, stop the current macro-batch so the next step
+          // captures a brand-new screenshot + AX + OCR of the transitioned UI before acting further!
+          if (['open_app', 'activate_app', 'focus_app', 'open_url'].includes(actType)) {
+            if (actType === 'open_url') {
+              await sleep(950);
+            }
+            break;
+          }
+          if (aIdx + 1 < rawActions.length) {
+            await sleep(110);
+          }
         }
 
-        // Prevent premature blind completion when clicking navigation/create buttons ("新建笔记" requires multi-step UI transition + visual verification!)
-        const needsPostClickVerify =
-          step < maxSteps
+        if (stoppedLoopEarly) {
+          break;
+        }
+
+        // Never allow premature blind `done: true` on the same turn that just performed a UI transition or
+        // calculation/creation mutation — require one post-action visual observation turn to verify the screen!
+        const needsPostActionVisualVerify =
+          step < effectiveMaxSteps
+          && mutatedUiThisTurn
           && (
-            (isCreateNoteOrDocGoal && ['click', 'double_click', 'open_app', 'activate_app'].includes(actType))
-            || (step === 1 && ['click', 'open_app', 'activate_app'].includes(actType) && /(新建|创建|然后|并且|接着)/.test(goal))
+            isCreateNoteOrDocGoal
+            || isCompoundGoal
+            || ['open_app', 'activate_app', 'focus_app', 'open_url', 'click', 'double_click'].includes(lastActTypeThisTurn)
           );
 
-        if (plan.done && !needsPostClickVerify) {
+        if (plan.done && !needsPostActionVisualVerify) {
           reachedDone = true;
           finalSummary = String(plan.reply || '').trim();
           if (finalSummary) {
@@ -2308,7 +2469,7 @@ export const createSuperPilotRuntime = ({
           break;
         }
 
-        await sleep(520);
+        await sleep(480);
       }
 
       if (finalSummary) {
@@ -2523,7 +2684,7 @@ export const createSuperPilotRuntime = ({
       if (isLikelyTtsSelfEcho(clean)) {
         return getStatus();
       }
-      if (!hasComputerDirectedSignal(clean, { hasFreshTarget: targetFresh, dictationArmed: dictationActive })) {
+      if (!hasComputerDirectedSignal(clean, { hasFreshTarget: targetFresh, dictationArmed: dictationActive }) && isLikelyThirdPartyGossip(clean)) {
         return getStatus();
       }
     }
@@ -2770,6 +2931,10 @@ export const createSuperPilotRuntime = ({
       }
     }
 
+    // Compound, multi-step, cross-app, or reasoning-required user requests MUST bypass all single-step
+    // regex fast-lanes and go straight to the VLM Closed-Loop Planner Brain (`runSkydiveClosedLoop`)!
+    const compoundOrReasoning = !isEarlyDslLine && isCompoundOrReasoningGoal(clean);
+    if (!compoundOrReasoning) {
     // 0a-4b. Browser URL Typing & Web Navigation Fast-Lane
     //        ("打开浏览器输入网址 baidu.com", "打开浏览器去知乎", "在地址栏输入 github.com 回车", "上百度搜一下 SuperPilot")
     const webSearchMatch = clean.match(
@@ -3340,7 +3505,6 @@ export const createSuperPilotRuntime = ({
       return getStatus();
     }
 
-    // 2. Screen recognition / visual Q&A intent
     const isDslLine = isEarlyDslLine;
     const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|点一下|双击|右击|滚动|往下|往上|向下|向上|输入|填写|搜索|新建|创建|发送|切换|放大|缩小|拖拽|画|圈|标)/.test(lower);
     const hasScreenTopic = /(屏幕|画面|桌面|窗口|页面|网页|界面|报错|弹窗|按钮|菜单|文字|内容)/.test(lower);
@@ -3357,6 +3521,10 @@ export const createSuperPilotRuntime = ({
       }
       return st;
     }
+    } // end `if (!compoundOrReasoning)`
+
+    const isDslLine = isEarlyDslLine;
+    const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|点一下|双击|右击|滚动|往下|往上|向下|向上|输入|填写|搜索|新建|创建|发送|切换|放大|缩小|拖拽|画|圈|标)/.test(lower);
 
     // 3. Coding / repository delegation intent
     if (!isDslLine && /(写代码|改代码|仓库|分支|单测|重构|编译|提交|git\b|pr\b|修复.*文件)/i.test(lower)) {
@@ -3403,7 +3571,7 @@ export const createSuperPilotRuntime = ({
       ? { commands: [clean], deterministic_only: true }
       : { utterance: clean, deterministic_only: true };
     try {
-      const report = await executeNormalized(execParams);
+      const report = compoundOrReasoning ? null : await executeNormalized(execParams);
       if (report?.blocked_approval_ticket) {
         const ticketId = report.blocked_approval_ticket;
         const approvalNote = (report?.notifications || []).find((n) => n?.event === 'approval_required');
@@ -3456,7 +3624,8 @@ export const createSuperPilotRuntime = ({
         void maybeSpeakReply((firstOutcome.detail || replyMsg).replace(/（[^）]*）/g, ''), { viaVoice });
       } else {
         const isCreateGoal = /(新建|创建|写篇|建个|记个).*(?:笔记|文章|文档|页面)/.test(clean);
-        const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: isCreateGoal ? 6 : 4 });
+        const stepBudget = compoundOrReasoning ? 12 : (isCreateGoal ? 8 : 6);
+        const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: stepBudget });
         if (loopRes?.ignoredAmbient) {
           const idx = feedItems.indexOf(userFeedEntry);
           if (idx !== -1) feedItems.splice(idx, 1);
@@ -3630,7 +3799,11 @@ export const createSuperPilotRuntime = ({
     try {
       const drained = await rpcCall('pilot.drain_utterances').catch(() => null);
       const rawList = Array.isArray(drained?.utterances) ? drained.utterances : [];
-      const list = rawList.length > 2 ? rawList.slice(-2) : rawList;
+      const list = rawList.length > 4 ? rawList.slice(-4) : rawList;
+      const batchTranscripts = [];
+      let hadUnrecognizedSpeech = false;
+      let lastLongDurationMs = 0;
+
       for (const utt of list) {
         if (!utt?.wav_b64 || myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) break;
         const snrDb = utt.snr_db !== undefined ? Number(utt.snr_db) : 15;
@@ -3671,9 +3844,19 @@ export const createSuperPilotRuntime = ({
         }
         if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) break;
         if (transcript) {
-          await sendChat({ text: transcript, attachScreen: true, viaVoice: true });
+          batchTranscripts.push(transcript.trim().replace(/[。]+$/, ''));
         } else if (durationMs >= 1200 && snrDb >= 12.0) {
-          const secs = ((Number(utt.duration_ms || 0)) / 1000).toFixed(1);
+          hadUnrecognizedSpeech = true;
+          lastLongDurationMs = durationMs;
+        }
+      }
+
+      if (myEpoch === voiceSessionEpoch && voiceSessionStartedAt) {
+        if (batchTranscripts.length > 0) {
+          const combinedTranscript = batchTranscripts.join('，');
+          await sendChat({ text: combinedTranscript, attachScreen: true, viaVoice: true });
+        } else if (hadUnrecognizedSpeech) {
+          const secs = (lastLongDurationMs / 1000).toFixed(1);
           pushFeedItem({
             kind: 'voice_event',
             role: 'assistant',
