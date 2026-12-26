@@ -138,7 +138,7 @@ export const hasComputerDirectedSignal = (
 
   // 3. Explicit OS / App / Browser / HUD / Screen Vision / Memory / Workspace commands & questions
   if (
-    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|记一下|粘贴|换行|回车|退格|撤销|保存|搜索|搜一下|查找|查一下|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|正文|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |where is|what is on)/i.test(lower)
+    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写笔记|写标题|写正文|标题|正文|记一下|粘贴|换行|回车|退格|撤销|保存|搜索|搜一下|查找|查一下|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |save\b|where is|what is on)/i.test(lower)
   ) {
     return true;
   }
@@ -433,15 +433,96 @@ export const findDeterministicAxTarget = (axElements = [], rawQuery = '') => {
     return !/(删除|移除|废纸篓|回收站|关闭窗口|退出|格式化|erase|delete|trash)/i.test(lbl);
   };
 
-  if (/^(?:搜索框|查找框|搜索栏)$/.test(q)) {
-    const fields = axElements.filter((el) => el.role === 'AXSearchField' && isSafeControl(el));
+  if (/^(?:搜索框|查找框|搜索栏|网页搜索框)$/.test(q)) {
+    // Prefer an in-page / content search field (`cy > 155`, e.g. Baidu/Google/Bing webpage search input)
+    // over Chrome's top Omnibox (`地址和搜索栏`, `cy ~ 97`) when inside a browser!
+    const inPageFields = axElements.filter(
+      (el) =>
+        ['AXSearchField', 'AXTextField', 'AXTextArea', 'AXComboBox'].includes(el.role)
+        && !/地址和搜索栏|address and search bar/i.test(String(el.label || ''))
+        && Number(el.cy) > 155
+        && Number(el.w) >= 160
+        && Number(el.h) >= 22
+        && isSafeControl(el),
+    );
+    if (inPageFields.length === 1) return inPageFields[0];
+
+    const fields = axElements.filter(
+      (el) =>
+        (el.role === 'AXSearchField'
+          || (el.role === 'AXTextField' && /搜索|查找|search/i.test(String(el.label || '')) && !/地址和搜索栏|address/i.test(String(el.label || ''))))
+        && isSafeControl(el),
+    );
     if (fields.length === 1) return fields[0];
   }
-  if (/^(?:编辑区|正文|文本区|输入框|文档正文)$/.test(q)) {
+  if (/^(?:地址栏|网址栏|浏览器地址栏)$/.test(q)) {
+    const bars = axElements.filter(
+      (el) => el.role === 'AXTextField' && /地址|网址|address|omnibox|url/i.test(String(el.label || '')) && isSafeControl(el),
+    );
+    if (bars.length === 1) return bars[0];
+  }
+  if (/^(?:标题|笔记标题|标题栏|文章标题|文档标题)$/.test(q)) {
+    const titles = axElements.filter(
+      (el) =>
+        (el.role === 'AXTextArea' || el.role === 'AXTextField')
+        && el.role !== 'AXSearchField'
+        && !/搜索|查找|地址和搜索栏|search|address/i.test(String(el.label || ''))
+        && Number(el.w) >= 180
+        && Number(el.h) >= 16
+        && Number(el.h) <= 72
+        && isSafeControl(el),
+    );
+    if (titles.length === 1) {
+      const t = titles[0];
+      const curVal = String(t.value || t.label || '').trim();
+      const replaceUntitled = /^(?:无标题(?:笔记|文档)?(?:\(\d+\))?|Untitled(?:\s*\d+)?)$/i.test(curVal);
+      return {
+        ...t,
+        cx: Math.round(Math.min(Number(t.cx), Number(t.x || t.cx) + 110)),
+        cy: Math.round(Number(t.cy)),
+        replaceUntitled,
+      };
+    }
+  }
+  if (/^(?:编辑区|正文|笔记正文|正文区|内容区|文本区|输入框|文档正文)$/.test(q)) {
     const areas = axElements.filter(
       (el) => (el.role === 'AXTextArea' || el.role === 'AXTextField') && el.w >= 160 && el.h >= 80 && isSafeControl(el),
     );
     if (areas.length === 1) return areas[0];
+
+    // Electron rich-text `<div contenteditable>` editors (e.g. Youdao Note ProseMirror):
+    const bodyPlaceholder = axElements.find(
+      (el) => el.role === 'AXStaticText' && /直接输入正文|请输入正文|开始输入正文|在此输入正文/.test(String(el.label || '')),
+    );
+    if (bodyPlaceholder) {
+      return {
+        ...bodyPlaceholder,
+        cx: Math.round(Number(bodyPlaceholder.x || bodyPlaceholder.cx) + 64),
+        cy: Math.round(Number(bodyPlaceholder.cy)),
+      };
+    }
+
+    const singleLineTitle = axElements.filter(
+      (el) =>
+        (el.role === 'AXTextArea' || el.role === 'AXTextField')
+        && el.role !== 'AXSearchField'
+        && !/搜索|查找|地址和搜索栏|search|address/i.test(String(el.label || ''))
+        && Number(el.w) >= 220
+        && Number(el.h) >= 16
+        && Number(el.h) <= 72,
+    );
+    if (singleLineTitle.length === 1) {
+      const t = singleLineTitle[0];
+      return {
+        id: t.id,
+        role: 'AXGroup',
+        label: '笔记正文编辑区',
+        cx: Math.round(Number(t.x || t.cx) + 110),
+        cy: Math.round(Number(t.cy) + 76),
+        w: Number(t.w),
+        h: 220,
+      };
+    }
   }
 
   const candidates = (AX_SPOKEN_SYNONYMS[qLower] || [qLower]).map((s) => s.toLowerCase());
@@ -454,6 +535,55 @@ export const findDeterministicAxTarget = (axElements = [], rawQuery = '') => {
   });
   if (exact.length === 1) {
     return exact[0];
+  }
+  return null;
+};
+
+export const resolveSpokenUrlTarget = (raw = '') => {
+  let s = String(raw || '')
+    .trim()
+    .replace(/[。！!？?~“”"「」『』《》]+$/g, '')
+    .replace(/^[“”"「」『』《》]+/g, '')
+    .replace(/(?:并|然后|接着)?(?:打开|跳转|访问|按回车|回车|进入|去看看|看看)$/i, '')
+    .trim();
+  if (!s) return null;
+
+  s = s
+    .replace(/点\s*(com|cn|org|net|io|ai|dev|edu|gov|cc|me)\b/gi, '.$1')
+    .replace(/\bwww\s*点\s*/gi, 'www.')
+    .replace(/\s*斜杠\s*/g, '/');
+
+  const lower = s.toLowerCase().trim();
+  const siteMap = {
+    百度: 'https://www.baidu.com',
+    百度网: 'https://www.baidu.com',
+    百度网站: 'https://www.baidu.com',
+    百度首页: 'https://www.baidu.com',
+    baidu: 'https://www.baidu.com',
+    必应: 'https://www.bing.com',
+    bing: 'https://www.bing.com',
+    谷歌: 'https://www.google.com',
+    google: 'https://www.google.com',
+    github: 'https://github.com',
+    知乎: 'https://www.zhihu.com',
+    zhihu: 'https://www.zhihu.com',
+    b站: 'https://www.bilibili.com',
+    bilibili: 'https://www.bilibili.com',
+    哔哩哔哩: 'https://www.bilibili.com',
+    掘金: 'https://juejin.cn',
+    微博: 'https://weibo.com',
+    小红书: 'https://www.xiaohongshu.com',
+    example: 'https://example.com',
+  };
+  if (siteMap[lower]) return siteMap[lower];
+  if (/^https?:\/\//i.test(s)) return s;
+  const compact = s.replace(/\s+/g, '');
+  if (
+    !/\.app$/i.test(compact)
+    && (/^www\.[a-z0-9.-]+\.[a-z]{2,}/i.test(compact)
+      || /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|cn|org|net|io|ai|dev|edu|gov|cc|me)(?:\/.*)?$/i.test(compact))
+  ) {
+    return `https://${compact}`;
   }
   return null;
 };
@@ -1721,6 +1851,54 @@ export const createSuperPilotRuntime = ({
       const currentMode = initStatus?.mode || 'smart_hybrid';
       const initialTakeoverEpoch = Number(initStatus?.human_takeover?.epoch || 0);
 
+      // Pre-loop deterministic cleanup for Youdao Note "新建笔记":
+      // 1) If sidebar search filter is active (`清空` visible), click `清空` first so the note list reappears.
+      // 2) If a note editor is open in full-pane mode hiding the list `+` button (`全部笔记` breadcrumb visible
+      //    at top `y < 145` while no `新建` / `+` button is exposed), click `全部笔记` breadcrumb to reveal `+`!
+      if (isCreateNoteOrDocGoal && currentMode !== 'guide' && currentMode !== 'dry_run') {
+        const preSnap = await rpcCall('pilot.inspect_screen', {
+          force: false,
+          include_jpeg_b64: false,
+          include_ax: true,
+          prefer_target_window: true,
+        }).catch(() => null);
+        const preOwner = String(
+          preSnap?.target_window?.owner_name || preSnap?.frontmost_window?.owner_name || '',
+        );
+        if (/有道/.test(preOwner) && Array.isArray(preSnap?.ax_elements)) {
+          const searchField = preSnap.ax_elements.find(
+            (e) => e.label === '搜索' && String(e.value || '').trim().length > 0,
+          );
+          const clearEl = preSnap.ax_elements.find((e) => e.label === '清空');
+          if (searchField && clearEl) {
+            await executeNormalized({
+              commands: [`click ${Math.round(clearEl.cx)} ${Math.round(clearEl.cy)} left`],
+              deterministic_only: true,
+            }).catch(() => null);
+            executedHistory.push('0.清空左侧搜索框过滤(ok)');
+            await sleep(420);
+          }
+          const refreshedSnap = await rpcCall('pilot.inspect_screen', {
+            force: false,
+            include_jpeg_b64: false,
+            include_ax: true,
+            prefer_target_window: true,
+          }).catch(() => null);
+          const axNow = Array.isArray(refreshedSnap?.ax_elements) ? refreshedSnap.ax_elements : [];
+          const allNotesCrumb = axNow.find(
+            (e) => e.label === '全部笔记' && Number(e.cy) < 155 && Number(e.cx) > 620,
+          );
+          if (allNotesCrumb) {
+            await executeNormalized({
+              commands: [`click ${Math.round(allNotesCrumb.cx)} ${Math.round(allNotesCrumb.cy)} left`],
+              deterministic_only: true,
+            }).catch(() => null);
+            executedHistory.push('0.点击顶部全部笔记面包屑回到新建列表(ok)');
+            await sleep(480);
+          }
+        }
+      }
+
       for (let step = 1; step <= maxSteps; step += 1) {
         if (myRunToken !== activeLoopToken) {
           break;
@@ -2505,14 +2683,14 @@ export const createSuperPilotRuntime = ({
     }
 
     const isEarlyDslLine =
-      /^(?:click|double_click|right_click|move|drag|scroll|type|press|wait|open_app|activate_app|focus_app|open_url|web_(?:open|click|fill)|cua_menu|overlay_(?:circle|arrow|clear)|delegate_workspace)\b/i.test(clean);
+      /^(?:click|double_click|triple_click|right_click|move|drag|scroll|type|press|wait|open_app|activate_app|focus_app|open_url|web_(?:open|click|fill)|cua_menu|overlay_(?:circle|arrow|clear)|delegate_workspace)\b/i.test(clean);
 
     // 0a-3. Active Voice Dictation Fast-Lane (<95ms atomic paste, ZERO VLM wait!):
-    //       Triggered after user said e.g. "在编辑区里面输入" and now speaks the content to type!
+    //       Triggered ONLY after user explicitly armed continuous dictation ("开始听写")!
     if (dictationActive && viaVoice && !isEarlyDslLine) {
       const isExplicitOtherCommand =
-        /^(?:打开|启动|关闭|退出|切换|在屏幕上画|画个|画圆|擦掉|清除|清空|识别|看屏|识屏|向下滚动|向上滚动|往下|往上|新建)/.test(clean)
-        || /(在哪|在哪里|屏幕有什么)/.test(lower);
+        /^(?:打开|启动|关闭|退出|切换|把|将|在|到|往|写|保存|回车|换行|新建|点击|点一下|双击|右击|擦掉|清除|清空|识别|看屏|识屏|向下|向上|往下|往上|访问|跳转|网址|地址栏|搜索|百度)/.test(clean)
+        || /(在哪|在哪里|屏幕有什么|不对|错了|输错|没输入|别输)/.test(lower);
       if (isExplicitOtherCommand) {
         dictationArmedUntil = 0;
         dictationTargetLabel = '';
@@ -2568,9 +2746,104 @@ export const createSuperPilotRuntime = ({
       }
     }
 
-    // 0a-4. Arm Voice Dictation Mode when user says "在编辑区里面输入" / "开始输入" WITHOUT payload text yet!
-    const armDictationMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:在|到|往)(.+?)(?:里面|里|中|上|内)?)?(?:开始|准备)?(?:输入|打字|写字|听写)(?:文字|内容)?[。！!？?~呀啊吧呢]*$/,
+    // 0a-4b. Browser URL Typing & Web Navigation Fast-Lane
+    //        ("打开浏览器输入网址 baidu.com", "输入网址 example.com 并打开", "在地址栏输入 github.com 回车", "在百度搜索 SuperPilot")
+    const webSearchMatch = clean.match(
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:在百度|用百度|去百度|在浏览器|用浏览器)(?:里面|里|上)?(?:搜索|搜一下|搜|查一下|查询)\s*[“"「]?(.+?)[”"」]?[。！!？?]*$/,
+    );
+    if (webSearchMatch?.[1]) {
+      const q = webSearchMatch[1].trim();
+      const searchUrl = `https://www.baidu.com/s?wd=${encodeURIComponent(q)}`;
+      const rep = await executeNormalized({
+        commands: [`web_open ${JSON.stringify(searchUrl)}`],
+        deterministic_only: true,
+      });
+      const ok = Boolean(rep?.outcomes?.[0]?.ok ?? true);
+      lastTargetAppName = 'Google Chrome';
+      const msg = `已在浏览器打开并搜索「${q}」（${searchUrl}）。`;
+      recordConversationTurn('assistant', msg);
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: '浏览器直达导航',
+        tierBadge: '⚡ 端侧直达 · 0 积分',
+        ok,
+        text: msg,
+      });
+      void maybeSpeakReply(`已在浏览器为你搜索${q}。`, { viaVoice });
+      return getStatus();
+    }
+
+    const urlTypeNavMatch = clean.match(
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:打开|切换到)浏览器[，,\s]*(?:然后|并|再)?)?(?:(?:在|到)(?:浏览器)?(?:地址栏|网址栏)(?:里面|里|上|中)?(?:输入|填入|写上)(?:网址)?|(?:输入|填入|访问|跳转到|打开)网址|跳转到网站)\s*[：:，,\s“"「]*([^”"」。！!？?]+)[”"」]?[。！!？?]*$/,
+    );
+    if (urlTypeNavMatch?.[1]) {
+      const resolvedUrl = resolveSpokenUrlTarget(urlTypeNavMatch[1]);
+      if (resolvedUrl) {
+        const quickSnap = await rpcCall('pilot.inspect_screen', {
+          force: false,
+          include_jpeg_b64: false,
+          include_ax: true,
+        }).catch(() => null);
+        const frontOwner = String(quickSnap?.frontmost_window?.owner_name || '');
+        const isBrowserFront = /Chrome|Safari|Arc|Edge|Firefox|Brave|浏览器/i.test(frontOwner);
+        if (!isBrowserFront) {
+          await executeNormalized({
+            commands: ['open_app "Google Chrome"'],
+            deterministic_only: true,
+          });
+          await sleep(280);
+        }
+        const browserSnap = isBrowserFront
+          ? quickSnap
+          : await rpcCall('pilot.inspect_screen', {
+              force: false,
+              include_jpeg_b64: false,
+              include_ax: true,
+            }).catch(() => null);
+        const addrBar = findDeterministicAxTarget(browserSnap?.ax_elements || [], '地址栏');
+        const onHostPanelTab = /127\.0\.0\.1:4789|localhost:4789/.test(String(addrBar?.value || ''));
+        // Open a fresh tab (`Cmd+T`) if current tab is `127.0.0.1:4789` (犇马) so we never clobber the host UI;
+        // otherwise select the existing address bar via `Cmd+L`, paste URL, and press `Return`!
+        const focusAddrCmd = onHostPanelTab ? 'press cmd+t' : 'press cmd+l';
+        await executeNormalized({ commands: [focusAddrCmd], deterministic_only: true });
+        await sleep(160);
+        await executeNormalized({ commands: [`type ${JSON.stringify(resolvedUrl)}`], deterministic_only: true });
+        await sleep(100);
+        const navRep = await executeNormalized({ commands: ['press return'], deterministic_only: true });
+        lastTargetAppName = isBrowserFront ? frontOwner : 'Google Chrome';
+        const ok = Boolean(navRep?.outcomes?.[0]?.ok ?? true);
+        const msg = `已在浏览器地址栏输入网址并跳转到：${resolvedUrl}`;
+        recordConversationTurn('assistant', msg);
+        pushFeedItem({
+          kind: 'action',
+          role: 'assistant',
+          lane: '浏览器地址栏键入跳转',
+          tierBadge: '⚡ 端侧直达 · 0 积分',
+          ok,
+          text: msg,
+        });
+        void maybeSpeakReply('已在浏览器输入网址并打开目标页面。', { viaVoice });
+        return getStatus();
+      }
+    }
+
+    // 0a-4c. Structured Note Title / Body Direct Writing
+    //        ("写笔记标题 小傻犇测试", "标题写上 今日纪要", "把标题改成 新标题", "写笔记正文 第一段内容")
+    const structuredFieldMatch = clean.match(
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:写|填写|设置|修改)(?:一下)?(笔记标题|文章标题|文档标题|标题|笔记正文|文档正文|正文)|(?:把|将)(笔记标题|文章标题|标题)(?:改成|设为|写成)|(笔记标题|标题|笔记正文|正文)(?:写上|写成|输入|填入|是|为))[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
+    );
+    const normalizedSpatialFromStructured = structuredFieldMatch?.[4]
+      ? {
+          area: (structuredFieldMatch[1] || structuredFieldMatch[2] || structuredFieldMatch[3] || '').includes('标题')
+            ? '笔记标题'
+            : '笔记正文',
+          payload: structuredFieldMatch[4].trim(),
+        }
+      : null;
+    // 0a-4. Arm Voice Dictation Mode ONLY when user explicitly says "开始听写 / 开启连续输入" or "在编辑区里面输入" WITHOUT payload!
+    const armDictationMatch = !normalizedSpatialFromStructured && clean.match(
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:在|到|往)(.+?)(?:里面|里|中|上|内)?)?(?:开始|开启|进入)(?:连续)?(?:输入|打字|写字|听写)(?:模式|文字|内容)?[。！!？?~呀啊吧呢]*$/,
     );
     if (armDictationMatch) {
       const targetArea = String(armDictationMatch[1] || '').trim();
@@ -2632,7 +2905,11 @@ export const createSuperPilotRuntime = ({
     const directTypeMatch = clean.match(
       /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:直接)?(?:输入|写上|填入|打字|键入)(?:文字|内容|一段话|一句话)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
     );
-    if (directTypeMatch?.[1] && !META_PLACEHOLDER_PAYLOAD_RE.test(directTypeMatch[1].trim())) {
+    if (
+      !normalizedSpatialFromStructured
+      && directTypeMatch?.[1]
+      && !META_PLACEHOLDER_PAYLOAD_RE.test(directTypeMatch[1].trim())
+    ) {
       const payloadText = directTypeMatch[1].trim();
       const quickSnap = await rpcCall('pilot.inspect_screen', {
         force: false,
@@ -2665,27 +2942,36 @@ export const createSuperPilotRuntime = ({
         });
         await sleep(140);
       } else if (!hasFocusedEditable && axList.length > 0) {
-        // NEVER include `AXSearchField` here! In Electron apps (Youdao Note, Obsidian, Feishu), the main
-        // editor is a `<div contenteditable>` (`AXGroup`) while the sidebar has a single `AXSearchField` —
-        // clicking `AXSearchField` steals focus away from the document body into the search filter!
-        const editableCandidates = axList.filter(
-          (el) => el.role === 'AXTextArea' && el.w >= 240 && el.h >= 120,
-        );
+        // NEVER include sidebar `AXSearchField` or browser Omnibox (`cy <= 155` / label `搜索`/`地址和搜索栏`)!
+        // In a browser webpage (`Chrome`/`Safari`), if a single prominent webpage input/textarea exists in the
+        // page viewport (`cy >= 165`, `w >= 180`), auto-focus it; in desktop apps, only auto-focus a large multiline `AXTextArea`.
+        const isBrowserOwner = /Chrome|Safari|Arc|Edge|Firefox|Brave|浏览器/i.test(targetOwner);
+        const editableCandidates = isBrowserOwner
+          ? axList.filter(
+              (el) =>
+                ['AXTextArea', 'AXTextField', 'AXSearchField', 'AXComboBox'].includes(el.role)
+                && !/地址和搜索栏|address and search bar/i.test(String(el.label || ''))
+                && Number(el.cy) >= 165
+                && Number(el.w) >= 180
+                && Number(el.h) >= 24,
+            )
+          : axList.filter(
+              (el) => el.role === 'AXTextArea' && el.w >= 240 && el.h >= 120,
+            );
         if (editableCandidates.length === 1) {
           const ed = editableCandidates[0];
-          const safeY = Math.round(ed.y + Math.min(ed.h - 24, ed.h * 0.78));
+          const safeY = ed.h >= 120 ? Math.round(ed.y + Math.min(ed.h - 24, ed.h * 0.78)) : Math.round(ed.cy);
           await executeNormalized({
             commands: [`click ${Math.round(ed.cx)} ${safeY} left`],
             deterministic_only: true,
           });
-          await sleep(120);
+          await sleep(160);
         }
       }
       const typeRep = await executeNormalized({
         commands: [`type ${JSON.stringify(payloadText)}`],
         deterministic_only: true,
       });
-      dictationArmedUntil = Date.now() + 35_000;
       const ok = Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
       const msg = quickSnap?.using_background_target
         ? `已向「${targetOwner}」写入文字：「${payloadText}」`
@@ -2702,47 +2988,70 @@ export const createSuperPilotRuntime = ({
       return getStatus();
     }
 
-    // 0a-6. Single-Shot Spatial Typing ("在编辑区里面输入，今天下午三点开会。" / "在搜索框输入 AI编程") -> 1 lightweight VLM locate + paste!
-    const spatialTypeMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:在|到|往)(.+?)(?:里面|里|中|上|内)?(?:输入|写上|填入|打字|键入)(?:文字|内容|一段话|一句话)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
+    // 0a-6. Single-Shot Spatial Typing ("在标题栏输入 小傻犇笔记", "写笔记标题 ...", "写笔记正文 ...", "在搜索框输入 AI编程")
+    const spatialTypeMatch = !normalizedSpatialFromStructured && clean.match(
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:在|到|往)(.+?)(?:里面|里|中|上|内)?(?:输入|写上|填入|打字|键入|写)(?:文字|内容|一段话|一句话)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
     );
+    const spatialArea = normalizedSpatialFromStructured?.area || (spatialTypeMatch?.[1] ? spatialTypeMatch[1].trim() : '');
+    const spatialPayload = normalizedSpatialFromStructured?.payload || (spatialTypeMatch?.[2] ? spatialTypeMatch[2].trim() : '');
     if (
-      spatialTypeMatch?.[1]
-      && spatialTypeMatch?.[2]
-      && !META_PLACEHOLDER_PAYLOAD_RE.test(spatialTypeMatch[2].trim())
+      spatialArea
+      && spatialPayload
+      && !META_PLACEHOLDER_PAYLOAD_RE.test(spatialPayload)
     ) {
-      const targetArea = spatialTypeMatch[1].trim();
-      const payloadText = spatialTypeMatch[2].trim();
-      const grounded = await locateElementOnScreenWithVlm({
-        queryText: `${targetArea}（可输入文字的区域）`,
-        includeReply: false,
-        preferTargetWindow: true,
-      });
+      const targetArea = spatialArea;
+      const payloadText = spatialPayload;
+
+      // Fast L0 Deterministic AX lookup (<15ms, 0 credits) for Title / Body / Search / Address Bar before VLM!
+      const fastSnap = await rpcCall('pilot.inspect_screen', {
+        force: false,
+        include_jpeg_b64: false,
+        include_ax: true,
+        prefer_target_window: true,
+      }).catch(() => null);
+      const detHit = findDeterministicAxTarget(fastSnap?.ax_elements || [], targetArea);
+      const grounded = detHit
+        ? {
+            found: true,
+            cx: Math.round(Number(detHit.cx)),
+            cy: Math.round(Number(detHit.cy)),
+            nx: Math.round((Number(detHit.cx) / Math.max(1, Number(fastSnap?.display?.width || 1440))) * 1000),
+            ny: Math.round((Number(detHit.cy) / Math.max(1, Number(fastSnap?.display?.height || 900))) * 1000),
+            label: String(detHit.label || targetArea),
+            replaceUntitled: Boolean(detHit.replaceUntitled),
+            usingBackgroundTarget: Boolean(fastSnap?.using_background_target),
+            tierBadge: '⚡ 端侧 AX · 0 积分',
+          }
+        : await locateElementOnScreenWithVlm({
+            queryText: `${targetArea}（可输入文字的区域）`,
+            includeReply: false,
+            preferTargetWindow: true,
+          });
       if (grounded?.found) {
-        const { cx, cy, nx, ny, label, usingBackgroundTarget } = grounded;
+        const { cx, cy, nx, ny, label, usingBackgroundTarget, replaceUntitled, tierBadge } = grounded;
         lastGroundedTarget = { x: cx, y: cy, nx, ny, label, isInputTarget: true, at: Date.now() };
         if (!usingBackgroundTarget) {
-          await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `输入：${label}`, ripple: true, ttl_ms: 3600 }).catch(() => null);
+          await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `输入：${targetArea}`, ripple: true, ttl_ms: 3600 }).catch(() => null);
         }
-        await executeNormalized({ commands: [`click ${cx} ${cy} left`], deterministic_only: true });
+        const clickCmd = replaceUntitled ? `triple_click ${cx} ${cy}` : `click ${cx} ${cy} left`;
+        await executeNormalized({ commands: [clickCmd], deterministic_only: true });
         await sleep(220);
         const typeRep = await executeNormalized({
           commands: [`type ${JSON.stringify(payloadText)}`],
           deterministic_only: true,
         });
-        dictationArmedUntil = Date.now() + 35_000;
-        dictationTargetLabel = label;
         const ok = Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
-        const msg = `已在「${label}」(${cx}, ${cy}) 无感输入文字：「${payloadText}」`;
+        const msg = `已在「${targetArea}」(${cx}, ${cy}) 精准写入：「${payloadText}」`;
         recordConversationTurn('assistant', msg);
         pushFeedItem({
           kind: 'action',
           role: 'assistant',
           lane: 'Skydive 视觉定位键入',
+          tierBadge,
           ok,
           text: msg,
         });
-        void maybeSpeakReply('已经帮你输入好啦。', { viaVoice });
+        void maybeSpeakReply('已经帮你写好啦。', { viaVoice });
         return getStatus();
       }
     }

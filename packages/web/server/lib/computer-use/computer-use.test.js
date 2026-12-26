@@ -22,6 +22,7 @@ import {
   isUnrequestedDestructiveAction,
   readNormalizedPoint,
   resolvePointWithAxSnap,
+  resolveSpokenUrlTarget,
 } from './superpilot-runtime.js';
 import {
   BROWSERSKILL_GUEST_ID,
@@ -854,6 +855,21 @@ describe('computer-use config ownership', () => {
     // Destructive button ("删除") must never be auto-selected by deterministic AX fast-lane
     expect(findDeterministicAxTarget(mockAx, '删除')).toBeNull();
     expect(formatAxElementsTable(mockAx, 3)).toContain('#6 [Button] "7" @(439,766 48x48)');
+
+    // 7b. Spoken URL normalization ("www点baidu点com", "百度", bare domain) & Note Title/Body AX targeting
+    expect(resolveSpokenUrlTarget('www点baidu点com并跳转')).toBe('https://www.baidu.com');
+    expect(resolveSpokenUrlTarget('百度')).toBe('https://www.baidu.com');
+    expect(resolveSpokenUrlTarget('example点com')).toBe('https://example.com');
+    const youdaoEditorAx = [
+      { id: 9, role: 'AXTextField', label: '搜索', value: '', cx: 461, cy: 133, x: 334, y: 118, w: 254, h: 30 },
+      { id: 28, role: 'AXTextArea', label: '无标题笔记(1)', value: '无标题笔记(1)', cx: 1025, cy: 223, x: 700, y: 207, w: 650, h: 32 },
+      { id: 29, role: 'AXStaticText', label: '直接输入正文，或输入“/”选择功能', value: '', cx: 806, cy: 274, x: 700, y: 266, w: 212, h: 17 },
+    ];
+    const titleHit = findDeterministicAxTarget(youdaoEditorAx, '笔记标题');
+    expect(titleHit?.id).toBe(28);
+    expect(titleHit?.replaceUntitled).toBe(true);
+    const bodyHit = findDeterministicAxTarget(youdaoEditorAx, '笔记正文');
+    expect(bodyHit?.cy).toBe(274);
   });
 
   it('routes VLM, ASR, and TTS strictly through UniHub in both Product Credits Wallet mode and Account Key mode', async () => {
