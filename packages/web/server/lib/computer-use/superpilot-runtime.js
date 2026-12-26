@@ -436,8 +436,8 @@ export const findDeterministicOcrTarget = (ocrElements = [], rawQuery = '') => {
 };
 
 const SENSEVOICE_ARCHIVE_URL =
-  'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2';
-const SENSEVOICE_DIR_NAME = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17';
+  'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2';
+const SENSEVOICE_DIR_NAME = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
 const KOKORO_TTS_MODEL_ID = 'kokoro-multi-lang-v1_1';
 
 const MODE_SHORT_LABELS = {
