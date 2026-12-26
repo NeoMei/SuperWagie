@@ -349,6 +349,15 @@ const statePillText = (view: PilotStatusView | null): string => {
   return t('stateStopped');
 };
 
+const safeReferrerOrigin = (): string => {
+  try {
+    if (!document.referrer) return '';
+    const u = new URL(document.referrer);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : '';
+  } catch {
+    return '';
+  }
+};
 const isNetworkDisconnectError = (msg: string): boolean =>
   /request failed|failed to fetch|load failed|networkerror/i.test(msg);
 
@@ -369,14 +378,6 @@ const loadStatus = async (): Promise<void> => {
         render();
         if (!autoRecognizedOnce && parsed.readiness === 'ready' && !parsed.perception) {
           autoRecognizedOnce = true;
-          const hostUrl = document.referrer ? new URL(document.referrer).origin : '';
-          void host
-            .request({
-              method: 'POST',
-              path: '/api/superpilot/mascot',
-              body: JSON.stringify({ visible: true, hostUrl }),
-            })
-            .catch(() => {});
           void runAction('auto-recognize', '/api/superpilot/recognize', { recordInFeed: true });
         }
         return;
@@ -898,7 +899,7 @@ root.addEventListener('click', (event) => {
   const actEl = target.closest<HTMLElement>('[data-act]');
   if (!actEl || (actEl instanceof HTMLButtonElement && actEl.disabled)) return;
   const act = actEl.dataset.act;
-  const hostUrl = document.referrer ? new URL(document.referrer).origin : '';
+  const hostUrl = safeReferrerOrigin();
   if (act === 'poke-mascot') {
     pokeQuip = POKE_QUIPS[Math.floor(Math.random() * POKE_QUIPS.length)];
     render();

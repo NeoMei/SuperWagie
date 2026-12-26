@@ -312,6 +312,12 @@ export const createSuperPilotRuntime = ({
 
       await pushActiveUniHubBinding();
       ensureMascotBackgroundLoop();
+      if (!env.VITEST && env.NODE_ENV !== 'test' && env.SUPERPILOT_HUD_DISABLED !== '1') {
+        await syncMascotHudState({
+          visibleOverride: true,
+          bubble: '咴~ 小傻犇领航员已就位！点我可展开快捷操作',
+        }).catch(() => null);
+      }
       lastError = null;
       onConfigChanged();
       return getStatus();
