@@ -82,11 +82,13 @@ outside tests; focused integration tests use a temporary copy.
 ### Document embedding rejections
 
 The same build overlay checks two additional hooks in the pinned document
-indexer. The vector batch and the document task both stop retrying on a typed
-HTTP 401 or 402, or HTTP 400 with the structured provider error code
-`Arrearage`. The worker records the original failure so a user can retry after
-fixing access. Normal backoff remains in place for rate limits, outages and
-unrecognized errors. The managed transport keeps its separate dispatch rules.
+indexer. The vector batch wraps a typed HTTP 401 or 402, or HTTP 400 with the
+structured provider error code `Arrearage`, in `ErrPermanentEmbedding`, and the
+document task treats both `ErrPermanentEmbedding` and `IsEmbeddingAccessError`
+as permanent provider failures. The worker records the original failure so a
+user can retry after fixing access. Normal backoff remains in place for HTTP 408,
+HTTP 429, server outages and unrecognized errors. The managed transport keeps its
+separate dispatch rules.
 
 ### Why scoped cosine queries scan the eligible sqlite-vec rows
 
