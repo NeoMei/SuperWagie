@@ -985,10 +985,25 @@ export const createSuperPilotRuntime = ({
     try {
       const initStatus = await rpcCall('pilot.status').catch(() => null);
       const currentMode = initStatus?.mode || 'smart_hybrid';
+      const initialTakeoverEpoch = Number(initStatus?.human_takeover?.epoch || 0);
 
       for (let step = 1; step <= maxSteps; step += 1) {
         if (myRunToken !== activeLoopToken) {
           break;
+        }
+        if (step > 1) {
+          const stCheck = await rpcCall('pilot.status').catch(() => null);
+          if (Number(stCheck?.human_takeover?.epoch || 0) > initialTakeoverEpoch) {
+            finalSummary = '检测到你正在操作键鼠，小傻犇已自动礼让并停止后续步骤。';
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: '人机鼠标自动礼让',
+              ok: true,
+              text: finalSummary,
+            });
+            break;
+          }
         }
         activeLoopStepText = `闭环执行第 ${step}/${maxSteps} 步…`;
         await syncMascotHudState({ liveStatus: initStatus }).catch(() => null);
@@ -1225,6 +1240,17 @@ export const createSuperPilotRuntime = ({
                 return { handled: true, ignoredAmbient: false };
               }
               const out = rep?.outcomes?.[0];
+              if (String(out?.detail || '').includes('human_mouse_busy')) {
+                finalSummary = '检测到你正在移动鼠标，小傻犇已自动礼让暂停点击，不与你争抢光标。';
+                pushFeedItem({
+                  kind: 'action',
+                  role: 'assistant',
+                  lane: '人机鼠标自动礼让',
+                  ok: true,
+                  text: finalSummary,
+                });
+                break;
+              }
               executedHistory.push(`${step}.${stepLabel}(${out?.ok ? 'ok' : 'err'})`);
               pushFeedItem({
                 kind: 'action',
