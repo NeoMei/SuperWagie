@@ -52,12 +52,13 @@ export interface PilotVoiceTelemetry {
 export interface PilotFeedItem {
   id: string;
   timestamp: string;
-  kind: 'user' | 'recognition' | 'action' | 'approval' | 'workspace';
+  kind: 'user' | 'recognition' | 'action' | 'approval' | 'workspace' | 'voice_event';
   role: 'user' | 'assistant';
   title?: string;
   text: string;
   lane?: string;
   ok?: boolean;
+  viaVoice?: boolean;
   attachedScreen?: boolean;
   thumbnailDataUrl?: string | null;
   windows?: DetectedWindowInfo[];
@@ -88,6 +89,7 @@ export interface PilotStatusView {
   probes: PilotProbeItem[];
   perception: PilotPerceptionView | null;
   voiceTelemetry: PilotVoiceTelemetry;
+  voiceSessionStartedAt: string | null;
   feed: PilotFeedItem[];
 }
 
@@ -168,7 +170,9 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
     .map((item, idx) => {
       const k = String(item.kind ?? 'action');
       const kind: PilotFeedItem['kind'] =
-        k === 'user' || k === 'recognition' || k === 'approval' || k === 'workspace' ? k : 'action';
+        k === 'user' || k === 'recognition' || k === 'approval' || k === 'workspace' || k === 'voice_event'
+          ? k
+          : 'action';
       const wins = Array.isArray(item.windows)
         ? item.windows.map(parseWindowInfo).filter((x): x is DetectedWindowInfo => x !== null)
         : undefined;
@@ -184,6 +188,7 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
         text: String(item.text ?? ''),
         lane: typeof item.lane === 'string' ? item.lane : undefined,
         ok: typeof item.ok === 'boolean' ? item.ok : undefined,
+        viaVoice: Boolean(item.viaVoice),
         attachedScreen: Boolean(item.attachedScreen),
         thumbnailDataUrl: typeof item.thumbnailDataUrl === 'string' ? item.thumbnailDataUrl : null,
         windows: wins,
@@ -228,6 +233,8 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
       lastSpeechDurationMs: Number(vt.last_speech_duration_ms ?? 0),
       lastRms: Number(vt.last_rms ?? 0),
     },
+    voiceSessionStartedAt:
+      typeof obj.voiceSessionStartedAt === 'string' ? obj.voiceSessionStartedAt : null,
     feed,
   };
 };

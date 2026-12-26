@@ -14,24 +14,34 @@ const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
 if (!root) throw new Error('missing root element');
 
-const POLL_MS = 6_000;
+const SVG = {
+  eye: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  micHero: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`,
+  micSmall: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`,
+  hangupHero: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="3.5"/></svg>`,
+  gear: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`,
+  target: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>`,
+  refresh: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><polyline points="21 3 21 8 16 8"/></svg>`,
+  shield: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>`,
+  bolt: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  keyboard: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="8" y1="15" x2="16" y2="15"/></svg>`,
+};
 
 const css = `
 *{box-sizing:border-box}
 html,body,#root{margin:0;height:100%;background:var(--oc-bg);color:var(--oc-fg);font-family:var(--oc-font);font-size:13px;line-height:1.45}
 body{overflow:hidden;overflow-wrap:anywhere}
-button,select,textarea{font:inherit;color:inherit}
+button,select,input{font:inherit;color:inherit}
 .shell{display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden}
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid var(--oc-border);background:var(--oc-elevated);flex:none}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 13px;border-bottom:1px solid var(--oc-border);background:var(--oc-elevated);flex:none}
 .brand{display:flex;align-items:center;gap:7px;min-width:0}
 .title{font-size:13.5px;font-weight:600;white-space:nowrap}
 .pill-state{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--oc-muted-surface);color:var(--oc-muted);white-space:nowrap}
-.pill-state.live{background:color-mix(in srgb,var(--oc-success) 15%,transparent);color:var(--oc-success);font-weight:600}
+.pill-state.live{background:color-mix(in srgb,var(--oc-success) 16%,transparent);color:var(--oc-success);font-weight:600}
 .top-acts{display:flex;align-items:center;gap:5px;flex:none}
-.icon-pill{height:26px;padding:0 9px;border:1px solid var(--oc-border);border-radius:999px;background:var(--oc-bg);font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.mode-top-select{height:25px;padding:0 7px;border:1px solid var(--oc-border);border-radius:999px;background:var(--oc-bg);font-size:11px;cursor:pointer}
+.icon-pill{height:25px;padding:0 9px;border:1px solid var(--oc-border);border-radius:999px;background:var(--oc-bg);font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .icon-pill:hover:not(:disabled){background:var(--oc-hover)}
-.icon-pill.on{border-color:color-mix(in srgb,var(--oc-success) 45%,var(--oc-border));background:color-mix(in srgb,var(--oc-success) 14%,transparent);color:var(--oc-success);font-weight:600}
-.icon-pill.danger{color:var(--oc-error-text);border-color:color-mix(in srgb,var(--oc-error-text) 30%,var(--oc-border))}
 .icon-pill:disabled{opacity:.45;cursor:default}
 .dot{width:7px;height:7px;border-radius:50%;flex:none}
 .dot.ok{background:var(--oc-success);box-shadow:0 0 0 3px color-mix(in srgb,var(--oc-success) 16%,transparent)}
@@ -41,58 +51,76 @@ button,select,textarea{font:inherit;color:inherit}
 .banner{padding:6px 14px;font-size:11.5px;background:color-mix(in srgb,var(--oc-warning) 14%,var(--oc-elevated));color:var(--oc-warning-text);border-bottom:1px solid var(--oc-border);flex:none}
 .banner:empty{display:none}
 
-/* Live Recognition Monitor */
-.monitor{padding:10px 14px;border-bottom:1px solid var(--oc-border);background:color-mix(in srgb,var(--oc-elevated) 65%,var(--oc-bg));flex:none;display:flex;flex-direction:column;gap:8px}
-.mon-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.mon-title{font-size:11.5px;font-weight:600;color:var(--oc-muted);letter-spacing:.01em}
-.mon-body{display:flex;gap:10px;align-items:stretch}
-.thumb-box{width:116px;height:74px;border-radius:8px;border:1px solid var(--oc-border);background:var(--oc-bg);overflow:hidden;flex:none;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;text-align:center;padding:4px}
+/* Compact Live Screen Perception Strip */
+.monitor{padding:9px 13px;border-bottom:1px solid var(--oc-border);background:color-mix(in srgb,var(--oc-elevated) 60%,var(--oc-bg));flex:none}
+.mon-body{display:flex;gap:10px;align-items:center}
+.thumb-box{width:88px;height:56px;border-radius:7px;border:1px solid var(--oc-border);background:var(--oc-bg);overflow:hidden;flex:none;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;text-align:center;padding:3px}
 .thumb-box img{width:100%;height:100%;object-fit:cover;display:block}
-.thumb-badge{position:absolute;bottom:3px;right:3px;font-size:9.5px;padding:1px 5px;border-radius:4px;background:rgb(0 0 0/.68);color:#fff}
-.mon-info{display:flex;flex-direction:column;justify-content:space-between;gap:4px;min-width:0;flex:1}
-.focus-line{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.voice-line{font-size:11px;color:var(--oc-muted);display:flex;align-items:center;gap:5px}
-.voice-line.speaking{color:var(--oc-success);font-weight:600}
+.thumb-badge{position:absolute;bottom:2px;right:2px;font-size:9px;padding:0 4px;border-radius:3px;background:rgb(0 0 0/.68);color:#fff}
+.mon-info{display:flex;flex-direction:column;gap:5px;min-width:0;flex:1}
+.focus-line{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .win-chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
-.win-chip{height:21px;padding:0 7px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);font-size:10.5px;cursor:pointer;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.win-chip{height:20px;padding:0 6px;border:1px solid var(--oc-border);border-radius:5px;background:var(--oc-bg);font-size:10.5px;cursor:pointer;max-width:142px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .win-chip:hover{background:var(--oc-hover);border-color:var(--oc-primary)}
 
-/* Chat & Recognition Timeline */
-.stream{flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
-.welcome{margin:auto 0;padding:16px 14px;border:1px dashed var(--oc-border);border-radius:11px;background:var(--oc-elevated);display:flex;flex-direction:column;gap:9px}
-.welcome-title{font-size:13.5px;font-weight:600}
-.welcome-desc{font-size:12px;color:var(--oc-muted)}
-.prompt-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
-.prompt-chip{padding:5px 10px;border:1px solid var(--oc-border);border-radius:999px;background:var(--oc-bg);font-size:11.5px;cursor:pointer}
-.prompt-chip:hover{background:var(--oc-hover);border-color:var(--oc-primary)}
+/* Recognition & Voice Stream */
+.stream{flex:1;overflow-y:auto;padding:12px 13px;display:flex;flex-direction:column;gap:10px}
+.welcome{margin:auto 0;padding:18px 15px;border:1px dashed var(--oc-border);border-radius:12px;background:var(--oc-elevated);display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px}
+.welcome-orb{width:42px;height:42px;border-radius:50%;background:color-mix(in srgb,var(--oc-primary) 14%,transparent);color:var(--oc-primary);display:flex;align-items:center;justify-content:center}
+.welcome-title{font-size:14px;font-weight:600}
+.welcome-desc{font-size:12px;color:var(--oc-muted);max-width:300px}
 
-.msg-row{display:flex;flex-direction:column;gap:4px}
+.msg-row{display:flex;flex-direction:column;gap:3px}
 .msg-row.user{align-items:flex-end}
 .msg-row.assistant{align-items:flex-start}
-.bubble-user{max-width:86%;padding:8px 11px;border-radius:12px 12px 3px 12px;background:var(--oc-primary);color:var(--oc-primary-fg);font-size:12.5px;white-space:pre-wrap}
+.bubble-user{max-width:86%;padding:7px 11px;border-radius:12px 12px 3px 12px;background:var(--oc-primary);color:var(--oc-primary-fg);font-size:12.5px;white-space:pre-wrap}
 .bubble-sub{font-size:10.5px;color:var(--oc-muted)}
 .card-msg{width:100%;padding:10px 12px;border-radius:11px;border:1px solid var(--oc-border);background:var(--oc-elevated);display:flex;flex-direction:column;gap:7px}
 .card-msg.approval{border-color:color-mix(in srgb,var(--oc-warning) 55%,var(--oc-border))}
+.card-msg.voice-ev{padding:7px 11px;background:color-mix(in srgb,var(--oc-success) 8%,var(--oc-elevated));border-color:color-mix(in srgb,var(--oc-success) 30%,var(--oc-border))}
 .card-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .lane-tag{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:6px;background:var(--oc-muted-surface);color:var(--oc-muted)}
 .lane-tag.rec{background:color-mix(in srgb,var(--oc-primary) 15%,transparent);color:var(--oc-fg)}
 .card-text{font-size:12.5px;white-space:pre-wrap;line-height:1.5}
-.card-thumb{width:100%;max-height:156px;object-fit:cover;border-radius:7px;border:1px solid var(--oc-border);cursor:pointer}
+.card-thumb{width:100%;max-height:142px;object-fit:cover;border-radius:7px;border:1px solid var(--oc-border);cursor:pointer}
 
-/* Persistent Bottom Composer */
-.composer{flex:none;padding:9px 12px 11px;border-top:1px solid var(--oc-border);background:var(--oc-elevated);display:flex;flex-direction:column;gap:7px}
-.comp-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
-.comp-left{display:flex;align-items:center;gap:6px}
-.mode-select{height:24px;padding:0 7px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);font-size:11px;cursor:pointer}
-.chk-pill{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);font-size:11px;cursor:pointer;user-select:none}
-.chk-pill.active{border-color:var(--oc-primary);background:color-mix(in srgb,var(--oc-primary) 12%,transparent);font-weight:600}
-.link-btn{border:none;background:transparent;font-size:11px;color:var(--oc-muted);cursor:pointer;padding:2px 4px}
-.link-btn:hover{color:var(--oc-fg)}
-.comp-input-row{display:flex;gap:7px;align-items:flex-end}
-.chat-input{flex:1;min-height:36px;max-height:96px;resize:none;padding:7px 10px;border:1px solid var(--oc-border);border-radius:9px;background:var(--oc-bg);font-size:12.5px;line-height:1.4;outline:none}
-.chat-input:focus{border-color:var(--oc-primary)}
-.send-btn{height:36px;padding:0 13px;border:none;border-radius:9px;background:var(--oc-primary);color:var(--oc-primary-fg);font-size:12.5px;font-weight:600;cursor:pointer;flex:none}
-.send-btn:disabled{opacity:.45;cursor:default}
+/* HERO VOICE COMPANION DOCK (Prominent Start / Stop Voice Stage) */
+.voice-dock{flex:none;padding:12px 14px 13px;border-top:1px solid var(--oc-border);background:var(--oc-elevated);display:flex;flex-direction:column;gap:9px}
+.voice-dock.live-call{background:color-mix(in srgb,var(--oc-success) 6%,var(--oc-elevated));border-top-color:color-mix(in srgb,var(--oc-success) 35%,var(--oc-border))}
+.voice-hint{font-size:11.5px;color:var(--oc-muted);text-align:center}
+
+.voice-live-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:9px;background:var(--oc-bg);border:1px solid color-mix(in srgb,var(--oc-success) 35%,var(--oc-border))}
+.wave-wrap{display:flex;align-items:center;gap:8px;min-width:0}
+.wave-bars{display:flex;align-items:center;gap:2.5px;height:18px}
+.wave-bar{width:3px;border-radius:2px;background:var(--oc-success);animation:spWave 1.05s ease-in-out infinite}
+.wave-bar:nth-child(1){height:7px;animation-delay:0s}
+.wave-bar:nth-child(2){height:14px;animation-delay:.15s}
+.wave-bar:nth-child(3){height:18px;animation-delay:.3s}
+.wave-bar:nth-child(4){height:11px;animation-delay:.45s}
+.wave-bar:nth-child(5){height:16px;animation-delay:.2s}
+.wave-bar:nth-child(6){height:8px;animation-delay:.35s}
+@keyframes spWave{0%,100%{transform:scaleY(.45);opacity:.65}50%{transform:scaleY(1);opacity:1}}
+.voice-live-text{font-size:12px;font-weight:600;color:var(--oc-success);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.voice-timer{font-family:var(--oc-mono);font-size:12px;font-weight:600;color:var(--oc-fg);flex:none}
+
+.hero-voice-btn{width:100%;height:50px;border:none;border-radius:13px;display:flex;align-items:center;justify-content:center;gap:9px;font-size:15px;font-weight:600;letter-spacing:.01em;cursor:pointer;transition:transform .08s,filter .15s}
+.hero-voice-btn:active:not(:disabled){transform:scale(.99)}
+.hero-voice-btn:disabled{opacity:.5;cursor:default}
+.hero-voice-btn.start{background:var(--oc-primary);color:var(--oc-primary-fg);box-shadow:0 4px 14px color-mix(in srgb,var(--oc-primary) 28%,transparent)}
+.hero-voice-btn.start:hover:not(:disabled){filter:brightness(1.05)}
+.hero-voice-btn.stop{background:#d94236;color:#fff;box-shadow:0 4px 14px rgb(217 66 54/.28)}
+.hero-voice-btn.stop:hover:not(:disabled){filter:brightness(1.06)}
+
+.dock-subrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px}
+.sub-link{border:none;background:transparent;padding:2px 5px;font-size:11.5px;color:var(--oc-muted);cursor:pointer;display:inline-flex;align-items:center;gap:4px;border-radius:5px}
+.sub-link:hover{color:var(--oc-fg);background:var(--oc-hover)}
+
+/* Collapsed-by-default Secondary Text Fallback Bar */
+.text-drawer{display:flex;gap:6px;align-items:center;padding-top:2px}
+.text-input-slim{flex:1;height:32px;padding:0 10px;border:1px solid var(--oc-border);border-radius:8px;background:var(--oc-bg);font-size:12px;outline:none}
+.text-input-slim:focus{border-color:var(--oc-primary)}
+.send-slim{height:32px;padding:0 11px;border:1px solid var(--oc-border);border-radius:8px;background:var(--oc-bg);font-size:12px;font-weight:600;cursor:pointer;flex:none}
+.send-slim:hover:not(:disabled){background:var(--oc-hover)}
 
 /* Settings Drawer */
 .settings-pane{flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
@@ -121,45 +149,65 @@ const styleEl = document.createElement('style');
 styleEl.textContent = css;
 document.head.append(styleEl);
 
-// Build persistent DOM skeleton once so `<textarea>` never loses focus or Chinese IME composition during polls!
 root.innerHTML = `
   <div class="shell">
-    <header id="sp-topbar" class="topbar"></header>
+    <header id="sp-topbar" class="topbar">
+      <div class="brand">
+        <span id="sp-dot" class="dot off"></span>
+        <span id="sp-title" class="title"></span>
+        <span id="sp-pill" class="pill-state"></span>
+      </div>
+      <div id="sp-top-main-acts" class="top-acts">
+        <select id="sp-mode-select" class="mode-top-select"></select>
+        <button type="button" id="sp-scan-btn" class="icon-pill" data-act="recognize"></button>
+        <button type="button" id="sp-gear-btn" class="icon-pill" data-tab="settings"></button>
+      </div>
+      <div id="sp-top-settings-acts" class="top-acts hidden">
+        <button type="button" id="sp-back-btn" class="icon-pill" data-tab="main"></button>
+      </div>
+    </header>
     <div id="sp-banner" class="banner"></div>
     <section id="sp-monitor" class="monitor"></section>
     <main id="sp-stream" class="stream"></main>
     <section id="sp-settings" class="settings-pane hidden"></section>
-    <footer id="sp-composer" class="composer">
-      <div class="comp-bar">
-        <div class="comp-left">
-          <select id="sp-mode-select" class="mode-select"></select>
-          <button type="button" id="sp-attach-btn" class="chk-pill active"></button>
-        </div>
-        <button type="button" id="sp-clear-btn" class="link-btn"></button>
+    <footer id="sp-voice-dock" class="voice-dock">
+      <div id="sp-voice-stage"></div>
+      <div id="sp-text-drawer" class="text-drawer hidden">
+        <input type="text" id="sp-input" class="text-input-slim" />
+        <button type="button" id="sp-send" class="send-slim"></button>
       </div>
-      <div class="comp-input-row">
-        <textarea id="sp-input" class="chat-input" rows="1"></textarea>
-        <button type="button" id="sp-send" class="send-btn"></button>
+      <div class="dock-subrow">
+        <button type="button" id="sp-kb-toggle" class="sub-link"></button>
+        <button type="button" id="sp-clear-btn" class="sub-link"></button>
       </div>
     </footer>
   </div>
 `;
 
-const topbarEl = document.getElementById('sp-topbar')!;
+const dotEl = document.getElementById('sp-dot')!;
+const titleEl = document.getElementById('sp-title')!;
+const pillEl = document.getElementById('sp-pill')!;
+const topMainActsEl = document.getElementById('sp-top-main-acts')!;
+const topSettingsActsEl = document.getElementById('sp-top-settings-acts')!;
+const modeSelectEl = document.getElementById('sp-mode-select') as HTMLSelectElement;
+const scanBtnEl = document.getElementById('sp-scan-btn') as HTMLButtonElement;
+const gearBtnEl = document.getElementById('sp-gear-btn') as HTMLButtonElement;
+const backBtnEl = document.getElementById('sp-back-btn') as HTMLButtonElement;
 const bannerEl = document.getElementById('sp-banner')!;
 const monitorEl = document.getElementById('sp-monitor')!;
 const streamEl = document.getElementById('sp-stream')!;
 const settingsEl = document.getElementById('sp-settings')!;
-const composerEl = document.getElementById('sp-composer')!;
-const modeSelectEl = document.getElementById('sp-mode-select') as HTMLSelectElement;
-const attachBtnEl = document.getElementById('sp-attach-btn') as HTMLButtonElement;
+const voiceDockEl = document.getElementById('sp-voice-dock')!;
+const voiceStageEl = document.getElementById('sp-voice-stage')!;
+const textDrawerEl = document.getElementById('sp-text-drawer')!;
+const kbToggleEl = document.getElementById('sp-kb-toggle') as HTMLButtonElement;
 const clearBtnEl = document.getElementById('sp-clear-btn') as HTMLButtonElement;
-const inputEl = document.getElementById('sp-input') as HTMLTextAreaElement;
+const inputEl = document.getElementById('sp-input') as HTMLInputElement;
 const sendBtnEl = document.getElementById('sp-send') as HTMLButtonElement;
 
 let statusView: PilotStatusView | null = null;
 let activeTab: 'main' | 'settings' = 'main';
-let attachScreen = true;
+let showTextFallback = false;
 let busyAction: string | null = null;
 let connectionLost = false;
 let lastError: string | null = null;
@@ -167,6 +215,7 @@ let autoRecognizedOnce = false;
 let lastRenderedFeedKey = '';
 let lastFeedCount = 0;
 let isImeComposing = false;
+let localVoiceStartMs: number | null = null;
 
 const escapeHtml = (value: string): string =>
   value
@@ -178,6 +227,19 @@ const escapeHtml = (value: string): string =>
 
 const formatRichText = (text: string): string =>
   escapeHtml(text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+
+const formatElapsed = (startIsoOrMs: string | number | null): string => {
+  const startMs =
+    typeof startIsoOrMs === 'number'
+      ? startIsoOrMs
+      : startIsoOrMs
+        ? Date.parse(startIsoOrMs)
+        : Date.now();
+  const totalSec = Math.max(0, Math.floor((Date.now() - (Number.isFinite(startMs) ? startMs : Date.now())) / 1000));
+  const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const ss = String(totalSec % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+};
 
 const dotTone = (view: PilotStatusView | null): string => {
   if (!view || connectionLost) return 'warn';
@@ -208,6 +270,11 @@ const loadStatus = async (): Promise<void> => {
       const parsed = parsePilotStatus(res.body);
       if (parsed) {
         statusView = parsed;
+        if (parsed.micActive && !localVoiceStartMs) {
+          localVoiceStartMs = parsed.voiceSessionStartedAt ? Date.parse(parsed.voiceSessionStartedAt) : Date.now();
+        } else if (!parsed.micActive) {
+          localVoiceStartMs = null;
+        }
         connectionLost = false;
         lastError = null;
         render();
@@ -254,6 +321,11 @@ const runAction = async (
     const updated = parsePilotStatus(res.body);
     if (updated) {
       statusView = updated;
+      if (updated.micActive && !localVoiceStartMs) {
+        localVoiceStartMs = updated.voiceSessionStartedAt ? Date.parse(updated.voiceSessionStartedAt) : Date.now();
+      } else if (!updated.micActive) {
+        localVoiceStartMs = null;
+      }
     } else {
       await loadStatus();
     }
@@ -271,25 +343,13 @@ const runAction = async (
   }
 };
 
-const SVG = {
-  eye: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`,
-  mic: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`,
-  stop: `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>`,
-  gear: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`,
-  target: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>`,
-  refresh: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><polyline points="21 3 21 8 16 8"/></svg>`,
-  shield: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>`,
-  bolt: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
-  frame: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>`,
-};
-
 const renderWindowChips = (windows: DetectedWindowInfo[]): string => {
   if (!windows.length) return '';
   return `<div class="win-chips">
     ${windows
-      .slice(0, 4)
+      .slice(0, 3)
       .map((w) => {
-        const label = `${w.owner_name}${w.window_title && !w.masked ? ` · ${w.window_title.slice(0, 10)}` : ''}`;
+        const label = `${w.owner_name}${w.window_title && !w.masked ? ` · ${w.window_title.slice(0, 9)}` : ''}`;
         return `<button type="button" class="win-chip" data-highlight-win="${escapeHtml(w.owner_name)}" title="${escapeHtml(t('clickToHighlight'))} ${escapeHtml(label)}">${SVG.target} ${escapeHtml(label)}</button>`;
       })
       .join('')}
@@ -299,8 +359,19 @@ const renderWindowChips = (windows: DetectedWindowInfo[]): string => {
 const renderFeedItem = (item: PilotFeedItem, disabled: boolean): string => {
   if (item.kind === 'user') {
     return `<div class="msg-row user">
-      <div class="bubble-user">${escapeHtml(item.text)}</div>
-      ${item.attachedScreen ? `<span class="bubble-sub">${SVG.frame} ${escapeHtml(t('attachScreen'))}</span>` : ''}
+      <div class="bubble-user">${item.viaVoice ? `${SVG.micSmall} ` : ''}${escapeHtml(item.text)}</div>
+      ${item.viaVoice ? `<span class="bubble-sub">${escapeHtml(t('viaVoiceTag'))}</span>` : ''}
+    </div>`;
+  }
+
+  if (item.kind === 'voice_event') {
+    return `<div class="msg-row assistant">
+      <div class="card-msg voice-ev">
+        <div class="card-head">
+          <span class="lane-tag rec">${SVG.micSmall} ${escapeHtml(item.lane || 'Voice')}</span>
+        </div>
+        <div class="card-text">${formatRichText(item.text)}</div>
+      </div>
     </div>`;
   }
 
@@ -370,36 +441,34 @@ const renderFeedItem = (item: PilotFeedItem, disabled: boolean): string => {
 function render(forceScrollBottom = false): void {
   const view = statusView;
   const disabled = Boolean(busyAction);
-  const live = Boolean(view?.running && (view.watchActive || view.micActive || view.readiness === 'ready'));
+  const voiceLive = Boolean(view?.micActive);
 
-  // 1. Topbar
-  if (activeTab === 'settings') {
-    topbarEl.innerHTML = `
-      <div class="brand">
-        <span class="dot ${dotTone(view)}"></span>
-        <span class="title">${escapeHtml(t('settingsTitle'))}</span>
-      </div>
-      <div class="top-acts">
-        <button type="button" class="icon-pill" data-tab="main">← ${escapeHtml(t('backToMain'))}</button>
-      </div>
-    `;
-  } else {
-    topbarEl.innerHTML = `
-      <div class="brand">
-        <span class="dot ${dotTone(view)}"></span>
-        <span class="title">${escapeHtml(t('title'))}</span>
-        <span class="pill-state ${live ? 'live' : ''}">${escapeHtml(statePillText(view))}</span>
-      </div>
-      <div class="top-acts">
-        <button type="button" class="icon-pill ${view?.watchActive ? 'on' : ''}" data-act="toggle-watch-pill" ${disabled ? 'disabled' : ''}>${SVG.eye}<span>${escapeHtml(t('btnWatchShort'))}</span></button>
-        <button type="button" class="icon-pill ${view?.micActive ? 'on' : ''}" data-act="toggle-mic-pill" ${disabled ? 'disabled' : ''}>${SVG.mic}<span>${escapeHtml(t('btnMicShort'))}</span></button>
-        <button type="button" class="icon-pill danger" data-act="estop" title="${escapeHtml(t('emergencyStop'))}" ${disabled ? 'disabled' : ''}>${SVG.stop}</button>
-        <button type="button" class="icon-pill" data-tab="settings" title="${escapeHtml(t('settingsTitle'))}">${SVG.gear}<span>${escapeHtml(t('btnSettingsShort'))}</span></button>
-      </div>
-    `;
+  // 1. Topbar (in-place updates so `<select>` never flickers)
+  dotEl.className = `dot ${dotTone(view)}`;
+  titleEl.textContent = activeTab === 'settings' ? t('settingsTitle') : t('title');
+  pillEl.textContent = statePillText(view);
+  pillEl.className = `pill-state ${voiceLive ? 'live' : ''}`;
+  pillEl.classList.toggle('hidden', activeTab === 'settings');
+
+  topMainActsEl.classList.toggle('hidden', activeTab === 'settings');
+  topSettingsActsEl.classList.toggle('hidden', activeTab !== 'settings');
+
+  const desiredOptions = ALL_PILOT_MODES.map(
+    (m) => `<option value="${m}">${escapeHtml(t(`modeShort_${m}`))}</option>`,
+  ).join('');
+  if (modeSelectEl.innerHTML !== desiredOptions) {
+    modeSelectEl.innerHTML = desiredOptions;
   }
+  if (view && modeSelectEl.value !== view.mode) {
+    modeSelectEl.value = view.mode;
+  }
+  modeSelectEl.disabled = disabled;
+  scanBtnEl.innerHTML = `${SVG.eye}<span>${escapeHtml(t('btnScanShort'))}</span>`;
+  scanBtnEl.disabled = disabled;
+  gearBtnEl.innerHTML = `${SVG.gear}<span>${escapeHtml(t('btnSettingsShort'))}</span>`;
+  backBtnEl.textContent = `← ${t('backToMain')}`;
 
-  // 2. Connection / Error Banner
+  // 2. Banner
   if (connectionLost) {
     bannerEl.textContent = t('reconnecting');
   } else if (lastError) {
@@ -408,11 +477,10 @@ function render(forceScrollBottom = false): void {
     bannerEl.textContent = '';
   }
 
-  // Toggle Main vs Settings visibility
   const showMain = activeTab === 'main';
   monitorEl.classList.toggle('hidden', !showMain);
   streamEl.classList.toggle('hidden', !showMain);
-  composerEl.classList.toggle('hidden', !showMain);
+  voiceDockEl.classList.toggle('hidden', !showMain);
   settingsEl.classList.toggle('hidden', showMain);
 
   if (!view) {
@@ -420,33 +488,24 @@ function render(forceScrollBottom = false): void {
     return;
   }
 
-  // 3. Live Recognition Monitor (Main View)
+  // 3. Compact Live Screen Perception Strip
   const p = view.perception;
   const front = p?.frontmostWindow;
   const focusText = front
     ? `${front.owner_name}${front.window_title ? ` · ${front.window_title}` : ''}`
     : t('noFrameYet');
-  const vt = view.voiceTelemetry;
-  const voiceStatus = view.micActive
-    ? `${vt.speechActive ? `${t('speechDetected')}` : `${t('micStatusOn')}`} · ${vt.speechSegments} ${t('segmentsCount')}`
-    : `${t('micStatusOff')}`;
 
   monitorEl.innerHTML = `
-    <div class="mon-head">
-      <span class="mon-title">${escapeHtml(t('monitorTitle'))}</span>
-      <button type="button" class="btn" style="height:22px;font-size:11px;padding:0 8px" data-act="recognize" ${disabled ? 'disabled' : ''}>${SVG.refresh} ${escapeHtml(t('refreshRecognize'))}</button>
-    </div>
     <div class="mon-body">
-      <div class="thumb-box" data-act="recognize" title="${escapeHtml(t('refreshRecognize'))}">
+      <div class="thumb-box" data-act="recognize" title="${escapeHtml(t('btnScanShort'))}">
         ${
           p?.thumbnailDataUrl
             ? `<img src="${p.thumbnailDataUrl}" alt="live screen" /><span class="thumb-badge">${p.width}×${p.height}</span>`
-            : `<span class="meta" style="font-size:10.5px">${escapeHtml(t('noFrameYet'))}</span>`
+            : `<span class="meta" style="font-size:10px">${SVG.refresh}</span>`
         }
       </div>
       <div class="mon-info">
-        <div class="focus-line" title="${escapeHtml(focusText)}">${escapeHtml(t('focusWindow'))}: ${escapeHtml(focusText)}</div>
-        <div class="voice-line ${vt.speechActive ? 'speaking' : ''}">${escapeHtml(voiceStatus)}</div>
+        <div class="focus-line" title="${escapeHtml(focusText)}">${escapeHtml(t('focusWindow'))}：${escapeHtml(focusText)}</div>
         ${
           p?.activeWindows?.length
             ? renderWindowChips(p.activeWindows)
@@ -460,7 +519,7 @@ function render(forceScrollBottom = false): void {
     </div>
   `;
 
-  // 4. Chat & Recognition Timeline (preserve scroll position unless new items arrived!)
+  // 4. Recognition & Voice Timeline
   const feedKey = JSON.stringify(
     view.feed.map((f) => [f.id, f.approvalState, f.text.length]),
   ) + `|${disabled}`;
@@ -476,14 +535,9 @@ function render(forceScrollBottom = false): void {
     if (view.feed.length === 0) {
       streamEl.innerHTML = `
         <div class="welcome">
+          <div class="welcome-orb">${SVG.micHero}</div>
           <div class="welcome-title">${escapeHtml(t('emptyWelcomeTitle'))}</div>
           <div class="welcome-desc">${escapeHtml(t('emptyWelcomeDesc'))}</div>
-          <div class="prompt-chips">
-            <button type="button" class="prompt-chip" data-prompt="${escapeHtml(t('chipRecognize'))}">${SVG.eye} ${escapeHtml(t('chipRecognize'))}</button>
-            <button type="button" class="prompt-chip" data-prompt="${escapeHtml(t('chipHighlight'))}">${SVG.target} ${escapeHtml(t('chipHighlight'))}</button>
-            <button type="button" class="prompt-chip" data-prompt="${escapeHtml(t('chipScroll'))}">${SVG.bolt} ${escapeHtml(t('chipScroll'))}</button>
-            <button type="button" class="prompt-chip" data-prompt="press cmd+q">${SVG.shield} ${escapeHtml(t('chipGuard'))}</button>
-          </div>
         </div>
       `;
     } else {
@@ -497,22 +551,44 @@ function render(forceScrollBottom = false): void {
     }
   }
 
-  // 5. Update Composer labels/controls IN-PLACE without touching `<textarea>` value or selection!
-  const desiredOptions = ALL_PILOT_MODES.map(
-    (m) => `<option value="${m}">${escapeHtml(t(`modeShort_${m}`))}</option>`,
-  ).join('');
-  if (modeSelectEl.innerHTML !== desiredOptions) {
-    modeSelectEl.innerHTML = desiredOptions;
+  // 5. HERO VOICE COMPANION DOCK (Prominent Start / Stop Voice Stage!)
+  voiceDockEl.classList.toggle('live-call', voiceLive);
+  if (voiceLive) {
+    const speaking = view.voiceTelemetry.speechActive || view.voiceTelemetry.lastRms > 0.015;
+    const elapsed = formatElapsed(localVoiceStartMs ?? view.voiceSessionStartedAt);
+    voiceStageEl.innerHTML = `
+      <div class="voice-live-bar">
+        <div class="wave-wrap">
+          <div class="wave-bars">
+            <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
+            <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
+          </div>
+          <span class="voice-live-text">${escapeHtml(speaking ? t('voiceSpeakingStatus') : t('voiceListeningStatus'))}</span>
+        </div>
+        <span class="voice-timer">${elapsed}</span>
+      </div>
+      <div style="height:8px"></div>
+      <button type="button" class="hero-voice-btn stop" data-act="voice-stop" ${disabled ? 'disabled' : ''}>
+        ${SVG.hangupHero}
+        <span>${escapeHtml(t('stopVoiceHero'))}</span>
+      </button>
+    `;
+  } else {
+    voiceStageEl.innerHTML = `
+      <div class="voice-hint">${escapeHtml(t('voiceHeroIdleHint'))}</div>
+      <div style="height:7px"></div>
+      <button type="button" class="hero-voice-btn start" data-act="voice-start" ${disabled ? 'disabled' : ''}>
+        ${SVG.micHero}
+        <span>${escapeHtml(t('startVoiceHero'))}</span>
+      </button>
+    `;
   }
-  if (modeSelectEl.value !== view.mode) {
-    modeSelectEl.value = view.mode;
-  }
-  modeSelectEl.disabled = disabled;
 
-  attachBtnEl.innerHTML = `${SVG.frame}<span>${escapeHtml(t('attachScreen'))}</span>`;
-  attachBtnEl.classList.toggle('active', attachScreen);
+  // Collapsed-by-default Secondary Text Input Drawer
+  textDrawerEl.classList.toggle('hidden', !showTextFallback);
+  kbToggleEl.innerHTML = `${SVG.keyboard}<span>${escapeHtml(showTextFallback ? t('hideTextFallback') : t('toggleTextFallback'))}</span>`;
   clearBtnEl.textContent = view.feed.length > 0 ? t('clearChat') : '';
-  clearBtnEl.style.display = view.feed.length > 0 ? 'inline-block' : 'none';
+  clearBtnEl.style.display = view.feed.length > 0 ? 'inline-flex' : 'none';
   if (inputEl.placeholder !== t('inputPlaceholder')) {
     inputEl.placeholder = t('inputPlaceholder');
   }
@@ -591,39 +667,37 @@ function render(forceScrollBottom = false): void {
   `;
 }
 
-const submitChatMessage = async (rawText?: string): Promise<void> => {
-  const text = (rawText ?? inputEl.value).trim();
+const submitFallbackNote = async (): Promise<void> => {
+  const text = inputEl.value.trim();
   if (!text || busyAction) return;
-  if (rawText === undefined) {
-    inputEl.value = '';
-    inputEl.style.height = 'auto';
-  }
-  await runAction('chat', '/api/superpilot/chat', { text, attachScreen }, true);
+  inputEl.value = '';
+  await runAction('chat', '/api/superpilot/chat', { text, attachScreen: true }, true);
 };
 
-// Persistent composer listeners
 inputEl.addEventListener('compositionstart', () => {
   isImeComposing = true;
 });
 inputEl.addEventListener('compositionend', () => {
   isImeComposing = false;
 });
-inputEl.addEventListener('input', () => {
-  inputEl.style.height = 'auto';
-  inputEl.style.height = `${Math.min(inputEl.scrollHeight, 96)}px`;
-});
 inputEl.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Enter' && !ev.shiftKey && !isImeComposing && !ev.isComposing) {
+  if (ev.key === 'Enter' && !isImeComposing && !ev.isComposing) {
     ev.preventDefault();
-    void submitChatMessage();
+    void submitFallbackNote();
+  } else if (ev.key === 'Escape') {
+    showTextFallback = false;
+    render();
   }
 });
 sendBtnEl.addEventListener('click', () => {
-  void submitChatMessage();
+  void submitFallbackNote();
 });
-attachBtnEl.addEventListener('click', () => {
-  attachScreen = !attachScreen;
+kbToggleEl.addEventListener('click', () => {
+  showTextFallback = !showTextFallback;
   render();
+  if (showTextFallback) {
+    inputEl.focus();
+  }
 });
 clearBtnEl.addEventListener('click', () => {
   void runAction('clear-feed', '/api/superpilot/feed/clear');
@@ -633,7 +707,6 @@ modeSelectEl.addEventListener('change', () => {
   void runAction(`mode:${mode}`, '/api/superpilot/mode', { mode });
 });
 
-// Delegated click handler across topbar, monitor, chat stream, and settings drawer
 root.addEventListener('click', (event) => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
@@ -642,12 +715,6 @@ root.addEventListener('click', (event) => {
   if (tabBtn) {
     activeTab = tabBtn.dataset.tab === 'settings' ? 'settings' : 'main';
     render();
-    return;
-  }
-
-  const promptBtn = target.closest<HTMLButtonElement>('button[data-prompt]');
-  if (promptBtn && promptBtn.dataset.prompt) {
-    void submitChatMessage(promptBtn.dataset.prompt);
     return;
   }
 
@@ -700,12 +767,14 @@ root.addEventListener('click', (event) => {
   const actEl = target.closest<HTMLElement>('[data-act]');
   if (!actEl || (actEl instanceof HTMLButtonElement && actEl.disabled)) return;
   const act = actEl.dataset.act;
-  if (act === 'recognize') {
+  if (act === 'voice-start') {
+    localVoiceStartMs = Date.now();
+    void runAction('voice-start', '/api/superpilot/voice-session', { active: true }, true);
+  } else if (act === 'voice-stop') {
+    localVoiceStartMs = null;
+    void runAction('voice-stop', '/api/superpilot/voice-session', { active: false }, true);
+  } else if (act === 'recognize') {
     void runAction('recognize', '/api/superpilot/recognize', { recordInFeed: true }, true);
-  } else if (act === 'toggle-watch-pill') {
-    void runAction('watch', '/api/superpilot/watch', { enable: !statusView?.watchActive });
-  } else if (act === 'toggle-mic-pill') {
-    void runAction('mic', '/api/superpilot/mic', { enable: !statusView?.micActive });
   } else if (act === 'refresh') {
     void loadStatus();
   } else if (act === 'start') {
@@ -740,6 +809,7 @@ root.addEventListener('change', (event) => {
 });
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let timerTick: ReturnType<typeof setInterval> | null = null;
 
 host.onReady((context: HostReadyContext) => {
   applyHostReady(context, document.documentElement);
@@ -747,7 +817,18 @@ host.onReady((context: HostReadyContext) => {
   render();
   if (pollTimer) return;
   void loadStatus();
+  // Fast 2.2s poll during active voice sessions for snappy speech recognition & RMS feedback; 6s when idle
   pollTimer = setInterval(() => {
     if (!busyAction && !document.hidden) void loadStatus();
-  }, POLL_MS);
+  }, 2_200);
+  // 1s local clock tick so the voice call timer (`00:01`, `00:02`...) updates smoothly
+  timerTick = setInterval(() => {
+    if (statusView?.micActive && !busyAction && activeTab === 'main') {
+      const timerNode = voiceStageEl.querySelector('.voice-timer');
+      if (timerNode) {
+        timerNode.textContent = formatElapsed(localVoiceStartMs ?? statusView.voiceSessionStartedAt);
+      }
+    }
+  }, 1_000);
+  void timerTick;
 });

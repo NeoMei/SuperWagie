@@ -443,6 +443,10 @@ export const createComputerUseRuntime = ({
       const payload = parseJsonBody(body);
       return { status: 200, body: JSON.stringify(await superpilot.sendChat(payload)) };
     }
+    if (method === 'POST' && rawPath === '/api/superpilot/voice-session') {
+      const payload = parseJsonBody(body);
+      return { status: 200, body: JSON.stringify(await superpilot.setVoiceSession(payload)) };
+    }
     if (method === 'POST' && rawPath === '/api/superpilot/highlight') {
       const payload = parseJsonBody(body);
       await superpilot.highlightTargetOnHud(payload);

@@ -80,6 +80,8 @@ export const createSuperPilotRuntime = ({
   let startPromise = null;
 
   let latestPerception = null;
+  let voiceSessionStartedAt = null;
+  let drainingUtterances = false;
   const feedItems = [];
   const pendingApprovals = new Map();
 
@@ -529,7 +531,7 @@ export const createSuperPilotRuntime = ({
     return { cx, cy, label, targetWin };
   };
 
-  const sendChat = async ({ text = '', attachScreen = true } = {}) => {
+  const sendChat = async ({ text = '', attachScreen = true, viaVoice = false } = {}) => {
     const clean = String(text || '').trim();
     if (!clean) return getStatus();
 
@@ -538,6 +540,7 @@ export const createSuperPilotRuntime = ({
       kind: 'user',
       role: 'user',
       text: clean,
+      viaVoice: Boolean(viaVoice),
       attachedScreen: Boolean(attachScreen),
     });
 
@@ -685,6 +688,91 @@ export const createSuperPilotRuntime = ({
     return getStatus();
   };
 
+  const transcribeVoiceWav = async (wavB64) => {
+    if (typeof resolveUniHubBinding !== 'function' || typeof fetchImpl !== 'function') return null;
+    const binding = await resolveUniHubBinding().catch(() => null);
+    if (!binding?.baseUrl || !binding?.apiKey) return null;
+    const wavBuf = Buffer.from(wavB64, 'base64');
+    const form = new FormData();
+    form.append('file', new Blob([wavBuf], { type: 'audio/wav' }), 'utterance.wav');
+    form.append('model', binding.asrModel || 'qwen3-asr-flash');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const url = `${String(binding.baseUrl).replace(/\/$/, '')}/audio/transcriptions`;
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${binding.apiKey}` },
+        body: form,
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      return typeof data?.text === 'string' && data.text.trim() ? data.text.trim() : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const drainAndProcessVoiceUtterances = async () => {
+    if (drainingUtterances) return;
+    drainingUtterances = true;
+    try {
+      const drained = await rpcCall('pilot.drain_utterances').catch(() => null);
+      const list = Array.isArray(drained?.utterances) ? drained.utterances : [];
+      for (const utt of list) {
+        if (!utt?.wav_b64) continue;
+        const transcript = await transcribeVoiceWav(utt.wav_b64);
+        if (transcript) {
+          await sendChat({ text: transcript, attachScreen: true, viaVoice: true });
+        } else {
+          const secs = ((Number(utt.duration_ms || 0)) / 1000).toFixed(1);
+          pushFeedItem({
+            kind: 'voice_event',
+            role: 'assistant',
+            lane: '16kHz 实时语音捕获',
+            text: `已检测到 ${secs} 秒说话片段并完成全双工打断切片（连接 UniHub 语音模型后自动转写执行）。`,
+          });
+        }
+      }
+    } finally {
+      drainingUtterances = false;
+    }
+  };
+
+  const setVoiceSession = async ({ active }) => {
+    await startDaemon();
+    const enable = Boolean(active);
+    if (enable) {
+      await rpcCall('pilot.watch_control', { enable: true }).catch(() => null);
+      await rpcCall('pilot.mic_control', { enable: true });
+      voiceSessionStartedAt = voiceSessionStartedAt || new Date().toISOString();
+      if (!latestPerception) {
+        await recognizeScreen({ recordInFeed: true }).catch(() => null);
+      }
+      pushFeedItem({
+        kind: 'voice_event',
+        role: 'assistant',
+        lane: '语音伴侣会话已开启',
+        text: '正在实时聆听麦克风并同步感知屏幕变化；直接开口说话即可提问或操控，说话随时自动打断。',
+      });
+    } else {
+      await rpcCall('pilot.mic_control', { enable: false }).catch(() => null);
+      await rpcCall('pilot.watch_control', { enable: false }).catch(() => null);
+      await rpcCall('pilot.hud_draw', { op: 'clear' }).catch(() => null);
+      voiceSessionStartedAt = null;
+      pushFeedItem({
+        kind: 'voice_event',
+        role: 'assistant',
+        lane: '语音伴侣已结束',
+        text: '已停止实时麦克风聆听与屏幕帧监控。',
+      });
+    }
+    return getStatus();
+  };
+
   const clearFeed = () => {
     feedItems.splice(0, feedItems.length);
   };
@@ -710,6 +798,9 @@ export const createSuperPilotRuntime = ({
     if (running) {
       liveStatus = await rpcCall('pilot.status').catch(() => null);
       doctorReport = await rpcCall('pilot.doctor').catch(() => null);
+      if (liveStatus?.live_streams?.microphone_active) {
+        await drainAndProcessVoiceUtterances().catch(() => null);
+      }
     } else if (bin.found) {
       doctorReport = await runDoctor().catch(() => null);
     }
@@ -739,6 +830,7 @@ export const createSuperPilotRuntime = ({
       frames: liveStatus?.frames || null,
       liveStreams: liveStatus?.live_streams || null,
       voiceTelemetry: liveStatus?.voice_telemetry || null,
+      voiceSessionStartedAt: liveStatus?.live_streams?.microphone_active ? voiceSessionStartedAt : null,
       display: doctorReport?.display || null,
       probes: doctorReport?.probes || [],
       mcp: mcpBridge?.superPilotStatus?.() || null,
@@ -784,6 +876,7 @@ export const createSuperPilotRuntime = ({
     recognizeScreen,
     highlightTargetOnHud,
     sendChat,
+    setVoiceSession,
     resolveApproval,
     clearFeed,
     drawHud: (params = {}) => rpcCall('pilot.hud_draw', {
