@@ -831,6 +831,7 @@ export const createSuperPilotRuntime = ({
   let startPromise = null;
   let latestPlatformIdentity = null;
   let lastResolvedUniHubMeta = null;
+  let lastUniHubBillingError = null;
   let routingPolicy = 'local_first'; // 'local_first' (default: Local AX/ANE-OCR/Sherpa -> UniHub fallback) | 'cloud_only'
   let localTtsWorker = null;
   let kokoroDownloading = false;
@@ -1572,7 +1573,13 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  const completeUniHubMultimodal = async ({ messages, maxTokens = 420, temperature = 0.15, timeoutMs = 14_000 }) => {
+  const completeUniHubMultimodal = async ({
+    messages,
+    maxTokens = 420,
+    temperature = 0.15,
+    timeoutMs = 22_000,
+    jsonMode = false,
+  }) => {
     if (typeof resolveUniHubBinding !== 'function') return null;
     const binding = await resolveUniHubBinding().catch(() => null);
     if (!binding) return null;
@@ -1644,21 +1651,60 @@ export const createSuperPilotRuntime = ({
       // 2. UniHub Account Key / LLMRouter OpenAI-compatible `/chat/completions`
       if (!binding.baseUrl || !binding.apiKey || typeof fetchImpl !== 'function') return null;
       const url = `${String(binding.baseUrl).replace(/\/$/, '')}/chat/completions`;
-      const res = await fetchImpl(url, {
+      const reqBody = {
+        model,
+        max_tokens: maxTokens,
+        temperature,
+        messages,
+      };
+      if (jsonMode) {
+        reqBody.response_format = { type: 'json_object' };
+      }
+      let res = await fetchImpl(url, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           authorization: `Bearer ${binding.apiKey}`,
         },
         signal: controller.signal,
-        body: JSON.stringify({
-          model,
-          max_tokens: maxTokens,
-          temperature,
-          messages,
-        }),
+        body: JSON.stringify(reqBody),
       });
+      // If UniHub pre-reservation (`hold`) rejected `max_tokens` due to low remaining wallet balance (HTTP 402),
+      // automatically step down `max_tokens` (`220` -> `140`) so compact JSON steps still execute!
+      if (res.status === 402) {
+        for (const reducedTokens of [220, 140]) {
+          if (maxTokens <= reducedTokens) continue;
+          reqBody.max_tokens = reducedTokens;
+          res = await fetchImpl(url, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: `Bearer ${binding.apiKey}`,
+            },
+            signal: controller.signal,
+            body: JSON.stringify(reqBody),
+          });
+          if (res.status !== 402) break;
+        }
+      }
+      if (!res.ok && res.status !== 402 && jsonMode) {
+        delete reqBody.response_format;
+        res = await fetchImpl(url, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${binding.apiKey}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify(reqBody),
+        });
+      }
+      if (res.status === 402) {
+        lastUniHubBillingError = 'UniHub 视觉模型积分余额不足（HTTP 402），请前往犇马账户/模型中心补充额度后再试。';
+        return null;
+      }
       if (!res.ok) return null;
+      lastUniHubBillingError = null;
       const data = await res.json().catch(() => null);
       const content = data?.choices?.[0]?.message?.content;
       return typeof content === 'string' && content.trim() ? content.trim() : null;
@@ -1670,17 +1716,30 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  const callUniHubMultimodalJson = async ({ systemPrompt, userParts, maxTokens = 420, timeoutMs = 14_000 }) => (
-    completeUniHubMultimodal({
+  const callUniHubMultimodalJson = async ({ systemPrompt, userParts, maxTokens = 680, timeoutMs = 22_000 }) => {
+    const first = await completeUniHubMultimodal({
       maxTokens,
-      temperature: 0.15,
+      temperature: 0.12,
       timeoutMs,
+      jsonMode: true,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userParts },
       ],
-    })
-  );
+    });
+    if (first) return first;
+    await sleep(350);
+    return completeUniHubMultimodal({
+      maxTokens,
+      temperature: 0.12,
+      timeoutMs,
+      jsonMode: true,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userParts },
+      ],
+    });
+  };
 
   const locateElementOnScreenWithVlm = async ({
     queryText,
@@ -1903,7 +1962,94 @@ export const createSuperPilotRuntime = ({
     return false;
   };
 
-  const runSkydiveClosedLoop = async ({ goal, viaVoice = false, maxSteps = 10 } = {}) => {
+  const typeTextPreservingNewlines = async (rawText, { trailingEnter = false } = {}) => {
+    const lines = String(rawText ?? '').split(/\r?\n|↵/);
+    let lastRep = null;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (lines[i].length > 0) {
+        lastRep = await executeNormalized({
+          commands: [`type ${JSON.stringify(lines[i])}`],
+          deterministic_only: true,
+        });
+      }
+      if (i + 1 < lines.length) {
+        await sleep(85);
+        lastRep = await executeNormalized({ commands: ['press return'], deterministic_only: true });
+        await sleep(85);
+      }
+    }
+    if (trailingEnter) {
+      await sleep(85);
+      lastRep = await executeNormalized({ commands: ['press return'], deterministic_only: true });
+    }
+    return lastRep;
+  };
+
+  const formatSomTargetsTable = (somTargets = [], maxItems = 78) => {
+    if (!Array.isArray(somTargets) || somTargets.length === 0) return '';
+    return somTargets
+      .slice(0, maxItems)
+      .map((t) => {
+        const flags = [
+          t.role || t.kind || 'Control',
+          t.single_line ? '单行输入' : (t.editable ? '多行编辑区' : ''),
+          t.focused ? '已聚焦' : '',
+        ].filter(Boolean).join(' ');
+        const parts = [`#${t.id} [${flags}]`];
+        if (t.label) parts.push(`"${String(t.label).slice(0, 28)}"`);
+        if (t.placeholder && t.placeholder !== t.label) {
+          parts.push(`placeholder="${String(t.placeholder).slice(0, 24)}"`);
+        }
+        if (t.value && t.value !== t.label) {
+          parts.push(`val="${String(t.value).slice(0, 84)}"`);
+        }
+        parts.push(`@[${t.nx},${t.ny}]`);
+        return parts.join(' ');
+      })
+      .join('\n');
+  };
+
+  const resolveSomTargetOrPoint = (act, somTargets, axElements, capW, capH, capX = 0, capY = 0) => {
+    const rawId = Number(act?.target_id ?? act?.som_id ?? act?.ax_id ?? 0);
+    const pt = readNormalizedPoint(act);
+    if (Number.isInteger(rawId) && rawId > 0 && Array.isArray(somTargets) && somTargets.length > 0) {
+      const hit = somTargets.find((t) => Number(t.id) === rawId);
+      if (hit && Number.isFinite(Number(hit.cx)) && Number.isFinite(Number(hit.cy))) {
+        // Sanity check: if model supplied BOTH target_id and point, ensure they aren't wildly contradictory (>180px apart)
+        let mismatch = false;
+        if (pt) {
+          const ptX = capX + (pt.nx / 1000) * capW;
+          const ptY = capY + (pt.ny / 1000) * capH;
+          // Allow generous tolerance for large multi-line editors whose safe action point is upper-left
+          const maxTol = (Number(hit.w || 0) > 200 || Number(hit.h || 0) > 120) ? 420 : 180;
+          if (Math.hypot(Number(hit.cx) - ptX, Number(hit.cy) - ptY) > maxTol) {
+            mismatch = true;
+          }
+        }
+        if (!mismatch) {
+          return {
+            found: true,
+            viaSom: true,
+            somTarget: hit,
+            cx: Math.round(Number(hit.cx)),
+            cy: Math.round(Number(hit.cy)),
+            nx: Math.round(Number(hit.nx ?? 500)),
+            ny: Math.round(Number(hit.ny ?? 500)),
+          };
+        }
+      }
+    }
+    return resolvePointWithAxSnap(act, axElements, capW, capH, capX, capY) || {
+      cx: Math.round(capX + 0.5 * capW),
+      cy: Math.round(capY + 0.5 * capH),
+      nx: 500,
+      ny: 500,
+      viaSom: false,
+      somTarget: null,
+    };
+  };
+
+  const runSkydiveClosedLoop = async ({ goal, viaVoice = false, maxSteps = 12 } = {}) => {
     const myRunToken = ++activeLoopToken;
     const executedHistory = [];
     const workingMemoryNotes = [];
@@ -1911,68 +2057,21 @@ export const createSuperPilotRuntime = ({
     let finalSummary = '';
     let reachedDone = false;
     let prevStepWasClick = false;
-    let prevClickCoords = '';
-    const isStatusVerificationQuestion =
-      /(?:了吗|了没|好了吗|好了没|成功了吗|搞定了吗|建好了吗|打开了吗)[？?。！!呀啊呢]*$/.test(goal);
-    const isCreateNoteOrDocGoal =
-      !isStatusVerificationQuestion
-      && /(新建|创建|先建|建一个|建个|写篇|记个).*(?:笔记|文章|文档|页面)/.test(goal);
-    const isCompoundGoal = isCompoundOrReasoningGoal(goal);
-    const effectiveMaxSteps = Math.max(maxSteps, isCompoundGoal ? 12 : 8);
-
-    const runPreCreateYoudaoCleanup = async () => {
-      if (!isCreateNoteOrDocGoal) return;
-      const preSnap = await rpcCall('pilot.inspect_screen', {
-        force: false,
-        include_jpeg_b64: false,
-        include_ax: true,
-        prefer_target_window: true,
-      }).catch(() => null);
-      const preOwner = String(
-        preSnap?.target_window?.owner_name || preSnap?.frontmost_window?.owner_name || '',
-      );
-      if (/有道/.test(preOwner) && Array.isArray(preSnap?.ax_elements)) {
-        const searchField = preSnap.ax_elements.find(
-          (e) => e.label === '搜索' && String(e.value || '').trim().length > 0,
-        );
-        const clearEl = preSnap.ax_elements.find((e) => e.label === '清空');
-        if (searchField && clearEl) {
-          await executeNormalized({
-            commands: [`click ${Math.round(clearEl.cx)} ${Math.round(clearEl.cy)} left`],
-            deterministic_only: true,
-          }).catch(() => null);
-          executedHistory.push('0.清空左侧搜索框过滤(ok)');
-          await sleep(420);
-        }
-        const refreshedSnap = await rpcCall('pilot.inspect_screen', {
-          force: false,
-          include_jpeg_b64: false,
-          include_ax: true,
-          prefer_target_window: true,
-        }).catch(() => null);
-        const axNow = Array.isArray(refreshedSnap?.ax_elements) ? refreshedSnap.ax_elements : [];
-        const allNotesCrumb = axNow.find(
-          (e) => e.label === '全部笔记' && Number(e.cy) < 155 && Number(e.cx) > 620,
-        );
-        if (allNotesCrumb) {
-          await executeNormalized({
-            commands: [`click ${Math.round(allNotesCrumb.cx)} ${Math.round(allNotesCrumb.cy)} left`],
-            deterministic_only: true,
-          }).catch(() => null);
-          executedHistory.push('0.点击顶部全部笔记面包屑回到新建列表(ok)');
-          await sleep(480);
-        }
-      }
-    };
+    let prevClickSummary = '';
+    let prevOwnerName = '';
+    let prevTargetSigs = new Set();
+    let prevFocusedSig = '';
+    const effectiveMaxSteps = Math.max(8, Math.min(14, Number(maxSteps) || 12));
+    const isNewDocCreationGoal =
+      !/(?:了吗|了没|好了吗|好了没)[？?。！!]*$/.test(goal)
+      && /(新建|创建|新写|建一|写一?篇|记一?条).*(?:笔记|备忘录|文稿|文档|文章|页面)/.test(goal);
+    const preExistingDocTitlesByApp = new Map();
+    let confirmedBlankOrNewDoc = false;
 
     try {
       const initStatus = await rpcCall('pilot.status').catch(() => null);
       const currentMode = initStatus?.mode || 'smart_hybrid';
       const initialTakeoverEpoch = Number(initStatus?.human_takeover?.epoch || 0);
-
-      if (isCreateNoteOrDocGoal && currentMode !== 'guide' && currentMode !== 'dry_run') {
-        await runPreCreateYoudaoCleanup();
-      }
 
       for (let step = 1; step <= effectiveMaxSteps; step += 1) {
         if (myRunToken !== activeLoopToken) {
@@ -1998,21 +2097,14 @@ export const createSuperPilotRuntime = ({
 
         const snap = await rpcCall('pilot.inspect_screen', {
           force: true,
-          use_prewarmed: step === 1 && !isCreateNoteOrDocGoal && !isCompoundGoal,
+          use_prewarmed: false,
           include_jpeg_b64: true,
           include_ax: true,
           include_ocr: routingPolicy === 'local_first',
+          include_som: true,
           prefer_target_window: currentMode !== 'guide',
         }).catch(() => null);
         if (!snap?.jpeg_b64 || myRunToken !== activeLoopToken) break;
-
-        if (step > 1 && prevStepWasClick) {
-          const diffRatio = Number(snap?.outcome?.raw_changed_ratio ?? 1);
-          if (diffRatio < 0.002) {
-            executedHistory.push(`⚠️[上一步点击${prevClickCoords}后画面无变化(0%)，未点中有效按钮或弹窗控件不在无障碍表中，严禁原地重复点击或误填无关 ax_id，请改设 "ax_id":0 并用精准视觉坐标 "point":[x,y] 或 OCR 坐标点击目标！]`);
-          }
-          prevStepWasClick = false;
-        }
 
         const screenW = Number(snap?.display?.width || 1440);
         const screenH = Number(snap?.display?.height || 900);
@@ -2024,70 +2116,140 @@ export const createSuperPilotRuntime = ({
         const suppressBgHudCursor = usingBgTarget || currentMode === 'background';
         const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
         const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
-        const ocrElements = Array.isArray(snap?.ocr_elements) ? snap.ocr_elements : [];
-        const axTable = formatAxElementsTable(axElements, 75);
-        const ocrHintLines = ocrElements
-          .filter((el) => {
-            const t = String(el?.text || '').trim();
-            return t.length >= 1 && t.length <= 36 && Number(el?.confidence ?? 0) >= 0.5;
-          })
-          .slice(0, 24)
-          .map((el) => {
-            const nx = Math.max(0, Math.min(1000, Math.round(((Number(el.cx) - capX) / Math.max(1, capW)) * 1000)));
-            const ny = Math.max(0, Math.min(1000, Math.round(((Number(el.cy) - capY) / Math.max(1, capH)) * 1000)));
-            return `"${String(el.text).slice(0, 26)}" -> point:[${nx},${ny}] @(${Math.round(el.cx)},${Math.round(el.cy)})`;
-          })
-          .join('\n');
+        const somTargets = Array.isArray(snap?.som_targets) ? snap.som_targets : [];
+        const somTable = formatSomTargetsTable(somTargets, 78);
+        const vlmImageB64 = snap?.som_jpeg_b64 || snap.jpeg_b64;
+
         const frontOwner = String(snap?.frontmost_window?.owner_name || wins[0]?.owner_name || '');
         const targetWin = snap?.target_window || snap?.frontmost_window || wins[0] || null;
         const activeTargetOwner = String(targetWin?.owner_name || frontOwner);
         if (activeTargetOwner && !isSelfOrProtectedIDE(activeTargetOwner, '')) {
           lastTargetAppName = activeTargetOwner;
         }
+        // Record pre-existing document titles when a document app first comes into view during a "create new" goal,
+        // and detect once the editor has genuinely transitioned to a blank / untitled new page!
+        if (isNewDocCreationGoal && activeTargetOwner && !/Chrome|Safari|Arc|Edge|Firefox|Brave/i.test(activeTargetOwner)) {
+          const curWinTitle = String(targetWin?.window_title || '').trim();
+          const docEditables = somTargets.filter((t) => t.editable && t.role !== 'SearchInput');
+          const editableVals = docEditables
+            .map((t) => String(t.value || '').trim())
+            .filter(Boolean);
+          const hasBlankOrUntitledEditable = docEditables.some(
+            (t) => String(t.value || '').trim() === '' || /^(?:无标题|未命名|新建|Untitled)/i.test(String(t.value || '').trim()),
+          );
+          if (!preExistingDocTitlesByApp.has(activeTargetOwner)) {
+            const baseline = new Set(
+              [curWinTitle, ...editableVals].filter(
+                (v) => v.length >= 2 && !/^(?:无标题|未命名|新建|备忘录|Notes|TextEdit|Untitled)/i.test(v),
+              ),
+            );
+            preExistingDocTitlesByApp.set(activeTargetOwner, baseline);
+          } else {
+            const baseline = preExistingDocTitlesByApp.get(activeTargetOwner);
+            if (
+              (curWinTitle && !baseline.has(curWinTitle) && /^(?:无标题|未命名|新建|Untitled)/i.test(curWinTitle))
+              || (hasBlankOrUntitledEditable && editableVals.every((v) => !baseline.has(v)))
+            ) {
+              confirmedBlankOrNewDoc = true;
+            }
+          }
+        }
         const winSummary = wins
           .slice(0, 7)
           .map((w) => `${w.owner_name}${w.window_title ? `("${w.window_title}")` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
           .join('; ');
 
-        const rawPlan = await callUniHubMultimodalJson({
-          systemPrompt:
-            '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器自主规划智能体（System-2 Multimodal ReAct Brain）。用户的指令千变万化，绝不能靠死记硬背，你必须先理解用户的完整意图，把任务拆解成清晰的动作序列，结合【实时截图 + 无障碍树 AX + 端侧 ANE-OCR 文字坐标 + 已执行步骤 + 跨步记忆便签】一步步推进并视觉校验最终结果！\n'
-            + '请只输出严格合法 JSON（不要代码块或多余文字）：\n'
-            + '{"intent":"execute|answer|ignore_ambient","thought":"当前画面观察与推理判断","plan_steps":["1. ...","2. ..."],"memory_note":"需要跨窗口记住的读取信息（如网页标题/计算结果，无则留空）","done":false,"step_label":"本步动作简述","actions":[{"type":"click_and_type|triple_click_and_type|open_app|activate_app|open_url|click|double_click|right_click|type|press|scroll|point|wait|none","ax_id":0,"point":[500,300],"name":"","url":"","text":"","replace_line":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报（含所查询/计算的具体答案）"}\n'
-            + '核心思考与执行准则：\n'
-            + '1. 【意图拆解与完成判定】：仔细阅读【用户目标】里的每一个子要求（例如：打开A看信息 -> 打开B新建 -> 写标题 -> 写多行正文 -> 保存，或打开计算器算算式 -> 读结果告诉用户）。只有当**所有子要求都已实际执行，且在最新截图/AX表中亲眼确认结果无误**时，才能设 "done":true（此时设 "actions":[{"type":"none"}] 并在 "reply" 中完整汇报结果）！凡是刚执行完打开应用、跳转网页、点击弹窗、输入或计算动作，还未看到执行后的新画面确认时，一律设 "done":false！\n'
-            + '2. 【跨应用工作记忆】：若用户要求从当前页面/应用读取某信息（如大标题、数字、文本）再去另一个应用使用，必须在看到该信息时立即写入 "memory_note"（例如 "网页大标题=Example Domain"），后续切换窗口后直接从【跨步记忆便签】取用！\n'
-            + '3. 【控件定位与单步连贯动作 actions】：\n'
-            + '   - 若控件确切在【无障碍控件表】且位置吻合，填整数 "ax_id":编号；若目标（如弹窗菜单项“普通笔记”或网页无标签元素）不在表中，**必须设 "ax_id":0** 并参考【端侧 ANE-OCR 坐标】或截图 0..1000 归一化坐标填 "point":[x,y]！\n'
-            + '   - 当同一窗口内多个目标控件**已经在当前画面全部可见**（例如空白笔记已打开，要依次写标题、写多行正文、按 cmd+s 保存；或计算器已打开，依次点击/按键全部清除、数字、乘号、数字、等于），可在 "actions" 数组中一次给出 1~10 个连贯动作（如：[{"type":"triple_click_and_type","ax_id":标题id,"text":"标题内容"},{"type":"click_and_type","ax_id":0,"point":[520,350],"text":"第一行","press_enter":true},{"type":"type","text":"第二行"},{"type":"press","keys":"cmd+s"}]），一次性连贯完成！注意：在有道云笔记空白页中，value 含“无标题笔记”的 TextField 即为标题框（填其 ax_id），其正下方的正文区不在 AX 表中（必须设 "ax_id":0，point 横坐标取 480~560 居中偏左区域、纵坐标取 340~380，切勿点顶部 y<160 或右侧边缘 x>850）！\n'
-            + '   - 替换单行默认占位标题（如“无标题笔记(1)”）时，使用 "type":"triple_click_and_type"（或 "replace_line":true），切勿使用 cmd+a！\n'
-            + '   - 凡涉及切换窗口/打开应用(open_app/activate_app)、打开网址(open_url)、或点击会弹出子菜单的按钮（如点击“+”新建），本轮 "actions" **只放这 1 个动作**并设 "done":false，等下一轮看到新画面后再操作下一步！\n'
-            + '4. 【新建笔记零数据抹除铁律】：当用户要求“新建笔记/新建文档”时，严禁发送 cmd+a / backspace / delete 清空已有旧笔记冒充新建！在有道云笔记中：若未见“+”号（处于单篇全屏或有搜索词），先点顶部“全部笔记”面包屑或搜索框清空；见到搜索框旁“+”新建按钮则点“+”；画面已弹出“普通笔记”菜单时**绝不可再点“+”**，直接点菜单里的“普通笔记”（设 "ax_id":0，用 OCR/视觉坐标）！\n'
-            + '5. 【计算器与通用软件技巧】：操作 macOS 计算器(Calculator)时，将其打开到前台后，既可点击无障碍表中的数字/运算符按钮（"乘"、"加"、"等于"），也可依次发送 press 按键（如 "escape" 清零，或逐个数字/"*"/"+"/"-"/"/"/"return"），下一轮从截图或无障碍表读取显示屏结果并在 "reply" 汇报。\n'
-            + '6. 若 viaVoice=true 且明显是与第三方旁人闲聊（非对助手下指令或提问），设 "intent":"ignore_ambient", "done":true, "actions":[{"type":"none"}]。严禁擅自发送 cmd+w / cmd+q / cmd+tab / cmd+space，严禁未点名向 Antigravity / 犇马 输入文字！',
-          userParts: [
-            {
-              type: 'text',
-              text:
-                `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
-                + `最近对话: ${conversationTurns.slice(-4).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n`
-                + `最近操作应用: ${lastTargetAppName || '无'} | 上次定位: ${lastGroundedTarget ? `${lastGroundedTarget.label}@[${lastGroundedTarget.nx},${lastGroundedTarget.ny}]` : '无'}\n`
-                + `跨步记忆便签: ${workingMemoryNotes.join(' | ') || '无'}\n`
-                + `前台可见窗口: ${winSummary || '无'}\n`
-                + (usingBgTarget && targetWin ? `【当前后台无感绑定目标窗口】: ${targetWin.owner_name}${targetWin.window_title ? `("${targetWin.window_title}")` : ''} [${capX},${capY} ${capW}x${capH}]\n` : '')
-                + (ocrHintLines ? `【端侧 ANE-OCR 屏幕文字精确坐标】:\n${ocrHintLines}\n` : '')
-                + (axTable ? `【目标窗口无障碍控件表(仅当目标确切在表中时填 ax_id，否则填 0)】:\n${axTable}\n` : '')
-                + `已执行步骤: ${executedHistory.join(' -> ') || '无（第1步）'}\n`
-                + `用户目标: ${goal}`,
-            },
-            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${snap.jpeg_b64}` } },
-          ],
-          maxTokens: 480,
-          timeoutMs: 12_000,
+        // Universal Objective Post-Action UI State Diff (works across ALL apps with zero app-specific rules!):
+        const curSigs = new Set(somTargets.map((t) => `${t.role}:${t.label || t.placeholder || ''}`));
+        const focusedNow = somTargets.find((t) => t.focused);
+        const curFocusedSig = focusedNow
+          ? `#${focusedNow.id} ${focusedNow.role} "${focusedNow.label || focusedNow.placeholder || ''}" val="${focusedNow.value || ''}"`
+          : '';
+        const diffNotes = [];
+        if (step > 1) {
+          const diffRatio = Number(snap?.outcome?.raw_changed_ratio ?? 1);
+          if (prevOwnerName && activeTargetOwner !== prevOwnerName) {
+            diffNotes.push(`焦点窗口已切换: ${prevOwnerName} -> ${activeTargetOwner}`);
+          }
+          const newlyAppeared = somTargets
+            .filter((t) => (t.label || t.placeholder) && !prevTargetSigs.has(`${t.role}:${t.label || t.placeholder || ''}`))
+            .slice(0, 10)
+            .map((t) => `#${t.id}[${t.role}]"${t.label || t.placeholder}"`);
+          if (newlyAppeared.length > 0) {
+            diffNotes.push(`界面新出现控件/菜单项: ${newlyAppeared.join(', ')}`);
+          }
+          if (curFocusedSig && curFocusedSig !== prevFocusedSig) {
+            diffNotes.push(`当前焦点控件: ${curFocusedSig}`);
+          }
+          if (prevStepWasClick && diffRatio < 0.002 && newlyAppeared.length === 0 && curFocusedSig === prevFocusedSig) {
+            diffNotes.push(`⚠️ 上一步点击 ${prevClickSummary} 未引起任何画面、菜单或焦点变化，请勿原地重复点击同一编号，改选正确 #target_id 或先解除遮挡/过滤状态！`);
+          }
+        }
+        prevOwnerName = activeTargetOwner;
+        prevTargetSigs = curSigs;
+        prevFocusedSig = curFocusedSig;
+        prevStepWasClick = false;
+
+        const systemPromptText =
+          '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器视觉规划智能体（Set-of-Mark Multimodal ReAct Agent）。\n'
+          + '当前截图中已用彩色边框与数字标签 [1]..[N] 标出了所有可交互控件与输入区（绿色=可输入文本框/富文本编辑区，橙色=无障碍按钮/控件，青色=端侧OCR视觉文字/弹窗项），并与下方【Set-of-Mark 控件编号表】一一对应！\n'
+          + '请结合用户意图自主推理、拆解动作并在正确位置执行正确操作，只输出严格合法单行或多行 JSON（不要 Markdown 代码块；JSON 字符串内部若需引用词语请一律用单引号 \'\' 或中文书名号/引号「」，严禁在 JSON 字符串值内部裸写未转义的英文双引号 "）：\n'
+          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（如网页标题/计算结果，无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click|double_click|right_click|type_into|type|press|scroll|open_app|activate_app|open_url|point|overlay_circle|overlay_clear|wait|none","target_id":0,"point":[500,300],"name":"","url":"","text":"","replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
+          + '通用操控基本原理（适用于所有软件，不依赖特定应用死规则）：\n'
+          + '1. 【精准定位机制（Set-of-Mark 优先）】：\n'
+          + '   - 点击控件或向指定区域输入文字时，直接查看截图中画在目标控件上的数字编号 `[编号]` 与【控件编号表】，填入 `"target_id": 编号`！系统会自动落点到该控件的安全内部坐标。\n'
+          + '   - 仅当目标是一片没有任何 `[编号]` 标记的空白编辑画布时，才设 `"target_id": 0` 并根据截图视觉位置填 0..1000 归一化坐标 `"point": [x, y]`。\n'
+          + '2. 【在正确输入框做正确输入（type_into）】：\n'
+          + '   - 向任意输入框/搜索框/标题栏/正文编辑区写字，统一使用 `"type": "type_into", "target_id": 编号(或"point":[x,y]), "text": "内容"`（注意控件表中的 `val` 字段用 `↵` 表示已存在的换行符；若 `val` 中已包含你刚输入的两行内容 `第一行↵第二行`，说明输入已完全成功，切勿再次点击同一 `RichEditor` 重复输入！）。\n'
+          + '   - 切勿把正文输进侧边栏搜索框 `SearchInput`！打开新网址优先用 `"type": "open_url", "url": "https://..."`（自动保护现有标签页并在新标签页打开）；在网页内部搜索时，认准网页中央或顶部的网页搜索输入框 `#编号` 并设 `"press_enter": true`。\n'
+          + '   - 若要**替换**单行输入框内原有的默认占位标题（如“无标题…”、“Untitled”）或旧文本，设 `"replace": true`（系统会自动三击单行替换，严禁发送 `cmd+a` 或 `backspace` 清空用户已有文档！）。\n'
+          + '3. 【单步界面切换 vs 同屏连贯动作】：\n'
+          + '   - 凡会改变界面结构的动作——打开/切换应用(`open_app`/`activate_app`)、打开网址(`open_url`)、或点击会弹出下拉菜单/对话框/视图切换的按钮——本轮 `"actions"` **只放这 1 个动作**并设 `"done": false`！等下一轮从【界面变化反馈】和最新截图中看到新弹出的菜单项 `#编号` 或新界面后，再点击下一步！\n'
+          + '   - 当同一界面内多个目标控件**已在当前截图全部可见**（例如空白编辑页已打开，依次写标题、写多行正文、按 `cmd+s` 保存；或计算器按钮已可见，依次按键计算），可在 `"actions"` 数组中一次给出 1~10 个连贯动作！\n'
+          + '4. 【新建文稿/笔记的通用空白态核验与保存铁律】：当用户要求“新建”任何文档/笔记/备忘录并写入内容时：\n'
+          + '   - 必须通过窗口内的新建按钮（如 `+` / 新建图标）创建新页；若窗口侧边栏当前处于搜索框激活状态（如有搜索清空 `×` 遮住了新建列表）或处于单篇子视图而找不到新建按钮，先点击搜索框右侧清空 `×` 或返回上级列表/主导航栏，使新建按钮显露出来！\n'
+          + '   - **严禁在未进入空白新页前写字**：在执行任何 `type_into` / `type` 之前，必须核对当前编辑区是否已是全新空白页（标题/正文为空或“无标题/Untitled”）！如果画面上依然显示着此前的旧文档标题与旧正文，说明还没有真正新建成功，绝对禁止往旧文档上写字，必须继续完成新建点击流程！\n'
+          + '   - **通用保存与防重复输入**：在任何桌面或网页文档/笔记软件中执行“保存”时，若界面无明确文字为“保存 / Save”的按钮，统一发送快捷键 `{"type":"press","keys":"cmd+s"}`，**严禁**乱点工具栏上的“插入 / 格式 / 更多”等无关按钮充当保存！一旦截图或控件 `val` 中已出现写好的标题与正文，**严禁**再次向编辑区重复二次写入相同正文（若有误打开的菜单按 `escape` 关闭即可）！\n'
+          + '5. 【跨窗口记忆与完成视觉校验】：跨软件搬运信息时，看到源信息立即写入 `"memory_note"`；只有当用户要求的**所有子步骤都已执行，且在最新截图中亲眼确认结果已生效**时，才设 `"done": true, "actions": [{"type": "none"}]` 并给出准确 `"reply"`！\n'
+          + '6. 若 `viaVoice=true` 且明显是与旁人闲聊（非对助手说话），返回 `"intent": "ignore_ambient", "done": true, "actions": [{"type": "none"}]`。严禁未点名向 Antigravity / 犇马 自身窗口输入文字！';
+
+        const userPromptParts = [
+          {
+            type: 'text',
+            text:
+              `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
+              + `最近对话: ${conversationTurns.slice(-4).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n`
+              + `最近操作应用: ${lastTargetAppName || '无'} | 跨步记忆便签: ${workingMemoryNotes.join(' | ') || '无'}\n`
+              + `活跃窗口列表: ${winSummary || '无'}\n`
+              + (usingBgTarget && targetWin ? `【当前后台目标窗口】: ${targetWin.owner_name}${targetWin.window_title ? `("${targetWin.window_title}")` : ''} [${capX},${capY} ${capW}x${capH}]\n` : '')
+              + (diffNotes.length > 0 ? `【上一步执行后的界面客观变化反馈】:\n${diffNotes.join('\n')}\n` : '')
+              + (somTable ? `【当前画面 Set-of-Mark 控件编号表（与截图中彩色 [编号] 一一对应）】:\n${somTable}\n` : '')
+              + `已执行步骤: ${executedHistory.join(' -> ') || '无（第1步）'}\n`
+              + `用户目标: ${goal}`,
+          },
+          { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${vlmImageB64}` } },
+        ];
+
+        let rawPlan = await callUniHubMultimodalJson({
+          systemPrompt: systemPromptText,
+          userParts: userPromptParts,
+          maxTokens: step === 1 ? 380 : 280,
+          timeoutMs: 22_000,
         });
 
         if (myRunToken !== activeLoopToken) break;
-        const plan = extractJsonFromText(rawPlan);
+        let plan = extractJsonFromText(rawPlan);
+        if (!plan || typeof plan !== 'object') {
+          if (lastUniHubBillingError) break;
+          rawPlan = await callUniHubMultimodalJson({
+            systemPrompt: `${systemPromptText}\n⚠️上次输出不是合法 JSON！请严格只输出一个紧凑合法的 JSON 对象（plan_steps 填 []，thought 控制在 50 字内），字符串值内不要出现未转义的英文双引号 "！`,
+            userParts: userPromptParts,
+            maxTokens: 240,
+            timeoutMs: 22_000,
+          });
+          if (myRunToken !== activeLoopToken) break;
+          plan = extractJsonFromText(rawPlan);
+        }
         if (!plan || typeof plan !== 'object') break;
 
         if (viaVoice && step === 1 && String(plan.intent || '').toLowerCase() === 'ignore_ambient') {
@@ -2095,7 +2257,7 @@ export const createSuperPilotRuntime = ({
         }
 
         if (typeof plan.memory_note === 'string' && plan.memory_note.trim()) {
-          const note = plan.memory_note.trim().slice(0, 140);
+          const note = plan.memory_note.trim().slice(0, 160);
           if (!workingMemoryNotes.includes(note)) {
             workingMemoryNotes.push(note);
           }
@@ -2104,12 +2266,11 @@ export const createSuperPilotRuntime = ({
         if (
           !announcedPlan
           && step === 1
-          && (Array.isArray(plan.plan_steps) && plan.plan_steps.length >= 2 || (isCompoundGoal && plan.thought))
+          && Array.isArray(plan.plan_steps)
+          && plan.plan_steps.length >= 2
         ) {
           announcedPlan = true;
-          const stepsList = Array.isArray(plan.plan_steps) && plan.plan_steps.length > 0
-            ? plan.plan_steps.map((s) => String(s).trim()).filter(Boolean).join('\n')
-            : '';
+          const stepsList = plan.plan_steps.map((s) => String(s).trim()).filter(Boolean).join('\n');
           const thoughtHdr = String(plan.thought || '').trim();
           pushFeedItem({
             kind: 'action',
@@ -2133,18 +2294,19 @@ export const createSuperPilotRuntime = ({
           const act = (rawActions[aIdx] && typeof rawActions[aIdx] === 'object') ? rawActions[aIdx] : { type: 'none' };
           let actType = String(act.type || 'none').toLowerCase();
           if (actType === 'web_open') actType = 'open_url';
-          if (actType === 'click' && typeof act.text === 'string' && act.text.trim().length > 0) {
-            actType = act.replace_line ? 'triple_click_and_type' : 'click_and_type';
+          if (actType === 'click_and_type' || actType === 'triple_click_and_type') {
+            if (actType === 'triple_click_and_type') act.replace = true;
+            actType = 'type_into';
           }
-          if (actType === 'click_and_type' && act.replace_line) {
-            actType = 'triple_click_and_type';
+          if (actType === 'click' && typeof act.text === 'string' && act.text.trim().length > 0) {
+            actType = 'type_into';
           }
           lastActTypeThisTurn = actType;
           const stepLabel = String(
             (rawActions.length > 1 && act.step_label)
               ? act.step_label
               : (plan.step_label || plan.thought || actType),
-          ).slice(0, 42);
+          ).slice(0, 44);
 
           if (actType === 'none') continue;
 
@@ -2168,50 +2330,48 @@ export const createSuperPilotRuntime = ({
             break;
           }
 
-          let resolvedPt = resolvePointWithAxSnap(act, axElements, capW, capH, capX, capY) || {
-            cx: Math.round(capX + 0.5 * capW),
-            cy: Math.round(capY + 0.5 * capH),
-            nx: 500,
-            ny: 500,
-            viaAx: false,
-          };
+          const resolvedPt = resolveSomTargetOrPoint(act, somTargets, axElements, capW, capH, capX, capY);
+          const { nx, ny, cx: px, cy: py, viaSom, somTarget } = resolvedPt;
+          const targetRefTag = viaSom && somTarget ? `[SoM#${somTarget.id}]` : '';
 
-          // Sub-pixel ANE-OCR snap for non-AX popup items (such as Youdao Note's "普通笔记" React portal):
+          // Never click screen origin `(0, 0)` when model omitted both `target_id` and meaningful `point`!
+          if (['click', 'double_click', 'right_click', 'type_into'].includes(actType) && !viaSom && px <= 8 && py <= 8) {
+            executedHistory.push(`${step}.跳过无效原点坐标(0,0)，请指定控件表中的 target_id`);
+            break;
+          }
+
+          // Universal Runtime New-Document Overwrite Guard (100% app-agnostic):
+          // Block typing into an existing pre-creation user document before a blank new document has opened!
           if (
-            !resolvedPt.viaAx
-            && ocrElements.length > 0
-            && ['click', 'double_click'].includes(actType)
+            isNewDocCreationGoal
+            && !confirmedBlankOrNewDoc
+            && (actType === 'type_into' || actType === 'type')
+            && !/Chrome|Safari|Arc|Edge|Firefox|Brave/i.test(activeTargetOwner)
+            && somTarget?.role !== 'SearchInput'
           ) {
-            const metaHint = `${stepLabel} ${plan.thought || ''}`;
-            for (const kw of ['普通笔记', '空白笔记', '空白文档', '新建笔记', 'Markdown']) {
-              if (metaHint.includes(kw)) {
-                const ocrRes = findDeterministicOcrTarget(ocrElements, kw);
-                if (ocrRes?.hit && !ocrRes.ambiguous) {
-                  const ocrCx = Math.round(Number(ocrRes.hit.cx));
-                  const ocrCy = Math.round(Number(ocrRes.hit.cy));
-                  resolvedPt = {
-                    found: true,
-                    viaAx: false,
-                    cx: ocrCx,
-                    cy: ocrCy,
-                    nx: Math.max(0, Math.min(1000, Math.round(((ocrCx - capX) / Math.max(1, capW)) * 1000))),
-                    ny: Math.max(0, Math.min(1000, Math.round(((ocrCy - capY) / Math.max(1, capH)) * 1000))),
-                  };
-                  break;
-                }
-              }
+            const baseline = preExistingDocTitlesByApp.get(activeTargetOwner);
+            const curFieldVal = String(somTarget?.value || '').trim();
+            const curWinTitle = String(targetWin?.window_title || '').trim();
+            const stillOnOldDoc =
+              baseline
+              && baseline.size > 0
+              && ((curFieldVal && baseline.has(curFieldVal)) || (curWinTitle && baseline.has(curWinTitle) && curFieldVal.length > 0));
+            if (stillOnOldDoc) {
+              executedHistory.push(
+                `${step}.⚠️[护栏阻止覆盖旧文档「${(curFieldVal || curWinTitle).slice(0, 18)}」：尚未进入新建空白页！若侧边栏搜索框正处于激活状态遮住了列表与新建按钮，请先点击搜索框右侧清空按钮或左侧主导航回到列表，再点击新建按钮创建空白页]`,
+              );
+              break;
             }
           }
 
-          const { nx, ny, cx: px, cy: py, viaAx } = resolvedPt;
           if (['click', 'double_click'].includes(actType)) {
             prevStepWasClick = true;
-            prevClickCoords = `${viaAx ? `[AX#${act.ax_id}]` : ''}@(${px},${py})`;
+            prevClickSummary = `${targetRefTag}@(${px},${py})`;
           }
 
           // Hard guard: never autonomously type or press Enter into Antigravity / SuperWagie unless explicitly asked!
           if (
-            (actType === 'type' || actType === 'click_and_type' || actType === 'triple_click_and_type' || (actType === 'press' && /enter|return/i.test(String(act.keys || ''))))
+            (actType === 'type' || actType === 'type_into' || (actType === 'press' && /enter|return/i.test(String(act.keys || ''))))
             && isSelfOrProtectedIDE(activeTargetOwner, goal)
           ) {
             finalSummary = `检测到当前目标窗口位于开发环境「${activeTargetOwner}」，为防止误注入消息已停止自动键入；如需在此窗口输入请明确点名。`;
@@ -2227,7 +2387,7 @@ export const createSuperPilotRuntime = ({
           }
 
           // In Guide mode (`画笔教学`), convert mutating GUI actions into visual step-by-step teaching overlays!
-          if (currentMode === 'guide' && ['click', 'click_and_type', 'triple_click_and_type', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
+          if (currentMode === 'guide' && ['click', 'type_into', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
             await rpcCall('pilot.hud_draw', {
               op: 'cursor',
               x: px,
@@ -2257,57 +2417,86 @@ export const createSuperPilotRuntime = ({
             break;
           }
 
-          if ((actType === 'click_and_type' || actType === 'triple_click_and_type') && typeof act.text === 'string' && act.text.length > 0) {
+          if (actType === 'type_into' && typeof act.text === 'string' && act.text.length > 0) {
             mutatedUiThisTurn = true;
-            // Auto-upgrade single-line default placeholder ("无标题笔记(1)") to `triple_click` so title is cleanly replaced!
-            const matchedAx = Number.isInteger(Number(act.ax_id)) && Number(act.ax_id) > 0
-              ? axElements.find((e) => Number(e.id) === Number(act.ax_id))
-              : axElements.find((e) => Math.hypot(Number(e.cx) - px, Number(e.cy) - py) <= 28 && Number(e.h || 0) <= 72);
-            const curAxVal = String(matchedAx?.value || matchedAx?.label || '').trim();
-            const shouldTripleClick =
-              actType === 'triple_click_and_type'
-              || Boolean(act.replace_line)
-              || /^(?:无标题(?:笔记|文档)?(?:\(\d+\))?|Untitled(?:\s*\d+)?)$/i.test(curAxVal);
-            const safeClickX = shouldTripleClick && matchedAx?.x !== undefined
-              ? Math.round(Math.min(px, Number(matchedAx.x) + 110))
-              : px;
+            const curVal = String(somTarget?.value || somTarget?.label || '').trim();
+            const isBrowserOwner = /Chrome|Safari|Arc|Edge|Firefox|Brave/i.test(activeTargetOwner);
+            const isBrowserAddrBar =
+              isBrowserOwner
+              && Boolean(somTarget?.single_line)
+              && /地址|网址|address|omnibox|url/i.test(`${somTarget?.label || ''} ${somTarget?.placeholder || ''}`);
 
-            lastGroundedTarget = {
-              x: safeClickX,
-              y: py,
-              nx,
-              ny,
-              label: stepLabel,
-              ownerName: activeTargetOwner,
-              isInputTarget: true,
-              at: Date.now(),
-            };
-            if (!suppressBgHudCursor) {
-              await rpcCall('pilot.hud_draw', { op: 'cursor', x: safeClickX, y: py, label: stepLabel, ripple: true, ttl_ms: 3400 }).catch(() => null);
+            // Protect SuperWagie host tab (`127.0.0.1:4789`): if VLM targets the address bar while on host tab, open a new tab first!
+            if (isBrowserAddrBar && /127\.0\.0\.1:4789|localhost:4789/.test(curVal)) {
+              await executeNormalized({ commands: ['press cmd+t'], deterministic_only: true });
+              await sleep(180);
+              const payloadToType = resolveSpokenUrlTarget(act.text) || act.text;
+              const typeRep = await typeTextPreservingNewlines(payloadToType, {
+                trailingEnter: Boolean(act.press_enter),
+              });
+              const out = typeRep?.outcomes?.[0];
+              executedHistory.push(`${step}.${stepLabel}(new_tab:ok)`);
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: `Skydive 闭环执行 · 第 ${step} 步`,
+                tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
+                ok: Boolean(out?.ok ?? true),
+                text: `${stepLabel}（已保护犇马标签页并在新标签页输入「${payloadToType.slice(0, 36)}」${act.press_enter ? ' + 回车' : ''}）`,
+              });
+            } else {
+              const isSingleLineTarget =
+                somTarget ? Boolean(somTarget.single_line) : false;
+              const shouldReplaceSingleLine =
+                Boolean(act.replace || act.replace_line)
+                || isBrowserAddrBar
+                || (isSingleLineTarget && /^(?:无标题|未命名|Untitled)/i.test(curVal));
+
+              lastGroundedTarget = {
+                x: px,
+                y: py,
+                nx,
+                ny,
+                label: stepLabel,
+                ownerName: activeTargetOwner,
+                isInputTarget: true,
+                at: Date.now(),
+              };
+              if (!suppressBgHudCursor) {
+                await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3400 }).catch(() => null);
+              }
+              const focusClickCmd = shouldReplaceSingleLine
+                ? `triple_click ${px} ${py}`
+                : `click ${px} ${py} left`;
+              await executeNormalized({ commands: [focusClickCmd], deterministic_only: true });
+              await sleep(190);
+              const payloadToType = isBrowserAddrBar ? (resolveSpokenUrlTarget(act.text) || act.text) : act.text;
+              const typeRep = await typeTextPreservingNewlines(payloadToType, {
+                trailingEnter: Boolean(act.press_enter),
+              });
+              const out = typeRep?.outcomes?.[0];
+              executedHistory.push(`${step}.${stepLabel}${targetRefTag}(${out?.ok ? 'ok' : 'err'})`);
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: `Skydive 闭环执行 · 第 ${step} 步`,
+                tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
+                ok: Boolean(out?.ok ?? true),
+                text: `${stepLabel}（已在 ${targetRefTag || `(${px}, ${py})`} ${shouldReplaceSingleLine ? '替换' : '聚焦'}写入「${payloadToType.slice(0, 32)}」${act.press_enter ? ' + 回车' : ''}）`,
+              });
             }
-            const focusClickCmd = shouldTripleClick
-              ? `triple_click ${safeClickX} ${py}`
-              : `click ${safeClickX} ${py} left`;
-            await executeNormalized({ commands: [focusClickCmd], deterministic_only: true });
-            await sleep(200);
-            const typeRep = await executeNormalized({
-              commands: [`type ${JSON.stringify(act.text)}`],
-              deterministic_only: true,
-            });
-            if (act.press_enter) {
-              await sleep(90);
-              await executeNormalized({ commands: ['press return'], deterministic_only: true });
-            }
-            const out = typeRep?.outcomes?.[0];
-            executedHistory.push(`${step}.${stepLabel}(${out?.ok ? 'ok' : 'err'})`);
-            pushFeedItem({
-              kind: 'action',
-              role: 'assistant',
-              lane: `Skydive 闭环执行 · 第 ${step} 步`,
-              tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
-              ok: Boolean(out?.ok ?? true),
-              text: `${stepLabel}（已在 (${safeClickX}, ${py}) ${shouldTripleClick ? '替换' : '聚焦并'}输入「${act.text.slice(0, 32)}」${act.press_enter ? ' + 回车' : ''}）`,
-            });
+          } else if (actType === 'overlay_circle') {
+            const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: act.text || goal });
+            finalSummary = plan.reply || `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的透明圆环「${label}」。`;
+            pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: finalSummary });
+            stoppedLoopEarly = true;
+            break;
+          } else if (actType === 'overlay_clear') {
+            await rpcCall('pilot.hud_draw', { op: 'clear' }).catch(() => null);
+            finalSummary = plan.reply || '已清除屏幕上的透明画笔标注。';
+            pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: finalSummary });
+            stoppedLoopEarly = true;
+            break;
           } else {
             let dslCmd = null;
             if (actType === 'open_app' && act.name) {
@@ -2338,7 +2527,21 @@ export const createSuperPilotRuntime = ({
               }
               dslCmd = `click ${px} ${py} right`;
             } else if (actType === 'type' && typeof act.text === 'string' && act.text.length > 0) {
-              dslCmd = `type ${JSON.stringify(act.text)}`;
+              mutatedUiThisTurn = true;
+              const typeRep = await typeTextPreservingNewlines(act.text, {
+                trailingEnter: Boolean(act.press_enter),
+              });
+              const out = typeRep?.outcomes?.[0];
+              executedHistory.push(`${step}.${stepLabel}(${out?.ok ? 'ok' : 'err'})`);
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: `Skydive 闭环执行 · 第 ${step} 步`,
+                tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
+                ok: Boolean(out?.ok ?? true),
+                text: `${stepLabel}（已输入「${act.text.slice(0, 32)}」）`,
+              });
+              dslCmd = null;
             } else if (actType === 'press' && act.keys) {
               const normKeys = Array.isArray(act.keys) ? act.keys.join('+') : String(act.keys).replace(/\s+/g, '');
               if (/^(?:cmd\+tab|cmd\+shift\+tab|cmd\+space)$/i.test(normKeys) && !/(spotlight|切换应用|cmd\+tab|cmd\+space)/i.test(goal)) {
@@ -2349,10 +2552,12 @@ export const createSuperPilotRuntime = ({
             } else if (actType === 'scroll') {
               const amt = Math.max(1, Math.min(20, Number(act.amount || 5)));
               const dy = String(act.direction || 'down').toLowerCase() === 'up' ? amt : -amt;
+              const sx = viaSom ? px : 0;
+              const sy = viaSom ? py : 0;
               if (!suppressBgHudCursor) {
                 await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 2800 }).catch(() => null);
               }
-              dslCmd = `scroll ${px} ${py} 0 ${dy}`;
+              dslCmd = `scroll ${sx} ${sy} 0 ${dy}`;
             } else if (actType === 'point') {
               lastGroundedTarget = { x: px, y: py, nx, ny, label: act.text || stepLabel, at: Date.now() };
               await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: act.text || stepLabel, ripple: true, ttl_ms: 6500 }).catch(() => null);
@@ -2395,10 +2600,6 @@ export const createSuperPilotRuntime = ({
               const out = rep?.outcomes?.[0];
               if (out?.ok && (actType === 'open_app' || actType === 'activate_app' || actType === 'focus_app')) {
                 rememberTargetAppFromDetail(out?.detail, act.name);
-                if (/有道/.test(String(act.name || '')) && isCreateNoteOrDocGoal && currentMode !== 'guide' && currentMode !== 'dry_run') {
-                  await sleep(450);
-                  await runPreCreateYoudaoCleanup();
-                }
               }
               if (String(out?.detail || '').includes('human_mouse_busy')) {
                 finalSummary = '检测到你正在移动鼠标，小傻犇已自动礼让暂停点击，不与你争抢光标。';
@@ -2412,7 +2613,7 @@ export const createSuperPilotRuntime = ({
                 stoppedLoopEarly = true;
                 break;
               }
-              executedHistory.push(`${step}.${stepLabel}(${out?.ok ? 'ok' : 'err'})`);
+              executedHistory.push(`${step}.${stepLabel}${targetRefTag}(${out?.ok ? 'ok' : 'err'})`);
               pushFeedItem({
                 kind: 'action',
                 role: 'assistant',
@@ -2425,10 +2626,12 @@ export const createSuperPilotRuntime = ({
           }
 
           // After any window/app/URL transition action, stop the current macro-batch so the next step
-          // captures a brand-new screenshot + AX + OCR of the transitioned UI before acting further!
+          // captures a brand-new SoM screenshot of the transitioned UI before acting further!
           if (['open_app', 'activate_app', 'focus_app', 'open_url'].includes(actType)) {
             if (actType === 'open_url') {
               await sleep(950);
+            } else {
+              await sleep(350);
             }
             break;
           }
@@ -2441,16 +2644,10 @@ export const createSuperPilotRuntime = ({
           break;
         }
 
-        // Never allow premature blind `done: true` on the same turn that just performed a UI transition or
-        // calculation/creation mutation — require one post-action visual observation turn to verify the screen!
-        const needsPostActionVisualVerify =
-          step < effectiveMaxSteps
-          && mutatedUiThisTurn
-          && (
-            isCreateNoteOrDocGoal
-            || isCompoundGoal
-            || ['open_app', 'activate_app', 'focus_app', 'open_url', 'click', 'double_click'].includes(lastActTypeThisTurn)
-          );
+        // Universal Post-Mutation Visual Verification Rule:
+        // Never allow blind `done: true` on the same turn that mutated the UI (`mutatedUiThisTurn`) —
+        // always take one post-action SoM observation turn to visually confirm the outcome!
+        const needsPostActionVisualVerify = step < effectiveMaxSteps && mutatedUiThisTurn;
 
         if (plan.done && !needsPostActionVisualVerify) {
           reachedDone = true;
@@ -2931,596 +3128,94 @@ export const createSuperPilotRuntime = ({
       }
     }
 
-    // Compound, multi-step, cross-app, or reasoning-required user requests MUST bypass all single-step
-    // regex fast-lanes and go straight to the VLM Closed-Loop Planner Brain (`runSkydiveClosedLoop`)!
+    // Zero Regex UI-Hijacking Policy:
+    // Only explicit armed continuous dictation (`开始听写`), HUD ink clear (`把圆擦掉`), historical frame recall,
+    // or pure generic HUD circle/screen summary are handled as lightweight UI helpers; ALL UI clicking,
+    // typing, URL navigation, web search, document creation, and app operations go straight to the
+    // Unified Set-of-Mark Multimodal ReAct Brain (`runSkydiveClosedLoop`) without regex interception!
     const compoundOrReasoning = !isEarlyDslLine && isCompoundOrReasoningGoal(clean);
     if (!compoundOrReasoning) {
-    // 0a-4b. Browser URL Typing & Web Navigation Fast-Lane
-    //        ("打开浏览器输入网址 baidu.com", "打开浏览器去知乎", "在地址栏输入 github.com 回车", "上百度搜一下 SuperPilot")
-    const webSearchMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:打开|切换到)浏览器[，,\s]*(?:然后|并|再)?)?(?:在百度|用百度|去百度|上百度|百度|在浏览器|用浏览器)(?:里面|里|上)?(?:搜索一下|搜索|搜一下|搜|查一下|查询)\s*[“"「]?(.+?)[”"」]?[。！!？?]*$/,
-    );
-    if (webSearchMatch?.[1]) {
-      const q = webSearchMatch[1].trim();
-      const searchUrl = `https://www.baidu.com/s?wd=${encodeURIComponent(q)}`;
-      const rep = await executeNormalized({
-        commands: [`web_open ${JSON.stringify(searchUrl)}`],
-        deterministic_only: true,
-      });
-      const ok = Boolean(rep?.outcomes?.[0]?.ok ?? true);
-      lastTargetAppName = 'Google Chrome';
-      const msg = `已在浏览器打开并搜索「${q}」（${searchUrl}）。`;
-      recordConversationTurn('assistant', msg);
-      pushFeedItem({
-        kind: 'action',
-        role: 'assistant',
-        lane: '浏览器直达导航',
-        tierBadge: '⚡ 端侧直达 · 0 积分',
-        ok,
-        text: msg,
-      });
-      void maybeSpeakReply(`已在浏览器为你搜索${q}。`, { viaVoice });
-      return getStatus();
-    }
-
-    const urlTypeNavMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:打开|切换到|启动)浏览器[，,\s]*(?:然后|并|并且|再)?\s*(?:打开|访问|跳转到|去|进入|输入网址|输入)?|(?:在|到)(?:浏览器(?:的|里|里面)?)?(?:(?:上面|上方|顶部)(?:的)?)?(?:地址栏|网址栏)(?:那个栏|里面|里|上|中)?(?:输入|填入|写上)(?:网址)?|(?:在|到)浏览器(?:里面|里)?(?:输入|填入)(?:网址)?|(?:输入|填入|访问|跳转到|打开)网址|跳转到网站)\s*[：:，,\s“"「]*([^”"」。！!？?]+)[”"」]?[。！!？?]*$/,
-    );
-    if (urlTypeNavMatch?.[1]) {
-      const resolvedUrl = resolveSpokenUrlTarget(urlTypeNavMatch[1]);
-      if (resolvedUrl) {
-        const quickSnap = await rpcCall('pilot.inspect_screen', {
-          force: false,
-          include_jpeg_b64: false,
-          include_ax: true,
-        }).catch(() => null);
-        const frontOwner = String(quickSnap?.frontmost_window?.owner_name || '');
-        const isBrowserFront = /Chrome|Safari|Arc|Edge|Firefox|Brave|浏览器/i.test(frontOwner);
-        if (!isBrowserFront) {
-          await executeNormalized({
-            commands: ['open_app "Google Chrome"'],
-            deterministic_only: true,
-          });
-          await sleep(280);
-        }
-        const browserSnap = isBrowserFront
-          ? quickSnap
-          : await rpcCall('pilot.inspect_screen', {
-              force: false,
-              include_jpeg_b64: false,
-              include_ax: true,
-            }).catch(() => null);
-        const addrBar = findDeterministicAxTarget(browserSnap?.ax_elements || [], '地址栏');
-        const onHostPanelTab = /127\.0\.0\.1:4789|localhost:4789/.test(String(addrBar?.value || ''));
-        // Open a fresh tab (`Cmd+T`) if current tab is `127.0.0.1:4789` (犇马) so we never clobber the host UI;
-        // otherwise select the existing address bar via `Cmd+L`, paste URL, and press `Return`!
-        const focusAddrCmd = onHostPanelTab ? 'press cmd+t' : 'press cmd+l';
-        await executeNormalized({ commands: [focusAddrCmd], deterministic_only: true });
-        await sleep(160);
-        await executeNormalized({ commands: [`type ${JSON.stringify(resolvedUrl)}`], deterministic_only: true });
-        await sleep(100);
-        const navRep = await executeNormalized({ commands: ['press return'], deterministic_only: true });
-        lastTargetAppName = isBrowserFront ? frontOwner : 'Google Chrome';
-        const ok = Boolean(navRep?.outcomes?.[0]?.ok ?? true);
-        const msg = `已在浏览器地址栏输入网址并跳转到：${resolvedUrl}`;
-        recordConversationTurn('assistant', msg);
-        pushFeedItem({
-          kind: 'action',
-          role: 'assistant',
-          lane: '浏览器地址栏键入跳转',
-          tierBadge: '⚡ 端侧直达 · 0 积分',
-          ok,
-          text: msg,
-        });
-        void maybeSpeakReply('已在浏览器输入网址并打开目标页面。', { viaVoice });
+      // 0a-4. Arm Voice Dictation Mode ONLY when user explicitly says "开始听写 / 开启连续输入"
+      const armDictationMatch = clean.match(
+        /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:开始|开启|进入)(?:连续)?(?:输入|打字|写字|听写)(?:模式)?[。！!？?~呀啊吧呢]*$/,
+      );
+      if (armDictationMatch) {
+        dictationArmedUntil = Date.now() + 45_000;
+        dictationTargetLabel = lastGroundedTarget?.label || '当前焦点输入框';
+        const readyMsg = `已开启连续语音听写模式，请直接说出要输入的正文内容（说“结束输入”退出）。`;
+        recordConversationTurn('assistant', readyMsg);
+        pushFeedItem({ kind: 'action', role: 'assistant', lane: '实时语音听写就绪', ok: true, text: readyMsg });
+        void maybeSpeakReply('已开启听写，请直接说内容。', { viaVoice });
         return getStatus();
       }
-    }
 
-    // 0a-4c. Structured Note Title / Body Direct Writing
-    //        ("写笔记标题 小傻犇测试", "标题就叫 今日纪要", "把标题改成 新标题", "写笔记正文 第一段内容")
-    const structuredFieldMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:写|填写|设置|修改)(?:一下)?(笔记标题|文章标题|文档标题|标题|笔记正文|文档正文|正文)|(?:把|将)(笔记标题|文章标题|标题)(?:改成|设为|写成|叫做|定为)|(?:给笔记|给文章|给文档)?(?:起个)?(笔记标题|标题|笔记正文|正文)(?:就叫|叫做|起名叫|叫|定为|写上|写成|输入|填入|是|为))[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
-    );
-    const normalizedSpatialFromStructured = structuredFieldMatch?.[4]
-      ? {
-          area: (structuredFieldMatch[1] || structuredFieldMatch[2] || structuredFieldMatch[3] || '').includes('标题')
-            ? '笔记标题'
-            : '笔记正文',
-          payload: structuredFieldMatch[4].trim(),
-        }
-      : null;
+      // 0b. Clear HUD ink intent ("把圆擦掉", "清除画笔", "清除标注")
+      if (/(?:清除|清空|擦掉|关掉|去掉).*(?:圆|圈|画笔|标注|箭头|光标)/.test(lower)) {
+        await rpcCall('pilot.hud_draw', { op: 'clear' });
+        const msg = '已清除屏幕上的透明画笔标注。';
+        recordConversationTurn('assistant', msg);
+        pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: msg });
+        await maybeSpeakReply(msg, { viaVoice });
+        return getStatus();
+      }
 
-    // 0a-4d. Newline + Continue Writing ("换行写 第二段...", "换行，再输入...", "另起一行写...")
-    const newlineAndWriteMatch = !normalizedSpatialFromStructured && clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:换行|另起一行|回车|下一行)[，,\s]*(?:然后|再|接着|继续)?(?:输入|写上|写一句|写一段|写|填入)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
-    );
-    if (newlineAndWriteMatch?.[1] && !/^(?:呀|啊|呢|吧|吗)[。！!？?]*$/.test(newlineAndWriteMatch[1].trim())) {
-      const linePayload = newlineAndWriteMatch[1].trim();
-      await executeNormalized({ commands: ['press return'], deterministic_only: true });
-      await sleep(90);
-      const typeRep = await executeNormalized({
-        commands: [`type ${JSON.stringify(linePayload)}`],
-        deterministic_only: true,
-      });
-      const ok = Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
-      const msg = `已换行并继续输入：「${linePayload}」`;
-      recordConversationTurn('assistant', msg);
-      pushFeedItem({
-        kind: 'action',
-        role: 'assistant',
-        lane: '连续段落换行键入',
-        tierBadge: '⚡ 端侧直达 · 0 积分',
-        ok,
-        text: msg,
-      });
-      void maybeSpeakReply('已换行写好啦。', { viaVoice });
-      return getStatus();
-    }
-    // 0a-4. Arm Voice Dictation Mode ONLY when user explicitly says "开始听写 / 开启连续输入" or "在编辑区里面输入" WITHOUT payload!
-    const armDictationMatch = !normalizedSpatialFromStructured && clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:在|到|往)(.+?)(?:里面|里|中|上|内)?)?(?:开始|开启|进入)(?:连续)?(?:输入|打字|写字|听写)(?:模式|文字|内容)?[。！!？?~呀啊吧呢]*$/,
-    );
-    if (armDictationMatch) {
-      const targetArea = String(armDictationMatch[1] || '').trim();
-      let focusedLabel = targetArea || '当前输入框';
-      if (targetArea) {
-        const grounded = await locateElementOnScreenWithVlm({
-          queryText: `${targetArea}（可输入文字的编辑区域）`,
-          includeReply: false,
-          preferTargetWindow: true,
-        });
+      // 0d. Historical 128K Computer Memory & Screen Recall ("刚才那个页面...", "上一个窗口写了什么", "对比刚才和现在")
+      if (/(刚才.*(?:画面|屏幕|窗口|页面|写的|内容)|上一个(?:画面|窗口|页面)|前一个(?:窗口|页面)|回看刚才|对比.*刚才)/.test(lower)) {
+        return recallScreenMemoryWithVlm({ prompt: clean, viaVoice });
+      }
+
+      // 1. Generic HUD circle/arrow or semantic UI element pointing ("X在哪？", "把新建按钮圈出来", "在屏幕上画个圆")
+      const isGenericShapeDraw = /^(?:请|帮我|给我)?(?:在屏幕上画.*(?:圆|圈)|画个?(?:大|小)?(?:圆|圈)|在(?:左上|右上|左下|右下|中间|正中).*画.*(?:圆|圈)|draw a? ?circle)[。！!？?]*$/i.test(clean);
+      const isSemanticElementPointing = !isGenericShapeDraw && (
+        /(在哪|在哪里|哪个位置|怎么找|指给我看|指一下|圈出|圈点|圈一下|标出|标一下|高亮|where is|point to|highlight)/i.test(lower)
+      );
+      if (isSemanticElementPointing) {
+        const grounded = await locateElementOnScreenWithVlm({ queryText: clean });
         if (grounded?.found) {
-          focusedLabel = grounded.label || targetArea;
-          lastGroundedTarget = {
-            x: grounded.cx,
-            y: grounded.cy,
-            nx: grounded.nx,
-            ny: grounded.ny,
-            label: focusedLabel,
-            isInputTarget: true,
-            at: Date.now(),
-          };
-          if (!grounded.usingBackgroundTarget) {
-            await rpcCall('pilot.hud_draw', {
-              op: 'cursor',
-              x: grounded.cx,
-              y: grounded.cy,
-              label: `聚焦：${focusedLabel}`,
-              ripple: true,
-              ttl_ms: 3600,
-            }).catch(() => null);
-          }
-          await executeNormalized({ commands: [`click ${grounded.cx} ${grounded.cy} left`], deterministic_only: true });
-        }
-      } else if (targetFresh && lastGroundedTarget?.isInputTarget) {
-        focusedLabel = lastGroundedTarget.label;
-        await executeNormalized({
-          commands: [`click ${lastGroundedTarget.x} ${lastGroundedTarget.y} left`],
-          deterministic_only: true,
-        });
-      }
-      dictationArmedUntil = Date.now() + 45_000;
-      dictationTargetLabel = focusedLabel;
-      const readyMsg = `已无感聚焦「${focusedLabel}」并开启语音听写，请直接说出你要输入的文字内容（说完可继续口述，说“结束输入”退出）。`;
-      recordConversationTurn('assistant', readyMsg);
-      pushFeedItem({
-        kind: 'action',
-        role: 'assistant',
-        lane: '实时语音听写就绪',
-        ok: true,
-        text: readyMsg,
-      });
-      void maybeSpeakReply(`已聚焦${focusedLabel}，请直接说要输入的内容。`, { viaVoice });
-      return getStatus();
-    }
-
-    // 0a-5. Zero-VLM Direct Typing ("输入 今天下午三点开会" / "输入，AI编程。" / "写上 Hello") -> <250ms!
-    const META_PLACEHOLDER_PAYLOAD_RE =
-      /^(?:呀|啊|呢|吧|吗|什么|一些文字|点文字|一段文字|一些内容|一段内容|一段话|一句话|文字|内容|看看|试试)[。！!？?~呀啊吧呢嘛]*$/;
-    const directTypeMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:直接|接着|继续|再)?(?:输入|写上|填入|打字|键入|写一句|写一段|补充一句)(?:文字|内容|一段话|一句话)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
-    );
-    if (
-      !normalizedSpatialFromStructured
-      && directTypeMatch?.[1]
-      && !META_PLACEHOLDER_PAYLOAD_RE.test(directTypeMatch[1].trim())
-    ) {
-      const payloadText = directTypeMatch[1].trim();
-      const quickSnap = await rpcCall('pilot.inspect_screen', {
-        force: false,
-        include_jpeg_b64: false,
-        include_ax: true,
-        prefer_target_window: true,
-      }).catch(() => null);
-      const targetOwner = String(
-        quickSnap?.target_window?.owner_name || quickSnap?.frontmost_window?.owner_name || '',
-      );
-      if (isSelfOrProtectedIDE(targetOwner, clean)) {
-        const guardMsg = `当前目标位于「${targetOwner}」，为防止误发消息未自动键入；请先打开或切换到目标输入窗口。`;
-        pushFeedItem({ kind: 'action', role: 'assistant', lane: '焦点防误触保护', ok: false, text: guardMsg });
-        void maybeSpeakReply('请先打开或切到要输入文字的窗口。', { viaVoice });
-        return getStatus();
-      }
-      const axList = Array.isArray(quickSnap?.ax_elements) ? quickSnap.ax_elements : [];
-      const hasFocusedEditable = axList.some(
-        (el) => el.focused && ['AXTextArea', 'AXTextField', 'AXComboBox'].includes(el.role),
-      );
-      if (
-        targetFresh
-        && lastGroundedTarget?.isInputTarget
-        && (!lastGroundedTarget.ownerName || !targetOwner || lastGroundedTarget.ownerName === targetOwner)
-        && Date.now() - lastGroundedTarget.at < 45_000
-      ) {
-        await executeNormalized({
-          commands: [`click ${lastGroundedTarget.x} ${lastGroundedTarget.y} left`],
-          deterministic_only: true,
-        });
-        await sleep(140);
-      } else if (!hasFocusedEditable && axList.length > 0) {
-        // NEVER include sidebar `AXSearchField` or browser Omnibox (`cy <= 155` / label `搜索`/`地址和搜索栏`)!
-        // In a browser webpage (`Chrome`/`Safari`), if a single prominent webpage input/textarea exists in the
-        // page viewport (`cy >= 165`, `w >= 180`), auto-focus it; in desktop apps, only auto-focus a large multiline `AXTextArea`.
-        const isBrowserOwner = /Chrome|Safari|Arc|Edge|Firefox|Brave|浏览器/i.test(targetOwner);
-        const editableCandidates = isBrowserOwner
-          ? axList.filter(
-              (el) =>
-                ['AXTextArea', 'AXTextField', 'AXSearchField', 'AXComboBox'].includes(el.role)
-                && !/地址和搜索栏|address and search bar/i.test(String(el.label || ''))
-                && Number(el.cy) >= 165
-                && Number(el.w) >= 180
-                && Number(el.h) >= 24,
-            )
-          : axList.filter(
-              (el) => el.role === 'AXTextArea' && el.w >= 240 && el.h >= 120,
-            );
-        if (editableCandidates.length === 1) {
-          const ed = editableCandidates[0];
-          const safeY = ed.h >= 120 ? Math.round(ed.y + Math.min(ed.h - 24, ed.h * 0.78)) : Math.round(ed.cy);
-          await executeNormalized({
-            commands: [`click ${Math.round(ed.cx)} ${safeY} left`],
-            deterministic_only: true,
-          });
-          await sleep(160);
-        }
-      }
-      const typeRep = await executeNormalized({
-        commands: [`type ${JSON.stringify(payloadText)}`],
-        deterministic_only: true,
-      });
-      const ok = Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
-      const msg = quickSnap?.using_background_target
-        ? `已向「${targetOwner}」写入文字：「${payloadText}」`
-        : `已快速输入文字：「${payloadText}」`;
-      recordConversationTurn('assistant', msg);
-      pushFeedItem({
-        kind: 'action',
-        role: 'assistant',
-        lane: '零延迟文本键入',
-        ok,
-        text: msg,
-      });
-      void maybeSpeakReply('已输入完成。', { viaVoice });
-      return getStatus();
-    }
-
-    // 0a-6. Single-Shot Spatial Typing ("在标题栏输入 小傻犇笔记", "写笔记标题 ...", "写笔记正文 ...", "在搜索框输入 AI编程")
-    const spatialTypeMatch = !normalizedSpatialFromStructured && clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:在|到|往)(.+?)(?:里面|里|中|上|内)?(?:输入|写上|填入|打字|键入|写)(?:文字|内容|一段话|一句话)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
-    );
-    const spatialArea = normalizedSpatialFromStructured?.area || (spatialTypeMatch?.[1] ? spatialTypeMatch[1].trim() : '');
-    const spatialPayload = normalizedSpatialFromStructured?.payload || (spatialTypeMatch?.[2] ? spatialTypeMatch[2].trim() : '');
-    if (
-      spatialArea
-      && spatialPayload
-      && !META_PLACEHOLDER_PAYLOAD_RE.test(spatialPayload)
-    ) {
-      const targetArea = spatialArea;
-      const payloadText = spatialPayload;
-
-      // Fast L0 Deterministic AX lookup (<15ms, 0 credits) for Title / Body / Search / Address Bar before VLM!
-      const fastSnap = await rpcCall('pilot.inspect_screen', {
-        force: false,
-        include_jpeg_b64: false,
-        include_ax: true,
-        prefer_target_window: true,
-      }).catch(() => null);
-      const detHit = findDeterministicAxTarget(fastSnap?.ax_elements || [], targetArea);
-      const grounded = detHit
-        ? {
-            found: true,
-            cx: Math.round(Number(detHit.cx)),
-            cy: Math.round(Number(detHit.cy)),
-            nx: Math.round((Number(detHit.cx) / Math.max(1, Number(fastSnap?.display?.width || 1440))) * 1000),
-            ny: Math.round((Number(detHit.cy) / Math.max(1, Number(fastSnap?.display?.height || 900))) * 1000),
-            label: String(detHit.label || targetArea),
-            replaceUntitled: Boolean(detHit.replaceUntitled),
-            usingBackgroundTarget: Boolean(fastSnap?.using_background_target),
-            tierBadge: '⚡ 端侧 AX · 0 积分',
-          }
-        : await locateElementOnScreenWithVlm({
-            queryText: `${targetArea}（可输入文字的区域）`,
-            includeReply: false,
-            preferTargetWindow: true,
-          });
-      if (grounded?.found) {
-        const { cx, cy, nx, ny, label, usingBackgroundTarget, replaceUntitled, tierBadge } = grounded;
-        lastGroundedTarget = { x: cx, y: cy, nx, ny, label, isInputTarget: true, at: Date.now() };
-        if (!usingBackgroundTarget) {
-          await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `输入：${targetArea}`, ripple: true, ttl_ms: 3600 }).catch(() => null);
-        }
-        const clickCmd = replaceUntitled ? `triple_click ${cx} ${cy}` : `click ${cx} ${cy} left`;
-        await executeNormalized({ commands: [clickCmd], deterministic_only: true });
-        await sleep(220);
-        const typeRep = await executeNormalized({
-          commands: [`type ${JSON.stringify(payloadText)}`],
-          deterministic_only: true,
-        });
-        const ok = Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
-        const msg = `已在「${targetArea}」(${cx}, ${cy}) 精准写入：「${payloadText}」`;
-        recordConversationTurn('assistant', msg);
-        pushFeedItem({
-          kind: 'action',
-          role: 'assistant',
-          lane: 'Skydive 视觉定位键入',
-          tierBadge,
-          ok,
-          text: msg,
-        });
-        void maybeSpeakReply('已经帮你写好啦。', { viaVoice });
-        return getStatus();
-      }
-    }
-
-    // 0a-7. Local-First Deterministic AX + Apple Vision ANE OCR Click ("点击 7", "点一下导出", "双击新建空白文档")
-    //       Executes in <15ms (AX) or ~42ms (ANE-OCR) at 0 UniHub credits; escalates to UniHub `qwen3-vl-plus`
-    //       automatically on pure icons, >=2 ambiguous matches, or `cloud_only` policy!
-    const directClickMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(双击|右击|右键点击|点击|点一下|按一下)\s*[“"「]?([^”"」。！!？?]{1,18})[”"」]?[。！!？?]*$/,
-    );
-    if (
-      routingPolicy === 'local_first'
-      && directClickMatch?.[2]
-      && !/^(?:它|那里|那儿|刚才|这个|这里)$/.test(directClickMatch[2].trim())
-    ) {
-      const clickVerb = directClickMatch[1];
-      const btnQuery = directClickMatch[2].trim();
-      const [modeSt, fastAxSnap] = await Promise.all([
-        rpcCall('pilot.status').catch(() => null),
-        rpcCall('pilot.inspect_screen', {
-          force: false,
-          include_jpeg_b64: false,
-          include_ax: true,
-          prefer_target_window: true,
-        }).catch(() => null),
-      ]);
-      if (modeSt?.mode !== 'guide') {
-        let localHit = findDeterministicAxTarget(fastAxSnap?.ax_elements, btnQuery);
-        let hitEngine = 'AX';
-        let activeSnap = fastAxSnap;
-
-        if (!localHit) {
-          const ocrSnap = await rpcCall('pilot.inspect_screen', {
-            force: true,
-            include_jpeg_b64: false,
-            include_ax: false,
-            include_ocr: true,
-            ocr_query: btnQuery,
-            prefer_target_window: true,
-          }).catch(() => null);
-          const ocrRes = findDeterministicOcrTarget(ocrSnap?.ocr_elements, btnQuery);
-          if (ocrRes?.hit && !ocrRes.ambiguous) {
-            localHit = ocrRes.hit;
-            hitEngine = 'ANE-OCR';
-            activeSnap = ocrSnap;
-          }
-        }
-
-        if (localHit) {
-          const cx = Math.round(Number(localHit.cx));
-          const cy = Math.round(Number(localHit.cy));
-          const sw = Number(activeSnap?.display?.width || 1440);
-          const sh = Number(activeSnap?.display?.height || 900);
-          const label = String(localHit.label || localHit.text || btnQuery);
-          const usingBg = Boolean(activeSnap?.using_background_target);
-          lastGroundedTarget = {
-            x: cx,
-            y: cy,
-            nx: Math.round((cx / Math.max(1, sw)) * 1000),
-            ny: Math.round((cy / Math.max(1, sh)) * 1000),
-            label,
-            at: Date.now(),
-          };
-          if (!usingBg && modeSt?.mode !== 'background') {
-            await rpcCall('pilot.hud_draw', {
-              op: 'cursor',
-              x: cx,
-              y: cy,
-              label: `${hitEngine}直达：${label}`,
-              ripple: true,
-              ttl_ms: 2600,
-            }).catch(() => null);
-          }
-          const clickDsl = clickVerb.startsWith('双')
-            ? `double_click ${cx} ${cy}`
-            : clickVerb.startsWith('右')
-              ? `click ${cx} ${cy} right`
-              : `click ${cx} ${cy} left`;
-          const rep = await executeNormalized({ commands: [clickDsl], deterministic_only: true });
-          const ok = Boolean(rep?.outcomes?.[0]?.ok ?? true);
-          const engineDesc = hitEngine === 'AX' ? '端侧 AX 无障碍树' : '端侧 Apple ANE 神经引擎 OCR';
-          const msg = usingBg
-            ? `已在后台「${activeSnap?.target_window?.owner_name || '目标应用'}」通过【${engineDesc}】触发「${label}」（零移鼠·零切屏）。`
-            : `已通过【${engineDesc}】精准触发「${label}」(${cx}, ${cy})（零移鼠）。`;
-          recordConversationTurn('assistant', msg);
+          const { cx, cy, nx, ny, radius, label, reply, tierBadge } = grounded;
+          lastGroundedTarget = { x: cx, y: cy, nx, ny, label, at: Date.now() };
+          await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label, ripple: true, ttl_ms: 6500 }).catch(() => null);
+          await rpcCall('pilot.hud_draw', { op: 'circle', x: cx, y: cy, radius, label, ttl_ms: 6500 }).catch(() => null);
+          await syncMascotHudState({ bubble: `🎯 已定位：${label}` }).catch(() => null);
+          recordConversationTurn('assistant', reply);
           pushFeedItem({
             kind: 'action',
             role: 'assistant',
-            lane: hitEngine === 'AX' ? '端侧 AX 无感直达' : '端侧 ANE-OCR 无感直达',
-            tierBadge: `⚡ 端侧 ${hitEngine} · 0 积分`,
-            ok,
-            text: msg,
+            lane: 'Skydive 视觉控件精确定位',
+            tierBadge,
+            ok: true,
+            text: `${reply}\n（屏幕逻辑坐标: ${cx}, ${cy}）`,
           });
-          void maybeSpeakReply(`已点击${label}。`, { viaVoice });
+          await maybeSpeakReply(reply, { viaVoice });
           return getStatus();
         }
       }
-    }
-
-    // 0b. Clear HUD ink intent ("把圆擦掉", "清除画笔", "清除标注")
-    if (/(?:清除|清空|擦掉|关掉|去掉).*(?:圆|圈|画笔|标注|箭头|光标)/.test(lower)) {
-      await rpcCall('pilot.hud_draw', { op: 'clear' });
-      const msg = '已清除屏幕上的透明画笔标注。';
-      recordConversationTurn('assistant', msg);
-      pushFeedItem({
-        kind: 'action',
-        role: 'assistant',
-        lane: 'AppKit 屏幕透明画笔',
-        ok: true,
-        text: msg,
-      });
-      await maybeSpeakReply(msg, { viaVoice });
-      return getStatus();
-    }
-
-    // 0c. Contextual follow-up on last visually grounded UI target ("帮我点一下它", "点那里", "点刚才圈的地方", "点它输入...")
-    if (
-      targetFresh
-      && /(点一下它|点击它|点它|点那里|点那儿|点刚才|点这个|打开它|帮我点一下$|确认点击)/.test(lower)
-    ) {
-      const { x, y, label } = lastGroundedTarget;
-      await rpcCall('pilot.hud_draw', { op: 'cursor', x, y, label: `点击：${label}`, ripple: true, ttl_ms: 3600 }).catch(() => null);
-      const clickRep = await executeNormalized({ commands: [`click ${x} ${y} left`], deterministic_only: true });
-      let ok = Boolean(clickRep?.outcomes?.[0]?.ok ?? true);
-      const inputMatch = clean.match(/(?:输入|填入|写上|打字)\s*[“"「]?(.+?)[”"」]?$/);
-      if (inputMatch?.[1]) {
-        await sleep(280);
-        const typeRep = await executeNormalized({
-          commands: [`type ${JSON.stringify(inputMatch[1].trim())}`],
-          deterministic_only: true,
-        });
-        ok = ok && Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
-      }
-      const reply = inputMatch?.[1]
-        ? `已帮你点击刚才定位的「${label}」并输入内容。`
-        : `好的，已帮你点击刚才定位的「${label}」(${x}, ${y})。`;
-      recordConversationTurn('assistant', reply);
-      pushFeedItem({
-        kind: 'action',
-        role: 'assistant',
-        lane: 'Skydive 指点追问接力',
-        ok,
-        text: reply,
-      });
-      await maybeSpeakReply(reply, { viaVoice });
-      return getStatus();
-    }
-
-    // 0d. Historical 128K Computer Memory & Screen Recall ("刚才那个页面...", "上一个窗口写了什么", "对比刚才和现在")
-    if (/(刚才.*(?:画面|屏幕|窗口|页面|写的|内容)|上一个(?:画面|窗口|页面)|前一个(?:窗口|页面)|回看刚才|对比.*刚才)/.test(lower)) {
-      return recallScreenMemoryWithVlm({ prompt: clean, viaVoice });
-    }
-
-    // 1. HUD visual guide / draw circle / arrow / precise VLM UI element grounding ("X在哪？", "把新建按钮圈出来", "在屏幕上画个圆")
-    if (/(画.*箭头|箭头指)/.test(lower)) {
-      const snap = await rpcCall('pilot.inspect_screen', { force: false, include_jpeg_b64: false }).catch(() => null);
-      const sw = Number(snap?.display?.width || cachedDoctorReport?.display?.primary_bounds?.width || 1440);
-      const sh = Number(snap?.display?.height || cachedDoctorReport?.display?.primary_bounds?.height || 900);
-      const x2 = lower.includes('左上') ? Math.round(sw * 0.2) : lower.includes('右上') ? Math.round(sw * 0.8) : Math.round(sw * 0.5);
-      const y2 = (lower.includes('左上') || lower.includes('右上')) ? Math.round(sh * 0.22) : Math.round(sh * 0.48);
-      await rpcCall('pilot.hud_draw', {
-        op: 'arrow',
-        x1: Math.round(sw * 0.5),
-        y1: Math.round(sh * 0.72),
-        x2,
-        y2,
-        label: '小傻犇指示箭头',
-        ttl_ms: 6500,
-      });
-      const msg = `已在屏幕坐标 (${x2}, ${y2}) 绘制发光透明引导箭头。`;
-      recordConversationTurn('assistant', msg);
-      pushFeedItem({
-        kind: 'action',
-        role: 'assistant',
-        lane: 'AppKit 屏幕透明画笔',
-        ok: true,
-        text: msg,
-      });
-      await maybeSpeakReply('已经在屏幕上给你画出指示箭头啦。', { viaVoice });
-      return getStatus();
-    }
-
-    const isGenericShapeDraw = /(在屏幕上画.*(?:圆|圈)|^画个?(?:大|小)?(?:圆|圈)|在(?:左上|右上|左下|右下|中间|正中).*画.*(?:圆|圈)|^draw a? ?circle)/i.test(clean);
-    const isSemanticElementPointing = !isGenericShapeDraw && (
-      /(在哪|在哪里|哪个位置|怎么开|怎么找|指给我看|指一下|圈出|圈点|圈一下|标出|标一下|高亮|where is|point to|highlight)/i.test(lower)
-    );
-
-    if (isSemanticElementPointing) {
-      const grounded = await locateElementOnScreenWithVlm({ queryText: clean });
-      if (grounded?.found) {
-        const { cx, cy, nx, ny, radius, label, reply, tierBadge } = grounded;
-        lastGroundedTarget = { x: cx, y: cy, nx, ny, label, at: Date.now() };
-        await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label, ripple: true, ttl_ms: 6500 }).catch(() => null);
-        await rpcCall('pilot.hud_draw', { op: 'circle', x: cx, y: cy, radius, label, ttl_ms: 6500 }).catch(() => null);
-        await syncMascotHudState({ bubble: `🎯 已定位：${label}` }).catch(() => null);
-        recordConversationTurn('assistant', reply);
-        pushFeedItem({
-          kind: 'action',
-          role: 'assistant',
-          lane: 'Skydive 视觉控件精确定位',
-          tierBadge,
-          ok: true,
-          text: `${reply}\n（屏幕逻辑坐标: ${cx}, ${cy} · 可直接追问“帮我点一下它”）`,
-        });
-        await maybeSpeakReply(reply, { viaVoice });
+      if (isGenericShapeDraw) {
+        const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: clean });
+        await syncMascotHudState({ bubble: `已在屏幕画圆：${label}` }).catch(() => null);
+        const msg = `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的双层发光透明圆环「${label}」（持续 6.5 秒自动淡出，鼠标点击可直接穿透）。`;
+        recordConversationTurn('assistant', msg);
+        pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: msg });
+        await maybeSpeakReply('已经在屏幕上给你画好发光圆环啦。', { viaVoice });
         return getStatus();
       }
-      if (grounded && grounded.found === false && grounded.reply) {
-        recordConversationTurn('assistant', grounded.reply);
-        pushFeedItem({
-          kind: 'action',
-          role: 'assistant',
-          lane: 'Skydive 视觉控件精确定位',
-          ok: false,
-          text: grounded.reply,
-        });
-        await maybeSpeakReply(grounded.reply, { viaVoice });
-        return getStatus();
+
+      const isDslLine = isEarlyDslLine;
+      const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|点一下|双击|右击|滚动|往下|往上|向下|向上|输入|填写|搜索|新建|创建|发送|切换|放大|缩小|拖拽|画|圈|标|算|写|填|选|查)/.test(lower);
+      const hasScreenTopic = /(屏幕|画面|桌面|窗口|页面|网页|界面|报错|弹窗|按钮|菜单|文字|内容)/.test(lower);
+      const isVisualQuestion = !isDslLine && !hasActionVerb && (
+        /(识别|看屏|识屏|屏幕有什么|屏幕上有什么|屏幕内容|当前窗口是什么|正在看什么|分析一下屏幕|这是什么|有什么内容|看到的|总结屏幕|读一下|念一下|what is on|describe.*screen)/i.test(lower)
+        || (attachScreen && /[?？]/.test(clean) && (!viaVoice || hasScreenTopic))
+      );
+
+      if (isVisualQuestion) {
+        const st = await recognizeScreen({ prompt: clean, recordInFeed: true });
+        if (latestPerception?.summary) {
+          recordConversationTurn('assistant', latestPerception.summary);
+          await maybeSpeakReply(latestPerception.summary, { viaVoice });
+        }
+        return st;
       }
-    }
-
-    if (isGenericShapeDraw || /(画.*(?:圆|圈)|\bcircle\b)/i.test(lower)) {
-      const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: clean });
-      await syncMascotHudState({ bubble: `已在屏幕画圆：${label}` }).catch(() => null);
-      const msg = `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的双层发光透明圆环「${label}」（持续 6.5 秒自动淡出，鼠标点击可直接穿透）。`;
-      recordConversationTurn('assistant', msg);
-      pushFeedItem({
-        kind: 'action',
-        role: 'assistant',
-        lane: 'AppKit 屏幕透明画笔',
-        ok: true,
-        text: msg,
-      });
-      await maybeSpeakReply('已经在屏幕上给你画好发光圆环啦。', { viaVoice });
-      return getStatus();
-    }
-
-    const isDslLine = isEarlyDslLine;
-    const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|点一下|双击|右击|滚动|往下|往上|向下|向上|输入|填写|搜索|新建|创建|发送|切换|放大|缩小|拖拽|画|圈|标)/.test(lower);
-    const hasScreenTopic = /(屏幕|画面|桌面|窗口|页面|网页|界面|报错|弹窗|按钮|菜单|文字|内容)/.test(lower);
-    const isVisualQuestion = !isDslLine && !hasActionVerb && (
-      /(识别|看屏|识屏|屏幕有什么|屏幕上有什么|屏幕内容|当前窗口是什么|正在看什么|分析一下屏幕|这是什么|有什么内容|看到的|总结屏幕|读一下|念一下|what is on|describe.*screen)/i.test(lower)
-      || (attachScreen && /[?？]/.test(clean) && (!viaVoice || hasScreenTopic))
-    );
-
-    if (isVisualQuestion) {
-      const st = await recognizeScreen({ prompt: clean, recordInFeed: true });
-      if (latestPerception?.summary) {
-        recordConversationTurn('assistant', latestPerception.summary);
-        await maybeSpeakReply(latestPerception.summary, { viaVoice });
-      }
-      return st;
-    }
     } // end `if (!compoundOrReasoning)`
 
     const isDslLine = isEarlyDslLine;
@@ -3633,6 +3328,19 @@ export const createSuperPilotRuntime = ({
           return getStatus();
         }
         if (!loopRes?.handled) {
+          if (lastUniHubBillingError) {
+            const billingMsg = lastUniHubBillingError;
+            recordConversationTurn('assistant', billingMsg);
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: 'UniHub 额度提示',
+              ok: false,
+              text: billingMsg,
+            });
+            void maybeSpeakReply('UniHub 积分余额不足，请补充额度后再试。', { viaVoice });
+            return getStatus();
+          }
           if (attachScreen && !viaVoice) {
             return recognizeScreen({ prompt: clean, recordInFeed: true });
           }
@@ -3745,7 +3453,9 @@ export const createSuperPilotRuntime = ({
       }
     }
 
-    if (!binding.baseUrl || !binding.apiKey) return null;
+    const sttBaseUrl = binding.sttBinding?.baseUrl || binding.baseUrl;
+    const sttApiKey = binding.sttBinding?.apiKey || binding.apiKey;
+    if (!sttBaseUrl || !sttApiKey) return null;
 
     // 2. UniHub Account Key / LLMRouter OpenAI-SDK transcription service
     if (!fetchImpl || fetchImpl === globalThis.fetch) {
@@ -3754,8 +3464,8 @@ export const createSuperPilotRuntime = ({
           audioBuffer: wavBuf,
           mimeType: 'audio/wav',
           model,
-          baseURL: binding.baseUrl,
-          apiKey: binding.apiKey,
+          baseURL: sttBaseUrl,
+          apiKey: sttApiKey,
           configured: true,
         });
         if (typeof text === 'string' && text.trim()) {
@@ -3772,12 +3482,12 @@ export const createSuperPilotRuntime = ({
     form.append('model', model);
     const controller = new AbortController();
     inFlightAborts.add(controller);
-    const timer = setTimeout(() => controller.abort(), 12_000);
+    const timer = setTimeout(() => controller.abort(), 16_000);
     try {
-      const url = `${String(binding.baseUrl).replace(/\/$/, '')}/audio/transcriptions`;
+      const url = `${String(sttBaseUrl).replace(/\/$/, '')}/audio/transcriptions`;
       const res = await fetchImpl(url, {
         method: 'POST',
-        headers: { authorization: `Bearer ${binding.apiKey}` },
+        headers: { authorization: `Bearer ${sttApiKey}` },
         body: form,
         signal: controller.signal,
       });
@@ -3815,9 +3525,11 @@ export const createSuperPilotRuntime = ({
         const targetFreshNow = Boolean(lastGroundedTarget && (Date.now() - lastGroundedTarget.at < 180_000));
         const dictationNow = Date.now() < dictationArmedUntil;
         let transcript = null;
+        let localFallbackTranscript = null;
 
         // Tier 1 (Local-First SenseVoice ONNX): ~25ms 0-credit decode + noise/chatter screen!
-        // Automatically escalates the exact same `utt.wav_b64` to UniHub `qwen3-asr-flash` on low confidence!
+        // Automatically escalates the exact same `utt.wav_b64` to UniHub `qwen3-asr-flash` on low confidence,
+        // while preserving clean `evalRes.text` as resilient offline fallback if cloud STT is unavailable!
         if (routingPolicy === 'local_first' && typeof utt.local_transcript === 'string' && utt.local_transcript.trim()) {
           const evalRes = evaluateLocalAsrConfidence({
             rawLocalTranscript: utt.local_transcript,
@@ -3831,13 +3543,15 @@ export const createSuperPilotRuntime = ({
           }
           if (evalRes.decision === 'accept_local') {
             transcript = evalRes.text;
+          } else if (evalRes.text && evalRes.reason !== 'garbled_tokens') {
+            localFallbackTranscript = evalRes.text;
           }
         }
 
         if (!transcript) {
           voiceTranscribingCount += 1;
           try {
-            transcript = await transcribeVoiceWav(utt.wav_b64);
+            transcript = (await transcribeVoiceWav(utt.wav_b64)) || localFallbackTranscript;
           } finally {
             voiceTranscribingCount = Math.max(0, voiceTranscribingCount - 1);
           }
