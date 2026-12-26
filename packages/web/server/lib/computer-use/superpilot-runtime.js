@@ -138,7 +138,7 @@ export const hasComputerDirectedSignal = (
 
   // 3. Explicit OS / App / Browser / HUD / Screen Vision / Memory / Workspace commands & questions
   if (
-    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写笔记|写标题|写正文|标题|正文|记一下|粘贴|换行|回车|退格|撤销|保存|搜索|搜一下|查找|查一下|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |save\b|where is|what is on)/i.test(lower)
+    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|刷新|后退|返回上一页|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写一句|再写|接着写|继续写|补充一句|写笔记|写标题|写正文|标题|正文|记一下|粘贴|换行|回车|退格|撤销|保存|搜索|搜一下|查找|查一下|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |save\b|where is|what is on)/i.test(lower)
   ) {
     return true;
   }
@@ -433,7 +433,13 @@ export const findDeterministicAxTarget = (axElements = [], rawQuery = '') => {
     return !/(删除|移除|废纸篓|回收站|关闭窗口|退出|格式化|erase|delete|trash)/i.test(lbl);
   };
 
-  if (/^(?:搜索框|查找框|搜索栏|网页搜索框)$/.test(q)) {
+  // Normalize colloquial region descriptions ("笔记标题那个栏" -> "笔记标题", "上面的地址栏" -> "地址栏", "百度的搜索框" -> "搜索框")
+  const normRegion = q
+    .replace(/^(?:上面|上方|顶部|下面|下方|底部|左边|左侧|右边|右侧|中间|浏览器|网页|百度|有道云笔记|有道笔记|笔记|当前|这个|那个)(?:的|里|里面)?/, '')
+    .replace(/(?:那个栏|那一栏|那栏|那个框|那一框|那个地方|那个区域|那个位置|编辑区域|输入区域|区域|位置|一栏|地方)$/, '')
+    .replace(/^(?!地址栏$|网址栏$|搜索栏$|查找栏$|标题栏$)(.+?)栏$/, '$1');
+
+  if (/^(?:搜索框|查找框|搜索栏|网页搜索框|搜索)$/.test(q) || /^(?:搜索框|查找框|搜索栏|网页搜索框)$/.test(normRegion)) {
     // 1. Explicit `AXSearchField` or search-labeled input (excluding browser Omnibox `地址和搜索栏`)
     const explicitSearchFields = axElements.filter(
       (el) =>
@@ -459,13 +465,13 @@ export const findDeterministicAxTarget = (axElements = [], rawQuery = '') => {
     );
     if (inPageFields.length === 1) return inPageFields[0];
   }
-  if (/^(?:地址栏|网址栏|浏览器地址栏)$/.test(q)) {
+  if (/^(?:地址栏|网址栏|浏览器地址栏)$/.test(q) || /^(?:地址栏|网址栏)$/.test(normRegion)) {
     const bars = axElements.filter(
       (el) => el.role === 'AXTextField' && /地址|网址|address|omnibox|url/i.test(String(el.label || '')) && isSafeControl(el),
     );
     if (bars.length === 1) return bars[0];
   }
-  if (/^(?:标题|笔记标题|标题栏|文章标题|文档标题)$/.test(q)) {
+  if (/^(?:标题|笔记标题|标题栏|文章标题|文档标题)$/.test(q) || /^(?:标题|笔记标题|文章标题|文档标题)$/.test(normRegion)) {
     const titles = axElements.filter(
       (el) =>
         (el.role === 'AXTextArea' || el.role === 'AXTextField')
@@ -488,7 +494,10 @@ export const findDeterministicAxTarget = (axElements = [], rawQuery = '') => {
       };
     }
   }
-  if (/^(?:编辑区|正文|笔记正文|正文区|内容区|文本区|输入框|文档正文)$/.test(q)) {
+  if (
+    /^(?:编辑区|正文|笔记正文|正文区|内容区|文本区|输入框|文档正文)$/.test(q)
+    || /^(?:编辑区|正文|笔记正文|内容|文本|文档正文)$/.test(normRegion)
+  ) {
     const areas = axElements.filter(
       (el) => (el.role === 'AXTextArea' || el.role === 'AXTextField') && el.w >= 160 && el.h >= 80 && isSafeControl(el),
     );
@@ -553,9 +562,20 @@ export const resolveSpokenUrlTarget = (raw = '') => {
   if (!s) return null;
 
   s = s
+    .replace(/[。．]/g, '.')
+    .replace(/^(?:3w|三w)(?:点|\.)/i, 'www.')
     .replace(/点\s*(com|cn|org|net|io|ai|dev|edu|gov|cc|me)\b/gi, '.$1')
-    .replace(/\bwww\s*点\s*/gi, 'www.')
-    .replace(/\s*斜杠\s*/g, '/');
+    .replace(/\bwww\s*(?:点|\.)\s*/gi, 'www.')
+    .replace(/\s*斜杠\s*/g, '/')
+    .replace(/(?:^|\.)(?:百度)(?=\.(?:com|cn)\b)/g, (m) => (m.startsWith('.') ? '.baidu' : 'baidu'))
+    .replace(/(?:^|\.)(?:知乎)(?=\.(?:com|cn)\b)/g, (m) => (m.startsWith('.') ? '.zhihu' : 'zhihu'))
+    .replace(/(?:^|\.)(?:必应)(?=\.(?:com|cn)\b)/g, (m) => (m.startsWith('.') ? '.bing' : 'bing'))
+    .replace(/(?:^|\.)(?:谷歌)(?=\.(?:com|cn)\b)/g, (m) => (m.startsWith('.') ? '.google' : 'google'))
+    .replace(/(?:^|\.)(?:哔哩哔哩|b站)(?=\.(?:com|cn)\b)/gi, (m) => (m.startsWith('.') ? '.bilibili' : 'bilibili'))
+    .replace(/(?:^|\.)(?:掘金)(?=\.(?:com|cn)\b)/g, (m) => (m.startsWith('.') ? '.juejin' : 'juejin'))
+    .replace(/(?:^|\.)(?:微博)(?=\.(?:com|cn)\b)/g, (m) => (m.startsWith('.') ? '.weibo' : 'weibo'))
+    .replace(/(?:^|\.)(?:淘宝)(?=\.(?:com|cn)\b)/g, (m) => (m.startsWith('.') ? '.taobao' : 'taobao'))
+    .replace(/(?:^|\.)(?:京东)(?=\.(?:com|cn)\b)/g, (m) => (m.startsWith('.') ? '.jd' : 'jd'));
 
   const lower = s.toLowerCase().trim();
   const siteMap = {
@@ -2751,9 +2771,9 @@ export const createSuperPilotRuntime = ({
     }
 
     // 0a-4b. Browser URL Typing & Web Navigation Fast-Lane
-    //        ("打开浏览器输入网址 baidu.com", "输入网址 example.com 并打开", "在地址栏输入 github.com 回车", "在百度搜索 SuperPilot")
+    //        ("打开浏览器输入网址 baidu.com", "打开浏览器去知乎", "在地址栏输入 github.com 回车", "上百度搜一下 SuperPilot")
     const webSearchMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:在百度|用百度|去百度|在浏览器|用浏览器)(?:里面|里|上)?(?:搜索|搜一下|搜|查一下|查询)\s*[“"「]?(.+?)[”"」]?[。！!？?]*$/,
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:打开|切换到)浏览器[，,\s]*(?:然后|并|再)?)?(?:在百度|用百度|去百度|上百度|百度|在浏览器|用浏览器)(?:里面|里|上)?(?:搜索一下|搜索|搜一下|搜|查一下|查询)\s*[“"「]?(.+?)[”"」]?[。！!？?]*$/,
     );
     if (webSearchMatch?.[1]) {
       const q = webSearchMatch[1].trim();
@@ -2779,7 +2799,7 @@ export const createSuperPilotRuntime = ({
     }
 
     const urlTypeNavMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:打开|切换到)浏览器[，,\s]*(?:然后|并|再)?)?(?:(?:在|到)(?:浏览器)?(?:地址栏|网址栏)(?:里面|里|上|中)?(?:输入|填入|写上)(?:网址)?|(?:输入|填入|访问|跳转到|打开)网址|跳转到网站)\s*[：:，,\s“"「]*([^”"」。！!？?]+)[”"」]?[。！!？?]*$/,
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:打开|切换到|启动)浏览器[，,\s]*(?:然后|并|并且|再)?\s*(?:打开|访问|跳转到|去|进入|输入网址|输入)?|(?:在|到)(?:浏览器(?:的|里|里面)?)?(?:(?:上面|上方|顶部)(?:的)?)?(?:地址栏|网址栏)(?:那个栏|里面|里|上|中)?(?:输入|填入|写上)(?:网址)?|(?:在|到)浏览器(?:里面|里)?(?:输入|填入)(?:网址)?|(?:输入|填入|访问|跳转到|打开)网址|跳转到网站)\s*[：:，,\s“"「]*([^”"」。！!？?]+)[”"」]?[。！!？?]*$/,
     );
     if (urlTypeNavMatch?.[1]) {
       const resolvedUrl = resolveSpokenUrlTarget(urlTypeNavMatch[1]);
@@ -2833,9 +2853,9 @@ export const createSuperPilotRuntime = ({
     }
 
     // 0a-4c. Structured Note Title / Body Direct Writing
-    //        ("写笔记标题 小傻犇测试", "标题写上 今日纪要", "把标题改成 新标题", "写笔记正文 第一段内容")
+    //        ("写笔记标题 小傻犇测试", "标题就叫 今日纪要", "把标题改成 新标题", "写笔记正文 第一段内容")
     const structuredFieldMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:写|填写|设置|修改)(?:一下)?(笔记标题|文章标题|文档标题|标题|笔记正文|文档正文|正文)|(?:把|将)(笔记标题|文章标题|标题)(?:改成|设为|写成)|(笔记标题|标题|笔记正文|正文)(?:写上|写成|输入|填入|是|为))[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:写|填写|设置|修改)(?:一下)?(笔记标题|文章标题|文档标题|标题|笔记正文|文档正文|正文)|(?:把|将)(笔记标题|文章标题|标题)(?:改成|设为|写成|叫做|定为)|(?:给笔记|给文章|给文档)?(?:起个)?(笔记标题|标题|笔记正文|正文)(?:就叫|叫做|起名叫|叫|定为|写上|写成|输入|填入|是|为))[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
     );
     const normalizedSpatialFromStructured = structuredFieldMatch?.[4]
       ? {
@@ -2845,6 +2865,33 @@ export const createSuperPilotRuntime = ({
           payload: structuredFieldMatch[4].trim(),
         }
       : null;
+
+    // 0a-4d. Newline + Continue Writing ("换行写 第二段...", "换行，再输入...", "另起一行写...")
+    const newlineAndWriteMatch = !normalizedSpatialFromStructured && clean.match(
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:换行|另起一行|回车|下一行)[，,\s]*(?:然后|再|接着|继续)?(?:输入|写上|写一句|写一段|写|填入)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
+    );
+    if (newlineAndWriteMatch?.[1] && !/^(?:呀|啊|呢|吧|吗)[。！!？?]*$/.test(newlineAndWriteMatch[1].trim())) {
+      const linePayload = newlineAndWriteMatch[1].trim();
+      await executeNormalized({ commands: ['press return'], deterministic_only: true });
+      await sleep(90);
+      const typeRep = await executeNormalized({
+        commands: [`type ${JSON.stringify(linePayload)}`],
+        deterministic_only: true,
+      });
+      const ok = Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
+      const msg = `已换行并继续输入：「${linePayload}」`;
+      recordConversationTurn('assistant', msg);
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: '连续段落换行键入',
+        tierBadge: '⚡ 端侧直达 · 0 积分',
+        ok,
+        text: msg,
+      });
+      void maybeSpeakReply('已换行写好啦。', { viaVoice });
+      return getStatus();
+    }
     // 0a-4. Arm Voice Dictation Mode ONLY when user explicitly says "开始听写 / 开启连续输入" or "在编辑区里面输入" WITHOUT payload!
     const armDictationMatch = !normalizedSpatialFromStructured && clean.match(
       /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:(?:在|到|往)(.+?)(?:里面|里|中|上|内)?)?(?:开始|开启|进入)(?:连续)?(?:输入|打字|写字|听写)(?:模式|文字|内容)?[。！!？?~呀啊吧呢]*$/,
@@ -2907,7 +2954,7 @@ export const createSuperPilotRuntime = ({
     const META_PLACEHOLDER_PAYLOAD_RE =
       /^(?:呀|啊|呢|吧|吗|什么|一些文字|点文字|一段文字|一些内容|一段内容|一段话|一句话|文字|内容|看看|试试)[。！!？?~呀啊吧呢嘛]*$/;
     const directTypeMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:直接)?(?:输入|写上|填入|打字|键入)(?:文字|内容|一段话|一句话)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:直接|接着|继续|再)?(?:输入|写上|填入|打字|键入|写一句|写一段|补充一句)(?:文字|内容|一段话|一句话)?[，,\s：:“"「]*(.+?)[”"」]?[。]?$/,
     );
     if (
       !normalizedSpatialFromStructured
