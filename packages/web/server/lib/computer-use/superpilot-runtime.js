@@ -434,26 +434,30 @@ export const findDeterministicAxTarget = (axElements = [], rawQuery = '') => {
   };
 
   if (/^(?:搜索框|查找框|搜索栏|网页搜索框)$/.test(q)) {
-    // Prefer an in-page / content search field (`cy > 155`, e.g. Baidu/Google/Bing webpage search input)
-    // over Chrome's top Omnibox (`地址和搜索栏`, `cy ~ 97`) when inside a browser!
+    // 1. Explicit `AXSearchField` or search-labeled input (excluding browser Omnibox `地址和搜索栏`)
+    const explicitSearchFields = axElements.filter(
+      (el) =>
+        (el.role === 'AXSearchField'
+          || (['AXTextField', 'AXTextArea', 'AXComboBox'].includes(el.role)
+            && /搜索|查找|search/i.test(String(el.label || ''))
+            && !/地址和搜索栏|address and search bar/i.test(String(el.label || ''))))
+        && isSafeControl(el),
+    );
+    if (explicitSearchFields.length === 1) return explicitSearchFields[0];
+
+    // 2. Unlabeled webpage search box inside browser viewport (`cy > 155`, height `<= 140` so full document
+    //    body editors `h >= 200` are never mistaken for a search bar, e.g. Baidu/Bing homepage search input!)
     const inPageFields = axElements.filter(
       (el) =>
         ['AXSearchField', 'AXTextField', 'AXTextArea', 'AXComboBox'].includes(el.role)
-        && !/地址和搜索栏|address and search bar/i.test(String(el.label || ''))
+        && !/地址和搜索栏|address and search bar|正文|文档/i.test(String(el.label || ''))
         && Number(el.cy) > 155
         && Number(el.w) >= 160
         && Number(el.h) >= 22
+        && Number(el.h) <= 140
         && isSafeControl(el),
     );
     if (inPageFields.length === 1) return inPageFields[0];
-
-    const fields = axElements.filter(
-      (el) =>
-        (el.role === 'AXSearchField'
-          || (el.role === 'AXTextField' && /搜索|查找|search/i.test(String(el.label || '')) && !/地址和搜索栏|address/i.test(String(el.label || ''))))
-        && isSafeControl(el),
-    );
-    if (fields.length === 1) return fields[0];
   }
   if (/^(?:地址栏|网址栏|浏览器地址栏)$/.test(q)) {
     const bars = axElements.filter(
