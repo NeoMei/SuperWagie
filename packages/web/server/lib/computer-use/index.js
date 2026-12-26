@@ -435,6 +435,27 @@ export const createComputerUseRuntime = ({
       await superpilot.startDaemon();
       return { status: 200, body: JSON.stringify(await superpilot.captureFrame(parseJsonBody(body))) };
     }
+    if (method === 'POST' && rawPath === '/api/superpilot/recognize') {
+      const payload = parseJsonBody(body);
+      return { status: 200, body: JSON.stringify(await superpilot.recognizeScreen(payload)) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/chat') {
+      const payload = parseJsonBody(body);
+      return { status: 200, body: JSON.stringify(await superpilot.sendChat(payload)) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/highlight') {
+      const payload = parseJsonBody(body);
+      await superpilot.highlightTargetOnHud(payload);
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/approve') {
+      const payload = parseJsonBody(body);
+      return { status: 200, body: JSON.stringify(await superpilot.resolveApproval(payload)) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/feed/clear') {
+      superpilot.clearFeed();
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
     if (method === 'POST' && rawPath === '/api/superpilot/hud') {
       await superpilot.startDaemon();
       return { status: 200, body: JSON.stringify(await superpilot.drawHud(parseJsonBody(body))) };

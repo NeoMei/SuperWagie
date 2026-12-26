@@ -19,6 +19,55 @@ export interface PilotProbeItem {
   detail?: string;
 }
 
+export interface DetectedWindowInfo {
+  pid: number;
+  owner_name: string;
+  window_title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  masked: boolean;
+}
+
+export interface PilotPerceptionView {
+  capturedAt: string;
+  thumbnailDataUrl: string | null;
+  width: number;
+  height: number;
+  maskedWindows: number;
+  frontmostWindow: DetectedWindowInfo | null;
+  activeWindows: DetectedWindowInfo[];
+  summary: string;
+  source: string;
+}
+
+export interface PilotVoiceTelemetry {
+  speechActive: boolean;
+  speechSegments: number;
+  lastSpeechDurationMs: number;
+  lastRms: number;
+}
+
+export interface PilotFeedItem {
+  id: string;
+  timestamp: string;
+  kind: 'user' | 'recognition' | 'action' | 'approval' | 'workspace';
+  role: 'user' | 'assistant';
+  title?: string;
+  text: string;
+  lane?: string;
+  ok?: boolean;
+  attachedScreen?: boolean;
+  thumbnailDataUrl?: string | null;
+  windows?: DetectedWindowInfo[];
+  resolution?: string;
+  maskedWindows?: number;
+  ticketId?: string;
+  approvalState?: 'pending' | 'approved' | 'rejected' | 'expired';
+  composeText?: string;
+}
+
 export interface PilotStatusView {
   readiness: PilotReadiness;
   running: boolean;
@@ -37,6 +86,9 @@ export interface PilotStatusView {
   micActive: boolean;
   mcpEnabled: boolean;
   probes: PilotProbeItem[];
+  perception: PilotPerceptionView | null;
+  voiceTelemetry: PilotVoiceTelemetry;
+  feed: PilotFeedItem[];
 }
 
 export const ALL_PILOT_MODES: readonly PilotExecutionMode[] = [
@@ -46,6 +98,23 @@ export const ALL_PILOT_MODES: readonly PilotExecutionMode[] = [
   'guide',
   'dry_run',
 ];
+
+const parseWindowInfo = (raw: unknown): DetectedWindowInfo | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const w = raw as Record<string, unknown>;
+  const owner = String(w.owner_name ?? '').trim();
+  if (!owner) return null;
+  return {
+    pid: Number(w.pid ?? 0),
+    owner_name: owner,
+    window_title: String(w.window_title ?? ''),
+    x: Number(w.x ?? 0),
+    y: Number(w.y ?? 0),
+    width: Number(w.width ?? 0),
+    height: Number(w.height ?? 0),
+    masked: Boolean(w.masked),
+  };
+};
 
 export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | null => {
   if (!rawBody) return null;
@@ -60,7 +129,9 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
   const streams = (obj.liveStreams as Record<string, unknown> | undefined) ?? {};
   const display = (obj.display as Record<string, unknown> | undefined) ?? {};
   const mcp = (obj.mcp as Record<string, unknown> | undefined) ?? {};
+  const vt = (obj.voiceTelemetry as Record<string, unknown> | undefined) ?? {};
   const rawProbes = Array.isArray(obj.probes) ? obj.probes : [];
+  const rawFeed = Array.isArray(obj.feed) ? obj.feed : [];
 
   const modeCandidate = String(obj.mode ?? 'smart_hybrid');
   const mode: PilotExecutionMode = (ALL_PILOT_MODES as readonly string[]).includes(modeCandidate)
@@ -72,6 +143,57 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
     r === 'ready' || r === 'permissions_required' || r === 'binary_missing' || r === 'enterprise_blocked'
       ? r
       : 'daemon_stopped';
+
+  let perception: PilotPerceptionView | null = null;
+  if (obj.perception && typeof obj.perception === 'object') {
+    const p = obj.perception as Record<string, unknown>;
+    const wins = Array.isArray(p.activeWindows)
+      ? p.activeWindows.map(parseWindowInfo).filter((x): x is DetectedWindowInfo => x !== null)
+      : [];
+    perception = {
+      capturedAt: String(p.capturedAt ?? ''),
+      thumbnailDataUrl: typeof p.thumbnailDataUrl === 'string' ? p.thumbnailDataUrl : null,
+      width: Number(p.width ?? 1440),
+      height: Number(p.height ?? 900),
+      maskedWindows: Number(p.maskedWindows ?? 0),
+      frontmostWindow: parseWindowInfo(p.frontmostWindow) ?? wins[0] ?? null,
+      activeWindows: wins,
+      summary: String(p.summary ?? ''),
+      source: String(p.source ?? 'native_sck_cg'),
+    };
+  }
+
+  const feed: PilotFeedItem[] = rawFeed
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => {
+      const k = String(item.kind ?? 'action');
+      const kind: PilotFeedItem['kind'] =
+        k === 'user' || k === 'recognition' || k === 'approval' || k === 'workspace' ? k : 'action';
+      const wins = Array.isArray(item.windows)
+        ? item.windows.map(parseWindowInfo).filter((x): x is DetectedWindowInfo => x !== null)
+        : undefined;
+      const aState = String(item.approvalState ?? 'pending');
+      const approvalState: PilotFeedItem['approvalState'] =
+        aState === 'approved' || aState === 'rejected' || aState === 'expired' ? aState : 'pending';
+      return {
+        id: String(item.id ?? `feed-${idx}`),
+        timestamp: String(item.timestamp ?? ''),
+        kind,
+        role: item.role === 'user' ? 'user' : 'assistant',
+        title: typeof item.title === 'string' ? item.title : undefined,
+        text: String(item.text ?? ''),
+        lane: typeof item.lane === 'string' ? item.lane : undefined,
+        ok: typeof item.ok === 'boolean' ? item.ok : undefined,
+        attachedScreen: Boolean(item.attachedScreen),
+        thumbnailDataUrl: typeof item.thumbnailDataUrl === 'string' ? item.thumbnailDataUrl : null,
+        windows: wins,
+        resolution: typeof item.resolution === 'string' ? item.resolution : undefined,
+        maskedWindows: typeof item.maskedWindows === 'number' ? item.maskedWindows : undefined,
+        ticketId: typeof item.ticketId === 'string' ? item.ticketId : undefined,
+        approvalState,
+        composeText: typeof item.composeText === 'string' ? item.composeText : undefined,
+      };
+    });
 
   return {
     readiness,
@@ -99,5 +221,13 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
         detail: typeof p.detail === 'string' ? p.detail : undefined,
       };
     }),
+    perception,
+    voiceTelemetry: {
+      speechActive: Boolean(vt.speech_active),
+      speechSegments: Number(vt.speech_segments ?? 0),
+      lastSpeechDurationMs: Number(vt.last_speech_duration_ms ?? 0),
+      lastRms: Number(vt.last_rms ?? 0),
+    },
+    feed,
   };
 };

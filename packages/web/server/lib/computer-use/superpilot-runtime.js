@@ -15,6 +15,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const MAX_FEED_ITEMS = 80;
 
 const canConnectEndpoint = (socketPath, timeoutMs = 200) => new Promise((resolve) => {
   if (!socketPath) {
@@ -43,6 +44,17 @@ const canConnectEndpoint = (socketPath, timeoutMs = 200) => new Promise((resolve
   client.once('error', () => finish(false, client));
 });
 
+const LANE_LABELS = {
+  instant: '零延迟瞬时指令',
+  browser_skill: 'Browser-Skill 后台语义 DOM',
+  cua_background: 'CUA 后台无感操控',
+  cua_foreground: '前台接管执行',
+  guide_overlay: 'AppKit 屏幕透明画笔',
+  dry_run_simulated: '演练沙盒预演',
+  workspace_callback: '犇马主工作区协同',
+  noop: '系统等待/节流',
+};
+
 export const createSuperPilotRuntime = ({
   openchamberDataDir,
   env = process.env,
@@ -55,6 +67,7 @@ export const createSuperPilotRuntime = ({
   onConfigChanged = () => {},
   spawnImpl = spawn,
   execFileImpl = execFileAsync,
+  fetchImpl = globalThis.fetch,
 }) => {
   const rpcToken = crypto.randomBytes(32).toString('hex');
   let daemonChild = null;
@@ -63,7 +76,25 @@ export const createSuperPilotRuntime = ({
   let daemonOwned = false;
   let lastError = null;
   let reqCounter = 1;
+  let feedCounter = 1;
   let startPromise = null;
+
+  let latestPerception = null;
+  const feedItems = [];
+  const pendingApprovals = new Map();
+
+  const pushFeedItem = (item) => {
+    const entry = {
+      id: `sp-msg-${Date.now()}-${feedCounter++}`,
+      timestamp: new Date().toISOString(),
+      ...item,
+    };
+    feedItems.push(entry);
+    while (feedItems.length > MAX_FEED_ITEMS) {
+      feedItems.shift();
+    }
+    return entry;
+  };
 
   const isEmbeddedMode = () => (
     platform === 'darwin'
@@ -322,6 +353,342 @@ export const createSuperPilotRuntime = ({
     return JSON.parse(stdout);
   };
 
+  const executeNormalized = (params = {}) => {
+    const normalized = { ...params };
+    if (normalized.delegate_workspace && normalized.instruction && !Array.isArray(normalized.commands)) {
+      normalized.commands = [`delegate_workspace ${JSON.stringify(String(normalized.instruction))}`];
+    } else if (normalized.instruction && !normalized.utterance) {
+      normalized.utterance = String(normalized.instruction);
+    }
+    return rpcCall('pilot.execute', normalized);
+  };
+
+  const buildLocalScreenSummary = ({ frontmost, activeWindows, width, height, maskedWindows, prompt }) => {
+    const frontLabel = frontmost
+      ? `${frontmost.owner_name}${frontmost.window_title ? `（${frontmost.window_title}）` : ''}`
+      : '桌面主屏幕';
+    const uniqueApps = [...new Set((activeWindows || []).map((w) => w.owner_name).filter(Boolean))];
+    const lines = [
+      `当前主焦点窗口为 **${frontLabel}**，抓屏分辨率 ${width}×${height}${maskedWindows > 0 ? `（已自动涂黑保护 ${maskedWindows} 个密码/隐私窗口）` : '（未检测到需遮罩的隐私窗口）'}。`,
+    ];
+    if (uniqueApps.length > 0) {
+      lines.push(`可见活跃应用共 ${activeWindows.length} 个窗口：${uniqueApps.slice(0, 6).join('、')}。`);
+    }
+    if (prompt && String(prompt).trim()) {
+      lines.push(`可点击下方任意识别到的窗口标签直接触发屏幕透明圈点引导，或在连接 UniHub 视觉模型后进行深度图文问答。`);
+    }
+    return lines.join('\n');
+  };
+
+  const queryUniHubVision = async ({ jpegB64, prompt, activeWindows }) => {
+    if (typeof resolveUniHubBinding !== 'function' || typeof fetchImpl !== 'function') return null;
+    const binding = await resolveUniHubBinding().catch(() => null);
+    if (!binding?.baseUrl || !binding?.apiKey) return null;
+    const winSummary = (activeWindows || [])
+      .slice(0, 6)
+      .map((w) => `${w.owner_name}${w.window_title ? `: "${w.window_title}"` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
+      .join('; ');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const url = `${String(binding.baseUrl).replace(/\/$/, '')}/chat/completions`;
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${binding.apiKey}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: binding.fastModel || 'deepseek-v4.1-flash',
+          max_tokens: 420,
+          temperature: 0.2,
+          messages: [
+            {
+              role: 'system',
+              content: '你是犇马内置的领航伴侣（SuperPilot）实时视觉与桌面识别助手。请结合屏幕截图与窗口元数据，简洁准确地告诉用户当前屏幕正在展示什么、核心关注点以及下一步可执行的操作建议（使用中文，控制在 3-5 句内）。',
+            },
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: `可见窗口层级: ${winSummary || '无'}\n用户请求: ${prompt || '请识别并概述当前屏幕的核心内容与活跃窗口状态。'}`,
+                },
+                {
+                  type: 'image_url',
+                  image_url: { url: `data:image/jpeg;base64,${jpegB64}` },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      const content = data?.choices?.[0]?.message?.content;
+      return typeof content === 'string' && content.trim() ? content.trim() : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const recognizeScreen = async ({ prompt = '', recordInFeed = true } = {}) => {
+    await startDaemon();
+    const inspected = await rpcCall('pilot.inspect_screen', {
+      force: true,
+      include_jpeg_b64: true,
+    });
+    const stored = inspected?.outcome?.stored || {};
+    const jpegB64 = inspected?.jpeg_b64 || null;
+    const thumbnailDataUrl = jpegB64 ? `data:image/jpeg;base64,${jpegB64}` : null;
+    const activeWindows = Array.isArray(inspected?.active_windows) ? inspected.active_windows : [];
+    const frontmostWindow = inspected?.frontmost_window || activeWindows[0] || null;
+    const width = stored.width || 1440;
+    const height = stored.height || 900;
+    const maskedWindows = stored.masked_windows || 0;
+
+    let vlmText = null;
+    if (jpegB64) {
+      vlmText = await queryUniHubVision({ jpegB64, prompt, activeWindows });
+    }
+    const summary = vlmText || buildLocalScreenSummary({
+      frontmost: frontmostWindow,
+      activeWindows,
+      width,
+      height,
+      maskedWindows,
+      prompt,
+    });
+    const source = vlmText ? 'unihub_vlm' : 'native_sck_cg';
+
+    latestPerception = {
+      capturedAt: new Date().toISOString(),
+      thumbnailDataUrl,
+      width,
+      height,
+      maskedWindows,
+      frontmostWindow,
+      activeWindows,
+      summary,
+      source,
+    };
+
+    if (recordInFeed) {
+      pushFeedItem({
+        kind: 'recognition',
+        role: 'assistant',
+        title: vlmText ? 'UniHub 多模态视觉识别' : '实时屏幕与窗口结构识别',
+        text: summary,
+        thumbnailDataUrl,
+        windows: activeWindows.slice(0, 6),
+        maskedWindows,
+        resolution: `${width}×${height}`,
+      });
+    }
+
+    return getStatus();
+  };
+
+  const highlightTargetOnHud = async ({ queryText = '', windowTarget = null } = {}) => {
+    await startDaemon();
+    let targetWin = windowTarget;
+    if (!targetWin) {
+      const inspected = await rpcCall('pilot.inspect_screen', {
+        force: false,
+        include_jpeg_b64: false,
+      }).catch(() => null);
+      const wins = Array.isArray(inspected?.active_windows)
+        ? inspected.active_windows
+        : (latestPerception?.activeWindows || []);
+      const lower = String(queryText || '').toLowerCase();
+      targetWin = wins.find((w) => {
+        const owner = String(w.owner_name || '').toLowerCase();
+        const title = String(w.window_title || '').toLowerCase();
+        return (owner && lower.includes(owner)) || (title && title.length >= 2 && lower.includes(title));
+      }) || wins[0] || null;
+    }
+
+    const cx = targetWin ? Math.round(targetWin.x + targetWin.width / 2) : 855;
+    const cy = targetWin ? Math.round(targetWin.y + Math.min(targetWin.height / 2, 220)) : 520;
+    const label = targetWin
+      ? `${targetWin.owner_name}${targetWin.window_title ? ` · ${targetWin.window_title.slice(0, 18)}` : ''}`
+      : '领航伴侣视觉引导焦点';
+
+    await rpcCall('pilot.hud_draw', {
+      op: 'circle',
+      x: cx,
+      y: cy,
+      radius: 54,
+      label,
+      ttl_ms: 3200,
+    });
+
+    return { cx, cy, label, targetWin };
+  };
+
+  const sendChat = async ({ text = '', attachScreen = true } = {}) => {
+    const clean = String(text || '').trim();
+    if (!clean) return getStatus();
+
+    await startDaemon();
+    pushFeedItem({
+      kind: 'user',
+      role: 'user',
+      text: clean,
+      attachedScreen: Boolean(attachScreen),
+    });
+
+    const lower = clean.toLowerCase();
+
+    // 1. HUD visual guide / circle target intent
+    if (/(圈出|圈点|标出|画圈|指给我看|在哪|高亮|highlight|circle)/.test(lower)) {
+      const { cx, cy, label } = await highlightTargetOnHud({ queryText: clean });
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: 'AppKit 屏幕透明画笔',
+        text: `已在桌面物理坐标 (${cx}, ${cy}) 用鼠标穿透透明画笔圈出「${label}」（3.2 秒自动淡出，不拦截任何鼠标点击，也不会污染后续截屏）。`,
+      });
+      return getStatus();
+    }
+
+    // 2. Screen recognition / visual Q&A intent
+    const isDslLine = /^(click|double_click|right_click|move|drag|scroll|type|press|wait|open_app|web_|overlay_|delegate_workspace)\b/i.test(clean);
+    const isInstant = /^(向下滚动|往下滑|往下滚|向上滚动|往上滑|往上滚|下一个标签|上一个标签|放大|缩小|清除标注|清空画笔|打开.+|启动.+|scroll |next tab|previous tab|zoom |open |clear)/i.test(clean);
+    const isVisualQuestion = !isDslLine && !isInstant && (
+      /(识别|看屏|屏幕上|当前窗口|正在看|分析一下|这是什么|有什么内容|看到的|总结屏幕|what|screen|window)/.test(lower)
+      || (attachScreen && /[?？]/.test(clean))
+    );
+
+    if (isVisualQuestion) {
+      return recognizeScreen({ prompt: clean, recordInFeed: true });
+    }
+
+    // 3. Coding / repository delegation intent
+    if (!isDslLine && /(代码|仓库|分支|单测|重构|编译|提交|git|pr|bug|修复.*文件)/i.test(lower)) {
+      await executeNormalized({ instruction: clean, delegate_workspace: true });
+      pushFeedItem({
+        kind: 'workspace',
+        role: 'assistant',
+        lane: LANE_LABELS.workspace_callback,
+        text: `已识别为工程研发任务，领航伴侣可将该任务直接填入犇马主会话由代码智能体执行：`,
+        composeText: clean,
+      });
+      return getStatus();
+    }
+
+    // 4. Desktop / Browser action execution (Instant Reflex, DSL, or System-1)
+    const execParams = isDslLine ? { commands: [clean] } : { utterance: clean };
+    try {
+      const report = await executeNormalized(execParams);
+      if (report?.blocked_approval_ticket) {
+        const ticketId = report.blocked_approval_ticket;
+        pendingApprovals.set(ticketId, { execParams, clean });
+        pushFeedItem({
+          kind: 'approval',
+          role: 'assistant',
+          lane: 'SafetyGate 高危操作护栏',
+          ticketId,
+          approvalState: 'pending',
+          text: `检测到高风险系统动作「${clean}」，已被安全护栏拦截（票据有效期 30 秒）。请确认是否批准立即放行？`,
+        });
+        return getStatus();
+      }
+
+      const firstOutcome = report?.outcomes?.[0] || null;
+      const laneKey = report?.instant_matched ? 'instant' : (firstOutcome?.lane || 'cua_background');
+      const laneLabel = LANE_LABELS[laneKey] || laneKey;
+      if (firstOutcome) {
+        pushFeedItem({
+          kind: 'action',
+          role: 'assistant',
+          lane: laneLabel,
+          ok: Boolean(firstOutcome.ok),
+          text: firstOutcome.ok
+            ? `已通过【${laneLabel}】完成指令「${clean}」${firstOutcome.detail ? `（${firstOutcome.detail}）` : ''}。`
+            : `指令「${clean}」执行未成功：${firstOutcome.detail || '未知驱动返回'}`,
+        });
+      } else if (attachScreen) {
+        return recognizeScreen({ prompt: clean, recordInFeed: true });
+      } else {
+        pushFeedItem({
+          kind: 'action',
+          role: 'assistant',
+          lane: '领航伴侣对话',
+          text: `已收到「${clean}」。可开启「附带截屏」让我结合实时桌面画面识别分析，或直接输入桌面/浏览器操控指令（如“向下滚动”、“打开飞书”、“圈出前台窗口”）。`,
+        });
+      }
+    } catch (err) {
+      if (attachScreen && String(err?.message || '').includes('UniHub API key')) {
+        return recognizeScreen({ prompt: clean, recordInFeed: true });
+      }
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: '执行提示',
+        ok: false,
+        text: `指令处理提示：${err?.message || String(err)}`,
+      });
+    }
+
+    return getStatus();
+  };
+
+  const resolveApproval = async ({ ticketId, approve = true } = {}) => {
+    await startDaemon();
+    const pending = pendingApprovals.get(ticketId);
+    const card = feedItems.find((item) => item.ticketId === ticketId);
+
+    if (!approve) {
+      pendingApprovals.delete(ticketId);
+      if (card) card.approvalState = 'rejected';
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: 'SafetyGate 高危操作护栏',
+        text: `已拒绝并撤销高危动作${pending?.clean ? `「${pending.clean}」` : ''}。`,
+      });
+      return getStatus();
+    }
+
+    const res = await rpcCall('pilot.approve', { ticket_id: ticketId });
+    if (!res?.approved) {
+      if (card) card.approvalState = 'expired';
+      pendingApprovals.delete(ticketId);
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: 'SafetyGate 高危操作护栏',
+        ok: false,
+        text: '审批票据已超过 30 秒有效期或不存在，请重新发起指令。',
+      });
+      return getStatus();
+    }
+
+    if (card) card.approvalState = 'approved';
+    pendingApprovals.delete(ticketId);
+
+    if (pending?.execParams) {
+      const replay = await executeNormalized(pending.execParams);
+      const outcome = replay?.outcomes?.[0];
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: '已获批放行执行',
+        ok: Boolean(outcome?.ok ?? true),
+        text: `已批准并放行执行「${pending.clean}」${outcome?.detail ? `（${outcome.detail}）` : ''}。`,
+      });
+    }
+    return getStatus();
+  };
+
+  const clearFeed = () => {
+    feedItems.splice(0, feedItems.length);
+  };
+
   const getStatus = async () => {
     if (isEnterpriseMode({ env })) {
       return {
@@ -330,6 +697,9 @@ export const createSuperPilotRuntime = ({
         binaryFound: false,
         binarySource: 'missing',
         mcp: mcpBridge?.superPilotStatus?.() || null,
+        perception: null,
+        voiceTelemetry: null,
+        feed: [],
       };
     }
     const bin = discoverBinary();
@@ -368,9 +738,12 @@ export const createSuperPilotRuntime = ({
       memory: liveStatus?.memory || null,
       frames: liveStatus?.frames || null,
       liveStreams: liveStatus?.live_streams || null,
+      voiceTelemetry: liveStatus?.voice_telemetry || null,
       display: doctorReport?.display || null,
       probes: doctorReport?.probes || [],
       mcp: mcpBridge?.superPilotStatus?.() || null,
+      perception: latestPerception,
+      feed: feedItems,
       lastError,
     };
   };
@@ -406,16 +779,13 @@ export const createSuperPilotRuntime = ({
     stopDaemon,
     restartDaemon,
     setMode: (mode) => rpcCall('pilot.set_mode', { mode }),
-    execute: (params = {}) => {
-      const normalized = { ...params };
-      if (normalized.delegate_workspace && normalized.instruction && !Array.isArray(normalized.commands)) {
-        normalized.commands = [`delegate_workspace ${JSON.stringify(String(normalized.instruction))}`];
-      } else if (normalized.instruction && !normalized.utterance) {
-        normalized.utterance = String(normalized.instruction);
-      }
-      return rpcCall('pilot.execute', normalized);
-    },
+    execute: executeNormalized,
     captureFrame: (params = {}) => rpcCall('pilot.capture_frame', params),
+    recognizeScreen,
+    highlightTargetOnHud,
+    sendChat,
+    resolveApproval,
+    clearFeed,
     drawHud: (params = {}) => rpcCall('pilot.hud_draw', {
       ...params,
       ...(params.action && !params.op ? { op: params.action } : {}),
