@@ -200,16 +200,21 @@ export const collectWorkspaceTasks = async (
  * Invalidating also drops an in-flight fan-out from the cache: its epoch check
  * keeps a result that started before the change from being stored afterwards.
  */
-export type TaskReplyCache = {
+export type ReplyCache<T> = {
   /** Drops the cached answer and forgets the in-flight run; epoch moves on. */
   invalidate: () => void;
   /** The cached answer, the in-flight fan-out for the same key, or a new run. */
-  get: (key: string, run: () => Promise<TaskReply>) => Promise<TaskReply>;
+  get: (key: string, run: () => Promise<T>) => Promise<T>;
 };
 
-export const createTaskReplyCache = (ttlMs: number): TaskReplyCache => {
-  let cached: { key: string; at: number; reply: TaskReply } | null = null;
-  let inflight: { key: string; promise: Promise<TaskReply> } | null = null;
+export type TaskReplyCache = ReplyCache<TaskReply>;
+
+export const createTaskReplyCache = <T = TaskReply>(
+  ttlMs: number,
+  now: () => number = Date.now,
+): ReplyCache<T> => {
+  let cached: { key: string; at: number; reply: T } | null = null;
+  let inflight: { key: string; promise: Promise<T> } | null = null;
   let epoch = 0;
   return {
     invalidate: () => {
@@ -218,11 +223,11 @@ export const createTaskReplyCache = (ttlMs: number): TaskReplyCache => {
       inflight = null;
     },
     get: (key, run) => {
-      if (cached && cached.key === key && Date.now() - cached.at < ttlMs) return Promise.resolve(cached.reply);
+      if (cached && cached.key === key && now() - cached.at < ttlMs) return Promise.resolve(cached.reply);
       if (inflight && inflight.key === key) return inflight.promise;
       const startEpoch = epoch;
       const promise = run().then((reply) => {
-        if (startEpoch === epoch) cached = { key, at: Date.now(), reply };
+        if (startEpoch === epoch) cached = { key, at: now(), reply };
         return reply;
       });
       const current = { key, promise };
@@ -358,6 +363,25 @@ export type DeliveryAckRequest = {
   retryable?: boolean;
   code?: string | null;
   error?: string | null;
+};
+
+/** Service-side body validation shared by task and project-group delivery acks. */
+export const parseDeliveryAckRequest = (body: JsonRow | null): DeliveryAckRequest | null => {
+  const messageId = jsonText(body?.messageId)?.trim() ?? '';
+  const workspaceId = jsonText(body?.workspaceId)?.trim() ?? '';
+  const leaseToken = jsonText(body?.leaseToken)?.trim() ?? '';
+  if (!messageId || !workspaceId || !leaseToken) return null;
+  const status = jsonText(body?.status);
+  if (status === 'delivered') return { messageId, workspaceId, leaseToken, status };
+  if (status !== 'failed') return null;
+  const retryable = body?.retryable;
+  if (retryable !== true && retryable !== false) return null;
+  const request: DeliveryAckRequest = { messageId, workspaceId, leaseToken, status, retryable };
+  const code = jsonText(body?.code)?.trim();
+  if (code) request.code = code;
+  const error = jsonText(body?.error)?.trim();
+  if (error) request.error = error;
+  return request;
 };
 
 /**

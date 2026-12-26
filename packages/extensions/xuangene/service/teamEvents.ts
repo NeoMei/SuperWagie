@@ -54,6 +54,11 @@ export type TeamEventsDeps = {
   random?: () => number;
 };
 
+export type TeamEventsClientOptions = {
+  statusKey?: 'team_events' | 'group_events';
+  path?: string;
+};
+
 export type TeamEventsClient = {
   poll: (input: { after: string | null; wait: number }) => Promise<TeamEventsPollOutcome>;
 };
@@ -87,10 +92,13 @@ export const parseLoopbackBase = (raw: string): URL | null => {
   }
 };
 
-export const interpretTeamEventsStatus = (status: JsonRow | null): TeamEventsConfig => {
+export const interpretTeamEventsStatus = (
+  status: JsonRow | null,
+  key: 'team_events' | 'group_events' = 'team_events',
+): TeamEventsConfig => {
   if (!status) return { state: 'disabled' };
   const payload = jsonRow(status.payload);
-  const raw = jsonRow(status.team_events) ?? jsonRow(payload?.team_events);
+  const raw = jsonRow(status[key]) ?? jsonRow(payload?.[key]);
   if (!raw) return { state: 'disabled' };
   const stateText = jsonText(raw.state);
   if (stateText === 'disabled') return { state: 'disabled' };
@@ -204,10 +212,15 @@ const stateBody = (state: TeamEventsState, cursor: string | null): TeamEventsRep
   ok: true, cursor, events: [], state,
 });
 
-export const createTeamEventsClient = (deps: TeamEventsDeps): TeamEventsClient => {
+export const createTeamEventsClient = (
+  deps: TeamEventsDeps,
+  options: TeamEventsClientOptions = {},
+): TeamEventsClient => {
   const readToken = deps.readToken ?? readTeamEventsToken;
   const request = deps.request ?? teamEventsHttpRequest;
   const random = deps.random ?? Math.random;
+  const statusKey = options.statusKey ?? 'team_events';
+  const eventsPath = options.path ?? TEAM_EVENTS_PATH;
   let cached: { baseUrl: URL; tokenFile: string } | null = null;
   let inFlight = false;
 
@@ -219,7 +232,7 @@ export const createTeamEventsClient = (deps: TeamEventsDeps): TeamEventsClient =
     } catch {
       status = null;
     }
-    const config = interpretTeamEventsStatus(status);
+    const config = interpretTeamEventsStatus(status, statusKey);
     if (config.state !== 'ok') {
       cached = null;
       return config;
@@ -242,7 +255,7 @@ export const createTeamEventsClient = (deps: TeamEventsDeps): TeamEventsClient =
     after: string | null,
     wait: number,
   ): Promise<TeamEventsHttpReply> => {
-    const target = new URL(TEAM_EVENTS_PATH, baseUrl);
+    const target = new URL(eventsPath, baseUrl);
     if (after !== null && after !== '') target.searchParams.set('after', after);
     target.searchParams.set('wait', String(wait));
     const headers = {
