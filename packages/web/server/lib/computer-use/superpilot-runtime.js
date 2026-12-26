@@ -224,7 +224,7 @@ export const createSuperPilotRuntime = ({
 
       const child = spawnImpl(bin.binaryPath, args, {
         env: buildRuntimeEnv(socketPath),
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['ignore', 'ignore', 'pipe'],
         windowsHide: true,
       });
 
@@ -232,6 +232,13 @@ export const createSuperPilotRuntime = ({
       daemonPid = child.pid || null;
       daemonStartedAt = new Date().toISOString();
       daemonOwned = true;
+
+      child.stderr?.on?.('data', (chunk) => {
+        const text = String(chunk || '').trim();
+        if (text) {
+          lastError = text.slice(-500);
+        }
+      });
 
       child.on('exit', () => {
         if (daemonChild === child) {
