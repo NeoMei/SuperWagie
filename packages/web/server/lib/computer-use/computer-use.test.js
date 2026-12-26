@@ -10,6 +10,8 @@ import { createComputerUseRuntime } from './index.js';
 import {
   computeBigramContainment,
   extractJsonFromText,
+  findDeterministicAxTarget,
+  formatAxElementsTable,
   hasComputerDirectedSignal,
   isNoiseOrBackchannelUtterance,
   isUnrequestedDestructiveAction,
@@ -772,5 +774,24 @@ describe('computer-use config ownership', () => {
         stepLabel: '点击搜索框清空×退出搜索',
       }).blocked,
     ).toBe(false);
+
+    // 7. Native macOS Accessibility (AX) deterministic control matching & table formatting
+    const mockAx = [
+      { id: 1, role: 'AXStaticText', label: '编辑字段', value: '0', cx: 616, cy: 662, w: 19, h: 36 },
+      { id: 2, role: 'AXButton', label: '删除', value: '', cx: 439, cy: 712, w: 48, h: 48 },
+      { id: 6, role: 'AXButton', label: '7', value: '', cx: 439, cy: 766, w: 48, h: 48 },
+      { id: 17, role: 'AXButton', label: '加', value: '', cx: 601, cy: 874, w: 48, h: 48 },
+      { id: 21, role: 'AXButton', label: '等于', value: '', cx: 601, cy: 928, w: 48, h: 48 },
+      { id: 22, role: 'AXSearchField', label: '搜索笔记', value: '', cx: 340, cy: 112, w: 220, h: 28 },
+      { id: 23, role: 'AXTextArea', label: '文档正文', value: '', cx: 700, cy: 400, w: 500, h: 360 },
+    ];
+    expect(findDeterministicAxTarget(mockAx, '7')?.id).toBe(6);
+    expect(findDeterministicAxTarget(mockAx, '加号')?.id).toBe(17);
+    expect(findDeterministicAxTarget(mockAx, '等号')?.id).toBe(21);
+    expect(findDeterministicAxTarget(mockAx, '搜索框')?.id).toBe(22);
+    expect(findDeterministicAxTarget(mockAx, '编辑区')?.id).toBe(23);
+    // Destructive button ("删除") must never be auto-selected by deterministic AX fast-lane
+    expect(findDeterministicAxTarget(mockAx, '删除')).toBeNull();
+    expect(formatAxElementsTable(mockAx, 3)).toContain('#6 [Button] "7" @(439,766 48x48)');
   });
 });

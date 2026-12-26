@@ -9,8 +9,12 @@ import { transcribeAudio } from '../tts/stt.js';
 import {
   CUA_SILENT_ENV,
   SUPERWAGIE_MACOS_BUNDLE_ID,
+  discoverBskBinary,
+  discoverCuaBinary,
   discoverSuperPilotBinary,
+  resolveBskHome,
   resolveComputerUseShimDir,
+  resolveManagedCuaEndpoint,
   resolveManagedSuperPilotEndpoint,
 } from './paths.js';
 
@@ -223,6 +227,76 @@ export const isUnrequestedDestructiveAction = ({
   return { blocked: false, reason: '' };
 };
 
+export const formatAxElementsTable = (axElements = [], limit = 68) => {
+  if (!Array.isArray(axElements) || axElements.length === 0) return '';
+  return axElements
+    .slice(0, limit)
+    .map((el) => {
+      const role = String(el.role || '').replace(/^AX/, '');
+      const lbl = el.label ? `"${el.label}"` : '';
+      const val = el.value && el.value !== el.label ? ` val="${String(el.value).slice(0, 24)}"` : '';
+      return `#${el.id} [${role}] ${lbl}${val} @(${el.cx},${el.cy} ${el.w}x${el.h})`;
+    })
+    .join('\n');
+};
+
+const AX_SPOKEN_SYNONYMS = {
+  加: ['+', '加', '加号', 'add', 'plus'],
+  加号: ['+', '加', '加号', 'add', 'plus'],
+  '+': ['+', '加', '加号', 'add', 'plus'],
+  减: ['-', '−', '减', '减号', 'subtract', 'minus'],
+  减号: ['-', '−', '减', '减号', 'subtract', 'minus'],
+  '-': ['-', '−', '减', '减号', 'subtract', 'minus'],
+  乘: ['*', '×', '乘', '乘号', 'multiply'],
+  乘号: ['*', '×', '乘', '乘号', 'multiply'],
+  除: ['/', '÷', '除', '除号', 'divide'],
+  除号: ['/', '÷', '除', '除号', 'divide'],
+  等于: ['=', '等于', '等号', 'equals'],
+  等号: ['=', '等于', '等号', 'equals'],
+  '=': ['=', '等于', '等号', 'equals'],
+  归零: ['ac', 'c', '全部清除', '清除', 'clear', 'all clear'],
+};
+
+export const findDeterministicAxTarget = (axElements = [], rawQuery = '') => {
+  if (!Array.isArray(axElements) || axElements.length === 0) return null;
+  const q = String(rawQuery || '')
+    .trim()
+    .replace(/[。！!？?~“”"「」]/g, '')
+    .trim();
+  if (!q) return null;
+  const qLower = q.toLowerCase();
+
+  // Never auto-click destructive or window-control targets without explicit intent
+  const isSafeControl = (el) => {
+    const lbl = String(el.label || '').toLowerCase();
+    return !/(删除|移除|废纸篓|回收站|关闭窗口|退出|格式化|erase|delete|trash)/i.test(lbl);
+  };
+
+  if (/^(?:搜索框|查找框|搜索栏)$/.test(q)) {
+    const fields = axElements.filter((el) => el.role === 'AXSearchField' && isSafeControl(el));
+    if (fields.length === 1) return fields[0];
+  }
+  if (/^(?:编辑区|正文|文本区|输入框|文档正文)$/.test(q)) {
+    const areas = axElements.filter(
+      (el) => (el.role === 'AXTextArea' || el.role === 'AXTextField') && el.w >= 160 && el.h >= 80 && isSafeControl(el),
+    );
+    if (areas.length === 1) return areas[0];
+  }
+
+  const candidates = (AX_SPOKEN_SYNONYMS[qLower] || [qLower]).map((s) => s.toLowerCase());
+  const interactive = axElements.filter(
+    (el) => el.role !== 'AXStaticText' && isSafeControl(el) && String(el.label || '').trim().length > 0,
+  );
+  const exact = interactive.filter((el) => {
+    const lbl = String(el.label || '').trim().toLowerCase();
+    return candidates.includes(lbl);
+  });
+  if (exact.length === 1) {
+    return exact[0];
+  }
+  return null;
+};
+
 const MODE_SHORT_LABELS = {
   smart_hybrid: '智能混合',
   background: '后台无感',
@@ -359,11 +433,24 @@ export const createSuperPilotRuntime = ({
   });
 
   const buildRuntimeEnv = (socketPath) => {
+    const cuaEndpoint = resolveManagedCuaEndpoint({ platform, openchamberDataDir });
+    const cuaBin = discoverCuaBinary({ env, platform, resourcesPath, excludedDirs: [shimDir] });
+    const bskBin = discoverBskBinary({ env, platform, resourcesPath, excludedDirs: [shimDir] });
     const runtimeEnv = {
       ...env,
       ...CUA_SILENT_ENV,
       SUPERPILOT_RPC_TOKEN: rpcToken,
+      BSK_HOME: resolveBskHome(env),
     };
+    if (cuaEndpoint?.socketPath) {
+      runtimeEnv.SUPERPILOT_CUA_SOCKET = cuaEndpoint.socketPath;
+    }
+    if (cuaBin?.found && cuaBin.binaryPath) {
+      runtimeEnv.SUPERPILOT_CUA_BIN = cuaBin.binaryPath;
+    }
+    if (bskBin?.found && bskBin.binaryPath) {
+      runtimeEnv.SUPERPILOT_BSK_BIN = bskBin.binaryPath;
+    }
     if (socketPath) {
       runtimeEnv.SUPERPILOT_SOCKET = socketPath;
     }
@@ -708,11 +795,80 @@ export const createSuperPilotRuntime = ({
     }
   };
 
+  const resolvePointWithAxSnap = (obj, axElements, screenW, screenH) => {
+    const axId = Number(obj?.ax_id);
+    if (Number.isInteger(axId) && axId > 0 && Array.isArray(axElements)) {
+      const matched = axElements.find((el) => Number(el.id) === axId);
+      if (matched && Number.isFinite(matched.cx) && Number.isFinite(matched.cy)) {
+        const cx = Math.round(Number(matched.cx));
+        const cy = Math.round(Number(matched.cy));
+        const nx = Math.round((cx / Math.max(1, screenW)) * 1000);
+        const ny = Math.round((cy / Math.max(1, screenH)) * 1000);
+        return {
+          found: true,
+          viaAx: true,
+          axElement: matched,
+          cx,
+          cy,
+          nx,
+          ny,
+        };
+      }
+    }
+    const normPt = readNormalizedPoint(obj);
+    if (!normPt) return null;
+    const cx = Math.round((normPt.nx / 1000) * screenW);
+    const cy = Math.round((normPt.ny / 1000) * screenH);
+    return {
+      found: true,
+      viaAx: false,
+      axElement: null,
+      cx,
+      cy,
+      nx: normPt.nx,
+      ny: normPt.ny,
+    };
+  };
+
   const locateElementOnScreenWithVlm = async ({ queryText, inspected = null, includeReply = true } = {}) => {
+    // 1. Ultra-fast (<15ms) zero-VLM native Accessibility (`AXUIElement`) exact match when unambiguous!
+    if (!includeReply && !inspected) {
+      const fastAxSnap = await rpcCall('pilot.inspect_screen', {
+        force: false,
+        include_jpeg_b64: false,
+        include_ax: true,
+      }).catch(() => null);
+      const cleanProbe = String(queryText || '').replace(/（.*?）|\(.*?\)/g, '').trim();
+      const axHit = findDeterministicAxTarget(fastAxSnap?.ax_elements, cleanProbe);
+      if (axHit) {
+        const sw = Number(fastAxSnap?.display?.width || 1440);
+        const sh = Number(fastAxSnap?.display?.height || 900);
+        const cx = Math.round(Number(axHit.cx));
+        const cy = Math.round(Number(axHit.cy));
+        const nx = Math.round((cx / Math.max(1, sw)) * 1000);
+        const ny = Math.round((cy / Math.max(1, sh)) * 1000);
+        const label = String(axHit.label || cleanProbe || '目标控件').slice(0, 24);
+        return {
+          found: true,
+          viaAx: true,
+          nx,
+          ny,
+          cx,
+          cy,
+          radius: Math.max(30, Math.min(110, Math.round(Math.max(axHit.w || 40, axHit.h || 40) * 0.7))),
+          label,
+          reply: `已通过原生无障碍树精确定位「${label}」(${cx}, ${cy})。`,
+          screenW: sw,
+          screenH: sh,
+        };
+      }
+    }
+
     const snap = inspected || await rpcCall('pilot.inspect_screen', {
       force: true,
       use_prewarmed: true,
       include_jpeg_b64: true,
+      include_ax: true,
     }).catch(() => null);
     const jpegB64 = snap?.jpeg_b64;
     if (!jpegB64) return null;
@@ -720,44 +876,50 @@ export const createSuperPilotRuntime = ({
     const screenW = Number(snap?.display?.width || 1440);
     const screenH = Number(snap?.display?.height || 900);
     const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
+    const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
+    const axTable = formatAxElementsTable(axElements, 65);
     const winSummary = wins
       .slice(0, 6)
       .map((w) => `${w.owner_name}${w.window_title ? `("${w.window_title}")` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
       .join('; ');
 
     const schemaHint = includeReply
-      ? '{"found":true,"point":[500,300],"radius":44,"label":"控件简短名称","reply":"1句简短口语中文说明位置"}；若画面中确实不存在该目标则输出 {"found":false,"reply":"简短说明当前屏幕未看到该目标"}。'
-      : '{"found":true,"point":[500,300],"label":"控件简短名称"}；若不存在则输出 {"found":false}。直出JSON，无需解释。';
+      ? '{"found":true,"ax_id":0,"point":[500,300],"radius":44,"label":"控件简短名称","reply":"1句简短口语中文说明位置"}；若画面中确实不存在该目标则输出 {"found":false,"reply":"简短说明当前屏幕未看到该目标"}。'
+      : '{"found":true,"ax_id":0,"point":[500,300],"label":"控件简短名称"}；若不存在则输出 {"found":false}。直出JSON，无需解释。';
 
     const raw = await callUniHubMultimodalJson({
       systemPrompt:
-        '你是犇马领航伴侣（SuperPilot）的 Skydive 屏幕视觉定位引擎。请在全屏截图中精确定位用户询问或要求点击/输入的具体 UI 控件/按钮/输入框/编辑区。'
-        + '坐标必须使用整张截图的 0..1000 归一化相对坐标 [x, y]：(0,0) 为左上角，(1000,1000) 为右下角。'
+        '你是犇马领航伴侣（SuperPilot）的“原生无障碍树 AX + 屏幕视觉”融合定位引擎。请在全屏截图中精确定位用户询问或要求操作的 UI 控件。'
+        + '若目标控件出现在【前台无障碍控件表】中，请优先填入对应的整数 "ax_id"（将获得操作系统级 100% 零误差坐标！），同时给出整张截图的 0..1000 归一化相对坐标 "point":[x, y]（若不在控件表中则设 "ax_id":0，仅靠 "point":[x, y] 定位）。'
         + '只输出严格 JSON，不要任何额外文字：'
         + schemaHint,
       userParts: [
-        { type: 'text', text: `活跃窗口: ${winSummary || '无'}\n用户定位请求: ${queryText}` },
+        {
+          type: 'text',
+          text:
+            `活跃窗口: ${winSummary || '无'}\n`
+            + (axTable ? `【前台无障碍控件表(优先匹配 ax_id)】:\n${axTable}\n` : '')
+            + `用户定位请求: ${queryText}`,
+        },
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpegB64}` } },
       ],
-      maxTokens: includeReply ? 160 : 72,
+      maxTokens: includeReply ? 170 : 80,
       timeoutMs: 9_000,
     });
     const parsed = extractJsonFromText(raw);
     if (!parsed || typeof parsed !== 'object') return null;
-    const normPt = readNormalizedPoint(parsed);
-    if (!parsed.found || !normPt) {
+    const resolved = parsed.found ? resolvePointWithAxSnap(parsed, axElements, screenW, screenH) : null;
+    if (!parsed.found || !resolved) {
       return {
         found: false,
         reply: typeof parsed.reply === 'string' ? parsed.reply : null,
       };
     }
-    const { nx, ny } = normPt;
-    const cx = Math.round((nx / 1000) * screenW);
-    const cy = Math.round((ny / 1000) * screenH);
+    const { nx, ny, cx, cy, viaAx } = resolved;
     const radius = Math.max(30, Math.min(130, Number(parsed.radius || 48)));
-    const label = String(parsed.label || '目标控件').slice(0, 24);
+    const label = String(parsed.label || resolved.axElement?.label || '目标控件').slice(0, 24);
     const reply = String(parsed.reply || `已为你定位并圈出「${label}」，需要我直接帮你点一下它吗？`);
-    return { found: true, nx, ny, cx, cy, radius, label, reply, screenW, screenH };
+    return { found: true, viaAx, nx, ny, cx, cy, radius, label, reply, screenW, screenH };
   };
 
   const recallScreenMemoryWithVlm = async ({ prompt, viaVoice = false } = {}) => {
@@ -817,6 +979,8 @@ export const createSuperPilotRuntime = ({
     const myRunToken = ++activeLoopToken;
     const executedHistory = [];
     let finalSummary = '';
+    let prevStepWasClick = false;
+    let prevClickCoords = '';
 
     try {
       const initStatus = await rpcCall('pilot.status').catch(() => null);
@@ -833,12 +997,23 @@ export const createSuperPilotRuntime = ({
           force: true,
           use_prewarmed: step === 1,
           include_jpeg_b64: true,
+          include_ax: true,
         }).catch(() => null);
         if (!snap?.jpeg_b64 || myRunToken !== activeLoopToken) break;
+
+        if (step > 1 && prevStepWasClick) {
+          const diffRatio = Number(snap?.outcome?.raw_changed_ratio ?? 1);
+          if (diffRatio < 0.002) {
+            executedHistory.push(`⚠️[上一步点击${prevClickCoords}后画面无变化(0%)，未点中有效按钮或受当前界面遮挡，严禁原地重复点击，请换选正确的 ax_id 或先解除遮挡！]`);
+          }
+          prevStepWasClick = false;
+        }
 
         const screenW = Number(snap?.display?.width || 1440);
         const screenH = Number(snap?.display?.height || 900);
         const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
+        const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
+        const axTable = formatAxElementsTable(axElements, 62);
         const frontOwner = String(snap?.frontmost_window?.owner_name || wins[0]?.owner_name || '');
         const winSummary = wins
           .slice(0, 7)
@@ -847,11 +1022,11 @@ export const createSuperPilotRuntime = ({
 
         const rawPlan = await callUniHubMultimodalJson({
           systemPrompt:
-            '你是犇马领航伴侣（SuperPilot）的 Skydive 实时闭环桌面操控智能体。所有屏幕坐标使用整张截图的 0..1000 归一化坐标数组 "point":[x,y]：(0,0) 左上角，(1000,1000) 右下角。'
+            '你是犇马领航伴侣（SuperPilot）的“原生无障碍树 AX + 实时视觉”融合闭环操控智能体。若要点击/输入的控件出现在【前台无障碍控件表】中，请优先在 action 中填入对应整数 "ax_id":编号（将获得系统级 100% 零误差坐标！）；若不在控件表中则设 "ax_id":0 并使用整张截图的 0..1000 归一化坐标数组 "point":[x,y]：(0,0) 左上角，(1000,1000) 右下角。'
             + '请只输出严格合法 JSON（不要代码块或多余文字）：\n'
-            + '{"intent":"execute|answer|ignore_ambient","thought":"极简判断","done":false,"step_label":"步骤名","action":{"type":"click_and_type|open_app|web_open|click|double_click|right_click|type|press|scroll|point|wait|none","point":[500,300],"name":"","url":"","text":"","keys":"","direction":"down","amount":5},"reply":"1句简短口语中文汇报"}\n'
+            + '{"intent":"execute|answer|ignore_ambient","thought":"极简判断","done":false,"step_label":"步骤名","action":{"type":"click_and_type|open_app|web_open|click|double_click|right_click|type|press|scroll|point|wait|none","ax_id":0,"point":[500,300],"name":"","url":"","text":"","keys":"","direction":"down","amount":5},"reply":"1句简短口语中文汇报"}\n'
             + '核心准则：\n'
-            + '1. 若需在某输入框/编辑区输入指定文字，优先一步输出 "type":"click_and_type", "point":[x,y], "text":"要输入的文字", "done":true（一步到位点击聚焦并粘贴文字！）。\n'
+            + '1. 若需在某输入框/编辑区输入指定文字，优先一步输出 "type":"click_and_type", "ax_id":编号(或"point":[x,y]), "text":"要输入的文字", "done":true（一步到位点击聚焦并粘贴文字！）。\n'
             + '2. 【最高铁律·零容忍抹除已有笔记】：当用户要求“新建笔记/新建文章/新建文档”时，绝对禁止全选(cmd+a)、删除(backspace/delete)、剪切(cmd+x)，也绝对禁止在当前已打开的旧笔记标题或正文里直接清空/覆盖冒充新建！在有道云笔记中：若左侧搜索框有过滤词导致看不到“+”，必须先点击搜索框右侧“清空×”或顶部面包屑“< / 全部笔记”回到列表（设 "done":false），下一步再点击右上角“+”新建按钮（设 "done":false），若弹出菜单（如“新建笔记/空白文档”）则继续点击该菜单项（设 "done":false），直到画面真正打开全新的“无标题笔记”空白页后再设 "done":true！\n'
             + '3. 若输入来自常开麦克风(viaVoice=true)且明显是与第三方打电话闲聊（绝非对助手说话；注意“怎么没输入”“你不会吗”是对助手说话，必须用 "intent":"answer" 礼貌回答，绝不可忽略！），返回 "intent":"ignore_ambient", "done":true, "action":{"type":"none"}, "reply":""。\n'
             + '4. 严禁擅自发送 cmd+a / cmd+x / backspace / delete / cmd+w / cmd+q / cmd+tab / cmd+space，严禁在用户未点名时向 Antigravity 或 犇马 聊天框自行打字发送消息！',
@@ -863,12 +1038,13 @@ export const createSuperPilotRuntime = ({
                 + `最近对话: ${conversationTurns.slice(-4).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n`
                 + `上次定位: ${lastGroundedTarget ? `${lastGroundedTarget.label}@[${lastGroundedTarget.nx},${lastGroundedTarget.ny}]` : '无'}\n`
                 + `可见窗口: ${winSummary || '无'}\n`
+                + (axTable ? `【前台无障碍控件表(优先填入 ax_id)】:\n${axTable}\n` : '')
                 + `已执行步骤: ${executedHistory.join(' -> ') || '无（第1步）'}\n`
                 + `用户目标: ${goal}`,
             },
             { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${snap.jpeg_b64}` } },
           ],
-          maxTokens: 250,
+          maxTokens: 260,
           timeoutMs: 10_000,
         });
 
@@ -907,10 +1083,18 @@ export const createSuperPilotRuntime = ({
             break;
           }
 
-          const normPt = readNormalizedPoint(act) || { nx: 500, ny: 500 };
-          const { nx, ny } = normPt;
-          const px = Math.round((nx / 1000) * screenW);
-          const py = Math.round((ny / 1000) * screenH);
+          const resolvedPt = resolvePointWithAxSnap(act, axElements, screenW, screenH) || {
+            cx: Math.round(0.5 * screenW),
+            cy: Math.round(0.5 * screenH),
+            nx: 500,
+            ny: 500,
+            viaAx: false,
+          };
+          const { nx, ny, cx: px, cy: py, viaAx } = resolvedPt;
+          if (['click', 'double_click'].includes(actType)) {
+            prevStepWasClick = true;
+            prevClickCoords = `${viaAx ? `[AX#${act.ax_id}]` : ''}@(${px},${py})`;
+          }
 
           // Hard guard: never autonomously type or press Enter into Antigravity / SuperWagie unless explicitly asked!
           if (
@@ -1375,7 +1559,8 @@ export const createSuperPilotRuntime = ({
       return getStatus();
     }
 
-    const isEarlyDslLine = /^(click|double_click|right_click|move|drag|scroll|type|press|wait|open_app|web_|overlay_|delegate_workspace)\b/i.test(clean);
+    const isEarlyDslLine =
+      /^(?:click|double_click|right_click|move|drag|scroll|type|press|wait|open_app|open_url|web_(?:open|click|fill)|cua_menu|overlay_(?:circle|arrow|clear)|delegate_workspace)\b/i.test(clean);
 
     // 0a-3. Active Voice Dictation Fast-Lane (<95ms atomic paste, ZERO VLM wait!):
     //       Triggered after user said e.g. "在编辑区里面输入" and now speaks the content to type!
@@ -1452,6 +1637,7 @@ export const createSuperPilotRuntime = ({
             nx: grounded.nx,
             ny: grounded.ny,
             label: focusedLabel,
+            isInputTarget: true,
             at: Date.now(),
           };
           await rpcCall('pilot.hud_draw', {
@@ -1464,7 +1650,7 @@ export const createSuperPilotRuntime = ({
           }).catch(() => null);
           await executeNormalized({ commands: [`click ${grounded.cx} ${grounded.cy} left`], deterministic_only: true });
         }
-      } else if (targetFresh && lastGroundedTarget) {
+      } else if (targetFresh && lastGroundedTarget?.isInputTarget) {
         focusedLabel = lastGroundedTarget.label;
         await executeNormalized({
           commands: [`click ${lastGroundedTarget.x} ${lastGroundedTarget.y} left`],
@@ -1492,7 +1678,11 @@ export const createSuperPilotRuntime = ({
     );
     if (directTypeMatch?.[1] && !/^(?:呀|啊|呢|吧|吗|什么)[。！!？?~]*$/.test(directTypeMatch[1].trim())) {
       const payloadText = directTypeMatch[1].trim();
-      const quickSnap = await rpcCall('pilot.inspect_screen', { force: false, include_jpeg_b64: false }).catch(() => null);
+      const quickSnap = await rpcCall('pilot.inspect_screen', {
+        force: false,
+        include_jpeg_b64: false,
+        include_ax: true,
+      }).catch(() => null);
       const frontOwner = String(quickSnap?.frontmost_window?.owner_name || '');
       if (isSelfOrProtectedIDE(frontOwner, clean)) {
         const guardMsg = `当前焦点位于「${frontOwner}」，为防止误发消息未自动键入；请先切换到目标输入窗口。`;
@@ -1500,12 +1690,35 @@ export const createSuperPilotRuntime = ({
         void maybeSpeakReply('请先切到要输入文字的窗口。', { viaVoice });
         return getStatus();
       }
-      if (targetFresh && lastGroundedTarget && Date.now() - lastGroundedTarget.at < 45_000) {
+      const axList = Array.isArray(quickSnap?.ax_elements) ? quickSnap.ax_elements : [];
+      const hasFocusedEditable = axList.some(
+        (el) => el.focused && ['AXTextArea', 'AXTextField', 'AXSearchField', 'AXComboBox'].includes(el.role),
+      );
+      if (
+        targetFresh
+        && lastGroundedTarget?.isInputTarget
+        && (!lastGroundedTarget.ownerName || !frontOwner || lastGroundedTarget.ownerName === frontOwner)
+        && Date.now() - lastGroundedTarget.at < 45_000
+      ) {
         await executeNormalized({
           commands: [`click ${lastGroundedTarget.x} ${lastGroundedTarget.y} left`],
           deterministic_only: true,
         });
-        await sleep(160);
+        await sleep(140);
+      } else if (!hasFocusedEditable && axList.length > 0) {
+        // Auto-focus primary editable area if window is frontmost but keyboard caret isn't inside an input field yet!
+        const editableCandidates = axList.filter(
+          (el) => ['AXTextArea', 'AXTextField', 'AXSearchField'].includes(el.role) && el.w >= 120 && el.h >= 22,
+        );
+        if (editableCandidates.length === 1) {
+          const ed = editableCandidates[0];
+          const safeY = ed.h >= 120 ? Math.round(ed.y + Math.min(ed.h - 24, ed.h * 0.78)) : Math.round(ed.cy);
+          await executeNormalized({
+            commands: [`click ${Math.round(ed.cx)} ${safeY} left`],
+            deterministic_only: true,
+          });
+          await sleep(120);
+        }
       }
       const typeRep = await executeNormalized({
         commands: [`type ${JSON.stringify(payloadText)}`],
@@ -1539,7 +1752,7 @@ export const createSuperPilotRuntime = ({
       });
       if (grounded?.found) {
         const { cx, cy, nx, ny, label } = grounded;
-        lastGroundedTarget = { x: cx, y: cy, nx, ny, label, at: Date.now() };
+        lastGroundedTarget = { x: cx, y: cy, nx, ny, label, isInputTarget: true, at: Date.now() };
         await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `输入：${label}`, ripple: true, ttl_ms: 3600 }).catch(() => null);
         await executeNormalized({ commands: [`click ${cx} ${cy} left`], deterministic_only: true });
         await sleep(220);
@@ -1561,6 +1774,53 @@ export const createSuperPilotRuntime = ({
         });
         void maybeSpeakReply('已经帮你输入好啦。', { viaVoice });
         return getStatus();
+      }
+    }
+
+    // 0a-7. Zero-VLM Deterministic AX Control Click ("点击 7", "点一下等号", "点击清空") -> <25ms OS-exact hit!
+    const directClickMatch = clean.match(
+      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:点击|点一下|按一下)\s*[“"「]?([^”"」。！!？?]{1,18})[”"」]?[。！!？?]*$/,
+    );
+    if (
+      directClickMatch?.[1]
+      && !/^(?:它|那里|那儿|刚才|这个|这里)$/.test(directClickMatch[1].trim())
+    ) {
+      const btnQuery = directClickMatch[1].trim();
+      const [modeSt, fastAxSnap] = await Promise.all([
+        rpcCall('pilot.status').catch(() => null),
+        rpcCall('pilot.inspect_screen', { force: false, include_jpeg_b64: false, include_ax: true }).catch(() => null),
+      ]);
+      if (modeSt?.mode !== 'guide') {
+        const axHit = findDeterministicAxTarget(fastAxSnap?.ax_elements, btnQuery);
+        if (axHit) {
+          const cx = Math.round(Number(axHit.cx));
+          const cy = Math.round(Number(axHit.cy));
+          const sw = Number(fastAxSnap?.display?.width || 1440);
+          const sh = Number(fastAxSnap?.display?.height || 900);
+          const label = String(axHit.label || btnQuery);
+          lastGroundedTarget = {
+            x: cx,
+            y: cy,
+            nx: Math.round((cx / Math.max(1, sw)) * 1000),
+            ny: Math.round((cy / Math.max(1, sh)) * 1000),
+            label,
+            at: Date.now(),
+          };
+          await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `AX精准点击：${label}`, ripple: true, ttl_ms: 2600 }).catch(() => null);
+          const rep = await executeNormalized({ commands: [`click ${cx} ${cy} left`], deterministic_only: true });
+          const ok = Boolean(rep?.outcomes?.[0]?.ok ?? true);
+          const msg = `已通过【原生 AX 无障碍精准定位】点击「${label}」(${cx}, ${cy})。`;
+          recordConversationTurn('assistant', msg);
+          pushFeedItem({
+            kind: 'action',
+            role: 'assistant',
+            lane: '原生 AX 无障碍精准操控',
+            ok,
+            text: msg,
+          });
+          void maybeSpeakReply(`已点击${label}。`, { viaVoice });
+          return getStatus();
+        }
       }
     }
 
@@ -1702,7 +1962,7 @@ export const createSuperPilotRuntime = ({
     }
 
     // 2. Screen recognition / visual Q&A intent
-    const isDslLine = /^(click|double_click|right_click|move|drag|scroll|type|press|wait|open_app|web_|overlay_|delegate_workspace)\b/i.test(clean);
+    const isDslLine = isEarlyDslLine;
     const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|点一下|双击|右击|滚动|往下|往上|向下|向上|输入|填写|搜索|新建|创建|发送|切换|放大|缩小|拖拽|画|圈|标)/.test(lower);
     const hasScreenTopic = /(屏幕|画面|桌面|窗口|页面|网页|界面|报错|弹窗|按钮|菜单|文字|内容)/.test(lower);
     const isVisualQuestion = !isDslLine && !hasActionVerb && (
@@ -1790,6 +2050,11 @@ export const createSuperPilotRuntime = ({
           .map((o) => o?.detail)
           .filter(Boolean)
           .join('；');
+        if (allOk && (/已启动并唤起应用/.test(combinedDetails) || /^open_app\b/i.test(clean))) {
+          lastGroundedTarget = null;
+          dictationArmedUntil = 0;
+          dictationTargetLabel = '';
+        }
         const replyMsg = allOk
           ? `已通过【${laneLabel}】完成指令「${clean}」${combinedDetails ? `（${combinedDetails}）` : ''}。`
           : `指令「${clean}」执行未成功：${combinedDetails || '未知驱动返回'}`;
