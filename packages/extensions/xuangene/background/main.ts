@@ -21,6 +21,7 @@ import {
   createTaskEventsLoop, taskEventsFromReply, TASK_EVENTS_WAIT_MS,
   type TaskEventsEffects,
 } from './taskEvents.ts';
+import { ackGroupDeliveryBody, readGroupDeliveries, readGroupEvents } from './group.ts';
 import { createAutoUpdate, type AutoUpdateEffects } from './update.ts';
 
 const host = connectHost();
@@ -169,6 +170,19 @@ const teamEvents = createTeamEventsLoop({
   wake: (events) => { void autoDeliveries.wake(events).catch(() => {}); },
 });
 
+const autoGroupDeliveries = createDeliveries({
+  readDeliveries: () => readGroupDeliveries((path) => host.serviceRequest({ method: 'GET', path })),
+  prompt: (sessionId, text) => host.sessionPrompt({ sessionId, text }),
+  ack: async (input) => {
+    await postJson('/group/deliveries/ack', ackGroupDeliveryBody(input));
+  },
+});
+
+const groupEvents = createTeamEventsLoop({
+  read: readGroupEvents((path) => host.serviceRequest({ method: 'GET', path }), TEAM_EVENTS_WAIT_MS),
+  wake: (events) => { void autoGroupDeliveries.wake(events).catch(() => {}); },
+});
+
 const readTaskEvents: TaskEventsEffects['read'] = async (after) => {
   const query = new URLSearchParams({ wait: String(TASK_EVENTS_WAIT_MS) });
   if (after !== null) query.set('after', String(after));
@@ -247,6 +261,10 @@ let teamEventsStarted = false;
 let teamEventsStopped = false;
 let teamEventsTimer: ReturnType<typeof setTimeout> | null = null;
 let teamEventsSleepResolve: (() => void) | null = null;
+let groupEventsStarted = false;
+let groupEventsStopped = false;
+let groupEventsTimer: ReturnType<typeof setTimeout> | null = null;
+let groupEventsSleepResolve: (() => void) | null = null;
 let taskEventsStarted = false;
 let taskEventsStopped = false;
 let taskEventsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -295,6 +313,51 @@ const startTeamEvents = (): void => {
   if (teamEventsStarted) return;
   teamEventsStarted = true;
   void runTeamEvents();
+};
+
+const sleepGroupEvents = (ms: number): Promise<void> => new Promise((resolve) => {
+  if (groupEventsStopped) {
+    resolve();
+    return;
+  }
+  groupEventsSleepResolve = resolve;
+  groupEventsTimer = setTimeout(() => {
+    groupEventsTimer = null;
+    groupEventsSleepResolve = null;
+    resolve();
+  }, ms);
+});
+
+const stopGroupEvents = (): void => {
+  groupEventsStopped = true;
+  if (groupEventsTimer !== null) clearTimeout(groupEventsTimer);
+  groupEventsTimer = null;
+  const resolveSleep = groupEventsSleepResolve;
+  groupEventsSleepResolve = null;
+  resolveSleep?.();
+};
+
+const runGroupEvents = async (): Promise<void> => {
+  let errorBackoff = 0;
+  while (!groupEventsStopped) {
+    let delay = 0;
+    try {
+      delay = await groupEvents.step();
+      errorBackoff = 0;
+    } catch {
+      const index = Math.min(errorBackoff, UNAVAILABLE_BACKOFF_MS.length - 1);
+      delay = UNAVAILABLE_BACKOFF_MS[index] ?? 30_000;
+      errorBackoff += 1;
+    }
+    if (groupEventsStopped) return;
+    if (delay > 0) await sleepGroupEvents(delay);
+  }
+};
+
+const startGroupEvents = (): void => {
+  if (groupEventsStarted) return;
+  groupEventsStarted = true;
+  void runGroupEvents();
 };
 
 const sleepTaskEvents = (ms: number): Promise<void> => new Promise((resolve) => {
@@ -356,9 +419,14 @@ host.onReady(() => {
   deliveryTimer = setTimeout(() => {
     deliveryTimer = null;
     void autoDeliveries.runOnce();
+    void autoGroupDeliveries.runOnce();
     startTeamEvents();
+    startGroupEvents();
     startTaskEvents();
-    deliveryLoop = setInterval(() => { void autoDeliveries.runOnce(); }, DELIVERY_EVERY_MS);
+    deliveryLoop = setInterval(() => {
+      void autoDeliveries.runOnce();
+      void autoGroupDeliveries.runOnce();
+    }, DELIVERY_EVERY_MS);
   }, DELIVERY_FIRST_MS);
 });
 
@@ -376,6 +444,7 @@ host.onReady(() => {
 
 window.addEventListener('pagehide', () => {
   stopTeamEvents();
+  stopGroupEvents();
   stopTaskEvents();
   if (timer !== null) clearInterval(timer);
   timer = null;
