@@ -99,9 +99,23 @@ export const createSuperPilotRuntime = ({
   let mascotLoopTimer = null;
   let mascotSyncBusy = false;
   let autoHideOnStart = true;
+  let ttsEnabledPref = true;
   let lastKnownHostUrl = '';
+  let lastGroundedTarget = null;
+  let activeLoopToken = 0;
+  let activeLoopStepText = '';
+  const conversationTurns = [];
   const feedItems = [];
   const pendingApprovals = new Map();
+
+  const recordConversationTurn = (role, text) => {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    conversationTurns.push({ role, text: clean.slice(0, 320), at: Date.now() });
+    while (conversationTurns.length > 10) {
+      conversationTurns.shift();
+    }
+  };
 
   const pushFeedItem = (item) => {
     const entry = {
@@ -415,6 +429,358 @@ export const createSuperPilotRuntime = ({
     return lines.join('\n');
   };
 
+  const extractJsonFromText = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const cleaned = raw.replace(/```json|```/gi, '').trim();
+    try {
+      return JSON.parse(cleaned);
+    } catch {}
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      } catch {}
+    }
+    return null;
+  };
+
+  const maybeSpeakReply = async (text, { viaVoice = false, force = false } = {}) => {
+    const clean = String(text || '').trim();
+    if (!clean || !ttsEnabledPref || env.VITEST || env.NODE_ENV === 'test') return;
+    if (force || viaVoice || Boolean(voiceSessionStartedAt)) {
+      await rpcCall('pilot.speak', { text: clean, caption: true }).catch(() => null);
+    }
+  };
+
+  const callUniHubMultimodalJson = async ({ systemPrompt, userParts, maxTokens = 420, timeoutMs = 14_000 }) => {
+    if (typeof resolveUniHubBinding !== 'function' || typeof fetchImpl !== 'function') return null;
+    const binding = await resolveUniHubBinding().catch(() => null);
+    if (!binding?.baseUrl || !binding?.apiKey) return null;
+    const model = (!binding.fastModel || /ocr/i.test(binding.fastModel)) ? 'qwen3-vl-plus' : binding.fastModel;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const url = `${String(binding.baseUrl).replace(/\/$/, '')}/chat/completions`;
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${binding.apiKey}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          max_tokens: maxTokens,
+          temperature: 0.15,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userParts },
+          ],
+        }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      const content = data?.choices?.[0]?.message?.content;
+      return typeof content === 'string' && content.trim() ? content.trim() : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const locateElementOnScreenWithVlm = async ({ queryText, inspected = null } = {}) => {
+    const snap = inspected || await rpcCall('pilot.inspect_screen', {
+      force: true,
+      use_prewarmed: true,
+      include_jpeg_b64: true,
+    }).catch(() => null);
+    const jpegB64 = snap?.jpeg_b64;
+    if (!jpegB64) return null;
+
+    const screenW = Number(snap?.display?.width || 1440);
+    const screenH = Number(snap?.display?.height || 900);
+    const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
+    const winSummary = wins
+      .slice(0, 6)
+      .map((w) => `${w.owner_name}${w.window_title ? `("${w.window_title}")` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
+      .join('; ');
+
+    const raw = await callUniHubMultimodalJson({
+      systemPrompt:
+        '你是犇马领航伴侣（SuperPilot）的 Skydive 屏幕视觉定位引擎。请在全屏截图中精确定位用户询问或要求圈出的具体 UI 控件/按钮/输入框/开关/区域。'
+        + '坐标必须使用整张截图的 0..1000 归一化相对坐标：(0,0) 为左上角，(1000,1000) 为右下角。'
+        + '只输出严格 JSON，不要任何额外解释：'
+        + '{"found":true,"nx":500,"ny":300,"radius":44,"label":"控件简短名称","reply":"1-2句自然口语中文告诉用户位置并询问是否需要代为点击"}；若画面中确实不存在该目标则输出 {"found":false,"reply":"简短说明当前屏幕未看到该目标及建议"}。',
+      userParts: [
+        { type: 'text', text: `活跃窗口: ${winSummary || '无'}\n用户定位请求: ${queryText}` },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpegB64}` } },
+      ],
+    });
+    const parsed = extractJsonFromText(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!parsed.found || typeof parsed.nx !== 'number' || typeof parsed.ny !== 'number') {
+      return {
+        found: false,
+        reply: typeof parsed.reply === 'string' ? parsed.reply : null,
+      };
+    }
+    const nx = Math.max(0, Math.min(1000, Number(parsed.nx)));
+    const ny = Math.max(0, Math.min(1000, Number(parsed.ny)));
+    const cx = Math.round((nx / 1000) * screenW);
+    const cy = Math.round((ny / 1000) * screenH);
+    const radius = Math.max(30, Math.min(130, Number(parsed.radius || 48)));
+    const label = String(parsed.label || '目标控件').slice(0, 24);
+    const reply = String(parsed.reply || `已为你定位并圈出「${label}」，需要我直接帮你点一下它吗？`);
+    return { found: true, nx, ny, cx, cy, radius, label, reply, screenW, screenH };
+  };
+
+  const recallScreenMemoryWithVlm = async ({ prompt, viaVoice = false } = {}) => {
+    const [recalled, current] = await Promise.all([
+      rpcCall('pilot.recall_frames', { include_jpeg_b64: true, limit: 2 }).catch(() => null),
+      rpcCall('pilot.inspect_screen', { force: true, use_prewarmed: true, include_jpeg_b64: true }).catch(() => null),
+    ]);
+    const snaps = Array.isArray(recalled?.recent_snapshots) ? recalled.recent_snapshots : [];
+    const userParts = [
+      {
+        type: 'text',
+        text: `对话上下文: ${conversationTurns.map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n用户历史画面回溯提问: ${prompt}`,
+      },
+    ];
+    if (snaps.length > 0 && snaps[0]?.jpeg_b64) {
+      userParts.push({ type: 'text', text: '【历史环形帧库记录的较早屏幕画面】：' });
+      userParts.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${snaps[0].jpeg_b64}` } });
+    }
+    if (current?.jpeg_b64) {
+      userParts.push({ type: 'text', text: '【当前实时屏幕画面】：' });
+      userParts.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${current.jpeg_b64}` } });
+    }
+    const answer = await callUniHubMultimodalJson({
+      systemPrompt: '你是犇马领航伴侣（SuperPilot）的 128K 计算机视觉记忆助手。请对比历史帧库画面与当前实时屏幕画面，用 2-4 句简洁准确的中文回答用户的回溯或对比问题。',
+      userParts,
+      maxTokens: 380,
+    });
+    const text = answer || (snaps.length > 0
+      ? `已回溯环形帧库中的 ${recalled?.frames?.length || snaps.length} 帧历史画面记录。`
+      : '当前历史帧库刚开始记录，开启看屏或语音伴侣后会自动保存屏幕状态变化供随时回看。');
+    recordConversationTurn('assistant', text);
+    pushFeedItem({
+      kind: 'recognition',
+      role: 'assistant',
+      title: '128K 计算机记忆与历史画面回溯',
+      text,
+      thumbnailDataUrl: snaps[0]?.jpeg_b64 ? `data:image/jpeg;base64,${snaps[0].jpeg_b64}` : null,
+    });
+    await maybeSpeakReply(text, { viaVoice });
+    return getStatus();
+  };
+
+  const runSkydiveClosedLoop = async ({ goal, viaVoice = false, maxSteps = 5 } = {}) => {
+    const myRunToken = ++activeLoopToken;
+    const executedHistory = [];
+    let finalSummary = '';
+
+    try {
+      const initStatus = await rpcCall('pilot.status').catch(() => null);
+      const currentMode = initStatus?.mode || 'smart_hybrid';
+
+      for (let step = 1; step <= maxSteps; step += 1) {
+        if (myRunToken !== activeLoopToken) {
+          break;
+        }
+        activeLoopStepText = `闭环执行第 ${step}/${maxSteps} 步…`;
+        await syncMascotHudState({ liveStatus: initStatus }).catch(() => null);
+
+        const snap = await rpcCall('pilot.inspect_screen', {
+          force: true,
+          use_prewarmed: step === 1,
+          include_jpeg_b64: true,
+        }).catch(() => null);
+        if (!snap?.jpeg_b64 || myRunToken !== activeLoopToken) break;
+
+        const screenW = Number(snap?.display?.width || 1440);
+        const screenH = Number(snap?.display?.height || 900);
+        const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
+        const winSummary = wins
+          .slice(0, 7)
+          .map((w) => `${w.owner_name}${w.window_title ? `("${w.window_title}")` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
+          .join('; ');
+
+        const rawPlan = await callUniHubMultimodalJson({
+          systemPrompt:
+            '你是犇马领航伴侣（SuperPilot）的 Skydive 实时闭环桌面操控智能体。你采取「观察当前屏幕 -> 执行当前可见的一小步 -> 等待界面刷新后再观察下一步」的严谨闭环。'
+            + '所有屏幕坐标统一使用整张全屏截图的 0..1000 归一化坐标：(0,0) 左上角，(1000,1000) 右下角。'
+            + '请只输出严格 JSON（不要代码块或多余文字）：\n'
+            + '{"thought":"一句话判断当前界面状态","done":false,"step_label":"简短步骤说明(如 点击新建按钮)","action":{"type":"open_app|web_open|click|double_click|right_click|type|press|scroll|point|wait|none","name":"","url":"","nx":500,"ny":300,"text":"","keys":"cmd+n","direction":"down","amount":5},"reply":"完成全部目标或需向用户汇报时的简短口语中文"}\n'
+            + '核心准则：\n'
+            + '1. 若目标已达成（如应用已打开且子操作已完成，或画面已处于目标状态），必须返回 "done":true, "action":{"type":"none"} 并填写自然口语 "reply"。\n'
+            + '2. 每次只输出当前画面上【立即可见且确定】的 1 个动作（例如先 open_app 打开软件，或先 click 输入框获得焦点，下一步再 type 输入文字；若输入框明确已获焦则可直接 type）。\n'
+            + '3. 若只是指点教学，使用 "action":{"type":"point","nx":...,"ny":...,"text":"控件名"} 并设 "done":true。',
+          userParts: [
+            {
+              type: 'text',
+              text:
+                `当前执行模式: ${currentMode}\n`
+                + `最近对话记忆: ${conversationTurns.slice(-5).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n`
+                + `上次指点控件: ${lastGroundedTarget ? `${lastGroundedTarget.label} @ nx=${lastGroundedTarget.nx},ny=${lastGroundedTarget.ny}` : '无'}\n`
+                + `当前可见窗口: ${winSummary || '无'}\n`
+                + `本轮已执行步骤: ${executedHistory.join(' -> ') || '尚未执行（第 1 步）'}\n`
+                + `用户总目标: ${goal}`,
+            },
+            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${snap.jpeg_b64}` } },
+          ],
+          maxTokens: 360,
+        });
+
+        if (myRunToken !== activeLoopToken) break;
+        const plan = extractJsonFromText(rawPlan);
+        if (!plan || typeof plan !== 'object') break;
+
+        const act = (plan.action && typeof plan.action === 'object') ? plan.action : { type: 'none' };
+        const actType = String(act.type || 'none').toLowerCase();
+        const stepLabel = String(plan.step_label || plan.thought || actType).slice(0, 36);
+
+        if (actType !== 'none') {
+          const nx = Math.max(0, Math.min(1000, Number(act.nx ?? 500)));
+          const ny = Math.max(0, Math.min(1000, Number(act.ny ?? 500)));
+          const px = Math.round((nx / 1000) * screenW);
+          const py = Math.round((ny / 1000) * screenH);
+
+          // In Guide mode (`画笔教学`), convert mutating GUI actions into visual step-by-step teaching overlays!
+          if (currentMode === 'guide' && ['click', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
+            await rpcCall('pilot.hud_draw', {
+              op: 'cursor',
+              x: px,
+              y: py,
+              label: `教学步骤：${stepLabel}`,
+              ripple: true,
+              ttl_ms: 6500,
+            }).catch(() => null);
+            await rpcCall('pilot.hud_draw', {
+              op: 'circle',
+              x: px,
+              y: py,
+              radius: 52,
+              label: stepLabel,
+              ttl_ms: 6500,
+            }).catch(() => null);
+            lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, at: Date.now() };
+            finalSummary = plan.reply || `画笔教学引导：请在屏幕高亮处执行「${stepLabel}」。`;
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: 'AppKit 画笔教学模式',
+              ok: true,
+              text: finalSummary,
+            });
+            break;
+          }
+
+          let dslCmd = null;
+          if (actType === 'open_app' && act.name) {
+            dslCmd = `open_app ${JSON.stringify(String(act.name))}`;
+          } else if (actType === 'web_open' && act.url) {
+            dslCmd = `web_open ${JSON.stringify(String(act.url))}`;
+          } else if (actType === 'click') {
+            lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, at: Date.now() };
+            await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
+            dslCmd = `click ${px} ${py} left`;
+          } else if (actType === 'double_click') {
+            lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, at: Date.now() };
+            await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
+            dslCmd = `double_click ${px} ${py}`;
+          } else if (actType === 'right_click') {
+            await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3800 }).catch(() => null);
+            dslCmd = `click ${px} ${py} right`;
+          } else if (actType === 'type' && typeof act.text === 'string' && act.text.length > 0) {
+            dslCmd = `type ${JSON.stringify(act.text)}`;
+          } else if (actType === 'press' && act.keys) {
+            const normKeys = Array.isArray(act.keys) ? act.keys.join('+') : String(act.keys).replace(/\s+/g, '');
+            dslCmd = `press ${normKeys}`;
+          } else if (actType === 'scroll') {
+            const amt = Math.max(1, Math.min(20, Number(act.amount || 5)));
+            const dy = String(act.direction || 'down').toLowerCase() === 'up' ? amt : -amt;
+            await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 2800 }).catch(() => null);
+            dslCmd = `scroll ${px} ${py} 0 ${dy}`;
+          } else if (actType === 'point') {
+            lastGroundedTarget = { x: px, y: py, nx, ny, label: act.text || stepLabel, at: Date.now() };
+            await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: act.text || stepLabel, ripple: true, ttl_ms: 6500 }).catch(() => null);
+            await rpcCall('pilot.hud_draw', { op: 'circle', x: px, y: py, radius: 50, label: act.text || stepLabel, ttl_ms: 6500 }).catch(() => null);
+            finalSummary = plan.reply || `已在屏幕 (${px}, ${py}) 为你指出「${act.text || stepLabel}」。`;
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: 'Skydive 视觉指点引导',
+              ok: true,
+              text: finalSummary,
+            });
+            break;
+          } else if (actType === 'wait') {
+            await sleep(600);
+          }
+
+          if (dslCmd) {
+            const rep = await executeNormalized({ commands: [dslCmd] });
+            if (rep?.blocked_approval_ticket) {
+              const ticketId = rep.blocked_approval_ticket;
+              pendingApprovals.set(ticketId, { execParams: { commands: [dslCmd] }, clean: stepLabel });
+              pushFeedItem({
+                kind: 'approval',
+                role: 'assistant',
+                lane: 'SafetyGate 高危操作护栏',
+                ticketId,
+                approvalState: 'pending',
+                text: `闭环第 ${step} 步检测到高风险动作「${stepLabel}」（\`${dslCmd}\`），请确认是否批准放行？`,
+              });
+              return true;
+            }
+            const out = rep?.outcomes?.[0];
+            executedHistory.push(`${step}.${stepLabel}(${out?.ok ? 'ok' : 'err'})`);
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: `Skydive 闭环执行 · 第 ${step} 步`,
+              ok: Boolean(out?.ok ?? true),
+              text: `${stepLabel}${out?.detail ? `（${out.detail}）` : ''}`,
+            });
+          }
+        }
+
+        if (plan.done) {
+          finalSummary = String(plan.reply || '').trim();
+          if (finalSummary) {
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: 'Skydive 闭环校验完成',
+              ok: true,
+              text: finalSummary,
+            });
+          }
+          break;
+        }
+
+        // Wait 620ms for macOS UI / window transition to settle before re-observing post-action screen!
+        await sleep(620);
+      }
+
+      if (finalSummary) {
+        recordConversationTurn('assistant', finalSummary);
+        await maybeSpeakReply(finalSummary, { viaVoice });
+      } else if (executedHistory.length > 0) {
+        const fallbackDone = `已完成 ${executedHistory.length} 步桌面操控。`;
+        recordConversationTurn('assistant', fallbackDone);
+        await maybeSpeakReply(fallbackDone, { viaVoice });
+      }
+      return executedHistory.length > 0 || Boolean(finalSummary);
+    } finally {
+      if (myRunToken === activeLoopToken) {
+        activeLoopStepText = '';
+      }
+    }
+  };
+
   const queryUniHubVision = async ({ jpegB64, prompt, activeWindows }) => {
     if (typeof resolveUniHubBinding !== 'function' || typeof fetchImpl !== 'function') return null;
     const binding = await resolveUniHubBinding().catch(() => null);
@@ -609,6 +975,7 @@ export const createSuperPilotRuntime = ({
     if (!clean) return getStatus();
 
     await startDaemon();
+    recordConversationTurn('user', clean);
     pushFeedItem({
       kind: 'user',
       role: 'user',
@@ -623,20 +990,77 @@ export const createSuperPilotRuntime = ({
 
     const lower = clean.toLowerCase();
 
-    // 0. Clear HUD ink intent ("把圆擦掉", "清除画笔", "清除标注")
-    if (/(?:清除|清空|擦掉|关掉|去掉).*(?:圆|圈|画笔|标注|箭头)/.test(lower)) {
+    // 0a. Instant voice/text Stop & Cancel ("停", "停止", "别动", "算了", "取消")
+    if (/^(停|停止|停下|别动|算了|取消|打住|stop|cancel)[。！!,.~]*$/i.test(clean)) {
+      activeLoopToken += 1;
+      activeLoopStepText = '';
+      await rpcCall('pilot.stop').catch(() => null);
+      const stopReply = '好的，已立即停下所有动作并清空屏幕画笔。';
+      recordConversationTurn('assistant', stopReply);
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: '全双工即时打断',
+        ok: true,
+        text: stopReply,
+      });
+      return getStatus();
+    }
+
+    // 0b. Clear HUD ink intent ("把圆擦掉", "清除画笔", "清除标注")
+    if (/(?:清除|清空|擦掉|关掉|去掉).*(?:圆|圈|画笔|标注|箭头|光标)/.test(lower)) {
       await rpcCall('pilot.hud_draw', { op: 'clear' });
+      const msg = '已清除屏幕上的透明画笔标注。';
+      recordConversationTurn('assistant', msg);
       pushFeedItem({
         kind: 'action',
         role: 'assistant',
         lane: 'AppKit 屏幕透明画笔',
         ok: true,
-        text: '已清除屏幕上的透明画笔标注。',
+        text: msg,
       });
+      await maybeSpeakReply(msg, { viaVoice });
       return getStatus();
     }
 
-    // 1. HUD visual guide / draw circle / arrow intent ("在屏幕上画个圆", "画个大圈", "把有道云笔记圈出来", "画个箭头")
+    // 0c. Contextual follow-up on last visually grounded UI target ("帮我点一下它", "点那里", "点刚才圈的地方", "点它输入...")
+    const targetFresh = lastGroundedTarget && (Date.now() - lastGroundedTarget.at < 180_000);
+    if (
+      targetFresh
+      && /(点一下它|点击它|点它|点那里|点那儿|点刚才|点这个|打开它|帮我点一下$|确认点击)/.test(lower)
+    ) {
+      const { x, y, label } = lastGroundedTarget;
+      await rpcCall('pilot.hud_draw', { op: 'cursor', x, y, label: `点击：${label}`, ripple: true, ttl_ms: 3600 }).catch(() => null);
+      const clickRep = await executeNormalized({ commands: [`click ${x} ${y} left`] });
+      let ok = Boolean(clickRep?.outcomes?.[0]?.ok ?? true);
+      const inputMatch = clean.match(/(?:输入|填入|写上|打字)\s*[“"「]?(.+?)[”"」]?$/);
+      if (inputMatch?.[1]) {
+        // Give Electron/Chromium/native popups & inputs 280ms to open and acquire keyboard focus after the click
+        await sleep(280);
+        const typeRep = await executeNormalized({ commands: [`type ${JSON.stringify(inputMatch[1].trim())}`] });
+        ok = ok && Boolean(typeRep?.outcomes?.[0]?.ok ?? true);
+      }
+      const reply = inputMatch?.[1]
+        ? `已帮你点击刚才定位的「${label}」并输入内容。`
+        : `好的，已帮你点击刚才定位的「${label}」(${x}, ${y})。`;
+      recordConversationTurn('assistant', reply);
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: 'Skydive 指点追问接力',
+        ok,
+        text: reply,
+      });
+      await maybeSpeakReply(reply, { viaVoice });
+      return getStatus();
+    }
+
+    // 0d. Historical 128K Computer Memory & Screen Recall ("刚才那个页面...", "上一个窗口写了什么", "对比刚才和现在")
+    if (/(刚才.*(?:画面|屏幕|窗口|页面|写的|内容)|上一个(?:画面|窗口|页面)|前一个(?:窗口|页面)|回看刚才|对比.*刚才)/.test(lower)) {
+      return recallScreenMemoryWithVlm({ prompt: clean, viaVoice });
+    }
+
+    // 1. HUD visual guide / draw circle / arrow / precise VLM UI element grounding ("X在哪？", "把新建按钮圈出来", "在屏幕上画个圆")
     if (/(画.*箭头|箭头指)/.test(lower)) {
       const doctor = await rpcCall('pilot.doctor').catch(() => null);
       const sw = Number(doctor?.display?.main_width || 1440);
@@ -652,52 +1076,138 @@ export const createSuperPilotRuntime = ({
         label: '小傻犇指示箭头',
         ttl_ms: 6500,
       });
+      const msg = `已在屏幕坐标 (${x2}, ${y2}) 绘制发光透明引导箭头。`;
+      recordConversationTurn('assistant', msg);
       pushFeedItem({
         kind: 'action',
         role: 'assistant',
         lane: 'AppKit 屏幕透明画笔',
         ok: true,
-        text: `已在屏幕坐标 (${x2}, ${y2}) 绘制发光透明引导箭头（6.5 秒自动淡出）。`,
+        text: msg,
       });
+      await maybeSpeakReply('已经在屏幕上给你画出指示箭头啦。', { viaVoice });
       return getStatus();
     }
 
-    if (/(画.*(?:圆|圈)|圈出|圈点|圈一下|标出|标一下|指给我看|高亮|highlight|draw.*circle|\bcircle\b)/i.test(lower)) {
+    const isGenericShapeDraw = /(在屏幕上画.*(?:圆|圈)|^画个?(?:大|小)?(?:圆|圈)|在(?:左上|右上|左下|右下|中间|正中).*画.*(?:圆|圈)|^draw a? ?circle)/i.test(clean);
+    const isSemanticElementPointing = !isGenericShapeDraw && (
+      /(在哪|在哪里|哪个位置|怎么开|怎么找|指给我看|指一下|圈出|圈点|圈一下|标出|标一下|高亮|where is|point to|highlight)/i.test(lower)
+    );
+
+    if (isSemanticElementPointing) {
+      const grounded = await locateElementOnScreenWithVlm({ queryText: clean });
+      if (grounded?.found) {
+        const { cx, cy, nx, ny, radius, label, reply } = grounded;
+        lastGroundedTarget = { x: cx, y: cy, nx, ny, label, at: Date.now() };
+        await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label, ripple: true, ttl_ms: 6500 }).catch(() => null);
+        await rpcCall('pilot.hud_draw', { op: 'circle', x: cx, y: cy, radius, label, ttl_ms: 6500 }).catch(() => null);
+        await syncMascotHudState({ bubble: `🎯 已定位：${label}` }).catch(() => null);
+        recordConversationTurn('assistant', reply);
+        pushFeedItem({
+          kind: 'action',
+          role: 'assistant',
+          lane: 'Skydive 视觉控件精确定位',
+          ok: true,
+          text: `${reply}\n（屏幕逻辑坐标: ${cx}, ${cy} · 可直接追问“帮我点一下它”）`,
+        });
+        await maybeSpeakReply(reply, { viaVoice });
+        return getStatus();
+      }
+      if (grounded && grounded.found === false && grounded.reply) {
+        recordConversationTurn('assistant', grounded.reply);
+        pushFeedItem({
+          kind: 'action',
+          role: 'assistant',
+          lane: 'Skydive 视觉控件精确定位',
+          ok: false,
+          text: grounded.reply,
+        });
+        await maybeSpeakReply(grounded.reply, { viaVoice });
+        return getStatus();
+      }
+    }
+
+    if (isGenericShapeDraw || /(画.*(?:圆|圈)|\bcircle\b)/i.test(lower)) {
       const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: clean });
       await syncMascotHudState({ bubble: `已在屏幕画圆：${label}` }).catch(() => null);
+      const msg = `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的双层发光透明圆环「${label}」（持续 6.5 秒自动淡出，鼠标点击可直接穿透）。`;
+      recordConversationTurn('assistant', msg);
       pushFeedItem({
         kind: 'action',
         role: 'assistant',
         lane: 'AppKit 屏幕透明画笔',
         ok: true,
-        text: `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的双层发光透明圆环「${label}」（持续 6.5 秒自动淡出，鼠标点击可直接穿透）。`,
+        text: msg,
       });
+      await maybeSpeakReply('已经在屏幕上给你画好发光圆环啦。', { viaVoice });
       return getStatus();
     }
 
     // 2. Screen recognition / visual Q&A intent (never hijack action commands like 打开/画/点击/滚动!)
     const isDslLine = /^(click|double_click|right_click|move|drag|scroll|type|press|wait|open_app|web_|overlay_|delegate_workspace)\b/i.test(clean);
-    const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|双击|右击|滚动|往下|往上|向下|向上|输入|填写|切换|放大|缩小|画|圈|标)/.test(lower);
+    const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|点一下|双击|右击|滚动|往下|往上|向下|向上|输入|填写|搜索|新建|创建|发送|切换|放大|缩小|拖拽|画|圈|标)/.test(lower);
     const isVisualQuestion = !isDslLine && !hasActionVerb && (
-      /(识别|看屏|屏幕有什么|屏幕上有什么|屏幕内容|当前窗口是什么|正在看什么|分析一下屏幕|这是什么|有什么内容|看到的|总结屏幕|what is on|describe.*screen)/i.test(lower)
+      /(识别|看屏|屏幕有什么|屏幕上有什么|屏幕内容|当前窗口是什么|正在看什么|分析一下屏幕|这是什么|有什么内容|看到的|总结屏幕|读一下|念一下|what is on|describe.*screen)/i.test(lower)
       || (attachScreen && /[?？]/.test(clean))
     );
 
     if (isVisualQuestion) {
-      return recognizeScreen({ prompt: clean, recordInFeed: true });
+      const st = await recognizeScreen({ prompt: clean, recordInFeed: true });
+      if (latestPerception?.summary) {
+        recordConversationTurn('assistant', latestPerception.summary);
+        await maybeSpeakReply(latestPerception.summary, { viaVoice });
+      }
+      return st;
     }
 
     // 3. Coding / repository delegation intent
     if (!isDslLine && /(代码|仓库|分支|单测|重构|编译|提交|git|pr|bug|修复.*文件)/i.test(lower)) {
       await executeNormalized({ instruction: clean, delegate_workspace: true });
+      const msg = '已识别为工程研发任务，领航伴侣可将该任务直接填入犇马主会话由代码智能体执行：';
+      recordConversationTurn('assistant', msg);
       pushFeedItem({
         kind: 'workspace',
         role: 'assistant',
         lane: LANE_LABELS.workspace_callback,
-        text: `已识别为工程研发任务，领航伴侣可将该任务直接填入犇马主会话由代码智能体执行：`,
+        text: msg,
         composeText: clean,
       });
+      await maybeSpeakReply('这是代码工程任务，已经帮你准备好填入犇马主工作区执行。', { viaVoice });
       return getStatus();
+    }
+
+    // 3b. In Guide mode (`画笔教学`), ALWAYS teach visually on screen via VLM grounding instead of mutating OS!
+    const liveStForMode = await rpcCall('pilot.status').catch(() => null);
+    if (!isDslLine && liveStForMode?.mode === 'guide' && hasActionVerb) {
+      const grounded = await locateElementOnScreenWithVlm({ queryText: clean });
+      if (grounded?.found) {
+        const { cx, cy, nx, ny, radius, label } = grounded;
+        lastGroundedTarget = { x: cx, y: cy, nx, ny, label, at: Date.now() };
+        await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label: `教学指点：${label}`, ripple: true, ttl_ms: 6500 }).catch(() => null);
+        await rpcCall('pilot.hud_draw', { op: 'circle', x: cx, y: cy, radius, label, ttl_ms: 6500 }).catch(() => null);
+        const teachReply = `【画笔教学引导】已在屏幕 (${cx}, ${cy}) 为你高亮标出「${label}」（教学模式下仅指点不代点；切换到“智能混合”后说“帮我点一下它”即可直接代为点击）。`;
+        recordConversationTurn('assistant', teachReply);
+        pushFeedItem({
+          kind: 'action',
+          role: 'assistant',
+          lane: 'AppKit 画笔教学模式',
+          ok: true,
+          text: teachReply,
+        });
+        await maybeSpeakReply(`请点击我给你圈出来的${label}。`, { viaVoice });
+        return getStatus();
+      }
+    }
+
+    // 3c. Compound / Multi-Step GUI Interaction Intent -> Route to Skydive Closed-Loop Agent!
+    const isCompoundOrVisualGuiAction = !isDslLine && (
+      /(然后|接着|并且|再点|再输入|并点击|并输入|并新建|并搜索|点击.+|点一下.+|双击.+|在.+里输入|在.+搜索|新建.+|切换到.+并)/.test(lower)
+    );
+    if (isCompoundOrVisualGuiAction) {
+      const handled = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: 5 });
+      if (handled) {
+        return getStatus();
+      }
     }
 
     // 4. Desktop / Browser action execution (Instant Reflex, DSL, or System-1)
@@ -722,24 +1232,23 @@ export const createSuperPilotRuntime = ({
       const laneKey = report?.instant_matched ? 'instant' : (firstOutcome?.lane || 'cua_background');
       const laneLabel = LANE_LABELS[laneKey] || laneKey;
       if (firstOutcome) {
+        const replyMsg = firstOutcome.ok
+          ? `已通过【${laneLabel}】完成指令「${clean}」${firstOutcome.detail ? `（${firstOutcome.detail}）` : ''}。`
+          : `指令「${clean}」执行未成功：${firstOutcome.detail || '未知驱动返回'}`;
+        recordConversationTurn('assistant', replyMsg);
         pushFeedItem({
           kind: 'action',
           role: 'assistant',
           lane: laneLabel,
           ok: Boolean(firstOutcome.ok),
-          text: firstOutcome.ok
-            ? `已通过【${laneLabel}】完成指令「${clean}」${firstOutcome.detail ? `（${firstOutcome.detail}）` : ''}。`
-            : `指令「${clean}」执行未成功：${firstOutcome.detail || '未知驱动返回'}`,
+          text: replyMsg,
         });
-      } else if (attachScreen) {
-        return recognizeScreen({ prompt: clean, recordInFeed: true });
+        await maybeSpeakReply(firstOutcome.detail || replyMsg, { viaVoice });
       } else {
-        pushFeedItem({
-          kind: 'action',
-          role: 'assistant',
-          lane: '领航伴侣对话',
-          text: `已收到「${clean}」。可开启「附带截屏」让我结合实时桌面画面识别分析，或直接输入桌面/浏览器操控指令（如“向下滚动”、“打开飞书”、“圈出前台窗口”）。`,
-        });
+        const looped = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: 4 });
+        if (!looped && attachScreen) {
+          return recognizeScreen({ prompt: clean, recordInFeed: true });
+        }
       }
     } catch (err) {
       if (attachScreen && String(err?.message || '').includes('UniHub API key')) {
@@ -928,7 +1437,10 @@ export const createSuperPilotRuntime = ({
 
     let state = 'idle';
     let pill = '小傻犇待命';
-    if (voiceTranscribingCount > 0) {
+    if (activeLoopStepText) {
+      state = 'watching';
+      pill = activeLoopStepText;
+    } else if (voiceTranscribingCount > 0) {
       state = 'speaking';
       pill = '正在转写执行…';
     } else if (speaking) {
@@ -991,6 +1503,8 @@ export const createSuperPilotRuntime = ({
           } else if (act === 'restore_host') {
             await restoreHostMainWindow();
           } else if (act === 'estop') {
+            activeLoopToken += 1;
+            activeLoopStepText = '';
             await rpcCall('pilot.stop').catch(() => null);
             await rpcCall('pilot.mic_control', { enable: false }).catch(() => null);
             await rpcCall('pilot.watch_control', { enable: false }).catch(() => null);
@@ -1063,8 +1577,22 @@ export const createSuperPilotRuntime = ({
     return getStatus();
   };
 
+  const setTts = async ({ enable = undefined, text = '' } = {}) => {
+    await startDaemon();
+    if (typeof enable === 'boolean') {
+      ttsEnabledPref = enable;
+      await rpcCall('pilot.tts_control', { enable });
+    }
+    if (text && String(text).trim()) {
+      await rpcCall('pilot.speak', { text: String(text).trim(), caption: true });
+    }
+    return getStatus();
+  };
+
   const clearFeed = () => {
     feedItems.splice(0, feedItems.length);
+    conversationTurns.splice(0, conversationTurns.length);
+    lastGroundedTarget = null;
   };
 
   const getStatus = async () => {
@@ -1120,6 +1648,11 @@ export const createSuperPilotRuntime = ({
       frames: liveStatus?.frames || null,
       liveStreams: liveStatus?.live_streams || null,
       mascotVisible: Boolean(liveStatus?.live_streams?.mascot_visible),
+      ttsEnabled: liveStatus?.live_streams?.tts_enabled !== undefined
+        ? Boolean(liveStatus.live_streams.tts_enabled)
+        : ttsEnabledPref,
+      ttsSpeaking: Boolean(liveStatus?.live_streams?.tts_speaking),
+      agentLoopStep: activeLoopStepText || null,
       autoHideOnStart,
       hostCanAutoHide: typeof desktopPermissions?.hideHostWindow === 'function',
       voiceTelemetry: liveStatus?.voice_telemetry
@@ -1183,9 +1716,14 @@ export const createSuperPilotRuntime = ({
     }),
     setScreenWatch: (enable) => rpcCall('pilot.watch_control', { enable: Boolean(enable) }),
     setMicrophone: (enable) => rpcCall('pilot.mic_control', { enable: Boolean(enable) }),
+    setTts,
     pushAudioChunk: (pcm16B64) => rpcCall('pilot.audio_chunk', { pcm16_b64: String(pcm16B64 || '') }),
     approve: (ticketId) => rpcCall('pilot.approve', { ticket_id: ticketId }),
-    emergencyStop: () => rpcCall('pilot.stop'),
+    emergencyStop: () => {
+      activeLoopToken += 1;
+      activeLoopStepText = '';
+      return rpcCall('pilot.stop');
+    },
     syncMcp,
     removeMcp,
   };

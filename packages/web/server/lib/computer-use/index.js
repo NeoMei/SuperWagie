@@ -431,6 +431,12 @@ export const createComputerUseRuntime = ({
       await superpilot.setMicrophone(parsed.data.enable);
       return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
     }
+    if (method === 'POST' && rawPath === '/api/superpilot/tts') {
+      const payload = parseJsonBody(body);
+      await superpilot.startDaemon();
+      await superpilot.setTts(payload);
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
     if (method === 'POST' && rawPath === '/api/superpilot/capture') {
       await superpilot.startDaemon();
       return { status: 200, body: JSON.stringify(await superpilot.captureFrame(parseJsonBody(body))) };

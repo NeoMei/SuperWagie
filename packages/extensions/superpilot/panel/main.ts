@@ -25,6 +25,8 @@ const SVG = {
   shield: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>`,
   bolt: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
   keyboard: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="8" y1="15" x2="16" y2="15"/></svg>`,
+  speakerOn: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>`,
+  speakerOff: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`,
   pinCorner: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="12.5" y="11.5" width="5.5" height="5.5" rx="1.2" fill="currentColor"/></svg>`,
 };
 
@@ -668,15 +670,17 @@ function render(forceScrollBottom = false): void {
   const speaking = voiceLive && (Boolean(view.voiceTelemetry.speechActive) || transcribing);
   const moodText = pokeQuip
     ? pokeQuip
-    : transcribing
-      ? t('voiceTranscribingStatus')
-      : speaking
-        ? t('mascotMoodSpeaking')
-        : voiceLive
-          ? t('mascotMoodListening')
-          : view.watchActive
-            ? t('mascotMoodWatching')
-            : t('mascotMoodIdle');
+    : view.agentLoopStep
+      ? view.agentLoopStep
+      : transcribing
+        ? t('voiceTranscribingStatus')
+        : speaking
+          ? t('mascotMoodSpeaking')
+          : voiceLive
+            ? t('mascotMoodListening')
+            : view.watchActive
+              ? t('mascotMoodWatching')
+              : t('mascotMoodIdle');
 
   const mascotHeaderHtml = `
     <div class="mascot-bar">
@@ -687,10 +691,16 @@ function render(forceScrollBottom = false): void {
           <div class="mascot-mood">${escapeHtml(moodText)}</div>
         </div>
       </div>
-      <button type="button" class="float-pill ${view.mascotVisible ? 'on' : ''}" data-act="toggle-mascot" ${disabled ? 'disabled' : ''}>
-        ${SVG.pinCorner}
-        <span>${escapeHtml(view.mascotVisible ? t('mascotFloatOn') : t('mascotFloatOff'))}</span>
-      </button>
+      <div style="display:flex;align-items:center;gap:5px;flex:none">
+        <button type="button" class="float-pill ${view.ttsEnabled ? 'on' : ''}" data-act="toggle-tts" title="${escapeHtml(t('ttsToggleLabel'))}" ${disabled ? 'disabled' : ''}>
+          ${view.ttsEnabled ? SVG.speakerOn : SVG.speakerOff}
+          <span>${escapeHtml(view.ttsEnabled ? t('ttsShortOn') : t('ttsShortOff'))}</span>
+        </button>
+        <button type="button" class="float-pill ${view.mascotVisible ? 'on' : ''}" data-act="toggle-mascot" ${disabled ? 'disabled' : ''}>
+          ${SVG.pinCorner}
+          <span>${escapeHtml(view.mascotVisible ? '悬浮开' : '悬浮关')}</span>
+        </button>
+      </div>
     </div>
   `;
 
@@ -793,6 +803,11 @@ function render(forceScrollBottom = false): void {
         <span class="sec-title">${escapeHtml(t('liveMic'))}</span>
         <input type="checkbox" class="sw" data-toggle="mic" ${view.micActive ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
       </div>
+      <div class="row between">
+        <span class="sec-title">${escapeHtml(t('ttsToggleLabel'))}</span>
+        <input type="checkbox" class="sw" data-toggle="tts" ${view.ttsEnabled ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+      </div>
+      <div class="meta">${escapeHtml(t('hotkeyHint'))}</div>
     </div>
 
     <div class="card">
@@ -928,6 +943,10 @@ root.addEventListener('click', (event) => {
       pokeQuip = null;
       render();
     }, 2800);
+  } else if (act === 'toggle-tts') {
+    void runAction('tts', '/api/superpilot/tts', {
+      enable: !statusView?.ttsEnabled,
+    });
   } else if (act === 'toggle-mascot') {
     void runAction('mascot', '/api/superpilot/mascot', {
       visible: !statusView?.mascotVisible,
@@ -976,6 +995,8 @@ root.addEventListener('change', (event) => {
     void runAction('watch', '/api/superpilot/watch', { enable: target.checked });
   } else if (toggle === 'mic') {
     void runAction('mic', '/api/superpilot/mic', { enable: target.checked });
+  } else if (toggle === 'tts') {
+    void runAction('tts', '/api/superpilot/tts', { enable: target.checked });
   } else if (toggle === 'autohide') {
     autoHidePref = target.checked;
     void runAction('mascot-pref', '/api/superpilot/mascot', {

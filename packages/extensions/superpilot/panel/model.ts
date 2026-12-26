@@ -86,6 +86,9 @@ export interface PilotStatusView {
   maskedWindows: number;
   watchActive: boolean;
   micActive: boolean;
+  ttsEnabled: boolean;
+  ttsSpeaking: boolean;
+  agentLoopStep: string | null;
   mascotVisible: boolean;
   autoHideOnStart: boolean;
   mcpEnabled: boolean;
@@ -219,6 +222,9 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
     maskedWindows: Number(display.protected_windows_masked_now ?? 0),
     watchActive: Boolean(streams.screen_watch_active),
     micActive: Boolean(streams.microphone_active),
+    ttsEnabled: obj.ttsEnabled !== undefined ? Boolean(obj.ttsEnabled) : Boolean(streams.tts_enabled ?? true),
+    ttsSpeaking: Boolean(obj.ttsSpeaking ?? streams.tts_speaking),
+    agentLoopStep: typeof obj.agentLoopStep === 'string' && obj.agentLoopStep ? obj.agentLoopStep : null,
     mascotVisible: Boolean(obj.mascotVisible ?? streams.mascot_visible),
     autoHideOnStart: obj.autoHideOnStart !== undefined ? Boolean(obj.autoHideOnStart) : true,
     mcpEnabled: Boolean(mcp.enabled),
