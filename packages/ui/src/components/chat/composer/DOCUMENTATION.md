@@ -1197,6 +1197,13 @@ become synthetic context, which the send-time snippet expansion skips, so
 comment's own text before assembly, on the send and queue paths alike. The
 quoted code or message stays verbatim.
 
+Before sending or queueing, `ChatInput` saves edits of attached comments for
+the current composer, including edits in hidden files. A refusal leaves the
+message in place. If images had to land, the composer reads its attachments
+again. Each image read checks that the original draft is still active before
+it starts. Local actions, extension commands and delivery of an already queued
+item leave the current composer's comment drafts alone.
+
 ## Testing
 
 Tests cover the language, submit assembly, path and drop handling, text splicing,

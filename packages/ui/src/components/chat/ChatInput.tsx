@@ -35,6 +35,7 @@ import * as sessionActions from '@/sync/session-actions';
 const GuestAttachDialog = React.lazy(() => import('@/components/layout/GuestAttachDialog').then((module) => ({ default: module.GuestAttachDialog })));
 import type { AttachIssueRequest } from '@openchamber/sdk';
 import { getInlineCommentDraftKey, useInlineCommentDraftStore, type InlineCommentDraft, type InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
+import { saveCommentEditsForSend } from '@/components/comments/openCommentEdits';
 import { usePublishMainComposerDraftTarget } from './composer/comment/mainComposerDraftTarget';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { loadMagicPrompts } from '@/lib/magicPrompts';
@@ -1502,6 +1503,37 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     };
     const handleSubmitRef = React.useRef<(options?: SubmitOptions) => Promise<void>>(async () => {});
 
+    const planComposerCommand = React.useCallback((text: string) => {
+        const plan = planLocalSlashCommand(text, inputMode, hasDrafts, Boolean(currentSessionId));
+        return plan?.command.name === 'handoff-review' && (isMobile || isVSCodeRuntime()) ? null : plan;
+    }, [inputMode, hasDrafts, currentSessionId, isMobile]);
+
+    // Hidden editors can still own changes to an attached comment. Let their
+    // images land before either delivery path snapshots the live composer.
+    const savingComments = React.useRef<InlineCommentDraftTarget | null>(null);
+    const waitForComposerIntake = React.useCallback((presetText?: string): Promise<boolean> | null => {
+        if (inlineDraftTarget && savingComments.current === inlineDraftTarget) return Promise.resolve(false);
+        const intake = waitForAttachmentIntake();
+        if (!hasDrafts || !inlineDraftTarget) return intake;
+        const lifetime = attachmentDraftLifetimeRef.current;
+        const isCurrent = captureRuntimeInstance();
+        const ownsDraft = () => isCurrent() && lifetime !== null && attachmentDraftLifetimeRef.current === lifetime;
+        savingComments.current = inlineDraftTarget;
+        return (async () => {
+            if (intake && !await intake) return false;
+            if (!ownsDraft()) return false;
+            const text = presetText ?? getCurrentInputSnapshot().message;
+            if (planComposerCommand(text)?.kind === 'action') return true;
+            if (!isBtwActive && routeGuestSlashCommand(text, inputMode, guestCommands)) return true;
+            const result = await saveCommentEditsForSend({ target: inlineDraftTarget, t, ownsDraft });
+            if (result === 'held' || !ownsDraft()) return false;
+            if (result === 'waited') return waitForAttachmentIntake() ?? true;
+            return true;
+        })().finally(() => {
+            if (savingComments.current === inlineDraftTarget) savingComments.current = null;
+        });
+    }, [hasDrafts, inlineDraftTarget, t, waitForAttachmentIntake, getCurrentInputSnapshot, planComposerCommand, isBtwActive, inputMode, guestCommands]);
+
     // Add message to queue instead of sending
     const handleQueueMessage = React.useCallback(async () => {
         // The comment's exit paths are attach/cancel; queueing a real prompt
@@ -1510,7 +1542,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         const selection = currentSessionId && currentProviderId && currentModelId
             ? captureComposerSelection(currentSessionId, currentProviderId, currentModelId, currentAgentName)
             : undefined;
-        const admission = waitForAttachmentIntake();
+        const admission = waitForComposerIntake();
         if (admission) {
             if (isMobile) holdSend(true);
             const admitted = await admission.finally(() => {
@@ -1679,7 +1711,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         selection?.settle();
         void resumeAfterQueue().catch(console.warn);
         recordLinkedReferences(queueSessionId, queueTarget.directory, linked);
-    }, [pastedReferences.manager, isBtwActive, getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, agents, consumeComposerSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, scrollToLatest, clearAttachedFiles, chatDraftIdentity, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, referenceDraftKey, restoreDraft, setLinkedReferences, t, waitForAttachmentIntake, holdSend]);
+    }, [pastedReferences.manager, isBtwActive, getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, agents, consumeComposerSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, scrollToLatest, clearAttachedFiles, chatDraftIdentity, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, referenceDraftKey, restoreDraft, setLinkedReferences, t, waitForComposerIntake, holdSend]);
 
     /** Put the context a queued message was captured with back on the composer chips. */
     const restoreQueuedContext = React.useCallback((context: readonly QueuedContextPart[], content: string) => {
@@ -1815,7 +1847,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         const composerSelection = !queuedOnly && !isBtwActive && currentSessionId && currentProviderId && currentModelId
             ? captureComposerSelection(currentSessionId, currentProviderId, currentModelId, currentAgentName)
             : undefined;
-        const admission = queuedOnly ? null : waitForAttachmentIntake();
+        const admission = queuedOnly ? null : waitForComposerIntake(options?.presetText);
         if (admission) {
             if (isMobile) holdSend(true);
             const admitted = await admission.finally(() => {
@@ -1869,7 +1901,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // the prompt it produces. A command the composer cannot run here is not
         // a local command at all and goes out as typed.
         let commandPlan = !queuedOnly && inputSnapshot.hasContent
-            ? planLocalSlashCommand(inputSnapshot.message, inputMode, hasDrafts, Boolean(currentSessionId))
+            ? planComposerCommand(inputSnapshot.message)
             : null;
         if (commandPlan?.kind === 'prompt') {
             const magicCommand = findMagicPromptCommand(commandPlan.command.name);
@@ -1881,7 +1913,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 });
             if (!commandIsAvailable) commandPlan = null;
         }
-        if (commandPlan?.command.name === 'handoff-review' && (isMobile || isVSCodeRuntime())) commandPlan = null;
 
         // Enter BTW before sending so the question uses its isolated selections.
         // A bare command waits for input; an argument requests one immediate send.
@@ -2223,7 +2254,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // assembly so a failed send can restore exactly what it took. What is
         // here belongs to this send: queueing took its own context with it.
         const syntheticParts = isBtwActive ? [] : consumeComposerSyntheticParts();
-        const consumedDraftTarget = inlineDraftTarget;
+        const consumedDraftTarget = queuedOnly ? null : inlineDraftTarget;
         const drafts: InlineCommentDraft[] = consumedDraftTarget
             ? consumeDrafts(consumedDraftTarget)
             : [];
