@@ -1169,13 +1169,16 @@ describe('computer-use config ownership', () => {
     expect(dupMatch.count).toBe(2);
   });
 
-  it('stops the running plan at live speech onset and keeps the utterance until the final transcript', async () => {
+  it.each([false, true])('stops the running plan at live speech and preserves the transcript (local ASR %s)', async (localReady) => {
     const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
     if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(dir, 'superpilot'))) return;
     const root = makeTempRoot();
     const events = new EventEmitter();
     const stops = [];
     let committed = false;
+    const expectedEpoch = localReady ? 2 : 1;
+    let partial = '';
+    let currentEpoch = 1;
     let hold = false;
     const runtime = createComputerUseRuntime({
       openchamberDataDir: path.join(root, 'data'),
@@ -1193,6 +1196,15 @@ describe('computer-use config ownership', () => {
           const write = socket.write.bind(socket);
           socket.write = (line, ...rest) => {
             const { id, method, params } = JSON.parse(line);
+            if (hold && method === 'pilot.status') {
+              const result = {
+                ok: true,
+                local_engines: { sensevoice_ready: localReady },
+                voice_telemetry: { speech_active: true, barge_in_epoch: currentEpoch, partial_transcript: partial },
+              };
+              queueMicrotask(() => socket.emit('data', Buffer.from(JSON.stringify({ id, result }) + '\n')));
+              return true;
+            }
             if (method === 'pilot.stop') {
               stops.push(params.speech_epoch);
               socket.once('data', (chunk) => events.emit('receipt', JSON.parse(chunk).result));
@@ -1215,6 +1227,7 @@ describe('computer-use config ownership', () => {
                 data += inputs[0].toString();
                 if (!data.includes('\n')) return true;
                 const reply = JSON.parse(data);
+                reply.result.utterances = reply.result.utterances.filter((item) => item.speech_epoch === expectedEpoch);
                 for (const utterance of reply.result.utterances) {
                   committed = true;
                   utterance.local_transcript = '停止';
@@ -1242,20 +1255,34 @@ describe('computer-use config ownership', () => {
       await held;
       for (let i = 0; i < 12; i += 1) await push(50);
       expect(stops).toHaveLength(0);
+      if (localReady) {
+        for (let i = 0; i < 5; i += 1) await push(750);
+        partial = '嗯';
+        await new Promise((resolve) => setTimeout(resolve, 240));
+        expect(stops).toEqual([]);
+        for (let i = 0; i < 22; i += 1) await push(50);
+        partial = '停止';
+      }
       const signal = AbortSignal.timeout(1200);
       const interrupted = Promise.all([once(events, 'receipt', { signal }), once(events, 'released', { signal })]);
       const started = performance.now();
       for (let i = 0; i < 4; i += 1) await push(750);
+      if (localReady) {
+        // A delayed partial for the previous sound cannot stop this plan.
+        await new Promise((resolve) => setTimeout(resolve, 240));
+        expect(stops).toEqual([]);
+        currentEpoch = expectedEpoch;
+      }
       const [[receipt]] = await interrupted;
       expect(performance.now() - started).toBeLessThan(1200);
-      expect(receipt).toMatchObject({ stopped: true, speech_epoch: 1 });
+      expect(receipt).toMatchObject({ stopped: true, speech_epoch: expectedEpoch });
       expect(committed).toBe(false);
       expect((await runtime.superpilot.getStatus()).voiceTelemetry.speech_active).toBe(true);
       for (let i = 0; i < 22; i += 1) await push(50);
       await new Promise((resolve) => setTimeout(resolve, 300));
       const state = await runtime.superpilot.getStatus();
       expect(committed).toBe(true);
-      expect(stops).toEqual([1]);
+      expect(stops).toEqual([expectedEpoch]);
       expect(state.feed.some((row) => row.role === 'user' && row.text === '停止')).toBe(true);
       expect(state.agentLoopStep).toBeNull();
     } finally {

@@ -999,6 +999,7 @@ export const createSuperPilotRuntime = ({
   let voiceSessionEpoch = 0;
   let drainingUtterances = false;
   let lastSpeechEpoch = 0;
+  let speechOwner = null;
   let speechStop = null;
   let transcribingEpoch = null;
   const queuedSpeech = [];
@@ -4751,55 +4752,73 @@ export const createSuperPilotRuntime = ({
     let myEpoch = voiceSessionEpoch;
     const polledGeneration = chatGeneration;
     let drained;
+    let onset;
+    let qualified = false;
     try {
       drained = await rpcCall('pilot.drain_utterances');
+      if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) return;
+      onset = drained?.speech_epoch;
+      if (Number.isSafeInteger(onset) && onset > lastSpeechEpoch) {
+        lastSpeechEpoch = onset;
+        speechStop = null;
+        speechOwner = (activeLoopStepText || inFlightAborts.size > 0) ? polledGeneration : null;
+      }
+      if (drained?.speech_active && onset > 0 && onset === lastSpeechEpoch
+          && speechOwner === polledGeneration && !speechStop) {
+        // A live room can trip VAD several times before the first word.
+        // Only a partial from this very utterance can interrupt early.
+        const live = await rpcCall('pilot.status', {}, 100).catch(() => null);
+        const voice = live?.voice_telemetry;
+        if (voice?.barge_in_epoch === onset && voice.speech_active) {
+          const { text, isNonSpeechEvent } = cleanSenseVoiceTranscript(voice.partial_transcript);
+          qualified = live.local_engines?.sensevoice_ready === false
+            || (!isNonSpeechEvent && hasComputerDirectedSignal(text) && !isLikelyTtsSelfEcho(text, live));
+        }
+      }
     } finally {
       // A pending cloud transcription must never block the next microphone poll.
       drainingUtterances = false;
     }
     if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) return;
-    const onset = drained?.speech_epoch;
-    if (Number.isSafeInteger(onset) && onset > lastSpeechEpoch) {
-      lastSpeechEpoch = onset;
-      speechStop = null;
-      // Stop only work that was already running when this poll began. The
-      // scoped receipt preserves the new utterance, including corrections.
-      if (drained.speech_active && polledGeneration === chatGeneration
-          && (activeLoopStepText || inFlightAborts.size > 0)) {
-        abortAllInFlightActivity();
-        myEpoch = voiceSessionEpoch;
-        const pending = { onset, generation: chatGeneration };
-        speechStop = pending;
-        void requestStop({ speech_epoch: onset }).then((ack) => {
-          if (speechStop !== pending || chatGeneration !== pending.generation) return;
-          const ok = ack?.stopped === true && ack.speech_epoch === onset;
-          pushFeedItem({
-            kind: 'action', role: 'assistant', lane: '全双工即时打断', ok,
-            text: ok ? '听到你开口，已停止上一步操作。' : '已取消本轮思考，尚未收到引擎停止确认。',
-          });
-        });
-      }
-    }
     const batch = Array.isArray(drained?.utterances) ? drained.utterances : [];
     const rawList = batch.filter((utt) => !utt?.speech_epoch || !onset || utt.speech_epoch === onset);
-    for (const utt of rawList) {
-      if (!utt?.local_transcript || !(Number(utt.duration_ms) >= 250 && Number(utt.snr_db) >= 5.8)) continue;
+    const localStop = rawList.find((utt) => {
+      if (!utt?.local_transcript || !(Number(utt.duration_ms) >= 250 && Number(utt.snr_db) >= 5.8)) return false;
       const { text, isNonSpeechEvent } = cleanSenseVoiceTranscript(utt.local_transcript);
-      if (!isNonSpeechEvent && INSTANT_STOP_RE.test(text) && !isLikelyTtsSelfEcho(text)) {
-        // Handle the local stop alone. Joining adjacent speech would turn it
-        // into an ordinary planner prompt and could re-execute an old request.
-        if (speechStop && speechStop.onset === utt.speech_epoch) {
-          // The onset already issued the stop. A late transcript must never
-          // stop a replacement task or turn a missing receipt into success.
-          if (speechStop.generation === chatGeneration) {
-            pushFeedItem({ kind: 'user', role: 'user', text, viaVoice: true, attachedScreen: false });
-            recordConversationTurn('user', text);
-          }
-          return;
+      return !isNonSpeechEvent && INSTANT_STOP_RE.test(text) && !isLikelyTtsSelfEcho(text);
+    });
+    if ((qualified || (onset && localStop?.speech_epoch === onset)) && !speechStop
+        && onset === lastSpeechEpoch && speechOwner === chatGeneration && polledGeneration === chatGeneration
+        && (activeLoopStepText || inFlightAborts.size > 0)) {
+      abortAllInFlightActivity();
+      myEpoch = voiceSessionEpoch;
+      const pending = { onset, generation: chatGeneration };
+      speechStop = pending;
+      void requestStop({ speech_epoch: onset }).then((ack) => {
+        if (speechStop !== pending || chatGeneration !== pending.generation) return;
+        const ok = ack?.stopped === true && ack.speech_epoch === onset;
+        pushFeedItem({
+          kind: 'action', role: 'assistant', lane: '全双工即时打断', ok,
+          text: ok ? '听到你开口，已停止上一步操作。' : '已取消本轮思考，尚未收到引擎停止确认。',
+        });
+      });
+    }
+    if (localStop) {
+      const { text } = cleanSenseVoiceTranscript(localStop.local_transcript);
+      // Handle the local stop alone. Joining adjacent speech would turn it
+      // into an ordinary planner prompt and could re-execute an old request.
+      if (speechStop && speechStop.onset === localStop.speech_epoch) {
+        // The onset already issued the stop. A late transcript must never
+        // stop a replacement task or turn a missing receipt into success.
+        if (speechStop.generation === chatGeneration) {
+          pushFeedItem({ kind: 'user', role: 'user', text, viaVoice: true, attachedScreen: false });
+          recordConversationTurn('user', text);
         }
-        void sendChat({ text, attachScreen: false, viaVoice: true }).catch(() => null);
         return;
       }
+      if (localStop.speech_epoch === lastSpeechEpoch && speechOwner !== null && speechOwner !== chatGeneration) return;
+      void sendChat({ text, attachScreen: false, viaVoice: true }).catch(() => null);
+      return;
     }
     queuedSpeech.push(...rawList);
     if (queuedSpeech.length > 4) queuedSpeech.splice(0, queuedSpeech.length - 4);
@@ -5059,6 +5078,7 @@ export const createSuperPilotRuntime = ({
       queuedSpeech.length = 0;
       const initial = await rpcCall('pilot.drain_utterances').catch(() => null);
       lastSpeechEpoch = initial?.speech_epoch || 0;
+      speechOwner = null;
       speechStop = null;
       await rpcCall('pilot.watch_control', { enable: true }).catch(() => null);
       await rpcCall('pilot.mic_control', { enable: true });

@@ -247,14 +247,16 @@ stream switches for the same daemon PID pending the next regular poll.
 The regression test holds status open even after dispatch, then withholds
 two stop receipts. Each response must arrive within 1.2 seconds.
 
-### Interrupting a plan before transcription
+### Why the host checks speech identity before preempting a plan
 
-During a voice session the regular microphone poll also reads the native
-speech epoch and active flag. When a new onset passes the playback and
-voice activity checks, the host cancels an existing plan immediately.
-A normal command, correction or other speech can interrupt a busy plan
-before its meaning is known. Starting to speak never dispatches a new
-action. The incoming transcript still goes through normal intent checks.
+Noise can cross the activity threshold just before a real stop command.
+During a busy plan or transcription, remember the generation at the first
+poll for that speech epoch. When local ASR is available, wait for a directed
+partial from the same active epoch or an exact local stop in its final
+transcript. Never use stale text to cancel a newer goal. If the engine
+reports that ASR is unavailable, retain immediate acoustic interruption.
+Native input release and playback cutoff remain immediate. Partial text
+can preempt work but cannot dispatch a new command.
 
 The daemon accepts a stop scoped to that speech epoch once. It releases
 held inputs, stops the player and clears the HUD while preserving that
@@ -267,3 +269,5 @@ The live onset regression times the interval from the first voiced PCM
 chunk through both the read cancellation and daemon receipt. It requires
 both within 1.2 seconds before providing any trailing silence. It then
 checks that the intact utterance completes and generates only one stop.
+With local recognition it also sends an unrelated sound, a filler and a
+partial from an older epoch before allowing the matching stop.
