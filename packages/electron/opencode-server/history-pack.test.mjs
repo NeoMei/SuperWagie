@@ -66,6 +66,77 @@ test('packed rows read back as the same text', async () => {
   assert.deepEqual(read(), before);
 });
 
+test('marker-shaped input stays literal in searchable text, tool output and SQL projections', async () => {
+  addSession('one', { messages: 0 });
+  const marker = '[Compressed by OpenChamber] ocpack:1:1:0';
+  const input = JSON.stringify({ output: long('output'), example: marker, text: marker, [marker]: marker });
+  db.prepare("INSERT INTO session_message VALUES ('m', 'one', 'user', 1, ?)").run(input);
+  const original = raw();
+  const reader = createUnpacker(db);
+  assert.equal(reader.unpackText(input), input);
+  assert.equal(await pack(), 1);
+  assert.equal(packs(), 1);
+  assert.equal(reader.unpackText(raw()[0].data), input);
+  const row = db.prepare("SELECT json_extract(data, '$.text') AS text, json_extract(data, '$.output') AS output FROM session_message").get();
+  assert.equal(row.text, marker);
+  assert.equal(reader.unpackRows([row])[0].text, marker);
+  assert.equal(row.output, long('output'));
+  await unpackHistory(db);
+  assert.deepEqual(raw(), original);
+});
+
+test('legacy packs survive migration without claiming new IDs or references from another database', async () => {
+  addSession('old', { messages: 0 });
+  const insert = db.prepare("INSERT INTO session_message VALUES (?, ?, 'synthetic', 1, ?)");
+  insert.run('a', 'old', JSON.stringify({ output: long('old') }));
+  const original = raw();
+  await pack();
+  db.exec('DROP TABLE openchamber_pack_format');
+  db.prepare("UPDATE session_message SET data = ? WHERE id = 'a'").run(JSON.stringify({ output: '[Compressed by OpenChamber] ocpack:1:1:0' }));
+  const reader = createUnpacker(db);
+  assert.deepEqual(reader.unpackRows(raw()), original);
+
+  addSession('new', { messages: 0 });
+  insert.run('b', 'new', JSON.stringify({
+    output: long('new'),
+    example: '[Compressed by OpenChamber] ocpack:1:2:0',
+    foreign: '[Compressed by OpenChamber] ocpack:2:00000000000000000000000000000000:2:0',
+  }));
+  original.push(raw()[1]);
+  assert.equal(await pack(), 1);
+  assert.equal(packs(), 2);
+  assert.deepEqual(reader.unpackRows(raw()), original);
+  db.close();
+  db = openHistory(file);
+  assert.deepEqual(read(), original);
+  await unpackHistory(db);
+  assert.deepEqual(raw(), original);
+});
+
+test('cancellation stops after a committed batch and a later run finishes the session', async () => {
+  addSession('large', { messages: 0 });
+  const insert = db.prepare("INSERT INTO session_message VALUES (?, 'large', 'synthetic', ?, ?)");
+  for (let i = 0; i < 4; i++) {
+    insert.run(String(i), i, JSON.stringify({ output: String(i) + 'x'.repeat(1024 * 1024) }));
+  }
+  const original = raw();
+  const stop = new AbortController();
+  const completed = [];
+  const packer = createHistoryPacker(db, { now: () => NOW, pause: async () => stop.abort() });
+  const count = await packer.run({ signal: stop.signal, onSession: (id) => completed.push(id) });
+  assert.equal(packs(), 1);
+  assert.equal(count, 0);
+  assert.deepEqual(completed, []);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM openchamber_pack_state').get().n, 0);
+  assert.equal(db.isTransaction, false);
+  assert.deepEqual(read(), original);
+  assert.equal(await pack(), 1);
+  assert.equal(packs(), 4);
+  assert.deepEqual(read(), original);
+  await unpackHistory(db);
+  assert.deepEqual(raw(), original);
+});
+
 test('statuses and searched text stay readable in SQL', async () => {
   addSession('one', { messages: 1 });
   await pack();

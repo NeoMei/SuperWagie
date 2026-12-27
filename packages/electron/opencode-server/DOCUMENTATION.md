@@ -81,3 +81,5 @@ Before a shell command runs, OpenCode checks it against a permission pattern con
 ### Why old history can be packed instead of left as raw JSON
 
 When `OPENCHAMBER_HISTORY_PACK=1` is enabled (off by default), `history-packer.mjs` compresses JSON string literals of 160 characters or more from sessions idle for 3 hours into zstd blocks in `openchamber_pack` (and stores base64 media once by hash), while keeping SQL-indexed status and search fields inline. Every `SqliteClient` read passes through `createUnpacker(db).unpackRows(...)`, restoring exact bytes transparently, and `history-compact.mjs unpack` restores raw rows cleanly.
+
+New references include a random database identifier so that marker examples in ordinary text stay literal. The first upgrade records the highest legacy pack ID. Earlier references remain readable, and new IDs cannot be claimed by legacy markers. Cancellation takes effect between committed batches and leaves the session checkpoint unchanged so the next run can finish it.
