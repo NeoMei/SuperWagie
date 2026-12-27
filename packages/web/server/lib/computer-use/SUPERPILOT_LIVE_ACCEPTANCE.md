@@ -1,5 +1,124 @@
 # SuperPilot live macOS acceptance, 2026-12-27
 
+## Fifth replay anomaly and follow-up checks
+
+### Timing reproduction
+
+The earlier narration trial 5 released at 4,650 ms. Its two offline
+estimates released at 3,540 and 3,870 ms. At the first estimate the
+four noise buckets expired before the first weak burst. At the second
+estimate they expired before the next burst. Under the actual clock
+both were still in recovery. With synthetic periodic bursts at
+4,680–4,770 and 4,860–4,950 ms and a different floor at 3,570–3,870 ms,
+`ecb11d0` reproduced the pattern of starts at 4,740 ms, 4,920 ms and
+none respectively. Only metrics survived the original test. The
+reproduction establishes a timing defect but cannot identify the
+sound in the room.
+
+SuperPilot `f6e0330` keeps checking weak or fading bursts after the
+960 ms recovery interval. The 1,350 ms drain stayed unchanged.
+`03fd0f9` reports the first voiced frame on the capture sample clock,
+including qualification time and excluding pre-roll.
+
+### Physical tests with the timing fix
+
+The signed arm64 engine was `03fd0f9` on host `c9b5140f98`, SHA-256
+`66fc9164ebb1d6a04251f1d7f8c62c2f5842b41b6cb94cd3bc0253a0e463712f`.
+All 33 local synthetic host interruptions passed before device testing.
+The slowest took 930.4 ms.
+
+One person clicked 准备 and spoke 停止 into the built-in mic under ten
+CPU workers. Capture closed after 2,066 ms. The first voiced frame
+was 870 ms into the capture stream. Times from that frame were 260 ms
+to speech detection, 806 ms to abort the local fixture, 807 ms to a
+matching scoped stop receipt, and 1,187 ms to the exact final transcript.
+There was one onset, one matched preview and one cancellation. The host
+returned to idle. The time origin uses the sample offset added to the
+mic-enable request and may include device startup overhead.
+
+Each low-volume trial used separate built-in input and speaker queues,
+gain 0.20, an inaudible signed player reference and a parallel
+unprotected control. Trial 2 ran without extra load. The others used
+ten CPU workers. Input lasted at most six seconds. Queues closed and
+default device and volume snapshots matched before and after all five.
+No recording was kept or sent to an external service.
+
+| Trial | Clip | Unprotected starts | Protected start times (ms) | Protected commits / queued | Nominal / aligned starts | Strict result |
+| --- | --- | ---: | --- | --- | --- | --- |
+| 1 | Narration | 1 | None | 0 / 0 | 0 / 0 | Pass |
+| 2 | Narration | 1 | None | 0 / 0 | 0 / 0 | Pass |
+| 3 | Three stop words | 1 | None | 0 / 0 | 0 / 0 | Pass |
+| 4 | Three stop words | 1 | 270, 5,580 | 1 / 1 | 2 / 1 | Fail |
+| 5 | Narration | 2 | 5,190 | 1 / 1 | 1 / 1 | Fail |
+
+All five had zero protected stop keyword matches. Strict acceptance
+also requires zero unintended speech starts. Trial 4 started before
+the 390 ms playback marker and again after release. The correlation
+was only 0.357. Trial 5 started 750 ms after the live release at
+4,440 ms. Both estimates showed a start at 5,400 ms. These failures
+cannot be attributed solely to the previous recovery boundary.
+
+### Independent voice check after the physical tests
+
+SuperPilot `f29b9db` and feature host `32fa173900` add a local Silero
+check before exposing a new speech epoch. The detector rechecks a
+candidate roughly every 90 ms. After 360 ms without confirmation it
+discards the candidate and retains rolling pre-roll. Time spent waiting
+counts toward the keyword preview. The latest Developer ID signed engine
+(team `UJ9QW86MZ3`) has SHA-256
+`e1cf0fa66f2dd97113ad614e131fa98f0e43a8f2836f6f57364cf2af10df2410`.
+
+- All 36 synthetic clock cases and 180 sustained-tone cases had zero
+  starts and zero commits. Three sustained controls that opened the
+  previous gate now stayed idle.
+- All 288 positive cases gave one onset within 510 ms and one commit
+  across three words, four gains, three background levels and eight
+  offsets from release. These are gate checks. They do not time a stop.
+- A silent simulation for each of clips 4 and 5 passed all 13 timing
+  estimates per clip. Each unprotected control started. Injected speech
+  at both estimated release times was accepted. The original room
+  audio was unavailable.
+- All 31 negative phrases gave zero targeted stop previews.
+
+The host checks timed the first synthetic spoken chunk through receipt
+of a successful same-epoch `pilot.stop`. They required one cancellation,
+one matched stop, a correct final transcript, an idle host and zero
+remote ASR calls. Microphone input was disabled.
+
+| Load / condition | Commands | Slowest receipt (ms) |
+| --- | ---: | ---: |
+| Ten CPU workers, including quiet speech and added noise | 21 | 694.5 |
+| 48 busy threads per burst | 6 | 652.8 |
+| 96 busy threads per burst | 6 | 658.2 |
+| Six commands with pressure targeted at the fifth | 6 | 664.5 |
+| Ten workers, silent player release +0, +1,050, +1,200 ms | 3 | 535.8 |
+
+All 42 receipts were below 1,200 ms, with median 540.9 ms, nearest-rank
+p95 677.9 ms and maximum 694.5 ms. The targeted fifth 暂停 took 651.2 ms
+with 96 busy threads running from 3.2 s before input through the receipt.
+These tests cover the synthetic fixtures only. The physical results
+above predate this additional voice check. Device acceptance of
+`f29b9db` remains open.
+
+### Rebuilding the signed resources
+
+For this build use the keyword assets described below and the
+[Silero VAD 5.1.2 wheel](https://pypi.org/project/silero-vad/5.1.2/).
+The wheel SHA-256 is
+`93b41953d7774b165407fda6b533c119c5803864e367d5034dc626c82cfdf661`.
+Place its `silero_vad/data/silero_vad.onnx` and distribution license
+in `SUPERPILOT_VAD_DIR` as `silero_vad.onnx` and `SILERO_LICENSE`.
+Run `node packages/electron/scripts/prepare-superpilot.mjs`. Staging
+checks both hashes and reuses complete cached assets. There is no
+runtime download. Verify the manifest and signature and require
+`pilot.status.local_engines.speech_detector_ready` and
+`pilot.status.local_engines.stop_words_ready` to be true. With the
+detector assets omitted the older gate remains available and detector
+readiness is false. This fallback started twice with keywords ready.
+
+The workspace passed 78 Rust tests, 67 host tests, three staging
+tests and changed-code checks.
+
 ## Local interrupt deadline and physical recheck
 
 The feature worktree used `5945116602` on `feat/builtin-superpilot`.
