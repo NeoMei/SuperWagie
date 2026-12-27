@@ -17,7 +17,7 @@ const sidebarIds = sidebarIdList(sidebarSectionIdSchema);
 const sidebarProjectIds = sidebarIdList(z.string().trim().min(1).max(4096));
 
 const sidebarFilterValuesSchema = z.object({
-  states: sidebarChips(['running', 'needs-answer', 'unread', 'failed', 'looks-done']).catch([]),
+  states: sidebarChips(['running', 'needs-answer', 'waiting-on-you', 'unread', 'failed', 'looks-done']).catch([]),
   work: sidebarChips(['in-work', 'done']).catch([]),
   pins: sidebarIds.catch([]),
   kinds: sidebarChips(['session', 'lead', 'worktree', 'space', 'run', 'scheduled']).catch([]),

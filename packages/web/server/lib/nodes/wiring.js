@@ -436,6 +436,7 @@ export function createMachinesRuntime({ dataDir, pendingWorkflowNodes, watchRepo
     knownNodes: host.known,
     liveOfNode: host.liveOf,
     demandNodeStatus: host.demandStatus,
+    rereadNodeProjects: host.rereadProjects,
     prepareMachineFileSeal,
     getRelayIdentity,
     openMachineFilePayload: async (sealed, purpose) => openMachineFilePayload(await getRelayIdentity(), sealed, purpose),

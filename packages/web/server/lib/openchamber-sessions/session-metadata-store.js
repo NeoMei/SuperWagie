@@ -26,6 +26,7 @@ import fsDefault from 'node:fs';
 import pathDefault from 'node:path';
 
 import { createOpenCodeClient as createOpenCodeClientDefault } from './opencode-client.js';
+import { settleWorkClose } from '../session-work/state.js';
 
 const LEGACY_FILE_NAME = 'sessions-metadata.json';
 
@@ -224,7 +225,7 @@ export const createSessionMetadataStore = ({
       const fromLegacy = unmigrated.has(id);
       const current = fromLegacy ? unmigrated.get(id) : await openCode.read(id, { directory });
       if (current === null) throw new Error(`session ${id} was not found`);
-      const merged = mergeMetadataPatch(current, patch);
+      const merged = mergeMetadataPatch(current, settleWorkClose(patch, { now: now() }));
       await openCode.write(id, merged, { directory });
       if (fromLegacy) await forgetLegacy(id);
       return merged;

@@ -1,8 +1,8 @@
 /**
  * "In work": a session goes into work when the user sends a message in it,
- * and Jev says when a turn looks like the end of that work, or handed over
- * changes worth a look. The user closes; this runtime never does. See
- * DOCUMENTATION.md.
+ * and Jev says when a turn looks like the end of that work, handed over
+ * changes worth a look, or seems to wait for the reader. The user closes; this
+ * runtime never does. See DOCUMENTATION.md.
  *
  * - A user message was sent (`message.updated`, role user): the session opens,
  *   or reopens if the user closed it before sending. No Jev. A shell command
@@ -20,10 +20,20 @@ import path from 'path';
 import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 import { readMergedSettingsSync } from '../opencode/settings-files.js';
-import { loadAssistContext } from '../session-assist/context.js';
+import { loadAssistContext, newestContentId } from '../session-assist/context.js';
 import { turnsToHistory, excerptHead, excerptHeadTail } from '../routing/history.js';
-import { buildTurnEndRequest, decideAssist, decideReviewReady, decideWrapUp } from './questions.js';
-import { clearSuggestionPatch, offerReviewPatch, openPatch, readWork, suggestDonePatch } from './state.js';
+import { buildTurnEndRequest, decideAssist, decideReviewReady, decideWaitingOnYou, decideWrapUp } from './questions.js';
+import {
+  clearSuggestionPatch,
+  dropWaitingSignPatch,
+  offerReviewPatch,
+  openPatch,
+  readWaitingSign,
+  readWork,
+  renewWaitingSignPatch,
+  suggestDonePatch,
+  waitingOnYouPatch,
+} from './state.js';
 
 const OPENCHAMBER_SETTINGS_FILE = path.join(
   process.env.OPENCHAMBER_DATA_DIR
@@ -46,6 +56,7 @@ const REQUEST_CHARS = 1_500;
 /** Head and tail of the turn's answer: what was changed sits early, the outcome late. */
 const ANSWER_EDGE_CHARS = 500;
 const SEEN_MESSAGES_LIMIT = 500;
+const SIGN_PAGE_SIZE = 20;
 
 const errorMessage = (error) => (error instanceof Error ? error.message : String(error));
 
@@ -74,6 +85,21 @@ const busySchema = z.object({
   properties: z.object({ sessionID: z.string().min(1), status: z.object({ type: z.literal('busy') }) }),
 });
 
+const compactionTurnSchema = z.object({
+  type: z.enum(['session.compacted', 'session.idle', 'session.error']),
+  properties: z.object({ sessionID: z.string().min(1) }),
+});
+
+const wireSchema = z.object({
+  type: z.enum(['session.compaction.failed', 'session.revert.committed']),
+  data: z.object({ sessionID: z.string().min(1) }),
+});
+
+const retiredSchema = z.object({
+  type: z.enum(['session.archived', 'session.deleted']),
+  properties: z.object({ sessionID: z.string().min(1) }),
+});
+
 /**
  * Sessions that are not the user's own work: a review of another session, a
  * `/btw` side question forked off one, a run of a scheduled task.
@@ -96,6 +122,7 @@ export function createSessionWorkRuntime({
   chatRoots = [],
   /** `../session-lineage.js`: known subsessions are skipped without reading them. */
   lineage = null,
+  globalEventHub = null,
   now = Date.now,
 }) {
   const resolvedChatRoots = chatRoots.filter(Boolean).map((root) => path.resolve(root));
@@ -109,6 +136,7 @@ export function createSessionWorkRuntime({
   // Sessions where this process wrote a hint, so a new turn can retire it
   // without reading every session's metadata at every turn start.
   const suggested = new Map();
+  const compacted = new Map();
   // A turn counter per session, moved by every turn start and every new user
   // message. A turn-end check captures it before asking Jev and writes the
   // hint only if no newer turn began in the meantime: a late answer about
@@ -154,10 +182,10 @@ export function createSessionWorkRuntime({
     return session;
   };
 
-  const markSuggested = (sessionId, directory) => {
-    suggested.delete(sessionId);
-    suggested.set(sessionId, directory);
-    while (suggested.size > SEEN_MESSAGES_LIMIT) suggested.delete(suggested.keys().next().value);
+  const remember = (directories, sessionId, directory) => {
+    directories.delete(sessionId);
+    directories.set(sessionId, directory);
+    while (directories.size > SEEN_MESSAGES_LIMIT) directories.delete(directories.keys().next().value);
   };
 
   // Any sent message counts: one with only files or attached context has empty
@@ -183,12 +211,88 @@ export function createSessionWorkRuntime({
       .catch((error) => console.warn('[session-work] could not retire a hint:', errorMessage(error)));
   };
 
+  const replyIsNewest = async (sessionId, directory, replyId) => {
+    const page = await openCodeClient(directory).message.list(
+      { sessionID: sessionId, limit: SIGN_PAGE_SIZE, order: 'desc' },
+      { signal: AbortSignal.timeout(READ_TIMEOUT_MS) },
+    );
+    const records = page.data.filter((record) => !record?.type?.endsWith('-switched'));
+    return newestContentId(records.filter((record, index) => record.type !== 'compaction'
+      && !(record.type === 'idle' && records[index + 1]?.type === 'compaction'))) === replyId;
+  };
+
+  const renewWaitingSign = async (sessionId) => {
+    const directory = compacted.get(sessionId);
+    compacted.delete(sessionId);
+    if (directory === undefined || lineage?.isChild(sessionId) === true) return;
+    const generation = turnGeneration(sessionId);
+    try {
+      const sign = readWaitingSign(await readMetadata(sessionId, directory));
+      if (!sign || !await replyIsNewest(sessionId, directory, sign.forMessageID)) return;
+      await updateMetadata(
+        sessionId,
+        (metadata) => (turnGeneration(sessionId) === generation ? renewWaitingSignPatch(metadata, sign, { now: now() }) : null),
+        { directory },
+      );
+    } catch (error) {
+      console.warn('[session-work] could not renew the waiting sign:', errorMessage(error));
+    }
+  };
+
+  const dropRevertedSign = async (sessionId, directory) => {
+    if (lineage?.isChild(sessionId) === true) return;
+    try {
+      const sign = readWaitingSign(await readMetadata(sessionId, directory));
+      if (!sign || await replyIsNewest(sessionId, directory, sign.forMessageID)) return;
+      await updateMetadata(sessionId, (metadata) => dropWaitingSignPatch(metadata, sign), { directory });
+    } catch (error) {
+      console.warn('[session-work] could not drop the waiting sign:', errorMessage(error));
+    }
+  };
+
+  const writeWaitingSign = async ({ sessionId, directory, generation, ...answer }) => {
+    const { changed } = await updateMetadata(
+      sessionId,
+      (metadata) => (turnGeneration(sessionId) === generation ? waitingOnYouPatch(metadata, { ...answer, now: now() }) : null),
+      { directory },
+    );
+    if (changed && !stopped && turnGeneration(sessionId) !== generation) await dropRevertedSign(sessionId, directory);
+  };
+
+  const processWirePayload = (payload, directory = '') => {
+    if (stopped) return;
+    const wire = wireSchema.safeParse(payload);
+    if (!wire.success) return;
+    const { sessionID } = wire.data.data;
+    if (wire.data.type === 'session.revert.committed') {
+      advanceTurn(sessionID);
+      return dropRevertedSign(sessionID, directory);
+    }
+    remember(compacted, sessionID, directory);
+  };
+
   const processPayload = (payload, directoryHint = '') => {
     if (stopped) return;
+    const turn = compactionTurnSchema.safeParse(payload);
+    if (turn.success) {
+      const { sessionID } = turn.data.properties;
+      if (turn.data.type === 'session.compacted') remember(compacted, sessionID, payload.properties?.directory || directoryHint);
+      else void renewWaitingSign(sessionID);
+      return;
+    }
     const busy = busySchema.safeParse(payload);
     if (busy.success) {
       advanceTurn(busy.data.properties.sessionID);
+      compacted.delete(busy.data.properties.sessionID);
       retireSuggestion(busy.data.properties.sessionID);
+      return;
+    }
+    if (payload?.type === 'session.archived' || payload?.type === 'session.deleted') {
+      const retired = retiredSchema.safeParse(payload);
+      if (retired.success) {
+        advanceTurn(retired.data.properties.sessionID);
+        compacted.delete(retired.data.properties.sessionID);
+      }
       return;
     }
     const shell = shellSchema.safeParse(payload);
@@ -238,7 +342,9 @@ export function createSessionWorkRuntime({
       const client = openCodeClient(directory);
       const session = await eligibleSession(client, sessionId, signal);
       if (!session || session.revert?.messageID) return null;
-      const work = settings.enabled ? readWork(await readMetadata(sessionId, directory)) : null;
+      const currentMetadata = await readMetadata(sessionId, directory);
+      const workBefore = readWork(session.metadata) ?? readWork(currentMetadata);
+      const work = settings.enabled ? readWork(currentMetadata) : null;
       const ask = {
         wrapUp: settings.enabled && work?.state === 'open',
         reviewReady: settings.reviewOffer,
@@ -257,6 +363,16 @@ export function createSessionWorkRuntime({
       if (!request) return null;
       const { answers } = await jev.ask(request, endpoint);
       if (stopped) return null;
+      if ((ask.wrapUp || ask.nextStep) && decideWaitingOnYou(answers)) {
+        await writeWaitingSign({
+          sessionId,
+          directory,
+          generation,
+          forMessageID: turn.assistant.id,
+          answeredAt: turn.assistant.completed ?? 0,
+          workBefore,
+        }).catch((error) => console.warn('[session-work] could not keep the waiting sign:', errorMessage(error)));
+      }
       // Looks done wins over a review offer from the same turn.
       const suggest = ask.wrapUp && decideWrapUp(answers)
         ? suggestDonePatch
@@ -269,7 +385,7 @@ export function createSessionWorkRuntime({
           (metadata) => (turnGeneration(sessionId) === generation ? suggest(metadata, { now: now() }) : null),
           { directory },
         );
-        if (changed) markSuggested(sessionId, directory);
+        if (changed) remember(suggested, sessionId, directory);
       }
       return ask.recap || ask.nextStep ? decideAssist(answers) : null;
     } catch (error) {
@@ -278,12 +394,18 @@ export function createSessionWorkRuntime({
     }
   };
 
+  const unsubscribe = globalEventHub?.subscribeEvent(({ payload, directory }) => {
+    void processWirePayload(payload, directory === 'global' ? '' : directory);
+  });
+
   const stop = () => {
     stopped = true;
+    unsubscribe?.();
     seenMessages.clear();
     suggested.clear();
+    compacted.clear();
     turnGenerations.clear();
   };
 
-  return { processPayload, evaluateTurnEnd, stop };
+  return { processPayload, processWirePayload, evaluateTurnEnd, renewWaitingSign, stop };
 }

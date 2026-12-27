@@ -17,7 +17,8 @@ left to build are in `ADR.md` beside this file.
   live and follows what the page needs while it is open.
 - `useWorktreeChangeRequests.ts` reads each worktree branch's change request.
 - `overviewActions.ts` runs Done and Clean up.
-- `OverviewView.tsx` draws the page.
+- `OverviewAnswer.tsx`, `overviewFormHelpers.ts`, and `overviewReasons.ts` render inline question answering on Needs you rows (reusing chat's `FormFieldControl` and shared draft scope, holding settled rows in place until dismissed, and guarding against row shift after the last Needs you item is answered).
+- `OverviewView.tsx` draws the page, keeping section headers at one constant height and rendering a row held open in an earlier section once across the page.
 
 The page reads; it never owns state. In work is `lib/sessionWorkMetadata.ts`,
 unread is `sync/session-unread.ts`, branch PRs live in the shared
