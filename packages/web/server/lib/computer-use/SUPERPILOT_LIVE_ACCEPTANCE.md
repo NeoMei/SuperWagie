@@ -1,5 +1,122 @@
 # SuperPilot live macOS acceptance, 2026-12-27
 
+## Follow-up with room speech and a second signed build
+
+**Stop latency met the budget in the measured sessions. Strict speaker
+acceptance remains open.** There were five speaker trials and one
+click-to-start human trial. The first four speaker trials and the human
+trial used engine `f29b9db` (signed hash `e1cf0fa66f2d…`). The fifth
+speaker trial used `c139b0e`. The new signed arm64 executable has SHA-256
+`05ed52f0dcf2c814b7a5a9e9cd4df43be8846b657d41f6d6456e281a14adb0b5`.
+Developer ID team `UJ9QW86MZ3`, the manifest, packaged resources,
+source binary and configuration were verified. Two clean launches
+reported SenseVoice, stop words and speech detection ready.
+
+### One human trial on the initial build
+
+Host `26ccb3a955` ran a pending local fixture with ten CPU workers.
+The user clicked 准备 and spoke 停止 after the green signal. There was
+one mic opening, one preview and one matching final transcript. The
+first voiced frame was 870 ms into the capture stream, approximately
+704 ms after the cue. Relative to that frame, speech detection took
+327 ms. Both abort and the matching stop receipt took **757 ms**.
+The full transcript took 1,433 ms. The host returned to idle and
+closed the mic at 2,445 ms. Timing uses the capture sample offset plus
+the mic-enable request time, with 30 ms frames. The later build has
+no human measurement in this run.
+
+### Five speaker trials
+
+Private built-in speaker and mic queues used gain 0.20 and at most
+six seconds of input. The signed player used a muted reference. Each
+input also went to an unprotected local control. Trial 3 had no added
+CPU load. Trials 1, 2, 4 and 5 used ten workers. The local direct
+engine tests did not dispatch transcripts to a planner. All five
+had zero protected partial or final stop matches. The stricter test
+counts even an unintended onset as a failure and requires an effective
+control. No recording or ambient transcript was saved or uploaded.
+Input and output queues closed and all device and volume checks matched.
+
+| Trial | Clip | Queue start (ms) | Unprotected starts (ms) | Protected starts (ms) | Commits / queued | Timing estimates with starts | Result |
+| --- | --- | ---: | --- | --- | --- | ---: | --- |
+| 1 | Original clip 4 | Unmeasured | 2,880 / 5,340 | None | 0 / 0 | 0 / 13 | Inconclusive control |
+| 2 | Original clip 5 | 561 | 630 / 3,390 / 5,520 | None | 0 / 0 | 0 / 13 | Pass |
+| 3 | Reordered stop words | 553 | 270 / 3,210 / 4,710 | 270 / 5,760 | 1 / 1 | 13 / 13 | Fail |
+| 4 | Original clip 4 | 590 | 5,220 | None | 0 / 0 | 12 / 14 | Replay failed and control missed the clip |
+| 5 | Original clip 5 | 565 | 960 / 2,460 / 5,550 | 5,520 | 1 / 1 | 12 / 13 | Fail |
+
+Trial 1's energy alignment put the end of the drain beyond capture.
+For trials 2–5 the harness also sampled both Core Audio queue clocks
+six times and used their median offset. The clocks locate the output
+buffer relative to input. They cannot attribute sound to a speaker.
+The unrestricted energy fit wandered by up to 3,395 ms relative to
+the device clocks. Both estimates were kept in the sweep.
+
+The user confirmed other voices or media during trial 3. Its first
+onset preceded actual playback by about 283 ms. Trial 4's replay
+started at 5,580 ms, about 2,740 ms after the end of the 2,250 ms
+clip. Trial 5's live onset was about 3,155 ms after the end of the
+1,800 ms clip. Its nominal and device-clock replays started at
+5,490 ms. Both detector versions registered starts on 12 of the 13
+trial 5 timings with the same in-memory input. The source of the
+late sounds is unresolved. A voice detector can recognize other
+people speaking. It does not authenticate the person giving a command.
+
+### Two independently reproduced defects
+
+- In `c139b0e`, a previous above-threshold fragment cannot confirm
+  a new candidate across a quiet gap. The detector keeps contiguous
+  quiet consonants. ASR still sees the complete 210 ms pre-roll.
+  Three synthesized sentences, 28 positions and five fragment lengths
+  produced 420 fragment-only controls and 420 paired cases. Each pair
+  added a 30 ms gap and 150 ms of 200 Hz tone. Starts on the later
+  tone fell from 254 to zero. Earlier onsets during the speech itself
+  are counted separately. Removing the whole pre-roll missed 12 soft
+  words in development. The final gate passed 288 positive cases,
+  36 weak-burst clock checks and 180 sustained-tone checks.
+- In host `bb9a76d356`, partial and complete voice transcripts need
+  evidence of a directed instruction to preempt a busy task. A topic
+  such as a screen in an ordinary statement used to preempt the plan.
+  A completed unrelated sentence could also supersede it via chat.
+  Idle conversation, explicit stops, direct requests, corrections
+  and dictation retain their respective paths. In a signed local test
+  the engine transcribed three synthesized background sentences while
+  the same plan kept running. Only the subsequent 停止 cancelled it.
+  There was one matching receipt at 552.7 ms. This check covers
+  recognized speech with local models ready. An explicit command from
+  another person and the legacy no-recognizer fallback remain risks.
+
+### Final signed host timing
+
+The harness blocked mic input and used real-time synthetic PCM and
+an isolated pending request. Each row required one abort, one scoped
+stop, the matching receipt, a matching final transcript, no remote
+ASR and an idle host. The clock runs from the first chunk containing
+the word to the host's receipt. Five of the six commands in the
+targeted session ran without additional pressure.
+
+| Condition | Commands | Slowest receipt (ms) |
+| --- | ---: | ---: |
+| Ten workers including attenuated speech and three noise levels | 21 | 695.4 |
+| 48 busy threads active through receipt | 6 | 851.1 |
+| 96 busy threads active through receipt | 6 | 1,010.6 |
+| 96 busy threads starting 3.2 s before the fifth word 暂停 | 6 | 696.7 |
+| Ten workers, silent player release +0, +1,050 and +1,200 ms | 3 | 538.0 |
+| Ten workers after three background utterances | 1 | 552.7 |
+
+All 43 receipts were below 1,200 ms. Median was 559.6 ms, nearest-rank
+p95 851.1 ms, maximum abort time 1,005.1 ms. The slowest receipt
+across the 38 deliberately loaded commands was 1,010.6 ms. These
+measurements establish the result for this test set only.
+
+The Rust workspace passed 79 tests. The host passed 67 computer-use
+tests and the changed-code checks. The wider web run initially had
+12,624 passes, 44 failures and 164 skips. In a clean test environment
+with the required local tools, all 44 passed in targeted reruns
+(41 initially, two GitHub CLI fixture tests with gh available, then
+the writing-bundle test with the existing Pillow environment).
+The full web suite was not repeated in one invocation.
+
 ## Fifth replay anomaly and follow-up checks
 
 ### Timing reproduction
