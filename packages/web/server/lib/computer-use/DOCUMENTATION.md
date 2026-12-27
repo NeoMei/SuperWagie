@@ -234,4 +234,15 @@ The microphone poll runs independently of cloud transcription. The host
 keeps at most four pending utterances and transcribes one batch at a time.
 An exact local stop that passes the speech and echo filters cancels the
 prior batch even if its remote ASR is still pending. A late response from
-a previous speech session cannot restart the planner.
+a previous speech session cannot restart the planner. Recheck the speech
+session after binding resolution and before every remote ASR fallback.
+An already dispatched provider request may finish.
+
+Both spoken and emergency stops wait up to 800 ms for a receipt. The
+original socket keeps its regular deadline. A missing receipt is reported
+as unconfirmed and the host never resends the command. After a stop,
+allow 120 ms for a live status refresh and skip diagnostic probes.
+If that refresh fails, mark the status stale and preserve the last known
+stream switches for the same daemon PID pending the next regular poll.
+The regression test holds status open even after dispatch, then withholds
+two stop receipts. Each response must arrive within 1.2 seconds.

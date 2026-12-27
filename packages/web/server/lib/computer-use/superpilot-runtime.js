@@ -1029,6 +1029,7 @@ export const createSuperPilotRuntime = ({
   let lastSeenInterruptEpoch = 0;
   let cachedDoctorReport = null;
   let cachedDoctorAt = 0;
+  let lastStreamFlags = null;
   const inFlightAborts = new Set();
   const recentTtsOutputs = [];
   const conversationTurns = [];
@@ -1401,6 +1402,7 @@ export const createSuperPilotRuntime = ({
       windowsHide: true,
     });
 
+    lastStreamFlags = null;
     daemonChild = child;
     daemonPid = child.pid || null;
     daemonStartedAt = new Date().toISOString();
@@ -4036,6 +4038,20 @@ export const createSuperPilotRuntime = ({
     return { cx, cy, radius, label, targetWin };
   };
 
+  // Allow the write to finish on its usual RPC deadline. Never retry a stop
+  // or report success if the UI deadline expires without a receipt.
+  const requestStop = async () => {
+    let timer;
+    try {
+      return await Promise.race([
+        rpcCall('pilot.stop').catch(() => null),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), 800); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   const sendChat = async ({ text = '', attachScreen = true, viaVoice = false, async: asyncExecution = false } = {}) => {
     const clean = String(text || '').trim();
     if (!clean) return getStatus();
@@ -4061,7 +4077,7 @@ export const createSuperPilotRuntime = ({
     // any daemon round trip. An owned running daemon needs no lifecycle probe.
     if (stopping) abortAllInFlightActivity();
     let generation = ++chatGeneration;
-    if (!daemonChild || (!stopping && !busy)) await startDaemon();
+    if (!stopping && (!daemonChild || !busy)) await startDaemon();
     if (generation !== chatGeneration) return getStatus();
 
     if (!stopping) {
@@ -4098,7 +4114,7 @@ export const createSuperPilotRuntime = ({
     });
     recordConversationTurn('user', clean);
 
-    if (viaVoice) {
+    if (viaVoice && !stopping) {
       void syncMascotHudState({ bubble: `🎙 “${clean.slice(0, 34)}”` }).catch(() => null);
     }
 
@@ -4106,8 +4122,8 @@ export const createSuperPilotRuntime = ({
 
     // 0a. Instant voice/text Stop & Cancel ("停", "停止", "别动", "算了", "取消")
     if (stopping) {
-      const ack = await rpcCall('pilot.stop').catch(() => null);
-      if (generation !== chatGeneration) return getStatus();
+      const ack = await requestStop();
+      if (generation !== chatGeneration) return getStatus({ afterStop: true });
       const stopReply = ack?.stopped
         ? '好的，已立即停下所有动作并清空屏幕画笔。'
         : '已取消本轮思考，尚未收到引擎停止确认。';
@@ -4119,7 +4135,7 @@ export const createSuperPilotRuntime = ({
         ok: Boolean(ack?.stopped),
         text: stopReply,
       });
-      return getStatus();
+      return getStatus({ afterStop: true });
     }
 
     // 0a-1. Bare wake-word or incomplete polite opener ("小傻犇", "帮我", "请帮我") -> acknowledge immediately without running a 4-step VLM click loop!
@@ -4644,10 +4660,10 @@ export const createSuperPilotRuntime = ({
     return getStatus();
   };
 
-  const transcribeVoiceWav = async (wavB64) => {
+  const transcribeVoiceWav = async (wavB64, epoch) => {
     if (typeof resolveUniHubBinding !== 'function') return null;
     const binding = await resolveUniHubBinding().catch(() => null);
-    if (!binding) return null;
+    if (!binding || epoch !== voiceSessionEpoch) return null;
     const wavBuf = Buffer.from(wavB64, 'base64');
     const model = binding.asrModel || 'qwen3-asr-flash';
 
@@ -4677,6 +4693,7 @@ export const createSuperPilotRuntime = ({
       }
     }
 
+    if (epoch !== voiceSessionEpoch) return null;
     const sttBaseUrl = binding.sttBinding?.baseUrl || binding.baseUrl;
     const sttApiKey = binding.sttBinding?.apiKey || binding.apiKey;
     if (!sttBaseUrl || !sttApiKey) return null;
@@ -4700,7 +4717,7 @@ export const createSuperPilotRuntime = ({
       }
     }
 
-    if (typeof fetchImpl !== 'function') return null;
+    if (epoch !== voiceSessionEpoch || typeof fetchImpl !== 'function') return null;
     const form = new FormData();
     form.append('file', new Blob([wavBuf], { type: 'audio/wav' }), 'utterance.wav');
     form.append('model', model);
@@ -4796,7 +4813,7 @@ export const createSuperPilotRuntime = ({
         if (!transcript) {
           voiceTranscribingCount += 1;
           try {
-            transcript = (await transcribeVoiceWav(utt.wav_b64)) || localFallbackTranscript;
+            transcript = (await transcribeVoiceWav(utt.wav_b64, myEpoch)) || localFallbackTranscript;
           } finally {
             voiceTranscribingCount = Math.max(0, voiceTranscribingCount - 1);
           }
@@ -5065,7 +5082,7 @@ export const createSuperPilotRuntime = ({
     void rpcCall('pilot.clear_memory').catch(() => null);
   };
 
-  const collectStatus = async () => {
+  const collectStatus = async ({ afterStop = false } = {}) => {
     if (isEnterpriseMode({ env })) {
       return {
         readiness: 'enterprise_blocked',
@@ -5080,13 +5097,26 @@ export const createSuperPilotRuntime = ({
     }
     const bin = discoverBinary();
     const { socketPath } = resolveEndpoint();
-    const running = bin.found ? await canConnectEndpoint(socketPath, 150) : false;
+    const running = bin.found && (afterStop || await canConnectEndpoint(socketPath, 150));
+    let statusStale = false;
     let liveStatus = null;
     let doctorReport = null;
     const doctorCacheFresh = cachedDoctorReport && (Date.now() - cachedDoctorAt < 30_000);
     if (running) {
-      liveStatus = await rpcCall('pilot.status').catch(() => null);
-      if (doctorCacheFresh) {
+      liveStatus = await rpcCall('pilot.status', {}, afterStop ? 120 : undefined).catch(() => null);
+      if (liveStatus?.ok) {
+        const { microphone_active, screen_watch_active, mascot_visible, tts_enabled } = liveStatus.live_streams || {};
+        lastStreamFlags = {
+          pid: liveStatus.pid, mode: liveStatus.mode,
+          live_streams: { microphone_active, screen_watch_active, mascot_visible, tts_enabled },
+        };
+      } else if (afterStop) {
+        // Keep the last known stream indicators for this daemon only. Never
+        // cache audio, transcripts, pixels or the result of a stop request.
+        statusStale = true;
+        if (daemonPid && daemonPid === lastStreamFlags?.pid) liveStatus = { ...lastStreamFlags, ok: true };
+      }
+      if (afterStop || doctorCacheFresh) {
         doctorReport = cachedDoctorReport;
       } else {
         doctorReport = await rpcCall('pilot.doctor').catch(() => null);
@@ -5113,6 +5143,7 @@ export const createSuperPilotRuntime = ({
     return {
       readiness,
       running: Boolean(running && liveStatus?.ok),
+      statusStale,
       embedded: isEmbeddedMode(),
       binaryFound: bin.found,
       binarySource: bin.source,
@@ -5165,11 +5196,11 @@ export const createSuperPilotRuntime = ({
     };
   };
 
-  const getStatus = async () => {
-    if (activeRestartPromise) {
+  const getStatus = async ({ afterStop = false } = {}) => {
+    if (!afterStop && activeRestartPromise) {
       await activeRestartPromise.catch(() => null);
     }
-    return collectStatus();
+    return collectStatus({ afterStop });
   };
 
   const syncMcp = async ({ disabled = false, refresh = true, respectExistingDisabled = false } = {}) => {
@@ -5230,15 +5261,15 @@ export const createSuperPilotRuntime = ({
     emergencyStop: async () => {
       const hadActive = Boolean(activeLoopStepText) || inFlightAborts.size > 0;
       abortAllInFlightActivity();
-      const res = await rpcCall('pilot.stop').catch(() => ({ stopped: true }));
-      if (hadActive) {
+      const res = await requestStop() || { stopped: false };
+      if (hadActive || !res.stopped) {
         pushFeedItem({
           kind: 'action',
           role: 'assistant',
           lane: '全双工即时打断',
-          tierBadge: '⚡ 毫秒级立停',
-          ok: true,
-          text: '已立即打断当前思考与动作。',
+          tierBadge: res.stopped ? '已停止' : '等待确认',
+          ok: Boolean(res.stopped),
+          text: res.stopped ? '已立即打断当前思考与动作。' : '已取消本轮思考，尚未收到引擎停止确认。',
         });
       }
       return res;

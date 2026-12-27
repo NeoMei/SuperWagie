@@ -1176,6 +1176,7 @@ describe('computer-use config ownership', () => {
     const events = new EventEmitter();
     const queue = [];
     let transcriptions = 0;
+    let holdBinding = false;
     const runtime = createComputerUseRuntime({
       openchamberDataDir: path.join(root, 'data'),
       opencodeConfigDir: path.join(root, 'opencode-config'),
@@ -1204,7 +1205,13 @@ describe('computer-use config ownership', () => {
           };
           return socket;
         },
-        resolveUniHubBinding: async () => ({ apiKey: 'fixture', baseUrl: 'https://llmrouter.quukk.com/v1' }),
+        resolveUniHubBinding: async () => {
+          if (holdBinding) {
+            events.emit('binding');
+            await once(events, 'release');
+          }
+          return { apiKey: 'fixture', baseUrl: 'https://llmrouter.quukk.com/v1' };
+        },
         fetchImpl: async (url, opts) => {
           if (!String(url).includes('/audio/transcriptions')) return new Response('{}');
           transcriptions += 1;
@@ -1234,7 +1241,20 @@ describe('computer-use config ownership', () => {
       expect(transcriptions).toBe(1);
       expect(status.feed.some((row) => row.text.includes('过期转写'))).toBe(false);
       expect(status.feed.some((row) => row.lane === '全双工即时打断' && row.ok)).toBe(true);
+
+      // A second interruption happens before ASR even has a transport to abort.
+      holdBinding = true;
+      const pending = once(events, 'binding', { signal: AbortSignal.timeout(3000) });
+      queue.push(sample);
+      await pending;
+      const stopped = once(events, 'stop', { signal: AbortSignal.timeout(1200) });
+      queue.push({ ...sample, local_transcript: '<|zh|>暂停。' });
+      await stopped;
+      events.emit('release');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(transcriptions).toBe(1);
     } finally {
+      events.emit('release');
       await runtime.stop();
     }
   });
@@ -1246,6 +1266,7 @@ describe('computer-use config ownership', () => {
     const held = new Set();
     const events = new EventEmitter();
     let blockStatus = false;
+    let stopCount = 0;
     let modelCalls = 0;
     const runtime = createComputerUseRuntime({
       openchamberDataDir: path.join(root, 'data'),
@@ -1265,8 +1286,12 @@ describe('computer-use config ownership', () => {
           socket.write = (line, ...rest) => {
             const method = JSON.parse(line).method;
             if (method === 'pilot.stop') {
-              blockStatus = false;
+              stopCount += 1;
               events.emit('stopped');
+              if (stopCount > 1) {
+                held.add(socket);
+                return true;
+              }
             }
             if (method === 'pilot.inspect_screen' || (blockStatus && method === 'pilot.status')) {
               held.add(socket);
@@ -1296,10 +1321,25 @@ describe('computer-use config ownership', () => {
       blockStatus = true;
       const acknowledged = Promise.all([waitFor('stopped', 1200), waitFor('released', 1200)]);
       const stop = runtime.superpilot.sendChat({ text: '停止', viaVoice: true });
-      await acknowledged;
-      const status = await stop;
+      const deadline = () => new Promise((_, reject) => {
+        AbortSignal.timeout(1200).addEventListener('abort', () => reject(new Error('stop response delayed')));
+      });
+      const [status] = await Promise.race([Promise.all([stop, acknowledged]), deadline()]);
       expect(status.agentLoopStep).toBeNull();
-      expect(status.feed.at(-1).lane).toBe('全双工即时打断');
+      expect(status.feed.at(-1)).toMatchObject({ lane: '全双工即时打断', ok: true });
+      expect(status.running).toBe(true);
+      expect(status.statusStale).toBe(true);
+      // No receipt for the next two stops. Neither path may claim success or retry.
+      const missing = await Promise.race([runtime.superpilot.sendChat({ text: '暂停', viaVoice: true }), deadline()]);
+      expect(missing.feed.at(-1)).toMatchObject({ lane: '全双工即时打断', ok: false });
+      const beforeEmergency = missing.feed.length;
+      const emergency = await Promise.race([runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID }, method: 'POST', path: '/api/superpilot/emergency-stop',
+      }), deadline()]);
+      const emergencyFeed = JSON.parse(emergency.body).feed;
+      expect(emergencyFeed).toHaveLength(beforeEmergency + 1);
+      expect(emergencyFeed.at(-1)).toMatchObject({ lane: '全双工即时打断', ok: false });
+      expect(stopCount).toBe(3);
       expect(modelCalls).toBe(0);
     } finally {
       blockStatus = false;

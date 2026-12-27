@@ -399,8 +399,8 @@ export const createComputerUseRuntime = ({
       return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
     }
     if (method === 'POST' && rawPath === '/api/superpilot/emergency-stop') {
-      await superpilot.emergencyStop().catch(() => null);
-      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+      await superpilot.emergencyStop();
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus({ afterStop: true })) };
     }
     if (method === 'POST' && rawPath === '/api/superpilot/mode') {
       const parsed = pilotModeSchema.safeParse(parseJsonBody(body));
