@@ -16,6 +16,7 @@ export const OPENCODE_SERVER_ENTRY = 'serve.mjs';
 const EXTRA_RECIPE_SCRIPTS = [
   'pacote-git-fallback-plugin.mjs',
   'wildcard-match-plugin.mjs',
+  'windows-powershell-plugin.mjs',
   'opencode-mcp-identity.mjs',
 ];
 

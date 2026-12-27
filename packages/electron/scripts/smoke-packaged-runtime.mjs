@@ -70,8 +70,9 @@ try {
   receipt.historySeedEngineVersion = seedInfo.version; receipt.historySeedKind = 'shell-command';
   fixture = await startPlatformAccountFixture();
   const port = await reservePort(), debugPort = await reservePort();
-  // Keep the history seed and app on the bundled engine in this isolated fixture.
-  writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ opencodeBinary: engine, desktopLocalPort: port, embeddedKnowledgePort: await reservePort(), desktopLanAccessEnabled: false, desktopCloseAction: 'quit', lastDirectory: project }));
+  // Seed with the standalone CLI, then let Windows select the bundled server as a new install would.
+  const engineSettings = process.platform === 'win32' ? {} : { opencodeBinary: engine };
+  writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ ...engineSettings, desktopLocalPort: port, embeddedKnowledgePort: await reservePort(), desktopLanAccessEnabled: false, desktopCloseAction: 'quit', lastDirectory: project }));
   const environment = { ...desktopOpenCodeProbeEnvironment(process.env), ...fixture.env, HOME: home, USERPROFILE: home,
     APPDATA: path.join(home, 'AppData/Roaming'), LOCALAPPDATA: path.join(home, 'AppData/Local'),
     XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local/share'),
@@ -190,9 +191,17 @@ try {
   receipt.existingSessionAndSyntheticHistoryRead = true; receipt.signedOutBusinessApiRefused = true;
   if (process.platform === 'win32') {
     checkpoint('Windows multiline PowerShell');
-    // Console.WriteLine uses the Windows host code page unless the script
-    // chooses an encoding. Observe that default separately from UTF-8 capture.
-    const command = "$ErrorActionPreference = 'Stop'\r\nWrite-Output ('console-codepage=' + [Console]::OutputEncoding.CodePage)\r\nWrite-Output 'pipeline-default=犇马✓'\r\n[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\r\n[Console]::WriteLine('utf8-output-begin')\r\n$items = @('first-line', '犇马✓')\r\n$items | ForEach-Object { [Console]::WriteLine($_) }\r\nexit 0";
+    const command = [
+      "$ErrorActionPreference = 'Stop'",
+      "Write-Output ('console-codepage=' + [Console]::OutputEncoding.CodePage)",
+      "Write-Output 'pipeline-default=犇马✓'",
+      "[Console]::WriteLine('console-default=犇马✓')",
+      '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+      "[Console]::WriteLine('utf8-output-begin')",
+      "$items = @('first-line', '犇马✓')",
+      '$items | ForEach-Object { [Console]::WriteLine($_) }',
+      'exit 0',
+    ].join('\r\n');
     const created = await sdk.shell.create({ command, cwd: project, location: { directory: project }, metadata: { sessionID: session.id } });
     try {
       const shell = await until(async () => { const value = (await sdk.shell.get({ id: created.data.id, location: { directory: project } })).data; return value.status !== 'running' && value; }, 30_000);
@@ -204,12 +213,15 @@ try {
         shell: shell.shell, output: JSON.stringify(outputPage).slice(0, 2048) };
       checkpoint('Windows multiline PowerShell result');
       assert(/powershell|pwsh/i.test(shell.shell)); assert.equal(shell.status, 'exited'); assert.equal(shell.exit, 0);
-      const codePage = output.match(/console-codepage=(\d+)/)?.[1];
-      const utf8Output = output.split('utf8-output-begin\r\n')[1];
-      assert(codePage, 'Missing default console encoding observation');
-      assert.equal(utf8Output, 'first-line\r\n犇马✓\r\n', 'Explicit UTF-8 multiline output must round-trip exactly');
+      assert.equal(shell.command, command, 'Shell history must retain the original command');
+      const [defaults, explicit] = output.split('utf8-output-begin\r\n');
+      const codePage = Number(defaults.match(/^console-codepage=(\d+)/)?.[1]);
+      assert.equal(defaults, 'console-codepage=65001\r\npipeline-default=犇马✓\r\nconsole-default=犇马✓\r\n',
+        'PowerShell must emit UTF-8 before the script selects an encoding');
+      assert.equal(explicit, 'first-line\r\n犇马✓\r\n', 'Explicit UTF-8 multiline output must round-trip exactly');
       receipt.multilinePowerShell = { status: shell.status, exit: shell.exit,
-        defaultConsoleCodePage: Number(codePage), defaultPipelineUnicode: output.includes('pipeline-default=犇马✓'),
+        defaultConsoleCodePage: codePage, defaultPipelineUnicode: defaults.includes('pipeline-default=犇马✓'),
+        defaultConsoleUnicode: defaults.includes('console-default=犇马✓'),
         explicitUtf8Console: true, unicodeOutput: true };
     } finally { await sdk.shell.remove({ id: created.data.id, location: { directory: project } }); }
   }

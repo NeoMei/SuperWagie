@@ -9,6 +9,7 @@ import { createOpenCodeMcpIdentityPlugin } from './opencode-mcp-identity.mjs';
 import { bundledOpenCodeSourceFingerprint } from './opencode-server-staging.mjs';
 import { pacoteGitFallbackPlugin } from './pacote-git-fallback-plugin.mjs';
 import { wildcardMatchPlugin } from './wildcard-match-plugin.mjs';
+import { windowsPowerShellPlugin } from './windows-powershell-plugin.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const electronRoot = path.resolve(__dirname, '..');
@@ -397,6 +398,7 @@ const main = async () => {
   const rewrittenPluginOptions = new Set();
   const pacoteGitFallbacks = new Set();
   const wildcardMatches = new Set();
+  const windowsShells = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -420,6 +422,7 @@ const main = async () => {
       sqliteStatementsPlugin(sqliteClients),
       pacoteGitFallbackPlugin(pacoteGitFallbacks),
       wildcardMatchPlugin(wildcardMatches),
+      ...(platform === 'win32' ? [windowsPowerShellPlugin(windowsShells)] : []),
       preserveRevertFilesPlugin(preserveRevertFiles),
       mcpIdentity.plugin,
     ],
@@ -429,6 +432,7 @@ const main = async () => {
     throw new Error('Bundling the OpenCode server failed');
   }
   mcpIdentity.assertAllApplied();
+  if (platform === 'win32' && windowsShells.size !== 1) throw new Error('Expected one OpenCode Windows shell launcher');
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
   if (!sqliteClients.size) throw new Error('Failed to isolate SQLite statements from request contexts');

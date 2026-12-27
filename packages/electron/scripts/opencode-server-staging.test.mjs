@@ -112,7 +112,7 @@ test('a same-version bundle is stale when its build recipe changed', () => {
     fs.mkdirSync(path.join(artifact, 'assets'), { recursive: true });
     fs.mkdirSync(path.join(electronRoot, 'scripts'), { recursive: true });
     fs.writeFileSync(path.join(electronRoot, 'scripts', 'prepare-opencode-server.mjs'), '// original recipe');
-    const plugins = ['pacote-git-fallback-plugin.mjs', 'wildcard-match-plugin.mjs']
+    const plugins = ['pacote-git-fallback-plugin.mjs', 'wildcard-match-plugin.mjs', 'windows-powershell-plugin.mjs']
       .map((name) => path.join(electronRoot, 'scripts', name));
     for (const plugin of plugins) fs.writeFileSync(plugin, '// original plugin');
     fs.writeFileSync(path.join(electronRoot, 'package.json'), JSON.stringify({ devDependencies: { '@opencode/server': '2.5.1' } }));
