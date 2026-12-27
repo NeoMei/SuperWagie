@@ -22,7 +22,13 @@ const stopModelFiles = [
   ['joiner-epoch-13-avg-2-chunk-8-left-64.int8.onnx', 'stop-joiner.onnx', '190d4067b4cc20b72a42a1916e69d92052000fb7051a427ebb1bc72a69207dc1'],
 ];
 
-const validStopFile = (file, sha) =>
+// Silero VAD 5.1.2 (MIT). Retain the upstream license beside the model.
+const speechFiles = [
+  ['silero_vad.onnx', 'silero_vad.onnx', '2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f'],
+  ['SILERO_LICENSE', 'SILERO_LICENSE', '2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b'],
+];
+
+const validModelFile = (file, sha) =>
   fs.existsSync(file) && fs.lstatSync(file).isFile() && sha256File(file) === sha;
 
 const listFiles = (dir) =>
@@ -45,14 +51,21 @@ export const stageSuperPilotResource = ({
   target = `${process.platform}-${process.arch}`,
   destDir = outputDir,
   kwsDir = process.env.SUPERPILOT_KWS_DIR,
+  vadDir = process.env.SUPERPILOT_VAD_DIR,
 } = {}) => {
   fs.mkdirSync(destDir, { recursive: true });
-  const hasStopModel = Boolean(kwsDir)
-    || stopModelFiles.some(([, name]) => fs.existsSync(path.join(destDir, name)));
-  if (hasStopModel) {
-    for (const [source, name, sha] of stopModelFiles) {
-      const file = kwsDir ? path.join(kwsDir, source) : path.join(destDir, name);
-      if (!validStopFile(file, sha)) throw new Error(`Missing or invalid stop model file: ${file}`);
+  const models = [
+    { label: 'stop model', dir: kwsDir, files: stopModelFiles },
+    { label: 'speech detector', dir: vadDir, files: speechFiles },
+  ].map((model) => ({
+    ...model,
+    enabled: Boolean(model.dir) || model.files.some(([, name]) => fs.existsSync(path.join(destDir, name))),
+  }));
+  for (const { enabled, dir, files, label } of models) {
+    if (!enabled) continue;
+    for (const [source, name, sha] of files) {
+      const file = dir ? path.join(dir, source) : path.join(destDir, name);
+      if (!validModelFile(file, sha)) throw new Error(`Missing or invalid ${label} file: ${file}`);
     }
   }
   const existingManifestPath = path.join(destDir, 'manifest.json');
@@ -74,12 +87,12 @@ export const stageSuperPilotResource = ({
         manifest.component === 'superpilot'
         && manifest.target === target
         && sha256File(existingBinPath) === manifest.binarySha256
-        && stopModelFiles.every(([, name, sha]) => {
+        && models.every(({ enabled, files }) => files.every(([, name, sha]) => {
           const entry = manifest.files?.find((file) => file.path === name);
-          return hasStopModel
-            ? entry?.sha256 === sha && validStopFile(path.join(destDir, name), sha)
+          return enabled
+            ? entry?.sha256 === sha && validModelFile(path.join(destDir, name), sha)
             : !entry;
-        })
+        }))
         && sourceUnchanged
         && configUnchanged
       ) {
@@ -127,12 +140,14 @@ export const stageSuperPilotResource = ({
     fs.copyFileSync(defaultToml, path.join(destDir, 'superpilot.default.toml'));
   }
 
-  if (kwsDir) {
-    for (const [source, name, sha] of stopModelFiles) {
+  for (const { dir, files, label } of models) {
+    if (!dir) continue;
+    for (const [source, name, sha] of files) {
       const dest = path.join(destDir, name);
+      if (validModelFile(dest, sha)) continue;
       fs.rmSync(dest, { force: true });
-      fs.copyFileSync(path.join(kwsDir, source), dest);
-      if (!validStopFile(dest, sha)) throw new Error(`Failed to stage stop model file: ${name}`);
+      fs.copyFileSync(path.join(dir, source), dest);
+      if (!validModelFile(dest, sha)) throw new Error(`Failed to stage ${label} file: ${name}`);
     }
   }
 
