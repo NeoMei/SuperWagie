@@ -31,14 +31,6 @@ import {
 
 const BUILT_IN_SKILL_LOCATION = '<built-in>';
 
-function ensureProjectSkillDir(workingDirectory) {
-  const projectSkillDir = path.join(workingDirectory, '.opencode', 'skills');
-  if (!fs.existsSync(projectSkillDir)) {
-    fs.mkdirSync(projectSkillDir, { recursive: true });
-  }
-  return projectSkillDir;
-}
-
 function getProjectSkillDir(workingDirectory, skillName) {
   const pluralPath = path.join(workingDirectory, '.opencode', 'skills', skillName);
   const legacyPath = path.join(workingDirectory, '.opencode', 'skill', skillName);
@@ -526,7 +518,6 @@ async function createSkillNow(skillName, config, workingDirectory, scope) {
   const requestedSource = config?.source === 'agents' ? 'agents' : 'opencode';
 
   if (requestedScope === SKILL_SCOPE.PROJECT && workingDirectory) {
-    ensureProjectSkillDir(workingDirectory);
     if (requestedSource === 'agents') {
       targetDir = getProjectAgentsSkillDir(workingDirectory, skillName);
       targetPath = getProjectAgentsSkillPath(workingDirectory, skillName);
@@ -546,8 +537,6 @@ async function createSkillNow(skillName, config, workingDirectory, scope) {
     targetScope = SKILL_SCOPE.USER;
   }
 
-  fs.mkdirSync(targetDir, { recursive: true });
-
   const {
     instructions,
     scope: _scopeFromConfig,
@@ -565,6 +554,7 @@ async function createSkillNow(skillName, config, workingDirectory, scope) {
   if (!frontmatter.description) {
     throw new Error('Skill description is required');
   }
+  fs.mkdirSync(targetDir, { recursive: true });
   if (disableModelInvocation === true) {
     applyModelInvocation(frontmatter, true);
   }

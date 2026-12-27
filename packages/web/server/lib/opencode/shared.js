@@ -1038,6 +1038,7 @@ export {
   getJsonEntrySource,
   getJsonWriteTarget,
   getLayerError,
+  throwIfLayerError,
   getProjectConfigCandidates,
   getFolderConfigPaths,
   getAncestors,
