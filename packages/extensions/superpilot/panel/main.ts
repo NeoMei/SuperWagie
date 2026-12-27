@@ -421,6 +421,7 @@ button,select,input{font:inherit;color:inherit}
 .msg-row.user{align-items:flex-end}
 .msg-row.assistant{align-items:flex-start}
 .bubble-user{max-width:86%;padding:7px 11px;border-radius:12px 12px 3px 12px;background:var(--oc-primary);color:var(--oc-primary-fg);font-size:12.5px;white-space:pre-wrap}
+.bubble-user.live-partial{opacity:.94;background:color-mix(in srgb,var(--oc-primary) 78%,var(--oc-elevated));border:1px dashed color-mix(in srgb,var(--oc-primary-fg) 48%,transparent)}
 .bubble-sub{font-size:10.5px;color:var(--oc-muted)}
 .card-msg{width:100%;padding:10px 12px;border-radius:11px;border:1px solid var(--oc-border);background:var(--oc-elevated);display:flex;flex-direction:column;gap:7px}
 .card-msg.approval{border-color:color-mix(in srgb,var(--oc-warning) 55%,var(--oc-border))}
@@ -1074,10 +1075,16 @@ function render(forceScrollBottom = false): void {
     </div>
   `;
 
-  // 4. Recognition & Voice Timeline
+  // 4. Recognition & Voice Timeline (including real-time ~280ms streaming partial transcript bubble!)
+  const partialSpeech = voiceLive ? view.voiceTelemetry.partialTranscript : null;
+  const livePartialBubbleText = voiceLive
+    ? (partialSpeech
+        || (view.voiceTelemetry.transcribing ? t('voiceTranscribingStatus') : null)
+        || (view.voiceTelemetry.speechActive ? t('voiceSpeakingStatus') : null))
+    : null;
   const feedKey = JSON.stringify(
     view.feed.map((f) => [f.id, f.approvalState, f.text.length]),
-  ) + `|${disabled}`;
+  ) + `|${disabled}|${livePartialBubbleText || ''}`;
 
   if (feedKey !== lastRenderedFeedKey) {
     const wasNearBottom =
@@ -1090,7 +1097,14 @@ function render(forceScrollBottom = false): void {
       celebrateUntil = Date.now() + 2600;
     }
 
-    if (view.feed.length === 0) {
+    const partialRowHtml = livePartialBubbleText
+      ? `<div class="msg-row user">
+          <div class="bubble-user live-partial">${SVG.micSmall} ${escapeHtml(livePartialBubbleText)}</div>
+          <span class="bubble-sub">${escapeHtml(t('livePartialTag'))}</span>
+        </div>`
+      : '';
+
+    if (view.feed.length === 0 && !partialRowHtml) {
       streamEl.innerHTML = `
         <div class="welcome">
           <div style="width:76px;height:76px">${buildMascotCharacterSvg('spw')}</div>
@@ -1099,10 +1113,10 @@ function render(forceScrollBottom = false): void {
         </div>
       `;
     } else {
-      streamEl.innerHTML = view.feed.map((item) => renderFeedItem(item, disabled)).join('');
+      streamEl.innerHTML = view.feed.map((item) => renderFeedItem(item, disabled)).join('') + partialRowHtml;
     }
 
-    if (forceScrollBottom || addedNew || wasNearBottom) {
+    if (forceScrollBottom || addedNew || Boolean(livePartialBubbleText) || wasNearBottom) {
       streamEl.scrollTop = streamEl.scrollHeight;
     } else {
       streamEl.scrollTop = prevTop;
@@ -1187,11 +1201,13 @@ function render(forceScrollBottom = false): void {
     autohideWrap?.classList.add('hidden');
     const liveTxt = document.getElementById('sp-voice-live-txt');
     if (liveTxt) {
-      liveTxt.textContent = transcribing
-        ? t('voiceTranscribingStatus')
-        : speaking
-          ? t('voiceSpeakingStatus')
-          : t('voiceListeningStatus');
+      liveTxt.textContent = partialSpeech
+        ? `🎙 “${partialSpeech}”`
+        : transcribing
+          ? t('voiceTranscribingStatus')
+          : speaking
+            ? t('voiceSpeakingStatus')
+            : t('voiceListeningStatus');
     }
     const timerNode = voiceStageEl.querySelector('.voice-timer');
     if (timerNode) {

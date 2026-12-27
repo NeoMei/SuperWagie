@@ -48,6 +48,7 @@ export interface PilotVoiceTelemetry {
   lastSpeechDurationMs: number;
   lastRms: number;
   transcribing: boolean;
+  partialTranscript: string | null;
 }
 
 export type PilotRoutingPolicy = 'local_first' | 'cloud_only';
@@ -282,6 +283,10 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
       lastSpeechDurationMs: Number(vt.last_speech_duration_ms ?? 0),
       lastRms: Number(vt.last_rms ?? 0),
       transcribing: Boolean(vt.transcribing),
+      partialTranscript:
+        typeof vt.partial_transcript === 'string' && vt.partial_transcript.trim()
+          ? vt.partial_transcript.trim()
+          : null,
     },
     voiceSessionStartedAt:
       typeof obj.voiceSessionStartedAt === 'string' ? obj.voiceSessionStartedAt : null,

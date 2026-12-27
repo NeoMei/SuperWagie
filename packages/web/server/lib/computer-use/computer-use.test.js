@@ -1273,4 +1273,158 @@ describe('computer-use config ownership', () => {
       await runtime.stop();
     }
   });
+
+  it('suppresses full-duplex TTS self-echo loopback, preserves live voice transcriptions, and executes delete_line / delete_text safely', async () => {
+    // 1. Deletion signal recognition & data-loss guardrail precision
+    expect(hasComputerDirectedSignal('把第二行文字删掉')).toBe(true);
+    expect(hasComputerDirectedSignal('删除这个文件')).toBe(true);
+    expect(hasComputerDirectedSignal('去掉最后两个字')).toBe(true);
+
+    // Unrequested deletion during "create new note" MUST still be blocked
+    expect(
+      isUnrequestedDestructiveAction({
+        goal: '新建一篇笔记，标题写今日纪要',
+        actType: 'delete_line',
+        stepLabel: '删除第一行',
+      }).blocked,
+    ).toBe(true);
+    expect(
+      isUnrequestedDestructiveAction({
+        goal: '新建一篇笔记，标题写今日纪要',
+        actType: 'delete_text',
+        stepLabel: '退格删除文字',
+      }).blocked,
+    ).toBe(true);
+
+    // Explicit deletion commands MUST be permitted
+    expect(
+      isUnrequestedDestructiveAction({
+        goal: '把第二行文字删掉',
+        actType: 'delete_line',
+        stepLabel: '删除第二行',
+      }).blocked,
+    ).toBe(false);
+    expect(
+      isUnrequestedDestructiveAction({
+        goal: '删除桌面上的测试文件',
+        actType: 'press',
+        keys: 'cmd+backspace',
+        stepLabel: '移到废纸篓',
+      }).blocked,
+    ).toBe(false);
+
+    // 2. Clean short/unscripted spoken phrases are never silently dropped by local ASR filter
+    expect(
+      evaluateLocalAsrConfidence({
+        rawLocalTranscript: '<|zh|><|NEUTRAL|>删掉这行',
+        snrDb: 13.4,
+        durationMs: 680,
+      }).decision,
+    ).toBe('accept_local');
+    expect(
+      evaluateLocalAsrConfidence({
+        rawLocalTranscript: '<|zh|><|NEUTRAL|>测试文档标题',
+        snrDb: 14.0,
+        durationMs: 920,
+      }).decision,
+    ).toBe('accept_local');
+
+    const bundledSuperPilotDir = fileURLToPath(
+      new URL('../../../../electron/resources/superpilot', import.meta.url),
+    );
+    const bundledBin = path.join(bundledSuperPilotDir, process.platform === 'win32' ? 'superpilot.exe' : 'superpilot');
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(bundledBin)) {
+      return;
+    }
+
+    const root = makeTempRoot();
+    const dataDir = path.join(root, 'data');
+    const mcp = makeMcpStore();
+    let vlmStep = 0;
+
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: dataDir,
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env,
+        HOME: root,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
+      },
+      ...mcp,
+      superPilotOverrides: {
+        fetchImpl: async (url) => {
+          if (String(url).includes('/chat/completions')) {
+            vlmStep += 1;
+            const planJson =
+              vlmStep === 1
+                ? '{"intent":"execute","thought":"定位第二行执行整行删除","plan_steps":["1. 三击第二行并退格删除"],"done":false,"step_label":"删除第二行文字","actions":[{"type":"delete_line","target_id":0,"point":[420,310]}],"reply":""}'
+                : '{"intent":"execute","thought":"画面已确认第二行已删除","plan_steps":[],"done":true,"step_label":"完成校验","actions":[{"type":"none"}],"reply":"已帮你删除第二行文字。"}';
+            return new Response(
+              JSON.stringify({
+                choices: [{ message: { content: planJson } }],
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          return new Response('{}', { status: 200 });
+        },
+        resolveUniHubBinding: async () => ({
+          baseUrl: 'https://llmrouter.quukk.com/v1',
+          apiKey: 'uh-test-echo-and-delete-key',
+          fastModel: 'qwen3-vl-plus',
+          verifyModel: 'qwen3-vl-plus',
+          asrModel: 'qwen3-asr-flash',
+          ttsModel: 'qwen3-tts-flash',
+        }),
+      },
+    });
+
+    try {
+      await runtime.initializeAtStartup();
+      // Run in `dry_run` sandbox so zero physical mouse/key events touch the host desktop
+      await runtime.superpilot.setMode('dry_run');
+
+      // 3. Simulate active/recent TTS playback -> distorted speaker loopback MUST NOT re-enter chat feed!
+      await runtime.superpilot.setTts({ text: '已完成 3 步桌面操控，标题与正文均已保存。' });
+      const afterEcho = await runtime.superpilot.sendChat({
+        text: '已完成三步桌面操控，标题与正文都已保存',
+        attachScreen: true,
+        viaVoice: true,
+      });
+      expect(afterEcho.feed.filter((f) => f.kind === 'user')).toHaveLength(0);
+
+      // 4. Streaming live 16kHz PCM speech frames sets `speech_active: true` mid-utterance for real-time UI feedback
+      const samples = new Int16Array(480);
+      for (let i = 0; i < samples.length; i += 1) {
+        samples[i] = Math.round(9500 * Math.sin((2 * Math.PI * 240 * i) / 16000));
+      }
+      const pcmB64 = Buffer.from(samples.buffer).toString('base64');
+      for (let frame = 0; frame < 6; frame += 1) {
+        await runtime.superpilot.pushAudioChunk(pcmB64);
+      }
+      const midSpeechStatus = await runtime.superpilot.getStatus();
+      expect(midSpeechStatus.voiceTelemetry?.speech_active).toBe(true);
+
+      // 5. Real spoken `delete_line` command IS transcribed into `feed` and executes `delete_line` + visual verification
+      //    (Include `Antigravity / 犇马` in the `dry_run` goal so `isSelfOrProtectedIDE` allows simulated execution even when the IDE is frontmost!)
+      const spokenGoal = '在 Antigravity 犇马演练沙盒把第二行文字删掉';
+      const afterDel = await runtime.superpilot.sendChat({
+        text: spokenGoal,
+        attachScreen: true,
+        viaVoice: true,
+      });
+      const userEntries = afterDel.feed.filter((f) => f.kind === 'user');
+      expect(userEntries).toHaveLength(1);
+      expect(userEntries[0]?.text).toBe(spokenGoal);
+      expect(afterDel.feed.some((f) => f.text.includes('三击整行选中并退格删除'))).toBe(true);
+      expect(afterDel.feed[afterDel.feed.length - 1]?.text).toBe('已帮你删除第二行文字。');
+    } finally {
+      await runtime.stop();
+    }
+  });
 });

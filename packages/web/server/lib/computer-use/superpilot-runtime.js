@@ -126,19 +126,19 @@ export const hasComputerDirectedSignal = (
   // 1. Explicit wake-words, direct second-person assistant follow-ups, imperative "把/将...", or polite requests
   if (
     /(小傻犇|傻犇|领航伴侣|领航员|犇马|superpilot|skydive|帮我|帮俺|请帮|麻烦帮|麻烦你|请你|替我|教我|指给我|给我|给俺|你怎么|为什么没|怎么没|你不会|你会不会|你干嘛|你在干嘛|再来一次|再试一次|重新来|重试一下)/.test(lower)
-    || /^(?:请|麻烦)?(?:把|将)\S{1,24}(?:打开|关掉|关闭|拿出来|拉出来|调出来|弹出来|放出来|收起来|最小化|最大化|放到|切到|调到|移到|点开)/.test(lower)
+    || /^(?:请|麻烦)?(?:把|将)\S{1,28}(?:打开|关掉|关闭|删掉|删除|去掉|抹掉|移除|清空|拿出来|拉出来|调出来|弹出来|放出来|收起来|最小化|最大化|放到|切到|调到|移到|点开)/.test(lower)
   ) {
     return true;
   }
 
   // 2. Contextual follow-up on recently grounded screen element
-  if (hasFreshTarget && /(点一下它|点击它|点它|点那里|点那儿|点刚才|点这个|打开它|确认点击|输入|填入|写上)/.test(lower)) {
+  if (hasFreshTarget && /(点一下它|点击它|点它|点那里|点那儿|点刚才|点这个|打开它|确认点击|输入|填入|写上|删掉它|删除它|把这行删|把那个删)/.test(lower)) {
     return true;
   }
 
-  // 3. Explicit OS / App / Browser / HUD / Screen Vision / Memory / Reasoning / Daily Task commands & questions
+  // 3. Explicit OS / App / Browser / HUD / Screen Vision / Memory / Reasoning / Deletion / Daily Task commands & questions
   if (
-    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|刷新|后退|返回上一页|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写一句|再写|接着写|继续写|补充一句|写笔记|写标题|写正文|标题|正文|记一下|记下来|抄下来|添一条|加一条|列一下|整理|翻译|复制|粘贴|选择|选一下|勾选|回车|换行|退格|撤销|保存|搜索|搜一下|查找|查一下|看看|算一下|计算|乘以|除以|加上|减去|等于多少|结果告诉|告诉我|汇报一下|计算器|备忘录|日历|提醒事项|终端|访达|系统设置|音量|亮度|蓝牙|wifi|天气|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用|标题)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |save\b|calculate |where is|what is on)/i.test(lower)
+    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕|废纸篓|回收站)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|刷新|后退|返回上一页|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写一句|再写|接着写|继续写|补充一句|写笔记|写标题|写正文|标题|正文|记一下|记下来|抄下来|添一条|加一条|列一下|整理|翻译|复制|粘贴|剪切|全选|选中|选择|选一下|勾选|回车|换行|退格|回退|撤销|保存|删除|删掉|删了|删一|删这|删那|去掉|抹掉|移除|废纸篓|回收站|第一行|第二行|第三行|第四行|最后一行|这一行|那一行|当前行|某一行|文件|文件夹|搜索|搜一下|查找|查一下|看看|算一下|计算|乘以|除以|加上|减去|等于多少|结果告诉|告诉我|汇报一下|计算器|备忘录|日历|提醒事项|终端|访达|系统设置|音量|亮度|蓝牙|wifi|天气|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用|标题)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |delete |remove |backspace|save\b|calculate |where is|what is on)/i.test(lower)
   ) {
     return true;
   }
@@ -391,7 +391,7 @@ export const isUnrequestedDestructiveAction = ({
 } = {}) => {
   const goalStr = String(goal || '');
   const userExplicitlyAskedDestructive =
-    /(删除|删掉|移除|移到废纸篓|移入回收站|清空.*(?:笔记|文档|文章|正文|内容|文字|输入框)|全选|剪切|退格|按删除键|\bcmd\+a\b|\bctrl\+a\b|\bcmd\+x\b)/i.test(goalStr);
+    /(删|删除|删掉|去掉|抹掉|擦掉|移除|移到废纸篓|移入回收站|清空|清除|全选|剪切|退格|回退|按删除键|改成|替换|\bdelete\b|\bremove\b|\bbackspace\b|\bcmd\+a\b|\bctrl\+a\b|\bcmd\+x\b)/i.test(goalStr);
   if (userExplicitlyAskedDestructive) {
     return { blocked: false, reason: '' };
   }
@@ -400,6 +400,13 @@ export const isUnrequestedDestructiveAction = ({
   const normKeys = (Array.isArray(keys) ? keys.join('+') : String(keys || ''))
     .toLowerCase()
     .replace(/\s+/g, '');
+
+  if (normAct === 'delete_line' || normAct === 'delete_text') {
+    return {
+      blocked: true,
+      reason: `已拦截未经授权的删除动作（${normAct}），严禁在未要求删除时抹除已有文档内容。`,
+    };
+  }
 
   if (normAct === 'press') {
     if (
@@ -696,14 +703,10 @@ export const evaluateLocalAsrConfidence = ({
   if (isLikelyThirdPartyGossip(text)) {
     return { decision: 'drop_local', text: '', reason: 'clear_ambient_chatter' };
   }
-  // Accept unscripted high-SNR sentences ONLY when they carry an imperative/adjustment/interrogative cue;
-  // drop pure ambient room-conversation noun fragments ("风寒的项目", "Thank you.") so an always-on mic
-  // never triggers unexpected clicks!
-  if (Number(snrDb) >= 12.5 && text.length >= 4) {
-    if (/(?:调|改|设|换|关|开|看|读|念|算|查|找|搜|点|按|输|写|建|删|移|拖|滚|翻|放|收|截|拍|发|回|转|帮|请|怎么|多少|什么|哪|大|小|高|低|亮|暗|快|慢)/.test(text)) {
-      return { decision: 'accept_local', text, reason: 'unscripted_utterance_for_brain' };
-    }
-    return { decision: 'drop_local', text: '', reason: 'ambient_noun_fragment' };
+  // Never silently drop clean non-gossip human speech! Always transcribe onto the recognition timeline
+  // so the user sees their spoken words and the ReAct Brain can evaluate intent accurately.
+  if (Number(snrDb) >= 10.8 && text.length >= 2) {
+    return { decision: 'accept_local', text, reason: 'clean_local_utterance' };
   }
   return { decision: 'escalate_unihub', text, reason: 'uncertain_intent' };
 };
@@ -885,29 +888,70 @@ export const createSuperPilotRuntime = ({
   const feedItems = [];
   const pendingApprovals = new Map();
 
+  const normalizeEchoComparable = (raw) =>
+    normalizeSpeechChars(raw).replace(/[0-9]/g, (d) => '零一二三四五六七八九'[Number(d)] || d);
+
   const rememberSpokenTts = (text) => {
-    const norm = normalizeSpeechChars(text);
+    const norm = normalizeEchoComparable(text);
     if (!norm) return;
-    recentTtsOutputs.push({ norm, at: Date.now() });
+    const now = Date.now();
+    const existing = recentTtsOutputs.find((item) => item.norm === norm);
+    if (existing) {
+      existing.at = now;
+      return;
+    }
+    recentTtsOutputs.push({ norm, at: now });
     while (recentTtsOutputs.length > 6) {
       recentTtsOutputs.shift();
     }
   };
 
+  const isEchoPair = (cand, spoken) => {
+    if (!cand || !spoken) return false;
+    const bargePrefixes = ['停', '不对', '不是', '不要', '别', '算了', '取消', '等一下', '等等', '再', '接着', '继续', '然后', '换成', '改成'];
+    for (const pfx of bargePrefixes) {
+      if (cand.startsWith(pfx) && !spoken.startsWith(pfx) && !spoken.includes(cand)) {
+        return false;
+      }
+    }
+    for (const num of ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十']) {
+      if (cand.includes(num) && !spoken.includes(num)) {
+        return false;
+      }
+    }
+    if (spoken.includes(cand) || cand.includes(spoken)) return true;
+    const bigram = computeBigramContainment(cand, spoken);
+    if (cand.length >= 4 && bigram >= 0.45) return true;
+    if (cand.length >= 4 && bigram >= 0.34) {
+      const pool = [...spoken];
+      let hits = 0;
+      for (const ch of cand) {
+        const idx = pool.indexOf(ch);
+        if (idx !== -1) {
+          pool.splice(idx, 1);
+          hits += 1;
+        }
+      }
+      if (hits / cand.length >= 0.68) return true;
+    }
+    return false;
+  };
+
   const isLikelyTtsSelfEcho = (transcript, liveStatus = null) => {
-    const norm = normalizeSpeechChars(transcript);
+    const norm = normalizeEchoComparable(transcript);
     if (norm.length < 2) return false;
     const now = Date.now();
     const candidates = recentTtsOutputs
-      .filter((item) => now - item.at <= 9_500)
+      .filter((item) => now - item.at <= 24_000)
       .map((item) => item.norm);
     const daemonTts = liveStatus?.live_streams?.last_tts_text;
+    const daemonSpeaking = Boolean(liveStatus?.live_streams?.tts_speaking);
     const daemonElapsed = liveStatus?.live_streams?.tts_elapsed_ms;
-    if (daemonTts && (daemonElapsed === null || daemonElapsed === undefined || Number(daemonElapsed) <= 7_500)) {
-      const dNorm = normalizeSpeechChars(daemonTts);
+    if (daemonTts && (daemonSpeaking || daemonElapsed === null || daemonElapsed === undefined || Number(daemonElapsed) <= 16_000)) {
+      const dNorm = normalizeEchoComparable(daemonTts);
       if (dNorm) candidates.push(dNorm);
     }
-    return candidates.some((spoken) => computeBigramContainment(norm, spoken) >= 0.52);
+    return candidates.some((spoken) => isEchoPair(norm, spoken));
   };
 
   const abortAllInFlightActivity = () => {
@@ -1192,6 +1236,12 @@ export const createSuperPilotRuntime = ({
       cachedDoctorReport = null;
       cachedDoctorAt = 0;
       await pushActiveUniHubBinding();
+      if (
+        !isSenseVoiceInstalledSync()
+        && fs.existsSync(path.join(speechModelsDir, '.downloads', `${SENSEVOICE_DIR_NAME}.tar.bz2`))
+      ) {
+        void ensureSenseVoiceInstalled().catch(() => null);
+      }
       ensureMascotBackgroundLoop();
       if (!env.VITEST && env.NODE_ENV !== 'test' && env.SUPERPILOT_HUD_DISABLED !== '1') {
         await syncMascotHudState({
@@ -1567,29 +1617,35 @@ export const createSuperPilotRuntime = ({
     const localSynth = await synthesizeLocalKokoroIfReady(cleanText).catch(() => null);
     if (epochGuard !== ttsSpeechEpoch) return;
     if (localSynth?.audioB64) {
+      rememberSpokenTts(cleanText);
       await rpcCall('pilot.speak', {
         text: cleanText,
         audio_b64: localSynth.audioB64,
         audio_mime: localSynth.mimeType,
         caption: true,
       }).catch(() => null);
+      rememberSpokenTts(cleanText);
       return;
     }
     // 2. Cloud Escalation Tier: UniHub `qwen3-tts-flash` / `doubao-tts`
     const synth = await synthesizeUniHubSpeech(cleanText).catch(() => null);
     if (epochGuard !== ttsSpeechEpoch) return;
     if (synth?.audioB64) {
+      rememberSpokenTts(cleanText);
       await rpcCall('pilot.speak', {
         text: cleanText,
         audio_b64: synth.audioB64,
         audio_mime: synth.mimeType,
         caption: true,
       }).catch(() => null);
+      rememberSpokenTts(cleanText);
       return;
     }
     // 3. Offline OS fallback
     if (epochGuard !== ttsSpeechEpoch) return;
+    rememberSpokenTts(cleanText);
     await rpcCall('pilot.speak', { text: cleanText, caption: true }).catch(() => null);
+    rememberSpokenTts(cleanText);
   };
 
   const maybeSpeakReply = async (text, { viaVoice = false, force = false } = {}) => {
@@ -2127,9 +2183,33 @@ export const createSuperPilotRuntime = ({
 
   const resolveSomTargetOrPoint = (act, somTargets, axElements, capW, capH, capX = 0, capY = 0) => {
     const rawId = Number(act?.target_id ?? act?.som_id ?? act?.ax_id ?? 0);
+    const normPt = readNormalizedPoint(act);
+    const actTypeLower = String(act?.type || '').toLowerCase();
     if (Number.isInteger(rawId) && rawId > 0 && Array.isArray(somTargets) && somTargets.length > 0) {
       const hit = somTargets.find((t) => Number(t.id) === rawId);
       if (hit && Number.isFinite(Number(hit.cx)) && Number.isFinite(Number(hit.cy))) {
+        // When targeting a specific line or word (`delete_line` / `delete_text`) inside a tall multi-line
+        // editor container (`!hit.single_line && hit.h >= 90`), honor the explicit visual `point` line Y/X
+        // if it falls inside the editor container instead of snapping to the container's vertical center!
+        if (normPt && !hit.single_line && Number(hit.h || 0) >= 90 && (actTypeLower === 'delete_line' || actTypeLower === 'delete_text')) {
+          const visCx = Math.round(capX + (normPt.nx / 1000) * capW);
+          const visCy = Math.round(capY + (normPt.ny / 1000) * capH);
+          const hx = Number(hit.x ?? (Number(hit.cx) - Number(hit.w || 0) / 2));
+          const hy = Number(hit.y ?? (Number(hit.cy) - Number(hit.h || 0) / 2));
+          const hw = Number(hit.w || 0);
+          const hh = Number(hit.h || 0);
+          if (visCx >= hx - 20 && visCx <= hx + hw + 20 && visCy >= hy - 20 && visCy <= hy + hh + 20) {
+            return {
+              found: true,
+              viaSom: true,
+              somTarget: hit,
+              cx: visCx,
+              cy: visCy,
+              nx: normPt.nx,
+              ny: normPt.ny,
+            };
+          }
+        }
         return {
           found: true,
           viaSom: true,
@@ -2348,24 +2428,28 @@ export const createSuperPilotRuntime = ({
           '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器视觉规划智能体（Set-of-Mark Multimodal ReAct Agent）。\n'
           + '当前截图中已用彩色边框与数字标签 [1]..[N] 标出了所有可交互控件与输入区（绿色=可输入文本框/富文本编辑区，橙色=无障碍按钮/控件，青色=端侧OCR视觉文字/弹窗项），并与下方【Set-of-Mark 控件编号表】一一对应！\n'
           + '请结合用户意图自主推理、拆解动作并在正确位置执行正确操作，只输出严格合法单行或多行 JSON（不要 Markdown 代码块；JSON 字符串内部若需引用词语请一律用单引号 \'\' 或中文书名号/引号「」，严禁在 JSON 字符串值内部裸写未转义的英文双引号 "）：\n'
-          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click|double_click|right_click|type_into|type|press|scroll|open_app|activate_app|open_url|point|overlay_circle|overlay_clear|wait|none","target_id":0,"point":[],"name":"","url":"","text":"","replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
+          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click|double_click|right_click|type_into|type|delete_line|delete_text|press|scroll|open_app|activate_app|open_url|point|overlay_circle|overlay_clear|wait|none","target_id":0,"point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
           + '通用操控基本原理（适用于所有软件，不依赖特定应用死规则）：\n'
           + '1. 【精准定位机制（Set-of-Mark 优先）】：\n'
           + '   - 点击控件或向指定区域输入文字时，直接查看截图中画在目标控件上的数字编号 `[编号]` 与【控件编号表】，填入 `"target_id": 编号`！系统会自动落点到该控件的安全内部坐标。\n'
-          + '   - 仅当目标是一片没有任何 `[编号]` 标记的空白编辑画布时，才设 `"target_id": 0` 并根据截图视觉位置填 0..1000 归一化坐标 `"point": [x, y]`。\n'
+          + '   - 仅当目标是一片没有任何 `[编号]` 标记的空白编辑画布或大编辑框内的特定某一行文字时，设 `"target_id": 0` 并根据截图视觉位置填 0..1000 归一化坐标 `"point": [x, y]`。\n'
           + '2. 【在正确输入框做正确输入（type_into）】：\n'
           + '   - 向任意输入框/搜索框/标题栏/正文编辑区写字，统一使用 `"type": "type_into", "target_id": 编号(或"point":[x,y]), "text": "内容"`（注意控件表中的 `val` 字段用 `↵` 表示已存在的换行符；若 `val` 中已包含你刚输入的两行内容 `第一行↵第二行`，说明输入已完全成功，切勿再次点击同一 `RichEditor` 重复输入！）。\n'
           + '   - 切勿把正文输进侧边栏搜索框 `SearchInput`！打开新网址优先用 `"type": "open_url", "url": "https://..."`（自动保护现有标签页并在新标签页打开）；在网页内部搜索时，认准网页中央或顶部的网页搜索输入框 `#编号` 并设 `"press_enter": true`。\n'
-          + '   - 若要**替换**单行输入框内原有的默认占位标题（如“无标题…”、“Untitled”）或旧文本，设 `"replace": true`（系统会自动三击单行替换，严禁发送 `cmd+a` 或 `backspace` 清空用户已有文档！）。\n'
+          + '   - 若要**替换**单行输入框内原有的默认占位标题（如“无标题…”、“Untitled”）或旧文本，设 `"replace": true`（系统会自动三击单行替换；在用户未要求删除/清空时严禁擅自发 `cmd+a` 或 `backspace` 清空已有文档，若用户明确要求删除某行、删除文字或删除文件则按第 6 条执行！）。\n'
           + '3. 【单步界面切换 vs 同屏连贯动作】：\n'
-          + '   - 凡会改变界面结构的动作——打开/切换应用(`open_app`/`activate_app`)、打开网址(`open_url`)、或点击会弹出下拉菜单/对话框/视图切换的按钮——本轮 `"actions"` **只放这 1 个动作**并设 `"done": false`！等下一轮从【界面变化反馈】和最新截图中看到新弹出的菜单项 `#编号` 或新界面后，再点击下一步！\n'
+          + '   - 凡会改变界面结构的动作——打开/切换应用(`open_app`/`activate_app`)、打开网址(`open_url`)、或点击/右击会弹出下拉菜单/右键菜单/对话框/视图切换的控件——本轮 `"actions"` **只放这 1 个动作**并设 `"done": false`！等下一轮从【界面变化反馈】和最新截图中看到新弹出的菜单项 `#编号` 或新界面后，再点击下一步！\n'
           + '   - 当同一界面内多个目标控件**已在当前截图全部可见**（例如空白编辑页已打开，依次写标题、写多行正文、按 `cmd+s` 保存；或计算器按钮已可见，依次按键计算），可在 `"actions"` 数组中一次给出 1~10 个连贯动作！\n'
           + '4. 【新建文稿/笔记的通用空白态核验与保存铁律】：当用户要求“新建”任何文档/笔记/备忘录并写入内容时：\n'
           + '   - 必须通过窗口内的新建按钮（如 `+` / 新建图标）或系统通用新建快捷键 `{"type":"press","keys":"cmd+n"}` 创建新页；若窗口侧边栏当前处于搜索框过滤状态（搜索框右侧有「清空」或 `×` 遮住了主列表与新建按钮）或处于单篇子视图而找不到新建按钮，先点击搜索框右侧的「清空 / `×`」编号、点击顶部面包屑上级目录返回主列表、或发送 `cmd+n`！\n'
           + '   - **严禁在未进入空白新页前写字**：在执行任何 `type_into` / `type` 之前，必须核对当前编辑区是否已是全新空白页（标题/正文为空或“无标题/Untitled”）！如果画面上依然显示着此前的旧文档标题与旧正文，说明还没有真正新建成功，绝对禁止往旧文档上写字，必须继续完成新建流程！\n'
           + '   - **通用保存与防重复输入**：在任何桌面或网页文档/笔记软件中执行“保存”时，若界面无明确文字为“保存 / Save”的按钮，统一发送快捷键 `{"type":"press","keys":"cmd+s"}`，**严禁**乱点工具栏上的“插入 / 格式 / 更多”等无关按钮充当保存！一旦截图或控件 `val` 中已出现写好的标题与正文，**严禁**再次向编辑区重复二次写入相同正文（若有误打开的菜单按 `escape` 关闭即可）！\n'
           + '5. 【跨窗口记忆与完成视觉校验】：跨软件搬运信息时，看到源信息立即写入 `"memory_note"`；只有当用户要求的**所有子步骤都已执行，且在最新截图中亲眼确认结果已生效**时，才设 `"done": true, "actions": [{"type": "none"}]` 并给出准确 `"reply"`！\n'
-          + '6. 若 `viaVoice=true` 且明显是与旁人闲聊（非对助手说话），返回 `"intent": "ignore_ambient", "done": true, "actions": [{"type": "none"}]`。严禁未点名向 Antigravity / 犇马 自身窗口输入文字！';
+          + '6. 【删除一行、删除文字与删除文件的通用操作规范】：当用户明确要求删除时：\n'
+          + '   - **删除某一行文字**：执行 `{"type": "delete_line", "target_id": 该行独立编号或0, "point": [该行文字视觉中心x, y]}`（系统自动在该行三击整行选中并单次退格删除整行；注意若目标行位于一个多行大编辑框内部，务必在 `"point"` 填入该行文字自身的视觉坐标而不要落到大编辑框空白处！）；\n'
+          + '   - **删除某个词或若干字**：删词用 `{"type": "delete_text", "mode": "word", "target_id": 0, "point": [该词视觉中心x, y]}`（双击选中该词并退格）；按字数退格用 `{"type": "delete_text", "mode": "chars", "count": 要删的字数, "target_id": 0, "point": [要删文字末尾紧右侧x, y]}`；清空整个输入框内容可在点击聚焦后发送 `cmd+a` 与 `backspace`；\n'
+          + '   - **删除文件 / 文件夹 / 列表文档**：先定位该文件或列表项 `#target_id`，单步执行 `{"type": "right_click", "target_id": 编号}` 打开右键菜单（`done: false`），下一轮点击弹出菜单中的「移到废纸篓 / 删除 / Move to Trash」（或在访达 Finder 单击选中该文件后执行 `{"type": "press", "keys": "cmd+backspace"}`）。\n'
+          + '7. 若 `viaVoice=true` 且明显是与旁人闲聊（非对助手说话），返回 `"intent": "ignore_ambient", "done": true, "actions": [{"type": "none"}]`。严禁未点名向 Antigravity / 犇马 自身窗口输入或删除文字！';
 
         const userPromptParts = [
           {
@@ -2494,8 +2578,8 @@ export const createSuperPilotRuntime = ({
           const targetRefTag = viaSom && somTarget ? `[SoM#${somTarget.id}]` : '';
 
           // Never click screen origin `(0, 0)` when model omitted both `target_id` and meaningful `point`!
-          if (['click', 'double_click', 'right_click', 'type_into'].includes(actType) && !viaSom && px <= 8 && py <= 8) {
-            executedHistory.push(`${step}.跳过无效原点坐标(0,0)，请指定控件表中的 target_id`);
+          if (['click', 'double_click', 'right_click', 'type_into', 'delete_line'].includes(actType) && !viaSom && px <= 8 && py <= 8) {
+            executedHistory.push(`${step}.跳过无效原点坐标(0,0)，请指定控件表中的 target_id 或目标行 point`);
             break;
           }
 
@@ -2539,7 +2623,7 @@ export const createSuperPilotRuntime = ({
 
           // Hard guard: never autonomously click, type, or press keys inside Antigravity / SuperWagie unless explicitly named!
           if (
-            ['click', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'press'].includes(actType)
+            ['click', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'delete_line', 'delete_text', 'press'].includes(actType)
             && isSelfOrProtectedIDE(activeTargetOwner, goal)
           ) {
             finalSummary = `检测到当前目标窗口位于开发环境「${activeTargetOwner}」，为防止误注入消息已停止自动键入；如需在此窗口输入请明确点名。`;
@@ -2555,7 +2639,7 @@ export const createSuperPilotRuntime = ({
           }
 
           // In Guide mode (`画笔教学`), convert mutating GUI actions into visual step-by-step teaching overlays!
-          if (currentMode === 'guide' && ['click', 'type_into', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
+          if (currentMode === 'guide' && ['click', 'type_into', 'delete_line', 'delete_text', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
             keepHudAnnotationVisible = true;
             await rpcCall('pilot.hud_draw', {
               op: 'cursor',
@@ -2660,6 +2744,67 @@ export const createSuperPilotRuntime = ({
                 text: `${stepLabel}（已在 ${targetRefTag || `(${px}, ${py})`} ${shouldReplaceSingleLine ? '替换' : '聚焦'}写入「${payloadToType.slice(0, 32)}」${act.press_enter ? ' + 回车' : ''}）`,
               });
             }
+          } else if (actType === 'delete_line') {
+            mutatedUiThisTurn = true;
+            lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, ownerName: activeTargetOwner, isInputTarget: true, at: Date.now() };
+            if (!suppressBgHudCursor) {
+              await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3400 }).catch(() => null);
+            }
+            const selRep = await executeWithPoliteMouseYield({ commands: [`triple_click ${px} ${py}`], deterministic_only: true });
+            if (String(selRep?.outcomes?.[0]?.detail || '').includes('human_mouse_busy')) {
+              finalSummary = '检测到你正在移动鼠标，小傻犇已自动礼让暂停删行点击，不与你争抢光标。';
+              pushFeedItem({ kind: 'action', role: 'assistant', lane: '人机鼠标自动礼让', ok: true, text: finalSummary });
+              stoppedLoopEarly = true;
+              break;
+            }
+            await sleep(95);
+            const delRep = await executeNormalized({ commands: ['press backspace'], deterministic_only: true });
+            const out = delRep?.outcomes?.[0];
+            executedHistory.push(`${step}.${stepLabel}${targetRefTag}(delete_line:${out?.ok ? 'ok' : 'err'})`);
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: `Skydive 闭环执行 · 第 ${step} 步`,
+              tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
+              ok: Boolean(out?.ok ?? true),
+              text: `${stepLabel}（已在 ${targetRefTag || `(${px}, ${py})`} 三击整行选中并退格删除）`,
+            });
+          } else if (actType === 'delete_text') {
+            mutatedUiThisTurn = true;
+            const delMode = String(act.mode || 'chars').toLowerCase();
+            const hasExplicitFocusTarget = Boolean(viaSom || (Array.isArray(act.point) && act.point.length >= 2));
+            if (hasExplicitFocusTarget && !suppressBgHudCursor) {
+              await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3200 }).catch(() => null);
+            }
+            let delRep = null;
+            if (delMode === 'line') {
+              await executeWithPoliteMouseYield({ commands: [`triple_click ${px} ${py}`], deterministic_only: true });
+              await sleep(95);
+              delRep = await executeNormalized({ commands: ['press backspace'], deterministic_only: true });
+            } else if (delMode === 'word') {
+              await executeWithPoliteMouseYield({ commands: [`double_click ${px} ${py}`], deterministic_only: true });
+              await sleep(85);
+              delRep = await executeNormalized({ commands: ['press backspace'], deterministic_only: true });
+            } else {
+              if (hasExplicitFocusTarget && (px > 8 || py > 8)) {
+                await executeWithPoliteMouseYield({ commands: [`click ${px} ${py} left`], deterministic_only: true });
+                await sleep(85);
+              }
+              const inferredLen = typeof act.text === 'string' && act.text.length > 0 ? [...act.text].length : 1;
+              const delCount = Math.max(1, Math.min(60, Number(act.count || inferredLen) || 1));
+              const cmds = Array.from({ length: delCount }, () => 'press backspace');
+              delRep = await executeNormalized({ commands: cmds, deterministic_only: true });
+            }
+            const out = delRep?.outcomes?.[0];
+            executedHistory.push(`${step}.${stepLabel}${targetRefTag}(delete_text:${out?.ok ? 'ok' : 'err'})`);
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: `Skydive 闭环执行 · 第 ${step} 步`,
+              tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
+              ok: Boolean(out?.ok ?? true),
+              text: `${stepLabel}（已执行文字删除 · 模式: ${delMode}）`,
+            });
           } else if (actType === 'overlay_circle') {
             keepHudAnnotationVisible = true;
             const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: act.text || goal });
@@ -2822,14 +2967,14 @@ export const createSuperPilotRuntime = ({
         }
 
         // Require an extra post-action visual verification VLM round-trip ONLY for multi-step, document-creation,
-        // or app/URL-transition turns — single-step clicks/scrolls/shortcuts finish in 1 fast VLM pass (~1.6s)!
+        // deletion, or app/URL-transition turns — single-step clicks/scrolls/shortcuts finish in 1 fast VLM pass (~1.6s)!
         const needsPostActionVisualVerify =
           step < effectiveMaxSteps
           && mutatedUiThisTurn
           && (
             isNewDocCreationGoal
             || rawActions.length > 1
-            || ['open_url', 'open_app'].includes(lastActTypeThisTurn)
+            || ['open_url', 'open_app', 'delete_line', 'delete_text', 'right_click'].includes(lastActTypeThisTurn)
           );
 
         if (plan.done && !needsPostActionVisualVerify) {
@@ -3541,9 +3686,7 @@ export const createSuperPilotRuntime = ({
         const runLoopAndFinalize = async () => {
           const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: stepBudget });
           if (loopRes?.ignoredAmbient) {
-            const idx = feedItems.indexOf(userFeedEntry);
-            if (idx !== -1) feedItems.splice(idx, 1);
-            conversationTurns.pop();
+            // Keep `userFeedEntry` visible in the recognition chat stream so spoken words are always transcribed!
             return;
           }
           if (!loopRes?.handled) {
@@ -3755,7 +3898,7 @@ export const createSuperPilotRuntime = ({
         if (!utt?.wav_b64 || myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) break;
         const snrDb = utt.snr_db !== undefined ? Number(utt.snr_db) : 15;
         const durationMs = Number(utt.duration_ms || 0);
-        if (durationMs < 360 || snrDb < 8.0) {
+        if (durationMs < 250 || snrDb < 5.8) {
           continue;
         }
 
@@ -3860,11 +4003,17 @@ export const createSuperPilotRuntime = ({
     const micOn = Boolean(st?.live_streams?.microphone_active);
     const watchOn = Boolean(st?.live_streams?.screen_watch_active);
     const vt = st?.voice_telemetry || {};
-    const speaking = micOn && (Boolean(vt.speech_active) || voiceTranscribingCount > 0);
+    const partialTxt = typeof vt.partial_transcript === 'string' && vt.partial_transcript.trim()
+      ? vt.partial_transcript.trim()
+      : '';
+    const speaking = micOn && (Boolean(vt.speech_active) || Boolean(partialTxt) || voiceTranscribingCount > 0);
 
     let state = 'idle';
     let pill = '小傻犇待命';
-    if (activeLoopStepText) {
+    if (partialTxt) {
+      state = 'speaking';
+      pill = `🎙 “${partialTxt.slice(-16)}”`;
+    } else if (activeLoopStepText) {
       state = 'watching';
       pill = activeLoopStepText;
     } else if (voiceTranscribingCount > 0) {
